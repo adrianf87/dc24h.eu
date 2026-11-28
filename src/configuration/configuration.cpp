@@ -44,6 +44,11 @@ unsigned int positive_number(std::string_view value, unsigned int maximum) {
     return parsed;
 }
 
+std::chrono::seconds idle_timeout(std::string_view value) {
+    if (value == "0") { return std::chrono::seconds::zero(); }
+    return std::chrono::seconds(positive_number(value, static_cast<unsigned int>(network::max_idle_timeout.count())));
+}
+
 logging::Level level(std::string_view value) {
     if (value == "info") { return logging::Level::info; }
     if (value == "warning") { return logging::Level::warning; }
@@ -197,7 +202,7 @@ void validate(const Settings& settings) {
     transfers::validate_limits(net.transfers.flood);
     const auto count = net.listeners.size() + net.tls_listeners.size();
     if (count == 0 || count > 16 || net.max_connections == 0 || net.max_connections > 65535 ||
-        net.idle_timeout.count() < 1 || net.idle_timeout.count() > 86400) {
+        net.idle_timeout < std::chrono::seconds::zero() || net.idle_timeout > network::max_idle_timeout) {
         throw std::invalid_argument("Invalid listener or connection limits");
     }
     const bool tls = !net.tls_listeners.empty();
@@ -307,7 +312,7 @@ Settings parse_file_data(const std::string& filename, const std::string& data) {
             } else if (section == "network" && key == "max_connections") {
                 settings.network.max_connections = positive_number(value, 65535);
             } else if (section == "network" && key == "idle_timeout") {
-                settings.network.idle_timeout = std::chrono::seconds(positive_number(value, 86400));
+                settings.network.idle_timeout = idle_timeout(value);
             } else if (section == "users" && key == "max_sessions") {
                 settings.network.users.max_sessions = positive_number(value, 65535);
             } else if (section == "users" && key == "max_users") {
@@ -519,7 +524,7 @@ bool apply_review_change(Settings& settings, std::string_view key, std::string_v
         if (key == "network_max_connections") {
             settings.network.max_connections = positive_number(value, 65535);
         } else if (key == "network_idle_timeout") {
-            settings.network.idle_timeout = std::chrono::seconds(positive_number(value, 86400));
+            settings.network.idle_timeout = idle_timeout(value);
         } else if (key == "logging_level") {
             settings.logging.level = level(value);
         } else if (key == "general_language") {
@@ -758,10 +763,14 @@ std::string patch_ini(std::string source, const std::vector<std::pair<std::strin
     }
     return source;
 }
+
+void authorize_idle_disable(IdleDisableAuthorization authorization) {
+    if (authorization != IdleDisableAuthorization::confirmed) { throw IdleDisableRefused(authorization); }
+}
 } // namespace
 
 std::string Review::write_candidate(std::string_view revision,
-    const std::vector<std::pair<std::string, std::string>>& changes) const {
+    const std::vector<std::pair<std::string, std::string>>& changes, IdleDisableAuthorization idle_disable) const {
     if (changes.empty() || changes.size() > 4) { throw std::invalid_argument("Invalid change set"); }
     std::map<std::string, std::string> unique;
     for (const auto& [key, value] : changes) {
@@ -775,6 +784,9 @@ std::string Review::write_candidate(std::string_view revision,
     validate(candidate);
     for (const auto& [key, value] : changes) {
         if (!apply_review_change(candidate, key, value)) { throw std::invalid_argument("Invalid proposed setting"); }
+        if (key == "network_idle_timeout" && candidate.network.idle_timeout.count() == 0) {
+            authorize_idle_disable(idle_disable);
+        }
     }
     validate(candidate);
     const auto updated = patch_ini(current.text, changes);
@@ -786,15 +798,17 @@ std::string Review::write_candidate(std::string_view revision,
     return revision_for(updated);
 }
 
-std::string Review::restore_backup(std::string_view revision) const {
+std::string Review::restore_backup(std::string_view revision, IdleDisableAuthorization idle_disable) const {
     LockedConfig storage(filename_);
     const auto current = storage.primary();
     if (revision_for(current.text) != revision) { throw StaleReview(); }
     const auto backup = storage.backup();
-    validate(parse_file_data(filename_, backup.text));
+    const auto candidate = parse_file_data(filename_, backup.text);
+    validate(candidate);
     // A second restore of the same bytes would replace the only undo copy
     // with the already-restored configuration, losing the pre-restore state.
     if (backup.text == current.text) { throw StaleReview(); }
+    if (candidate.network.idle_timeout.count() == 0) { authorize_idle_disable(idle_disable); }
     storage.check_primary(current.state);
     storage.persist_undo(current.text);
     storage.check_primary(current.state);
@@ -858,7 +872,7 @@ CommandLine parse_arguments(int argc, char* const argv[]) {
         } else if (key == "--max-users") {
             result.settings.network.users.max_users = positive_number(value, 65535);
         } else if (key == "--idle-timeout") {
-            result.settings.network.idle_timeout = std::chrono::seconds(positive_number(value, 86400));
+            result.settings.network.idle_timeout = idle_timeout(value);
         } else if (key == "--max-per-ip") {
             result.settings.network.security.max_connections_per_ip = positive_number(value, 65535);
         } else if (key == "--accepts-per-minute") {

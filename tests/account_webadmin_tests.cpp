@@ -279,6 +279,54 @@ void run(const database::Options& options) {
     try{(void)AccountManagementService(connection).create_account(stale_actor,"WebAdmin operator password!","StaleActorCreate","New account password!",now);}
     catch(const ManagementError& e){stale=e.kind()==ManagementErrorKind::stale;}
     require(stale&&repository.list_after().size()==2);
+
+    handler=api::account_handler(options,review);grant.clear();session.clear();csrf.clear();
+    const auto proved_idle=call("POST","/api/v1/admin/access","actor_id="+actor_id+"&proof=WebAdmin+operator+password!",false);
+    require(proved_idle.starts_with("HTTP/1.1 200"));take_secrets(proved_idle);
+    const std::string configuration_path="/api/v1/management/configuration";
+    auto submit_configuration=[&](std::string_view suffix,std::string body,bool bind=true){
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        return call("POST",configuration_path+std::string(suffix),std::move(body),true,bind);
+    };
+    const auto original=review->read();
+    const std::string disable="revision="+original.revision+"&network_idle_timeout=0";
+    const auto admin_view=call("GET",configuration_path);
+    require(admin_view.starts_with("HTTP/1.1 200")&&admin_view.find("\"schema\":2")!=std::string::npos&&
+        admin_view.find("\"can_disable_idle_timeout\":false")!=std::string::npos);
+    require(submit_configuration("/write",disable+"&confirm_idle_off=1").find("owner_required")!=std::string::npos);
+    require(review->read().revision==original.revision);
+
+    // The same grant is evaluated against the currently stored role on every call.
+    actor=repository.update(actor,std::get<Account>(actor.account.with_access(Role::owner,Status::active,now)));
+    require(call("GET",configuration_path).find("\"can_disable_idle_timeout\":true")!=std::string::npos);
+    require(submit_configuration("",disable).find("\"valid\":true")!=std::string::npos);
+    require(submit_configuration("/write",disable+"&confirm_idle_off=1",false).find("csrf_required")!=std::string::npos);
+    require(submit_configuration("/write",disable+"&confirm_idle_off=yes").starts_with("HTTP/1.1 400"));
+    require(submit_configuration("/write",disable).find("confirmation_required")!=std::string::npos);
+    require(review->read().revision==original.revision);
+
+    const auto off_reply=submit_configuration("/write",disable+"&confirm_idle_off=1");
+    require(off_reply.starts_with("HTTP/1.1 200")&&off_reply.find("\"restart_required\":true")!=std::string::npos);
+    const auto off=review->read();
+    require(off.saved[1].value=="0"&&off.active[1].value=="120");
+    require(submit_configuration("/write",disable+"&confirm_idle_off=1").starts_with("HTTP/1.1 409"));
+
+    actor=repository.update(actor,std::get<Account>(actor.account.with_access(Role::administrator,Status::active,now)));
+    require(submit_configuration("/write","revision="+off.revision+"&network_idle_timeout=240").starts_with("HTTP/1.1 200"));
+    const auto on=review->read();
+    const std::string restore="revision="+on.revision;
+    require(submit_configuration("/restore",restore+"&confirm_idle_off=1").find("owner_required")!=std::string::npos);
+    require(connection.scalar("SELECT outcome FROM dc24h_audit_events WHERE action='configuration.restore' ORDER BY id DESC LIMIT 1")=="failed");
+    require(review->read().revision==on.revision);
+
+    actor=repository.update(actor,std::get<Account>(actor.account.with_access(Role::owner,Status::active,now)));
+    require(submit_configuration("/restore",restore).find("confirmation_required")!=std::string::npos);
+    require(review->read().revision==on.revision);
+    require(submit_configuration("/restore",restore+"&confirm_idle_off=1").starts_with("HTTP/1.1 200"));
+    require(review->read().revision==off.revision);
+    require(connection.scalar("SELECT outcome FROM dc24h_audit_events WHERE action='configuration.restore' ORDER BY id DESC LIMIT 1")=="succeeded");
+    actor=repository.update(actor,std::get<Account>(actor.account.with_access(Role::administrator,Status::active,now)));
+
     // Remaining real HTTP operations run in the Python disposable-DB harness.
     std::cout<<"actor="<<actor.account.id().value()<<" target="<<target.account.id().value()<<'\n';
 }

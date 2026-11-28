@@ -75,10 +75,10 @@ class CloseDeadlineTest(unittest.TestCase):
                     tls.close()
                     plain.peer.close()
 
-    def test_blocked_output_cannot_extend_terminal_deadline(self):
+    def check_blocked_output(self, idle_off):
         with tempfile.TemporaryDirectory(prefix='dc24h-close-') as directory:
             cert,key=credentials(directory)
-            hub=Hub(self,cert,key)
+            hub=Hub(self, cert, key, *(['--idle-off'] if idle_off else []))
             producer=Peer(self,hub.connect());producer.login(b'Producer',1)
             slow=[]
             for encrypted in (False,True):
@@ -91,6 +91,10 @@ class CloseDeadlineTest(unittest.TestCase):
                 client=Peer(self,peer);client.login(b'SlowTLS' if encrypted else b'SlowTCP',3 if encrypted else 2)
                 slow.append(client)
                 producer.line()
+            if idle_off:
+                # The TLS peer enters terminal drain on a partial frame while
+                # the plain peer independently reaches the output deadline.
+                slow[1].peer.sendall(b'BMSG ')
             # Keep the sender below the memory quota while both recipients have
             # tiny receive windows and stop reading. No host sysctl is changed.
             started=time.monotonic()
@@ -98,14 +102,22 @@ class CloseDeadlineTest(unittest.TestCase):
                 for target in slow:
                     producer.send(b'DSTA '+producer.sid+b' '+target.sid+b' 199 '+b'x'*2048)
                 time.sleep(0.02)
-            hub.wait_for(lambda:hub.log.count(b'event=close_timeout')==2,timeout=5)
+            drain_count = 1 if idle_off else 2
+            hub.wait_for(lambda: hub.log.count(b'event=close_timeout') == drain_count and
+                         (not idle_off or hub.log.count(b'event=output_timeout') == 1), timeout=5)
             self.assertLess(time.monotonic()-started,5)
             self.assertNotIn(b'event=output_limit',hub.log)
             fresh=Peer(self,hub.connect());fresh.login(b'Fresh',4)
             self.assertNotIn(b'event=login_rejected',hub.log)
             hub.stop()
-            self.assertEqual(hub.log.count(b'event=close_timeout'),2)
+            self.assertEqual(hub.log.count(b'event=close_timeout'), drain_count)
             self.assertNotIn(b'x'*30,hub.log)
+
+    def test_blocked_output_cannot_extend_terminal_deadline(self):
+        self.check_blocked_output(idle_off=False)
+
+    def test_idle_off_preserves_stalled_output_and_terminal_deadlines(self):
+        self.check_blocked_output(idle_off=True)
 
 
 if __name__=='__main__':

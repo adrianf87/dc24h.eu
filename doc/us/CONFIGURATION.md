@@ -76,7 +76,7 @@ UTF-8, optional BOM, LF or CRLF, maximum 65536 bytes in the actual bounded read 
 | `network` | `max_connections` | 1024 | Shared limit 1..65535 |
 | `users` | `max_sessions` | 65535 | Session ceiling 1..65535; effective cap also obeys max_connections |
 | `users` | `max_users` | 65535 | Registered-user ceiling 1..65535; effective cap also obeys sessions/connections |
-| `network` | `idle_timeout` | 120 | 1..86400 seconds |
+| `network` | `idle_timeout` | 120 | 1..86400 seconds since inbound activity. `0` disables idle expiry for logged-in clients. |
 | `tls` | `certificate` | None | Full PEM chain |
 | `tls` | `private_key` | None | Matching unencrypted PEM key |
 | `logging` | `level` | `info` | `info`, `warning`, `error`, `off` |
@@ -96,7 +96,7 @@ INI paths resolve against the configuration file's resolved directory; CLI paths
 | `--listen ENDPOINT/none` | Replace the plaintext list on first occurrence; append subsequent entries |
 | `--adcs-listen ENDPOINT/none` | Replace the TLS list on first occurrence; append subsequent entries |
 | `--tls-cert PATH`, `--tls-key PATH` | Override TLS paths |
-| `--max-connections N`, `--idle-timeout SECONDS` | Override connection limits |
+| `--max-connections N`, `--idle-timeout SECONDS` | Override connection limits. `--idle-timeout 0` has the same meaning as the INI value. |
 | `--log-level info/warning/error/off` | Set verbosity threshold |
 | `--log-connections on/off` | Opt into lifecycle records at INFO |
 | `--log-file PATH/-` | Append to PATH or use stderr with `-` |
@@ -130,7 +130,9 @@ Defaults apply even when the security section is omitted. All values are positiv
 | `tls_handshake_timeout` | `--tls-handshake-timeout` | 10 | 1..3600 | Absolute TLS deadline, seconds |
 | `partial_frame_timeout` | `--partial-frame-timeout` | 10 | 1..3600 | Absolute unfinished-frame deadline, seconds |
 
-All listeners share IP admission state. The frame rate is per connection, including keepalives and invalid decoder results. The invalid threshold is lifetime-based; its Nth invalid result closes the peer. TLS expiry is bounded by both its absolute configured deadline and idle timeout. Partial-frame deadlines do not slide with more data and restart only for a new frame after LF. See [SECURITY.md](SECURITY.md) for exact window, memory, counter and timeout semantics.
+All listeners share IP admission state. The frame rate is per connection, including keepalives and invalid decoder results. The invalid threshold counts invalid results over the lifetime of the connection. Partial-frame deadlines are absolute and restart for a new frame after LF.
+
+The application idle timer starts over when the reactor successfully reads inbound data, including ADC keepalives. With `idle_timeout = 0`, ready sessions can stay connected while quiet and occupy a connection and session slot indefinitely. Pre-login connections still have the 120-second idle limit and the absolute TLS and login deadlines. Partial-frame, output and close deadlines still apply. Linux `TCP_USER_TIMEOUT` is independently fixed at 120 seconds. [Network security](NETWORK_SECURITY.md) · [Local operator procedure](CONFIGURATION_EDITOR.md)
 
 ## Database — alpha-0.1.8
 

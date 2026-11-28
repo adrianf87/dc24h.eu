@@ -3,12 +3,13 @@ export const EDITABLE_SETTINGS = ["network_max_connections", "network_idle_timeo
 export type EditableSetting = typeof EDITABLE_SETTINGS[number];
 export type EditableValues = Record<EditableSetting, string>;
 export interface ConfigurationReview {
-  schema: 1;
+  schema: 2;
   maintenance: true;
   read_only: true;
   restart_required: true;
   active_scope: "maintenance_process";
   hub_active_available: false;
+  can_disable_idle_timeout: boolean;
   revision: string;
   saved: EditableValues;
   active: EditableValues;
@@ -25,7 +26,7 @@ const positive = (value: string, maximum: number) => {
 
 export function validSetting(key: EditableSetting, value: string): boolean {
   if (key === "network_max_connections") return positive(value, 65535);
-  if (key === "network_idle_timeout") return positive(value, 86400);
+  if (key === "network_idle_timeout") return value === "0" || positive(value, 86400);
   if (key === "logging_level") return ["info", "warning", "error", "off"].includes(value);
   return value === "us" || value === "pl";
 }
@@ -41,17 +42,19 @@ function settings(value: unknown): EditableValues {
 }
 
 export function parseConfigurationReview(value: unknown): ConfigurationReview {
-  if (!object(value) || value.schema !== 1 || value.maintenance !== true || value.read_only !== true ||
+  if (!object(value) || value.schema !== 2 || value.maintenance !== true || value.read_only !== true ||
       value.restart_required !== true || value.active_scope !== "maintenance_process" ||
-      value.hub_active_available !== false || !revision(value.revision) || typeof value.matches_active !== "boolean") {
+      value.hub_active_available !== false || typeof value.can_disable_idle_timeout !== "boolean" ||
+      !revision(value.revision) || typeof value.matches_active !== "boolean") {
     throw new Error("Invalid configuration review");
   }
   const saved = settings(value.saved);
   const active = settings(value.active);
   const matches = EDITABLE_SETTINGS.every(key => saved[key] === active[key]);
   if (matches !== value.matches_active) throw new Error("Inconsistent configuration review");
-  return {schema: 1, maintenance: true, read_only: true, restart_required: true,
+  return {schema: 2, maintenance: true, read_only: true, restart_required: true,
     active_scope: "maintenance_process", hub_active_available: false,
+    can_disable_idle_timeout: value.can_disable_idle_timeout,
     revision: value.revision, saved, active, matches_active: matches};
 }
 

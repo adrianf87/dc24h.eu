@@ -35,6 +35,20 @@ class ConfigurationProcessTests(unittest.TestCase):
         self.assertIn(b'Configuration OK', result.stdout)
         self.assertNotIn(b'Core running', result.stderr)
 
+    def test_idle_off_in_ini_and_cli(self):
+        ini = self.create_config('[network]\nlisten=127.0.0.1:0\nidle_timeout=0\n')
+        self.assertEqual(self.run_cli('--config', ini, '--check-config').returncode, 0)
+        hub = Hub(self, '--config', str(ini), '--idle-timeout', '86400')
+        self.assertIn(b'idle_timeout_seconds=86400', hub.log)
+        hub.stop()
+        hub = Hub(self, '--idle-timeout', '0')
+        self.assertIn(b'idle_timeout_seconds=0', hub.log)
+        hub.stop()
+        for invalid in ('-1', '+0', '00', '1.5', '86401', '99999999999999999'):
+            with self.subTest(invalid=invalid):
+                ini = self.create_config(f'[network]\nidle_timeout={invalid}\n')
+                self.assertEqual(self.run_cli('--config', ini, '--check-config').returncode, 2)
+
     def test_missing_file_unknown_key_and_unsafe_output(self):
         result = self.run_cli('--config', self.root / 'missing.ini')
         self.assertEqual(result.returncode, 2)

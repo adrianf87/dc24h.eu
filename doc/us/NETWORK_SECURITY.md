@@ -15,9 +15,9 @@ Application idle, handshake, partial-frame, login, output and close timeouts alr
 The call sets:
 
 - `SO_RCVBUF` and `SO_SNDBUF` to `socket_buffer_bytes` (65536). Linux reports a value from the request up to twice the request, because it accounts for bookkeeping overhead. The unit test accepts that closed range.
-- `TCP_USER_TIMEOUT` to the configured idle timeout. The option value is milliseconds. The idle timeout is `std::chrono::seconds` and is already limited to 1–86400 seconds, so the user timeout is 1000–86400000 ms.
+- `TCP_USER_TIMEOUT` to a fixed `120000` milliseconds. The kernel deadline applies regardless of the configured application idle timeout.
 
-`TCP_USER_TIMEOUT` closes a connection whose transmitted data stays unacknowledged for that long. It does not close a silent connection that has no unacknowledged data. Quiet peers are still closed by the existing application idle timer. Local idle tests with a one-second idle timeout stay valid because loopback acknowledgements complete immediately.
+`TCP_USER_TIMEOUT` bounds stalled TCP delivery. With the application idle timer enabled, the hub closes quiet peers after the configured interval without inbound data. With idle Off, a ready peer can occupy a connection and session slot indefinitely while there is no outstanding traffic toward that peer. [Idle timeout configuration](CONFIGURATION.md)
 
 A bad descriptor, a timeout outside 1–86400000 ms, or a failed `setsockopt` returns false. An earlier option in the same call may already have been applied. The caller then releases the peer admission, counts one ordinary rejection, emits the rate-limited warning `TCP socket protection failed; peer rejected`, and closes the socket. The warning shares the existing five-second budget. The reactor continues. The session id is released with the accept-loop handle. No new close cause is added.
 
@@ -27,6 +27,6 @@ The application read buffer is the existing 8192 bytes, now named `read_buffer_b
 
 Schema v9 is unchanged. No status counter, WebAdmin page, language string, INI key or Apache setting is added. Check status stays on GitHub-hosted Ubuntu 24.04. HTTP/2, OCSP, automatic renewal and a public authenticated gateway remain unimplemented. A client that passes admission can still spend CPU on TLS and password hashing. Kernel buffer caps are not a byte-bandwidth cap.
 
-The existing `network.unit` test checks the three constants, rejects a bad descriptor and a zero timeout, and checks both buffer options and `TCP_USER_TIMEOUT` on one loopback TCP socket. No new CTest is added.
+`network.unit` checks the socket constants, rejects a bad descriptor and a zero kernel timeout, and checks both buffer options and `TCP_USER_TIMEOUT` on one loopback TCP socket.
 
-The close-deadline process fixture still forces a 1024-byte server send buffer after this cap and sets `TCP_USER_TIMEOUT` to 120 seconds. That fixture checks the application drain deadline. It does not change the hub, where the user timeout equals the idle timeout.
+The close-deadline process fixture forces a 1024-byte server send buffer, checks the production `TCP_USER_TIMEOUT` on accepted sockets and exercises the output and terminal drain deadlines with idle Off.

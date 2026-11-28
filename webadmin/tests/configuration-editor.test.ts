@@ -5,8 +5,8 @@ import {configurationChanges, configurationForm, parseConfigurationReview, parse
 
 const revision="a".repeat(64);
 const saved={network_max_connections:"128",network_idle_timeout:"120",logging_level:"info",general_language:"us"};
-const review={schema:1,maintenance:true,read_only:true,restart_required:true,active_scope:"maintenance_process",
-  hub_active_available:false,revision,matches_active:true,saved,active:saved};
+const review={schema:2,maintenance:true,read_only:true,restart_required:true,active_scope:"maintenance_process",
+  hub_active_available:false,can_disable_idle_timeout:false,revision,matches_active:true,saved,active:saved};
 
 test("configuration editor accepts only four non-secret settings",()=>{
   assert.deepEqual(parseConfigurationReview({...review,token:"secret",saved:{...saved,password_file:"/secret"}}),review);
@@ -17,19 +17,23 @@ test("configuration editor accepts only four non-secret settings",()=>{
     {valid:true,written:false,restart_required:true});
   assert.deepEqual(parseConfigurationWrite({written:true,restart_required:true,revision,backup_available:true,secret:"none"}),
     {written:true,restart_required:true,revision,backup_available:true});
+  const off = {...saved, network_idle_timeout:"0"};
+  assert.deepEqual(parseConfigurationReview({...review, saved:off, matches_active:false}).saved, off);
+  assert.equal(configurationForm(revision, configurationChanges(saved, off)).get("network_idle_timeout"), "0");
 });
 
 test("configuration editor fails closed on malformed payloads and invalid values",()=>{
-  for(const patch of [{schema:2},{revision:"abc"},{maintenance:false},{hub_active_available:true},
-    {active_scope:"hub"},{read_only:false},{matches_active:false},{saved:{...saved,network_idle_timeout:"0"}},
+  for(const patch of [{schema:1},{revision:"abc"},{maintenance:false},{hub_active_available:true},
+    {active_scope:"hub"},{read_only:false},{matches_active:false},{can_disable_idle_timeout:"true"},
     {saved:{...saved,general_language:"de"}},{saved:{network_max_connections:"128"}}]) {
     assert.throws(()=>parseConfigurationReview({...review,...patch}));
   }
   for(const value of ["0","01","-1","65536","70000","1e3"," 100","100\nsecret=1","1&key=3"]) {
     assert.equal(validSetting("network_max_connections",value),false);
   }
-  assert.equal(validSetting("network_idle_timeout","86400"),true);
-  assert.equal(validSetting("network_idle_timeout","86401"),false);
+  for (const value of ["0", "1", "86400"]) assert.equal(validSetting("network_idle_timeout",value),true);
+  for (const value of ["", "00", "-1", "+0", "1.5", "1e3", "86401", "18446744073709551615"])
+    assert.equal(validSetting("network_idle_timeout",value),false);
   assert.throws(()=>configurationForm(revision,{}));
   assert.throws(()=>configurationForm(revision,{network_max_connections:"0"}));
   assert.throws(()=>configurationChanges(saved,{...saved,logging_level:"debug"}));

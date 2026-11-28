@@ -4,14 +4,14 @@
 
 ## Exact local routes
 
-`GET /api/v1/management/configuration` returns schema 1 with `read_only: true`, `restart_required: true`, an opaque `revision`, an allowlisted `saved` snapshot (reparsed from the INI for each request), and `active` (the maintenance process's startup values). `matches_active` compares those four fields. `active_scope` is `maintenance_process` and `hub_active_available` is **false**: a stopped or separate hub's effective running values cannot be inferred from a disk file. In particular, the response must not be described as the running hub's configuration.
+`GET /api/v1/management/configuration` returns schema 2 with `read_only: true`, `restart_required: true`, an opaque `revision`, the four `saved` settings and the maintenance process's `active` startup values. `matches_active` compares those settings. `active_scope` is `maintenance_process` and `hub_active_available` is `false`. `can_disable_idle_timeout` reports whether the active actor can save or restore an Off policy. [Write and restore contract](CONFIGURATION_WRITE.md)
 
 Only these non-secret settings are returned, and only these can be proposed:
 
 | Form/JSON field | INI field | Accepted values |
 |---|---|---|
 | `network_max_connections` | `[network] max_connections` | Integer 1–65535 |
-| `network_idle_timeout` | `[network] idle_timeout` | Integer 1–86400 seconds |
+| `network_idle_timeout` | `[network] idle_timeout` | Integer 1–86400 seconds or `0` for Off |
 | `logging_level` | `[logging] level` | `info`, `warning`, `error`, `off` |
 | `general_language` | `[general] language` | `us`, `pl` |
 

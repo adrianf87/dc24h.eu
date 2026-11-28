@@ -298,7 +298,7 @@ class NetworkProcessTests(unittest.TestCase):
             ("--listen", "[::1]:65536"), ("--listen", "127.0.0.1:-1"),
             ("--listen", "127.0.0.1:"), ("--max-connections", "0"),
             ("--max-connections", "65536"), ("--max-connections", "1x"),
-            ("--idle-timeout", "0"), ("--idle-timeout", "86401"),
+            ("--idle-timeout", "00"), ("--idle-timeout", "1e3"), ("--idle-timeout", "86401"),
             ("--idle-timeout", "-1"), ("--idle-timeout", "99999999999999"),
             ("--help", "--listen", "127.0.0.1:0"),
             tuple(["--listen", "127.0.0.1:0"] * 17)

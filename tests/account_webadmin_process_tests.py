@@ -141,6 +141,7 @@ def exercise(binary, seed, config, db_socket, password, token, api_socket):
         initial_bytes = config_path.read_bytes()
         code, config_view = request('GET', '/api/v1/management/configuration')
         assert code == 200 and config_view['maintenance'] and config_view['read_only']
+        assert config_view['schema'] == 2 and config_view['can_disable_idle_timeout'] is False
         config_revision = config_view['revision']
         previous_limit = config_view['saved']['network_max_connections']
         next_limit = '302' if previous_limit == '301' else '301'
@@ -229,19 +230,26 @@ def exercise(binary, seed, config, db_socket, password, token, api_socket):
         assert request('GET', '/api/v1/audit')[0] == 405
         code, history = request('POST', '/api/v1/audit', {'actor_id': actor, 'proof': proof, 'after': '0'}, delay=True)
         assert code == 200 and history['maintenance'] is True and history['restart_required'] is True
-        recorded = [event['action'] for event in history['events']]
+        events = history['events'][:]
+        while history['next_after'] is not None:
+            code, history = request('POST', '/api/v1/audit',
+                                    {'actor_id': actor, 'proof': proof, 'after': history['next_after']}, delay=True)
+            assert code == 200
+            events.extend(history['events'])
+        recorded = [event['action'] for event in events]
         assert 'accounts.create' in recorded and 'bans.create' in recorded and 'bans.revoke' in recorded
         assert 'configuration.write' in recorded and 'configuration.restore' in recorded
-        service_events = [event for event in history['events'] if event['target_kind'] == 'service']
+        service_events = [event for event in events if event['target_kind'] == 'service']
         assert len(service_events) == 1
         assert service_events[0]['action'] == 'hub.start' and service_events[0]['outcome'] == 'failed'
-        assert all(event['outcome'] == 'succeeded' for event in history['events']
+        assert all(event['outcome'] == 'succeeded' for event in events
                    if event['target_kind'] not in ('configuration', 'service'))
         assert any(event['action'] == 'configuration.restore' and event['outcome'] == 'failed'
-                   for event in history['events'])
+                   for event in events)
         assert any(event['action'] == 'configuration.restore' and event['outcome'] == 'succeeded'
-                   for event in history['events'])
-        assert proof not in json.dumps(history) and 'Private account ban' not in json.dumps(history) and 'Temporary HTTP' not in json.dumps(history)
+                   for event in events)
+        audit_json = json.dumps(events)
+        assert proof not in audit_json and 'Private account ban' not in audit_json and 'Temporary HTTP' not in audit_json
         assert request('POST', '/api/v1/audit', {'actor_id': target, 'proof': proof, 'after': '0'}, delay=True)[0] == 403
         assert request('POST', '/api/v1/audit', {'actor_id': actor, 'proof': proof, 'after': '00'}, delay=True)[0] == 400
         before = request('GET', '/api/v1/admin')[1]['statistics']

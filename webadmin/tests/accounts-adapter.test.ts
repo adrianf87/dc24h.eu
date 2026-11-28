@@ -20,7 +20,7 @@ test("account adapter requires same-origin forms and redacts service credentials
  const accessBody={maintenance:true,restart_required:true,expires_in:600,actor:{id:"1",role:"administrator",status:"active"},grant:"cd".repeat(32),session:sessionId,csrf:csrfToken,permissions:PERMISSION_KEYS.map(key=>({key,granted:key!=="hub.manage",implemented:key!=="configuration.manage"})),routes:ACCESS_ROUTES.map(([method,path,permission])=>({method,path,permission,allowed:true})),token};
  const managementBody={schema:2,maintenance:true,restart_required:true,areas:[{key:"accounts",permission:"accounts.manage",allowed:true,implemented:true,proof:"MgmtSecret"},{key:"roles",permission:"roles.manage",allowed:false,implemented:true},{key:"bans",permission:"users.ban+blocks.manage",allowed:true,implemented:true},{key:"configuration",permission:"configuration.manage",allowed:true,implemented:false},{key:"hub",permission:"hub.manage",allowed:false,implemented:true}],token};
  const configRevision="a".repeat(64),configSaved={network_max_connections:"128",network_idle_timeout:"120",logging_level:"info",general_language:"us"};
- const configReview={schema:1,maintenance:true,read_only:true,restart_required:true,active_scope:"maintenance_process",hub_active_available:false,
+ const configReview={schema:2,maintenance:true,read_only:true,restart_required:true,active_scope:"maintenance_process",hub_active_available:false,can_disable_idle_timeout:false,
   revision:configRevision,matches_active:true,saved:configSaved,active:configSaved,token};
  const backend=createServer((req,res)=>{authorization=String(req.headers.authorization);grantHeader=String(req.headers["x-dc24h-admin-grant"]??"");sessionHeader=String(req.headers["x-dc24h-session"]??"");csrfHeader=String(req.headers["x-dc24h-csrf"]??"");backendPath=req.url??"";let data="";req.on("data",c=>data+=c);req.on("end",()=>{
   if(req.method==="POST"){writes++;observed=data;}
@@ -28,6 +28,7 @@ test("account adapter requires same-origin forms and redacts service credentials
   if(data.includes("deny-grant")){res.statusCode=401;res.setHeader("Content-Type","application/json");res.end(JSON.stringify({error:"admin_grant_required",token}));return;}
   if(data.includes("need-csrf")){res.statusCode=403;res.setHeader("Content-Type","application/json");res.end(JSON.stringify({error:"csrf_required",token}));return;}
   if(req.url?.startsWith("/api/v1/management/configuration")){
+   if(data.includes("confirm_idle_off=1")){res.statusCode=403;res.setHeader("Content-Type","application/json");res.end(JSON.stringify({error:"owner_required",token}));return;}
    if(data.includes("network_max_connections=0")){res.statusCode=422;res.setHeader("Content-Type","application/json");res.end(JSON.stringify({error:"invalid_configuration",token}));return;}
    if(data.includes("revision="+"0".repeat(64))){res.statusCode=409;res.setHeader("Content-Type","application/json");res.end(JSON.stringify({error:"stale",token}));return;}
    const result=req.url.endsWith("/write")||req.url.endsWith("/restore")?{written:true,restart_required:true,revision:"d".repeat(64),backup_available:true,token}:
@@ -125,6 +126,10 @@ test("account adapter requires same-origin forms and redacts service credentials
   const staleForm="revision="+"0".repeat(64)+"&network_max_connections=256";
   const stale=await call("POST",{...configPost,"Content-Length":String(staleForm.length)},staleForm,configPath+"/write");
   assert.equal(stale.code,409);assert.deepEqual(JSON.parse(stale.text),{error:"stale"});
+  const offForm="revision="+configRevision+"&network_idle_timeout=0&confirm_idle_off=1";
+  const off=await call("POST",{...configPost,"Content-Length":String(offForm.length)},offForm,configPath+"/write");
+  assert.equal(observed,offForm);
+  assert.equal(off.code,403);assert.deepEqual(JSON.parse(off.text),{error:"owner_required"});
   assert.equal((await call("GET",configHeaders,"",configPath+"/write")).code,404);
   assert.equal((await call("POST",configPost,configForm,configPath+"/write/extra")).code,405);
   const servicePath="/admin-api/v1/management/hub/";
