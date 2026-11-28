@@ -30,7 +30,7 @@ import {
 import { us } from "./languages/us";
 import type { Copy } from "./languages/us";
 import { pl } from "./languages/pl";
-import { duration, WEBADMIN_VERSION } from "./lib/status";
+import { duration, WEBADMIN_RELEASE_NAME, WEBADMIN_VERSION } from "./lib/status";
 import type { HubSnapshot } from "./lib/status";
 import { Metric } from "./components/Metric";
 import { SearchStatistics } from "./components/SearchStatistics";
@@ -487,10 +487,10 @@ export default function App() {
           <div className="release-note">
             <span className="release-dot" />
             <div>
-              <strong>{WEBADMIN_VERSION}</strong>
+              <strong>{WEBADMIN_RELEASE_NAME}</strong>
               <small>{t.release}</small>
             </div>
-            <span className="release-letter">α</span>
+            <span className="release-letter">RC</span>
           </div>
         </div>
       </aside>
@@ -826,7 +826,7 @@ export default function App() {
             <span>
               {t.footer}
               <span className="footer-dot">·</span>
-              {t.buildLabel} {WEBADMIN_VERSION}
+              {t.buildLabel} {WEBADMIN_RELEASE_NAME} ({WEBADMIN_VERSION})
             </span>
             <a href={documentation} target="_blank" rel="noreferrer">
               {t.documentation}

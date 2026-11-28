@@ -47,7 +47,9 @@ def check_project(root):
         errors.append("WEBADMIN_VERSION differs from DC24H_VERSION")
     # Keep black-box CLI/log/API and browser fixtures on the release version.
     # Otherwise metadata can pass while the real process tests expect an older build.
-    release_tokens = re.compile(r"(?:alpha|beta)-\d+\.\d+(?:\.\d+)?")
+    release_tokens = re.compile(
+        r"(?:alpha|beta)-\d+\.\d+(?:\.\d+)?|\d+\.\d+\.\d+-rc\.\d+\+build\.\d+"
+    )
     for name in ("tests/process_tests.py", "tests/logging_process_tests.py", "tests/api_process_tests.py",
                  "webadmin/tests/fixtures.ts", "webadmin/tests/panel.spec.ts", "webadmin/tests/dashboard.spec.ts",
                  "webadmin/tests/live-panel.mjs"):

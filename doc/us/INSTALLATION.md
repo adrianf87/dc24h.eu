@@ -41,7 +41,7 @@ through the host's deployment procedures.
 
 ## Build for local evaluation
 
-Build beta-0.9.20 for local evaluation and start it on a loopback listener.
+Build 0.9.20-rc.1+build.3 for local evaluation and start it on a loopback listener.
 
 **alpha-0.8.5 Ban Core:** [Persistent account/CID/IP admission blocks](BAN_CORE.md) add explicit schema v8, proven create/revoke, startup enforcement and expiry. Admin Core now has ten maintenance actions; users.ban/blocks.manage are implemented. This supersedes earlier schema-v7/ban-pending statements.
 
