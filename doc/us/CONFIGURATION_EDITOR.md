@@ -6,10 +6,16 @@ This stage connects the **beta-0.1.3 local maintenance API** to the WebAdmin Con
 
 1. Make independent INI/database backups, stop the hub and verify the private INI with `--check-config`. Apply schema migration v10 before running the separate maintenance process.
 2. Open the **loopback-only** WebAdmin. Prove an active Administrator or Owner account in **Admin Core**. The short-lived grant, session and CSRF secret remain in page memory, never in browser storage.
-3. Open **Configuration → Maintenance configuration editor** and load the saved INI. Available fields: `network_max_connections` (1–65535), `network_idle_timeout` (1–86400 seconds), `logging_level` (`info`, `warning`, `error`, `off`), `general_language` (`us`, `pl`). Saved settings and maintenance-startup values are distinct; neither is a snapshot of a running hub.
+3. Open **Configuration → Maintenance configuration editor** and load the saved INI. The four settings are the connection limit (1–65535), application idle timeout, log level and server language. The editor shows saved values beside the maintenance process's startup values.
 4. Edit the fields and choose **Validate and preview changes**. The C++ parser checks the candidate, serialized INI size limits and opaque HMAC revision without writing. The preview shows only changed keys; another edit invalidates it.
-5. Confirm the reviewed changes and click **Save configuration**. The atomic backend creates a private one-generation backup. Alternatively, confirm **Restore backup** to restore the previous INI and retain an undo copy. Refresh after restoration.
+5. Confirm the reviewed changes and click **Save configuration**. The atomic backend creates a private one-generation backup. To restore the previous INI, confirm **Restore backup**. The current INI is kept in an undo copy. Refresh after restoration.
 6. Verify the resulting INI, stop maintenance and restart the hub using the existing controlled operator procedure. The editor cannot control the service.
+
+## Idle disconnect policy
+
+Use **Disconnect idle clients automatically** to select the policy. With On, enter 1–86400 seconds. An Owner can select Off and acknowledge the connection capacity risk in the preview before saving. Quiet logged-in clients can occupy connection and session slots indefinitely. The app preserves the draft duration while editing. If you load an INI with Off saved, the editor starts at 120 seconds when you re-enable the limit.
+
+If the backup contains Off, restoring it also requires an Owner and a separate acknowledgment before the backup is applied. Schema 2 of the configuration review response supports Off. Upgrade the maintenance process and the local WebAdmin together. Public Stage IV WebAdmin has no access to the editor or its maintenance routes. [Maintenance API contract](CONFIGURATION_WRITE.md)
 
 ## Security boundary
 

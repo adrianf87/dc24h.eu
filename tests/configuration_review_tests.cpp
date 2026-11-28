@@ -65,7 +65,11 @@ int main() {
         require(!review.validate_candidate(first.revision, {{"network_max_connections", "0"}}));
         require(!review.validate_candidate(first.revision, {{"network_max_connections", "65536"}}));
         require(!review.validate_candidate(first.revision, {{"general_language", "en"}}));
-        require(!review.validate_candidate(first.revision, {{"network_idle_timeout", "-1"}}));
+        for (const auto* invalid : {"-1", "+0", "00", "1.5", "86401", "99999999999999999"}) {
+            require(!review.validate_candidate(first.revision, {{"network_idle_timeout", invalid}}));
+        }
+        require(review.validate_candidate(first.revision, {{"network_idle_timeout", "0"}}));
+        require(review.validate_candidate(first.revision, {{"network_idle_timeout", "86400"}}));
         require(!review.validate_candidate(first.revision, {{"logging_level", "debug"}}));
         refused([&] { (void)review.validate_candidate(first.revision, {}); });
         require(!review.validate_candidate(first.revision, {{"unexpected_option", "value"}}));

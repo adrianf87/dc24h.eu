@@ -42,6 +42,10 @@ struct Endpoint {
 inline constexpr int listen_backlog = 128;
 // Requested SO_RCVBUF and SO_SNDBUF. Linux reports about twice this value.
 inline constexpr int socket_buffer_bytes = 65536;
+// Time allowed for unacknowledged TCP data, independent of ADC idle policy.
+inline constexpr std::chrono::seconds tcp_user_timeout{120};
+inline constexpr std::chrono::seconds default_idle_timeout{120};
+inline constexpr std::chrono::seconds max_idle_timeout{86400};
 // One plaintext or decrypted read. The ADC decoder has its own frame cap.
 inline constexpr std::size_t read_buffer_bytes = 8192;
 
@@ -57,7 +61,8 @@ struct Options {
     std::string tls_private_key;
     std::string tls_reload_hostname;
     std::size_t max_connections{1024};
-    std::chrono::seconds idle_timeout{120};
+    // Zero disables application idle expiry for ready sessions.
+    std::chrono::seconds idle_timeout{default_idle_timeout};
     security::Limits security{};
     security::AuthenticationLimits authentication_limits{};
     security::RolePolicy roles{};

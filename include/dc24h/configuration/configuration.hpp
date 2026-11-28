@@ -72,6 +72,13 @@ class WriteOutcomeUnknown : public std::runtime_error {
 public:
     WriteOutcomeUnknown() : std::runtime_error("Configuration file outcome requires operator inspection") {}
 };
+enum class IdleDisableAuthorization { forbidden, confirmation_required, confirmed };
+class IdleDisableRefused : public std::runtime_error {
+public:
+    explicit IdleDisableRefused(IdleDisableAuthorization authorization)
+        : std::runtime_error("Disabling idle expiry requires Owner confirmation"), reason(authorization) {}
+    const IdleDisableAuthorization reason;
+};
 class Review final {
 public:
     explicit Review(const Settings& active);
@@ -88,8 +95,10 @@ public:
     // per-file revision and atomic same-directory rename. Never accept paths.
     // A durable sidecar backup is written before the primary replacement.
     [[nodiscard]] std::string write_candidate(std::string_view revision,
-        const std::vector<std::pair<std::string, std::string>>& changes) const;
-    [[nodiscard]] std::string restore_backup(std::string_view revision) const;
+        const std::vector<std::pair<std::string, std::string>>& changes,
+        IdleDisableAuthorization idle_disable = IdleDisableAuthorization::forbidden) const;
+    [[nodiscard]] std::string restore_backup(std::string_view revision,
+        IdleDisableAuthorization idle_disable = IdleDisableAuthorization::forbidden) const;
 private:
     std::string filename_;
     ReviewOptions active_;

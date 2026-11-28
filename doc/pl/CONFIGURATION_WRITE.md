@@ -9,7 +9,9 @@ Wszystkie żądania przechodzą przez istniejące lokalne gniazdo Unix. Wymagaj�
 - `GET /api/v1/management/configuration`: podgląd wartości zapisanych i startowych procesu administracyjnego oraz rewizji.
 - `POST /api/v1/management/configuration`: walidacja propozycji wyłącznie w pamięci.
 - `POST /api/v1/management/configuration/write`: formularz URL-encoded zawiera `revision` i od jednego do czterech pól: `network_max_connections`, `network_idle_timeout`, `logging_level`, `general_language`. Sukces zwraca `written:true`, `restart_required:true`, nową `revision` i `backup_available:true`.
-- `POST /api/v1/management/configuration/restore`: tylko `revision`; przywraca kopię wskazaną przez serwer, wcześniej zabezpieczając aktualne INI jako kopię cofnięcia.
+- `POST /api/v1/management/configuration/restore` przyjmuje `revision` i przywraca kopię wskazaną przez serwer. Bieżący plik INI trafia wcześniej do kopii cofnięcia.
+
+`network_idle_timeout` przyjmuje od `1` do `86400` sekund lub `0`, aby wyłączyć limit. Zapis z wartością `0` i przywrócenie kopii z tą wartością wymagają aktywnej roli Owner oraz `confirm_idle_off=1` w tym samym formularzu co rewizja. Dla pozostałych ról z `configuration.manage` serwer zwraca `403 owner_required`. Owner bez potwierdzenia otrzymuje `400 confirmation_required`. Do walidacji wystarczą rewizja i proponowane ustawienia. Administrator może włączyć skończony limit i edytować pozostałe ustawienia przy wyłączonym limicie. Schemat 2 odczytu konfiguracji zwraca `can_disable_idle_timeout`, które jest prawdziwe dla aktywnego Ownera. [Procedura w lokalnym panelu](CONFIGURATION_EDITOR.md)
 
 Żadna trasa nie przyjmuje ścieżki, polecenia systemowego, dowolnego klucza INI ani sekretu. Błędne formularze są odrzucane, niepoprawne wartości dają `422`, konflikty rewizji lub próba ponownego przywrócenia już aktywnej kopii `409`, a niejednoznaczny wynik zapisu `503 outcome_unknown`. Takiego zapisu nie wolno powtarzać bez sprawdzenia plików i audytu. Dotychczasowy kontrakt `management/authorize` nadal nie wykonuje operacji; edytor WebAdmin wprowadzono w beta-0.1.4.
 

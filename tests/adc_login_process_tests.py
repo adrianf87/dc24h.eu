@@ -9,7 +9,7 @@ import time
 import unittest
 
 from network_process_tests import Hub
-from tls_support import credentials, connect_tls
+from tls_support import credentials, connect_tls, tls_endpoint
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'scripts'))
 from stage4_perf_probe import process_cpu_seconds, rss_kib
@@ -83,7 +83,7 @@ class Peer:
 
 
 class LoginProcessTests(unittest.TestCase):
-    def hub(self, **settings):
+    def hub(self, *, idle_timeout=120, max_connections=1024, **settings):
         directory = tempfile.TemporaryDirectory(prefix='dc24h-login-')
         self.addCleanup(directory.cleanup)
         cert, key = credentials(directory.name)
@@ -91,12 +91,67 @@ class LoginProcessTests(unittest.TestCase):
         security = {'max_connections_per_ip': 32, 'max_accepts_per_minute': 256,
                     'max_frames_per_second': 100000, **settings}
         ini.write_text('[network]\nlisten=127.0.0.1:0\nadcs_listen=127.0.0.1:0\n'
+                       f'idle_timeout={idle_timeout}\nmax_connections={max_connections}\n'
                        '[tls]\ncertificate=certificate.pem\nprivate_key=private.pem\n'
                        '[security]\n' + ''.join(f'{key}={value}\n' for key, value in security.items()))
         return Hub(self, '--config', str(ini), '--log-connections', 'on'), cert
 
     def peer(self, hub, cert, encrypted=False):
         return Peer(self, connect_tls(self, hub, cert) if encrypted else hub.connect())
+
+    def test_adcs_idle_deadline_tracks_inbound_keepalive_chat_and_search(self):
+        hub, cert = self.hub(idle_timeout=2)
+        quiet = self.peer(hub, cert, encrypted=True)
+        quiet.login(b'IdleQuiet', 40)
+        active = self.peer(hub, cert, encrypted=True)
+        active.login(b'IdleActive', 41)
+        self.assertTrue(quiet.line().startswith(b'BINF ' + active.sid))
+        for _ in range(6):
+            active.send(b'')  # Empty ADC frames still reach the application over TLS.
+            time.sleep(0.4)
+        message = b'Idle\\sconnection\\stimed\\sout'
+        self.assertEqual(quiet.line(), b'ISTA 230 ' + message)
+        self.assertEqual(quiet.line(), b'IQUI ' + quiet.sid + b' MS' + message)
+        self.assertEqual(quiet.peer.recv(1), b'')
+        self.assertEqual(active.line(), b'IQUI ' + quiet.sid)
+        time.sleep(1.0)
+        search = b'BSCH ' + active.sid + b' ANneedle'
+        active.send(search)
+        self.assertEqual(active.line(), search)
+        time.sleep(1.0)
+        chat = b'BMSG ' + active.sid + b' StillActive'
+        active.send(chat)
+        self.assertEqual(active.line(), chat)
+        hub.stop()
+        self.assertIn(b'keepalives=6', hub.log)
+        self.assertEqual(hub.log.count(b'event=idle_timeout'), 1)
+
+    def test_idle_off_preserves_adcs_handshake_login_partial_frame_and_capacity(self):
+        hub, cert = self.hub(idle_timeout=0, max_connections=3,
+                             tls_handshake_timeout=1, login_timeout=2, partial_frame_timeout=1)
+        ready = self.peer(hub, cert, encrypted=True)
+        ready.login(b'IdleOffReady', 42)
+        with socket.create_connection(tls_endpoint(hub), timeout=4) as half_open:
+            pending = self.peer(hub, cert, encrypted=True)
+            pending.handshake()
+            overflow = hub.connect()
+            self.assertEqual(overflow.recv(1), b'')
+            self.assertEqual(half_open.recv(1), b'')
+        self.assertEqual(pending.line(), b'ISTA 240 Login\\stimed\\sout')
+        self.assertTrue(pending.line().startswith(b'IQUI ' + pending.sid))
+        self.assertEqual(pending.peer.recv(1), b'')
+        chat = b'BMSG ' + ready.sid + b' StillConnected'
+        ready.send(chat)
+        self.assertEqual(ready.line(), chat)
+        ready.peer.sendall(b'BSCH ')
+        self.assertEqual(ready.line(), b'ISTA 240 Incomplete\\sframe\\stimed\\sout')
+        self.assertTrue(ready.line().startswith(b'IQUI ' + ready.sid))
+        self.assertEqual(ready.peer.recv(1), b'')
+        hub.stop()
+        for event in (b'handshake_timeout', b'login_timeout', b'partial_frame_timeout'):
+            self.assertEqual(hub.log.count(b'event=' + event), 1)
+        self.assertIn(b'Network connection limit reached', hub.log)
+        self.assertNotIn(b'event=idle_timeout', hub.log)
 
     def test_mixed_transport_login_presence_updates_and_reconnect(self):
         hub, cert = self.hub()

@@ -164,7 +164,7 @@ std::string management_json(accounts::Role role) {
     }
     return response(200,output+"]}");
 }
-std::string configuration_review_json(const configuration::ReviewSnapshot& snapshot) {
+std::string configuration_review_json(const configuration::ReviewSnapshot& snapshot, Role role) {
     auto fields = [&](const configuration::ReviewOptions& options) {
         std::string result = "{";
         for (const auto& option : options) {
@@ -173,21 +173,19 @@ std::string configuration_review_json(const configuration::ReviewSnapshot& snaps
         }
         return result + '}';
     };
-    return "{\"schema\":1,\"maintenance\":true,\"read_only\":true,\"restart_required\":true,"
+    return "{\"schema\":2,\"maintenance\":true,\"read_only\":true,\"restart_required\":true,"
         "\"active_scope\":\"maintenance_process\",\"hub_active_available\":false,\"revision\":" +
         json_string(snapshot.revision) + ",\"matches_active\":" + (snapshot.matches_active ? "true" : "false") +
+        ",\"can_disable_idle_timeout\":" + (role == Role::owner ? "true" : "false") +
         ",\"saved\":" + fields(snapshot.saved) + ",\"active\":" + fields(snapshot.active) + '}';
 }
-std::string configuration_review_request(const Request& request, const configuration::Review& review) {
-    if (request.method == "GET") {
-        return response(200, configuration_review_json(review.read()));
-    }
-    if (request.method != "POST") { return response(405, "{\"error\":\"method_not_allowed\"}", false, "GET, POST"); }
-    Fields fields;
-    form(request.body, fields);
+std::string_view configuration_revision(const Fields& fields) {
     const auto revision = fields.get("revision");
-    if (revision.size() != 64 || revision.find_first_not_of("0123456789abcdef") != std::string_view::npos ||
-        fields.values.size() < 2 || fields.values.size() > 5) { bad(); }
+    if (revision.size() != 64 || revision.find_first_not_of("0123456789abcdef") != std::string_view::npos) { bad(); }
+    return revision;
+}
+std::vector<std::pair<std::string,std::string>> configuration_changes(const Fields& fields) {
+    if (fields.values.size() < 2 || fields.values.size() > 5) { bad(); }
     std::vector<std::pair<std::string,std::string>> changes;
     for (const auto& [key,value] : fields.values) {
         if (key == "revision") { continue; }
@@ -195,27 +193,37 @@ std::string configuration_review_request(const Request& request, const configura
             key != "logging_level" && key != "general_language") { bad(); }
         changes.emplace_back(key,value);
     }
-    const bool valid = review.validate_candidate(revision, changes);
+    return changes;
+}
+std::string configuration_review_request(const Request& request, const configuration::Review& review, Role role) {
+    if (request.method == "GET") {
+        return response(200, configuration_review_json(review.read(), role));
+    }
+    if (request.method != "POST") { return response(405, "{\"error\":\"method_not_allowed\"}", false, "GET, POST"); }
+    Fields fields;
+    form(request.body, fields);
+    const auto revision = configuration_revision(fields);
+    const bool valid = review.validate_candidate(revision, configuration_changes(fields));
     return response(200, valid ? "{\"valid\":true,\"written\":false,\"restart_required\":true}" :
         "{\"valid\":false,\"written\":false,\"restart_required\":true}");
 }
 std::string configuration_write_request(const Request& request, const configuration::Review& review,
-    const database::Options& database_options, std::uint64_t actor, bool& written) {
+    const database::Options& database_options, std::uint64_t actor, Role role, bool& written) {
     if (request.method != "POST") { throw HttpError{405,"method_not_allowed"}; }
     const bool restoring = request.target == "/api/v1/management/configuration/restore";
     Fields fields;form(request.body, fields);
-    const auto revision = fields.get("revision");
-    if (revision.size() != 64 || revision.find_first_not_of("0123456789abcdef") != std::string_view::npos) { bad(); }
+    const auto revision = configuration_revision(fields);
+    const auto confirmation = fields.values.extract("confirm_idle_off");
+    if (!confirmation.empty() && confirmation.mapped() != "1") { bad(); }
+    using configuration::IdleDisableAuthorization;
+    auto idle_disable = IdleDisableAuthorization::forbidden;
+    if (role == Role::owner) {
+        idle_disable = confirmation.empty() ? IdleDisableAuthorization::confirmation_required : IdleDisableAuthorization::confirmed;
+    }
     std::vector<std::pair<std::string,std::string>> changes;
     if (restoring) { fields.exact({"revision"}); }
     else {
-        if (fields.values.size() < 2 || fields.values.size() > 5) { bad(); }
-        for (const auto& [key,value] : fields.values) {
-            if (key == "revision") { continue; }
-            if (key != "network_max_connections" && key != "network_idle_timeout" &&
-                key != "logging_level" && key != "general_language") { bad(); }
-            changes.emplace_back(key,value);
-        }
+        changes = configuration_changes(fields);
         if (!review.validate_candidate(revision,changes)) { throw HttpError{422,"invalid_configuration"}; }
     }
     database::Connection connection(database_options);
@@ -225,7 +233,7 @@ std::string configuration_write_request(const Request& request, const configurat
     const auto entry = audit.begin_configuration(restoring ? "configuration.restore" : "configuration.write", actor,timestamp);
     std::string new_revision;
     try {
-        new_revision = restoring ? review.restore_backup(revision) : review.write_candidate(revision,changes);
+        new_revision = restoring ? review.restore_backup(revision,idle_disable) : review.write_candidate(revision,changes,idle_disable);
     } catch (const configuration::WriteOutcomeUnknown&) {
         // Durable 'started' audit entry tells operators that recovery may be needed.
         throw;
@@ -672,16 +680,19 @@ AccountHandler account_handler(database::Options options, std::shared_ptr<const 
             case admin::GrantCheck::csrf_required: throw HttpError{403,"csrf_required"};
             case admin::GrantCheck::rate_limited: throw HttpError{429,"rate_limited"};
             }
-            if(request.target=="/api/v1/management/configuration") {
-                if (!review) { throw HttpError{501,"not_implemented"}; }
-                return configuration_review_request(request,*review);
-            }
-            if(request.target=="/api/v1/management/configuration/write" ||
+            if(request.target=="/api/v1/management/configuration" || request.target=="/api/v1/management/configuration/write" ||
                request.target=="/api/v1/management/configuration/restore") {
                 if (!review) { throw HttpError{501,"not_implemented"}; }
+                const auto role=gate.actor_role(request.admin_grant);
+                if (!role || !admin::catalog_allowed(*role,"configuration.manage")) {
+                    throw admin::Error(admin::ErrorKind::forbidden);
+                }
+                if (request.target=="/api/v1/management/configuration") {
+                    return configuration_review_request(request,*review,*role);
+                }
                 const auto actor=gate.authorized_actor(request.admin_grant);
                 if (!actor) { throw admin::Error(admin::ErrorKind::forbidden); }
-                return configuration_write_request(request,*review,audit_options,*actor,written);
+                return configuration_write_request(request,*review,audit_options,*actor,*role,written);
             }
             if(request.target=="/api/v1/management/hub/status") {
                 return hub_status_request(request);
@@ -705,6 +716,11 @@ AccountHandler account_handler(database::Options options, std::shared_ptr<const 
             }
             return serve(request,engine,written);
         } catch(const HttpError& e){return response(e.status,"{\"error\":"+json_string(e.key)+"}");}
+        catch(const configuration::IdleDisableRefused& e){
+            return e.reason == configuration::IdleDisableAuthorization::forbidden
+                ? response(403,"{\"error\":\"owner_required\"}")
+                : response(400,"{\"error\":\"confirmation_required\"}");
+        }
         catch(const configuration::StaleReview&){return response(409,"{\"error\":\"stale\"}");}
         catch(const configuration::WriteOutcomeUnknown&){return response(503,"{\"error\":\"outcome_unknown\"}");}
         catch(const admin::Error& e){

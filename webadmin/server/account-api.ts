@@ -70,7 +70,7 @@ export function accountMiddleware(config: {socket:string; token:string}|null) {
           const data=JSON.parse(assembled.toString("utf8"));
           if(response.statusCode!==200){
             const status=[400,401,403,404,409,422,429,501,503].includes(response.statusCode ?? 0)?response.statusCode!:503;
-            const error=["outcome_unknown","stale","rate_limited","unauthorized","admin_grant_required","csrf_required","management_refused","confirmation_required","service_refused","service_unavailable","invalid_registration","invalid_input","invalid_configuration","not_implemented","account_unavailable","database_unavailable"].includes(data?.error)?data.error:"api_unavailable";
+            const error=["outcome_unknown","stale","rate_limited","unauthorized","admin_grant_required","csrf_required","management_refused","owner_required","confirmation_required","service_refused","service_unavailable","invalid_registration","invalid_input","invalid_configuration","not_implemented","account_unavailable","database_unavailable"].includes(data?.error)?data.error:"api_unavailable";
             finish();reply(status,{error});return;
           }
           const safe=hubRead?parseHubServiceStatus(data):hubWrite?parseHubServiceResult(data):

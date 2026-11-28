@@ -15,9 +15,9 @@ Timeouty aplikacji — bezczynność, uzgadnianie, niepełna ramka, logowanie, w
 Wywołanie ustawia:
 
 - `SO_RCVBUF` i `SO_SNDBUF` na `socket_buffer_bytes` (65536). Linux zgłasza wartość od żądania do dwukrotności żądania, bo dolicza narzut księgowania. Test jednostkowy przyjmuje ten domknięty zakres.
-- `TCP_USER_TIMEOUT` na skonfigurowany timeout bezczynności. Wartość opcji jest w milisekundach. Timeout bezczynności to `std::chrono::seconds` i jest już ograniczony do 1–86400 sekund, więc user timeout wynosi 1000–86400000 ms.
+- `TCP_USER_TIMEOUT` na stałe `120000` milisekund. Termin jądra działa niezależnie od skonfigurowanego limitu bezczynności.
 
-`TCP_USER_TIMEOUT` zamyka połączenie, którego wysłane dane pozostają niepotwierdzone przez ten czas. Nie zamyka cichego połączenia bez niepotwierdzonych danych. Cichych klientów nadal zamyka istniejący timeout bezczynności aplikacji. Lokalne testy z jednosekundowym timeoutem bezczynności pozostają ważne, bo potwierdzenia loopback kończą się natychmiast.
+`TCP_USER_TIMEOUT` ogranicza czas oczekiwania przy zatrzymanej transmisji TCP. Po włączeniu limitu bezczynności hub rozłącza klientów, od których przez zadany czas nie otrzymał danych. Po wyłączeniu limitu zalogowany klient może bezterminowo zajmować miejsce połączenia i sesji przy braku danych oczekujących na wysłanie lub potwierdzenie. [Ustawienia limitu bezczynności](CONFIGURATION.md)
 
 Zły deskryptor, timeout poza 1–86400000 ms albo nieudane `setsockopt` zwraca fałsz. Wcześniejsza opcja w tym samym wywołaniu może już być ustawiona. Wywołujący wtedy zwalnia przyjęcie klienta, liczy jedno zwykłe odrzucenie, zapisuje ograniczone ostrzeżenie `TCP socket protection failed; peer rejected` i zamyka gniazdo. Ostrzeżenie korzysta z istniejącego budżetu pięciu sekund. Reaktor pracuje dalej. Identyfikator sesji zwalnia uchwyt pętli accept. Nie dodano nowej przyczyny zamknięcia.
 
@@ -27,6 +27,6 @@ Bufor odczytu aplikacji to dotychczasowe 8192 bajty, teraz nazwane `read_buffer_
 
 Schemat v9 pozostaje bez zmian. Nie dodano licznika statusu, strony WebAdmin, ciągu językowego, klucza INI ani ustawienia Apache. Check status zostaje na GitHub-hosted Ubuntu 24.04. HTTP/2, OCSP, automatyczne odnawianie i publiczna uwierzytelniona brama pozostają niezaimplementowane. Klient, który przejdzie przyjęcie, nadal może zużywać CPU na TLS i hashowanie hasła. Limity buforów jądra nie są limitem pasma w bajtach.
 
-Istniejący test `network.unit` sprawdza trzy stałe, odrzuca zły deskryptor i zerowy timeout oraz sprawdza obie opcje bufora i `TCP_USER_TIMEOUT` na jednym gnieździe TCP loopback. Nie dodano nowego CTest.
+`network.unit` sprawdza stałe, odrzuca zły deskryptor i zerowy termin jądra oraz sprawdza obie opcje bufora i `TCP_USER_TIMEOUT` na lokalnym gnieździe TCP.
 
-Fixture terminu zamknięcia nadal wymusza 1024-bajtowy bufor wysyłania serwera po tym limicie i ustawia `TCP_USER_TIMEOUT` na 120 sekund. Ten fixture sprawdza termin opróżnienia aplikacji. Nie zmienia huba, w którym user timeout jest równy timeoutowi bezczynności.
+Test procesu ogranicza bufor wysyłania serwera do 1024 bajtów, sprawdza produkcyjną wartość `TCP_USER_TIMEOUT` na przyjętych gniazdach oraz weryfikuje terminy wysyłania i zamykania przy wyłączonym limicie bezczynności.

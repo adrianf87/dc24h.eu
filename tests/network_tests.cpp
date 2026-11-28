@@ -52,7 +52,7 @@ void limits(dc24h::logging::Logger& logger) {
     bad[1].listeners.resize(17, {"127.0.0.1", 0});
     bad[2].max_connections = 0;
     bad[3].max_connections = 65536;
-    bad[4].idle_timeout = std::chrono::seconds(0);
+    bad[4].idle_timeout = std::chrono::seconds(-1);
     bad[5].idle_timeout = std::chrono::seconds(86401);
     bad[6].listeners = {{"not-an-address", 0}};
     bad[7].listeners = {{std::string("127.0.0.1\0junk", 14), 0}};
@@ -75,6 +75,7 @@ int option_value(int fd, int level, int name) {
 void tcp_protection() {
     require(dc24h::network::listen_backlog == 128, "Listen backlog drifted");
     require(dc24h::network::socket_buffer_bytes == 65536, "Socket buffer drifted");
+    require(dc24h::network::tcp_user_timeout == std::chrono::seconds(120), "TCP user timeout drifted");
     require(dc24h::network::read_buffer_bytes == 8192, "Read buffer drifted");
     require(!dc24h::network::protect_tcp_socket(-1, std::chrono::milliseconds(1000)), "Bad descriptor accepted");
     require(!dc24h::network::protect_tcp_socket(0, std::chrono::milliseconds(0)), "Zero timeout accepted");

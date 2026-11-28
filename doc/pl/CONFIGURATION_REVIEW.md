@@ -4,14 +4,14 @@ Gałąź `beta-0.1.2` dodaje odczyt i walidację wyłącznie w pamięci do **oso
 
 ## Dokładne lokalne trasy
 
-`GET /api/v1/management/configuration` zwraca schemat 1, `read_only: true`, `restart_required: true`, niejawny identyfikator `revision`, dozwolone wartości `saved` (ponownie odczytane z INI przy każdym żądaniu) oraz `active` (wartości startowe procesu administracyjnego). `matches_active` porównuje cztery pola. `active_scope` ma wartość `maintenance_process`, a `hub_active_available` wynosi **false**: konfiguracji uruchomionego huba nie można wywnioskować z pliku na dysku. Odpowiedź nie jest więc stanem aktywnego huba.
+`GET /api/v1/management/configuration` zwraca schemat 2, `read_only: true`, `restart_required: true`, niejawny identyfikator `revision`, cztery zapisane ustawienia `saved` oraz wartości startowe procesu serwisowego `active`. `matches_active` porównuje te ustawienia. `active_scope` ma wartość `maintenance_process`, a `hub_active_available` wynosi `false`. `can_disable_idle_timeout` wskazuje, czy aktywny wykonawca może wyłączyć limit lub przywrócić kopię z wyłączonym limitem. [Kontrakt zapisu i przywracania](CONFIGURATION_WRITE.md)
 
 Zwracane i walidowane są wyłącznie niesekretne pola:
 
 | Pole formularza/JSON | Pole INI | Dozwolone wartości |
 |---|---|---|
 | `network_max_connections` | `[network] max_connections` | Liczba całkowita 1–65535 |
-| `network_idle_timeout` | `[network] idle_timeout` | Liczba całkowita 1–86400 sekund |
+| `network_idle_timeout` | `[network] idle_timeout` | Liczba całkowita od 1 do 86400 sekund lub `0`, aby wyłączyć limit |
 | `logging_level` | `[logging] level` | `info`, `warning`, `error`, `off` |
 | `general_language` | `[general] language` | `us`, `pl` |
 

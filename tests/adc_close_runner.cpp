@@ -7,13 +7,14 @@
 #include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <signal.h>
+#include <cerrno>
 #include <iostream>
+#include <string_view>
 #include <thread>
 
 // Executable-local fault fixture. Production still caps kept sockets.
-// This runner forces a tiny send buffer after that cap and keeps the TCP user
-// timeout longer than the one-second drain deadline, so stalled output is
-// closed by the application deadline rather than by the kernel.
+// This runner forces a tiny send buffer and verifies that the production
+// kernel timeout is independent of the application idle setting.
 extern "C" int __real_accept4(int, sockaddr*, socklen_t*, int);
 extern "C" int __real_setsockopt(int, int, int, const void*, socklen_t);
 extern "C" int __wrap_setsockopt(int fd, int level, int name, const void* value, socklen_t length) {
@@ -21,9 +22,10 @@ extern "C" int __wrap_setsockopt(int fd, int level, int name, const void* value,
         const int capacity = 1024;
         return __real_setsockopt(fd, level, name, &capacity, sizeof(capacity));
     }
-    if (level == IPPROTO_TCP && name == TCP_USER_TIMEOUT) {
-        const unsigned int timeout = 120000;
-        return __real_setsockopt(fd, level, name, &timeout, sizeof(timeout));
+    if (level == IPPROTO_TCP && name == TCP_USER_TIMEOUT &&
+        (length != sizeof(unsigned int) || *static_cast<const unsigned int*>(value) != 120000u)) {
+        errno = EINVAL;
+        return -1;
     }
     return __real_setsockopt(fd, level, name, value, length);
 }
@@ -37,7 +39,8 @@ extern "C" int __wrap_accept4(int fd, sockaddr* address, socklen_t* length, int 
 }
 int main(int argc, char** argv) {
     try {
-        if (argc!=3) { throw std::invalid_argument("Expected TLS certificate/key"); }
+        const bool idle_off = argc == 4 && std::string_view(argv[3]) == "--idle-off";
+        if (argc != 3 && !idle_off) { throw std::invalid_argument("Expected TLS certificate/key and optional --idle-off"); }
         ::signal(SIGPIPE,SIG_IGN);
         const dc24h::core::TerminationSignals signals;
         dc24h::logging::Options logs; logs.connections=true;
@@ -45,9 +48,10 @@ int main(int argc, char** argv) {
         dc24h::network::Options options;
         options.listeners={{"127.0.0.1",0}};options.tls_listeners={{"127.0.0.1",0}};
         options.tls_certificate=argv[1];options.tls_private_key=argv[2];
-        options.idle_timeout=std::chrono::seconds(2);
+        options.idle_timeout=std::chrono::seconds(idle_off ? 0 : 2);
         options.security.close_timeout=std::chrono::seconds(1);
-        options.security.output_timeout=std::chrono::seconds(30);
+        options.security.output_timeout=std::chrono::seconds(idle_off ? 3 : 30);
+        if (idle_off) { options.security.partial_frame_timeout=std::chrono::seconds(1); }
         options.security.max_frames_per_second=100000;
         dc24h::network::TcpServer network(logger,options);
         dc24h::core::Server core(logger,&network);

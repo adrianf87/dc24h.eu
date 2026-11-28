@@ -216,9 +216,8 @@ TcpServer::TcpServer(logging::Logger& logger, Options options)
     if ((options_.listeners.empty() && options_.tls_listeners.empty()) ||
         options_.listeners.size() + options_.tls_listeners.size() > 16 ||
         options_.max_connections == 0 || options_.max_connections > 65535 ||
-        options_.idle_timeout < std::chrono::seconds(1) ||
-        options_.idle_timeout > std::chrono::hours(24)) {
-        throw std::invalid_argument("Invalid TCP limits (listeners 1..16, connections 1..65535, idle 1..86400s)");
+        options_.idle_timeout < std::chrono::seconds::zero() || options_.idle_timeout > max_idle_timeout) {
+        throw std::invalid_argument("Invalid TCP limits (listeners 1..16, connections 1..65535, idle 0..86400s)");
     }
     if (options_.tls_listeners.empty() ?
         (!options_.tls_certificate.empty() || !options_.tls_private_key.empty()) :
@@ -470,14 +469,17 @@ void TcpServer::run() {
             }
             return false; // Absolute terminal drain replaces input/login/idle timers.
         }
+        const auto& session = login.session_model(iterator->first);
+        const auto age = now - session.timeline().accepted;
         const bool handshake = connection.tls && !connection.tls_ready;
         const bool handshake_expired = handshake &&
-            now - login.session_model(iterator->first).timeline().accepted >= options_.security.tls_handshake_timeout;
+            age >= options_.security.tls_handshake_timeout;
         const bool partial_expired = connection.partial_started &&
             now - *connection.partial_started >= options_.security.partial_frame_timeout;
-        const bool idle_expired = now - connection.last_activity >= options_.idle_timeout;
-        const bool login_expired = !login.session_model(iterator->first).was_ready() &&
-            now - login.session_model(iterator->first).timeline().accepted >= options_.security.login_timeout;
+        const auto idle_timeout = options_.idle_timeout.count() == 0 && !session.was_ready()
+            ? default_idle_timeout : options_.idle_timeout;
+        const bool idle_expired = idle_timeout.count() != 0 && now - connection.last_activity >= idle_timeout;
+        const bool login_expired = !session.was_ready() && age >= options_.security.login_timeout;
         const bool output_expired = connection.output_progress &&
             now - *connection.output_progress >= options_.security.output_timeout;
         if (!handshake_expired && !partial_expired && !idle_expired && !login_expired && !output_expired) { return false; }
@@ -645,7 +647,7 @@ void TcpServer::run() {
                         continue;
                     }
                     const auto client_token = allocated->value();
-                    if (!protect_tcp_socket(client.get(), options_.idle_timeout)) {
+                    if (!protect_tcp_socket(client.get(), tcp_user_timeout)) {
                         peer_limiter.release(key);
                         rejected_.fetch_add(1);
                         warn_once(Warning::tcp_protection, "TCP socket protection failed; peer rejected");

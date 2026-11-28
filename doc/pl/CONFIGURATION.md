@@ -76,7 +76,7 @@ UTF-8, opcjonalny BOM, LF lub CRLF. Faktyczny odczyt ograniczono do 65536 bajtó
 | `network` | `max_connections` | 1024 | Wspólny limit 1..65535 |
 | `users` | `max_sessions` | 65535 | Limit sesji 1..65535; obowiązuje też max_connections |
 | `users` | `max_users` | 65535 | Limit zarejestrowanych użytkowników 1..65535; obowiązują też limity sesji/połączeń |
-| `network` | `idle_timeout` | 120 | 1..86400 sekund |
+| `network` | `idle_timeout` | 120 | 1..86400 sekund od odebrania danych. `0` wyłącza rozłączanie zalogowanych klientów po bezczynności. |
 | `tls` | `certificate` | Brak | Pełny łańcuch PEM |
 | `tls` | `private_key` | Brak | Zgodny nieszyfrowany klucz PEM |
 | `logging` | `level` | `info` | `info`, `warning`, `error`, `off` |
@@ -92,7 +92,7 @@ Pierwszy jawny nasłuch usuwa domyślny TCP; samo `adcs_listen` włącza wyłąc
 - `--config PLIK` wybiera jeden plik.
 - `--check-config` sprawdza ustawienia po nadpisaniach i wczytuje parę TLS, bez bind, startu Core i tworzenia/otwierania logu.
 - `--listen ENDPOINT/none` i `--adcs-listen ENDPOINT/none` zastępują listę danego transportu przy pierwszym użyciu; kolejne dodają wpisy.
-- `--tls-cert`, `--tls-key`, `--max-connections`, `--idle-timeout` nadpisują odpowiednie pola.
+- `--tls-cert`, `--tls-key`, `--max-connections` i `--idle-timeout` nadpisują odpowiednie pola. `--idle-timeout 0` działa tak samo jak wartość `0` w INI.
 - `--log-connections on/off` włącza/wyłącza zdarzenia połączeń przy INFO.
 - `--log-level info/warning/error/off`, `--log-file ŚCIEŻKA/-` i `--language us/pl` nadpisują logowanie/język. `-` oznacza stderr.
 - `--help` i `--version` wolno łączyć tylko z wyborem języka.
@@ -124,7 +124,9 @@ Domyślne wartości obowiązują także bez sekcji security. Każda jest dodatni
 | `tls_handshake_timeout` | `--tls-handshake-timeout` | 10 | 1..3600 | Bezwzględny termin TLS, sekundy |
 | `partial_frame_timeout` | `--partial-frame-timeout` | 10 | 1..3600 | Termin niedokończonej ramki, sekundy |
 
-Porty współdzielą stan przyjęć IP. Tempo jest na połączenie, także keepalive i błędy dekodera. N-ty błąd w czasie życia zamyka klienta. TLS ograniczają jego termin bezwzględny i bezczynność. Termin częściowej ramki nie odnawia się przy kolejnych bajtach, tylko przy następnej ramce po LF. Dokładne okna, pamięć, liczniki i terminy: [SECURITY.md](SECURITY.md).
+Porty współdzielą stan przyjęć IP. Limit ramek dla połączenia obejmuje keepalive i błędy dekodera. Próg błędów dotyczy całego życia połączenia. Termin częściowej ramki jest bezwzględny i liczony od nowa dla kolejnej ramki po LF.
+
+Każdy udany odczyt danych wejściowych, w tym keepalive ADC, odświeża licznik bezczynności. Przy `idle_timeout = 0` bezczynne zalogowane sesje mogą bezterminowo zajmować miejsca połączeń i sesji. Przed zalogowaniem obowiązuje limit 120 sekund bezczynności oraz bezwzględne terminy TLS i logowania. Nadal działają terminy niedokończonej ramki, wysyłania i zamykania. Opcja Linuksa `TCP_USER_TIMEOUT` ma niezależną wartość 120 sekund. [Bezpieczeństwo sieci](NETWORK_SECURITY.md) · [Procedura lokalna](CONFIGURATION_EDITOR.md)
 
 ## Database — alpha-0.1.8
 
