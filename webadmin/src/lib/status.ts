@@ -13,7 +13,8 @@ import { parseConfiguration } from "./configuration.ts";
 import type { StartupConfiguration } from "./configuration.ts";
 const PRODUCT_ID = "dc24h";
 const STATUS_API_VERSION = "v1";
-export const WEBADMIN_VERSION = "beta-0.9.20";
+export const WEBADMIN_VERSION = "0.9.20-rc.1+build.3";
+export const WEBADMIN_RELEASE_NAME = "RC.1 Build 3";
 export interface HubSnapshot {
   api_version: typeof STATUS_API_VERSION;
   server: {
@@ -113,7 +114,7 @@ export function parseRemoteSummary(value: unknown, receiptUnixMs = Date.now()): 
   const chat = record(root.chat);
   if (!hasStatusIdentity(root, server) ||
     typeof server.version !== "string" ||
-    !/^(?:alpha-\d{1,3}\.\d{1,3}\.\d{1,3}|beta-\d{1,3}\.\d{1,3}(?:\.\d{1,3})?)$/.test(server.version) ||
+    !/^(?:alpha-\d{1,3}\.\d{1,3}\.\d{1,3}|beta-\d{1,3}\.\d{1,3}(?:\.\d{1,3})?|\d{1,3}\.\d{1,3}\.\d{1,3}-rc\.[1-9]\d{0,2}\+build\.[1-9]\d{0,5})$/.test(server.version) ||
     typeof server.core_running !== "boolean") throw new Error("Invalid remote status schema");
 
   // Construct new objects from a fixed whitelist. Unknown upstream fields,
@@ -197,7 +198,7 @@ export function parseSnapshot(value: unknown): HubSnapshot {
   if (
     !hasStatusIdentity(root, server) ||
     typeof server.version !== "string" ||
-    !/^(?:alpha-\d{1,3}\.\d{1,3}\.\d{1,3}|beta-\d{1,3}\.\d{1,3}(?:\.\d{1,3})?)$/.test(server.version) ||
+    !/^(?:alpha-\d{1,3}\.\d{1,3}\.\d{1,3}|beta-\d{1,3}\.\d{1,3}(?:\.\d{1,3})?|\d{1,3}\.\d{1,3}\.\d{1,3}-rc\.[1-9]\d{0,2}\+build\.[1-9]\d{0,5})$/.test(server.version) ||
     typeof server.core_running !== "boolean" ||
     typeof database.enabled !== "boolean"
   ) {

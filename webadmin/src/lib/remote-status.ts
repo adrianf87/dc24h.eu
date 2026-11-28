@@ -35,7 +35,7 @@ export function parseRemoteSummaryResponse(value: unknown): Summary | null {
   const chat = record(root.chat);
   if (!server || !network || !users || !chat ||
     typeof server.version !== "string" ||
-    !/^(?:alpha-\d{1,3}\.\d{1,3}\.\d{1,3}|beta-\d{1,3}\.\d{1,3}(?:\.\d{1,3})?)$/.test(server.version) ||
+    !/^(?:alpha-\d{1,3}\.\d{1,3}\.\d{1,3}|beta-\d{1,3}\.\d{1,3}(?:\.\d{1,3})?|\d{1,3}\.\d{1,3}\.\d{1,3}-rc\.[1-9]\d{0,2}\+build\.[1-9]\d{0,5})$/.test(server.version) ||
     typeof server.running !== "boolean" ||
     !counter(server.uptime_seconds) ||
     !counter(network.active_connections) || !counter(network.accepted_connections) ||

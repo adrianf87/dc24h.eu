@@ -37,8 +37,9 @@ else()
     message(FATAL_ERROR "DC24H_SANITIZER must be address, undefined, thread, or empty")
 endif()
 
-# The VERSION tuple above is the package number; operators see the beta version.
-set(DC24H_VERSION "beta-0.9.20")
+# The VERSION tuple above is the package number; operators see the RC build identity.
+set(DC24H_VERSION "0.9.20-rc.1+build.3")
+set(DC24H_RELEASE_NAME "RC.1 Build 3")
 configure_file(cmake/version.hpp.in generated/dc24h/version.hpp @ONLY)
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
