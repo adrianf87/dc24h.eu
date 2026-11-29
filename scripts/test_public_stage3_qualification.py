@@ -293,6 +293,11 @@ class NativeEvidenceTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_tls_rotation_bridge_case_has_declared_expectation(self):
+        root = Path(__file__).resolve().parent.parent
+        definitions = json.loads((root / "scripts/stage3/cases.json").read_text())
+        self.assertTrue(definitions["cases"]["tls-fixtures"]["keyp.rotation.accepted"])
+
     def test_qualification_jobs_execute_native_stage3_on_approved_ubuntu(self):
         workflows = self.root if hasattr(self, "root") else Path(__file__).resolve().parent.parent
         build_script = (workflows / "scripts/stage3/build.sh").read_text()

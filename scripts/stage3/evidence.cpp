@@ -238,6 +238,7 @@ void Suite::record(const std::string& id, const std::string& status, const std::
     for (const auto& row : rows_) if (row.at("id") == id) throw std::invalid_argument("Duplicate case " + id);
     Json cases = load_cases()["cases"];
     std::string expectation = expected.empty() && cases[group_].contains(id) ? cases[group_][id].get<std::string>() : expected;
+    if (expectation.empty()) throw std::invalid_argument("Stage III case has no declared expectation");
     context_["tools"] = tools_;
     Json row = context_;
     row.update({{"id", id}, {"category", group_}, {"started_at", start.empty() ? now() : start},
@@ -330,6 +331,8 @@ Json verify_bundle(const fs::path& folder, const std::string& group, const std::
     std::string summary;
     for (const auto& row : rows) {
         std::string id = row.at("id"), result = row.at("result"), observed_text = row.at("observed");
+        if (!cases.contains(id) && !(group == "offline" && id.rfind("ctest.", 0) == 0))
+            throw std::invalid_argument("Unexpected qualification case");
         if (!ids.insert(id).second || row.at("category") != group) throw std::invalid_argument("Duplicate result or invalid category");
         for (auto it = identity.begin(); it != identity.end(); ++it)
             if (!row.contains(it.key()) || row.at(it.key()) != it.value()) throw std::invalid_argument("Result source identity mismatch");

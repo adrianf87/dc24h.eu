@@ -49,6 +49,7 @@
       "keyp.incorrect": "Packaged ncdc rejects an incorrect pin",
       "keyp.stale": "After rotation packaged ncdc rejects the previously verified pin",
       "keyp.rotation": "The trusted TLS stack accepts a valid replacement; ncdc accepts the new pin",
+      "keyp.rotation.accepted": "Packaged ncdc accepts the newly calculated pin after certificate rotation",
       "tls.pair.rollback": "A mismatched pair is refused; known-good backup and replacement both validate"
     },
     "exposure": {
