@@ -243,6 +243,16 @@ def install_assertions():
 
 
 class RecordedResult(unittest.TestResult):
+    @staticmethod
+    def diagnostic(error):
+        # Test fixtures may contain private paths/credentials: report only the
+        # exception class and the failing source location, never its message.
+        kind, _, tb = error
+        frames = traceback.extract_tb(tb)
+        where = frames[-1] if frames else None
+        location = f"{Path(where.filename).name}:{where.lineno}" if where else "unknown"
+        print(f"Process fixture exception: {kind.__name__} at {location}", file=sys.stderr)
+
     def startTest(self, test):
         super().startTest(test)
         TRACE.start(test._testMethodName)
@@ -252,10 +262,12 @@ class RecordedResult(unittest.TestResult):
         super().addSuccess(test)
 
     def addFailure(self, test, error):
+        self.diagnostic(error)
         TRACE.finish("FAIL")
         super().addFailure(test, error)
 
     def addError(self, test, error):
+        self.diagnostic(error)
         TRACE.finish("FAIL")
         super().addError(test, error)
 

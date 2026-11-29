@@ -1141,7 +1141,9 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/tls_security_process_tests.py" "$<TARGET_FILE:dc24h>")
     add_test(NAME adcs.reload COMMAND native_process_assertion_tests
         "${CMAKE_CURRENT_SOURCE_DIR}" adcs_reload_tests "$<TARGET_FILE:dc24h>")
-    set_tests_properties(adcs.reload PROPERTIES TIMEOUT 30)
+    # TLS certificate replacement exercises live hub sockets and five OpenSSL
+    # signing operations. Keep it independent of concurrent ASan process tests.
+    set_tests_properties(adcs.reload PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
     set_tests_properties(adcs.tls_security adcs.tls_security.process PROPERTIES TIMEOUT 30)
     add_executable(configuration_tests tests/configuration_tests.cpp)
     target_link_libraries(configuration_tests PRIVATE dc24h_configuration)
