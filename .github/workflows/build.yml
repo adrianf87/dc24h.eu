@@ -69,6 +69,7 @@ jobs:
             --parallel 4 --timeout 180
       - name: Qualify TLS renewal with a disposable CA and systemd
         run: |
+          python3 -m unittest discover -s tests -p 'tls_renewal_systemd_wait_tests.py' -v
           sudo -n systemctl disable --now certbot.timer
           sudo -n unshare --mount --net --propagation private -- /usr/bin/python3 \
             tests/tls_renewal_acme_tests.py "$RUNNER_TEMP/dc24h-build/dc24h" /usr/bin/pebble

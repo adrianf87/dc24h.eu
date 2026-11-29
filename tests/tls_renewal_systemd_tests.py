@@ -8,6 +8,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from tls_renewal import Host, Renewal, TIMER, command
+from tls_renewal_systemd_wait import wait_for_next_check
 
 
 class TimerFixture(Host):
@@ -48,8 +49,8 @@ def main():
             assert renewal.schedule() == ("disabled", None)
             renewal.set_schedule("enable")
             renewal.set_schedule("enable")
-            schedule, due = renewal.schedule()
-            assert schedule == "active" and isinstance(due, int)
+            due = wait_for_next_check(renewal, host, TIMER)
+            assert due > 0
             link = Path("/etc/systemd/system/timers.target.wants") / host.timer
             assert link.is_symlink() and link.resolve() == timer
             deadline = time.monotonic() + 15
