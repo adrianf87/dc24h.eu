@@ -419,8 +419,13 @@ if(BUILD_TESTING)
     set_tests_properties(remote.pilot.preflight PROPERTIES TIMEOUT 15)
     add_test(NAME beta.release.gate COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta_release_gate_tests.py")
-    add_test(NAME beta.04.stage1 COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta_04_stage1_tests.py")
+    # Preserve the 16 Stage IV + 4 beta 0.4 source-policy cases in native C++.
+    add_executable(native_source_policy_tests tests/native_source_policy_tests.cpp)
+    target_compile_features(native_source_policy_tests PRIVATE cxx_std_20)
+    add_test(NAME public.stage4.boundary COMMAND native_source_policy_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" stage4)
+    add_test(NAME beta.04.stage1 COMMAND native_source_policy_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" beta04)
     add_test(NAME beta.04.stage4.perf.command COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_perf_probe_tests.py")
     add_test(NAME beta.04.stage4.recovery COMMAND "${Python3_EXECUTABLE}"
@@ -431,6 +436,7 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_ubuntu_vm_probe_tests.py"
         "$<TARGET_FILE:dc24h>")
     set_tests_properties(beta.04.stage1 PROPERTIES TIMEOUT 15)
+    set_tests_properties(public.stage4.boundary PROPERTIES TIMEOUT 15)
     set_tests_properties(beta.04.stage4.perf.command PROPERTIES TIMEOUT 15)
     set_tests_properties(beta.04.stage4.recovery PROPERTIES TIMEOUT 15)
     set_tests_properties(beta.04.stage4.release PROPERTIES TIMEOUT 15)
