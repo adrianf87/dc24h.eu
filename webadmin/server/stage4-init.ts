@@ -13,18 +13,23 @@ import { stage4Migrations } from "./stage4-store.ts";
 
 const install = "/opt/dc24h";
 const readOnlyTables = ["dc24h_schema_migrations"];
-const webTables = ["stage4_challenges", "stage4_registrations", "stage4_attempts", "stage4_sessions"];
-const schemaTables = [...webTables, "stage4_emails", "stage4_audit", "stage4_recovery"];
+const webTables = ["dc24h_challenges", "dc24h_registrations", "dc24h_attempts", "dc24h_sessions"];
+const schemaTables = [...webTables, "dc24h_emails", "dc24h_audit", "dc24h_recovery"];
+// The native hub already owns dc24h_schema_migrations: keep the WebAdmin catalog separate.
+const legacyLedger = "stage4_schema_migrations";
+const webLedger = "dc24h_webadmin_schema_migrations";
+const legacyTable = (name: string) => name === webLedger ? legacyLedger :
+  schemaTables.includes(name) ? name.replace(/^dc24h_/, "stage4_") : null;
 const routines = ["stage4_confirm_registration", "stage4_confirm_owner"];
 const columns = {
-  stage4_emails: "account_id,email,initial_owner,verified_at",
-  stage4_challenges: "ticket,kind,account_id,revision,code_mac,created_at,expires_at,attempts,delivered",
-  stage4_registrations: "ticket,username,email,verifier",
-  stage4_attempts: "bucket,expires_at,hits",
-  stage4_sessions: "token,account_id,revision,issued_at,seen_at,expires_at",
-  stage4_audit: "id,at_time,account_id,event",
-  stage4_recovery: "id,account_id,opened_at,closed_at,result",
-  stage4_schema_migrations: "version,checksum,applied_at",
+  dc24h_emails: "account_id,email,initial_owner,verified_at",
+  dc24h_challenges: "ticket,kind,account_id,revision,code_mac,created_at,expires_at,attempts,delivered",
+  dc24h_registrations: "ticket,username,email,verifier",
+  dc24h_attempts: "bucket,expires_at,hits",
+  dc24h_sessions: "token,account_id,revision,issued_at,seen_at,expires_at",
+  dc24h_audit: "id,at_time,account_id,event",
+  dc24h_recovery: "id,account_id,opened_at,closed_at,result",
+  dc24h_webadmin_schema_migrations: "version,checksum,applied_at",
 };
 const safeToken = () => randomBytes(32).toString("hex");
 const binary = (name: string) => join(install, "bin", name);
@@ -114,10 +119,15 @@ async function account(db: Connection, database: string, user: string, password:
     const qualified = escaped(database) + "." + escaped(target.replace(/^PROCEDURE /, ""));
     return [(isRoutine ? "PROCEDURE " : "") + qualified, privileges.split(", ")];
   }));
+  const legacy = new Map(grants.flatMap(({ target, privileges }) => {
+    const old = legacyTable(target);
+    return old ? [[escaped(database) + "." + escaped(old), privileges.split(", ") ] as const] : [];
+  }));
   const name = accountSQL(user);
   const users = await db.query("SELECT Host FROM mysql.user WHERE User=?", [user]) as { Host: string }[];
   if (users.some(row => row.Host !== "localhost")) throw Error("Stage IV SQL user has a nonlocal account");
   if (users.length === 0) await db.query("CREATE USER " + name + " IDENTIFIED BY ?", [password]);
+  const obsoleteGrants: { rights: string; target: string }[] = [];
   for (const row of await db.query("SHOW GRANTS FOR " + name) as Record<string, string>[]) {
     const grant = Object.values(row)[0] ?? "";
     if (/\bWITH GRANT OPTION\b|\bWITH ADMIN OPTION\b/i.test(grant))
@@ -125,11 +135,20 @@ async function account(db: Connection, database: string, user: string, password:
     if (grant.startsWith("GRANT USAGE ON *.* TO ")) continue;
     const match = /^GRANT (.+) ON (.+) TO /.exec(grant);
     const expected = match && allowed.get(match[2]!);
-    if (!match || !expected || !match[1]!.split(", ").every(right => expected.includes(right)))
+    const legacyRights = match && legacy.get(match[2]!);
+    const rights = match?.[1]!.split(", ") ?? [];
+    if (!match || !(expected ?? legacyRights) ||
+        !rights.every(right => (expected ?? legacyRights)!.includes(right)))
       throw Error("Unexpected existing Stage IV SQL grant");
+    // MariaDB retains table-level grants under their old names after RENAME TABLE.
+    // Only remove the exact previously authorized grants for this service account.
+    if (!expected && legacyRights)
+      obsoleteGrants.push({ rights: match[1]!, target: match[2]! });
   }
   const check = await mariadb.createConnection({ socketPath, user, password, connectTimeout: 2000 });
   try { await check.ping(); } finally { await check.end(); }
+  for (const { rights, target } of obsoleteGrants)
+    await db.query("REVOKE " + rights + " ON " + target + " FROM " + name);
   for (const [target, rights] of allowed)
     await db.query("GRANT " + rights.join(", ") + " ON " + target + " TO " + name);
 }
@@ -152,12 +171,21 @@ async function verifyInstallation(db: Connection, id: string) {
 }
 
 async function migrate(db: Connection) {
-  await db.query("CREATE TABLE IF NOT EXISTS stage4_schema_migrations (" +
+  const ledgers = await db.query("SELECT TABLE_NAME name FROM information_schema.TABLES " +
+    "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN (?,?)", [legacyLedger, webLedger]) as { name: string }[];
+  if (ledgers.length > 1) throw Error("Conflicting Stage IV migration catalogs");
+  let ledger = ledgers[0]?.name ?? legacyLedger;
+  if (!ledgers.length) await db.query("CREATE TABLE " + legacyLedger + " (" +
     "version INT NOT NULL PRIMARY KEY, checksum CHAR(64) CHARACTER SET ascii NOT NULL," +
     "applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB");
-  const applied = await db.query("SELECT version, checksum FROM stage4_schema_migrations ORDER BY version") as
+  const applied = await db.query("SELECT version, checksum FROM " + ledger + " ORDER BY version") as
     { version: number; checksum: string }[];
   if (applied.some((row, index) => row.version !== index + 1) || applied.length > stage4Migrations.length)
+    throw Error("Unexpected Stage IV migration catalog");
+  // If a crash occurred after the atomic rename but before recording migration 4,
+  // replay only the idempotent stored-procedure updates after checking all 8 tables.
+  if ((ledger === webLedger && applied.length < 3) ||
+      (ledger === legacyLedger && applied.length > 3))
     throw Error("Unexpected Stage IV migration catalog");
   for (const [index, file] of stage4Migrations.entries()) {
     const sql = readFileSync(join(install, "database/stage4", file), "utf8");
@@ -167,15 +195,26 @@ async function migrate(db: Connection) {
       if (previous.checksum !== checksum) throw Error("Stage IV migration checksum mismatch");
       continue;
     }
-    for (const statement of sql.split("\n@@\n")) await db.query(statement);
-    await db.query("INSERT INTO stage4_schema_migrations(version,checksum) VALUES (?,?)", [index + 1, checksum]);
+    const statements = sql.split("\n@@\n");
+    if (index === 3 && ledger === webLedger) {
+      const names = await db.query("SELECT TABLE_NAME name FROM information_schema.TABLES " +
+        "WHERE TABLE_SCHEMA=DATABASE()") as { name: string }[];
+      if (![...schemaTables, webLedger].every(name => names.some(row => row.name === name)) ||
+          names.some(row => row.name.startsWith("stage4_")))
+        throw Error("Incomplete Stage IV table rename");
+      statements.shift();
+    }
+    for (const statement of statements) await db.query(statement);
+    if (index === 3) ledger = webLedger;
+    await db.query("INSERT INTO " + ledger + "(version,checksum) VALUES (?,?)", [index + 1, checksum]);
   }
   const tables = await db.query("SELECT TABLE_NAME name, ENGINE engine FROM information_schema.TABLES " +
-    "WHERE TABLE_SCHEMA=DATABASE() AND LEFT(TABLE_NAME,7)='stage4_'") as { name: string; engine: string }[];
-  if (![...schemaTables, "stage4_schema_migrations"].every(name =>
-    tables.some(row => row.name === name && row.engine === "InnoDB"))) throw Error("Incomplete Stage IV tables");
+    "WHERE TABLE_SCHEMA=DATABASE()") as { name: string; engine: string }[];
+  if (![...schemaTables, webLedger].every(name =>
+    tables.some(row => row.name === name && row.engine === "InnoDB")) ||
+      tables.some(row => row.name.startsWith("stage4_"))) throw Error("Incomplete Stage IV tables");
   const shapes = await db.query("SELECT TABLE_NAME name, GROUP_CONCAT(COLUMN_NAME ORDER BY ORDINAL_POSITION) columns " +
-    "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND LEFT(TABLE_NAME,7)='stage4_' GROUP BY TABLE_NAME") as
+    "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() GROUP BY TABLE_NAME") as
     { name: string; columns: string }[];
   if (!Object.entries(columns).every(([name, fields]) => shapes.some(row => row.name === name && row.columns === fields)))
     throw Error("Stage IV table layout does not match its catalog");
@@ -247,7 +286,7 @@ async function main() {
       await migrate(db);
       phase = "Administrator bootstrap";
       const existing = await db.query("SELECT a.role, a.name, e.initial_owner, e.email, e.verified_at, " +
-        "c.account_id credential FROM dc24h_accounts a LEFT JOIN stage4_emails e ON e.account_id=a.id " +
+        "c.account_id credential FROM dc24h_accounts a LEFT JOIN dc24h_emails e ON e.account_id=a.id " +
         "LEFT JOIN dc24h_account_credentials c ON c.account_id=a.id " +
         "WHERE LOWER(CONVERT(a.name USING utf8mb4))='administrator' OR a.role='owner'") as
         { role: Buffer; name: Buffer; initial_owner: number; email: string; credential: bigint; verified_at: bigint | null }[];
@@ -276,8 +315,8 @@ async function main() {
       phase = "least-privilege SQL grants";
       await account(db, name, config.MARIADB_APP_USERNAME, config.MARIADB_APP_PASSWORD, [
         ...webTables.map(tableName => table(tableName, "SELECT, INSERT, UPDATE, DELETE")),
-        table("dc24h_accounts", "SELECT"), table("stage4_emails", "SELECT"),
-        table("stage4_audit", "INSERT"), table("stage4_schema_migrations", "SELECT"),
+        table("dc24h_accounts", "SELECT"), table("dc24h_emails", "SELECT"),
+        table("dc24h_audit", "INSERT"), table("dc24h_webadmin_schema_migrations", "SELECT"),
         ...routines.map(routine),
       ], socketPath);
       const authUser = config.MARIADB_APP_USERNAME + "_auth";
@@ -286,7 +325,7 @@ async function main() {
         table("dc24h_accounts", "SELECT, INSERT, UPDATE"), table("dc24h_account_credentials", "SELECT, INSERT, UPDATE"),
         table("dc24h_account_adc_credentials", "SELECT, DELETE"), table("dc24h_audit_events", "SELECT, INSERT"),
         table("dc24h_bans", "SELECT, INSERT, UPDATE"),
-        table("stage4_emails", "SELECT"), table("stage4_sessions", "SELECT"),
+        table("dc24h_emails", "SELECT"), table("dc24h_sessions", "SELECT"),
       ], socketPath);
       if (config.fromInstaller) {
         await account(db, name, config.MARIADB_HUB_USERNAME, config.MARIADB_HUB_PASSWORD,

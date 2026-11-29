@@ -1,6 +1,6 @@
 # dc24h.eu technical documentation
 
-**Current dc24h.eu code:** 0.9.20-rc.1+build.3 (dc24h.eu RC.1 Build 3), derived from the [High Starter RC1](https://github.com/adrianf87/dc24h.eu-high-starter/releases/tag/v0.9.20-rc.1) baseline and [Twilight development work](https://github.com/adrianf87/dc24h.eu-twilight/issues/1). This label denotes testing only. Release and production activation require Owner approval.
+**Current dc24h.eu code:** 0.9.20-rc.1+build.5 (dc24h.eu RC.1 Build 5), derived from the [High Starter RC1](https://github.com/adrianf87/dc24h.eu-high-starter/releases/tag/v0.9.20-rc.1) baseline and [Twilight development work](https://github.com/adrianf87/dc24h.eu-twilight/issues/1). This label denotes testing only. Release and production activation require Owner approval.
 
 [Installation EN](us/INSTALLATION.md) · [PL](pl/INSTALLATION.md) · [Migration and rollback EN](us/REBRAND_MIGRATION.md) · [PL](pl/REBRAND_MIGRATION.md) · [GitHub Actions](https://github.com/adrianf87/dc24h.eu/actions).
 

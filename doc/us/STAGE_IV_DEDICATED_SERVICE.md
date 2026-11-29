@@ -19,6 +19,18 @@ session management, password changes and a staff-only account-service status.
 
 ## Install or upgrade the reviewed checkout
 
+**Schema migration 4 (table prefixes):** Stage IV application tables now use
+`dc24h_emails`, `dc24h_challenges`, `dc24h_registrations`, `dc24h_attempts`,
+`dc24h_sessions`, `dc24h_audit` and `dc24h_recovery`. The separate Stage IV
+migration ledger is `dc24h_webadmin_schema_migrations` because the hub already
+uses `dc24h_schema_migrations`. The initializer renames the existing tables in
+one atomic MariaDB statement, preserves their records and foreign keys, updates
+both registration/Owner procedures, and refreshes narrowly scoped SQL grants.
+The original three migration files and their recorded checksums stay unchanged.
+Stop all Stage IV SQL writers and take a matched backup before running the new
+initializer. Do not start an older Stage IV binary against the renamed schema;
+rollback requires restoring the matching pre-upgrade SQL and private-state backup.
+
 Use a verified Node 24 LTS distribution at `/opt/node24-release`. For an
 upgrade, first take the matched backup described below, record the enabled
 sites and units, and stop the Stage IV entry point, bridge, and auth units in
@@ -188,7 +200,7 @@ or an audited ownership transfer is completed through the existing C++
 maintenance tooling. Use the operator's backup process or recover the mailbox
 first. The public panel offers no email-only recovery path. After restoring a
 matched backup and checking migrations, invalidate restored capabilities by
-clearing `stage4_sessions` and `stage4_challenges` before enabling ingress.
+clearing `dc24h_sessions` and `dc24h_challenges` before enabling ingress.
 The latter also clears pending registration reservations.
 
 To withdraw the Stage IV release, disable only its vhost and units:

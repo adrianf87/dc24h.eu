@@ -437,8 +437,8 @@ Stage4Actor stage4_actor(const database::Options& options, std::string_view dige
     if (digest.size() != 64 || digest.find_first_not_of("0123456789abcdef") != std::string_view::npos) { bad(); }
     database::Connection connection(options);
     const auto result = connection.query(
-        "SELECT a.id,a.revision,a.role,s.issued_at FROM stage4_sessions s JOIN dc24h_accounts a ON a.id=s.account_id "
-        "JOIN stage4_emails e ON e.account_id=a.id WHERE s.token=UNHEX(?) AND a.status='active' "
+        "SELECT a.id,a.revision,a.role,s.issued_at FROM dc24h_sessions s JOIN dc24h_accounts a ON a.id=s.account_id "
+        "JOIN dc24h_emails e ON e.account_id=a.id WHERE s.token=UNHEX(?) AND a.status='active' "
         "AND a.revision=s.revision AND e.verified_at IS NOT NULL AND s.seen_at<=? AND s.seen_at>? AND s.expires_at>?",
         {std::string(digest), now, now - 120000, now}, {1,4,32,160});
     if (result.rows.empty()) { throw HttpError{401,"unauthorized"}; }
@@ -796,7 +796,7 @@ AccountHandler stage4_account_handler(database::Options options) {
                     ",\"owners\":" + count("SELECT COUNT(*) FROM dc24h_accounts WHERE role='owner'") +
                     ",\"administrators\":" + count("SELECT COUNT(*) FROM dc24h_accounts WHERE role='administrator'") +
                     ",\"registered\":" + count("SELECT COUNT(*) FROM dc24h_accounts WHERE role='registered'") +
-                    "},\"verified_emails\":" + count("SELECT COUNT(*) FROM stage4_emails WHERE verified_at IS NOT NULL") + "}");
+                    "},\"verified_emails\":" + count("SELECT COUNT(*) FROM dc24h_emails WHERE verified_at IS NOT NULL") + "}");
             } catch (...) { return response(503, "{\"error\":\"identity_summary_unavailable\"}"); }
         }
         if (request.method != "POST" || request.target != "/api/v1/admin/access") {
@@ -838,7 +838,7 @@ AccountHandler stage4_account_handler(database::Options options) {
             const auto account = repository.find_by_name(*name);
             const bool pending_owner = account && name->text() == "Administrator" &&
                 account->account.role() == Role::owner && account->account.status() == Status::disabled &&
-                connection.scalar("SELECT COUNT(*) FROM stage4_emails WHERE account_id=? "
+                connection.scalar("SELECT COUNT(*) FROM dc24h_emails WHERE account_id=? "
                     "AND initial_owner=1 AND verified_at IS NULL",
                     {std::to_string(account->account.id().value())}) == "1";
             if (!account || (account->account.status() != Status::active && !pending_owner)) {
