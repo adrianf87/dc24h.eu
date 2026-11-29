@@ -103,14 +103,6 @@ constexpr Decl cases[] = {
     {"adc_login_process_tests", "test_absolute_login_deadline_ignores_keepalives"},
     {"adc_login_process_tests", "test_slow_reader_cannot_starve_other_login_or_shutdown"},
     {"adc_login_process_tests", "test_beta06_slow_reader_releases_budget_and_healthy_peers_remain_fair"},
-    {"adc_msg_process_tests", "test_valid_frames_and_syntax_recovery"},
-    {"adc_msg_process_tests", "test_invalid_flags_source_and_readiness"},
-    {"adc_process_tests", "test_fragmented_and_coalesced_frames"},
-    {"adc_process_tests", "test_invalid_frames_are_ignored_and_stream_recovers"},
-    {"adc_process_tests", "test_base_argument_syntax_and_extension_recovery"},
-    {"adc_process_tests", "test_independent_client_buffers_and_partial_eof"},
-    {"adc_process_tests", "test_oversize_input_resynchronizes_without_affecting_other_clients"},
-    {"adc_process_tests", "test_sensitive_parameters_never_enter_logs"},
     {"adc_rcm_process_tests", "test_reverse_routing_and_ctm_response"},
     {"adc_res_process_tests", "test_validation_recovery_and_privacy"},
     {"adc_sch_process_tests", "test_beta08_search_reply_to_peer_connection_survives_bad_active_mode"},
@@ -173,7 +165,7 @@ constexpr Decl cases[] = {
     {"beta06_authenticated_api_process_tests", "run"},
     {"beta07_dpkg_process_tests", "run"},
 };
-static_assert(std::size(cases) == 145);
+static_assert(std::size(cases) == 137);
 
 struct Temp {
     fs::path path;

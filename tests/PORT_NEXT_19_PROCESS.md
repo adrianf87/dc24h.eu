@@ -2,22 +2,23 @@
 
 Branch: `refactor/port-next-100-python-tests-to-cpp`.
 
-The test entry point and assertion evaluation are implemented in
-`native_process_assertion_tests.cpp`. For security-sensitive process and
-integration coverage, the real hub/SQL/Apache/TLS process setup and teardown
-remain in Python under `native_process_fixtures/*_fixture.py` and are run by
-`native_process_fixture_bridge.py`. This is **not** a pure-C++ rewrite of the
-process orchestration. The native executable checks the observations collected
-by the fixtures and rejects failed assertions, incomplete cases and unexpected
-fixture errors.
+Most earlier scenarios still use `native_process_assertion_tests.cpp` with
+Python process orchestration under `native_process_fixtures/*_fixture.py`.
+The six `adc_process_tests.py` scenarios have since been rewritten to use the
+real C++ TCP fixture in `native_hub_fixture.hpp` and are registered directly
+through `native_adc_process_tests.cpp`; their Python scenario file was removed.
+The two `adc_msg_process_tests.py` scenarios now also run as native C++
+through `native_adc_msg_process_tests.cpp`, including verified TLS connections.
+The other suites remain hybrid and require a full native rewrite before their
+Python scenario files can be removed.
 
 | Old Python suite | Native C++ cases |
 | --- | ---: |
 | `account_webadmin_process_tests.py` | 1 |
 | `adc_ctm_process_tests.py` | 1 |
 | `adc_login_process_tests.py` | 9 |
-| `adc_msg_process_tests.py` | 2 |
-| `adc_process_tests.py` | 6 |
+| `adc_msg_process_tests.py` | 2 (standalone C++ TCP/ADCS integration) |
+| `adc_process_tests.py` | 6 (standalone C++ TCP integration) |
 | `adc_rcm_process_tests.py` | 1 |
 | `adc_res_process_tests.py` | 1 |
 | `adc_sch_process_tests.py` | 2 |
@@ -35,6 +36,8 @@ fixture errors.
 | **Total** | **80** |
 
 The existing CTest names, integration isolation and timeouts are retained.
+The registry now has 72 bridged cases from this set, six native TCP cases and
+two native TCP/ADCS MSG cases.
 The two MariaDB-backed exercises use the existing database supervisor for the
 SQL callback, and then verify their trace with the same native executable.
 The two beta CI-only end-to-end exercises can be invoked through the native

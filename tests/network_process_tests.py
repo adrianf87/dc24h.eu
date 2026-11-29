@@ -14,6 +14,16 @@ from concurrent.futures import ThreadPoolExecutor
 
 BINARY = os.path.abspath(sys.argv.pop(1))
 READY = re.compile(rb"Network listening on (\[[^\]]+\]|[^ :]+):([0-9]+)")
+ADC_COUNTERS = re.compile(
+    rb"ADC stopped; frames=(\d+) unknown_commands=(\d+) invalid_frames=(\d+) keepalives=(\d+)"
+)
+
+
+def counters(case, hub):
+    """Read-only parser shared by still-Python network integration suites."""
+    match = ADC_COUNTERS.search(hub.log)
+    case.assertIsNotNone(match, hub.log.decode(errors="replace"))
+    return tuple(map(int, match.groups()))
 
 
 def drain_until_eof(peer):
