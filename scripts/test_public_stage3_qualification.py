@@ -278,12 +278,15 @@ class NativeEvidenceTests(unittest.TestCase):
             self.skipTest("Worktree is intentionally dirty before PR commit")
         with tempfile.TemporaryDirectory() as work:
             output = Path(work) / "bundle"
+            # Exercise CI-style non-local provenance even when run on a laptop.
+            run_id, attempt = "424242", "7"
+            env = {**os.environ, "GITHUB_RUN_ID": run_id, "GITHUB_RUN_ATTEMPT": attempt}
             result = self.native("run", "sandbox", "--sha", self.sha, "--image", "local",
-                                 "--sudo-result", "unavailable", "--output", str(output))
+                                 "--sudo-result", "unavailable", "--output", str(output), env=env)
             self.assertEqual(result.returncode, 1, result.stderr)
             rows = json.loads((output / "results.json").read_text())["results"]
             self.assertEqual([row["result"] for row in rows], ["BLOCKED", "BLOCKED"])
-            verify = ("verify", "sandbox", "local", self.sha, "local", "local", str(output))
+            verify = ("verify", "sandbox", "local", self.sha, run_id, attempt, str(output))
             self.assertEqual(self.native(*verify).returncode, 0)
             (output / "summary.log").write_text("substituted\n")
             self.assertEqual(self.native(*verify).returncode, 2)

@@ -141,8 +141,17 @@ void offline(Suite& suite, const Args& args, const fs::path& private_work) {
                " configured tests; timestamps bracket the CTest invocation";
     });
     suite.check("policy.regressions", [] {
-        passed(execute({"python3", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_public_stage3*.py"}, 100),
-               "Stage III protocol/workflow/evidence regressions failed");
+        Process regressions = execute({"python3", "-m", "unittest", "discover", "-s", "scripts",
+                                       "-p", "test_public_stage3*.py"}, 100);
+        if (regressions.status) {
+            // Test names are source-controlled identifiers; raw traceback,
+            // paths, terminal output and private values never enter evidence.
+            std::smatch failure;
+            if (std::regex_search(regressions.output, failure,
+                                  std::regex(R"((?:FAIL|ERROR): (test_[A-Za-z0-9_]{1,80}) \()")))
+                throw Mismatch("Stage III regression failed: " + failure[1].str());
+            throw Mismatch("Stage III protocol/workflow/evidence regressions failed");
+        }
         return "";
     });
 }
