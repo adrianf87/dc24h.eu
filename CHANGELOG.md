@@ -1,5 +1,12 @@
 # Changelog
 
+## dc24h.eu RC.1 Build 5 — 2026-11-29 (source candidate; no production activation)
+
+- Align the active C++ version, WebAdmin version, US/PL documentation, service examples and test fixtures at `0.9.20-rc.1+build.5` / `RC.1 Build 5`.
+- Include the `refactor/dc24h-sql-table-prefix` change: Stage IV MariaDB tables use the `dc24h_` prefix. A separate `dc24h_webadmin_schema_migrations` ledger avoids colliding with the hub's existing `dc24h_schema_migrations`. Migration 4 preserves the original three migration checksums, renames existing tables, refreshes stored procedures and maintains scoped database grants.
+- A database rename requires a matched SQL/private-state backup, a stopped Stage IV writer maintenance window and coordinated C++/WebAdmin deployment. Source integration is **not** an instruction to run this migration, deploy services, create a release tag or approve production.
+- GitHub-hosted CI and isolated MariaDB upgrade verification remain independent release evidence; an unobserved CI result is not counted as PASS.
+
 ## Unreleased — dc24h.eu rename
 
 - Use dc24h.eu in the hub and WebAdmin, and dc24h for binaries and services. The package manifest and lockfile use `dc24h-webadmin`.
