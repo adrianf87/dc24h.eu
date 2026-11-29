@@ -347,8 +347,11 @@ if(BUILD_TESTING)
     set_target_properties(native_process_assertion_tests PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(native_process_assertion_tests PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME tests.native.process.assertions COMMAND native_process_assertion_tests --self-test)
-    add_test(NAME beta09.systemd.native.service COMMAND native_process_assertion_tests
-        "${CMAKE_CURRENT_SOURCE_DIR}" beta09_systemd_cpp_service_tests)
+    add_executable(native_beta09_systemd_tests tests/native_beta09_systemd_tests.cpp)
+    target_compile_features(native_beta09_systemd_tests PRIVATE cxx_std_20)
+    target_compile_options(native_beta09_systemd_tests PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME beta09.systemd.native.service COMMAND native_beta09_systemd_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}")
     # 200 migrated C++20 cases over synthetic offline validation fixtures.
     # Python is retained only as a fixture adapter for production Python APIs.
     add_executable(native_policy_extended_tests tests/native_policy_extended_tests.cpp)

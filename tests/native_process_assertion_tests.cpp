@@ -44,7 +44,6 @@ constexpr Decl cases[] = {
     {"adc_close_process_tests", "test_beta06_bounded_drain_and_reconnect_across_three_lifetimes"},
     {"adc_close_process_tests", "test_blocked_output_cannot_extend_terminal_deadline"},
     {"adc_close_process_tests", "test_idle_off_preserves_stalled_output_and_terminal_deadlines"},
-    {"beta09_systemd_cpp_service_tests", "test_effective_unprivileged_unix_only_service_is_required"},
     {"chat_configuration_process_tests", "test_public_private_action_switches_and_no_welcome"},
     {"chat_configuration_process_tests", "test_decoded_text_limit_custom_welcome_and_recovery"},
     {"chat_configuration_process_tests", "test_full_size_welcome_is_escaped_and_delivered"},
@@ -174,7 +173,7 @@ constexpr Decl cases[] = {
     {"beta06_authenticated_api_process_tests", "run"},
     {"beta07_dpkg_process_tests", "run"},
 };
-static_assert(std::size(cases) == 146);
+static_assert(std::size(cases) == 145);
 
 struct Temp {
     fs::path path;

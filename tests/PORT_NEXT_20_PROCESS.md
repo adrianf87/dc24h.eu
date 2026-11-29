@@ -2,18 +2,19 @@
 
 Branch: `refactor/port-next-100-python-tests-to-cpp`. No pull request.
 
-The original Python test modules are retained under
+Except for the systemd evidence test (now fully replaced with
+`native_beta09_systemd_tests.cpp`), the original Python scenarios remain under
 `native_process_fixtures/*_fixture.py` to orchestrate disposable processes,
 socket interactions, MariaDB, TLS and service scaffolding. Their unittest
 assertions are collected by `native_process_fixture_bridge.py` and checked by
-the C++20 executable `native_process_assertion_tests.cpp`. This is a hybrid
-assertion migration, **not a standalone C++ rewrite of the infrastructure**.
+the C++20 executable `native_process_assertion_tests.cpp`. Those remaining
+process suites are **not yet standalone C++ rewrites**.
 
 | Migrated source suite | C++ cases |
 | --- | ---: |
 | `adc_authentication_process_tests.py` | 13 |
 | `adc_close_process_tests.py` | 4 |
-| `beta09_systemd_cpp_service_tests.py` | 1 |
+| `beta09_systemd_cpp_service_tests.py` | 1 (standalone C++ runner, 9 native checks) |
 | `chat_configuration_process_tests.py` | 3 |
 | `chat_logging_process_tests.py` | 3 |
 | `chat_process_tests.py` | 1 |
@@ -33,8 +34,9 @@ assertion migration, **not a standalone C++ rewrite of the infrastructure**.
 | `presence_flood_process_tests.py` | 1 |
 | **Additional cases** | **66** |
 
-Including the 80 native process cases from `PORT_NEXT_19_PROCESS.md`, the
-native runner now registers **146 cases across 39 suites**.
+Including the 80 bridged cases from `PORT_NEXT_19_PROCESS.md`, the shared
+native runner registers **145 bridged cases**. The 146th historical case is now
+implemented as nine independent checks in the standalone systemd C++ test.
 
 The ADC authentication suite still runs under the disposable database
 supervisor, now by invoking the C++ binary. The account-management path
@@ -52,7 +54,9 @@ timeouts; the systemd evidence test now additionally has its own CTest entry.
 g++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror \
   tests/native_process_assertion_tests.cpp -o /tmp/dc24h-native-process
 /tmp/dc24h-native-process --self-test
-/tmp/dc24h-native-process "$PWD" beta09_systemd_cpp_service_tests
+g++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror \
+  tests/native_beta09_systemd_tests.cpp -o /tmp/dc24h-native-beta09
+/tmp/dc24h-native-beta09 "$PWD"
 python3 -m compileall -q tests/native_process_fixture_bridge.py tests/native_process_fixtures
 python3 tests/project_checks.py
 ```
