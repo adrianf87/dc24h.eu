@@ -107,10 +107,6 @@ constexpr Decl cases[] = {
     {"adc_res_process_tests", "test_validation_recovery_and_privacy"},
     {"adc_sch_process_tests", "test_beta08_search_reply_to_peer_connection_survives_bad_active_mode"},
     {"adc_sch_process_tests", "test_fields_limits_ignored_queries_recovery_and_source_priority"},
-    {"adc_status_process_tests", "test_rejections_self_quit_and_foreign_quit_forgery"},
-    {"adc_status_process_tests", "test_peer_success_recoverable_fatal_and_reconnect"},
-    {"adc_status_process_tests", "test_direct_echo_broadcast_feature_statuses_keep_hub_sessions"},
-    {"adc_status_process_tests", "test_deadlines_and_quotas_notify_before_closing"},
     {"adcs_process_tests", "test_tls12_or_later_and_adc_parser"},
     {"adcs_process_tests", "test_reference_client_checks_dns_or_ip_san_by_requested_identity"},
     {"adcs_process_tests", "test_base_argument_syntax_recovers_inside_tls"},
@@ -165,7 +161,7 @@ constexpr Decl cases[] = {
     {"beta06_authenticated_api_process_tests", "run"},
     {"beta07_dpkg_process_tests", "run"},
 };
-static_assert(std::size(cases) == 137);
+static_assert(std::size(cases) == 133);
 
 struct Temp {
     fs::path path;

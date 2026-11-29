@@ -9,6 +9,8 @@ real C++ TCP fixture in `native_hub_fixture.hpp` and are registered directly
 through `native_adc_process_tests.cpp`; their Python scenario file was removed.
 The two `adc_msg_process_tests.py` scenarios now also run as native C++
 through `native_adc_msg_process_tests.cpp`, including verified TLS connections.
+The four `adc_status_process_tests.py` scenarios are fully native in
+`native_adc_status_process_tests.cpp`, including TCP/TLS status, quotas and timeout checks.
 The other suites remain hybrid and require a full native rewrite before their
 Python scenario files can be removed.
 
@@ -22,7 +24,7 @@ Python scenario files can be removed.
 | `adc_rcm_process_tests.py` | 1 |
 | `adc_res_process_tests.py` | 1 |
 | `adc_sch_process_tests.py` | 2 |
-| `adc_status_process_tests.py` | 4 |
+| `adc_status_process_tests.py` | 4 (standalone C++ TCP/ADCS integration) |
 | `adcs_process_tests.py` | 13 |
 | `adcs_reload_tests.py` | 1 |
 | `anti_flood_process_tests.py` | 2 |
@@ -36,8 +38,8 @@ Python scenario files can be removed.
 | **Total** | **80** |
 
 The existing CTest names, integration isolation and timeouts are retained.
-The registry now has 72 bridged cases from this set, six native TCP cases and
-two native TCP/ADCS MSG cases.
+The registry now has 68 bridged cases from this set, six native TCP cases,
+two native TCP/ADCS MSG cases and four native STA/QUI cases.
 The two MariaDB-backed exercises use the existing database supervisor for the
 SQL callback, and then verify their trace with the same native executable.
 The two beta CI-only end-to-end exercises can be invoked through the native

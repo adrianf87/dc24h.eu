@@ -84,12 +84,15 @@ class Hub {
     Directory directory_;
     std::unique_ptr<Process> process_;
 public:
-    explicit Hub(const std::string& binary) {
+    explicit Hub(const std::string& binary, std::string network_options = {},
+                 std::string security_options = {}) {
         create_credentials(directory_.path());
         const auto config = directory_.path() / "hub.ini";
         std::ofstream stream(config);
         stream << "[network]\nlisten=127.0.0.1:0\nadcs_listen=127.0.0.1:0\n"
-                  "[tls]\ncertificate=certificate.pem\nprivate_key=private.pem\n";
+               << network_options
+               << "[tls]\ncertificate=certificate.pem\nprivate_key=private.pem\n";
+        if (!security_options.empty()) stream << "[security]\n" << security_options;
         stream.close();
         require(stream.good(), "Could not create isolated ADC/TLS config");
         process_ = std::make_unique<Process>(binary,
@@ -151,6 +154,7 @@ public:
     Peer(const Peer&) = delete;
     Peer& operator=(const Peer&) = delete;
     void close() { socket_.close(); }
+    bool pending_empty() const { return pending_.empty(); }
     void write(std::string_view bytes) {
         if (!tls_) { socket_.send(bytes); return; }
         while (!bytes.empty()) {

@@ -5,7 +5,8 @@ Branch: `refactor/port-next-100-python-tests-to-cpp`. No pull request.
 Except for the systemd evidence test (now replaced with
 `native_beta09_systemd_tests.cpp`), six ADC parser scenarios (now in
 `native_adc_process_tests.cpp`) and two MSG transport scenarios (now in
-`native_adc_msg_process_tests.cpp`), the original Python scenarios remain under
+`native_adc_msg_process_tests.cpp`) and four STA/QUI scenarios (now in
+`native_adc_status_process_tests.cpp`), the original Python scenarios remain under
 `native_process_fixtures/*_fixture.py` to orchestrate disposable processes,
 socket interactions, MariaDB, TLS and service scaffolding. Their unittest
 assertions are collected by `native_process_fixture_bridge.py` and checked by
@@ -37,8 +38,8 @@ process suites are **not yet standalone C++ rewrites**.
 | **Additional cases** | **66** |
 
 Including the 80 historical cases from `PORT_NEXT_19_PROCESS.md`, there are
-**137 bridged cases** left in the shared runner. Six ADC parser cases use a
-standalone native TCP suite, two MSG cases use native TCP/ADCS, and the
+**133 bridged cases** left in the shared runner. Six ADC parser cases use a
+standalone native TCP suite, two MSG cases and four STA/QUI cases use native TCP/ADCS, and the
 historical systemd case is implemented as nine native assertions in its own
 C++ test.
 
