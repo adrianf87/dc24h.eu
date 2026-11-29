@@ -292,6 +292,9 @@ class NativeEvidenceTests(unittest.TestCase):
 class WorkflowTests(unittest.TestCase):
     def test_qualification_jobs_execute_native_stage3_on_approved_ubuntu(self):
         workflows = self.root if hasattr(self, "root") else Path(__file__).resolve().parent.parent
+        build_script = (workflows / "scripts/stage3/build.sh").read_text()
+        self.assertIn("-std=c++20", build_script)
+        self.assertNotIn("-std=c++17", build_script)
         for filename in ("debian13-stage3-full-qualification.yml", "public-stage3-qualification.yml"):
             contents = (workflows / ".github/workflows" / filename).read_text()
             self.assertIn("scripts/stage3/build.sh", contents)

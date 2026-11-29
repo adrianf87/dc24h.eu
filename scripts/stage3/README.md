@@ -1,7 +1,7 @@
 # Stage III native C++ qualification runner
 
 The four former Python modules in this directory (`run.py`, `evidence.py`,
-`fixtures.py`, `public_checks.py`) are replaced with native C++17 sources.
+`fixtures.py`, `public_checks.py`) are replaced with native C++20 sources.
 No Python entrypoint remains in `scripts/stage3`.
 
 From the repository root:
@@ -14,7 +14,7 @@ bash scripts/stage3/build.sh
   --run-id 123 --attempt 1 --input /tmp/stage3-bundles --output /tmp/stage3-report
 ```
 
-Dependencies: C++17 compiler, OpenSSL development libraries, libcrypto,
+Dependencies: C++20 compiler, OpenSSL development libraries, libcrypto,
 libgcrypt20 (runtime for native ADC identities), POSIX/Linux, and the external
 commands required by each qualification group (CMake, CTest, OpenSSL,
 systemd-analyze, packaged ncdc). The required JSON parser is vendored in
