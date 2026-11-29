@@ -1,5 +1,27 @@
 # Instalacja na Debian / Ubuntu
 
+## Interaktywny instalator ADCS i WebAdmin (Bash)
+
+Na nowym serwerze Debian lub Ubuntu z systemd uruchom instalator z wcześniej
+sprawdzonej kopii repozytorium:
+
+```sh
+sudo ./scripts/install_dc24h.sh
+```
+
+Instalator nie wymaga Pythona. Sprawdza dostępność Apache2, MariaDB,
+narzędzi kompilacji i bibliotek oraz pakietów `jq`, `socat` i `libc-bin`.
+Instalacja brakujących pakietów wymaga zatwierdzenia. Przed uruchomieniem
+produkcyjnym można wykonać niezależne od uprawnień roota testy:
+
+```sh
+bash tests/install_dc24h_bash_tests.sh
+```
+
+Wymagane są zweryfikowane Node.js 24 LTS, certyfikaty TLS i świeża instalacja
+systemowa. Instalator nie aktywuje usług automatycznie. Szczegóły przygotowania,
+ponawiania instalacji i aktywacji opisano w [instrukcji EN](../us/INSTALLATION.md).
+
 Zbuduj 0.9.20-rc.1+build.5 do lokalnych testów i uruchom hub na adresie loopback. Przy aktualizacji z Twilight lub zastanej instalacji systemd skorzystaj z [instrukcji migracji i wycofania](REBRAND_MIGRATION.md).
 
 **alpha-0.8.5 Ban Core:** [Trwałe blokady wejścia kont/CID/IP](BAN_CORE.md) dodają jawny schemat v8, dodawanie/cofanie z hasłem, egzekwowanie ze startu i wygaśnięcie. Admin Core ma dziesięć poleceń; users.ban/blocks.manage działają. Zastępuje wcześniejsze opisy v7/planowanych banów.

@@ -6,8 +6,18 @@ Run the installer from a reviewed checkout on a fresh Debian or Ubuntu systemd h
 Follow the [migration and rollback guide](REBRAND_MIGRATION.md) for existing installations.
 
 ```sh
-sudo ./scripts/install_dc24h.py
+sudo ./scripts/install_dc24h.sh
 ```
+
+The interactive installer is implemented in Bash (no Python interpreter is needed
+to run it). It checks for `apache2`, `mariadb-server`, `mariadb-client`,
+`build-essential`, `cmake`, `libssl-dev`, `libgcrypt20-dev`, `libutf8proc-dev`,
+`libmariadb-dev`, `msmtp`, `ca-certificates`, `openssl`, `iproute2`, `jq`, `socat`
+and `libc-bin`. Missing packages require interactive approval before APT runs.
+Run the non-privileged installer contract checks with
+`bash tests/install_dc24h_bash_tests.sh` before deploying. Full provisioning
+still requires a disposable Debian/Ubuntu systemd host and a verified Node.js 24
+distribution; the checks do not substitute for that qualification.
 
 - Prepare a verified Node.js 24 LTS distribution with npm. The default location is `/opt/node24-release`. See the [Stage IV operations guide](STAGE_IV_DEDICATED_SERVICE.md) for release verification.
 - Have a trusted TLS certificate and matching key for each selected domain. The same certificate files can serve both endpoints when they share a domain. Enter the server's local interface IPv4 when NAT forwards traffic from the public IPv4.
