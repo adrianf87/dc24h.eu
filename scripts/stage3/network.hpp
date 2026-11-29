@@ -1,6 +1,7 @@
 #pragma once
 
 #include "evidence.hpp"
+#include <openssl/err.h>
 #include <openssl/rand.h>
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
@@ -150,6 +151,19 @@ public:
         if (received <= 0) throw Mismatch("TLS client read ended");
         data.resize(size_t(received));
         return data;
+    }
+    bool closed() {
+        timeval timeout{3, 0};
+        setsockopt(fd_, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        char byte = 0;
+        int received = SSL_read(ssl_, &byte, 1);
+        if (received > 0) return false;
+        int error = SSL_get_error(ssl_, received);
+        // A test hub may close TCP without a TLS close_notify; Python's
+        // original SSLSocket fixture also treats that EOF as a close.
+        return error == SSL_ERROR_ZERO_RETURN || (error == SSL_ERROR_SYSCALL && received == 0) ||
+               (error == SSL_ERROR_SSL &&
+                ERR_GET_REASON(ERR_peek_last_error()) == SSL_R_UNEXPECTED_EOF_WHILE_READING);
     }
 private:
     SSL_CTX* ctx_ = nullptr;

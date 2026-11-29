@@ -466,8 +466,16 @@ void stability(Suite& suite, const std::string& binary, const fs::path& work) {
             net::Guest peer(net::LOOPBACK, hub.port(), "localhost", credentials.ca.string(), "StageIIIIdle", id);
             sid = peer.sid();
             auto start = std::chrono::steady_clock::now();
-            require(peer.read_line().rfind("ISTA 230 ", 0) == 0, "Server did not emit idle status");
-            require(peer.read_line().rfind("IQUI " + sid, 0) == 0, "Server did not emit idle quit");
+            // Login may leave valid server-info frames buffered. Match the
+            // terminal sequence instead of assuming it occupies the next two
+            // frames (as the former Python qualification fixture did).
+            peer.until([](const std::string& line) {
+                return line.rfind("ISTA 230 ", 0) == 0;
+            }, "server idle status");
+            peer.until([&](const std::string& line) {
+                return line.rfind("IQUI " + sid, 0) == 0;
+            }, "server idle quit");
+            require(peer.tls().closed(), "TLS connection remained open after idle quit");
             require(std::chrono::steady_clock::now() - start >= std::chrono::seconds(1) &&
                     std::chrono::steady_clock::now() - start <= std::chrono::seconds(5),
                     "Idle deadline outside fixture bound");
