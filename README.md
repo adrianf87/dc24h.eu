@@ -9,7 +9,7 @@ Direct Connect hub for the ADC and ADCS network protocols. ADCS runs ADC over TL
 - **Ubuntu targets** — 22.04 LTS, 24.04 LTS, and 26.04 LTS, with GitHub-hosted CI on each version. Debian 13 deployment history is documented separately.
 - **TLS operations** — Certbot and systemd for the approved Ubuntu deployment. [Operator guide (EN)](doc/us/TLS_AUTO_RENEWAL.md) · [PL](doc/pl/TLS_AUTO_RENEWAL.md)
 
-[Issue #36](https://github.com/adrianf87/dc24h.eu/issues/36) tracks the dc24h.eu rename. The [systemd and WebAdmin migration guide](doc/us/REBRAND_MIGRATION.md) · [PL](doc/pl/REBRAND_MIGRATION.md) covers service-name collisions, coordinated upgrade, and rollback. The [Twilight rebrand issue](https://github.com/adrianf87/dc24h.eu-twilight/issues/1) and its [Stage V records](doc/us/TWILIGHT_STAGE_V.md) document the earlier transition.
+[Issue #36](https://github.com/adrianf87/dc24h.eu/issues/36) tracks the dc24h.eu rename. The [systemd and WebAdmin migration guide](doc/us/REBRAND_MIGRATION.md) · [PL](doc/pl/REBRAND_MIGRATION.md) covers service-name collisions, coordinated upgrade, and rollback. The [Twilight rebrand issue](https://github.com/adrianf87/dc24h.eu-twilight/issues/1) and its [Stage V records](doc/us/DC24H_STAGE_V.md) document the earlier transition.
 
 [![dc24h.eu Check status on main](https://github.com/adrianf87/dc24h.eu/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/adrianf87/dc24h.eu/actions/workflows/build.yml)
 

@@ -392,7 +392,7 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/project_language_policy_tests.py")
     set_tests_properties(project.metadata.language_policy PROPERTIES TIMEOUT 15)
     add_test(NAME twilight.stage3.branding COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/twilight_stage3_branding_tests.py")
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc24h_stage3_branding_tests.py")
     set_tests_properties(twilight.stage3.branding PROPERTIES TIMEOUT 15)
     # 40 offline Python source-policy cases now run in this native C++20 test binary.
     add_executable(native_source_policy_tests tests/native_source_policy_tests.cpp)

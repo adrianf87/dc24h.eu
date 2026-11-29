@@ -11,7 +11,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import beta07_ci_deb as deb
 import beta06_previous_version_rollback as previous
-import twilight_stage4_migration_gate as gate
+import dc24h_stage4_migration_gate as gate
 
 
 SHA = "b" * 40
@@ -38,7 +38,7 @@ class TwilightMigrationGateTests(unittest.TestCase):
             environment = dict(os.environ)
             environment.pop("PYTHONPATH", None)
             result = subprocess.run([
-                sys.executable, "scripts/twilight_stage4_migration_gate.py",
+                sys.executable, "scripts/dc24h_stage4_migration_gate.py",
                 "--report", str(report), "--sha", SHA, "--os-image", IMAGE,
                 "--output", str(output)], cwd=project, env=environment,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)

@@ -1,6 +1,6 @@
 # dc24h.eu documentation
 
-**Current code:** 0.9.20-rc.1+build.5 (dc24h.eu RC.1 Build 5; testing only). See the [installation guide](INSTALLATION.md), [rebranding migration and rollback guide](REBRAND_MIGRATION.md), and [historical Twilight records](TWILIGHT_STAGE_V.md).
+**Current code:** 0.9.20-rc.1+build.5 (dc24h.eu RC.1 Build 5; testing only). See the [installation guide](INSTALLATION.md), [rebranding migration and rollback guide](REBRAND_MIGRATION.md), and [historical Twilight records](DC24H_STAGE_V.md).
 
 beta-0.8.x ten-work-unit branch review and hosted CI correction: all five stages and five Fix Passes are present, but the prior exact-head Ubuntu 26.04 real Chromium restore attempt hit the preserved login budget. The fixture now waits for the original private 60-second quota window rather than clearing state. Final-head green CI and separate Owner merge approval are still required. [CI repair review](BETA_0.8_CI_REPAIR.md) · [PL operator notes](../pl/BETA_0.8_CI_REPAIR.md).
 

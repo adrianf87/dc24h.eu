@@ -1,6 +1,6 @@
 # Dokumentacja dc24h.eu
 
-**Aktualny kod:** 0.9.20-rc.1+build.5 (dc24h.eu RC.1 Build 5; tylko do testów). Zobacz [instrukcję instalacji](INSTALLATION.md), [migrację i powrót do poprzedniej wersji](REBRAND_MIGRATION.md) oraz [historyczny raport Twilight](TWILIGHT_STAGE_V.md).
+**Aktualny kod:** 0.9.20-rc.1+build.5 (dc24h.eu RC.1 Build 5; tylko do testów). Zobacz [instrukcję instalacji](INSTALLATION.md), [migrację i powrót do poprzedniej wersji](REBRAND_MIGRATION.md) oraz [historyczny raport Twilight](DC24H_STAGE_V.md).
 
 beta-0.8.x — sprawdzenie 5 etapów i 5 Fix Passów: wszystkie zmiany są na gałęzi roboczej, ale Ubuntu 26.04 zgłosił HTTP 429 w teście passkey po odtworzeniu prywatnego limitu logowań. Poprawka CI czeka na wygaśnięcie prawdziwego okna limitera bez wyłączania zabezpieczeń. Odbiór wymaga zielonego CI na nowym SHA i osobnej decyzji Ownera. [Raport PL](BETA_0.8_CI_REPAIR.md) · [EN/US](../us/BETA_0.8_CI_REPAIR.md).
 

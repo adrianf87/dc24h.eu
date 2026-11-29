@@ -335,7 +335,7 @@ void beta04_documented_operator_boundaries() {
             "WebAuthn", "TOTP", "replay", "0700", "0600", "AUDIT_LOSS", "8 MiB"}, path);
 }
 
-// twilight_stage4_identity_tests.py — seven one-for-one test cases.
+// Former Stage IV identity source-policy suite — seven one-for-one test cases.
 void identity_cmake_output_files() {
     const auto cmake = read("CMakeLists.txt");
     for (const auto target : {"dc24h", "dc24h-owner", "dc24h-account-admin",

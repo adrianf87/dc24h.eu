@@ -240,6 +240,6 @@ def run(current, historical, checkout, current_admin, historical_admin):
 
 if __name__ == "__main__":
     if len(sys.argv) != 6:
-        raise SystemExit("Usage: twilight_stage4_migration_process_tests.py "
+        raise SystemExit("Usage: dc24h_stage4_migration_process_tests.py "
                          "CURRENT OLD OLD-CHECKOUT CURRENT-ADMIN OLD-ADMIN")
     run(*(Path(value).resolve(strict=True) for value in sys.argv[1:]))

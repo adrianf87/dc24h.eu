@@ -13,7 +13,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import beta09_artifact_evidence as gate
-import twilight_stage6_preflight as stage6
+import dc24h_stage6_preflight as stage6
 from beta08_github_evidence_tests import fixture as previous_fixture, SHA
 
 

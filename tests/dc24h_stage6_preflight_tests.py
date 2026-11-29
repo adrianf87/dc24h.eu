@@ -14,7 +14,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-import twilight_stage6_preflight as stage6
+import dc24h_stage6_preflight as stage6
 
 SHA = "a" * 40
 FILES = set(stage6.ACTIVE_DISPLAY) | {

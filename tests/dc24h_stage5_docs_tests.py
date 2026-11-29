@@ -25,7 +25,7 @@ CURRENT_HEADINGS = (
     "doc/README.md", "doc/pl/README.md", "doc/us/README.md", "webadmin/README.md",
 )
 MIGRATION_GUIDES = ("doc/us/REBRAND_MIGRATION.md", "doc/pl/REBRAND_MIGRATION.md")
-STAGE_V_DOCS = ("doc/pl/TWILIGHT_STAGE_V.md", "doc/us/TWILIGHT_STAGE_V.md")
+STAGE_V_DOCS = ("doc/pl/DC24H_STAGE_V.md", "doc/us/DC24H_STAGE_V.md")
 LEGACY_COMMAND = re.compile(r"(?:\./|\.\./)build/dc24h-twilight\b")
 
 

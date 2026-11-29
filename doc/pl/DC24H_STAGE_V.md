@@ -18,7 +18,7 @@
 - [Instalacja PL](INSTALLATION.md) / [EN](../us/INSTALLATION.md): klonowanie **Twilight**, katalog `dc24h.eu-twilight`, nowa binarka `./build/dc24h-twilight` i wyłącznie próbny listener `127.0.0.1`.
 - [Konfiguracja](CONFIGURATION.md), [API](API.md), [MariaDB](DATABASE_MIGRATIONS.md), [WebAdmin](WEBADMIN.md), [TLS](ADCS_TLS.md) i [indeks dokumentacji](../README.md) mają bieżące ścieżki tam, gdzie opisują obecny kod. Operacje migracji bazy nadal wymagają osobnego upoważnienia.
 - [GitHub Actions Twilight](https://github.com/adrianf87/dc24h.eu-twilight/actions) i [przewodnik CI PL](GITHUB_CI.md) / [EN](../us/GITHUB_CI.md): odnośniki do własnego repo; badge `main` **nie** oznacza zaakceptowania finalnego SHA PR.
-- [Etap IV — mapa nazw i rollback](TWILIGHT_STAGE_IV.md) / [EN](../us/TWILIGHT_STAGE_IV.md) oraz [Etap VI — pełna kwalifikacja](TWILIGHT_STAGE_VI.md) / [EN](../us/TWILIGHT_STAGE_VI.md).
+- [Etap IV — mapa nazw i rollback](DC24H_STAGE_IV.md) / [EN](../us/DC24H_STAGE_IV.md) oraz [Etap VI — pełna kwalifikacja](DC24H_STAGE_VI.md) / [EN](../us/DC24H_STAGE_VI.md).
 
 ## Wyjątki: czego nie wolno przepisywać w ramach dokumentacji
 

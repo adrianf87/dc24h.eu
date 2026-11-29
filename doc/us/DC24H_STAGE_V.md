@@ -18,7 +18,7 @@
 - [Installation EN](INSTALLATION.md) / [PL](../pl/INSTALLATION.md): clone **Twilight**, enter `dc24h.eu-twilight`, invoke `./build/dc24h-twilight` and bind only loopback `127.0.0.1`.
 - [Configuration](CONFIGURATION.md), [API](API.md), [database migrations](DATABASE_MIGRATIONS.md), [WebAdmin](WEBADMIN.md), [TLS](ADCS_TLS.md) and the [doc index](../README.md) reference current artifact names wherever they describe current code. Schema/data migration still requires separate authority.
 - [Twilight GitHub Actions](https://github.com/adrianf87/dc24h.eu-twilight/actions) and [CI guide EN](GITHUB_CI.md) / [PL](../pl/GITHUB_CI.md): no source-repository CI links as current evidence. A green `main` badge is **not** final-head acceptance of PR #9.
-- [Stage IV mapping and rollback EN](TWILIGHT_STAGE_IV.md) / [PL](../pl/TWILIGHT_STAGE_IV.md) and [Stage VI qualification EN](TWILIGHT_STAGE_VI.md) / [PL](../pl/TWILIGHT_STAGE_VI.md).
+- [Stage IV mapping and rollback EN](DC24H_STAGE_IV.md) / [PL](../pl/DC24H_STAGE_IV.md) and [Stage VI qualification EN](DC24H_STAGE_VI.md) / [PL](../pl/DC24H_STAGE_VI.md).
 
 ## Explicit exceptions: preserve the truth
 
