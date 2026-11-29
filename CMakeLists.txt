@@ -340,8 +340,11 @@ if(DC24H_REQUIRE_INTEGRATION_TESTS AND NOT BUILD_TESTING)
 endif()
 if(BUILD_TESTING)
     find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
-    add_test(NAME ci.junit.summary COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/ci_junit_summary_tests.py")
+    # Native black-box tests exercise the real Python CI tools with synthetic fixtures.
+    add_executable(native_ci_tool_tests tests/native_ci_tool_tests.cpp)
+    target_compile_features(native_ci_tool_tests PRIVATE cxx_std_20)
+    add_test(NAME ci.junit.summary COMMAND native_ci_tool_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" junit)
     set_tests_properties(ci.junit.summary PROPERTIES TIMEOUT 15)
     add_test(NAME beta.06.ci.provenance COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta06_ci_provenance_tests.py")
@@ -352,12 +355,15 @@ if(BUILD_TESTING)
     add_test(NAME beta.06.token.rotation COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta06_gateway_token_rotation_tests.py")
     set_tests_properties(beta.06.token.rotation PROPERTIES TIMEOUT 15)
-    add_test(NAME ci.timing.summary COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/ci_timing_summary_tests.py")
+    add_test(NAME ci.timing.summary COMMAND native_ci_tool_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" timing)
     set_tests_properties(ci.timing.summary PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.05.stage1.perf.gate COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage1_perf_gate_tests.py")
+    add_test(NAME beta.05.stage1.perf.gate COMMAND native_ci_tool_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" perf)
     set_tests_properties(beta.05.stage1.perf.gate PROPERTIES TIMEOUT 15)
+    add_test(NAME beta.07.codeql.sarif.gate COMMAND native_ci_tool_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" codeql)
+    set_tests_properties(beta.07.codeql.sarif.gate PROPERTIES TIMEOUT 15)
     add_test(NAME beta.05.stage4.endurance.gate COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_endurance_gate_tests.py")
     set_tests_properties(beta.05.stage4.endurance.gate PROPERTIES TIMEOUT 15)
