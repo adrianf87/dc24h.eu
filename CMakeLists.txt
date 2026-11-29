@@ -334,6 +334,10 @@ if(DC24H_INSTALL_WEBADMIN)
 endif()
 
 include(CTest)
+add_executable(beta06_auth_gate scripts/beta06_auth_gate.cpp)
+target_compile_features(beta06_auth_gate PRIVATE cxx_std_20)
+set_target_properties(beta06_auth_gate PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(beta06_auth_gate PRIVATE -Wall -Wextra -Wpedantic)
 option(DC24H_REQUIRE_INTEGRATION_TESTS "Fail configuration if integration-test tools are unavailable" OFF)
 if(DC24H_REQUIRE_INTEGRATION_TESTS AND NOT BUILD_TESTING)
     message(FATAL_ERROR "DC24H_REQUIRE_INTEGRATION_TESTS requires BUILD_TESTING=ON")
@@ -368,7 +372,9 @@ if(BUILD_TESTING)
     add_test(NAME beta.06.ci.provenance COMMAND native_validation_policy_tests
         "${CMAKE_CURRENT_SOURCE_DIR}" ci)
     set_tests_properties(beta.06.ci.provenance PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.06.auth.gate COMMAND native_policy_extended_tests
+    add_test(NAME beta.06.auth.gate COMMAND ${CMAKE_COMMAND} -E env
+        "DC24H_BETA06_AUTH_GATE=$<TARGET_FILE:beta06_auth_gate>"
+        $<TARGET_FILE:native_policy_extended_tests>
         "${CMAKE_CURRENT_SOURCE_DIR}" authentication_next)
     set_tests_properties(beta.06.auth.gate PROPERTIES TIMEOUT 15)
     add_test(NAME beta.06.token.rotation COMMAND native_policy_extended_tests
