@@ -719,7 +719,7 @@ void branding_dns_tls_passkey_identity() {
 
 void branding_shared_adc_fixtures() {
     for (const auto path : {"tests/adc_login_process_tests.py", "tests/private_chat_process_tests.py",
-                            "tests/message_routing_process_tests.py", "tests/user_session_process_tests.py",
+                            "tests/native_process_fixtures/message_routing_process_tests_fixture.py", "tests/user_session_process_tests.py",
                             "tests/user_list_process_tests.py"})
         has(read(path), "dc24h.eu.", path);
 }

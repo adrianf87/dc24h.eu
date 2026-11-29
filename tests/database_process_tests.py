@@ -360,9 +360,11 @@ def main():
                 import shutil
                 ncdc = shutil.which('ncdc')
                 require(ncdc is not None, 'ncdc is required for managed account integration')
-                result = subprocess.run([sys.executable, str(Path(__file__).with_name('adc_authentication_process_tests.py')),
-                    BINARY, str(path), str(keyfile), ncdc,
-                    'AuthenticationTests.test_real_ncdc_password_rejection_then_normal_adc_and_adcs'],
+                require(bool(NATIVE_PROCESS_RUNNER), 'Missing ADC native process assertion runner')
+                result = subprocess.run([NATIVE_PROCESS_RUNNER, str(Path(__file__).resolve().parents[1]),
+                    'adc_authentication_process_tests', '--only',
+                    'test_real_ncdc_password_rejection_then_normal_adc_and_adcs',
+                    BINARY, str(path), str(keyfile), ncdc],
                     capture_output=True, text=True, timeout=45)
                 require(result.returncode == 0, result.stderr)
                 no_secrets(result)
@@ -381,8 +383,10 @@ def main():
                 import shutil
                 ncdc = shutil.which('ncdc')
                 require(ncdc is not None, 'ncdc is required for ADC authentication integration')
-                result = subprocess.run([sys.executable, str(Path(__file__).with_name('adc_authentication_process_tests.py')),
-                                         BINARY, str(path), str(keyfile), ncdc], capture_output=True, text=True, timeout=90)
+                require(bool(NATIVE_PROCESS_RUNNER), 'Missing ADC native process assertion runner')
+                result = subprocess.run([NATIVE_PROCESS_RUNNER, str(Path(__file__).resolve().parents[1]),
+                                         'adc_authentication_process_tests', BINARY, str(path), str(keyfile), ncdc],
+                                        capture_output=True, text=True, timeout=90)
                 require(result.returncode == 0, result.stderr)
                 no_secrets(result)
             if PASSWORD_TEST:

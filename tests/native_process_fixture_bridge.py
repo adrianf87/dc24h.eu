@@ -92,6 +92,19 @@ def assert_equal(self, lhs, rhs, message=None):
         raise AssertionError("Native EQUAL assertion failed")
 
 
+def assert_count_equal(self, lhs, rhs, message=None):
+    """Record order-independent multisets, retaining duplicate multiplicity."""
+    from collections import Counter
+    left, right = list(lhs), list(rhs)
+    TRACE.emit("EQUAL", digest(sorted(map(digest, left))), digest(sorted(map(digest, right))))
+    try:
+        matched = Counter(left) == Counter(right)
+    except TypeError:
+        matched = sorted(map(digest, left)) == sorted(map(digest, right))
+    if not matched:
+        raise AssertionError("Native COUNT EQUAL assertion failed")
+
+
 def assert_not_equal(self, lhs, rhs, message=None):
     TRACE.emit("DIFFERENT", digest(lhs), digest(rhs))
     if lhs == rhs:
@@ -144,6 +157,10 @@ def assert_is(self, lhs, rhs, message=None):
 
 def assert_is_not_none(self, value, message=None):
     record_bool("assertIsNotNone", value is not None)
+
+
+def assert_is_none(self, value, message=None):
+    record_bool("assertIsNone", value is None)
 
 
 def assert_is_instance(self, value, expected, message=None):
@@ -202,6 +219,7 @@ def fail(self, message=""):
 def install_assertions():
     updates = {
         "assertEqual": assert_equal,
+        "assertCountEqual": assert_count_equal,
         "assertNotEqual": assert_not_equal,
         "assertTrue": assert_true,
         "assertFalse": assert_false,
@@ -213,6 +231,7 @@ def install_assertions():
         "assertLessEqual": assert_less_equal,
         "assertIs": assert_is,
         "assertIsNotNone": assert_is_not_none,
+        "assertIsNone": assert_is_none,
         "assertIsInstance": assert_is_instance,
         "assertRegex": assert_regex,
         "assertRaises": assert_raises,
@@ -262,10 +281,16 @@ def import_scenario(root, suite):
 
 def run_tests(mod):
     suite = unittest.TestSuite()
-    for item in mod.__dict__.values():
-        if (isinstance(item, type) and issubclass(item, unittest.TestCase)
-                and item.__module__ == mod.__name__):
-            suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(item))
+    selected = sys.argv[1:] if mod.__name__ == "adc_authentication_process_tests" else []
+    if selected:
+        if len(selected) != 1 or not selected[0].startswith("AuthenticationTests.test_"):
+            raise RuntimeError("Unexpected ADC authentication case selection")
+        suite.addTests(unittest.defaultTestLoader.loadTestsFromName(selected[0], module=mod))
+    else:
+        for item in mod.__dict__.values():
+            if (isinstance(item, type) and issubclass(item, unittest.TestCase)
+                    and item.__module__ == mod.__name__):
+                suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(item))
     if suite.countTestCases() == 0:
         raise RuntimeError(f"No runnable process scenarios in {mod.__name__}")
     result = RecordedResult()
@@ -275,7 +300,7 @@ def run_tests(mod):
 
 def main():
     global TRACE
-    if len(sys.argv) < 5:
+    if len(sys.argv) < 4:
         raise SystemExit("Usage: bridge ROOT SUITE OUTPUT [HUB/ARGS...]")
     root, suite, trace = Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3]
     extra = sys.argv[4:]

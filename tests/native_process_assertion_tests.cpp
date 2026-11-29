@@ -27,6 +27,72 @@ struct Decl {
 };
 // Every prior unittest method and each hosted one-shot exercise is retained.
 constexpr Decl cases[] = {
+    {"adc_authentication_process_tests", "test_raw_challenges_failures_and_guest_separation"},
+    {"adc_authentication_process_tests", "test_vip_operator_owner_logins_and_public_policy"},
+    {"adc_authentication_process_tests", "test_live_mute_public_private_scope_and_restore"},
+    {"adc_authentication_process_tests", "test_live_kick_private_command_notice_cleanup_and_fresh_login"},
+    {"adc_authentication_process_tests", "test_role_grants_guest_policy_and_global_switches"},
+    {"adc_authentication_process_tests", "test_attempt_limits_shared_ip_account_and_recovery"},
+    {"adc_authentication_process_tests", "test_attempt_limit_configuration_bounds"},
+    {"adc_authentication_process_tests", "test_authenticated_disconnect_requires_fresh_login"},
+    {"adc_authentication_process_tests", "test_beta08_revocation_is_enforced_after_controlled_hub_restart"},
+    {"adc_authentication_process_tests", "test_wrong_key_refuses_startup_and_config_aliases"},
+    {"adc_authentication_process_tests", "test_real_ncdc_kick_adc_and_adcs"},
+    {"adc_authentication_process_tests", "test_real_ncdc_mute_adc_and_adcs"},
+    {"adc_authentication_process_tests", "test_real_ncdc_password_rejection_then_normal_adc_and_adcs"},
+    {"adc_close_process_tests", "test_beta07_half_open_tls_admission_preserves_healthy_adc_and_bounded_drain"},
+    {"adc_close_process_tests", "test_beta06_bounded_drain_and_reconnect_across_three_lifetimes"},
+    {"adc_close_process_tests", "test_blocked_output_cannot_extend_terminal_deadline"},
+    {"adc_close_process_tests", "test_idle_off_preserves_stalled_output_and_terminal_deadlines"},
+    {"beta09_systemd_cpp_service_tests", "test_effective_unprivileged_unix_only_service_is_required"},
+    {"chat_configuration_process_tests", "test_public_private_action_switches_and_no_welcome"},
+    {"chat_configuration_process_tests", "test_decoded_text_limit_custom_welcome_and_recovery"},
+    {"chat_configuration_process_tests", "test_full_size_welcome_is_escaped_and_delivered"},
+    {"chat_logging_process_tests", "test_exact_counts_private_isolation_rejections_and_privacy"},
+    {"chat_logging_process_tests", "test_silent_flood_refusals_count_and_logs_are_bounded"},
+    {"chat_logging_process_tests", "test_cli_off_overrides_ini_without_disabling_statistics"},
+    {"chat_process_tests", "test_public_action_sanitization_order_and_private_isolation"},
+    {"chat_validation_process_tests", "test_text_source_state_and_recovery"},
+    {"client_capabilities_process_tests", "test_live_modes_and_address_updates"},
+    {"configuration_policy_process_tests", "test_defaults_overrides_and_language_independent_json"},
+    {"configuration_policy_process_tests", "test_no_secret_read_database_connection_tls_load_log_or_listener"},
+    {"configuration_policy_process_tests", "test_strict_disabled_login_and_database_options"},
+    {"configuration_process_tests", "test_check_config_and_precedence"},
+    {"configuration_process_tests", "test_default_and_explicit_600_second_idle_timeout"},
+    {"configuration_process_tests", "test_idle_off_in_ini_and_cli"},
+    {"configuration_process_tests", "test_missing_file_unknown_key_and_unsafe_output"},
+    {"configuration_process_tests", "test_loopback_transport_and_file_logging"},
+    {"configuration_process_tests", "test_stderr_and_error_level"},
+    {"configuration_process_tests", "test_check_does_not_bind_or_create_log"},
+    {"configuration_process_tests", "test_cli_limits_really_override_file"},
+    {"configuration_process_tests", "test_tls_file_paths_and_partial_cli_settings"},
+    {"configuration_process_tests", "test_files_cannot_be_overwritten_through_log_aliases"},
+    {"configuration_process_tests", "test_fifo_symlink_and_directory_rejected_without_hanging"},
+    {"configuration_process_tests", "test_no_untrusted_configuration_in_diagnostics_and_polish_selection"},
+    {"connection_routing_process_tests", "test_mixed_pairs_fixed_audience_and_reconnect"},
+    {"connection_security_process_tests", "test_global_and_guest_policy"},
+    {"connection_security_process_tests", "test_ports_addresses_sources_and_lifetimes"},
+    {"connection_security_process_tests", "test_ini_strict_switches"},
+    {"hub_messages_process_tests", "test_welcome_order_reconnect_spoof_and_privacy"},
+    {"inf_updates_process_tests", "test_incremental_changes_cancellations_unknown_fields_and_new_list"},
+    {"logging_process_tests", "test_accept_close_warnings_and_no_payload"},
+    {"logging_process_tests", "test_warning_level_using_direct_process"},
+    {"logging_process_tests", "test_rate_limited_warning_categories_are_independent"},
+    {"logging_process_tests", "test_tls_events_bad_handshake_and_timeout"},
+    {"logging_process_tests", "test_error_level_reports_startup_failure"},
+    {"logging_process_tests", "test_ini_logging_options_and_cli_precedence"},
+    {"logging_process_tests", "test_private_log_and_security_record"},
+    {"logging_process_tests", "test_invalid_log_configuration_values"},
+    {"message_flags_process_tests", "test_flags_on_both_transports"},
+    {"message_routing_process_tests", "test_interleaved_recipient_matrix_and_recovery"},
+    {"negotiation_process_tests", "test_pending_slots_shared_by_tls_tcp_and_ready_release"},
+    {"negotiation_process_tests", "test_cumulative_bytes_and_frames_do_not_reset_on_time_or_protocol_phase"},
+    {"negotiation_process_tests", "test_exact_login_budget_ends_only_at_complete_welcome"},
+    {"negotiation_process_tests", "test_identity_budget_precedes_tiger_and_survives_reconnect"},
+    {"negotiation_process_tests", "test_new_ini_limits_reject_invalid_values_without_startup"},
+    {"nick_manager_process_tests", "test_rename_reuse_collision_and_cleanup"},
+    {"nick_manager_process_tests", "test_invalid_names_do_not_reserve_or_relay"},
+    {"presence_flood_process_tests", "test_ready_inf_cap_notice_and_independent_chat"},
     {"account_webadmin_process_tests", "exercise"},
     {"adc_ctm_process_tests", "test_ctm_routing_recovery_and_privacy"},
     {"adc_login_process_tests", "test_adcs_idle_deadline_tracks_inbound_keepalive_chat_and_search"},
@@ -108,7 +174,7 @@ constexpr Decl cases[] = {
     {"beta06_authenticated_api_process_tests", "run"},
     {"beta07_dpkg_process_tests", "run"},
 };
-static_assert(std::size(cases) == 80);
+static_assert(std::size(cases) == 146);
 
 struct Temp {
     fs::path path;
@@ -228,25 +294,30 @@ int main(int argc, char** argv) {
                   << " cases) and trace decoder\n";
         return 0;
     }
-    if (argc < 4) {
+    if (argc < 3) {
         std::cerr << "Usage: native_process_assertion_tests ROOT SUITE [PROCESS-ARGS...]\n";
         return 2;
     }
     try {
         const auto root = fs::absolute(argv[1]);
         const std::string suite = argv[2];
+        const bool single = argc > 3 && std::string_view(argv[3]) == "--only";
+        if (single && (suite != "adc_authentication_process_tests" || argc < 7))
+            throw std::runtime_error("Single-case invocation requires ADC authentication arguments");
+        const std::string single_name = single ? argv[4] : "";
         std::set<std::string> required;
         for (const auto& entry : cases)
-            if (entry.suite == suite) required.emplace(entry.name);
+            if (entry.suite == suite && (!single || entry.name == single_name)) required.emplace(entry.name);
         if (required.empty()) throw std::runtime_error("Unknown process suite");
         Temp scratch;
-        const bool external = std::string_view(argv[3]) == "--verify-trace";
+        const bool external = argc > 3 && std::string_view(argv[3]) == "--verify-trace";
         if (external && argc != 5) throw std::runtime_error("Expected one trace path");
         const auto trace = external ? fs::path(argv[4]) : scratch.path / "assertions.tsv";
         int status = 0;
         if (!external) {
             std::vector<std::string> args;
-            for (int i = 3; i < argc; ++i) args.emplace_back(argv[i]);
+            for (int i = single ? 5 : 3; i < argc; ++i) args.emplace_back(argv[i]);
+            if (single) args.emplace_back("AuthenticationTests." + single_name);
             status = launch(root, suite, trace, args);
         }
         std::ifstream stream(trace);
