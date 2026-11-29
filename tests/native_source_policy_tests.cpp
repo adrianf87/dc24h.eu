@@ -1,4 +1,4 @@
-// Native equivalents of 20 former Python source-policy test cases.
+// Native equivalents of 40 former Python source-policy test cases.
 // These are offline source contract checks, not live network or deployment tests.
 #include <algorithm>
 #include <cctype>
@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <regex>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -61,6 +62,39 @@ std::size_t count(std::string_view text, std::string_view term) {
     for (std::size_t pos = 0; (pos = text.find(term, pos)) != std::string_view::npos;
          pos += term.size()) ++n;
     return n;
+}
+
+std::size_t migration_count() {
+    std::size_t migrations = 0;
+    for (const auto& entry : fs::directory_iterator(source_root / "database/migrations"))
+        if (entry.is_regular_file() && entry.path().extension() == ".sql") ++migrations;
+    return migrations;
+}
+
+std::string json_string_field(const std::string& json, std::string_view field) {
+    const std::regex pattern("\"" + std::string(field) + R"~("\s*:\s*"([^"]+)")~");
+    std::smatch match;
+    require(std::regex_search(json, match, pattern),
+            "Missing JSON string field: " + std::string(field));
+    return match[1].str();
+}
+
+void service_contract(const std::string& unit, std::string_view legacy,
+                      std::string_view executable, bool marker) {
+    require(unit.find("Conflicts=" + std::string(legacy)) != std::string::npos,
+            "Missing legacy unit conflict");
+    has(unit, executable, "new service executable");
+    if (marker) {
+        require(unit.find("\nAssertPathExists=/etc/dc24h/dc24h-unit-migration-approved\n") !=
+                    std::string::npos, "Missing operator approval marker");
+    }
+}
+
+std::string replaced(std::string text, std::string_view from, std::string_view to) {
+    const auto offset = text.find(from);
+    require(offset != std::string::npos, "Expected replacement input not found");
+    text.replace(offset, from.size(), to);
+    return text;
 }
 
 // public_stage4_boundary_tests.py — sixteen one-for-one test cases.
@@ -301,6 +335,341 @@ void beta04_documented_operator_boundaries() {
             "WebAuthn", "TOTP", "replay", "0700", "0600", "AUDIT_LOSS", "8 MiB"}, path);
 }
 
+// twilight_stage4_identity_tests.py — seven one-for-one test cases.
+void identity_cmake_output_files() {
+    const auto cmake = read("CMakeLists.txt");
+    for (const auto target : {"dc24h", "dc24h-owner", "dc24h-account-admin",
+                              "dc24h-service-controller"}) {
+        has(cmake, std::string("add_executable(") + target + " ", "CMake target");
+        lacks(cmake, std::string("set_target_properties(") + target + " PROPERTIES OUTPUT_NAME ",
+              "CMake output name");
+    }
+    has(cmake, "project(dc24h VERSION 0.9.20", "CMake project identity");
+    lacks(cmake, "project(dc24h-twilight", "CMake project identity");
+}
+
+void identity_units_fail_closed() {
+    const auto hub = read("config/dc24h.service.example");
+    service_contract(hub, "dc24h-twilight.service", "ExecStart=/usr/local/bin/dc24h ", true);
+    has_all(hub, {"User=dc24h", "Group=dc24h", "WorkingDirectory=/var/lib/dc24h",
+                  "StateDirectory=dc24h", "ConfigurationDirectory=dc24h"}, "hub unit");
+    const auto control = read("config/dc24h-control.service.example");
+    service_contract(control, "dc24h-twilight-control.service", "dc24h-service-controller", true);
+    has_all(control, {"User=dc24h-control", "Group=dc24h-admin"}, "control unit");
+    const auto remote = read("config/dc24h-remote-gateway.service.example");
+    has_all(remote, {"Conflicts=dc24h-twilight-remote-gateway.service",
+                     "User=dc24h-maintenance", "Environment=DC24H_REMOTE_RP_ID=localhost",
+                     "WorkingDirectory=/opt/dc24h/webadmin"}, "remote unit");
+    for (const auto old : {"dc24h-twilight.service.example", "dc24h-twilight-control.service.example",
+                           "dc24h-twilight-remote-gateway.service.example"}) {
+        require(!fs::exists(source_root / "config" / old),
+                std::string("Obsolete service unit is still present: ") + old);
+    }
+}
+
+void identity_reject_old_unit() {
+    for (const auto path : {"src/service_control/controller.cpp",
+                            "config/49-dc24h-control.rules.example",
+                            "webadmin/src/lib/hub-service.ts"}) {
+        const auto file = read(path);
+        has(file, R"~("dc24h.service")~", path);
+        lacks(file, R"~("dc24h-twilight.service")~", path);
+    }
+    has_all(read("webadmin/tests/hub-service.test.ts"),
+        {R"~(unit: "dc24h-twilight.service")~",
+         "assert.throws(() => parseHubServiceStatus(wrong))"}, "hub-service tests");
+    has(read("src/api/accounts.cpp"), "dc24h.service", "accounts API");
+}
+
+void identity_npm_manifest_lockfile() {
+    const auto manifest = read("webadmin/package.json");
+    const auto lock = read("webadmin/package-lock.json");
+    const auto root_name = json_string_field(manifest, "name");
+    const auto root_version = json_string_field(manifest, "version");
+    const auto lock_name = json_string_field(lock, "name");
+    const auto packages = lock.find(R"~("packages")~");
+    require(packages != std::string::npos, "npm lockfile missing packages");
+    const auto empty_package = lock.find(R"~("")~", packages);
+    require(empty_package != std::string::npos, "npm lockfile missing root package");
+    const auto locked_root = lock.substr(empty_package);
+    const auto package_name = json_string_field(locked_root, "name");
+    const auto package_version = json_string_field(locked_root, "version");
+    require(root_name == "dc24h-webadmin" && lock_name == root_name &&
+                package_name == root_name, "npm manifest/lock names differ");
+    require(root_version == package_version, "npm manifest/lock versions differ");
+}
+
+void identity_ci_package_payloads() {
+    const auto fixture = read("scripts/beta07_ci_deb.py");
+    has_all(fixture, {R"~(LEGACY_PACKAGE = "dc24h-high-starter-ci-fixture")~",
+                      R"~(PACKAGE = "dc24h-ci-fixture")~",
+                      "opposite_name = PACKAGE if legacy else LEGACY_PACKAGE",
+                      "Conflicts: {opposite_name}", "LEGACY_UNIT",
+                      "ConditionPathExists=/__dc24h_ci_fixture_never_start__"}, "CI package");
+    lacks(fixture, "Replaces: {opposite_name}", "CI package");
+    const auto workflow = read(".github/workflows/stage4-ubuntu-vm-validation.yml");
+    has_all(workflow, {"build/Stage4VM/dc24h", "stage4_ubuntu_vm_probe_tests.py",
+                       "runs-on: ${{ matrix.os }}",
+                       "os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04]"}, "VM CI");
+    lacks(workflow, "self-hosted", "VM CI");
+}
+
+void identity_public_contracts() {
+    has(read("src/api/server.cpp"), R"~(\"name\":\"dc24h.eu\")~", "status API");
+    has(read("webadmin/server/remote-webauthn.ts"), "rpName: PRODUCT_NAME, rpID", "passkey");
+    has(read("config/apache2-webadmin-https.conf.example"), "ServerName dc24h.eu", "Apache DNS");
+    has(read("config/dc24h.sysusers.example"), "u dc24h -", "systemd sysusers");
+}
+
+void identity_missing_conflict_or_marker_rejected() {
+    const auto hub = read("config/dc24h.service.example");
+    bool rejected_conflict = false;
+    try {
+        service_contract(replaced(hub, "Conflicts=dc24h-twilight.service", ""),
+                         "dc24h-twilight.service", "ExecStart=/usr/local/bin/dc24h ", true);
+    } catch (const std::runtime_error& error) {
+        rejected_conflict = std::string_view(error.what()).find("conflict") != std::string_view::npos;
+    }
+    require(rejected_conflict, "Missing legacy conflict must be rejected");
+    bool rejected_marker = false;
+    try {
+        service_contract(replaced(hub, "\nAssertPathExists=", "\n# AssertPathExists="),
+                         "dc24h-twilight.service", "ExecStart=/usr/local/bin/dc24h ", true);
+    } catch (const std::runtime_error& error) {
+        rejected_marker = std::string_view(error.what()).find("approval") != std::string_view::npos;
+    }
+    require(rejected_marker, "Missing operator approval marker must be rejected");
+}
+
+// remote_gateway_config_tests.py — four one-for-one test cases.
+void remote_separate_https_loopback() {
+    const auto config = read("config/apache2-webadmin-remote.conf.example");
+    has_all(config, {"Listen 127.0.0.1:8443", "<VirtualHost 127.0.0.1:8443>",
+        "Require local", "SSLEngine On", "SSLStrictSNIVHostCheck On",
+        "SSLProtocol -all +TLSv1.2 +TLSv1.3",
+        R"~(SSLCipherSuite "ECDHE+AESGCM:ECDHE+CHACHA20:)~",
+        "SSLHonorCipherOrder On", "SSLCompression Off", "SSLSessionTickets Off",
+        "LimitRequestLine 2048", "LimitRequestFields 48", "LimitRequestFieldSize 8192",
+        "Timeout 5", "KeepAliveTimeout 2", "MaxKeepAliveRequests 50",
+        "ProxyAddHeaders Off", "MergeSlashes Off", "RewriteEngine On",
+        "RewriteCond %{THE_REQUEST}",
+        "RewriteCond %{HTTP_HOST} !^localhost:8443$ [NC]",
+        "RewriteCond %{QUERY_STRING} !^$",
+        "RewriteCond %{REQUEST_METHOD} !^GET$", "RewriteCond %{REQUEST_METHOD} !^POST$",
+        "RewriteCond %{HTTP:Origin} !^https://localhost:8443$",
+        "RewriteCond %{REQUEST_URI} ^/remote/v1/passkey/(?:login/(?:options|finish)|enroll/(?:options|finish)|device/(?:rename|revoke))$",
+        "RewriteCond %{HTTP:Sec-Fetch-Site} !^(?:same-origin|none)$",
+        "LimitRequestBody 2048", "RewriteCond %{HTTP:Content-Length} -gt2048",
+        "RewriteCond %{HTTP:Content-Length} !^[0-9]{1,4}$",
+        "RewriteCond %{HTTP:Transfer-Encoding} !^$",
+        "RewriteCond %{HTTP:Content-Length} !^(?:0)?$",
+        "RewriteCond %{REQUEST_URI} ^/remote/v1/(?:challenge|session|summary|passkey/devices)$",
+        "LimitRequestBody 32768", "RewriteCond %{HTTP:Content-Length} -gt32768",
+        "passkey/(?:login/(?:options|finish)|enroll/(?:options|finish)|device/(?:rename|revoke))",
+        R"~(<Files "index.html">)~", "^local-[A-Za-z0-9_-]+", "ProxyPassMatch",
+        "challenge|login|session|summary|logout", "Require all denied",
+        "admin-api", "api", "management", "frame-ancestors 'none'",
+        R"~(Cache-Control "no-store")~",
+        R"~(Cross-Origin-Opener-Policy "same-origin")~",
+        R"~(Cross-Origin-Resource-Policy "same-origin")~",
+        R"~(Permissions-Policy "camera=())~"}, "remote Apache");
+    lacks(config, R"~(ProxyPass "/")~", "remote Apache");
+    for (const auto header : {"Authorization", "Proxy-Authorization", "X-DC24H-Admin-Grant",
+                              "X-DC24H-Session", "X-DC24H-Csrf", "Forwarded", "X-Forwarded-For",
+                              "X-Forwarded-Port", "X-Forwarded-Prefix", "X-Forwarded-User",
+                              "X-Original-URL", "X-Rewrite-URL"})
+        has(config, std::string("RequestHeader unset ") + header, "remote Apache stripped header");
+}
+
+void remote_systemd_nonlocal_rejected() {
+    const auto unit = read("config/dc24h-remote-gateway.service.example");
+    has_all(unit, {"DC24H_REMOTE_ORIGIN=https://localhost:8443", "DC24H_REMOTE_PORT=4182",
+        "IPAddressDeny=any", "StateDirectory=dc24h-remote", "StateDirectoryMode=0700",
+        "StartLimitIntervalSec=60", "StartLimitBurst=5", "TimeoutStopSec=20",
+        "KillMode=mixed", "TasksMax=128", "LimitNOFILE=4096", "MemoryMax=512M",
+        "DC24H_REMOTE_MFA_FILE=/var/lib/dc24h-remote/mfa.json",
+        "DC24H_REMOTE_MFA_REPLAY_FILE=/var/lib/dc24h-remote/replay.jsonl",
+        "IPAddressAllow=localhost", "NoNewPrivileges=true", "ProtectSystem=strict",
+        "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6", "PrivateDevices=true",
+        "ProtectKernelTunables=true", "ProtectKernelModules=true", "ProtectKernelLogs=true",
+        "ProtectControlGroups=true", "ProtectClock=true", "ProtectHostname=true",
+        "ProtectProc=invisible", "ProcSubset=pid", "RestrictNamespaces=true",
+        "RestrictSUIDSGID=true", "RestrictRealtime=true", "LockPersonality=true",
+        "SystemCallArchitectures=native", "CapabilityBoundingSet=", "AmbientCapabilities="},
+        "remote unit sandbox");
+    lacks_all(unit, {"DC24H_REMOTE_PUBLIC=", "PrivateNetwork=true",
+                     "MemoryDenyWriteExecute=true"}, "remote unit sandbox");
+}
+
+void remote_gateway_permissions_and_boundaries() {
+    const auto gateway = read("webadmin/server/remote-gateway.ts");
+    has(gateway, "parseRemoteSummary", "remote gateway");
+    lacks(gateway, "parseSnapshot", "remote gateway");
+    has_all(gateway, {"/api/v1/admin/access", "/api/v1/management", "/api/v1/status",
+        R"~("administrator")~", R"~("owner")~", "parseManagement", "sameSecret",
+        "randomBytes", "SameSite=Strict", "HttpOnly; Secure", "maxSessions = 4",
+        "absoluteTime = 10 * 60_000", "idleTime = 2 * 60_000", "api_unavailable",
+        "session_revoked", "login_refused", "mfaVerify", "mfaVerified", "mfa_ok",
+        "mfa_refused", "no-store", "login:global", "authorization", "untrustedProxyHeader",
+        R"~(name.startsWith("x-forwarded-"))~", R"~(name === "proxy-authorization")~",
+        "signal: AbortSignal.timeout(4000)",
+        R"~(isJsonContentType(answer.headers["content-type"]))~",
+        R"~(answer.on("close", scrub))~"}, "remote gateway");
+    lacks_all(gateway, {"/api/v1/management/configuration/write", "/api/v1/management/hub/start",
+                        "child_process", "exec(", "localStorage", "sessionStorage"}, "remote gateway");
+    const auto main = read("webadmin/server/remote-main.ts");
+    has_all(main, {R"~(app.listen(port, "127.0.0.1")~", "DC24H_REMOTE_ORIGIN",
+        "DC24H_REMOTE_PUBLIC", "credentials(process.env)", "loadTotpVerifier",
+        "mfaVerify: mfa.verify", "DC24H_REMOTE_PASSKEY_FILE", "DC24H_REMOTE_RP_ID",
+        "DC24H_REMOTE_RATE_LIMIT_FILE", "openRemoteRateLimitStore", "auditStore.verify()",
+        "createRemoteSecurityMonitor"}, "remote main");
+    has_all(read("webadmin/server/remote-mfa.ts"),
+        {"timingSafeEqual", "fsyncSync", "lastUsed", "0o600", "ledgerLimit", "openPrivateLeaf"},
+        "remote MFA");
+    has_all(read("webadmin/server/remote-private-path.ts"),
+        {"withPinnedPrivateParent", "constants.O_DIRECTORY | constants.O_NOFOLLOW",
+         "flags | constants.O_NOFOLLOW"}, "remote private path");
+}
+
+void remote_no_migration_separate_ui() {
+    const auto ui = read("webadmin/src/remote/RemoteApp.tsx");
+    has_all(ui, {"X-DC24H-Remote-CSRF", R"~(call("logout")~", R"~(call("summary")~",
+        "s.mfa === true", R"~(name="otp")~"}, "remote UI");
+    lacks_all(ui, {"localStorage", "sessionStorage", "Start/Stop/Restart"}, "remote UI");
+    has(read("webadmin/vite.config.ts"), "remote.html", "remote Vite");
+    has(read("CMakeLists.txt"), R"~(set(DC24H_VERSION "0.9.20-rc.1+build.5"))~", "version");
+    has(read("webadmin/src/lib/status.ts"),
+        R"~(WEBADMIN_VERSION = "0.9.20-rc.1+build.5")~", "version");
+    const auto workflow = read(".github/workflows/build.yml");
+    has_all(workflow, {"feature/stage4-webadmin-dedicated-service", "runs-on: ${{ matrix.os }}"},
+            "hosted CI");
+    lacks(workflow, "runs-on: [self-hosted", "hosted CI");
+    has_all(read("CMakeLists.txt"), {"remote.gateway.config", "apache2.remote.gateway",
+                                   "remote.pilot.preflight"}, "CMake registration");
+    require(migration_count() == 11, "Expected 11 SQL migrations");
+}
+
+// beta_release_gate_tests.py — four one-for-one test cases.
+void beta_release_version_ci_consistent() {
+    constexpr auto version = "0.9.20-rc.1+build.5";
+    const auto cmake = read("CMakeLists.txt");
+    has(cmake, std::string("set(DC24H_VERSION \"") + version + "\")", "version");
+    has(read("webadmin/src/lib/status.ts"),
+        std::string("WEBADMIN_VERSION = \"") + version + "\"", "version");
+    has(read("webadmin/tests/fixtures.ts"), std::string("version: \"") + version + "\"", "version");
+    const auto readme = read("README.md");
+    has_all(readme, {"Current code version: 0.9.20-rc.1+build.5",
+        "Release and production activation require Owner approval",
+        "High Starter v0.9.20-rc.1 pre-release"}, "README");
+    for (const auto check : {"beta.baseline", "remote.gateway.config", "remote.pilot.preflight",
+                             "beta.release.gate"})
+        has(cmake, std::string("add_test(NAME ") + check + " ", "CMake release gate");
+    has_all(read(".github/workflows/build.yml"),
+        {"ctest --test-dir", "npm test", "npm run test:e2e", "npm run test:integration",
+         "npm audit --omit=dev --audit-level=high", "sanitizer: [address, undefined]",
+         "needs: [application, sanitizers]"}, "CI release gate");
+}
+
+void beta_release_fixed_local_routes() {
+    const auto gateway = read("webadmin/server/remote-gateway.ts");
+    has_all(gateway, {R"~(new Set(["challenge", "login", "session", "summary", "logout", "passkey/devices", ...passkeyPost]))~",
+        "mfaVerified !== true"}, "remote gateway");
+    lacks_all(gateway, {R"~("/api/v1/management/configuration/write")~",
+                        R"~("/api/v1/management/hub/start")~"}, "remote gateway");
+    const auto main = read("webadmin/server/remote-main.ts");
+    has_all(main, {R"~(app.listen(port, "127.0.0.1")~", "Public remote gateway is disabled",
+                   "mfaVerify: mfa.verify"}, "remote main");
+    const auto remote = read("config/apache2-webadmin-remote.conf.example");
+    has_all(remote, {"Listen 127.0.0.1:8443", "ProxyRequests Off", "Require local"},
+            "remote Apache");
+    lacks(remote, "0.0.0.0:8443", "remote Apache");
+    lacks_all(read("config/apache2-webadmin-https.conf.example"),
+              {"/remote/v1/", "ProxyPass /remote"}, "public Apache");
+    require(migration_count() == 11, "Expected 11 SQL migrations");
+}
+
+void beta_release_mfa_audit_controls() {
+    has_all(read("webadmin/server/remote-mfa.ts"),
+        {"openPrivateLeaf", "0o600", "fsyncSync", "lastUsed", "timingSafeEqual"}, "remote MFA");
+    has_all(read("webadmin/server/remote-private-path.ts"),
+        {"flags | constants.O_NOFOLLOW", "constants.O_DIRECTORY | constants.O_NOFOLLOW"},
+        "remote private paths");
+    const auto audit = read("webadmin/server/remote-audit.ts");
+    for (const auto event : {"login_ok", "login_refused", "mfa_ok", "mfa_refused",
+                             "logout", "session_revoked", "route_refused", "api_unavailable"})
+        has(audit, std::string("\"") + event + "\"", "audit event");
+    has(audit, R"~(component: "remote-gateway")~", "audit component");
+    lacks_all(audit, {"actor_id:", "password:"}, "audit sensitive fields");
+    has(read("webadmin/server/remote-main.ts"), "remoteAuditRecord(event, Date.now())",
+        "remote audit");
+}
+
+void beta_release_operator_manual_gate() {
+    has_all(read("doc/us/RELEASE_BETA_0.3.md"),
+        {"beta-0.3.12", "CI", "MFA", "rollback", "manual"}, "US operator guidance");
+    has_all(read("doc/pl/RELEASE_BETA_0.3.md"),
+        {"beta-0.3.12", "CI", "MFA", "wycofanie", "ręczna"}, "PL operator guidance");
+    has(read("scripts/remote_pilot_check.py"), "--ca-file", "remote pilot");
+}
+
+// stage4_release_gate_tests.py — five one-for-one test cases.
+void stage4_release_versions_agree() {
+    constexpr auto version = "0.9.20-rc.1+build.5";
+    for (const auto& [path, expected] : std::vector<std::pair<std::string, std::string>>{
+        {"CMakeLists.txt", std::string("set(DC24H_VERSION \"") + version + "\")"},
+        {"webadmin/src/lib/status.ts", std::string("WEBADMIN_VERSION = \"") + version + "\""},
+        {"webadmin/tests/fixtures.ts", std::string("version: \"") + version + "\""},
+        {"README.md", std::string("Current code version: ") + version},
+        {"webadmin/README.md", version}, {"doc/README.md", version},
+        {"doc/us/README.md", version}, {"doc/pl/README.md", version},
+    }) has(read(path), expected, path);
+}
+
+void stage4_release_required_ci_registered() {
+    const auto cmake = read("CMakeLists.txt");
+    for (const auto check : {"beta.04.stage4.perf.command", "beta.04.stage4.recovery",
+                             "beta.04.stage4.release", "beta.release.gate"})
+        has(cmake, std::string("add_test(NAME ") + check + " ", "CMake Stage IV release gate");
+    has_all(read(".github/workflows/build.yml"),
+        {"feature/stage4-webadmin-dedicated-service", "runs-on: ubuntu-22.04",
+         "sanitizer: [address, undefined]", "needs: [application, sanitizers]"}, "CI Stage IV");
+}
+
+void stage4_release_private_boundary_schema() {
+    require(migration_count() == 11, "Expected 11 SQL migrations");
+    has_all(read("webadmin/server/remote-main.ts"),
+        {R"~(app.listen(port, "127.0.0.1")~", "Public remote gateway is disabled"},
+        "remote main");
+    const auto apache = read("config/apache2-webadmin-remote.conf.example");
+    has_all(apache, {"Listen 127.0.0.1:8443", "Require local"}, "remote Apache");
+    lacks(apache, "0.0.0.0:8443", "remote Apache");
+    lacks(read("config/apache2-webadmin-https.conf.example"), "/remote/v1/", "public Apache");
+}
+
+void stage4_release_recovery_requires_isolation() {
+    const auto perf = read("scripts/stage4_perf_probe.py");
+    const auto recovery = read("scripts/stage4_private_recovery_drill.py");
+    has(perf, "--ack-isolated", "performance probe");
+    has_all(recovery, {"--ack-isolated", "--ack-stopped", "O_NOFOLLOW"}, "recovery drill");
+    has_all(perf, {"127.0.0.1", "localhost"}, "performance probe");
+    for (const auto test : {"stage4_perf_probe_tests.py", "stage4_private_recovery_tests.py"})
+        require(fs::is_regular_file(source_root / "tests" / test),
+                std::string("Missing Stage IV integration test: ") + test);
+}
+
+void stage4_release_manual_decision() {
+    const auto english = read("doc/us/BETA_0.4_STAGE_IV.md");
+    const auto polish = read("doc/pl/BETA_0.4_STAGE_IV.md");
+    has_all(english, {"beta-0.4.13-0.4.16-stage4", "NOT MEASURED", "PENDING", "NO-GO",
+                      "independent", "Debian 13", "MariaDB", "RPO/RTO", "GitHub Actions"},
+            "Stage IV US docs");
+    has_all(polish, {"NOT MEASURED", "PENDING", "NO-GO", "Debian 13", "MariaDB"},
+            "Stage IV PL docs");
+    for (const auto path : {"doc/us/BETA_0.4_STAGE_IV_PERFORMANCE.md",
+                            "doc/us/BETA_0.4_STAGE_IV_RECOVERY.md"})
+        has(read(path), "NOT MEASURED", path);
+}
+
 struct Test {
     std::string_view group;
     std::string_view name;
@@ -328,19 +697,42 @@ constexpr Test tests[] = {
     {"beta04", "mfa-replay-rotation", beta04_mfa_replay_rotation},
     {"beta04", "private-audit-fail-closed", beta04_private_audit_fail_closed},
     {"beta04", "documented-operator-boundaries", beta04_documented_operator_boundaries},
+    {"identity", "cmake-output-files", identity_cmake_output_files},
+    {"identity", "units-fail-closed", identity_units_fail_closed},
+    {"identity", "reject-old-unit", identity_reject_old_unit},
+    {"identity", "npm-manifest-lockfile", identity_npm_manifest_lockfile},
+    {"identity", "ci-package-payloads", identity_ci_package_payloads},
+    {"identity", "public-contracts", identity_public_contracts},
+    {"identity", "missing-conflict-or-marker-rejected", identity_missing_conflict_or_marker_rejected},
+    {"remote", "separate-https-loopback", remote_separate_https_loopback},
+    {"remote", "systemd-nonlocal-rejected", remote_systemd_nonlocal_rejected},
+    {"remote", "gateway-permissions-boundaries", remote_gateway_permissions_and_boundaries},
+    {"remote", "no-migration-separate-ui", remote_no_migration_separate_ui},
+    {"beta-release", "version-ci-consistent", beta_release_version_ci_consistent},
+    {"beta-release", "fixed-local-routes", beta_release_fixed_local_routes},
+    {"beta-release", "mfa-audit-controls", beta_release_mfa_audit_controls},
+    {"beta-release", "operator-manual-gate", beta_release_operator_manual_gate},
+    {"stage4-release", "versions-agree", stage4_release_versions_agree},
+    {"stage4-release", "required-ci-registered", stage4_release_required_ci_registered},
+    {"stage4-release", "private-boundary-schema", stage4_release_private_boundary_schema},
+    {"stage4-release", "recovery-requires-isolation", stage4_release_recovery_requires_isolation},
+    {"stage4-release", "manual-decision", stage4_release_manual_decision},
 };
-static_assert(std::size(tests) == 20);
+static_assert(std::size(tests) == 40);
 } // namespace
 
 int main(int argc, char** argv) {
     if (argc < 2 || argc > 3) {
-        std::cerr << "Usage: native_source_policy_tests SOURCE_ROOT [stage4|beta04]\n";
+        std::cerr << "Usage: native_source_policy_tests SOURCE_ROOT "
+                     "[stage4|beta04|identity|remote|beta-release|stage4-release]\n";
         return 2;
     }
     source_root = fs::path(argv[1]);
     if (!fs::is_directory(source_root)) return 2;
     const std::string_view group = argc == 3 ? argv[2] : "all";
-    if (group != "all" && group != "stage4" && group != "beta04") return 2;
+    if (group != "all" && group != "stage4" && group != "beta04" &&
+        group != "identity" && group != "remote" && group != "beta-release" &&
+        group != "stage4-release") return 2;
     std::size_t passed = 0, failed = 0;
     for (const auto& test : tests) {
         if (group != "all" && test.group != group) continue;

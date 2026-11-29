@@ -394,8 +394,11 @@ if(BUILD_TESTING)
     add_test(NAME twilight.stage3.branding COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/twilight_stage3_branding_tests.py")
     set_tests_properties(twilight.stage3.branding PROPERTIES TIMEOUT 15)
-    add_test(NAME twilight.stage4.technical_identity COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/twilight_stage4_identity_tests.py")
+    # 40 offline Python source-policy cases now run in this native C++20 test binary.
+    add_executable(native_source_policy_tests tests/native_source_policy_tests.cpp)
+    target_compile_features(native_source_policy_tests PRIVATE cxx_std_20)
+    add_test(NAME twilight.stage4.technical_identity COMMAND native_source_policy_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" identity)
     set_tests_properties(twilight.stage4.technical_identity PROPERTIES TIMEOUT 15)
     add_test(NAME public.stage2.debian13_preflight COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/public_stage2_preflight_tests.py")
@@ -412,16 +415,14 @@ if(BUILD_TESTING)
     set_tests_properties(security.threat_model PROPERTIES TIMEOUT 15)
     add_test(NAME beta.baseline COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta_baseline_tests.py")
-    add_test(NAME remote.gateway.config COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/remote_gateway_config_tests.py")
+    add_test(NAME remote.gateway.config COMMAND native_source_policy_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" remote)
     add_test(NAME remote.pilot.preflight COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/remote_pilot_tests.py")
     set_tests_properties(remote.pilot.preflight PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.release.gate COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta_release_gate_tests.py")
-    # Preserve the 16 Stage IV + 4 beta 0.4 source-policy cases in native C++.
-    add_executable(native_source_policy_tests tests/native_source_policy_tests.cpp)
-    target_compile_features(native_source_policy_tests PRIVATE cxx_std_20)
+    add_test(NAME beta.release.gate COMMAND native_source_policy_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" beta-release)
+    # Preserve the former Python source-policy cases and their CTest test names.
     add_test(NAME public.stage4.boundary COMMAND native_source_policy_tests
         "${CMAKE_CURRENT_SOURCE_DIR}" stage4)
     add_test(NAME beta.04.stage1 COMMAND native_source_policy_tests
@@ -430,8 +431,8 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_perf_probe_tests.py")
     add_test(NAME beta.04.stage4.recovery COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_private_recovery_tests.py")
-    add_test(NAME beta.04.stage4.release COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_release_gate_tests.py")
+    add_test(NAME beta.04.stage4.release COMMAND native_source_policy_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" stage4-release)
     add_test(NAME beta.04.stage4.vm.probe COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_ubuntu_vm_probe_tests.py"
         "$<TARGET_FILE:dc24h>")
