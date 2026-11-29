@@ -18,6 +18,18 @@ widzi również stan usługi kont.
 
 ## Instalacja lub aktualizacja zatwierdzonej wersji
 
+**Migracja schematu 4 (prefiksy tabel):** tabele etapu IV noszą teraz nazwy
+`dc24h_emails`, `dc24h_challenges`, `dc24h_registrations`, `dc24h_attempts`,
+`dc24h_sessions`, `dc24h_audit` i `dc24h_recovery`. Osobny rejestr migracji
+WebAdmin to `dc24h_webadmin_schema_migrations`, ponieważ serwer używa już
+`dc24h_schema_migrations`. Inicjalizator zmienia nazwy jednym atomowym
+poleceniem MariaDB, zachowuje rekordy i klucze obce, aktualizuje procedury
+rejestracji/Ownera oraz uprawnienia kont SQL. Trzy historyczne migracje i ich
+sumy kontrolne pozostają bez zmian. Przed uruchomieniem nowego inicjalizatora
+zatrzymaj wszystkie procesy zapisujące do SQL etapu IV i wykonaj zgodną kopię.
+Stara wersja usług etapu IV nie może działać na nowych nazwach tabel; wycofanie
+wymaga przywrócenia zgodnej kopii SQL i prywatnego stanu sprzed aktualizacji.
+
 Użyj zweryfikowanej dystrybucji Node 24 LTS w `/opt/node24-release`. Przed
 aktualizacją wykonaj opisaną niżej zgodną kopię, zapisz stan włączenia witryn
 i jednostek, a w zatwierdzonym oknie serwisowym zatrzymaj bramę, most i usługę
@@ -165,7 +177,7 @@ w chronionym dzienniku. Po utracie skrzynki konto pozostaje zawieszone
 do odzyskania skrzynki lub przeprowadzenia audytowanego przekazania własności
 przez narzędzie C++. Nie oznaczaj e-maila jako zweryfikowanego ręczną zmianą
 bazy. Po odtworzeniu zgodnej kopii i sprawdzeniu migracji, przed otwarciem
-dostępu, usuń wpisy z `stage4_sessions` i `stage4_challenges`. To wyczyści
+dostępu, usuń wpisy z `dc24h_sessions` i `dc24h_challenges`. To wyczyści
 również oczekujące rejestracje.
 
 Wycofanie etapu IV:

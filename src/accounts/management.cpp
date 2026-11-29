@@ -262,7 +262,7 @@ StoredAccount AccountManagementService::bootstrap_owner(std::string_view name,
         fail(ManagementErrorKind::invalid_record);
     }
     if (stage4_email && connection_.execute_prepared(
-        "INSERT INTO stage4_emails(account_id,email,initial_owner) VALUES (?,?,1)",
+        "INSERT INTO dc24h_emails(account_id,email,initial_owner) VALUES (?,?,1)",
         parameters(result.account.id().value(),std::string(*stage4_email))).affected_rows != 1) {
         fail(ManagementErrorKind::invalid_record);
     }

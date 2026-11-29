@@ -105,7 +105,7 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
     assert.equal((await owner.send("login/send", { ...login, username: "a' OR 1=1" })).status, 400);
     smtpWorks = false;
     assert.equal((await ownerBegin()).status, 403);
-    assert.equal(await count("SELECT COUNT(*) n FROM stage4_challenges"), 0);
+    assert.equal(await count("SELECT COUNT(*) n FROM dc24h_challenges"), 0);
     smtpWorks = true;
     assert.equal((await ownerBegin()).status, 200);
     assert.equal(messages.at(-1)?.email, adminEmail);
@@ -115,8 +115,8 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
     const wrong = initialCode === "00000000" ? "99999999" : "00000000";
     assert.equal((await owner.request("login/verify", { code: initialCode }, false)).status, 403);
     assert.equal((await owner.request("login/verify", { code: wrong })).status, 403);
-    assert.equal(await count("SELECT COUNT(*) n FROM stage4_challenges WHERE attempts=1"), 1);
-    assert.equal(await count("SELECT COUNT(*) n FROM stage4_challenges WHERE HEX(code_mac) REGEXP '^[0-9A-F]{64}$'"), 1);
+    assert.equal(await count("SELECT COUNT(*) n FROM dc24h_challenges WHERE attempts=1"), 1);
+    assert.equal(await count("SELECT COUNT(*) n FROM dc24h_challenges WHERE HEX(code_mac) REGEXP '^[0-9A-F]{64}$'"), 1);
     const pendingCookie = owner.cookies.get("__Host-dc24h_stage4_email_pending");
     const enrollment = await owner.request("login/verify", { code: initialCode });
     assert.equal(enrollment.status, 200);
@@ -125,7 +125,7 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
     assert(pendingCookie && sessionCookie && pendingCookie !== sessionCookie);
     assert(!owner.cookies.has("__Host-dc24h_stage4_email_pending"));
     assert.equal((await owner.request("summary")).status, 200);
-    assert.equal(await count("SELECT COUNT(*) n FROM stage4_emails WHERE verified_at IS NOT NULL"), 1);
+    assert.equal(await count("SELECT COUNT(*) n FROM dc24h_emails WHERE verified_at IS NOT NULL"), 1);
     assert.equal((await owner.request("login/verify", { code: initialCode })).status, 403);
     const upstream = (status: number, code: string) => (error: unknown) =>
       error instanceof PublicUpstreamError && error.status === status && error.code === code;
@@ -137,9 +137,9 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
       "An incorrect fixture password"), upstream(403, "proof_refused"));
 
     const accountSession = stage4SessionDigest(sessionCookie);
-    await root.execute("UPDATE stage4_sessions SET issued_at=? WHERE token=UNHEX(?)", [Date.now() - 301000, accountSession]);
+    await root.execute("UPDATE dc24h_sessions SET issued_at=? WHERE token=UNHEX(?)", [Date.now() - 301000, accountSession]);
     await assert.rejects(backend.tlsRenewal("enable", accountSession, adminPassword), upstream(403, "fresh_login_required"));
-    await root.execute("UPDATE stage4_sessions SET issued_at=? WHERE token=UNHEX(?)", [time, accountSession]);
+    await root.execute("UPDATE dc24h_sessions SET issued_at=? WHERE token=UNHEX(?)", [time, accountSession]);
 
     const administrative = (operation: string, values: object = {}, useCsrf = true) =>
       owner.request("admin", { operation, ...values }, useCsrf);
@@ -221,7 +221,7 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
     assert.equal((await user.send("register/send", { ...signup, role: "owner" })).status, 400);
     const deliveredToOwner = messages.length;
     assert.equal((await user.send("register/send", { ...signup, email: adminEmail.toUpperCase() })).status, 200);
-    assert.equal(await count("SELECT COUNT(*) n FROM stage4_registrations"), 0);
+    assert.equal(await count("SELECT COUNT(*) n FROM dc24h_registrations"), 0);
     assert.equal(messages.length, deliveredToOwner);
     assert.equal((await user.send("register/send", signup)).status, 200);
     await delay(50);
@@ -246,7 +246,7 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
     assert.equal((await user.request("tls/renewal")).status, 403);
     assert.equal((await user.request("tls/renewal", { enabled: true, password: signup.password })).status, 403);
     const registeredSession = stage4SessionDigest(user.cookies.get("__Host-dc24h_stage4_session")!);
-    await root.execute("UPDATE stage4_sessions SET seen_at=? WHERE token=UNHEX(?)", [Date.now(), registeredSession]);
+    await root.execute("UPDATE dc24h_sessions SET seen_at=? WHERE token=UNHEX(?)", [Date.now(), registeredSession]);
     await assert.rejects(backend.tlsRenewal("enable", registeredSession, signup.password), upstream(403, "forbidden"));
     await root.execute("UPDATE dc24h_accounts SET revision=revision+1,status='disabled' WHERE name=?", [signup.username]);
     assert.equal((await user.request("session")).status, 401);
