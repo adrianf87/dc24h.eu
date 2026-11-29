@@ -1,0 +1,100 @@
+{
+  "cases": {
+    "offline": {
+      "cmake.configure": "C++ and all required integration dependencies configure",
+      "cmake.build": "All build targets compile",
+      "binary.identity": "Record exact-source hub binary version and SHA-256",
+      "ctest.inventory": "All configured CTest entries are represented, including security and protocol tests",
+      "policy.regressions": "Offline endpoint, PTY, workflow and evidence regressions pass"
+    },
+    "two-client": {
+      "guests.visibility": "Two guests see each other with distinct, unprivileged identities",
+      "chat.public": "Public chat is delivered in both directions from the correct sender",
+      "chat.private": "Private chat is delivered in both directions from the correct sender",
+      "search.broadcast": "Broadcast search routes to the other guest",
+      "search.direct": "Directed search routes to the specified guest",
+      "search.result": "Search result routes to the initiating session with the matching token",
+      "transfer.ctm": "ADCS CTM signaling reaches the expected guest",
+      "transfer.rcm": "ADC RCM signaling reaches the expected guest",
+      "guests.disconnect": "The other guest observes only the expected session quit",
+      "guests.reconnect": "The guest can return with its prior identity and a refreshed SID",
+      "guests.permissions": "Search and chat are denied to guests when disabled by policy"
+    },
+    "ncdc": {
+      "ncdc.login": "Packaged ncdc negotiates ADCS and appears as a guest with an assigned SID",
+      "ncdc.inbound": "Selected ncdc hub tab renders a fresh message sent by its independent observer",
+      "ncdc.outbound": "The hub delivers ncdc public chat to an independent guest under ncdc's SID",
+      "ncdc.search": "The observer receives ncdc search with ncdc's SID and the synthetic marker",
+      "ncdc.reconnect": "Packaged ncdc disconnects and returns with a fresh SID and working chat",
+      "ncdc.cleanup": "ncdc exits cleanly; PTY descriptors and isolated profile are released"
+    },
+    "tls-public": {
+      "dns.a": "DNS A records exclusively match the approved IPv4",
+      "dns.ptr.forward-confirmed": "Independent PTR matches the approved hostname and resolves back to the approved IPv4",
+      "tls.identity": "SNI, trusted chain, exact DNS SAN, validity and Let's Encrypt issuer verify",
+      "tls.fingerprint": "Independent TLS reads and OpenSSL agree on the public leaf SHA-256",
+      "tls.v12": "TLS 1.2 negotiates successfully",
+      "tls.v13": "TLS 1.3 negotiates successfully",
+      "tls.v10.denied": "The public listener rejects a TLS 1.0-only ClientHello",
+      "tls.v11.denied": "The public listener rejects a TLS 1.1-only ClientHello",
+      "tls.plaintext.denied": "Plain ADC on the ADCS listener is rejected"
+    },
+    "tls-fixtures": {
+      "tls.control": "An isolated TLS server presents a trusted certificate with the right SAN",
+      "tls.untrusted": "TLS verification rejects an untrusted issuer",
+      "tls.san": "TLS verification rejects the wrong DNS SAN",
+      "tls.expired": "TLS verification rejects an expired certificate",
+      "tls.future": "TLS verification rejects a not-yet-valid certificate",
+      "keyp.correct": "Packaged ncdc accepts the independently calculated pin",
+      "keyp.incorrect": "Packaged ncdc rejects an incorrect pin",
+      "keyp.stale": "After rotation packaged ncdc rejects the previously verified pin",
+      "keyp.rotation": "The trusted TLS stack accepts a valid replacement; ncdc accepts the new pin",
+      "tls.pair.rollback": "A mismatched pair is refused; known-good backup and replacement both validate"
+    },
+    "exposure": {
+      "tcp.1512": "TCP 1512 accepts verified ADCS/TLS connections",
+      "tcp.1511": "TCP 1511 is unreachable from the independent runner",
+      "tcp.3000": "TCP 3000 is unreachable from the independent runner",
+      "tcp.3306": "TCP 3306 is unreachable from the independent runner",
+      "tcp.5173": "TCP 5173 is unreachable from the independent runner",
+      "tcp.5432": "TCP 5432 is unreachable from the independent runner",
+      "tcp.6379": "TCP 6379 is unreachable from the independent runner",
+      "tcp.8000": "TCP 8000 is unreachable from the independent runner",
+      "tcp.8080": "TCP 8080 is unreachable from the independent runner",
+      "tcp.9090": "TCP 9090 is unreachable from the independent runner"
+    },
+    "sandbox": {
+      "ubuntu.sudo": "The runner's fixed tools can exercise a disposable systemd fixture",
+      "systemd.verify": "systemd-analyze verifies the submitted service example without starting it"
+    },
+    "stability": {
+      "stability.config": "Loopback ADCS-only configuration validates and excludes database and internal API",
+      "stability.cycles": "20 guest cycles verify join, disconnect, unique SID and bounded descriptors",
+      "stability.refusal": "10 bounded, intentional local TCP refusals are followed by successful logins",
+      "stability.interruption": "Abort a local TLS transport during a partial message and reconnect cleanly",
+      "stability.idle": "Server idle disconnect is reported and the same guest can log in again",
+      "stability.observation": "Concurrent guests stay healthy for the bounded observation window",
+      "stability.ncdc": "Exercise the same real ncdc PTY synchronization and cleanup against loopback"
+    },
+    "extended": {
+      "extended.cycles": "20 paced public guest cycles complete with same-identity reconnects and fresh SIDs",
+      "extended.observation": "Two public guests remain connected and responsive for 30 minutes"
+    },
+    "two-client-public": {
+      "guests.visibility": "Two guests see each other with distinct, unprivileged identities",
+      "chat.public": "Public chat is delivered in both directions from the correct sender",
+      "chat.private": "Private chat is delivered in both directions from the correct sender",
+      "search.broadcast": "Broadcast search routes to the other guest",
+      "search.direct": "Directed search routes to the specified guest",
+      "search.result": "Search result routes to the initiating session with the matching token",
+      "transfer.ctm": "ADCS CTM signaling reaches the expected guest",
+      "transfer.rcm": "ADC RCM signaling reaches the expected guest",
+      "guests.disconnect": "The other guest observes only the expected session quit",
+      "guests.reconnect": "The guest can return with its prior identity and a refreshed SID"
+    }
+  },
+  "manual": {
+    "owner.certificate": "Certificate renewal plan, staging validation and non-disruptive rollback evidence",
+    "owner.acceptance": "OWNER reviews completed exact-head CI and issues separate Stage III acceptance and merge decisions"
+  }
+}

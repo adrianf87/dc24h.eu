@@ -57,7 +57,8 @@ jobs:
           test "$(id -u)" != '0'
           threads="$(nproc)"
           if (( threads > 16 )); then threads=16; fi
-          python3 -m stage3.run run offline --sha "$SOURCE_SHA" --image "$RUNNER_IMAGE" \
+          bash scripts/stage3/build.sh
+          ./build/stage3-tool/stage3 run offline --sha "$SOURCE_SHA" --image "$RUNNER_IMAGE" \
             --output "$RUNNER_TEMP/results" --parallel "$threads"
       - name: Upload sanitized offline results
         if: always()
@@ -110,7 +111,9 @@ jobs:
           FIXTURE_OUTCOME: ${{ steps.fixed_fixture.outcome }}
           RUNNER_IMAGE: ${{ matrix.os }}
         run: |
-          python3 -m stage3.run run sandbox --sha "$SOURCE_SHA" --image "$RUNNER_IMAGE" \
+          bash .github/scripts/install-ci-deps.sh build-essential libssl-dev
+          bash scripts/stage3/build.sh
+          ./build/stage3-tool/stage3 run sandbox --sha "$SOURCE_SHA" --image "$RUNNER_IMAGE" \
             --output "$RUNNER_TEMP/results" --sudo-result "$FIXTURE_OUTCOME"
       - name: Upload sanitized systemd results
         if: always()
@@ -146,7 +149,7 @@ jobs:
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           bash .github/scripts/install-ci-deps.sh \
-            ncdc openssl libgcrypt20 libutf8proc-dev libmariadb-dev
+            ncdc openssl libssl-dev libgcrypt20 libutf8proc-dev libmariadb-dev
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: stage3-binary-${{ matrix.os }}-${{ github.run_attempt }}
@@ -156,7 +159,8 @@ jobs:
           TEST_GROUP: ${{ matrix.group }}
           RUNNER_IMAGE: ${{ matrix.os }}
         run: |
-          python3 -m stage3.run run "$TEST_GROUP" --sha "$SOURCE_SHA" --image "$RUNNER_IMAGE" \
+          bash scripts/stage3/build.sh
+          ./build/stage3-tool/stage3 run "$TEST_GROUP" --sha "$SOURCE_SHA" --image "$RUNNER_IMAGE" \
             --binary "$RUNNER_TEMP/binary" --output "$RUNNER_TEMP/results"
       - name: Upload sanitized loopback results
         if: always()
@@ -191,7 +195,9 @@ jobs:
         env:
           REPORT_MODE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected && github.repository == 'adrianf87/dc24h.eu' && 'main' || 'pr' }}
         run: |
-          python3 -m stage3.run report --mode "$REPORT_MODE" --sha "$SOURCE_SHA" --run-id "$GITHUB_RUN_ID" \
+          bash .github/scripts/install-ci-deps.sh build-essential libssl-dev
+          bash scripts/stage3/build.sh
+          ./build/stage3-tool/stage3 report --mode "$REPORT_MODE" --sha "$SOURCE_SHA" --run-id "$GITHUB_RUN_ID" \
             --attempt "$GITHUB_RUN_ATTEMPT" --input "$RUNNER_TEMP/bundles" --output "$RUNNER_TEMP/report"
       - name: Publish qualification report
         if: always()

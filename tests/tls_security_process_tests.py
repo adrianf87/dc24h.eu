@@ -13,7 +13,7 @@ from tls_support import (TLS_READY, assert_fatal_tls_alert_or_eof,
                          connect_tls, credentials, secure_client_context, tls_endpoint)
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'scripts'))
-from stage3.fixtures import authority, issue
+from stage3_compat import authority, issue
 
 
 def openssl_cert(directory, name, *extra):

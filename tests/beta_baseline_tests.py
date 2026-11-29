@@ -62,7 +62,7 @@ def check_no_custom_workers(errors):
                      "runs-on: ${{ matrix.os }}", "sudo -n id -u", "group: [two-client, tls-fixtures, stability]",
                      "needs: [offline, sandbox, loopback]")),
         (manual, ("  workflow_dispatch:", "RUN_STAGE3_PUBLIC_EXTENDED_STABILITY",
-                  "stage3.run run extended", "inputs.production_restarts_ack == false",
+                  "./build/stage3-tool/stage3 run extended", "inputs.production_restarts_ack == false",
                   "bash .github/scripts/install-ci-deps.sh ncdc")),
     ):
         for required in (*entries, "contents: read",
@@ -71,7 +71,7 @@ def check_no_custom_workers(errors):
         for prohibited in ("systemctl restart", "sudo -n python3", "premerge-host:",
                            "RUN_STAGE3_PUBLIC_QUALIFICATION", "self-hosted", "ssh "):
             require(prohibited not in workflow, f"Stage III workflow attempts {prohibited!r}", errors)
-    for public_group in ("tls-public", "exposure", "two-client-public", "stage3.run run ncdc"):
+    for public_group in ("tls-public", "exposure", "two-client-public", "stage3 run ncdc"):
         require(public_group not in automatic, f"Automatic Stage III workflow includes {public_group!r}", errors)
     require(not (ROOT / ".github" / "actionlint.yaml").exists(),
             "Retired custom-runner actionlint shim remains", errors)
