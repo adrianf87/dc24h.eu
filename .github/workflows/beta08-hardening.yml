@@ -120,9 +120,9 @@ jobs:
             tests/native_policy_extended_tests.cpp \
             -o "$RUNNER_TEMP/beta08-evidence/native_policy_extended_tests"
           "$RUNNER_TEMP/beta08-evidence/native_policy_extended_tests" "$GITHUB_WORKSPACE" fuzzsmoke
-          python3 -m unittest discover -s tests -p beta08_github_evidence_tests.py
-          python3 -m unittest discover -s tests -p beta08_release_candidate_gate_tests.py
-          python3 -m unittest discover -s tests -p beta09_artifact_evidence_tests.py
+          "$RUNNER_TEMP/beta08-evidence/native_policy_extended_tests" "$GITHUB_WORKSPACE" github_next
+          "$RUNNER_TEMP/beta08-evidence/native_policy_extended_tests" "$GITHUB_WORKSPACE" candidate_next
+          "$RUNNER_TEMP/beta08-evidence/native_policy_extended_tests" "$GITHUB_WORKSPACE" artifact_next
           "$RUNNER_TEMP/beta08-evidence/native_policy_extended_tests" "$GITHUB_WORKSPACE" fuzz
           "$RUNNER_TEMP/beta08-evidence/native_policy_extended_tests" "$GITHUB_WORKSPACE" release09
           python3 scripts/beta08_fuzz_smoke.py \

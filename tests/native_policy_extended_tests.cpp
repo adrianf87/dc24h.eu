@@ -1,6 +1,7 @@
 // Native C++20 assertions over disposable fixtures and actual CI validation APIs.
 // All test expectations and negative scenarios live here. The Python bridge
 // constructs only inputs and invokes existing production validators.
+#include <algorithm>
 #include <cerrno>
 #include <filesystem>
 #include <fstream>
@@ -976,6 +977,644 @@ void transport08_forged_metrics_incomplete_build_identity() {
     rejected(run("transport08", {}, {{"variant", js("failed-https")}}));
 }
 
+// Third migration wave: independent C++ assertions for the remaining offline
+// evidence, security, and probe contracts.  Python constructs synthetic inputs
+// and invokes production functions; it does not decide whether they pass.
+std::string next(std::string_view group, std::string_view scenario) {
+    return run(group, {}, {{"case", js(scenario)}});
+}
+void accepted_n(std::string_view output, std::size_t expected) {
+    std::size_t total = 0, pos = 0;
+    while ((pos = output.find(R"("accepted": true)", pos)) != std::string_view::npos) {
+        ++total; ++pos;
+    }
+    check(total == expected, "unexpected number of accepted fixture observations: " +
+          std::to_string(total) + " vs " + std::to_string(expected));
+}
+void rejected_n(std::string_view output, std::size_t expected) {
+    std::size_t total = 0, pos = 0;
+    while ((pos = output.find(R"("accepted": false)", pos)) != std::string_view::npos) {
+        ++total; ++pos;
+    }
+    check(total == expected, "unexpected number of refused fixture observations: " +
+          std::to_string(total) + " vs " + std::to_string(expected) +
+          ": " + std::string(output.substr(0, 300)));
+}
+
+void github_exact_pr_source_and_workflows() {
+    auto out = next("github_next", "pr"); allowed(out);
+    contains(out, R"("merge_authorized": false)", "no synthetic merge approval");
+    contains(out, R"("repository": "adrianf87/dc24h.eu-twilight")", "pinned legacy evidence repo");
+    rejected_n(out, 7);
+    contains(out, "wrong-repository", "reject foreign run provenance");
+}
+void github_main_requires_push() {
+    const auto out = next("github_next", "main"); allowed(out); rejected_n(out, 1);
+    contains(out, "beta09-stage4-storage.yml", "storage job required");
+}
+void github_fix_pass_all_hosted_jobs() {
+    const auto out = next("github_next", "fix"); allowed(out); rejected_n(out, 2);
+    contains(out, "beta09-stage4-storage.yml", "hosted storage gate");
+}
+void github_synthetic_readonly() {
+    const auto out = next("github_next", "complete"); allowed(out);
+    contains(out, R"("all_required_hosted_checks_successful": true)", "complete required jobs");
+    for (auto field : {"owner_release_approval", "merge_authorized",
+                       "artifact_archive_contents_independently_verified"})
+        contains(out, js(field) + ": false", "read-only evidence");
+    excludes(out, "token", "do not expose token");
+}
+void github_corrupt_runs_jobs_artifacts() {
+    const auto out = next("github_next", "damages"); allowed(out); rejected_n(out, 11);
+    for (auto name : {"pending", "missing_job", "wrong_attempt", "no_digest", "wrong_head",
+                      "self_hosted", "incomplete_page", "stale_branch", "wrong_artifact_branch",
+                      "old_attempt_artifact", "duplicate_artifact_id"})
+        contains(out, js(name), "all eleven refusal scenarios");
+}
+void github_branch_advanced_during_verification() {
+    const auto out = next("github_next", "advancing"); allowed(out); rejected_n(out, 1);
+    contains(out, "current development branch HEAD", "mid-evaluation race");
+}
+void github_new_failed_run_overrides_green() {
+    const auto out = next("github_next", "latest_failed"); allowed(out); rejected_n(out, 1);
+    contains(out, "Pending/failed", "latest attempt wins");
+}
+
+void proposal_independent_owner_pin_matches_five() {
+    const auto out = next("proposal_next", "matched"); allowed(out);
+    contains(out, R"("files_matched": 5)", "all five stores authenticated");
+    contains(out, R"("runtime_authenticity_activated": false)", "design only");
+    contains(out, R"("secret_exposed": false)", "no fixture secret in manifest");
+    for (auto name : {"mfa.json", "replay.jsonl", "audit.jsonl", "passkeys.json", "rate-limits.json"})
+        contains(out, name, "store list complete");
+}
+void proposal_same_length_data_mutation() {
+    const auto out = next("proposal_next", "tampering"); allowed(out); rejected_n(out, 5);
+    for (auto name : {"mfa", "replay", "passkeys", "rate", "audit"}) {
+        contains(out, js(name), "independent store tampering");
+    }
+    contains(out, R"("same_length": true)", "mtime-length bypass fixture");
+    contains(out, "Torn or changed", "detect same-size modification");
+}
+void proposal_missing_store_and_foreign_sql_pair() {
+    const auto out = next("proposal_next", "missing"); allowed(out); rejected_n(out, 6);
+    contains(out, "Five complete", "five complete stores required");
+    contains(out, "Torn or changed", "foreign SQL pair rejected");
+}
+void proposal_wrong_key_forged_tag_and_no_pin() {
+    const auto out = next("proposal_next", "wrong_key"); allowed(out); rejected_n(out, 4);
+    for (auto reason : {"Unauthenticated", "256-bit", "independent Owner checkpoint"})
+        contains(out, reason, "fail closed authentication");
+}
+void proposal_rollback_reuse_and_monotonic_successor() {
+    const auto out = next("proposal_next", "replay"); allowed(out);
+    accepted_n(out, 1); rejected_n(out, 3);
+    contains(out, R"("design_only": true)", "successor is not activated");
+    for (auto reason : {"Rollback", "Nonmonotonic"}) contains(out, reason, "reject replay");
+}
+void proposal_manifest_generation_or_extra_field() {
+    const auto out = next("proposal_next", "manifest"); allowed(out); rejected_n(out, 2);
+    contains(out, "Unauthenticated", "signed generation cannot change");
+    contains(out, "Invalid detached", "unknown manifest fields refused");
+}
+
+void ipv6_dual_stack_reports_both() {
+    const auto out = next("ipv6_next", "dual"); allowed(out); accepted_n(out, 1);
+    contains(out, R"("value": [false, true])", "IPv4 and IPv6 coverage");
+}
+void ipv6_ipv4_only_warns_explicitly() {
+    const auto out = next("ipv6_next", "ipv4"); allowed(out); accepted_n(out, 1);
+    contains(out, R"("value": [false])", "IPv4-only result");
+    contains(out, "SKIP IPv6", "explicit skipped coverage");
+    contains(out, "IPv4 coverage only", "no hidden IPv6 loss");
+}
+void ipv6_strict_mode_rejects_missing_ipv6() {
+    const auto out = next("ipv6_next", "strict"); allowed(out); rejected_n(out, 1);
+    contains(out, "strict dual-stack", "strict coverage required");
+}
+void ipv6_absent_socket_support() {
+    const auto out = next("ipv6_next", "no_socket"); allowed(out);
+    contains(out, R"("value": false)", "no IPv6 support");
+}
+void ipv6_expected_bind_denial_is_unavailable() {
+    const auto out = next("ipv6_next", "expected_bind"); allowed(out);
+    contains(out, R"("value": false)", "EADDRNOTAVAIL is an expected absence");
+}
+void ipv6_unexpected_permission_error_propagates() {
+    const auto out = next("ipv6_next", "unexpected_bind"); allowed(out); rejected_n(out, 1);
+    contains(out, "PermissionError", "propagate EPERM");
+}
+
+void pilot_five_fixed_credential_free_reads() {
+    const auto out = next("pilot_next", "fixed"); allowed(out); accepted_n(out, 1);
+    contains(out, R"("value": 5)", "five endpoints");
+    for (auto path : {"/remote.html", "/remote/v1/session", "/remote/v1/summary", "/admin-api", "/index.html"})
+        contains(out, path, "fixed route set");
+}
+void pilot_redirect_and_admin_exposure_refused() {
+    const auto out = next("pilot_next", "redirects"); allowed(out); rejected_n(out, 3);
+    contains(out, "PilotCheckError", "refuse redirects and exposed endpoints");
+}
+void pilot_security_headers_mandatory() {
+    const auto out = next("pilot_next", "headers"); allowed(out); rejected_n(out, 2);
+    contains(out, "PilotCheckError", "header policy");
+}
+void pilot_portal_real_html_mime_only() {
+    const auto out = next("pilot_next", "mime"); allowed(out); rejected_n(out, 4);
+    contains(out, "PilotCheckError", "MIME spoofing refused");
+}
+void pilot_tls_trust_nonbypassable_and_localhost_only() {
+    const auto out = next("pilot_next", "tls"); allowed(out);
+    contains(out, R"("exit": 2)", "missing CA file refusal");
+    contains(out, R"("default_trust": true)", "system HTTPS trust");
+    contains(out, R"("disabled_verify": false)", "no CERT_NONE bypass");
+    contains(out, R"("remote_bind": false)", "no wildcard remote bind");
+}
+
+void perf_greeting_complete_and_strict() {
+    const auto out = next("performance_next", "adc"); allowed(out);
+    accepted_n(out, 6);
+    contains(out, R"("value": true)", "complete ADC advertisement");
+    check(std::count(out.begin(), out.end(), 'Z') < 100, "unexpected diagnostic flood");
+    check(std::string_view(out).find(R"("value": false)") != std::string_view::npos,
+          "partial greeting refused");
+}
+void perf_strict_http_body_and_content_type() {
+    const auto out = next("performance_next", "http"); allowed(out);
+    accepted_n(out, 10);
+    contains(out, R"("valid_api": {"accepted": true, "value": true})", "valid JSON API");
+    contains(out, R"("valid_html": {"accepted": true, "value": true})", "valid webadmin HTML");
+    contains(out, R"("invalid_html": {"accepted": true, "value": false})", "API JSON not HTML");
+    contains(out, "http_unexpected", "reject seven invalid HTTP envelopes");
+}
+void perf_aggregates_no_capacity_or_sensitive_content() {
+    const auto out = next("performance_next", "summary"); allowed(out);
+    for (auto expected : {R"("requests": 3)", R"("success": 2)",
+                          R"("tls_failure": 1)", R"("p50_ms": 10.0)",
+                          R"("p95_ms": 20.0)", R"("successful_requests_per_second": 1.0)",
+                          R"("capacity_claim": false)",
+                          R"("target_cpu_mean_percent_one_core": 25.0)",
+                          R"("target_rss_before_kib": 100)"})
+        contains(out, expected, "aggregate contract");
+    contains(out, R"("percentile_empty": null)", "empty sample percentile");
+    excludes(out, "cookie", "no cookie in redacted summary");
+}
+void perf_no_implicit_load_or_unverified_tls() {
+    const auto out = next("performance_next", "arguments"); allowed(out);
+    rejected_n(out, 6); accepted_n(out, 1);
+    contains(out, R"("value": "adc")", "explicit isolated ADC probe");
+}
+void perf_private_cookie_symlink_fifo_and_bad_token() {
+    const auto out = next("performance_next", "cookie"); allowed(out);
+    accepted_n(out, 1); rejected_n(out, 4);
+    contains(out, "dc24h_remote=", "valid synthetic cookie accepted");
+    for (auto item : {"public", "symlink", "bad_token", "fifo"})
+        contains(out, js(item), "unsafe cookie source refused");
+}
+
+void auth_equal_real_process_workload() {
+    const auto out = next("authentication_next", "honest"); allowed(out);
+    contains(out, R"("ci_regression_gate_passed": true)", "real workload matched");
+    contains(out, R"("production_capacity_claim": false)", "no production SLA claim");
+}
+void auth_wrong_sha_os_or_forged_fixture_refused() {
+    const auto out = next("authentication_next", "provenance"); allowed(out);
+    rejected_n(out, 5); contains(out, "ValueError", "no false provenance");
+}
+void auth_missing_forged_metrics_refused() {
+    const auto out = next("authentication_next", "metrics"); allowed(out);
+    rejected_n(out, 15); contains(out, "ValueError", "resource and latency checks");
+}
+
+void bounded_fault_exact_hosted_junit() {
+    const auto out = next("bounded_fault_next", "valid"); allowed(out);
+    contains(out, R"("all_required_fault_cases_passed": true)", "five mandatory faults");
+    contains(out, R"("production_sla_claim": false)", "no SLA claim");
+}
+void bounded_fault_missing_skipped_unbounded_wrong_os() {
+    const auto out = next("bounded_fault_next", "invalid"); allowed(out);
+    rejected_n(out, 4);
+    for (auto kind : {"missing", "skipped", "too_long", "wrong_os"})
+        contains(out, js(kind), "all safety checks");
+}
+
+void private_reject_nested_backup_restore() {
+    const auto out = next("private_next", "nested"); allowed(out);
+    accepted_n(out, 2); rejected_n(out, 2);
+    contains(out, R"("nested_backup_created": false)", "no backup inside source");
+    contains(out, R"("nested_restore_created": false)", "no restore inside backup");
+    contains(out, R"("value": 5)", "five private stores");
+}
+void private_manifest_timestamp_canonical_utc() {
+    const auto out = next("private_next", "time"); allowed(out); rejected_n(out, 3);
+    for (auto value : {"not-a-date", "2030-02-30T01:02:03+00:00", "2026-11-23T01:02:03+05:00"})
+        contains(out, js(value), "noncanonical timestamp refused");
+}
+void private_roundtrip_no_live_overwrite() {
+    const auto out = next("private_next", "roundtrip"); allowed(out); rejected_n(out, 1);
+    contains(out, R"("counts": [5, 5, 5])", "snapshot verify restore five files");
+    contains(out, R"("same": true)", "byte-identical recovery");
+    contains(out, R"("restored_mode": 448)", "private directory 0700");
+    contains(out, R"("manifest_on_restored": false)", "no manifest installed as live data");
+    contains(out, "FileExistsError", "cannot overwrite live destination");
+}
+void private_corrupt_truncated_symlink_fifo_refused() {
+    const auto out = next("private_next", "corruption"); allowed(out); rejected_n(out, 4);
+    contains(out, R"("no_partial": true)", "no malformed partial backup");
+    contains(out, R"("source_preserved": true)", "source immutable");
+    for (auto key : {"malformed", "altered", "symlink", "fifo"})
+        contains(out, js(key), "unsafe source or backup refused");
+}
+void private_mfa_actor_bounded_to_signed_bigint() {
+    const auto out = next("private_next", "actor_range"); allowed(out); rejected_n(out, 2);
+    contains(out, "Invalid private MFA catalog", "MFA actor range");
+    contains(out, "Invalid replay ledger", "replay actor range");
+    contains(out, R"("no_output": true)", "no invalid snapshot");
+}
+void private_reject_symlinked_parent() {
+    const auto out = next("private_next", "ancestor_symlink"); allowed(out); rejected_n(out, 2);
+    contains(out, R"("created": false)", "no output through symlink");
+    contains(out, "Symlink", "secure parent walk");
+}
+void private_detect_same_size_inplace_read() {
+    const auto out = next("private_next", "inplace_read"); allowed(out); rejected_n(out, 1);
+    contains(out, "changed while reading", "must not trust frozen timestamps");
+}
+void private_cli_offline_ack_and_no_rto() {
+    const auto out = next("private_next", "cli_ack"); allowed(out);
+    rejected_n(out, 1); accepted_n(out, 1);
+    contains(out, R"("target_recovery_completed": false)", "drill is not recovery");
+    contains(out, R"("verified_files": 5)", "all five private files");
+    contains(out, R"("secret_exposed": false)", "no private value output");
+    contains(out, R"("path_exposed": false)", "no private path output");
+}
+void private_snapshot_preflight_copy_race() {
+    const auto out = next("private_next", "snapshot_race"); allowed(out); rejected_n(out, 1);
+    contains(out, R"("partial_created": false)", "torn backup rolled back");
+}
+void private_restore_manifest_copy_race() {
+    const auto out = next("private_next", "restore_race"); allowed(out); rejected_n(out, 1);
+    contains(out, R"("partial_created": false)", "torn restore rolled back");
+}
+void private_verify_restored_bytes() {
+    const auto out = next("private_next", "restored_byte_check"); allowed(out); rejected_n(out, 1);
+    contains(out, R"("partial_created": false)", "corrupted fresh restore removed");
+}
+void private_midcopy_atomic_rollback() {
+    const auto out = next("private_next", "mid_copy"); allowed(out);
+    rejected_n(out, 1); accepted_n(out, 1);
+    contains(out, R"("partial_exists": false)", "remove owned private partial backup");
+    contains(out, R"("source_intact": true)", "source files intact");
+    contains(out, R"("value": 5)", "retry can snapshot after fault");
+}
+void private_untrusted_partial_snapshot_preserved() {
+    const auto out = next("private_next", "unsafe_partial_snapshot"); allowed(out); rejected_n(out, 1);
+    contains(out, "simulated interrupted storage", "report original disk failure");
+    contains(out, R"("partial_exists": true)", "unsafe output must be preserved");
+}
+void private_untrusted_partial_restore_preserved() {
+    const auto out = next("private_next", "unsafe_partial_restore"); allowed(out); rejected_n(out, 1);
+    contains(out, "simulated restore disk outage", "report original disk failure");
+    contains(out, R"("partial_exists": true)", "unsafe destination must not be removed");
+}
+void private_invalid_gateway_state_preflight() {
+    const auto out = next("private_next", "invalid_store"); allowed(out); rejected_n(out, 5);
+    for (auto store : {"mfa.json", "replay.jsonl", "passkeys.json", "rate-limits.json", "audit.jsonl"})
+        contains(out, js(store), "invalid store refused");
+    excludes(out, R"("partial": true)", "never create invalid backup");
+}
+void private_live_passkey_preserved() {
+    const auto out = next("private_next", "valid_passkey"); allowed(out);
+    contains(out, R"("snapshot": 5)", "full backup of existing credential");
+    contains(out, R"("restore": 5)", "full restoration of credential");
+    contains(out, R"("same": true)", "preserve byte-for-byte existing passkey");
+}
+void private_passkey_canonical_encoding_and_unique_transports() {
+    const auto out = next("private_next", "bad_passkey"); allowed(out); rejected_n(out, 4);
+    contains(out, R"("baseline_valid": true)", "valid synthetic passkey");
+    for (auto field : {"id", "publicKey", "handle", "transports"})
+        contains(out, js(field), "invalid canonical passkey field refused");
+    excludes(out, R"("partial": true)", "invalid credentials cannot enter backup");
+}
+
+void artifact_stage6_preflight_semantics_fail_closed() {
+    const auto out = next("artifact_next", "preflight"); allowed(out);
+    accepted_n(out, 2); rejected_n(out, 14);
+    contains(out, "dc24h-rebrand-preflight.json", "current identity preflight");
+    contains(out, "twilight-stage6-preflight.json", "legacy preflight evidence");
+}
+void artifact_pr_branch_repo_and_number_binding() {
+    const auto out = next("artifact_next", "legacy_pr"); allowed(out); rejected_n(out, 7);
+    contains(out, R"("owner_release_approval": false)", "no owner approval");
+    contains(out, R"("repository": "adrianf87/dc24h.eu-twilight")", "legacy repo pin");
+    for (auto key : {"sha", "ref", "repo", "base_repo", "foreign_run", "wrong_account", "wrong_number"})
+        contains(out, js(key), "all PR identity mutation refusals");
+}
+void artifact_fix_pass_push_without_fake_pr() {
+    const auto out = next("artifact_next", "fix_pass"); allowed(out);
+    contains(out, "beta09-stage4-storage.yml", "actual hosted storage workflow identity");
+    contains(out, R"("merge_authorized": false)", "push verification never merges");
+}
+void artifact_perf_minimum_rps_and_memory_growth() {
+    const auto out = next("artifact_next", "performance"); allowed(out); rejected_n(out, 4);
+    for (auto profile : {"adc", "adcs", "authenticated_https", "overgrown_rss"})
+        contains(out, js(profile), "profile regressions");
+}
+void artifact_all_archives_digest_and_no_release() {
+    const auto out = next("artifact_next", "verified"); allowed(out);
+    contains(out, R"("artifact_sha256_independently_verified": true)", "SHA-256 content checked");
+    contains(out, R"("legacy_reports_without_embedded_sha": 0)", "embedded source SHA");
+    for (auto key : {"owner_release_approval", "merge_authorized"})
+        contains(out, js(key) + ": false", "synthetic checks cannot authorize release");
+}
+void artifact_pr_stale_head_and_main_move() {
+    const auto out = next("artifact_next", "wrong_pr_main"); allowed(out);
+    rejected_n(out, 2); contains(out, R"("mode": "main")", "push mode verified");
+    contains(out, "Pull request", "wrong PR head refused");
+}
+void artifact_missing_archive_and_changed_digest() {
+    const auto out = next("artifact_next", "digest"); allowed(out); rejected_n(out, 2);
+    contains(out, "changed_archive", "tampered ZIP content");
+    contains(out, "missing_archive", "absent ZIP download");
+}
+void artifact_zip_traversal_symlink_secret_bomb() {
+    const auto out = next("artifact_next", "zip_safety"); allowed(out); rejected_n(out, 7);
+    for (auto attack : {"traversal", "symlink", "secret", "nan", "wrong_sha", "missing", "bomb"})
+        contains(out, js(attack), "reject malicious archive payload");
+}
+void artifact_duplicate_entry_and_legacy_manifest() {
+    const auto out = next("artifact_next", "duplicate"); allowed(out); rejected_n(out, 1);
+    contains(out, R"("reports": 1)", "one valid manifest");
+    contains(out, "duplicate", "duplicate archive entry refused");
+}
+void artifact_stage3_systemd_installed_binary_required() {
+    const auto out = next("artifact_next", "stage3"); allowed(out); rejected_n(out, 2);
+    contains(out, "beta09-stage3-gate.json", "stage3 must be attached");
+    contains(out, "beta09-systemd-node.json", "actual service must be evidenced");
+}
+void artifact_optional_stage4_evidence_strict_semantics() {
+    const auto out = next("artifact_next", "optional"); allowed(out);
+    accepted_n(out, 2); rejected_n(out, 2);
+    contains(out, "twilight-stage4-name-migration.json", "legacy package migration evidence");
+    contains(out, "twilight-stage4-migration-gate.json", "legacy migration gate evidence");
+}
+
+void ports_tcp_collision_reallocates_both_scopes() {
+    const auto out = next("ports_next", "tcp"); allowed(out); rejected_n(out, 2);
+    contains(out, R"("new_port": true)", "TCP collision forces reallocation");
+    contains(out, R"("old_closed": true)", "failed attempt sockets closed");
+    contains(out, R"("all_closed": true)", "even reserved sockets close after scope");
+    contains(out, "127.0.0.2", "active loopback scope reserved");
+}
+void ports_udp_collision_reallocates_both_scopes() {
+    const auto out = next("ports_next", "udp"); allowed(out); rejected_n(out, 2);
+    contains(out, R"("new_port": true)", "UDP collision forces reallocation");
+    contains(out, R"("old_closed": true)", "failed UDP attempt sockets closed");
+    contains(out, R"("all_closed": true)", "UDP reservation released");
+}
+void ports_noncollision_error_not_retried() {
+    const auto out = next("ports_next", "access"); allowed(out); rejected_n(out, 1);
+    contains(out, R"("created": 2)", "exactly one denied reservation pair");
+    contains(out, R"("all_closed": true)", "EACCES closes all sockets");
+    contains(out, "PermissionError", "permission denial propagated");
+}
+void ports_exhaustion_closes_all_sockets() {
+    const auto out = next("ports_next", "exhaustion"); allowed(out); rejected_n(out, 1);
+    contains(out, R"("created": 6)", "three pair attempts only");
+    contains(out, R"("all_closed": true)", "all exhausted ports released");
+    contains(out, "RuntimeError", "bounded retry exhaustion");
+}
+void ports_caller_failure_not_swallowed() {
+    const auto out = next("ports_next", "caller"); allowed(out); rejected_n(out, 1);
+    contains(out, "caller fixture failure", "user error propagates unchanged");
+}
+
+void pair_disposable_sql_five_private_no_recovery_claim() {
+    const auto out = next("paired_next", "valid"); allowed(out); rejected_n(out, 1);
+    contains(out, R"("verified_files": 6)", "five private plus SQL dump");
+    contains(out, R"("mariadb_restored": false)", "no fictitious restored DB");
+    contains(out, R"("rpo_rto_measured": false)", "no recovery time claim");
+    contains(out, R"("matches": true)", "manifest independently reverified");
+    contains(out, R"("manifest_mode": 384)", "paired manifest 0600");
+    contains(out, R"("path_exposed": false)", "do not log absolute dump path");
+    contains(out, R"("sql_exposed": false)", "do not log SQL data");
+    contains(out, "different source commit", "wrong commit cannot pair");
+}
+void pair_sql_or_private_corruption_refused() {
+    const auto out = next("paired_next", "corrupt"); allowed(out); rejected_n(out, 2);
+    for (auto key : {"sql", "private"}) contains(out, js(key), "distinct corruption paths");
+}
+void pair_no_public_symlink_or_overwrite() {
+    const auto out = next("paired_next", "permissions"); allowed(out);
+    rejected_n(out, 3); accepted_n(out, 1);
+    contains(out, "FileExistsError", "no overwritten recovery generation");
+}
+void pair_manifest_nested_source_alias_refused() {
+    const auto out = next("paired_next", "manifest_nested"); allowed(out); rejected_n(out, 2);
+    contains(out, "separate from its source", "no nested manifest in snapshot");
+    contains(out, R"("missing": true)", "snapshot not corrupted by manifest");
+    contains(out, R"("verify1": 5)", "snapshot still intact");
+    contains(out, R"("verify2": 5)", "alias refusal leaves snapshot intact");
+}
+
+void candidate_offline_no_merge_authority() {
+    const auto out = next("candidate_next", "no_merge"); allowed(out);
+    contains(out, R"("authenticated_github_api_verification_still_required": true)", "hosted CI still needed");
+    contains(out, R"("merge_authorized": false)", "synthetic reports NO-GO");
+    contains(out, R"("locally_consistent_redacted_reports": 26)", "all synthetic reports");
+}
+void candidate_wrong_sha_and_missing_or_forged_audit() {
+    const auto out = next("candidate_next", "head_audit"); allowed(out); rejected_n(out, 3);
+    for (auto reason : {"wrong_sha", "audit", "missing"}) contains(out, js(reason), "fail closed gate");
+}
+void candidate_stale_active_version_and_unverified_npm() {
+    const auto out = next("candidate_next", "version_scope"); allowed(out); rejected_n(out, 2);
+    contains(out, "release-candidate metadata", "active file version refusal");
+    contains(out, "runtime or build-chain", "must prove actual npm invocation");
+}
+
+void chaos_all_six_evidence_and_bounded_faults() {
+    const auto out = next("chaos_next", "valid"); allowed(out);
+    contains(out, R"("ci_regression_gate_passed": true)", "six evidence report gate");
+    contains(out, R"("production_claim": false)", "no production availability claim");
+}
+void chaos_missing_stale_spoofed_failed_skipped_refused() {
+    const auto out = next("chaos_next", "invalid"); allowed(out); rejected_n(out, 10);
+    for (auto name : {"missing", "sha", "os", "fake_success", "rss", "no_browser",
+                      "no_fault", "skipped", "failed", "duplicate"})
+        contains(out, js(name), "all isolation refusals");
+}
+
+void rotation_prepare_commit_rollback_preserves_limiter() {
+    const auto out = next("rotation_next", "roundtrip"); allowed(out);
+    for (auto expected : {R"("prepare": "staged")", R"("commit": "committed")",
+                          R"("rollback": "rolled_back")", R"("candidate_mode": 384)",
+                          R"("original_after_prepare": true)", R"("new_token": true)",
+                          R"("previous": true)", R"("rate_preserved": true)",
+                          R"("original_recovered": true)", R"("backup_gone": true)"})
+        contains(out, expected, "staged token transaction");
+}
+void rotation_active_or_future_limiter_blocks_all() {
+    const auto out = next("rotation_next", "active"); allowed(out); rejected_n(out, 3);
+    for (auto name : {"current", "recent", "future"}) contains(out, js(name), "not a safe window");
+    contains(out, "Active/uncertain", "budget gate");
+    excludes(out, R"("candidate_created": true)", "no partial token candidate");
+    excludes(out, R"("original_kept": false)", "original token unchanged");
+}
+void rotation_symlink_and_unfinished_state_refused() {
+    const auto out = next("rotation_next", "unfinished"); allowed(out);
+    accepted_n(out, 1); rejected_n(out, 4);
+    for (auto key : {"symlink_candidate", "reprepare", "rollback", "symlink_token"})
+        contains(out, js(key), "reject unsafe token stages");
+}
+
+void capture_lock_held_until_pairing_finishes() {
+    const auto out = next("capture_next", "locked"); allowed(out); accepted_n(out, 1);
+    contains(out, "FLUSH TABLES WITH READ LOCK", "read lock before capture");
+    contains(out, "UNLOCK TABLES", "unlock only at end");
+    contains(out, R"("wait_count": 1)", "one client wait");
+    contains(out, R"("timeout": 5)", "bounded lock client wait");
+}
+void capture_timeout_or_wrong_lock_marker_refused() {
+    const auto out = next("capture_next", "invalid_marker"); allowed(out); rejected_n(out, 2);
+    contains(out, "read lock", "no proof without lock marker");
+    excludes(out, R"("unlocked": true)", "never claim a lock not held");
+}
+void capture_disconnected_mariadb_no_client_started() {
+    const auto out = next("capture_next", "disconnected"); allowed(out); rejected_n(out, 1);
+    contains(out, "not available", "MariaDB absent");
+    contains(out, R"("client_started": false)", "no capture subprocess");
+}
+
+void fix3_ancestor_swap_refused_before_open_or_output() {
+    const auto out = next("fix_next", "parent_alias"); allowed(out); rejected_n(out, 2);
+    contains(out, "Symlink", "ancestor renamed to symlink");
+    contains(out, R"("swapped": true)", "race actually injected");
+    contains(out, R"("source_intact": true)", "original data preserved");
+    contains(out, R"("unexpected_output": false)", "no write through alias");
+}
+void fix3_noncanonical_traversal_and_final_symlink() {
+    const auto out = next("fix_next", "traversal"); allowed(out); rejected_n(out, 3);
+    contains(out, "Noncanonical", "strict pathname grammar");
+    for (auto item : {"symlink", "parent"}) contains(out, js(item), "reject path escape");
+}
+void fix3_sql_hash_inode_swap_while_reading() {
+    const auto out = next("fix_next", "inode_swap"); allowed(out); rejected_n(out, 1);
+    contains(out, "changed during hashing", "source inode swap");
+    contains(out, R"("changed": true)", "race was injected");
+}
+void fix3_sql_hash_inplace_rewrite_frozen_metadata() {
+    const auto out = next("fix_next", "inplace_sql"); allowed(out); rejected_n(out, 1);
+    contains(out, "changed during hashing", "read bytes not just metadata");
+    contains(out, R"("changed": true)", "same-size payload rewritten");
+}
+void fix3_anti_reuse_ledger_replaced_before_consume() {
+    const auto out = next("fix_next", "ledger_before"); allowed(out); rejected_n(out, 1);
+    contains(out, "ledger replaced", "reject new ledger inode");
+    contains(out, R"("swapped": true)", "actual injection");
+    contains(out, R"("ledger_empty": true)", "do not consume new ledger");
+}
+void fix3_anti_reuse_ledger_replaced_after_append() {
+    const auto out = next("fix_next", "ledger_after"); allowed(out); rejected_n(out, 1);
+    contains(out, "replaced during append", "postwrite identity check");
+    contains(out, R"("swapped": true)", "actual injection");
+    contains(out, R"("ledger_empty": true)", "never acknowledge another inode");
+}
+
+void stage3_six_components_preflight_authenticated_one_use() {
+    const auto out = next("stage3_next", "restored_once"); allowed(out); rejected_n(out, 1);
+    contains(out, R"("verified_components": 6)", "SQL + five stores");
+    contains(out, R"("sql_export_applied_migration_rows": 11)", "applied MariaDB migration rows");
+    contains(out, R"("anti_reuse_recorded": true)", "single-use acceptance");
+    contains(out, R"("sql_created": false)", "do not import live DB from offline proof");
+    contains(out, R"("restored": 5)", "private state restored to fresh dir");
+    contains(out, "already accepted", "one-use proof cannot be replayed");
+    contains(out, R"("source_verified": 5)", "original snapshot intact");
+}
+void stage3_wrong_commit_torn_store_no_ledger_consumption() {
+    const auto out = next("stage3_next", "wrong_generation"); allowed(out); rejected_n(out, 3);
+    contains(out, "different source commit", "signed source pin");
+    contains(out, R"("ledger_empty": true)", "failed proof does not consume trust");
+    contains(out, R"("state_created": false)", "no partial restored directory");
+}
+void stage3_sql_stream_inode_swap_even_with_same_bytes() {
+    const auto out = next("stage3_next", "sql_inode_swap"); allowed(out);
+    rejected_n(out, 1); accepted_n(out, 1);
+    contains(out, R"("swapped": true)", "injected identical-byte replacement");
+    contains(out, R"("ledger_empty": true)", "no trust consumed");
+    contains(out, R"("sql_created": false)", "no SQL output");
+    contains(out, R"("state_created": false)", "no gateway output");
+    contains(out, R"("verified_components": 6)", "authenticator still checks content");
+}
+
+void cold_start_detect_same_size_mtime_five_store_tampering() {
+    const auto out = next("cold_next", "tampering"); allowed(out);
+    rejected_n(out, 5); accepted_n(out, 6);
+    contains(out, R"("authenticated": true)", "cold read succeeds only for unchanged snapshot");
+    contains(out, R"("ledger_empty": true)", "read-only trust check");
+    for (auto name : {"mfa.json", "replay.jsonl", "audit.jsonl", "passkeys.json", "rate-limits.json"})
+        contains(out, js(name), "each private store independently tampered");
+    for (auto proof : {R"("same_size": true)", R"("same_mtime": true)", R"("changed": true)"})
+        contains(out, proof, "mtime and size unchanged under tamper");
+}
+
+void postrollback_reopen_preserves_replay_and_revocation() {
+    const auto out = next("postrollback_next", "reopen"); allowed(out);
+    if (out.find(R"("skipped": true)") != std::string::npos) return;
+    contains(out, R"("replay_lines": 2)", "two consumed OTP ledger entries");
+    contains(out, R"("exit": 0)", "synthetic state opens and reopens");
+    excludes(out, R"("exit": 1)", "fresh verifier must reject consumed OTP successfully");
+}
+void postrollback_unrevoked_passkey_not_misclassified() {
+    const auto out = next("postrollback_next", "unrevoked"); allowed(out);
+    if (out.find(R"("skipped": true)") != std::string::npos) return;
+    check(out.find(R"("exit": 0)") == std::string::npos,
+          "unrevoked passkey cannot be misclassified as revoked");
+}
+
+void deb_distinct_packages_inert_and_no_implicit_replacement() {
+    const auto out = next("deb_next", "distinct_packages"); allowed(out);
+    if (out.find(R"("skipped": true)") != std::string::npos) return;
+    rejected_n(out, 3);
+    for (auto token : {"package", "conflict", "hub_matches", "admin_matches",
+                       "inert_unit", "explicit_binary", "provenance"})
+        contains(out, js(token) + ": true", "both package metadata and bytes");
+    for (auto forbidden : {"replaces", "provides", "breaks", "preinst", "postinst", "unit_installed"})
+        excludes(out, js(forbidden) + ": true", "inert and no implicit replacing");
+    contains(out, R"("rejected_created": false)", "invalid legacy packages never staged");
+}
+void deb_manifest_binary_hash_units_no_wantedby() {
+    const auto out = next("deb_next", "manifest"); allowed(out); rejected_n(out, 1);
+    for (auto token : {"archive", "package", "dependencies", "conflict", "hub_matches",
+                       "inert_unit", "source_sha", "binary_sha"})
+        contains(out, js(token) + ": true", "reproducible manifest");
+    for (auto token : {"replaces", "wanted_by"})
+        contains(out, js(token) + ": false", "no silent activation");
+    contains(out, R"("control_scripts": 0)", "normal package has no maintainer scripts");
+}
+void deb_failed_upgrade_preunpack_abort_only() {
+    const auto out = next("deb_next", "preunpack"); allowed(out); rejected_n(out, 2);
+    contains(out, R"("script_present": true)", "preinst embedded");
+    contains(out, R"("exit_proven": true)", "exit code 41 embedded");
+    contains(out, R"("unsafe_created": false)", "not a normal package");
+}
+void deb_historical_maintenance_binary_independent_hash() {
+    const auto out = next("deb_next", "maintenance"); allowed(out); rejected_n(out, 1);
+    contains(out, R"("admin_matches": true)", "distinct maintenance executable bytes");
+    contains(out, R"("admin_hashed": true)", "distinct executable digest");
+    contains(out, R"("rejected_created": false)", "missing maintenance binary refused");
+}
+void deb_failed_postunpack_configuration_script_only() {
+    const auto out = next("deb_next", "postunpack"); allowed(out); rejected_n(out, 2);
+    contains(out, R"("script_present": true)", "postinst embedded");
+    contains(out, R"("exit_proven": true)", "exit code 42 embedded");
+    contains(out, R"("unsafe_created": false)", "dual maintainer scripts refused");
+}
+void deb_unknown_version_sha_and_missing_binary_refused() {
+    const auto out = next("deb_next", "invalid"); allowed(out); rejected_n(out, 2);
+    contains(out, R"("staging_created": false)", "invalid inputs do not write");
+}
+
 struct Case {
     std::string_view group, name;
     void (*func)();
@@ -1081,8 +1720,108 @@ constexpr Case cases[] = {
     {"perfmatrix", "wrong_sha_partial_resources_forged_throughput", perfmatrix_wrong_sha_partial_resources_forged_throughput},
     {"transport08", "recomputed_samples_toolchain", transport08_recomputed_samples_toolchain},
     {"transport08", "forged_metrics_incomplete_build_identity", transport08_forged_metrics_incomplete_build_identity},
+    {"github_next", "exact_pr_source_and_workflows", github_exact_pr_source_and_workflows},
+    {"github_next", "main_requires_push", github_main_requires_push},
+    {"github_next", "fix_pass_all_hosted_jobs", github_fix_pass_all_hosted_jobs},
+    {"github_next", "synthetic_readonly", github_synthetic_readonly},
+    {"github_next", "corrupt_runs_jobs_artifacts", github_corrupt_runs_jobs_artifacts},
+    {"github_next", "branch_advanced_during_verification", github_branch_advanced_during_verification},
+    {"github_next", "new_failed_run_overrides_green", github_new_failed_run_overrides_green},
+    {"proposal_next", "independent_owner_pin_matches_five", proposal_independent_owner_pin_matches_five},
+    {"proposal_next", "same_length_data_mutation", proposal_same_length_data_mutation},
+    {"proposal_next", "missing_store_and_foreign_sql_pair", proposal_missing_store_and_foreign_sql_pair},
+    {"proposal_next", "wrong_key_forged_tag_and_no_pin", proposal_wrong_key_forged_tag_and_no_pin},
+    {"proposal_next", "rollback_reuse_and_monotonic_successor", proposal_rollback_reuse_and_monotonic_successor},
+    {"proposal_next", "manifest_generation_or_extra_field", proposal_manifest_generation_or_extra_field},
+    {"ipv6_next", "dual_stack_reports_both", ipv6_dual_stack_reports_both},
+    {"ipv6_next", "ipv4_only_warns_explicitly", ipv6_ipv4_only_warns_explicitly},
+    {"ipv6_next", "strict_mode_rejects_missing_ipv6", ipv6_strict_mode_rejects_missing_ipv6},
+    {"ipv6_next", "absent_socket_support", ipv6_absent_socket_support},
+    {"ipv6_next", "expected_bind_denial_is_unavailable", ipv6_expected_bind_denial_is_unavailable},
+    {"ipv6_next", "unexpected_permission_error_propagates", ipv6_unexpected_permission_error_propagates},
+    {"pilot_next", "five_fixed_credential_free_reads", pilot_five_fixed_credential_free_reads},
+    {"pilot_next", "redirect_and_admin_exposure_refused", pilot_redirect_and_admin_exposure_refused},
+    {"pilot_next", "security_headers_mandatory", pilot_security_headers_mandatory},
+    {"pilot_next", "portal_real_html_mime_only", pilot_portal_real_html_mime_only},
+    {"pilot_next", "tls_trust_nonbypassable_and_localhost_only", pilot_tls_trust_nonbypassable_and_localhost_only},
+    {"performance_next", "greeting_complete_and_strict", perf_greeting_complete_and_strict},
+    {"performance_next", "strict_http_body_and_content_type", perf_strict_http_body_and_content_type},
+    {"performance_next", "aggregates_no_capacity_or_sensitive_content", perf_aggregates_no_capacity_or_sensitive_content},
+    {"performance_next", "no_implicit_load_or_unverified_tls", perf_no_implicit_load_or_unverified_tls},
+    {"performance_next", "private_cookie_symlink_fifo_and_bad_token", perf_private_cookie_symlink_fifo_and_bad_token},
+    {"authentication_next", "equal_real_process_workload", auth_equal_real_process_workload},
+    {"authentication_next", "wrong_sha_os_or_forged_fixture_refused", auth_wrong_sha_os_or_forged_fixture_refused},
+    {"authentication_next", "missing_forged_metrics_refused", auth_missing_forged_metrics_refused},
+    {"bounded_fault_next", "exact_hosted_junit", bounded_fault_exact_hosted_junit},
+    {"bounded_fault_next", "missing_skipped_unbounded_wrong_os", bounded_fault_missing_skipped_unbounded_wrong_os},
+    {"private_next", "reject_nested_backup_restore", private_reject_nested_backup_restore},
+    {"private_next", "manifest_timestamp_canonical_utc", private_manifest_timestamp_canonical_utc},
+    {"private_next", "roundtrip_no_live_overwrite", private_roundtrip_no_live_overwrite},
+    {"private_next", "corrupt_truncated_symlink_fifo_refused", private_corrupt_truncated_symlink_fifo_refused},
+    {"private_next", "mfa_actor_bounded_to_signed_bigint", private_mfa_actor_bounded_to_signed_bigint},
+    {"private_next", "reject_symlinked_parent", private_reject_symlinked_parent},
+    {"private_next", "detect_same_size_inplace_read", private_detect_same_size_inplace_read},
+    {"private_next", "cli_offline_ack_and_no_rto", private_cli_offline_ack_and_no_rto},
+    {"private_next", "snapshot_preflight_copy_race", private_snapshot_preflight_copy_race},
+    {"private_next", "restore_manifest_copy_race", private_restore_manifest_copy_race},
+    {"private_next", "verify_restored_bytes", private_verify_restored_bytes},
+    {"private_next", "midcopy_atomic_rollback", private_midcopy_atomic_rollback},
+    {"private_next", "untrusted_partial_snapshot_preserved", private_untrusted_partial_snapshot_preserved},
+    {"private_next", "untrusted_partial_restore_preserved", private_untrusted_partial_restore_preserved},
+    {"private_next", "invalid_gateway_state_preflight", private_invalid_gateway_state_preflight},
+    {"private_next", "live_passkey_preserved", private_live_passkey_preserved},
+    {"private_next", "passkey_canonical_encoding_and_unique_transports", private_passkey_canonical_encoding_and_unique_transports},
+    {"artifact_next", "stage6_preflight_semantics_fail_closed", artifact_stage6_preflight_semantics_fail_closed},
+    {"artifact_next", "pr_branch_repo_and_number_binding", artifact_pr_branch_repo_and_number_binding},
+    {"artifact_next", "fix_pass_push_without_fake_pr", artifact_fix_pass_push_without_fake_pr},
+    {"artifact_next", "perf_minimum_rps_and_memory_growth", artifact_perf_minimum_rps_and_memory_growth},
+    {"artifact_next", "all_archives_digest_and_no_release", artifact_all_archives_digest_and_no_release},
+    {"artifact_next", "pr_stale_head_and_main_move", artifact_pr_stale_head_and_main_move},
+    {"artifact_next", "missing_archive_and_changed_digest", artifact_missing_archive_and_changed_digest},
+    {"artifact_next", "zip_traversal_symlink_secret_bomb", artifact_zip_traversal_symlink_secret_bomb},
+    {"artifact_next", "duplicate_entry_and_legacy_manifest", artifact_duplicate_entry_and_legacy_manifest},
+    {"artifact_next", "stage3_systemd_installed_binary_required", artifact_stage3_systemd_installed_binary_required},
+    {"artifact_next", "optional_stage4_evidence_strict_semantics", artifact_optional_stage4_evidence_strict_semantics},
+    {"ports_next", "tcp_collision_reallocates_both_scopes", ports_tcp_collision_reallocates_both_scopes},
+    {"ports_next", "udp_collision_reallocates_both_scopes", ports_udp_collision_reallocates_both_scopes},
+    {"ports_next", "noncollision_error_not_retried", ports_noncollision_error_not_retried},
+    {"ports_next", "exhaustion_closes_all_sockets", ports_exhaustion_closes_all_sockets},
+    {"ports_next", "caller_failure_not_swallowed", ports_caller_failure_not_swallowed},
+    {"paired_next", "disposable_sql_five_private_no_recovery_claim", pair_disposable_sql_five_private_no_recovery_claim},
+    {"paired_next", "sql_or_private_corruption_refused", pair_sql_or_private_corruption_refused},
+    {"paired_next", "no_public_symlink_or_overwrite", pair_no_public_symlink_or_overwrite},
+    {"paired_next", "manifest_nested_source_alias_refused", pair_manifest_nested_source_alias_refused},
+    {"candidate_next", "offline_no_merge_authority", candidate_offline_no_merge_authority},
+    {"candidate_next", "wrong_sha_and_missing_or_forged_audit", candidate_wrong_sha_and_missing_or_forged_audit},
+    {"candidate_next", "stale_active_version_and_unverified_npm", candidate_stale_active_version_and_unverified_npm},
+    {"chaos_next", "all_six_evidence_and_bounded_faults", chaos_all_six_evidence_and_bounded_faults},
+    {"chaos_next", "missing_stale_spoofed_failed_skipped_refused", chaos_missing_stale_spoofed_failed_skipped_refused},
+    {"rotation_next", "prepare_commit_rollback_preserves_limiter", rotation_prepare_commit_rollback_preserves_limiter},
+    {"rotation_next", "active_or_future_limiter_blocks_all", rotation_active_or_future_limiter_blocks_all},
+    {"rotation_next", "symlink_and_unfinished_state_refused", rotation_symlink_and_unfinished_state_refused},
+    {"capture_next", "lock_held_until_pairing_finishes", capture_lock_held_until_pairing_finishes},
+    {"capture_next", "timeout_or_wrong_lock_marker_refused", capture_timeout_or_wrong_lock_marker_refused},
+    {"capture_next", "disconnected_mariadb_no_client_started", capture_disconnected_mariadb_no_client_started},
+    {"fix_next", "ancestor_swap_refused_before_open_or_output", fix3_ancestor_swap_refused_before_open_or_output},
+    {"fix_next", "noncanonical_traversal_and_final_symlink", fix3_noncanonical_traversal_and_final_symlink},
+    {"fix_next", "sql_hash_inode_swap_while_reading", fix3_sql_hash_inode_swap_while_reading},
+    {"fix_next", "sql_hash_inplace_rewrite_frozen_metadata", fix3_sql_hash_inplace_rewrite_frozen_metadata},
+    {"fix_next", "anti_reuse_ledger_replaced_before_consume", fix3_anti_reuse_ledger_replaced_before_consume},
+    {"fix_next", "anti_reuse_ledger_replaced_after_append", fix3_anti_reuse_ledger_replaced_after_append},
+    {"stage3_next", "six_components_preflight_authenticated_one_use", stage3_six_components_preflight_authenticated_one_use},
+    {"stage3_next", "wrong_commit_torn_store_no_ledger_consumption", stage3_wrong_commit_torn_store_no_ledger_consumption},
+    {"stage3_next", "sql_stream_inode_swap_even_with_same_bytes", stage3_sql_stream_inode_swap_even_with_same_bytes},
+    {"cold_next", "detect_same_size_mtime_five_store_tampering", cold_start_detect_same_size_mtime_five_store_tampering},
+    {"postrollback_next", "reopen_preserves_replay_and_revocation", postrollback_reopen_preserves_replay_and_revocation},
+    {"postrollback_next", "unrevoked_passkey_not_misclassified", postrollback_unrevoked_passkey_not_misclassified},
+    {"deb_next", "distinct_packages_inert_and_no_implicit_replacement", deb_distinct_packages_inert_and_no_implicit_replacement},
+    {"deb_next", "manifest_binary_hash_units_no_wantedby", deb_manifest_binary_hash_units_no_wantedby},
+    {"deb_next", "failed_upgrade_preunpack_abort_only", deb_failed_upgrade_preunpack_abort_only},
+    {"deb_next", "historical_maintenance_binary_independent_hash", deb_historical_maintenance_binary_independent_hash},
+    {"deb_next", "failed_postunpack_configuration_script_only", deb_failed_postunpack_configuration_script_only},
+    {"deb_next", "unknown_version_sha_and_missing_binary_refused", deb_unknown_version_sha_and_missing_binary_refused},
 };
-static_assert(std::size(cases) == 100);
+static_assert(std::size(cases) == 200);
 }  // namespace
 
 int main(int argc, char** argv) {
