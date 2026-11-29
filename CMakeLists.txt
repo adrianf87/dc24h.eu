@@ -388,15 +388,24 @@ if(BUILD_TESTING)
     add_test(NAME project.metadata COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/project_checks.py")
     set_tests_properties(project.metadata PROPERTIES TIMEOUT 15)
-    add_test(NAME project.metadata.language_policy COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/project_language_policy_tests.py")
-    set_tests_properties(project.metadata.language_policy PROPERTIES TIMEOUT 15)
-    add_test(NAME twilight.stage3.branding COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc24h_stage3_branding_tests.py")
-    set_tests_properties(twilight.stage3.branding PROPERTIES TIMEOUT 15)
-    # 40 offline Python source-policy cases now run in this native C++20 test binary.
+    # 60 native C++20 source-policy cases across the original and migrated suites.
     add_executable(native_source_policy_tests tests/native_source_policy_tests.cpp)
     target_compile_features(native_source_policy_tests PRIVATE cxx_std_20)
+    add_test(NAME project.metadata.language_policy COMMAND native_source_policy_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" language)
+    set_tests_properties(project.metadata.language_policy PROPERTIES TIMEOUT 15)
+    add_test(NAME twilight.stage3.branding COMMAND native_source_policy_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" branding)
+    set_tests_properties(twilight.stage3.branding PROPERTIES TIMEOUT 15)
+    add_test(NAME dc24h.stage5.docs COMMAND native_source_policy_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" docs)
+    set_tests_properties(dc24h.stage5.docs PROPERTIES TIMEOUT 15)
+    add_test(NAME stage4.private.audit_contract COMMAND native_source_policy_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" audit-contract)
+    set_tests_properties(stage4.private.audit_contract PROPERTIES TIMEOUT 15)
+    add_test(NAME beta.07.codeql.workflow COMMAND native_source_policy_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" codeql-ci)
+    set_tests_properties(beta.07.codeql.workflow PROPERTIES TIMEOUT 15)
     add_test(NAME twilight.stage4.technical_identity COMMAND native_source_policy_tests
         "${CMAKE_CURRENT_SOURCE_DIR}" identity)
     set_tests_properties(twilight.stage4.technical_identity PROPERTIES TIMEOUT 15)

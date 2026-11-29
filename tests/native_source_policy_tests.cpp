@@ -1,4 +1,4 @@
-// Native equivalents of 40 former Python source-policy test cases.
+// Native equivalents of 60 former Python source-policy test cases.
 // These are offline source contract checks, not live network or deployment tests.
 #include <algorithm>
 #include <cctype>
@@ -7,9 +7,11 @@
 #include <iostream>
 #include <iterator>
 #include <regex>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -670,6 +672,299 @@ void stage4_release_manual_decision() {
         has(read(path), "NOT MEASURED", path);
 }
 
+// dc24h_stage3_branding_tests.py — four source-policy cases.
+void branding_operator_canonical_name() {
+    const auto main = read("src/main.cpp");
+    has_all(main, {R"~(std::cout << "dc24h.eu ")~",
+                   R"~(std::string("Starting dc24h.eu "))~"}, "hub display");
+    for (const auto language : {"us", "pl"})
+        has_all(read(std::string("languages/") + language + "/messages.hpp"),
+            {"dc24h.eu", "dc24h [--language us|pl] --help | --version"}, "CLI language");
+    constexpr auto welcome = "Welcome to dc24h.eu. Guest access is enabled.";
+    has(read("include/dc24h/chat/settings.hpp"), welcome, "ADC welcome");
+    has(read("config/dc24h.ini.example"),
+        std::string("welcome_message = ") + welcome, "INI welcome");
+    for (const auto name : {"dc24h", "dc24h-control", "dc24h-remote-gateway"})
+        has(read(std::string("config/") + name + ".service.example"),
+            "Description=dc24h.eu", "systemd display");
+}
+
+void branding_owner_status_identity() {
+    const auto api = read("src/api/server.cpp");
+    has_all(api, {R"~(\"name\":\"dc24h.eu\")~", R"~(\"product_id\":\"dc24h\")~"}, "status API");
+    const auto status = read("webadmin/src/lib/status.ts");
+    has(status, "server.product_id === PRODUCT_ID && server.name === PRODUCT_NAME", "WebAdmin status");
+    require(count(status, "!hasStatusIdentity(root, server)") == 2,
+            "WebAdmin identity guard must check two status surfaces");
+    has(read("webadmin/tests/status.test.ts"),
+        "assert.throws(() => parseSnapshot(candidate)", "WebAdmin regression");
+}
+
+void branding_dns_tls_passkey_identity() {
+    for (const auto path : {"config/apache2-webadmin-https.conf.example",
+                            "config/apache2-webadmin-https-proxy.conf.example"}) {
+        const auto apache = read(path);
+        has(apache, "ServerName dc24h.eu", path);
+        lacks(apache, "ServerName dc24h.eu-twilight", path);
+    }
+    has(read("config/apache2-webadmin-https-proxy.conf.example"), "https://dc24h.eu", "Apache proxy");
+    const auto passkeys = read("webadmin/server/remote-webauthn.ts");
+    has_all(passkeys, {"rpName: PRODUCT_NAME, rpID", "expectedOrigin: origin",
+                       "expectedRPID: rpID"}, "passkey identity");
+    lacks(passkeys, "expectedRPID: PRODUCT_NAME", "passkey identity");
+}
+
+void branding_shared_adc_fixtures() {
+    for (const auto path : {"tests/adc_login_process_tests.py", "tests/private_chat_process_tests.py",
+                            "tests/message_routing_process_tests.py", "tests/user_session_process_tests.py",
+                            "tests/user_list_process_tests.py"})
+        has(read(path), "dc24h.eu.", path);
+}
+
+// project_language_policy_tests.py — nine cases. Lock the actual Python policy's
+// exact expression and exceptions before exercising its equivalent set logic.
+using PathSet = std::set<std::string>;
+using LanguageMismatches = std::pair<PathSet, PathSet>;
+
+PathSet reviewed_us_only_documents() {
+    const auto policy = read("tests/project_checks.py");
+    has(policy, "return sorted((us - pl) - US_ONLY_DOCUMENTS), sorted(pl - us)",
+        "Python documentation parity rule");
+    const auto start = policy.find("US_ONLY_DOCUMENTS = frozenset({");
+    const auto finish = policy.find("})", start);
+    require(start != std::string::npos && finish != std::string::npos,
+            "Missing reviewed US-only document allowlist");
+    const auto literal = policy.substr(start, finish - start);
+    const std::regex item(R"~(Path\("([^"]+)"\))~");
+    PathSet exceptions;
+    for (std::sregex_iterator i(literal.begin(), literal.end(), item), end; i != end; ++i)
+        exceptions.insert((*i)[1].str());
+    require(exceptions.size() == 4 && count(literal, "Path(") == 4,
+            "Python exception allowlist was expanded or malformed");
+    return exceptions;
+}
+
+LanguageMismatches documentation_mismatches(const PathSet& us, const PathSet& pl) {
+    const auto exceptions = reviewed_us_only_documents();
+    LanguageMismatches missing;
+    for (const auto& name : us)
+        if (!pl.contains(name) && !exceptions.contains(name)) missing.first.insert(name);
+    for (const auto& name : pl)
+        if (!us.contains(name)) missing.second.insert(name);
+    return missing;
+}
+
+constexpr auto stage_ii = "PUBLIC_STAGE_II_DEBIAN13.md";
+constexpr auto stage_iii = "PUBLIC_STAGE_III_ADCS.md";
+constexpr auto stage_iii_qualification = "PUBLIC_STAGE_III_QUALIFICATION.md";
+constexpr auto stage_iii_premerge = "PUBLIC_STAGE_III_PREMERGE.md";
+
+void language_stage_ii_runbook_us_only() {
+    require(documentation_mismatches({"README.md", stage_ii}, {"README.md"}) ==
+            LanguageMismatches{}, "Stage II reviewed US-only exception rejected");
+}
+void language_stage_iii_runbook_us_only() {
+    require(documentation_mismatches({"README.md", stage_iii}, {"README.md"}) ==
+            LanguageMismatches{}, "Stage III reviewed US-only exception rejected");
+}
+void language_stage_iii_qualification_us_only() {
+    require(documentation_mismatches({"README.md", stage_iii_qualification}, {"README.md"}) ==
+            LanguageMismatches{}, "Stage III qualification reviewed exception rejected");
+}
+void language_stage_iii_premerge_us_only() {
+    require(documentation_mismatches({"README.md", stage_iii_premerge}, {"README.md"}) ==
+            LanguageMismatches{}, "Stage III premerge reviewed exception rejected");
+}
+void language_unrelated_us_only_rejected() {
+    require(documentation_mismatches({"README.md", "UNREVIEWED_NEW_GUIDE.md"}, {"README.md"}) ==
+            LanguageMismatches{{"UNREVIEWED_NEW_GUIDE.md"}, {}},
+            "Unreviewed US-only document must be rejected");
+}
+void language_pl_only_rejected() {
+    require(documentation_mismatches({"README.md"}, {"README.md", "UNREVIEWED_PL_GUIDE.md"}) ==
+            LanguageMismatches{{}, {"UNREVIEWED_PL_GUIDE.md"}},
+            "Unreviewed PL-only document must be rejected");
+}
+void language_nested_name_not_exempt() {
+    for (const auto name : {stage_ii, stage_iii, stage_iii_qualification, stage_iii_premerge}) {
+        const std::string nested = std::string("nested/") + name;
+        require(documentation_mismatches({nested}, {}) == LanguageMismatches{{nested}, {}},
+                "Nested document must not inherit reviewed exception: " + nested);
+    }
+}
+void language_exactly_four_reviewed_exceptions() {
+    require(reviewed_us_only_documents() ==
+            PathSet{stage_ii, stage_iii, stage_iii_qualification, stage_iii_premerge},
+            "US-only documentation exceptions differ from four reviewed runbooks");
+}
+void language_matching_localized_pairs_pass() {
+    const PathSet common{"README.md", stage_ii, stage_iii};
+    require(documentation_mismatches(common, common) == LanguageMismatches{},
+            "Matching localized documentation pairs should pass");
+}
+
+// dc24h_stage5_docs_tests.py — five source/documentation-policy cases.
+const std::vector<std::string_view> current_guides{
+    "README.md", "config/README.md", "doc/pl/INSTALLATION.md", "doc/us/INSTALLATION.md",
+    "doc/pl/CONFIGURATION.md", "doc/us/CONFIGURATION.md", "doc/pl/API.md", "doc/us/API.md",
+    "doc/pl/DATABASE_MIGRATIONS.md", "doc/us/DATABASE_MIGRATIONS.md",
+    "doc/pl/ACCOUNT_REPOSITORY.md", "doc/us/ACCOUNT_REPOSITORY.md",
+    "doc/pl/ADCS_TLS.md", "doc/us/ADCS_TLS.md", "doc/pl/LOGGING.md", "doc/us/LOGGING.md",
+    "doc/pl/NETWORK.md", "doc/pl/WEBADMIN.md", "doc/us/WEBADMIN.md",
+};
+const std::vector<std::string_view> current_headings{
+    "doc/README.md", "doc/pl/README.md", "doc/us/README.md", "webadmin/README.md",
+};
+const std::vector<std::string_view> stage_v_docs{
+    "doc/pl/DC24H_STAGE_V.md", "doc/us/DC24H_STAGE_V.md",
+};
+const std::vector<std::string_view> migration_guides{
+    "doc/us/REBRAND_MIGRATION.md", "doc/pl/REBRAND_MIGRATION.md",
+};
+
+std::vector<std::string> markdown_links(const std::string& document) {
+    const std::regex link(R"~(\]\(([^)]+)\))~");
+    std::vector<std::string> links;
+    for (std::sregex_iterator i(document.begin(), document.end(), link), end; i != end; ++i)
+        links.push_back((*i)[1].str());
+    return links;
+}
+
+void current_docs_check(std::string_view changed_path = {}, const std::string& changed = {}) {
+    const auto document = [&](std::string_view path) {
+        return path == changed_path ? changed : read(path);
+    };
+    const std::regex legacy(R"~((?:\./|\.\./)build/dc24h-twilight\b)~");
+    for (const auto path : current_guides)
+        require(!std::regex_search(document(path), legacy),
+                "Old build artifact in current documentation: " + std::string(path));
+    for (const auto path : current_headings) {
+        const auto text = document(path);
+        require(text.substr(0, text.find('\n')).find("dc24h.eu") != std::string::npos,
+                "Canonical name missing in current document index: " + std::string(path));
+    }
+    for (const auto path : {"doc/us/INSTALLATION.md", "doc/pl/INSTALLATION.md"}) {
+        const auto content = document(path);
+        has_all(content, {"git clone --branch main https://github.com/adrianf87/dc24h.eu.git",
+                          "cd dc24h.eu", "./build/dc24h --"}, path);
+        lacks(content,
+              "git clone --branch main https://github.com/adrianf87/dc24h.eu-high-starter.git",
+              path);
+    }
+    const auto landing = document("README.md");
+    const auto early = landing.substr(0, landing.find("<summary>Beta</summary>"));
+    has_all(early, {"High Starter v0.9.20-rc.1 pre-release",
+                    "github.com/adrianf87/dc24h.eu/actions/workflows/build.yml",
+                    "github.com/adrianf87/dc24h.eu-high-starter/releases/tag/v0.9.20-rc.1"},
+            "current README");
+    lacks(early, "Stage V source candidate", "current README");
+    has(landing, "<summary>Alpha</summary>", "current README");
+    const auto changelog = document("CHANGELOG.md");
+    const auto stage = changelog.find("## dc24h.eu-twilight rebranding");
+    require(stage != std::string::npos, "Missing historic source-rebrand changelog");
+    const auto history = changelog.substr(stage + std::string_view("## dc24h.eu-twilight rebranding").size(),
+                                          3000);
+    has_all(history, {"v0.9.20-rc.1", "No tag"}, "historic changelog");
+    for (const auto path : stage_v_docs) {
+        const auto content = document(path);
+        require(content.size() <= 20000, "Unbounded Stage V documentation");
+        has_all(content, {"dc24h.eu-twilight", "dc24h.eu-high-starter", "v0.9.20-rc.1",
+                          "Draft PR #9", "rpID", "Origin", "LICENSE", "main"}, path);
+        for (const auto& link : markdown_links(content)) {
+            if (link.starts_with("http://") || link.starts_with("https://") ||
+                link.starts_with('#')) continue;
+            const auto target = link.substr(0, link.find('#'));
+            require(fs::is_regular_file(source_root / fs::path(path).parent_path() / target),
+                    "Broken relative Stage V link: " + std::string(path) + " " + link);
+        }
+    }
+}
+
+void docs_current_provenance() { current_docs_check(); }
+
+void docs_local_links_resolve() {
+    PathSet files;
+    for (const auto& section : {current_guides, current_headings, stage_v_docs, migration_guides})
+        for (const auto file : section) files.insert(std::string(file));
+    const std::regex uri(R"~(^[a-zA-Z][a-zA-Z0-9+.-]*:)~");
+    std::size_t checked = 0;
+    for (const auto& file : files) {
+        for (auto link : markdown_links(read(file))) {
+            link = link.substr(0, link.find(' '));
+            link = link.substr(0, link.find('#'));
+            if (link.empty() || link.starts_with("//") || std::regex_search(link, uri)) continue;
+            require(fs::is_regular_file(source_root / fs::path(file).parent_path() / link),
+                    "Broken local doc link: " + file + " -> " + link);
+            ++checked;
+        }
+    }
+    require(checked >= 100, "Insufficient local documentation links checked");
+}
+
+void docs_reject_incorrect_clone_or_legacy_binary() {
+    for (const auto& [path, old, replacement] :
+         std::vector<std::tuple<std::string_view, std::string_view, std::string_view>>{
+             {"doc/pl/INSTALLATION.md", "dc24h.eu.git", "dc24h.eu-high-starter.git"},
+             {"doc/us/INSTALLATION.md", "./build/dc24h --help", "./build/dc24h-twilight --help"},
+             {"README.md", "./build/dc24h --version", "./build/dc24h-twilight --version"},
+             {"README.md", "High Starter v0.9.20-rc.1 pre-release", "Stage V source candidate"},
+         }) {
+        const auto altered = replaced(read(path), old, replacement);
+        bool rejected = false;
+        try { current_docs_check(path, altered); }
+        catch (const std::runtime_error&) { rejected = true; }
+        require(rejected, "Unsafe documentation mutation was accepted: " + std::string(path));
+    }
+}
+
+void docs_historical_licensing_and_hosts() {
+    const auto landing = read("README.md");
+    has_all(landing, {"github.com/adrianf87/dc24h.eu-high-starter/issues/242",
+                      "github.com/adrianf87/dc24h.eu-high-starter/pull/243"}, "source history");
+    has(read("LICENSE").substr(0, 150), "GNU GENERAL PUBLIC LICENSE", "license");
+    for (const auto path : stage_v_docs)
+        has_all(read(path), {"/etc/dc24h", "/var/lib/dc24h"}, path);
+}
+
+void docs_stage_v_github_provenance() {
+    for (const auto path : stage_v_docs) {
+        const auto content = read(path);
+        has_all(content, {"dc24h.eu-twilight — independent C++20 ADC/ADCS hub",
+            "ChatGPT Codex Connector", "Cursor", "All repositories", "direct-connect",
+            "cpp20", "webadmin", "12"}, path);
+        lacks_all(content, {"Coded by ChatGPT (High reasoning level)", "remain unverified"}, path);
+    }
+}
+
+// Two additional static checks previously embedded in live process/security suites.
+void recovery_audit_events_match_gateway() {
+    const auto script = read("scripts/stage4_private_recovery_drill.py");
+    const auto gateway = read("webadmin/server/remote-audit.ts");
+    const auto script_begin = script.find("AUDIT_EVENTS = {");
+    const auto script_end = script.find('}', script_begin);
+    const auto ts_begin = gateway.find("export const remoteAuditEvents = [");
+    const auto ts_end = gateway.find("] as const", ts_begin);
+    require(script_begin != std::string::npos && script_end != std::string::npos &&
+            ts_begin != std::string::npos && ts_end != std::string::npos,
+            "Missing runtime audit-event contracts");
+    const std::regex quoted(R"~("([a-z_]+)")~");
+    const auto events = [&](const std::string& text) {
+        PathSet entries;
+        for (std::sregex_iterator i(text.begin(), text.end(), quoted), end; i != end; ++i)
+            entries.insert((*i)[1].str());
+        return entries;
+    };
+    require(events(script.substr(script_begin, script_end - script_begin)) ==
+            events(gateway.substr(ts_begin, ts_end - ts_begin)),
+            "Private recovery event list differs from remote gateway audit contract");
+}
+
+void codeql_generated_ts_not_source_scanned() {
+    const auto workflow = read(".github/workflows/beta07-codeql.yml");
+    has(workflow, R"~(cmake -S . -B "$RUNNER_TEMP/beta07-codeql-build")~", "CodeQL CI");
+    lacks(workflow, "-B build/CodeQL", "CodeQL CI");
+}
+
 struct Test {
     std::string_view group;
     std::string_view name;
@@ -717,14 +1012,35 @@ constexpr Test tests[] = {
     {"stage4-release", "private-boundary-schema", stage4_release_private_boundary_schema},
     {"stage4-release", "recovery-requires-isolation", stage4_release_recovery_requires_isolation},
     {"stage4-release", "manual-decision", stage4_release_manual_decision},
+    {"branding", "operator-canonical-name", branding_operator_canonical_name},
+    {"branding", "owner-status-identity", branding_owner_status_identity},
+    {"branding", "dns-tls-passkey-identity", branding_dns_tls_passkey_identity},
+    {"branding", "shared-adc-fixtures", branding_shared_adc_fixtures},
+    {"language", "stage-ii-runbook-us-only", language_stage_ii_runbook_us_only},
+    {"language", "stage-iii-runbook-us-only", language_stage_iii_runbook_us_only},
+    {"language", "stage-iii-qualification-us-only", language_stage_iii_qualification_us_only},
+    {"language", "stage-iii-premerge-us-only", language_stage_iii_premerge_us_only},
+    {"language", "unrelated-us-only-rejected", language_unrelated_us_only_rejected},
+    {"language", "pl-only-rejected", language_pl_only_rejected},
+    {"language", "nested-name-not-exempt", language_nested_name_not_exempt},
+    {"language", "exactly-four-reviewed-exceptions", language_exactly_four_reviewed_exceptions},
+    {"language", "matching-localized-pairs", language_matching_localized_pairs_pass},
+    {"docs", "current-provenance", docs_current_provenance},
+    {"docs", "local-links-resolve", docs_local_links_resolve},
+    {"docs", "reject-clone-legacy-binary", docs_reject_incorrect_clone_or_legacy_binary},
+    {"docs", "historical-licensing-hosts", docs_historical_licensing_and_hosts},
+    {"docs", "stage-v-github-provenance", docs_stage_v_github_provenance},
+    {"audit-contract", "events-match-gateway", recovery_audit_events_match_gateway},
+    {"codeql-ci", "generated-ts-not-source-scanned", codeql_generated_ts_not_source_scanned},
 };
-static_assert(std::size(tests) == 40);
+static_assert(std::size(tests) == 60);
 } // namespace
 
 int main(int argc, char** argv) {
     if (argc < 2 || argc > 3) {
         std::cerr << "Usage: native_source_policy_tests SOURCE_ROOT "
-                     "[stage4|beta04|identity|remote|beta-release|stage4-release]\n";
+                     "[stage4|beta04|identity|remote|beta-release|stage4-release|"
+                     "branding|language|docs|audit-contract|codeql-ci]\n";
         return 2;
     }
     source_root = fs::path(argv[1]);
@@ -732,7 +1048,8 @@ int main(int argc, char** argv) {
     const std::string_view group = argc == 3 ? argv[2] : "all";
     if (group != "all" && group != "stage4" && group != "beta04" &&
         group != "identity" && group != "remote" && group != "beta-release" &&
-        group != "stage4-release") return 2;
+        group != "stage4-release" && group != "branding" && group != "language" &&
+        group != "docs" && group != "audit-contract" && group != "codeql-ci") return 2;
     std::size_t passed = 0, failed = 0;
     for (const auto& test : tests) {
         if (group != "all" && test.group != group) continue;

@@ -105,7 +105,7 @@ jobs:
           python3 -m unittest discover -s tests -p 'stage4_vps_preflight_tests.py' -v
           python3 -m unittest discover -s tests -p 'stage4_webadmin_bridge_tests.py' -v
           python3 tests/project_checks.py
-          python3 tests/project_language_policy_tests.py
+          "$RUNNER_TEMP/dc24h-native-source-policy" "$GITHUB_WORKSPACE" language
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'

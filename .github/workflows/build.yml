@@ -89,10 +89,10 @@ jobs:
       - name: Run native source-policy and remaining Python Stage IV tests
         run: |
           python3 tests/project_checks.py
-          python3 tests/project_language_policy_tests.py
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic \
             tests/native_source_policy_tests.cpp -o "$RUNNER_TEMP/dc24h-native-source-policy"
           "$RUNNER_TEMP/dc24h-native-source-policy" "$GITHUB_WORKSPACE" stage4
+          "$RUNNER_TEMP/dc24h-native-source-policy" "$GITHUB_WORKSPACE" language
           python3 -m unittest discover -s tests -p 'stage4_vps_preflight_tests.py' -v
           python3 -m unittest discover -s tests -p 'stage4_webadmin_bridge_tests.py' -v
 
