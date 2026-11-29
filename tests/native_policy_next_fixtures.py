@@ -318,10 +318,15 @@ def performance(request):
             def __init__(self, fragments): self.fragments = iter(fragments)
             def settimeout(self, unused): pass
             def recv(self, unused): return next(self.fragments, b"")
-        variants = [[b"IS", b"UP ADBASE ADTIGR\nISID AAAB\n"],
-                    [b"ISTA 240 Rejected\n"], [b"ISUP ADNONSENSE\n"],
-                    [b"ISUP ADBASE"], [b""], [b"ISUP ADBASE " * 200]]
-        return [observe(probe.adc_greeting, Channel(parts), 2) for parts in variants]
+        variants = {
+            "complete": [b"IS", b"UP ADBASE ADTIGR\nISID AAAB\n"],
+            "rejected": [b"ISTA 240 Rejected\n"],
+            "unsupported": [b"ISUP ADNONSENSE\n"],
+            "incomplete": [b"ISUP ADBASE"],
+            "empty": [b""],
+            "oversized": [b"ISUP ADBASE " * 200],
+        }
+        return {name: probe.adc_greeting(Channel(parts), 2) for name, parts in variants.items()}
     if kind == "http":
         class Response:
             status = 200
@@ -1292,10 +1297,13 @@ def capture(request):
                         return [data.decode() for data in client.stdin.writes]
         if kind == "locked":
             db, client, selector = fake_db()
-            result = observe(execute, db, client, selector)
-            return {"result": result, "writes": [x.decode() for x in client.stdin.writes],
-                    "waited": client.wait.call_args.kwargs if client.wait.called else None,
-                    "wait_count": client.wait.call_count}
+            writes_during_capture = execute(db, client, selector)
+            return {
+                "writes_during_capture": writes_during_capture,
+                "writes_after_capture": [data.decode() for data in client.stdin.writes],
+                "wait_calls": [{"args": call.args, "kwargs": call.kwargs}
+                               for call in client.wait.call_args_list],
+            }
         if kind == "invalid_marker":
             outcomes = {}
             for label, marker, ready in (("timeout", b"CI_LOCKED\n", False),
@@ -1567,20 +1575,24 @@ def postrollback(request):
             env = dict(os.environ, CI="true", GITHUB_ACTIONS="true",
                        RUNNER_ENVIRONMENT="github-hosted", RUNNER_OS="Linux")
             command = ["node", "--import", "tsx", "tests/beta08-postrollback-state.ts", str(restored)]
-            if consumed: command.append("--expect-consumed")
-            completed = subprocess.run(command, cwd=root / "webadmin", env=env,
-                                       capture_output=True, timeout=15, check=False)
-            return {"exit": completed.returncode,
-                    "stderr_tail": completed.stderr[-400:].decode(errors="replace")}
+            if consumed:
+                command.append("--expect-consumed")
+            return subprocess.run(command, cwd=root / "webadmin", env=env,
+                                  capture_output=True, timeout=15, check=False)
         if request["case"] == "reopen":
             first = execute()
             lines = len((restored / "replay.jsonl").read_text().splitlines())
-            return {"first": first, "replay_lines": lines, "restart": execute(True)}
+            restart = execute(True)
+            return {"exit_codes": [first.returncode, restart.returncode], "replay_lines": lines}
         if request["case"] == "unrevoked":
             path = restored / "passkeys.json"
             data = json.loads(path.read_text()); data["credentials"][0]["revokedAt"] = None
             path.write_text(json.dumps(data) + "\n")
-            return execute()
+            completed = execute()
+            return {
+                "exit": completed.returncode,
+                "revocation_assertion": b"revoked synthetic credential must remain denied" in completed.stderr,
+            }
         raise ValueError(request["case"])
 
 

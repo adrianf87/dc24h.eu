@@ -463,6 +463,9 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}" cold_next)
     add_test(NAME beta.08.postrollback.state COMMAND native_policy_extended_tests
         "${CMAKE_CURRENT_SOURCE_DIR}" postrollback_next)
+    if(NOT DC24H_REQUIRE_INTEGRATION_TESTS)
+        set_tests_properties(beta.08.postrollback.state PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
     add_test(NAME beta.06.integrated.chaos.gate COMMAND native_policy_extended_tests
         "${CMAKE_CURRENT_SOURCE_DIR}" chaos_next)
     add_test(NAME beta.07.bounded.fault.gate COMMAND native_policy_extended_tests

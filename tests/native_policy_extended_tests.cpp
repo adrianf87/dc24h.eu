@@ -1133,11 +1133,9 @@ void pilot_tls_trust_nonbypassable_and_localhost_only() {
 
 void perf_greeting_complete_and_strict() {
     const auto out = next("performance_next", "adc"); allowed(out);
-    accepted_n(out, 6);
-    contains(out, R"("value": true)", "complete ADC advertisement");
-    check(std::count(out.begin(), out.end(), 'Z') < 100, "unexpected diagnostic flood");
-    check(std::string_view(out).find(R"("value": false)") != std::string_view::npos,
-          "partial greeting refused");
+    contains(out, R"("complete": true)", "complete ADC advertisement accepted");
+    for (auto variant : {"rejected", "unsupported", "incomplete", "empty", "oversized"})
+        contains(out, js(variant) + ": false", "invalid ADC advertisement refused");
 }
 void perf_strict_http_body_and_content_type() {
     const auto out = next("performance_next", "http"); allowed(out);
@@ -1469,11 +1467,13 @@ void rotation_symlink_and_unfinished_state_refused() {
 }
 
 void capture_lock_held_until_pairing_finishes() {
-    const auto out = next("capture_next", "locked"); allowed(out); accepted_n(out, 1);
-    contains(out, "FLUSH TABLES WITH READ LOCK", "read lock before capture");
-    contains(out, "UNLOCK TABLES", "unlock only at end");
-    contains(out, R"("wait_count": 1)", "one client wait");
-    contains(out, R"("timeout": 5)", "bounded lock client wait");
+    const auto out = next("capture_next", "locked"); allowed(out);
+    const std::string lock = R"("FLUSH TABLES WITH READ LOCK;\nSELECT 'CI_LOCKED';\n")";
+    contains(out, R"("writes_during_capture": [)" + lock + "]", "read lock held during capture");
+    contains(out, R"("writes_after_capture": [)" + lock + R"(, "UNLOCK TABLES;\nquit\n"])",
+             "read lock released after capture");
+    contains(out, R"("wait_calls": [{"args": [], "kwargs": {"timeout": 5}}])",
+             "lock client waited for once with a five-second timeout");
 }
 void capture_timeout_or_wrong_lock_marker_refused() {
     const auto out = next("capture_next", "invalid_marker"); allowed(out); rejected_n(out, 2);
@@ -1558,18 +1558,27 @@ void cold_start_detect_same_size_mtime_five_store_tampering() {
         contains(out, proof, "mtime and size unchanged under tamper");
 }
 
+struct Skipped {
+    std::string_view reason;
+};
+
+std::string postrollback_result(std::string_view scenario) {
+    auto out = next("postrollback_next", scenario);
+    allowed(out);
+    if (out.find(R"("skipped": true)") != std::string::npos)
+        throw Skipped{"Node.js and installed WebAdmin dependencies are required"};
+    return out;
+}
+
 void postrollback_reopen_preserves_replay_and_revocation() {
-    const auto out = next("postrollback_next", "reopen"); allowed(out);
-    if (out.find(R"("skipped": true)") != std::string::npos) return;
-    contains(out, R"("replay_lines": 2)", "two consumed OTP ledger entries");
-    contains(out, R"("exit": 0)", "synthetic state opens and reopens");
-    excludes(out, R"("exit": 1)", "fresh verifier must reject consumed OTP successfully");
+    const auto out = postrollback_result("reopen");
+    contains(out, R"("exit_codes": [0, 0])", "verifier succeeds before and after restart");
+    contains(out, R"("replay_lines": 2})", "two consumed OTP ledger entries");
 }
 void postrollback_unrevoked_passkey_not_misclassified() {
-    const auto out = next("postrollback_next", "unrevoked"); allowed(out);
-    if (out.find(R"("skipped": true)") != std::string::npos) return;
-    check(out.find(R"("exit": 0)") == std::string::npos,
-          "unrevoked passkey cannot be misclassified as revoked");
+    const auto out = postrollback_result("unrevoked");
+    contains(out, R"("exit": 1,)", "unrevoked passkey rejected by verifier");
+    contains(out, R"("revocation_assertion": true)", "failure identifies the unrevoked passkey");
 }
 
 void deb_distinct_packages_inert_and_no_implicit_replacement() {
@@ -1831,13 +1840,16 @@ int main(int argc, char** argv) {
     }
     root = fs::absolute(argv[1]);
     const std::string_view selected = argc == 3 ? argv[2] : "";
-    int executed = 0, failed = 0;
+    int executed = 0, failed = 0, skipped = 0;
     for (const auto& test : cases) {
         if (!selected.empty() && selected != test.group) continue;
         ++executed;
         try {
             test.func();
             std::cout << "PASS " << test.group << '.' << test.name << '\n';
+        } catch (const Skipped& skip) {
+            ++skipped;
+            std::cout << "SKIP " << test.group << '.' << test.name << ": " << skip.reason << '\n';
         } catch (const std::exception& error) {
             ++failed;
             std::cerr << "FAIL " << test.group << '.' << test.name << ": " << error.what() << '\n';
@@ -1847,7 +1859,10 @@ int main(int argc, char** argv) {
         std::cerr << "Unknown test group " << selected << '\n';
         return 2;
     }
-    std::cout << "Native extended cases: " << (executed - failed) << '/' << executed
-              << " passed\n";
-    return failed ? 1 : 0;
+    std::cout << "Native extended cases: " << (executed - failed - skipped) << '/' << executed
+              << " passed";
+    if (skipped) std::cout << ", " << skipped << " skipped";
+    std::cout << '\n';
+    if (failed) return 1;
+    return skipped == executed ? 77 : 0;
 }

@@ -46,6 +46,14 @@ jobs:
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake python3 libutf8proc-dev libgcrypt20-dev libssl-dev \
             libmariadb-dev mariadb-server apache2 openssl ncdc msmtp certbot pebble iproute2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: webadmin/package-lock.json
+      - name: Install WebAdmin dependencies for CTest and Node tests
+        working-directory: webadmin
+        run: npm ci --no-audit --no-fund
       - name: Compile all C++ targets and run CTest
         env:
           DC24H_REQUIRE_SYSTEMD_HOST: '1'
@@ -62,15 +70,9 @@ jobs:
             tests/tls_renewal_acme_tests.py "$RUNNER_TEMP/dc24h-build/dc24h" /usr/bin/pebble
           sudo -n env "GITHUB_ACTIONS=$GITHUB_ACTIONS" "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT" \
             /usr/bin/python3 tests/tls_renewal_systemd_tests.py
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: webadmin/package-lock.json
       - name: Build and test WebAdmin including Stage IV
         working-directory: webadmin
         run: |
-          npm ci --no-audit --no-fund
           npm run build
           npm run build:remote:ci
           npm run build:public:ci
