@@ -13,10 +13,10 @@
 
 ## Reproducible local checks
 
-- `python3 -m unittest discover -s tests -p beta07_ubuntu_perf_matrix_tests.py`
+- `ctest --test-dir build -R '^beta\.07\.ubuntu\.perf\.matrix$' --output-on-failure`
 - `python3 -m unittest discover -s tests -p beta07_bounded_fault_gate_tests.py`
-- `python3 -m unittest discover -s tests -p beta07_supply_chain_tests.py`
-- `python3 -m unittest discover -s tests -p beta07_release_candidate_gate_tests.py`
+- `ctest --test-dir build -R '^beta\.07\.supply\.chain$' --output-on-failure`
+- `ctest --test-dir build -R '^beta\.07\.release\.candidate\.gate$' --output-on-failure`
 - `python3 -m unittest discover -s tests -p stage4_perf_probe_tests.py`
 - `git diff --check`
 
