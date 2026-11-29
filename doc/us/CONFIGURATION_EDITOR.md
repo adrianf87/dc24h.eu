@@ -13,7 +13,7 @@ This stage connects the **beta-0.1.3 local maintenance API** to the WebAdmin Con
 
 ## Idle disconnect policy
 
-Use **Disconnect idle clients automatically** to select the policy. With On, enter 1–86400 seconds. An Owner can select Off and acknowledge the connection capacity risk in the preview before saving. Quiet logged-in clients can occupy connection and session slots indefinitely. The app preserves the draft duration while editing. If you load an INI with Off saved, the editor starts at 120 seconds when you re-enable the limit.
+Use **Disconnect idle clients automatically** to select the policy. With On, enter 1–86400 seconds. An Owner can select Off and acknowledge the connection capacity risk in the preview before saving. Quiet logged-in clients can occupy connection and session slots indefinitely. The app preserves the draft duration while editing. If you load an INI with Off saved, the editor starts at 600 seconds when you re-enable the limit.
 
 If the backup contains Off, restoring it also requires an Owner and a separate acknowledgment before the backup is applied. Schema 2 of the configuration review response supports Off. Upgrade the maintenance process and the local WebAdmin together. Public Stage IV WebAdmin has no access to the editor or its maintenance routes. [Maintenance API contract](CONFIGURATION_WRITE.md)
 

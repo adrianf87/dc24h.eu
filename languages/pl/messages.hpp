@@ -216,7 +216,7 @@ Kolejność: ustawienia domyślne, opcjonalny plik INI, nadpisania z CLI.
 Pierwszy jawny nasłuch usuwa domyślny TCP; listy CLI zastępują dany transport.
 ADCS wymaga zgodnego łańcucha PEM i klucza; TLS >=1.2. Łącznie do 16 nasłuchów.
 --check-config sprawdza ustawienia/TLS bez zajmowania portów i tworzenia logu.
-Domyślnie: 127.0.0.1:1511, 1024 połączenia, 120 sekund bezczynności, info na stderr, us.
+Domyślnie: 127.0.0.1:1511, 1024 połączenia, 600 sekund bezczynności, info na stderr, us.
 Limit połączeń to 1..65535. Limit bezczynności to 1..86400 sekund. Ustaw 0, aby zalogowani klienci mogli pozostać bezczynni.
 Program dc24h.eu działa na pierwszym planie; stop przez SIGINT (Ctrl+C) lub SIGTERM.
 Limity użytkowników/sesji: 1..65535, domyślnie 65535; obowiązuje też limit połączeń.

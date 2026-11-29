@@ -76,7 +76,7 @@ UTF-8, opcjonalny BOM, LF lub CRLF. Faktyczny odczyt ograniczono do 65536 bajtó
 | `network` | `max_connections` | 1024 | Wspólny limit 1..65535 |
 | `users` | `max_sessions` | 65535 | Limit sesji 1..65535; obowiązuje też max_connections |
 | `users` | `max_users` | 65535 | Limit zarejestrowanych użytkowników 1..65535; obowiązują też limity sesji/połączeń |
-| `network` | `idle_timeout` | 120 | 1..86400 sekund od odebrania danych. `0` wyłącza rozłączanie zalogowanych klientów po bezczynności. |
+| `network` | `idle_timeout` | 600 | 1..86400 sekund od odebrania danych. `0` wyłącza rozłączanie zalogowanych klientów po bezczynności. |
 | `tls` | `certificate` | Brak | Pełny łańcuch PEM |
 | `tls` | `private_key` | Brak | Zgodny nieszyfrowany klucz PEM |
 | `logging` | `level` | `info` | `info`, `warning`, `error`, `off` |
