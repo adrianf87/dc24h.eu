@@ -19,7 +19,7 @@ import termios
 import time
 
 import public_stage3_external_probe as base
-from stage3.evidence import Blocked, Mismatch
+from stage3_compat import Blocked, Mismatch
 
 FORBIDDEN_TCP = (1511, 3000, 3306, 5173, 5432, 6379, 8000, 8080, 9090)
 NCDC_TAB = b"stage3qual"
@@ -438,6 +438,100 @@ def public_context():
     return context
 
 
+def native_bridge(argv):
+    """Expose the pre-existing independent ADC/ncdc clients to the native C++ suite.
+
+    Only synthetic case statuses cross this boundary. Terminal output, TLS details,
+    peer frames, local paths and exception text never enter the public artifacts.
+    """
+    import json
+    import sys
+    from datetime import datetime, timezone
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    if len(argv) != 8 or argv[0] not in {"ncdc", "two-client", "stability-ncdc",
+                                             "pin-accepted", "pin-rejected"}:
+        raise SystemExit(2)
+    group, ca, address, port_text, hostname, url_host, output, single_id = argv
+    context = ssl.create_default_context(cafile=ca if ca != "system" else None)
+    context.hostname_checks_common_name = False
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    settings = {"endpoint": (address, int(port_text)), "hostname": hostname}
+    records = []
+    timestamp = lambda: datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+    class BridgeSuite:
+        @contextmanager
+        def case(self, identifier):
+            outcome = SimpleNamespace(observed="All assertions for this case passed")
+            started = timestamp()
+            try:
+                yield outcome
+            except Blocked as error:
+                records.append({"id": identifier, "result": "BLOCKED", "observed": str(error),
+                                "started_at": started, "ended_at": timestamp()})
+                raise
+            except Mismatch as error:
+                records.append({"id": identifier, "result": "FAIL", "observed": str(error),
+                                "started_at": started, "ended_at": timestamp()})
+                raise
+            except Exception:
+                records.append({"id": identifier, "result": "FAIL", "observed": "Exception",
+                                "started_at": started, "ended_at": timestamp()})
+                raise
+            else:
+                records.append({"id": identifier, "result": "PASS", "observed": outcome.observed,
+                                "started_at": started, "ended_at": timestamp()})
+
+    try:
+        if group == "ncdc":
+            check_real_ncdc(BridgeSuite(), context, settings, url_host=url_host)
+        elif group == "two-client":
+            check_two_client_protocol(BridgeSuite(), context, settings)
+        elif group in {"pin-accepted", "pin-rejected"}:
+            with tempfile.TemporaryDirectory(prefix="stage3-native-pin-") as profile:
+                with Ncdc(profile) as client:
+                    if group == "pin-rejected":
+                        warning = b"TLS certificate of this hub has changed!"
+                        client.terminal.watch(b"Welcome")
+                        client.screen(b"Welcome")
+                        client.watch(warning)
+                        client.send("/open stage3pin " + url_host)
+                        client.screen(warning)
+                        client.quit()
+                    else:
+                        nick = b"StageIIIPin" + suffix()
+                        with guest(context, b"StageIIIPinWitness" + suffix(), **settings) as observer:
+                            client.terminal.watch(b"Welcome")
+                            client.screen(b"Welcome")
+                            client.send("/set nick " + nick.decode())
+                            client.send("/open stage3pin " + url_host)
+                            login = client.frame(observer, lambda line: ncdc_identity(line, nick),
+                                                 "pinned ncdc login")
+                            client.quit()
+                            see_quit(observer, login.split()[1])
+            records.append({"id": single_id, "result": "PASS",
+                            "observed": "All assertions for this case passed",
+                            "started_at": timestamp(), "ended_at": timestamp()})
+        else:
+            check_real_ncdc(None, context, settings, url_host=url_host)
+            records.append({"id": "stability.ncdc", "result": "PASS",
+                            "observed": "All assertions for this case passed",
+                            "started_at": timestamp(), "ended_at": timestamp()})
+    except Exception:
+        if not records or records[-1]["result"] == "PASS":
+            records.append({"id": single_id if group.startswith("pin-") else
+                            ("stability.ncdc" if group == "stability-ncdc" else
+                             "suite.error"),
+                            "result": "FAIL", "observed": "Exception",
+                            "started_at": timestamp(), "ended_at": timestamp()})
+    Path(output).write_text(json.dumps(records) + "\n")
+    return 0 if all(record["result"] == "PASS" for record in records) else 1
+
+
 if __name__ == "__main__":
-    from stage3.run import main
-    raise SystemExit(main())
+    import sys
+    if len(sys.argv) > 1 and sys.argv[1] == "--cpp-bridge":
+        raise SystemExit(native_bridge(sys.argv[2:]))
+    raise SystemExit("Use the native scripts/stage3 executable")
