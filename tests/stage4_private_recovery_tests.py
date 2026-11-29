@@ -7,7 +7,6 @@ import io
 import json
 import os
 from pathlib import Path
-import re
 import stat
 import tempfile
 import unittest
@@ -41,12 +40,6 @@ def fixture(root):
 
 
 class StageFourPrivateRecovery(unittest.TestCase):
-    def test_audit_event_contract_matches_gateway(self):
-        module = SCRIPT.parents[1] / "webadmin/server/remote-audit.ts"
-        declaration = module.read_text(encoding="utf8").split("export const remoteAuditEvents = [", 1)[1]
-        declaration = declaration.split("] as const", 1)[0]
-        self.assertEqual(recovery.AUDIT_EVENTS, set(re.findall(r'"([a-z_]+)"', declaration)))
-
     def test_backup_or_restore_must_not_be_nested_inside_source(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

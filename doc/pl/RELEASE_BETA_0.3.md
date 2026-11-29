@@ -28,10 +28,9 @@ Draft do osobnej decyzji po przeglądzie.
    poprzedniej wersji. Sprawdź `Check status` na Ubuntu 22.04/24.04/26.04:
    C++ Debug/Release, CTest, TypeScript, Node, Chromium, integrację API C++,
    kontrolę zależności npm oraz ASan/UBSan. Sprawdź zadania pominięte.
-2. **Brama kontroli wydania:** uruchom
-   `python3 tests/beta_release_gate_tests.py`,
+2. **Brama kontroli wydania:** po skonfigurowaniu kompilacji CMake uruchom
+   `ctest --test-dir build --output-on-failure -R '^(beta[.]release[.]gate|remote[.]gateway[.]config)$'`,
    `python3 tests/beta_baseline_tests.py`,
-   `python3 tests/remote_gateway_config_tests.py`,
    `python3 tests/project_checks.py` i testy Node. Wersja huba, API,
    kontrolera, WebAdmin i fixtures musi wynosić `beta-0.3.12`.
 3. **Zakres bezpieczeństwa:** pięć tras `/remote/v1` tylko do odczytu,

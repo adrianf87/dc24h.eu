@@ -20,6 +20,6 @@ Nowe przypadki negatywne odrzucają symlink w ścieżce źródła, symlink w kat
 
 ## Kontrola końcowa
 
-Lokalne testy: `stage4_private_recovery_tests.py`, `beta07_recovery_preflight_tests.py`, `stage1_recovery_bundle_tests.py`, `beta07_ci_deb_tests.py`, a także `git diff --check`. Pełne CI musi objąć ten sam końcowy SHA na **GitHub-hosted Ubuntu 22.04/24.04/26.04**: C++, WebAdmin/Chromium, CodeQL, ASan/UBSan, systemd, ADC/ADCS/TLS, MariaDB/odtwarzanie, `dpkg` i benchmarki. Wynik `pending` lub błąd **blokuje akceptację**, nie zakończenie pracy po uruchomieniu CI.
+Lokalne testy: `stage4_private_recovery_tests.py`, przeniesiona do C++20 grupa CTest `beta.07.recovery.preflight`, `stage1_recovery_bundle_tests.py`, `beta07_ci_deb_tests.py`, a także `git diff --check`. Pełne CI musi objąć ten sam końcowy SHA na **GitHub-hosted Ubuntu 22.04/24.04/26.04**: C++, WebAdmin/Chromium, CodeQL, ASan/UBSan, systemd, ADC/ADCS/TLS, MariaDB/odtwarzanie, `dpkg` i benchmarki. Wynik `pending` lub błąd **blokuje akceptację**, nie zakończenie pracy po uruchomieniu CI.
 
 Nie udostępniaj SQL, prywatnych plików ani pakietu CI, nie stosuj na produkcji, nie zmieniaj `main` ani statusu PR na gotowy do merge. Po push **kończymy bez oczekiwania na CI**. Fix Pass 4 wymaga osobnego polecenia OWNER.

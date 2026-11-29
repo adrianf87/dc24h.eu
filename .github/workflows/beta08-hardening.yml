@@ -116,12 +116,15 @@ jobs:
       - name: Execute two distinct seed-pinned fuzz targets with bounded memory and time
         run: |
           mkdir -p "$RUNNER_TEMP/beta08-evidence"
-          python3 -m unittest discover -s tests -p beta08_fuzz_smoke_tests.py
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic \
+            tests/native_policy_extended_tests.cpp \
+            -o "$RUNNER_TEMP/beta08-evidence/native_policy_extended_tests"
+          "$RUNNER_TEMP/beta08-evidence/native_policy_extended_tests" "$GITHUB_WORKSPACE" fuzzsmoke
           python3 -m unittest discover -s tests -p beta08_github_evidence_tests.py
           python3 -m unittest discover -s tests -p beta08_release_candidate_gate_tests.py
           python3 -m unittest discover -s tests -p beta09_artifact_evidence_tests.py
-          python3 -m unittest discover -s tests -p beta09_fuzz_envelope_tests.py
-          python3 -m unittest discover -s tests -p beta09_release_candidate_gate_tests.py
+          "$RUNNER_TEMP/beta08-evidence/native_policy_extended_tests" "$GITHUB_WORKSPACE" fuzz
+          "$RUNNER_TEMP/beta08-evidence/native_policy_extended_tests" "$GITHUB_WORKSPACE" release09
           python3 scripts/beta08_fuzz_smoke.py \
             --root "$GITHUB_WORKSPACE" \
             --binary "$RUNNER_TEMP/beta08-fuzz/adc_parser_fuzzer" \

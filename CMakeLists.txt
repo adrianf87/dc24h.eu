@@ -340,11 +340,21 @@ if(DC24H_REQUIRE_INTEGRATION_TESTS AND NOT BUILD_TESTING)
 endif()
 if(BUILD_TESTING)
     find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
-    add_test(NAME ci.junit.summary COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/ci_junit_summary_tests.py")
+    # 100 migrated C++20 cases over synthetic offline validation fixtures.
+    # Python is retained only as a fixture adapter for production Python APIs.
+    add_executable(native_policy_extended_tests tests/native_policy_extended_tests.cpp)
+    target_compile_features(native_policy_extended_tests PRIVATE cxx_std_20)
+    # Native C++20 assertions check the real Stage II and CI-provenance validators.
+    add_executable(native_validation_policy_tests tests/native_validation_policy_tests.cpp)
+    target_compile_features(native_validation_policy_tests PRIVATE cxx_std_20)
+    # Native black-box tests exercise the real Python CI tools with synthetic fixtures.
+    add_executable(native_ci_tool_tests tests/native_ci_tool_tests.cpp)
+    target_compile_features(native_ci_tool_tests PRIVATE cxx_std_20)
+    add_test(NAME ci.junit.summary COMMAND native_ci_tool_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" junit)
     set_tests_properties(ci.junit.summary PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.06.ci.provenance COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta06_ci_provenance_tests.py")
+    add_test(NAME beta.06.ci.provenance COMMAND native_validation_policy_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" ci)
     set_tests_properties(beta.06.ci.provenance PROPERTIES TIMEOUT 15)
     add_test(NAME beta.06.auth.gate COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta06_auth_gate_tests.py")
@@ -352,20 +362,23 @@ if(BUILD_TESTING)
     add_test(NAME beta.06.token.rotation COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta06_gateway_token_rotation_tests.py")
     set_tests_properties(beta.06.token.rotation PROPERTIES TIMEOUT 15)
-    add_test(NAME ci.timing.summary COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/ci_timing_summary_tests.py")
+    add_test(NAME ci.timing.summary COMMAND native_ci_tool_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" timing)
     set_tests_properties(ci.timing.summary PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.05.stage1.perf.gate COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage1_perf_gate_tests.py")
+    add_test(NAME beta.05.stage1.perf.gate COMMAND native_ci_tool_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" perf)
     set_tests_properties(beta.05.stage1.perf.gate PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.05.stage4.endurance.gate COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_endurance_gate_tests.py")
+    add_test(NAME beta.07.codeql.sarif.gate COMMAND native_ci_tool_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" codeql)
+    set_tests_properties(beta.07.codeql.sarif.gate PROPERTIES TIMEOUT 15)
+    add_test(NAME beta.05.stage4.endurance.gate COMMAND native_policy_extended_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" endurance)
     set_tests_properties(beta.05.stage4.endurance.gate PROPERTIES TIMEOUT 15)
     add_test(NAME beta.05.stage1.recovery.pair COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage1_recovery_bundle_tests.py")
     set_tests_properties(beta.05.stage1.recovery.pair PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.07.recovery.preflight COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta07_recovery_preflight_tests.py")
+    add_test(NAME beta.07.recovery.preflight COMMAND native_policy_extended_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" recovery07)
     set_tests_properties(beta.07.recovery.preflight PROPERTIES TIMEOUT 15)
     add_test(NAME beta.07.recovery.offline.capture COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta07_offline_capture_tests.py")
@@ -373,32 +386,91 @@ if(BUILD_TESTING)
     add_test(NAME beta.07.ci.deb.prototype COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta07_ci_deb_tests.py")
     set_tests_properties(beta.07.ci.deb.prototype PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.07.supply.chain COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta07_supply_chain_tests.py")
+    add_test(NAME beta.07.supply.chain COMMAND native_policy_extended_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" supply)
     set_tests_properties(beta.07.supply.chain PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.07.ubuntu.perf.matrix COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta07_ubuntu_perf_matrix_tests.py")
+    add_test(NAME beta.07.ubuntu.perf.matrix COMMAND native_policy_extended_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" perfmatrix)
     set_tests_properties(beta.07.ubuntu.perf.matrix PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.07.stage1.completion.gate COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta07_stage1_completion_gate_tests.py")
+    add_test(NAME beta.07.stage1.completion.gate COMMAND native_policy_extended_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" completion07)
     set_tests_properties(beta.07.stage1.completion.gate PROPERTIES TIMEOUT 15)
+    # Preserve five historical CTest registrations above; additional migrated
+    # standalone Python suites receive explicit native groups below.
+    add_test(NAME beta.07.npm.audit.gate COMMAND native_policy_extended_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" npm)
+    add_test(NAME beta.07.client.evidence COMMAND native_policy_extended_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" client)
+    add_test(NAME beta.08.build.chain.audit COMMAND native_policy_extended_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" buildchain)
+    add_test(NAME beta.08.restored.login.budget COMMAND native_policy_extended_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" budget)
+    add_test(NAME beta.08.stage1.gate COMMAND native_policy_extended_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" stage1)
+    add_test(NAME beta.08.stage2.gate COMMAND native_policy_extended_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" stage2)
+    add_test(NAME beta.08.transport.evidence COMMAND native_policy_extended_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" transport08)
+    add_test(NAME beta.08.fuzz.smoke COMMAND native_policy_extended_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" fuzzsmoke)
+    add_test(NAME beta.08.recovery.auth COMMAND native_policy_extended_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" recoveryauth)
+    add_test(NAME beta.09.fuzz.envelope COMMAND native_policy_extended_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" fuzz)
+    add_test(NAME beta.09.os.provenance COMMAND native_policy_extended_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" osprov)
+    add_test(NAME beta.09.security.envelope COMMAND native_policy_extended_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" security)
+    add_test(NAME beta.09.stage1.gate COMMAND native_policy_extended_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" stage09_1)
+    add_test(NAME beta.09.stage3.gate COMMAND native_policy_extended_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" stage09_3)
+    add_test(NAME beta.09.release.candidate.gate COMMAND native_policy_extended_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" release09)
+    add_test(NAME beta.07.release.candidate.gate COMMAND native_policy_extended_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" release07)
+    add_test(NAME dc24h.stage4.migration.gate COMMAND native_policy_extended_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" migration4)
+    add_test(NAME dc24h.stage6.preflight COMMAND native_policy_extended_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" stage6)
+    set_tests_properties(
+        beta.07.npm.audit.gate beta.07.client.evidence
+        beta.08.build.chain.audit beta.08.restored.login.budget
+        beta.08.stage1.gate beta.08.stage2.gate beta.08.transport.evidence
+        beta.08.fuzz.smoke beta.08.recovery.auth beta.09.fuzz.envelope
+        beta.09.os.provenance beta.09.security.envelope beta.09.stage1.gate
+        beta.09.stage3.gate beta.09.release.candidate.gate
+        beta.07.release.candidate.gate dc24h.stage4.migration.gate
+        dc24h.stage6.preflight PROPERTIES TIMEOUT 30)
     add_test(NAME integration.ncdc_ports COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_ports_tests.py")
     set_tests_properties(integration.ncdc_ports PROPERTIES TIMEOUT 15)
     add_test(NAME project.metadata COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/project_checks.py")
     set_tests_properties(project.metadata PROPERTIES TIMEOUT 15)
-    add_test(NAME project.metadata.language_policy COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/project_language_policy_tests.py")
+    # 60 native C++20 source-policy cases across the original and migrated suites.
+    add_executable(native_source_policy_tests tests/native_source_policy_tests.cpp)
+    target_compile_features(native_source_policy_tests PRIVATE cxx_std_20)
+    add_test(NAME project.metadata.language_policy COMMAND native_source_policy_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" language)
     set_tests_properties(project.metadata.language_policy PROPERTIES TIMEOUT 15)
-    add_test(NAME twilight.stage3.branding COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/twilight_stage3_branding_tests.py")
+    add_test(NAME twilight.stage3.branding COMMAND native_source_policy_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" branding)
     set_tests_properties(twilight.stage3.branding PROPERTIES TIMEOUT 15)
-    add_test(NAME twilight.stage4.technical_identity COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/twilight_stage4_identity_tests.py")
+    add_test(NAME dc24h.stage5.docs COMMAND native_source_policy_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" docs)
+    set_tests_properties(dc24h.stage5.docs PROPERTIES TIMEOUT 15)
+    add_test(NAME stage4.private.audit_contract COMMAND native_source_policy_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" audit-contract)
+    set_tests_properties(stage4.private.audit_contract PROPERTIES TIMEOUT 15)
+    add_test(NAME beta.07.codeql.workflow COMMAND native_source_policy_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" codeql-ci)
+    set_tests_properties(beta.07.codeql.workflow PROPERTIES TIMEOUT 15)
+    add_test(NAME twilight.stage4.technical_identity COMMAND native_source_policy_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" identity)
     set_tests_properties(twilight.stage4.technical_identity PROPERTIES TIMEOUT 15)
-    add_test(NAME public.stage2.debian13_preflight COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/public_stage2_preflight_tests.py")
+    add_test(NAME public.stage2.debian13_preflight COMMAND native_validation_policy_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" stage2)
     set_tests_properties(public.stage2.debian13_preflight PROPERTIES TIMEOUT 15)
     add_test(NAME dependencies.audit COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/dependency_audit_tests.py"
@@ -412,25 +484,29 @@ if(BUILD_TESTING)
     set_tests_properties(security.threat_model PROPERTIES TIMEOUT 15)
     add_test(NAME beta.baseline COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta_baseline_tests.py")
-    add_test(NAME remote.gateway.config COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/remote_gateway_config_tests.py")
+    add_test(NAME remote.gateway.config COMMAND native_source_policy_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" remote)
     add_test(NAME remote.pilot.preflight COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/remote_pilot_tests.py")
     set_tests_properties(remote.pilot.preflight PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.release.gate COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta_release_gate_tests.py")
-    add_test(NAME beta.04.stage1 COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta_04_stage1_tests.py")
+    add_test(NAME beta.release.gate COMMAND native_source_policy_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" beta-release)
+    # Preserve the former Python source-policy cases and their CTest test names.
+    add_test(NAME public.stage4.boundary COMMAND native_source_policy_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" stage4)
+    add_test(NAME beta.04.stage1 COMMAND native_source_policy_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" beta04)
     add_test(NAME beta.04.stage4.perf.command COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_perf_probe_tests.py")
     add_test(NAME beta.04.stage4.recovery COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_private_recovery_tests.py")
-    add_test(NAME beta.04.stage4.release COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_release_gate_tests.py")
+    add_test(NAME beta.04.stage4.release COMMAND native_source_policy_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" stage4-release)
     add_test(NAME beta.04.stage4.vm.probe COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_ubuntu_vm_probe_tests.py"
         "$<TARGET_FILE:dc24h>")
     set_tests_properties(beta.04.stage1 PROPERTIES TIMEOUT 15)
+    set_tests_properties(public.stage4.boundary PROPERTIES TIMEOUT 15)
     set_tests_properties(beta.04.stage4.perf.command PROPERTIES TIMEOUT 15)
     set_tests_properties(beta.04.stage4.recovery PROPERTIES TIMEOUT 15)
     set_tests_properties(beta.04.stage4.release PROPERTIES TIMEOUT 15)
