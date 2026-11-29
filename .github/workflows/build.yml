@@ -45,7 +45,11 @@ jobs:
         run: |
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake python3 libutf8proc-dev libgcrypt20-dev libssl-dev \
-            libmariadb-dev mariadb-server apache2 openssl ncdc msmtp certbot pebble iproute2
+            libmariadb-dev mariadb-server apache2 openssl ncdc msmtp certbot pebble iproute2 jq socat
+      - name: Validate the Bash ADCS and WebAdmin installer contract
+        run: |
+          bash -n scripts/install_dc24h.sh tests/install_dc24h_bash_tests.sh
+          bash tests/install_dc24h_bash_tests.sh
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
