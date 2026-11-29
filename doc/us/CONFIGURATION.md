@@ -76,7 +76,7 @@ UTF-8, optional BOM, LF or CRLF, maximum 65536 bytes in the actual bounded read 
 | `network` | `max_connections` | 1024 | Shared limit 1..65535 |
 | `users` | `max_sessions` | 65535 | Session ceiling 1..65535; effective cap also obeys max_connections |
 | `users` | `max_users` | 65535 | Registered-user ceiling 1..65535; effective cap also obeys sessions/connections |
-| `network` | `idle_timeout` | 120 | 1..86400 seconds since inbound activity. `0` disables idle expiry for logged-in clients. |
+| `network` | `idle_timeout` | 600 | 1..86400 seconds since inbound activity. `0` disables idle expiry for logged-in clients. |
 | `tls` | `certificate` | None | Full PEM chain |
 | `tls` | `private_key` | None | Matching unencrypted PEM key |
 | `logging` | `level` | `info` | `info`, `warning`, `error`, `off` |

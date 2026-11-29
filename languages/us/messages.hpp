@@ -216,7 +216,7 @@ Paths inside INI are relative to its directory; CLI paths use the working direct
 First explicit listener removes implicit plaintext; CLI lists replace their transport.
 ADCS requires a matching PEM chain and key; TLS >= 1.2. At most 16 total listeners.
 --check-config validates settings/TLS without binding ports or creating a log file.
-Defaults: 127.0.0.1:1511, 1024 connections, 120 seconds idle, info to stderr, us.
+Defaults: 127.0.0.1:1511, 1024 connections, 600 seconds idle, info to stderr, us.
 Connection limit: 1..65535. Idle timeout: 1..86400 seconds, or 0 for logged-in clients to stay connected while idle.
 User/session ceilings: 1..65535, default 65535; effective caps also obey connections.
 Run dc24h.eu in the foreground; stop with SIGINT (Ctrl+C) or SIGTERM.

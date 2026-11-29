@@ -35,6 +35,14 @@ class ConfigurationProcessTests(unittest.TestCase):
         self.assertIn(b'Configuration OK', result.stdout)
         self.assertNotIn(b'Core running', result.stderr)
 
+    def test_default_and_explicit_600_second_idle_timeout(self):
+        hub = Hub(self, "--listen", "127.0.0.1:0")
+        self.assertIn(b"idle_timeout_seconds=600", hub.log)
+        hub.stop()
+        hub = Hub(self, "--listen", "127.0.0.1:0", "--idle-timeout", "600")
+        self.assertIn(b"idle_timeout_seconds=600", hub.log)
+        hub.stop()
+
     def test_idle_off_in_ini_and_cli(self):
         ini = self.create_config('[network]\nlisten=127.0.0.1:0\nidle_timeout=0\n')
         self.assertEqual(self.run_cli('--config', ini, '--check-config').returncode, 0)

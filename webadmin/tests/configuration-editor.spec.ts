@@ -72,6 +72,26 @@ test("maintenance editor validates, previews, confirms, writes and restores in E
   await expect(page.getByRole("heading",{name:"Edytor konfiguracji serwisowej"})).toBeVisible();
 });
 
+test("Off configuration re-enables idle disconnects with the 600-second default", async ({page}) => {
+  const off = {...saved, network_idle_timeout:"0"};
+  await page.route("**/admin-api/v1/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/admin-api/v1/admin/access")
+      return route.fulfill({json:{...access, actor:{...access.actor, role:"owner"}}});
+    if (path === "/admin-api/v1/admin") return route.fulfill({json:administration});
+    if (path === "/admin-api/v1/management/configuration" && route.request().method() === "GET")
+      return route.fulfill({json:{...review, saved:off, active:off, can_disable_idle_timeout:true}});
+    return route.fallback();
+  });
+  await proveLocalAccess(page);
+  const toggle = page.getByRole("switch", {name:"Disconnect idle clients automatically"});
+  const duration = page.getByLabel("Idle timeout (seconds)");
+  await expect(toggle).not.toBeChecked();
+  await toggle.press("Space");
+  await expect(duration).toBeEnabled();
+  await expect(duration).toHaveValue("600");
+});
+
 test("Owner confirms Off on save and when restoring an Off backup", async ({page}) => {
   const calls: URLSearchParams[] = [];
   const reenabled = "c".repeat(64);

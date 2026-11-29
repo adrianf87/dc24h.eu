@@ -314,6 +314,7 @@ int main() {
     try {
         {
             dc24h::configuration::Settings settings;
+            require(settings.network.idle_timeout.count()==600, "Application idle default differs");
             auto defaults=dc24h::configuration::public_settings(settings);
             require(defaults.connect_timeout_seconds==5&&defaults.read_timeout_seconds==5&&defaults.require_tls,"Safe defaults differ");
             settings.database.timeout=8;settings.database.read_timeout=2;settings.database.write_timeout=9;

@@ -13,7 +13,7 @@ Ten etap łączy **lokalne API serwisowe beta-0.1.3** ze stroną Konfiguracja w 
 
 ## Rozłączanie bezczynnych klientów
 
-Użyj przełącznika **Automatycznie rozłączaj bezczynnych klientów**. Po włączeniu wpisz od 1 do 86400 sekund. Owner może wyłączyć limit i potwierdzić ryzyko wyczerpania wolnych połączeń na ekranie podglądu przed zapisem. Bezczynni zalogowani klienci mogą bezterminowo zajmować miejsca sesji i połączeń. Edytor pamięta wpisaną wartość podczas edycji. Po wczytaniu INI z wyłączonym limitem ponowne włączenie zaczyna się od 120 sekund.
+Użyj przełącznika **Automatycznie rozłączaj bezczynnych klientów**. Po włączeniu wpisz od 1 do 86400 sekund. Owner może wyłączyć limit i potwierdzić ryzyko wyczerpania wolnych połączeń na ekranie podglądu przed zapisem. Bezczynni zalogowani klienci mogą bezterminowo zajmować miejsca sesji i połączeń. Edytor pamięta wpisaną wartość podczas edycji. Po wczytaniu INI z wyłączonym limitem ponowne włączenie zaczyna się od 600 sekund.
 
 Przywrócenie kopii z wyłączonym limitem również wymaga roli Owner i jawnego potwierdzenia ryzyka przed przywróceniem. Schemat 2 odpowiedzi przeglądu konfiguracji obsługuje wyłączony limit. Aktualizuj razem proces serwisowy i lokalny WebAdmin. Publiczny WebAdmin etapu IV nie ma dostępu do edytora ani jego tras. [Kontrakt API serwisowego](CONFIGURATION_WRITE.md)
 

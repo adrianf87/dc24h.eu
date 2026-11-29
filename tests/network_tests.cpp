@@ -76,6 +76,7 @@ void tcp_protection() {
     require(dc24h::network::listen_backlog == 128, "Listen backlog drifted");
     require(dc24h::network::socket_buffer_bytes == 65536, "Socket buffer drifted");
     require(dc24h::network::tcp_user_timeout == std::chrono::seconds(120), "TCP user timeout drifted");
+    require(dc24h::network::default_idle_timeout == std::chrono::seconds(600), "Application idle default drifted");
     require(dc24h::network::read_buffer_bytes == 8192, "Read buffer drifted");
     require(!dc24h::network::protect_tcp_socket(-1, std::chrono::milliseconds(1000)), "Bad descriptor accepted");
     require(!dc24h::network::protect_tcp_socket(0, std::chrono::milliseconds(0)), "Zero timeout accepted");

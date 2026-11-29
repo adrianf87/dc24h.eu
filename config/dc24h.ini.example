@@ -10,7 +10,7 @@ listen = 127.0.0.1:1511
 # adcs_listen = 127.0.0.1:1512
 max_connections = 1024
 # Seconds since the last inbound data. 0 disables idle expiry for logged-in clients.
-idle_timeout = 120
+idle_timeout = 600
 
 [users]
 # Positive ceilings, shared by ADC/ADCS; effective limits also obey max_connections.

@@ -10,7 +10,7 @@ const paths = {
   write: "./admin-api/v1/management/configuration/write",
   restore: "./admin-api/v1/management/configuration/restore",
 };
-const defaultIdleDuration = "120";
+const defaultIdleDuration = "600";
 
 type Notice = "configEditAuth" | "configEditUnavailable" | "configEditInvalid" | "configEditNoChanges" |
   "configEditValidated" | "configEditRejected" | "configEditStale" | "configEditUnknown" |

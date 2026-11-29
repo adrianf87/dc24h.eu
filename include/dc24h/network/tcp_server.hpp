@@ -44,7 +44,7 @@ inline constexpr int listen_backlog = 128;
 inline constexpr int socket_buffer_bytes = 65536;
 // Time allowed for unacknowledged TCP data, independent of ADC idle policy.
 inline constexpr std::chrono::seconds tcp_user_timeout{120};
-inline constexpr std::chrono::seconds default_idle_timeout{120};
+inline constexpr std::chrono::seconds default_idle_timeout{600};
 inline constexpr std::chrono::seconds max_idle_timeout{86400};
 // One plaintext or decrypted read. The ADC decoder has its own frame cap.
 inline constexpr std::size_t read_buffer_bytes = 8192;
