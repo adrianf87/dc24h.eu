@@ -340,14 +340,17 @@ if(DC24H_REQUIRE_INTEGRATION_TESTS AND NOT BUILD_TESTING)
 endif()
 if(BUILD_TESTING)
     find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+    # Native C++20 assertions check the real Stage II and CI-provenance validators.
+    add_executable(native_validation_policy_tests tests/native_validation_policy_tests.cpp)
+    target_compile_features(native_validation_policy_tests PRIVATE cxx_std_20)
     # Native black-box tests exercise the real Python CI tools with synthetic fixtures.
     add_executable(native_ci_tool_tests tests/native_ci_tool_tests.cpp)
     target_compile_features(native_ci_tool_tests PRIVATE cxx_std_20)
     add_test(NAME ci.junit.summary COMMAND native_ci_tool_tests
         "${CMAKE_CURRENT_SOURCE_DIR}" junit)
     set_tests_properties(ci.junit.summary PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.06.ci.provenance COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta06_ci_provenance_tests.py")
+    add_test(NAME beta.06.ci.provenance COMMAND native_validation_policy_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" ci)
     set_tests_properties(beta.06.ci.provenance PROPERTIES TIMEOUT 15)
     add_test(NAME beta.06.auth.gate COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta06_auth_gate_tests.py")
@@ -415,8 +418,8 @@ if(BUILD_TESTING)
     add_test(NAME twilight.stage4.technical_identity COMMAND native_source_policy_tests
         "${CMAKE_CURRENT_SOURCE_DIR}" identity)
     set_tests_properties(twilight.stage4.technical_identity PROPERTIES TIMEOUT 15)
-    add_test(NAME public.stage2.debian13_preflight COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/public_stage2_preflight_tests.py")
+    add_test(NAME public.stage2.debian13_preflight COMMAND native_validation_policy_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" stage2)
     set_tests_properties(public.stage2.debian13_preflight PROPERTIES TIMEOUT 15)
     add_test(NAME dependencies.audit COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/dependency_audit_tests.py"
