@@ -13,7 +13,7 @@ from unittest.mock import patch
 from network_process_tests import Hub
 from tls_support import TLS_READY, tls_endpoint
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from stage3.fixtures import authority, issue, loopback_context, write_config
 from public_stage3_qualification_external import guest
 from stage4_webadmin_bridge import HubConnection, serving_tls

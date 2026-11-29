@@ -55,7 +55,7 @@ def npm(request):
 
 
 def budget(request):
-    from beta06_authenticated_api_process_tests import restored_login_budget_delay
+    from native_process_fixtures.beta06_authenticated_api_process_tests_fixture import restored_login_budget_delay
     token = "ab" * 32
     actor = "42"
     now = 100000
@@ -592,7 +592,7 @@ def migration4(request):
 
 def recoveryauth(request):
     import beta08_recovery_auth as auth
-    from stage1_recovery_bundle_tests import offline_fixture
+    from native_policy_next_fixtures import pair_fixture as offline_fixture
     with tempfile.TemporaryDirectory(prefix="dc24h-native-recoveryauth-") as directory:
         root = Path(directory)
         dump, snapshot, pair_dir = offline_fixture(root)
@@ -824,7 +824,7 @@ def transport08(request):
 
 def recovery07(request):
     import beta07_recovery_preflight as gate
-    from stage1_recovery_bundle_tests import offline_fixture
+    from native_policy_next_fixtures import pair_fixture as offline_fixture
     with tempfile.TemporaryDirectory(prefix="dc24h-native-recovery07-") as directory:
         root = Path(directory)
         dump, snapshot, pair_dir = offline_fixture(root)
@@ -959,6 +959,30 @@ OPERATIONS = {"npm": npm, "budget": budget, "fuzz": fuzz,
               "recoveryauth": recoveryauth, "release09": release09,
               "completion07": completion07, "perfmatrix": perfmatrix,
               "transport08": transport08, "recovery07": recovery07}
+
+# The next migration batch has its own fixture-only module.  C++ keeps the
+# individual test cases and expectations; this adapter only routes inputs.
+import native_policy_next_fixtures as next_fixtures
+OPERATIONS.update({"github_next": next_fixtures.github,
+                   "proposal_next": next_fixtures.proposal,
+                   "ipv6_next": next_fixtures.ipv6,
+                   "pilot_next": next_fixtures.pilot,
+                   "performance_next": next_fixtures.performance,
+                   "authentication_next": next_fixtures.authentication,
+                   "bounded_fault_next": next_fixtures.bounded_fault,
+                   "private_next": next_fixtures.private,
+                   "artifact_next": next_fixtures.artifact,
+                   "ports_next": next_fixtures.ports,
+                   "paired_next": next_fixtures.paired,
+                   "candidate_next": next_fixtures.candidate,
+                   "chaos_next": next_fixtures.chaos,
+                   "rotation_next": next_fixtures.rotation,
+                   "capture_next": next_fixtures.capture,
+                   "fix_next": next_fixtures.fix_pass,
+                   "stage3_next": next_fixtures.stage3,
+                   "cold_next": next_fixtures.cold_start,
+                   "postrollback_next": next_fixtures.postrollback,
+                   "deb_next": next_fixtures.deb_package})
 
 try:
     query = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))

@@ -16,7 +16,9 @@ import subprocess
 import sys
 import tempfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "scripts")]
+
 import beta07_ci_deb as deb
 import beta08_recovery_auth as authenticity
 import stage1_matched_recovery_tests as matched
@@ -196,7 +198,7 @@ def run(current, historical, checkout, *, current_admin=None, historical_admin=N
             # Reopen the restored private stores in the actual Node gateway
             # verifier after the previous C++ package and fresh DB restart.
             quiet(["node", "--import", "tsx", "tests/beta08-postrollback-state.ts", str(restored)],
-                  cwd=Path(__file__).resolve().parents[1] / "webadmin")
+                  cwd=ROOT / "webadmin")
             try:
                 authenticity.verify(dump, snapshot, pair_dir, sha, signed, key, pinned_id, ledger)
             except ValueError:
@@ -214,12 +216,12 @@ def run(current, historical, checkout, *, current_admin=None, historical_admin=N
             if historical_admin is not None:
                 auth_environment = dict(os.environ)
                 auth_environment.pop("DC24H_VM_REPORT_DIR", None)
-                fixture = Path(__file__).with_name("beta06_authenticated_api_process_tests.py")
+                fixture = Path(__file__).with_name("beta06_authenticated_api_process_tests_fixture.py")
                 result = subprocess.run(
                     [sys.executable, str(fixture), str(current), str(seeder), str(installed_admin),
                      str(checkout)],
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    cwd=Path(__file__).resolve().parents[1], env=auth_environment, timeout=600)
+                    cwd=ROOT, env=auth_environment, timeout=600)
                 if result.returncode:
                     raise AssertionError("Historical installed maintenance login or matched recovery refused")
 

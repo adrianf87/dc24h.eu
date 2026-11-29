@@ -654,9 +654,12 @@ void stage4_release_recovery_requires_isolation() {
     has(perf, "--ack-isolated", "performance probe");
     has_all(recovery, {"--ack-isolated", "--ack-stopped", "O_NOFOLLOW"}, "recovery drill");
     has_all(perf, {"127.0.0.1", "localhost"}, "performance probe");
-    for (const auto test : {"stage4_perf_probe_tests.py", "stage4_private_recovery_tests.py"})
-        require(fs::is_regular_file(source_root / "tests" / test),
-                std::string("Missing Stage IV integration test: ") + test);
+    const auto native = read("tests/native_policy_extended_tests.cpp");
+    has_all(native, {"perf_greeting_complete_and_strict", "perf_no_implicit_load_or_unverified_tls",
+                     "private_reject_nested_backup_restore", "private_untrusted_partial_restore_preserved"},
+            "migrated native Stage IV assertions");
+    require(fs::is_regular_file(source_root / "tests/native_policy_next_fixtures.py"),
+            "Missing offline Stage IV synthetic fixture adapter");
 }
 
 void stage4_release_manual_decision() {
@@ -716,7 +719,7 @@ void branding_dns_tls_passkey_identity() {
 
 void branding_shared_adc_fixtures() {
     for (const auto path : {"tests/adc_login_process_tests.py", "tests/private_chat_process_tests.py",
-                            "tests/message_routing_process_tests.py", "tests/user_session_process_tests.py",
+                            "tests/native_process_fixtures/message_routing_process_tests_fixture.py", "tests/user_session_process_tests.py",
                             "tests/user_list_process_tests.py"})
         has(read(path), "dc24h.eu.", path);
 }

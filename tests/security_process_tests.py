@@ -8,8 +8,7 @@ import tempfile
 import time
 import unittest
 
-from network_process_tests import BINARY, Hub, drain_until_eof
-from adc_process_tests import counters
+from network_process_tests import BINARY, Hub, drain_until_eof, counters
 from tls_support import credentials, connect_tls, finish_tls, tls_endpoint
 
 
