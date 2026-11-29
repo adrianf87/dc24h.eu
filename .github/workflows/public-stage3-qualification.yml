@@ -41,6 +41,14 @@ jobs:
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake python3 libutf8proc-dev libgcrypt20-dev libssl-dev libmariadb-dev \
             openssl ncdc mariadb-server apache2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84bd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: webadmin/package-lock.json
+      - name: Install WebAdmin dependencies for CTest
+        working-directory: webadmin
+        run: npm ci --no-audit --no-fund
       - name: Build and run exact-source CTest without elevating repository executables
         env:
           DC24H_REQUIRE_SYSTEMD_HOST: '1'
