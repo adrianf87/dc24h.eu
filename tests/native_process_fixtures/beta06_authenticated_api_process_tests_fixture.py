@@ -32,7 +32,7 @@ import beta06_previous_version_rollback as previous
 from api_support import enable_api, fetch_status
 from tls_support import secure_client_context
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import stage4_endurance_gate as gates
 from stage4_perf_probe import process_cpu_seconds, rss_kib

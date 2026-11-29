@@ -15,6 +15,12 @@ import time
 
 from api_support import enable_api, fetch_status
 
+NATIVE_PROCESS_RUNNER = None
+if '--native-process-runner' in sys.argv:
+    index = sys.argv.index('--native-process-runner')
+    NATIVE_PROCESS_RUNNER = os.path.abspath(sys.argv[index + 1])
+    del sys.argv[index:index + 2]
+
 BANS_TEST = None
 if '--bans-test' in sys.argv:
     index = sys.argv.index('--bans-test');BANS_TEST = os.path.abspath(sys.argv[index+1]);del sys.argv[index:index+2]
@@ -314,8 +320,15 @@ def main():
                 actor_id = sql("SELECT id FROM dc24h.dc24h_accounts WHERE name='BanOwner'")
                 no_secrets(fault_case(BANS_TEST, folder, db_socket, password, 'commit_ack', (actor_id,)))
                 require(sql("SELECT COUNT(*) FROM dc24h.dc24h_bans WHERE subject='192.0.2.99' AND revision=1") == '1', 'Ban COMMIT was replayed or not committed')
-                from bans_process_tests import exercise
-                exercise(BINARY,path,folder,sql)
+                require(bool(NATIVE_PROCESS_RUNNER), 'Missing native process assertion runner for bans')
+                from native_process_fixture_bridge import run_inline
+                trace = folder / 'bans-native-assertions.tsv'
+                run_inline(Path(__file__).resolve().parents[1], 'bans_process_tests',
+                           trace, BINARY, path, folder, sql)
+                result = run([NATIVE_PROCESS_RUNNER, str(Path(__file__).resolve().parents[1]),
+                              'bans_process_tests', '--verify-trace', str(trace)])
+                require(result.returncode == 0, result.stderr)
+                trace.unlink(missing_ok=True)
             if ADMIN_CORE_TEST:
                 sql("CREATE USER 'management_limited'@'localhost' IDENTIFIED BY PASSWORD '" + native_hash + "';"
                     "GRANT SELECT ON dc24h.* TO 'management_limited'@'localhost';"
@@ -452,8 +465,15 @@ def main():
                     require(result.returncode == 0, result.stderr)
                     no_secrets(result)
             if WEBADMIN_TEST:
-                from account_webadmin_process_tests import exercise
-                exercise(*WEBADMIN_TEST, path, db_socket, password, api_token, api_path)
+                require(bool(NATIVE_PROCESS_RUNNER), 'Missing native process assertion runner for WebAdmin')
+                from native_process_fixture_bridge import run_inline
+                trace = folder / 'webadmin-native-assertions.tsv'
+                run_inline(Path(__file__).resolve().parents[1], 'account_webadmin_process_tests',
+                           trace, *WEBADMIN_TEST, path, db_socket, password, api_token, api_path)
+                result = run([NATIVE_PROCESS_RUNNER, str(Path(__file__).resolve().parents[1]),
+                              'account_webadmin_process_tests', '--verify-trace', str(trace)])
+                require(result.returncode == 0, result.stderr)
+                trace.unlink(missing_ok=True)
             # Enabled database startup and graceful shutdown.
             hub = subprocess.Popen([BINARY, '--config', str(path)], stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, bufsize=0)

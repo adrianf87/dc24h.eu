@@ -340,6 +340,13 @@ if(DC24H_REQUIRE_INTEGRATION_TESTS AND NOT BUILD_TESTING)
 endif()
 if(BUILD_TESTING)
     find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+    # Native C++20 process assertions; Python still provides isolated hub,
+    # MariaDB, Apache and TLS fixture orchestration.
+    add_executable(native_process_assertion_tests tests/native_process_assertion_tests.cpp)
+    target_compile_features(native_process_assertion_tests PRIVATE cxx_std_20)
+    set_target_properties(native_process_assertion_tests PROPERTIES CXX_EXTENSIONS OFF)
+    target_compile_options(native_process_assertion_tests PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME tests.native.process.assertions COMMAND native_process_assertion_tests --self-test)
     # 200 migrated C++20 cases over synthetic offline validation fixtures.
     # Python is retained only as a fixture adapter for production Python APIs.
     add_executable(native_policy_extended_tests tests/native_policy_extended_tests.cpp)
@@ -585,16 +592,16 @@ if(BUILD_TESTING)
     target_compile_options(adc_sch_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(adc_sch_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME adc.sch COMMAND adc_sch_tests)
-    add_test(NAME adc.sch.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/adc_sch_process_tests.py" "$<TARGET_FILE:dc24h>")
+    add_test(NAME adc.sch.process COMMAND native_process_assertion_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" adc_sch_process_tests "$<TARGET_FILE:dc24h>")
     set_tests_properties(adc.sch adc.sch.process PROPERTIES TIMEOUT 45)
     add_executable(adc_res_tests tests/adc_res_tests.cpp)
     target_link_libraries(adc_res_tests PRIVATE dc24h_adc)
     target_compile_options(adc_res_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(adc_res_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME adc.res COMMAND adc_res_tests)
-    add_test(NAME adc.res.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/adc_res_process_tests.py" "$<TARGET_FILE:dc24h>")
+    add_test(NAME adc.res.process COMMAND native_process_assertion_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" adc_res_process_tests "$<TARGET_FILE:dc24h>")
     set_tests_properties(adc.res adc.res.process PROPERTIES TIMEOUT 45)
     add_executable(result_routing_tests tests/result_routing_tests.cpp)
     target_link_libraries(result_routing_tests PRIVATE dc24h_adc)
@@ -697,8 +704,8 @@ if(BUILD_TESTING)
     target_compile_options(adc_rcm_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(adc_rcm_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME adc.rcm COMMAND adc_rcm_tests)
-    add_test(NAME adc.rcm.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/adc_rcm_process_tests.py" "$<TARGET_FILE:dc24h>")
+    add_test(NAME adc.rcm.process COMMAND native_process_assertion_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" adc_rcm_process_tests "$<TARGET_FILE:dc24h>")
     set_tests_properties(adc.rcm adc.rcm.process PROPERTIES TIMEOUT 45)
     add_test(NAME stage1.ipv6_loopback_policy COMMAND native_policy_extended_tests
         "${CMAKE_CURRENT_SOURCE_DIR}" ipv6_next)
@@ -708,8 +715,8 @@ if(BUILD_TESTING)
     target_compile_options(adc_ctm_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(adc_ctm_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME adc.ctm COMMAND adc_ctm_tests)
-    add_test(NAME adc.ctm.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/adc_ctm_process_tests.py" "$<TARGET_FILE:dc24h>")
+    add_test(NAME adc.ctm.process COMMAND native_process_assertion_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" adc_ctm_process_tests "$<TARGET_FILE:dc24h>")
     set_tests_properties(adc.ctm adc.ctm.process PROPERTIES TIMEOUT 45)
     add_executable(transfer_core_tests tests/transfer_core_tests.cpp)
     target_link_libraries(transfer_core_tests PRIVATE dc24h_transfers dc24h_search)
@@ -792,8 +799,8 @@ if(BUILD_TESTING)
     target_compile_options(anti_flood_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(anti_flood_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME chat.anti_flood COMMAND anti_flood_tests)
-    add_test(NAME chat.anti_flood.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/anti_flood_process_tests.py" "$<TARGET_FILE:dc24h>")
+    add_test(NAME chat.anti_flood.process COMMAND native_process_assertion_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" anti_flood_process_tests "$<TARGET_FILE:dc24h>")
     set_tests_properties(chat.anti_flood chat.anti_flood.process PROPERTIES TIMEOUT 30)
     add_executable(presence_flood_tests tests/presence_flood_tests.cpp)
     target_link_libraries(presence_flood_tests PRIVATE dc24h_adc)
@@ -870,8 +877,8 @@ if(BUILD_TESTING)
     target_compile_options(adc_msg_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(adc_msg_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME adc.msg COMMAND adc_msg_tests)
-    add_test(NAME adc.msg.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/adc_msg_process_tests.py" "$<TARGET_FILE:dc24h>")
+    add_test(NAME adc.msg.process COMMAND native_process_assertion_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" adc_msg_process_tests "$<TARGET_FILE:dc24h>")
     set_tests_properties(adc.msg adc.msg.process PROPERTIES TIMEOUT 30)
     add_executable(adc_syntax_tests tests/adc_syntax_tests.cpp)
     target_link_libraries(adc_syntax_tests PRIVATE dc24h_adc)
@@ -909,8 +916,8 @@ if(BUILD_TESTING)
     target_compile_options(adc_status_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(adc_status_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME adc.status COMMAND adc_status_tests)
-    add_test(NAME adc.status.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/adc_status_process_tests.py" "$<TARGET_FILE:dc24h>")
+    add_test(NAME adc.status.process COMMAND native_process_assertion_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" adc_status_process_tests "$<TARGET_FILE:dc24h>")
     set_tests_properties(adc.status adc.status.process PROPERTIES TIMEOUT 45)
     add_executable(user_disconnect_tests tests/user_disconnect_tests.cpp)
     target_link_libraries(user_disconnect_tests PRIVATE dc24h_adc)
@@ -1070,8 +1077,8 @@ if(BUILD_TESTING)
     set_target_properties(adc_login_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME adc.login COMMAND adc_login_tests)
     set_tests_properties(adc.login PROPERTIES TIMEOUT 30)
-    add_test(NAME adc.login.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/adc_login_process_tests.py" "$<TARGET_FILE:dc24h>")
+    add_test(NAME adc.login.process COMMAND native_process_assertion_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" adc_login_process_tests "$<TARGET_FILE:dc24h>")
     set_tests_properties(adc.login.process PROPERTIES TIMEOUT 45)
     add_executable(adc_inf_tests tests/adc_inf_tests.cpp)
     target_link_libraries(adc_inf_tests PRIVATE dc24h_adc)
@@ -1092,16 +1099,16 @@ if(BUILD_TESTING)
     set_target_properties(adc_identity_failure_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME adc.identity.failure COMMAND adc_identity_failure_tests)
     set_tests_properties(adc.identity adc.identity.failure PROPERTIES TIMEOUT 30)
-    add_test(NAME adc.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/adc_process_tests.py" "$<TARGET_FILE:dc24h>")
+    add_test(NAME adc.process COMMAND native_process_assertion_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" adc_process_tests "$<TARGET_FILE:dc24h>")
     add_executable(adcs_unit_tests tests/adcs_unit_tests.cpp)
     target_link_libraries(adcs_unit_tests PRIVATE dc24h_adcs)
     set_target_properties(adcs_unit_tests PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(adcs_unit_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     add_test(NAME adcs.crypto COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/adcs_unit_runner.py" "$<TARGET_FILE:adcs_unit_tests>")
-    add_test(NAME adcs.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/adcs_process_tests.py" "$<TARGET_FILE:dc24h>")
+    add_test(NAME adcs.process COMMAND native_process_assertion_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" adcs_process_tests "$<TARGET_FILE:dc24h>")
     set_tests_properties(adcs.crypto adcs.process PROPERTIES TIMEOUT 45)
     add_executable(tls_security_tests tests/tls_security_tests.cpp)
     target_link_libraries(tls_security_tests PRIVATE dc24h_adcs)
@@ -1110,8 +1117,8 @@ if(BUILD_TESTING)
     add_test(NAME adcs.tls_security COMMAND tls_security_tests)
     add_test(NAME adcs.tls_security.process COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/tls_security_process_tests.py" "$<TARGET_FILE:dc24h>")
-    add_test(NAME adcs.reload COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/adcs_reload_tests.py" "$<TARGET_FILE:dc24h>")
+    add_test(NAME adcs.reload COMMAND native_process_assertion_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" adcs_reload_tests "$<TARGET_FILE:dc24h>")
     set_tests_properties(adcs.reload PROPERTIES TIMEOUT 30)
     set_tests_properties(adcs.tls_security adcs.tls_security.process PROPERTIES TIMEOUT 30)
     add_executable(configuration_tests tests/configuration_tests.cpp)
@@ -1290,7 +1297,8 @@ if(BUILD_TESTING)
         add_test(NAME bans.process COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/database_process_tests.py"
             "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:database_tests>"
-            --bans-test "$<TARGET_FILE:bans_tests>")
+            --bans-test "$<TARGET_FILE:bans_tests>"
+            --native-process-runner "$<TARGET_FILE:native_process_assertion_tests>")
         set_tests_properties(bans.process PROPERTIES TIMEOUT 150
             ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
         add_test(NAME admin.core.process COMMAND "${Python3_EXECUTABLE}"
@@ -1344,7 +1352,8 @@ if(BUILD_TESTING)
         add_test(NAME accounts.webadmin.process COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/database_process_tests.py"
             "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:database_tests>"
-            --account-webadmin-test "$<TARGET_FILE:dc24h-account-admin>" "$<TARGET_FILE:account_webadmin_tests>")
+            --account-webadmin-test "$<TARGET_FILE:dc24h-account-admin>" "$<TARGET_FILE:account_webadmin_tests>"
+            --native-process-runner "$<TARGET_FILE:native_process_assertion_tests>")
         set_tests_properties(accounts.webadmin.process PROPERTIES TIMEOUT 180
             ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
         add_test(NAME database.process COMMAND "${Python3_EXECUTABLE}"
@@ -1378,25 +1387,25 @@ if(BUILD_TESTING)
     target_link_libraries(api_tests PRIVATE dc24h_api)
     target_compile_options(api_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     add_test(NAME api.unit COMMAND api_tests)
-    add_test(NAME api.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/api_process_tests.py" "$<TARGET_FILE:dc24h>")
+    add_test(NAME api.process COMMAND native_process_assertion_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" api_process_tests "$<TARGET_FILE:dc24h>")
     set_tests_properties(api.unit api.process PROPERTIES TIMEOUT 45)
     find_program(APACHE2_EXECUTABLE apache2 PATHS /usr/sbin)
     find_path(APACHE2_MODULE_DIR NAMES mod_ssl.so PATHS /usr/lib/apache2/modules)
     if(APACHE2_EXECUTABLE AND APACHE2_MODULE_DIR)
-        add_test(NAME apache2.https COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/apache_https_tests.py"
+        add_test(NAME apache2.https COMMAND native_process_assertion_tests
+            "${CMAKE_CURRENT_SOURCE_DIR}" apache_https_tests
             "${APACHE2_EXECUTABLE}" "${APACHE2_MODULE_DIR}"
             "${CMAKE_CURRENT_SOURCE_DIR}/config/apache2-webadmin-https.conf.example")
         set_tests_properties(apache2.https PROPERTIES TIMEOUT 60)
         if(EXISTS "${APACHE2_MODULE_DIR}/mod_proxy_http.so")
-            add_test(NAME apache2.https.proxy COMMAND "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/apache_https_proxy_tests.py"
+            add_test(NAME apache2.https.proxy COMMAND native_process_assertion_tests
+                "${CMAKE_CURRENT_SOURCE_DIR}" apache_https_proxy_tests
                 "${APACHE2_EXECUTABLE}" "${APACHE2_MODULE_DIR}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/config/apache2-webadmin-https-proxy.conf.example")
             set_tests_properties(apache2.https.proxy PROPERTIES TIMEOUT 90)
-            add_test(NAME apache2.remote.gateway COMMAND "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/apache_remote_gateway_tests.py"
+            add_test(NAME apache2.remote.gateway COMMAND native_process_assertion_tests
+                "${CMAKE_CURRENT_SOURCE_DIR}" apache_remote_gateway_tests
                 "${APACHE2_EXECUTABLE}" "${APACHE2_MODULE_DIR}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/config/apache2-webadmin-remote.conf.example")
             set_tests_properties(apache2.remote.gateway PROPERTIES TIMEOUT 90)

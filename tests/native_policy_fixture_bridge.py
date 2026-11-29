@@ -55,7 +55,7 @@ def npm(request):
 
 
 def budget(request):
-    from beta06_authenticated_api_process_tests import restored_login_budget_delay
+    from native_process_fixtures.beta06_authenticated_api_process_tests_fixture import restored_login_budget_delay
     token = "ab" * 32
     actor = "42"
     now = 100000
