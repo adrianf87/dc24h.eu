@@ -11,7 +11,7 @@ on:
       - 'doc/us/PUBLIC_STAGE_IV_WEBADMIN_IMPLEMENTATION.md'
       - 'doc/pl/PUBLIC_STAGE_IV_WEBADMIN_IMPLEMENTATION.md'
       - 'doc/pl/PUBLIC_STAGE_IV_WEBADMIN_DESIGN.md'
-      - 'tests/native_source_policy_tests.cpp'
+      - 'tests/public_stage4_boundary_tests.py'
       - 'webadmin/server/remote-main.ts'
       - 'webadmin/server/public-email-code.ts'
       - 'webadmin/server/public-email-enrollment.ts'
@@ -62,9 +62,7 @@ on:
       - 'src/api/accounts.cpp'
       - 'src/main.cpp'
       - 'tests/account_webadmin_tests.cpp'
-      - 'tests/native_process_fixtures/beta06_authenticated_api_process_tests_fixture.py'
-      - 'tests/native_process_assertion_tests.cpp'
-      - 'tests/native_process_fixture_bridge.py'
+      - 'tests/beta06_authenticated_api_process_tests.py'
       - 'tests/stage4_vps_preflight_tests.py'
       - 'scripts/stage4_vps_preflight.py'
       - 'CMakeLists.txt'
@@ -101,13 +99,11 @@ jobs:
           persist-credentials: false
       - name: Verify design boundaries without network or sudo
         run: |
-          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic \
-            tests/native_source_policy_tests.cpp -o "$RUNNER_TEMP/dc24h-native-source-policy"
-          "$RUNNER_TEMP/dc24h-native-source-policy" "$GITHUB_WORKSPACE" stage4
+          python3 -m unittest discover -s tests -p 'public_stage4_boundary_tests.py' -v
           python3 -m unittest discover -s tests -p 'stage4_vps_preflight_tests.py' -v
           python3 -m unittest discover -s tests -p 'stage4_webadmin_bridge_tests.py' -v
           python3 tests/project_checks.py
-          "$RUNNER_TEMP/dc24h-native-source-policy" "$GITHUB_WORKSPACE" language
+          python3 tests/project_language_policy_tests.py
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'

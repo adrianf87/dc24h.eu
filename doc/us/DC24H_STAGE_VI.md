@@ -16,7 +16,7 @@
 ## Initial preflight delivered in this PR
 
 - `scripts/dc24h_stage6_preflight.py` checks the exact `git rev-parse HEAD`, a 40-character source SHA and only the GitHub-hosted Ubuntu **22.04 / 24.04 / 26.04** job labels. It checks 12 active UI/CLI/ADC files and their security/installation contracts, including the exact WebAdmin footers and ADC `IINF NI` identity.
-- `tests/native_policy_extended_tests.cpp` (CTest `dc24h.stage6.preflight`) covers fail-closed negative mutations: API identity, Passkey RP ID/Origin, systemd marker/conflicts, foreign GitHub repository, npm name, bad SHA and unsupported OS.
+- `tests/twilight_stage6_preflight_tests.py` covers fail-closed negative mutations: API identity, Passkey RP ID/Origin, systemd marker/conflicts, foreign GitHub repository, npm name, bad SHA and unsupported OS.
 - The C++ Debug/Release matrix in `.github/workflows/build.yml` generates a redacted `twilight-stage6-preflight.json` artifact on the exact checked-out source SHA. The ZIP validator explicitly permits and checks this optional new report without retroactively requiring it from historical RC1 artifacts.
 - This report deliberately says **`NO-GO`** with false values for independently verified final-SHA CI/ZIP and release authorization. Its `stage_v_documentation_accepted: false` means **this source-only script cannot attest a separate external OWNER decision**; it does not retract the actual Stage V acceptance recorded in Issue #1. Passing preflight **never means release GO**.
 - No production service, `systemctl`, `dpkg`, private data, TLS, database or public listener is touched by this source-only check.
