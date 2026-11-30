@@ -91,11 +91,22 @@ class BridgeTests(unittest.TestCase):
         finally:
             conn.close()
 
+    def assert_post_route_denied(self, path, headers, body):
+        # An unknown route is rejected before its POST body is consumed.
+        # Linux may reset the AF_UNIX connection while the client sends it;
+        # a 404 response and an early close both deny access to the upstream.
+        try:
+            status, _ = self.call("POST", path, headers, body)
+        except (BrokenPipeError, ConnectionResetError,
+                http.client.RemoteDisconnected):
+            return
+        self.assertEqual(status, 404)
+
     def test_tls_bridge_only_forwards_the_account_service_contract(self):
         form = {"Content-Type": "application/x-www-form-urlencoded"}
         self.assertEqual(self.call("POST", "/api/v1/stage4/tls/renewal", form, b"operation=status")[0], 200)
-        self.assertEqual(self.call("POST", "/api/v1/tls/reload", form, b"operation=status")[0], 404)
-        self.assertEqual(self.call("POST", "/api/v1/stage4/tls/renewal/check", form, b"operation=status")[0], 404)
+        self.assert_post_route_denied("/api/v1/tls/reload", form, b"operation=status")
+        self.assert_post_route_denied("/api/v1/stage4/tls/renewal/check", form, b"operation=status")
         self.assertEqual(self.call("GET", "/api/v1/stage4/tls/renewal")[0], 404)
         self.assertEqual([(method, path) for method, path, _ in Upstream.seen],
                          [("POST", "/api/v1/stage4/tls/renewal")])
