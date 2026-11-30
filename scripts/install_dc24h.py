@@ -193,6 +193,46 @@ def ipv4(value):
         return False
 
 
+def assigned_ipv4_addresses():
+    interfaces = json.loads(run("ip", "-j", "-4", "address", "show", capture_output=True).stdout)
+    return [item["local"] for interface in interfaces for item in interface.get("addr_info", []) if "local" in item]
+
+
+def detect_wan_ipv4(preferred_public_ipv4=None):
+    """Detect the server's non-loopback WAN/interface IPv4 for external WebAdmin and ADCS listeners."""
+    assigned = assigned_ipv4_addresses()
+    if preferred_public_ipv4 and preferred_public_ipv4 in assigned:
+        addr = ipaddress.IPv4Address(preferred_public_ipv4)
+        if not addr.is_loopback:
+            return preferred_public_ipv4
+    route = subprocess.run(
+        ["ip", "-j", "-4", "route", "get", "1.1.1.1"],
+        env=COMMAND_ENV, capture_output=True, text=True,
+    )
+    if route.returncode == 0:
+        try:
+            entries = json.loads(route.stdout)
+            prefsrc = entries[0].get("prefsrc") if entries else None
+            if prefsrc and prefsrc in assigned and not ipaddress.IPv4Address(prefsrc).is_loopback:
+                return prefsrc
+        except (ValueError, KeyError, IndexError):
+            pass
+    for candidate in assigned:
+        addr = ipaddress.IPv4Address(candidate)
+        if not (addr.is_loopback or addr.is_link_local or addr.is_unspecified or addr.is_multicast):
+            return candidate
+    raise InstallationError("Cannot detect a non-loopback WAN IPv4 address on local interfaces.")
+
+
+def resolve_bind_ipv4(value, public_ipv4, key):
+    raw = (value or "").strip()
+    if raw.lower() in {"", "auto", "wan", "0.0.0.0"}:
+        return detect_wan_ipv4(public_ipv4)
+    if not ipv4(raw):
+        raise InstallationError(f"Invalid configuration value for {key}")
+    return raw
+
+
 def port(value):
     return bool(re.fullmatch(r"[1-9][0-9]{0,4}", value)) and int(value) <= 65535
 
@@ -202,13 +242,26 @@ def tls_path(value):
 
 
 def endpoint(label, default_port, shared=None):
-    print(f"Enter the {label} endpoint. For NAT, enter the IPv4 assigned to this server as the local bind address.")
+    print(f"Enter the {label} endpoint (WAN). Use 'auto' or '0.0.0.0' to bind automatically to the server's WAN IPv4.")
     if shared:
         domain, public_ipv4 = shared.domain, shared.public_ipv4
     else:
         domain = ask(f"{label} DNS domain", dns_name).lower()
-        public_ipv4 = ask(f"{label} public IPv4", ipv4)
-    bind_ipv4 = ask(f"{label} local bind IPv4", ipv4, shared.bind_ipv4 if shared else public_ipv4)
+        try:
+            detected_wan = detect_wan_ipv4()
+        except InstallationError:
+            detected_wan = None
+        public_ipv4 = ask(f"{label} public IPv4", ipv4, detected_wan)
+    try:
+        default_bind = shared.bind_ipv4 if shared else detect_wan_ipv4(public_ipv4)
+    except InstallationError:
+        default_bind = public_ipv4
+    bind_raw = ask(
+        f"{label} WAN bind IPv4 (or 'auto'/'0.0.0.0' for server WAN IP)",
+        lambda value: value.lower() in {"auto", "wan", "0.0.0.0"} or ipv4(value),
+        default_bind,
+    )
+    bind_ipv4 = resolve_bind_ipv4(bind_raw, public_ipv4, f"{label} bind IPv4")
     tcp_port = ask(f"{label} TCP port (1-65535, except 3306 and 4278)",
                    lambda value: port(value) and value not in {"3306", "4278"}, default_port)
     if shared:
@@ -798,8 +851,9 @@ def load_install_settings_from_config(config_path, detected_cpus):
         raise InstallationError("Invalid configuration value for BUILD_JOBS")
 
     web_domain = req("WEBADMIN_DOMAIN", dns_name).lower()
-    web_pub = req("WEBADMIN_PUBLIC_IPV4", ipv4)
-    web_bind = req("WEBADMIN_BIND_IPV4", ipv4, web_pub)
+    web_pub_raw = cfg.get("WEBADMIN_PUBLIC_IPV4", "")
+    web_pub = detect_wan_ipv4() if web_pub_raw.lower() in {"", "auto", "wan"} else req("WEBADMIN_PUBLIC_IPV4", ipv4)
+    web_bind = resolve_bind_ipv4(cfg.get("WEBADMIN_BIND_IPV4", "auto"), web_pub, "WEBADMIN_BIND_IPV4")
     web_port = req("WEBADMIN_PORT", lambda v: port(v) and v not in {"3306", "4278"}, "7178")
     cert_dir = f"/etc/letsencrypt/live/{web_domain}"
     web_chain = req("WEBADMIN_TLS_FULLCHAIN", tls_path, f"{cert_dir}/fullchain.pem")
@@ -811,11 +865,16 @@ def load_install_settings_from_config(config_path, detected_cpus):
         hub_domain, hub_pub, hub_chain, hub_key = web.domain, web.public_ipv4, web.fullchain, web.private_key
     else:
         hub_domain = req("HUB_DOMAIN", dns_name).lower()
-        hub_pub = req("HUB_PUBLIC_IPV4", ipv4)
+        hub_pub_raw = cfg.get("HUB_PUBLIC_IPV4", "")
+        hub_pub = detect_wan_ipv4() if hub_pub_raw.lower() in {"", "auto", "wan"} else req("HUB_PUBLIC_IPV4", ipv4)
         hub_cert_dir = f"/etc/letsencrypt/live/{hub_domain}"
         hub_chain = req("HUB_TLS_FULLCHAIN", tls_path, f"{hub_cert_dir}/fullchain.pem")
         hub_key = req("HUB_TLS_PRIVATE_KEY", tls_path, f"{hub_cert_dir}/privkey.pem")
-    hub_bind = req("HUB_BIND_IPV4", ipv4, web.bind_ipv4 if reuse else hub_pub)
+    hub_bind_raw = cfg.get("HUB_BIND_IPV4", "")
+    if reuse and not hub_bind_raw:
+        hub_bind = web.bind_ipv4
+    else:
+        hub_bind = resolve_bind_ipv4(hub_bind_raw or "auto", hub_pub, "HUB_BIND_IPV4")
     hub_port = req("HUB_PORT", lambda v: port(v) and v not in {"3306", "4278"}, "1512")
     hub = Endpoint(hub_domain, hub_pub, hub_bind, hub_port, hub_chain, hub_key)
 
