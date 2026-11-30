@@ -151,6 +151,20 @@ class InstallConfigTests(unittest.TestCase):
             with self.assertRaises(self.mod.InstallationError):
                 self.mod.load_install_settings_from_config(str(same_login), "8")
 
+    def test_plan_diff_and_reset_flag_in_config(self):
+        saved = {
+            "webadmin": {"domain": "hub.dc24h.eu", "port": "27724"},
+            "database": "dc24heu_db",
+        }
+        current = {
+            "webadmin": {"domain": "hub.dc24h.eu", "port": "2741"},
+            "database": "dc24heu_db",
+            "webadmin_owner": "Adrian1987",
+        }
+        diffs = self.mod.describe_plan_diff(saved, current)
+        self.assertIn("webadmin.port: '27724' -> '2741'", diffs)
+        self.assertIn("webadmin_owner: None -> 'Adrian1987'", diffs)
+
 
 if __name__ == "__main__":
     unittest.main()

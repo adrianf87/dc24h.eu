@@ -14,6 +14,8 @@ sudo cp config/install-dc24h.conf.example /root/install-dc24h.conf
 sudo chmod 600 /root/install-dc24h.conf
 # Edit /root/install-dc24h.conf, then run:
 sudo ./scripts/install_dc24h.py --config /root/install-dc24h.conf
+# To discard leftover inactive files / /etc/dc24h/installer.json from an aborted earlier attempt:
+sudo ./scripts/install_dc24h.py --config /root/install-dc24h.conf --reset-install
 ```
 
 - When using `--config`, every setting is loaded from the configuration file. Leaving `WEBADMIN_OWNER_PASSWORD`, `HUB_OWNER_PASSWORD` or `MARIADB_HUB_PASSWORD` empty or set to `auto` automatically generates distinct 32-character `[a-zA-Z0-9]` passwords and writes them to `CREDENTIALS_OUTPUT_FILE` (default `/root/dc24h-credentials.txt`, mode `0600`, `root:root`). Existing external passwords (`SMTP_PASSWORD`, and `MARIADB_ROOT_PASSWORD` when not using local socket auth) are never auto-generated.
