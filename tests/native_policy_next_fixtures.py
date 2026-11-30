@@ -1142,8 +1142,11 @@ def candidate(request):
 
 
 def chaos(request):
-    import beta06_integrated_chaos_gate as gate
+    from native_cpp_gate_bridge import result
     image = "ubuntu-24.04"
+    profiles = ("adc", "adcs")
+    fault_cases = ("transfers.protocol.process", "adc.login.process", "adc.close.process",
+                   "adcs.tls_security.process", "beta.04.stage4.recovery", "systemd.sandbox")
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         records = {
@@ -1180,7 +1183,7 @@ def chaos(request):
             "loopback-probes.json": {
                 "schema": 1, "evidence": "isolated-ubuntu-vm-only",
                 "profiles": {name: {"profile": name, "requests": 12, "success": 12,
-                                    "failure": 0, "capacity_claim": False} for name in gate.PROFILES}},
+                                    "failure": 0, "capacity_claim": False} for name in profiles}},
             "beta06-authenticated-gate.json": {
                 "schema": 1, "source_sha": SHA, "os_image": image,
                 "ci_regression_gate_passed": True}}
@@ -1188,11 +1191,17 @@ def chaos(request):
             for name, record in records.items(): (root / name).write_text(json.dumps(record))
             junit = root / "faults.xml"
             junit.write_text("<testsuite>" + "".join(
-                f'<testcase name="{name}"/>' for name in gate.FAULT_CASES) + "</testsuite>")
+                f'<testcase name="{name}"/>' for name in fault_cases) + "</testsuite>")
             return junit
+        def assess(junit):
+            output = root / "qualified.json"
+            output.unlink(missing_ok=True)
+            return result(Path(__file__).resolve().parents[1], "beta06_integrated_chaos_gate",
+                          ["--evidence-dir", root, "--junit", junit, "--sha", SHA,
+                           "--os-image", image], output)
         if request["case"] == "valid":
             junit = prepare()
-            return gate.assess(root, junit, SHA, image)
+            return assess(junit)
         baseline = copy.deepcopy(records)
         def mutate(name):
             nonlocal records
@@ -1210,14 +1219,14 @@ def chaos(request):
                 if name == "rss": payload["rss_after_kib"] = {}
                 prepare()
             else:
-                first = gate.FAULT_CASES[0]
+                first = fault_cases[0]
                 if name == "no_fault": junit.write_text("<testsuite/>")
                 if name in ("skipped", "failed"):
                     junit.write_text(f'<testsuite><testcase name="{first}"><{name}/></testcase></testsuite>')
                 if name == "duplicate": junit.write_text("<testsuite>" + "".join(
-                    f'<testcase name="{item}"/>' for item in gate.FAULT_CASES) +
+                    f'<testcase name="{item}"/>' for item in fault_cases) +
                     f'<testcase name="{first}"/></testsuite>')
-            return gate.assess(root, junit, SHA, image)
+            return assess(junit)
         return sequence(mutate, ("missing", "sha", "os", "fake_success", "rss", "no_browser",
                                  "no_fault", "skipped", "failed", "duplicate"))
 

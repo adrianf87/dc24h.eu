@@ -135,6 +135,7 @@ struct XmlNode {
     std::string tag;
     std::map<std::string, std::string> attrs;
     std::vector<std::size_t> children;
+    std::string text;
 };
 
 class XmlDocument {
@@ -202,12 +203,21 @@ public:
                 entities(content);
                 if (stack_.empty()) for (const unsigned char ch : content)
                     require(std::isspace(ch), "Text outside JUnit XML root");
+                else nodes[stack_.back()].text.append(content);
                 at_ = end;
                 continue;
             }
             if (prefix("<!--")) { at_ += 4; skip_until("-->"); continue; }
             if (prefix("<?")) { at_ += 2; skip_until("?>"); continue; }
-            if (prefix("<![CDATA[")) { at_ += 9; skip_until("]]>"); continue; }
+            if (prefix("<![CDATA[")) {
+                at_ += 9;
+                const auto end = data_.find("]]>", at_);
+                require(end != std::string::npos && !stack_.empty(),
+                        "Malformed JUnit CDATA section");
+                nodes[stack_.back()].text.append(data_, at_, end - at_);
+                at_ = end + 3;
+                continue;
+            }
             require(!prefix("<!"), "DTD and external entities are forbidden in JUnit");
             if (prefix("</")) {
                 at_ += 2;
@@ -220,7 +230,7 @@ public:
             }
             ++at_;
             auto tag = name();
-            XmlNode node{std::move(tag), {}, {}};
+            XmlNode node{std::move(tag), {}, {}, {}};
             bool self_close = false;
             while (true) {
                 whitespace();

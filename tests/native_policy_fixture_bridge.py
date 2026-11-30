@@ -180,16 +180,26 @@ def stage1(request):
 
 
 def stage2(request):
-    import beta08_stage2_gate as gate
+    from native_cpp_gate_bridge import result
     image = "ubuntu-24.04"
+    restore_flags = (
+        "old_browser_cookie_refused", "fresh_password_totp_login_accepted",
+        "fresh_private_summary_accepted", "replay_ledger_preserved",
+        "revoked_passkey_catalog_restored", "revoked_passkey_login_options_refused",
+        "restored_browser_password_passkey_accepted", "restored_browser_summary_accepted",
+        "restored_browser_assertion_replay_refused",
+        "restored_browser_revoke_invalidated_session",
+        "revoked_passkey_persisted_after_restart", "real_browser_webauthn_exercised")
     restored = {"schema": 1, "source_sha": SHA, "os_image": image,
                 "evidence": "fresh-mariadb-five-store-real-reauth",
                 "production_recovery_claim": False,
-                **{key: True for key in gate.RESTORE_FLAGS}}
+                **{key: True for key in restore_flags}}
     auth = {"schema": 1, "source_sha": SHA, "os_image": image,
             "ci_regression_gate_passed": True, "production_capacity_claim": False}
     change({"restored": restored, "auth": auth}, request.get("updates", []))
-    names = gate.REQUIRED_BROWSER
+    names = (
+        "real virtual authenticator authenticates after fresh private-file restore and refuses replay",
+        "a new password plus TOTP login invalidates the prior sibling view in EN and PL")
     xml = '<testsuites><testsuite tests="2">' + "".join(
         f'<testcase name="{name}" time="0.20" />' for name in names
     ) + '</testsuite></testsuites>'
@@ -204,8 +214,15 @@ def stage2(request):
                           f'time="0.20"><{variant["kind"]} /></testcase>', 1)
     elif variant.get("kind") == "nan":
         xml = xml.replace('time="0.20" />', 'time="NaN" />', 1)
-    return gate.assess(restored, auth, xml, sha=request.get("sha", SHA),
-                       image=request.get("os", image))
+    with tempfile.TemporaryDirectory(prefix="dc24h-native-stage2-cpp-") as directory:
+        root = Path(directory)
+        for name, payload in (("restore.json", restored), ("auth.json", auth)):
+            (root / name).write_text(json.dumps(payload))
+        (root / "browser.xml").write_text(xml)
+        return result(ROOT, "beta08_stage2_gate",
+                      ["--restore", root / "restore.json", "--auth", root / "auth.json",
+                       "--browser", root / "browser.xml", "--sha", request.get("sha", SHA),
+                       "--os-image", request.get("os", image)], root / "output.json")
 
 
 def client(request):
@@ -426,14 +443,30 @@ def stage09_1(request):
 
 
 def stage09_3(request):
-    import beta09_stage3_gate as gate
+    from native_cpp_gate_bridge import result
     image = "ubuntu-24.04"
     head = "a" * 40
+    dpkg_proofs = (
+        "actual_dpkg_installed_upgrade_downgrade",
+        "valid_postinst_failure_required_explicit_previous_package_recovery",
+        "previous_executable_hash_and_version_matched",
+        "fresh_sql_and_five_store_preflight_succeeded",
+        "independently_pinned_offline_hmac_and_anti_reuse_gate",
+        "reopened_node_totp_revocation_audit_and_budget_state",
+        "historical_maintenance_binary_installed_and_hashed",
+        "historical_maintenance_actual_password_totp_and_browser_passkey",
+        "historical_maintenance_pinned_status_adapter_ci_only",
+        "historical_maintenance_independent_matched_v11_five_store_recovery",
+        "actual_systemd_old_cpp_maintenance_start_restart_stop")
+    node_proofs = (
+        "compiled_node_production_only_dependencies", "actual_systemd_start_restart_stop",
+        "unprivileged_systemd_service", "loopback_only_listener",
+        "private_owner_only_five_file_state", "hardened_systemd_unit_properties")
     dpkg = {"schema": 1, "source_sha": head, "os_image": image,
-            **dict.fromkeys(gate.DPKG_PROOFS, True),
+            **dict.fromkeys(dpkg_proofs, True),
             "production_package_or_rollback_claim": False}
     node = {"schema": 1, "source_sha": head, "os_image": image,
-            **dict.fromkeys(gate.NODE_PROOFS, True),
+            **dict.fromkeys(node_proofs, True),
             "production_service_changed": False}
     change({"dpkg": dpkg, "node": node}, request.get("updates", []))
     with tempfile.TemporaryDirectory(prefix="dc24h-native-stage09-3-") as directory:
@@ -441,7 +474,10 @@ def stage09_3(request):
         sql, web = folder / "dpkg.json", folder / "node.json"
         sql.write_text(json.dumps(dpkg))
         web.write_text(json.dumps(node))
-        return gate.evaluate(sql, web, request.get("sha", head), image)
+        return result(ROOT, "beta09_stage3_gate",
+                      ["--dpkg", sql, "--systemd-node", web,
+                       "--sha", request.get("sha", head), "--os-image", image],
+                      folder / "output.json")
 
 
 def release07(request):
