@@ -14,7 +14,7 @@
 1. Sprawdź, że wszystkie workflow na **GitHub-hosted Ubuntu 22.04/24.04/26.04** dotyczą tego samego finalnego SHA. Nie zastępuj ich Debianem, prywatnym runnerem/Xeon ani fikcyjnym manifestem.
 2. W wydzielonym katalogu, przy użyciu tokenu GitHub **tylko do odczytu Actions**, uruchom `beta08_github_evidence.py` z `--root`, `--sha` i `--output`. Skrypt czyta API i nie zapisuje tokenu. Nie dodawaj tokenów ani raportów zawierających wrażliwe dane do Git.
 3. Potwierdź `completed/success` każdego wymaganego zadania, numer ostatniej próby, nazwę systemu Ubuntu oraz hash artefaktu. `pending`, `skipped`, `failed`, niezgodny SHA, brak digestu lub niemożliwy do uruchomienia TSAN/fuzz blokuje akceptację.
-4. Pobierz wyłącznie oczyszczone artefakty i zestaw raportów dla wszystkich trzech Ubuntu. Zweryfikuj lokalnie `beta08_release_candidate_gate.py`, a także źródła i sumy npm, pomiary, czasy faultów, pakiet `.deb`, MariaDB v11 + pięć prywatnych plików oraz przebieg CodeQL/ASan/UBSan.
+4. Pobierz wyłącznie oczyszczone artefakty i zestaw raportów dla wszystkich trzech Ubuntu. Zweryfikuj lokalnie `beta08_release_candidate_gate.cpp`, a także źródła i sumy npm, pomiary, czasy faultów, pakiet `.deb`, MariaDB v11 + pięć prywatnych plików oraz przebieg CodeQL/ASan/UBSan.
 5. Przy przyszłym, osobno zatwierdzonym rollbacku: zatrzymaj wszystkich autorów zapisu, zachowaj sparowany SQL v11 i pięć plików (`mfa.json`, `replay.jsonl`, `audit.jsonl`, `passkeys.json`, `rate-limits.json`) z manifestem i sumami. Zweryfikuj preflight w **nowym** katalogu, nie nadpisuj istniejącego stanu, nie publikuj sekretów. Najpierw sprawdź odtwarzanie i autoryzację na odizolowanym hostowanym Ubuntu.
 
 ## Ryzyka do decyzji Ownera

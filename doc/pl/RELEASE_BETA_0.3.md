@@ -45,7 +45,7 @@ Draft do osobnej decyzji po przeglądzie.
    (SAN, ważność, zaufanie), szyfry TLS, nagłówki, systemd i gniazdo C++.
    Jeśli operator uruchomi prywatny pilotaż, zweryfikuj klucz SSH i
    certyfikat HTTPS, wykonaj
-   `python3 scripts/remote_pilot_check.py --ca-file ...` oraz sprawdź,
+   `./build/remote_pilot_check --ca-file ...` (po zbudowaniu celu CMake) oraz sprawdź,
    że lokalny tunel na stacji słucha tylko na `127.0.0.1`.
 6. **Audyt operacyjny:** zapewnij uprawnienia dostępu, trwały journald,
    retencję, alerty i kopie poza hostem. Obecne wpisy nie przypisują

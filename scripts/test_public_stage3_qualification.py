@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import ssl
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -15,7 +16,9 @@ import public_stage3_external_probe as base
 import public_stage3_qualification_external as external
 import stage3_compat as evidence
 import stage3_compat as fixtures
-import stage3_premerge_gate as premerge
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
+from native_cpp_gate_bridge import executable
 
 
 class FakePeer:
@@ -190,18 +193,24 @@ class PolicyTests(unittest.TestCase):
         sha = "a" * 40
         env = {
             "GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch",
-            "GITHUB_REPOSITORY": premerge.REPOSITORY, "GITHUB_ACTOR": "adrianf87",
+            "GITHUB_REPOSITORY": "adrianf87/dc24h.eu", "GITHUB_ACTOR": "adrianf87",
             "GITHUB_TRIGGERING_ACTOR": "adrianf87", "GITHUB_REF": "refs/heads/candidate",
             "RUNNER_ENVIRONMENT": "github-hosted", "PRODUCTION_RESTARTS_ACK": "false",
             "GITHUB_SHA": sha, "PREMERGE_CANDIDATE_SHA": sha,
-            "OWNER_CONFIRMATION": premerge.CONFIRMATION, "PREMERGE_PHASE": "before",
+            "OWNER_CONFIRMATION": "RUN_STAGE3_UBUNTU2204_EXTERNAL_ONLY", "PREMERGE_PHASE": "before",
         }
-        self.assertEqual(premerge.guard(env), "before")
+        binary = executable(Path(__file__).resolve().parents[1], "stage3_premerge_gate")
+        def verify(values):
+            return subprocess.run([str(binary)], env=values, capture_output=True,
+                                  text=True, check=False, timeout=10)
+        approved = verify(env)
+        self.assertEqual(approved.returncode, 0, approved.stderr)
+        self.assertIn("phase=before", approved.stdout)
         for changed in ({"GITHUB_ACTOR": "other"}, {"RUNNER_ENVIRONMENT": "self-hosted"},
                         {"PREMERGE_PHASE": "full"}, {"GITHUB_SHA": "b" * 40},
                         {"OWNER_CONFIRMATION": "unapproved"}):
-            with self.subTest(changed=changed), self.assertRaises(RuntimeError):
-                premerge.guard(dict(env, **changed))
+            with self.subTest(changed=changed):
+                self.assertEqual(verify(dict(env, **changed)).returncode, 2)
 
 
 class CertificateAdapterTests(unittest.TestCase):

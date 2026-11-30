@@ -154,7 +154,9 @@ jobs:
           DATABASE_OUTCOME: ${{ steps.database.outcome }}
         run: |
           result=0
-          python3 scripts/stage5_qualification_evidence.py --sha "$SOURCE_SHA" --output "$STAGE5_REPORT" \
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic \
+            scripts/stage5_qualification_evidence.cpp -o "$RUNNER_TEMP/stage5_qualification_evidence"
+          "$RUNNER_TEMP/stage5_qualification_evidence" --sha "$SOURCE_SHA" --output "$STAGE5_REPORT" \
             --junit "native=$STAGE5_RAW/native.xml" --junit "node=$STAGE5_RAW/node.xml" \
             --junit "browser=$STAGE5_RAW/browser.xml" \
             --check "native-build=${NATIVE_BUILD_OUTCOME:-skipped}" --check "web-build=${WEB_BUILD_OUTCOME:-skipped}" \

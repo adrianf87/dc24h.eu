@@ -17,7 +17,7 @@ import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import stage4_endurance_gate
+import native_endurance_fixture_adapter as stage4_endurance_gate
 
 
 ROOT = Path(__file__).resolve().parents[1]

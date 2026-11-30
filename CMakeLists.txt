@@ -338,6 +338,34 @@ add_executable(beta06_auth_gate scripts/beta06_auth_gate.cpp)
 target_compile_features(beta06_auth_gate PRIVATE cxx_std_20)
 set_target_properties(beta06_auth_gate PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(beta06_auth_gate PRIVATE -Wall -Wextra -Wpedantic)
+foreach(ci_tool IN ITEMS ci_junit_summary ci_timing_summary beta06_ci_provenance
+        beta07_codeql_sarif_gate stage1_perf_gate beta06_integrated_chaos_gate
+        beta08_stage2_gate beta09_stage3_gate stage3_premerge_gate
+        stage5_qualification_evidence
+        beta07_bounded_fault_gate beta07_npm_audit_gate
+        beta07_stage1_completion_gate beta07_release_candidate_gate
+        beta08_build_chain_audit beta08_transport_evidence beta08_release_candidate_gate
+        beta09_fuzz_envelope beta09_security_envelope beta09_release_candidate_gate
+        beta07_client_evidence beta08_stage1_gate beta09_stage1_gate
+        beta08_fuzz_smoke beta09_stage2_auth_proposal dc24h_stage6_preflight
+        public_stage2_preflight remote_pilot_check stage4_endurance_gate
+        stage4_vps_preflight)
+    add_executable(${ci_tool} scripts/${ci_tool}.cpp)
+    target_compile_features(${ci_tool} PRIVATE cxx_std_20)
+    set_target_properties(${ci_tool} PROPERTIES CXX_EXTENSIONS OFF)
+    target_compile_options(${ci_tool} PRIVATE -Wall -Wextra -Wpedantic)
+endforeach()
+foreach(ci_evidence_tool IN ITEMS beta07_bounded_fault_gate beta07_npm_audit_gate
+        beta07_stage1_completion_gate beta07_release_candidate_gate
+        beta08_build_chain_audit beta08_transport_evidence beta08_release_candidate_gate
+        beta09_fuzz_envelope beta09_security_envelope beta09_release_candidate_gate
+        beta07_client_evidence beta08_stage1_gate beta09_stage1_gate
+        beta08_fuzz_smoke beta09_stage2_auth_proposal dc24h_stage6_preflight
+        public_stage2_preflight remote_pilot_check stage4_endurance_gate
+        stage4_vps_preflight)
+    target_link_libraries(${ci_evidence_tool} PRIVATE OpenSSL::Crypto)
+endforeach()
+target_link_libraries(remote_pilot_check PRIVATE OpenSSL::SSL)
 option(DC24H_REQUIRE_INTEGRATION_TESTS "Fail configuration if integration-test tools are unavailable" OFF)
 if(DC24H_REQUIRE_INTEGRATION_TESTS AND NOT BUILD_TESTING)
     message(FATAL_ERROR "DC24H_REQUIRE_INTEGRATION_TESTS requires BUILD_TESTING=ON")
@@ -357,17 +385,55 @@ if(BUILD_TESTING)
     add_test(NAME beta09.systemd.native.service COMMAND native_beta09_systemd_tests
         "${CMAKE_CURRENT_SOURCE_DIR}")
     # 200 migrated C++20 cases over synthetic offline validation fixtures.
-    # Python is retained only as a fixture adapter for production Python APIs.
+    # Python orchestrates fixture inputs for both native and remaining Python gates.
     add_executable(native_policy_extended_tests tests/native_policy_extended_tests.cpp)
     target_compile_features(native_policy_extended_tests PRIVATE cxx_std_20)
+    add_test(NAME ci.native.evidence.prebuilt COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_evidence_bridge_prebuilt_tests.py")
+    set_tests_properties(ci.native.evidence.prebuilt PROPERTIES TIMEOUT 15)
+    # Compile synthetic policy evaluators once as build targets. Compiling them
+    # lazily inside parallel CTest processes serialized every fixture behind a
+    # file lock and exhausted the short per-test timeouts on hosted Ubuntu.
+    set(dc24h_previous_evidence_gate "")
+    foreach(dc24h_evidence_number RANGE 1 20)
+        set(dc24h_evidence_target native_evidence_gate_${dc24h_evidence_number})
+        add_executable(${dc24h_evidence_target} tests/native_evidence_evaluate.cpp)
+        target_compile_features(${dc24h_evidence_target} PRIVATE cxx_std_20)
+        target_compile_definitions(${dc24h_evidence_target} PRIVATE
+            CI_EVIDENCE_GATE=${dc24h_evidence_number})
+        target_compile_options(${dc24h_evidence_target} PRIVATE
+            -O0 -Wall -Wextra -Werror -Wpedantic)
+        if(dc24h_evidence_number EQUAL 18)
+            target_link_libraries(${dc24h_evidence_target} PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+        else()
+            target_link_libraries(${dc24h_evidence_target} PRIVATE OpenSSL::Crypto)
+        endif()
+        # The previous Python fixture compiler did not inherit hub sanitizers.
+        if(NOT DC24H_SANITIZER STREQUAL "")
+            target_compile_options(${dc24h_evidence_target} PRIVATE -fno-sanitize=all)
+            target_link_options(${dc24h_evidence_target} PRIVATE -fno-sanitize=all)
+        endif()
+        set_target_properties(${dc24h_evidence_target} PROPERTIES
+            CXX_EXTENSIONS OFF
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-evidence-gates")
+        # One heavy nlohmann/OpenSSL translation unit at a time, even during
+        # a parallel main build, to keep GitHub's small runners within memory.
+        if(dc24h_previous_evidence_gate)
+            add_dependencies(${dc24h_evidence_target} ${dc24h_previous_evidence_gate})
+        endif()
+        set(dc24h_previous_evidence_gate ${dc24h_evidence_target})
+    endforeach()
     # Native C++20 assertions check the real Stage II and CI-provenance validators.
     add_executable(native_validation_policy_tests tests/native_validation_policy_tests.cpp)
     target_compile_features(native_validation_policy_tests PRIVATE cxx_std_20)
-    # Native black-box tests exercise the real Python CI tools with synthetic fixtures.
+    # Native black-box tests exercise the C++ CI tools with synthetic fixtures.
     add_executable(native_ci_tool_tests tests/native_ci_tool_tests.cpp)
     target_compile_features(native_ci_tool_tests PRIVATE cxx_std_20)
+    add_dependencies(native_ci_tool_tests ci_junit_summary ci_timing_summary
+        beta07_codeql_sarif_gate stage1_perf_gate stage3_premerge_gate
+        stage5_qualification_evidence)
     add_test(NAME ci.junit.summary COMMAND native_ci_tool_tests
-        "${CMAKE_CURRENT_SOURCE_DIR}" junit)
+        "${CMAKE_CURRENT_SOURCE_DIR}" junit $<TARGET_FILE:ci_junit_summary>)
     set_tests_properties(ci.junit.summary PROPERTIES TIMEOUT 15)
     add_test(NAME beta.06.ci.provenance COMMAND native_validation_policy_tests
         "${CMAKE_CURRENT_SOURCE_DIR}" ci)
@@ -381,13 +447,19 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}" rotation_next)
     set_tests_properties(beta.06.token.rotation PROPERTIES TIMEOUT 15)
     add_test(NAME ci.timing.summary COMMAND native_ci_tool_tests
-        "${CMAKE_CURRENT_SOURCE_DIR}" timing)
+        "${CMAKE_CURRENT_SOURCE_DIR}" timing $<TARGET_FILE:ci_timing_summary>)
     set_tests_properties(ci.timing.summary PROPERTIES TIMEOUT 15)
+    add_test(NAME stage5.qualification.export COMMAND native_ci_tool_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" stage5 $<TARGET_FILE:stage5_qualification_evidence>)
+    set_tests_properties(stage5.qualification.export PROPERTIES TIMEOUT 15)
+    add_test(NAME stage3.owner.premerge.guard COMMAND native_ci_tool_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" premerge $<TARGET_FILE:stage3_premerge_gate>)
+    set_tests_properties(stage3.owner.premerge.guard PROPERTIES TIMEOUT 15)
     add_test(NAME beta.05.stage1.perf.gate COMMAND native_ci_tool_tests
-        "${CMAKE_CURRENT_SOURCE_DIR}" perf)
+        "${CMAKE_CURRENT_SOURCE_DIR}" perf $<TARGET_FILE:stage1_perf_gate>)
     set_tests_properties(beta.05.stage1.perf.gate PROPERTIES TIMEOUT 15)
     add_test(NAME beta.07.codeql.sarif.gate COMMAND native_ci_tool_tests
-        "${CMAKE_CURRENT_SOURCE_DIR}" codeql)
+        "${CMAKE_CURRENT_SOURCE_DIR}" codeql $<TARGET_FILE:beta07_codeql_sarif_gate>)
     set_tests_properties(beta.07.codeql.sarif.gate PROPERTIES TIMEOUT 15)
     add_test(NAME beta.05.stage4.endurance.gate COMMAND native_policy_extended_tests
         "${CMAKE_CURRENT_SOURCE_DIR}" endurance)
@@ -1664,6 +1736,13 @@ if(BUILD_TESTING)
     else()
         set(dc24h_sanitizer_runtime "")
     endif()
+    # Every CTest process receives the prebuilt fixture directory. Missing
+    # evaluators are failures, never an invitation to compile during testing.
+    get_property(dc24h_all_tests DIRECTORY PROPERTY TESTS)
+    foreach(dc24h_registered_test IN LISTS dc24h_all_tests)
+        set_property(TEST ${dc24h_registered_test} APPEND PROPERTY ENVIRONMENT
+            "DC24H_NATIVE_EVIDENCE_DIR=${CMAKE_BINARY_DIR}/native-evidence-gates")
+    endforeach()
     if(dc24h_sanitizer_runtime)
         get_property(dc24h_tests DIRECTORY PROPERTY TESTS)
         if(dc24h_tests)

@@ -1,6 +1,6 @@
 // C++20 replacements for 13 Stage II inventory and 7 CI-provenance unit cases.
-// The C++ harness owns cases/assertions and invokes the actual Python validators
-// through a narrow, fixture-only bridge (no network, services, or host writes).
+// Stage II uses a fixture-only Python bridge; CI provenance is validated natively.
+#include "../scripts/ci_provenance.hpp"
 #include <cerrno>
 #include <cstdlib>
 #include <filesystem>
@@ -80,8 +80,10 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(sys.argv[1]) / "scripts"))
-import beta06_ci_provenance as ci
-import public_stage2_preflight as preflight
+sys.path.insert(0, str(Path(sys.argv[1]) / "tests"))
+from native_evidence_bridge import evaluate as native_evaluate
+root = Path(sys.argv[1])
+policy = native_evaluate(root, "public2", {"action": "constants"})
 
 request = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
 mode = request["mode"]
@@ -98,39 +100,30 @@ def patch(target):
             node[key] = update["value"]
 
 try:
-    if mode == "ci":
-        original_sha = "a" * 40
-        report = {"schema": 1, "suite": "cpp-ubuntu-22.04-Debug",
-                  "commit_sha": original_sha, "state": "passed", "tests": 120,
-                  "failures": 0, "skipped": 0}
-        patch(report)
-        kwargs = dict(sha=original_sha, suite="cpp-ubuntu-22.04-Debug",
-                      image="ubuntu-22.04", environment="github-hosted", release="22.04")
-        kwargs.update(request.get("args", {}))
-        answer = ci.validate(report, **kwargs)
-    elif mode == "stage2":
+    if mode == "stage2":
         report = {
             "source": {"matches_expected": True},
             "host": {"os_id": "debian", "os_major": "13", "systemd_pid1": True,
                      "systemd_manager": True, "elevated_inventory": True},
             "services": {name: {"load": "not-found", "active": "inactive"}
-                         for name in preflight.SERVICES},
-            "processes": {name: 0 for name in preflight.HUB_PROCESSES},
-            "paths": {name: {"type": "missing"} for name in preflight.STABLE_PATHS},
-            "tools": {name: True for name in preflight.REQUIRED_TOOLS},
+                         for name in policy["services"]},
+            "processes": {name: 0 for name in policy["processes"]},
+            "paths": {name: {"type": "missing"} for name in policy["paths"]},
+            "tools": {name: True for name in policy["required_tools"]},
             "guards": {"operator_marker_exists": False,
                        "operator_marker_status_known": True,
                        "template_contract_valid": True},
         }
         patch(report)
-        answer = preflight.assess(report)
+        answer = native_evaluate(root, "public2", {"action": "assess", "report": report})
     elif mode == "path_metadata":
-        answer = preflight.path_metadata(request["path"])
+        answer = native_evaluate(root, "public2", {"action": "path", "path": request["path"]})
     elif mode == "network":
-        preflight.command = lambda _args: json.dumps(request["interfaces"])
-        answer = preflight.network_summary()
+        answer = native_evaluate(root, "public2", {"action": "network",
+                                                 "interfaces": request["interfaces"]})
     elif mode == "template":
-        answer = preflight.template_contract(Path(sys.argv[1]))
+        answer = native_evaluate(root, "public2", {"action": "template",
+                                                 "root": str(root)})["valid"]
     else:
         raise ValueError("Unknown offline test operation")
     print(json.dumps({"ok": True, "result": answer}, sort_keys=True))
@@ -195,8 +188,34 @@ void denied(std::string_view response) {
 }
 std::string ci(const std::vector<std::string>& changes = {},
                const std::vector<std::pair<std::string, std::string>>& args = {}) {
-    Scratch work;
-    return invoke(work, request("ci", changes, args));
+    using Json = ci_tool::Json;
+    const auto input = Json::parse(request("ci", changes, args));
+    Json report{{"schema", 1}, {"suite", "cpp-ubuntu-22.04-Debug"},
+                {"commit_sha", std::string(sha)}, {"state", "passed"},
+                {"tests", 120}, {"failures", 0}, {"skipped", 0}};
+    for (const auto& change : input.at("updates")) {
+        Json* node = &report;
+        const auto& path = change.at("path");
+        for (std::size_t i = 0; i + 1 < path.size(); ++i)
+            node = &node->at(path.at(i).get<std::string>());
+        const auto key = path.back().get<std::string>();
+        if (change.value("remove", false)) node->erase(key);
+        else (*node)[key] = change.at("value");
+    }
+    Json options{{"sha", std::string(sha)}, {"suite", "cpp-ubuntu-22.04-Debug"},
+                 {"image", "ubuntu-22.04"}, {"environment", "github-hosted"},
+                 {"release", "22.04"}};
+    for (auto it = input.at("args").begin(); it != input.at("args").end(); ++it)
+        options[it.key()] = it.value();
+    try {
+        const auto result = ci_provenance::validate(report,
+            options.at("sha").get<std::string>(), options.at("suite").get<std::string>(),
+            options.at("image").get<std::string>(), options.at("environment").get<std::string>(),
+            options.at("release").get<std::string>());
+        return Json{{"ok", true}, {"result", result}}.dump(1);
+    } catch (const std::exception& error) {
+        return Json{{"ok", false}, {"type", "ValueError"}, {"error", error.what()}}.dump(1);
+    }
 }
 std::string stage2(const std::vector<std::string>& changes = {}) {
     Scratch work;

@@ -6,7 +6,7 @@
 
 | Area | Current contract and evidence | Boundary |
 | --- | --- | --- |
-| Visible product identity | `dc24h.eu-twilight` in C++ version/banner, ADC `IINF NI` hub name, PL/US messages, sample INI, PL/EN WebAdmin footers and active surfaces; `scripts/dc24h_stage6_preflight.py`. | Static checks for 12 active files and negative regressions, **not** certification of every client or display. |
+| Visible product identity | `dc24h.eu-twilight` in C++ version/banner, ADC `IINF NI` hub name, PL/US messages, sample INI, PL/EN WebAdmin footers and active surfaces; `scripts/dc24h_stage6_preflight.cpp`. | Static checks for 12 active files and negative regressions, **not** certification of every client or display. |
 | API v1 status | C++ emits `server.name=dc24h.eu-twilight`; both WebAdmin validators reject the old name. | The v1 status identity is deliberately incompatible with some old clients. Coordinate clients rather than silently accepting the old value. |
 | Passkeys and external origin | Display-only `rpName` changed; `rpID`, `expectedOrigin` and remote gateway Origin checks remain strict. | DNS, certificate names, actual Origin and WebAuthn `rpID` are **not** automatically renamed. Physical/synced passkeys are not certified. |
 | Systemd and installation | New unit name, `Conflicts=dc24h.service`, explicit OWNER marker, preserved `dc24h` account. | UID/GID, `/etc/dc24h`, `/var/lib/dc24h`, private state and MariaDB schema are unchanged; no live migration. |
@@ -15,7 +15,7 @@
 
 ## Initial preflight delivered in this PR
 
-- `scripts/dc24h_stage6_preflight.py` checks the exact `git rev-parse HEAD`, a 40-character source SHA and only the GitHub-hosted Ubuntu **22.04 / 24.04 / 26.04** job labels. It checks 12 active UI/CLI/ADC files and their security/installation contracts, including the exact WebAdmin footers and ADC `IINF NI` identity.
+- `scripts/dc24h_stage6_preflight.cpp` checks the exact `git rev-parse HEAD`, a 40-character source SHA and only the GitHub-hosted Ubuntu **22.04 / 24.04 / 26.04** job labels. It checks 12 active UI/CLI/ADC files and their security/installation contracts, including the exact WebAdmin footers and ADC `IINF NI` identity.
 - `tests/native_policy_extended_tests.cpp` (CTest `dc24h.stage6.preflight`) covers fail-closed negative mutations: API identity, Passkey RP ID/Origin, systemd marker/conflicts, foreign GitHub repository, npm name, bad SHA and unsupported OS.
 - The C++ Debug/Release matrix in `.github/workflows/build.yml` generates a redacted `twilight-stage6-preflight.json` artifact on the exact checked-out source SHA. The ZIP validator explicitly permits and checks this optional new report without retroactively requiring it from historical RC1 artifacts.
 - This report deliberately says **`NO-GO`** with false values for independently verified final-SHA CI/ZIP and release authorization. Its `stage_v_documentation_accepted: false` means **this source-only script cannot attest a separate external OWNER decision**; it does not retract the actual Stage V acceptance recorded in Issue #1. Passing preflight **never means release GO**.

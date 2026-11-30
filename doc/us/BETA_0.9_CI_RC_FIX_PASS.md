@@ -16,7 +16,7 @@ python3 scripts/beta09_artifact_evidence.py \
   --root . --sha <exact_40_character_SHA> --mode fix-pass \
   --output <private_GitHub_report.json>
 
-python3 scripts/beta09_release_candidate_gate.py \
+./build/beta09_release_candidate_gate \
   --root . --reports <verified_Ubuntu_report_directories> \
   --hardening <verified_TSAN_fuzz_directories> \
   --github <private_GitHub_report.json> \

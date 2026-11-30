@@ -26,7 +26,7 @@ Locally, the 26 targeted MFA/passkey/limiter/WebAuthn/gateway tests and WebAdmin
 
 ## Exact-head Ubuntu gate
 
-The Stage4 disposable VM workflow now runs `beta08_stage2_gate.py` after genuine Playwright and C++/Node/Apache/MariaDB restoration. It fails closed on missing/duplicate/skipped/failed browser cases, wrong SHA/Ubuntu image, missing restored browser-login/replay/revocation evidence, or fake C++ grant success; then writes only redacted `beta08-stage2-authentication.json`. Synthetic positive/negative tests of the evaluator in `beta08_stage2_gate_tests.py` are **not** real hosted evidence.
+The Stage4 disposable VM qualification uses `beta08_stage2_gate.cpp` (compiled C++20) after genuine Playwright and C++/Node/Apache/MariaDB restoration. It fails closed on missing/duplicate/skipped/failed browser cases, wrong SHA/Ubuntu image, missing restored browser-login/replay/revocation evidence, or fake C++ grant success; then writes only redacted `beta08-stage2-authentication.json`. Synthetic positive/negative tests of the evaluator are **not** real hosted evidence.
 
 Final acceptance still requires the full exact-final-head GitHub-hosted **Ubuntu 22.04, 24.04 and 26.04** C++ Debug/Release, WebAdmin/Chromium, CodeQL, sanitizer, ADC/ADCS/TLS, systemd, recovery/rollback and benchmark matrix. Any skipped-required, pending, failed or wrong-head job blocks acceptance. No claim of physical passkey certification, real production RPO/RTO, SLA, public WebAdmin or passwordless authentication.
 

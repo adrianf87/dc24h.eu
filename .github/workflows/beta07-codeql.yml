@@ -72,5 +72,5 @@ jobs:
 
       - name: Qualify local CodeQL SARIF without competing with default setup
         run: |
-          python3 scripts/beta07_codeql_sarif_gate.py \
+          "$RUNNER_TEMP/beta07-codeql-build/beta07_codeql_sarif_gate" \
             --input "${{ runner.temp }}/beta07-codeql-sarif"

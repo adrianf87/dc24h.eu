@@ -1,5 +1,5 @@
-// C++20 black-box replacements for 20 Python unittest cases.
-// Exercise the real Python CI tools with synthetic, isolated inputs; no network,
+// C++20 black-box checks for migrated, redacted CI tools.
+// Exercise the C++ CI tools with synthetic, isolated inputs; no network,
 // root permissions, production data, or CMake build is required.
 #include <cerrno>
 #include <cstdlib>
@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -21,6 +22,7 @@
 namespace {
 namespace fs = std::filesystem;
 fs::path root;
+fs::path tool_binary;
 constexpr auto sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 void require(bool truth, std::string_view message) {
@@ -100,9 +102,8 @@ Process execute(const std::vector<std::string>& args, const fs::path& directory)
     return {WIFEXITED(status) ? WEXITSTATUS(status) : -1, read(output), read(error)};
 }
 
-Process python(const Scratch& scratch, std::string_view script,
-               const std::vector<std::string>& options) {
-    std::vector<std::string> args{"python3", (root / script).string()};
+Process native(const Scratch& scratch, const std::vector<std::string>& options) {
+    std::vector<std::string> args{tool_binary.string()};
     args.insert(args.end(), options.begin(), options.end());
     return execute(args, scratch.path);
 }
@@ -117,7 +118,7 @@ void rejected(const Process& result, std::string_view context) {
 }
 
 Process junit(const Scratch& work, const fs::path& input, std::string_view filename) {
-    return python(work, "scripts/ci_junit_summary.py",
+    return native(work,
         {"--junit", input.string(), "--output", (work.path / filename).string(),
          "--suite", "cpp-ubuntu-24.04-Debug", "--sha", sha});
 }
@@ -150,7 +151,9 @@ void junit_does_not_leak_failure_output() {
 void junit_empty_and_malformed_rejected() {
     Scratch work;
     int attempt = 0;
-    for (const auto invalid : {"<testsuite />", "<notjunit />", "<testsuite"}) {
+    for (const auto invalid : {"<testsuite />", "<notjunit />", "<testsuite",
+                               "<testsuite><testcase name='unescaped&name'/></testsuite>",
+                               "<testsuite><testcase></testsuite>"}) {
         write(work.path / "invalid.xml", invalid);
         const auto filename = "invalid-" + std::to_string(attempt++) + ".json";
         const auto p = junit(work, work.path / "invalid.xml", filename);
@@ -172,7 +175,7 @@ void junit_skipped_case_fails_gate() {
 
 Process timing(const Scratch& work, const fs::path& ctest, const fs::path& browser,
                std::string_view os, std::string_view commit, std::string_view filename) {
-    return python(work, "scripts/ci_timing_summary.py",
+    return native(work,
         {"--ctest", ctest.string(), "--browser", browser.string(), "--os", std::string(os),
          "--sha", std::string(commit), "--output", (work.path / filename).string()});
 }
@@ -246,7 +249,7 @@ std::string sarif(std::string_view severity = {}, std::string_view level = "warn
 }
 Process codeql(const Scratch& work, const std::vector<std::pair<std::string, std::string>>& files) {
     for (const auto& [name, content] : files) write(work.path / name, content);
-    return python(work, "scripts/beta07_codeql_sarif_gate.py", {"--input", work.path.string()});
+    return native(work, {"--input", work.path.string()});
 }
 
 // Seven remaining beta07_codeql_sarif_gate_tests.py cases.
@@ -291,7 +294,7 @@ void codeql_missing_language_rejected() {
 }
 void codeql_invalid_severity_rejected() {
     for (const auto invalid : {R"~("nan")~", R"~("inf")~", R"~("unknown")~",
-                               R"~("-1")~", R"~("11")~", "true"}) {
+                               R"~("-1")~", R"~("11")~", "true", "11", "-1"}) {
         Scratch work;
         const auto p = codeql(work, {{"cpp.sarif", sarif(invalid)},
                                      {"javascript-typescript.sarif", sarif()}});
@@ -361,7 +364,7 @@ std::string erase_profile(std::string evidence, std::string_view name) {
 Process perf(const Scratch& work, std::string_view policy, std::string_view evidence) {
     write(work.path / "policy.json", policy);
     write(work.path / "evidence.json", evidence);
-    return python(work, "scripts/stage1_perf_gate.py",
+    return native(work,
         {"--policy", (work.path / "policy.json").string(),
          "--evidence", (work.path / "evidence.json").string()});
 }
@@ -424,6 +427,104 @@ void perf_throughput_and_window_forgery_refused() {
     }
 }
 
+// Two CLI regressions for the new redacted Stage V exporter.
+void stage5_redacts_case_names_and_output() {
+    Scratch work;
+    const auto junit = work.path / "native.xml";
+    write(junit, "<testsuite><testcase name='api.process' time='0.1'/>"
+        "<testcase name='private.0123456789abcdef0123456789abcdef' time='0.2'>"
+        "<system-out>private-browser-cookie</system-out></testcase></testsuite>");
+    const auto output = work.path / "report";
+    const auto p = native(work, {"--sha", sha, "--output", output.string(),
+                                "--junit", "native=" + junit.string(), "--check", "node=success"});
+    code(p, 0, "valid Stage V evidence");
+    const auto result = read(output / "qualification.json");
+    const auto xml = read(output / "qualification.xml");
+    const auto log = read(output / "qualification.log");
+    has(result, R"("PASS": 3)", "successful redacted summary");
+    has(xml, "case 2", "sanitized JUnit testcase name");
+    for (const auto& text : {result, xml, log}) {
+        lacks(text, "private-browser-cookie", "private Stage V transcript");
+        lacks(text, "0123456789abcdef", "private Stage V testcase identity");
+    }
+}
+void stage5_missing_or_skipped_never_green() {
+    Scratch work;
+    const auto output = work.path / "report";
+    const auto p = native(work, {"--sha", sha, "--output", output.string(),
+                                "--junit", "native=" + (work.path / "missing.xml").string(),
+                                "--check", "node=skipped"});
+    code(p, 1, "missing/skipped Stage V evidence");
+    const auto result = read(output / "qualification.json");
+    has(result, R"("NOT TESTED": 1)", "missing JUnit is not tested");
+    has(result, R"("SKIP": 1)", "skipped node check");
+}
+void stage5_unittest_skip_transcript_is_not_passed() {
+    Scratch work;
+    const auto junit = work.path / "unittest.xml";
+    write(junit, "<testsuite><testcase name='browser.synthetic'>"
+        "<system-out><![CDATA[one test completed\nOK (skipped=1)\n]]></system-out>"
+        "</testcase></testsuite>");
+    const auto output = work.path / "report";
+    const auto p = native(work, {"--sha", sha, "--output", output.string(),
+                                "--junit", "browser=" + junit.string()});
+    code(p, 1, "skipped unittest captured by CTest");
+    has(read(output / "qualification.json"), R"("SKIP": 1)",
+        "unittest transcript skip must not be green");
+}
+
+struct ScopedOwnerEnvironment {
+    std::vector<std::pair<std::string, std::optional<std::string>>> saved;
+    ScopedOwnerEnvironment() {
+        for (const auto& [key, value] : std::map<std::string, std::string>{
+                {"GITHUB_EVENT_NAME", "workflow_dispatch"},
+                {"GITHUB_REPOSITORY", "adrianf87/dc24h.eu"},
+                {"GITHUB_ACTOR", "adrianf87"},
+                {"GITHUB_TRIGGERING_ACTOR", "adrianf87"},
+                {"GITHUB_REF", "refs/heads/candidate"},
+                {"RUNNER_ENVIRONMENT", "github-hosted"},
+                {"OWNER_CONFIRMATION", "RUN_STAGE3_UBUNTU2204_EXTERNAL_ONLY"},
+                {"PRODUCTION_RESTARTS_ACK", "false"},
+                {"PREMERGE_PHASE", "before"},
+                {"PREMERGE_CANDIDATE_SHA", std::string(sha)},
+                {"GITHUB_SHA", std::string(sha)}}) {
+            const char* previous = std::getenv(key.c_str());
+            saved.push_back({key, previous == nullptr ? std::nullopt :
+                                 std::optional<std::string>(previous)});
+            require(::setenv(key.c_str(), value.c_str(), 1) == 0,
+                    "Could not set synthetic OWNER guard variable");
+        }
+    }
+    ~ScopedOwnerEnvironment() {
+        for (const auto& [key, value] : saved) {
+            if (value) ::setenv(key.c_str(), value->c_str(), 1);
+            else ::unsetenv(key.c_str());
+        }
+    }
+};
+
+void premerge_exact_owner_context() {
+    ScopedOwnerEnvironment env;
+    Scratch work;
+    const auto p = native(work, {});
+    code(p, 0, "exact OWNER external guard");
+    has(p.out, "STAGE3_PREMERGE_EXTERNAL_GUARD_PASS phase=before", "OWNER context");
+}
+void premerge_wrong_owner_or_runner_fail_closed() {
+    ScopedOwnerEnvironment env;
+    Scratch work;
+    for (const auto& [key, value] : std::map<std::string, std::string>{
+            {"GITHUB_ACTOR", "unapproved"}, {"RUNNER_ENVIRONMENT", "self-hosted"},
+            {"GITHUB_SHA", std::string(40, 'b')}, {"PREMERGE_PHASE", "full"}}) {
+        const auto original = std::getenv(key.c_str());
+        require(original != nullptr, "Missing synthetic guard value");
+        const std::string restore = original;
+        require(::setenv(key.c_str(), value.c_str(), 1) == 0, "Cannot mutate guard");
+        rejected(native(work, {}), "unapproved OWNER context");
+        ::setenv(key.c_str(), restore.c_str(), 1);
+    }
+}
+
 struct Test {
     std::string_view group;
     std::string_view name;
@@ -451,20 +552,27 @@ constexpr Test tests[] = {
     {"perf", "missing-metrics", perf_missing_metrics_or_profiles_refused},
     {"perf", "hardware-and-time", perf_wrong_hardware_or_backdated_policy_refused},
     {"perf", "throughput-window-forgery", perf_throughput_and_window_forgery_refused},
+    {"stage5", "redacted-output", stage5_redacts_case_names_and_output},
+    {"stage5", "missing-or-skipped", stage5_missing_or_skipped_never_green},
+    {"stage5", "unittest-skip", stage5_unittest_skip_transcript_is_not_passed},
+    {"premerge", "owner-context", premerge_exact_owner_context},
+    {"premerge", "reject-context", premerge_wrong_owner_or_runner_fail_closed},
 };
-static_assert(std::size(tests) == 20);
+static_assert(std::size(tests) == 25);
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 2 || argc > 3) {
-        std::cerr << "Usage: native_ci_tool_tests SOURCE_ROOT [junit|timing|codeql|perf]\n";
+    if (argc != 4) {
+        std::cerr << "Usage: native_ci_tool_tests SOURCE_ROOT [junit|timing|codeql|perf|stage5|premerge] TOOL_BINARY\n";
         return 2;
     }
     root = fs::absolute(argv[1]);
     if (!fs::is_directory(root)) return 2;
-    const std::string_view group = argc == 3 ? argv[2] : "all";
-    if (group != "all" && group != "junit" && group != "timing" &&
-        group != "codeql" && group != "perf") return 2;
+    const std::string_view group = argv[2];
+    tool_binary = fs::absolute(argv[3]);
+    if (!fs::is_regular_file(tool_binary) || (group != "junit" && group != "timing" &&
+        group != "codeql" && group != "perf" && group != "stage5" &&
+        group != "premerge")) return 2;
     std::size_t passed = 0, failed = 0;
     for (const auto& item : tests) {
         if (group != "all" && item.group != group) continue;

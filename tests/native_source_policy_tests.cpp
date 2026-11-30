@@ -611,7 +611,7 @@ void beta_release_operator_manual_gate() {
         {"beta-0.3.12", "CI", "MFA", "rollback", "manual"}, "US operator guidance");
     has_all(read("doc/pl/RELEASE_BETA_0.3.md"),
         {"beta-0.3.12", "CI", "MFA", "wycofanie", "ręczna"}, "PL operator guidance");
-    has(read("scripts/remote_pilot_check.py"), "--ca-file", "remote pilot");
+    has(read("scripts/remote_pilot_check.cpp"), "--ca-file", "remote pilot");
 }
 
 // stage4_release_gate_tests.py — five one-for-one test cases.

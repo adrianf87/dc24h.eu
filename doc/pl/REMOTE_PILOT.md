@@ -55,7 +55,9 @@ może doprowadzić do naruszenia bezpieczeństwa.
    roboczą uruchom z katalogu repozytorium:
 
    ```sh
-   python3 scripts/remote_pilot_check.py --ca-file /secure/path/remote-ca.pem
+   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+   cmake --build build --target remote_pilot_check
+   ./build/remote_pilot_check --ca-file /secure/path/remote-ca.pem
    ```
 
    Skrypt zawsze łączy się z `localhost:8443` przez HTTPS z kontrolą

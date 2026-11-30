@@ -57,7 +57,9 @@ client or deliberate forwarding to an untrusted host remains a threat.
    workstation (from this repository):
 
    ```sh
-   python3 scripts/remote_pilot_check.py --ca-file /secure/path/remote-ca.pem
+   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+   cmake --build build --target remote_pilot_check
+   ./build/remote_pilot_check --ca-file /secure/path/remote-ca.pem
    ```
 
    The checker uses Python's verifying TLS client, always connects to

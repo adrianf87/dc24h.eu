@@ -4,7 +4,7 @@
 
 ## Naprawiona niezgodność pochodzenia dowodów
 
-Skrypt `scripts/beta07_client_evidence.py` wcześniej przyjmował prawidłowo zapisany 40-znakowy SHA bez porównania z rzeczywistym `git rev-parse HEAD`. Nie sprawdzał też bezpośrednio, czy zadeklarowany obraz Ubuntu odpowiada obrazowi uruchomionego hostowanego runnera. Mogło to prowadzić do mylącego raportu z wyniku CTest dla innego commita.
+Skrypt `scripts/beta07_client_evidence.cpp` wcześniej przyjmował prawidłowo zapisany 40-znakowy SHA bez porównania z rzeczywistym `git rev-parse HEAD`. Nie sprawdzał też bezpośrednio, czy zadeklarowany obraz Ubuntu odpowiada obrazowi uruchomionego hostowanego runnera. Mogło to prowadzić do mylącego raportu z wyniku CTest dla innego commita.
 
 Obecnie przed oceną JUnit i ncdc wymagane są: **ten sam SHA wejściowy i HEAD**, GitHub Actions, `RUNNER_ENVIRONMENT=github-hosted`, Linux i dopasowany Ubuntu 22.04/24.04/26.04. Nowe testy odrzucają zły SHA, prywatnie zarządzany runner, błędny system oraz niezgodności wersji i sum. To kontrola spójności w środowisku CI, a **nie** samodzielne kryptograficzne uwierzytelnienie API GitHub. Owner musi porównać prawdziwe ID i wyniki zadań oraz pochodzenie raportów.
 
