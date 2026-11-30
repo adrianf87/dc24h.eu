@@ -286,42 +286,63 @@ async function main() {
       phase = "Stage IV schema";
       await migrate(db);
       phase = "Owner bootstrap";
+      // Two independent Owners: the WebAdmin Owner (mailbox + email codes) and, for installations, the hub Owner
+      // (own login and password, signs in over ADC). Neither password or login is derived from the other.
+      const webName = config.ADMIN_USERNAME;
+      const hubName = config.fromInstaller ? config.HUB_OWNER_USERNAME : undefined;
       const existing = await db.query("SELECT a.role, a.name, e.initial_owner, e.email, e.verified_at, " +
         "c.account_id credential FROM dc24h_accounts a LEFT JOIN dc24h_emails e ON e.account_id=a.id " +
         "LEFT JOIN dc24h_account_credentials c ON c.account_id=a.id " +
-        "WHERE LOWER(CONVERT(a.name USING utf8mb4))='owner' OR a.role='owner'") as
-        { role: Buffer; name: Buffer; initial_owner: number; email: string; credential: bigint; verified_at: bigint | null }[];
-      let owner = "PENDING";
-      if (existing.length) {
-        const only = existing[0]!;
-        if (existing.length !== 1 || only.role.toString() !== "owner" || only.name.toString() !== "Owner" ||
-            only.initial_owner !== 1 || only.email !== config.ADMIN_EMAIL || !only.credential)
-          throw Error("Existing Owner requires an audited operator migration");
-        owner = only.verified_at === null ? "PENDING" : "PASS";
-      } else {
-        if (!config.ADMIN_INITIAL_PASSWORD) throw Error("ADMIN_INITIAL_PASSWORD is required for a fresh database");
+        "WHERE a.role='owner' OR LOWER(CONVERT(a.name USING utf8mb4)) IN (?,?)",
+        [webName.toLowerCase(), (hubName ?? webName).toLowerCase()]) as
+        { role: Buffer; name: Buffer; initial_owner: number | null; email: string | null; credential: bigint | null;
+          verified_at: bigint | null }[];
+      const webRows = existing.filter(row => row.initial_owner === 1);
+      const hubRows = existing.filter(row => row.initial_owner !== 1);
+      const webOwner = webRows[0];
+      const hubOwner = hubRows[0];
+      if (webRows.length > 1 || hubRows.length > 1 ||
+          (webOwner && (webOwner.role.toString() !== "owner" || webOwner.name.toString() !== webName ||
+            webOwner.email !== config.ADMIN_EMAIL || !webOwner.credential)) ||
+          (hubOwner && (!hubName || hubOwner.role.toString() !== "owner" || hubOwner.name.toString() !== hubName ||
+            hubOwner.email !== null || !hubOwner.credential)))
+        throw Error("Existing Owner requires an audited operator migration");
+      const owner = webOwner && webOwner.verified_at !== null ? "PASS" : "PENDING";
+      const bootstrapOwner = (flag: string, accountName: string, secret: string, email?: string) => {
         const passwordFile = join(scratch, "owner.password");
         const emailFile = join(scratch, "owner.email");
-        publish(passwordFile, config.ADMIN_INITIAL_PASSWORD);
-        publish(emailFile, config.ADMIN_EMAIL);
+        publish(passwordFile, secret);
+        if (email) publish(emailFile, email);
         try {
-          command(binary("dc24h-owner"), ["--config", join(scratch, "native.ini"),
-            "--stage4-bootstrap", "Owner", "--password-file", passwordFile, "--email-file", emailFile,
-            "--confirm-stopped"]);
+          command(binary("dc24h-owner"), ["--config", join(scratch, "native.ini"), flag, accountName,
+            "--password-file", passwordFile, ...(email ? ["--email-file", emailFile] : []), "--confirm-stopped"]);
         } finally {
           unlinkSync(passwordFile);
-          unlinkSync(emailFile);
+          if (email) unlinkSync(emailFile);
         }
+      };
+      if (!webOwner) {
+        if (!config.ADMIN_INITIAL_PASSWORD) throw Error("ADMIN_INITIAL_PASSWORD is required for a fresh database");
+        bootstrapOwner("--stage4-bootstrap", webName, config.ADMIN_INITIAL_PASSWORD, config.ADMIN_EMAIL);
       }
-      if (config.fromInstaller && config.OWNER_ADC_CID) {
-        // The hub signs Owner in with the same password: bind the ADC nickname/CID and seal that password
-        // with the hub-owned ADC key. dc24h-owner still proves the scrypt verifier before it writes.
-        phase = "Owner hub credential";
-        const enrolled = await db.query("SELECT c.account_id FROM dc24h_account_adc_credentials c JOIN dc24h_accounts a " +
-          "ON a.id=c.account_id WHERE a.name='Owner' AND a.role='owner'") as unknown[];
-        if (!enrolled.length) {
+      if (hubName && !hubOwner) {
+        phase = "Hub Owner bootstrap";
+        if (!config.HUB_OWNER_PASSWORD) throw Error("HUB_OWNER_PASSWORD is required for a fresh database");
+        bootstrapOwner("--bootstrap", hubName, config.HUB_OWNER_PASSWORD);
+      }
+      if (hubName && config.OWNER_ADC_CID) {
+        // The hub Owner signs in with the hub password: bind its ADC nickname/CID and seal that password with the
+        // hub-owned ADC key. dc24h-owner still proves the scrypt verifier before it writes.
+        phase = "Hub Owner credential";
+        const enrolled = await db.query("SELECT i.nickname, i.cid FROM dc24h_account_adc_credentials c " +
+          "JOIN dc24h_accounts a ON a.id=c.account_id JOIN dc24h_account_identities i ON i.account_id=a.id " +
+          "WHERE a.name=? AND a.role='owner'", [hubName]) as { nickname: Buffer; cid: Buffer }[];
+        if (enrolled.length) {
+          if (enrolled[0]!.nickname.toString() !== hubName || enrolled[0]!.cid.toString() !== config.OWNER_ADC_CID)
+            throw Error("Existing Owner requires an audited operator migration");
+        } else {
           const adcKey = join(hubState, "adc.key");
-          if (!config.ADMIN_INITIAL_PASSWORD || !existingSecret(adcKey, auth.uid)) throw Error("Hub ADC key is missing");
+          if (!config.HUB_OWNER_PASSWORD || !existingSecret(adcKey, auth.uid)) throw Error("Hub ADC key is missing");
           const hubScratch = mkdtempSync("/run/dc24h-stage4-init-hub-");
           try {
             chownSync(hubScratch, auth.uid, auth.gid);
@@ -330,9 +351,9 @@ async function main() {
             const ownerPassword = join(hubScratch, "owner.password");
             publish(sqlPassword, pass, auth.uid, auth.gid);
             publish(join(hubScratch, "native.ini"), nativeConfig(socketPath, name, migrator, sqlPassword), auth.uid, auth.gid);
-            publish(ownerPassword, config.ADMIN_INITIAL_PASSWORD, auth.uid, auth.gid);
+            publish(ownerPassword, config.HUB_OWNER_PASSWORD, auth.uid, auth.gid);
             command(binary("dc24h-owner"), ["--config", join(hubScratch, "native.ini"),
-              "--hub-enroll-owner", "Owner", "--nickname", config.OWNER_ADC_NICKNAME, "--cid", config.OWNER_ADC_CID,
+              "--hub-enroll-owner", hubName, "--nickname", hubName, "--cid", config.OWNER_ADC_CID,
               "--adc-key-file", adcKey, "--password-file", ownerPassword, "--confirm-stopped"], auth);
           } finally { rmSync(hubScratch, { recursive: true, force: true }); }
         }
@@ -371,7 +392,7 @@ async function main() {
         "DC24H_STAGE4_STARTUP_ACK=OWNER_WEBADMIN_PUBLIC_ACTIVATION_GO\n" +
         `DC24H_STAGE4_ORIGIN=${config.publicOrigin}\n`);
       const result = { environment: config.STAGE4_ENVIRONMENT, database: name, schema: "PASS",
-        sql_grants: "PASS", administrator: "PASS", administrator_email: owner, smtp_delivery: "NOT TESTED" };
+        sql_grants: "PASS", administrator: "PASS", administrator_email: owner, hub_owner: hubName ? "PASS" : "NOT REQUESTED", smtp_delivery: "NOT TESTED" };
       process.stdout.write(JSON.stringify(result) + "\n");
     } finally {
       try { await db.query("DROP USER IF EXISTS " + accountSQL(migrator)); }
@@ -380,7 +401,7 @@ async function main() {
   } catch (error) {
     // The connector can include SQL text and parameters in errors. Only
     // predefined phase names, numeric server codes and fixed diagnostics leave here.
-    if (error instanceof Error && (/^(?:Existing Owner|ADMIN_INITIAL_PASSWORD)/.test(error.message) ||
+    if (error instanceof Error && (/^(?:Existing Owner|ADMIN_INITIAL_PASSWORD|HUB_OWNER_PASSWORD)/.test(error.message) ||
         error.message === "Installer database belongs to another installation")) throw error;
     const errno = (error as { errno?: unknown }).errno;
     throw Error(phase + " failed" + (Number.isInteger(errno) ? " (MariaDB " + errno + ")" : ""));
@@ -392,7 +413,7 @@ async function main() {
 
 main().catch(error => {
   const message = typeof error?.message === "string" ? error.message : "";
-  const safe = /^(?:Invalid bootstrap (?:field [A-Z0-9_]+|input length)|Invalid or repeated bootstrap field|Bootstrap requires (?:root|a private config under \/etc\/dc24h)|Unsafe bootstrap .*|Bootstrap file changed during reading|Stage IV Apache site (?:is missing|does not match the selected HTTPS Origin)|Unsafe Stage IV Apache site|Use distinct Stage IV credentials|Usage:.*|Stop Stage IV services before provisioning|Existing Owner requires an audited operator migration|ADMIN_INITIAL_PASSWORD is required for a fresh database|Installer database belongs to another installation|[A-Za-z ]+ failed(?: \(MariaDB [0-9]+\))?)$/.test(message);
+  const safe = /^(?:Invalid bootstrap (?:field [A-Z0-9_]+|input length)|Invalid or repeated bootstrap field|Bootstrap requires (?:root|a private config under \/etc\/dc24h)|Unsafe bootstrap .*|Bootstrap file changed during reading|Stage IV Apache site (?:is missing|does not match the selected HTTPS Origin)|Unsafe Stage IV Apache site|Use distinct Stage IV credentials|Usage:.*|Stop Stage IV services before provisioning|Existing Owner requires an audited operator migration|ADMIN_INITIAL_PASSWORD is required for a fresh database|HUB_OWNER_PASSWORD is required for a fresh database|Hub ADC key is missing|Installer database belongs to another installation|[A-Za-z ]+ failed(?: \(MariaDB [0-9]+\))?)$/.test(message);
   process.stderr.write("Stage IV initialization FAIL: " + (safe ? message : "private input or connection error") + "\n");
   process.exitCode = 1;
 });

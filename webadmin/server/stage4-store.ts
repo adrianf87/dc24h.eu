@@ -16,7 +16,7 @@ export const installerDatabase = (name: unknown): name is string =>
   !["mysql", "sys", "information_schema", "performance_schema", "dc24h_stage4_test"].includes(name);
 export const stage4Migrations = [
   "0001_tables.sql", "0002_activation.sql", "0003_configurable_owner_email.sql",
-  "0004_dc24h_table_names.sql", "0005_owner_login_name.sql",
+  "0004_dc24h_table_names.sql", "0005_webadmin_owner_login.sql",
 ] as const;
 type AccountRow = {
   id: bigint; revision: bigint; role: Buffer; status: Buffer; email: string; initial_owner: number | null;

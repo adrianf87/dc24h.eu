@@ -77,7 +77,7 @@ Nazwa dedykowanego użytkownika SQL musi kończyć się na `_production`.
 MariaDB ma pozostać lokalna, z połączeniem przez gniazdo uniksowe.
 Przy typowym ustawieniu Debiana pozostaw `MARIADB_ROOT_PASSWORD` puste,
 aby uruchomić inicjalizację przez unix_socket jako root. Wpisz hasło
-początkowe `Owner` (minimum 15 znaków; to samo konto i hasło działa na hubie), osobne hasło użytkownika
+początkowe Ownera WebAdmin (minimum 15 znaków; podczas instalacji interaktywnej Owner WebAdmin i Owner huba mają dwa osobne loginy i osobne hasła), osobne hasło użytkownika
 SQL oraz dane serwera SMTP. Ustaw STARTTLS na 587 lub ustaw
 `SMTP_STARTTLS=false` dla bezpośredniego TLS na porcie dostawcy.
 Szyfrowanie i weryfikacja certyfikatu są obowiązkowe. Nadawca to

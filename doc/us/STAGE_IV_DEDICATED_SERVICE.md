@@ -97,7 +97,7 @@ console or HTTPS form as appropriate.
 The initializer checks the Apache site against the selected Origin before
 touching runtime state or MariaDB. It verifies the approved schema name, applies the native C++
 migrations followed by versioned Stage IV migrations, checks schema and grants,
-and provisions `Owner` (the same login is used on the hub) using the C++ password implementation.
+and provisions the configured WebAdmin Owner login (default `Owner` in the example env; chosen separately from the Hub Owner during interactive installation) using the C++ password implementation.
 An existing unbound Administrator or Owner requires operator review and an
 audited migration. Re-running the initializer on the same database preserves
 the established Owner, mailbox and verifier. After creation, the initial

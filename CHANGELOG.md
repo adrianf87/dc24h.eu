@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased — hub accounts and ranks for Owner
+## Unreleased — separate WebAdmin Owner and Hub Owner accounts with hub ranks
 
-- The reserved WebAdmin/hub bootstrap login is now **`Owner`** (was `Administrator`) with the same password on both sides. Stage IV migration `0005_owner_login_name.sql` updates `stage4_confirm_owner`; registration refuses the names `owner` and `administrator`. Existing deployments that provisioned `Administrator` need an audited operator migration (the initializer refuses to guess).
-- `scripts/install_dc24h.py` creates the hub-owned ADC key, enables `[authentication]` in the hub configuration (all seven roles, MariaDB accounts/identities/credentials tables) and, when a client CID is entered, runs `dc24h-owner --hub-enroll-owner` so Owner signs in to the hub with the WebAdmin password. The hub SQL login gets `SELECT` on the identity and ADC credential tables.
-- `AdcCredentialService::enroll` gained an explicit `allow_same_password` opt-in (default off) used only by the Owner enrollment; all other accounts keep the byte-different ADC password rule.
+- `scripts/install_dc24h.py` now prompts the server administrator for two separate Owner accounts with distinct logins and distinct passwords: a **WebAdmin Owner** (with email-OTP activation) and a **Hub Owner** (the first hub account, active on the hub and isolated from WebAdmin).
+- Stage IV migration `0005_webadmin_owner_login.sql` updates `stage4_confirm_owner` so it activates the configured WebAdmin Owner login instead of a hardcoded account name; `AccountManagementService::bootstrap_owner` allows one WebAdmin Owner (with `dc24h_emails.initial_owner=1`) and one independent Hub Owner (without a WebAdmin mailbox).
+- `scripts/install_dc24h.py` creates the hub-owned ADC key, enables `[authentication]` in the hub configuration (all seven roles, MariaDB accounts/identities/credentials tables) and, when a client CID is entered, runs `dc24h-owner --hub-enroll-owner` to bind the Hub Owner login/CID and seal the Hub Owner password (WebAdmin Owner cannot be enrolled for hub ADC login). The hub SQL login gets `SELECT` on the identity and ADC credential tables.
+- `AdcCredentialService::enroll` gained an explicit `allow_same_password` opt-in (default off) used only by Hub Owner enrollment; all other accounts keep the byte-different ADC password rule.
 
 ## dc24h.eu RC.1 Build 5 — 2026-11-29 (source candidate; no production activation)
 

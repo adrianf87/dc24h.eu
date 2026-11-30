@@ -235,7 +235,7 @@ StoredAccount AccountManagementService::bootstrap_owner(std::string_view name,
     std::string_view password, Timestamp time, std::optional<std::string_view> stage4_email) {
     if (time < 0 || time > max_timestamp) { fail(ManagementErrorKind::invalid_input); }
     const auto checked = AccountName::create(name);
-    if (!checked || (stage4_email && (name != "Owner" || !stage4_mailbox(*stage4_email)))) {
+    if (!checked || (stage4_email && !stage4_mailbox(*stage4_email))) {
         fail(ManagementErrorKind::invalid_input);
     }
     detail::validate_password(password);
@@ -252,7 +252,17 @@ StoredAccount AccountManagementService::bootstrap_owner(std::string_view name,
     if (connection_.scalar("SELECT IS_USED_LOCK(?) = CONNECTION_ID()",{lock}) == "1") { fail(ManagementErrorKind::stale); }
     OwnershipLock guard{connection_,lock}; acquire(connection_,lock);
     auto transaction = connection_.transaction();
-    if (connection_.scalar("SELECT COUNT(*) FROM dc24h_accounts WHERE role='owner'") != "0") { fail(ManagementErrorKind::unauthorized); }
+    // Two independent Owners may exist: the hub Owner (no WebAdmin mailbox) and the WebAdmin Owner (initial_owner
+    // mailbox). Each kind is still bootstrapped at most once; the other kind never counts against it.
+    const bool web_tables = connection_.scalar("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() "
+        "AND table_name='dc24h_emails'") == "1";
+    if (stage4_email && !web_tables) { fail(ManagementErrorKind::schema); }
+    const char* const owners = !web_tables ? "SELECT COUNT(*) FROM dc24h_accounts WHERE role='owner'" :
+        stage4_email ? "SELECT COUNT(*) FROM dc24h_accounts a JOIN dc24h_emails e ON e.account_id=a.id "
+                       "WHERE a.role='owner' AND e.initial_owner=1" :
+                       "SELECT COUNT(*) FROM dc24h_accounts a WHERE a.role='owner' AND NOT EXISTS "
+                       "(SELECT 1 FROM dc24h_emails e WHERE e.account_id=a.id AND e.initial_owner=1)";
+    if (connection_.scalar(owners) != "0") { fail(ManagementErrorKind::unauthorized); }
     auto result = repository.insert_in_transaction({checked->text(),Role::owner,
         stage4_email ? Status::disabled : Status::active,{time,time,{}}});
     database::Parameters bound; EraseParameters erase{bound}; bound.reserve(3);

@@ -44,8 +44,8 @@ PACKAGE_GROUPS = {
         "libmariadb-dev", "msmtp", "ca-certificates", "openssl", "iproute2",
     ),
 }
-OWNER_LOGIN = "Owner"
-ADC_CID = re.compile(r"[A-Z2-7]{39}")
+ACCOUNT_LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+ADC_CID = re.compile(r"[A-Z2-7]{38}[AIQY]")
 SQL_IDENTIFIER = re.compile(r"[a-z][a-z0-9_]{0,26}")
 RESERVED_DATABASES = {"mysql", "sys", "information_schema", "performance_schema", "dc24h_stage4_test"}
 RESERVED_USERS = {"root", "mysql", "mariadb", "admin"}
@@ -272,17 +272,20 @@ def installation_record(plan):
     return record
 
 
-def bootstrap(record, web, database, hub_user, root_user, db_socket, admin_email, credentials, smtp, owner_cid=""):
+def bootstrap(record, web, database, hub_user, root_user, db_socket, webadmin_owner, admin_email,
+              hub_owner, credentials, smtp, hub_owner_cid=""):
     template = (SOURCE / "config/stage4-webadmin-bootstrap.env.example").read_text(encoding="utf-8")
     fields = dict(line.split("=", 1) for line in template.splitlines() if line and not line.startswith("#"))
     fields.update(
         STAGE4_ENVIRONMENT="production", MARIADB_DATABASE=database, MARIADB_APPROVED_DATABASE=database,
         MARIADB_ROOT_USERNAME=root_user, MARIADB_SOCKET=db_socket, MARIADB_ROOT_PASSWORD=credentials["root"],
         MARIADB_APP_USERNAME=f"dc24h_{record['id'][:8]}_production", MARIADB_APP_PASSWORD=record["web_password"],
-        MARIADB_HUB_USERNAME=hub_user, MARIADB_HUB_PASSWORD=credentials["hub"],
-        ADMIN_EMAIL=admin_email, ADMIN_INITIAL_PASSWORD=credentials["admin"], SMTP_PASSWORD=credentials["smtp"],
+        MARIADB_HUB_USERNAME=hub_user, MARIADB_HUB_PASSWORD=credentials["hub_db"],
+        ADMIN_USERNAME=webadmin_owner, ADMIN_EMAIL=admin_email, ADMIN_INITIAL_PASSWORD=credentials["webadmin_owner"],
+        HUB_OWNER_USERNAME=hub_owner, HUB_OWNER_PASSWORD=credentials["hub_owner"],
+        SMTP_PASSWORD=credentials["smtp"],
         WEBADMIN_HOST=web.domain, WEBADMIN_PUBLIC_PORT=web.port, WEBADMIN_BIND_IPV4=web.bind_ipv4,
-        INSTALLATION_ID=record["id"], OWNER_ADC_NICKNAME=OWNER_LOGIN if owner_cid else "", OWNER_ADC_CID=owner_cid, **smtp,
+        INSTALLATION_ID=record["id"], OWNER_ADC_CID=hub_owner_cid, **smtp,
     )
     run("/usr/local/sbin/dc24h-stage4-init", "--stdin",
         input="".join(f"{field}={value}\n" for field, value in fields.items()).encode("utf-8"))
@@ -386,12 +389,18 @@ def install():
                     SQL_IDENTIFIER.fullmatch(value) and value != hub_user, "root")
     db_socket = ask("MariaDB Unix socket", lambda value:
                     re.fullmatch(r"/run/(?:[a-z0-9_-]+/)+[a-z0-9_.-]+\.sock", value), "/run/mysqld/mysqld.sock")
-    admin_email = ask(f"{OWNER_LOGIN} email for WebAdmin login codes", lambda value:
+    webadmin_owner = ask("WebAdmin Owner login (1-64 characters: letters, digits, _, ., -)", lambda value:
+                         ACCOUNT_LOGIN.fullmatch(value) is not None and value.lower() != "guest")
+    admin_email = ask(f"WebAdmin Owner ({webadmin_owner}) email for login codes", lambda value:
                       len(value) <= 254 and ".." not in value and MAILBOX.fullmatch(value), "admin@dc24h.eu").lower()
-    owner_cid = ask(f"ADC client CID for hub login as {OWNER_LOGIN} (39 characters, Enter to enroll later)",
-                    lambda value: not value or ADC_CID.fullmatch(value))
+    hub_owner = ask("Hub Owner login (first hub account, distinct from WebAdmin Owner)", lambda value:
+                    ACCOUNT_LOGIN.fullmatch(value) is not None and value.lower() != "guest"
+                    and value.lower() != webadmin_owner.lower())
+    hub_owner_cid = ask(
+        f"ADC client CID for Hub Owner {hub_owner} (39 characters ending in A/I/Q/Y, Enter to enroll later)",
+        lambda value: not value or ADC_CID.fullmatch(value) is not None)
     smtp = {
-        "SMTP_HOST": ask(f"SMTP server for {OWNER_LOGIN} email codes", lambda value:
+        "SMTP_HOST": ask(f"SMTP server for WebAdmin Owner ({webadmin_owner}) email codes", lambda value:
                          re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", value) is not None),
         "SMTP_PORT": ask("SMTP port", port, "587"),
         "SMTP_USERNAME": ask("SMTP login", lambda value:
@@ -399,25 +408,26 @@ def install():
         "SMTP_STARTTLS": "true" if confirm("Use SMTP STARTTLS", default=True) else "false",
     }
     credentials = {
-        "admin": password(f"Initial {OWNER_LOGIN} password (WebAdmin and hub)", 15, repeat=True),
-        "hub": password("Hub MariaDB password", 20, repeat=True),
+        "webadmin_owner": password(f"Initial WebAdmin Owner ({webadmin_owner}) password", 15, repeat=True),
+        "hub_owner": password(f"Initial Hub Owner ({hub_owner}) password", 15, repeat=True),
+        "hub_db": password("Hub MariaDB password", 20, repeat=True),
         "root": password("MariaDB administrator password (Enter for local socket authentication)"),
         "smtp": password("SMTP password", 12),
     }
-    if len({credentials["admin"], credentials["hub"], credentials["smtp"]}) != 3:
-        raise InstallationError(f"Use distinct {OWNER_LOGIN}, hub database and SMTP passwords.")
+    if len({credentials["webadmin_owner"], credentials["hub_owner"], credentials["hub_db"], credentials["smtp"]}) != 4:
+        raise InstallationError("Use distinct WebAdmin Owner, Hub Owner, hub database and SMTP passwords.")
     origin = "https://" + web.domain + (":" + web.port if web.port != "443" else "")
-    print(f"WebAdmin {origin} ({web.public_ipv4}, bind {web.bind_ipv4})")
-    print(f"ADCS hub adcs://{hub.domain}:{hub.port} ({hub.public_ipv4}, bind {hub.bind_ipv4})")
+    print(f"WebAdmin {origin} ({web.public_ipv4}, bind {web.bind_ipv4}), Owner login {webadmin_owner}")
+    print(f"ADCS hub adcs://{hub.domain}:{hub.port} ({hub.public_ipv4}, bind {hub.bind_ipv4}), Owner login {hub_owner}"
+          + (" (ADC CID enrolled)" if hub_owner_cid else " (no hub CID enrolled yet)"))
     print(f"Hub database {database}, login {hub_user}, build jobs {jobs}.")
-    print(f"{OWNER_LOGIN} signs in to WebAdmin and the hub with the same password"
-          + (" and ADC CID." if owner_cid else "; no hub CID is enrolled yet."))
     print("The installer builds the hub and npm packages, starts local MariaDB if needed, and prepares both services.")
     if not confirm("Proceed with installation"):
         print("Installation cancelled.")
         return
 
     plan = {"webadmin": asdict(web), "hub": asdict(hub),
+            "webadmin_owner": webadmin_owner, "hub_owner": hub_owner,
             "database": database, "hub_user": hub_user, "socket": db_socket}
     with open("/run/dc24h-install.lock", "a", opener=lambda path, flags:
               os.open(path, flags | os.O_NOFOLLOW, 0o600)) as lock:
@@ -434,8 +444,9 @@ def install():
             run("cmake", "--build", build, "--parallel", jobs, "--target", "dc24h", "dc24h-owner", "dc24h-account-admin")
             run(sys.executable, str(SOURCE / "scripts/stage4_install.py"), node_dir, build, web.port, web.domain, web.bind_ipv4,
                 web.fullchain, web.private_key, umask=0o022)
-        prepare_hub_state(record, credentials["hub"])
-        bootstrap(record, web, database, hub_user, root_user, db_socket, admin_email, credentials, smtp, owner_cid)
+        prepare_hub_state(record, credentials["hub_db"])
+        bootstrap(record, web, database, hub_user, root_user, db_socket, webadmin_owner, admin_email,
+                  hub_owner, credentials, smtp, hub_owner_cid)
         install_hub(hub, database, hub_user, db_socket)
     print("Installation prepared. Review DNS, routing, SMTP and the service activation steps in doc/us/INSTALLATION.md.")
 
