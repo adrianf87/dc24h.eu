@@ -442,7 +442,7 @@ def installation_record(plan, reset_install=False):
 
 
 def bootstrap(record, web, database, hub_user, root_user, db_host, db_port, db_socket, webadmin_owner, admin_email,
-              hub_owner, credentials, smtp, hub_owner_cid=""):
+              hub_owner, credentials, smtp, hub_owner_cid="", update_hub_db_password=False):
     template = (SOURCE / "config/stage4-webadmin-bootstrap.env.example").read_text(encoding="utf-8")
     fields = dict(line.split("=", 1) for line in template.splitlines() if line and not line.startswith("#"))
     fields.update(
@@ -451,6 +451,7 @@ def bootstrap(record, web, database, hub_user, root_user, db_host, db_port, db_s
         MARIADB_ROOT_USERNAME=root_user, MARIADB_ROOT_PASSWORD=credentials["root"],
         MARIADB_APP_USERNAME=f"dc24h_{record['id'][:8]}_production", MARIADB_APP_PASSWORD=record["web_password"],
         MARIADB_HUB_USERNAME=hub_user, MARIADB_HUB_PASSWORD=credentials["hub_db"],
+        MARIADB_HUB_UPDATE_PASSWORD="true" if update_hub_db_password else "false",
         ADMIN_USERNAME=webadmin_owner, ADMIN_EMAIL=admin_email, ADMIN_INITIAL_PASSWORD=credentials["webadmin_owner"],
         HUB_OWNER_USERNAME=hub_owner, HUB_OWNER_PASSWORD=credentials["hub_owner"],
         SMTP_PASSWORD=credentials["smtp"],
@@ -1211,8 +1212,10 @@ def install(config_path=None, reset_install=False):
             record, db_host, db_port, db_socket, database, root_user, credentials["root"],
             reset_existing_db, import_existing_users, interactive=interactive,
         )
+        update_hub_db_password = bool(generated.get("MARIADB_HUB_PASSWORD") or reset_install or reset_existing_db)
         bootstrap(record, web, database, hub_user, root_user, db_host, db_port, db_socket,
-                  webadmin_owner, admin_email, hub_owner, credentials, smtp, hub_owner_cid)
+                  webadmin_owner, admin_email, hub_owner, credentials, smtp, hub_owner_cid,
+                  update_hub_db_password=update_hub_db_password)
         if exported_users is not None:
             imported = db_operation(
                 "--import-users", db_host, db_port, db_socket, database, root_user, credentials["root"],
