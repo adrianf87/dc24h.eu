@@ -15,7 +15,7 @@ Issue [#240](https://github.com/adrianf87/dc24h.eu-high-starter/issues/240); sha
 
 - `tests/adc_authentication_process_tests.py` — actual MariaDB **join to nickname mapping**, checked affected-row count (exactly one in the main test), checked resulting status, old-session shutdown, disabled ADC/ADCS login refusal and approved re-enable. The parent database is always disposable; no production SQL is executed.
 - `tests/tls_security_process_tests.py` — strict `assert_fatal_tls_alert_or_eof` for the plaintext ADCS cutover path, with bounded reads and EOF/reset acceptance.
-- `tests/beta08_stage1_gate_tests.py` — required-Ctest `failure`, `error` and `skipped` child nodes reject a false PASS despite the surrounding `status="run"`.
+- `tests/native_policy_extended_tests.cpp` (CTest `beta.08.stage1.gate`) — required-Ctest `failure`, `error` and `skipped` child nodes reject a false PASS despite the surrounding `status="run"`.
 - Run local Python static/gate, documentation and frontend checks before publishing; **the real MariaDB/C++/OpenSSL process regressions cannot be reproduced in this workspace without the full hosted build**. They must run on GitHub-hosted Ubuntu 22.04/24.04/26.04 on the new exact SHA.
 - No broader claims: ncdc is the only executed independent client; DC++/AirDC++ remain untested, native TLS/certificate failures are synthetic, and the account directory still requires a controlled restart after revocation.
 

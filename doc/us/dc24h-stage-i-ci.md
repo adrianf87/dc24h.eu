@@ -49,9 +49,9 @@ The verifier:
 - downloads GitHub artifact ZIPs, independently checks SHA-256, and parses only
   the explicitly permitted, redacted reports.
 
-Negative tests: `tests/beta08_github_evidence_tests.py`,
-`tests/beta09_artifact_evidence_tests.py`, and
-`tests/beta09_release_candidate_gate_tests.py`. Exactly **8**
+Negative tests: `tests/native_policy_extended_tests.cpp` (CTest
+`beta.08.github.evidence`, `beta.09.artifact.evidence` and
+`beta.09.release.candidate.gate`). Exactly **8**
 `github.repository` conditions across **5** workflow files are protected by
 `tests/beta_baseline_tests.py`.
 

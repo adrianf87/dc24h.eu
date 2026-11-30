@@ -19,7 +19,7 @@ HMAC-signed six-component pair with a one-use anti-replay ledger.
 
 **Required additional end-to-end proof:** while the previous package is still
 installed, a *second independent disposable matched v11/five-store restoration*
-runs `tests/beta06_authenticated_api_process_tests.py` using the **installed
+runs `tests/native_process_fixtures/beta06_authenticated_api_process_tests_fixture.py` via the native process runner, using the **installed
 `/usr/lib/dc24h-high-starter-ci-fixture/dc24h-account-admin`** for the real
 password proof. The fixture exercises the full Node/Apache HTTPS/real Chromium
 TOTP and virtual-WebAuthn passkey flow, session grants, post-restore fresh login,

@@ -2,6 +2,19 @@
 
 Gałąź: `beta-0.6.x-stage-full` · [Issue #236](https://github.com/adrianf87/dc24h.eu-high-starter/issues/236) · [roboczy PR #237](https://github.com/adrianf87/dc24h.eu-high-starter/pull/237). **Bez wdrożenia produkcyjnego, bez automatycznego scalenia.** Etap I zakończył się zielonym CI dla `ea3cd114`. [Etap II](BETA_0.6_STAGE_II.md) osobno sprawdza i naprawia wszystkie 16 patchy oraz wymaga nowego CI dla końcowego SHA.
 
+## Aktualna bramka dowodów w C++
+
+Walidator dowodów uwierzytelnionego HTTPS to teraz `scripts/beta06_auth_gate.cpp`, kompilowany jako cel CMake `beta06_auth_gate`; dawny skrypt Python został usunięty. Po skonfigurowaniu katalogu kompilacji uruchom go z syntetycznym raportem, odpowiadającym mu 40-znakowym SHA commita (małe litery) i zatwierdzonym obrazem Ubuntu:
+
+```sh
+cmake --build build --target beta06_auth_gate
+./build/beta06_auth_gate --report /path/to/authenticated-report.json \
+  --sha 0123456789abcdef0123456789abcdef01234567 \
+  --os-image ubuntu-24.04 --output /path/to/new-gate-result.json
+```
+
+Zastąp przykładowe SHA i ścieżki rzeczywistymi danymi. Wejście musi być zwykłym plikiem JSON o rozmiarze najwyżej 8 KiB, a plik wyjściowy nie może jeszcze istnieć. Dozwolone obrazy to Ubuntu 22.04, 24.04 i 26.04. Jest to ograniczony test syntetyczny dla CI, **nie** pomiar wydajności produkcyjnej.
+
 ## Przed jakąkolwiek operacją
 
 1. Potwierdź, że to **izolowane, testowe środowisko** z fikcyjnymi kontami. Nie wykonuj testów awarii, limitów ani odtwarzania na prawdziwym hubie lub danych użytkowników. Do pomiarów służą tylko GitHub-hosted Ubuntu 22.04, 24.04 i 26.04. Brak testów na Debian/Xeon i brak twierdzeń o pojemności produkcyjnej.

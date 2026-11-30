@@ -2,6 +2,18 @@
 
 **Current code:** 0.9.20-rc.1+build.5 (dc24h.eu RC.1 Build 5; testing only). See the [installation guide](INSTALLATION.md), [rebranding migration and rollback guide](REBRAND_MIGRATION.md), and [historical Twilight records](DC24H_STAGE_V.md).
 
+## Current documentation
+
+- [Installation](INSTALLATION.md) · [Migration and rollback](REBRAND_MIGRATION.md) · [Build](BUILD.md)
+- [Architecture](ARCHITECTURE.md) · [Security](SECURITY.md) · [Testing](TESTING.md) · [GitHub Actions CI](GITHUB_CI.md)
+- [Current-source Stage VI preflight and NO-GO boundaries](DC24H_STAGE_VI.md) · [Historical High Starter RC1 evidence](BETA_0.9_STAGE_V.md)
+- English-only historical records: [Stage II Debian 13](PUBLIC_STAGE_II_DEBIAN13.md) · [Stage III ADCS](PUBLIC_STAGE_III_ADCS.md) · [qualification](PUBLIC_STAGE_III_QUALIFICATION.md) · [pre-merge](PUBLIC_STAGE_III_PREMERGE.md)
+- [Documentation index](../README.md) · [Polski](../pl/README.md)
+
+The notes below are **historical milestone snapshots**. Their draft-PR, pending-CI and Owner-decision statements describe those older development stages, not the present status of `main`.
+
+## Historical beta and alpha milestones
+
 beta-0.8.x ten-work-unit branch review and hosted CI correction: all five stages and five Fix Passes are present, but the prior exact-head Ubuntu 26.04 real Chromium restore attempt hit the preserved login budget. The fixture now waits for the original private 60-second quota window rather than clearing state. Final-head green CI and separate Owner merge approval are still required. [CI repair review](BETA_0.8_CI_REPAIR.md) · [PL operator notes](../pl/BETA_0.8_CI_REPAIR.md).
 
 beta-0.8.x Fix Pass 1 (Stage I 0.8.1–0.8.4): Correct the confirmed disposable MariaDB account-nickname revocation test failure, strengthen the ADCS plaintext-rejection assertion and CTest/JUnit negative verification. Current shared draft PR #241 also contains Stages II–V and beta-0.8.20 candidate metadata; no CI acceptance, merge or deployment is implied. [Fix Pass 1 evidence](BETA_0.8_FIX_PASS_1.md) · [PL operator notes](../pl/BETA_0.8_FIX_PASS_1.md).
