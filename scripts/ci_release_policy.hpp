@@ -9,7 +9,9 @@ namespace ci_release {
 using ci_evidence::Json;
 namespace fs = ci_tool::fs;
 constexpr std::array images{"ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04"};
-constexpr std::array required_apt{"g++", "cmake", "libssl-dev", "libmariadb-dev",
+// Included by release-gate fixtures that do not all inspect APT provenance.
+// Keep -Werror strict while avoiding GCC 11/12 -Wunused-variable here.
+[[maybe_unused]] constexpr std::array required_apt{"g++", "cmake", "libssl-dev", "libmariadb-dev",
     "libgcrypt20-dev", "libutf8proc-dev", "openssl", "ncdc"};
 
 inline Json report(const fs::path& base, const std::string& name, const std::string& sha,
