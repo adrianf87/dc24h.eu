@@ -22,7 +22,7 @@ import unittest
 from ncdc_ports import reserve_active_port
 from network_process_tests import Hub
 from api_support import enable_api, fetch_status
-from network_process_tests import counters
+from adc_process_tests import counters
 from adc_login_process_tests import Peer, pair
 from tls_support import credentials, TLS_READY, connect_tls
 

@@ -49,9 +49,9 @@ Weryfikator:
 - pobiera ZIP-y artefaktów z GitHub, sprawdza ich SHA-256 i analizuje wyłącznie
   dozwolone, zanonimizowane raporty.
 
-Testy negatywne: `tests/native_policy_extended_tests.cpp` (CTest
-`beta.08.github.evidence`, `beta.09.artifact.evidence` oraz
-`beta.09.release.candidate.gate`). Liczba zabezpieczonych
+Testy negatywne: `tests/beta08_github_evidence_tests.py`,
+`tests/beta09_artifact_evidence_tests.py` oraz
+`tests/beta09_release_candidate_gate_tests.py`. Liczba zabezpieczonych
 warunków `github.repository` wynosi **8** w **5** plikach workflow; pilnuje
 ich `tests/beta_baseline_tests.py`.
 

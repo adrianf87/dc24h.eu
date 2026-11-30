@@ -15,12 +15,6 @@ import time
 
 from api_support import enable_api, fetch_status
 
-NATIVE_PROCESS_RUNNER = None
-if '--native-process-runner' in sys.argv:
-    index = sys.argv.index('--native-process-runner')
-    NATIVE_PROCESS_RUNNER = os.path.abspath(sys.argv[index + 1])
-    del sys.argv[index:index + 2]
-
 BANS_TEST = None
 if '--bans-test' in sys.argv:
     index = sys.argv.index('--bans-test');BANS_TEST = os.path.abspath(sys.argv[index+1]);del sys.argv[index:index+2]
@@ -320,15 +314,8 @@ def main():
                 actor_id = sql("SELECT id FROM dc24h.dc24h_accounts WHERE name='BanOwner'")
                 no_secrets(fault_case(BANS_TEST, folder, db_socket, password, 'commit_ack', (actor_id,)))
                 require(sql("SELECT COUNT(*) FROM dc24h.dc24h_bans WHERE subject='192.0.2.99' AND revision=1") == '1', 'Ban COMMIT was replayed or not committed')
-                require(bool(NATIVE_PROCESS_RUNNER), 'Missing native process assertion runner for bans')
-                from native_process_fixture_bridge import run_inline
-                trace = folder / 'bans-native-assertions.tsv'
-                run_inline(Path(__file__).resolve().parents[1], 'bans_process_tests',
-                           trace, BINARY, path, folder, sql)
-                result = run([NATIVE_PROCESS_RUNNER, str(Path(__file__).resolve().parents[1]),
-                              'bans_process_tests', '--verify-trace', str(trace)])
-                require(result.returncode == 0, result.stderr)
-                trace.unlink(missing_ok=True)
+                from bans_process_tests import exercise
+                exercise(BINARY,path,folder,sql)
             if ADMIN_CORE_TEST:
                 sql("CREATE USER 'management_limited'@'localhost' IDENTIFIED BY PASSWORD '" + native_hash + "';"
                     "GRANT SELECT ON dc24h.* TO 'management_limited'@'localhost';"
@@ -360,11 +347,9 @@ def main():
                 import shutil
                 ncdc = shutil.which('ncdc')
                 require(ncdc is not None, 'ncdc is required for managed account integration')
-                require(bool(NATIVE_PROCESS_RUNNER), 'Missing ADC native process assertion runner')
-                result = subprocess.run([NATIVE_PROCESS_RUNNER, str(Path(__file__).resolve().parents[1]),
-                    'adc_authentication_process_tests', '--only',
-                    'test_real_ncdc_password_rejection_then_normal_adc_and_adcs',
-                    BINARY, str(path), str(keyfile), ncdc],
+                result = subprocess.run([sys.executable, str(Path(__file__).with_name('adc_authentication_process_tests.py')),
+                    BINARY, str(path), str(keyfile), ncdc,
+                    'AuthenticationTests.test_real_ncdc_password_rejection_then_normal_adc_and_adcs'],
                     capture_output=True, text=True, timeout=45)
                 require(result.returncode == 0, result.stderr)
                 no_secrets(result)
@@ -383,10 +368,8 @@ def main():
                 import shutil
                 ncdc = shutil.which('ncdc')
                 require(ncdc is not None, 'ncdc is required for ADC authentication integration')
-                require(bool(NATIVE_PROCESS_RUNNER), 'Missing ADC native process assertion runner')
-                result = subprocess.run([NATIVE_PROCESS_RUNNER, str(Path(__file__).resolve().parents[1]),
-                                         'adc_authentication_process_tests', BINARY, str(path), str(keyfile), ncdc],
-                                        capture_output=True, text=True, timeout=90)
+                result = subprocess.run([sys.executable, str(Path(__file__).with_name('adc_authentication_process_tests.py')),
+                                         BINARY, str(path), str(keyfile), ncdc], capture_output=True, text=True, timeout=90)
                 require(result.returncode == 0, result.stderr)
                 no_secrets(result)
             if PASSWORD_TEST:
@@ -469,15 +452,8 @@ def main():
                     require(result.returncode == 0, result.stderr)
                     no_secrets(result)
             if WEBADMIN_TEST:
-                require(bool(NATIVE_PROCESS_RUNNER), 'Missing native process assertion runner for WebAdmin')
-                from native_process_fixture_bridge import run_inline
-                trace = folder / 'webadmin-native-assertions.tsv'
-                run_inline(Path(__file__).resolve().parents[1], 'account_webadmin_process_tests',
-                           trace, *WEBADMIN_TEST, path, db_socket, password, api_token, api_path)
-                result = run([NATIVE_PROCESS_RUNNER, str(Path(__file__).resolve().parents[1]),
-                              'account_webadmin_process_tests', '--verify-trace', str(trace)])
-                require(result.returncode == 0, result.stderr)
-                trace.unlink(missing_ok=True)
+                from account_webadmin_process_tests import exercise
+                exercise(*WEBADMIN_TEST, path, db_socket, password, api_token, api_path)
             # Enabled database startup and graceful shutdown.
             hub = subprocess.Popen([BINARY, '--config', str(path)], stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, bufsize=0)

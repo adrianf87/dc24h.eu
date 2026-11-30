@@ -31,7 +31,7 @@ After passkey enrollment or device rename, use the new CSRF token returned in th
 
 ## Isolated HTTPS testing
 
-The Apache2 example at `config/apache2-webadmin-remote.conf.example` binds **only** `127.0.0.1:8443`. Replace certificate and document-root paths in a disposable private test; use a certificate whose SAN includes `localhost` and verify it with a trusted CA file. The Origin/RP ID remain fixed (`https://localhost:8443` / `localhost`). The test harness at `tests/native_process_fixtures/apache_remote_gateway_tests_fixture.py` (CTest `apache2.remote.gateway`) checks syntax and performs negative requests through a disposable Apache instance, **not** through a production vhost. It verifies SNI/hostname and trust-chain rejection, wrong Host, Origin, Fetch Metadata, methods, query strings, unsafe assets, proxy headers and size/framing limits.
+The Apache2 example at `config/apache2-webadmin-remote.conf.example` binds **only** `127.0.0.1:8443`. Replace certificate and document-root paths in a disposable private test; use a certificate whose SAN includes `localhost` and verify it with a trusted CA file. The Origin/RP ID remain fixed (`https://localhost:8443` / `localhost`). The test harness at `tests/apache_remote_gateway_tests.py` checks syntax and performs negative requests through a disposable Apache instance, **not** through a production vhost. It verifies SNI/hostname and trust-chain rejection, wrong Host, Origin, Fetch Metadata, methods, query strings, unsafe assets, proxy headers and size/framing limits.
 
 For a separately reviewed local-only installation, a manual TLS smoke test with a trusted issuer may use:
 

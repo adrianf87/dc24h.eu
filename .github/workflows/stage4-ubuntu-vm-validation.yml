@@ -32,11 +32,9 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = github-hosted
           . /etc/os-release
           test "$ID" = ubuntu && test "$VERSION_ID" = "${EXPECTED_IMAGE#ubuntu-}"
-      - name: Run native Stage IV source policies and remaining Python checks
+      - name: Run Stage IV Python boundary tests
         run: |
-          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic \
-            tests/native_source_policy_tests.cpp -o "$RUNNER_TEMP/dc24h-native-source-policy"
-          "$RUNNER_TEMP/dc24h-native-source-policy" "$GITHUB_WORKSPACE" stage4
+          python3 -m unittest discover -s tests -p 'public_stage4_boundary_tests.py' -v
           python3 -m unittest discover -s tests -p 'stage4_webadmin_bridge_tests.py' -v
           python3 -m unittest discover -s tests -p 'stage4_vps_preflight_tests.py' -v
           python3 tests/project_checks.py

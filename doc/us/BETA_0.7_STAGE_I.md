@@ -16,7 +16,7 @@ The subsequent Stage I bug-hunt is recorded separately in [Fix Pass 1](BETA_0.7_
 
 | Patch | Scope | State | Acceptance/evidence |
 | --- | --- | --- | --- |
-| 0.7.1 | Independent ADC client evidence | Implementation committed; hosted proof pending | `scripts/beta07_client_evidence.py`, negative cases in `tests/native_policy_extended_tests.cpp` (CTest `beta.07.client.evidence`), hosted `cpp` CTest/apt package checksum; DC++ and AirDC++ explicitly untested |
+| 0.7.1 | Independent ADC client evidence | Implementation committed; hosted proof pending | `scripts/beta07_client_evidence.py`, negative `tests/beta07_client_evidence_tests.py`, hosted `cpp` CTest/apt package checksum; DC++ and AirDC++ explicitly untested |
 | 0.7.2 | Identity and negotiation | New negative TCP/OpenSSL regressions; hosted proof pending | Real SUP/SID/INF and password tests remain in `adc.authentication.process`/ncdc suite; added Unicode/rejected duplicate SUP, pre-auth MSG and no-hash cases in `adc.login.process` |
 | 0.7.3 | Search and peer transfer | Expanded independent ncdc capability gate; hosted proof pending | Eight more ncdc negative search/transfer cases; `adc.sch.process`, `adc.ctm.process`, `adc.rcm.process` cover IPv4/IPv6 and invalid/replayed frames |
 | 0.7.4 | ADCS TLS trust/downgrade | Version-specific TLS trust regression added; hosted proof pending | `adcs.tls_security.process` now covers both TLS 1.2 and 1.3 wrong-host rejection and valid trusted sessions; retained expired/mismatched-key/cipher/downgrade/cutover regressions |

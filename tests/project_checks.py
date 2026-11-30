@@ -50,8 +50,7 @@ def check_project(root):
     release_tokens = re.compile(
         r"(?:alpha|beta)-\d+\.\d+(?:\.\d+)?|\d+\.\d+\.\d+-rc\.\d+\+build\.\d+"
     )
-    for name in ("tests/process_tests.py", "tests/native_process_fixtures/logging_process_tests_fixture.py",
-                 "tests/native_process_fixtures/api_process_tests_fixture.py",
+    for name in ("tests/process_tests.py", "tests/logging_process_tests.py", "tests/api_process_tests.py",
                  "webadmin/tests/fixtures.ts", "webadmin/tests/panel.spec.ts", "webadmin/tests/dashboard.spec.ts",
                  "webadmin/tests/live-panel.mjs"):
         versions = set(release_tokens.findall((root / name).read_text(encoding="utf-8")))
