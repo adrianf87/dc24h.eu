@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for scripts/install_dc24h.py config-file loading, password generation and SSL SMTP."""
+"""Unit tests for scripts/install_dc24h.py config-file loading, explicit passwords, WAN bind and SSL SMTP."""
 import importlib.util
 import os
 from pathlib import Path
@@ -24,19 +24,7 @@ class InstallConfigTests(unittest.TestCase):
     def setUpClass(cls):
         cls.mod = load_installer()
 
-    def test_generate_password_is_32_alnum_and_distinct(self):
-        seen = set()
-        for _ in range(25):
-            pw = self.mod.generate_password(exclude=seen)
-            self.assertEqual(len(pw), 32)
-            self.assertRegex(pw, r"^[a-zA-Z0-9]{32}$")
-            self.assertTrue(any(c.islower() for c in pw))
-            self.assertTrue(any(c.isupper() for c in pw))
-            self.assertTrue(any(c.isdigit() for c in pw))
-            self.assertNotIn(pw, seen)
-            seen.add(pw)
-
-    def test_config_file_loading_ssl465_and_credentials_txt(self):
+    def test_config_file_loading_explicit_passwords_ssl465_and_summary_txt(self):
         with tempfile.TemporaryDirectory(prefix="dc24h-inst-cfg-") as tmp:
             base = Path(tmp)
             node_dir = base / "node24"
@@ -56,12 +44,12 @@ class InstallConfigTests(unittest.TestCase):
                     "INSTALL_MISSING_PACKAGES=false",
                     "WEBADMIN_DOMAIN=hub.dc24h.eu",
                     "WEBADMIN_PUBLIC_IPV4=51.255.80.233",
-                    "WEBADMIN_BIND_IPV4=127.0.0.1",
+                    "WEBADMIN_BIND_IPV4=51.255.80.233",
                     "WEBADMIN_PORT=2741",
                     f"WEBADMIN_TLS_FULLCHAIN={fullchain}",
                     f"WEBADMIN_TLS_PRIVATE_KEY={privkey}",
                     "HUB_REUSE_WEBADMIN=true",
-                    "HUB_BIND_IPV4=127.0.0.1",
+                    "HUB_BIND_IPV4=51.255.80.233",
                     "HUB_PORT=8615",
                     "MARIADB_HOST=127.0.0.1",
                     "MARIADB_PORT=3306",
@@ -70,15 +58,15 @@ class InstallConfigTests(unittest.TestCase):
                     "MARIADB_RESET_EXISTING=true",
                     "MARIADB_IMPORT_EXISTING_USERS=true",
                     "MARIADB_HUB_USER=dc24heu_user",
-                    "MARIADB_HUB_PASSWORD=auto",
+                    "MARIADB_HUB_PASSWORD=ExplicitHubDatabasePassword2026!",
                     "MARIADB_ROOT_USER=root",
                     "MARIADB_ROOT_PASSWORD=",
                     "WEBADMIN_OWNER_LOGIN=Adrian1987",
                     "WEBADMIN_OWNER_EMAIL=admin@dc24h.eu",
-                    "WEBADMIN_OWNER_PASSWORD=",
+                    "WEBADMIN_OWNER_PASSWORD=ExplicitWebAdminOwnerPass2026!",
                     "HUB_OWNER_LOGIN=Adrian",
                     "HUB_OWNER_CID=",
-                    "HUB_OWNER_PASSWORD=auto",
+                    "HUB_OWNER_PASSWORD=ExplicitHubOwnerPass2026!",
                     "SMTP_HOST=serwer2595983.home.pl",
                     "SMTP_PORT=465",
                     "SMTP_SSL=true",
@@ -103,11 +91,10 @@ class InstallConfigTests(unittest.TestCase):
             self.assertTrue(settings["import_existing_users"])
 
             creds = settings["credentials"]
-            for key in ("webadmin_owner", "hub_owner", "hub_db"):
-                self.assertEqual(len(creds[key]), 32)
-                self.assertRegex(creds[key], r"^[a-zA-Z0-9]{32}$")
-            self.assertEqual(len({creds["webadmin_owner"], creds["hub_owner"], creds["hub_db"], creds["smtp"]}), 4)
-            self.assertTrue(all(settings["generated"].values()))
+            self.assertEqual(creds["webadmin_owner"], "ExplicitWebAdminOwnerPass2026!")
+            self.assertEqual(creds["hub_owner"], "ExplicitHubOwnerPass2026!")
+            self.assertEqual(creds["hub_db"], "ExplicitHubDatabasePassword2026!")
+            self.assertEqual(creds["smtp"], "ExistingSmtpMailboxPass99!")
 
             meta = self.mod.release_metadata()
             saved = self.mod.write_credentials_file(
@@ -116,7 +103,7 @@ class InstallConfigTests(unittest.TestCase):
                 settings["database"], settings["hub_user"],
                 settings["webadmin_owner"], settings["admin_email"],
                 settings["hub_owner"], settings["hub_owner_cid"],
-                creds, settings["generated"], settings["smtp"],
+                creds, settings["smtp"],
             )
             self.assertEqual(saved, str(creds_out))
             self.assertEqual(stat.S_IMODE(creds_out.lstat().st_mode), 0o600)
@@ -127,7 +114,27 @@ class InstallConfigTests(unittest.TestCase):
             self.assertIn("SSL/TLS (direct)", body)
             self.assertNotIn("ExistingSmtpMailboxPass99!", body)
 
-            # Reject symlinks, unknown keys, colliding logins, and non-.txt output paths.
+            # Empty or "auto" passwords must be refused (no auto-generation).
+            for pw_key in ("WEBADMIN_OWNER_PASSWORD", "HUB_OWNER_PASSWORD", "MARIADB_HUB_PASSWORD"):
+                for bad_val in ("", "auto"):
+                    mutated = base / f"bad-{pw_key}-{bad_val or 'empty'}.conf"
+                    mutated.write_text(
+                        re.sub(rf"(?m)^{pw_key}=.*", f"{pw_key}={bad_val}", conf.read_text(encoding="utf-8")),
+                        encoding="utf-8",
+                    )
+                    with self.assertRaises(self.mod.InstallationError):
+                        self.mod.load_install_settings_from_config(str(mutated), "8")
+
+            # Empty CREDENTIALS_OUTPUT_FILE is allowed (optional summary file).
+            no_out = base / "no-out.conf"
+            no_out.write_text(
+                re.sub(r"(?m)^CREDENTIALS_OUTPUT_FILE=.*", "CREDENTIALS_OUTPUT_FILE=",
+                       conf.read_text(encoding="utf-8")),
+                encoding="utf-8",
+            )
+            self.assertEqual(self.mod.load_install_settings_from_config(str(no_out), "8")["credentials_output"], "")
+
+            # Reject symlinks, non-.txt output paths, and colliding logins.
             link = base / "link.conf"
             link.symlink_to(conf)
             with self.assertRaises(self.mod.InstallationError):
