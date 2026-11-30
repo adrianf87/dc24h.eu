@@ -138,7 +138,8 @@ jobs:
             --corpus "$GITHUB_WORKSPACE/tests/fuzz_corpus/adc_fragments" \
             --sha "$SOURCE_SHA" --profile adc_fragments --os-image '${{ matrix.os }}' \
             --output "$RUNNER_TEMP/beta08-evidence/fuzz-fragments-smoke.json"
-          python3 scripts/beta09_fuzz_envelope.py \
+          cmake --build "$RUNNER_TEMP/beta08-fuzz" --target beta09_fuzz_envelope --parallel 2
+          "$RUNNER_TEMP/beta08-fuzz/beta09_fuzz_envelope" \
             --root "$GITHUB_WORKSPACE" --sha "$SOURCE_SHA" --os-image '${{ matrix.os }}' \
             --parser-report "$RUNNER_TEMP/beta08-evidence/fuzz-smoke.json" \
             --fragments-report "$RUNNER_TEMP/beta08-evidence/fuzz-fragments-smoke.json" \

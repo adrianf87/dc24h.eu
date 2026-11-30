@@ -1,0 +1,50 @@
+"""Native C++20 evaluation of synthetic CI inputs; no Python policy logic."""
+
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+
+
+GATES = {
+    "npm": 1, "fuzz": 2, "buildchain": 3, "security": 4,
+    "release07": 5, "release09": 6, "completion07": 7,
+    "transport08": 8, "release08": 9, "bounded_fault": 10,
+}
+
+
+def evaluate(root, name, payload):
+    root = Path(root).resolve()
+    number = GATES[name]
+    wrapper = root / "tests/native_evidence_evaluate.cpp"
+    source = next((root / "scripts").glob({
+        "npm": "beta07_npm_audit_gate.cpp", "fuzz": "beta09_fuzz_envelope.cpp",
+        "buildchain": "beta08_build_chain_audit.cpp", "security": "beta09_security_envelope.cpp",
+        "release07": "beta07_release_candidate_gate.cpp", "release09": "beta09_release_candidate_gate.cpp",
+        "completion07": "beta07_stage1_completion_gate.cpp", "transport08": "beta08_transport_evidence.cpp",
+        "release08": "beta08_release_candidate_gate.cpp", "bounded_fault": "beta07_bounded_fault_gate.cpp",
+    }[name]))
+    headers = sorted((root / "scripts").glob("ci_*policy.hpp"))
+    digest = hashlib.sha256(b"".join(p.read_bytes() for p in [wrapper, source, *headers])).hexdigest()[:16]
+    build = root / "build/native-fixture-gates"
+    build.mkdir(parents=True, exist_ok=True)
+    target = build / f"{name}-{digest}"
+    with (build / ".compile.lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not target.is_file():
+            temp = build / f"{target.name}-{os.getpid()}.new"
+            try:
+                subprocess.run(["g++", "-std=c++20", "-O0", "-Wall", "-Wextra", "-Werror",
+                                "-pedantic", f"-DCI_EVIDENCE_GATE={number}",
+                                str(wrapper), "-lcrypto", "-o", str(temp)],
+                               cwd=root, check=True, capture_output=True, timeout=120)
+                os.replace(temp, target)
+            finally:
+                temp.unlink(missing_ok=True)
+    completed = subprocess.run([str(target)], input=json.dumps(payload).encode(),
+                               capture_output=True, timeout=20)
+    if completed.returncode:
+        raise ValueError(completed.stderr.decode("utf8", errors="replace")[:300])
+    return json.loads(completed.stdout)

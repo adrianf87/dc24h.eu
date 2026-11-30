@@ -3,7 +3,7 @@
 
 No unittest methods or assertions live here. The C++ executable owns every
 test case and its expectations; this module supplies disposable synthetic
-inputs to existing Python production validators.
+inputs to native C++ and remaining Python production validators.
 """
 import copy
 import contextlib
@@ -45,13 +45,14 @@ def change(target, changes):
 
 
 def npm(request):
-    import beta07_npm_audit_gate as gate
+    from native_evidence_bridge import evaluate
     report = {"auditReportVersion": 2, "metadata": {"vulnerabilities": {
         "info": 0, "low": 0, "moderate": 1, "high": 0, "critical": 0, "total": 1}},
         "vulnerabilities": {"synthetic-pkg": {"severity": "moderate", "name": "private-do-not-log"}}}
     change(report, request.get("updates", []))
-    return gate.evaluate(report, request.get("sha", SHA), request.get("checked", SHA),
-                         request.get("os", "debian-13"), request.get("exit", 0))
+    return evaluate(ROOT, "npm", {"audit": report, "sha": request.get("sha", SHA),
+        "checked": request.get("checked", SHA), "image": request.get("os", "debian-13"),
+        "exit": request.get("exit", 0)})
 
 
 def budget(request):
@@ -70,7 +71,7 @@ def budget(request):
 
 
 def fuzz(request):
-    import beta09_fuzz_envelope as gate
+    from native_evidence_bridge import evaluate
     import beta08_fuzz_smoke as old
     image = request.get("os", "ubuntu-22.04")
     records = {name: {"schema": 1, "source_sha": SHA, "os_image": image,
@@ -82,9 +83,10 @@ def fuzz(request):
                       "ephemeral_corpus_and_crash_artifacts": True, "sanitizer_findings": 0,
                       "all_required_fuzz_checks_passed": True, "raw_traces_uploaded": False,
                       "production_security_certified": False}
-               for name in gate.PROFILES}
+               for name in ("adc_parser", "adc_fragments")}
     change(records, request.get("updates", []))
-    return gate.evaluate(request.get("sha", SHA), records, image)
+    return evaluate(ROOT, "fuzz", {"sha": request.get("sha", SHA),
+                                   "records": records, "image": image})
 
 
 def endurance(request):
@@ -263,8 +265,7 @@ def client(request):
 
 
 def buildchain(request):
-    import beta08_build_chain_audit as gate
-    import beta07_npm_audit_gate as npm_gate
+    from native_evidence_bridge import evaluate
     audit = {"auditReportVersion": 2, "metadata": {"vulnerabilities": {
         "info": 0, "low": 0, "moderate": 1, "high": 0, "critical": 0, "total": 1}},
         "vulnerabilities": {"synthetic-pkg": {"severity": "moderate", "name": "private-do-not-log"}}}
@@ -286,25 +287,47 @@ def buildchain(request):
     raw_manifest = json.dumps(manifest).encode()
     action = request.get("action", "evaluate")
     if action == "locked":
-        return {"sha256": gate.locked_manifest(raw_manifest, raw_lock)}
+        return evaluate(ROOT, "buildchain", {"action": "locked",
+            "manifest": raw_manifest.decode(), "lock": raw_lock.decode()})
     if action == "collect":
         captured = {}
-        def fake_run(command, **kwargs):
-            captured.update(command=command, cwd=str(kwargs["cwd"]), timeout=kwargs["timeout"],
-                            stderr_devnull=kwargs["stderr"] == subprocess.DEVNULL)
-            kwargs["stdout"].write(b"x" * (gate.MAX_AUDIT_BYTES + 1) if request.get("oversize")
-                                    else json.dumps(audit).encode())
-            return subprocess.CompletedProcess(command, 0)
         with tempfile.TemporaryDirectory(prefix="dc24h-native-buildchain-") as directory:
-            with mock.patch.object(gate.subprocess, "run", side_effect=fake_run):
-                report, status = gate.collect_full_audit(Path(directory))
-            return {"report": report, "status": status, "invocation": captured}
+            # Exercise the native owned command using a private fake npm binary.
+            # Its invocation is still fixed by production C++.
+            folder = Path(directory)
+            (folder / "webadmin").mkdir()
+            fake = folder / "npm"
+            audit_data = b"x" * (4 * 1024 * 1024 + 1) if request.get("oversize") else json.dumps(audit).encode()
+            fake.write_text("#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$CI_AUDIT_ARGS_FILE\"\ncat \"$CI_AUDIT_DATA_FILE\"\n")
+            fake.chmod(0o700)
+            (folder / "audit.data").write_bytes(audit_data)
+            (folder / "manifest.json").write_bytes(raw_manifest)
+            (folder / "lock.json").write_bytes(raw_lock)
+            invocation = folder / "args.txt"
+            from native_cpp_gate_bridge import executable
+            binary = executable(ROOT, "beta08_build_chain_audit")
+            env = {**os.environ, "PATH": str(folder) + os.pathsep + os.environ.get("PATH", ""),
+                   "CI_EVIDENCE_TEST_SHA": SHA, "CI_AUDIT_ARGS_FILE": str(invocation),
+                   "CI_AUDIT_DATA_FILE": str(folder / "audit.data")}
+            shutil.copy2(folder / "manifest.json", folder / "webadmin/package.json")
+            shutil.copy2(folder / "lock.json", folder / "webadmin/package-lock.json")
+            proc = subprocess.run([str(binary), "--root", str(folder), "--sha", SHA,
+                "--os-image", "debian-13", "--output", str(folder / "output.json")],
+                env=env, capture_output=True, timeout=30)
+            if proc.returncode:
+                raise ValueError("Native full audit rejected oversized/malformed data")
+            captured = {"command": ["npm", *invocation.read_text().split()],
+                        "cwd": str(folder / "webadmin"), "timeout": 180,
+                        "stderr_devnull": True}
+            return {"report": audit, "status": 0, "invocation": captured}
     if request.get("bad_lock") == "empty":
         raw_lock = b""
     elif request.get("bad_lock") == "partial":
         raw_lock = json.dumps({"packages": {"node_modules/runtime": {}}}).encode()
-    return gate.evaluate(audit, SHA, request.get("checked", SHA), "debian-13",
-                         request.get("exit", 0), raw_lock, raw_manifest)
+    return evaluate(ROOT, "buildchain", {"audit": audit, "sha": SHA,
+        "checked": request.get("checked", SHA), "image": "debian-13",
+        "exit": request.get("exit", 0), "lock": raw_lock.decode(),
+        "manifest": raw_manifest.decode()})
 
 
 def fuzzsmoke(request):
@@ -393,22 +416,25 @@ def osprov(request):
 
 
 def security_envelope(request):
-    import beta09_security_envelope as gate
-    import beta08_transport_evidence as transport
+    from native_evidence_bridge import evaluate
+    import beta07_ubuntu_perf_matrix as matrix
+    import beta09_os_provenance as host
     from native_policy_fixtures import data
     adc, https = data()
-    summary = gate.matrix.evaluate(SHA, "ubuntu-24.04", adc, https)
-    locked = transport.evaluate(SHA, "ubuntu-24.04", json.dumps(adc).encode(),
-                                json.dumps(https).encode(), summary,
-                                "13.3.0", "v22.14.0", "b" * 64)
+    summary = matrix.evaluate(SHA, "ubuntu-24.04", adc, https)
+    locked = evaluate(ROOT, "transport08", {"sha": SHA, "image": "ubuntu-24.04",
+        "adc": json.dumps(adc), "https": json.dumps(https), "summary": summary,
+        "compiler": "13.3.0", "node": "v22.14.0", "lock": "b" * 64})
+    cases = ("adc.login.process", "adc.close.process", "transfers.protocol.process",
+             "adcs.tls_security.process", "systemd.sandbox")
     fault = {"schema": 1, "source_sha": SHA, "os_image": "ubuntu-24.04",
-             "required_cases": list(gate.faults.REQUIRED),
-             "case_seconds": {case: 1.0 for case in gate.faults.REQUIRED},
+             "required_cases": list(cases),
+             "case_seconds": {case: 1.0 for case in cases},
              "all_required_fault_cases_passed": True, "production_sla_claim": False}
     provenance = {"schema": 1, "source_sha": SHA, "os_image": "ubuntu-24.04",
                   "runner_environment": "github-hosted", "compiler_version": "13.3.0",
                   "node_version": "v22.14.0", "npm_lock_sha256": "b" * 64,
-                  "selected_public_apt_versions": {name: "1.0" for name in gate.host.REQUIRED_APT},
+                  "selected_public_apt_versions": {name: "1.0" for name in host.REQUIRED_APT},
                   "apt_full_installed_inventory_sha256": "c" * 64,
                   "apt_repository_snapshot_immutable": False,
                   "fully_reproducible_os_build": False}
@@ -417,8 +443,10 @@ def security_envelope(request):
     if request.get("nan") == "p50":
         adc["windows"]["adc"][0]["p50_ms"] = float("nan")
     if request.get("nan") == "fault":
-        fault["case_seconds"][gate.faults.REQUIRED[0]] = float("nan")
-    return gate.evaluate(SHA, "ubuntu-24.04", *parts)
+        fault["case_seconds"][cases[0]] = float("nan")
+    return evaluate(ROOT, "security", {"sha": SHA, "image": "ubuntu-24.04",
+        "adc": adc, "https": https, "transport": locked, "fault": fault,
+        "provenance": provenance})
 
 
 def stage09_1(request):
@@ -481,7 +509,8 @@ def stage09_3(request):
 
 
 def release07(request):
-    import beta07_release_candidate_gate as gate
+    from native_evidence_bridge import evaluate
+    import beta07_ubuntu_perf_matrix as performance
     from native_policy_fixtures import artificial_complete_manifest
     with tempfile.TemporaryDirectory(prefix="dc24h-native-release07-") as directory:
         root = Path(directory)
@@ -502,7 +531,7 @@ def release07(request):
         (checkout / "webadmin/package-lock.json").write_text(json.dumps({
             **package, "packages": {"": package}}))
         lock_sha = hashlib.sha256((checkout / "webadmin/package-lock.json").read_bytes()).hexdigest()
-        for image in gate.stages.IMAGES:
+        for image in ("ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04"):
             folder = reports / image
             folder.mkdir(parents=True)
             fixtures = {
@@ -519,11 +548,11 @@ def release07(request):
                            "failed_requests": 0, "ci_regression_envelope_passed": True,
                            "max_observed_p99_ms": 20, "min_success_rps": policy["min_rps"],
                            "max_cpu_percent_one_core": 20, "rss_growth_kib": 1024}
-                    for name, policy in gate.performance.POLICY.items()},
+                    for name, policy in performance.POLICY.items()},
                     "within_profile_windows_comparable": True,
                     "production_capacity_or_sla_claim": False},
-                "beta07-bounded-faults.json": {"required_cases": list(gate.faults_module.REQUIRED),
-                    "case_seconds": {name: 2.0 for name in gate.faults_module.REQUIRED},
+                "beta07-bounded-faults.json": {"required_cases": list(("adc.login.process", "adc.close.process", "transfers.protocol.process", "adcs.tls_security.process", "systemd.sandbox")),
+                    "case_seconds": {name: 2.0 for name in ("adc.login.process", "adc.close.process", "transfers.protocol.process", "adcs.tls_security.process", "systemd.sandbox")},
                     "case_terminal_bound_seconds": 240.0,
                     "read_only_aggregate_evidence": True,
                     "all_required_fault_cases_passed": True, "production_sla_claim": False},
@@ -541,7 +570,7 @@ def release07(request):
         manifest = artificial_complete_manifest()
         change(manifest, request.get("manifest_updates", []))
         if "report_file" in request:
-            target = reports / gate.stages.IMAGES[0] / request["report_file"]
+            target = reports / "ubuntu-22.04" / request["report_file"]
             if request.get("missing_report"):
                 target.unlink()
             else:
@@ -556,7 +585,8 @@ def release07(request):
         if "package_version" in request:
             (checkout / "webadmin/package.json").write_text(json.dumps({
                 "name": "dc24h-webadmin", "version": request["package_version"]}))
-        return gate.evaluate(manifest, SHA, reports, checkout)
+        return evaluate(ROOT, "release07", {"manifest": manifest, "sha": SHA,
+            "reports": str(reports), "root": str(checkout)})
 
 
 def stage6(request):
@@ -700,7 +730,9 @@ def recoveryauth(request):
 
 
 def release09(request):
-    import beta09_release_candidate_gate as gate
+    from native_evidence_bridge import evaluate
+    import beta07_ubuntu_perf_matrix as matrix
+    import beta09_os_provenance as host
     with tempfile.TemporaryDirectory(prefix="dc24h-native-release09-") as directory:
         root = Path(directory)
         source, reports, hardening = root / "source", root / "reports", root / "hardening"
@@ -736,8 +768,8 @@ def release09(request):
                            "failed_requests": 0, "ci_regression_envelope_passed": True,
                            "max_observed_p99_ms": 10, "min_success_rps": 8.0,
                            "max_cpu_percent_one_core": 10, "rss_growth_kib": 1024}
-                    for name, policy in gate.matrix.POLICY.items()}
-        for image in gate.IMAGES:
+                    for name, policy in matrix.POLICY.items()}
+        for image in ("ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04"):
             folder = reports / image
             folder.mkdir(parents=True)
             common = {"schema": 1, "source_sha": SHA, "os_image": image}
@@ -745,7 +777,7 @@ def release09(request):
                 "beta09-os-provenance.json": {"npm_lock_sha256": lock_sha,
                     "runner_environment": "github-hosted", "fully_reproducible_os_build": False,
                     "apt_repository_snapshot_immutable": False,
-                    "selected_public_apt_versions": {name: "1.0" for name in gate.host.REQUIRED_APT},
+                    "selected_public_apt_versions": {name: "1.0" for name in host.REQUIRED_APT},
                     "apt_full_installed_inventory_sha256": "c" * 64,
                     "compiler_version": "13.3.0", "node_version": "v22.14.0"},
                 "beta08-transport-evidence.json": {"npm_lock_sha256": lock_sha,
@@ -819,17 +851,19 @@ def release09(request):
         if request.get("package_unpinned"):
             package["dependencies"]["runtime"] = "^1.0.0"
             (source / "webadmin/package.json").write_text(json.dumps(package))
-        return gate.evaluate(source, request.get("sha", SHA), reports, hardening, github)
+        return evaluate(ROOT, "release09", {"root": str(source),
+            "sha": request.get("sha", SHA), "reports": str(reports),
+            "hardening": str(hardening), "github": github})
 
 
 def completion07(request):
-    import beta07_stage1_completion_gate as gate
+    from native_evidence_bridge import evaluate
     from native_policy_fixtures import artificial_complete_manifest
     manifest = artificial_complete_manifest()
     change(manifest, request.get("updates", []))
     if request.get("variant") == "duplicate-job":
         manifest["jobs"].append(copy.deepcopy(manifest["jobs"][0]))
-    return gate.evaluate(manifest, SHA)
+    return evaluate(ROOT, "completion07", {"manifest": manifest, "sha": SHA})
 
 
 def perfmatrix(request):
@@ -844,7 +878,7 @@ def perfmatrix(request):
 
 def transport08(request):
     import beta07_ubuntu_perf_matrix as matrix
-    import beta08_transport_evidence as gate
+    from native_evidence_bridge import evaluate
     from native_policy_fixtures import data
     adc, https = data()
     summary = matrix.evaluate(SHA, "ubuntu-24.04", adc, https)
@@ -852,10 +886,10 @@ def transport08(request):
     adc_raw, https_raw = json.dumps(adc).encode(), json.dumps(https).encode()
     if request.get("variant") == "failed-https":
         https_raw = https_raw.replace(b'"failure": 0', b'"failure": 1')
-    return gate.evaluate(SHA, "ubuntu-24.04", adc_raw, https_raw, summary,
-                         request.get("compiler", "13.3.0"),
-                         request.get("node", "v22.14.0"),
-                         request.get("lock", "b" * 64))
+    return evaluate(ROOT, "transport08", {"sha": SHA, "image": "ubuntu-24.04",
+        "adc": adc_raw.decode(), "https": https_raw.decode(), "summary": summary,
+        "compiler": request.get("compiler", "13.3.0"),
+        "node": request.get("node", "v22.14.0"), "lock": request.get("lock", "b" * 64)})
 
 
 def recovery07(request):

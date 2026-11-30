@@ -20,7 +20,7 @@ Keep the existing predeclared three windows on each GitHub-hosted Ubuntu 22.04/2
 | ADCS verified TLS | 32 | 4 | 1000 ms | 2.0 |
 | Private HTTPS password+TOTP | 8 | 2 | 2000 ms | 0.2 |
 
-`beta08_transport_evidence.py` independently recomputes p50/p95/p99 and throughput from the original numeric sample windows via the existing strict beta-0.7 gate, then requires equality with the stored summary. It binds the source SHA, Ubuntu image, Release build, compiler/Node version, lockfile SHA-256, hashed inputs and predeclared policy digest. Missing, non-finite or altered values fail. Private credentials, actor/IP identifiers and raw HTTP responses do not enter the artifact. **ADC, ADCS and HTTPS workloads are not throughput-equivalent.** GitHub-hosted results are regression envelopes, not certified production capacity or SLA.
+`beta08_transport_evidence.cpp` independently recomputes p50/p95/p99 and throughput from the original numeric sample windows via the existing strict beta-0.7 gate, then requires equality with the stored summary. It binds the source SHA, Ubuntu image, Release build, compiler/Node version, lockfile SHA-256, hashed inputs and predeclared policy digest. Missing, non-finite or altered values fail. Private credentials, actor/IP identifiers and raw HTTP responses do not enter the artifact. **ADC, ADCS and HTTPS workloads are not throughput-equivalent.** GitHub-hosted results are regression envelopes, not certified production capacity or SLA.
 
 ## 0.8.19 — bounded resource, parser and sanitizer evidence
 
@@ -39,7 +39,7 @@ Hosted WebAdmin CI retains its production-only npm audit and now performs a **se
 
 Fix Pass 5 makes the full-audit gate invoke the exact command itself, with an explicit production **and** dev package scope; a caller-supplied production-only JSON file is no longer trusted as proof. The active incident journal test fixture and metadata gate now agree on beta-0.8.20.
 
-`scripts/beta08_release_candidate_gate.py` checks candidate metadata plus 8 redacted evidence categories × 3 Ubuntu images and the two Ubuntu 24.04 hardening results. Even a structurally positive offline output says `authenticated_github_api_verification_still_required=true`, `merge_authorized=false`. A later Owner-approved acceptance step must run the direct GitHub API checker on the **final** SHA and compare artifact origin and release evidence. No stage is accepted from a pending/synthetic result.
+`scripts/beta08_release_candidate_gate.cpp` checks candidate metadata plus 8 redacted evidence categories × 3 Ubuntu images and the two Ubuntu 24.04 hardening results. Even a structurally positive offline output says `authenticated_github_api_verification_still_required=true`, `merge_authorized=false`. A later Owner-approved acceptance step must run the direct GitHub API checker on the **final** SHA and compare artifact origin and release evidence. No stage is accepted from a pending/synthetic result.
 
 ## Outstanding production-readiness decisions (Owner)
 

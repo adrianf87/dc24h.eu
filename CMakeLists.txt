@@ -341,11 +341,21 @@ target_compile_options(beta06_auth_gate PRIVATE -Wall -Wextra -Wpedantic)
 foreach(ci_tool IN ITEMS ci_junit_summary ci_timing_summary beta06_ci_provenance
         beta07_codeql_sarif_gate stage1_perf_gate beta06_integrated_chaos_gate
         beta08_stage2_gate beta09_stage3_gate stage3_premerge_gate
-        stage5_qualification_evidence)
+        stage5_qualification_evidence
+        beta07_bounded_fault_gate beta07_npm_audit_gate
+        beta07_stage1_completion_gate beta07_release_candidate_gate
+        beta08_build_chain_audit beta08_transport_evidence beta08_release_candidate_gate
+        beta09_fuzz_envelope beta09_security_envelope beta09_release_candidate_gate)
     add_executable(${ci_tool} scripts/${ci_tool}.cpp)
     target_compile_features(${ci_tool} PRIVATE cxx_std_20)
     set_target_properties(${ci_tool} PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(${ci_tool} PRIVATE -Wall -Wextra -Wpedantic)
+endforeach()
+foreach(ci_evidence_tool IN ITEMS beta07_bounded_fault_gate beta07_npm_audit_gate
+        beta07_stage1_completion_gate beta07_release_candidate_gate
+        beta08_build_chain_audit beta08_transport_evidence beta08_release_candidate_gate
+        beta09_fuzz_envelope beta09_security_envelope beta09_release_candidate_gate)
+    target_link_libraries(${ci_evidence_tool} PRIVATE OpenSSL::Crypto)
 endforeach()
 option(DC24H_REQUIRE_INTEGRATION_TESTS "Fail configuration if integration-test tools are unavailable" OFF)
 if(DC24H_REQUIRE_INTEGRATION_TESTS AND NOT BUILD_TESTING)
@@ -366,7 +376,7 @@ if(BUILD_TESTING)
     add_test(NAME beta09.systemd.native.service COMMAND native_beta09_systemd_tests
         "${CMAKE_CURRENT_SOURCE_DIR}")
     # 200 migrated C++20 cases over synthetic offline validation fixtures.
-    # Python is retained only as a fixture adapter for production Python APIs.
+    # Python orchestrates fixture inputs for both native and remaining Python gates.
     add_executable(native_policy_extended_tests tests/native_policy_extended_tests.cpp)
     target_compile_features(native_policy_extended_tests PRIVATE cxx_std_20)
     # Native C++20 assertions check the real Stage II and CI-provenance validators.

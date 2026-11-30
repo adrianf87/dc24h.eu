@@ -23,6 +23,7 @@ import zipfile
 import warnings
 
 SHA = "a" * 40
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def observe(action, *args, **kwargs):
@@ -434,25 +435,30 @@ def authentication(request):
 
 
 def bounded_fault(request):
-    import beta07_bounded_fault_gate as gate
+    from native_evidence_bridge import evaluate
+    cases = ("adc.login.process", "adc.close.process", "transfers.protocol.process",
+             "adcs.tls_security.process", "systemd.sandbox")
     def make_xml(path, missing=None, failed=None, duration="3.14"):
         root = ET.Element("testsuite")
-        for name in gate.REQUIRED:
+        for name in cases:
             if name == missing: continue
             item = ET.SubElement(root, "testcase", name=name, time=duration)
             if name == failed: ET.SubElement(item, "skipped")
         ET.ElementTree(root).write(path)
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "results.xml"
+        def verify(path, sha, image):
+            return evaluate(ROOT, "bounded_fault", {"xml": path.read_text(),
+                "sha": sha, "image": image})
         if request["case"] == "valid":
             make_xml(path)
-            return gate.evaluate(path, SHA, "ubuntu-24.04")
+            return verify(path, SHA, "ubuntu-24.04")
         checks = {}
         for name in ("missing", "skipped", "too_long", "wrong_os"):
-            make_xml(path, missing=gate.REQUIRED[0] if name == "missing" else None,
-                     failed=gate.REQUIRED[2] if name == "skipped" else None,
+            make_xml(path, missing=cases[0] if name == "missing" else None,
+                     failed=cases[2] if name == "skipped" else None,
                      duration="241" if name == "too_long" else "3.14")
-            checks[name] = observe(gate.evaluate, path, SHA,
+            checks[name] = observe(verify, path, SHA,
                                    "debian-13" if name == "wrong_os" else "ubuntu-24.04")
         return checks
 
@@ -1061,7 +1067,7 @@ def paired(request):
 
 
 def candidate_fixture(root):
-    import beta08_release_candidate_gate as gate
+    import beta07_ubuntu_perf_matrix as matrix
     checkout, reports, hardening = root / "checkout", root / "reports", root / "hardening"
     fragments = {
         "CMakeLists.txt": 'project(dc24h VERSION 0.8.20\nset(DC24H_VERSION "beta-0.8.20")',
@@ -1082,8 +1088,8 @@ def candidate_fixture(root):
     lock_sha = hashlib.sha256(lock.read_bytes()).hexdigest()
     profiles = {key: {"windows": 3, "samples": 3 * value["requests"], "failed_requests": 0,
                       "ci_regression_envelope_passed": True, "max_observed_p99_ms": 10}
-                for key, value in gate.matrix.POLICY.items()}
-    for image in gate.IMAGES:
+                for key, value in matrix.POLICY.items()}
+    for image in ("ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04"):
         folder = reports / image; folder.mkdir(parents=True)
         common = {"schema": 1, "source_sha": SHA, "os_image": image}
         values = {
@@ -1115,11 +1121,13 @@ def candidate_fixture(root):
 
 
 def candidate(request):
-    import beta08_release_candidate_gate as gate
+    from native_evidence_bridge import evaluate
     kind = request["case"]
     with tempfile.TemporaryDirectory() as directory:
         checkout, reports, hardening = candidate_fixture(Path(directory))
-        def verify(sha=SHA): return gate.evaluate(checkout, sha, reports, hardening)
+        def verify(sha=SHA): return evaluate(ROOT, "release08", {
+            "root": str(checkout), "sha": sha, "reports": str(reports),
+            "hardening": str(hardening)})
         if kind == "no_merge": return verify()
         if kind == "head_audit":
             wrong_sha = observe(verify, "b" * 40)
