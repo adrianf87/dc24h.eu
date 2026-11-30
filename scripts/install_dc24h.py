@@ -20,12 +20,14 @@ import sys
 import tempfile
 import warnings
 from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 
 SOURCE = Path(__file__).resolve().parents[1]
 COMMAND_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
 CONFIG = Path("/etc/dc24h")
+BACKUP_DIR = Path("/var/backups/dc24h")
 INSTALL_RECORD = CONFIG / "installer.json"
 HUB_CONFIG = Path("/etc/dc24h-stage3")
 HUB_STATE = Path("/var/lib/dc24h-stage3")
@@ -409,6 +411,123 @@ def record_inventory(record, db_host, db_port, db_socket, database, root_user, r
     return json.loads(output)
 
 
+def db_operation(mode, db_host, db_port, db_socket, database, root_user, root_password, extra=None):
+    """Run a root-only database helper operation via dc24h-stage4-init over stdin."""
+    payload = {
+        "database": {
+            "name": database,
+            "host": db_host,
+            "port": int(db_port),
+            "socket": db_socket,
+            "user": root_user,
+            "password": root_password,
+        },
+        **(extra or {}),
+    }
+    output = run("/usr/local/sbin/dc24h-stage4-init", mode,
+                 input=(json.dumps(payload) + "\n").encode("utf-8"),
+                 capture_output=True).stdout.decode("utf-8")
+    return json.loads(output)
+
+
+def _quote_ini_value(value):
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def backup_existing_database(db_host, db_port, db_socket, database, root_user, root_password):
+    """Create a root-only SQL dump of a pre-existing database before clearing it."""
+    directory(BACKUP_DIR, 0o700)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    backup_path = BACKUP_DIR / f"{database}-preinstall-{stamp}.sql"
+    suffix = 1
+    while os.path.lexists(backup_path):
+        backup_path = BACKUP_DIR / f"{database}-preinstall-{stamp}-{suffix}.sql"
+        suffix += 1
+    client_lines = ["[client]", f"user={_quote_ini_value(root_user)}"]
+    if root_password:
+        client_lines.append(f"password={_quote_ini_value(root_password)}")
+    if db_socket:
+        client_lines.append(f"socket={_quote_ini_value(db_socket)}")
+    else:
+        client_lines.append("protocol=TCP")
+        client_lines.append(f"host={_quote_ini_value(db_host)}")
+        client_lines.append(f"port={int(db_port)}")
+    cnf_fd, cnf_path = tempfile.mkstemp(dir=BACKUP_DIR, prefix=".dc24h-dump-cnf-")
+    dump_fd, dump_tmp = tempfile.mkstemp(dir=BACKUP_DIR, prefix=".dc24h-dump-sql-")
+    try:
+        with os.fdopen(cnf_fd, "wb") as cnf_stream:
+            os.fchmod(cnf_stream.fileno(), 0o600)
+            cnf_stream.write(("\n".join(client_lines) + "\n").encode("utf-8"))
+            cnf_stream.flush()
+        with os.fdopen(dump_fd, "wb") as dump_stream:
+            os.fchmod(dump_stream.fileno(), 0o600)
+            run("mariadb-dump", f"--defaults-extra-file={cnf_path}", "--single-transaction",
+                "--routines", "--events", "--triggers", "--databases", database, stdout=dump_stream)
+            dump_stream.flush()
+            os.fsync(dump_stream.fileno())
+        info = os.lstat(dump_tmp)
+        if info.st_size == 0:
+            raise InstallationError(f"Backup dump of database {database} is empty.")
+        hasher = hashlib.sha256()
+        with open(dump_tmp, "rb") as stream:
+            for chunk in iter(lambda: stream.read(65536), b""):
+                hasher.update(chunk)
+        os.link(dump_tmp, backup_path, follow_symlinks=False)
+        return {"path": str(backup_path), "sha256": hasher.hexdigest(), "size": info.st_size}
+    finally:
+        for temp_path in (cnf_path, dump_tmp):
+            try:
+                os.unlink(temp_path)
+            except FileNotFoundError:
+                pass
+
+
+def prepare_existing_database(record, db_host, db_port, db_socket, database, root_user, root_password,
+                              reset_existing_db, import_existing_users):
+    """If the target database already has data from another installation, back it up, optionally export users, and wipe it."""
+    inspection = db_operation(
+        "--inspect-db", db_host, db_port, db_socket, database, root_user, root_password,
+        {"installation_id": record["id"]},
+    )
+    existing_objects = (
+        inspection["table_count"] + inspection["view_count"]
+        + inspection["routine_count"] + inspection["event_count"]
+    )
+    if not inspection["exists"] or inspection["is_same_installation"] or existing_objects == 0:
+        return None, None
+    print(f"Existing database '{database}' contains {inspection['table_count']} tables, "
+          f"{inspection['view_count']} views, {inspection['routine_count']} routines, "
+          f"{inspection['event_count']} events.")
+    if not reset_existing_db:
+        if not confirm(f"Back up '{database}' to {BACKUP_DIR} and wipe all existing objects before recreating tables"):
+            raise InstallationError(f"Database '{database}' is not empty; installation cancelled without modifying data.")
+        if inspection["has_dc24h_accounts"] and inspection["non_owner_accounts"] > 0:
+            import_existing_users = confirm(
+                f"Import {inspection['non_owner_accounts']} existing non-owner dc24h users "
+                "(accounts, passwords, emails, identities, bans) into the new database",
+                default=True,
+            )
+    backup_info = backup_existing_database(db_host, db_port, db_socket, database, root_user, root_password)
+    print(f"Pre-install database backup saved: {backup_info['path']} ({backup_info['size']} bytes, sha256={backup_info['sha256']})")
+    exported_users = None
+    if import_existing_users and inspection["has_dc24h_accounts"]:
+        exported_users = db_operation(
+            "--export-users", db_host, db_port, db_socket, database, root_user, root_password,
+        )
+        print(f"Exported {len(exported_users['accounts'])} non-owner users, "
+              f"{len(exported_users['credentials'])} password verifiers, "
+              f"{len(exported_users['emails'])} emails, "
+              f"{len(exported_users['identities'])} hub identities and "
+              f"{len(exported_users['bans'])} bans before clearing '{database}'.")
+    cleared = db_operation(
+        "--clear-db", db_host, db_port, db_socket, database, root_user, root_password,
+    )
+    print(f"Cleared '{database}' ({cleared['dropped_tables']} tables, {cleared['dropped_views']} views, "
+          f"{cleared['dropped_routines']} routines, {cleared['dropped_events']} events removed).")
+    return backup_info, exported_users
+
+
 def hub_identity():
     identity = pwd.getpwnam("dc24h-stage3")
     if not identity.pw_uid or not identity.pw_gid:
@@ -518,6 +637,14 @@ def install():
         db_socket = ""
     database = ask("Hub MariaDB database name (new or already created; lowercase letters, digits and underscores)",
                    lambda value: SQL_IDENTIFIER.fullmatch(value) and value not in RESERVED_DATABASES, "dc24h")
+    reset_existing_db = confirm(
+        f"If database '{database}' already exists with data, back it up, clear it completely and recreate all tables",
+        default=False,
+    )
+    import_existing_users = confirm(
+        "If existing dc24h users are found in that database, import them (accounts, passwords, emails, identities, bans) into the new tables",
+        default=True,
+    ) if reset_existing_db else False
     hub_user = ask("Hub MariaDB login (new or already created)", lambda value:
                    SQL_IDENTIFIER.fullmatch(value) and value not in RESERVED_USERS, "dc24h_hub")
     root_user = ask("MariaDB administrator login", lambda value:
@@ -586,11 +713,30 @@ def install():
                 web.fullchain, web.private_key, umask=0o022)
             manifest_entries = json.loads(manifest_path.read_text(encoding="utf-8"))
         prepare_hub_state(record, credentials["hub_db"])
+        backup_info, exported_users = prepare_existing_database(
+            record, db_host, db_port, db_socket, database, root_user, credentials["root"],
+            reset_existing_db, import_existing_users,
+        )
         bootstrap(record, web, database, hub_user, root_user, db_host, db_port, db_socket,
                   webadmin_owner, admin_email, hub_owner, credentials, smtp, hub_owner_cid)
+        if exported_users is not None:
+            imported = db_operation(
+                "--import-users", db_host, db_port, db_socket, database, root_user, credentials["root"],
+                {"users": exported_users},
+            )
+            print(f"Imported existing users into '{database}': "
+                  f"{imported['imported_accounts']} accounts ({imported['skipped_accounts']} skipped), "
+                  f"{imported['imported_credentials']} credentials, "
+                  f"{imported['imported_emails']} emails, "
+                  f"{imported['imported_identities']} hub identities, "
+                  f"{imported['imported_bans']} bans.")
+            if imported["imported_identities"] > 0:
+                print("Note: imported hub identities keep their nick/CID bindings; re-enroll their ADC passwords under the new hub key.")
         install_hub(hub, database, hub_user, db_host, db_port, db_socket)
         summary = record_inventory(record, db_host, db_port, db_socket, database, root_user,
                                    credentials["root"], manifest_entries)
+    if backup_info is not None:
+        print(f"Pre-install database backup preserved at {backup_info['path']}.")
     print(f"Recorded {summary['release_name']} ({summary['files_recorded']} files, schema {summary['db_schema_version']}) in MariaDB.")
     print("Installation prepared. Review DNS, routing, SMTP and the service activation steps in doc/us/INSTALLATION.md.")
 

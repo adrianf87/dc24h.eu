@@ -9,6 +9,10 @@ import mariadb from "mariadb";
 import type { Connection } from "mariadb";
 import { loadBootstrap, msmtpConfig } from "./stage4-bootstrap-config.ts";
 import {
+  clearExistingDatabase, exportExistingUsers, importExportedUsers, inspectExistingDatabase,
+} from "./stage4-db-migration.ts";
+import type { ExportedUserData } from "./stage4-db-migration.ts";
+import {
   CURRENT_HUB_VERSION, CURRENT_RELEASE_NAME, CURRENT_WEBADMIN_VERSION,
   recordInstallationInventory, syncSchemaVersion, validateInventoryPayload,
 } from "./stage4-inventory.ts";
@@ -295,15 +299,84 @@ async function runRecordInventory() {
   }
 }
 
+type DbOperationMode = "--inspect-db" | "--export-users" | "--clear-db" | "--import-users";
+
+function parseDbOperationPayload(raw: unknown) {
+  if (!raw || typeof raw !== "object") throw Error("Invalid database operation payload");
+  const data = raw as Record<string, unknown>;
+  const dbRaw = data.database as Record<string, unknown> | undefined;
+  if (!dbRaw || typeof dbRaw !== "object" ||
+      typeof dbRaw.name !== "string" || !/^[a-z][a-z0-9_]{0,26}$/.test(dbRaw.name) ||
+      typeof dbRaw.user !== "string" || !/^[\x20-\x7e]{1,64}$/.test(dbRaw.user) ||
+      typeof dbRaw.password !== "string" || Buffer.byteLength(dbRaw.password) > 1024) {
+    throw Error("Invalid database operation settings");
+  }
+  const socket = typeof dbRaw.socket === "string" && dbRaw.socket.length ? dbRaw.socket : undefined;
+  const host = typeof dbRaw.host === "string" && dbRaw.host.length ? dbRaw.host : "127.0.0.1";
+  const port = dbRaw.port === undefined ? 3306 : Number(dbRaw.port);
+  if (socket && !/^\/run\/(?:[a-z0-9_-]+\/)+[a-z0-9_.-]+\.sock$/.test(socket))
+    throw Error("Invalid database operation socket");
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$/.test(host) || !Number.isInteger(port) || port < 1 || port > 65535)
+    throw Error("Invalid database operation host or port");
+  const installationId = typeof data.installation_id === "string" && /^[0-9a-f]{64}$/.test(data.installation_id)
+    ? data.installation_id : undefined;
+  return {
+    endpoint: { socketPath: socket, host, port } as DbEndpoint,
+    name: dbRaw.name,
+    user: dbRaw.user,
+    password: dbRaw.password,
+    installationId,
+    users: data.users as ExportedUserData | undefined,
+  };
+}
+
+async function runDatabaseOperation(mode: DbOperationMode) {
+  if (process.geteuid?.() !== 0) throw Error("Bootstrap requires root");
+  let raw: unknown;
+  try { raw = JSON.parse(readStdinText(32 * 1024 * 1024)); }
+  catch { throw Error("Invalid database operation payload"); }
+  const payload = parseDbOperationPayload(raw);
+  const db = await mariadb.createConnection({
+    ...dbConnectionOptions(payload.endpoint),
+    user: payload.user,
+    password: payload.password,
+    connectTimeout: 3000,
+    socketTimeout: 30000,
+  });
+  try {
+    if (mode === "--inspect-db") {
+      process.stdout.write(JSON.stringify(
+        await inspectExistingDatabase(db, payload.name, payload.installationId)) + "\n");
+    } else if (mode === "--export-users") {
+      process.stdout.write(JSON.stringify(await exportExistingUsers(db, payload.name)) + "\n");
+    } else if (mode === "--clear-db") {
+      process.stdout.write(JSON.stringify(await clearExistingDatabase(db, payload.name)) + "\n");
+    } else {
+      if (!payload.users || !Array.isArray(payload.users.accounts))
+        throw Error("Invalid database operation payload");
+      process.stdout.write(JSON.stringify(await importExportedUsers(db, payload.name, payload.users)) + "\n");
+    }
+  } finally {
+    await db.end().catch(() => {});
+  }
+}
+
 async function main() {
   const args = process.argv.slice(2);
-  if (args.length === 1 && args[0] === "--record-inventory" && !process.stdin.isTTY) {
-    await runRecordInventory();
-    return;
+  if (args.length === 1 && !process.stdin.isTTY) {
+    if (args[0] === "--record-inventory") {
+      await runRecordInventory();
+      return;
+    }
+    if (args[0] === "--inspect-db" || args[0] === "--export-users" ||
+        args[0] === "--clear-db" || args[0] === "--import-users") {
+      await runDatabaseOperation(args[0]);
+      return;
+    }
   }
   const fromInstaller = args.length === 1 && args[0] === "--stdin" && !process.stdin.isTTY;
   if (!fromInstaller && args.length && (args.length !== 2 || args[0] !== "--config"))
-    throw Error("Usage: dc24h-stage4-init [--config /etc/dc24h/file.env | --stdin | --record-inventory]");
+    throw Error("Usage: dc24h-stage4-init [--config /etc/dc24h/file.env | --stdin | --record-inventory | --inspect-db | --export-users | --clear-db | --import-users]");
   const config = loadBootstrap(fromInstaller ? undefined : args[1] ?? defaultConfig);
   const production = config.STAGE4_ENVIRONMENT === "production";
   const webPath = "/var/lib/dc24h-stage4";
@@ -504,7 +577,7 @@ async function main() {
 
 main().catch(error => {
   const message = typeof error?.message === "string" ? error.message : "";
-  const safe = /^(?:Invalid bootstrap (?:field [A-Z0-9_]+|input length)|Invalid or repeated bootstrap field|Invalid inventory .*|Inventory requires .*|Invalid installation_id|Invalid release metadata|Invalid git_commit|Invalid installed files list|Invalid file .*|Invalid (?:or duplicate )?installed_path|Invalid source_path|Invalid sha256 .*|Bootstrap requires (?:root|a private config under \/etc\/dc24h)|Unsafe bootstrap .*|Bootstrap file changed during reading|Stage IV Apache site (?:is missing|does not match the selected HTTPS Origin)|Unsafe Stage IV Apache site|Use distinct Stage IV credentials|Usage:.*|Stop Stage IV services before provisioning|Existing Owner requires an audited operator migration|ADMIN_INITIAL_PASSWORD is required for a fresh database|HUB_OWNER_PASSWORD is required for a fresh database|Hub ADC key is missing|Installer database belongs to another installation|[A-Za-z ]+ failed(?: \(MariaDB [0-9]+\))?)$/.test(message);
+  const safe = /^(?:Invalid bootstrap (?:field [A-Z0-9_]+|input length)|Invalid or repeated bootstrap field|Invalid database (?:name|operation .*)|Invalid inventory .*|Inventory requires .*|Invalid installation_id|Invalid release metadata|Invalid git_commit|Invalid installed files list|Invalid file .*|Invalid (?:or duplicate )?installed_path|Invalid source_path|Invalid sha256 .*|Bootstrap requires (?:root|a private config under \/etc\/dc24h)|Unsafe bootstrap .*|Bootstrap file changed during reading|Stage IV Apache site (?:is missing|does not match the selected HTTPS Origin)|Unsafe Stage IV Apache site|Use distinct Stage IV credentials|Usage:.*|Stop Stage IV services before provisioning|Existing Owner requires an audited operator migration|ADMIN_INITIAL_PASSWORD is required for a fresh database|HUB_OWNER_PASSWORD is required for a fresh database|Hub ADC key is missing|Installer database belongs to another installation|[A-Za-z ]+ failed(?: \(MariaDB [0-9]+\))?)$/.test(message);
   process.stderr.write("Stage IV initialization FAIL: " + (safe ? message : "private input or connection error") + "\n");
   process.exitCode = 1;
 });
