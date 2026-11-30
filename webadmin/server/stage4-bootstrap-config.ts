@@ -20,7 +20,8 @@ const variable = [
   "MARIADB_SOCKET", "MARIADB_ROOT_USERNAME", "MARIADB_ROOT_PASSWORD", "MARIADB_DATABASE",
   "MARIADB_APP_USERNAME", "MARIADB_APP_PASSWORD", "WEBADMIN_HOST", "WEBADMIN_PUBLIC_PORT",
 ] as const;
-const installerFields = ["WEBADMIN_BIND_IPV4", "MARIADB_HUB_USERNAME", "MARIADB_HUB_PASSWORD", "INSTALLATION_ID",
+const installerFields = ["WEBADMIN_BIND_IPV4", "MARIADB_HUB_USERNAME", "MARIADB_HUB_PASSWORD",
+  "MARIADB_HUB_UPDATE_PASSWORD", "INSTALLATION_ID",
   "HUB_OWNER_USERNAME", "HUB_OWNER_PASSWORD", "OWNER_ADC_CID"] as const;
 type Key = keyof typeof fixed | typeof variable[number] | typeof installerFields[number];
 const keys = new Set<string>([...Object.keys(fixed), ...variable]);
@@ -133,6 +134,10 @@ export function loadBootstrap(path: string | undefined) {
     requireField("MARIADB_HUB_USERNAME", stage4Identifier.test(user ?? "") && !reservedUsers.includes(user) &&
       ![values.MARIADB_APP_USERNAME, values.MARIADB_APP_USERNAME + "_auth", values.MARIADB_ROOT_USERNAME].includes(user));
     requireField("MARIADB_HUB_PASSWORD", passwordOK(values.MARIADB_HUB_PASSWORD ?? "", 20));
+    if (values.MARIADB_HUB_UPDATE_PASSWORD !== undefined &&
+        !/^(true|false)$/.test(values.MARIADB_HUB_UPDATE_PASSWORD)) {
+      throw Error("Invalid bootstrap field MARIADB_HUB_UPDATE_PASSWORD");
+    }
   }
   if (fromInstaller) {
     // The hub Owner is a second, independent account: own login, own password, optional ADC client CID.

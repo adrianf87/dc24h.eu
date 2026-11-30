@@ -136,7 +136,7 @@ const accountSQL = (user: string, host = "localhost") => "'" + user + "'@'" + ho
 const escaped = (name: string) => "`" + name + "`";
 
 async function account(db: Connection, database: string, user: string, password: string, grants: Grant[],
-  endpoint: DbEndpoint, allowExistingDbGrants = false) {
+  endpoint: DbEndpoint, allowExistingDbGrants = false, updatePasswordIfExists = false) {
   const allowed = new Map(grants.map(({ target, privileges }) => {
     const isRoutine = target.startsWith("PROCEDURE ");
     const qualified = escaped(database) + "." + escaped(target.replace(/^PROCEDURE /, ""));
@@ -154,7 +154,11 @@ async function account(db: Connection, database: string, user: string, password:
     throw Error("Stage IV SQL user has a nonlocal account");
   const targetHost = matchingHost?.Host ?? expectedHost;
   const name = accountSQL(user, targetHost);
-  if (!matchingHost) await db.query("CREATE USER " + name + " IDENTIFIED BY ?", [password]);
+  if (!matchingHost) {
+    await db.query("CREATE USER " + name + " IDENTIFIED BY ?", [password]);
+  } else if (updatePasswordIfExists) {
+    await db.query("ALTER USER " + name + " IDENTIFIED BY ?", [password]);
+  }
   const obsoleteGrants: { rights: string; target: string }[] = [];
   const dbWildcard = escaped(database) + ".*";
   for (const row of await db.query("SHOW GRANTS FOR " + name) as Record<string, string>[]) {
@@ -536,7 +540,8 @@ async function main() {
         await account(db, name, config.MARIADB_HUB_USERNAME, config.MARIADB_HUB_PASSWORD,
           [...readOnlyTables, "dc24h_bans", "dc24h_accounts", "dc24h_account_identities",
             "dc24h_account_adc_credentials", "dc24h_installed_releases", "dc24h_schema_versions"]
-            .map(tableName => table(tableName, "SELECT")), endpoint, true);
+            .map(tableName => table(tableName, "SELECT")), endpoint, true,
+          config.MARIADB_HUB_UPDATE_PASSWORD === "true");
       }
       phase = "private runtime configuration";
       const apiToken = join(authDir, "api.token");
@@ -577,7 +582,7 @@ async function main() {
 
 main().catch(error => {
   const message = typeof error?.message === "string" ? error.message : "";
-  const safe = /^(?:Invalid bootstrap (?:field [A-Z0-9_]+|input length)|Invalid or repeated bootstrap field|Invalid database (?:name|operation .*)|Invalid inventory .*|Inventory requires .*|Invalid installation_id|Invalid release metadata|Invalid git_commit|Invalid installed files list|Invalid file .*|Invalid (?:or duplicate )?installed_path|Invalid source_path|Invalid sha256 .*|Bootstrap requires (?:root|a private config under \/etc\/dc24h)|Unsafe bootstrap .*|Bootstrap file changed during reading|Stage IV Apache site (?:is missing|does not match the selected HTTPS Origin)|Unsafe Stage IV Apache site|Use distinct Stage IV credentials|Usage:.*|Stop Stage IV services before provisioning|Existing Owner requires an audited operator migration|ADMIN_INITIAL_PASSWORD is required for a fresh database|HUB_OWNER_PASSWORD is required for a fresh database|Hub ADC key is missing|Installer database belongs to another installation|[A-Za-z ]+ failed(?: \(MariaDB [0-9]+\))?)$/.test(message);
+  const safe = /^(?:Invalid bootstrap (?:field [A-Z0-9_]+|input length)|Invalid or repeated bootstrap field|Invalid database (?:name|operation .*)|Invalid inventory .*|Inventory requires .*|Invalid installation_id|Invalid release metadata|Invalid git_commit|Invalid installed files list|Invalid file .*|Invalid (?:or duplicate )?installed_path|Invalid source_path|Invalid sha256 .*|Bootstrap requires (?:root|a private config under \/etc\/dc24h)|Unsafe bootstrap .*|Bootstrap file changed during reading|Stage IV Apache site (?:is missing|does not match the selected HTTPS Origin)|Unsafe Stage IV Apache site|Use distinct Stage IV credentials|Usage:.*|Stop Stage IV services before provisioning|Existing Owner requires an audited operator migration|ADMIN_INITIAL_PASSWORD is required for a fresh database|HUB_OWNER_PASSWORD is required for a fresh database|Hub ADC key is missing|Installer database belongs to another installation|[A-Za-z -]+ failed(?: \(MariaDB [0-9]+\))?)$/.test(message);
   process.stderr.write("Stage IV initialization FAIL: " + (safe ? message : "private input or connection error") + "\n");
   process.exitCode = 1;
 });

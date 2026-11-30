@@ -7,6 +7,7 @@
 - Changed the installer SMTP default to direct **SSL/TLS on port 465** (`SMTP_SSL=true` -> `SMTP_STARTTLS=false`, `msmtp` `tls_starttls off`) instead of STARTTLS on port 587.
 - Added `--reset-install` (and `RESET_EXISTING_INSTALL=true` in `install-dc24h.conf`) to safely discard leftover inactive artifacts and `/etc/dc24h/installer.json` from an aborted previous installation, plus explicit plan-diff diagnostics when recorded settings differ.
 - Defaulted WebAdmin and ADCS hub binding in `scripts/install_dc24h.py` and `config/install-dc24h.conf.example` to the server's **WAN** (non-loopback) IPv4 instead of `127.0.0.1`; `auto`, `wan`, `0.0.0.0`, or empty bind values automatically resolve to the host's WAN interface IPv4.
+- Fixed reinstalls with `--reset-install` / `MARIADB_RESET_EXISTING=true` when the hub SQL user already exists in MariaDB (`dc24h-stage4-init` rotates the existing hub SQL user's password via `ALTER USER` when `MARIADB_HUB_UPDATE_PASSWORD=true`, and includes hyphens in the safe phase-error regex). Removed automatic password generation for `MARIADB_HUB_PASSWORD`, `WEBADMIN_OWNER_PASSWORD`, and `HUB_OWNER_PASSWORD` — all passwords are now configured explicitly in `install-dc24h.conf`.
 
 ## Unreleased — separate WebAdmin Owner and Hub Owner accounts with hub ranks
 

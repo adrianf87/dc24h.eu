@@ -16,7 +16,6 @@ import secrets
 import shutil
 import socket
 import stat
-import string
 import subprocess
 import sys
 import tempfile
@@ -94,8 +93,6 @@ def confirm(label, default=False):
     return ask(label, lambda value: value.lower() in {"y", "n"}, "Y" if default else "N").lower() == "y"
 
 
-GENERATED_PASSWORD_ALPHABET = string.ascii_lowercase + string.ascii_uppercase + string.digits
-GENERATED_PASSWORD_LENGTH = 32
 CONFIG_KEYS = {
     "NODE_DIR", "BUILD_JOBS", "INSTALL_MISSING_PACKAGES", "RESET_EXISTING_INSTALL",
     "WEBADMIN_DOMAIN", "WEBADMIN_PUBLIC_IPV4", "WEBADMIN_BIND_IPV4", "WEBADMIN_PORT",
@@ -124,32 +121,17 @@ def validate_password_value(value, minimum=0):
     return True
 
 
-def generate_password(length=GENERATED_PASSWORD_LENGTH, exclude=()):
-    """Generate a cryptographically random alphanumeric [a-zA-Z0-9] password of exact length."""
-    excluded = set(exclude)
-    while True:
-        candidate = "".join(secrets.choice(GENERATED_PASSWORD_ALPHABET) for _ in range(length))
-        has_lower = any(ch.islower() for ch in candidate)
-        has_upper = any(ch.isupper() for ch in candidate)
-        has_digit = any(ch.isdigit() for ch in candidate)
-        if has_lower and has_upper and has_digit and validate_password_value(candidate, 15) and candidate not in excluded:
-            return candidate
-
-
-def password(label, minimum=0, repeat=False, allow_auto=False, exclude=()):
-    prompt = label + (" (Enter to auto-generate 32-char a-zA-Z0-9)" if allow_auto else "")
+def password(label, minimum=0, repeat=False):
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)
         while True:
-            value = getpass.getpass(prompt + ": ")
-            if allow_auto and not value:
-                return generate_password(GENERATED_PASSWORD_LENGTH, exclude=exclude), True
+            value = getpass.getpass(label + ": ")
             if not validate_password_value(value, minimum):
                 print(f"Use a single-line password with at least {minimum} characters. "
                       "New passwords need eight distinct characters and no surrounding whitespace.")
                 continue
             if not repeat or getpass.getpass("Confirm password: ") == value:
-                return (value, False) if allow_auto else value
+                return value
             print("Passwords differ. Try again.")
 
 
@@ -442,7 +424,7 @@ def installation_record(plan, reset_install=False):
 
 
 def bootstrap(record, web, database, hub_user, root_user, db_host, db_port, db_socket, webadmin_owner, admin_email,
-              hub_owner, credentials, smtp, hub_owner_cid=""):
+              hub_owner, credentials, smtp, hub_owner_cid="", update_hub_db_password=False):
     template = (SOURCE / "config/stage4-webadmin-bootstrap.env.example").read_text(encoding="utf-8")
     fields = dict(line.split("=", 1) for line in template.splitlines() if line and not line.startswith("#"))
     fields.update(
@@ -451,6 +433,7 @@ def bootstrap(record, web, database, hub_user, root_user, db_host, db_port, db_s
         MARIADB_ROOT_USERNAME=root_user, MARIADB_ROOT_PASSWORD=credentials["root"],
         MARIADB_APP_USERNAME=f"dc24h_{record['id'][:8]}_production", MARIADB_APP_PASSWORD=record["web_password"],
         MARIADB_HUB_USERNAME=hub_user, MARIADB_HUB_PASSWORD=credentials["hub_db"],
+        MARIADB_HUB_UPDATE_PASSWORD="true" if update_hub_db_password else "false",
         ADMIN_USERNAME=webadmin_owner, ADMIN_EMAIL=admin_email, ADMIN_INITIAL_PASSWORD=credentials["webadmin_owner"],
         HUB_OWNER_USERNAME=hub_owner, HUB_OWNER_PASSWORD=credentials["hub_owner"],
         SMTP_PASSWORD=credentials["smtp"],
@@ -919,27 +902,25 @@ def load_install_settings_from_config(config_path, detected_cpus):
     if not validate_password_value(smtp_password, 12):
         raise InstallationError("Invalid configuration value for SMTP_PASSWORD (must be an existing SMTP password, min 12 chars)")
 
-    generated = {}
-    used_secrets = {smtp_password}
-
-    def resolve_password(key, minimum):
+    def require_password(key, minimum):
         raw = cfg.get(key, "")
-        if not raw or raw.lower() == "auto":
-            value = generate_password(GENERATED_PASSWORD_LENGTH, exclude=used_secrets)
-            used_secrets.add(value)
-            generated[key] = True
-            return value
-        if not validate_password_value(raw, minimum):
-            raise InstallationError(f"Invalid configuration value for {key}")
-        used_secrets.add(raw)
-        generated[key] = False
+        if not raw or raw.lower() == "auto" or not validate_password_value(raw, minimum):
+            raise InstallationError(
+                f"Invalid configuration value for {key} (set an explicit password in the config file, min {minimum} chars, at least 8 distinct characters)"
+            )
         return raw
 
-    webadmin_owner_pw = resolve_password("WEBADMIN_OWNER_PASSWORD", 15)
-    hub_owner_pw = resolve_password("HUB_OWNER_PASSWORD", 15)
-    hub_db_pw = resolve_password("MARIADB_HUB_PASSWORD", 20)
+    webadmin_owner_pw = require_password("WEBADMIN_OWNER_PASSWORD", 15)
+    hub_owner_pw = require_password("HUB_OWNER_PASSWORD", 15)
+    hub_db_pw = require_password("MARIADB_HUB_PASSWORD", 20)
 
-    credentials_output = req("CREDENTIALS_OUTPUT_FILE", valid_credentials_output_path, "/root/dc24h-credentials.txt")
+    raw_creds_out = cfg.get("CREDENTIALS_OUTPUT_FILE", "")
+    if raw_creds_out:
+        if not valid_credentials_output_path(raw_creds_out):
+            raise InstallationError("Invalid configuration value for CREDENTIALS_OUTPUT_FILE")
+        credentials_output = raw_creds_out
+    else:
+        credentials_output = ""
     return {
         "auto_install_packages": auto_install_packages,
         "reset_existing_install": reset_existing_install,
@@ -973,14 +954,13 @@ def load_install_settings_from_config(config_path, detected_cpus):
             "root": root_password,
             "smtp": smtp_password,
         },
-        "generated": generated,
         "credentials_output": credentials_output,
     }
 
 
 def write_credentials_file(output_path, meta, web, hub, db_host, db_port, db_socket, database, hub_user,
-                           webadmin_owner, admin_email, hub_owner, hub_owner_cid, credentials, generated, smtp):
-    """Atomically write generated passwords and account details to a root-only 0600 .txt file."""
+                           webadmin_owner, admin_email, hub_owner, hub_owner_cid, credentials, smtp):
+    """Atomically write configured account details to a root-only 0600 .txt file."""
     target = Path(output_path)
     target.parent.mkdir(parents=True, exist_ok=True)
     origin = "https://" + web.domain + (":" + web.port if web.port != "443" else "")
@@ -988,31 +968,28 @@ def write_credentials_file(output_path, meta, web, hub, db_host, db_port, db_soc
     smtp_mode = "SSL/TLS (direct)" if smtp["SMTP_STARTTLS"] == "false" else "STARTTLS"
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
-    def tag(key):
-        return "auto-generated (32 chars a-zA-Z0-9)" if generated.get(key) else "configured"
-
     lines = [
         f"dc24h.eu Installation Credentials - {meta['release_name']}",
-        f"Generated: {stamp}",
+        f"Saved: {stamp}",
         f"Hub version: {meta['hub_version']} | WebAdmin version: {meta['webadmin_version']} | DB schema: {meta['db_schema_version']}",
         "",
         "[WebAdmin Owner]",
         f"URL:      {origin}",
         f"Login:    {webadmin_owner}",
         f"Email:    {admin_email}",
-        f"Password: {credentials['webadmin_owner']}  ({tag('WEBADMIN_OWNER_PASSWORD')})",
+        f"Password: {credentials['webadmin_owner']}",
         "",
         "[ADCS Hub Owner]",
         f"Address:  adcs://{hub.domain}:{hub.port}",
         f"Login:    {hub_owner}",
         f"CID:      {hub_owner_cid or '(not enrolled yet)'}",
-        f"Password: {credentials['hub_owner']}  ({tag('HUB_OWNER_PASSWORD')})",
+        f"Password: {credentials['hub_owner']}",
         "",
         "[Hub MariaDB Account]",
         f"Target:   {db_target}",
         f"Database: {database}",
         f"Login:    {hub_user}",
-        f"Password: {credentials['hub_db']}  ({tag('MARIADB_HUB_PASSWORD')})",
+        f"Password: {credentials['hub_db']}",
         "",
         "[SMTP]",
         f"Server:   {smtp['SMTP_HOST']}:{smtp['SMTP_PORT']} ({smtp_mode})",
@@ -1074,7 +1051,6 @@ def install(config_path=None, reset_install=False):
         hub_owner_cid = settings["hub_owner_cid"]
         smtp = settings["smtp"]
         credentials = settings["credentials"]
-        generated = settings["generated"]
         credentials_output = settings["credentials_output"]
     else:
         packages = missing_packages()
@@ -1136,15 +1112,9 @@ def install(config_path=None, reset_install=False):
         }
         smtp_pw = password("Existing SMTP password", 12)
         root_pw = password("MariaDB administrator password (Enter for local socket authentication)")
-        used = {smtp_pw}
-        webadmin_pw, webadmin_gen = password(
-            f"Initial WebAdmin Owner ({webadmin_owner}) password", 15, repeat=True, allow_auto=True, exclude=used)
-        used.add(webadmin_pw)
-        hub_owner_pw, hub_owner_gen = password(
-            f"Initial Hub Owner ({hub_owner}) password", 15, repeat=True, allow_auto=True, exclude=used)
-        used.add(hub_owner_pw)
-        hub_db_pw, hub_db_gen = password(
-            "Hub MariaDB password", 20, repeat=True, allow_auto=True, exclude=used)
+        webadmin_pw = password(f"Initial WebAdmin Owner ({webadmin_owner}) password", 15, repeat=True)
+        hub_owner_pw = password(f"Initial Hub Owner ({hub_owner}) password", 15, repeat=True)
+        hub_db_pw = password("Hub MariaDB password", 20, repeat=True)
         credentials = {
             "webadmin_owner": webadmin_pw,
             "hub_owner": hub_owner_pw,
@@ -1152,15 +1122,10 @@ def install(config_path=None, reset_install=False):
             "root": root_pw,
             "smtp": smtp_pw,
         }
-        generated = {
-            "WEBADMIN_OWNER_PASSWORD": webadmin_gen,
-            "HUB_OWNER_PASSWORD": hub_owner_gen,
-            "MARIADB_HUB_PASSWORD": hub_db_gen,
-        }
         credentials_output = ask(
-            "Output .txt file for generated passwords and login details",
-            valid_credentials_output_path,
-            "/root/dc24h-credentials.txt",
+            "Optional .txt summary file for configured login details (Enter to skip)",
+            lambda value: not value or valid_credentials_output_path(value),
+            "",
         )
 
     version = run(node_dir + "/bin/node", "--version", capture_output=True, text=True).stdout
@@ -1176,7 +1141,8 @@ def install(config_path=None, reset_install=False):
           + (" (ADC CID enrolled)" if hub_owner_cid else " (no hub CID enrolled yet)"))
     db_target = f"socket {db_socket}" if db_socket else f"{db_host}:{db_port}"
     print(f"Hub database {database} ({db_target}), login {hub_user}, build jobs {jobs}.")
-    print(f"SMTP {smtp['SMTP_HOST']}:{smtp['SMTP_PORT']} ({smtp_mode}), credentials file {credentials_output}.")
+    print(f"SMTP {smtp['SMTP_HOST']}:{smtp['SMTP_PORT']} ({smtp_mode})"
+          + (f", summary file {credentials_output}." if credentials_output else "."))
     print("The installer builds the hub and npm packages, prepares MariaDB and records installed release/file metadata in SQL.")
     if interactive and not confirm("Proceed with installation"):
         print("Installation cancelled.")
@@ -1211,8 +1177,10 @@ def install(config_path=None, reset_install=False):
             record, db_host, db_port, db_socket, database, root_user, credentials["root"],
             reset_existing_db, import_existing_users, interactive=interactive,
         )
+        update_hub_db_password = bool(reset_install or reset_existing_db)
         bootstrap(record, web, database, hub_user, root_user, db_host, db_port, db_socket,
-                  webadmin_owner, admin_email, hub_owner, credentials, smtp, hub_owner_cid)
+                  webadmin_owner, admin_email, hub_owner, credentials, smtp, hub_owner_cid,
+                  update_hub_db_password=update_hub_db_password)
         if exported_users is not None:
             imported = db_operation(
                 "--import-users", db_host, db_port, db_socket, database, root_user, credentials["root"],
@@ -1231,11 +1199,12 @@ def install(config_path=None, reset_install=False):
                                    credentials["root"], manifest_entries)
         saved_creds = write_credentials_file(
             credentials_output, meta, web, hub, db_host, db_port, db_socket, database, hub_user,
-            webadmin_owner, admin_email, hub_owner, hub_owner_cid, credentials, generated, smtp,
-        )
+            webadmin_owner, admin_email, hub_owner, hub_owner_cid, credentials, smtp,
+        ) if credentials_output else None
     if backup_info is not None:
         print(f"Pre-install database backup preserved at {backup_info['path']}.")
-    print(f"Credentials saved to {saved_creds} (mode 0600, root:root).")
+    if saved_creds is not None:
+        print(f"Credentials summary saved to {saved_creds} (mode 0600, root:root).")
     print(f"Recorded {summary['release_name']} ({summary['files_recorded']} files, schema {summary['db_schema_version']}) in MariaDB.")
     print("Installation prepared. Review DNS, routing, SMTP and the service activation steps in doc/us/INSTALLATION.md.")
 
