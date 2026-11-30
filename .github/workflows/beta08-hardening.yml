@@ -52,18 +52,18 @@ jobs:
           cmake --build "$RUNNER_TEMP/beta08-tsan" \
             --target adc_tests network_tests adc_security_tests adc_sch_tests \
                      adc_rcm_tests adc_ctm_tests protocol_negotiation_tests \
-                     transfer_token_tests --parallel 2
+                     transfer_token_tests ci_junit_summary beta06_ci_provenance --parallel 2
       - name: Execute bounded TSAN regressions (incompatible runtime fails closed)
         run: |
           ctest --test-dir "$RUNNER_TEMP/beta08-tsan" --output-on-failure \
             --output-junit "$RUNNER_TEMP/beta08-tsan.xml" --timeout 60 \
             -R '^(adc\.(parser|security|sch|rcm|ctm)|network\.unit|transfers\.(protocol|tokens))$'
           mkdir -p "$RUNNER_TEMP/beta08-evidence"
-          python3 scripts/ci_junit_summary.py \
+          "$RUNNER_TEMP/beta08-tsan/ci_junit_summary" \
             --junit "$RUNNER_TEMP/beta08-tsan.xml" \
             --suite beta08-tsan --sha "$SOURCE_SHA" \
             --output "$RUNNER_TEMP/beta08-evidence/tsan-summary.json"
-          python3 scripts/beta06_ci_provenance.py \
+          "$RUNNER_TEMP/beta08-tsan/beta06_ci_provenance" \
             --summary "$RUNNER_TEMP/beta08-evidence/tsan-summary.json" \
             --sha "$SOURCE_SHA" --suite beta08-tsan --os-image '${{ matrix.os }}' \
             --output "$RUNNER_TEMP/beta08-evidence/tsan-provenance.json"

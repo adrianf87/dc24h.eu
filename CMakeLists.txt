@@ -338,6 +338,13 @@ add_executable(beta06_auth_gate scripts/beta06_auth_gate.cpp)
 target_compile_features(beta06_auth_gate PRIVATE cxx_std_20)
 set_target_properties(beta06_auth_gate PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(beta06_auth_gate PRIVATE -Wall -Wextra -Wpedantic)
+foreach(ci_tool IN ITEMS ci_junit_summary ci_timing_summary beta06_ci_provenance
+        beta07_codeql_sarif_gate stage1_perf_gate)
+    add_executable(${ci_tool} scripts/${ci_tool}.cpp)
+    target_compile_features(${ci_tool} PRIVATE cxx_std_20)
+    set_target_properties(${ci_tool} PROPERTIES CXX_EXTENSIONS OFF)
+    target_compile_options(${ci_tool} PRIVATE -Wall -Wextra -Wpedantic)
+endforeach()
 option(DC24H_REQUIRE_INTEGRATION_TESTS "Fail configuration if integration-test tools are unavailable" OFF)
 if(DC24H_REQUIRE_INTEGRATION_TESTS AND NOT BUILD_TESTING)
     message(FATAL_ERROR "DC24H_REQUIRE_INTEGRATION_TESTS requires BUILD_TESTING=ON")
@@ -363,11 +370,13 @@ if(BUILD_TESTING)
     # Native C++20 assertions check the real Stage II and CI-provenance validators.
     add_executable(native_validation_policy_tests tests/native_validation_policy_tests.cpp)
     target_compile_features(native_validation_policy_tests PRIVATE cxx_std_20)
-    # Native black-box tests exercise the real Python CI tools with synthetic fixtures.
+    # Native black-box tests exercise the C++ CI tools with synthetic fixtures.
     add_executable(native_ci_tool_tests tests/native_ci_tool_tests.cpp)
     target_compile_features(native_ci_tool_tests PRIVATE cxx_std_20)
+    add_dependencies(native_ci_tool_tests ci_junit_summary ci_timing_summary
+        beta07_codeql_sarif_gate stage1_perf_gate)
     add_test(NAME ci.junit.summary COMMAND native_ci_tool_tests
-        "${CMAKE_CURRENT_SOURCE_DIR}" junit)
+        "${CMAKE_CURRENT_SOURCE_DIR}" junit $<TARGET_FILE:ci_junit_summary>)
     set_tests_properties(ci.junit.summary PROPERTIES TIMEOUT 15)
     add_test(NAME beta.06.ci.provenance COMMAND native_validation_policy_tests
         "${CMAKE_CURRENT_SOURCE_DIR}" ci)
@@ -381,13 +390,13 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}" rotation_next)
     set_tests_properties(beta.06.token.rotation PROPERTIES TIMEOUT 15)
     add_test(NAME ci.timing.summary COMMAND native_ci_tool_tests
-        "${CMAKE_CURRENT_SOURCE_DIR}" timing)
+        "${CMAKE_CURRENT_SOURCE_DIR}" timing $<TARGET_FILE:ci_timing_summary>)
     set_tests_properties(ci.timing.summary PROPERTIES TIMEOUT 15)
     add_test(NAME beta.05.stage1.perf.gate COMMAND native_ci_tool_tests
-        "${CMAKE_CURRENT_SOURCE_DIR}" perf)
+        "${CMAKE_CURRENT_SOURCE_DIR}" perf $<TARGET_FILE:stage1_perf_gate>)
     set_tests_properties(beta.05.stage1.perf.gate PROPERTIES TIMEOUT 15)
     add_test(NAME beta.07.codeql.sarif.gate COMMAND native_ci_tool_tests
-        "${CMAKE_CURRENT_SOURCE_DIR}" codeql)
+        "${CMAKE_CURRENT_SOURCE_DIR}" codeql $<TARGET_FILE:beta07_codeql_sarif_gate>)
     set_tests_properties(beta.07.codeql.sarif.gate PROPERTIES TIMEOUT 15)
     add_test(NAME beta.05.stage4.endurance.gate COMMAND native_policy_extended_tests
         "${CMAKE_CURRENT_SOURCE_DIR}" endurance)
