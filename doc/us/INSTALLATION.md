@@ -6,8 +6,18 @@ Run the installer from a reviewed checkout on a fresh Debian or Ubuntu systemd h
 Follow the [migration and rollback guide](REBRAND_MIGRATION.md) for existing installations.
 
 ```sh
+# Interactive installation:
 sudo ./scripts/install_dc24h.py
+
+# Non-interactive installation from a private config file (recommended):
+sudo cp config/install-dc24h.conf.example /root/install-dc24h.conf
+sudo chmod 600 /root/install-dc24h.conf
+# Edit /root/install-dc24h.conf, then run:
+sudo ./scripts/install_dc24h.py --config /root/install-dc24h.conf
 ```
+
+- When using `--config`, every setting is loaded from the configuration file. Leaving `WEBADMIN_OWNER_PASSWORD`, `HUB_OWNER_PASSWORD` or `MARIADB_HUB_PASSWORD` empty or set to `auto` automatically generates distinct 32-character `[a-zA-Z0-9]` passwords and writes them to `CREDENTIALS_OUTPUT_FILE` (default `/root/dc24h-credentials.txt`, mode `0600`, `root:root`). Existing external passwords (`SMTP_PASSWORD`, and `MARIADB_ROOT_PASSWORD` when not using local socket auth) are never auto-generated.
+- SMTP defaults to direct **SSL/TLS on port `465`** (`SMTP_SSL=true`, `msmtp` `tls_starttls off`). Set `SMTP_SSL=false` and `SMTP_PORT=587` if your provider uses STARTTLS.
 
 - Prepare a verified Node.js 24 LTS distribution with npm. The default location is `/opt/node24-release`. See the [Stage IV operations guide](STAGE_IV_DEDICATED_SERVICE.md) for release verification.
 - Have a trusted TLS certificate and matching key for each selected domain. The same certificate files can serve both endpoints when they share a domain. Enter the server's local interface IPv4 when NAT forwards traffic from the public IPv4.

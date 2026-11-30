@@ -15,6 +15,7 @@ import re
 import secrets
 import socket
 import stat
+import string
 import subprocess
 import sys
 import tempfile
@@ -92,25 +93,66 @@ def confirm(label, default=False):
     return ask(label, lambda value: value.lower() in {"y", "n"}, "Y" if default else "N").lower() == "y"
 
 
-def password(label, minimum=0, repeat=False):
+GENERATED_PASSWORD_ALPHABET = string.ascii_lowercase + string.ascii_uppercase + string.digits
+GENERATED_PASSWORD_LENGTH = 32
+CONFIG_KEYS = {
+    "NODE_DIR", "BUILD_JOBS", "INSTALL_MISSING_PACKAGES",
+    "WEBADMIN_DOMAIN", "WEBADMIN_PUBLIC_IPV4", "WEBADMIN_BIND_IPV4", "WEBADMIN_PORT",
+    "WEBADMIN_TLS_FULLCHAIN", "WEBADMIN_TLS_PRIVATE_KEY",
+    "HUB_REUSE_WEBADMIN", "HUB_DOMAIN", "HUB_PUBLIC_IPV4", "HUB_BIND_IPV4", "HUB_PORT",
+    "HUB_TLS_FULLCHAIN", "HUB_TLS_PRIVATE_KEY",
+    "MARIADB_HOST", "MARIADB_PORT", "MARIADB_SOCKET", "MARIADB_DATABASE",
+    "MARIADB_RESET_EXISTING", "MARIADB_IMPORT_EXISTING_USERS",
+    "MARIADB_HUB_USER", "MARIADB_HUB_PASSWORD", "MARIADB_ROOT_USER", "MARIADB_ROOT_PASSWORD",
+    "WEBADMIN_OWNER_LOGIN", "WEBADMIN_OWNER_EMAIL", "WEBADMIN_OWNER_PASSWORD",
+    "HUB_OWNER_LOGIN", "HUB_OWNER_CID", "HUB_OWNER_PASSWORD",
+    "SMTP_HOST", "SMTP_PORT", "SMTP_SSL", "SMTP_STARTTLS", "SMTP_USERNAME", "SMTP_PASSWORD",
+    "CREDENTIALS_OUTPUT_FILE",
+}
+
+
+def validate_password_value(value, minimum=0):
+    printable = len(value.encode("utf-8")) <= 1024 and all(ord(ch) >= 32 and ord(ch) != 127 for ch in value)
+    if not printable:
+        return False
+    if minimum and (
+        len(value) < minimum or value != value.strip() or len(set(value)) < 8
+        or PLACEHOLDER_PASSWORD.fullmatch(value)
+    ):
+        return False
+    return True
+
+
+def generate_password(length=GENERATED_PASSWORD_LENGTH, exclude=()):
+    """Generate a cryptographically random alphanumeric [a-zA-Z0-9] password of exact length."""
+    excluded = set(exclude)
+    while True:
+        candidate = "".join(secrets.choice(GENERATED_PASSWORD_ALPHABET) for _ in range(length))
+        has_lower = any(ch.islower() for ch in candidate)
+        has_upper = any(ch.isupper() for ch in candidate)
+        has_digit = any(ch.isdigit() for ch in candidate)
+        if has_lower and has_upper and has_digit and validate_password_value(candidate, 15) and candidate not in excluded:
+            return candidate
+
+
+def password(label, minimum=0, repeat=False, allow_auto=False, exclude=()):
+    prompt = label + (" (Enter to auto-generate 32-char a-zA-Z0-9)" if allow_auto else "")
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)
         while True:
-            value = getpass.getpass(label + ": ")
-            printable = len(value.encode("utf-8")) <= 1024 and all(ord(ch) >= 32 and ord(ch) != 127 for ch in value)
-            if not printable or (minimum and (
-                len(value) < minimum or value != value.strip() or len(set(value)) < 8
-                or PLACEHOLDER_PASSWORD.fullmatch(value)
-            )):
+            value = getpass.getpass(prompt + ": ")
+            if allow_auto and not value:
+                return generate_password(GENERATED_PASSWORD_LENGTH, exclude=exclude), True
+            if not validate_password_value(value, minimum):
                 print(f"Use a single-line password with at least {minimum} characters. "
                       "New passwords need eight distinct characters and no surrounding whitespace.")
                 continue
             if not repeat or getpass.getpass("Confirm password: ") == value:
-                return value
+                return (value, False) if allow_auto else value
             print("Passwords differ. Try again.")
 
 
-def missing_packages():
+def missing_packages(auto_install=None):
     approved = []
     declined = []
     for group, packages in PACKAGE_GROUPS.items():
@@ -126,7 +168,11 @@ def missing_packages():
             print(f"Required packages for {group} are installed.")
             continue
         print(f"Missing packages for {group} ({', '.join(missing)})")
-        (approved if confirm("Install these packages") else declined).extend(missing)
+        if auto_install is None:
+            decision = confirm("Install these packages")
+        else:
+            decision = bool(auto_install)
+        (approved if decision else declined).extend(missing)
     if declined:
         raise InstallationError("Required packages were declined: " + ", ".join(declined))
     return approved
@@ -484,7 +530,7 @@ def backup_existing_database(db_host, db_port, db_socket, database, root_user, r
 
 
 def prepare_existing_database(record, db_host, db_port, db_socket, database, root_user, root_password,
-                              reset_existing_db, import_existing_users):
+                              reset_existing_db, import_existing_users, interactive=True):
     """If the target database already has data from another installation, back it up, optionally export users, and wipe it."""
     inspection = db_operation(
         "--inspect-db", db_host, db_port, db_socket, database, root_user, root_password,
@@ -500,6 +546,10 @@ def prepare_existing_database(record, db_host, db_port, db_socket, database, roo
           f"{inspection['view_count']} views, {inspection['routine_count']} routines, "
           f"{inspection['event_count']} events.")
     if not reset_existing_db:
+        if not interactive:
+            raise InstallationError(
+                f"Database '{database}' is not empty. Set MARIADB_RESET_EXISTING=true in the config file to back up and recreate it."
+            )
         if not confirm(f"Back up '{database}' to {BACKUP_DIR} and wipe all existing objects before recreating tables"):
             raise InstallationError(f"Database '{database}' is not empty; installation cancelled without modifying data.")
         if inspection["has_dc24h_accounts"] and inspection["non_owner_accounts"] > 0:
@@ -597,94 +647,409 @@ require_tls = on
     run("systemctl", "daemon-reload")
 
 
-def install():
-    if os.geteuid() != 0 or not sys.stdin.isatty():
-        raise InstallationError("Run the installer as root from an interactive terminal.")
+def default_node_dir():
+    for candidate in ("/opt/node24-release", "/usr"):
+        node_bin = Path(candidate) / "bin/node"
+        npm_bin = Path(candidate) / "bin/npm"
+        if node_bin.is_file() and npm_bin.is_file():
+            probe = subprocess.run([str(node_bin), "--version"], env=COMMAND_ENV, capture_output=True, text=True)
+            if probe.returncode == 0 and probe.stdout.startswith("v24."):
+                return candidate
+    return "/opt/node24-release"
+
+
+def parse_bool(value, key):
+    low = value.strip().lower()
+    if low in {"true", "1", "yes", "y", "on"}:
+        return True
+    if low in {"false", "0", "no", "n", "off"}:
+        return False
+    raise InstallationError(f"Invalid boolean value for {key}: {value!r}")
+
+
+def valid_credentials_output_path(value):
+    return (
+        bool(re.fullmatch(r"/[a-zA-Z0-9._/-]+\.txt", value))
+        and ".." not in Path(value).parts
+    )
+
+
+def parse_config_file(config_path):
+    """Read a KEY=value installer configuration file safely without following symlinks."""
+    path = Path(config_path)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as error:
+        raise InstallationError(f"Cannot open installer config file {path}: {error.strerror}") from None
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 65536:
+            raise InstallationError(f"Installer config file must be a regular file under 64 KiB: {path}")
+        if info.st_uid != os.geteuid():
+            raise InstallationError(f"Installer config file must be owned by the invoking user (root): {path}")
+        if stat.S_IMODE(info.st_mode) & 0o077:
+            os.fchmod(stream.fileno(), 0o600)
+        text = stream.read(65536).decode("utf-8")
+    values = {}
+    for line_no, raw_line in enumerate(text.splitlines(), 1):
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" not in raw_line:
+            raise InstallationError(f"Malformed line {line_no} in {path}")
+        key, val = raw_line.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if key not in CONFIG_KEYS:
+            raise InstallationError(f"Unknown configuration key {key!r} at line {line_no} in {path}")
+        if key in values:
+            raise InstallationError(f"Duplicate configuration key {key!r} at line {line_no} in {path}")
+        values[key] = val
+    return values
+
+
+def load_install_settings_from_config(config_path, detected_cpus):
+    """Validate all installation settings from a config file and auto-generate 32-char passwords where requested."""
+    cfg = parse_config_file(config_path)
+
+    def req(key, validator, default=None):
+        val = cfg.get(key, "")
+        if not val and default is not None:
+            val = default
+        if not validator(val):
+            raise InstallationError(f"Invalid configuration value for {key}")
+        return val
+
+    auto_install_packages = parse_bool(cfg.get("INSTALL_MISSING_PACKAGES", "true"), "INSTALL_MISSING_PACKAGES")
+    node_dir = req("NODE_DIR", lambda v: v.startswith("/") and (Path(v) / "bin/node").is_file()
+                   and (Path(v) / "bin/npm").is_file(), default_node_dir())
+    node_dir = str(Path(node_dir).resolve())
+    jobs_raw = cfg.get("BUILD_JOBS", "auto") or "auto"
+    jobs = detected_cpus if jobs_raw.lower() == "auto" else jobs_raw
+    if not re.fullmatch(r"[1-9][0-9]{0,8}", jobs):
+        raise InstallationError("Invalid configuration value for BUILD_JOBS")
+
+    web_domain = req("WEBADMIN_DOMAIN", dns_name).lower()
+    web_pub = req("WEBADMIN_PUBLIC_IPV4", ipv4)
+    web_bind = req("WEBADMIN_BIND_IPV4", ipv4, web_pub)
+    web_port = req("WEBADMIN_PORT", lambda v: port(v) and v not in {"3306", "4278"}, "7178")
+    cert_dir = f"/etc/letsencrypt/live/{web_domain}"
+    web_chain = req("WEBADMIN_TLS_FULLCHAIN", tls_path, f"{cert_dir}/fullchain.pem")
+    web_key = req("WEBADMIN_TLS_PRIVATE_KEY", tls_path, f"{cert_dir}/privkey.pem")
+    web = Endpoint(web_domain, web_pub, web_bind, web_port, web_chain, web_key)
+
+    reuse = parse_bool(cfg.get("HUB_REUSE_WEBADMIN", "true"), "HUB_REUSE_WEBADMIN")
+    if reuse:
+        hub_domain, hub_pub, hub_chain, hub_key = web.domain, web.public_ipv4, web.fullchain, web.private_key
+    else:
+        hub_domain = req("HUB_DOMAIN", dns_name).lower()
+        hub_pub = req("HUB_PUBLIC_IPV4", ipv4)
+        hub_cert_dir = f"/etc/letsencrypt/live/{hub_domain}"
+        hub_chain = req("HUB_TLS_FULLCHAIN", tls_path, f"{hub_cert_dir}/fullchain.pem")
+        hub_key = req("HUB_TLS_PRIVATE_KEY", tls_path, f"{hub_cert_dir}/privkey.pem")
+    hub_bind = req("HUB_BIND_IPV4", ipv4, web.bind_ipv4 if reuse else hub_pub)
+    hub_port = req("HUB_PORT", lambda v: port(v) and v not in {"3306", "4278"}, "1512")
+    hub = Endpoint(hub_domain, hub_pub, hub_bind, hub_port, hub_chain, hub_key)
+
+    db_host = req("MARIADB_HOST", lambda v: re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", v) is not None, "127.0.0.1")
+    db_port = req("MARIADB_PORT", port, "3306")
+    local_db = db_host in {"127.0.0.1", "localhost"}
+    raw_socket = cfg.get("MARIADB_SOCKET", "/run/mysqld/mysqld.sock" if local_db else "none")
+    if raw_socket == "" or raw_socket.lower() == "none":
+        db_socket = ""
+    elif re.fullmatch(r"/run/(?:[a-z0-9_-]+/)+[a-z0-9_.-]+\.sock", raw_socket):
+        db_socket = raw_socket
+    else:
+        raise InstallationError("Invalid configuration value for MARIADB_SOCKET")
+
+    database = req("MARIADB_DATABASE", lambda v: SQL_IDENTIFIER.fullmatch(v) is not None and v not in RESERVED_DATABASES, "dc24h")
+    reset_existing_db = parse_bool(cfg.get("MARIADB_RESET_EXISTING", "false"), "MARIADB_RESET_EXISTING")
+    import_existing_users = parse_bool(cfg.get("MARIADB_IMPORT_EXISTING_USERS", "true"), "MARIADB_IMPORT_EXISTING_USERS") if reset_existing_db else False
+    hub_user = req("MARIADB_HUB_USER", lambda v: SQL_IDENTIFIER.fullmatch(v) is not None and v not in RESERVED_USERS, "dc24h_hub")
+    root_user = req("MARIADB_ROOT_USER", lambda v: SQL_IDENTIFIER.fullmatch(v) is not None and v != hub_user, "root")
+    root_password = cfg.get("MARIADB_ROOT_PASSWORD", "")
+    if root_password and not validate_password_value(root_password, 0):
+        raise InstallationError("Invalid configuration value for MARIADB_ROOT_PASSWORD")
+
+    webadmin_owner = req("WEBADMIN_OWNER_LOGIN", lambda v: ACCOUNT_LOGIN.fullmatch(v) is not None and v.lower() != "guest")
+    admin_email = req("WEBADMIN_OWNER_EMAIL", lambda v: len(v) <= 254 and ".." not in v and MAILBOX.fullmatch(v) is not None, "admin@dc24h.eu").lower()
+    hub_owner = req("HUB_OWNER_LOGIN", lambda v: ACCOUNT_LOGIN.fullmatch(v) is not None and v.lower() != "guest" and v.lower() != webadmin_owner.lower())
+    hub_owner_cid = cfg.get("HUB_OWNER_CID", "")
+    if hub_owner_cid and not ADC_CID.fullmatch(hub_owner_cid):
+        raise InstallationError("Invalid configuration value for HUB_OWNER_CID")
+
+    smtp_host = req("SMTP_HOST", lambda v: re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", v) is not None)
+    smtp_port = req("SMTP_PORT", port, "465")
+    smtp_username = req("SMTP_USERNAME", lambda v: re.fullmatch(r"[a-zA-Z0-9@._+%-]{1,254}", v) is not None, "admin@dc24h.eu")
+    if "SMTP_SSL" in cfg:
+        smtp_ssl = parse_bool(cfg["SMTP_SSL"], "SMTP_SSL")
+        smtp_starttls = "false" if smtp_ssl else "true"
+    elif "SMTP_STARTTLS" in cfg:
+        smtp_starttls = "true" if parse_bool(cfg["SMTP_STARTTLS"], "SMTP_STARTTLS") else "false"
+    else:
+        smtp_starttls = "false"
+    smtp_password = cfg.get("SMTP_PASSWORD", "")
+    if not validate_password_value(smtp_password, 12):
+        raise InstallationError("Invalid configuration value for SMTP_PASSWORD (must be an existing SMTP password, min 12 chars)")
+
+    generated = {}
+    used_secrets = {smtp_password}
+
+    def resolve_password(key, minimum):
+        raw = cfg.get(key, "")
+        if not raw or raw.lower() == "auto":
+            value = generate_password(GENERATED_PASSWORD_LENGTH, exclude=used_secrets)
+            used_secrets.add(value)
+            generated[key] = True
+            return value
+        if not validate_password_value(raw, minimum):
+            raise InstallationError(f"Invalid configuration value for {key}")
+        used_secrets.add(raw)
+        generated[key] = False
+        return raw
+
+    webadmin_owner_pw = resolve_password("WEBADMIN_OWNER_PASSWORD", 15)
+    hub_owner_pw = resolve_password("HUB_OWNER_PASSWORD", 15)
+    hub_db_pw = resolve_password("MARIADB_HUB_PASSWORD", 20)
+
+    credentials_output = req("CREDENTIALS_OUTPUT_FILE", valid_credentials_output_path, "/root/dc24h-credentials.txt")
+    return {
+        "auto_install_packages": auto_install_packages,
+        "node_dir": node_dir,
+        "jobs": jobs,
+        "web": web,
+        "hub": hub,
+        "db_host": db_host,
+        "db_port": db_port,
+        "local_db": local_db,
+        "db_socket": db_socket,
+        "database": database,
+        "reset_existing_db": reset_existing_db,
+        "import_existing_users": import_existing_users,
+        "hub_user": hub_user,
+        "root_user": root_user,
+        "webadmin_owner": webadmin_owner,
+        "admin_email": admin_email,
+        "hub_owner": hub_owner,
+        "hub_owner_cid": hub_owner_cid,
+        "smtp": {
+            "SMTP_HOST": smtp_host,
+            "SMTP_PORT": smtp_port,
+            "SMTP_USERNAME": smtp_username,
+            "SMTP_STARTTLS": smtp_starttls,
+        },
+        "credentials": {
+            "webadmin_owner": webadmin_owner_pw,
+            "hub_owner": hub_owner_pw,
+            "hub_db": hub_db_pw,
+            "root": root_password,
+            "smtp": smtp_password,
+        },
+        "generated": generated,
+        "credentials_output": credentials_output,
+    }
+
+
+def write_credentials_file(output_path, meta, web, hub, db_host, db_port, db_socket, database, hub_user,
+                           webadmin_owner, admin_email, hub_owner, hub_owner_cid, credentials, generated, smtp):
+    """Atomically write generated passwords and account details to a root-only 0600 .txt file."""
+    target = Path(output_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    origin = "https://" + web.domain + (":" + web.port if web.port != "443" else "")
+    db_target = f"socket {db_socket}" if db_socket else f"{db_host}:{db_port}"
+    smtp_mode = "SSL/TLS (direct)" if smtp["SMTP_STARTTLS"] == "false" else "STARTTLS"
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+    def tag(key):
+        return "auto-generated (32 chars a-zA-Z0-9)" if generated.get(key) else "configured"
+
+    lines = [
+        f"dc24h.eu Installation Credentials - {meta['release_name']}",
+        f"Generated: {stamp}",
+        f"Hub version: {meta['hub_version']} | WebAdmin version: {meta['webadmin_version']} | DB schema: {meta['db_schema_version']}",
+        "",
+        "[WebAdmin Owner]",
+        f"URL:      {origin}",
+        f"Login:    {webadmin_owner}",
+        f"Email:    {admin_email}",
+        f"Password: {credentials['webadmin_owner']}  ({tag('WEBADMIN_OWNER_PASSWORD')})",
+        "",
+        "[ADCS Hub Owner]",
+        f"Address:  adcs://{hub.domain}:{hub.port}",
+        f"Login:    {hub_owner}",
+        f"CID:      {hub_owner_cid or '(not enrolled yet)'}",
+        f"Password: {credentials['hub_owner']}  ({tag('HUB_OWNER_PASSWORD')})",
+        "",
+        "[Hub MariaDB Account]",
+        f"Target:   {db_target}",
+        f"Database: {database}",
+        f"Login:    {hub_user}",
+        f"Password: {credentials['hub_db']}  ({tag('MARIADB_HUB_PASSWORD')})",
+        "",
+        "[SMTP]",
+        f"Server:   {smtp['SMTP_HOST']}:{smtp['SMTP_PORT']} ({smtp_mode})",
+        f"Login:    {smtp['SMTP_USERNAME']}",
+        "",
+        "Keep this file private (mode 0600, root:root) and move it to a secure password manager.",
+    ]
+    data = ("\n".join(lines) + "\n").encode("utf-8")
+    fd, temporary = tempfile.mkstemp(dir=target.parent, prefix=".dc24h-creds-")
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            os.fchown(stream.fileno(), 0, 0)
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, target)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+        raise
+    return str(target)
+
+
+def install(config_path=None):
+    interactive = config_path is None
+    if os.geteuid() != 0 or (interactive and not sys.stdin.isatty()):
+        raise InstallationError("Run the installer as root from an interactive terminal (or pass --config FILE).")
     if platform_id() not in {"debian", "ubuntu"}:
         raise InstallationError("The installer requires Debian or Ubuntu with systemd.")
     os.umask(0o077)
 
-    packages = missing_packages()
-    node_dir = ask("Verified Node.js 24 LTS installation directory", lambda value:
-                   value.startswith("/") and (Path(value) / "bin/node").is_file()
-                   and (Path(value) / "bin/npm").is_file(), "/opt/node24-release")
-    node_dir = str(Path(node_dir).resolve())
+    detected = run("nproc", capture_output=True, text=True).stdout.strip()
+    meta = release_metadata()
+    print(f"Installing {meta['release_name']} (hub {meta['hub_version']}, WebAdmin {meta['webadmin_version']}).")
+
+    if config_path is not None:
+        settings = load_install_settings_from_config(config_path, detected)
+        packages = missing_packages(auto_install=settings["auto_install_packages"])
+        node_dir = settings["node_dir"]
+        jobs = settings["jobs"]
+        web = settings["web"]
+        hub = settings["hub"]
+        db_host = settings["db_host"]
+        db_port = settings["db_port"]
+        local_db = settings["local_db"]
+        db_socket = settings["db_socket"]
+        database = settings["database"]
+        reset_existing_db = settings["reset_existing_db"]
+        import_existing_users = settings["import_existing_users"]
+        hub_user = settings["hub_user"]
+        root_user = settings["root_user"]
+        webadmin_owner = settings["webadmin_owner"]
+        admin_email = settings["admin_email"]
+        hub_owner = settings["hub_owner"]
+        hub_owner_cid = settings["hub_owner_cid"]
+        smtp = settings["smtp"]
+        credentials = settings["credentials"]
+        generated = settings["generated"]
+        credentials_output = settings["credentials_output"]
+    else:
+        packages = missing_packages()
+        node_dir = ask("Verified Node.js 24 LTS installation directory", lambda value:
+                       value.startswith("/") and (Path(value) / "bin/node").is_file()
+                       and (Path(value) / "bin/npm").is_file(), default_node_dir())
+        node_dir = str(Path(node_dir).resolve())
+        jobs = ask("Parallel CMake build jobs (positive integer, detected CPUs shown)", lambda value:
+                   bool(re.fullmatch(r"[1-9][0-9]{0,8}", value)), detected)
+        web = endpoint("WebAdmin", "7178")
+        reuse = confirm("Use the WebAdmin domain and public IPv4 for the hub", default=True)
+        hub = endpoint("ADCS hub", "1512", web if reuse else None)
+        db_host = ask("MariaDB host (127.0.0.1 for local or hostname/IPv4 for existing server)", lambda value:
+                      re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", value) is not None, "127.0.0.1")
+        db_port = ask("MariaDB TCP port", port, "3306")
+        local_db = db_host in {"127.0.0.1", "localhost"}
+        if local_db:
+            socket_answer = ask(
+                "MariaDB Unix socket (or 'none' to connect via TCP host:port)",
+                lambda value: value.lower() == "none"
+                or re.fullmatch(r"/run/(?:[a-z0-9_-]+/)+[a-z0-9_.-]+\.sock", value) is not None,
+                "/run/mysqld/mysqld.sock",
+            )
+            db_socket = "" if socket_answer.lower() == "none" else socket_answer
+        else:
+            db_socket = ""
+        database = ask("Hub MariaDB database name (new or already created; lowercase letters, digits and underscores)",
+                       lambda value: SQL_IDENTIFIER.fullmatch(value) and value not in RESERVED_DATABASES, "dc24h")
+        reset_existing_db = confirm(
+            f"If database '{database}' already exists with data, back it up, clear it completely and recreate all tables",
+            default=False,
+        )
+        import_existing_users = confirm(
+            "If existing dc24h users are found in that database, import them (accounts, passwords, emails, identities, bans) into the new tables",
+            default=True,
+        ) if reset_existing_db else False
+        hub_user = ask("Hub MariaDB login (new or already created)", lambda value:
+                       SQL_IDENTIFIER.fullmatch(value) and value not in RESERVED_USERS, "dc24h_hub")
+        root_user = ask("MariaDB administrator login", lambda value:
+                        SQL_IDENTIFIER.fullmatch(value) and value != hub_user, "root")
+        webadmin_owner = ask("WebAdmin Owner login (1-64 characters: letters, digits, _, ., -)", lambda value:
+                             ACCOUNT_LOGIN.fullmatch(value) is not None and value.lower() != "guest")
+        admin_email = ask(f"WebAdmin Owner ({webadmin_owner}) email for login codes", lambda value:
+                          len(value) <= 254 and ".." not in value and MAILBOX.fullmatch(value), "admin@dc24h.eu").lower()
+        hub_owner = ask("Hub Owner login (first hub account, distinct from WebAdmin Owner)", lambda value:
+                        ACCOUNT_LOGIN.fullmatch(value) is not None and value.lower() != "guest"
+                        and value.lower() != webadmin_owner.lower())
+        hub_owner_cid = ask(
+            f"ADC client CID for Hub Owner {hub_owner} (39 characters ending in A/I/Q/Y, Enter to enroll later)",
+            lambda value: not value or ADC_CID.fullmatch(value) is not None)
+        smtp_ssl = confirm("Use direct SMTP SSL/TLS on port 465 (N for STARTTLS)", default=True)
+        smtp = {
+            "SMTP_HOST": ask(f"SMTP server for WebAdmin Owner ({webadmin_owner}) email codes", lambda value:
+                             re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", value) is not None),
+            "SMTP_PORT": ask("SMTP port", port, "465" if smtp_ssl else "587"),
+            "SMTP_USERNAME": ask("SMTP login", lambda value:
+                                 re.fullmatch(r"[a-zA-Z0-9@._+%-]{1,254}", value) is not None, "admin@dc24h.eu"),
+            "SMTP_STARTTLS": "false" if smtp_ssl else "true",
+        }
+        smtp_pw = password("Existing SMTP password", 12)
+        root_pw = password("MariaDB administrator password (Enter for local socket authentication)")
+        used = {smtp_pw}
+        webadmin_pw, webadmin_gen = password(
+            f"Initial WebAdmin Owner ({webadmin_owner}) password", 15, repeat=True, allow_auto=True, exclude=used)
+        used.add(webadmin_pw)
+        hub_owner_pw, hub_owner_gen = password(
+            f"Initial Hub Owner ({hub_owner}) password", 15, repeat=True, allow_auto=True, exclude=used)
+        used.add(hub_owner_pw)
+        hub_db_pw, hub_db_gen = password(
+            "Hub MariaDB password", 20, repeat=True, allow_auto=True, exclude=used)
+        credentials = {
+            "webadmin_owner": webadmin_pw,
+            "hub_owner": hub_owner_pw,
+            "hub_db": hub_db_pw,
+            "root": root_pw,
+            "smtp": smtp_pw,
+        }
+        generated = {
+            "WEBADMIN_OWNER_PASSWORD": webadmin_gen,
+            "HUB_OWNER_PASSWORD": hub_owner_gen,
+            "MARIADB_HUB_PASSWORD": hub_db_gen,
+        }
+        credentials_output = ask(
+            "Output .txt file for generated passwords and login details",
+            valid_credentials_output_path,
+            "/root/dc24h-credentials.txt",
+        )
+
     version = run(node_dir + "/bin/node", "--version", capture_output=True, text=True).stdout
     if not version.startswith("v24."):
         raise InstallationError("Node.js 24 LTS with npm is required.")
-    detected = run("nproc", capture_output=True, text=True).stdout.strip()
-    jobs = ask("Parallel CMake build jobs (positive integer, detected CPUs shown)", lambda value:
-               bool(re.fullmatch(r"[1-9][0-9]{0,8}", value)), detected)
-
-    meta = release_metadata()
-    print(f"Installing {meta['release_name']} (hub {meta['hub_version']}, WebAdmin {meta['webadmin_version']}).")
-    web = endpoint("WebAdmin", "7178")
-    reuse = confirm("Use the WebAdmin domain and public IPv4 for the hub", default=True)
-    hub = endpoint("ADCS hub", "1512", web if reuse else None)
-    db_host = ask("MariaDB host (127.0.0.1 for local or hostname/IPv4 for existing server)", lambda value:
-                  re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", value) is not None, "127.0.0.1")
-    db_port = ask("MariaDB TCP port", port, "3306")
-    local_db = db_host in {"127.0.0.1", "localhost"}
-    if local_db:
-        socket_answer = ask(
-            "MariaDB Unix socket (or 'none' to connect via TCP host:port)",
-            lambda value: value.lower() == "none"
-            or re.fullmatch(r"/run/(?:[a-z0-9_-]+/)+[a-z0-9_.-]+\.sock", value) is not None,
-            "/run/mysqld/mysqld.sock",
-        )
-        db_socket = "" if socket_answer.lower() == "none" else socket_answer
-    else:
-        db_socket = ""
-    database = ask("Hub MariaDB database name (new or already created; lowercase letters, digits and underscores)",
-                   lambda value: SQL_IDENTIFIER.fullmatch(value) and value not in RESERVED_DATABASES, "dc24h")
-    reset_existing_db = confirm(
-        f"If database '{database}' already exists with data, back it up, clear it completely and recreate all tables",
-        default=False,
-    )
-    import_existing_users = confirm(
-        "If existing dc24h users are found in that database, import them (accounts, passwords, emails, identities, bans) into the new tables",
-        default=True,
-    ) if reset_existing_db else False
-    hub_user = ask("Hub MariaDB login (new or already created)", lambda value:
-                   SQL_IDENTIFIER.fullmatch(value) and value not in RESERVED_USERS, "dc24h_hub")
-    root_user = ask("MariaDB administrator login", lambda value:
-                    SQL_IDENTIFIER.fullmatch(value) and value != hub_user, "root")
-    webadmin_owner = ask("WebAdmin Owner login (1-64 characters: letters, digits, _, ., -)", lambda value:
-                         ACCOUNT_LOGIN.fullmatch(value) is not None and value.lower() != "guest")
-    admin_email = ask(f"WebAdmin Owner ({webadmin_owner}) email for login codes", lambda value:
-                      len(value) <= 254 and ".." not in value and MAILBOX.fullmatch(value), "admin@dc24h.eu").lower()
-    hub_owner = ask("Hub Owner login (first hub account, distinct from WebAdmin Owner)", lambda value:
-                    ACCOUNT_LOGIN.fullmatch(value) is not None and value.lower() != "guest"
-                    and value.lower() != webadmin_owner.lower())
-    hub_owner_cid = ask(
-        f"ADC client CID for Hub Owner {hub_owner} (39 characters ending in A/I/Q/Y, Enter to enroll later)",
-        lambda value: not value or ADC_CID.fullmatch(value) is not None)
-    smtp = {
-        "SMTP_HOST": ask(f"SMTP server for WebAdmin Owner ({webadmin_owner}) email codes", lambda value:
-                         re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", value) is not None),
-        "SMTP_PORT": ask("SMTP port", port, "587"),
-        "SMTP_USERNAME": ask("SMTP login", lambda value:
-                             re.fullmatch(r"[a-zA-Z0-9@._+%-]{1,254}", value) is not None, "admin@dc24h.eu"),
-        "SMTP_STARTTLS": "true" if confirm("Use SMTP STARTTLS", default=True) else "false",
-    }
-    credentials = {
-        "webadmin_owner": password(f"Initial WebAdmin Owner ({webadmin_owner}) password", 15, repeat=True),
-        "hub_owner": password(f"Initial Hub Owner ({hub_owner}) password", 15, repeat=True),
-        "hub_db": password("Hub MariaDB password", 20, repeat=True),
-        "root": password("MariaDB administrator password (Enter for local socket authentication)"),
-        "smtp": password("SMTP password", 12),
-    }
     if len({credentials["webadmin_owner"], credentials["hub_owner"], credentials["hub_db"], credentials["smtp"]}) != 4:
         raise InstallationError("Use distinct WebAdmin Owner, Hub Owner, hub database and SMTP passwords.")
     origin = "https://" + web.domain + (":" + web.port if web.port != "443" else "")
+    smtp_mode = "SSL/TLS" if smtp["SMTP_STARTTLS"] == "false" else "STARTTLS"
     print(f"Release {meta['release_name']} (DB schema version: {meta['db_schema_version']})")
     print(f"WebAdmin {origin} ({web.public_ipv4}, bind {web.bind_ipv4}), Owner login {webadmin_owner}")
     print(f"ADCS hub adcs://{hub.domain}:{hub.port} ({hub.public_ipv4}, bind {hub.bind_ipv4}), Owner login {hub_owner}"
           + (" (ADC CID enrolled)" if hub_owner_cid else " (no hub CID enrolled yet)"))
     db_target = f"socket {db_socket}" if db_socket else f"{db_host}:{db_port}"
     print(f"Hub database {database} ({db_target}), login {hub_user}, build jobs {jobs}.")
+    print(f"SMTP {smtp['SMTP_HOST']}:{smtp['SMTP_PORT']} ({smtp_mode}), credentials file {credentials_output}.")
     print("The installer builds the hub and npm packages, prepares MariaDB and records installed release/file metadata in SQL.")
-    if not confirm("Proceed with installation"):
+    if interactive and not confirm("Proceed with installation"):
         print("Installation cancelled.")
         return
 
@@ -715,7 +1080,7 @@ def install():
         prepare_hub_state(record, credentials["hub_db"])
         backup_info, exported_users = prepare_existing_database(
             record, db_host, db_port, db_socket, database, root_user, credentials["root"],
-            reset_existing_db, import_existing_users,
+            reset_existing_db, import_existing_users, interactive=interactive,
         )
         bootstrap(record, web, database, hub_user, root_user, db_host, db_port, db_socket,
                   webadmin_owner, admin_email, hub_owner, credentials, smtp, hub_owner_cid)
@@ -735,8 +1100,13 @@ def install():
         install_hub(hub, database, hub_user, db_host, db_port, db_socket)
         summary = record_inventory(record, db_host, db_port, db_socket, database, root_user,
                                    credentials["root"], manifest_entries)
+        saved_creds = write_credentials_file(
+            credentials_output, meta, web, hub, db_host, db_port, db_socket, database, hub_user,
+            webadmin_owner, admin_email, hub_owner, hub_owner_cid, credentials, generated, smtp,
+        )
     if backup_info is not None:
         print(f"Pre-install database backup preserved at {backup_info['path']}.")
+    print(f"Credentials saved to {saved_creds} (mode 0600, root:root).")
     print(f"Recorded {summary['release_name']} ({summary['files_recorded']} files, schema {summary['db_schema_version']}) in MariaDB.")
     print("Installation prepared. Review DNS, routing, SMTP and the service activation steps in doc/us/INSTALLATION.md.")
 
@@ -748,9 +1118,14 @@ def platform_id():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.parse_args()
+    parser.add_argument(
+        "--config",
+        metavar="FILE",
+        help="Install non-interactively using a KEY=value config file (see config/install-dc24h.conf.example).",
+    )
+    args = parser.parse_args()
     try:
-        install()
+        install(config_path=args.config)
     except (EOFError, KeyboardInterrupt, getpass.GetPassWarning):
         print("\nInstallation interrupted.", file=sys.stderr)
         return 1
