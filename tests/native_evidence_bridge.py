@@ -21,6 +21,23 @@ GATES = {
 def evaluate(root, name, payload):
     root = Path(root).resolve()
     number = GATES[name]
+    prebuilt = os.environ.get("DC24H_NATIVE_EVIDENCE_DIR")
+    if prebuilt:
+        target = Path(prebuilt) / f"native_evidence_gate_{number}"
+        if not target.is_file() or not os.access(target, os.X_OK):
+            raise RuntimeError(f"Missing prebuilt native fixture evaluator: {name} ({number})")
+    else:
+        # Local standalone tests may still compile on demand. CTest and hosted
+        # fuzz jobs always supply the prebuilt path to avoid runtime contention.
+        target = _compile_standalone(root, name, number)
+    completed = subprocess.run([str(target)], input=json.dumps(payload).encode(),
+                               capture_output=True, timeout=20)
+    if completed.returncode:
+        raise ValueError(completed.stderr.decode("utf8", errors="replace")[:300])
+    return json.loads(completed.stdout)
+
+
+def _compile_standalone(root, name, number):
     wrapper = root / "tests/native_evidence_evaluate.cpp"
     source = next((root / "scripts").glob({
         "npm": "beta07_npm_audit_gate.cpp", "fuzz": "beta09_fuzz_envelope.cpp",
@@ -44,16 +61,18 @@ def evaluate(root, name, payload):
         if not target.is_file():
             temp = build / f"{target.name}-{os.getpid()}.new"
             try:
-                subprocess.run(["g++", "-std=c++20", "-O0", "-Wall", "-Wextra", "-Werror",
-                                "-pedantic", f"-DCI_EVIDENCE_GATE={number}",
-                                str(wrapper), *(["-lssl"] if name == "pilot" else []),
-                                "-lcrypto", "-o", str(temp)],
-                               cwd=root, check=True, capture_output=True, timeout=120)
+                compile_result = subprocess.run(
+                    ["g++", "-std=c++20", "-O0", "-Wall", "-Wextra", "-Werror",
+                     "-pedantic", f"-DCI_EVIDENCE_GATE={number}",
+                     str(wrapper), *(["-lssl"] if name == "pilot" else []),
+                     "-lcrypto", "-o", str(temp)],
+                    cwd=root, capture_output=True, timeout=120)
+                if compile_result.returncode:
+                    details = compile_result.stderr.decode("utf8", errors="replace")[-2000:]
+                    raise RuntimeError(
+                        f"Native fixture {name} compilation failed "
+                        f"(exit {compile_result.returncode}): {details}")
                 os.replace(temp, target)
             finally:
                 temp.unlink(missing_ok=True)
-    completed = subprocess.run([str(target)], input=json.dumps(payload).encode(),
-                               capture_output=True, timeout=20)
-    if completed.returncode:
-        raise ValueError(completed.stderr.decode("utf8", errors="replace")[:300])
-    return json.loads(completed.stdout)
+    return target

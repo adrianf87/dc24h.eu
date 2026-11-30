@@ -388,6 +388,41 @@ if(BUILD_TESTING)
     # Python orchestrates fixture inputs for both native and remaining Python gates.
     add_executable(native_policy_extended_tests tests/native_policy_extended_tests.cpp)
     target_compile_features(native_policy_extended_tests PRIVATE cxx_std_20)
+    add_test(NAME ci.native.evidence.prebuilt COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_evidence_bridge_prebuilt_tests.py")
+    set_tests_properties(ci.native.evidence.prebuilt PROPERTIES TIMEOUT 15)
+    # Compile synthetic policy evaluators once as build targets. Compiling them
+    # lazily inside parallel CTest processes serialized every fixture behind a
+    # file lock and exhausted the short per-test timeouts on hosted Ubuntu.
+    set(dc24h_previous_evidence_gate "")
+    foreach(dc24h_evidence_number RANGE 1 20)
+        set(dc24h_evidence_target native_evidence_gate_${dc24h_evidence_number})
+        add_executable(${dc24h_evidence_target} tests/native_evidence_evaluate.cpp)
+        target_compile_features(${dc24h_evidence_target} PRIVATE cxx_std_20)
+        target_compile_definitions(${dc24h_evidence_target} PRIVATE
+            CI_EVIDENCE_GATE=${dc24h_evidence_number})
+        target_compile_options(${dc24h_evidence_target} PRIVATE
+            -O0 -Wall -Wextra -Werror -Wpedantic)
+        if(dc24h_evidence_number EQUAL 18)
+            target_link_libraries(${dc24h_evidence_target} PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+        else()
+            target_link_libraries(${dc24h_evidence_target} PRIVATE OpenSSL::Crypto)
+        endif()
+        # The previous Python fixture compiler did not inherit hub sanitizers.
+        if(NOT DC24H_SANITIZER STREQUAL "")
+            target_compile_options(${dc24h_evidence_target} PRIVATE -fno-sanitize=all)
+            target_link_options(${dc24h_evidence_target} PRIVATE -fno-sanitize=all)
+        endif()
+        set_target_properties(${dc24h_evidence_target} PROPERTIES
+            CXX_EXTENSIONS OFF
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native-evidence-gates")
+        # One heavy nlohmann/OpenSSL translation unit at a time, even during
+        # a parallel main build, to keep GitHub's small runners within memory.
+        if(dc24h_previous_evidence_gate)
+            add_dependencies(${dc24h_evidence_target} ${dc24h_previous_evidence_gate})
+        endif()
+        set(dc24h_previous_evidence_gate ${dc24h_evidence_target})
+    endforeach()
     # Native C++20 assertions check the real Stage II and CI-provenance validators.
     add_executable(native_validation_policy_tests tests/native_validation_policy_tests.cpp)
     target_compile_features(native_validation_policy_tests PRIVATE cxx_std_20)
@@ -1701,6 +1736,13 @@ if(BUILD_TESTING)
     else()
         set(dc24h_sanitizer_runtime "")
     endif()
+    # Every CTest process receives the prebuilt fixture directory. Missing
+    # evaluators are failures, never an invitation to compile during testing.
+    get_property(dc24h_all_tests DIRECTORY PROPERTY TESTS)
+    foreach(dc24h_registered_test IN LISTS dc24h_all_tests)
+        set_property(TEST ${dc24h_registered_test} APPEND PROPERTY ENVIRONMENT
+            "DC24H_NATIVE_EVIDENCE_DIR=${CMAKE_BINARY_DIR}/native-evidence-gates")
+    endforeach()
     if(dc24h_sanitizer_runtime)
         get_property(dc24h_tests DIRECTORY PROPERTY TESTS)
         if(dc24h_tests)

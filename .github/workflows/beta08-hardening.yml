@@ -115,16 +115,24 @@ jobs:
             --target adc_parser_fuzzer adc_fragment_fuzzer beta08_fuzz_smoke --parallel 2
       - name: Execute two distinct seed-pinned fuzz targets with bounded memory and time
         run: |
-          mkdir -p "$RUNNER_TEMP/beta08-evidence"
+          mkdir -p "$RUNNER_TEMP/beta08-evidence" "$RUNNER_TEMP/beta08-native-fixtures/evaluators"
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic \
             tests/native_policy_extended_tests.cpp \
-            -o "$RUNNER_TEMP/beta08-evidence/native_policy_extended_tests"
-          "$RUNNER_TEMP/beta08-evidence/native_policy_extended_tests" "$GITHUB_WORKSPACE" fuzzsmoke
-          "$RUNNER_TEMP/beta08-evidence/native_policy_extended_tests" "$GITHUB_WORKSPACE" github_next
-          "$RUNNER_TEMP/beta08-evidence/native_policy_extended_tests" "$GITHUB_WORKSPACE" candidate_next
-          "$RUNNER_TEMP/beta08-evidence/native_policy_extended_tests" "$GITHUB_WORKSPACE" artifact_next
-          "$RUNNER_TEMP/beta08-evidence/native_policy_extended_tests" "$GITHUB_WORKSPACE" fuzz
-          "$RUNNER_TEMP/beta08-evidence/native_policy_extended_tests" "$GITHUB_WORKSPACE" release09
+            -o "$RUNNER_TEMP/beta08-native-fixtures/native_policy_extended_tests"
+          # Compile once before fixtures run. The test subprocesses must never
+          # contend for a compiler lock or time out waiting for C++ builds.
+          export DC24H_NATIVE_EVIDENCE_DIR="$RUNNER_TEMP/beta08-native-fixtures/evaluators"
+          for gate in 2 6 9 14 16; do
+            g++ -std=c++20 -O0 -Wall -Wextra -Werror -pedantic \
+              "-DCI_EVIDENCE_GATE=$gate" tests/native_evidence_evaluate.cpp \
+              -lcrypto -o "$DC24H_NATIVE_EVIDENCE_DIR/native_evidence_gate_$gate"
+          done
+          "$RUNNER_TEMP/beta08-native-fixtures/native_policy_extended_tests" "$GITHUB_WORKSPACE" fuzzsmoke
+          "$RUNNER_TEMP/beta08-native-fixtures/native_policy_extended_tests" "$GITHUB_WORKSPACE" github_next
+          "$RUNNER_TEMP/beta08-native-fixtures/native_policy_extended_tests" "$GITHUB_WORKSPACE" candidate_next
+          "$RUNNER_TEMP/beta08-native-fixtures/native_policy_extended_tests" "$GITHUB_WORKSPACE" artifact_next
+          "$RUNNER_TEMP/beta08-native-fixtures/native_policy_extended_tests" "$GITHUB_WORKSPACE" fuzz
+          "$RUNNER_TEMP/beta08-native-fixtures/native_policy_extended_tests" "$GITHUB_WORKSPACE" release09
           "$RUNNER_TEMP/beta08-fuzz/beta08_fuzz_smoke" \
             --root "$GITHUB_WORKSPACE" \
             --binary "$RUNNER_TEMP/beta08-fuzz/adc_parser_fuzzer" \
