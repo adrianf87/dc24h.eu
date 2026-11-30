@@ -13,6 +13,8 @@ NODE_DIR=/opt/node24-release
 BUILD_JOBS=auto
 # Install missing apt packages automatically (true/false)
 INSTALL_MISSING_PACKAGES=true
+# Discard leftover inactive files and /etc/dc24h/installer.json from an aborted previous install (true/false)
+RESET_EXISTING_INSTALL=false
 
 # WebAdmin HTTPS endpoint
 WEBADMIN_DOMAIN=hub.dc24h.eu

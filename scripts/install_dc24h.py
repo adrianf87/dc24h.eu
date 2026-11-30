@@ -13,6 +13,7 @@ import os
 import pwd
 import re
 import secrets
+import shutil
 import socket
 import stat
 import string
@@ -96,7 +97,7 @@ def confirm(label, default=False):
 GENERATED_PASSWORD_ALPHABET = string.ascii_lowercase + string.ascii_uppercase + string.digits
 GENERATED_PASSWORD_LENGTH = 32
 CONFIG_KEYS = {
-    "NODE_DIR", "BUILD_JOBS", "INSTALL_MISSING_PACKAGES",
+    "NODE_DIR", "BUILD_JOBS", "INSTALL_MISSING_PACKAGES", "RESET_EXISTING_INSTALL",
     "WEBADMIN_DOMAIN", "WEBADMIN_PUBLIC_IPV4", "WEBADMIN_BIND_IPV4", "WEBADMIN_PORT",
     "WEBADMIN_TLS_FULLCHAIN", "WEBADMIN_TLS_PRIVATE_KEY",
     "HUB_REUSE_WEBADMIN", "HUB_DOMAIN", "HUB_PUBLIC_IPV4", "HUB_BIND_IPV4", "HUB_PORT",
@@ -292,20 +293,86 @@ def directory(path, mode, uid=0, gid=0):
         raise InstallationError(f"Unexpected ownership or permissions on {path}")
 
 
-def installation_record(plan):
+def describe_plan_diff(saved_plan, current_plan, prefix=""):
+    """Return a short human-readable list of settings that differ from a recorded plan."""
+    diffs = []
+    keys = sorted(set(saved_plan) | set(current_plan))
+    for key in keys:
+        name = f"{prefix}{key}"
+        old = saved_plan.get(key)
+        new = current_plan.get(key)
+        if isinstance(old, dict) and isinstance(new, dict):
+            diffs.extend(describe_plan_diff(old, new, prefix=name + "."))
+        elif old != new:
+            diffs.append(f"{name}: {old!r} -> {new!r}")
+    return diffs
+
+
+def reset_aborted_installation():
+    """Remove leftover files from an inactive/aborted previous installation so a fresh install can proceed."""
+    if os.path.lexists(APACHE_ENABLED):
+        raise InstallationError(
+            "Cannot reset while the Stage IV Apache site is enabled. Disable it first (a2dissite dc24h-stage4-webadmin)."
+        )
+    for unit in (HUB_UNIT.name, *STAGE4_SERVICES, *LEGACY_SERVICES):
+        properties = run("systemctl", "show", "--property=ActiveState,DropInPaths", unit,
+                         capture_output=True, text=True).stdout.splitlines()
+        if "ActiveState=inactive" not in properties or "DropInPaths=" not in properties:
+            raise InstallationError(f"Cannot reset while {unit} is active or has drop-ins. Stop it first.")
+    targets = (
+        CONFIG,
+        HUB_CONFIG,
+        HUB_STATE,
+        Path("/var/lib/dc24h-stage4"),
+        Path("/var/lib/dc24h-stage4-auth"),
+        Path("/opt/dc24h"),
+        Path("/opt/dc24h-stage3"),
+        Path("/usr/local/share/dc24h/stage4"),
+        Path("/usr/local/sbin/dc24h-stage4-init"),
+        APACHE_SITE,
+        Path("/etc/sysusers.d/dc24h-stage4-webadmin.conf"),
+        HUB_UNIT,
+        *(Path("/etc/systemd/system") / unit for unit in STAGE4_SERVICES),
+    )
+    removed = []
+    for target in targets:
+        if not os.path.lexists(target):
+            continue
+        if target.is_dir() and not target.is_symlink():
+            shutil.rmtree(target)
+        else:
+            target.unlink()
+        removed.append(str(target))
+    run("systemctl", "daemon-reload")
+    if removed:
+        print("Reset previous inactive installation artifacts: " + ", ".join(removed))
+
+
+def installation_record(plan, reset_install=False):
+    if reset_install:
+        reset_aborted_installation()
     directory(CONFIG, 0o700)
     saved = read_owned(INSTALL_RECORD)
     if saved is not None:
         record = json.loads(saved)
         if record["plan"] != plan:
-            raise InstallationError(f"Use the original settings to resume the installation recorded in {INSTALL_RECORD}.")
+            diffs = describe_plan_diff(record["plan"], plan)
+            details = "; ".join(diffs[:6]) + (" ..." if len(diffs) > 6 else "")
+            raise InstallationError(
+                f"Settings differ from the installation recorded in {INSTALL_RECORD} ({details}). "
+                "Use the original settings to resume, or pass --reset-install (or set RESET_EXISTING_INSTALL=true) "
+                "to discard the aborted inactive installation and start fresh."
+            )
     else:
         if any(CONFIG.iterdir()) or any(os.path.lexists(path) for path in (
             APACHE_SITE, Path("/opt/dc24h"), Path("/opt/dc24h-stage3"), HUB_CONFIG, HUB_STATE,
             Path("/var/lib/dc24h-stage4"), Path("/var/lib/dc24h-stage4-auth"),
             Path("/usr/local/share/dc24h/stage4"), Path("/usr/local/sbin/dc24h-stage4-init"),
         )):
-            raise InstallationError("An existing hub or WebAdmin installation needs the documented upgrade procedure.")
+            raise InstallationError(
+                "An existing hub or WebAdmin installation was found. Use the documented upgrade procedure, "
+                "or pass --reset-install (or set RESET_EXISTING_INSTALL=true) to discard an aborted inactive installation."
+            )
         record = {"plan": plan, "id": secrets.token_hex(32),
                   "web_password": secrets.token_hex(32), "hub_token": secrets.token_hex(32)}
     if os.path.lexists(APACHE_ENABLED):
@@ -721,6 +788,7 @@ def load_install_settings_from_config(config_path, detected_cpus):
         return val
 
     auto_install_packages = parse_bool(cfg.get("INSTALL_MISSING_PACKAGES", "true"), "INSTALL_MISSING_PACKAGES")
+    reset_existing_install = parse_bool(cfg.get("RESET_EXISTING_INSTALL", "false"), "RESET_EXISTING_INSTALL")
     node_dir = req("NODE_DIR", lambda v: v.startswith("/") and (Path(v) / "bin/node").is_file()
                    and (Path(v) / "bin/npm").is_file(), default_node_dir())
     node_dir = str(Path(node_dir).resolve())
@@ -815,6 +883,7 @@ def load_install_settings_from_config(config_path, detected_cpus):
     credentials_output = req("CREDENTIALS_OUTPUT_FILE", valid_credentials_output_path, "/root/dc24h-credentials.txt")
     return {
         "auto_install_packages": auto_install_packages,
+        "reset_existing_install": reset_existing_install,
         "node_dir": node_dir,
         "jobs": jobs,
         "web": web,
@@ -911,7 +980,7 @@ def write_credentials_file(output_path, meta, web, hub, db_host, db_port, db_soc
     return str(target)
 
 
-def install(config_path=None):
+def install(config_path=None, reset_install=False):
     interactive = config_path is None
     if os.geteuid() != 0 or (interactive and not sys.stdin.isatty()):
         raise InstallationError("Run the installer as root from an interactive terminal (or pass --config FILE).")
@@ -925,6 +994,7 @@ def install(config_path=None):
 
     if config_path is not None:
         settings = load_install_settings_from_config(config_path, detected)
+        reset_install = reset_install or settings["reset_existing_install"]
         packages = missing_packages(auto_install=settings["auto_install_packages"])
         node_dir = settings["node_dir"]
         jobs = settings["jobs"]
@@ -1064,7 +1134,7 @@ def install(config_path=None):
             run("apt-get", "update", umask=0o022)
             run("apt-get", "install", "-y", "--no-install-recommends", *packages, umask=0o022)
         verify_endpoints(web, hub)
-        record = installation_record(plan)
+        record = installation_record(plan, reset_install=reset_install)
         if local_db or db_socket:
             run("systemctl", "start", "mariadb.service")
         run("systemd-sysusers", "--inline", 'u dc24h-stage3 - "dc24h ADCS hub" /var/lib/dc24h-stage3 /usr/sbin/nologin')
@@ -1123,9 +1193,14 @@ def main():
         metavar="FILE",
         help="Install non-interactively using a KEY=value config file (see config/install-dc24h.conf.example).",
     )
+    parser.add_argument(
+        "--reset-install",
+        action="store_true",
+        help="Discard leftover inactive files and /etc/dc24h/installer.json from an aborted previous installation before installing.",
+    )
     args = parser.parse_args()
     try:
-        install(config_path=args.config)
+        install(config_path=args.config, reset_install=args.reset_install)
     except (EOFError, KeyboardInterrupt, getpass.GetPassWarning):
         print("\nInstallation interrupted.", file=sys.stderr)
         return 1
