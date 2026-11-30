@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — separate WebAdmin Owner and Hub Owner accounts with hub ranks
+
+- `scripts/install_dc24h.py` now prompts the server administrator for two separate Owner accounts with distinct logins and distinct passwords: a **WebAdmin Owner** (with email-OTP activation) and a **Hub Owner** (the first hub account, active on the hub and isolated from WebAdmin).
+- Stage IV migration `0005_webadmin_owner_login.sql` updates `stage4_confirm_owner` so it activates the configured WebAdmin Owner login instead of a hardcoded account name; `AccountManagementService::bootstrap_owner` allows one WebAdmin Owner (with `dc24h_emails.initial_owner=1`) and one independent Hub Owner (without a WebAdmin mailbox).
+- `scripts/install_dc24h.py` creates the hub-owned ADC key, enables `[authentication]` in the hub configuration (all seven roles, MariaDB accounts/identities/credentials tables) and, when a client CID is entered, runs `dc24h-owner --hub-enroll-owner` to bind the Hub Owner login/CID and seal the Hub Owner password (WebAdmin Owner cannot be enrolled for hub ADC login). The hub SQL login gets `SELECT` on the identity and ADC credential tables.
+- `AdcCredentialService::enroll` gained an explicit `allow_same_password` opt-in (default off) used only by Hub Owner enrollment; all other accounts keep the byte-different ADC password rule.
+- Stage IV migration `0006_installation_inventory.sql` adds `dc24h_installed_releases`, `dc24h_schema_versions`, and `dc24h_installed_files`. `scripts/install_dc24h.py` now prompts for MariaDB `host`, `port`, optional Unix socket, database name, hub login/password, and DB administrator credentials (supporting both new and pre-created databases, over Unix socket or TCP), updates `dc24h_schema_versions` with the release/schema version (`dc24h.eu RC.1 Build 5`), and records the installed hub/WebAdmin versions and every copied/installed file path in MariaDB for future upgrades.
+- When pointed at an already-created non-empty database, `scripts/install_dc24h.py` can (after explicit confirmation) back up the existing database to `/var/backups/dc24h/` via `mariadb-dump`, optionally export existing non-owner dc24h users (accounts, password verifiers, verified emails, hub identities, bans), completely clear all old objects from the database, create all fresh tables, and import the exported users into the new schema.
+
 ## dc24h.eu RC.1 Build 5 — 2026-11-29 (source candidate; no production activation)
 
 - Align the active C++ version, WebAdmin version, US/PL documentation, service examples and test fixtures at `0.9.20-rc.1+build.5` / `RC.1 Build 5`.

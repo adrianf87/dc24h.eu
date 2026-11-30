@@ -26,9 +26,14 @@ bool identifier(std::string_view value) {
 } // namespace
 
 void validate(const Options& options) {
+    const bool has_host = !options.host.empty();
+    const bool has_socket = !options.socket.empty();
+    const bool endpoint_ok = (has_host != has_socket) &&
+        (has_host ? (clean(options.host, 253) && options.port >= 1 && options.port <= 65535)
+                  : (clean(options.socket, 4096) && options.port >= 1 && options.port <= 65535));
     if (!identifier(options.name) || !clean(options.user, 128) ||
         options.timeout == 0 || options.timeout > 60 || options.connect_timeout > 60 ||
-        options.read_timeout > 60 || options.write_timeout > 60 || !clean(options.socket, 4096) ||
+        options.read_timeout > 60 || options.write_timeout > 60 || !endpoint_ok ||
         (!options.password_file.empty() && !clean(options.password_file, 4096)) ||
         (options.enabled && options.password_file.empty())) {
         throw std::invalid_argument("Invalid database settings");

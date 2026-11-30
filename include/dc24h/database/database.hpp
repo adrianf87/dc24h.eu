@@ -14,8 +14,10 @@ namespace dc24h::database {
 
 struct Options {
     bool enabled{false};
-    // Local Unix sockets only; no TCP fallback or automatic reconnect.
+    // Local Unix socket by default; optional explicit host/port when connecting over TCP.
     std::string socket{"/run/mysqld/mysqld.sock"};
+    std::string host;
+    unsigned int port{3306};
     std::string name{"dc24h"};
     std::string user{"dc24h"};
     std::string password_file;

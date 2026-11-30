@@ -77,7 +77,7 @@ Nazwa dedykowanego użytkownika SQL musi kończyć się na `_production`.
 MariaDB ma pozostać lokalna, z połączeniem przez gniazdo uniksowe.
 Przy typowym ustawieniu Debiana pozostaw `MARIADB_ROOT_PASSWORD` puste,
 aby uruchomić inicjalizację przez unix_socket jako root. Wpisz hasło
-początkowe `Administrator` (minimum 15 znaków), osobne hasło użytkownika
+początkowe Ownera WebAdmin (minimum 15 znaków; podczas instalacji interaktywnej Owner WebAdmin i Owner huba mają dwa osobne loginy i osobne hasła), osobne hasło użytkownika
 SQL oraz dane serwera SMTP. Ustaw STARTTLS na 587 lub ustaw
 `SMTP_STARTTLS=false` dla bezpośredniego TLS na porcie dostawcy.
 Szyfrowanie i weryfikacja certyfikatu są obowiązkowe. Nadawca to
@@ -144,7 +144,7 @@ W zaporze dostawcy używaj wyłącznie zatwierdzonego portu. Z zewnątrz sprawd�
 oraz połączenie ADCS z weryfikacją certyfikatu. Porty 4278 i 3306 pozostają
 lokalne. Port 1511 pozostaje zamknięty.
 
-Zaloguj się jako `Administrator` hasłem początkowym. Po sprawdzeniu hasła
+Zaloguj się jako `Owner` hasłem początkowym. Po sprawdzeniu hasła
 pierwszy kod ośmiocyfrowy trafi na `admin@dc24h.eu`. Wpisz kod w formularzu,
 aby aktywować konto. Każde następne logowanie wymaga nowego kodu.
 Nowy użytkownik wybiera **Załóż konto**, podaje nazwę, hasło i e-mail oraz

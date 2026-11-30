@@ -4,7 +4,7 @@
 
 The OWNER reports that the public WebAdmin at
 `https://server-747585786.dc24h.eu:7278` successfully authenticated
-`Administrator` with a password followed by an eight-digit code delivered to
+`Owner` with a password followed by an eight-digit code delivered to
 `admin@dc24h.eu`. The OWNER also reported a working owner dashboard,
 account-service health and password change. These are operator observations,
 not independent external security qualification or formal `OWNER STAGE IV ACCEPTANCE`.
@@ -15,7 +15,7 @@ Code is in [Draft PR #27](https://github.com/adrianf87/dc24h.eu-twilight/pull/27
 
 - The protected `dc24h-stage4-init` bootstrap consumes a root-owned, mode-0600
   `/etc/dc24h/stage4-webadmin-bootstrap.env` file. It provisions the reserved
-  `Administrator` account and its native C++ password verifier in Stage IV MariaDB.
+  `Owner` account and its native C++ password verifier in Stage IV MariaDB.
   Production and disposable test databases remain separate. Never commit
   password, SMTP or database secrets or copy production records into CI.
 - On the **first Administrator login**, the gateway requires the initial

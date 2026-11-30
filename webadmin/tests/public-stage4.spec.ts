@@ -88,7 +88,7 @@ test("public WebAdmin waits for a mailed code after C++ password proof", async (
           { error: "unauthorized" }; break;
       case "/stage4/v1/challenge": response = { schema: 1, csrf: "a".repeat(64) }; break;
       case "/stage4/v1/login/send":
-        expect(data).toEqual({ username: "Administrator", password: "synthetic-password" });
+        expect(data).toEqual({ username: "Owner", password: "synthetic-password" });
         expect(route.request().headers()["x-dc24h-stage4-csrf"]).toBe("a".repeat(64));
         response = { schema: 1, sent: true, csrf: "b".repeat(64), expires_in: 300 }; break;
       case "/stage4/v1/login/verify":
@@ -104,7 +104,7 @@ test("public WebAdmin waits for a mailed code after C++ password proof", async (
   });
   await page.goto("/public-stage4/index.html");
   await expect(page.locator("#dashboard")).toBeHidden();
-  await page.locator("#actor").fill("Administrator");
+  await page.locator("#actor").fill("Owner");
   await page.locator("#password").fill("synthetic-password");
   await page.getByRole("button", { name: "Wyślij kod e-mail" }).click();
   await expect(page.locator("#verification")).toBeVisible();
@@ -135,7 +135,7 @@ test("wrong password never sends a verification email or exposes the dashboard",
       body: JSON.stringify(path.endsWith("/challenge") ? { csrf: "a".repeat(64) } : { error: "login_refused" }) });
   });
   await page.goto("/public-stage4/index.html");
-  await page.locator("#actor").fill("Administrator");
+  await page.locator("#actor").fill("Owner");
   await page.locator("#password").fill("incorrect-password");
   await page.getByRole("button", { name: "Wyślij kod e-mail" }).click();
   await expect(page.locator("#dashboard")).toBeHidden();

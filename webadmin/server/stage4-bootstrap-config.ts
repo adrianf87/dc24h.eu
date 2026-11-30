@@ -7,20 +7,21 @@ import { approvedStage4Origin, checkStage4ApacheSite, isStage4BindAddress, webAd
 import { installerDatabase, stage4Identifier } from "./stage4-store.ts";
 
 const fixed = {
-  ADMIN_USERNAME: "Administrator", ADMIN_ROLE: "owner",
+  ADMIN_ROLE: "owner",
   ADMIN_REQUIRE_EMAIL_OTP: "true", SMTP_FROM: "admin@dc24h.eu", SMTP_AUTH: "true",
-  SMTP_TLS: "true", SMTP_VERIFY_CERTIFICATE: "true", MARIADB_HOST: "127.0.0.1",
+  SMTP_TLS: "true", SMTP_VERIFY_CERTIFICATE: "true",
   WEBADMIN_INTERNAL_HOST: "127.0.0.1", WEBADMIN_INTERNAL_PORT: "4278", WEBADMIN_HTTPS: "true",
   WEBADMIN_REQUIRE_PASSWORD: "true", WEBADMIN_REQUIRE_EMAIL_OTP: "true",
   WEBADMIN_REGISTRATION_EMAIL_VERIFICATION: "true",
 };
 const variable = [
-  "STAGE4_ENVIRONMENT", "MARIADB_APPROVED_DATABASE", "ADMIN_EMAIL", "ADMIN_INITIAL_PASSWORD", "SMTP_HOST",
-  "SMTP_PORT", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_STARTTLS", "MARIADB_PORT",
+  "STAGE4_ENVIRONMENT", "MARIADB_APPROVED_DATABASE", "ADMIN_USERNAME", "ADMIN_EMAIL", "ADMIN_INITIAL_PASSWORD", "SMTP_HOST",
+  "SMTP_PORT", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_STARTTLS", "MARIADB_HOST", "MARIADB_PORT",
   "MARIADB_SOCKET", "MARIADB_ROOT_USERNAME", "MARIADB_ROOT_PASSWORD", "MARIADB_DATABASE",
   "MARIADB_APP_USERNAME", "MARIADB_APP_PASSWORD", "WEBADMIN_HOST", "WEBADMIN_PUBLIC_PORT",
 ] as const;
-const installerFields = ["WEBADMIN_BIND_IPV4", "MARIADB_HUB_USERNAME", "MARIADB_HUB_PASSWORD", "INSTALLATION_ID"] as const;
+const installerFields = ["WEBADMIN_BIND_IPV4", "MARIADB_HUB_USERNAME", "MARIADB_HUB_PASSWORD", "INSTALLATION_ID",
+  "HUB_OWNER_USERNAME", "HUB_OWNER_PASSWORD", "OWNER_ADC_CID"] as const;
 type Key = keyof typeof fixed | typeof variable[number] | typeof installerFields[number];
 const keys = new Set<string>([...Object.keys(fixed), ...variable]);
 const installerKeys = new Set<string>([...keys, ...installerFields]);
@@ -84,6 +85,10 @@ export function loadBootstrap(path: string | undefined) {
   };
   for (const [key, expected] of Object.entries(fixed))
     requireField(key as Key, values[key as Key] === expected);
+  // WebAdmin Owner login chosen by the server administrator (same rule as the WebAdmin login form).
+  const loginName = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+  requireField("ADMIN_USERNAME", loginName.test(values.ADMIN_USERNAME ?? "") &&
+    (values.ADMIN_USERNAME ?? "").toLowerCase() !== "guest");
   const webHost = values.WEBADMIN_HOST ?? "";
   const bindAddress = fromInstaller ? values.WEBADMIN_BIND_IPV4 : undefined;
   const publicOrigin = fromInstaller ? webAdminOrigin(webHost, values.WEBADMIN_PUBLIC_PORT) :
@@ -105,8 +110,16 @@ export function loadBootstrap(path: string | undefined) {
   requireField("MARIADB_ROOT_USERNAME", stage4Identifier.test(values.MARIADB_ROOT_USERNAME ?? "") &&
     values.MARIADB_ROOT_USERNAME !== values.MARIADB_APP_USERNAME &&
     values.MARIADB_ROOT_USERNAME !== values.MARIADB_APP_USERNAME + "_auth");
-  requireField("MARIADB_SOCKET", /^\/run\/(?:[a-z0-9_-]+\/)+[a-z0-9_.-]+\.sock$/.test(values.MARIADB_SOCKET ?? ""));
-  requireField("MARIADB_PORT", values.MARIADB_PORT === "3306");
+  if (fromInstaller) {
+    requireField("MARIADB_HOST", /^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$/.test(values.MARIADB_HOST ?? ""));
+    requireField("MARIADB_PORT", /^[1-9]\d{0,4}$/.test(values.MARIADB_PORT ?? "") && Number(values.MARIADB_PORT) <= 65535);
+    requireField("MARIADB_SOCKET", values.MARIADB_SOCKET === "" ||
+      /^\/run\/(?:[a-z0-9_-]+\/)+[a-z0-9_.-]+\.sock$/.test(values.MARIADB_SOCKET ?? ""));
+  } else {
+    requireField("MARIADB_HOST", values.MARIADB_HOST === "127.0.0.1");
+    requireField("MARIADB_SOCKET", /^\/run\/(?:[a-z0-9_-]+\/)+[a-z0-9_.-]+\.sock$/.test(values.MARIADB_SOCKET ?? ""));
+    requireField("MARIADB_PORT", values.MARIADB_PORT === "3306");
+  }
   requireField("ADMIN_INITIAL_PASSWORD", values.ADMIN_INITIAL_PASSWORD === "" ||
     passwordOK(values.ADMIN_INITIAL_PASSWORD ?? "", 15));
   requireField("ADMIN_EMAIL", isSafeMailbox(values.ADMIN_EMAIL));
@@ -121,13 +134,23 @@ export function loadBootstrap(path: string | undefined) {
       ![values.MARIADB_APP_USERNAME, values.MARIADB_APP_USERNAME + "_auth", values.MARIADB_ROOT_USERNAME].includes(user));
     requireField("MARIADB_HUB_PASSWORD", passwordOK(values.MARIADB_HUB_PASSWORD ?? "", 20));
   }
+  if (fromInstaller) {
+    // The hub Owner is a second, independent account: own login, own password, optional ADC client CID.
+    const hubLogin = values.HUB_OWNER_USERNAME ?? "";
+    requireField("HUB_OWNER_USERNAME", loginName.test(hubLogin) &&
+      hubLogin.toLowerCase() !== "guest" &&
+      hubLogin.toLowerCase() !== (values.ADMIN_USERNAME ?? "").toLowerCase());
+    requireField("HUB_OWNER_PASSWORD", passwordOK(values.HUB_OWNER_PASSWORD ?? "", 15));
+    const cid = values.OWNER_ADC_CID ?? "";
+    if (cid && !/^[A-Z2-7]{38}[AIQY]$/.test(cid)) throw Error("Invalid bootstrap field OWNER_ADC_CID");
+  }
   requireField("SMTP_HOST", /^[a-zA-Z0-9](?:[a-zA-Z0-9.-]{0,251}[a-zA-Z0-9])?$/.test(values.SMTP_HOST ?? ""));
   requireField("SMTP_PORT", /^[1-9]\d{0,4}$/.test(values.SMTP_PORT ?? "") && Number(values.SMTP_PORT) <= 65535);
   requireField("SMTP_STARTTLS", /^(true|false)$/.test(values.SMTP_STARTTLS ?? ""));
   requireField("SMTP_USERNAME", /^[a-zA-Z0-9@._+%-]{1,254}$/.test(values.SMTP_USERNAME ?? ""));
   requireField("SMTP_PASSWORD", passwordOK(values.SMTP_PASSWORD ?? "", 12));
-  const passwords = [values.ADMIN_INITIAL_PASSWORD, values.SMTP_PASSWORD, values.MARIADB_APP_PASSWORD,
-    values.MARIADB_HUB_PASSWORD].filter(Boolean);
+  const passwords = [values.ADMIN_INITIAL_PASSWORD, values.HUB_OWNER_PASSWORD, values.SMTP_PASSWORD,
+    values.MARIADB_APP_PASSWORD, values.MARIADB_HUB_PASSWORD].filter(Boolean);
   if (new Set(passwords).size !== passwords.length) throw Error("Use distinct Stage IV credentials");
   if (!checkStage4ApacheSite(publicOrigin, undefined, bindAddress)) throw Error("Stage IV Apache site is missing");
   return Object.assign(values, { publicOrigin, fromInstaller });

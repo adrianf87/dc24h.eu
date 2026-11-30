@@ -21,8 +21,8 @@ async function fixture(callback: (args: {
   let at = 1000;
   const run = (opts: { password?: string; role?: "administrator" | "owner" | "registered";
     accepted?: boolean; delivery?: boolean; stale?: boolean; revoke?: boolean } = {}) =>
-    enrollFirstVerifiedEmail(path, "Administrator", "admin@dc24h.eu", opts.password ?? "valid-password", {
-      verifyNamedPassword: async (name, password) => opts.accepted === false || name !== "Administrator" || password !== "valid-password" ? null :
+    enrollFirstVerifiedEmail(path, "Owner", "admin@dc24h.eu", opts.password ?? "valid-password", {
+      verifyNamedPassword: async (name, password) => opts.accepted === false || name !== "Owner" || password !== "valid-password" ? null :
         { actor: "7", role: (opts.role ?? "administrator") as "administrator" },
       reauthorize: async () => !opts.revoke,
       sendCode: async (recipient, code) => {
@@ -85,11 +85,11 @@ test("invalid name, invalid email and wrong OTP are rejected with no catalog", a
       readCode: async () => "wrong-code",
     };
     for (const [name, email] of [["", "admin@dc24h.eu"],
-      ["Administrator", "other@example.test\nBcc:bad@example.test"]]) {
+      ["Owner", "other@example.test\nBcc:bad@example.test"]]) {
       assert.equal(await enrollFirstVerifiedEmail(path, name!, email!, "valid-password", fake), null);
     }
     // A guessed code must not create the private roster.
-    assert.equal(await enrollFirstVerifiedEmail(path, "Administrator", "admin@dc24h.eu", "valid-password", fake), null);
+    assert.equal(await enrollFirstVerifiedEmail(path, "Owner", "admin@dc24h.eu", "valid-password", fake), null);
     assert.equal(existsSync(path), false);
     assert.deepEqual(readdirSync(dir), []);
   });

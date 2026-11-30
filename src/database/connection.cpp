@@ -234,7 +234,8 @@ Connection::Connection(const Options& options) {
     option(MYSQL_OPT_READ_TIMEOUT, &timeouts.read);
     option(MYSQL_OPT_WRITE_TIMEOUT, &timeouts.write);
     const my_bool off = 0;
-    const unsigned int local_infile = 0, protocol = MYSQL_PROTOCOL_SOCKET;
+    const bool use_tcp = !options.host.empty() && options.socket.empty();
+    const unsigned int local_infile = 0, protocol = use_tcp ? MYSQL_PROTOCOL_TCP : MYSQL_PROTOCOL_SOCKET;
     option(MYSQL_OPT_PROTOCOL, &protocol); option(MYSQL_OPT_RECONNECT, &off);
     option(MYSQL_OPT_SSL_ENFORCE, &off); option(MYSQL_OPT_LOCAL_INFILE, &local_infile);
     option(MYSQL_SET_CHARSET_NAME, "utf8mb4");
@@ -244,7 +245,9 @@ Connection::Connection(const Options& options) {
         catch (const std::exception&) { throw Error(ErrorKind::credentials, Operation::connect); }
     }();
     struct Erase { std::string& value; ~Erase() { OPENSSL_cleanse(value.data(), value.size()); } } erase{password};
-    if (!mysql_real_connect(handle, "localhost", options.user.c_str(), password.c_str(), options.name.c_str(), 0, options.socket.c_str(), 0)) {
+    if (!mysql_real_connect(handle, use_tcp ? options.host.c_str() : "localhost", options.user.c_str(),
+                            password.c_str(), options.name.c_str(), use_tcp ? options.port : 0,
+                            use_tcp ? nullptr : options.socket.c_str(), 0)) {
         throw Error(ErrorKind::connection, Operation::connect, mysql_errno(handle));
     }
     if (mysql_set_character_set(handle, "utf8mb4") != 0 || mysql_autocommit(handle, 1) != 0) {

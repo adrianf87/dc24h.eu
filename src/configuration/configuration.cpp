@@ -471,6 +471,10 @@ Settings parse_file_data(const std::string& filename, const std::string& data) {
                 settings.database.enabled = connection_logging(value);
             } else if (section == "database" && key == "socket") {
                 settings.database.socket = value.empty() ? "" : resolve_path(value, path.parent_path());
+            } else if (section == "database" && key == "host") {
+                settings.database.host = value;
+            } else if (section == "database" && key == "port") {
+                settings.database.port = positive_number(value, 65535);
             } else if (section == "database" && key == "name") {
                 settings.database.name = value;
             } else if (section == "database" && key == "user") {

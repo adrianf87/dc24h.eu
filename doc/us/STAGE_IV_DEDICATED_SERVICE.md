@@ -97,10 +97,10 @@ console or HTTPS form as appropriate.
 The initializer checks the Apache site against the selected Origin before
 touching runtime state or MariaDB. It verifies the approved schema name, applies the native C++
 migrations followed by versioned Stage IV migrations, checks schema and grants,
-and provisions `Administrator` using the C++ password implementation.
+and provisions the configured WebAdmin Owner login (default `Owner` in the example env; chosen separately from the Hub Owner during interactive installation) using the C++ password implementation.
 An existing unbound Administrator or Owner requires operator review and an
 audited migration. Re-running the initializer on the same database preserves
-the established Administrator, mailbox and verifier. After creation, the initial
+the established Owner, mailbox and verifier. After creation, the initial
 password can be blank when re-provisioning the same database. The running
 units receive the generated service credentials and dedicated `msmtp` config.
 Production initialization writes the matched `DC24H_STAGE4_ORIGIN` in
@@ -158,7 +158,7 @@ and 3306 local and keep TCP 1511 closed. From an outside network run
 with certificate verification enabled, and verify the ADCS hub on 1512
 with a client that validates its TLS certificate.
 
-Sign in with username `Administrator` and the initial password. The first
+Sign in with username `Owner` and the initial password. The first
 successful password proof sends an eight-digit enrollment code to the
 configured Administrator mailbox. Enter the code on the same page to activate
 the account.
