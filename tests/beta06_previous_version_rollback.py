@@ -16,7 +16,7 @@ import tempfile
 import time
 
 import stage1_matched_recovery_tests as matched
-import native_endurance_fixture_adapter as provenance
+import stage4_endurance_gate as provenance
 
 
 PREVIOUS_SHA = "5cd7b571fd974cbb7d59d8e4478185ff819e248a"

@@ -44,7 +44,7 @@ apt-get install cmake g++ libssl-dev libgcrypt20-dev libutf8proc-dev libmariadb-
 cmake -S . -B build-stage4 -DCMAKE_BUILD_TYPE=Release
 cmake --build build-stage4 --parallel "$(nproc)" --target dc24h dc24h-owner dc24h-account-admin
 public_port=7178 # Use 7278 for the approved historical Debian deployment.
-./scripts/stage4_install.sh /opt/node24-release build-stage4 "$public_port"
+./scripts/stage4_install.py /opt/node24-release build-stage4 "$public_port"
 ```
 
 Verify the Node tarball with Node.js's signed `SHASUMS256.txt` using a trusted
@@ -224,9 +224,9 @@ Stage III service in place.
 
 ## Acceptance
 
-The hosted test workflow runs `scripts/stage4_test_install.sh` on a disposable
+The hosted test workflow runs `scripts/stage4_test_install.py` on a disposable
 runner for vhost preservation, reinstall, failure, and rollback. It runs
-`scripts/stage4_test_database.sh 7178` with a separate local database. The test exercises native SQL migrations, owner initialization,
+`scripts/stage4_test_database.py 7178` with a separate local database. The test exercises native SQL migrations, owner initialization,
 the C++ proof path, session and challenge transactions, signup, SMTP rejection
 with a mock sender, backup/restore and restart of the disposable MariaDB.
 GitHub qualification covers hosted Ubuntu 22.04, 24.04 and 26.04 on the

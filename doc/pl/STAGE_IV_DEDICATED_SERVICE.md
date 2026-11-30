@@ -43,7 +43,7 @@ apt-get install cmake g++ libssl-dev libgcrypt20-dev libutf8proc-dev libmariadb-
 cmake -S . -B build-stage4 -DCMAKE_BUILD_TYPE=Release
 cmake --build build-stage4 --parallel "$(nproc)" --target dc24h dc24h-owner dc24h-account-admin
 public_port=7178 # Dla zatwierdzonego historycznego Debiana wybierz 7278.
-./scripts/stage4_install.sh /opt/node24-release build-stage4 "$public_port"
+./scripts/stage4_install.py /opt/node24-release build-stage4 "$public_port"
 ```
 
 Przed rozpakowaniem Node.js 24 LTS do `/opt/node24-release` sprawdź sumę
@@ -200,9 +200,9 @@ nowsze rejestracje. Zachowaj działający hub ADCS i certyfikat Let's Encrypt.
 
 ## Odbiór
 
-Workflow testowy uruchamia `scripts/stage4_test_install.sh` na jednorazowym
+Workflow testowy uruchamia `scripts/stage4_test_install.py` na jednorazowym
 runnerze, żeby sprawdzić zachowanie witryny, ponowną instalację, awarię i
-wycofanie. Test `scripts/stage4_test_database.sh 7178` z osobną bazą sprawdza inicjalizację konta, migracje,
+wycofanie. Test `scripts/stage4_test_database.py 7178` z osobną bazą sprawdza inicjalizację konta, migracje,
 C++ i MariaDB, transakcje, rejestrację, kody, symulowane awarie SMTP, restart
 bazy oraz kopię i odtwarzanie w środowisku jednorazowym. CI obejmuje
 GitHub-hosted Ubuntu 22.04, 24.04 i 26.04 dla dokładnego SHA badanego kodu.
