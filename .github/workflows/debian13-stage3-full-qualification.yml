@@ -91,14 +91,12 @@ jobs:
           PREMERGE_PHASE: ${{ inputs.premerge_phase }}
           PREMERGE_CANDIDATE_SHA: ${{ inputs.premerge_candidate_sha }}
         run: |
-          bash .github/scripts/install-ci-deps.sh build-essential libssl-dev
-          bash scripts/stage3/build.sh
-          ./build/stage3-tool/stage3 run extended --sha "$GITHUB_SHA" --image ubuntu-22.04 \
+          python3 -m stage3.run run extended --sha "$GITHUB_SHA" --image ubuntu-22.04 \
             --output "$RUNNER_TEMP/bundles/stage3-extended-ubuntu-22.04-$GITHUB_RUN_ATTEMPT"
       - name: Verify and summarize the extended evidence
         if: '!cancelled()'
         run: |
-          ./build/stage3-tool/stage3 report --mode extended --sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" \
+          python3 -m stage3.run report --mode extended --sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" \
             --attempt "$GITHUB_RUN_ATTEMPT" --input "$RUNNER_TEMP/bundles" --output "$RUNNER_TEMP/report"
       - name: Upload checksummed extended evidence
         if: always()
@@ -140,11 +138,9 @@ jobs:
           PREMERGE_PHASE: ${{ inputs.premerge_phase }}
           PREMERGE_CANDIDATE_SHA: ${{ inputs.premerge_candidate_sha }}
         run: |
-          bash .github/scripts/install-ci-deps.sh build-essential libssl-dev
-          bash scripts/stage3/build.sh
           failed=0
           for group in tls-public exposure ncdc two-client-public; do
-            ./build/stage3-tool/stage3 run "$group" --sha "$GITHUB_SHA" --image ubuntu-22.04 \
+            python3 -m stage3.run run "$group" --sha "$GITHUB_SHA" --image ubuntu-22.04 \
               --output "$RUNNER_TEMP/snapshot/$group" || failed=1
           done
           exit "$failed"

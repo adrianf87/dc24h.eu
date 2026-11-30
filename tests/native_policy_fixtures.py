@@ -6,23 +6,18 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import beta07_stage1_completion_gate as completion
 
 SHA = "a" * 40
 OS = "ubuntu-24.04"
 
 
 def artificial_complete_manifest():
-    images = ("ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04")
-    required = {(kind, image, configuration) for image in images for kind, configuration in (
-        ("cpp", "Debug"), ("cpp", "Release"), ("webadmin", "browser"),
-        ("vm", "integrated"), ("codeql", "cpp-typescript"))}
-    required.update({("sanitizer", "ubuntu-24.04", "address"),
-                     ("sanitizer", "ubuntu-24.04", "undefined")})
     return {"schema": 1, "head_sha": SHA, "version": "beta-0.7.20",
             "patches": {f"0.7.{n}": True for n in range(1, 21)},
             "jobs": [{"kind": kind, "os_image": image, "configuration": configuration,
                       "head_sha": SHA, "status": "completed", "conclusion": "success", "run_id": 1}
-                     for kind, image, configuration in sorted(required)],
+                     for kind, image, configuration in sorted(completion.REQUIRED)],
             "artifacts": {name: True for name in (
                 "ncdc_matrix", "real_passkey", "matched_six_store", "installed_dpkg_rollback",
                 "three_transport_windows", "bounded_exhaustion", "npm_advisories",

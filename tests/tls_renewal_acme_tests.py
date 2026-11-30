@@ -21,7 +21,7 @@ from network_process_tests import Hub
 from tls_support import TLS_READY, tls_endpoint
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from stage3_compat import authority, issue, loopback_context, write_config
+from stage3.fixtures import authority, issue, loopback_context, write_config
 from stage4_webadmin_bridge import serving_tls
 from tls_renewal import (APACHE, APPROVAL, HUB, TIMER, Host, Refused, Renewal,
                          command, now, serve, validate_certificate, write_file)

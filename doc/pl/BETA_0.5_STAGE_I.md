@@ -15,7 +15,7 @@ To **jednostka pracy 1** z [Issue #234](https://github.com/adrianf87/dc24h.eu-hi
 
 ## CI oraz systemd
 
-Roboczy PR do `main` uruchamia `.github/workflows/build.yml`. Wymagane są zakończone z sukcesem: C++ Debug i Release na trzech Ubuntu, trzy zadania WebAdmin, ASan i UBSan oraz zbiorczy `CI (C++ and WebAdmin)`. Brak jobów Debiana i prywatnych runnerów. Zapisz SHA ostatniego commita, linki do uruchomień i wyniki w Issue #234; stan oczekujący, pominięty, anulowany lub aktywny **nie** jest sukcesem. `scripts/ci_junit_summary.cpp` (cel CMake `ci_junit_summary`) publikuje wyłącznie liczby testów/status/SHA, bez surowych logów, tokenów, odpowiedzi API i prywatnych ścieżek.
+Roboczy PR do `main` uruchamia `.github/workflows/build.yml`. Wymagane są zakończone z sukcesem: C++ Debug i Release na trzech Ubuntu, trzy zadania WebAdmin, ASan i UBSan oraz zbiorczy `CI (C++ and WebAdmin)`. Brak jobów Debiana i prywatnych runnerów. Zapisz SHA ostatniego commita, linki do uruchomień i wyniki w Issue #234; stan oczekujący, pominięty, anulowany lub aktywny **nie** jest sukcesem. `scripts/ci_junit_summary.py` publikuje wyłącznie liczby testów/status/SHA, bez surowych logów, tokenów, odpowiedzi API i prywatnych ścieżek.
 
 Zmienna `DC24H_REQUIRE_SYSTEMD_HOST=1` sprawia, że test Ubuntu kończy się błędem, jeżeli nie ma prawdziwego menedżera systemd lub uprawnień root/sudo. Testy używają `systemd-run` i jednostki testowej, nie symulacji kontenera.
 
@@ -28,8 +28,7 @@ Na każdej z trzech wersji Ubuntu workflow zbiera kontrolowane próbki ADC/ADCS 
 Narzędzie czterech profili i walidator danych docelowych pozostają w repozytorium na przyszłość, ale **nie wykonujemy ich** na Debianie ani Xeonie w obecnej jednostce:
 
 ```sh
-cmake --build build --target stage1_perf_gate
-./build/stage1_perf_gate --policy /private/stage1-policy.json --evidence /private/stage1-observations.json
+python3 scripts/stage1_perf_gate.py --policy /private/stage1-policy.json --evidence /private/stage1-observations.json
 ```
 
 Ta komenda wymaga osobno przygotowanych danych i **nie jest uruchamiana przez bieżące CI**. Pomiary Ubuntu nie dowodzą wydajności Debiana 13/Xeona ani produkcyjnego RPO/RTO. Raporty zachowują `capacity_claim: false`.

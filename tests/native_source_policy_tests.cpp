@@ -223,34 +223,34 @@ void stage4_bridge_isolates_token() {
 }
 
 void stage4_apparmor_enforcement() {
-    const auto installer = read("scripts/stage4_install.sh");
+    const auto installer = read("scripts/stage4_install.py");
     const auto workflow = read(".github/workflows/public-stage4-design.yml");
-    has_all(installer, {R"~("${GITHUB_ACTIONS:-}" = "true")~",
-        R"~("${RUNNER_ENVIRONMENT:-}" = "github-hosted")~",
-        R"~(if ! apparmor_parser -r "$profile"; then)~",
-        R"~(elif [ -f "$profile" ])~"}, "Stage IV AppArmor");
-    const auto reload = installer.find(R"~(if ! apparmor_parser -r "$profile"; then)~");
-    require(reload != std::string::npos && installer.find("exit 1", reload) != std::string::npos,
+    has_all(installer, {R"~(os.environ.get("GITHUB_ACTIONS") == "true")~",
+        R"~(os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted")~",
+        R"~(["apparmor_parser", "-r", str(profile)])~",
+        R"~(elif profile.is_file() and shutil.which("apparmor_parser"):)~"}, "Stage IV AppArmor");
+    const auto reload = installer.find(R"~(["apparmor_parser", "-r", str(profile)])~");
+    require(reload != std::string::npos && installer.find("sys.exit(1)", reload) != std::string::npos,
             "Stage IV AppArmor: missing fail-closed reload");
-    before(installer, R"~("${RUNNER_ENVIRONMENT:-}" = "github-hosted")~",
-        "install -d -m 0755 /etc/apparmor.d/local", "Stage IV AppArmor");
+    before(installer, R"~(os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted")~",
+        R"~("/etc/apparmor.d/local")~", "Stage IV AppArmor");
     has_all(workflow, {R"~("GITHUB_ACTIONS=$GITHUB_ACTIONS")~",
         R"~("RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT")~"}, "Stage IV CI");
 }
 
 void stage4_mariadb_apparmor_fixture() {
-    const auto script = read("scripts/stage4_test_database.sh");
+    const auto script = read("scripts/stage4_test_database.py");
     const auto workflow = read(".github/workflows/public-stage4-design.yml");
-    has_all(script, {R"~("${GITHUB_ACTIONS:-}" = "true")~",
-        R"~("${RUNNER_ENVIRONMENT:-}" = "github-hosted")~",
-        R"~([ "$ID" = ubuntu ] && [ "$VERSION_ID" = 26.04 ])~",
-        "scratch=/var/lib/mariadb/stage4-fixture-$fixture_nonce",
-        "mysql_exec=(setpriv --reuid=mysql --regid=mysql --init-groups)",
-        "mysql_user_arg=()", "socket=/run/mysqld/stage4-fixture-$fixture_nonce.sock",
-        "install -d -m 0755 -o mysql -g mysql /run/mysqld",
-        R"~("${mysql_exec[@]}" mariadbd)~", "mariadb-install-db --no-defaults",
-        R"~(sed -n '1,20p' "$scratch/db-bootstrap.log")~",
-        R"~(tail -n 25 "$scratch/db-bootstrap.log")~"}, "Stage IV MariaDB fixture");
+    has_all(script, {R"~(os.environ.get("GITHUB_ACTIONS") == "true")~",
+        R"~(os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted")~",
+        R"~(os_release.get("ID") == "ubuntu" and os_release.get("VERSION_ID") == "26.04")~",
+        R"~(Path(f"/var/lib/mariadb/stage4-fixture-{fixture_nonce}"))~",
+        R"~(["setpriv", "--reuid=mysql", "--regid=mysql", "--init-groups"])~",
+        "mysql_user_arg = []",
+        R"~(Path(f"/run/mysqld/stage4-fixture-{fixture_nonce}.sock"))~",
+        R"~(["install", "-d", "-m", "0755", "-o", "mysql", "-g", "mysql", "/run/mysqld"])~",
+        R"~("mariadbd")~", R"~("mariadb-install-db")~",
+        "lines[:20]", "lines[-25:]"}, "Stage IV MariaDB fixture");
     lacks_all(script, {"apparmor_parser", "aa-disable", "aa-complain"}, "Stage IV fixture");
     has(workflow, R"~("GITHUB_ACTIONS=$GITHUB_ACTIONS" "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT")~",
         "Stage IV CI");
@@ -611,7 +611,7 @@ void beta_release_operator_manual_gate() {
         {"beta-0.3.12", "CI", "MFA", "rollback", "manual"}, "US operator guidance");
     has_all(read("doc/pl/RELEASE_BETA_0.3.md"),
         {"beta-0.3.12", "CI", "MFA", "wycofanie", "ręczna"}, "PL operator guidance");
-    has(read("scripts/remote_pilot_check.cpp"), "--ca-file", "remote pilot");
+    has(read("scripts/remote_pilot_check.py"), "--ca-file", "remote pilot");
 }
 
 // stage4_release_gate_tests.py — five one-for-one test cases.

@@ -8,7 +8,7 @@ protected `main`. Do not merge on the strength of an unreviewed green check.
 ## 0.9.1 — Additional independent clients: honest feasibility
 
 - The only **executed, package-pinned external** ADC/ADCS client in the hosted
-  Ubuntu fixture remains **ncdc**. `beta07_client_evidence.cpp` checks the exact
+  Ubuntu fixture remains **ncdc**. `beta07_client_evidence.py` checks the exact
   Ubuntu image, authenticated APT `.deb` SHA-256, installed version,
   `dpkg --verify`, real executable SHA-256, Git checkout SHA and CTest JUnit
   outcomes for password, TTH, SUP/INF/identity and transfers.

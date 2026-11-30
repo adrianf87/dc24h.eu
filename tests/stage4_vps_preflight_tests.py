@@ -1,6 +1,6 @@
 import unittest
 
-from native_vps_fixture_adapter import evaluate_listeners, listening_port
+from scripts.stage4_vps_preflight import evaluate_listeners, listening_port
 
 
 class Stage4VpsPreflightTests(unittest.TestCase):

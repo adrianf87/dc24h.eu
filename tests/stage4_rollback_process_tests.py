@@ -18,7 +18,7 @@ import time
 import unittest
 
 import stage1_matched_recovery_tests as matched
-import native_endurance_fixture_adapter as endurance_gate
+import stage4_endurance_gate as endurance_gate
 
 
 def digest(path):

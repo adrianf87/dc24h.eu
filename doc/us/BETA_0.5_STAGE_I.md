@@ -16,7 +16,7 @@ This is **work unit 1** of [Issue #234](https://github.com/adrianf87/dc24h.eu-hi
 ## CI evidence and isolation
 
 - Draft PR to `main` triggers `.github/workflows/build.yml`; wait for every C++ Debug/Release job (three Ubuntu OS images), WebAdmin job (three images), both sanitizers, and `CI (C++ and WebAdmin)`. There are no Debian jobs or private runner jobs. Do not infer success from queued, skipped, cancelled or running results. The final head SHA and run/job URLs belong in Issue #234.
-- `scripts/ci_junit_summary.cpp` (CMake target `ci_junit_summary`) emits only test counts, aggregate status, suite and source SHA; it excludes raw XML, logs, cookies, audit events, paths, passwords and HTTP responses. GitHub upload-artifact is pinned and named per run/attempt; retain summaries for 14 days. Use the GitHub job log for failure investigation in a controlled environment and avoid sharing secrets.
+- `scripts/ci_junit_summary.py` emits only test counts, aggregate status, suite and source SHA; it excludes raw XML, logs, cookies, audit events, paths, passwords and HTTP responses. GitHub upload-artifact is pinned and named per run/attempt; retain summaries for 14 days. Use the GitHub job log for failure investigation in a controlled environment and avoid sharing secrets.
 - `DC24H_REQUIRE_SYSTEMD_HOST=1` makes Ubuntu CTest fail if the real manager or root/sudo is unavailable. Its service sandbox checks exercise the disposable unit and real `systemd-run`, not a container PID-1 approximation. Review these jobs' complete logs and any failures.
 - The C++ Debug/Release test suite also runs `beta.05.stage1.matched.recovery` on each hosted Ubuntu image. Its unique `stage1-matched-recovery.json` artifact records source SHA, Ubuntu version, schema v11, five paired files, synthetic zero-loss RPO, outage-to-verification RTO, rollback duration and limitations. SQL dumps and private state are kept in OS temporary directories and never uploaded. Missing `mariadb-dump` fails the required integration configuration.
 
@@ -27,8 +27,7 @@ For each GitHub-hosted Ubuntu image, the isolated VM workflow collects bounded l
 The existing standalone four-profile tool and offline validator remain available for a future authorized campaign, but are **not** run against Debian or the Xeon in this unit:
 
 ```sh
-cmake --build build --target stage1_perf_gate
-./build/stage1_perf_gate --policy /private/stage1-policy.json --evidence /private/stage1-observations.json
+python3 scripts/stage1_perf_gate.py --policy /private/stage1-policy.json --evidence /private/stage1-observations.json
 ```
 
 This command requires separately prepared evidence and therefore is **not executed by current CI**. No Ubuntu CI value establishes target Debian 13 Xeon throughput or production RPO/RTO. All reports mark `capacity_claim: false`.

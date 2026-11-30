@@ -2,11 +2,8 @@
 
 import errno
 import json
-import os
 from pathlib import Path
 import ssl
-import subprocess
-import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -14,11 +11,9 @@ from unittest import mock
 
 import public_stage3_external_probe as base
 import public_stage3_qualification_external as external
-import stage3_compat as evidence
-import stage3_compat as fixtures
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
-from native_cpp_gate_bridge import executable
+from stage3 import evidence, fixtures, public_checks
+from stage3.run import public_guard, report
+import stage3_premerge_gate as premerge
 
 
 class FakePeer:
@@ -189,137 +184,183 @@ class PTYTests(unittest.TestCase):
 
 
 class PolicyTests(unittest.TestCase):
-    def test_owner_external_snapshot_guard_rejects_wrong_identity_and_mode(self):
-        sha = "a" * 40
-        env = {
+    def test_forward_confirmed_ptr_requires_exact_reverse_and_forward_pair(self):
+        expected = [(2, 1, 6, "", (base.IPV4, 0))]
+        with mock.patch.object(public_checks.socket, "gethostbyaddr",
+                               return_value=(base.FQDN + ".", [], [base.IPV4])), mock.patch.object(
+                               public_checks.socket, "getaddrinfo", return_value=expected):
+            self.assertIn("Forward-confirmed", public_checks.forward_confirmed_ptr())
+
+        with mock.patch.object(public_checks.socket, "gethostbyaddr",
+                               return_value=("unapproved.example", [], [base.IPV4])):
+            with self.assertRaisesRegex(evidence.Mismatch, "PTR does not match"):
+                public_checks.forward_confirmed_ptr()
+
+        with mock.patch.object(public_checks.socket, "gethostbyaddr",
+                               return_value=(base.FQDN, [], [base.IPV4])), mock.patch.object(
+                               public_checks.socket, "getaddrinfo",
+                               return_value=[(2, 1, 6, "", ("203.0.113.99", 0))]):
+            with self.assertRaisesRegex(evidence.Mismatch, "resolve exclusively"):
+                public_checks.forward_confirmed_ptr()
+
+        with mock.patch.object(public_checks.socket, "gethostbyaddr",
+                               side_effect=OSError("private DNS resolver failure")):
+            with self.assertRaisesRegex(evidence.Blocked, "PTR lookup is unavailable") as failure:
+                public_checks.forward_confirmed_ptr()
+            self.assertNotIn("private DNS", str(failure.exception))
+
+    def test_bounded_ports_distinguish_refusal_timeout_and_network_error(self):
+        self.assertEqual(external.FORBIDDEN_TCP, (1511, 3000, 3306, 5173, 5432, 6379, 8000, 8080, 9090))
+        for error, expected in ((ConnectionRefusedError, "actively refused"), (TimeoutError, "timed out")):
+            with mock.patch.object(public_checks.socket, "create_connection", side_effect=error):
+                self.assertIn(expected, public_checks.port_observation(1511))
+        with mock.patch.object(public_checks.socket, "create_connection",
+                               side_effect=OSError(errno.ENETUNREACH, "unreachable")):
+            with self.assertRaises(evidence.Blocked):
+                public_checks.port_observation(1511)
+        peer = mock.MagicMock()
+        with mock.patch.object(public_checks.socket, "create_connection", return_value=peer):
+            with self.assertRaisesRegex(evidence.Mismatch, "publicly accessible"):
+                public_checks.port_observation(1511)
+        peer.__exit__.assert_called_once()
+
+    def setUp(self):
+        self.sha = "a" * 40
+        self.owner_env = {
             "GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch",
-            "GITHUB_REPOSITORY": "adrianf87/dc24h.eu", "GITHUB_ACTOR": "adrianf87",
-            "GITHUB_TRIGGERING_ACTOR": "adrianf87", "GITHUB_REF": "refs/heads/candidate",
+            "GITHUB_REPOSITORY": premerge.REPOSITORY, "GITHUB_ACTOR": "adrianf87",
+            "GITHUB_TRIGGERING_ACTOR": "adrianf87", "GITHUB_REF": "refs/heads/a-future-candidate",
             "RUNNER_ENVIRONMENT": "github-hosted", "PRODUCTION_RESTARTS_ACK": "false",
-            "GITHUB_SHA": sha, "PREMERGE_CANDIDATE_SHA": sha,
-            "OWNER_CONFIRMATION": "RUN_STAGE3_UBUNTU2204_EXTERNAL_ONLY", "PREMERGE_PHASE": "before",
+            "GITHUB_SHA": self.sha, "PREMERGE_CANDIDATE_SHA": self.sha,
         }
-        binary = executable(Path(__file__).resolve().parents[1], "stage3_premerge_gate")
-        def verify(values):
-            return subprocess.run([str(binary)], env=values, capture_output=True,
-                                  text=True, check=False, timeout=10)
-        approved = verify(env)
-        self.assertEqual(approved.returncode, 0, approved.stderr)
-        self.assertIn("phase=before", approved.stdout)
-        for changed in ({"GITHUB_ACTOR": "other"}, {"RUNNER_ENVIRONMENT": "self-hosted"},
-                        {"PREMERGE_PHASE": "full"}, {"GITHUB_SHA": "b" * 40},
-                        {"OWNER_CONFIRMATION": "unapproved"}):
-            with self.subTest(changed=changed):
-                self.assertEqual(verify(dict(env, **changed)).returncode, 2)
+
+    def test_external_snapshots_require_owner_ref_exact_sha_and_mode(self):
+        env = dict(self.owner_env, OWNER_CONFIRMATION=premerge.CONFIRMATION, PREMERGE_PHASE="before")
+        self.assertEqual(premerge.guard(env), "before")
+        self.assertEqual(premerge.guard(dict(env, PREMERGE_PHASE="after")), "after")
+        for changed in ({"RUNNER_ENVIRONMENT": "other"}, {"PREMERGE_PHASE": "full"},
+                        {"PRODUCTION_RESTARTS_ACK": "true"}, {"GITHUB_TRIGGERING_ACTOR": "other"},
+                        {"GITHUB_REF": "refs/tags/unreviewed"}, {"PREMERGE_CANDIDATE_SHA": "b" * 40}):
+            with self.subTest(changed=changed), self.assertRaises(RuntimeError):
+                premerge.guard(dict(env, **changed))
+
+    def test_extended_requires_exact_token_sha_owner_and_no_host_operations(self):
+        env = dict(self.owner_env, OWNER_CONFIRMATION="RUN_STAGE3_PUBLIC_EXTENDED_STABILITY",
+                   PREMERGE_PHASE="none")
+        with mock.patch("stage3.run.checkout_sha", return_value=self.sha):
+            with mock.patch.dict("os.environ", env, clear=True):
+                public_guard("extended")
+            for changed in ({"GITHUB_ACTOR": "other"}, {"GITHUB_TRIGGERING_ACTOR": "other"},
+                            {"PREMERGE_PHASE": "after"}, {"PREMERGE_CANDIDATE_SHA": "b" * 40},
+                            {"OWNER_CONFIRMATION": premerge.CONFIRMATION}, {"PRODUCTION_RESTARTS_ACK": "true"},
+                            {"GITHUB_EVENT_NAME": "pull_request"}, {"GITHUB_REF": "refs/tags/release"}):
+                with self.subTest(changed=changed), mock.patch.dict("os.environ", dict(env, **changed), clear=True):
+                    with self.assertRaises(evidence.Blocked):
+                        public_guard("extended")
+
+    def test_public_checks_require_explicit_owner_dispatch(self):
+        env = dict(self.owner_env, OWNER_CONFIRMATION=premerge.CONFIRMATION, PREMERGE_PHASE="before",
+                   GITHUB_REF="refs/heads/main", GITHUB_REF_PROTECTED="true")
+        with mock.patch("stage3.run.checkout_sha", return_value=self.sha):
+            with mock.patch.dict("os.environ", env, clear=True):
+                public_guard("tls-public")
+            for event in ("push", "pull_request"):
+                with self.subTest(event=event), mock.patch.dict(
+                    "os.environ", dict(env, GITHUB_EVENT_NAME=event), clear=True
+                ):
+                    with self.assertRaisesRegex(evidence.Blocked, "explicit OWNER dispatch"):
+                        public_guard("tls-public")
 
 
-class CertificateAdapterTests(unittest.TestCase):
-    def test_test_only_certificate_adapters_generate_trusted_san_and_expiry(self):
+class CertificateVerificationTests(unittest.TestCase):
+    def test_foreign_ca_fixture_has_its_own_issuer_and_valid_leaf(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            issuer = fixtures.authority(root / "trusted")
-            cert, key = fixtures.issue(root, issuer, "synthetic", san="localhost")
-            self.assertTrue(cert.is_file() and key.is_file())
-            certificate = subprocess.run(["openssl", "x509", "-in", str(cert), "-noout", "-text"],
-                                         capture_output=True, text=True, check=True, timeout=10)
-            self.assertIn("DNS:localhost", certificate.stdout)
-            context = fixtures.loopback_context(issuer.parent / "ca.pem")
-            self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
-            config = root / "hub.ini"
-            fixtures.write_config(config, (cert, key))
-            self.assertIn("adcs_listen=127.0.0.1:0", config.read_text())
+            trusted = fixtures.authority(root / "trusted").parent / "ca.pem"
+            issuer = fixtures.authority(root / "other")
+            foreign = fixtures.issue(root, issuer, "foreign")
+            with fixtures.certificate_server(foreign) as settings:
+                observed = fixtures.verify_certificate_rejection(fixtures.loopback_context(trusted), settings, 20)
+                self.assertEqual(observed, "OpenSSL verification code 20 (local issuer not found)")
+            with fixtures.certificate_server(foreign) as settings:
+                with base.open_tls(fixtures.loopback_context(issuer.parent / "ca.pem"), **settings):
+                    pass
+
+    def test_certificate_diagnostics_use_only_the_code_and_controlled_category(self):
+        for code, category in (
+            (9, "certificate not yet valid"), (10, "certificate expired"),
+            (20, "local issuer not found"), (62, "DNS hostname mismatch"),
+        ):
+            with self.subTest(code=code):
+                error = ssl.SSLCertVerificationError("sensitive certificate detail")
+                error.verify_code = code
+                with mock.patch.object(base, "open_tls", side_effect=error):
+                    self.assertEqual(fixtures.verify_certificate_rejection(None, {}, code),
+                                     f"OpenSSL verification code {code} ({category})")
+
+    def test_wrong_reason_generic_error_and_accepted_leaf_fail(self):
+        error = ssl.SSLCertVerificationError("sensitive certificate detail")
+        error.verify_code = 30
+        with mock.patch.object(base, "open_tls", side_effect=error):
+            with self.assertRaisesRegex(evidence.Mismatch, "code 30 .*identifier mismatch.*Expected 20") as failure:
+                fixtures.verify_certificate_rejection(None, {}, 20)
+            self.assertNotIn("sensitive certificate detail", str(failure.exception))
+        with mock.patch.object(base, "open_tls", side_effect=ssl.SSLError("generic handshake error")):
+            with self.assertRaises(ssl.SSLError):
+                fixtures.verify_certificate_rejection(None, {}, 20)
+        with mock.patch.object(base, "open_tls"):
+            with self.assertRaisesRegex(evidence.Mismatch, "accepted a deliberately invalid certificate"):
+                fixtures.verify_certificate_rejection(None, {}, 20)
 
 
-class NativeEvidenceTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.root = Path(__file__).resolve().parent.parent
-        cls.executable = cls.root / "build/stage3-tool/stage3"
-        if not cls.executable.exists():
-            subprocess.run(["bash", "scripts/stage3/build.sh"], cwd=cls.root,
-                           check=True, capture_output=True, timeout=180)
-        cls.sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=cls.root, text=True).strip()
-
-    def native(self, *arguments, **kwargs):
-        return subprocess.run([str(self.executable), *arguments], cwd=self.root,
-                              capture_output=True, text=True, timeout=20, **kwargs)
-
-    def test_missing_evidence_produces_fail_closed_report_with_complete_matrix(self):
+class EvidenceTests(unittest.TestCase):
+    def test_automatic_ci_evidence_records_public_checks_out_of_scope(self):
         with tempfile.TemporaryDirectory() as work:
-            folder = Path(work)
-            result = self.native("report", "--mode", "pr", "--sha", self.sha, "--run-id", "42",
-                                 "--attempt", "1", "--input", str(folder / "missing"),
-                                 "--output", str(folder / "result"))
-            self.assertEqual(result.returncode, 1, result.stderr)
-            report = json.loads((folder / "result/qualification.json").read_text())
-            self.assertEqual(report["result"], "FAIL")
-            self.assertEqual(set(report["public_checks_out_of_scope"]),
-                             {"ncdc", "two-client-public", "tls-public", "exposure"})
-            self.assertEqual({(row["category"], row["runner_image"]) for row in report["statuses"]},
-                             {(group, os_name) for group in ("offline", "two-client", "tls-fixtures", "sandbox", "stability")
-                              for os_name in ("ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04")})
-            self.assertEqual({row["result"] for row in report["statuses"]}, {"BLOCKED"})
-            self.assertTrue((folder / "result/SHA256SUMS").is_file())
+            directory = Path(work)
+            sha = "a" * 40
+            expected_groups = {(group, image) for group in evidence.RUNNER_GROUPS for image in evidence.OS_MATRIX}
+            for mode in ("pr", "main"):
+                with self.subTest(mode=mode), mock.patch("stage3.run.checkout_sha", return_value=sha):
+                    args = SimpleNamespace(mode=mode, sha=sha, run_id="42", attempt="1",
+                                           input=directory / "missing", output=directory / mode)
+                    self.assertEqual(report(args), 1)
+                    result = json.loads((args.output / "qualification.json").read_text())
+                    self.assertEqual(result["public_checks_out_of_scope"],
+                                     dict.fromkeys(evidence.PUBLIC_GROUPS, "OUT OF SCOPE BY OWNER"))
+                    self.assertEqual({(row["category"], row["runner_image"]) for row in result["statuses"]},
+                                     expected_groups)
+                    self.assertEqual({row["result"] for row in result["statuses"]}, {"BLOCKED"})
 
-    def test_report_rejects_wrong_source_identity(self):
+    def test_failure_blocks_missing_rows_and_artifacts_reject_tampering(self):
         with tempfile.TemporaryDirectory() as work:
-            result = self.native("report", "--mode", "extended", "--sha", "a" * 40,
-                                 "--run-id", "42", "--attempt", "1",
-                                 "--input", work, "--output", str(Path(work) / "out"))
-            if self.sha != "a" * 40:
-                self.assertEqual(result.returncode, 2)
+            directory = Path(work)
+            suite = evidence.Suite("sandbox", directory, "a" * 40, "ubuntu-22.04", verify_checkout=False)
+            with suite:
+                with suite.case("ubuntu.sudo"):
+                    raise RuntimeError("untrusted raw secret")
+            rows = evidence.verify_bundle(directory, "sandbox", "ubuntu-22.04", "a" * 40, suite.context["run_id"])
+            self.assertEqual([row["result"] for row in rows], ["FAIL", "BLOCKED"])
+            self.assertNotIn("untrusted raw secret", (directory / "results.json").read_text())
+            with self.assertRaisesRegex(ValueError, "identity mismatch"):
+                evidence.verify_bundle(directory, "sandbox", "ubuntu-22.04", "b" * 40, suite.context["run_id"])
+            (directory / "summary.log").write_text("substituted")
+            with self.assertRaisesRegex(ValueError, "SHA-256 manifest mismatch"):
+                evidence.verify_bundle(directory, "sandbox", "ubuntu-22.04", "a" * 40, suite.context["run_id"])
 
-    def test_unapproved_public_probe_never_connects_to_public_endpoint(self):
-        # The entrypoint checks its local checkout first; no network test is invoked.
-        if subprocess.run(["git", "diff", "--quiet", "HEAD", "--"], cwd=self.root).returncode:
-            self.skipTest("Worktree is intentionally dirty before PR commit")
-        with tempfile.TemporaryDirectory() as work:
-            output = Path(work) / "out"
-            env = {**os.environ, "GITHUB_ACTIONS": "false", "RUNNER_ENVIRONMENT": "local"}
-            result = self.native("run", "tls-public", "--sha", self.sha, "--image", "local",
-                                 "--output", str(output), env=env)
-            self.assertEqual(result.returncode, 1)
-            data = json.loads((output / "results.json").read_text())
-            self.assertEqual({row["result"] for row in data["results"]}, {"BLOCKED"})
-
-    def test_native_bundle_fails_closed_on_case_failure_and_tampering(self):
-        if subprocess.run(["git", "diff", "--quiet", "HEAD", "--"], cwd=self.root).returncode:
-            self.skipTest("Worktree is intentionally dirty before PR commit")
-        with tempfile.TemporaryDirectory() as work:
-            output = Path(work) / "bundle"
-            # Exercise CI-style non-local provenance even when run on a laptop.
-            run_id, attempt = "424242", "7"
-            env = {**os.environ, "GITHUB_RUN_ID": run_id, "GITHUB_RUN_ATTEMPT": attempt}
-            result = self.native("run", "sandbox", "--sha", self.sha, "--image", "local",
-                                 "--sudo-result", "unavailable", "--output", str(output), env=env)
-            self.assertEqual(result.returncode, 1, result.stderr)
-            rows = json.loads((output / "results.json").read_text())["results"]
-            self.assertEqual([row["result"] for row in rows], ["BLOCKED", "BLOCKED"])
-            verify = ("verify", "sandbox", "local", self.sha, run_id, attempt, str(output))
-            self.assertEqual(self.native(*verify).returncode, 0)
-            (output / "summary.log").write_text("substituted\n")
-            self.assertEqual(self.native(*verify).returncode, 2)
+    def test_qualification_workflows_use_only_approved_hosted_ubuntu(self):
+        workflows = Path(__file__).resolve().parent.parent / ".github/workflows"
+        for name in ("debian13-stage3-full-qualification.yml", "public-stage3-qualification.yml"):
+            document = (workflows / name).read_text()
+            self.assertNotRegex(document, r"(?m)^\s*runs-on: (?!ubuntu-22\.04$|\$\{\{ matrix\.os \}\}$)")
+            if name == "public-stage3-qualification.yml":
+                self.assertIn("os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04]", document)
+            self.assertNotIn("self-hosted", document)
+            self.assertNotIn("sudo -n python", document)
+            self.assertNotIn("sudo -n bash", document)
+            self.assertNotIn("systemctl restart", document)
+            self.assertNotIn("persist-credentials: true", document)
+            self.assertIn("if-no-files-found: error", document)
 
 
-class WorkflowTests(unittest.TestCase):
-    def test_tls_rotation_bridge_case_has_declared_expectation(self):
-        root = Path(__file__).resolve().parent.parent
-        definitions = json.loads((root / "scripts/stage3/cases.json").read_text())
-        self.assertTrue(definitions["cases"]["tls-fixtures"]["keyp.rotation.accepted"])
-
-    def test_qualification_jobs_execute_native_stage3_on_approved_ubuntu(self):
-        workflows = self.root if hasattr(self, "root") else Path(__file__).resolve().parent.parent
-        build_script = (workflows / "scripts/stage3/build.sh").read_text()
-        self.assertIn("-std=c++20", build_script)
-        self.assertNotIn("-std=c++17", build_script)
-        for filename in ("debian13-stage3-full-qualification.yml", "public-stage3-qualification.yml"):
-            contents = (workflows / ".github/workflows" / filename).read_text()
-            self.assertIn("scripts/stage3/build.sh", contents)
-            self.assertIn("./build/stage3-tool/stage3", contents)
-            self.assertNotIn("python3 -m stage3.run", contents)
-            self.assertNotIn("self-hosted", contents)
-            self.assertNotIn("systemctl restart", contents)
-            self.assertNotIn("persist-credentials: true", contents)
-            self.assertIn("if-no-files-found: error", contents)
 if __name__ == "__main__":
     unittest.main()

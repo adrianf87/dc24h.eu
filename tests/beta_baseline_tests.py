@@ -62,7 +62,7 @@ def check_no_custom_workers(errors):
                      "runs-on: ${{ matrix.os }}", "sudo -n id -u", "group: [two-client, tls-fixtures, stability]",
                      "needs: [offline, sandbox, loopback]")),
         (manual, ("  workflow_dispatch:", "RUN_STAGE3_PUBLIC_EXTENDED_STABILITY",
-                  "./build/stage3-tool/stage3 run extended", "inputs.production_restarts_ack == false",
+                  "stage3.run run extended", "inputs.production_restarts_ack == false",
                   "bash .github/scripts/install-ci-deps.sh ncdc")),
     ):
         for required in (*entries, "contents: read",
@@ -71,7 +71,7 @@ def check_no_custom_workers(errors):
         for prohibited in ("systemctl restart", "sudo -n python3", "premerge-host:",
                            "RUN_STAGE3_PUBLIC_QUALIFICATION", "self-hosted", "ssh "):
             require(prohibited not in workflow, f"Stage III workflow attempts {prohibited!r}", errors)
-    for public_group in ("tls-public", "exposure", "two-client-public", "stage3 run ncdc"):
+    for public_group in ("tls-public", "exposure", "two-client-public", "stage3.run run ncdc"):
         require(public_group not in automatic, f"Automatic Stage III workflow includes {public_group!r}", errors)
     require(not (ROOT / ".github" / "actionlint.yaml").exists(),
             "Retired custom-runner actionlint shim remains", errors)
@@ -357,7 +357,7 @@ def main():
     check(ROOT / "doc/pl/REMOTE_PILOT.md", ("beta-0.3.10", "127.0.0.1:8443", "ssh -N -T", "--ca-file"), errors)
     check(ROOT / "doc/us/RELEASE_BETA_0.3.md", ("beta-0.3.12", "CI", "MFA", "rollback"), errors)
     check(ROOT / "doc/pl/RELEASE_BETA_0.3.md", ("beta-0.3.12", "CI", "MFA", "wycofanie"), errors)
-    check(ROOT / "scripts/remote_pilot_check.cpp", ("SSL_CTX_load_verify_locations", "SSL_VERIFY_PEER", "SSL_set1_host", "INADDR_LOOPBACK", "8443"), errors)
+    check(ROOT / "scripts/remote_pilot_check.py", ("ssl.create_default_context", '"localhost", 8443', "CERT_REQUIRED"), errors)
     check(ROOT / "config/apache2-webadmin-remote.conf.example", ("SSLHonorCipherOrder On", "SSLCipherSuite", "Listen 127.0.0.1:8443"), errors)
     check(ROOT / "CMakeLists.txt", ("remote.pilot.preflight",), errors)
     check(ROOT / "webadmin/server/remote-main.ts", ("loadTotpVerifier", "mfaVerify: mfa.verify", "127.0.0.1"), errors)

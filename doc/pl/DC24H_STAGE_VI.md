@@ -6,7 +6,7 @@
 
 | Kategoria | Oczekiwanie i dowód | Granica |
 | --- | --- | --- |
-| Marka w CLI, ADC i interfejsie | `dc24h.eu-twilight` w `src/main.cpp`, komunikatach PL/US, nazwie huba ADC `IINF NI`, przykładzie INI, stopkach PL/EN i aktywnych punktach WebAdmin; `scripts/dc24h_stage6_preflight.cpp`. | Kontrola statyczna 12 aktywnych plików i testy negatywne, **nie** certyfikacja wszystkich klientów i ekranów. |
+| Marka w CLI, ADC i interfejsie | `dc24h.eu-twilight` w `src/main.cpp`, komunikatach PL/US, nazwie huba ADC `IINF NI`, przykładzie INI, stopkach PL/EN i aktywnych punktach WebAdmin; `scripts/dc24h_stage6_preflight.py`. | Kontrola statyczna 12 aktywnych plików i testy negatywne, **nie** certyfikacja wszystkich klientów i ekranów. |
 | Status API v1 | C++ publikuje `server.name=dc24h.eu-twilight`; oba walidatory WebAdmin odrzucają starą nazwę. | To zmiana niekompatybilna: starszy klient/status może wymagać równoczesnej aktualizacji. Nie włączać niejawnej akceptacji starej nazwy. |
 | Passkey i zewnętrzne pochodzenie | Marketingowy `rpName` jest nowy; weryfikacja `rpID`, `expectedOrigin` i brama Origin pozostają ścisłe. | `rpID`, publiczny Origin, domena DNS, TLS i certyfikaty **nie** zmieniają się z nazwą produktu. Brak odbioru fizycznych/synchronizowanych passkeys. |
 | Systemd i tożsamość instalacji | Nowa nazwa jednostki, `Conflicts=dc24h.service`, wymagany znacznik OWNER i dotychczasowe konto `dc24h`. | Konta/UID/GID, `/etc/dc24h`, `/var/lib/dc24h`, `/run/dc24h`, prywatny stan i schemat MariaDB nie są migrowane. |
@@ -15,7 +15,7 @@
 
 ## Pierwsza bramka (zakres tego PR)
 
-- Skrypt `scripts/dc24h_stage6_preflight.cpp` jest związany z rzeczywistym `git rev-parse HEAD`, akceptuje wyłącznie 40-znakowy SHA i GitHub-hosted Ubuntu **22.04, 24.04, 26.04**. Wymusza 12 aktualnych plików interfejsu/CLI/ADC, status API, Origin/RP ID, systemd, npm i repozytorium; w tym dokładne stopki WebAdmin i `IINF NI`.
+- Skrypt `scripts/dc24h_stage6_preflight.py` jest związany z rzeczywistym `git rev-parse HEAD`, akceptuje wyłącznie 40-znakowy SHA i GitHub-hosted Ubuntu **22.04, 24.04, 26.04**. Wymusza 12 aktualnych plików interfejsu/CLI/ADC, status API, Origin/RP ID, systemd, npm i repozytorium; w tym dokładne stopki WebAdmin i `IINF NI`.
 - Testy `tests/native_policy_extended_tests.cpp` (CTest `dc24h.stage6.preflight`) sprawdzają odmowy przy zmianie nazwy API, wyłączeniu weryfikacji Origin/RP, usunięciu znacznika migracji lub konfliktu systemd, zmianie repozytorium i nazwie npm oraz złym SHA/OS.
 - Macierz C++ Debug/Release w `.github/workflows/build.yml` uruchamia testy i zapisuje zwięzły raport `twilight-stage6-preflight.json` w istniejącym artefakcie GitHub Actions. Walidator ZIP jawnie zna ten raport, ale nie wymaga go od **historycznych** artefaktów RC1.
 - Raport zawsze deklaruje **`status: NO-GO`** oraz fałszywe pola dla samodzielnej weryfikacji finalnego CI/ZIP i autoryzacji wydania. Pole `stage_v_documentation_accepted: false` oznacza, że **sam skrypt nie ma dostępu do zewnętrznej decyzji OWNER**, a nie że decyzja z Issue #1 została cofnięta. Zielony preflight **nie** oznacza gotowości wydania.

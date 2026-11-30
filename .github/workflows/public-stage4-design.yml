@@ -28,10 +28,10 @@ on:
       - 'database/stage4/**'
       - 'config/stage4-webadmin-bootstrap.env.example'
       - 'config/dc24h-stage4-auth.service.example'
-      - 'scripts/dc24h-stage4-init'
-      - 'scripts/stage4_install.sh'
-      - 'scripts/stage4_test_install.sh'
-      - 'scripts/stage4_test_database.sh'
+      - 'scripts/dc24h_stage4_init.py'
+      - 'scripts/stage4_install.py'
+      - 'scripts/stage4_test_install.py'
+      - 'scripts/stage4_test_database.py'
       - 'tests/stage4_msmtp_process.py'
       - 'src/account_admin.cpp'
       - 'src/owner_admin.cpp'
@@ -66,7 +66,7 @@ on:
       - 'tests/native_process_assertion_tests.cpp'
       - 'tests/native_process_fixture_bridge.py'
       - 'tests/stage4_vps_preflight_tests.py'
-      - 'scripts/stage4_vps_preflight.cpp'
+      - 'scripts/stage4_vps_preflight.py'
       - 'CMakeLists.txt'
       - 'webadmin/package.json'
       - 'webadmin/package-lock.json'
@@ -248,11 +248,11 @@ jobs:
           node_dir=$(dirname "$(dirname "$(command -v node)")")
           sudo -n env "PATH=$node_dir/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/bin" \
             "GITHUB_ACTIONS=$GITHUB_ACTIONS" "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT" \
-            bash ./scripts/stage4_test_install.sh "$node_dir" "$RUNNER_TEMP/stage4-build"
+            python3 ./scripts/stage4_test_install.py "$node_dir" "$RUNNER_TEMP/stage4-build"
       - name: Exercise disposable MariaDB and account tests without replacing live WebAdmin
         run: |
           node_dir=$(dirname "$(dirname "$(command -v node)")")
           sudo -n env "PATH=$node_dir/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/bin" \
             "GITHUB_ACTIONS=$GITHUB_ACTIONS" "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT" \
-            ./scripts/stage4_test_database.sh 7178
+            python3 ./scripts/stage4_test_database.py 7178
           python3 tests/stage4_msmtp_process.py -v
