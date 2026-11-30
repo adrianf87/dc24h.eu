@@ -4,6 +4,7 @@
 import argparse
 import fcntl
 import getpass
+import grp
 import hashlib
 import hmac
 import ipaddress
@@ -272,13 +273,14 @@ def installation_record(plan):
     return record
 
 
-def bootstrap(record, web, database, hub_user, root_user, db_socket, webadmin_owner, admin_email,
+def bootstrap(record, web, database, hub_user, root_user, db_host, db_port, db_socket, webadmin_owner, admin_email,
               hub_owner, credentials, smtp, hub_owner_cid=""):
     template = (SOURCE / "config/stage4-webadmin-bootstrap.env.example").read_text(encoding="utf-8")
     fields = dict(line.split("=", 1) for line in template.splitlines() if line and not line.startswith("#"))
     fields.update(
         STAGE4_ENVIRONMENT="production", MARIADB_DATABASE=database, MARIADB_APPROVED_DATABASE=database,
-        MARIADB_ROOT_USERNAME=root_user, MARIADB_SOCKET=db_socket, MARIADB_ROOT_PASSWORD=credentials["root"],
+        MARIADB_HOST=db_host, MARIADB_PORT=db_port, MARIADB_SOCKET=db_socket,
+        MARIADB_ROOT_USERNAME=root_user, MARIADB_ROOT_PASSWORD=credentials["root"],
         MARIADB_APP_USERNAME=f"dc24h_{record['id'][:8]}_production", MARIADB_APP_PASSWORD=record["web_password"],
         MARIADB_HUB_USERNAME=hub_user, MARIADB_HUB_PASSWORD=credentials["hub_db"],
         ADMIN_USERNAME=webadmin_owner, ADMIN_EMAIL=admin_email, ADMIN_INITIAL_PASSWORD=credentials["webadmin_owner"],
@@ -289,6 +291,122 @@ def bootstrap(record, web, database, hub_user, root_user, db_socket, webadmin_ow
     )
     run("/usr/local/sbin/dc24h-stage4-init", "--stdin",
         input="".join(f"{field}={value}\n" for field, value in fields.items()).encode("utf-8"))
+
+
+def release_metadata():
+    """Read the hub and WebAdmin release name and versions from the checked-out source tree."""
+    cmake_text = (SOURCE / "CMakeLists.txt").read_text(encoding="utf-8")
+    status_text = (SOURCE / "webadmin/src/lib/status.ts").read_text(encoding="utf-8")
+    hub_ver = re.search(r'set\(DC24H_VERSION\s+"([^"]+)"\)', cmake_text)
+    rel_name = re.search(r'set\(DC24H_RELEASE_NAME\s+"([^"]+)"\)', cmake_text)
+    web_ver = re.search(r'export const WEBADMIN_VERSION\s*=\s*"([^"]+)"', status_text)
+    if not hub_ver or not rel_name or not web_ver:
+        raise InstallationError("Cannot determine hub or WebAdmin release version from source tree.")
+    release_name = f"dc24h.eu {rel_name.group(1)}"
+    git_commit = None
+    git_res = subprocess.run(["git", "-C", str(SOURCE), "rev-parse", "HEAD"],
+                             env=COMMAND_ENV, capture_output=True, text=True)
+    if git_res.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", git_res.stdout.strip()):
+        git_commit = git_res.stdout.strip()
+    return {
+        "release_name": release_name,
+        "hub_version": hub_ver.group(1),
+        "webadmin_version": web_ver.group(1),
+        "db_schema_version": release_name,
+        "git_commit": git_commit,
+    }
+
+
+def describe_installed_file(component, path_str, source_path, is_secret):
+    """Inspect an installed regular file on disk and return its DB inventory record."""
+    info = os.lstat(path_str)
+    if not stat.S_ISREG(info.st_mode):
+        raise InstallationError(f"Expected regular installed file: {path_str}")
+    digest = None
+    if not is_secret:
+        hasher = hashlib.sha256()
+        with open(path_str, "rb") as stream:
+            for chunk in iter(lambda: stream.read(65536), b""):
+                hasher.update(chunk)
+        digest = hasher.hexdigest()
+    try:
+        owner_user = pwd.getpwuid(info.st_uid).pw_name
+    except KeyError:
+        owner_user = str(info.st_uid)
+    try:
+        owner_group = grp.getgrgid(info.st_gid).gr_name
+    except KeyError:
+        owner_group = str(info.st_gid)
+    return {
+        "component": component,
+        "installed_path": path_str,
+        "source_path": source_path,
+        "sha256": digest,
+        "file_size": info.st_size,
+        "file_mode": f"{stat.S_IMODE(info.st_mode):04o}",
+        "owner_user": owner_user,
+        "owner_group": owner_group,
+        "is_secret": bool(is_secret),
+    }
+
+
+def record_inventory(record, db_host, db_port, db_socket, database, root_user, root_password, manifest_entries):
+    """Persist release/schema versions and every installed/copied file path in MariaDB for future upgrades."""
+    extra_entries = [
+        {"component": "config", "installed_path": str(HUB_CONFIG / "dc24h.ini"),
+         "source_path": "generated:dc24h.ini", "is_secret": False},
+        {"component": "systemd", "installed_path": str(HUB_UNIT),
+         "source_path": "config/dc24h-stage3-adcs.service.example", "is_secret": False},
+        {"component": "config", "installed_path": str(HUB_STATE / "database.password"),
+         "source_path": "generated:hub-db-password", "is_secret": True},
+        {"component": "config", "installed_path": str(HUB_STATE / "api.token"),
+         "source_path": "generated:hub-api-token", "is_secret": True},
+        {"component": "config", "installed_path": str(HUB_STATE / "adc.key"),
+         "source_path": "generated:hub-adc-key", "is_secret": True},
+        {"component": "config", "installed_path": str(INSTALL_RECORD),
+         "source_path": "generated:installer.json", "is_secret": True},
+        {"component": "config", "installed_path": str(CONFIG / "stage4-runtime.json"),
+         "source_path": "generated:stage4-runtime.json", "is_secret": True},
+        {"component": "config", "installed_path": str(CONFIG / "stage4-activation.env"),
+         "source_path": "generated:stage4-activation.env", "is_secret": False},
+        {"component": "config", "installed_path": str(CONFIG / "stage4-auth-key"),
+         "source_path": "generated:stage4-auth-key", "is_secret": True},
+        {"component": "config", "installed_path": "/var/lib/dc24h-stage4/.msmtprc",
+         "source_path": "generated:msmtprc", "is_secret": True},
+        {"component": "config", "installed_path": "/var/lib/dc24h-stage4-auth/auth-db.password",
+         "source_path": "generated:stage4-auth-db-password", "is_secret": True},
+        {"component": "config", "installed_path": "/var/lib/dc24h-stage4-auth/api.token",
+         "source_path": "generated:stage4-auth-api-token", "is_secret": True},
+        {"component": "config", "installed_path": "/var/lib/dc24h-stage4-auth/auth.ini",
+         "source_path": "generated:stage4-auth.ini", "is_secret": False},
+    ]
+    seen = set()
+    files = []
+    for entry in (*manifest_entries, *extra_entries):
+        path_str = entry["installed_path"]
+        if path_str in seen or not os.path.lexists(path_str):
+            continue
+        seen.add(path_str)
+        files.append(describe_installed_file(
+            entry["component"], path_str, entry.get("source_path"), entry.get("is_secret", False)))
+    meta = release_metadata()
+    payload = {
+        "database": {
+            "name": database,
+            "host": db_host,
+            "port": int(db_port),
+            "socket": db_socket,
+            "user": root_user,
+            "password": root_password,
+        },
+        "installation_id": record["id"],
+        **meta,
+        "files": files,
+    }
+    output = run("/usr/local/sbin/dc24h-stage4-init", "--record-inventory",
+                 input=(json.dumps(payload) + "\n").encode("utf-8"),
+                 capture_output=True).stdout.decode("utf-8")
+    return json.loads(output)
 
 
 def hub_identity():
@@ -314,8 +432,9 @@ def prepare_hub_state(record, hub_password):
     publish(HUB_STATE / "adc.key", adc_key(record).encode("ascii"), uid=uid, gid=gid)
 
 
-def install_hub(hub, database, user, db_socket):
+def install_hub(hub, database, user, db_host, db_port, db_socket):
     uid, gid = hub_identity()
+    db_location = f"socket = {db_socket}" if db_socket else f"socket =\nhost = {db_host}\nport = {db_port}"
     config = f"""[network]
 listen = none
 adcs_listen = {hub.bind_ipv4}:{hub.port}
@@ -326,7 +445,7 @@ private_key = /run/credentials/{HUB_UNIT.name}/adcs-key.pem
 
 [database]
 enabled = on
-socket = {db_socket}
+{db_location}
 name = {database}
 user = {user}
 password_file = {HUB_STATE}/database.password
@@ -378,17 +497,31 @@ def install():
     jobs = ask("Parallel CMake build jobs (positive integer, detected CPUs shown)", lambda value:
                bool(re.fullmatch(r"[1-9][0-9]{0,8}", value)), detected)
 
+    meta = release_metadata()
+    print(f"Installing {meta['release_name']} (hub {meta['hub_version']}, WebAdmin {meta['webadmin_version']}).")
     web = endpoint("WebAdmin", "7178")
     reuse = confirm("Use the WebAdmin domain and public IPv4 for the hub", default=True)
     hub = endpoint("ADCS hub", "1512", web if reuse else None)
-    database = ask("Hub MariaDB database name (lowercase letters, digits and underscores)", lambda value:
-                   SQL_IDENTIFIER.fullmatch(value) and value not in RESERVED_DATABASES, "dc24h")
-    hub_user = ask("Hub MariaDB login", lambda value:
+    db_host = ask("MariaDB host (127.0.0.1 for local or hostname/IPv4 for existing server)", lambda value:
+                  re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", value) is not None, "127.0.0.1")
+    db_port = ask("MariaDB TCP port", port, "3306")
+    local_db = db_host in {"127.0.0.1", "localhost"}
+    if local_db:
+        socket_answer = ask(
+            "MariaDB Unix socket (or 'none' to connect via TCP host:port)",
+            lambda value: value.lower() == "none"
+            or re.fullmatch(r"/run/(?:[a-z0-9_-]+/)+[a-z0-9_.-]+\.sock", value) is not None,
+            "/run/mysqld/mysqld.sock",
+        )
+        db_socket = "" if socket_answer.lower() == "none" else socket_answer
+    else:
+        db_socket = ""
+    database = ask("Hub MariaDB database name (new or already created; lowercase letters, digits and underscores)",
+                   lambda value: SQL_IDENTIFIER.fullmatch(value) and value not in RESERVED_DATABASES, "dc24h")
+    hub_user = ask("Hub MariaDB login (new or already created)", lambda value:
                    SQL_IDENTIFIER.fullmatch(value) and value not in RESERVED_USERS, "dc24h_hub")
     root_user = ask("MariaDB administrator login", lambda value:
                     SQL_IDENTIFIER.fullmatch(value) and value != hub_user, "root")
-    db_socket = ask("MariaDB Unix socket", lambda value:
-                    re.fullmatch(r"/run/(?:[a-z0-9_-]+/)+[a-z0-9_.-]+\.sock", value), "/run/mysqld/mysqld.sock")
     webadmin_owner = ask("WebAdmin Owner login (1-64 characters: letters, digits, _, ., -)", lambda value:
                          ACCOUNT_LOGIN.fullmatch(value) is not None and value.lower() != "guest")
     admin_email = ask(f"WebAdmin Owner ({webadmin_owner}) email for login codes", lambda value:
@@ -417,18 +550,21 @@ def install():
     if len({credentials["webadmin_owner"], credentials["hub_owner"], credentials["hub_db"], credentials["smtp"]}) != 4:
         raise InstallationError("Use distinct WebAdmin Owner, Hub Owner, hub database and SMTP passwords.")
     origin = "https://" + web.domain + (":" + web.port if web.port != "443" else "")
+    print(f"Release {meta['release_name']} (DB schema version: {meta['db_schema_version']})")
     print(f"WebAdmin {origin} ({web.public_ipv4}, bind {web.bind_ipv4}), Owner login {webadmin_owner}")
     print(f"ADCS hub adcs://{hub.domain}:{hub.port} ({hub.public_ipv4}, bind {hub.bind_ipv4}), Owner login {hub_owner}"
           + (" (ADC CID enrolled)" if hub_owner_cid else " (no hub CID enrolled yet)"))
-    print(f"Hub database {database}, login {hub_user}, build jobs {jobs}.")
-    print("The installer builds the hub and npm packages, starts local MariaDB if needed, and prepares both services.")
+    db_target = f"socket {db_socket}" if db_socket else f"{db_host}:{db_port}"
+    print(f"Hub database {database} ({db_target}), login {hub_user}, build jobs {jobs}.")
+    print("The installer builds the hub and npm packages, prepares MariaDB and records installed release/file metadata in SQL.")
     if not confirm("Proceed with installation"):
         print("Installation cancelled.")
         return
 
     plan = {"webadmin": asdict(web), "hub": asdict(hub),
             "webadmin_owner": webadmin_owner, "hub_owner": hub_owner,
-            "database": database, "hub_user": hub_user, "socket": db_socket}
+            "database": database, "hub_user": hub_user,
+            "db_host": db_host, "db_port": db_port, "socket": db_socket}
     with open("/run/dc24h-install.lock", "a", opener=lambda path, flags:
               os.open(path, flags | os.O_NOFOLLOW, 0o600)) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -437,17 +573,25 @@ def install():
             run("apt-get", "install", "-y", "--no-install-recommends", *packages, umask=0o022)
         verify_endpoints(web, hub)
         record = installation_record(plan)
-        run("systemctl", "start", "mariadb.service")
+        if local_db or db_socket:
+            run("systemctl", "start", "mariadb.service")
         run("systemd-sysusers", "--inline", 'u dc24h-stage3 - "dc24h ADCS hub" /var/lib/dc24h-stage3 /usr/sbin/nologin')
         with tempfile.TemporaryDirectory(prefix="dc24h-build-", dir="/var/tmp") as build:
+            manifest_path = Path(build) / "installed-files.json"
             run("cmake", "-S", str(SOURCE), "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=OFF")
             run("cmake", "--build", build, "--parallel", jobs, "--target", "dc24h", "dc24h-owner", "dc24h-account-admin")
-            run(sys.executable, str(SOURCE / "scripts/stage4_install.py"), node_dir, build, web.port, web.domain, web.bind_ipv4,
+            run(sys.executable, str(SOURCE / "scripts/stage4_install.py"),
+                "--manifest-out", str(manifest_path),
+                node_dir, build, web.port, web.domain, web.bind_ipv4,
                 web.fullchain, web.private_key, umask=0o022)
+            manifest_entries = json.loads(manifest_path.read_text(encoding="utf-8"))
         prepare_hub_state(record, credentials["hub_db"])
-        bootstrap(record, web, database, hub_user, root_user, db_socket, webadmin_owner, admin_email,
-                  hub_owner, credentials, smtp, hub_owner_cid)
-        install_hub(hub, database, hub_user, db_socket)
+        bootstrap(record, web, database, hub_user, root_user, db_host, db_port, db_socket,
+                  webadmin_owner, admin_email, hub_owner, credentials, smtp, hub_owner_cid)
+        install_hub(hub, database, hub_user, db_host, db_port, db_socket)
+        summary = record_inventory(record, db_host, db_port, db_socket, database, root_user,
+                                   credentials["root"], manifest_entries)
+    print(f"Recorded {summary['release_name']} ({summary['files_recorded']} files, schema {summary['db_schema_version']}) in MariaDB.")
     print("Installation prepared. Review DNS, routing, SMTP and the service activation steps in doc/us/INSTALLATION.md.")
 
 

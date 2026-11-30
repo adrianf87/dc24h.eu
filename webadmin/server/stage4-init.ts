@@ -2,12 +2,16 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
   chownSync, chmodSync, closeSync, constants, fchownSync, fstatSync, fsyncSync, lstatSync, mkdirSync,
-  mkdtempSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync,
+  mkdtempSync, openSync, readFileSync, readSync, renameSync, rmSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import mariadb from "mariadb";
 import type { Connection } from "mariadb";
 import { loadBootstrap, msmtpConfig } from "./stage4-bootstrap-config.ts";
+import {
+  CURRENT_HUB_VERSION, CURRENT_RELEASE_NAME, CURRENT_WEBADMIN_VERSION,
+  recordInstallationInventory, syncSchemaVersion, validateInventoryPayload,
+} from "./stage4-inventory.ts";
 import { withPinnedPrivateParent } from "./remote-private-path.ts";
 import { stage4Migrations } from "./stage4-store.ts";
 
@@ -15,12 +19,14 @@ const install = "/opt/dc24h";
 const hubState = "/var/lib/dc24h-stage3";
 const readOnlyTables = ["dc24h_schema_migrations"];
 const webTables = ["dc24h_challenges", "dc24h_registrations", "dc24h_attempts", "dc24h_sessions"];
-const schemaTables = [...webTables, "dc24h_emails", "dc24h_audit", "dc24h_recovery"];
+const renamedTables = [...webTables, "dc24h_emails", "dc24h_audit", "dc24h_recovery"];
+const inventoryTables = ["dc24h_installed_releases", "dc24h_schema_versions", "dc24h_installed_files"];
+const schemaTables = [...renamedTables, ...inventoryTables];
 // The native hub already owns dc24h_schema_migrations: keep the WebAdmin catalog separate.
 const legacyLedger = "stage4_schema_migrations";
 const webLedger = "dc24h_webadmin_schema_migrations";
 const legacyTable = (name: string) => name === webLedger ? legacyLedger :
-  schemaTables.includes(name) ? name.replace(/^dc24h_/, "stage4_") : null;
+  renamedTables.includes(name) ? name.replace(/^dc24h_/, "stage4_") : null;
 const routines = ["stage4_confirm_registration", "stage4_confirm_owner"];
 const columns = {
   dc24h_emails: "account_id,email,initial_owner,verified_at",
@@ -30,6 +36,9 @@ const columns = {
   dc24h_sessions: "token,account_id,revision,issued_at,seen_at,expires_at",
   dc24h_audit: "id,at_time,account_id,event",
   dc24h_recovery: "id,account_id,opened_at,closed_at,result",
+  dc24h_installed_releases: "id,installation_id,release_name,hub_version,webadmin_version,db_schema_version,native_migration_version,webadmin_migration_version,git_commit,action,installed_at,is_current",
+  dc24h_schema_versions: "id,schema_version,hub_version,webadmin_version,native_migration_version,webadmin_migration_version,previous_schema_version,applied_at,is_current",
+  dc24h_installed_files: "id,release_id,component,installed_path,source_path,sha256,file_size,file_mode,owner_user,owner_group,is_secret,installed_at",
   dc24h_webadmin_schema_migrations: "version,checksum,applied_at",
 };
 const safeToken = () => randomBytes(32).toString("hex");
@@ -100,8 +109,17 @@ function existingSecret(path: string, uid = 0) {
   } finally { if (fd !== undefined) closeSync(fd); }
 }
 
-function nativeConfig(socket: string, name: string, user: string, passwordFile: string, api?: string) {
-  return "[network]\nlisten=127.0.0.1:0\n[database]\nenabled=on\nsocket=" + socket +
+type DbEndpoint = { socketPath?: string; host: string; port: number };
+const dbConnectionOptions = (endpoint: DbEndpoint) =>
+  endpoint.socketPath ? { socketPath: endpoint.socketPath } : { host: endpoint.host, port: endpoint.port };
+const sqlAccountHost = (endpoint: DbEndpoint) =>
+  endpoint.socketPath ? "localhost" : (endpoint.host === "127.0.0.1" || endpoint.host === "localhost" ? "127.0.0.1" : "%");
+
+function nativeConfig(endpoint: DbEndpoint, name: string, user: string, passwordFile: string, api?: string) {
+  const location = endpoint.socketPath
+    ? "socket=" + endpoint.socketPath
+    : "socket=\nhost=" + endpoint.host + "\nport=" + endpoint.port;
+  return "[network]\nlisten=127.0.0.1:0\n[database]\nenabled=on\n" + location +
     "\nname=" + name + "\nuser=" + user + "\npassword_file=" + passwordFile +
     "\n[logging]\nconnections=off\nchat=off\nfile=stderr\n" +
     (api ? "[api]\nenabled=on\nsocket=/run/dc24h-stage4-auth/api.sock\ntoken_file=" + api + "\n" : "");
@@ -110,11 +128,11 @@ function nativeConfig(socket: string, name: string, user: string, passwordFile: 
 type Grant = { target: string; privileges: string };
 const table = (name: string, privileges: string): Grant => ({ target: name, privileges });
 const routine = (name: string): Grant => ({ target: "PROCEDURE " + name, privileges: "EXECUTE" });
-const accountSQL = (user: string) => "'" + user + "'@'localhost'";
+const accountSQL = (user: string, host = "localhost") => "'" + user + "'@'" + host + "'";
 const escaped = (name: string) => "`" + name + "`";
 
 async function account(db: Connection, database: string, user: string, password: string, grants: Grant[],
-  socketPath: string) {
+  endpoint: DbEndpoint, allowExistingDbGrants = false) {
   const allowed = new Map(grants.map(({ target, privileges }) => {
     const isRoutine = target.startsWith("PROCEDURE ");
     const qualified = escaped(database) + "." + escaped(target.replace(/^PROCEDURE /, ""));
@@ -124,17 +142,24 @@ async function account(db: Connection, database: string, user: string, password:
     const old = legacyTable(target);
     return old ? [[escaped(database) + "." + escaped(old), privileges.split(", ") ] as const] : [];
   }));
-  const name = accountSQL(user);
+  const expectedHost = sqlAccountHost(endpoint);
   const users = await db.query("SELECT Host FROM mysql.user WHERE User=?", [user]) as { Host: string }[];
-  if (users.some(row => row.Host !== "localhost")) throw Error("Stage IV SQL user has a nonlocal account");
-  if (users.length === 0) await db.query("CREATE USER " + name + " IDENTIFIED BY ?", [password]);
+  const matchingHost = users.find(row => row.Host === expectedHost) ??
+    (allowExistingDbGrants ? users.find(row => ["localhost", "127.0.0.1", "%"].includes(row.Host)) : undefined);
+  if (!allowExistingDbGrants && users.some(row => row.Host !== expectedHost))
+    throw Error("Stage IV SQL user has a nonlocal account");
+  const targetHost = matchingHost?.Host ?? expectedHost;
+  const name = accountSQL(user, targetHost);
+  if (!matchingHost) await db.query("CREATE USER " + name + " IDENTIFIED BY ?", [password]);
   const obsoleteGrants: { rights: string; target: string }[] = [];
+  const dbWildcard = escaped(database) + ".*";
   for (const row of await db.query("SHOW GRANTS FOR " + name) as Record<string, string>[]) {
     const grant = Object.values(row)[0] ?? "";
     if (/\bWITH GRANT OPTION\b|\bWITH ADMIN OPTION\b/i.test(grant))
       throw Error("Unexpected grant option on Stage IV SQL account");
     if (grant.startsWith("GRANT USAGE ON *.* TO ")) continue;
     const match = /^GRANT (.+) ON (.+) TO /.exec(grant);
+    if (allowExistingDbGrants && match && match[2] === dbWildcard) continue;
     const expected = match && allowed.get(match[2]!);
     const legacyRights = match && legacy.get(match[2]!);
     const rights = match?.[1]!.split(", ") ?? [];
@@ -146,7 +171,7 @@ async function account(db: Connection, database: string, user: string, password:
     if (!expected && legacyRights)
       obsoleteGrants.push({ rights: match[1]!, target: match[2]! });
   }
-  const check = await mariadb.createConnection({ socketPath, user, password, connectTimeout: 2000 });
+  const check = await mariadb.createConnection({ ...dbConnectionOptions(endpoint), user, password, connectTimeout: 2000 });
   try { await check.ping(); } finally { await check.end(); }
   for (const { rights, target } of obsoleteGrants)
     await db.query("REVOKE " + rights + " ON " + target + " FROM " + name);
@@ -200,7 +225,7 @@ async function migrate(db: Connection) {
     if (index === 3 && ledger === webLedger) {
       const names = await db.query("SELECT TABLE_NAME name FROM information_schema.TABLES " +
         "WHERE TABLE_SCHEMA=DATABASE()") as { name: string }[];
-      if (![...schemaTables, webLedger].every(name => names.some(row => row.name === name)) ||
+      if (![...renamedTables, webLedger].every(name => names.some(row => row.name === name)) ||
           names.some(row => row.name.startsWith("stage4_")))
         throw Error("Incomplete Stage IV table rename");
       statements.shift();
@@ -224,11 +249,61 @@ async function migrate(db: Connection) {
   if (!routines.every(name => procedures.some(row => row.name === name))) throw Error("Incomplete Stage IV routines");
 }
 
+function readStdinText(maxBytes: number): string {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  const buf = Buffer.alloc(65536);
+  for (;;) {
+    const count = readSync(0, buf, 0, buf.length, null);
+    if (!count) break;
+    total += count;
+    if (total > maxBytes) throw Error("Invalid inventory input length");
+    chunks.push(Buffer.from(buf.subarray(0, count)));
+  }
+  buf.fill(0);
+  if (!total) throw Error("Invalid inventory input length");
+  const combined = Buffer.concat(chunks, total);
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(combined);
+  } finally { combined.fill(0); }
+}
+
+async function runRecordInventory() {
+  if (process.geteuid?.() !== 0) throw Error("Bootstrap requires root");
+  let raw: unknown;
+  try { raw = JSON.parse(readStdinText(8 * 1024 * 1024)); }
+  catch { throw Error("Invalid inventory payload"); }
+  const payload = validateInventoryPayload(raw);
+  const endpoint: DbEndpoint = {
+    socketPath: payload.database.socket,
+    host: payload.database.host ?? "127.0.0.1",
+    port: payload.database.port ?? 3306,
+  };
+  const db = await mariadb.createConnection({
+    ...dbConnectionOptions(endpoint),
+    database: payload.database.name,
+    user: payload.database.user,
+    password: payload.database.password,
+    connectTimeout: 3000,
+    socketTimeout: 15000,
+  });
+  try {
+    const summary = await recordInstallationInventory(db, payload);
+    process.stdout.write(JSON.stringify(summary) + "\n");
+  } finally {
+    await db.end().catch(() => {});
+  }
+}
+
 async function main() {
   const args = process.argv.slice(2);
+  if (args.length === 1 && args[0] === "--record-inventory" && !process.stdin.isTTY) {
+    await runRecordInventory();
+    return;
+  }
   const fromInstaller = args.length === 1 && args[0] === "--stdin" && !process.stdin.isTTY;
   if (!fromInstaller && args.length && (args.length !== 2 || args[0] !== "--config"))
-    throw Error("Usage: dc24h-stage4-init [--config /etc/dc24h/file.env | --stdin]");
+    throw Error("Usage: dc24h-stage4-init [--config /etc/dc24h/file.env | --stdin | --record-inventory]");
   const config = loadBootstrap(fromInstaller ? undefined : args[1] ?? defaultConfig);
   const production = config.STAGE4_ENVIRONMENT === "production";
   const webPath = "/var/lib/dc24h-stage4";
@@ -260,8 +335,13 @@ async function main() {
   publish(keyFile, key);
 
   const name = config.MARIADB_DATABASE;
-  const socketPath = config.MARIADB_SOCKET;
-  const db = await mariadb.createConnection({ socketPath, user: config.MARIADB_ROOT_USERNAME,
+  const endpoint: DbEndpoint = {
+    socketPath: config.MARIADB_SOCKET || undefined,
+    host: config.MARIADB_HOST,
+    port: Number(config.MARIADB_PORT),
+  };
+  const migratorHost = sqlAccountHost(endpoint);
+  const db = await mariadb.createConnection({ ...dbConnectionOptions(endpoint), user: config.MARIADB_ROOT_USERNAME,
     password: config.MARIADB_ROOT_PASSWORD, connectTimeout: 3000, socketTimeout: 15000 });
   const lock = "dc24h:stage4:init:" + name;
   let phase = "database provisioning";
@@ -276,15 +356,20 @@ async function main() {
     try {
       chmodSync(scratch, 0o700);
       const pass = safeToken();
-      await db.query("CREATE USER " + accountSQL(migrator) + " IDENTIFIED BY ?", [pass]);
-      await db.query("GRANT ALL PRIVILEGES ON " + escaped(name) + ".* TO " + accountSQL(migrator));
+      await db.query("CREATE USER " + accountSQL(migrator, migratorHost) + " IDENTIFIED BY ?", [pass]);
+      await db.query("GRANT ALL PRIVILEGES ON " + escaped(name) + ".* TO " + accountSQL(migrator, migratorHost));
       publish(join(scratch, "sql.password"), pass);
-      publish(join(scratch, "native.ini"), nativeConfig(socketPath, name, migrator, join(scratch, "sql.password")));
+      publish(join(scratch, "native.ini"), nativeConfig(endpoint, name, migrator, join(scratch, "sql.password")));
       phase = "native MariaDB migration";
       command(binary("dc24h"), ["--config", join(scratch, "native.ini"), "--migrate-database"]);
       command(binary("dc24h"), ["--config", join(scratch, "native.ini"), "--database-status"]);
       phase = "Stage IV schema";
       await migrate(db);
+      await syncSchemaVersion(db, {
+        schema_version: CURRENT_RELEASE_NAME,
+        hub_version: CURRENT_HUB_VERSION,
+        webadmin_version: CURRENT_WEBADMIN_VERSION,
+      });
       phase = "Owner bootstrap";
       // Two independent Owners: the WebAdmin Owner (mailbox + email codes) and, for installations, the hub Owner
       // (own login and password, signs in over ADC). Neither password or login is derived from the other.
@@ -350,7 +435,7 @@ async function main() {
             const sqlPassword = join(hubScratch, "sql.password");
             const ownerPassword = join(hubScratch, "owner.password");
             publish(sqlPassword, pass, auth.uid, auth.gid);
-            publish(join(hubScratch, "native.ini"), nativeConfig(socketPath, name, migrator, sqlPassword), auth.uid, auth.gid);
+            publish(join(hubScratch, "native.ini"), nativeConfig(endpoint, name, migrator, sqlPassword), auth.uid, auth.gid);
             publish(ownerPassword, config.HUB_OWNER_PASSWORD, auth.uid, auth.gid);
             command(binary("dc24h-owner"), ["--config", join(hubScratch, "native.ini"),
               "--hub-enroll-owner", hubName, "--nickname", hubName, "--cid", config.OWNER_ADC_CID,
@@ -363,8 +448,9 @@ async function main() {
         ...webTables.map(tableName => table(tableName, "SELECT, INSERT, UPDATE, DELETE")),
         table("dc24h_accounts", "SELECT"), table("dc24h_emails", "SELECT"),
         table("dc24h_audit", "INSERT"), table("dc24h_webadmin_schema_migrations", "SELECT"),
+        ...inventoryTables.map(tableName => table(tableName, "SELECT")),
         ...routines.map(routine),
-      ], socketPath);
+      ], endpoint);
       const authUser = config.MARIADB_APP_USERNAME + "_auth";
       await account(db, name, authUser, authPassword, [
         ...readOnlyTables.map(tableName => table(tableName, "SELECT")),
@@ -372,30 +458,35 @@ async function main() {
         table("dc24h_account_adc_credentials", "SELECT, DELETE"), table("dc24h_audit_events", "SELECT, INSERT"),
         table("dc24h_bans", "SELECT, INSERT, UPDATE"),
         table("dc24h_emails", "SELECT"), table("dc24h_sessions", "SELECT"),
-      ], socketPath);
+      ], endpoint);
       if (config.fromInstaller) {
         await account(db, name, config.MARIADB_HUB_USERNAME, config.MARIADB_HUB_PASSWORD,
           [...readOnlyTables, "dc24h_bans", "dc24h_accounts", "dc24h_account_identities",
-            "dc24h_account_adc_credentials"].map(tableName => table(tableName, "SELECT")), socketPath);
+            "dc24h_account_adc_credentials", "dc24h_installed_releases", "dc24h_schema_versions"]
+            .map(tableName => table(tableName, "SELECT")), endpoint, true);
       }
       phase = "private runtime configuration";
       const apiToken = join(authDir, "api.token");
       publish(apiToken, existingSecret(apiToken, auth.uid) ?? safeToken(), auth.uid, auth.gid);
       publish(join(authDir, "auth.ini"),
-        nativeConfig(socketPath, name, authUser, authFile, apiToken), auth.uid, auth.gid);
+        nativeConfig(endpoint, name, authUser, authFile, apiToken), auth.uid, auth.gid);
       publish(join(mailDir, ".msmtprc"), msmtpConfig(config), web.uid, web.gid);
       withPinnedPrivateParent(join(state, "stage4-runtime.json"), () => publish(join(state, "stage4-runtime.json"),
-        JSON.stringify({ environment: config.STAGE4_ENVIRONMENT, database: name, socketPath,
+        JSON.stringify({
+          environment: config.STAGE4_ENVIRONMENT, database: name,
+          ...(endpoint.socketPath ? { socketPath: endpoint.socketPath } : { host: endpoint.host, port: endpoint.port }),
           user: config.MARIADB_APP_USERNAME, password: config.MARIADB_APP_PASSWORD, key,
-          origin: config.fromInstaller ? config.publicOrigin : undefined }) + "\n"));
+          origin: config.fromInstaller ? config.publicOrigin : undefined,
+        }) + "\n"));
       if (production) publish(join(state, "stage4-activation.env"),
         "DC24H_STAGE4_STARTUP_ACK=OWNER_WEBADMIN_PUBLIC_ACTIVATION_GO\n" +
         `DC24H_STAGE4_ORIGIN=${config.publicOrigin}\n`);
       const result = { environment: config.STAGE4_ENVIRONMENT, database: name, schema: "PASS",
-        sql_grants: "PASS", administrator: "PASS", administrator_email: owner, hub_owner: hubName ? "PASS" : "NOT REQUESTED", smtp_delivery: "NOT TESTED" };
+        schema_version: CURRENT_RELEASE_NAME, sql_grants: "PASS", administrator: "PASS",
+        administrator_email: owner, hub_owner: hubName ? "PASS" : "NOT REQUESTED", smtp_delivery: "NOT TESTED" };
       process.stdout.write(JSON.stringify(result) + "\n");
     } finally {
-      try { await db.query("DROP USER IF EXISTS " + accountSQL(migrator)); }
+      try { await db.query("DROP USER IF EXISTS " + accountSQL(migrator, migratorHost)); }
       finally { rmSync(scratch, { recursive: true, force: true }); }
     }
   } catch (error) {
@@ -413,7 +504,7 @@ async function main() {
 
 main().catch(error => {
   const message = typeof error?.message === "string" ? error.message : "";
-  const safe = /^(?:Invalid bootstrap (?:field [A-Z0-9_]+|input length)|Invalid or repeated bootstrap field|Bootstrap requires (?:root|a private config under \/etc\/dc24h)|Unsafe bootstrap .*|Bootstrap file changed during reading|Stage IV Apache site (?:is missing|does not match the selected HTTPS Origin)|Unsafe Stage IV Apache site|Use distinct Stage IV credentials|Usage:.*|Stop Stage IV services before provisioning|Existing Owner requires an audited operator migration|ADMIN_INITIAL_PASSWORD is required for a fresh database|HUB_OWNER_PASSWORD is required for a fresh database|Hub ADC key is missing|Installer database belongs to another installation|[A-Za-z ]+ failed(?: \(MariaDB [0-9]+\))?)$/.test(message);
+  const safe = /^(?:Invalid bootstrap (?:field [A-Z0-9_]+|input length)|Invalid or repeated bootstrap field|Invalid inventory .*|Inventory requires .*|Invalid installation_id|Invalid release metadata|Invalid git_commit|Invalid installed files list|Invalid file .*|Invalid (?:or duplicate )?installed_path|Invalid source_path|Invalid sha256 .*|Bootstrap requires (?:root|a private config under \/etc\/dc24h)|Unsafe bootstrap .*|Bootstrap file changed during reading|Stage IV Apache site (?:is missing|does not match the selected HTTPS Origin)|Unsafe Stage IV Apache site|Use distinct Stage IV credentials|Usage:.*|Stop Stage IV services before provisioning|Existing Owner requires an audited operator migration|ADMIN_INITIAL_PASSWORD is required for a fresh database|HUB_OWNER_PASSWORD is required for a fresh database|Hub ADC key is missing|Installer database belongs to another installation|[A-Za-z ]+ failed(?: \(MariaDB [0-9]+\))?)$/.test(message);
   process.stderr.write("Stage IV initialization FAIL: " + (safe ? message : "private input or connection error") + "\n");
   process.exitCode = 1;
 });

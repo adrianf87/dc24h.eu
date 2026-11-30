@@ -22,8 +22,13 @@ async function main() {
   const deploymentMatches = settings.origin === undefined ?
     [PUBLIC_WEBADMIN_ORIGIN, UBUNTU_WEBADMIN_ORIGIN].includes(origin) && settings.database === "dc24h_stage4_production" :
     settings.origin === origin && installerDatabase(settings.database);
+  const socketValid = typeof settings.socketPath === "string" &&
+    /^\/run\/(?:[a-z0-9_-]+\/)+[a-z0-9_.-]+\.sock$/.test(settings.socketPath);
+  const tcpValid = settings.socketPath === undefined && typeof settings.host === "string" &&
+    /^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$/.test(settings.host) &&
+    Number.isInteger(settings.port ?? 3306) && (settings.port ?? 3306) >= 1 && (settings.port ?? 3306) <= 65535;
   if (settings.environment !== "production" || !deploymentMatches ||
-      !/^\/run\/(?:[a-z0-9_-]+\/)+[a-z0-9_.-]+\.sock$/.test(settings.socketPath) ||
+      (!socketValid && !tcpValid) ||
       !stage4Identifier.test(settings.user) || !settings.user.endsWith("_production") ||
       typeof settings.password !== "string" || settings.password.length < 20 ||
       !/^[0-9a-f]{64}$/.test(settings.key)) throw Error("Stage IV production database settings refused");

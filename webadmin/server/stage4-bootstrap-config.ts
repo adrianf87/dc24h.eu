@@ -9,14 +9,14 @@ import { installerDatabase, stage4Identifier } from "./stage4-store.ts";
 const fixed = {
   ADMIN_ROLE: "owner",
   ADMIN_REQUIRE_EMAIL_OTP: "true", SMTP_FROM: "admin@dc24h.eu", SMTP_AUTH: "true",
-  SMTP_TLS: "true", SMTP_VERIFY_CERTIFICATE: "true", MARIADB_HOST: "127.0.0.1",
+  SMTP_TLS: "true", SMTP_VERIFY_CERTIFICATE: "true",
   WEBADMIN_INTERNAL_HOST: "127.0.0.1", WEBADMIN_INTERNAL_PORT: "4278", WEBADMIN_HTTPS: "true",
   WEBADMIN_REQUIRE_PASSWORD: "true", WEBADMIN_REQUIRE_EMAIL_OTP: "true",
   WEBADMIN_REGISTRATION_EMAIL_VERIFICATION: "true",
 };
 const variable = [
   "STAGE4_ENVIRONMENT", "MARIADB_APPROVED_DATABASE", "ADMIN_USERNAME", "ADMIN_EMAIL", "ADMIN_INITIAL_PASSWORD", "SMTP_HOST",
-  "SMTP_PORT", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_STARTTLS", "MARIADB_PORT",
+  "SMTP_PORT", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_STARTTLS", "MARIADB_HOST", "MARIADB_PORT",
   "MARIADB_SOCKET", "MARIADB_ROOT_USERNAME", "MARIADB_ROOT_PASSWORD", "MARIADB_DATABASE",
   "MARIADB_APP_USERNAME", "MARIADB_APP_PASSWORD", "WEBADMIN_HOST", "WEBADMIN_PUBLIC_PORT",
 ] as const;
@@ -110,8 +110,16 @@ export function loadBootstrap(path: string | undefined) {
   requireField("MARIADB_ROOT_USERNAME", stage4Identifier.test(values.MARIADB_ROOT_USERNAME ?? "") &&
     values.MARIADB_ROOT_USERNAME !== values.MARIADB_APP_USERNAME &&
     values.MARIADB_ROOT_USERNAME !== values.MARIADB_APP_USERNAME + "_auth");
-  requireField("MARIADB_SOCKET", /^\/run\/(?:[a-z0-9_-]+\/)+[a-z0-9_.-]+\.sock$/.test(values.MARIADB_SOCKET ?? ""));
-  requireField("MARIADB_PORT", values.MARIADB_PORT === "3306");
+  if (fromInstaller) {
+    requireField("MARIADB_HOST", /^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$/.test(values.MARIADB_HOST ?? ""));
+    requireField("MARIADB_PORT", /^[1-9]\d{0,4}$/.test(values.MARIADB_PORT ?? "") && Number(values.MARIADB_PORT) <= 65535);
+    requireField("MARIADB_SOCKET", values.MARIADB_SOCKET === "" ||
+      /^\/run\/(?:[a-z0-9_-]+\/)+[a-z0-9_.-]+\.sock$/.test(values.MARIADB_SOCKET ?? ""));
+  } else {
+    requireField("MARIADB_HOST", values.MARIADB_HOST === "127.0.0.1");
+    requireField("MARIADB_SOCKET", /^\/run\/(?:[a-z0-9_-]+\/)+[a-z0-9_.-]+\.sock$/.test(values.MARIADB_SOCKET ?? ""));
+    requireField("MARIADB_PORT", values.MARIADB_PORT === "3306");
+  }
   requireField("ADMIN_INITIAL_PASSWORD", values.ADMIN_INITIAL_PASSWORD === "" ||
     passwordOK(values.ADMIN_INITIAL_PASSWORD ?? "", 15));
   requireField("ADMIN_EMAIL", isSafeMailbox(values.ADMIN_EMAIL));

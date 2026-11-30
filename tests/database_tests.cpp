@@ -30,6 +30,15 @@ void unit() {
     validate(options);
     options.socket.clear();
     rejects([&] { validate(options); });
+    options.host = "127.0.0.1";
+    options.port = 3306;
+    validate(options);
+    options.port = 0;
+    rejects([&] { validate(options); });
+    options.port = 65536;
+    rejects([&] { validate(options); });
+    options.host.clear();
+    options.port = 3306;
     options.socket = "/tmp/db.sock";
     for (const auto value : {"", "db-name", "db`name", "db;DROP", "db/name"}) {
         options.name = value; rejects([&] { validate(options); });

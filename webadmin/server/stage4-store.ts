@@ -7,7 +7,8 @@ export type Kind = "owner" | "login" | "register";
 export type Identity = { id: string; role: string; status: string; revision: string };
 export type RuntimeConfiguration = {
   environment: "test" | "production";
-  socketPath: string; database: string; user: string; password: string; key: string;
+  socketPath?: string; host?: string; port?: number;
+  database: string; user: string; password: string; key: string;
   origin?: string;
 };
 export const stage4Identifier = /^[a-z][a-z0-9_]{0,26}$/;
@@ -17,6 +18,7 @@ export const installerDatabase = (name: unknown): name is string =>
 export const stage4Migrations = [
   "0001_tables.sql", "0002_activation.sql", "0003_configurable_owner_email.sql",
   "0004_dc24h_table_names.sql", "0005_webadmin_owner_login.sql",
+  "0006_installation_inventory.sql",
 ] as const;
 type AccountRow = {
   id: bigint; revision: bigint; role: Buffer; status: Buffer; email: string; initial_owner: number | null;
@@ -42,8 +44,11 @@ const selectAccount = "SELECT a.id,a.revision,a.role,a.status,e.email,e.initial_
 const invalidCode = (error: unknown) => [1062, 1644].includes(Number((error as { errno?: number }).errno));
 
 export function openStage4Store(config: RuntimeConfiguration, now = Date.now) {
+  const endpoint = config.socketPath
+    ? { socketPath: config.socketPath }
+    : { host: config.host ?? "127.0.0.1", port: config.port ?? 3306 };
   const pool = mariadb.createPool({
-    socketPath: config.socketPath, database: config.database, user: config.user, password: config.password,
+    ...endpoint, database: config.database, user: config.user, password: config.password,
     connectionLimit: 6, minimumIdle: 0, acquireTimeout: 2500, connectTimeout: 2000, socketTimeout: 3500,
   });
   const key = Buffer.from(config.key, "hex");
