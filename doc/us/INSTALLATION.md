@@ -18,6 +18,7 @@ sudo ./scripts/install_dc24h.py --config /root/install-dc24h.conf
 sudo ./scripts/install_dc24h.py --config /root/install-dc24h.conf --reset-install
 ```
 
+- By default, WebAdmin and the ADCS hub bind to the server's **WAN** (non-loopback) IPv4 interface rather than `127.0.0.1`. Setting `WEBADMIN_BIND_IPV4` / `HUB_BIND_IPV4` to `auto`, `wan`, `0.0.0.0`, or leaving them blank automatically selects the server's external/WAN interface IPv4 (preferring the public IPv4 when assigned directly to the host, or the default-route interface IPv4 behind NAT).
 - When using `--config`, every setting is loaded from the configuration file. Leaving `WEBADMIN_OWNER_PASSWORD`, `HUB_OWNER_PASSWORD` or `MARIADB_HUB_PASSWORD` empty or set to `auto` automatically generates distinct 32-character `[a-zA-Z0-9]` passwords and writes them to `CREDENTIALS_OUTPUT_FILE` (default `/root/dc24h-credentials.txt`, mode `0600`, `root:root`). Existing external passwords (`SMTP_PASSWORD`, and `MARIADB_ROOT_PASSWORD` when not using local socket auth) are never auto-generated.
 - SMTP defaults to direct **SSL/TLS on port `465`** (`SMTP_SSL=true`, `msmtp` `tls_starttls off`). Set `SMTP_SSL=false` and `SMTP_PORT=587` if your provider uses STARTTLS.
 

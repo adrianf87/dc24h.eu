@@ -16,10 +16,10 @@ INSTALL_MISSING_PACKAGES=true
 # Discard leftover inactive files and /etc/dc24h/installer.json from an aborted previous install (true/false)
 RESET_EXISTING_INSTALL=false
 
-# WebAdmin HTTPS endpoint
+# WebAdmin HTTPS endpoint (WAN by default: "auto", "wan", or "0.0.0.0" binds to the server's WAN IPv4)
 WEBADMIN_DOMAIN=hub.dc24h.eu
-WEBADMIN_PUBLIC_IPV4=
-WEBADMIN_BIND_IPV4=127.0.0.1
+WEBADMIN_PUBLIC_IPV4=auto
+WEBADMIN_BIND_IPV4=auto
 WEBADMIN_PORT=7178
 WEBADMIN_TLS_FULLCHAIN=/etc/letsencrypt/live/hub.dc24h.eu/fullchain.pem
 WEBADMIN_TLS_PRIVATE_KEY=/etc/letsencrypt/live/hub.dc24h.eu/privkey.pem
@@ -28,7 +28,7 @@ WEBADMIN_TLS_PRIVATE_KEY=/etc/letsencrypt/live/hub.dc24h.eu/privkey.pem
 HUB_REUSE_WEBADMIN=true
 HUB_DOMAIN=
 HUB_PUBLIC_IPV4=
-HUB_BIND_IPV4=127.0.0.1
+HUB_BIND_IPV4=auto
 HUB_PORT=1512
 HUB_TLS_FULLCHAIN=
 HUB_TLS_PRIVATE_KEY=

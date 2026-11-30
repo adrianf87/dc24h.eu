@@ -6,6 +6,7 @@
 - Added automatic 32-character `[a-zA-Z0-9]` password generation (default `auto` / empty in config or Enter in interactive mode) for the WebAdmin Owner, Hub Owner, and Hub MariaDB user (never for existing external accounts such as MariaDB root or SMTP), saving all generated passwords and account details to a root-only `0600` `.txt` file configured by `CREDENTIALS_OUTPUT_FILE` (default `/root/dc24h-credentials.txt`).
 - Changed the installer SMTP default to direct **SSL/TLS on port 465** (`SMTP_SSL=true` -> `SMTP_STARTTLS=false`, `msmtp` `tls_starttls off`) instead of STARTTLS on port 587.
 - Added `--reset-install` (and `RESET_EXISTING_INSTALL=true` in `install-dc24h.conf`) to safely discard leftover inactive artifacts and `/etc/dc24h/installer.json` from an aborted previous installation, plus explicit plan-diff diagnostics when recorded settings differ.
+- Defaulted WebAdmin and ADCS hub binding in `scripts/install_dc24h.py` and `config/install-dc24h.conf.example` to the server's **WAN** (non-loopback) IPv4 instead of `127.0.0.1`; `auto`, `wan`, `0.0.0.0`, or empty bind values automatically resolve to the host's WAN interface IPv4.
 
 ## Unreleased — separate WebAdmin Owner and Hub Owner accounts with hub ranks
 

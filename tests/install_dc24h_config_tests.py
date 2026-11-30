@@ -165,6 +165,17 @@ class InstallConfigTests(unittest.TestCase):
         self.assertIn("webadmin.port: '27724' -> '2741'", diffs)
         self.assertIn("webadmin_owner: None -> 'Adrian1987'", diffs)
 
+    def test_wan_bind_auto_and_wildcard_resolve_to_wan_ipv4(self):
+        original_assigned = self.mod.assigned_ipv4_addresses
+        try:
+            self.mod.assigned_ipv4_addresses = lambda: ["127.0.0.1", "51.255.80.233"]
+            for raw in ("auto", "wan", "0.0.0.0", ""):
+                resolved = self.mod.resolve_bind_ipv4(raw, "51.255.80.233", "WEBADMIN_BIND_IPV4")
+                self.assertEqual(resolved, "51.255.80.233")
+            self.assertEqual(self.mod.detect_wan_ipv4("51.255.80.233"), "51.255.80.233")
+        finally:
+            self.mod.assigned_ipv4_addresses = original_assigned
+
 
 if __name__ == "__main__":
     unittest.main()
