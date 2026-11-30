@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — config-file installer, auto-generated 32-char passwords and SMTP SSL (465)
+
+- Added `config/install-dc24h.conf.example` and `scripts/install_dc24h.py --config FILE` so all installation settings can be loaded from a single root-only configuration file without interactive prompts.
+- Added automatic 32-character `[a-zA-Z0-9]` password generation (default `auto` / empty in config or Enter in interactive mode) for the WebAdmin Owner, Hub Owner, and Hub MariaDB user (never for existing external accounts such as MariaDB root or SMTP), saving all generated passwords and account details to a root-only `0600` `.txt` file configured by `CREDENTIALS_OUTPUT_FILE` (default `/root/dc24h-credentials.txt`).
+- Changed the installer SMTP default to direct **SSL/TLS on port 465** (`SMTP_SSL=true` -> `SMTP_STARTTLS=false`, `msmtp` `tls_starttls off`) instead of STARTTLS on port 587.
+
 ## Unreleased — separate WebAdmin Owner and Hub Owner accounts with hub ranks
 
 - `scripts/install_dc24h.py` now prompts the server administrator for two separate Owner accounts with distinct logins and distinct passwords: a **WebAdmin Owner** (with email-OTP activation) and a **Hub Owner** (the first hub account, active on the hub and isolated from WebAdmin).

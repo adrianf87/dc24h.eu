@@ -1,0 +1,73 @@
+# dc24h.eu installer configuration file
+# Copy to a root-only file (e.g. /root/install-dc24h.conf, chmod 600), fill in
+# the required fields, and run:
+#   sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf
+#
+# Leave generated passwords empty or set to "auto" to let the installer create
+# strong, distinct 32-character [a-zA-Z0-9] passwords automatically and write
+# them to CREDENTIALS_OUTPUT_FILE (mode 0600, root:root).
+
+# Node.js 24 LTS installation directory (must contain bin/node and bin/npm)
+NODE_DIR=/opt/node24-release
+# Parallel CMake build jobs ("auto" uses detected logical CPUs via nproc)
+BUILD_JOBS=auto
+# Install missing apt packages automatically (true/false)
+INSTALL_MISSING_PACKAGES=true
+
+# WebAdmin HTTPS endpoint
+WEBADMIN_DOMAIN=hub.dc24h.eu
+WEBADMIN_PUBLIC_IPV4=
+WEBADMIN_BIND_IPV4=127.0.0.1
+WEBADMIN_PORT=7178
+WEBADMIN_TLS_FULLCHAIN=/etc/letsencrypt/live/hub.dc24h.eu/fullchain.pem
+WEBADMIN_TLS_PRIVATE_KEY=/etc/letsencrypt/live/hub.dc24h.eu/privkey.pem
+
+# ADCS Hub endpoint (set HUB_REUSE_WEBADMIN=true to reuse domain, public IPv4 and TLS files)
+HUB_REUSE_WEBADMIN=true
+HUB_DOMAIN=
+HUB_PUBLIC_IPV4=
+HUB_BIND_IPV4=127.0.0.1
+HUB_PORT=1512
+HUB_TLS_FULLCHAIN=
+HUB_TLS_PRIVATE_KEY=
+
+# MariaDB settings (new or already created database)
+MARIADB_HOST=127.0.0.1
+MARIADB_PORT=3306
+# Local Unix socket path, or "none" to connect via TCP host:port
+MARIADB_SOCKET=/run/mysqld/mysqld.sock
+MARIADB_DATABASE=dc24h
+# If MARIADB_DATABASE already exists with data: back up, clear completely and recreate all tables (true/false)
+MARIADB_RESET_EXISTING=false
+# When resetting an existing dc24h database: import existing non-owner users into the new tables (true/false)
+MARIADB_IMPORT_EXISTING_USERS=true
+MARIADB_HUB_USER=dc24h_hub
+# Leave empty or "auto" to auto-generate a 32-char [a-zA-Z0-9] password
+MARIADB_HUB_PASSWORD=auto
+MARIADB_ROOT_USER=root
+# Existing MariaDB administrator password (leave empty for local Unix socket authentication)
+MARIADB_ROOT_PASSWORD=
+
+# Two independent Owner accounts (WebAdmin Owner and Hub Owner)
+WEBADMIN_OWNER_LOGIN=
+WEBADMIN_OWNER_EMAIL=admin@dc24h.eu
+# Leave empty or "auto" to auto-generate a 32-char [a-zA-Z0-9] password
+WEBADMIN_OWNER_PASSWORD=auto
+
+HUB_OWNER_LOGIN=
+# Optional 39-character canonical Tiger CID ending in A/I/Q/Y (leave empty to enroll later)
+HUB_OWNER_CID=
+# Leave empty or "auto" to auto-generate a 32-char [a-zA-Z0-9] password
+HUB_OWNER_PASSWORD=auto
+
+# SMTP settings for WebAdmin login codes (direct SSL/TLS on port 465 by default)
+SMTP_HOST=
+SMTP_PORT=465
+# true = direct SSL/TLS (port 465, msmtp tls_starttls off); false = STARTTLS (port 587)
+SMTP_SSL=true
+SMTP_USERNAME=admin@dc24h.eu
+# Existing SMTP account password (required, never auto-generated)
+SMTP_PASSWORD=
+
+# Path to the .txt file where generated passwords and login details will be saved (mode 0600, root:root)
+CREDENTIALS_OUTPUT_FILE=/root/dc24h-credentials.txt
