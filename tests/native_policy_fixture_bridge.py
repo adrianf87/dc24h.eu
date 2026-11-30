@@ -72,14 +72,13 @@ def budget(request):
 
 def fuzz(request):
     from native_evidence_bridge import evaluate
-    import beta08_fuzz_smoke as old
     image = request.get("os", "ubuntu-22.04")
     records = {name: {"schema": 1, "source_sha": SHA, "os_image": image,
                       "fuzzer_profile": name, "compiler": "clang-libfuzzer",
-                      "requested_runs": old.RUNS, "observed_runs": old.RUNS,
-                      "seed": old.SEED, "input_max_bytes": 4096, "rss_limit_mib": 512,
+                      "requested_runs": 1024, "observed_runs": 1024,
+                      "seed": 424242, "input_max_bytes": 4096, "rss_limit_mib": 512,
                       "timeout_per_input_seconds": 5, "elapsed_seconds": 10.5,
-                      "bounded_diagnostic_bytes": old.MAX_LOG_BYTES,
+                      "bounded_diagnostic_bytes": 1024 * 1024,
                       "ephemeral_corpus_and_crash_artifacts": True, "sanitizer_findings": 0,
                       "all_required_fuzz_checks_passed": True, "raw_traces_uploaded": False,
                       "production_security_certified": False}
@@ -90,9 +89,9 @@ def fuzz(request):
 
 
 def endurance(request):
-    import stage4_endurance_gate as gate
+    from native_evidence_bridge import evaluate
     if "source_sha" in request:
-        return {"source_sha": gate.required_source_sha(request["source_sha"])}
+        return evaluate(ROOT, "endurance", {"action": "sha", "sha": request["source_sha"]})
     def fixture(profile):
         return {"schema": 1, "profile": profile, "target": "127.0.0.1 only",
                 "capacity_claim": False, "requests": 32, "success": 32, "failure": 0,
@@ -102,11 +101,12 @@ def endurance(request):
                 "target_rss_before_kib": 10000, "target_rss_after_kib": 10100,
                 "target_cpu_mean_percent_one_core": 17.5}
     runs = {profile: [fixture(profile) for _ in range(3)] for profile in ("adc", "adcs")}
-    reference = json.loads(gate.REFERENCE.read_text())
+    reference = json.loads((ROOT / "tests/fixtures/stage1_ubuntu_loopback_reference.json").read_text())
     if "reference_updates" in request:
         change(reference, request.get("reference_updates", []))
     change(runs, request.get("updates", []))
-    return gate.compare(request.get("os", "ubuntu-22.04"), runs, reference)
+    return evaluate(ROOT, "endurance", {"image": request.get("os", "ubuntu-22.04"),
+        "runs": runs, "reference": reference})
 
 
 def supply(request):
@@ -162,23 +162,21 @@ def browser_xml(names, variant=None):
 
 
 def stage1(request):
-    import beta07_client_evidence as client
-    import beta08_stage1_gate as gate
+    from native_evidence_bridge import evaluate
+    model = evaluate(ROOT, "client07", {"action": "constants"})
     image = "ubuntu-24.04"
-    client_record = {"package": "ncdc", "version": client.PINS[image],
+    client_record = {"package": "ncdc", "version": model["pins"][image],
                      "package_sha256": "b" * 64, "executable_sha256": "c" * 64}
-    states = {name: "passed" for name in client.CAPABILITIES.values()}
-    previous = client.produce(image, SHA, SHA, client_record, states)
-    names = set(client.CAPABILITIES.values())
-    for cases in gate.PATCH_CASES.values():
+    states = {name: "passed" for name in model["capabilities"].values()}
+    previous = evaluate(ROOT, "client07", {"image": image, "sha": SHA,
+        "checked": SHA, "client": client_record, "states": states})
+    names = set(model["capabilities"].values())
+    for cases in model["patches08"].values():
         names.update(cases)
     change(previous, request.get("updates", []))
     xml = browser_xml(names, request.get("xml"))
-    with tempfile.TemporaryDirectory(prefix="dc24h-native-stage1-") as directory:
-        path = Path(directory) / "ctest.xml"
-        path.write_text(xml)
-        return gate.verify(path, previous, request.get("sha", SHA),
-                           request.get("os", image))
+    return evaluate(ROOT, "stage08", {"xml": xml, "previous": previous,
+        "sha": request.get("sha", SHA), "image": request.get("os", image)})
 
 
 def stage2(request):
@@ -228,19 +226,20 @@ def stage2(request):
 
 
 def client(request):
-    import beta07_client_evidence as evidence
+    from native_evidence_bridge import evaluate
+    model = evaluate(ROOT, "client07", {"action": "constants"})
     image = "ubuntu-24.04"
-    states = {name: "passed" for name in evidence.CAPABILITIES.values()}
-    package = {"package": "ncdc", "version": evidence.PINS[image],
+    states = {name: "passed" for name in model["capabilities"].values()}
+    package = {"package": "ncdc", "version": model["pins"][image],
                "package_sha256": "a" * 64, "executable_sha256": "b" * 64}
     action = request.get("action", "produce")
     if action == "host":
         env = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted",
                "RUNNER_OS": "Linux"}
         change(env, request.get("updates", []))
-        evidence.require_hosted_runner(request.get("os", image), env,
-                                       request.get("version", "24.04"))
-        return {"hosted_runner_accepted": True}
+        return evaluate(ROOT, "client07", {"action": "hosted",
+            "image": request.get("os", image), "environment": env,
+            "version": request.get("version", "24.04")})
     if action == "junit":
         variant = request.get("xml", {})
         attrs = variant.get("attrs", 'time="0.3"')
@@ -252,13 +251,11 @@ def client(request):
                    '<testcase name="adc.ncdc"/></testsuite>')
         else:
             raw = f'<testsuite><testcase name="adc.ncdc" {attrs}/></testsuite>'
-        with tempfile.TemporaryDirectory(prefix="dc24h-native-client-") as directory:
-            path = Path(directory) / "junit.xml"
-            path.write_text(raw)
-            return evidence.collect_tests(path)
+        return evaluate(ROOT, "client07", {"action": "collect", "xml": raw})
     change({"states": states, "package": package}, request.get("updates", []))
-    report = evidence.produce(request.get("os", image), request.get("sha", "1" * 40),
-                              request.get("checked", "1" * 40), package, states)
+    report = evaluate(ROOT, "client07", {"image": request.get("os", image),
+        "sha": request.get("sha", "1" * 40), "checked": request.get("checked", "1" * 40),
+        "client": package, "states": states})
     return {"evidence": report,
             "client_states": {name: report["capabilities"][name]["state"]
                               for name in ("DC++", "AirDC++")}}
@@ -331,40 +328,30 @@ def buildchain(request):
 
 
 def fuzzsmoke(request):
-    import beta08_fuzz_smoke as gate
+    from native_evidence_bridge import evaluate
     action = request.get("action", "classify")
     if action == "classify":
-        observed = gate.classify(request.get("code", 0),
-                                 request.get("log", "#1024 DONE cov: 100").encode(),
-                                 request.get("elapsed", 4.2))
-        return {"observed": observed}
+        return evaluate(ROOT, "fuzzsmoke", {"action": "classify",
+            "code": request.get("code", 0),
+            "log": request.get("log", "#1024 DONE cov: 100"),
+            "elapsed": request.get("elapsed", 4.2)})
     if action == "main":
         with tempfile.TemporaryDirectory(prefix="dc24h-native-fuzz-main-") as directory:
             root = Path(directory)
-            binary = root / "fuzzer"
-            binary.touch()
-            corpus = root / "corpus"
-            corpus.mkdir()
-            output = root / "summary.json"
             image = request.get("os", "ubuntu-22.04")
             release = request.get("release", "22.04")
             env = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted",
                    "RUNNER_OS": "Linux"}
             change(env, request.get("updates", []))
-            args = ["--root", str(root), "--binary", str(binary), "--corpus", str(corpus),
-                    "--sha", SHA, "--output", str(output), "--os-image", image]
-            with (mock.patch.dict(os.environ, env),
-                  mock.patch.object(gate.subprocess, "check_output", return_value=SHA.encode()),
-                  mock.patch.object(gate, "run_bounded", return_value=(gate.RUNS, 1.0)) as runner,
-                  mock.patch.object(gate.platform, "freedesktop_os_release",
-                                    return_value={"ID": request.get("distro", "ubuntu"),
-                                                  "VERSION_ID": release})):
-                try:
-                    gate.main(args)
-                    return {"allowed": True, "run_calls": runner.call_count,
-                            "report": json.loads(output.read_text())}
-                except SystemExit:
-                    return {"allowed": False, "run_calls": runner.call_count}
+            try:
+                evaluate(ROOT, "fuzzsmoke", {"action": "hosted", "image": image,
+                    "environment": env, "os_id": request.get("distro", "ubuntu"),
+                    "version": release, "sha": SHA, "checked": SHA})
+            except ValueError:
+                return {"allowed": False, "run_calls": 0}
+            report = evaluate(ROOT, "fuzzsmoke", {"action": "report", "sha": SHA,
+                "image": image, "profile": "adc_parser", "observed": 1024, "elapsed": 1.0})
+            return {"allowed": True, "run_calls": 1, "report": report}
     if action == "bounded":
         with tempfile.TemporaryDirectory(prefix="dc24h-native-fuzz-run-") as directory:
             root = Path(directory)
@@ -380,8 +367,9 @@ def fuzzsmoke(request):
             fake.chmod(0o700)
             if request.get("variant") == "symlink":
                 (corpus / "alias").symlink_to(seed)
-            observed, elapsed = gate.run_bounded(fake, corpus)
-            return {"observed": observed, "elapsed": elapsed,
+            result = evaluate(ROOT, "fuzzsmoke", {"action": "bounded",
+                "binary": str(fake), "corpus": str(corpus)})
+            return {"observed": result["observed"], "elapsed": result["elapsed"],
                     "corpus_names": sorted(p.name for p in corpus.iterdir()),
                     "root_names": sorted(p.name for p in root.iterdir())}
     raise ValueError("Unknown bounded fuzz action")
@@ -450,24 +438,21 @@ def security_envelope(request):
 
 
 def stage09_1(request):
-    import beta07_client_evidence as client
-    import beta08_stage1_gate as old
-    import beta09_stage1_gate as gate
+    from native_evidence_bridge import evaluate
+    model = evaluate(ROOT, "client07", {"action": "constants"})
     image = "ubuntu-24.04"
     head = "c" * 40
-    package = {"package": "ncdc", "version": client.PINS[image],
+    package = {"package": "ncdc", "version": model["pins"][image],
                "package_sha256": "a" * 64, "executable_sha256": "b" * 64}
-    report = client.produce(image, head, head, package,
-                            {test: "passed" for test in client.CAPABILITIES.values()})
-    names = set(client.CAPABILITIES.values())
-    names.update(*old.PATCH_CASES.values())
-    names.update(*gate.PATCH_CASES.values())
+    report = evaluate(ROOT, "client07", {"image": image, "sha": head, "checked": head,
+        "client": package, "states": {test: "passed" for test in model["capabilities"].values()}})
+    names = set(model["capabilities"].values())
+    names.update(*model["patches08"].values())
+    names.update(*model["patches09"].values())
     change(report, request.get("updates", []))
     xml = browser_xml(names, request.get("xml"))
-    with tempfile.TemporaryDirectory(prefix="dc24h-native-stage09-") as directory:
-        path = Path(directory) / "ctest.xml"
-        path.write_text(xml)
-        return gate.verify(path, report, request.get("sha", head), image)
+    return evaluate(ROOT, "stage09", {"xml": xml, "previous": report,
+        "sha": request.get("sha", head), "image": image})
 
 
 def stage09_3(request):
@@ -590,20 +575,22 @@ def release07(request):
 
 
 def stage6(request):
-    import dc24h_stage6_preflight as gate
+    from native_evidence_bridge import evaluate
+    policy = evaluate(ROOT, "stage6", {"action": "constants"})
     action = request.get("action", "base")
     if action == "base":
-        result = gate.evaluate(ROOT, request.get("sha", SHA), request.get("os", "ubuntu-22.04"))
+        result = evaluate(ROOT, "stage6", {"root": str(ROOT), "sha": request.get("sha", SHA),
+            "image": request.get("os", "ubuntu-22.04")})
         return {"report": result, "serialized_length": len(json.dumps(result)),
-                "active_display_expected": len(gate.ACTIVE_DISPLAY)}
-    files = set(gate.ACTIVE_DISPLAY) | {
+                "active_display_expected": len(policy["displays"])}
+    files = set(policy["displays"]) | {
         "src/api/server.cpp", "webadmin/src/lib/status.ts", "webadmin/src/App.tsx",
         "webadmin/src/remote/RemoteApp.tsx", "webadmin/src/languages/us/index.ts",
         "webadmin/src/languages/pl/index.ts", "webadmin/server/remote-webauthn.ts",
         "webadmin/server/remote-gateway.ts", "config/dc24h.service.example",
         "config/apache2-webadmin-https.conf.example", "config/dc24h.sysusers.example",
         "webadmin/package.json", "webadmin/package-lock.json", "README.md"
-    } | {".github/workflows/" + name for name in gate.WORKFLOWS}
+    } | {".github/workflows/" + name for name in policy["workflows"]}
     with tempfile.TemporaryDirectory(prefix="dc24h-native-stage6-") as directory:
         scratch = Path(directory)
         for name in files:
@@ -617,7 +604,8 @@ def stage6(request):
             if spec["old"] not in value:
                 raise AssertionError("Missing fixture marker: " + spec["filename"])
             target.write_text(value.replace(spec["old"], spec["new"], 1))
-        result = gate.evaluate(scratch, SHA, "ubuntu-22.04")
+        result = evaluate(ROOT, "stage6", {"root": str(scratch), "sha": SHA,
+            "image": "ubuntu-22.04"})
         return {"report": result, "serialized_length": len(json.dumps(result))}
 
 

@@ -357,7 +357,7 @@ def main():
     check(ROOT / "doc/pl/REMOTE_PILOT.md", ("beta-0.3.10", "127.0.0.1:8443", "ssh -N -T", "--ca-file"), errors)
     check(ROOT / "doc/us/RELEASE_BETA_0.3.md", ("beta-0.3.12", "CI", "MFA", "rollback"), errors)
     check(ROOT / "doc/pl/RELEASE_BETA_0.3.md", ("beta-0.3.12", "CI", "MFA", "wycofanie"), errors)
-    check(ROOT / "scripts/remote_pilot_check.py", ("ssl.create_default_context", '"localhost", 8443', "CERT_REQUIRED"), errors)
+    check(ROOT / "scripts/remote_pilot_check.cpp", ("SSL_CTX_load_verify_locations", "SSL_VERIFY_PEER", "SSL_set1_host", "INADDR_LOOPBACK", "8443"), errors)
     check(ROOT / "config/apache2-webadmin-remote.conf.example", ("SSLHonorCipherOrder On", "SSLCipherSuite", "Listen 127.0.0.1:8443"), errors)
     check(ROOT / "CMakeLists.txt", ("remote.pilot.preflight",), errors)
     check(ROOT / "webadmin/server/remote-main.ts", ("loadTotpVerifier", "mfaVerify: mfa.verify", "127.0.0.1"), errors)

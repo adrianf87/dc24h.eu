@@ -4,7 +4,7 @@ Scope: work unit **2/10**, [Issue #242](https://github.com/adrianf87/dc24h.eu-hi
 
 ## 0.9.5 — Owner-keyed five-store authenticity proposal, not deployment
 
-The in-memory-only `scripts/beta09_stage2_auth_proposal.py` gives the Owner a reviewable *candidate* contract. It cannot open/write private files, store a key, sign an installed gateway, rotate a real key or approve a backup. Synthetic tests prove only the proposed arithmetic and refusal predicates.
+The in-memory-only `scripts/beta09_stage2_auth_proposal.cpp` gives the Owner a reviewable *candidate* contract. It cannot open/write private files, store a key, sign an installed gateway, rotate a real key or approve a backup. Synthetic tests prove only the proposed arithmetic and refusal predicates.
 
 - Bind exactly five stores (`audit.jsonl`, `mfa.json`, `passkeys.json`, `rate-limits.json`, `replay.jsonl`) with their exact byte counts and SHA-256 digests; bind the separate matched MariaDB-v11/private recovery pair digest as an additional authenticated field. No file mtime, inode or process memory hash substitutes for a stable trusted root.
 - Proposed canonical domain-separated HMAC-SHA256 metadata includes schema `2`, bounded monotonic `generation`, detached `key_id`, `previous_mac`, pair digest, five per-file digests and `mac`. A **separately retained Owner-controlled checkpoint** pins `(generation, mac)`; all five bytes must match the pin on a cold process. A subsequent candidate needs exactly `generation + 1` and the pinned predecessor MAC. A replayed valid old manifest fails against a newer checkpoint.

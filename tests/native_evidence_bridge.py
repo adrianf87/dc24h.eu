@@ -12,6 +12,9 @@ GATES = {
     "npm": 1, "fuzz": 2, "buildchain": 3, "security": 4,
     "release07": 5, "release09": 6, "completion07": 7,
     "transport08": 8, "release08": 9, "bounded_fault": 10,
+    "client07": 11, "stage08": 12, "stage09": 13, "fuzzsmoke": 14,
+    "proposal": 15, "stage6": 16, "public2": 17, "pilot": 18,
+    "endurance": 19, "vps": 20,
 }
 
 
@@ -25,6 +28,11 @@ def evaluate(root, name, payload):
         "release07": "beta07_release_candidate_gate.cpp", "release09": "beta09_release_candidate_gate.cpp",
         "completion07": "beta07_stage1_completion_gate.cpp", "transport08": "beta08_transport_evidence.cpp",
         "release08": "beta08_release_candidate_gate.cpp", "bounded_fault": "beta07_bounded_fault_gate.cpp",
+        "client07": "beta07_client_evidence.cpp", "stage08": "beta08_stage1_gate.cpp",
+        "stage09": "beta09_stage1_gate.cpp", "fuzzsmoke": "beta08_fuzz_smoke.cpp",
+        "proposal": "beta09_stage2_auth_proposal.cpp", "stage6": "dc24h_stage6_preflight.cpp",
+        "public2": "public_stage2_preflight.cpp", "pilot": "remote_pilot_check.cpp",
+        "endurance": "stage4_endurance_gate.cpp", "vps": "stage4_vps_preflight.cpp",
     }[name]))
     headers = sorted((root / "scripts").glob("ci_*policy.hpp"))
     digest = hashlib.sha256(b"".join(p.read_bytes() for p in [wrapper, source, *headers])).hexdigest()[:16]
@@ -38,7 +46,8 @@ def evaluate(root, name, payload):
             try:
                 subprocess.run(["g++", "-std=c++20", "-O0", "-Wall", "-Wextra", "-Werror",
                                 "-pedantic", f"-DCI_EVIDENCE_GATE={number}",
-                                str(wrapper), "-lcrypto", "-o", str(temp)],
+                                str(wrapper), *(["-lssl"] if name == "pilot" else []),
+                                "-lcrypto", "-o", str(temp)],
                                cwd=root, check=True, capture_output=True, timeout=120)
                 os.replace(temp, target)
             finally:

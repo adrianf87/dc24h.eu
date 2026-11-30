@@ -34,7 +34,7 @@ import stage1_matched_recovery_tests as matched
 import beta06_previous_version_rollback as previous
 from api_support import enable_api, fetch_status
 from tls_support import secure_client_context
-import stage4_endurance_gate as gates
+import native_endurance_fixture_adapter as gates
 from stage4_perf_probe import process_cpu_seconds, rss_kib
 
 REQUESTS = 24

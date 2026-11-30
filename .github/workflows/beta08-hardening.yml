@@ -112,7 +112,7 @@ jobs:
             -DCMAKE_CXX_COMPILER=clang++ -DBUILD_TESTING=OFF \
             -DDC24H_ENABLE_LIBFUZZER=ON
           cmake --build "$RUNNER_TEMP/beta08-fuzz" \
-            --target adc_parser_fuzzer adc_fragment_fuzzer --parallel 2
+            --target adc_parser_fuzzer adc_fragment_fuzzer beta08_fuzz_smoke --parallel 2
       - name: Execute two distinct seed-pinned fuzz targets with bounded memory and time
         run: |
           mkdir -p "$RUNNER_TEMP/beta08-evidence"
@@ -125,14 +125,14 @@ jobs:
           "$RUNNER_TEMP/beta08-evidence/native_policy_extended_tests" "$GITHUB_WORKSPACE" artifact_next
           "$RUNNER_TEMP/beta08-evidence/native_policy_extended_tests" "$GITHUB_WORKSPACE" fuzz
           "$RUNNER_TEMP/beta08-evidence/native_policy_extended_tests" "$GITHUB_WORKSPACE" release09
-          python3 scripts/beta08_fuzz_smoke.py \
+          "$RUNNER_TEMP/beta08-fuzz/beta08_fuzz_smoke" \
             --root "$GITHUB_WORKSPACE" \
             --binary "$RUNNER_TEMP/beta08-fuzz/adc_parser_fuzzer" \
             --corpus "$GITHUB_WORKSPACE/tests/fuzz_corpus/adc" \
             --sha "$SOURCE_SHA" --os-image '${{ matrix.os }}' \
             --profile adc_parser \
             --output "$RUNNER_TEMP/beta08-evidence/fuzz-smoke.json"
-          python3 scripts/beta08_fuzz_smoke.py \
+          "$RUNNER_TEMP/beta08-fuzz/beta08_fuzz_smoke" \
             --root "$GITHUB_WORKSPACE" \
             --binary "$RUNNER_TEMP/beta08-fuzz/adc_fragment_fuzzer" \
             --corpus "$GITHUB_WORKSPACE/tests/fuzz_corpus/adc_fragments" \

@@ -80,7 +80,10 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(sys.argv[1]) / "scripts"))
-import public_stage2_preflight as preflight
+sys.path.insert(0, str(Path(sys.argv[1]) / "tests"))
+from native_evidence_bridge import evaluate as native_evaluate
+root = Path(sys.argv[1])
+policy = native_evaluate(root, "public2", {"action": "constants"})
 
 request = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
 mode = request["mode"]
@@ -103,23 +106,24 @@ try:
             "host": {"os_id": "debian", "os_major": "13", "systemd_pid1": True,
                      "systemd_manager": True, "elevated_inventory": True},
             "services": {name: {"load": "not-found", "active": "inactive"}
-                         for name in preflight.SERVICES},
-            "processes": {name: 0 for name in preflight.HUB_PROCESSES},
-            "paths": {name: {"type": "missing"} for name in preflight.STABLE_PATHS},
-            "tools": {name: True for name in preflight.REQUIRED_TOOLS},
+                         for name in policy["services"]},
+            "processes": {name: 0 for name in policy["processes"]},
+            "paths": {name: {"type": "missing"} for name in policy["paths"]},
+            "tools": {name: True for name in policy["required_tools"]},
             "guards": {"operator_marker_exists": False,
                        "operator_marker_status_known": True,
                        "template_contract_valid": True},
         }
         patch(report)
-        answer = preflight.assess(report)
+        answer = native_evaluate(root, "public2", {"action": "assess", "report": report})
     elif mode == "path_metadata":
-        answer = preflight.path_metadata(request["path"])
+        answer = native_evaluate(root, "public2", {"action": "path", "path": request["path"]})
     elif mode == "network":
-        preflight.command = lambda _args: json.dumps(request["interfaces"])
-        answer = preflight.network_summary()
+        answer = native_evaluate(root, "public2", {"action": "network",
+                                                 "interfaces": request["interfaces"]})
     elif mode == "template":
-        answer = preflight.template_contract(Path(sys.argv[1]))
+        answer = native_evaluate(root, "public2", {"action": "template",
+                                                 "root": str(root)})["valid"]
     else:
         raise ValueError("Unknown offline test operation")
     print(json.dumps({"ok": True, "result": answer}, sort_keys=True))

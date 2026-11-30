@@ -15,7 +15,8 @@ import subprocess
 
 NAMES = frozenset({"beta06_integrated_chaos_gate", "beta08_stage2_gate",
                    "beta09_stage3_gate", "stage3_premerge_gate",
-                   "stage5_qualification_evidence", "beta08_build_chain_audit"})
+                   "stage5_qualification_evidence", "beta08_build_chain_audit",
+                   "remote_pilot_check"})
 
 
 def executable(root, name):
@@ -25,7 +26,7 @@ def executable(root, name):
     source = root / "scripts" / (name + ".cpp")
     shared = root / "scripts/ci_tool_common.hpp"
     extra = b""
-    if name == "beta08_build_chain_audit":
+    if name in ("beta08_build_chain_audit", "remote_pilot_check"):
         extra = b"".join(p.read_bytes() for p in sorted((root / "scripts").glob("ci_*policy.hpp")))
     digest = hashlib.sha256(source.read_bytes() + shared.read_bytes() + extra).hexdigest()[:16]
     folder = root / "build/native-fixture-gates"
@@ -37,7 +38,8 @@ def executable(root, name):
             temporary = folder / (target.name + "-" + str(os.getpid()) + ".new")
             try:
                 extra_flags = (["-DCI_EVIDENCE_TEST_FIXTURE"] if name == "beta08_build_chain_audit" else [])
-                extra_link = (["-lcrypto"] if name == "beta08_build_chain_audit" else [])
+                extra_link = (["-lssl", "-lcrypto"] if name == "remote_pilot_check"
+                              else ["-lcrypto"] if name == "beta08_build_chain_audit" else [])
                 subprocess.run(["g++", "-std=c++20", "-O0", "-Wall", "-Wextra", "-Werror",
                                 "-pedantic", *extra_flags, str(source), *extra_link, "-o", str(temporary)],
                                cwd=root, capture_output=True, check=True, timeout=120)

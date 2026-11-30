@@ -345,7 +345,11 @@ foreach(ci_tool IN ITEMS ci_junit_summary ci_timing_summary beta06_ci_provenance
         beta07_bounded_fault_gate beta07_npm_audit_gate
         beta07_stage1_completion_gate beta07_release_candidate_gate
         beta08_build_chain_audit beta08_transport_evidence beta08_release_candidate_gate
-        beta09_fuzz_envelope beta09_security_envelope beta09_release_candidate_gate)
+        beta09_fuzz_envelope beta09_security_envelope beta09_release_candidate_gate
+        beta07_client_evidence beta08_stage1_gate beta09_stage1_gate
+        beta08_fuzz_smoke beta09_stage2_auth_proposal dc24h_stage6_preflight
+        public_stage2_preflight remote_pilot_check stage4_endurance_gate
+        stage4_vps_preflight)
     add_executable(${ci_tool} scripts/${ci_tool}.cpp)
     target_compile_features(${ci_tool} PRIVATE cxx_std_20)
     set_target_properties(${ci_tool} PROPERTIES CXX_EXTENSIONS OFF)
@@ -354,9 +358,14 @@ endforeach()
 foreach(ci_evidence_tool IN ITEMS beta07_bounded_fault_gate beta07_npm_audit_gate
         beta07_stage1_completion_gate beta07_release_candidate_gate
         beta08_build_chain_audit beta08_transport_evidence beta08_release_candidate_gate
-        beta09_fuzz_envelope beta09_security_envelope beta09_release_candidate_gate)
+        beta09_fuzz_envelope beta09_security_envelope beta09_release_candidate_gate
+        beta07_client_evidence beta08_stage1_gate beta09_stage1_gate
+        beta08_fuzz_smoke beta09_stage2_auth_proposal dc24h_stage6_preflight
+        public_stage2_preflight remote_pilot_check stage4_endurance_gate
+        stage4_vps_preflight)
     target_link_libraries(${ci_evidence_tool} PRIVATE OpenSSL::Crypto)
 endforeach()
+target_link_libraries(remote_pilot_check PRIVATE OpenSSL::SSL)
 option(DC24H_REQUIRE_INTEGRATION_TESTS "Fail configuration if integration-test tools are unavailable" OFF)
 if(DC24H_REQUIRE_INTEGRATION_TESTS AND NOT BUILD_TESTING)
     message(FATAL_ERROR "DC24H_REQUIRE_INTEGRATION_TESTS requires BUILD_TESTING=ON")

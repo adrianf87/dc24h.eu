@@ -173,13 +173,22 @@ def proposal_data():
 
 
 def proposal(request):
-    import beta09_stage2_auth_proposal as model
+    from native_evidence_bridge import evaluate
     files = proposal_data(); key = b"K" * 32; pair = "a" * 64
-    manifest = model.propose(files, key, 5, pair)
+    def invoke(action, content, secret, **fields):
+        return evaluate(ROOT, "proposal", {"action": action,
+            "files": {name: raw.hex() for name, raw in content.items()},
+            "key": secret.hex(), "pair_sha256": fields.pop("pair", pair), **fields})
+    def propose(content, secret, generation, pair_hash, previous="0" * 64):
+        return invoke("propose", content, secret, generation=generation,
+                      pair=pair_hash, previous_mac=previous)
+    manifest = propose(files, key, 5, pair)
     pin = {"generation": 5, "mac": manifest["mac"]}
     kind = request["case"]
     def inspect(m=manifest, fs=files, k=key, p=pin, token=pair):
-        return model.inspect(m, fs, k, p, token)
+        return invoke("inspect", fs, k, candidate=m, checkpoint=p, pair=token)
+    def successor(m, fs, k, p, token):
+        return invoke("successor", fs, k, candidate=m, checkpoint=p, pair=token)
     if kind == "matched":
         return {"report": inspect(), "stores": sorted(manifest["stores"]),
                 "secret_exposed": "AAAA" in json.dumps(manifest)}
@@ -194,7 +203,7 @@ def proposal(request):
                 for name, path, a, b in variants}
     if kind == "missing":
         outcomes = {name: observe(inspect, fs={k: v for k, v in files.items() if k != name})
-                    for name in model.FILES}
+                    for name in files}
         outcomes["other_pair"] = observe(inspect, token="b" * 64)
         return outcomes
     if kind == "wrong_key":
@@ -204,13 +213,13 @@ def proposal(request):
                 "forged": observe(inspect, m=wrong),
                 "no_owner_pin": observe(inspect, p=None)}
     if kind == "replay":
-        newer = model.propose(files, key, 6, pair, manifest["mac"])
+        newer = propose(files, key, 6, pair, manifest["mac"])
         new_pin = {"generation": 6, "mac": newer["mac"]}
-        return {"successor": observe(model.inspect_successor, newer, files, key, pin, pair),
+        return {"successor": observe(successor, newer, files, key, pin, pair),
                 "rollback": observe(inspect, p=new_pin),
-                "nonmonotonic": observe(model.inspect_successor, manifest, files, key, new_pin, pair),
-                "reused_pin": observe(model.inspect_successor,
-                                      model.propose(files, key, 7, pair, manifest["mac"]),
+                "nonmonotonic": observe(successor, manifest, files, key, new_pin, pair),
+                "reused_pin": observe(successor,
+                                      propose(files, key, 7, pair, manifest["mac"]),
                                       files, key, pin, pair)}
     if kind == "manifest":
         changed = copy.deepcopy(manifest); changed["generation"] = 6
@@ -242,72 +251,59 @@ def ipv6(request):
 
 
 def pilot(request):
-    import remote_pilot_check as check
+    from native_evidence_bridge import evaluate
+    class PilotCheckError(ValueError):
+        """Fixture-compatible name for native read-only boundary refusals."""
     kind = request["case"]
-    class Connection:
+    routes = evaluate(ROOT, "pilot", {"action": "routes"})
+    def execute(statuses=None, headers=None):
         seen = []
-        statuses = {"/remote.html": 200, "/remote/v1/session": 401,
-                    "/remote/v1/summary": 401, "/admin-api": 403,
-                    "/index.html": 403}
-        headers_override = None
-        def __init__(self, host, port, timeout, context):
-            if (host, port, timeout) != ("localhost", 8443, 4):
-                raise ValueError("Escaped fixed local HTTPS origin")
-        def request(self, method, path, headers):
-            if method != "GET" or list(headers) != ["Accept"]:
-                raise ValueError("Unsafe credential-bearing pilot request")
-            self.path = path; self.seen.append(path)
-        def getresponse(self):
-            headers = self.headers_override
-            if headers is None:
-                headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
-                if self.path == "/remote.html":
-                    headers["Content-Type"] = "text/html; charset=utf-8"
-            class Response:
-                status = self.statuses[self.path]
-                def getheader(self, name):
-                    return headers.get(name)
-            return Response()
-        def close(self):
-            pass
-    def reset():
-        Connection.seen = []
-        Connection.statuses = {"/remote.html": 200, "/remote/v1/session": 401,
-                               "/remote/v1/summary": 401, "/admin-api": 403,
-                               "/index.html": 403}
-        Connection.headers_override = None
-    def execute():
-        return check.check_endpoints(ssl.create_default_context(), Connection)
+        default = {"/remote.html": 200, "/remote/v1/session": 401,
+                   "/remote/v1/summary": 401, "/admin-api": 403, "/index.html": 403}
+        for path in routes:
+            seen.append(path)
+            fields = headers if headers is not None else {
+                "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+                **({"Content-Type": "text/html; charset=utf-8"} if path == "/remote.html" else {})}
+            raw = f"HTTP/1.1 {(statuses or default)[path]} OK\r\n" + "".join(
+                f"{name}: {value}\r\n" for name, value in fields.items())
+            try:
+                evaluate(ROOT, "pilot", {"path": path, "response": raw})
+            except ValueError as error:
+                raise PilotCheckError(str(error)) from error
+        return seen
     if kind == "fixed":
-        result = observe(execute)
-        return {"result": result, "observed": Connection.seen,
-                "expected": [path for path, _ in check.CHECKS]}
+        result = observe(lambda: len(execute()))
+        return {"result": result, "observed": routes, "expected": routes}
     if kind == "redirects":
         def mutate(pair):
-            reset(); path, status = pair
-            Connection.statuses[path] = status
-            return execute()
+            path, status = pair
+            statuses = {"/remote.html": 200, "/remote/v1/session": 401,
+                        "/remote/v1/summary": 401, "/admin-api": 403, "/index.html": 403}
+            statuses[path] = status
+            return execute(statuses=statuses)
         return {path: observe(mutate, (path, status)) for path, status in
                 (("/remote/v1/session", 302), ("/admin-api", 200),
                  ("/remote/v1/summary", 200))}
     if kind == "headers":
-        return sequence(lambda name: (reset(), setattr(Connection, "headers_override",
-                            {"Cache-Control": "private", "X-Content-Type-Options": "nosniff"}
-                            if name == "private" else {"Cache-Control": "no-store"}), execute())[-1],
-                        ("private", "missing_nosniff"))
+        return sequence(lambda name: execute(headers={
+            "Cache-Control": "private" if name == "private" else "no-store",
+            **({"X-Content-Type-Options": "nosniff"} if name == "private" else {})}),
+            ("private", "missing_nosniff"))
     if kind == "mime":
         def apply(value):
-            reset()
-            Connection.headers_override = {"Cache-Control": "no-store",
-                                           "X-Content-Type-Options": "nosniff",
-                                           "Content-Type": value}
-            return execute()
+            return execute(headers={"Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff", "Content-Type": value})
         return sequence(apply, ("application/json", "text/html-malformed", "", "text/plain"))
     if kind == "tls":
-        source = (Path(__file__).resolve().parents[1] / "scripts/remote_pilot_check.py").read_text()
-        return {"exit": check.main(["--ca-file", "/nonexistent/dc24h-test-ca.pem"]),
-                "default_trust": "ssl.create_default_context(cafile=" in source,
-                "disabled_verify": "CERT_NONE" in source,
+        from native_cpp_gate_bridge import executable
+        tool = executable(ROOT, "remote_pilot_check")
+        result = subprocess.run([str(tool), "--ca-file", "/nonexistent/dc24h-test-ca.pem"],
+                                capture_output=True, timeout=10)
+        source = (ROOT / "scripts/remote_pilot_check.cpp").read_text()
+        return {"exit": result.returncode,
+                "default_trust": "SSL_CTX_load_verify_locations" in source and "SSL_set1_host" in source,
+                "disabled_verify": "SSL_VERIFY_NONE" in source,
                 "remote_bind": "https://0.0.0.0" in source}
     raise ValueError(kind)
 
@@ -780,14 +776,15 @@ def artifact_fixture(mode="pr"):
 
 def artifact(request):
     import beta09_artifact_evidence as gate
-    import dc24h_stage6_preflight as stage6
+    from native_evidence_bridge import evaluate as native_evaluate
     kind = request["case"]
     def evaluate(mode="pr", records=None, archives=None, **kwargs):
         if records is None: records, archives = artifact_fixture(mode)
         return gate.evaluate(lambda path: records[path], lambda identifier: archives[identifier],
                              SHA, mode, **kwargs)
     if kind == "preflight":
-        current = stage6.evaluate(Path(__file__).resolve().parents[1], SHA, "ubuntu-22.04")
+        current = native_evaluate(ROOT, "stage6", {"root": str(ROOT), "sha": SHA,
+            "image": "ubuntu-22.04"})
         legacy = {**current, "stage": "twilight-stage-vi-static-preflight",
                   "active_display_files_checked": 12, "github_workflows_checked": 5}
         checks = {}

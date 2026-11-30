@@ -47,7 +47,7 @@ been deployed. Keep the PR as Draft until a separate explicit review decision.
    1.2/1.3 negotiation, certificate SAN/expiry/trust, cipher suites, strict
    headers, service isolation and C++ socket/token availability. If explicitly
    testing private access, verify the SSH host key and HTTPS certificate,
-   run `python3 scripts/remote_pilot_check.py --ca-file ...`, and confirm
+   run `./build/remote_pilot_check --ca-file ...` (after building the CMake target), and confirm
    the workstation SSH tunnel listens only on `127.0.0.1`.
 6. **Operational audit:** arrange restricted persistent journald storage,
    retention, review/alerting and off-host backups. The current event stream
