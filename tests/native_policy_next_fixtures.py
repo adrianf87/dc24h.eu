@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import socket
 import ssl
+import subprocess
 import tempfile
 from unittest import mock
 import xml.etree.ElementTree as ET
@@ -390,7 +391,6 @@ def performance(request):
 
 
 def authentication(request):
-    import beta06_auth_gate as gate
     record = {"schema": 1, "source_sha": "b" * 40, "os_image": "ubuntu-22.04",
               "evidence": "real-account-admin-node-apache-authenticated-totp",
               "maintenance_mode": True, "hub_readonly_boundary_verified": True,
@@ -404,7 +404,19 @@ def authentication(request):
               "passkey_browser_flow_exercised": False, "capacity_claim": False,
               "production_sla_claim": False}
     def validate(value):
-        return gate.validate(value, sha="b" * 40, image="ubuntu-22.04")
+        binary = os.environ.get("DC24H_BETA06_AUTH_GATE")
+        if not binary:
+            raise RuntimeError("Missing compiled C++ beta06_auth_gate executable")
+        with tempfile.TemporaryDirectory() as directory:
+            report, output = Path(directory) / "report.json", Path(directory) / "output.json"
+            report.write_text(json.dumps(value), encoding="utf-8")
+            completed = subprocess.run(
+                [binary, "--report", str(report), "--sha", "b" * 40,
+                 "--os-image", "ubuntu-22.04", "--output", str(output)],
+                text=True, capture_output=True, timeout=10, check=False)
+            if completed.returncode:
+                raise ValueError(completed.stderr.strip() or "C++ authenticated CI gate failed")
+            return json.loads(output.read_text(encoding="utf-8"))
     kind = request["case"]
     if kind == "honest": return validate(record)
     mutations = ({"source_sha": "c" * 40}, {"os_image": "ubuntu-24.04"},
