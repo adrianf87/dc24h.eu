@@ -2,6 +2,19 @@
 
 Development branch: `beta-0.6.x-stage-full` · [Issue #236](https://github.com/adrianf87/dc24h.eu-high-starter/issues/236) · [draft PR #237](https://github.com/adrianf87/dc24h.eu-high-starter/pull/237). **Not a production release or an approval to merge.** Stage I completed at head `ea3cd114` after its hosted checks passed; the [separate consolidated Stage II review/fix pass](BETA_0.6_STAGE_II.md) requires new latest-head CI before completion.
 
+## Current C++ evidence gate
+
+The authenticated-HTTPS evidence validator is now `scripts/beta06_auth_gate.cpp`, built as the CMake target `beta06_auth_gate` (the former Python entry point has been removed). From a configured build directory, run it with a synthetic report, the matching 40-character lowercase Git commit SHA and an approved Ubuntu CI image:
+
+```sh
+cmake --build build --target beta06_auth_gate
+./build/beta06_auth_gate --report /path/to/authenticated-report.json \
+  --sha 0123456789abcdef0123456789abcdef01234567 \
+  --os-image ubuntu-24.04 --output /path/to/new-gate-result.json
+```
+
+Replace the example SHA and paths with actual evidence. The input must be a regular JSON file of at most 8 KiB, and the output path must not already exist. The permitted images are Ubuntu 22.04, 24.04 and 26.04. This validates a bounded synthetic CI workload, **not** production throughput.
+
 ## Fixed trust boundaries
 
 - C++20 is the sole account/password/grant authority; remote WebAdmin is an authenticated **read-only** projection over local Node and Apache HTTPS. It requires password + TOTP or password + enrolled passkey, never passwordless or a raw browser API token.
@@ -13,9 +26,9 @@ Development branch: `beta-0.6.x-stage-full` · [Issue #236](https://github.com/a
 
 | Range | What changed | Acceptance source | Known evidence limit |
 | --- | --- | --- | --- |
-| 0.6.1–0.6.4 | Provenance, real authenticated HTTPS, diagnostic IDs and numeric workload | `scripts/beta06_ci_provenance.py`, `tests/beta06_authenticated_api_process_tests.py`, `scripts/beta06_auth_gate.cpp` (CMake target `beta06_auth_gate`), Ubuntu CI artifacts | 24 TOTP-authenticated synthetic requests, not an SLA or browser passkey measurement |
-| 0.6.5–0.6.8 | Capture cleanup, fresh-state authentication, older binary rollback and offline token cutover | `tests/stage4_private_recovery_tests.py`, `tests/beta06_previous_version_rollback.py`, `tests/beta06_gateway_token_rotation_tests.py` | No online MariaDB/file atomicity, actual browser WebAuthn restore or distro-package downgrade |
-| 0.6.9–0.6.12 | Wire corpus, slow-peer fairness, cert cutover and bounded shutdown | `tests/beta06_adc_compatibility_corpus.json`, `tests/adc_login_process_tests.py`, `tests/tls_security_process_tests.py`, `tests/adc_close_process_tests.py` | Loopback deterministic clients only; no third-party DC++/AirDC++ certification |
+| 0.6.1–0.6.4 | Provenance, real authenticated HTTPS, diagnostic IDs and numeric workload | `scripts/beta06_ci_provenance.py`, `tests/native_process_fixtures/beta06_authenticated_api_process_tests_fixture.py` (native process runner), `scripts/beta06_auth_gate.cpp` (CMake target `beta06_auth_gate`), Ubuntu CI artifacts | 24 TOTP-authenticated synthetic requests, not an SLA or browser passkey measurement |
+| 0.6.5–0.6.8 | Capture cleanup, fresh-state authentication, older binary rollback and offline token cutover | `tests/native_policy_extended_tests.cpp` (offline recovery and token rotation cases), `tests/beta06_previous_version_rollback.py`, `scripts/beta06_gateway_token_rotation.py` | No online MariaDB/file atomicity, actual browser WebAuthn restore or distro-package downgrade |
+| 0.6.9–0.6.12 | Wire corpus, slow-peer fairness, cert cutover and bounded shutdown | `tests/beta06_adc_compatibility_corpus.json`, `tests/adc_login_process_tests.py`, `tests/tls_security_process_tests.py`, `tests/native_process_fixtures/adc_close_process_tests_fixture.py` | Loopback deterministic clients only; no third-party DC++/AirDC++ certification |
 | 0.6.13–0.6.16 | Read-only incident UI, local keyboard acknowledgment, fault/endurance gate and version/docs | `webadmin/tests/remote-gateway.spec.ts`, `scripts/beta06_integrated_chaos_gate.py`, GitHub-hosted workflow | Synthetic independent fault windows, not production RPO/RTO or simultaneous fleet chaos |
 
 ## Numerical conditions and reporting

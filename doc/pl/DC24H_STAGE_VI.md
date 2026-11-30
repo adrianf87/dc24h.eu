@@ -16,7 +16,7 @@
 ## Pierwsza bramka (zakres tego PR)
 
 - Skrypt `scripts/dc24h_stage6_preflight.py` jest związany z rzeczywistym `git rev-parse HEAD`, akceptuje wyłącznie 40-znakowy SHA i GitHub-hosted Ubuntu **22.04, 24.04, 26.04**. Wymusza 12 aktualnych plików interfejsu/CLI/ADC, status API, Origin/RP ID, systemd, npm i repozytorium; w tym dokładne stopki WebAdmin i `IINF NI`.
-- Testy `tests/dc24h_stage6_preflight_tests.py` sprawdzają odmowy przy zmianie nazwy API, wyłączeniu weryfikacji Origin/RP, usunięciu znacznika migracji lub konfliktu systemd, zmianie repozytorium i nazwie npm oraz złym SHA/OS.
+- Testy `tests/native_policy_extended_tests.cpp` (CTest `dc24h.stage6.preflight`) sprawdzają odmowy przy zmianie nazwy API, wyłączeniu weryfikacji Origin/RP, usunięciu znacznika migracji lub konfliktu systemd, zmianie repozytorium i nazwie npm oraz złym SHA/OS.
 - Macierz C++ Debug/Release w `.github/workflows/build.yml` uruchamia testy i zapisuje zwięzły raport `twilight-stage6-preflight.json` w istniejącym artefakcie GitHub Actions. Walidator ZIP jawnie zna ten raport, ale nie wymaga go od **historycznych** artefaktów RC1.
 - Raport zawsze deklaruje **`status: NO-GO`** oraz fałszywe pola dla samodzielnej weryfikacji finalnego CI/ZIP i autoryzacji wydania. Pole `stage_v_documentation_accepted: false` oznacza, że **sam skrypt nie ma dostępu do zewnętrznej decyzji OWNER**, a nie że decyzja z Issue #1 została cofnięta. Zielony preflight **nie** oznacza gotowości wydania.
 - Skrypt **nie** pobiera sekretów, nie modyfikuje stanu prywatnego, nie wywołuje `systemctl`, `dpkg`, nie uruchamia publicznego listenera ani nie wdraża projektu.

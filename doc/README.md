@@ -2,7 +2,20 @@
 
 **Current dc24h.eu code:** 0.9.20-rc.1+build.5 (dc24h.eu RC.1 Build 5), derived from the [High Starter RC1](https://github.com/adrianf87/dc24h.eu-high-starter/releases/tag/v0.9.20-rc.1) baseline and [Twilight development work](https://github.com/adrianf87/dc24h.eu-twilight/issues/1). This label denotes testing only. Release and production activation require Owner approval.
 
-[Installation EN](us/INSTALLATION.md) · [PL](pl/INSTALLATION.md) · [Migration and rollback EN](us/REBRAND_MIGRATION.md) · [PL](pl/REBRAND_MIGRATION.md) · [GitHub Actions](https://github.com/adrianf87/dc24h.eu/actions).
+## Start here (current repository)
+
+| Topic | English (US) | Polski |
+| --- | --- | --- |
+| Documentation navigation | [EN/US index](us/README.md) | [Indeks PL](pl/README.md) |
+| Install and configure | [Installation](us/INSTALLATION.md) | [Instalacja](pl/INSTALLATION.md) |
+| Upgrade and rollback | [Migration guide](us/REBRAND_MIGRATION.md) | [Migracja i wycofanie](pl/REBRAND_MIGRATION.md) |
+| Architecture and security | [Architecture](us/ARCHITECTURE.md) · [Security](us/SECURITY.md) | [Architektura](pl/ARCHITECTURE.md) · [Bezpieczeństwo](pl/SECURITY.md) |
+| Testing and CI | [Testing](us/TESTING.md) · [GitHub Actions](us/GITHUB_CI.md) | [Testy](pl/TESTING.md) · [GitHub Actions](pl/GITHUB_CI.md) |
+| Current-source preflight (not a release approval) | [Stage VI](us/DC24H_STAGE_VI.md) | [Etap VI](pl/DC24H_STAGE_VI.md) |
+
+The documents below retain their **historical milestone** status, branches, issue numbers, and CI/Owner decisions. An older page saying a run was pending does not describe today's `main`. Do not treat historical acceptance as approval for production use of this repository.
+
+## Historical milestones and records
 
 [Historical High Starter beta-0.9.17–beta-0.9.20 Stage V: independent ZIP verification and RC1 evidence](us/BETA_0.9_STAGE_V.md) · [PL historical runbook](pl/BETA_0.9_STAGE_V.md). Original pre-release approval applied only to the High Starter source and controlled evaluation.
 
@@ -211,11 +224,11 @@
 
 [Feature Routing / routing funkcji — alpha-0.5.7](us/FEATURE_ROUTING.md) · [PL](pl/FEATURE_ROUTING.md)
 
-Current development version: alpha-0.6.11. Default language: EN/US UTF-8.
+Default documentation language: EN/US UTF-8. The alpha-0.6.11 entry above is a historical milestone, not the current development version.
 
 - [English (US)](us/README.md)
 - [Polski](pl/README.md)
 
-Each language directory contains the complete module documentation. Redundant root module navigation files have been removed. Runtime operator catalogs are kept separately in `languages/us` and `languages/pl`.
+Most module guides have EN/US and PL counterparts. Four historical public-qualification records are EN/US-only: [Stage II Debian 13](us/PUBLIC_STAGE_II_DEBIAN13.md), [Stage III ADCS](us/PUBLIC_STAGE_III_ADCS.md), [Stage III qualification](us/PUBLIC_STAGE_III_QUALIFICATION.md) and [Stage III pre-merge](us/PUBLIC_STAGE_III_PREMERGE.md). Runtime operator catalogs are kept separately in `languages/us` and `languages/pl`.
 
 [Project](../README.md) | [Changelog](../CHANGELOG.md)
