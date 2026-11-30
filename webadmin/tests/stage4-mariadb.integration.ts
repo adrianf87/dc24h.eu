@@ -96,7 +96,7 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
     await assert.rejects(app.query("UPDATE dc24h_accounts SET role='owner'"));
     await assert.rejects(app.query("CREATE TABLE forbidden (id INT)"));
     const owner = browser("192.0.2.10");
-    const login = { username: "Administrator", password: adminPassword };
+    const login = { username: "Owner", password: adminPassword };
     const ownerBegin = () => owner.send("login/send", login);
     const count = async (sql: string) => Number((await root.query(sql) as { n: bigint }[])[0]!.n);
     assert.equal(await count("SELECT COUNT(*) n FROM dc24h_accounts WHERE role='owner' AND status='disabled'"), 1);
@@ -261,7 +261,7 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
     assert.equal((await second.request("session")).status, 401);
     assert.equal((await owner.send("login/send", replacement)).status, 200);
     assert.equal((await owner.request("login/verify", { code: messages.at(-1)!.code })).status, 200);
-    await root.execute("UPDATE dc24h_accounts SET revision=revision+1,role='administrator' WHERE name='Administrator'");
+    await root.execute("UPDATE dc24h_accounts SET revision=revision+1,role='administrator' WHERE name='Owner'");
     assert.equal((await owner.request("session")).status, 401);
     time += 300_001;
     const administrator = browser("192.0.2.13");
@@ -269,7 +269,7 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
     assert.equal((await administrator.request("login/verify", { code: messages.at(-1)!.code })).json.role, "administrator");
     assert.equal((await administrator.request("summary")).status, 200);
     // Restore the synthetic owner role before the separate backup/restore test.
-    await root.execute("UPDATE dc24h_accounts SET revision=revision+1,role='owner' WHERE name='Administrator'");
+    await root.execute("UPDATE dc24h_accounts SET revision=revision+1,role='owner' WHERE name='Owner'");
     assert.equal((await administrator.request("session")).status, 401);
 
     const limited = browser("192.0.2.14");

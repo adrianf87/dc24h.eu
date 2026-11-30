@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — hub accounts and ranks for Owner
+
+- The reserved WebAdmin/hub bootstrap login is now **`Owner`** (was `Administrator`) with the same password on both sides. Stage IV migration `0005_owner_login_name.sql` updates `stage4_confirm_owner`; registration refuses the names `owner` and `administrator`. Existing deployments that provisioned `Administrator` need an audited operator migration (the initializer refuses to guess).
+- `scripts/install_dc24h.py` creates the hub-owned ADC key, enables `[authentication]` in the hub configuration (all seven roles, MariaDB accounts/identities/credentials tables) and, when a client CID is entered, runs `dc24h-owner --hub-enroll-owner` so Owner signs in to the hub with the WebAdmin password. The hub SQL login gets `SELECT` on the identity and ADC credential tables.
+- `AdcCredentialService::enroll` gained an explicit `allow_same_password` opt-in (default off) used only by the Owner enrollment; all other accounts keep the byte-different ADC password rule.
+
 ## dc24h.eu RC.1 Build 5 — 2026-11-29 (source candidate; no production activation)
 
 - Align the active C++ version, WebAdmin version, US/PL documentation, service examples and test fixtures at `0.9.20-rc.1+build.5` / `RC.1 Build 5`.

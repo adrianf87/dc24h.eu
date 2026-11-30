@@ -299,7 +299,8 @@ target_link_libraries(dc24h_account_api PUBLIC dc24h_api dc24h_admin dc24h_confi
 target_compile_options(dc24h_account_api PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 add_executable(dc24h-owner src/owner_admin.cpp)
 target_include_directories(dc24h-owner PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
-target_link_libraries(dc24h-owner PRIVATE dc24h_admin dc24h_configuration dc24h_security)
+target_link_libraries(dc24h-owner PRIVATE dc24h_admin dc24h_configuration dc24h_security
+    dc24h_account_authentication dc24h_identity_mapping dc24h_account_repository)
 target_compile_options(dc24h-owner PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 add_executable(dc24h-account-admin src/account_admin.cpp)
 target_include_directories(dc24h-account-admin PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")

@@ -836,7 +836,7 @@ AccountHandler stage4_account_handler(database::Options options) {
             const auto name = AccountName::create(fields.get("account_name"));
             if (!name) { bad(); }
             const auto account = repository.find_by_name(*name);
-            const bool pending_owner = account && name->text() == "Administrator" &&
+            const bool pending_owner = account && name->text() == "Owner" &&
                 account->account.role() == Role::owner && account->account.status() == Status::disabled &&
                 connection.scalar("SELECT COUNT(*) FROM dc24h_emails WHERE account_id=? "
                     "AND initial_owner=1 AND verified_at IS NULL",

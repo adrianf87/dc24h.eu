@@ -138,7 +138,8 @@ std::shared_ptr<const AdcSecretKey> AdcSecretKey::load(const std::string& path) 
     for (std::size_t i = 0; i < key->bytes_.size(); ++i) { key->bytes_[i] = static_cast<unsigned char>((digit(encoded[i*2]) << 4) | digit(encoded[i*2+1])); }
     return key;
 }
-void AdcCredentialService::enroll(AccountId account,std::string_view account_password,std::string_view adc_password,Timestamp time) {
+void AdcCredentialService::enroll(AccountId account,std::string_view account_password,std::string_view adc_password,Timestamp time,
+                                  bool allow_same_password) {
     if (time < 0 || time > max_timestamp) { fail(AdcCredentialErrorKind::input); }
     detail::validate_password(adc_password);
     AccountRepository repository(connection_);
@@ -164,7 +165,7 @@ void AdcCredentialService::enroll(AccountId account,std::string_view account_pas
     } catch (const RegistrationError& error) {
         fail(error.kind() == RegistrationErrorKind::crypto ? AdcCredentialErrorKind::crypto : AdcCredentialErrorKind::input);
     }
-    if (account_password.size() == adc_password.size() &&
+    if (!allow_same_password && account_password.size() == adc_password.size() &&
         CRYPTO_memcmp(account_password.data(),adc_password.data(),account_password.size()) == 0) {
         fail(AdcCredentialErrorKind::same_password);
     }

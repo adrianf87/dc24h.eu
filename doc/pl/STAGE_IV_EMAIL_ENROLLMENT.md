@@ -4,7 +4,7 @@
 
 Według [Issue #10](https://github.com/adrianf87/dc24h.eu-twilight/issues/10)
 OWNER pomyślnie zalogował się na publiczny WebAdmin
-`https://server-747585786.dc24h.eu:7278` jako `Administrator` hasłem
+`https://server-747585786.dc24h.eu:7278` jako `Owner` hasłem
 i ośmiocyfrowym kodem doręczonym na `admin@dc24h.eu`.
 Potwierdził także dashboard, stan usługi kont i zmianę hasła.
 To dowód operatora, **nie** niezależna kwalifikacja bezpieczeństwa,
@@ -15,7 +15,7 @@ Implementacja pozostaje w [Draft PR #27](https://github.com/adrianf87/dc24h.eu-t
 
 - Chroniony `dc24h-stage4-init` czyta plik
   `/etc/dc24h/stage4-webadmin-bootstrap.env` należący do root (0600),
-  przygotowuje konto `Administrator`, natywny weryfikator hasła C++
+  przygotowuje konto `Owner`, natywny weryfikator hasła C++
   oraz tabele Stage IV MariaDB. Produkcyjna i testowa baza są odrębne.
 - Pierwsze logowanie Administratora wymaga hasła i kodu na jego skonfigurowany
   adres e-mail; poprawny kod weryfikuje skrzynkę i aktywuje konto.

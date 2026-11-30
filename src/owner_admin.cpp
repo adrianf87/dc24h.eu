@@ -1,5 +1,8 @@
 #include "dc24h/admin/core.hpp"
+#include "dc24h/accounts/adc_authentication.hpp"
+#include "dc24h/accounts/identity_mapping.hpp"
 #include "dc24h/accounts/management.hpp"
+#include "dc24h/accounts/repository.hpp"
 #include "dc24h/configuration/configuration.hpp"
 #include "dc24h/security/secret_file.hpp"
 #include "dc24h/version.hpp"
@@ -36,7 +39,8 @@ int main(int argc,char* argv[]) {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout << "Stop every serving hub and maintenance process first. No listeners or migrations.\n"
                 "dc24h-owner --config maintenance.ini --bootstrap NAME --password-file FILE --confirm-stopped\n"
-                "dc24h-owner --config maintenance.ini --stage4-bootstrap Administrator --password-file FILE [--email-file FILE] --confirm-stopped\n"
+                "dc24h-owner --config maintenance.ini --stage4-bootstrap Owner --password-file FILE [--email-file FILE] --confirm-stopped\n"
+                "dc24h-owner --config maintenance.ini --hub-enroll-owner Owner --nickname NICK --cid CID --adc-key-file FILE --password-file FILE --confirm-stopped\n"
                 "dc24h-owner --config maintenance.ini --transfer OWNER_ID --revision REV --to ADMIN_ID --to-revision REV --password-file FILE --target-password-file FILE --confirm-stopped\n"
                 "Passwords must be in private same-UID regular files (0600), never command arguments.\n"; return 0;
         }
@@ -45,19 +49,50 @@ int main(int argc,char* argv[]) {
             const std::string key = argv[i];
             if (key == "--confirm-stopped") { if (confirmed) { throw std::runtime_error("Duplicate option"); } confirmed = true; continue; }
             if (key != "--config" && key != "--bootstrap" && key != "--stage4-bootstrap" && key != "--password-file" && key != "--email-file" && key != "--transfer" &&
-                key != "--revision" && key != "--to" && key != "--to-revision" && key != "--target-password-file") { throw std::runtime_error("Unknown option"); }
+                key != "--revision" && key != "--to" && key != "--to-revision" && key != "--target-password-file" &&
+                key != "--hub-enroll-owner" && key != "--nickname" && key != "--cid" && key != "--adc-key-file") { throw std::runtime_error("Unknown option"); }
             if (++i == argc || !options.emplace(key,argv[i]).second) { throw std::runtime_error("Invalid option"); }
+        }
+        const bool enroll = options.contains("--hub-enroll-owner");
+        if (!enroll && (options.contains("--nickname") || options.contains("--cid") || options.contains("--adc-key-file"))) {
+            throw std::runtime_error("Invalid options");
+        }
+        if (enroll && (!confirmed || options.size() != 6 || !options.contains("--nickname") || !options.contains("--cid") ||
+                       !options.contains("--adc-key-file") || !options.contains("--password-file") || !options.contains("--config"))) {
+            throw std::runtime_error("Invalid options");
         }
         const bool stage4 = options.contains("--stage4-bootstrap");
         const bool bootstrap = stage4 || options.contains("--bootstrap");
         const bool email_file = options.contains("--email-file");
-        if (!confirmed || (email_file && !stage4) || options.size() != (bootstrap ? 3U : 7U) + email_file) {
+        if (!enroll && (!confirmed || (email_file && !stage4) || options.size() != (bootstrap ? 3U : 7U) + email_file)) {
             throw std::runtime_error("Invalid options");
         }
         char* config_argv[]{argv[0],const_cast<char*>("--config"),options.at("--config").data()};
         const auto settings = configuration::parse_arguments(3,config_argv).settings;
         language = settings.logging.language;
         if (!settings.database.enabled || settings.authentication.enabled) { throw std::runtime_error("Invalid maintenance configuration"); }
+        if (enroll) {
+            // The Owner is the only account that shares its password with the hub. The installer, not a
+            // browser or hub client, supplies the exact ADC nickname/CID; the scrypt proof is still required.
+            const auto name = accounts::AccountName::create(options.at("--hub-enroll-owner"));
+            const auto identity = accounts::IdentityKey::create(options.at("--nickname"),options.at("--cid"));
+            if (!name || name->text() != "Owner" || !identity) { throw std::runtime_error("Invalid input"); }
+            Secret secret{security::read_private_secret(options.at("--password-file"))};
+            const auto key = accounts::AdcSecretKey::load(options.at("--adc-key-file"));
+            database::Connection connection(settings.database);
+            const auto stored = accounts::AccountRepository(connection).find_by_name(*name);
+            if (!stored || stored->account.role() != accounts::Role::owner) { throw std::runtime_error("Invalid input"); }
+            const auto enrolled_at = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+            accounts::IdentityRepository identities(connection);
+            if (const auto existing = identities.find_by_account(stored->account.id())) {
+                if (existing->identity != *identity) { throw std::runtime_error("Conflicting identity"); }
+            } else {
+                (void)identities.bind(stored->account.id(),*identity,enrolled_at);
+            }
+            accounts::AdcCredentialService(connection,*key).enroll(stored->account.id(),secret.text,secret.text,enrolled_at,true);
+            std::cout << i18n::translate("Owner provisioning completed",language) << '\n'; metadata("owner",*stored);
+            return 0;
+        }
         // Validate all IDs/flags and read both protected files before connecting.
         const auto owner_id = bootstrap ? 0 : number(options.at("--transfer"));
         const auto owner_revision = bootstrap ? 0 : number(options.at("--revision"));

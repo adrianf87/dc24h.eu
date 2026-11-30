@@ -7,7 +7,7 @@ import { approvedStage4Origin, checkStage4ApacheSite, isStage4BindAddress, webAd
 import { installerDatabase, stage4Identifier } from "./stage4-store.ts";
 
 const fixed = {
-  ADMIN_USERNAME: "Administrator", ADMIN_ROLE: "owner",
+  ADMIN_USERNAME: "Owner", ADMIN_ROLE: "owner",
   ADMIN_REQUIRE_EMAIL_OTP: "true", SMTP_FROM: "admin@dc24h.eu", SMTP_AUTH: "true",
   SMTP_TLS: "true", SMTP_VERIFY_CERTIFICATE: "true", MARIADB_HOST: "127.0.0.1",
   WEBADMIN_INTERNAL_HOST: "127.0.0.1", WEBADMIN_INTERNAL_PORT: "4278", WEBADMIN_HTTPS: "true",
@@ -20,7 +20,8 @@ const variable = [
   "MARIADB_SOCKET", "MARIADB_ROOT_USERNAME", "MARIADB_ROOT_PASSWORD", "MARIADB_DATABASE",
   "MARIADB_APP_USERNAME", "MARIADB_APP_PASSWORD", "WEBADMIN_HOST", "WEBADMIN_PUBLIC_PORT",
 ] as const;
-const installerFields = ["WEBADMIN_BIND_IPV4", "MARIADB_HUB_USERNAME", "MARIADB_HUB_PASSWORD", "INSTALLATION_ID"] as const;
+const installerFields = ["WEBADMIN_BIND_IPV4", "MARIADB_HUB_USERNAME", "MARIADB_HUB_PASSWORD", "INSTALLATION_ID",
+  "OWNER_ADC_NICKNAME", "OWNER_ADC_CID"] as const;
 type Key = keyof typeof fixed | typeof variable[number] | typeof installerFields[number];
 const keys = new Set<string>([...Object.keys(fixed), ...variable]);
 const installerKeys = new Set<string>([...keys, ...installerFields]);
@@ -120,6 +121,13 @@ export function loadBootstrap(path: string | undefined) {
     requireField("MARIADB_HUB_USERNAME", stage4Identifier.test(user ?? "") && !reservedUsers.includes(user) &&
       ![values.MARIADB_APP_USERNAME, values.MARIADB_APP_USERNAME + "_auth", values.MARIADB_ROOT_USERNAME].includes(user));
     requireField("MARIADB_HUB_PASSWORD", passwordOK(values.MARIADB_HUB_PASSWORD ?? "", 20));
+  }
+  if (fromInstaller) {
+    // Optional hub login identity for Owner: both values or neither. The CID is the client's Tiger CID.
+    const nickname = values.OWNER_ADC_NICKNAME ?? "";
+    const cid = values.OWNER_ADC_CID ?? "";
+    if ((nickname || cid) && !(/^[^\s\u0000-\u001f\u007f]{1,64}$/u.test(nickname) && Buffer.byteLength(nickname) <= 64 &&
+        /^[A-Z2-7]{39}$/.test(cid))) throw Error("Invalid bootstrap field OWNER_ADC_CID");
   }
   requireField("SMTP_HOST", /^[a-zA-Z0-9](?:[a-zA-Z0-9.-]{0,251}[a-zA-Z0-9])?$/.test(values.SMTP_HOST ?? ""));
   requireField("SMTP_PORT", /^[1-9]\d{0,4}$/.test(values.SMTP_PORT ?? "") && Number(values.SMTP_PORT) <= 65535);

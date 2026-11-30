@@ -235,7 +235,7 @@ StoredAccount AccountManagementService::bootstrap_owner(std::string_view name,
     std::string_view password, Timestamp time, std::optional<std::string_view> stage4_email) {
     if (time < 0 || time > max_timestamp) { fail(ManagementErrorKind::invalid_input); }
     const auto checked = AccountName::create(name);
-    if (!checked || (stage4_email && (name != "Administrator" || !stage4_mailbox(*stage4_email)))) {
+    if (!checked || (stage4_email && (name != "Owner" || !stage4_mailbox(*stage4_email)))) {
         fail(ManagementErrorKind::invalid_input);
     }
     detail::validate_password(password);

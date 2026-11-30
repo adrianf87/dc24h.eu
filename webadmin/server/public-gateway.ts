@@ -389,7 +389,7 @@ export function databasePublicGateway({ db, backend, sendCode, now = Date.now, o
         if (registration) {
           if (registrationSends >= 4) return rateLimited();
           const verifier = await backend.prepare(data.username, data.password as string);
-          const attempt = verifier && email !== "admin@dc24h.eu" && nameKey !== "administrator" ?
+          const attempt = verifier && email !== "admin@dc24h.eu" && !["administrator", "owner"].includes(nameKey) ?
             await db.beginRegistration(data.username, email, verifier) : null;
           const token = attempt?.ticket ?? opaque();
           // The HTTP result is identical for duplicate names and email addresses.

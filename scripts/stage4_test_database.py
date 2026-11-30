@@ -278,7 +278,7 @@ def main(argv: list[str] | None = None) -> int:
             "ADMIN_EMAIL=invalid address",
             "Invalid bootstrap field ADMIN_EMAIL",
         )
-        print("PASS invalid Apache endpoint and Administrator mailbox refused before provisioning")
+        print("PASS invalid Apache endpoint and Owner mailbox refused before provisioning")
 
         subprocess.run(["dc24h-stage4-init", "--config", str(BOOTSTRAP)], check=True)
         subprocess.run(["dc24h-stage4-init", "--config", str(BOOTSTRAP)], check=True)
@@ -347,9 +347,9 @@ def main(argv: list[str] | None = None) -> int:
             check=False,
         )
         if change_res.returncode == 0:
-            print("Bootstrap accepted a change to an existing Administrator mailbox", file=sys.stderr)
+            print("Bootstrap accepted a change to an existing Owner mailbox", file=sys.stderr)
             return 1
-        assert "Existing Administrator requires an audited operator migration" in (change_res.stdout + change_res.stderr)
+        assert "Existing Owner requires an audited operator migration" in (change_res.stdout + change_res.stderr)
         assert sql("-N", "dc24h_stage4_test", "-e", "SELECT email FROM dc24h_emails WHERE initial_owner=1") == admin_email
         assert sql("-N", "dc24h_stage4_test", "-e", "SELECT COUNT(*) FROM dc24h_accounts WHERE role='owner'") == "1"
         assert (
