@@ -3,7 +3,7 @@ import pathlib
 import tempfile
 import unittest
 
-from adc_login_process_tests import Peer
+from adc_login_process_tests import Peer, hub_welcome
 from api_support import enable_api, fetch_status
 from network_process_tests import Hub, drain_until_eof
 from tls_support import credentials, connect_tls
@@ -60,7 +60,7 @@ class PrivateChatProcessTests(unittest.TestCase):
             while True:
                 line = pending.line();self.assertTrue(line.startswith(b'BINF '), 'Private backlog leaked into welcome')
                 if line.startswith(b'BINF '+pending.sid+b' '):break
-            self.assertTrue(pending.line().startswith(b'IMSG Welcome\\sto\\sdc24h.eu.'))
+            self.assertEqual(pending.line(), hub_welcome(b'Later'))
             for peer in (first, second, observer):
                 self.assertTrue(peer.line().startswith(b'BINF '+pending.sid))
             exact = b'DMSG '+first.sid+b' '+second.sid+b' '+b'x'*(16384-15-7)+b' PM'+first.sid

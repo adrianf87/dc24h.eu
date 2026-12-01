@@ -67,6 +67,17 @@ class ChatConfigurationProcessTests(unittest.TestCase):
                 self.assertNotIn('CFGSecret',json.dumps(fetch_status(endpoint,token)))
                 hub.stop(); self.assertNotIn(b'CFGSecret',hub.log)
 
+    def test_stock_welcome_templates(self):
+        from adc_login_process_tests import HUB_WELCOME
+        for text in ('Welcome to dc24h.eu. Guest access is enabled.',
+                     'Welcome to dc24h.eu. Version: <version>.',
+                     'Welcome <user-login> to <version>.'):
+            with self.subTest(text=text):
+                hub,cert,endpoint,token=self.hub('welcome_message='+text+'\n')
+                peers=self.peers(hub,cert,True,HUB_WELCOME)
+                self.fence(peers,peers[0])
+                hub.stop()
+
     def test_decoded_text_limit_custom_welcome_and_recovery(self):
         welcome_text=r'CFGSecret Żółw\n PMAAAB ME1'
         welcome=b'IMSG '+welcome_text.encode().replace(b'\\',b'\\\\').replace(b' ',b'\\s')

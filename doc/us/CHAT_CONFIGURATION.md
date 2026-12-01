@@ -13,7 +13,7 @@ Based directly on main `6d61edfdd2057a77f8c4722a1495cfa37bea7b19`, after the Ant
 | `private_enabled` | on | on/off; client DMSG and EMSG |
 | `actions_enabled` | on | on/off; actual ME1 actions in B/D/E |
 | `welcome_enabled` | on | on/off; initial per-client IMSG greeting |
-| `welcome_message` | Welcome to dc24h.eu. Guest access is enabled. | Nonempty UTF-8/NFC text, at most 4096 bytes when enabled |
+| `welcome_message` | `Welcome <user-login> to <version>.` | Nonempty UTF-8/NFC text, at most 4096 bytes when enabled |
 | `max_messages_per_second` | 5 | 1–1000000 |
 | `message_burst` | 10 | 1–1000000 |
 | `max_bytes_per_second` | 32768 | 1–16777216 |
@@ -28,7 +28,7 @@ public_enabled = on
 private_enabled = on
 actions_enabled = on
 welcome_enabled = on
-welcome_message = Welcome to dc24h.eu. Guest access is enabled.
+welcome_message = Welcome <user-login> to <version>.
 max_messages_per_second = 5
 message_burst = 10
 max_bytes_per_second = 32768
@@ -37,7 +37,7 @@ byte_burst = 131072
 
 The physical INI line for `[chat] welcome_message` allows up to 8192 bytes, including its key, surrounding whitespace and optional CR; the welcome value itself is limited to 4096 bytes. Other physical lines retain their 4096-byte cap and the whole file retains its 65536-byte cap.
 
-Keys are case sensitive, singular and reject duplicates. Booleans accept only lowercase `on` and `off`; `true`, `1` and uppercase variants are invalid. The existing INI parser trims surrounding value whitespace and retains internal spaces. Welcome text is a literal single line in INI: quotes, backslashes, `\n`, variable references and PM/ME-like text have no special expansion. For example, `\n` displays as a literal backslash followed by n. There is no template or command interpreter.
+Keys are case sensitive, singular and reject duplicates. Booleans accept only lowercase `on` and `off`; `true`, `1` and uppercase variants are invalid. The existing INI parser trims surrounding value whitespace and retains internal spaces. Welcome text is a literal single line in INI: quotes, backslashes, `\n`, variable references and PM/ME-like text have no special expansion. For example, `\n` displays as a literal backslash followed by n. The exact stock template and legacy stock greetings are the only exceptions: they select the personalized greeting using the approved ADC nickname and compiled version. There is no general template or command interpreter.
 
 An empty welcome is permitted only with `welcome_enabled=off`. Other nonempty supplied welcome values are checked even while disabled, including length, UTF-8/NFC and control policy. `chat::validate_settings`, `validate_policy` and `validate_welcome` reject invalid configuration before listeners start; invalid input is not silently repaired or truncated. The shipped example and US/PL help include the defaults.
 

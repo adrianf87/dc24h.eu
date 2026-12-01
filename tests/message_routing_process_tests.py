@@ -4,7 +4,7 @@ import pathlib
 import tempfile
 import unittest
 
-from adc_login_process_tests import Peer
+from adc_login_process_tests import Peer, hub_welcome
 from api_support import enable_api, fetch_status
 from network_process_tests import Hub, drain_until_eof
 from tls_support import credentials, connect_tls
@@ -72,7 +72,7 @@ class MessageRoutingProcessTests(unittest.TestCase):
             while True:
                 line = pending.line();self.assertTrue(line.startswith(b'BINF '))
                 if line.startswith(b'BINF '+pending.sid+b' '):break
-            self.assertTrue(pending.line().startswith(b'IMSG Welcome\\sto\\sdc24h.eu.'))
+            self.assertEqual(pending.line(), hub_welcome(b'LateRoute'))
             for peer in peers:self.assertTrue(peer.line().startswith(b'BINF '+pending.sid+b' '))
             source.send(b'BMSG '+source.sid+b' RecoveryFence')
             for peer in peers+[pending]:self.assertEqual(peer.line(), b'BMSG '+source.sid+b' RecoveryFence')

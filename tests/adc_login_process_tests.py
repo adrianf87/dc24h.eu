@@ -14,7 +14,11 @@ from tls_support import credentials, connect_tls, tls_endpoint
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'scripts'))
 from stage4_perf_probe import process_cpu_seconds, rss_kib
 
-HUB_WELCOME = b'IMSG Welcome\\sto\\sdc24h.eu.\\sGuest\\saccess\\sis\\senabled.'
+HUB_WELCOME = b'IMSG Welcome\\s<user-login>\\sto\\s0.9.20-rc.1+build.23.'
+
+
+def hub_welcome(nick):
+    return HUB_WELCOME.replace(b'<user-login>', nick)
 
 
 def pair(seed):
@@ -75,7 +79,7 @@ class Peer:
             self.case.assertLess(len(result), 100)
         if welcome is not None:
             result.append(self.line())
-            self.case.assertEqual(result[-1], welcome)
+            self.case.assertEqual(result[-1], hub_welcome(nick) if welcome == HUB_WELCOME else welcome)
         for line in result:
             self.case.assertNotIn(b' PD', line)
             self.case.assertNotIn(b' XX', line)
@@ -201,7 +205,7 @@ class LoginProcessTests(unittest.TestCase):
                     self.assertIn(field, own)
                 self.assertNotIn(b' PD', own)
                 self.assertNotIn(b' XX', own)
-                self.assertEqual(client.line(), HUB_WELCOME)
+                self.assertEqual(client.line(), hub_welcome(b'DCPlusPlus'))
                 self.assertEqual(observer.line(), own)
                 # Client application, hub transport and SU are public metadata;
                 # none authorize an operator privilege bit in a later INF.

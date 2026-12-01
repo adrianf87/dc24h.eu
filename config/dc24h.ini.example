@@ -5,9 +5,12 @@ language = us
 
 [network]
 listen = 127.0.0.1:1511
-# To enable TLS, uncomment adcs_listen and both certificate/key paths below.
-# For TLS only, replace listen above with: listen = none
+# Uncomment to also accept ADC on IPv6 loopback.
+# listen = [::1]:1511
+# For TLS, uncomment adcs_listen for the address families you need and set the certificate and key below.
+# For TLS only, use a single listen = none.
 # adcs_listen = 127.0.0.1:1512
+# adcs_listen = [::1]:1512
 max_connections = 1024
 # Seconds since the last inbound data. 0 disables idle expiry for logged-in clients.
 idle_timeout = 600
@@ -27,7 +30,7 @@ private_enabled = on
 actions_enabled = on
 welcome_enabled = on
 # Literal single-line INI text, UTF-8/NFC, at most 4096 bytes; no escape expansion.
-welcome_message = Welcome to dc24h.eu. Guest access is enabled.
+welcome_message = Welcome <user-login> to <version>.
 # Per connection lifetime, shared by public/private messages and ME actions.
 # Burst credits refill continuously; bytes count decoded message text, not fanout.
 max_messages_per_second = 5

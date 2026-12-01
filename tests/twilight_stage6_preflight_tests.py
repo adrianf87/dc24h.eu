@@ -18,6 +18,7 @@ import dc24h_stage6_preflight as stage6
 
 SHA = "a" * 40
 FILES = set(stage6.ACTIVE_DISPLAY) | {
+    "cmake/version.hpp.in",
     "src/api/server.cpp", "webadmin/src/lib/status.ts", "webadmin/src/App.tsx",
     "webadmin/src/remote/RemoteApp.tsx", "webadmin/src/languages/us/index.ts", "webadmin/src/languages/pl/index.ts",
     "webadmin/server/remote-webauthn.ts",
@@ -74,6 +75,10 @@ class TwilightStageSixPreflightTests(unittest.TestCase):
                 ("webadmin/src/App.tsx", "{PRODUCT_NAME}", "dc24h.eu High Starter"),
                 ("src/adc/user_list.cpp", "NIdc24h.eu", "NIdc24h.eu-twilight"),
                 ("src/adc/user_list.cpp", "DEDirect Connect hub", "DEGuest login alpha"),
+                ("include/dc24h/chat/settings.hpp", "default_welcome_message = dc24h::welcome_message;",
+                 'default_welcome_message = "Welcome to dc24h.eu.";'),
+                ("cmake/version.hpp.in", "Welcome <user-login> to @DC24H_VERSION@.", "Welcome to @DC24H_VERSION@."),
+                ("config/dc24h.ini.example", "Welcome <user-login> to <version>.", "Welcome to dc24h.eu."),
                 ("webadmin/src/languages/pl/index.ts", "Dla ${PRODUCT_NAME}", "Dla starej nazwy"),
                 ("webadmin/src/languages/us/index.ts", "Built for ${PRODUCT_NAME}",
                  "Built for the old name")):

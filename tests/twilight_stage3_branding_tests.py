@@ -2,6 +2,7 @@
 """Check Stage III display branding without widening protocol/security identity."""
 
 from pathlib import Path
+import re
 import unittest
 
 
@@ -22,9 +23,6 @@ class TwilightStageThreeBrandingTests(unittest.TestCase):
             self.assertIn("dc24h.eu", help_text)
             self.assertIn("dc24h [--language us|pl] --help | --version", help_text)
 
-        welcome = "Welcome to dc24h.eu. Guest access is enabled."
-        self.assertIn(welcome, source("include/dc24h/chat/settings.hpp"))
-        self.assertIn(f"welcome_message = {welcome}", source("config/dc24h.ini.example"))
         for name in ("dc24h", "dc24h-control", "dc24h-remote-gateway"):
             unit = source(f"config/{name}.service.example")
             self.assertIn("Description=dc24h.eu", unit)
@@ -53,18 +51,21 @@ class TwilightStageThreeBrandingTests(unittest.TestCase):
         self.assertIn("expectedRPID: rpID", passkeys)
         self.assertNotIn('expectedRPID: PRODUCT_NAME', passkeys)
 
-    def test_shared_adc_welcome_fixtures_match_runtime_brand(self):
-        # These fixtures feed real C++/Node/VM jobs; one stale literal causes
-        # widespread failures even when unrelated protocol logic is correct.
+    def test_shared_adc_welcome_fixtures_match_runtime_version(self):
+        self.assertIn("default_welcome_message = dc24h::welcome_message;", source("include/dc24h/chat/settings.hpp"))
+        self.assertIn('welcome_message = "Welcome <user-login> to @DC24H_VERSION@.";', source("cmake/version.hpp.in"))
+        self.assertIn("welcome_message = Welcome <user-login> to <version>.", source("config/dc24h.ini.example"))
+        version = re.search(r'^set\(DC24H_VERSION "([^"]+)"\)$', source("CMakeLists.txt"), re.MULTILINE)
+        self.assertIsNotNone(version)
+        expected = f"IMSG Welcome\\s<user-login>\\sto\\s{version.group(1)}.".encode("ascii")
+        self.assertIn(f"HUB_WELCOME = {expected!r}", source("tests/adc_login_process_tests.py"))
         for path in (
-            "tests/adc_login_process_tests.py",
             "tests/private_chat_process_tests.py",
             "tests/message_routing_process_tests.py",
             "tests/user_session_process_tests.py",
             "tests/user_list_process_tests.py",
         ):
-            text = source(path)
-            self.assertIn("dc24h.eu.", text, path)
+            self.assertIn("hub_welcome(", source(path), path)
 
 
 

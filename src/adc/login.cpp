@@ -513,7 +513,21 @@ void LoginHub::complete_login(Peer& peer) {
     std::optional<Message> published;
     try {
         const auto available = std::min(limits_.output_per_client - peer.queued, limits_.output_total - queued_);
-        const auto notice_bytes = welcome_message_ ? welcome_message_->wire().size() : 0;
+        auto notice = welcome_message_;
+        if (limits_.welcome_text && *limits_.welcome_text == chat::default_welcome_message) {
+            const auto nick = peer.session.info() ? peer.session.info()->field("NI") : std::nullopt;
+            if (!nick) {
+                check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
+                return;
+            }
+            std::string greeting("Welcome ");
+            greeting.append(*nick);
+            greeting.append(" to ");
+            greeting.append(dc24h::version);
+            greeting.push_back('.');
+            notice = welcome_packet(std::optional<std::string>{std::move(greeting)});
+        }
+        const auto notice_bytes = notice ? notice->wire().size() : 0;
         if (notice_bytes > available) {
             check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::output_limit,users::Clock::now()));
             return;
@@ -537,7 +551,7 @@ void LoginHub::complete_login(Peer& peer) {
         }
         // Client sees its own INF before system chat. Queue before the
         // registry commit/publication; readiness still ends at own INF.
-        if (welcome_message_ && !enqueue_shared(peer, welcome_message_)) { return; }
+        if (notice && !enqueue_shared(peer, notice)) { return; }
         if (const auto error = user_login_.register_approved(peer.lifecycle.id(), peer.session, users::Clock::now())) {
             reject(peer, user_login_status(*error)); return;
         }

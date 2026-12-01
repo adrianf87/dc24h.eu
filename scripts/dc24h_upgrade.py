@@ -559,7 +559,8 @@ def run_upgrade(i, args):
             "webadmin_owner": cfg["webadmin_owner"], "hub_owner": cfg["hub_owner"],
             "database": name, "hub_user": cfg["hub_user"], "db_host": cfg["db_host"],
             "db_port": cfg["db_port"], "socket": cfg["db_socket"]}
-    require(record["plan"] == plan and re.fullmatch(r"[0-9a-f]{64}", record["id"]),
+    saved_plan = i.plan_with_added_listeners(record["plan"], plan["hub"])
+    require(saved_plan == plan and re.fullmatch(r"[0-9a-f]{64}", record["id"]),
             "Upgrade cannot change installation identity or endpoint settings")
     meta = i.release_metadata()
     require(meta["git_commit"] is not None, "Upgrade requires a Git checkout")
@@ -731,6 +732,9 @@ def run_upgrade(i, args):
                 bootstrap()  # reconcile grants; do not re-enroll or rotate Owner credentials
                 i.install_hub(cfg["hub"], name, cfg["hub_user"], cfg["db_host"],
                               cfg["db_port"], cfg["db_socket"])
+                if record["plan"] != plan:
+                    record["plan"] = plan
+                    i.publish_installation_record(record)
                 summary = i.record_inventory(record, cfg["db_host"], cfg["db_port"],
                                              cfg["db_socket"], name, cfg["root_user"], "",
                                              new_manifest)

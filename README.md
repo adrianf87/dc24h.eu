@@ -2,7 +2,7 @@
 
 Direct Connect hub for the ADC and ADCS network protocols. ADCS runs ADC over TLS.
 
-**Current code version: 0.9.20-rc.1+build.22 (dc24h.eu RC.1 Build 22).** This is a test release label, not a production approval. The project traces back to the [High Starter v0.9.20-rc.1 pre-release](https://github.com/adrianf87/dc24h.eu-high-starter/releases/tag/v0.9.20-rc.1) and the subsequent Twilight development work. Each acceptance record applies to its original source revision. Release and production activation require Owner approval.
+**Current code version: 0.9.20-rc.1+build.23 (dc24h.eu RC.1 Build 23).** This is a test release label, not a production approval. The project traces back to the [High Starter v0.9.20-rc.1 pre-release](https://github.com/adrianf87/dc24h.eu-high-starter/releases/tag/v0.9.20-rc.1) and the subsequent Twilight development work. Each acceptance record applies to its original source revision. Release and production activation require Owner approval.
 
 - **Hub** — C++20, OpenSSL, and MariaDB for persistent account data.
 - **WebAdmin** — React and TypeScript with Vite tooling, backed by a loopback Node.js/TypeScript gateway and Apache2 HTTPS.
@@ -21,7 +21,7 @@ Direct Connect hub for the ADC and ADCS network protocols. ADCS runs ADC over TL
 
 [English installation guide](doc/us/INSTALLATION.md) · [Instrukcja po polsku](doc/pl/INSTALLATION.md) · [Offline upgrade / aktualizacja](doc/us/SERVER_UPGRADE.md)
 
-The installer [`scripts/install_dc24h.py`](scripts/install_dc24h.py) builds and prepares the ADCS hub and WebAdmin together on a dedicated Debian/Ubuntu systemd host. It is intended for a reviewed source checkout and controlled evaluation; it does not authorize or automatically activate the public services. Do not use a fresh install or reset to upgrade an existing working installation.
+The installer builds and prepares the ADC/ADCS hub and WebAdmin together on a dedicated Debian/Ubuntu systemd host. Run it from a reviewed source checkout for controlled evaluation. Activate the public services explicitly after preparation. Use the offline upgrade procedure for an existing installation. [Installer script](scripts/install_dc24h.py)
 
 ### 1. Prerequisites
 
@@ -56,7 +56,7 @@ sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf --check-
 | --- | --- |
 | Build | `NODE_DIR=/opt/node24-release`, `BUILD_JOBS=auto`, `INSTALL_MISSING_PACKAGES=true` |
 | WebAdmin | `WEBADMIN_DOMAIN`, `WEBADMIN_PUBLIC_IPV4`, `WEBADMIN_BIND_IPV4=auto`, `WEBADMIN_PORT=7178`, TLS fullchain and private key paths |
-| ADCS | `HUB_REUSE_WEBADMIN=true`, `HUB_BIND_IPV4=auto`, `HUB_PORT=1512`; set separate domain/IP/TLS paths if needed |
+| ADC/ADCS | `HUB_REUSE_WEBADMIN=true`, `HUB_BIND_IPV4=auto`, `HUB_BIND_IPV6=auto`, `HUB_ADC_PORT=1511` for ADC guests, `HUB_PORT=1512` for ADCS |
 | MariaDB | `MARIADB_DATABASE=dc24h`, `MARIADB_HUB_USER=dc24h_hub`, `MARIADB_SOCKET=/run/mysqld/mysqld.sock`, administrator access |
 | WebAdmin Owner | `WEBADMIN_OWNER_LOGIN`, `WEBADMIN_OWNER_EMAIL`, `WEBADMIN_OWNER_PASSWORD` |
 | Hub Owner | `HUB_OWNER_LOGIN`, `HUB_OWNER_PASSWORD`, optional canonical 39-character `HUB_OWNER_CID` |
@@ -90,7 +90,7 @@ sudo a2ensite dc24h-stage4-webadmin
 sudo apache2ctl configtest && sudo systemctl reload apache2
 ```
 
-Connect to the printed `adcs://<domain>:1512` and HTTPS URLs (ports depend on configuration). Check service status using `systemctl status dc24h-stage3-adcs.service dc24h-stage4-webadmin.service` and inspect their journals if startup fails. Keep SQL, the backend and Unix API private; never publish tokens or secret files.
+Use the printed `adc://` URL for guest access and the `adcs://` URL for TLS and registered logins. The hub hostname uses DNS A and AAAA records for its IPv4 and IPv6 addresses. Use the HTTPS URL for WebAdmin. Check service status using `systemctl status dc24h-stage3-adcs.service dc24h-stage4-webadmin.service` and inspect their journals if startup fails. Keep SQL, the backend and Unix API private. Never publish tokens or secret files.
 
 ### Installer modes and recovery
 
@@ -108,7 +108,7 @@ Resume with the same settings and original secrets. Do not remove the private in
 
 ## Hub features and ranks
 
-RC.1 Build 22 contains the seven-role RBAC policy (Guest → Registered → VIP → Moderator → Operator → Administrator → Owner), registered authentication, chat, search/result and transfer coordination, moderation, persistent bans, maintenance account/role management and audit. All 17 catalog permissions report implemented services; `configuration.manage` covers the restricted local editor and `hub.manage` fixed Owner-only service operations. Build 22 adds CIDR IP bans and background refresh of committed ban snapshots, including closing matching live sessions. See [live bans EN](doc/us/LIVE_BANS.md) / [PL](doc/pl/LIVE_BANS.md) for limitations; maintenance responses still conservatively require restart confirmation. Global limits still apply to Owner. Account/role writes and ADC credential changes require the documented maintenance/restart workflow. The public WebAdmin boundary is separate from the local maintenance API. See [permissions EN](doc/us/PERMISSIONS.md) · [PL](doc/pl/PERMISSIONS.md) and [configuration write](doc/us/CONFIGURATION_WRITE.md).
+RC.1 Build 23 contains the seven-role RBAC policy (Guest → Registered → VIP → Moderator → Operator → Administrator → Owner), registered authentication, chat, search/result and transfer coordination, moderation, persistent bans, maintenance account/role management and audit. All 17 catalog permissions report implemented services; `configuration.manage` covers the restricted local editor and `hub.manage` fixed Owner-only service operations. Build 22 added CIDR IP bans and background refresh of committed ban snapshots, including closing matching live sessions. See [live bans EN](doc/us/LIVE_BANS.md) / [PL](doc/pl/LIVE_BANS.md) for limitations; maintenance responses still conservatively require restart confirmation. Build 23 displays the approved ADC nickname and running hub version in the default welcome. Global limits still apply to Owner. Account/role writes and ADC credential changes require the documented maintenance/restart workflow. The public WebAdmin boundary is separate from the local maintenance API. See [permissions EN](doc/us/PERMISSIONS.md) · [PL](doc/pl/PERMISSIONS.md) and [configuration write](doc/us/CONFIGURATION_WRITE.md).
 
 ## Development history
 
@@ -468,7 +468,7 @@ The historical milestones above describe their original scope. For current capab
 
 ## Build
 
-For a fresh Debian or Ubuntu systemd host, see [Install dc24h.eu — quick start](#install-dc24heu--quick-start) or the [detailed installer guide](doc/us/INSTALLATION.md#interactive-adcs-hub-and-webadmin-installation). The following commands build for local evaluation, not system installation.
+The following commands build the hub for local evaluation. For a fresh Debian or Ubuntu systemd host, follow the installer instructions. [Quick start](#install-dc24heu--quick-start) · [Detailed installer guide](doc/us/INSTALLATION.md#installing-the-adcadcs-hub-and-webadmin)
 
 ```sh
 sudo apt-get install build-essential cmake libutf8proc-dev libgcrypt20-dev libssl-dev openssl python3 ncdc libmariadb-dev

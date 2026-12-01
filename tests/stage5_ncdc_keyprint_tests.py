@@ -28,16 +28,17 @@ class NcdcKeyprintTests(unittest.TestCase):
             hub = Hub(self, "--adcs-listen", "127.0.0.1:0", "--tls-cert", certificate,
                       "--tls-key", private_key, "--log-connections", "on", ready_pattern=TLS_READY)
             host, port = hub.endpoints[0]
+            nick = "StageVNcdc"
             for name, pin, marker in (
                 ("wrong", different_pin, b"Old keyprint:"),
-                ("matching", expected_pin, b"Welcome to"),
+                ("matching", expected_pin, f"Welcome {nick} to ".encode("ascii")),
             ):
                 profile = root / name
                 profile.mkdir(mode=0o700)
                 with Ncdc(str(profile)) as client:
                     client.watch(b"Welcome")
                     client.screen(b"Welcome")
-                    client.send("/set nick StageVNcdc")
+                    client.send(f"/set nick {nick}")
                     client.watch(marker)
                     client.send(f"/open stage5pin adcs://{host}:{port}/?kp=SHA256/{pin}")
                     client.screen(marker)

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from network_process_tests import Hub,drain_until_eof
-from adc_login_process_tests import Peer
+from adc_login_process_tests import Peer, hub_welcome
 from tls_support import credentials,connect_tls,tls_endpoint
 
 RECORD=re.compile(rb'Connection id=(\d+) transport=(ADC|ADCS) event=([a-z_]+)')
@@ -27,7 +27,7 @@ class UserSessionProcessTests(unittest.TestCase):
             first.send(first.identity(b'SameIdentity',1))
             self.assertTrue(first.line().startswith(b'IINF '))
             self.assertTrue(first.line().startswith(b'BINF '+first.sid+b' '))
-            self.assertTrue(first.line().startswith(b'IMSG Welcome\\sto\\sdc24h.eu.'))
+            self.assertEqual(first.line(), hub_welcome(b'SameIdentity'))
             second=Peer(self,connect_tls(self,hub,cert));second.login(b'TLSUser',2)
             self.assertTrue(first.line().startswith(b'BINF '+second.sid+b' '))
             old_sid=first.sid;first.peer.close()

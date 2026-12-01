@@ -13,7 +13,7 @@ Etap bazuje bezpośrednio na main `6d61edfdd2057a77f8c4722a1495cfa37bea7b19`, po
 | `private_enabled` | on | on/off; DMSG i EMSG klienta |
 | `actions_enabled` | on | on/off; rzeczywiste akcje ME1 w B/D/E |
 | `welcome_enabled` | on | on/off; początkowe powitanie IMSG klienta |
-| `welcome_message` | Welcome to dc24h.eu. Guest access is enabled. | Niepusty tekst UTF-8/NFC do 4096 bajtów przy włączonym powitaniu |
+| `welcome_message` | `Welcome <user-login> to <version>.` | Niepusty tekst UTF-8/NFC do 4096 bajtów przy włączonym powitaniu |
 | `max_messages_per_second` | 5 | 1–1000000 |
 | `message_burst` | 10 | 1–1000000 |
 | `max_bytes_per_second` | 32768 | 1–16777216 |
@@ -28,7 +28,7 @@ public_enabled = on
 private_enabled = on
 actions_enabled = on
 welcome_enabled = on
-welcome_message = Welcome to dc24h.eu. Guest access is enabled.
+welcome_message = Welcome <user-login> to <version>.
 max_messages_per_second = 5
 message_burst = 10
 max_bytes_per_second = 32768
@@ -37,7 +37,7 @@ byte_burst = 131072
 
 Fizyczny wiersz INI `[chat] welcome_message` ma limit 8192 bajtów, łącznie z kluczem, otaczającymi białymi znakami i opcjonalnym CR; sama wartość powitania nadal ma limit 4096 bajtów. Pozostałe wiersze zachowują limit 4096 bajtów, a cały plik 65536 bajtów.
 
-Klucze rozróżniają wielkość liter, są pojedyncze i nie dopuszczają duplikatów. Boolean przyjmuje tylko małe `on` i `off`; `true`, `1` i wielkie litery są błędne. Dotychczasowy parser INI usuwa otaczające białe znaki i zachowuje wewnętrzne spacje. Powitanie jest literalnym pojedynczym wierszem INI: cudzysłowy, backslash, `\n`, odwołania do zmiennych i tekst PM/ME nie są rozwijane. `\n` wyświetla więc backslash i literę n. Nie ma szablonów ani interpretera komend.
+Klucze rozróżniają wielkość liter, są pojedyncze i nie dopuszczają duplikatów. Boolean przyjmuje tylko małe `on` i `off`; `true`, `1` i wielkie litery są błędne. Dotychczasowy parser INI usuwa otaczające białe znaki i zachowuje wewnętrzne spacje. Powitanie jest literalnym pojedynczym wierszem INI: cudzysłowy, backslash, `\n`, odwołania do zmiennych i tekst PM/ME nie są rozwijane. `\n` wyświetla więc backslash i literę n. Wyjątkiem jest dokładny szablon domyślny i wcześniejsze domyślne powitania: wybierają spersonalizowany komunikat z zatwierdzonym nickiem ADC i wersją kompilacji. Nie ma ogólnego interpretera szablonów ani komend.
 
 Puste powitanie jest dozwolone tylko przy `welcome_enabled=off`. Inne niepuste wartości są sprawdzane także przy wyłączeniu: długość, UTF-8/NFC i znaki sterujące. `chat::validate_settings`, `validate_policy` i `validate_welcome` odrzucają błędną konfigurację przed otwarciem portów; wejście nie jest naprawiane ani obcinane. Przykładowe INI i pomoc US/PL zawierają wartości domyślne.
 
