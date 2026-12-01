@@ -1,5 +1,7 @@
 # Instalacja na Debian / Ubuntu
 
+Dla istniejącej instalacji z tym samym rekordem i parametrami zobacz eksperymentalny [tryb aktualizacji offline](SERVER_UPGRADE.md). Nie zastępuj go destrukcyjnym resetem.
+
 ## Instalacja huba ADCS i WebAdmin (RC.1 Build 5)
 
 Instalator przygotowuje instalację testową na świeżym Debianie lub Ubuntu z systemd. Wymaga uprawnień root, sprawdzonego checkoutu, Node.js 24 LTS z npm (domyślnie /opt/node24-release), certyfikatów TLS z kluczami, dostępu do MariaDB i działającego konta SMTP. Dla istniejącej instalacji stosuj [procedurę migracji i wycofania](REBRAND_MIGRATION.md).

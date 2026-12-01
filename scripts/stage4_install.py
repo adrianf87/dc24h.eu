@@ -397,7 +397,7 @@ def main(argv: list[str] | None = None) -> int:
                         "is_secret": False,
                     })
         policy = Path("/etc/apparmor.d/local/usr.bin.msmtp")
-        if policy.is_file() and not policy.is_symlink() and "owner /var/lib/dc24h-stage4/.msmtprc r," in policy.read_text(encoding="utf-8"):
+        if policy.is_file() and not policy.is_symlink() and "owner /var/lib/dc24h-stage4/.msmtprc r," in policy.read_text(encoding="utf-8", errors="replace"):
             manifest.append({"component": "config", "installed_path": str(policy),
                              "source_path": "generated:msmtp-apparmor-policy", "is_secret": False})
         manifest_out.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")

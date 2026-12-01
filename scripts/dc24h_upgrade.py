@@ -118,6 +118,20 @@ def check_root_parents(path):
                 and not info.st_mode & 0o022, "Untrusted managed directory: " + str(parent))
 
 
+def check_publish_path(value):
+    p = Path(value)
+    require(p.is_absolute() and str(p) == value and ".." not in p.parts,
+            "Noncanonical destination")
+    for parent in p.parents:
+        if not os.path.lexists(parent):
+            continue
+        info = parent.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0
+                and not info.st_mode & 0o022, "Untrusted destination parent: " + str(parent))
+    if os.path.lexists(p):
+        canonical_path(value)
+
+
 def safe_retire_candidates(old, new_paths):
     """Only paths recorded in the previous release, absent in the new manifest,
     and within dedicated immutable code roots can be retired."""
@@ -274,8 +288,10 @@ class Client:
 
 def assert_scratch(prod, scratch, name, empty=False):
     source, target = prod.info(), scratch.info()
+    source_path, target_path = Path(source["datadir"]).resolve(), Path(target["datadir"]).resolve()
     require(not os.path.samefile(source["datadir"], target["datadir"])
-            and Path(source["datadir"]).resolve() != Path(target["datadir"]).resolve()
+            and source_path != target_path
+            and source_path not in target_path.parents and target_path not in source_path.parents
             and source["version"] == target["version"],
             "Scratch must use a distinct datadir and the same MariaDB version")
     require(str(target["network"]) == "1" and str(target["binlog"]) == "0"
@@ -311,9 +327,20 @@ def rebuild_database(prod, scratch, name, folder, migrate, old_sql, old_hash):
     old_data_hash = prod.dump(name, original_data, "data")
     require(scratch.dump(name, folder / "restored-data.sql", "data") == old_data_hash,
             "Restored backup differs from the source database")
+    original_tables = scratch.tables(name)
+    check_tables(original_tables)
+    original_counts = {t["name"]: int(scratch.sql(
+        "SELECT COUNT(*) FROM " + identifier(t["name"]) + ";", name)[0]) for t in original_tables}
     migrate()
     tables = scratch.tables(name)
     check_tables(tables)
+    # This profile starts from Stage IV inventory-enabled builds. Unexpected
+    # table removal or row-count reduction requires an explicit reviewed transform.
+    target_names = {t["name"] for t in tables}
+    require(set(original_counts) <= target_names, "Migration removed an existing table")
+    for table, count in original_counts.items():
+        require(int(scratch.sql("SELECT COUNT(*) FROM " + identifier(table) + ";", name)[0]) >= count,
+                "Migration removed existing rows: " + table)
     migrated_data = folder / "migrated-data.sql"
     migrated_hash = scratch.dump(name, migrated_data, "data")
     migrated_schema = folder / "migrated-schema.sql"
@@ -478,6 +505,36 @@ def validate_npm_tree(old, allow_legacy):
                 "Incomplete npm inventory; legacy lockfile-only upgrade requires explicit acknowledgement")
 
 
+
+def capture_grants(prod, name, record, hub_user):
+    web_user = "dc24h_" + record["id"][:8] + "_production"
+    accounts = {}
+    for user in (web_user, web_user + "_auth", hub_user):
+        require(re.fullmatch(r"[a-z][a-z0-9_]{0,63}", user), "Unsafe service SQL account")
+        require(prod.sql("SELECT Host FROM mysql.user WHERE User='" + user + "';") == ["localhost"],
+                "Upgrade requires existing local-only service SQL accounts")
+        account = "'" + user + "'@'localhost'"
+        grants = prod.sql("SHOW GRANTS FOR " + account + ";")
+        require(bool(grants) and all(line.startswith("GRANT ") and
+                (" ON *.* TO " in line and line.startswith("GRANT USAGE ") or
+                 " ON " + identifier(name) + "." in line or
+                 " ON PROCEDURE " + identifier(name) + "." in line) and
+                "WITH GRANT OPTION" not in line.upper() for line in grants),
+                "Unexpected external SQL grant; audited migration required")
+        accounts[account] = grants
+    return accounts
+
+
+def restore_grants(prod, saved):
+    # Only the three pre-existing, verified local service accounts are affected.
+    for account, grants in saved.items():
+        if sorted(prod.sql("SHOW GRANTS FOR " + account + ";")) != sorted(grants):
+            prod.sql("REVOKE ALL PRIVILEGES, GRANT OPTION FROM " + account + ";")
+            prod.sql("\n".join(line.rstrip(";") + ";" for line in grants))
+        require(sorted(prod.sql("SHOW GRANTS FOR " + account + ";")) == sorted(grants),
+                "SQL grant rollback verification failed")
+
+
 def run_upgrade(i, args):
     from dataclasses import asdict
     from stage4_install import planned_manifest
@@ -523,6 +580,8 @@ def run_upgrade(i, args):
         return
     require(args.upgrade_scratch_socket, "Provide --upgrade-scratch-socket")
     require(not args.upgrade or args.confirm_upgrade, "Apply requires --confirm-upgrade")
+    require(not args.upgrade or current["git_commit"] != meta["git_commit"],
+            "Target Git source is already installed; no destructive reinstall")
     scratch = Client(args.upgrade_scratch_socket)
     with open("/run/dc24h-install.lock", "a", opener=lambda path, flags:
               os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)) as lock:
@@ -533,6 +592,7 @@ def run_upgrade(i, args):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         check_stopped(i)
         prod.idle()
+        require(prod.schemas() <= SYSTEM_SCHEMAS | {name}, "Production MariaDB is not dedicated to dc24h")
         assert_scratch(prod, scratch, name, empty=True)
         require(prod.release(name) == current and prod.inventory(name) == old
                 and i.read_owned(i.INSTALL_RECORD) == record_bytes, "Installation changed during preflight")
@@ -550,6 +610,7 @@ def run_upgrade(i, args):
         indexed = {e["installed_path"]: e for e in old}
         # Never overwrite an untracked or locally modified immutable file.
         for value in planned_paths:
+            check_publish_path(value)
             if os.path.lexists(value):
                 require(value in indexed, "Untracked destination: " + value)
                 verify_managed_file(indexed[value])
@@ -559,6 +620,7 @@ def run_upgrade(i, args):
                 verify_managed_file(entry)
         i.directory(i.BACKUP_DIR, 0o700)
         folder = Path(tempfile.mkdtemp(prefix=name + "-upgrade-", dir=i.BACKUP_DIR))
+        sync_directory(i.BACKUP_DIR)
         print("Private upgrade recovery bundle: " + str(folder), flush=True)
         journal(folder, "preparing", database=name, old=current, target=meta)
         with tempfile.TemporaryDirectory(prefix="dc24h-upgrade-build-", dir="/var/tmp") as build:
@@ -576,7 +638,15 @@ def run_upgrade(i, args):
             old_sql = folder / "original.sql"
             old_hash = prod.dump(name, old_sql)
             archive, archive_hash = snapshot_files(folder)
-            journal(folder, "backed-up", original_sha256=old_hash, files_sha256=archive_hash)
+            grants = capture_grants(prod, name, record, cfg["hub_user"])
+            grant_path = folder / "grants.json"
+            with grant_path.open("x", encoding="utf-8") as out:
+                json.dump(grants, out)
+                out.flush()
+                os.fsync(out.fileno())
+            grant_hash = digest(grant_path)
+            journal(folder, "backed-up", original_sha256=old_hash,
+                    files_sha256=archive_hash, grants_sha256=grant_hash)
 
             def migrate():
                 assert_scratch(prod, scratch, name)
@@ -599,7 +669,17 @@ def run_upgrade(i, args):
             require(prod.dump(name, folder / "before-switch-data.sql", "data") ==
                     digest(folder / "original-data.sql"), "Source data changed after backup")
             require(digest(archive) == archive_hash and digest(old_sql) == old_hash
-                    and digest(prepared) == prepared_hash, "Recovery bundle changed")
+                    and digest(prepared) == prepared_hash and digest(grant_path) == grant_hash,
+                    "Recovery bundle changed")
+            require(capture_grants(prod, name, record, cfg["hub_user"]) == grants,
+                    "SQL grants changed after backup")
+            # Leave room to restore the previous tree even with the failed
+            # installation quarantined. This is intentionally conservative.
+            for value in SNAPSHOT:
+                p = Path(value)
+                if p.exists():
+                    require(shutil.disk_usage(p).free >= archive.stat().st_size + 64 * 1024 * 1024,
+                            "Insufficient file recovery space")
             subprocess.run(["tar", "--acls", "--xattrs", "--numeric-owner",
                             "-C", "/", "-df", str(archive)], check=True)
             db_changed = files_changed = False
@@ -610,9 +690,14 @@ def run_upgrade(i, args):
                             cfg["admin_email"], cfg["hub_owner"], cfg["credentials"], cfg["smtp"], "")
 
             try:
+                validate_npm_tree(old, args.allow_legacy_inventory)
+                for value in planned_paths:
+                    check_publish_path(value)
+                    if os.path.lexists(value):
+                        require(value in indexed, "Untracked destination: " + value)
+                        verify_managed_file(indexed[value])
                 journal(folder, "publishing-files")
                 files_changed = True
-                validate_npm_tree(old, args.allow_legacy_inventory)
                 # These fixed service files may legitimately change between
                 # versions. They were verified and included in the snapshot.
                 for value in (*UNITS, SITE):
@@ -630,6 +715,7 @@ def run_upgrade(i, args):
                 for entry in safe_retire_candidates(old, new_paths):
                     if os.path.lexists(entry["installed_path"]):
                         verify_managed_file(entry).unlink()
+                clean_source(i, meta["git_commit"])
                 check_stopped(i)
                 prod.idle()
                 prod.verify_installation(name, record["id"])
@@ -687,9 +773,12 @@ def run_upgrade(i, args):
                         failed.append("files")
                 if db_changed and not failed:
                     try:
-                        bootstrap()  # old helper reconciles the old expected grants
+                        require(digest(grant_path) == grant_hash, "Grant backup checksum mismatch")
+                        restore_grants(prod, json.loads(grant_path.read_text()))
+                        i.run("runuser", "-u", "dc24h-stage3", "--", "/opt/dc24h/bin/dc24h",
+                              "--config", str(i.HUB_CONFIG / "dc24h.ini"), "--database-status")
                     except (Exception, KeyboardInterrupt):
-                        failed.append("grants")
+                        failed.append("grants-or-database-status")
                 recovery_journal(folder, "rollback-failed" if failed else "rolled-back-offline",
                                  failures=failed)
                 if failed:

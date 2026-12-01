@@ -1,5 +1,7 @@
 # Debian / Ubuntu installation
 
+For an existing installation with the same record and settings, see the experimental [offline upgrade mode](SERVER_UPGRADE.md). Do not substitute destructive reset for upgrade.
+
 ## Interactive ADCS hub and WebAdmin installation
 
 Run the installer from a reviewed checkout on a fresh Debian or Ubuntu systemd host.

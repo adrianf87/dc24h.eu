@@ -63,6 +63,14 @@ class UpgradeTests(unittest.TestCase):
             with self.assertRaises(upgrade.UpgradeError):
                 upgrade.canonical_path(str(root / "link/file"))
 
+    def test_publish_path_rejects_missing_leaf_below_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "actual").mkdir()
+            (root / "link").symlink_to(root / "actual", target_is_directory=True)
+            with self.assertRaises(upgrade.UpgradeError):
+                upgrade.check_publish_path(str(root / "link/new"))
+
     def test_journal_preserves_previous_fields(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

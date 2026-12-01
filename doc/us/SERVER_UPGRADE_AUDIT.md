@@ -1,5 +1,7 @@
 # Server and database upgrade audit — RC.1 Build 5
 
+Historical pre-implementation audit. See the experimental [offline upgrade mode](SERVER_UPGRADE.md); production NO-GO remains until qualified.
+
 **Status: upgrade design / NO-GO for automated production upgrades.**
 Static review of [e988d92](https://github.com/adrianf87/dc24h.eu/commit/e988d9281a4e1faadef63dc75224c277594f56d6), 2026-12-01. No live MariaDB/systemd installation or tests, no CI verification. This document does not enable an upgrade mode.
 
