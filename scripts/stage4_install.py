@@ -15,12 +15,12 @@ UNIT_DIRECTORY = Path("/etc/systemd/system")
 TARGET = Path("/opt/dc24h")
 APACHE_SITE_JS = r"""
 import { pathToFileURL } from "node:url";
-const [source, port, mode, hostname, bindAddress, certificate, privateKey] = process.argv.slice(2);
+const [source, port, mode, hostname, bindAddress, certificate, privateKey, scheme] = process.argv.slice(2);
 const { approvedStage4Origin, prepareStage4ApacheSite, webAdminOrigin } =
   await import(pathToFileURL(source + "/webadmin/server/stage4-apache-site.ts"));
 try {
   const custom = hostname || bindAddress || certificate || privateKey;
-  const origin = custom ? webAdminOrigin(hostname, port) : approvedStage4Origin(port);
+  const origin = custom ? webAdminOrigin(hostname, port, scheme) : approvedStage4Origin(port);
   if (!origin) throw Error(custom ? "Invalid WebAdmin hostname or port" :
     "Select Stage IV public port 7178 (Ubuntu) or 7278 (historical Debian)");
   const state = prepareStage4ApacheSite(origin, source + "/config/apache2-webadmin-public.conf.example",
@@ -65,6 +65,7 @@ def apache_site(
     webadmin_bind: str,
     certificate: str,
     private_key: str,
+    scheme: str = "https",
 ) -> None:
     result = subprocess.run(
         [
@@ -78,6 +79,7 @@ def apache_site(
             webadmin_bind,
             certificate,
             private_key,
+            scheme,
         ],
         input=APACHE_SITE_JS,
         text=True,
@@ -234,6 +236,7 @@ def planned_manifest(source: Path, node: Path) -> list[dict[str, object]]:
 def main(argv: list[str] | None = None) -> int:
     raw_args = list(sys.argv[1:] if argv is None else argv)
     manifest_out: Path | None = None
+    scheme = "https"
     args: list[str] = []
     idx = 0
     while idx < len(raw_args):
@@ -243,11 +246,17 @@ def main(argv: list[str] | None = None) -> int:
             manifest_out = Path(raw_args[idx + 1])
             idx += 2
             continue
+        if raw_args[idx] == "--scheme":
+            if idx + 1 >= len(raw_args) or raw_args[idx + 1] not in ("http", "https"):
+                refuse("Invalid --scheme option")
+            scheme = raw_args[idx + 1]
+            idx += 2
+            continue
         args.append(raw_args[idx])
         idx += 1
-    if os.geteuid() != 0 or len(args) not in (3, 7):
+    if os.geteuid() != 0 or len(args) not in (3, 7) or (scheme == "http" and len(args) != 7):
         print(
-            "Usage: stage4_install.py [--manifest-out PATH] NODE24_DIRECTORY CMAKE_BUILD_DIRECTORY PUBLIC_PORT "
+            "Usage: stage4_install.py [--manifest-out PATH] [--scheme http|https] NODE24_DIRECTORY CMAKE_BUILD_DIRECTORY PUBLIC_PORT "
             "[HOSTNAME BIND_IPV4 FULLCHAIN PRIVATE_KEY]",
             file=sys.stderr,
         )
@@ -268,7 +277,7 @@ def main(argv: list[str] | None = None) -> int:
         print("Node 24 LTS required", file=sys.stderr)
         return 2
 
-    apache_site(node, source, public_port, "check", webadmin_host, webadmin_bind, certificate, private_key)
+    apache_site(node, source, public_port, "check", webadmin_host, webadmin_bind, certificate, private_key, scheme)
     check_units(source)
 
     build_env = os.environ.copy()
@@ -280,7 +289,7 @@ def main(argv: list[str] | None = None) -> int:
     run_checked(["npm", "run", "build:stage4-init"], cwd=webadmin_dir, env=build_env)
 
     check_units(source)
-    apache_site(node, source, public_port, "check", webadmin_host, webadmin_bind, certificate, private_key)
+    apache_site(node, source, public_port, "check", webadmin_host, webadmin_bind, certificate, private_key, scheme)
 
     run_checked([
         "install",
@@ -381,7 +390,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # Leave an existing vhost untouched. Publish a fresh site only after the rest
     # of the installation succeeds, without enabling or reloading Apache.
-    apache_site(node, source, public_port, "publish", webadmin_host, webadmin_bind, certificate, private_key)
+    apache_site(node, source, public_port, "publish", webadmin_host, webadmin_bind, certificate, private_key, scheme)
 
     if manifest_out is not None:
         manifest = planned_manifest(source, node)

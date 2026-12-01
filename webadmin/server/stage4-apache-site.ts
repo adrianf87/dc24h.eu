@@ -13,20 +13,22 @@ export function approvedStage4Origin(port: string): string | undefined {
     .find(origin => new URL(origin).port === port);
 }
 
-export function webAdminOrigin(hostname: string, port: string): string | undefined {
+export function webAdminOrigin(hostname: string, port: string, scheme = "https"): string | undefined {
   const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
   const labels = hostname.split(".");
-  if (hostname.length > 253 || labels.length < 2 || !/^[a-z]/.test(labels.at(-1)!) ||
+  if ((scheme !== "http" && scheme !== "https") ||
+      hostname.length > 253 || labels.length < 2 || !/^[a-z]/.test(labels.at(-1)!) ||
       !labels.every(part => label.test(part)) || !/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535)
     return undefined;
-  return "https://" + hostname + (port === "443" ? "" : ":" + port);
+  return scheme + "://" + hostname + (port === (scheme === "https" ? "443" : "80") ? "" : ":" + port);
 }
 
-export function isWebAdminOrigin(origin: unknown): origin is string {
+export function isWebAdminOrigin(origin: unknown, allowHttp = false): origin is string {
   if (typeof origin !== "string") return false;
   try {
-    const { hostname, port } = new URL(origin);
-    return origin === webAdminOrigin(hostname, port || "443");
+    const { hostname, port, protocol } = new URL(origin);
+    if (protocol !== "https:" && !(allowHttp && protocol === "http:")) return false;
+    return origin === webAdminOrigin(hostname, port || (protocol === "https:" ? "443" : "80"), protocol.slice(0, -1));
   } catch { return false; }
 }
 
@@ -37,20 +39,27 @@ export function isStage4BindAddress(address: string): boolean {
 type SiteOptions = { bindAddress: string; certificate: string; privateKey: string };
 
 function siteContract(origin: string, bindAddress?: string): ReadonlyArray<readonly [RegExp, readonly string[]]> {
-  if (!isWebAdminOrigin(origin) || (bindAddress !== undefined && !isStage4BindAddress(bindAddress)))
-    throw Error("Invalid Stage IV HTTPS endpoint");
-  const { hostname, host, port: explicitPort } = new URL(origin);
-  const port = explicitPort || "443";
+  if (!isWebAdminOrigin(origin, bindAddress !== undefined) ||
+      (bindAddress !== undefined && !isStage4BindAddress(bindAddress)))
+    throw Error("Invalid Stage IV endpoint");
+  const { hostname, host, protocol, port: explicitPort } = new URL(origin);
+  const secure = protocol === "https:";
+  const defaultPort = secure ? "443" : "80";
+  const port = explicitPort || defaultPort;
   const authority = host.replaceAll(".", "\\.");
-  const originRule = `RewriteCond %{HTTP:Origin} !^https://${authority}$`;
-  // Apache's standard ssl_module configuration provides the shared 443 listener.
-  const listen = bindAddress ? (port === "443" ? [] : [`Listen ${bindAddress}:${port} https`]) : [`Listen ${port}`];
+  const originRule = `RewriteCond %{HTTP:Origin} !^${protocol}//${authority}$`;
+  // Apache's ports.conf supplies the standard shared HTTP and HTTPS listeners.
+  const listen = bindAddress ? (port === defaultPort ? [] : [`Listen ${bindAddress}:${port} ${protocol.slice(0, -1)}`]) :
+    [`Listen ${port}`];
+  const vhostAddress = !secure && port === defaultPort ? "*" : bindAddress ?? "*";
   return [
     [/^Listen\b/i, listen],
-    [/^<VirtualHost\b/i, [`<VirtualHost ${bindAddress ?? "*"}:${port}>`]],
+    [/^<VirtualHost\b/i, [`<VirtualHost ${vhostAddress}:${port}>`]],
     [/^ServerName\b/i, [`ServerName ${hostname}`]],
-    [/^SSLEngine\b/i, ["SSLEngine On"]],
-    [/^RewriteCond %{HTTP_HOST}(?: |$)/i, [`RewriteCond %{HTTP_HOST} !^${authority}${explicitPort ? "" : "(?::443)?"}$`]],
+    [/^SSLEngine\b/i, secure ? ["SSLEngine On"] : []],
+    [/^RewriteCond %{HTTP_HOST}(?: |$)/i, [
+      `RewriteCond %{HTTP_HOST} !^${authority}${explicitPort ? "" : "(?::" + defaultPort + ")?"}$`,
+    ]],
     [/^RewriteCond %{HTTP:Origin}(?: |$)/i, ["RewriteCond %{HTTP:Origin} !^$", originRule, originRule]],
   ];
 }
@@ -60,8 +69,10 @@ function assertSiteContract(text: string, origin: string, bindAddress?: string):
   for (const [directive, expected] of siteContract(origin, bindAddress)) {
     const actual = lines.filter(line => directive.test(line));
     if (actual.length !== expected.length || actual.some((line, index) => line !== expected[index]))
-      throw Error("Stage IV Apache site does not match the selected HTTPS Origin");
+      throw Error("Stage IV Apache site does not match the selected Origin");
   }
+  if (origin.startsWith("http://") && lines.some(line => /^SSL/i.test(line)))
+    throw Error("HTTP site contains TLS directives");
 }
 
 export function checkStage4ApacheSite(origin: string, site = STAGE4_APACHE_SITE, bindAddress?: string): boolean {
@@ -99,7 +110,8 @@ export function prepareStage4ApacheSite(
   const selected = siteContract(origin, bindAddress);
   const replacements = new Map(siteContract(PUBLIC_WEBADMIN_ORIGIN).flatMap(([, lines], index) =>
     lines.map((line, offset) => [line, selected[index]![1][offset] ?? ""] as const)));
-  if (options) {
+  const secure = origin.startsWith("https://");
+  if (options && secure) {
     for (const [directive, path] of [
       ["SSLCertificateFile", options.certificate], ["SSLCertificateKeyFile", options.privateKey],
     ] as const) {
@@ -109,7 +121,7 @@ export function prepareStage4ApacheSite(
       replacements.set(matches[0]!, `${directive} "${path}"`);
     }
   }
-  const rendered = text.split("\n").map(line => {
+  const rendered = text.split("\n").filter(line => secure || !/^\s*SSL/i.test(line)).map(line => {
     const replacement = replacements.get(line.trim().replace(/[ \t]+/g, " "));
     return replacement === undefined ? line : line.replace(line.trim(), replacement);
   }).join("\n");

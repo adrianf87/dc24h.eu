@@ -182,7 +182,8 @@ class Client:
                 "--user=root"]
 
     def sql(self, sql, database=None):
-        command = ["mariadb", *self.options(), "--connect-timeout=5", "--batch", "--skip-column-names", "--raw"]
+        command = ["mariadb", *self.options(), "--connect-timeout=5", "--local-infile=0",
+                   "--batch", "--skip-column-names", "--raw"]
         if database:
             command += ["--database=" + database]
         # Never put SQL or credentials into the error returned to the caller.
@@ -206,6 +207,10 @@ class Client:
         elif kind == "data":
             command += ["--no-create-info", "--skip-triggers", "--skip-add-locks",
                         "--skip-disable-keys", "--skip-extended-insert", "--complete-insert", database]
+        elif kind == "tables":
+            # A schema account can dump its tables without server-wide privileges.
+            command += ["--no-tablespaces", "--skip-routines", "--skip-events", "--skip-triggers",
+                        "--skip-add-locks", database]
         else:
             raise UpgradeError("Unknown dump type")
         with Path(target).open("xb") as out:
@@ -218,7 +223,7 @@ class Client:
 
     def restore(self, path, expected, database=None):
         require(digest(path) == expected, "SQL backup checksum mismatch")
-        command = ["mariadb", *self.options(), "--connect-timeout=5", "--binary-mode", "--batch"]
+        command = ["mariadb", *self.options(), "--connect-timeout=5", "--local-infile=0", "--binary-mode", "--batch"]
         if database:
             command += ["--database=" + database]
         with Path(path).open("rb") as stream:
@@ -396,7 +401,7 @@ def rebuild_database(prod, scratch, name, folder, migrate, old_sql, old_hash):
     return prepared, prepared_hash, migrated_hash
 
 
-def snapshot_files(folder):
+def snapshot_files(folder, *, require_installation=True):
     present = []
     for value in SNAPSHOT:
         p = Path(value)
@@ -406,7 +411,7 @@ def snapshot_files(folder):
         check_root_parents(p)
         require(not p.is_mount(), "Mounted installation path requires manual recovery: " + value)
         present.append(value.lstrip("/"))
-    require("opt/dc24h" in present and "etc/dc24h" in present,
+    require(not require_installation or "opt/dc24h" in present and "etc/dc24h" in present,
             "Existing managed installation is incomplete")
     # Refuse nested mounts, not just mount points at the listed roots.
     for line in Path("/proc/self/mountinfo").read_text().splitlines():
@@ -416,7 +421,8 @@ def snapshot_files(folder):
                 "Nested mount in installation snapshot: " + mount)
     target = folder / "files.tar"
     command = ["tar", "--acls", "--xattrs", "--numeric-owner", "-C", "/"]
-    subprocess.run([*command, "-cf", str(target), "--", *present], check=True)
+    files = ["--", *present] if present else ["--files-from=/dev/null"]
+    subprocess.run([*command, "-cf", str(target), *files], check=True)
     os.chmod(target, 0o600)
     with target.open("rb") as stream:
         os.fsync(stream.fileno())
@@ -731,10 +737,10 @@ def run_upgrade(i, args):
                         "Restored production data differs from qualified scratch data")
                 bootstrap()  # reconcile grants; do not re-enroll or rotate Owner credentials
                 i.install_hub(cfg["hub"], name, cfg["hub_user"], cfg["db_host"],
-                              cfg["db_port"], cfg["db_socket"])
+                              cfg["db_port"], cfg["db_socket"], replace=True)
                 if record["plan"] != plan:
                     record["plan"] = plan
-                    i.publish_installation_record(record)
+                    i.publish_installation_record(record, replace=True)
                 summary = i.record_inventory(record, cfg["db_host"], cfg["db_port"],
                                              cfg["db_socket"], name, cfg["root_user"], "",
                                              new_manifest)

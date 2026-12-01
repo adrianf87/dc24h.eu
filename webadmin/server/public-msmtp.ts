@@ -22,9 +22,9 @@ export const isSafeMailbox = (value: unknown): value is string =>
   typeof value === "string" && value.length <= 254 && mailboxPattern.test(value) &&
   !value.includes("..") && !value.includes("\r") && !value.includes("\n");
 
-export function createLoginMessage(recipient: string, code: string): string {
-  if (!isSafeMailbox(recipient) || !/^[0-9]{8}$/.test(code)) throw Error("Unsafe email message");
-  return "From: admin@dc24h.eu\nTo: " + recipient +
+export function createLoginMessage(recipient: string, code: string, sender = "admin@dc24h.eu"): string {
+  if (!isSafeMailbox(sender) || !isSafeMailbox(recipient) || !/^[0-9]{8}$/.test(code)) throw Error("Unsafe email message");
+  return "From: " + sender + "\nTo: " + recipient +
     "\nSubject: dc24h.eu WebAdmin login code\n" +
     "MIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\n" +
     "\nYour dc24h.eu WebAdmin sign-in code is: " + code +
@@ -34,8 +34,8 @@ export function createLoginMessage(recipient: string, code: string): string {
 /** Matches `printf 'From: ...\nTo: ...\n...' | msmtp -t` without a shell.
  * The `To` address is supplied only from an operator-verified account roster.
  */
-export function createMsmtpSender(binary = "/usr/bin/msmtp") {
-  if (binary !== "/usr/bin/msmtp") throw Error("Unexpected msmtp executable");
+export function createMsmtpSender(binary = "/usr/bin/msmtp", sender = "admin@dc24h.eu") {
+  if (binary !== "/usr/bin/msmtp" || !isSafeMailbox(sender)) throw Error("Invalid msmtp settings");
   return (recipient: string, code: string): Promise<boolean> => {
     if (!isSafeMailbox(recipient) || !/^[0-9]{8}$/.test(code) ||
         !dedicatedMsmtpConfigReady()) return Promise.resolve(false);
@@ -53,7 +53,7 @@ export function createMsmtpSender(binary = "/usr/bin/msmtp") {
       child.once("error", () => complete(false));
       child.once("close", exitCode => complete(!timedOut && exitCode === 0));
       child.stdin.on("error", () => complete(false));
-      child.stdin.end(createLoginMessage(recipient, code));
+      child.stdin.end(createLoginMessage(recipient, code, sender));
     });
   };
 }

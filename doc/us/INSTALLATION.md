@@ -2,14 +2,35 @@
 
 For an existing installation with the same record and settings, see the experimental [offline upgrade mode](SERVER_UPGRADE.md). Do not substitute destructive reset for upgrade.
 
+## Browser installer
+
+Install Apache2 and MariaDB before running the wizard on Debian or Ubuntu with systemd. Have Node.js 24 LTS with npm, and create the database and a SQL account with privileges on that database's tables and procedures.
+
+```sh
+sudo python3 scripts/install_dc24h.py
+```
+
+In the terminal choose `1` for HTTP or `2` for HTTPS. For HTTPS select `1` for a custom certificate or `2` for Let's Encrypt. Enter the WebAdmin domain and certificate directory. The Let's Encrypt default is `/etc/letsencrypt/live/<domain>` with `fullchain.pem` and `privkey.pem`. A custom directory can contain `cert.pem` or `fullchain.pem` and `privkey.pem`. The certificate must list the domain in a DNS SAN.
+
+Open the printed Apache URL and enter the setup code from the terminal. The temporary wizard has its own port. Use `--setup-port PORT` when the firewall requires a fixed port. The installed WebAdmin uses the selected protocol. HTTP transmits setup and login details without encryption.
+
+- For a new installation, enter the database host, port, name, username and password. WebAdmin requires an email address and SMTP settings for its sign-in codes.
+- Use the WebAdmin credentials for the Hub Owner or create separate credentials. An optional client CID enrolls the ADC identity. For delayed enrollment, use `dc24h-owner --hub-enroll-owner`, with `--share-webadmin-owner` for the shared account. A shared account activates after the first WebAdmin verification code and the hub reads that state on restart.
+- Keep the domains, set one domain for both services or enter separate domains. Supply a certificate directory for a new TLS domain as needed. When no suitable hub certificate is available, the installer creates a self-signed ADCS certificate and prints the connection URL with its pin.
+- For an upgrade, choose a target release and whether to upgrade the current database, copy data to a different empty database, or use an empty database without old data. Enter the old database details for the backup when using a different database. Data-preserving upgrades retain accounts and mail settings. An empty deployment prompts for new accounts.
+
+Upgrades check the existing installation record and inventory, then save the old database and managed files under `/var/backups/dc24h/`. The browser upgrade supports the dedicated dc24h InnoDB schema with shipped procedures. To offer another trusted checkout with a release manifest, pass `--release-source DIRECTORY`.
+
+For a version bump, add the schema changes under `database/migrations/` or `database/stage4/` and update the installed file inventory in `scripts/stage4_install.py` if needed. Run `python3 scripts/dc24h_web_upgrade.py --from-version VERSION` to write the release manifest. Repeat `--from-version` for every supported source version.
+
 ## Installing the ADC/ADCS hub and WebAdmin
 
 Run the installer from a reviewed checkout on a fresh Debian or Ubuntu systemd host.
 Follow the [migration and rollback guide](REBRAND_MIGRATION.md) for existing installations. Preparation is for controlled testing, not production approval.
 
 ```sh
-# Interactive installation:
-sudo python3 scripts/install_dc24h.py
+# Interactive terminal installation:
+sudo python3 scripts/install_dc24h.py --terminal
 
 # Non-interactive installation from a private config file (recommended):
 sudo install -m 600 -o root -g root config/install-dc24h.conf.example /root/install-dc24h.conf

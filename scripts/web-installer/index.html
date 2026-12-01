@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Instalator dc24h.eu</title>
+  <link rel="stylesheet" href="/setup.css">
+  <script src="/setup.js" defer></script>
+</head>
+<body>
+<main>
+  <h1>Instalator dc24h.eu</h1>
+  <form id="setup">
+    <fieldset>
+      <legend>Co chcesz zrobić?</legend>
+      <label>Operacja
+        <select name="action" required>
+          <option value="">Wybierz</option>
+          <option value="new">Nowa instalacja</option>
+          <option value="upgrade" disabled>Aktualizacja istniejącego huba</option>
+        </select>
+      </label>
+      <fieldset id="upgrade" hidden disabled>
+        <label>Wersja docelowa <select name="release" required></select></label>
+        <label>Czy przenieść dane?
+          <select name="database_mode">
+            <option value="same">Aktualizuj obecną bazę</option>
+            <option value="copy">Przenieś dane do nowej bazy</option>
+            <option value="fresh">Użyj pustej bazy bez przenoszenia danych</option>
+          </select>
+        </label>
+      </fieldset>
+    </fieldset>
+
+    <fieldset id="database" hidden disabled>
+      <legend id="database-title">Baza danych</legend>
+      <p>Podaj konto z uprawnieniami do wybranej, utworzonej wcześniej bazy MariaDB.</p>
+      <div class="grid">
+        <label>Host <input name="db_host" value="127.0.0.1" required></label>
+        <label>Port <input name="db_port" value="3306" inputmode="numeric" required></label>
+        <label>Nazwa bazy <input name="db_name" required></label>
+        <label>Login SQL <input name="db_user" autocomplete="off" required></label>
+        <label>Hasło SQL <input name="db_password" type="password" autocomplete="off" required></label>
+        <label>Gniazdo Unix (opcjonalnie) <input name="db_socket" placeholder="/run/mysqld/mysqld.sock"></label>
+      </div>
+    </fieldset>
+
+    <fieldset id="old-database" hidden disabled>
+      <legend>Stara baza do kopii zapasowej</legend>
+      <div class="grid">
+        <label>Host <input name="old_db_host" value="127.0.0.1" required></label>
+        <label>Port <input name="old_db_port" value="3306" inputmode="numeric" required></label>
+        <label>Nazwa bazy <input name="old_db_name" required></label>
+        <label>Login SQL <input name="old_db_user" autocomplete="off" required></label>
+        <label>Hasło SQL <input name="old_db_password" type="password" autocomplete="off" required></label>
+        <label>Gniazdo Unix (opcjonalnie) <input name="old_db_socket" placeholder="/run/mysqld/mysqld.sock"></label>
+      </div>
+    </fieldset>
+
+    <fieldset id="domains" hidden disabled>
+      <legend>Domeny</legend>
+      <p id="default-domains"></p>
+      <label>Ustawienia domen
+        <select name="domain_mode">
+          <option value="keep">Użyj obecnych domen</option>
+          <option value="shared">Ustaw wspólną domenę</option>
+          <option value="split">Ustaw osobne domeny</option>
+        </select>
+      </label>
+      <fieldset id="web-domain" hidden disabled>
+        <label>Domena WebAdmin <input name="web_domain" required></label>
+      </fieldset>
+      <label id="web-cert" hidden>Katalog TLS WebAdmin (opcjonalnie)
+        <input name="web_cert_dir" placeholder="/etc/letsencrypt/live/panel.example.org">
+      </label>
+      <fieldset id="hub-domain" hidden disabled>
+        <label>Domena huba <input name="hub_domain" required></label>
+      </fieldset>
+      <label>Katalog TLS huba (opcjonalnie)
+        <input name="hub_cert_dir" placeholder="/etc/letsencrypt/live/hub.example.org">
+      </label>
+    </fieldset>
+
+    <fieldset id="accounts" hidden disabled>
+      <legend>Konta administratorów</legend>
+      <div class="grid">
+        <label>Login administratora WebAdmin <input name="web_owner" autocomplete="username" required></label>
+        <label>Hasło WebAdmin <input name="web_password" type="password" autocomplete="new-password" minlength="15" required></label>
+        <label>E-mail do kodów logowania <input name="owner_email" type="email" required></label>
+      </div>
+      <label>Użyć tego samego loginu i hasła dla Ownera huba?
+        <select name="shared_owner">
+          <option value="no">Nie, utwórz osobne konto</option>
+          <option value="yes">Tak, użyj konta WebAdmin</option>
+        </select>
+      </label>
+      <fieldset id="hub-account" class="grid">
+        <label>Login Ownera huba <input name="hub_owner" autocomplete="off" required></label>
+        <label>Hasło Ownera huba <input name="hub_password" type="password" autocomplete="new-password" minlength="15" required></label>
+      </fieldset>
+      <label>CID klienta Ownera (opcjonalnie) <input name="owner_cid" maxlength="39"></label>
+    </fieldset>
+
+    <fieldset id="smtp" hidden disabled>
+      <legend>Poczta dla kodów logowania</legend>
+      <div class="grid">
+        <label>Serwer SMTP <input name="smtp_host" required></label>
+        <label>Port SMTP <input name="smtp_port" value="465" inputmode="numeric" required></label>
+        <label>Tryb TLS
+          <select name="smtp_starttls"><option value="false">TLS bezpośredni</option><option value="true">STARTTLS</option></select>
+        </label>
+        <label>Login SMTP <input name="smtp_user" required></label>
+        <label>Hasło SMTP <input name="smtp_password" type="password" autocomplete="off" required></label>
+        <label>Adres nadawcy (opcjonalnie) <input name="smtp_from" type="email"></label>
+      </div>
+    </fieldset>
+
+    <fieldset id="confirmation" hidden disabled>
+      <legend>Potwierdzenie</legend>
+      <label>Kod z terminala <input id="setup-token" type="password" autocomplete="off" required></label>
+      <button id="submit" type="submit">Zainstaluj</button>
+    </fieldset>
+  </form>
+  <p id="status" role="status" aria-live="polite"></p>
+  <div id="ready-links" class="links" hidden></div>
+</main>
+</body>
+</html>

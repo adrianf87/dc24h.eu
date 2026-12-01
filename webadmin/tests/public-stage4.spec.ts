@@ -86,7 +86,7 @@ test("public WebAdmin waits for a mailed code after C++ password proof", async (
         code = authenticated ? 200 : 401;
         response = authenticated ? { authenticated: true, role: "owner", csrf: "c".repeat(64) } :
           { error: "unauthorized" }; break;
-      case "/stage4/v1/challenge": response = { schema: 1, csrf: "a".repeat(64) }; break;
+      case "/stage4/v1/challenge": response = { schema: 1, csrf: "a".repeat(64), transport: "http" }; break;
       case "/stage4/v1/login/send":
         expect(data).toEqual({ username: "Owner", password: "synthetic-password" });
         expect(route.request().headers()["x-dc24h-stage4-csrf"]).toBe("a".repeat(64));
@@ -132,7 +132,7 @@ test("wrong password never sends a verification email or exposes the dashboard",
     const path = new URL(route.request().url()).pathname;
     await route.fulfill({ status: path.endsWith("/challenge") ? 200 : 403,
       contentType: "application/json",
-      body: JSON.stringify(path.endsWith("/challenge") ? { csrf: "a".repeat(64) } : { error: "login_refused" }) });
+      body: JSON.stringify(path.endsWith("/challenge") ? { csrf: "a".repeat(64), transport: "http" } : { error: "login_refused" }) });
   });
   await page.goto("/public-stage4/index.html");
   await page.locator("#actor").fill("Owner");
@@ -142,6 +142,33 @@ test("wrong password never sends a verification email or exposes the dashboard",
   await expect(page.locator("#verification")).toBeHidden();
   await expect(page.locator("#password")).toHaveValue("");
   expect(await page.locator("body").innerText()).not.toContain("incorrect-password");
+});
+
+test("HTTP login and registration require explicit transport approval", async ({ page }) => {
+  const posts: string[] = [];
+  await page.route("**/stage4/v1/**", async route => {
+    const endpoint = new URL(route.request().url()).pathname;
+    if (route.request().method() === "POST") posts.push(endpoint);
+    const challenge = endpoint.endsWith("/challenge");
+    await route.fulfill({ status: challenge ? 200 : 401, contentType: "application/json",
+      body: JSON.stringify(challenge ? { schema: 1, csrf: "a".repeat(64) } : { error: "unauthorized" }) });
+  });
+  await page.goto("/public-stage4/index.html");
+  await page.locator("#actor").fill("Owner");
+  await page.locator("#password").fill("synthetic-password");
+  await page.getByRole("button", { name: "Wyślij kod e-mail" }).click();
+  await expect(page.locator("#message")).toHaveText("Wymagane HTTPS.");
+  await expect(page.locator("#password")).toHaveValue("");
+  await expect(page.locator("#verification")).toBeHidden();
+  await page.getByRole("button", { name: "Załóż konto" }).click();
+  await page.locator("#new-username").fill("SyntheticUser");
+  await page.locator("#email").fill("fixture@example.test");
+  await page.locator("#new-password").fill("synthetic registration phrase");
+  await page.getByRole("button", { name: "Wyślij kod rejestracyjny" }).click();
+  await expect(page.locator("#message")).toHaveText("Wymagane HTTPS.");
+  await expect(page.locator("#new-password")).toHaveValue("");
+  await expect(page.locator("#verification")).toBeHidden();
+  expect(posts).toEqual([]);
 });
 
 test("registration requires mailbox proof and a separate fresh login", async ({ page }) => {
@@ -157,7 +184,7 @@ test("registration requires mailbox proof and a separate fresh login", async ({ 
         status = 401;
         payload = { error: "unauthorized" };
         break;
-      case "challenge": payload = { csrf: "a".repeat(64) }; break;
+      case "challenge": payload = { csrf: "a".repeat(64), transport: "http" }; break;
       case "register/send":
         expect(body).toEqual({ username: "SyntheticUser", email: "fixture@example.test",
           password: "synthetic registration phrase" });

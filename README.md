@@ -21,7 +21,15 @@ Direct Connect hub for the ADC and ADCS network protocols. ADCS runs ADC over TL
 
 [English installation guide](doc/us/INSTALLATION.md) · [Instrukcja po polsku](doc/pl/INSTALLATION.md) · [Offline upgrade / aktualizacja](doc/us/SERVER_UPGRADE.md)
 
-The installer builds and prepares the ADC/ADCS hub and WebAdmin together on a dedicated Debian/Ubuntu systemd host. Run it from a reviewed source checkout for controlled evaluation. Activate the public services explicitly after preparation. Use the offline upgrade procedure for an existing installation. [Installer script](scripts/install_dc24h.py)
+Run the browser installer from a reviewed checkout on Debian or Ubuntu with systemd. It requires installed Apache2 and MariaDB, Node.js 24 LTS with npm, and an existing database with a schema-scoped SQL account.
+
+```sh
+sudo python3 scripts/install_dc24h.py
+```
+
+Choose HTTP or HTTPS in the terminal. For HTTPS select a custom or Let's Encrypt certificate, then enter the WebAdmin domain and certificate directory. Open the temporary Apache URL printed by the script and enter the setup code to install or upgrade. Existing installations can keep their database, copy its data to another empty database, or start with an empty database. [Browser installer guide](doc/us/INSTALLATION.md#browser-installer)
+
+The terminal and configuration-file modes prepare the ADC/ADCS hub and WebAdmin for explicit activation.
 
 ### 1. Prerequisites
 
@@ -72,12 +80,12 @@ The four passwords for WebAdmin Owner, Hub Owner, hub SQL and SMTP must be expli
 ```sh
 sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf
 # Alternatively, interactive mode with hidden password prompts:
-# sudo python3 scripts/install_dc24h.py
+# sudo python3 scripts/install_dc24h.py --terminal
 ```
 
 The installer builds the C++ hub and WebAdmin npm assets, prepares private configuration, SQL accounts/schema, two separate Owner accounts, systemd units and the Apache site. It can start local MariaDB during preparation; the public hub and WebAdmin activation is separate. It records release and file inventory in MariaDB and keeps a private installation record at `/etc/dc24h/installer.json`.
 
-WebAdmin Owner activates by email code and cannot be enrolled for ADC login. Hub Owner is active for hub authentication, not WebAdmin, and must enroll an ADC credential if the CID was left blank. See [operators](doc/us/OPERATORS.md) and [permissions](doc/us/PERMISSIONS.md).
+The terminal and configuration-file modes create separate Owners. The WebAdmin Owner activates by email code. The Hub Owner needs an ADC credential enrolled if the CID was left blank. [Operators](doc/us/OPERATORS.md) · [Permissions](doc/us/PERMISSIONS.md)
 
 ### 4. Activate only after approval and host checks
 
@@ -97,6 +105,10 @@ Use the printed `adc://` URL for guest access and the `adcs://` URL for TLS and 
 | Command option | Purpose |
 | --- | --- |
 | `--help` | Show supported options |
+| No options | Install or upgrade from the temporary browser wizard |
+| `--setup-port PORT` | Select the temporary Apache wizard port |
+| `--release-source DIRECTORY` | Offer another trusted checkout with an upgrade manifest in the browser menu |
+| `--terminal` | Prepare an installation with terminal prompts |
 | `--config FILE` | Prepare an installation without interactive prompts |
 | `--config FILE --check-config` | Check settings only |
 | `--reset-install` | Destructive cleanup of an aborted inactive installation, after verified backups |

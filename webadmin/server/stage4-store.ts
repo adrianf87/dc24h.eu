@@ -10,6 +10,9 @@ export type RuntimeConfiguration = {
   socketPath?: string; host?: string; port?: number;
   database: string; user: string; password: string; key: string;
   origin?: string;
+  allowHttp?: boolean;
+  externalDatabase?: boolean;
+  mailFrom?: string;
 };
 export const stage4Identifier = /^[a-z][a-z0-9_]{0,26}$/;
 export const installerDatabase = (name: unknown): name is string =>

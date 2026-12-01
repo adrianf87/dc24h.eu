@@ -1,0 +1,189 @@
+"""Browser installer regressions using private temporary paths and no system services."""
+
+import http.client
+import json
+import socket
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import install_dc24h as installer
+from dc24h_upgrade import UpgradeError, digest
+from dc24h_web_install import WebSettings, check_packages, certificate_from, form_settings, setup_apache_config, terminal_settings
+from dc24h_web_setup import SetupServer
+from dc24h_web_upgrade import release_for, shipped_procedures
+
+
+class UnixHttp(http.client.HTTPConnection):
+    def __init__(self, path):
+        super().__init__("localhost", timeout=5)
+        self.path = str(path)
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self.path)
+
+
+class WebInstallerTests(unittest.TestCase):
+    def setUp(self):
+        self.web = WebSettings("http", "panel.example.test", "80", "127.0.0.1", "", None, "/opt/node24-release", "2")
+        self.release = release_for(installer, ROOT)
+        self.releases = {self.release.version: self.release}
+        self.values = {
+            "action": "new", "db_name": "dc24h_test_install", "db_host": "127.0.0.1", "db_port": "3306",
+            "db_user": "dc24h_app", "db_password": "Existing.DbPassword42", "domain_mode": "keep",
+            "web_owner": "PanelOwner", "web_password": "Fixture.PanelPassword-42!",
+            "owner_email": "owner@example.test", "shared_owner": "no", "hub_owner": "HubOwner",
+            "hub_password": "Fixture.HubPassword-43!", "owner_cid": "A" * 39, "smtp_host": "smtp.example.test",
+            "smtp_port": "465", "smtp_user": "mail@example.test", "smtp_password": "Fixture.MailPassword-44!",
+            "smtp_starttls": "false",
+        }
+
+    def test_apache_and_mariadb_are_required_before_installing(self):
+        installed = SimpleNamespace(returncode=0, stdout="installed")
+        missing = SimpleNamespace(returncode=1, stdout="")
+        with patch("dc24h_web_install.subprocess.run", side_effect=[missing, installed, missing]) as process:
+            with self.assertRaisesRegex(UpgradeError, "apache2.*mariadb-client"):
+                check_packages(installer)
+        self.assertEqual([call.args[0][-1] for call in process.call_args_list],
+                         ["apache2", "mariadb-server", "mariadb-client"])
+
+    def test_terminal_https_asks_certificate_type_then_domain_and_directory(self):
+        choices = iter(("2", "2", "panel.example.test", "/etc/letsencrypt/live/panel.example.test", "443"))
+        with patch.object(installer, "ask", side_effect=lambda *args: next(choices)) as ask, \
+             patch.object(installer, "default_node_dir", return_value="/usr"), \
+             patch("dc24h_web_install.Path.is_file", return_value=True), \
+             patch.object(installer, "validate_node_version"), \
+             patch.object(installer, "detect_wan_ipv4", return_value="127.0.0.1"), \
+             patch.object(installer, "run", return_value=SimpleNamespace(stdout="2\n")), \
+             patch("dc24h_web_install.certificate_from", return_value="fixture") as load:
+            settings = terminal_settings(installer)
+        self.assertEqual(settings.scheme, "https")
+        self.assertEqual(settings.certificate_mode, "letsencrypt")
+        self.assertEqual(ask.call_args_list[3].args[2], "/etc/letsencrypt/live/panel.example.test")
+        load.assert_called_once_with(installer, "/etc/letsencrypt/live/panel.example.test", "panel.example.test", "letsencrypt")
+
+    def test_custom_certificate_and_setup_vhost(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            subprocess.run(
+                ["openssl", "req", "-x509", "-nodes", "-newkey", "rsa:2048", "-days", "1",
+                 "-subj", "/CN=panel.example.test", "-addext", "subjectAltName=DNS:panel.example.test",
+                 "-out", str(path / "cert.pem"), "-keyout", str(path / "privkey.pem")],
+                check=True, capture_output=True,
+            )
+            cert = certificate_from(installer, str(path), "panel.example.test", "custom")
+            self.assertFalse(cert.public_trust)
+            with self.assertRaises(installer.InstallationError):
+                certificate_from(installer, str(path), "wrong.example.test", "custom")
+            web = WebSettings("https", "panel.example.test", "443", "127.0.0.1", "custom", cert, "/usr", "1")
+            tls = setup_apache_config(web, "/run/setup.sock", "17178")
+            self.assertIn("Listen 127.0.0.1:17178 https", tls)
+            self.assertIn('SSLCertificateFile "' + str(path / "cert.pem") + '"', tls)
+            self.assertNotIn("SSLEngine", setup_apache_config(self.web, "/run/setup.sock", "17178"))
+
+    def test_fresh_shared_and_independent_owners_and_domains(self):
+        form = form_settings(installer, self.web, None, self.releases, self.values)
+        self.assertNotEqual(form.web_owner, form.hub_owner)
+        self.assertEqual(form.hub_domain, form.web_domain)
+        values = {**self.values, "domain_mode": "split", "web_domain": "new-panel.example.test",
+                  "hub_domain": "hub.example.test", "shared_owner": "yes"}
+        form = form_settings(installer, self.web, None, self.releases, values)
+        self.assertEqual(form.hub_owner, form.web_owner)
+        self.assertEqual(form.hub_password, form.web_password)
+        self.assertEqual(form.web_domain, "new-panel.example.test")
+        self.assertEqual(form.hub_domain, "hub.example.test")
+        self.assertNotIn(form.web_password, repr(form))
+        with self.assertRaisesRegex(UpgradeError, "login"):
+            form_settings(installer, self.web, None, self.releases, {**self.values, "hub_owner": "panelowner"})
+
+    def test_upgrade_selects_a_release_and_one_of_three_database_modes(self):
+        old = {"plan": {"database": "previous_hub", "hub": {"domain": "old-hub.example.test"},
+                        "webadmin": {"domain": "old-panel.example.test"},
+                        "webadmin_owner": "PreviousPanel", "hub_owner": "PreviousOwner"}}
+        shared = {**self.values, "action": "upgrade", "release": self.release.version}
+        same = form_settings(installer, self.web, old, self.releases,
+                             {**shared, "database_mode": "same", "db_name": "previous_hub"})
+        self.assertIs(same.target, same.source)
+        self.assertEqual(same.web_owner, "PreviousPanel")
+        self.assertFalse(same.web_password)
+        self.assertEqual(same.web_domain, "old-panel.example.test")
+        self.assertEqual(same.hub_domain, "old-hub.example.test")
+        separate = {**shared, "old_db_name": "previous_hub", "old_db_host": "old-db.example.test",
+                    "old_db_port": "4406", "old_db_user": "old_hub", "old_db_password": "Existing.OldSecret42"}
+        copied = form_settings(installer, self.web, old, self.releases, {**separate, "database_mode": "copy"})
+        fresh = form_settings(installer, self.web, old, self.releases, {**separate, "database_mode": "fresh"})
+        self.assertTrue(copied.preserve_accounts)
+        self.assertFalse(fresh.preserve_accounts)
+        self.assertNotEqual(fresh.target.name, fresh.source.name)
+        self.assertEqual(fresh.web_owner, self.values["web_owner"])
+        with self.assertRaisesRegex(UpgradeError, "release"):
+            form_settings(installer, self.web, old, self.releases, {**separate, "release": "/etc", "database_mode": "copy"})
+
+    def test_catalog_versions_and_procedures_match_the_shipped_sql(self):
+        self.release.accepts({"version": self.release.version, "native": self.release.hub_migration,
+                              "webadmin": self.release.webadmin_migration})
+        with self.assertRaises(UpgradeError):
+            self.release.accepts({"version": "0.1.0", "native": 1, "webadmin": 1})
+        directory = ROOT / "database/stage4"
+        checksums = [[str(index), digest(path)] for index, path in enumerate(sorted(directory.glob("*.sql")), 1)]
+        sql = shipped_procedures(directory, checksums)
+        self.assertIn("DELIMITER //", sql)
+        self.assertIn("CREATE OR REPLACE PROCEDURE stage4_confirm_owner", sql)
+        self.assertIn("CREATE OR REPLACE PROCEDURE stage4_confirm_registration", sql)
+        checksums[-1][-1] = "x" * 64
+        with self.assertRaisesRegex(UpgradeError, "ledger"):
+            shipped_procedures(directory, checksums)
+
+    def test_browser_endpoint_requires_token_and_same_origin_and_accepts_one_install(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "setup.sock"
+            validate = lambda values: form_settings(installer, self.web, None, self.releases, values)
+            with SetupServer(path, "fixture-token", {"versions": list(self.releases)}, validate) as server:
+                server.origin = "http://panel.example.test:17178"
+                server.run()
+
+                def request(method, route, payload=None, headers=None):
+                    connection = UnixHttp(path)
+                    try:
+                        connection.request(method, route, payload, headers or {})
+                        response = connection.getresponse()
+                        return response.status, response.read()
+                    finally:
+                        connection.close()
+
+                headers = {"Content-Type": "application/json", "Origin": server.origin,
+                           "X-DC24H-Setup-Token": "fixture-token"}
+                body = json.dumps(self.values)
+                self.assertEqual(request("GET", "/")[0], 200)
+                self.assertEqual(request("GET", "/status")[0], 403)
+                # Rejections below must happen before the server reads the body.
+                # Send only headers with the intended length, avoiding a race between
+                # http.client's separate body write and the server closing the socket.
+                reject_headers = {**headers, "Content-Length": str(len(body.encode("utf-8")))}
+                self.assertEqual(request("POST", "/install", headers={**reject_headers, "Origin": "http://other.test"})[0], 403)
+                self.assertEqual(request("POST", "/install", headers={**reject_headers, "X-DC24H-Setup-Token": "invalid"})[0], 403)
+                self.assertEqual(request("POST", "/install", headers={
+                    key: value for key, value in reject_headers.items() if key != "X-DC24H-Setup-Token"
+                })[0], 403)
+                self.assertTrue(server.jobs.empty())
+                self.assertEqual(request("POST", "/install", '{"action":[]}', headers)[0], 400)
+                self.assertEqual(request("POST", "/install", body, headers)[0], 202)
+                self.assertEqual(server.jobs.get_nowait().target.name, self.values["db_name"])
+                self.assertEqual(request("POST", "/install", headers=reject_headers)[0], 409)
+                self.assertTrue(server.jobs.empty())
+                response = request("GET", "/status", headers=headers)
+                self.assertEqual(response[0], 200)
+                self.assertNotIn(self.values["db_password"].encode(), response[1])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -7,18 +7,19 @@ import { publicBackend } from "./public-backend.ts";
 import { databasePublicGateway } from "./public-gateway.ts";
 import { isWebAdminOrigin } from "./stage4-apache-site.ts";
 import { PUBLIC_WEBADMIN_ORIGIN, UBUNTU_WEBADMIN_ORIGIN } from "./public-email-code.ts";
-import { createMsmtpSender, dedicatedMsmtpConfigReady } from "./public-msmtp.ts";
+import { createMsmtpSender, dedicatedMsmtpConfigReady, isSafeMailbox } from "./public-msmtp.ts";
 import { installerDatabase, openStage4Store, stage4Identifier } from "./stage4-store.ts";
 import type { RuntimeConfiguration } from "./stage4-store.ts";
 
 async function main() {
   const origin = process.env.DC24H_STAGE4_ORIGIN;
   if (process.env.DC24H_STAGE4_STARTUP_ACK !== "OWNER_WEBADMIN_PUBLIC_ACTIVATION_GO" ||
-      !isWebAdminOrigin(origin) || !process.geteuid?.())
+      !process.geteuid?.())
     throw Error("Stage IV activation and dedicated service identity are required");
   const credentials = process.env.CREDENTIALS_DIRECTORY;
   if (!credentials || !dedicatedMsmtpConfigReady()) throw Error("Private Stage IV runtime settings unavailable");
   const settings = JSON.parse(readFileSync(join(credentials, "stage4-runtime.json"), "utf8")) as RuntimeConfiguration;
+  if (!isWebAdminOrigin(origin, settings.allowHttp === true)) throw Error("Invalid WebAdmin origin");
   const deploymentMatches = settings.origin === undefined ?
     [PUBLIC_WEBADMIN_ORIGIN, UBUNTU_WEBADMIN_ORIGIN].includes(origin) && settings.database === "dc24h_stage4_production" :
     settings.origin === origin && installerDatabase(settings.database);
@@ -29,8 +30,9 @@ async function main() {
     Number.isInteger(settings.port ?? 3306) && (settings.port ?? 3306) >= 1 && (settings.port ?? 3306) <= 65535;
   if (settings.environment !== "production" || !deploymentMatches ||
       (!socketValid && !tcpValid) ||
-      !stage4Identifier.test(settings.user) || !settings.user.endsWith("_production") ||
-      typeof settings.password !== "string" || settings.password.length < 20 ||
+      !stage4Identifier.test(settings.user) || (settings.externalDatabase !== true && !settings.user.endsWith("_production")) ||
+      typeof settings.password !== "string" || settings.password.length < (settings.externalDatabase === true ? 1 : 20) ||
+      (settings.mailFrom !== undefined && !isSafeMailbox(settings.mailFrom)) ||
       !/^[0-9a-f]{64}$/.test(settings.key)) throw Error("Stage IV production database settings refused");
   const config = publicBridgeCredentials(process.env);
   const backend = publicBackend(config);
@@ -45,7 +47,8 @@ async function main() {
     await db.close();
     throw error;
   }
-  const app = createServer(databasePublicGateway({ backend, db, origin, sendCode: createMsmtpSender() }));
+  const app = createServer(databasePublicGateway({ backend, db, origin,
+    sendCode: createMsmtpSender(undefined, settings.mailFrom) }));
   const cleanup = setInterval(() => { void db.clean().catch(() => {}); }, 60_000);
   cleanup.unref();
   app.requestTimeout = 10_000;
