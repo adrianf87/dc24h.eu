@@ -4,6 +4,7 @@
 #include "dc24h/accounts/registration.hpp"
 #include "dc24h/accounts/repository.hpp"
 #include "dc24h/security/secret_file.hpp"
+#include "dc24h/text/public_text.hpp"
 #include "registration_internal.hpp"
 #include "adc_storage_internal.hpp"
 #include <openssl/crypto.h>
@@ -238,7 +239,8 @@ std::shared_ptr<const AdcAuthenticationDirectory> AdcAuthenticationDirectory::lo
             // their account name. Keep both credential envelope formats readable.
             const auto& nickname = row[7] ? *row[7] : *row[1];
             const bool session_cid = row[8] && row[8]->starts_with(session_magic);
-            if (!std::holds_alternative<Account>(account) || !AccountName::create(nickname) ||
+            if (!std::holds_alternative<Account>(account) || nickname.empty() ||
+                nickname.size() > max_identity_nickname_bytes || !text::valid_public_text(nickname,true) ||
                 row[8].has_value() != row[9].has_value()) { fail(AdcCredentialErrorKind::invalid_record); }
             const auto time = row[9] ? number<Timestamp>(row[9]) : Timestamp{0};
             if (row[8] && time < times.created_at) { fail(AdcCredentialErrorKind::invalid_record); }
