@@ -1,5 +1,7 @@
 # Permissions and role hierarchy — alpha-0.8.1
 
+**RC.1 Build 20 — current status:** All 17 catalog keys have an enforcing service. `configuration.manage` covers local review, validation, writes to four allowed settings and backup restoration (Administrator/Owner); `hub.manage` covers fixed local service operations (Owner). See [configuration writes](CONFIGURATION_WRITE.md) and [service control](SERVICE_CONTROLLER.md). The `implemented` flag does not imply runtime availability in every mode. No public editor, live reload, bypass of confirmation or audit, or relaxation of global limits is introduced. The alpha-stage descriptions below are historical.
+
 **beta-0.1 Beta baseline:** [Release channel](BETA.md) reports `beta-0.1` and keeps the alpha-0.9.17 behavior. Schema v9 is unchanged.
 **alpha-0.9.17 Dependencies:** [Library control and security tests](DEPENDENCIES.md) checks the hub binaries, the WebAdmin lockfile and the registered security tests. Schema v9 is unchanged.
 **alpha-0.9.16 Stress testing:** [Overload and sustained operation](STRESS.md) repeats the existing frame, peer, login, chat and session limits for a fixed number of rounds. Refusals stay on. Occupancy returns to zero. Schema v9 is unchanged.

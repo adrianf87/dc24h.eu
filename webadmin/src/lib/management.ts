@@ -16,7 +16,7 @@ const expected = [
   ["accounts", "accounts.manage", true],
   ["roles", "roles.manage", true],
   ["bans", "users.ban+blocks.manage", true],
-  ["configuration", "configuration.manage", false],
+  ["configuration", "configuration.manage", true],
   ["hub", "hub.manage", true],
 ] as const;
 

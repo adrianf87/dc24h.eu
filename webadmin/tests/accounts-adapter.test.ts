@@ -17,8 +17,8 @@ test("account adapter requires same-origin forms and redacts service credentials
  let writes=0, observed="", authorization="", staffMode=true, backendPath="", grantHeader="", sessionHeader="", csrfHeader="", managementMime="application/json";
  const sessionId="ab".repeat(16), csrfToken="ef".repeat(32);
  const bound={"X-DC24H-Session":sessionId,"X-DC24H-Csrf":csrfToken};
- const accessBody={maintenance:true,restart_required:true,expires_in:600,actor:{id:"1",role:"administrator",status:"active"},grant:"cd".repeat(32),session:sessionId,csrf:csrfToken,permissions:PERMISSION_KEYS.map(key=>({key,granted:key!=="hub.manage",implemented:key!=="configuration.manage"})),routes:ACCESS_ROUTES.map(([method,path,permission])=>({method,path,permission,allowed:true})),token};
- const managementBody={schema:2,maintenance:true,restart_required:true,areas:[{key:"accounts",permission:"accounts.manage",allowed:true,implemented:true,proof:"MgmtSecret"},{key:"roles",permission:"roles.manage",allowed:false,implemented:true},{key:"bans",permission:"users.ban+blocks.manage",allowed:true,implemented:true},{key:"configuration",permission:"configuration.manage",allowed:true,implemented:false},{key:"hub",permission:"hub.manage",allowed:false,implemented:true}],token};
+ const accessBody={maintenance:true,restart_required:true,expires_in:600,actor:{id:"1",role:"administrator",status:"active"},grant:"cd".repeat(32),session:sessionId,csrf:csrfToken,permissions:PERMISSION_KEYS.map(key=>({key,granted:key!=="hub.manage",implemented:true})),routes:ACCESS_ROUTES.map(([method,path,permission])=>({method,path,permission,allowed:true})),token};
+ const managementBody={schema:2,maintenance:true,restart_required:true,areas:[{key:"accounts",permission:"accounts.manage",allowed:true,implemented:true,proof:"MgmtSecret"},{key:"roles",permission:"roles.manage",allowed:false,implemented:true},{key:"bans",permission:"users.ban+blocks.manage",allowed:true,implemented:true},{key:"configuration",permission:"configuration.manage",allowed:true,implemented:true},{key:"hub",permission:"hub.manage",allowed:false,implemented:true}],token};
  const configRevision="a".repeat(64),configSaved={network_max_connections:"128",network_idle_timeout:"120",logging_level:"info",general_language:"us"};
  const configReview={schema:2,maintenance:true,read_only:true,restart_required:true,active_scope:"maintenance_process",hub_active_available:false,can_disable_idle_timeout:false,
   revision:configRevision,matches_active:true,saved:configSaved,active:configSaved,token};
@@ -94,7 +94,7 @@ test("account adapter requires same-origin forms and redacts service credentials
   assert.equal(unboundManagement.code,403);assert.equal(JSON.parse(unboundManagement.text).error,"csrf_required");
   const listedManagement=await call("GET",{"X-DC24H-Admin-Grant":"AB".repeat(32),...bound},"","/admin-api/v1/management");
   assert.equal(listedManagement.code,200);assert.equal(backendPath,"/api/v1/management");assert.equal(grantHeader,"ab".repeat(32));assert.equal(sessionHeader,sessionId);assert.equal(csrfHeader,csrfToken);
-  assert.deepEqual(JSON.parse(listedManagement.text).areas.map((area:{key:string;allowed:boolean;implemented:boolean})=>[area.key,area.allowed,area.implemented]),[["accounts",true,true],["roles",false,true],["bans",true,true],["configuration",true,false],["hub",false,true]]);
+  assert.deepEqual(JSON.parse(listedManagement.text).areas.map((area:{key:string;allowed:boolean;implemented:boolean})=>[area.key,area.allowed,area.implemented]),[["accounts",true,true],["roles",false,true],["bans",true,true],["configuration",true,true],["hub",false,true]]);
   assert.ok(!listedManagement.text.includes("MgmtSecret")&&!listedManagement.text.includes(token));
   const mimeHeaders={"X-DC24H-Admin-Grant":"AB".repeat(32),...bound};
   managementMime="application/json-attacker";

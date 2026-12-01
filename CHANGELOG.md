@@ -3,6 +3,7 @@
 ## dc24h.eu RC.1 Build 20 — 2026-12-01 (source candidate; no production activation)
 
 - Advance the active hub and WebAdmin identity to `0.9.20-rc.1+build.20` / `dc24h.eu RC.1 Build 20`; the installer derives the database release label from matching source metadata.
+- Complete the RBAC capability catalog: all 17 recognized permissions now report an implemented service, including the existing validated local configuration editor. Synchronize native API, WebAdmin parsers, fixtures and role/route regression tests. No privilege expansion, public write route, live reload or relaxation of global limits.
 - Retain the numeric SQL migration catalogs and historic Build 5 records. Offline upgrade qualification remains required; no release or deployment is authorized.
 
 ## Unreleased — config-file installer, auto-generated 32-char passwords and SMTP SSL (465)

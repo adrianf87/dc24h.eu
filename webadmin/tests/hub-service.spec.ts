@@ -6,13 +6,13 @@ import {snapshot} from "./fixtures";
 
 const grant="ab".repeat(32),session="cd".repeat(16),csrf="ef".repeat(32);
 const access={maintenance:true,restart_required:true,expires_in:600,actor:{id:"1",role:"owner",status:"active"},
-  grant,session,csrf,permissions:PERMISSION_KEYS.map(key=>({key,granted:true,implemented:key!=="configuration.manage"})),
+  grant,session,csrf,permissions:PERMISSION_KEYS.map(key=>({key,granted:true,implemented:true})),
   routes:ACCESS_ROUTES.map(([method,path,permission])=>({method,path,permission,allowed:true}))};
 const areas=[
   {key:"accounts",permission:"accounts.manage",allowed:true,implemented:true},
   {key:"roles",permission:"roles.manage",allowed:true,implemented:true},
   {key:"bans",permission:"users.ban+blocks.manage",allowed:true,implemented:true},
-  {key:"configuration",permission:"configuration.manage",allowed:true,implemented:false},
+  {key:"configuration",permission:"configuration.manage",allowed:true,implemented:true},
   {key:"hub",permission:"hub.manage",allowed:true,implemented:true},
 ];
 const systemd=(active:boolean)=>({schema:1,available:true,unit:"dc24h.service",load_state:"loaded",

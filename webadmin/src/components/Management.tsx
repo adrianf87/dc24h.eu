@@ -69,9 +69,9 @@ export function Management({ t, snapshot, checked, refreshHub }: {
     {!available && <p>{t.managementUnavailable}</p>}
     {available && catalog && <div className="management-areas">
       {catalog.areas.map((area) => {
-        // The broad management/authorize contract remains 501. Configuration
-        // has a narrower, separately authorized editor in beta-0.1.4.
-        const areaLinks = area.implemented || (area.key === "configuration" && area.allowed) ? links[area.key] : undefined;
+        // Implemented capabilities link to their dedicated pages. The backend
+        // still checks the current actor and grant before any operation.
+        const areaLinks = area.implemented ? links[area.key] : undefined;
         return <article key={area.key} data-testid={`management-${area.key}`}>
           <h3>{title(area, t)}</h3>
           <p>{body(area, t)}</p>

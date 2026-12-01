@@ -152,7 +152,7 @@ std::string management_json(accounts::Role role) {
         {"accounts","accounts.manage",true},
         {"roles","roles.manage",true},
         {"bans","users.ban+blocks.manage",true},
-        {"configuration","configuration.manage",false},
+        {"configuration","configuration.manage",true},
         {"hub","hub.manage",true},
     };
     std::string output="{\"schema\":2,\"maintenance\":true,\"restart_required\":true,\"areas\":[";
@@ -355,7 +355,8 @@ void management_contract(accounts::Role role, std::string_view body) {
         permission="hub.manage";
     }else{bad();}
     if(!admin::catalog_allowed(role,permission)){throw admin::Error(admin::ErrorKind::forbidden);}
-    // The permission is granted and the engine is still absent. Do not open a file or spawn a process.
+    // Legacy authorization-only contract; actual operations use separately gated
+    // exact routes. Never open a file or spawn a process here.
     throw HttpError{501,"not_implemented"};
 }
 std::string audit_page(const std::vector<audit::Event>& rows) {

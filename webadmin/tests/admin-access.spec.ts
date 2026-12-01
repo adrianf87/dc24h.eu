@@ -10,13 +10,13 @@ function accessBody() {
   return {
     maintenance: true, restart_required: true, expires_in: 600,
     actor: {id: "1", role: "administrator", status: "active"}, grant, session, csrf,
-    permissions: PERMISSION_KEYS.map(key => ({key, granted: key !== "hub.manage", implemented: key !== "configuration.manage"})),
+    permissions: PERMISSION_KEYS.map(key => ({key, granted: key !== "hub.manage", implemented: true})),
     routes: ACCESS_ROUTES.map(([method, path, permission]) => ({method, path, permission, allowed: true})),
     token: "hidden-token",
   };
 }
 
-test("proved access stays out of web storage and marks pending permissions", async ({page}) => {
+test("proved access stays out of web storage and has no pending permissions", async ({page}) => {
   const seen: string[] = [];
   await page.route("**/admin-api/v1/**", async route => {
     const url = route.request().url();
@@ -39,8 +39,7 @@ test("proved access stays out of web storage and marks pending permissions", asy
   await page.getByRole("button", {name: "Prove access", exact: true}).click();
   await expect(page.getByTestId("admin-access-result")).toContainText("Access proved for 10 minutes");
   await expect(page.getByLabel("Account password")).toHaveValue("");
-  await expect(page.getByTestId("admin-access-pending")).toContainText("configuration.manage");
-  await expect(page.getByTestId("admin-access-pending")).toContainText("Pending");
+  await expect(page.getByTestId("admin-access-pending")).toHaveCount(0);
   await expect(page.getByTestId("admin-core")).not.toContainText(grant);
   await expect(page.getByTestId("admin-core")).not.toContainText(csrf);
   await expect(page.getByTestId("admin-core")).not.toContainText(session);

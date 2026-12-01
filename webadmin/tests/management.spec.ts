@@ -9,7 +9,7 @@ const catalog = {
     { key: "accounts", permission: "accounts.manage", allowed: false, implemented: true, proof: "MgmtSecret" },
     { key: "roles", permission: "roles.manage", allowed: false, implemented: true },
     { key: "bans", permission: "users.ban+blocks.manage", allowed: true, implemented: true },
-    { key: "configuration", permission: "configuration.manage", allowed: true, implemented: false },
+    { key: "configuration", permission: "configuration.manage", allowed: true, implemented: true },
     { key: "hub", permission: "hub.manage", allowed: false, implemented: true },
   ],
 };
@@ -40,8 +40,7 @@ test("management shows grant areas, links and Polish navigation", async ({ page 
   await expect(bans).toContainText("users.ban+blocks.manage");
   await expect(bans.getByRole("link", { name: "Open bans", exact: true })).toHaveAttribute("href", "#bans");
   const configuration = page.getByTestId("management-configuration");
-  // The broader management catalog is still unimplemented; the narrow
-  // configuration editor can be opened under a configuration.manage grant.
+  // The dedicated configuration editor is implemented and separately gated.
   await expect(configuration).toContainText("configuration.manage");
   await expect(configuration).toContainText("Allowed for this grant");
   await expect(configuration.getByRole("link", { name: "Open configuration editor", exact: true })).toHaveAttribute("href", "#configuration");

@@ -13,7 +13,7 @@ function body(patch: Record<string, unknown> = {}) {
     grant: "ab".repeat(32),
     session: "cd".repeat(16),
     csrf: "ef".repeat(32),
-    permissions: PERMISSION_KEYS.map(key => ({key, granted: key !== "hub.manage", implemented: key !== "configuration.manage"})),
+    permissions: PERMISSION_KEYS.map(key => ({key, granted: key !== "hub.manage", implemented: true})),
     routes: ACCESS_ROUTES.map(([method, path, permission]) => ({method, path, permission, allowed: method !== "POST" || permission !== "accounts.manage"})),
     token: "hidden",
     ...patch,
@@ -27,7 +27,7 @@ test("administrative access keeps the grant and drops transport secrets", () => 
   assert.equal(parsed.csrf, "ef".repeat(32));
   assert.equal(parsed.expires_in, 600);
   assert.equal(parsed.permissions[14].key, "configuration.manage");
-  assert.equal(parsed.permissions[14].implemented, false);
+  assert.equal(parsed.permissions[14].implemented, true);
   assert.equal(parsed.permissions[15].key, "hub.manage");
   assert.equal(parsed.permissions[15].granted, false);
   assert.equal(parsed.routes.length, 12);
@@ -37,6 +37,9 @@ test("administrative access keeps the grant and drops transport secrets", () => 
   assert.throws(() => parseAccess(body({csrf: body().grant})));
   assert.throws(() => parseAccess(body({csrf: "zz"})));
   assert.throws(() => parseAccess(body({expires_in: 60})));
+  const staleConfiguration = body();
+  staleConfiguration.permissions[14].implemented = false;
+  assert.throws(() => parseAccess(staleConfiguration));
   const implemented = body();
   implemented.permissions[15].implemented = false;
   assert.throws(() => parseAccess(implemented));

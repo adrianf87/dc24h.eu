@@ -31,10 +31,9 @@ std::optional<unsigned> role_rank(accounts::Role role) noexcept {
     for(unsigned i=0;i<accounts::role_catalog.size();++i){if(accounts::role_catalog[i]==role)return i;}return std::nullopt;
 }
 bool permission_implemented(Permission p) noexcept {
-    if(permission_key(p).empty())return false;
-    // Configuration remains a deliberately restricted editor. Hub management
-    // is complete only for the fixed Owner-only local service operations.
-    return p!=Permission::manage_configuration;
+    // The local validated configuration editor and fixed Owner-only service
+    // operations are implemented. Runtime availability and limits still apply.
+    return !permission_key(p).empty();
 }
 void validate(const RolePolicy& policy) {
     if(policy.vip_permissions&~vip_mask)throw std::invalid_argument("Invalid role permission configuration");
