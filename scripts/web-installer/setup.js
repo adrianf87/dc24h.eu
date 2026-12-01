@@ -23,7 +23,6 @@ function update() {
   show("web-domain", changed);
   show("hub-domain", field("domain_mode").value === "split");
   show("accounts", Boolean(action) && fresh);
-  show("hub-account", field("shared_owner").value === "no");
   show("smtp", Boolean(action) && fresh);
   show("confirmation", Boolean(action));
   document.querySelector("#database-title").textContent = upgrade && same ? "Obecna baza danych" : "Docelowa baza danych";
