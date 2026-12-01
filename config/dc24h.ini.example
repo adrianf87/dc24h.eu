@@ -5,9 +5,12 @@ language = us
 
 [network]
 listen = 127.0.0.1:1511
-# To enable TLS, uncomment adcs_listen and both certificate/key paths below.
-# For TLS only, replace listen above with: listen = none
+# Uncomment to also accept ADC on IPv6 loopback.
+# listen = [::1]:1511
+# For TLS, uncomment adcs_listen for the address families you need and set the certificate and key below.
+# For TLS only, use a single listen = none.
 # adcs_listen = 127.0.0.1:1512
+# adcs_listen = [::1]:1512
 max_connections = 1024
 # Seconds since the last inbound data. 0 disables idle expiry for logged-in clients.
 idle_timeout = 600

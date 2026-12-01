@@ -559,7 +559,7 @@ def run_upgrade(i, args):
             "webadmin_owner": cfg["webadmin_owner"], "hub_owner": cfg["hub_owner"],
             "database": name, "hub_user": cfg["hub_user"], "db_host": cfg["db_host"],
             "db_port": cfg["db_port"], "socket": cfg["db_socket"]}
-    saved_plan = i.plan_with_adc_port(record["plan"], cfg["hub"].adc_port)
+    saved_plan = i.plan_with_added_listeners(record["plan"], plan["hub"])
     require(saved_plan == plan and re.fullmatch(r"[0-9a-f]{64}", record["id"]),
             "Upgrade cannot change installation identity or endpoint settings")
     meta = i.release_metadata()

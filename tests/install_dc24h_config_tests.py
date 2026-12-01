@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for scripts/install_dc24h.py config-file loading, explicit passwords, WAN bind and SSL SMTP."""
+"""Unit tests for scripts/install_dc24h.py config loading, IPv4/IPv6 binds and credentials."""
 from configparser import ConfigParser
 import importlib.util
 import json
@@ -29,6 +29,9 @@ class InstallConfigTests(unittest.TestCase):
         cls.mod = load_installer()
 
     def test_config_file_loading_explicit_passwords_ssl465_and_summary_txt(self):
+        ipv6_detection = patch.object(self.mod, "detect_wan_ipv6", return_value="2001:db8::10")
+        ipv6_detection.start()
+        self.addCleanup(ipv6_detection.stop)
         with tempfile.TemporaryDirectory(prefix="dc24h-inst-cfg-") as tmp:
             base = Path(tmp)
             node_dir = base / "node24"
@@ -92,6 +95,7 @@ class InstallConfigTests(unittest.TestCase):
             self.assertEqual(settings["hub_owner"], "Adrian")
             self.assertEqual(settings["hub"].port, "8615")
             self.assertEqual(settings["hub"].adc_port, "1511")
+            self.assertEqual(settings["hub"].bind_ipv6, "2001:db8::10")
             self.assertEqual(settings["database"], "dc24heu_db")
             self.assertTrue(settings["reset_existing_db"])
             self.assertTrue(settings["import_existing_users"])
@@ -139,6 +143,11 @@ class InstallConfigTests(unittest.TestCase):
                                 .replace("WEBADMIN_PORT=2741", "WEBADMIN_PORT=1512"), encoding="utf-8")
             hub = self.mod.load_install_settings_from_config(str(adc_conf), "8")["hub"]
             self.assertEqual(hub.adc_port, "1513")
+            for value, expected in (("::", "::"), ("2001:0DB8:0:0::2", "2001:db8::2"), ("none", None)):
+                with self.subTest(ipv6=value):
+                    adc_conf.write_text(config + f"HUB_BIND_IPV6={value}\n", encoding="utf-8")
+                    hub = self.mod.load_install_settings_from_config(str(adc_conf), "8")["hub"]
+                    self.assertEqual(hub.bind_ipv6, expected)
 
             # Empty or "auto" passwords must be refused (no auto-generation).
             for pw_key in ("WEBADMIN_OWNER_PASSWORD", "HUB_OWNER_PASSWORD", "MARIADB_HUB_PASSWORD"):
@@ -245,9 +254,9 @@ class InstallConfigTests(unittest.TestCase):
         self.assertIn("webadmin.port: '27724' -> '2741'", diffs)
         self.assertIn("webadmin_owner: None -> 'Adrian1987'", diffs)
 
-    def test_resume_legacy_installation_records_the_adc_port(self):
+    def test_resume_legacy_installation_records_adc_and_ipv6(self):
         legacy = {"plan": {"hub": {"port": "8615"}}, "id": "existing"}
-        plan = {"hub": {"port": "8615", "adc_port": "1511"}}
+        plan = {"hub": {"port": "8615", "adc_port": "1511", "bind_ipv6": "2001:db8::10"}}
         unit_status = SimpleNamespace(stdout="LoadState=not-found\nActiveState=inactive\nDropInPaths=\n")
         with patch.object(self.mod, "directory"), \
              patch.object(self.mod.os.path, "lexists", return_value=False), \
@@ -258,44 +267,79 @@ class InstallConfigTests(unittest.TestCase):
             self.assertEqual(record, {"plan": plan, "id": "existing"})
             self.assertEqual(json.loads(publish.call_args.args[1]), record)
             read.return_value = json.dumps(record).encode()
-            with self.assertRaisesRegex(self.mod.InstallationError, r"hub\.adc_port"):
-                self.mod.installation_record({"hub": {"port": "8615", "adc_port": "1512"}})
+            for key, value in (("adc_port", "1512"), ("bind_ipv6", "2001:db8::20")):
+                with self.subTest(key=key), self.assertRaisesRegex(self.mod.InstallationError, rf"hub\.{key}"):
+                    self.mod.installation_record({"hub": {**plan["hub"], key: value}})
+
+    def test_add_ipv6_to_a_record_from_an_ipv4_only_host(self):
+        ipv4_only = {"hub": {"port": "1512", "adc_port": "1511", "bind_ipv6": None}}
+        requested = {**ipv4_only["hub"], "bind_ipv6": "2001:db8::10"}
+        self.assertEqual(self.mod.plan_with_added_listeners(ipv4_only, requested), {"hub": requested})
 
     def test_generated_hub_listeners_and_systemd_capability(self):
-        for adc_port, adcs_port, capability in (
-                ("1511", "1512", ""), ("611", "1512", "CAP_NET_BIND_SERVICE"),
-                ("1511", "612", "CAP_NET_BIND_SERVICE"), ("none", "1512", "")):
-            with self.subTest(adc_port=adc_port, adcs_port=adcs_port), \
+        for adc_port, adcs_port, ipv6, capability in (
+                ("1511", "1512", None, ""), ("1511", "1512", "2001:db8::10", ""),
+                ("611", "1512", "::", "CAP_NET_BIND_SERVICE"),
+                ("1511", "612", None, "CAP_NET_BIND_SERVICE"), ("none", "1512", "::1", "")):
+            with self.subTest(adc_port=adc_port, adcs_port=adcs_port, ipv6=ipv6), \
                  patch.object(self.mod, "hub_identity", return_value=(1000, 1000)), \
                  patch.object(self.mod, "run", return_value=SimpleNamespace(stdout="")), \
                  patch.object(self.mod, "publish") as publish:
                 hub = self.mod.HubEndpoint("hub.example", "198.51.100.10", "192.0.2.10", adcs_port,
-                                           "/tls/chain.pem", "/tls/key.pem", adc_port)
+                                           "/tls/chain.pem", "/tls/key.pem", adc_port, ipv6)
                 self.mod.install_hub(hub, "dc24h", "dc24h_hub", "localhost", "3306", "/run/mysqld/mysqld.sock")
                 config, unit = (item.args[1].decode() for item in publish.call_args_list)
-                ini = ConfigParser()
+                addresses = ["192.0.2.10"]
+                if ipv6:
+                    addresses.append(f"[{ipv6}]")
+                plain = ["listen = none"] if adc_port == "none" else [f"listen = {a}:{adc_port}" for a in addresses]
+                secure = [f"adcs_listen = {a}:{adcs_port}" for a in addresses]
+                self.assertEqual(config.split("\n\n", 1)[0].splitlines(), ["[network]", *plain, *secure])
+                ini = ConfigParser(strict=False)
                 ini.read_string(config)
-                self.assertEqual(ini["network"]["listen"], "none" if adc_port == "none" else f"192.0.2.10:{adc_port}")
-                self.assertEqual(ini["network"]["adcs_listen"], f"192.0.2.10:{adcs_port}")
                 self.assertEqual(ini["authentication"]["require_tls"], "on")
                 self.assertIn(f"AmbientCapabilities={capability}\n", unit)
                 self.assertIn(f"CapabilityBoundingSet={capability}\n", unit)
 
-    def test_preflight_probes_both_ipv4_hub_ports(self):
+    def test_preflight_probes_both_ports_on_ipv4_and_ipv6(self):
         web = self.mod.Endpoint("web.example", "198.51.100.10", "192.0.2.10", "7178", "/chain", "/key")
-        hub = self.mod.HubEndpoint("hub.example", web.public_ipv4, web.bind_ipv4, "1512", "/chain", "/key", "1511")
+        hub = self.mod.HubEndpoint("hub.example", web.public_ipv4, web.bind_ipv4,
+                                   "1512", "/chain", "/key", "1511", "2001:db8::10")
+        socket = self.mod.socket
         with patch.object(self.mod, "assigned_ipv4_addresses", return_value=[web.bind_ipv4]), \
+             patch.object(self.mod, "assigned_ipv6_addresses", return_value=[hub.bind_ipv6]), \
              patch.object(self.mod, "run", return_value=SimpleNamespace(stdout=b"DNS:hub.example")), \
-             patch.object(self.mod.socket, "socket") as socket_factory:
+             patch.object(socket, "socket") as socket_factory:
             probe = socket_factory.return_value.__enter__.return_value
             self.mod.verify_endpoints(web, hub)
-            socket_factory.assert_called_with(self.mod.socket.AF_INET, self.mod.socket.SOCK_STREAM)
+            self.assertEqual(socket_factory.call_args_list,
+                             [call(socket.AF_INET, socket.SOCK_STREAM)] * 3 +
+                             [call(socket.AF_INET6, socket.SOCK_STREAM)] * 2)
+            self.assertEqual(probe.setsockopt.call_args_list, [call(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)] * 2)
             self.assertEqual(probe.bind.call_args_list, [
                 call((web.bind_ipv4, 7178)), call((hub.bind_ipv4, 1512)), call((hub.bind_ipv4, 1511)),
+                call((hub.bind_ipv6, 1512)), call((hub.bind_ipv6, 1511)),
             ])
-            probe.bind.side_effect = [None, None, OSError()]
-            with self.assertRaisesRegex(self.mod.InstallationError, "ADC listener .*:1511 is unavailable"):
+            probe.bind.side_effect = [None, None, None, None, OSError()]
+            with self.assertRaisesRegex(self.mod.InstallationError, r"ADC listener \[2001:db8::10\]:1511 is unavailable"):
                 self.mod.verify_endpoints(web, hub)
+
+    def test_auto_ipv6_prefers_the_route_source_and_allows_ipv4_only_hosts(self):
+        with patch.object(self.mod, "assigned_ipv6_addresses",
+                          return_value=["2001:db8::1", "2001:db8::2"]) as addresses, \
+             patch.object(self.mod, "route_source_address", return_value="2001:db8::2") as route_source:
+            self.assertEqual(self.mod.resolve_bind_ipv6("auto"), "2001:db8::2")
+            addresses.assert_called_once_with("scope", "global", "up", "-tentative", "-dadfailed",
+                                              "-deprecated", "-temporary")
+            route_source.return_value = None
+            self.assertEqual(self.mod.resolve_bind_ipv6("auto"), "2001:db8::1")
+            addresses.return_value = []
+            self.assertIsNone(self.mod.resolve_bind_ipv6("auto"))
+
+    def test_invalid_ipv6_bind_addresses(self):
+        for value in ("127.0.0.1", "::ffff:192.0.2.1", "fe80::1%eth0", "fe80::1", "ff02::1", "[::1]", "hub.example"):
+            with self.subTest(value=value), self.assertRaisesRegex(self.mod.InstallationError, "HUB_BIND_IPV6"):
+                self.mod.resolve_bind_ipv6(value)
 
     def test_wan_bind_auto_and_wildcard_resolve_to_wan_ipv4(self):
         original_assigned = self.mod.assigned_ipv4_addresses

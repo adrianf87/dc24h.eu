@@ -56,7 +56,7 @@ sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf --check-
 | --- | --- |
 | Build | `NODE_DIR=/opt/node24-release`, `BUILD_JOBS=auto`, `INSTALL_MISSING_PACKAGES=true` |
 | WebAdmin | `WEBADMIN_DOMAIN`, `WEBADMIN_PUBLIC_IPV4`, `WEBADMIN_BIND_IPV4=auto`, `WEBADMIN_PORT=7178`, TLS fullchain and private key paths |
-| ADC/ADCS | `HUB_REUSE_WEBADMIN=true`, `HUB_BIND_IPV4=auto`, `HUB_ADC_PORT=1511` for ADC guests, `HUB_PORT=1512` for ADCS |
+| ADC/ADCS | `HUB_REUSE_WEBADMIN=true`, `HUB_BIND_IPV4=auto`, `HUB_BIND_IPV6=auto`, `HUB_ADC_PORT=1511` for ADC guests, `HUB_PORT=1512` for ADCS |
 | MariaDB | `MARIADB_DATABASE=dc24h`, `MARIADB_HUB_USER=dc24h_hub`, `MARIADB_SOCKET=/run/mysqld/mysqld.sock`, administrator access |
 | WebAdmin Owner | `WEBADMIN_OWNER_LOGIN`, `WEBADMIN_OWNER_EMAIL`, `WEBADMIN_OWNER_PASSWORD` |
 | Hub Owner | `HUB_OWNER_LOGIN`, `HUB_OWNER_PASSWORD`, optional canonical 39-character `HUB_OWNER_CID` |
@@ -90,7 +90,7 @@ sudo a2ensite dc24h-stage4-webadmin
 sudo apache2ctl configtest && sudo systemctl reload apache2
 ```
 
-Use the printed `adc://` URL for guest access and the `adcs://` URL for TLS and registered logins. Use the HTTPS URL for WebAdmin. Check service status using `systemctl status dc24h-stage3-adcs.service dc24h-stage4-webadmin.service` and inspect their journals if startup fails. Keep SQL, the backend and Unix API private. Never publish tokens or secret files.
+Use the printed `adc://` URL for guest access and the `adcs://` URL for TLS and registered logins. The hub hostname uses DNS A and AAAA records for its IPv4 and IPv6 addresses. Use the HTTPS URL for WebAdmin. Check service status using `systemctl status dc24h-stage3-adcs.service dc24h-stage4-webadmin.service` and inspect their journals if startup fails. Keep SQL, the backend and Unix API private. Never publish tokens or secret files.
 
 ### Installer modes and recovery
 

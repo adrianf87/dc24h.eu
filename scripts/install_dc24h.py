@@ -23,6 +23,7 @@ import warnings
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Optional
 
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -77,6 +78,12 @@ class Endpoint:
 @dataclass(frozen=True)
 class HubEndpoint(Endpoint):
     adc_port: str
+    bind_ipv6: Optional[str] = None
+
+    def bind_addresses(self):
+        if self.bind_ipv6 is None:
+            return (self.bind_ipv4,)
+        return (self.bind_ipv4, self.bind_ipv6)
 
     def listener_ports(self):
         listeners = [("ADCS", self.port)]
@@ -109,7 +116,7 @@ CONFIG_KEYS = {
     "WEBADMIN_DOMAIN", "WEBADMIN_PUBLIC_IPV4", "WEBADMIN_BIND_IPV4", "WEBADMIN_PORT",
     "WEBADMIN_TLS_FULLCHAIN", "WEBADMIN_TLS_PRIVATE_KEY",
     "HUB_REUSE_WEBADMIN", "HUB_DOMAIN", "HUB_PUBLIC_IPV4", "HUB_BIND_IPV4", "HUB_PORT", "HUB_ADC_PORT",
-    "HUB_TLS_FULLCHAIN", "HUB_TLS_PRIVATE_KEY",
+    "HUB_BIND_IPV6", "HUB_TLS_FULLCHAIN", "HUB_TLS_PRIVATE_KEY",
     "MARIADB_HOST", "MARIADB_PORT", "MARIADB_SOCKET", "MARIADB_DATABASE",
     "MARIADB_RESET_EXISTING", "MARIADB_IMPORT_EXISTING_USERS",
     "MARIADB_HUB_USER", "MARIADB_HUB_PASSWORD", "MARIADB_ROOT_USER", "MARIADB_ROOT_PASSWORD",
@@ -191,6 +198,26 @@ def assigned_ipv4_addresses():
     return [item["local"] for interface in interfaces for item in interface.get("addr_info", []) if "local" in item]
 
 
+def assigned_ipv6_addresses(*filters):
+    interfaces = json.loads(run("ip", "-j", "-6", "address", "show", *filters, capture_output=True).stdout)
+    return [str(ipaddress.IPv6Address(item["local"])) for interface in interfaces
+            for item in interface.get("addr_info", []) if "local" in item]
+
+
+def route_source_address(ip_version, destination):
+    route = subprocess.run(
+        ["ip", "-j", ip_version, "route", "get", destination],
+        env=COMMAND_ENV, capture_output=True, text=True,
+    )
+    if route.returncode == 0:
+        try:
+            entries = json.loads(route.stdout)
+            return entries[0].get("prefsrc") if entries else None
+        except (ValueError, KeyError, IndexError):
+            pass
+    return None
+
+
 def detect_wan_ipv4(preferred_public_ipv4=None):
     """Detect the server's non-loopback IPv4 for the WebAdmin and hub listeners."""
     assigned = assigned_ipv4_addresses()
@@ -198,18 +225,9 @@ def detect_wan_ipv4(preferred_public_ipv4=None):
         addr = ipaddress.IPv4Address(preferred_public_ipv4)
         if not addr.is_loopback:
             return preferred_public_ipv4
-    route = subprocess.run(
-        ["ip", "-j", "-4", "route", "get", "1.1.1.1"],
-        env=COMMAND_ENV, capture_output=True, text=True,
-    )
-    if route.returncode == 0:
-        try:
-            entries = json.loads(route.stdout)
-            prefsrc = entries[0].get("prefsrc") if entries else None
-            if prefsrc and prefsrc in assigned and not ipaddress.IPv4Address(prefsrc).is_loopback:
-                return prefsrc
-        except (ValueError, KeyError, IndexError):
-            pass
+    route_source = route_source_address("-4", "1.1.1.1")
+    if route_source in assigned and not ipaddress.IPv4Address(route_source).is_loopback:
+        return route_source
     for candidate in assigned:
         addr = ipaddress.IPv4Address(candidate)
         if not (addr.is_loopback or addr.is_link_local or addr.is_unspecified or addr.is_multicast):
@@ -224,6 +242,42 @@ def resolve_bind_ipv4(value, public_ipv4, key):
     if not ipv4(raw):
         raise InstallationError(f"Invalid configuration value for {key}")
     return raw
+
+
+def detect_wan_ipv6():
+    """Select a stable IPv6 address from an up interface, if one is assigned."""
+    assigned = assigned_ipv6_addresses("scope", "global", "up", "-tentative", "-dadfailed", "-deprecated", "-temporary")
+    if not assigned:
+        return None
+    route_source = route_source_address("-6", "2606:4700:4700::1111")
+    if route_source in assigned:
+        return route_source
+    return next((address for address in assigned if ipaddress.IPv6Address(address).is_global), assigned[0])
+
+
+def ipv6_bind_address(value):
+    # The hub accepts numeric addresses without an interface scope.
+    if "%" in value:
+        return None
+    try:
+        address = ipaddress.IPv6Address(value)
+    except ipaddress.AddressValueError:
+        return None
+    if address.is_link_local or address.is_multicast or address.ipv4_mapped is not None:
+        return None
+    return str(address)
+
+
+def resolve_bind_ipv6(value):
+    raw = value.strip().lower()
+    if raw in {"", "auto", "wan"}:
+        return detect_wan_ipv6()
+    if raw == "none":
+        return None
+    address = ipv6_bind_address(raw)
+    if address is None:
+        raise InstallationError("Invalid configuration value for HUB_BIND_IPV6")
+    return address
 
 
 def port(value):
@@ -286,19 +340,37 @@ def validate_listener_conflicts(web, hub):
             raise InstallationError(f"Select distinct HTTPS and {protocol} listener addresses or ports.")
 
 
+def listener_address(address, tcp_port):
+    if ":" in address:
+        return f"[{address}]:{tcp_port}"
+    return f"{address}:{tcp_port}"
+
+
+def verify_tcp_listener(protocol, address, tcp_port):
+    family = socket.AF_INET6 if ":" in address else socket.AF_INET
+    try:
+        with socket.socket(family, socket.SOCK_STREAM) as probe:
+            if family == socket.AF_INET6:
+                probe.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            probe.bind((address, int(tcp_port)))
+    except OSError:
+        raise InstallationError(f"{protocol} listener {listener_address(address, tcp_port)} is unavailable.") from None
+
+
 def verify_endpoints(web, hub):
     validate_listener_conflicts(web, hub)
     assigned = set(assigned_ipv4_addresses())
+    if hub.bind_ipv6 not in {None, "::"}:
+        assigned.update(assigned_ipv6_addresses())
     web_listeners = [] if web.port == "443" else [("WebAdmin", web.port)]
-    for name, selected, listeners in (("WebAdmin", web, web_listeners), ("Hub", hub, hub.listener_ports())):
-        if selected.bind_ipv4 not in assigned:
-            raise InstallationError(f"{name} bind address {selected.bind_ipv4} is absent from local interfaces.")
-        for protocol, tcp_port in listeners:
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-                try:
-                    probe.bind((selected.bind_ipv4, int(tcp_port)))
-                except OSError:
-                    raise InstallationError(f"{protocol} listener {selected.bind_ipv4}:{tcp_port} is unavailable.") from None
+    for name, selected, addresses, listeners in (
+            ("WebAdmin", web, (web.bind_ipv4,), web_listeners),
+            ("Hub", hub, hub.bind_addresses(), hub.listener_ports())):
+        for address in addresses:
+            if address != "::" and address not in assigned:
+                raise InstallationError(f"{name} bind address {address} is absent from local interfaces.")
+            for protocol, tcp_port in listeners:
+                verify_tcp_listener(protocol, address, tcp_port)
         try:
             options = {"stdout": subprocess.PIPE, "stderr": subprocess.DEVNULL}
             san = run("openssl", "x509", "-in", selected.fullchain, "-noout", "-ext", "subjectAltName", **options)
@@ -372,9 +444,12 @@ def describe_plan_diff(saved_plan, current_plan, prefix=""):
     return diffs
 
 
-def plan_with_adc_port(plan, adc_port):
-    """Fill the ADC setting when resuming or upgrading a record made before it existed."""
-    return {**plan, "hub": {"adc_port": adc_port, **plan.get("hub", {})}}
+def plan_with_added_listeners(plan, hub_settings):
+    """Fill newly available listener settings when resuming or upgrading."""
+    saved_hub = {"adc_port": hub_settings["adc_port"], **plan.get("hub", {})}
+    if saved_hub.get("bind_ipv6") is None:
+        saved_hub["bind_ipv6"] = hub_settings["bind_ipv6"]
+    return {**plan, "hub": saved_hub}
 
 
 def publish_installation_record(record):
@@ -428,7 +503,7 @@ def installation_record(plan, reset_install=False):
     saved = read_owned(INSTALL_RECORD)
     if saved is not None:
         record = json.loads(saved)
-        saved_plan = plan_with_adc_port(record["plan"], plan["hub"]["adc_port"])
+        saved_plan = plan_with_added_listeners(record["plan"], plan["hub"])
         if saved_plan != plan:
             diffs = describe_plan_diff(saved_plan, plan)
             details = "; ".join(diffs[:6]) + (" ..." if len(diffs) > 6 else "")
@@ -759,10 +834,14 @@ def prepare_hub_state(record, hub_password):
 def install_hub(hub, database, user, db_host, db_port, db_socket):
     uid, gid = hub_identity()
     db_location = f"socket = {db_socket}" if db_socket else f"socket =\nhost = {db_host}\nport = {db_port}"
-    adc_listener = "none" if hub.adc_port == "none" else f"{hub.bind_ipv4}:{hub.adc_port}"
+    bind_addresses = hub.bind_addresses()
+    adc_listeners = "listen = none"
+    if hub.adc_port != "none":
+        adc_listeners = "\n".join(f"listen = {listener_address(address, hub.adc_port)}" for address in bind_addresses)
+    adcs_listeners = "\n".join(f"adcs_listen = {listener_address(address, hub.port)}" for address in bind_addresses)
     config = f"""[network]
-listen = {adc_listener}
-adcs_listen = {hub.bind_ipv4}:{hub.port}
+{adc_listeners}
+{adcs_listeners}
 
 [tls]
 certificate = /run/credentials/{HUB_UNIT.name}/adcs-chain.pem
@@ -936,7 +1015,8 @@ def load_install_settings_from_config(config_path, detected_cpus):
         hub_bind = resolve_bind_ipv4(hub_bind_raw or "auto", hub_pub, "HUB_BIND_IPV4")
     hub_port = req("HUB_PORT", listener_port, "1512")
     adc_port = req("HUB_ADC_PORT", valid_adc_port, default_adc_port(web_port, hub_port)).lower()
-    hub = HubEndpoint(hub_domain, hub_pub, hub_bind, hub_port, hub_chain, hub_key, adc_port)
+    hub_bind_ipv6 = resolve_bind_ipv6(cfg.get("HUB_BIND_IPV6", "auto"))
+    hub = HubEndpoint(hub_domain, hub_pub, hub_bind, hub_port, hub_chain, hub_key, adc_port, hub_bind_ipv6)
     validate_listener_conflicts(web, hub)
 
     db_host = req("MARIADB_HOST", lambda v: re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", v) is not None, "127.0.0.1")
@@ -1163,9 +1243,13 @@ def install(config_path=None, reset_install=False):
         web = endpoint("WebAdmin", "7178")
         reuse = confirm("Use the WebAdmin domain and public IPv4 for the hub", default=True)
         adcs = endpoint("ADCS hub", "1512", web if reuse else None)
+        hub_bind_ipv6 = ask("Hub bind IPv6 (auto, IPv6 address, or none)",
+                            lambda value: value.lower() in {"auto", "wan", "none"}
+                            or ipv6_bind_address(value) is not None,
+                            "auto")
         adc_port = ask("ADC hub TCP port (or 'none' to disable)", valid_adc_port,
                        default_adc_port(web.port, adcs.port)).lower()
-        hub = HubEndpoint(**asdict(adcs), adc_port=adc_port)
+        hub = HubEndpoint(**asdict(adcs), adc_port=adc_port, bind_ipv6=resolve_bind_ipv6(hub_bind_ipv6))
         validate_listener_conflicts(web, hub)
         db_host = ask("MariaDB host (127.0.0.1 for local or hostname/IPv4 for existing server)", lambda value:
                       re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", value) is not None, "127.0.0.1")
@@ -1238,10 +1322,13 @@ def install(config_path=None, reset_install=False):
     smtp_mode = "SSL/TLS" if smtp["SMTP_STARTTLS"] == "false" else "STARTTLS"
     print(f"Release {meta['release_name']} (DB schema version: {meta['db_schema_version']})")
     print(f"WebAdmin {origin} ({web.public_ipv4}, bind {web.bind_ipv4}), Owner login {webadmin_owner}")
-    print(f"ADCS hub adcs://{hub.domain}:{hub.port} ({hub.public_ipv4}, bind {hub.bind_ipv4}), Owner login {hub_owner}"
+    hub_bind_summary = f"IPv4 {hub.public_ipv4}, bind {hub.bind_ipv4}"
+    if hub.bind_ipv6 is not None:
+        hub_bind_summary += f", IPv6 bind {hub.bind_ipv6}"
+    print(f"ADCS hub adcs://{hub.domain}:{hub.port} ({hub_bind_summary}), Owner login {hub_owner}"
           + (" (ADC CID enrolled)" if hub_owner_cid else " (no hub CID enrolled yet)"))
     if hub.adc_port != "none":
-        print(f"ADC hub adc://{hub.domain}:{hub.adc_port} ({hub.public_ipv4}, bind {hub.bind_ipv4}), guest access")
+        print(f"ADC hub adc://{hub.domain}:{hub.adc_port} ({hub_bind_summary}), guest access")
     db_target = f"socket {db_socket}" if db_socket else f"{db_host}:{db_port}"
     print(f"Hub database {database} ({db_target}), login {hub_user}, build jobs {jobs}.")
     print(f"SMTP {smtp['SMTP_HOST']}:{smtp['SMTP_PORT']} ({smtp_mode})"
