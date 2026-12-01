@@ -2,7 +2,7 @@
 
 ## dc24h.eu RC.1 Build 23 — 2026-12-01 (source candidate; no production activation)
 
-- Display the running hub version in the default ADC/ADCS welcome; resolve the stock version template and upgrade the former stock greeting without modifying custom messages.
+- Personalize the default ADC/ADCS welcome with the approved ADC nickname and running hub version; resolve the stock template and upgrade the former stock greetings without modifying custom messages.
 - Advance active hub, WebAdmin and release metadata to `0.9.20-rc.1+build.23`. Exact-head CI is required before release.
 
 ## dc24h.eu RC.1 Build 22 — 2026-12-01 (source candidate; no production activation)

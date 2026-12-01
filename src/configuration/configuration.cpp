@@ -339,7 +339,9 @@ Settings parse_file_data(const std::string& filename, const std::string& data) {
                 // Resolve the stock greeting template, including older installed defaults.
                 settings.network.chat.welcome_message =
                     (value == "Welcome to dc24h.eu. Guest access is enabled." ||
-                     value == "Welcome to dc24h.eu. Version: <version>.")
+                     value == "Welcome to dc24h.eu. Version: <version>." ||
+                     value == "Welcome <user-login> to <version>." ||
+                     value == "Welcome to dc24h.eu. Version: " + std::string(dc24h::version) + ".")
                     ? std::string(chat::default_welcome_message) : value;
             } else if (section == "transfers" && key == "allowed_protocols") {
                 settings.network.transfers.allowed_protocols = transfers::ProtocolPolicy::parse(value);

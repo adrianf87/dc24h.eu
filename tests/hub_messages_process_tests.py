@@ -4,12 +4,12 @@ import pathlib
 import tempfile
 import unittest
 
-from adc_login_process_tests import Peer, HUB_WELCOME
+from adc_login_process_tests import Peer, hub_welcome
 from api_support import enable_api, fetch_status
 from network_process_tests import Hub, drain_until_eof
 from tls_support import credentials, connect_tls
 
-WELCOME = HUB_WELCOME
+WELCOME = hub_welcome(b'SystemUser')
 
 
 class HubMessagesProcessTests(unittest.TestCase):
@@ -47,8 +47,8 @@ class HubMessagesProcessTests(unittest.TestCase):
                 self.assertTrue(watcher.line().startswith(b'BINF '+replacement.sid+b' '))
                 replacement.peer.close(); self.assertEqual(watcher.line(),b'IQUI '+replacement.sid)
             status=json.dumps(fetch_status(endpoint,token))
-            self.assertNotIn('SystemSpoofSecret',status); self.assertNotIn('Welcome to dc24h.eu. Version:',status)
-            hub.stop(); self.assertNotIn(b'SystemSpoofSecret',hub.log); self.assertNotIn(b'Welcome to dc24h.eu. Version:',hub.log)
+            self.assertNotIn('SystemSpoofSecret',status); self.assertNotIn('Welcome SystemUser to',status)
+            hub.stop(); self.assertNotIn(b'SystemSpoofSecret',hub.log); self.assertNotIn(b'Welcome SystemUser to',hub.log)
 
 
 if __name__ == '__main__':
