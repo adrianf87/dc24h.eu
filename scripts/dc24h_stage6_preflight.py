@@ -19,18 +19,21 @@ OLD_REPO = "adrianf87/dc24h.eu-high-starter"
 BRAND = "dc24h.eu"
 IMAGES = ("ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
-ACTIVE_DISPLAY = (
-    "src/main.cpp",
-    "src/adc/user_list.cpp",
-    "languages/pl/messages.hpp",
-    "languages/us/messages.hpp",
-    "include/dc24h/chat/settings.hpp",
-    "config/dc24h.ini.example",
-    "webadmin/index.html",
-    "webadmin/remote.html",
-    "webadmin/src/lib/branding.ts",
-    "webadmin/public-stage4/index.html",
-)
+ACTIVE_DISPLAY = {
+    "src/main.cpp": (BRAND,),
+    "src/adc/user_list.cpp": (BRAND,),
+    "languages/pl/messages.hpp": (BRAND,),
+    "languages/us/messages.hpp": (BRAND,),
+    "include/dc24h/chat/settings.hpp": (
+        '#include "dc24h/version.hpp"',
+        "default_welcome_message = dc24h::welcome_message;",
+    ),
+    "config/dc24h.ini.example": (BRAND, "welcome_message = Welcome <user-login> to <version>."),
+    "webadmin/index.html": (BRAND,),
+    "webadmin/remote.html": (BRAND,),
+    "webadmin/src/lib/branding.ts": (BRAND,),
+    "webadmin/public-stage4/index.html": (BRAND,),
+}
 WORKFLOWS = (
     "build.yml",
     "beta07-codeql.yml",
@@ -68,10 +71,14 @@ def evaluate(root, sha, os_image):
     if (not isinstance(sha, str) or not SHA.fullmatch(sha) or sha == "0" * 40 or
             os_image not in IMAGES):
         raise ValueError("Exact source SHA and GitHub-hosted Ubuntu image required")
-    for name in ACTIVE_DISPLAY:
+    for name, phrases in ACTIVE_DISPLAY.items():
         content = read(root, name)
-        if BRAND not in content or LEGACY_BRAND.search(content):
+        if LEGACY_BRAND.search(content):
             raise ValueError("Unreviewed legacy user-facing branding: " + name)
+        require(content, phrases, name)
+    require(read(root, "cmake/version.hpp.in"),
+            ('std::string_view welcome_message = "Welcome <user-login> to @DC24H_VERSION@.";',),
+            "ADC versioned welcome")
     # The visible version/banner and HTML metadata/title must *both* retain
     # the reviewed identity; a single remaining mention is not sufficient.
     if (read(root, "src/main.cpp").count(BRAND) != 2 or

@@ -3,7 +3,7 @@ import pathlib
 import tempfile
 import unittest
 
-from adc_login_process_tests import Peer, pair
+from adc_login_process_tests import Peer, hub_welcome, pair
 from network_process_tests import Hub
 from tls_support import credentials, connect_tls
 
@@ -53,7 +53,7 @@ class UserListProcessTests(unittest.TestCase):
                         self.assertNotIn(b' PD', line)
                         self.assertNotIn(b' XX', line)
                         own_count += line.startswith(b'BINF ' + client.sid + b' ')
-                    self.assertEqual(client.line(), b'IMSG Welcome\\s'+nick+b'\\sto\\s0.9.20-rc.1+build.23.')
+                    self.assertEqual(client.line(), hub_welcome(nick))
                 for _ in range(2):
                     apply(views[0], watcher.line())
                 peers = (watcher, first, second)
