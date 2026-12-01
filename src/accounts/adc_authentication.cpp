@@ -147,7 +147,7 @@ void AdcCredentialService::enroll(AccountId account,std::string_view account_pas
     AccountRepository repository(connection_);
     const auto stored = repository.find_by_id(account);
     if (!stored || time < stored->account.times().created_at ||
-        (session_cid && (!allow_same_password || stored->account.role() != Role::owner))) { fail(AdcCredentialErrorKind::input); }
+        (allow_same_password && stored->account.role() != Role::owner)) { fail(AdcCredentialErrorKind::input); }
     RegistrationService(connection_).require_credentials_schema();
     require_storage(connection_);
     struct EraseProof {
@@ -171,9 +171,12 @@ void AdcCredentialService::enroll(AccountId account,std::string_view account_pas
     const bool same_password = account_password.size() == adc_password.size() &&
         CRYPTO_memcmp(account_password.data(),adc_password.data(),account_password.size()) == 0;
     if (!allow_same_password && same_password) { fail(AdcCredentialErrorKind::same_password); }
-    if (session_cid && !same_password) { fail(AdcCredentialErrorKind::input); }
+    if (session_cid && allow_same_password && !same_password) { fail(AdcCredentialErrorKind::input); }
     const auto identity = IdentityRepository(connection_).find_by_account(account);
-    if (session_cid == identity.has_value()) { fail(AdcCredentialErrorKind::mapping); }
+    if (session_cid && identity) { fail(AdcCredentialErrorKind::mapping); }
+    // A new account needs no pre-enrolled client identity. Legacy mapped accounts
+    // retain their envelope format, but no stored CID is used to authenticate.
+    session_cid = !identity.has_value();
     auto encrypted = seal(key_.bytes_,account,time,adc_password,session_cid); EraseString erase{encrypted};
     auto transaction = connection_.transaction();
     if (repository.locked_in_transaction(account) != stored) { fail(AdcCredentialErrorKind::conflict); }
@@ -203,7 +206,7 @@ struct AdcAuthenticationDirectory::Impl {
     std::vector<Record> records;
     // Transparent allocation-free lookups on the reactor.
     struct Hash { using is_transparent = void; std::size_t operator()(std::string_view value) const noexcept { return std::hash<std::string_view>{}(value); } };
-    std::unordered_map<std::string,std::size_t,Hash,std::equal_to<>> nicknames,cids;
+    std::unordered_map<std::string,std::size_t,Hash,std::equal_to<>> nicknames;
 };
 AdcAuthenticationDirectory::AdcAuthenticationDirectory(std::unique_ptr<Impl> impl) noexcept : impl_(std::move(impl)) {}
 AdcAuthenticationDirectory::~AdcAuthenticationDirectory() = default;
@@ -217,33 +220,33 @@ std::shared_ptr<const AdcAuthenticationDirectory> AdcAuthenticationDirectory::lo
     auto transaction = connection.transaction(); std::uint64_t after = 0;
     for (;;) {
         const auto result = connection.query(
-            "SELECT a.id,a.name,a.role,a.status,a.created_at,a.updated_at,a.last_login_at,i.nickname,i.cid,c.secret,c.created_at AS credential_created_at "
+            "SELECT a.id,a.name,a.role,a.status,a.created_at,a.updated_at,a.last_login_at,i.nickname,c.secret,c.created_at AS credential_created_at "
             "FROM dc24h_accounts a LEFT JOIN dc24h_account_identities i ON a.id=i.account_id "
             "LEFT JOIN dc24h_account_adc_credentials c ON c.account_id=a.id "
-            "WHERE a.id>? AND (i.account_id IS NOT NULL OR c.account_id IS NOT NULL OR a.role='owner') ORDER BY a.id LIMIT 64",
-            parameters(after),{64,11,max_envelope,131072});
+            "WHERE a.id>? ORDER BY a.id LIMIT 64",
+            parameters(after),{64,10,max_envelope,131072});
         if (result.rows.empty()) { break; }
         for (const auto& row : result.rows) {
-            if (impl->records.size() == max_accounts || row.size() != 11 || !row[1] || !row[2] || !row[3] ||
-                row[7].has_value() != row[8].has_value()) { fail(AdcCredentialErrorKind::invalid_record); }
+            if (impl->records.size() == max_accounts || row.size() != 10 || !row[1] || !row[2] || !row[3]) {
+                fail(AdcCredentialErrorKind::invalid_record);
+            }
             const auto id = number<std::uint64_t>(row[0]); const auto role = parse_role(*row[2]); const auto status = parse_status(*row[3]);
             if (id <= after || !role || !status) { fail(AdcCredentialErrorKind::invalid_record); }
             Times times{number<Timestamp>(row[4]),number<Timestamp>(row[5]),{}}; if (row[6]) { times.last_login_at = number<Timestamp>(row[6]); }
             const auto account = Account::create({id,*row[1],*role,*status,times});
-            const auto identity = row[7] ? IdentityKey::create(*row[7],*row[8]) : std::nullopt;
-            const bool session_cid = row[9] && row[9]->starts_with(session_magic);
-            if (!std::holds_alternative<Account>(account) || (row[7] && !identity) ||
-                row[9].has_value() != row[10].has_value() ||
-                (session_cid && (identity || *role != Role::owner)) ||
-                (row[9] && !session_cid && !identity)) { fail(AdcCredentialErrorKind::invalid_record); }
-            const auto time = row[10] ? number<Timestamp>(row[10]) : Timestamp{0};
-            if (row[9] && time < times.created_at) { fail(AdcCredentialErrorKind::invalid_record); }
-            if (row[9]) { PlainSecret plain; open(impl->key->bytes_,*AccountId::from_value(id),time,*row[9],plain,session_cid); }
+            // Legacy rows may supply a nickname, never a CID. New accounts use
+            // their account name. Keep both credential envelope formats readable.
+            const auto& nickname = row[7] ? *row[7] : *row[1];
+            const bool session_cid = row[8] && row[8]->starts_with(session_magic);
+            if (!std::holds_alternative<Account>(account) || !AccountName::create(nickname) ||
+                row[8].has_value() != row[9].has_value()) { fail(AdcCredentialErrorKind::invalid_record); }
+            const auto time = row[9] ? number<Timestamp>(row[9]) : Timestamp{0};
+            if (row[8] && time < times.created_at) { fail(AdcCredentialErrorKind::invalid_record); }
+            if (row[8]) { PlainSecret plain; open(impl->key->bytes_,*AccountId::from_value(id),time,*row[8],plain,session_cid); }
             const auto index = impl->records.size();
-            // Reserve unbound Owner nicknames even before activation or after credential revocation.
-            if (!impl->nicknames.emplace(identity ? identity->nickname() : *row[1],index).second ||
-                (identity && !impl->cids.emplace(identity->cid().text(),index).second)) { fail(AdcCredentialErrorKind::invalid_record); }
-            impl->records.push_back({*AccountId::from_value(id),session_cid,*role,*status,row[9],time}); after = id;
+            // Reserve registered nicknames even before activation or after credential revocation.
+            if (!impl->nicknames.emplace(nickname,index).second) { fail(AdcCredentialErrorKind::invalid_record); }
+            impl->records.push_back({*AccountId::from_value(id),session_cid,*role,*status,row[8],time}); after = id;
         }
     }
     transaction.commit();
@@ -251,14 +254,13 @@ std::shared_ptr<const AdcAuthenticationDirectory> AdcAuthenticationDirectory::lo
 }
 adc::AuthenticationPreparation AdcAuthenticationDirectory::prepare(std::string_view nickname,std::string_view cid,
     users::Transport transport,adc::PasswordChallenge&) const {
-    const auto nick = impl_->nicknames.find(nickname), client = impl_->cids.find(cid);
-    if (nick == impl_->nicknames.end() && client == impl_->cids.end()) { return adc::GuestAuthentication{}; }
-    if (nick == impl_->nicknames.end()) { return adc::DeniedAuthentication{}; }
+    // InfValidator has already verified Tiger(PID)==CID. CID is exclusively
+    // live session data and never an account lookup key.
+    if (!adc::TigerCid::parse(cid)) { return adc::DeniedAuthentication{}; }
+    const auto nick = impl_->nicknames.find(nickname);
+    if (nick == impl_->nicknames.end()) { return adc::GuestAuthentication{}; }
     const auto& record = impl_->records[nick->second];
-    const bool identity_ok = record.session_cid
-        ? client == impl_->cids.end() && adc::TigerCid::parse(cid).has_value()
-        : client != impl_->cids.end() && nick->second == client->second;
-    if (!identity_ok || record.status != Status::active || !record.secret ||
+    if (record.status != Status::active || !record.secret ||
         ((impl_->require_tls || record.session_cid) && transport != users::Transport::adcs)) { return adc::DeniedAuthentication{}; }
     return adc::PasswordAuthentication{record.id.value(),adc::Message{adc::MessageType::info,{},adc::Command::unknown,{},{},{},{},{}},record.role,true};
 }
@@ -272,14 +274,10 @@ std::optional<adc::Message> AdcAuthenticationDirectory::open_challenge(std::uint
     return std::get<adc::Message>(std::move(prepared));
 }
 bool AdcAuthenticationDirectory::allows_identity(std::string_view nickname,std::string_view cid,std::optional<std::uint64_t> account) const noexcept {
-    const auto nick = impl_->nicknames.find(nickname), client = impl_->cids.find(cid);
-    if (!account) { return nick == impl_->nicknames.end() && client == impl_->cids.end(); }
-    if (nick == impl_->nicknames.end()) { return false; }
-    const auto& record = impl_->records[nick->second];
-    if (record.id.value() != *account) { return false; }
+    if (!adc::TigerCid::parse(cid)) { return false; }
+    const auto nick = impl_->nicknames.find(nickname);
+    if (!account) { return nick == impl_->nicknames.end(); }
     // The session has already verified Tiger(PID)==CID; INF cannot change ID.
-    return record.session_cid
-        ? client == impl_->cids.end() && adc::TigerCid::parse(cid).has_value()
-        : client != impl_->cids.end() && nick->second == client->second;
+    return nick != impl_->nicknames.end() && impl_->records[nick->second].id.value() == *account;
 }
 } // namespace dc24h::accounts
