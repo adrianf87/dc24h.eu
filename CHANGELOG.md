@@ -1,5 +1,12 @@
 # Changelog
 
+## dc24h.eu RC.1 Build 24 — 2026-12-01 (source candidate; no production activation)
+
+- Advance hub, WebAdmin and database release inventory to `0.9.20-rc.1+build.24`; retain native migration 12 and WebAdmin migration 6 without changing applied SQL.
+- Browser upgrade manifest accepts Builds 20–24, subject to existing installation, inventory and schema checks. Data-preserving upgrades retain accounts, passwords, e-mail verification, ADC key, credentials and legacy CID mappings; authentication no longer uses stored CID. Existing independent Owners are not merged.
+- New browser installations create one shared Owner with no CID enrollment. All ADC/ADCS connections verify PID/CID before account authentication; registered accounts require password proof. New shared Owner credentials require ADCS. Existing credential envelopes remain readable; a rollback to Build 23 after provisioning new CID-free credentials requires the matched pre-upgrade database and files.
+- Exact-head CI and disposable MariaDB/systemd upgrade and rollback qualification remain required.
+
 ## dc24h.eu RC.1 Build 23 — 2026-12-01 (source candidate; no production activation)
 
 - Personalize the default ADC/ADCS welcome with the approved ADC nickname and running hub version; resolve the stock template and upgrade the former stock greetings without modifying custom messages.
