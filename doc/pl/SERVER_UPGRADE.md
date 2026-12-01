@@ -1,6 +1,6 @@
-# Aktualizacja offline — RC.1 Build 5
+# Aktualizacja offline — RC.1 Build 20
 
-**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Ten tryb jest odrębny od resetu i świeżej instalacji. Wersja pochodzi z CMake i WebAdmin; dla Build 5 jest to dc24h.eu RC.1 Build 5, a numery migracji pozostają odrębne.
+**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Ten tryb jest odrębny od resetu i świeżej instalacji. Wersja pochodzi z CMake i WebAdmin; dla Build 20 jest to dc24h.eu RC.1 Build 20, a numery migracji pozostają odrębne.
 
 ## Zakres i wymagania
 
