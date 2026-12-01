@@ -148,7 +148,7 @@ def main(argv: list[str] | None = None) -> int:
             print("Installer accepted the Debian port with the existing Ubuntu vhost", file=sys.stderr)
             return 1
         combined = mismatch.stdout + mismatch.stderr
-        assert "Stage IV Apache site does not match the selected HTTPS Origin" in combined
+        assert "Stage IV Apache site does not match the selected Origin" in combined
         assert filecmp.cmp(SITE, ubuntu_conf, shallow=False)
         assert stat_signature(SITE) == before
         print("PASS Ubuntu 7178 install, reinstall and mismatch refusal preserved bytes and metadata")
