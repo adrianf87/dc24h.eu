@@ -1,5 +1,10 @@
 # Changelog
 
+## dc24h.eu RC.1 Build 21 — 2026-12-01 (source candidate; no production activation)
+
+- Synchronize remote and public WebAdmin authentication fixtures with the implemented configuration capability; keep strict grant validation.
+- Advance runtime, WebAdmin and release metadata to `0.9.20-rc.1+build.21`. Keep historic Build 20 records and require exact-head CI before release.
+
 ## dc24h.eu RC.1 Build 20 — 2026-12-01 (source candidate; no production activation)
 
 - Advance the active hub and WebAdmin identity to `0.9.20-rc.1+build.20` / `dc24h.eu RC.1 Build 20`; the installer derives the database release label from matching source metadata.

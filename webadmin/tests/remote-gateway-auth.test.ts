@@ -58,7 +58,7 @@ function harness(mfaConfigured = true, strictAudit = false, rateLimits?: RemoteR
           actor: { id: state.actor, role: state.role, status: state.active ? "active" : "disabled" },
           grant, session: apiSession, csrf: apiCsrf,
           permissions: PERMISSION_KEYS.map((key) => ({
-            key, granted: true, implemented: key !== "configuration.manage",
+            key, granted: true, implemented: true,
           })),
           routes: ACCESS_ROUTES.map(([verb, target, permission]) => ({
             method: verb, path: target, permission, allowed: true,
@@ -77,7 +77,7 @@ function harness(mfaConfigured = true, strictAudit = false, rateLimits?: RemoteR
             { key: "accounts", permission: "accounts.manage", implemented: true, allowed: state.allowed },
             { key: "roles", permission: "roles.manage", implemented: true, allowed: state.allowed },
             { key: "bans", permission: "users.ban+blocks.manage", implemented: true, allowed: state.allowed },
-            { key: "configuration", permission: "configuration.manage", implemented: false, allowed: state.allowed },
+            { key: "configuration", permission: "configuration.manage", implemented: true, allowed: state.allowed },
             { key: "hub", permission: "hub.manage", implemented: true, allowed: state.allowed },
           ],
         };
@@ -266,7 +266,7 @@ test("remote status strips private upstream fields and refuses malformed or unav
   const login = await h.login();
   const browserCookie = login.cookies[0]!.split(";")[0]!;
   const privateValue = "SECRET_IDENTITY_FROM_PRIVATE_API";
-  const clean = { ...snapshot, server: { ...snapshot.server, version: "0.9.20-rc.1+build.20" } };
+  const clean = { ...snapshot, server: { ...snapshot.server, version: "0.9.20-rc.1+build.21" } };
   h.state.statusResponse = async () => ({
     ...clean, secret: privateValue, audit_rows: [{ account: privateValue }],
     server: { ...clean.server, private_socket: privateValue },
@@ -281,7 +281,7 @@ test("remote status strips private upstream fields and refuses malformed or unav
   assert.equal(safe.status, 200);
   assert.deepEqual(JSON.parse(safe.body), {
     schema: 1, mode: "read-only",
-    server: { version: "0.9.20-rc.1+build.20", running: true, uptime_seconds: 3661 },
+    server: { version: "0.9.20-rc.1+build.21", running: true, uptime_seconds: 3661 },
     network: { active_connections: 7, accepted_connections: 48 },
     users: { online: 4, peak_online: 6 },
     chat: { received: 12, rejected: 2 },

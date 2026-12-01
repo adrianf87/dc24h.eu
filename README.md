@@ -2,7 +2,7 @@
 
 Direct Connect hub for the ADC and ADCS network protocols. ADCS runs ADC over TLS.
 
-**Current code version: 0.9.20-rc.1+build.20 (dc24h.eu RC.1 Build 20).** This is a test release label, not a production approval. The project traces back to the [High Starter v0.9.20-rc.1 pre-release](https://github.com/adrianf87/dc24h.eu-high-starter/releases/tag/v0.9.20-rc.1) and the subsequent Twilight development work. Each acceptance record applies to its original source revision. Release and production activation require Owner approval.
+**Current code version: 0.9.20-rc.1+build.21 (dc24h.eu RC.1 Build 21).** This is a test release label, not a production approval. The project traces back to the [High Starter v0.9.20-rc.1 pre-release](https://github.com/adrianf87/dc24h.eu-high-starter/releases/tag/v0.9.20-rc.1) and the subsequent Twilight development work. Each acceptance record applies to its original source revision. Release and production activation require Owner approval.
 
 - **Hub** — C++20, OpenSSL, and MariaDB for persistent account data.
 - **WebAdmin** — React and TypeScript with Vite tooling, backed by a loopback Node.js/TypeScript gateway and Apache2 HTTPS.

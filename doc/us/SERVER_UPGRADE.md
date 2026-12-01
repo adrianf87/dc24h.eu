@@ -1,6 +1,6 @@
-# Offline upgrade — RC.1 Build 20
+# Offline upgrade — RC.1 Build 21
 
-**Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). This is separate from fresh install and reset. The schema label is derived from CMake and WebAdmin (dc24h.eu RC.1 Build 20 for this build); numeric migration versions remain independent.
+**Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). This is separate from fresh install and reset. The schema label is derived from CMake and WebAdmin (dc24h.eu RC.1 Build 21 for this build); numeric migration versions remain independent.
 
 ## Supported profile
 

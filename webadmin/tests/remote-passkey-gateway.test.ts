@@ -62,7 +62,7 @@ test("passkey gateway binds login and enrollment to one-use challenges, password
             actor: { id: "7", role: "owner", status: "active" },
             grant: "b".repeat(64), session: "c".repeat(32), csrf: "d".repeat(64),
             permissions: PERMISSION_KEYS.map(key => ({ key, granted: true,
-              implemented: key !== "configuration.manage" })),
+              implemented: true })),
             routes: ACCESS_ROUTES.map(([verb, target, permission]) => ({
               method: verb, path: target, permission, allowed: true })),
           };
@@ -75,7 +75,7 @@ test("passkey gateway binds login and enrollment to one-use challenges, password
             areas: ["accounts", "roles", "bans", "configuration", "hub"].map(key => ({
               key, permission: key === "accounts" ? "accounts.manage" : key === "roles" ? "roles.manage" :
                 key === "bans" ? "users.ban+blocks.manage" : key === "hub" ? "hub.manage" : "configuration.manage",
-              implemented: key !== "configuration", allowed: grantsAllowed,
+              implemented: true, allowed: grantsAllowed,
             })),
           };
         }
@@ -426,7 +426,7 @@ test("a passkey persisted before audit failure revokes every older actor session
             actor: { id: "7", role: "owner", status: "active" },
             grant: "b".repeat(64), session: "c".repeat(32), csrf: "d".repeat(64),
             permissions: PERMISSION_KEYS.map(key => ({ key, granted: true,
-              implemented: key !== "configuration.manage" })),
+              implemented: true })),
             routes: ACCESS_ROUTES.map(([verb, path, permission]) => ({
               method: verb, path, permission, allowed: true })),
           };
@@ -436,7 +436,7 @@ test("a passkey persisted before audit failure revokes every older actor session
           areas: ["accounts", "roles", "bans", "configuration", "hub"].map(key => ({
             key, permission: key === "accounts" ? "accounts.manage" : key === "roles" ? "roles.manage" :
               key === "bans" ? "users.ban+blocks.manage" : key === "hub" ? "hub.manage" : "configuration.manage",
-            implemented: key !== "configuration", allowed: true,
+            implemented: true, allowed: true,
           })),
         };
         throw Error("unexpected upstream call");
