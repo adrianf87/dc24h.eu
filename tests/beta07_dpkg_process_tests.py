@@ -79,7 +79,7 @@ def run(current, historical, checkout, *, current_admin=None, historical_admin=N
             # before any package switch. No production database/service used.
             original.initialize(); original.start()
             config = original.setup_schema()
-            previous.execute(current, "--config", str(config), "--migrate-database")
+            previous.execute(historical, "--config", str(config), "--migrate-database")
             original.sql("INSERT INTO dc24h.dc24h_accounts "
                          "(id,name,role,status,created_at,updated_at,revision) "
                          "VALUES (7,'ci-dpkg','owner','active',1,2,2);"
@@ -112,6 +112,9 @@ def run(current, historical, checkout, *, current_admin=None, historical_admin=N
             authenticity.initialize_ledger(ledger)
             signed = root / "authenticated-pair"; signed.mkdir(mode=0o700)
             pinned_id = authenticity.sign(pair_dir, key, signed)
+            previous.execute(current, "--config", str(config), "--migrate-database")
+            if "version=12 latest=12 pending=0 dirty=no" not in previous.execute(current, "--config", str(config), "--database-status"):
+                raise AssertionError("Forward migration to schema v12 failed")
             original.stop()
 
             quiet(["sudo", "dpkg", "--install", str(old_pkg)]); installed = True
@@ -185,9 +188,9 @@ def run(current, historical, checkout, *, current_admin=None, historical_admin=N
             recovered.initialize(); recovered.start(); recovered_config = recovered.setup_schema()
             recovered.restore_sql(dump)
             matched.private.restore_to_fresh_directory(snapshot, restored)
-            matched.verify_recovered(recovered, restored, installed_binary)
+            matched.verify_recovered(recovered, restored, installed_binary, expected_version=11)
             recovered.stop(); recovered.start()
-            matched.verify_recovered(recovered, restored, installed_binary)
+            matched.verify_recovered(recovered, restored, installed_binary, expected_version=11)
             if recovered.sql("SELECT status FROM dc24h.dc24h_accounts WHERE id=8;") != "disabled":
                 raise AssertionError("Revoked account unexpectedly active after prior-binary restart")
             if historical_admin is not None:
@@ -215,8 +218,15 @@ def run(current, historical, checkout, *, current_admin=None, historical_admin=N
                 auth_environment = dict(os.environ)
                 auth_environment.pop("DC24H_VM_REPORT_DIR", None)
                 fixture = Path(__file__).with_name("beta06_authenticated_api_process_tests.py")
+                # The historical maintenance binary must operate on its own v11
+                # fixture, not a database whose migration history is newer.
+                historical_seed = historical.parent / "account_webadmin_tests"
+                if not historical_seed.is_file():
+                    quiet(["cmake", "--build", str(historical.parent), "--target", "account_webadmin_tests"], timeout=180)
+                if not historical_seed.is_file():
+                    raise AssertionError("Pinned historical account seeder unavailable")
                 result = subprocess.run(
-                    [sys.executable, str(fixture), str(current), str(seeder), str(installed_admin),
+                    [sys.executable, str(fixture), str(historical), str(historical_seed), str(installed_admin),
                      str(checkout)],
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                     cwd=Path(__file__).resolve().parents[1], env=auth_environment, timeout=600)

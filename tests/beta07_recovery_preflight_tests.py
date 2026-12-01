@@ -205,6 +205,20 @@ class StageOnePreflightTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Incomplete or oversized"):
                 preflight.sql_migration_row_count(dump)
 
+    def test_current_v12_and_historical_v11_are_exact_prefixes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dump, snapshot, pair_dir = self.create(root)
+            self.assertEqual(preflight.sql_migration_row_count(dump), 11)
+            name, checksum = preflight.expected_migration_identities(12)[12]
+            row = b",(12,'" + name + b"','" + checksum + b"','2026-12-01 00:00:00','applied');"
+            original = dump.read_bytes()
+            dump.write_bytes(original[:-2] + row + b"\n")
+            self.assertEqual(preflight.sql_migration_row_count(dump), 12)
+            dump.write_bytes(dump.read_bytes().replace(checksum, b"0" * 64))
+            with self.assertRaisesRegex(ValueError, "migration identity"):
+                preflight.sql_migration_row_count(dump)
+
     def test_parser_never_ignores_extra_sql_between_valid_migration_rows(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
