@@ -1,5 +1,10 @@
 # Changelog
 
+## dc24h.eu RC.1 Build 20 — 2026-12-01 (source candidate; no production activation)
+
+- Advance the active hub and WebAdmin identity to `0.9.20-rc.1+build.20` / `dc24h.eu RC.1 Build 20`; the installer derives the database release label from matching source metadata.
+- Retain the numeric SQL migration catalogs and historic Build 5 records. Offline upgrade qualification remains required; no release or deployment is authorized.
+
 ## Unreleased — config-file installer, auto-generated 32-char passwords and SMTP SSL (465)
 
 - Added `config/install-dc24h.conf.example` and `scripts/install_dc24h.py --config FILE` so all installation settings can be loaded from a single root-only configuration file without interactive prompts.
