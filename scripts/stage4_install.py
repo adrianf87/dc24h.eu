@@ -159,6 +159,9 @@ def configure_msmtp_apparmor() -> None:
         print("Stage IV: hosted CI: no host AppArmor policy changes")
     elif profile.is_file() and shutil.which("apparmor_parser"):
         run_checked(["install", "-d", "-m", "0755", "/etc/apparmor.d/local"])
+        if local_policy.is_symlink() or (local_policy.exists() and
+                (not local_policy.is_file() or local_policy.stat().st_uid != 0)):
+            refuse("Unsafe local msmtp AppArmor policy")
         existing_lines = (
             local_policy.read_text(encoding="utf-8", errors="replace").splitlines()
             if local_policy.exists()
@@ -393,6 +396,10 @@ def main(argv: list[str] | None = None) -> int:
                         "source_path": "generated:npm-ci-link" if path.is_symlink() else "generated:npm-ci-omit-dev",
                         "is_secret": False,
                     })
+        policy = Path("/etc/apparmor.d/local/usr.bin.msmtp")
+        if policy.is_file() and not policy.is_symlink() and "owner /var/lib/dc24h-stage4/.msmtprc r," in policy.read_text(encoding="utf-8"):
+            manifest.append({"component": "config", "installed_path": str(policy),
+                             "source_path": "generated:msmtp-apparmor-policy", "is_secret": False})
         manifest_out.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return 0
 

@@ -69,14 +69,25 @@ def journal(folder, phase, **fields):
     target = folder / "upgrade.json"
     previous = json.loads(target.read_text()) if target.exists() else {}
     previous.update(phase=phase, **fields)
-    temporary = folder / ".upgrade.json.tmp"
-    with temporary.open("x", encoding="utf-8") as out:
-        json.dump(previous, out, indent=2)
-        out.write("\n")
-        out.flush()
-        os.fsync(out.fileno())
-    os.replace(temporary, target)
-    sync_directory(folder)
+    fd, temporary = tempfile.mkstemp(prefix=".upgrade-", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            json.dump(previous, out, indent=2)
+            out.write("\n")
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temporary, target)
+        sync_directory(folder)
+    finally:
+        if os.path.lexists(temporary):
+            os.unlink(temporary)
+
+
+def recovery_journal(folder, phase, **fields):
+    try:
+        journal(folder, phase, **fields)
+    except OSError:
+        print("Cannot update recovery journal: " + phase, file=sys.stderr)
 
 
 def identifier(name):
@@ -138,7 +149,9 @@ def plan_files(old, new_paths):
         "existing": sorted(new_paths & old_paths),
         "retire": sorted(entry["installed_path"] for entry in safe_retire_candidates(old, new_paths)),
         "preserve": sorted(old_paths - new_paths - {
-            entry["installed_path"] for entry in safe_retire_candidates(old, new_paths)}),
+            entry["installed_path"] for entry in safe_retire_candidates(old, new_paths)}
+            - {p for p in old_paths if inside(p, (NPM_ROOT,))}),
+        "npm_replace": sorted(p for p in old_paths if inside(p, (NPM_ROOT,))),
     }
 
 
@@ -152,10 +165,10 @@ class Client:
 
     def options(self):
         return ["--no-defaults", "--protocol=socket", "--socket=" + self.socket,
-                "--user=root", "--connect-timeout=5"]
+                "--user=root"]
 
     def sql(self, sql, database=None):
-        command = ["mariadb", *self.options(), "--batch", "--skip-column-names", "--raw"]
+        command = ["mariadb", *self.options(), "--connect-timeout=5", "--batch", "--skip-column-names", "--raw"]
         if database:
             command += ["--database=" + database]
         # Never put SQL or credentials into the error returned to the caller.
@@ -191,7 +204,7 @@ class Client:
 
     def restore(self, path, expected, database=None):
         require(digest(path) == expected, "SQL backup checksum mismatch")
-        command = ["mariadb", *self.options(), "--binary-mode", "--batch"]
+        command = ["mariadb", *self.options(), "--connect-timeout=5", "--binary-mode", "--batch"]
         if database:
             command += ["--database=" + database]
         with Path(path).open("rb") as stream:
@@ -212,10 +225,15 @@ class Client:
 
     def idle(self):
         require(self.sql("SELECT COUNT(*) FROM information_schema.PROCESSLIST "
-                         "WHERE ID<>CONNECTION_ID() AND USER NOT IN ('system user','event_scheduler');") == ["0"],
+                         "WHERE ID<>CONNECTION_ID();") == ["0"],
                 "MariaDB has other clients; quiesce all writers first")
         require(str(self.info()["events"]).upper() in {"OFF", "DISABLED", "0"},
                 "Disable the MariaDB event scheduler during upgrade")
+        require(str(self.info()["network"]) == "1" and str(self.info()["binlog"]) == "0",
+                "Disable network access and binary logging for offline upgrade")
+        require(not self.sql("SHOW ALL SLAVES STATUS;"), "Replication is not supported by this upgrade")
+        wsrep = self.sql("SHOW VARIABLES LIKE 'wsrep_on';")
+        require(not wsrep or wsrep == ["wsrep_on\tOFF"], "Galera is not supported by this upgrade")
 
     def drop(self, name):
         self.sql("DROP DATABASE " + identifier(name) + ";")
@@ -242,7 +260,8 @@ class Client:
     def inventory(self, name):
         rows = self.rows("SELECT JSON_OBJECT('installed_path',f.installed_path,"
                          "'component',f.component,'sha256',f.sha256,'file_size',f.file_size,"
-                         "'file_mode',f.file_mode,'is_secret',f.is_secret) "
+                         "'file_mode',f.file_mode,'is_secret',f.is_secret,"
+                         "'source_path',f.source_path) "
                          "FROM dc24h_installed_files f JOIN dc24h_installed_releases r "
                          "ON r.id=f.release_id WHERE r.is_current=TRUE ORDER BY f.installed_path;", name)
         require(bool(rows), "Previous file inventory is missing")
@@ -269,7 +288,9 @@ def assert_scratch(prod, scratch, name, empty=False):
 
 def normalized_schema(path):
     # Auto-increment high-water marks are transferred separately, not discarded.
-    return re.sub(rb" AUTO_INCREMENT=[0-9]+", b"", Path(path).read_bytes())
+    require(Path(path).stat().st_size <= 16 * 1024 * 1024, "Schema dump is too large")
+    return re.sub(rb"(?m)^(\) ENGINE=[a-zA-Z0-9_]+) AUTO_INCREMENT=[0-9]+",
+                  rb"\1", Path(path).read_bytes())
 
 
 def check_tables(tables):
@@ -391,7 +412,7 @@ def restore_files(folder, archive, expected):
         target = Path(tempfile.mkdtemp(prefix=".dc24h-failed-", dir=p.parent)) / p.name
         os.rename(p, target)
         quarantine.append(str(target))
-        journal(folder, "rollback-files", quarantine=quarantine)
+        recovery_journal(folder, "rollback-files", quarantine=quarantine)
     subprocess.run(["tar", "--acls", "--xattrs", "--numeric-owner", "--same-owner",
                     "--same-permissions", "-C", "/", "-xf", str(archive)], check=True)
     subprocess.run(["tar", "--acls", "--xattrs", "--numeric-owner", "-C", "/",
@@ -410,8 +431,51 @@ def check_stopped(i):
 def clean_source(i, expected):
     require(i.release_metadata()["git_commit"] == expected
             and not i.run("git", "-C", str(i.SOURCE), "status", "--porcelain",
-                          "--untracked-files=no", capture_output=True, text=True).stdout.strip(),
+                          "--untracked-files=normal", capture_output=True, text=True).stdout.strip(),
             "Use an unchanged, committed source checkout")
+
+
+
+def validate_npm_tree(old, allow_legacy):
+    root = Path(NPM_ROOT)
+    canonical_path(str(root))
+    check_root_parents(root)
+    require(root.is_dir(), "npm dependency tree missing")
+    previous = {entry["installed_path"]: entry for entry in old
+                if inside(entry["installed_path"], (NPM_ROOT,))}
+    observed = set()
+    for folder, dirs, names in os.walk(root, followlinks=False):
+        for name in names + [d for d in dirs if (Path(folder) / d).is_symlink()]:
+            path = Path(folder) / name
+            observed.add(str(path))
+            if path.is_symlink():
+                canonical_path(str(path), leaf_may_be_link=True)
+                check_root_parents(path)
+                target = os.readlink(path)
+                require(not Path(target).is_absolute() and root in path.resolve(strict=True).parents,
+                        "Unsafe npm symlink: " + str(path))
+                info = path.lstat()
+                require(info.st_uid == 0, "Unexpected npm symlink owner")
+                if str(path) in previous:
+                    entry = previous[str(path)]
+                    require(entry["source_path"] == "generated:npm-ci-link" and
+                            entry["sha256"] == hashlib.sha256(os.fsencode(target)).hexdigest() and
+                            entry["file_size"] == info.st_size,
+                            "Locally modified npm symlink: " + str(path))
+            else:
+                canonical_path(str(path))
+                check_root_parents(path)
+                info = path.lstat()
+                require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1,
+                        "Unexpected npm file: " + str(path))
+                if str(path) in previous:
+                    verify_managed_file(previous[str(path)])
+    require(set(previous) <= observed, "Previous npm inventory contains missing files")
+    if set(previous) != observed:
+        # Legacy Build 5 recorded only the hidden lockfile. No other unknown
+        # files may be silently replaced once complete inventory is available.
+        require(allow_legacy and set(previous) == {str(root / ".package-lock.json")},
+                "Incomplete npm inventory; legacy lockfile-only upgrade requires explicit acknowledgement")
 
 
 def run_upgrade(i, args):
@@ -461,7 +525,11 @@ def run_upgrade(i, args):
     require(not args.upgrade or args.confirm_upgrade, "Apply requires --confirm-upgrade")
     scratch = Client(args.upgrade_scratch_socket)
     with open("/run/dc24h-install.lock", "a", opener=lambda path, flags:
-              os.open(path, flags | os.O_NOFOLLOW, 0o600)) as lock:
+              os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)) as lock:
+        lock_info = os.fstat(lock.fileno())
+        require(stat.S_ISREG(lock_info.st_mode) and lock_info.st_uid == 0 and
+                stat.S_IMODE(lock_info.st_mode) == 0o600 and lock_info.st_nlink == 1,
+                "Unsafe installer lock")
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         check_stopped(i)
         prod.idle()
@@ -485,6 +553,7 @@ def run_upgrade(i, args):
             if os.path.lexists(value):
                 require(value in indexed, "Untracked destination: " + value)
                 verify_managed_file(indexed[value])
+        validate_npm_tree(old, args.allow_legacy_inventory)
         for entry in safe_retire_candidates(old, planned_paths):
             if os.path.lexists(entry["installed_path"]):
                 verify_managed_file(entry)
@@ -512,7 +581,8 @@ def run_upgrade(i, args):
             def migrate():
                 assert_scratch(prod, scratch, name)
                 i.run(str(node), str(webdir / "dist/stage4-init.mjs"), "--upgrade-schema",
-                      scratch.socket, name, record["id"], str(Path(build) / "dc24h"), str(i.SOURCE))
+                      scratch.socket, name, record["id"], str(Path(build) / "dc24h"),
+                      str(i.SOURCE), prod.info()["datadir"])
 
             prepared, prepared_hash, data_hash = rebuild_database(
                 prod, scratch, name, folder, migrate, old_sql, old_hash)
@@ -542,6 +612,7 @@ def run_upgrade(i, args):
             try:
                 journal(folder, "publishing-files")
                 files_changed = True
+                validate_npm_tree(old, args.allow_legacy_inventory)
                 # These fixed service files may legitimately change between
                 # versions. They were verified and included in the snapshot.
                 for value in (*UNITS, SITE):
@@ -583,24 +654,44 @@ def run_upgrade(i, args):
                 print(json.dumps(summary, indent=2))
                 print("Upgrade prepared offline; verify services before explicitly activating.")
             except (Exception, KeyboardInterrupt):
-                journal(folder, "rollback-required")
+                recovery_journal(folder, "rollback-required")
+                failed = []
                 try:
                     check_stopped(i)
-                    if db_changed:
+                except (Exception, KeyboardInterrupt):
+                    recovery_journal(folder, "rollback-failed", failure="services-not-stopped")
+                    raise
+                if db_changed:
+                    try:
                         prod.idle()
+                        require(digest(old_sql) == old_hash, "Rollback SQL hash mismatch")
                         if name in prod.schemas():
                             prod.drop(name)
                         prod.restore(old_sql, old_hash)
                         prod.verify_installation(name, record["id"])
                         require(prod.dump(name, folder / "rollback-data.sql", "data") ==
                                 digest(folder / "original-data.sql"), "SQL rollback verification failed")
-                    if files_changed:
+                    except (Exception, KeyboardInterrupt):
+                        failed.append("database")
+                if files_changed:
+                    try:
                         restore_files(folder, archive, archive_hash)
                         i.run("systemctl", "daemon-reload")
-                    if db_changed:
-                        bootstrap()  # old installed helper restores its expected SQL grants
-                    journal(folder, "rolled-back-offline")
-                except (Exception, KeyboardInterrupt):
-                    journal(folder, "rollback-failed")
+                        profile = Path("/etc/apparmor.d/usr.bin.msmtp")
+                        if profile.is_file() and shutil.which("apparmor_parser") and Path(
+                                "/sys/kernel/security/apparmor").is_dir():
+                            disabled = Path("/etc/apparmor.d/disable/usr.bin.msmtp")
+                            if not os.path.lexists(disabled):
+                                i.run("apparmor_parser", "-r", str(profile))
+                    except (Exception, KeyboardInterrupt):
+                        failed.append("files")
+                if db_changed and not failed:
+                    try:
+                        bootstrap()  # old helper reconciles the old expected grants
+                    except (Exception, KeyboardInterrupt):
+                        failed.append("grants")
+                recovery_journal(folder, "rollback-failed" if failed else "rolled-back-offline",
+                                 failures=failed)
+                if failed:
                     print("Rollback incomplete; keep services stopped and use recovery bundle.", file=sys.stderr)
                 raise

@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
   chownSync, chmodSync, closeSync, constants, fchownSync, fstatSync, fsyncSync, lstatSync, mkdirSync,
-  mkdtempSync, openSync, readFileSync, readSync, renameSync, rmSync, unlinkSync, writeFileSync,
+  mkdtempSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import mariadb from "mariadb";
@@ -368,22 +368,25 @@ async function runDatabaseOperation(mode: DbOperationMode) {
 // Migration-only path for a disposable isolated upgrade rehearsal, never for
 // the active service database. No bootstrap, grants or runtime state writes.
 async function runUpgradeSchema(args: string[]) {
-  const [socket, name, installationId, nativeBinary, source] = args;
-  if (process.geteuid?.() !== 0 || args.length !== 5 ||
+  const [socket, name, installationId, nativeBinary, source, productionDatadir] = args;
+  if (process.geteuid?.() !== 0 || args.length !== 6 ||
       !socket || !/^\/run\/(?:[a-zA-Z0-9_-]+\/)+[a-zA-Z0-9_.-]+\.sock$/.test(socket) ||
       !name || !/^[a-z][a-z0-9_]{0,26}$/.test(name) ||
       ["mysql", "sys", "information_schema", "performance_schema", "dc24h_stage4_test"].includes(name) ||
       !installationId || !/^[0-9a-f]{64}$/.test(installationId) ||
-      !nativeBinary?.startsWith("/") || !source?.startsWith("/"))
+      !nativeBinary?.startsWith("/") || !source?.startsWith("/") || !productionDatadir?.startsWith("/"))
     throw Error("Invalid upgrade rehearsal arguments");
   const db = await mariadb.createConnection({ socketPath: socket, user: "root",
     database: name, connectTimeout: 3000, socketTimeout: 30000 });
   const scratch = mkdtempSync("/run/dc24h-upgrade-schema-");
   try {
     const rows = await db.query("SELECT @@skip_networking network, @@log_bin binlog, " +
-      "@@event_scheduler events") as { network: number; binlog: number; events: string }[];
+      "@@event_scheduler events, @@datadir datadir, @@socket socket") as
+      { network: number; binlog: number; events: string; datadir: string; socket: string }[];
     if (Number(rows[0]?.network) !== 1 || Number(rows[0]?.binlog) !== 0 ||
-        !["OFF", "DISABLED"].includes(String(rows[0]?.events).toUpperCase()))
+        !["OFF", "DISABLED"].includes(String(rows[0]?.events).toUpperCase()) ||
+        !rows[0] || realpathSync(rows[0].datadir) === realpathSync(productionDatadir) ||
+        realpathSync(rows[0].socket) !== realpathSync(socket))
       throw Error("Upgrade rehearsal requires isolated MariaDB");
     const schemas = await db.query("SELECT SCHEMA_NAME name FROM information_schema.SCHEMATA") as { name: string }[];
     if (schemas.some(row => !["mysql", "sys", "information_schema", "performance_schema", name].includes(row.name)))

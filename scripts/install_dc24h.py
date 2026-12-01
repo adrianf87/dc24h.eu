@@ -451,8 +451,11 @@ def release_metadata():
     hub_ver = re.search(r'set\(DC24H_VERSION\s+"([^"]+)"\)', cmake_text)
     rel_name = re.search(r'set\(DC24H_RELEASE_NAME\s+"([^"]+)"\)', cmake_text)
     web_ver = re.search(r'export const WEBADMIN_VERSION\s*=\s*"([^"]+)"', status_text)
-    if not hub_ver or not rel_name or not web_ver:
+    web_name = re.search(r'export const WEBADMIN_RELEASE_NAME\s*=\s*"([^"]+)"', status_text)
+    if not hub_ver or not rel_name or not web_ver or not web_name:
         raise InstallationError("Cannot determine hub or WebAdmin release version from source tree.")
+    if hub_ver.group(1) != web_ver.group(1) or rel_name.group(1) != web_name.group(1):
+        raise InstallationError("Hub and WebAdmin release metadata differ.")
     release_name = f"dc24h.eu {rel_name.group(1)}"
     git_commit = None
     git_res = subprocess.run(["git", "-C", str(SOURCE), "rev-parse", "HEAD"],
@@ -542,12 +545,10 @@ def record_inventory(record, db_host, db_port, db_socket, database, root_user, r
     ]
     seen = set()
     files = []
-    for index, entry in enumerate((*manifest_entries, *extra_entries)):
+    for entry in (*manifest_entries, *extra_entries):
         path_str = entry["installed_path"]
         if path_str in seen or not os.path.lexists(path_str):
-            if index < len(manifest_entries):
-                raise InstallationError(f"Missing or duplicate required installed file: {path_str}")
-            continue
+            raise InstallationError(f"Missing or duplicate required installed file: {path_str}")
         seen.add(path_str)
         files.append(describe_installed_file(
             entry["component"], path_str, entry.get("source_path"), entry.get("is_secret", False)))
@@ -1206,12 +1207,15 @@ def install(config_path=None, reset_install=False):
             if imported["imported_identities"] > 0:
                 print("Note: imported hub identities keep their nick/CID bindings; re-enroll their ADC passwords under the new hub key.")
         install_hub(hub, database, hub_user, db_host, db_port, db_socket)
-        summary = record_inventory(record, db_host, db_port, db_socket, database, root_user,
-                                   credentials["root"], manifest_entries)
         saved_creds = write_credentials_file(
             credentials_output, meta, web, hub, db_host, db_port, db_socket, database, hub_user,
             webadmin_owner, admin_email, hub_owner, hub_owner_cid, credentials, smtp,
         ) if credentials_output else None
+        if saved_creds:
+            manifest_entries.append({"component": "config", "installed_path": saved_creds,
+                                     "source_path": "generated:credentials-summary", "is_secret": True})
+        summary = record_inventory(record, db_host, db_port, db_socket, database, root_user,
+                                   credentials["root"], manifest_entries)
     if backup_info is not None:
         print(f"Pre-install database backup preserved at {backup_info['path']}.")
     if saved_creds is not None:
@@ -1243,13 +1247,14 @@ def main():
     modes.add_argument("--upgrade", action="store_true", help="Apply a qualified offline upgrade")
     parser.add_argument("--upgrade-scratch-socket", help="Empty isolated local MariaDB socket")
     parser.add_argument("--confirm-upgrade", action="store_true", help="Authorize offline upgrade after recovery rehearsal")
+    parser.add_argument("--allow-legacy-inventory", action="store_true", help="Acknowledge the old lockfile-only npm inventory")
     args = parser.parse_args()
     try:
         if args.upgrade_plan or args.upgrade_prepare or args.upgrade:
             from dc24h_upgrade import run_upgrade
             run_upgrade(sys.modules[__name__], args)
         else:
-            if args.upgrade_scratch_socket or args.confirm_upgrade:
+            if args.upgrade_scratch_socket or args.confirm_upgrade or args.allow_legacy_inventory:
                 parser.error("Upgrade options require an upgrade mode")
             install(config_path=args.config, reset_install=args.reset_install)
     except (EOFError, KeyboardInterrupt, getpass.GetPassWarning):
