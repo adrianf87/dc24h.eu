@@ -17,6 +17,103 @@ Direct Connect hub for the ADC and ADCS network protocols. ADCS runs ADC over TL
 
 **CI execution (Stage IV branch):** GitHub-hosted Ubuntu 22.04, 24.04 and 26.04 test runners. The `self-hosted-runner/` directory and five-distro Docker CI have been removed from this branch. The Debian 13 public ADCS VPS remains an external service, never a CI executor; GitHub-hosted `sudo` affects only disposable Ubuntu VMs. Owner-gated public Stage III probes remain on Ubuntu 22.04. No production operating-system migration is implied.
 
+## Install dc24h.eu — quick start
+
+[English installation guide](doc/us/INSTALLATION.md) · [Instrukcja po polsku](doc/pl/INSTALLATION.md) · [Offline upgrade / aktualizacja](doc/us/SERVER_UPGRADE.md)
+
+The installer [`scripts/install_dc24h.py`](scripts/install_dc24h.py) builds and prepares the ADCS hub and WebAdmin together on a dedicated Debian/Ubuntu systemd host. It is intended for a reviewed source checkout and controlled evaluation; it does not authorize or automatically activate the public services. Do not use a fresh install or reset to upgrade an existing working installation.
+
+### 1. Prerequisites
+
+- Root access on a fresh Debian/Ubuntu systemd host. Git, Python 3 and iproute2 must be available before running the installer (automatic IPv4 detection uses `ip`).
+- A verified Node.js **24 LTS** installation with npm, normally `/opt/node24-release`. The installer can install missing apt packages if approved; it does not download Node.js or obtain TLS certificates.
+- DNS names, the local interface IPv4 and public IPv4, available HTTPS/ADCS ports, and trusted TLS certificates with matching keys. Behind NAT, configure the local bind and the actual public address separately.
+- A dedicated MariaDB database and administrator access (local root socket authentication is recommended), and an existing SMTP account for WebAdmin email codes.
+
+```sh
+sudo apt-get update
+sudo apt-get install git python3 iproute2
+git clone --branch main https://github.com/adrianf87/dc24h.eu.git
+cd dc24h.eu
+git rev-parse HEAD
+python3 scripts/install_dc24h.py --help
+```
+
+Review the checkout and its CI results before running it with root privileges.
+
+### 2. Configure and validate
+
+The recommended non-interactive mode uses the [configuration template](config/install-dc24h.conf.example). Create this file only if it does not already exist; do not overwrite existing credentials.
+
+```sh
+sudo test ! -e /root/install-dc24h.conf && sudo test ! -L /root/install-dc24h.conf && \
+  sudo install -m 600 -o root -g root config/install-dc24h.conf.example /root/install-dc24h.conf
+sudoedit /root/install-dc24h.conf
+sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf --check-config
+```
+
+| Configuration area | Main settings / defaults |
+| --- | --- |
+| Build | `NODE_DIR=/opt/node24-release`, `BUILD_JOBS=auto`, `INSTALL_MISSING_PACKAGES=true` |
+| WebAdmin | `WEBADMIN_DOMAIN`, `WEBADMIN_PUBLIC_IPV4`, `WEBADMIN_BIND_IPV4=auto`, `WEBADMIN_PORT=7178`, TLS fullchain and private key paths |
+| ADCS | `HUB_REUSE_WEBADMIN=true`, `HUB_BIND_IPV4=auto`, `HUB_PORT=1512`; set separate domain/IP/TLS paths if needed |
+| MariaDB | `MARIADB_DATABASE=dc24h`, `MARIADB_HUB_USER=dc24h_hub`, `MARIADB_SOCKET=/run/mysqld/mysqld.sock`, administrator access |
+| WebAdmin Owner | `WEBADMIN_OWNER_LOGIN`, `WEBADMIN_OWNER_EMAIL`, `WEBADMIN_OWNER_PASSWORD` |
+| Hub Owner | `HUB_OWNER_LOGIN`, `HUB_OWNER_PASSWORD`, optional canonical 39-character `HUB_OWNER_CID` |
+| SMTP | `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD`; direct TLS uses 465, STARTTLS uses 587 by default when port is omitted |
+| Recovery | `RESET_EXISTING_INSTALL=false`, `MARIADB_RESET_EXISTING=false`; optional `CREDENTIALS_OUTPUT_FILE` |
+
+The four passwords for WebAdmin Owner, Hub Owner, hub SQL and SMTP must be explicit and distinct (minimum 15, 15, 20 and 12 characters respectively). The config is literal UTF-8 KEY=value, not a shell script. Keep it private; do not commit it. The optional credential summary contains plaintext Owner and hub SQL passwords and must be protected. WAN auto selects a local non-loopback interface; it does not discover a public NAT address or bind to every interface.
+
+`--check-config` validates settings, source release metadata, the Node version, paths and endpoint collisions without installing packages, building software, resetting files/databases or contacting SQL/SMTP. The config reader may tighten file permissions to 0600. It is **not** a TLS trust, listener availability, database, SMTP or production readiness test.
+
+### 3. Prepare the installation
+
+```sh
+sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf
+# Alternatively, interactive mode with hidden password prompts:
+# sudo python3 scripts/install_dc24h.py
+```
+
+The installer builds the C++ hub and WebAdmin npm assets, prepares private configuration, SQL accounts/schema, two separate Owner accounts, systemd units and the Apache site. It can start local MariaDB during preparation; the public hub and WebAdmin activation is separate. It records release and file inventory in MariaDB and keeps a private installation record at `/etc/dc24h/installer.json`.
+
+WebAdmin Owner activates by email code and cannot be enrolled for ADC login. Hub Owner is active for hub authentication, not WebAdmin, and must enroll an ADC credential if the CID was left blank. See [operators](doc/us/OPERATORS.md) and [permissions](doc/us/PERMISSIONS.md).
+
+### 4. Activate only after approval and host checks
+
+Verify DNS, TLS, firewall/NAT, SMTP delivery, listener ownership, backups and the installed configuration. Only on the separately approved host:
+
+```sh
+sudo systemctl enable --now dc24h-stage3-adcs.service dc24h-stage4-webadmin.service
+sudo a2enmod ssl headers rewrite proxy proxy_http
+sudo a2ensite dc24h-stage4-webadmin
+sudo apache2ctl configtest && sudo systemctl reload apache2
+```
+
+Connect to the printed `adcs://<domain>:1512` and HTTPS URLs (ports depend on configuration). Check service status using `systemctl status dc24h-stage3-adcs.service dc24h-stage4-webadmin.service` and inspect their journals if startup fails. Keep SQL, the backend and Unix API private; never publish tokens or secret files.
+
+### Installer modes and recovery
+
+| Command option | Purpose |
+| --- | --- |
+| `--help` | Show supported options |
+| `--config FILE` | Prepare an installation without interactive prompts |
+| `--config FILE --check-config` | Check settings only |
+| `--reset-install` | Destructive cleanup of an aborted inactive installation, after verified backups |
+| `--upgrade-plan` | Inspect an existing release and file inventory with the original config |
+| `--upgrade-prepare` | Back up and rehearse reconstruction in a separate empty MariaDB instance |
+| `--upgrade` | Experimental offline apply; requires scratch socket and explicit `--confirm-upgrade` |
+
+Resume with the same settings and original secrets. Do not remove the private installation record. Resetting the SQL database is a **separate destructive** option (`MARIADB_RESET_EXISTING=true`); backups and user import are not a substitute for an upgrade. For a working installation, start with the documented [offline upgrade plan](doc/us/SERVER_UPGRADE.md), which has additional isolation and recovery prerequisites and remains production NO-GO until qualified.
+
+## Hub features and ranks
+
+RC.1 Build 21 contains the seven-role RBAC policy (Guest → Registered → VIP → Moderator → Operator → Administrator → Owner), registered authentication, chat, search/result and transfer coordination, moderation, persistent bans, maintenance account/role management and audit. All 17 catalog permissions report implemented services; `configuration.manage` covers the restricted local editor and `hub.manage` fixed Owner-only service operations. Global limits still apply to Owner. Account/role writes and ADC credential changes require the documented maintenance/restart workflow. The public WebAdmin boundary is separate from the local maintenance API. See [permissions EN](doc/us/PERMISSIONS.md) · [PL](doc/pl/PERMISSIONS.md) and [configuration write](doc/us/CONFIGURATION_WRITE.md).
+
+## Development history
+
+The following collapsed entries are historical milestones, not the current feature status.
+
 <details>
 <summary>Beta</summary>
 
@@ -367,11 +464,11 @@ Historical High Starter development increments (the old bullets describe their t
 
 </details>
 
-Guest login, public user sessions, public chat and direct/echo private chat are implemented. Group chat, registered-user authentication, moderation/history, search, transfer coordination and a production authenticated web gateway remain future milestones.
+The historical milestones above describe their original scope. For current capabilities, see [Hub features and ranks](#hub-features-and-ranks); public production activation remains separately gated.
 
 ## Build
 
-For a fresh Debian or Ubuntu systemd host, see the [interactive installer for the ADCS hub and WebAdmin](doc/us/INSTALLATION.md#interactive-adcs-hub-and-webadmin-installation).
+For a fresh Debian or Ubuntu systemd host, see [Install dc24h.eu — quick start](#install-dc24heu--quick-start) or the [detailed installer guide](doc/us/INSTALLATION.md#interactive-adcs-hub-and-webadmin-installation). The following commands build for local evaluation, not system installation.
 
 ```sh
 sudo apt-get install build-essential cmake libutf8proc-dev libgcrypt20-dev libssl-dev openssl python3 ncdc libmariadb-dev

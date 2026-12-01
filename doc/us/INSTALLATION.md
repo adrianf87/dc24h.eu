@@ -9,19 +9,21 @@ Follow the [migration and rollback guide](REBRAND_MIGRATION.md) for existing ins
 
 ```sh
 # Interactive installation:
-sudo ./scripts/install_dc24h.py
+sudo python3 scripts/install_dc24h.py
 
 # Non-interactive installation from a private config file (recommended):
 sudo install -m 600 -o root -g root config/install-dc24h.conf.example /root/install-dc24h.conf
-# Edit /root/install-dc24h.conf, then run:
-sudo ./scripts/install_dc24h.py --config /root/install-dc24h.conf
+# Edit /root/install-dc24h.conf, then validate before installing:
+sudoedit /root/install-dc24h.conf
+sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf --check-config
+sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf
 ```
 
-Copy the [configuration template](../../config/install-dc24h.conf.example) only to a new private file; do not overwrite existing credentials. Use UTF-8 literal KEY=value lines (no shell expansion or surrounding quotes); blank lines and lines beginning with # are allowed. Unknown/duplicate keys, symlinks, non-regular files and files over 64 KiB are rejected. The root-owned file is tightened to mode 0600 if necessary. Never commit it.
+Copy the [configuration template](../../config/install-dc24h.conf.example) only to a new private file; do not overwrite existing credentials. Use UTF-8 literal KEY=value lines (no shell expansion or surrounding quotes); blank lines and lines beginning with # are allowed. Unknown/duplicate keys, symlinks, non-regular files and files over 64 KiB are rejected. The root-owned file is tightened to mode 0600 if necessary. Never commit it. Install Git, Python 3 and iproute2 before using automatic IPv4 detection. The check-config mode validates settings, Node 24, release metadata and endpoint collisions, without installing packages, building, resetting or connecting to SQL/SMTP. It may tighten config permissions to 0600; full TLS/listener and external service checks remain separate.
 
 - By default, WebAdmin and the ADCS hub bind to the server's **WAN** (non-loopback) IPv4 interface rather than `127.0.0.1`. Setting `WEBADMIN_BIND_IPV4` / `HUB_BIND_IPV4` to `auto`, `wan`, `0.0.0.0`, or leaving them blank automatically selects the server's external/WAN interface IPv4 (preferring the public IPv4 when assigned directly to the host, or the default-route interface IPv4 behind NAT). 0.0.0.0 requests automatic selection, not a wildcard listener. An empty HUB_BIND_IPV4 with HUB_REUSE_WEBADMIN=true inherits the WebAdmin bind. Behind NAT set the actual public IPv4 separately; detection alone cannot discover the translated address.
 - When using `--config`, every setting and password (`MARIADB_HUB_PASSWORD`, `WEBADMIN_OWNER_PASSWORD`, `HUB_OWNER_PASSWORD`, `SMTP_PASSWORD`, and optional `MARIADB_ROOT_PASSWORD`) is provided explicitly in the configuration file (no automatic password generation). Both Owner passwords must have at least 15 characters, the hub SQL password 20, and the existing SMTP password 12; these four must differ and have at least eight distinct characters, no surrounding whitespace or placeholder values. Blank or auto Owner/hub SQL passwords are rejected. Optionally set CREDENTIALS_OUTPUT_FILE to an absolute .txt path for a root:root 0600 summary. It contains plaintext Owner and hub SQL passwords, but not SMTP or database-administrator passwords; leave empty to skip. Protect it as a secret.
-- SMTP defaults to direct **SSL/TLS on port `465`** (`SMTP_SSL=true`, `msmtp` `tls_starttls off`). Set `SMTP_SSL=false` and `SMTP_PORT=587` if your provider uses STARTTLS.
+- SMTP defaults to direct **SSL/TLS on port `465`** (`SMTP_SSL=true`, `msmtp` `tls_starttls off`). Set `SMTP_SSL=false` for STARTTLS; leave `SMTP_PORT` blank to select 587 automatically or set the provider's actual port. Conflicting `SMTP_SSL` and legacy `SMTP_STARTTLS` values are rejected.
 
 - Prepare a verified Node.js 24 LTS distribution with npm. The default location is `/opt/node24-release`. See the [Stage IV operations guide](STAGE_IV_DEDICATED_SERVICE.md) for release verification.
 - Have a trusted TLS certificate and matching key for each selected domain. The same certificate files can serve both endpoints when they share a domain. Enter the server's local interface IPv4 when NAT forwards traffic from the public IPv4.
