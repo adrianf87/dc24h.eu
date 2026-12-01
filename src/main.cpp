@@ -10,6 +10,8 @@
 #include "dc24h/network/tcp_server.hpp"
 #include "dc24h/version.hpp"
 #include "dc24h/bans/repository.hpp"
+#include "dc24h/audit/repository.hpp"
+#include "dc24h/security/moderation.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -172,7 +174,10 @@ int main(int argc, char* argv[]) {
                 tls_reload.certificate_chain = parsed.settings.network.tls_certificate;
                 tls_reload.private_key = parsed.settings.network.tls_private_key;
             }
+            const auto moderation_roles=parsed.settings.network.roles;
             auto initial_bans=parsed.settings.network.bans;
+            auto moderation=database?std::make_shared<dc24h::admin::LiveModeration>():nullptr;
+            parsed.settings.network.moderation=moderation;
             dc24h::network::TcpServer network(logger, std::move(parsed.settings.network));
             if (!tls_reload.hostname.empty()) { tls_reload.apply = [&network] { return network.reload_tls(); }; }
             dc24h::core::Server server(logger, &network);
@@ -276,6 +281,71 @@ int main(int argc, char* argv[]) {
                     }
                 });
             }
+            // The SQL worker owns credential revalidation and durable writes.
+            // A kick is only applied after its intent has committed. A crash or
+            // lost acknowledgement leaves a started audit record for review.
+            std::jthread moderation_thread;
+            if(moderation){
+                moderation_thread=std::jthread([&](std::stop_token stop){
+                    using namespace dc24h;
+                    using admin::LiveState;using admin::LiveAction;
+                    for(;;){
+                        bool work=false;
+                        for(const auto& job:moderation->snapshot()){
+                            if(!job){continue;}
+                            const auto state=job->state.load();
+                            if(state!=LiveState::finish&&(state!=LiveState::queued||stop.stop_requested())){continue;}
+                            job->state.store(LiveState::working);
+                            work=true;
+                            try{
+                                database::Connection connection(parsed.settings.database);
+                                audit::Repository audit(connection);
+                                if(state==LiveState::finish){
+                                    audit.finish_kick(job->record_id,job->actor_account,job->succeeded);
+                                    job->state.store(LiveState::complete);
+                                    continue;
+                                }
+                                const auto id=accounts::AccountId::from_value(job->actor_account);
+                                const auto actor=id?accounts::AccountRepository(connection).find_by_id(*id):std::nullopt;
+                                if(!actor||actor->account.status()!=accounts::Status::active||actor->account.role()!=job->actor_role||
+                                    connection.scalar("SELECT COUNT(*) FROM dc24h_account_adc_credentials WHERE account_id=?",
+                                        {std::to_string(job->actor_account)})!="1"){
+                                    job->succeeded=false;job->state.store(LiveState::complete);continue;
+                                }
+                                const auto now=bans::Directory::now();
+                                if(job->action==LiveAction::kick){
+                                    if(!security::actor_may(security::ModerationOperation::kick,job->actor_role,moderation_roles)){
+                                        job->succeeded=false;job->state.store(LiveState::complete);continue;
+                                    }
+                                    job->record_id=audit.begin_kick(job->actor_account,job->target,now);
+                                    job->state.store(LiveState::prepared);
+                                    continue;
+                                }
+                                bans::Service service(connection);
+                                if(job->action==LiveAction::ban){
+                                    const auto expiry=job->duration?std::optional<bans::Timestamp>{bans::expires_after(now,job->duration)}:std::nullopt;
+                                    job->record_id=service.create_authenticated(*actor,job->kind,job->subject,job->reason,expiry,now).id;
+                                }else{
+                                    const auto record=bans::Repository(connection).find(job->target);
+                                    if(!record){job->succeeded=false;job->state.store(LiveState::complete);continue;}
+                                    job->record_id=service.revoke_authenticated(*actor,*record,now).id;
+                                }
+                                job->succeeded=true;job->state.store(LiveState::complete);
+                            }catch(const bans::Error& error){
+                                if(error.kind()==bans::ErrorKind::forbidden||error.kind()==bans::ErrorKind::invalid_input||
+                                    error.kind()==bans::ErrorKind::stale||error.kind()==bans::ErrorKind::not_found){
+                                    job->succeeded=false;job->state.store(LiveState::complete);
+                                }else{logger.warning("Moderation storage unavailable");job->state.store(LiveState::failed);}
+                            }catch(...){
+                                logger.warning("Moderation result not confirmed; inspect audit");
+                                job->state.store(LiveState::failed);
+                            }
+                        }
+                        if(stop.stop_requested()){break;}
+                        if(!work){std::this_thread::sleep_for(std::chrono::milliseconds(50));}
+                    }
+                });
+            }
             std::jthread signal_thread([&](std::stop_token stop) {
                 try {
                     if (const auto signal = signals.wait(stop)) {
@@ -291,6 +361,8 @@ int main(int argc, char* argv[]) {
             });
 
             server.run();
+            moderation_thread.request_stop();
+            if(moderation_thread.joinable()){moderation_thread.join();}
             ban_thread.request_stop();
             if(ban_thread.joinable()){ban_thread.join();}
             signal_thread.request_stop();

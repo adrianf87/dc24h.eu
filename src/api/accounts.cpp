@@ -2,6 +2,7 @@
 #include "dc24h/api/http.hpp"
 #include "dc24h/admin/access.hpp"
 #include "dc24h/admin/core.hpp"
+#include "dc24h/audit/repository.hpp"
 #include "dc24h/accounts/password_security.hpp"
 #include "dc24h/accounts/registration.hpp"
 #include "../accounts/registration_internal.hpp"
@@ -778,8 +779,12 @@ AccountHandler stage4_kick_handler(database::Options options,std::string instanc
             if(current.account.id!=actor.account.id||current.account.revision!=actor.account.revision||current.role!=actor.role){
                 throw HttpError{401,"unauthorized"};
             }
+            audit::Repository audit(connection);
+            const auto event=audit.begin_kick(current.account.id,target,bans::Directory::now());
             const auto result=kick({*id,current.role},target,fields.get("reason"));
             if(!result){throw HttpError{503,"outcome_unknown"};}
+            try{audit.finish_kick(event,current.account.id,*result==admin::KickError::none);}
+            catch(...){throw HttpError{503,"outcome_unknown"};}
             switch(*result){
                 case admin::KickError::none:return response(200,"{\"kicked\":true}");
                 case admin::KickError::forbidden:throw HttpError{403,"forbidden"};

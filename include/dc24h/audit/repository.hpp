@@ -46,6 +46,9 @@ public:
     // result intentionally retains the 'started' row for manual recovery.
     [[nodiscard]] std::uint64_t begin_service(std::string_view action, std::uint64_t actor, std::int64_t occurred_at);
     void finish_service(std::uint64_t event_id, std::uint64_t actor, bool succeeded);
+    // Durable intent before changing a live lifetime; unresolved intents remain started.
+    [[nodiscard]] std::uint64_t begin_kick(std::uint64_t actor,std::uint64_t target,std::int64_t occurred_at);
+    void finish_kick(std::uint64_t event_id,std::uint64_t actor,bool succeeded);
     [[nodiscard]] std::vector<Event> list(std::uint64_t after);
 private:
     database::Connection& connection_;

@@ -44,7 +44,7 @@ class StageFourReleaseGate(unittest.TestCase):
             self.assertIn(required, workflow)
 
     def test_private_read_only_boundary_and_schema_unchanged(self):
-        self.assertEqual(len(list((ROOT / "database/migrations").glob("*.sql"))), 11)
+        self.assertEqual(len(list((ROOT / "database/migrations").glob("*.sql"))), 12)
         gateway = source("webadmin/server/remote-main.ts")
         self.assertIn('app.listen(port, "127.0.0.1"', gateway)
         self.assertIn("Public remote gateway is disabled", gateway)

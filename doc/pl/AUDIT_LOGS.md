@@ -15,3 +15,5 @@ Kody działań to `accounts.create`, `accounts.activate`, `accounts.disable`, `a
 WebAdmin pokazuje historię pod `#audit` po angielsku i po polsku. Strona jest tylko do odczytu. Hasło pozostaje w pamięci tylko na czas żądania następnej strony, pole jest czyszczone po wysłaniu, a wartość nie trafia do pamięci przeglądarki. Zatrzymaj serwujące huby przed zapisem konserwacji, a potem uruchom je ponownie. Samo przeglądanie historii nie wymaga tego restartu.
 
 Kick i wyciszenie na żywo pozostają licznikami sesji. Zapis konfiguracji i administracja działającego huba pozostają w planach.
+
+**RC.1 Build 22:** migracja 0012 rozszerza audyt o `users.kick` (cel `session`, stan started/succeeded/failed). Zobacz [moderację na żywo](LIVE_BANS.md).

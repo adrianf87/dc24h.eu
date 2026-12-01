@@ -24,3 +24,5 @@ Migration v7 widens the stored account-role CHECK to six persistent roles. Guest
 alpha-0.8.5 adds explicit v8 `0008_bans.sql` for account/CID/exact-IP blocks. Earlier SQL files 1–7 are unchanged. See [Ban Core](../../doc/us/BAN_CORE.md) ([PL](../../doc/pl/BAN_CORE.md)).
 
 alpha-0.8.9 adds explicit v9 `0009_audit_events.sql` for successful maintenance history. Earlier SQL files 1–8 are unchanged. See [Audit Logs](../../doc/us/AUDIT_LOGS.md) ([PL](../../doc/pl/AUDIT_LOGS.md)).
+
+RC.1 Build 22 adds v12 `0012_live_kick_audit.sql` for durable kick intents and outcomes; SQL files 1–11 remain immutable. See [live moderation](../../doc/us/LIVE_BANS.md).

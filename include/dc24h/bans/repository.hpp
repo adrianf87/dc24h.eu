@@ -19,8 +19,15 @@ public:
     [[nodiscard]] Record create(const accounts::StoredAccount& actor,std::string_view proof,Kind kind,
         std::string_view subject,std::string_view reason,std::optional<Timestamp> expires,Timestamp now);
     [[nodiscard]] Record revoke(const accounts::StoredAccount& actor,std::string_view proof,const Record& expected,Timestamp now);
+    // Only the trusted ADC worker may call these after a successful PAS on a
+    // real session. Recheck the active account and ADC credential under lock.
+    [[nodiscard]] Record create_authenticated(const accounts::StoredAccount& actor,Kind kind,
+        std::string_view subject,std::string_view reason,std::optional<Timestamp> expires,Timestamp now);
+    [[nodiscard]] Record revoke_authenticated(const accounts::StoredAccount& actor,const Record& expected,Timestamp now);
 private:
-    [[nodiscard]] Record perform(const accounts::StoredAccount& actor,std::string_view proof,Record candidate,bool revoke,Timestamp now);
+    [[nodiscard]] Record create_impl(const accounts::StoredAccount& actor,std::optional<std::string_view> proof,Kind kind,
+        std::string_view subject,std::string_view reason,std::optional<Timestamp> expires,Timestamp now);
+    [[nodiscard]] Record perform(const accounts::StoredAccount& actor,std::optional<std::string_view> proof,Record candidate,bool revoke,Timestamp now);
     database::Connection& connection_;
 };
 }

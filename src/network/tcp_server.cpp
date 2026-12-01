@@ -413,6 +413,7 @@ void TcpServer::run() {
     login_limits.authentication_limits=options_.authentication_limits;
     auto current_bans=std::atomic_load(&pending_bans_);
     login_limits.roles=options_.roles;login_limits.bans=current_bans;
+    login_limits.moderation=options_.moderation;
     adc::LoginHub login(login_limits);
     auto publish_users = [&]() noexcept {
         const auto value = login.sessions().statistics();
@@ -563,6 +564,7 @@ void TcpServer::run() {
         listeners_ready_.store(true);
     }
     while (!stop_.load()) {
+        login.poll_moderation();
         std::shared_ptr<KickJob> job;
         {
             std::lock_guard lock(kick_mu_);

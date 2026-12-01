@@ -36,7 +36,7 @@ class StageOneGate(unittest.TestCase):
                          "Offline MFA maintenance refused"):
             self.assertIn(expected, tool)
         self.assertNotIn("child_process", read("webadmin/server/remote-gateway.ts"))
-        self.assertEqual(len(list((ROOT / "database/migrations").glob("*.sql"))), 11)
+        self.assertEqual(len(list((ROOT / "database/migrations").glob("*.sql"))), 12)
 
     def test_audit_is_durable_private_and_authentication_fails_closed(self):
         store = read("webadmin/server/remote-audit-store.ts")

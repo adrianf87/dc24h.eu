@@ -1,6 +1,7 @@
 #pragma once
 #include "dc24h/bans/bans.hpp"
 #include "dc24h/admin/kick.hpp"
+#include "dc24h/admin/live_moderation.hpp"
 #include "dc24h/admin/mute.hpp"
 
 #include "dc24h/security/limits.hpp"
@@ -72,6 +73,7 @@ struct Options {
     search::SecuritySettings search{};
     transfers::SecuritySettings transfers{};
     std::shared_ptr<const adc::AuthenticationSource> authentication{};
+    std::shared_ptr<admin::LiveModeration> moderation{};
 };
 
 struct Statistics {

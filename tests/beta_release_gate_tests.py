@@ -52,7 +52,7 @@ class BetaReleaseGate(unittest.TestCase):
         public = source("config/apache2-webadmin-https.conf.example")
         self.assertNotIn("/remote/v1/", public)
         self.assertNotIn("ProxyPass /remote", public)
-        self.assertEqual(len(list((ROOT / "database/migrations").glob("*.sql"))), 11)
+        self.assertEqual(len(list((ROOT / "database/migrations").glob("*.sql"))), 12)
 
     def test_mfa_and_fixed_audit_security_controls_remain(self):
         mfa = source("webadmin/server/remote-mfa.ts")

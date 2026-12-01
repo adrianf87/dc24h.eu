@@ -76,6 +76,13 @@
       "files": [
         "0011_hub_service_audit.sql"
       ]
+    },
+    {
+      "version": 12,
+      "name": "live_kick_audit",
+      "files": [
+        "0012_live_kick_audit.sql"
+      ]
     }
   ]
 }

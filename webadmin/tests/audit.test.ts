@@ -12,6 +12,12 @@ test("audit pages keep fixed facts and drop secret fields",()=>{
  assert.deepEqual(parseAuditEvent({...config,configuration:"secret"}),config);
  assert.deepEqual(parseAuditEvent({...config,action:"configuration.restore",outcome:"failed"}),
   {...config,action:"configuration.restore",outcome:"failed"});
+ const kick={...event,id:"19",action:"users.kick",target_kind:"session",outcome:"started"};
+ assert.deepEqual(parseAuditEvent(kick),kick);
+ assert.deepEqual(parseAuditEvent({...kick,outcome:"succeeded"}),{...kick,outcome:"succeeded"});
+ assert.deepEqual(parseAuditEvent({...kick,outcome:"failed"}),{...kick,outcome:"failed"});
+ assert.throws(()=>parseAuditEvent({...kick,target_kind:"account"}));
+ assert.throws(()=>parseAuditEvent({...kick,action:"accounts.create"}));
  const service={id:"18",occurred_at:12,action:"hub.restart",actor_id:"2",target_kind:"service",target_id:"1",outcome:"started"};
  assert.deepEqual(parseAuditEvent({...service,token:"hidden"}),service);
  assert.deepEqual(parseAuditEvent({...service,action:"hub.stop",outcome:"failed"}),{...service,action:"hub.stop",outcome:"failed"});

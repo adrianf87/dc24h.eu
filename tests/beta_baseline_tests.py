@@ -365,7 +365,7 @@ def main():
     check(ROOT / "webadmin/server/remote-private-path.ts", ("O_NOFOLLOW", "openPrivateLeaf"), errors)
     check(ROOT / "webadmin/src/remote/RemoteApp.tsx", ("s.mfa === true", 'name="otp"'), errors)
     check(ROOT / "tests/database_migrations_tests.cpp", (
-        "require(migration_catalog().size() == 11 && entries[0].info.version == 1 && entries[1].info.version == 2);",
+        "require(migration_catalog().size() == 12 && entries[0].info.version == 1 && entries[1].info.version == 2);",
         'require(entries[8].info.version == 9 && entries[8].info.name == "audit_events");',
         'require(entries[9].info.version == 10 && entries[9].info.name == "configuration_audit");',
         'require(entries[10].info.version == 11 && entries[10].info.name == "hub_service_audit");',

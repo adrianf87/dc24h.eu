@@ -136,6 +136,34 @@ void verified_actor() {
     require(notice.find("ISTA 230 web\\skick")!=std::string::npos);
     require(notice.ends_with("IQUI "+reg+" TL0 MSweb\\skick\n"));
 }
+void queued_moderation() {
+    auto settings=limits();
+    settings.moderation=std::make_shared<admin::LiveModeration>();
+    LoginHub hub(settings);
+    const auto actor=login(hub,5,5),guest=login(hub,8,88);
+    clear(hub,{5,8});
+    hub.receive(8,parse("BMSG "+guest+" +ban\\sRole5"));
+    require(drain(hub,8).find("Ban\\sdenied")!=std::string::npos);
+    hub.receive(5,parse("BMSG "+actor+" +tempban\\sGuest88\\s60\\sReason"));
+    require(drain(hub,5).find("Moderation\\squeued")!=std::string::npos);
+    const auto jobs=settings.moderation->snapshot();
+    const auto job=jobs[0];
+    require(job&&job->action==admin::LiveAction::ban&&job->actor_account==5&&job->duration==60&&job->kind==bans::Kind::cid&&job->subject==cid(88));
+    job->record_id=42;job->succeeded=true;job->state.store(admin::LiveState::complete);
+    hub.poll_moderation();require(drain(hub,5).find("Ban\\ssaved;\\sID\\s42")!=std::string::npos);
+    hub.receive(5,parse("BMSG "+actor+" +unban\\s42"));
+    const auto revoke=settings.moderation->snapshot()[0];
+    require(revoke&&revoke->action==admin::LiveAction::unban&&revoke->target==42);
+    revoke->succeeded=true;revoke->record_id=42;revoke->state.store(admin::LiveState::complete);
+    hub.poll_moderation();clear(hub,{5,8});
+    hub.receive(5,parse("BMSG "+actor+" +kick\\sGuest88\\sReason"));
+    const auto kick=settings.moderation->snapshot()[0];
+    require(kick&&kick->action==admin::LiveAction::kick&&hub.ready(8));
+    kick->record_id=43;kick->state.store(admin::LiveState::prepared);
+    hub.poll_moderation();require(hub.closing(8)&&kick->succeeded&&kick->state.load()==admin::LiveState::finish);
+    kick->state.store(admin::LiveState::complete);
+    hub.poll_moderation();require(drain(hub,5).find("audit\\ssaved")!=std::string::npos);
+}
 void source_and_flood() {
     auto settings=limits();settings.anti_flood=chat::FloodLimits{1,1,16384,16384};
     LoginHub hub(settings);const auto mod=login(hub,2,2);const auto guest=login(hub,8,88);clear(hub,{2,8});
@@ -184,5 +212,5 @@ void queue_cap_and_chat_disabled() {
 }
 
 }
-int main(){try{hierarchy_and_command();verified_actor();source_and_flood();pinned_output_and_failures();queue_cap_and_chat_disabled();std::cout<<"Live kick hierarchy, private commands and queue safety passed\n";}
+int main(){try{hierarchy_and_command();verified_actor();queued_moderation();source_and_flood();pinned_output_and_failures();queue_cap_and_chat_disabled();std::cout<<"Live kick hierarchy, private commands and queue safety passed\n";}
 catch(const std::exception& e){fail_after=-1;std::cerr<<e.what()<<'\n';return 1;}}
