@@ -499,7 +499,7 @@ async function main() {
       });
       phase = "Owner bootstrap";
       const webName = config.ADMIN_USERNAME;
-      const hubName = config.fromInstaller ? config.HUB_OWNER_USERNAME : undefined;
+      const hubName = config.sharedOwner ? webName : config.fromInstaller ? config.HUB_OWNER_USERNAME : undefined;
       let owner = "PRESERVED";
       if (!config.keepOwners) {
         const existing = await db.query("SELECT a.role, a.name, e.initial_owner, e.email, e.verified_at, " +
@@ -560,7 +560,8 @@ async function main() {
             if (!compatible) throw Error("Existing Owner requires an audited operator migration");
           } else {
             const adcKey = join(hubState, "adc.key");
-            if (!config.HUB_OWNER_PASSWORD || !existingSecret(adcKey, auth.uid)) throw Error("Hub ADC key is missing");
+            const password = config.sharedOwner ? config.ADMIN_INITIAL_PASSWORD : config.HUB_OWNER_PASSWORD;
+            if (!password || !existingSecret(adcKey, auth.uid)) throw Error("Hub ADC key is missing");
             const hubScratch = mkdtempSync("/run/dc24h-stage4-init-hub-");
             try {
               chownSync(hubScratch, auth.uid, auth.gid);
@@ -569,7 +570,7 @@ async function main() {
               const ownerPassword = join(hubScratch, "owner.password");
               publish(sqlPassword, pass, auth.uid, auth.gid);
               publish(join(hubScratch, "native.ini"), nativeConfig(endpoint, name, migrator, sqlPassword), auth.uid, auth.gid);
-              publish(ownerPassword, config.HUB_OWNER_PASSWORD, auth.uid, auth.gid);
+              publish(ownerPassword, password, auth.uid, auth.gid);
               command(binary("dc24h-owner"), ["--config", join(hubScratch, "native.ini"),
                 "--hub-enroll-owner", hubName,
                 ...(sessionCid ? ["--session-cid"] : ["--nickname", hubName, "--cid", config.OWNER_ADC_CID]),

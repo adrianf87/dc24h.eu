@@ -91,19 +91,37 @@ class WebInstallerTests(unittest.TestCase):
 
     def test_fresh_install_has_one_owner_for_both_interfaces(self):
         form = form_settings(installer, self.web, None, self.releases, self.values)
-        self.assertTrue(form.shared_owner)
         self.assertEqual(form.web_owner, self.values["web_owner"])
-        self.assertEqual(form.hub_owner, form.web_owner)
-        self.assertEqual(form.hub_password, form.web_password)
-        self.assertEqual(form.owner_cid, "")
+        self.assertIsNone(form.previous_hub_owner)
+        self.assertEqual(form.owner_password, self.values["web_password"])
         self.assertEqual(form.hub_domain, form.web_domain)
-        self.assertNotIn(form.web_password, repr(form))
+        self.assertNotIn(form.owner_password, repr(form))
         values = {**self.values, "domain_mode": "split", "web_domain": "new-panel.example.test",
                   "hub_domain": "hub.example.test"}
         form = form_settings(installer, self.web, None, self.releases, values)
-        self.assertTrue(form.shared_owner)
         self.assertEqual(form.web_domain, "new-panel.example.test")
         self.assertEqual(form.hub_domain, "hub.example.test")
+
+    def test_fresh_bootstrap_provisions_the_same_owner_for_hub_and_webadmin(self):
+        form = form_settings(installer, self.web, None, self.releases, self.values)
+        db = form.target
+        record = {"id": "a" * 64, "web_password": "b" * 64}
+        web = installer.Endpoint(self.web.domain, self.web.bind, self.web.bind, self.web.port, "", "")
+        credentials = {"webadmin_owner": form.owner_password, "hub_db": db.password,
+                       "smtp": form.smtp_password, "root": db.password}
+        with patch.object(installer, "run") as run:
+            installer.bootstrap(record, web, db.name, db.user, db.user, db.host, db.port, db.socket or "",
+                                form.web_owner, form.owner_email, form.previous_hub_owner, credentials, form.smtp,
+                                web_scheme=self.web.scheme, existing_database_account=True)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args, ("/usr/local/sbin/dc24h-stage4-init", "--stdin"))
+        fields = dict(line.split("=", 1) for line in run.call_args.kwargs["input"].decode().splitlines())
+        self.assertEqual(fields["HUB_OWNER_SHARED"], "true")
+        self.assertEqual(fields["KEEP_OWNERS"], "false")
+        self.assertEqual(fields["ADMIN_USERNAME"], self.values["web_owner"])
+        self.assertEqual(fields["HUB_OWNER_USERNAME"], fields["ADMIN_USERNAME"])
+        self.assertEqual(fields["HUB_OWNER_PASSWORD"], fields["ADMIN_INITIAL_PASSWORD"])
+        self.assertEqual(fields["OWNER_ADC_CID"], "")
 
     def test_second_owner_fields_cannot_bypass_shared_account(self):
         for fields in ({"shared_owner": "no"}, {"hub_owner": "OtherOwner"},
@@ -135,9 +153,8 @@ class WebInstallerTests(unittest.TestCase):
                              {**shared, "database_mode": "same", "db_name": "previous_hub"})
         self.assertIs(same.target, same.source)
         self.assertEqual(same.web_owner, "PreviousPanel")
-        self.assertEqual(same.hub_owner, "PreviousOwner")
-        self.assertFalse(same.shared_owner)
-        self.assertFalse(same.web_password)
+        self.assertEqual(same.previous_hub_owner, "PreviousOwner")
+        self.assertFalse(same.owner_password)
         self.assertEqual(same.web_domain, "old-panel.example.test")
         self.assertEqual(same.hub_domain, "old-hub.example.test")
         separate = {**shared, "old_db_name": "previous_hub", "old_db_host": "old-db.example.test",
@@ -145,12 +162,10 @@ class WebInstallerTests(unittest.TestCase):
         copied = form_settings(installer, self.web, old, self.releases, {**separate, "database_mode": "copy"})
         fresh = form_settings(installer, self.web, old, self.releases, {**separate, "database_mode": "fresh"})
         self.assertTrue(copied.preserve_accounts)
-        self.assertEqual(copied.hub_owner, "PreviousOwner")
-        self.assertFalse(copied.shared_owner)
+        self.assertEqual(copied.previous_hub_owner, "PreviousOwner")
         self.assertFalse(fresh.preserve_accounts)
-        self.assertTrue(fresh.shared_owner)
-        self.assertEqual(fresh.hub_owner, fresh.web_owner)
-        self.assertEqual(fresh.hub_password, fresh.web_password)
+        self.assertIsNone(fresh.previous_hub_owner)
+        self.assertEqual(fresh.owner_password, self.values["web_password"])
         self.assertNotEqual(fresh.target.name, fresh.source.name)
         self.assertEqual(fresh.web_owner, self.values["web_owner"])
         with self.assertRaisesRegex(UpgradeError, "release"):

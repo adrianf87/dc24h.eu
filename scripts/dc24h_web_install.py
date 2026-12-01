@@ -64,12 +64,9 @@ class SetupForm:
     web_certificate_directory: str
     hub_certificate_directory: str
     web_owner: str
-    hub_owner: str
+    previous_hub_owner: Optional[str]
     owner_email: str
-    owner_cid: str
-    shared_owner: bool
-    web_password: str = field(repr=False)
-    hub_password: str = field(repr=False)
+    owner_password: str = field(repr=False)
     smtp_password: str = field(repr=False)
     smtp: dict
 
@@ -151,23 +148,17 @@ def form_settings(i, web, installed, releases, values):
     if action == "upgrade" and database_mode != "fresh":
         web_owner, hub_owner = (installed["plan"][key] for key in ("webadmin_owner", "hub_owner"))
         return SetupForm(action, database_mode, release, target, source, web_domain, hub_domain,
-                         web_certificate_directory, hub_certificate_directory, web_owner, hub_owner, "", "",
-                         web_owner == hub_owner, "", "", "", {})
+                         web_certificate_directory, hub_certificate_directory, web_owner, hub_owner, "", "", "", {})
 
-    # Every newly provisioned Owner is a single account used by both interfaces.
-    # Preserve pre-existing independent accounts only in data-preserving upgrades.
     recovery.require(not any(key in values for key in ("shared_owner", "hub_owner", "hub_password", "owner_cid")),
                      "Użyj aktualnego formularza z jednym kontem Ownera")
-    web_owner = hub_owner = account("web_owner")
-    web_password = hub_password = password("web_password", 15, "Ownera")
-    shared_owner = True
+    web_owner = account("web_owner")
+    owner_password = password("web_password", 15, "Ownera")
     owner_email = values.get("owner_email", "").lower()
     mail_from = values.get("smtp_from", "").strip() or owner_email
     for address in (owner_email, mail_from):
         recovery.require(len(address) <= 254 and ".." not in address and i.MAILBOX.fullmatch(address),
                          "Wpisz poprawny adres e-mail")
-    # The shared Owner uses the client's verified CID only in the live hub session.
-    cid = ""
     smtp_password = password("smtp_password", 12, "SMTP")
     smtp_host = values.get("smtp_host", "")
     smtp_user = values.get("smtp_user", "")
@@ -175,13 +166,13 @@ def form_settings(i, web, installed, releases, values):
     smtp_starttls = pick("smtp_starttls", {"true", "false"})
     recovery.require(HOST.fullmatch(smtp_host) and i.port(smtp_port) and
                      re.fullmatch(r"[a-zA-Z0-9@._+%-]{1,254}", smtp_user), "Sprawdź dane serwera SMTP")
-    distinct = [web_password, smtp_password, target.password]
+    distinct = [owner_password, smtp_password, target.password]
     recovery.require(len(set(distinct)) == len(distinct), "Użyj różnych haseł dla Ownera, SMTP i MariaDB")
     smtp = {"SMTP_HOST": smtp_host, "SMTP_USERNAME": smtp_user, "SMTP_FROM": mail_from,
             "SMTP_PORT": smtp_port, "SMTP_STARTTLS": smtp_starttls}
     return SetupForm(action, database_mode, release, target, source, web_domain, hub_domain,
-                     web_certificate_directory, hub_certificate_directory, web_owner, hub_owner, owner_email, cid,
-                     shared_owner, web_password, hub_password, smtp_password, smtp)
+                     web_certificate_directory, hub_certificate_directory, web_owner, None,
+                     owner_email, owner_password, smtp_password, smtp)
 
 
 def check_packages(i):
@@ -423,7 +414,8 @@ def plan_for(web, hub, certificate, scheme, form):
     return {
         "webadmin": {**asdict(web), "scheme": scheme},
         "hub": {**asdict(hub), "public_trust": certificate.public_trust},
-        "webadmin_owner": form.web_owner, "hub_owner": form.hub_owner,
+        "webadmin_owner": form.web_owner,
+        "hub_owner": form.previous_hub_owner if form.preserve_accounts else form.web_owner,
         "database": database.name, "hub_user": database.user,
         "db_host": database.host, "db_port": database.port, "socket": database.socket or "",
     }
@@ -636,13 +628,12 @@ def deploy(i, server, web, form, release, installed, temporary):
         if not db_changed and form.database_mode != "same":
             target.require_empty()
         db_changed = True
-        credentials = {"webadmin_owner": form.web_password, "hub_owner": form.hub_password,
+        credentials = {"webadmin_owner": form.owner_password,
                        "hub_db": form.target.password, "smtp": form.smtp_password, "root": form.target.password}
         db = form.target
         i.bootstrap(record, web_endpoint, db.name, db.user, db.user, db.host, db.port, db.socket or "",
-                    form.web_owner, form.owner_email, form.hub_owner, credentials, form.smtp, form.owner_cid,
-                    web_scheme=web.scheme, existing_database_account=True,
-                    shared_owner=form.shared_owner, keep_owners=form.preserve_accounts)
+                    form.web_owner, form.owner_email, form.previous_hub_owner, credentials, form.smtp,
+                    web_scheme=web.scheme, existing_database_account=True, keep_owners=form.preserve_accounts)
         i.install_hub(hub, db.name, db.user, db.host, db.port, db.socket or "",
                       trusted_certificate=certificate.public_trust, source=release.source, replace=True)
         i.record_inventory(record, db.host, db.port, db.socket or "", db.name, db.user, db.password,
