@@ -553,9 +553,16 @@ def installation_record(plan, reset_install=False, *, persist=True):
 
 def bootstrap(record, web, database, hub_user, root_user, db_host, db_port, db_socket, webadmin_owner, admin_email,
               hub_owner, credentials, smtp, hub_owner_cid="", update_hub_db_password=False, *,
-              web_scheme="https", existing_database_account=False, shared_owner=False, keep_owners=False):
+              web_scheme="https", existing_database_account=False, keep_owners=False):
     template = (SOURCE / "config/stage4-webadmin-bootstrap.env.example").read_text(encoding="utf-8")
     fields = dict(line.split("=", 1) for line in template.splitlines() if line and not line.startswith("#"))
+    if existing_database_account:
+        if not keep_owners:
+            hub_owner = webadmin_owner
+        hub_owner_password = "" if keep_owners else credentials["webadmin_owner"]
+        hub_owner_cid = ""
+    else:
+        hub_owner_password = credentials["hub_owner"]
     fields.update(
         STAGE4_ENVIRONMENT="production", MARIADB_DATABASE=database, MARIADB_APPROVED_DATABASE=database,
         MARIADB_HOST=db_host, MARIADB_PORT=db_port, MARIADB_SOCKET=db_socket,
@@ -564,17 +571,19 @@ def bootstrap(record, web, database, hub_user, root_user, db_host, db_port, db_s
         MARIADB_HUB_USERNAME=hub_user, MARIADB_HUB_PASSWORD=credentials["hub_db"],
         MARIADB_HUB_UPDATE_PASSWORD="true" if update_hub_db_password else "false",
         ADMIN_USERNAME=webadmin_owner, ADMIN_EMAIL=admin_email, ADMIN_INITIAL_PASSWORD=credentials["webadmin_owner"],
-        HUB_OWNER_USERNAME=hub_owner, HUB_OWNER_PASSWORD=credentials["hub_owner"],
+        HUB_OWNER_USERNAME=hub_owner, HUB_OWNER_PASSWORD=hub_owner_password,
         SMTP_PASSWORD=credentials["smtp"],
         WEBADMIN_HOST=web.domain, WEBADMIN_PUBLIC_PORT=web.port, WEBADMIN_BIND_IPV4=web.bind_ipv4,
         INSTALLATION_ID=record["id"], OWNER_ADC_CID=hub_owner_cid, **smtp,
     )
     if existing_database_account:
+        # A selected older release can still expect the two Owner aliases.
         fields.update(
             MARIADB_EXISTING_USER="true", MARIADB_APP_USERNAME=hub_user, MARIADB_APP_PASSWORD=credentials["hub_db"],
             MARIADB_ROOT_USERNAME=hub_user, MARIADB_ROOT_PASSWORD=credentials["hub_db"],
             WEBADMIN_HTTPS="true" if web_scheme == "https" else "false",
-            HUB_OWNER_SHARED="true" if shared_owner else "false", KEEP_OWNERS="true" if keep_owners else "false",
+            HUB_OWNER_SHARED="true" if webadmin_owner == hub_owner else "false",
+            KEEP_OWNERS="true" if keep_owners else "false",
         )
     run("/usr/local/sbin/dc24h-stage4-init", "--stdin",
         input="".join(f"{field}={value}\n" for field, value in fields.items()).encode("utf-8"))

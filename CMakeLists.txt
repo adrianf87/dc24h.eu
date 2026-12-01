@@ -38,8 +38,8 @@ else()
 endif()
 
 # The VERSION tuple above is the package number; operators see the RC build identity.
-set(DC24H_VERSION "0.9.20-rc.1+build.24")
-set(DC24H_RELEASE_NAME "RC.1 Build 24")
+set(DC24H_VERSION "0.9.20-rc.1+build.25")
+set(DC24H_RELEASE_NAME "RC.1 Build 25")
 configure_file(cmake/version.hpp.in generated/dc24h/version.hpp @ONLY)
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)

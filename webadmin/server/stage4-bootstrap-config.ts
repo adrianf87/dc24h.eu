@@ -88,12 +88,15 @@ export function loadBootstrap(path: string | undefined) {
   for (const [key, expected] of Object.entries(fixed))
     requireField(key as Key, values[key as Key] === expected);
   const externalDatabase = values.MARIADB_EXISTING_USER === "true";
-  const sharedOwner = values.HUB_OWNER_SHARED === "true";
   const keepOwners = values.KEEP_OWNERS === "true";
+  // The web installer provisions a shared Owner when setting up an empty database.
+  const sharedOwner = externalDatabase && !keepOwners;
   for (const flag of ["MARIADB_EXISTING_USER", "HUB_OWNER_SHARED", "KEEP_OWNERS"] as const) {
     if (values[flag] !== undefined)
       requireField(flag, externalDatabase && /^(true|false)$/.test(values[flag]));
   }
+  if (sharedOwner && values.HUB_OWNER_SHARED === "false")
+    throw Error("Invalid bootstrap field HUB_OWNER_SHARED");
   const allowHttp = externalDatabase && values.WEBADMIN_HTTPS === "false";
   requireField("WEBADMIN_HTTPS", values.WEBADMIN_HTTPS === "true" || allowHttp);
   // WebAdmin Owner login chosen by the server administrator (same rule as the WebAdmin login form).
@@ -158,13 +161,14 @@ export function loadBootstrap(path: string | undefined) {
   }
   if (fromInstaller) {
     const hubLogin = values.HUB_OWNER_USERNAME ?? "";
+    const sameLogin = sharedOwner || values.HUB_OWNER_SHARED === "true";
     requireField("HUB_OWNER_USERNAME", loginName.test(hubLogin) &&
       hubLogin.toLowerCase() !== "guest" &&
-      (sharedOwner ? hubLogin === values.ADMIN_USERNAME :
+      (sameLogin ? hubLogin === values.ADMIN_USERNAME :
         hubLogin.toLowerCase() !== values.ADMIN_USERNAME.toLowerCase()));
     requireField("HUB_OWNER_PASSWORD", (keepOwners && values.HUB_OWNER_PASSWORD === "") ||
       (passwordOK(values.HUB_OWNER_PASSWORD ?? "", 15) &&
-       (!sharedOwner || values.HUB_OWNER_PASSWORD === values.ADMIN_INITIAL_PASSWORD)));
+       (!sameLogin || values.HUB_OWNER_PASSWORD === values.ADMIN_INITIAL_PASSWORD)));
     const cid = values.OWNER_ADC_CID ?? "";
     if (cid && !/^[A-Z2-7]{38}[AIQY]$/.test(cid)) throw Error("Invalid bootstrap field OWNER_ADC_CID");
   }

@@ -1,5 +1,12 @@
 # Changelog
 
+## dc24h.eu RC.1 Build 25 — 2026-12-01 (source candidate; no production activation)
+
+- Advance hub, WebAdmin and database release metadata to `0.9.20-rc.1+build.25`; retain native migration 12 and WebAdmin migration 6 without changing applied SQL.
+- Extend the browser upgrade manifest to accept Builds 20–25, subject to existing inventory and schema checks.
+- Open investigation: after a data-preserving Build 23 → 24 upgrade, a DC++ 0.884 ADCS session reported `Authentication failed` and disconnected. The root cause and fix are not yet established. No authentication behavior is changed in this version bump.
+- Exact-head CI, login regression and upgrade qualification remain required.
+
 ## dc24h.eu RC.1 Build 24 — 2026-12-01 (source candidate; no production activation)
 
 - Advance hub, WebAdmin and database release inventory to `0.9.20-rc.1+build.24`; retain native migration 12 and WebAdmin migration 6 without changing applied SQL.

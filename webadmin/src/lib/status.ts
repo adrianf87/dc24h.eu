@@ -13,8 +13,8 @@ import { parseConfiguration } from "./configuration.ts";
 import type { StartupConfiguration } from "./configuration.ts";
 const PRODUCT_ID = "dc24h";
 const STATUS_API_VERSION = "v1";
-export const WEBADMIN_VERSION = "0.9.20-rc.1+build.24";
-export const WEBADMIN_RELEASE_NAME = "RC.1 Build 24";
+export const WEBADMIN_VERSION = "0.9.20-rc.1+build.25";
+export const WEBADMIN_RELEASE_NAME = "RC.1 Build 25";
 export interface HubSnapshot {
   api_version: typeof STATUS_API_VERSION;
   server: {
