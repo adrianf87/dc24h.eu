@@ -1,5 +1,7 @@
 # Temporary Bans — alpha-0.8.6
 
+**Kandydat RC.1 Build 22:** bany IP obsługują również podsieci IPv4/IPv6 CIDR. Hub odświeża zatwierdzony katalog blokad przez oddzielny wątek SQL tylko do odczytu (standardowy odstęp dwóch sekund plus opóźnienie SQL/reaktora); reaktor zamyka pasujące sesje aktywne i oczekujące. Przy awarii SQL pozostaje ostatnia kompletna polityka, a awaria trafia do logu. API serwisowe nadal ostrożnie zwraca `restart_required: true`, ponieważ nie potwierdza wczytania konkretnego zapisu przez działający hub. Poniższe opisy migawki startowej mają charakter historyczny. Zobacz [bany na żywo](LIVE_BANS.md).
+
 Etap rozwija [Ban Core](BAN_CORE.md): termin bezwzględny i sprawdzanie wygaśnięcia
 przy wejściu działały już w alpha-0.8.5. Dodaje czas trwania, wspólne funkcje stanu,
 filtrowanie historii i odliczanie WebAdmin oparte na czasie serwera.

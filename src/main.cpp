@@ -171,6 +171,7 @@ int main(int argc, char* argv[]) {
                 tls_reload.certificate_chain = parsed.settings.network.tls_certificate;
                 tls_reload.private_key = parsed.settings.network.tls_private_key;
             }
+            auto initial_bans=parsed.settings.network.bans;
             dc24h::network::TcpServer network(logger, std::move(parsed.settings.network));
             if (!tls_reload.hostname.empty()) { tls_reload.apply = [&network] { return network.reload_tls(); }; }
             dc24h::core::Server server(logger, &network);
@@ -230,7 +231,7 @@ int main(int argc, char* argv[]) {
                         stats.sessions_created, stats.sessions_completed,
                         stats.login_samples, stats.login_last_ms, stats.login_max_ms,
                         stats.reactor_samples, stats.reactor_last_ms, stats.reactor_max_ms,
-                        network.listeners_ready()};
+                        network.listeners_ready(),stats.ban_refresh};
                 }, [&] { signal_error.store(true); server.request_stop(); },
                 database && stage4_private_auth
                     ? dc24h::api::public_account_access_handler(parsed.settings.database)
@@ -240,6 +241,27 @@ int main(int argc, char* argv[]) {
             }
 
 
+            // Dedicated read-only SQL worker; retain the last complete policy on failure.
+            std::jthread ban_thread;
+            if(database){
+                ban_thread=std::jthread([&, previous=std::move(initial_bans)](std::stop_token stop) mutable {
+                    bool degraded=false;
+                    while(!stop.stop_requested()){
+                        try{
+                            dc24h::database::Connection reader(parsed.settings.database);
+                            auto next=dc24h::bans::Repository(reader).load(dc24h::bans::Directory::now());
+                            if(stop.stop_requested()){break;}
+                            if(!previous||*next!=*previous){network.publish_bans(next);previous=std::move(next);}
+                            network.note_ban_refresh(true);
+                            if(degraded){logger.info("Ban policy refresh recovered");degraded=false;}
+                        }catch(...){
+                            network.note_ban_refresh(false);
+                            if(!degraded){logger.warning("Ban policy refresh unavailable; retaining last complete policy");degraded=true;}
+                        }
+                        for(unsigned i=0;i<20&&!stop.stop_requested();++i){std::this_thread::sleep_for(std::chrono::milliseconds(100));}
+                    }
+                });
+            }
             std::jthread signal_thread([&](std::stop_token stop) {
                 try {
                     if (const auto signal = signals.wait(stop)) {
@@ -255,6 +277,8 @@ int main(int argc, char* argv[]) {
             });
 
             server.run();
+            ban_thread.request_stop();
+            if(ban_thread.joinable()){ban_thread.join();}
             signal_thread.request_stop();
             signal_thread.join();
             api.reset(); // Stop/join callbacks before Core, Network and database destruction.

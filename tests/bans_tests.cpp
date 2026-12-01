@@ -24,7 +24,16 @@ void require(bool value,std::source_location line=std::source_location::current(
 template<class F> void rejects(ErrorKind expected,F&& operation){try{operation();}catch(const Error& e){require(e.kind()==expected);require(std::string_view(e.what()).find(password)==std::string_view::npos);return;}require(false);}
 void unit(){
     require(canonical_subject(Kind::ip,"::ffff:192.0.2.1")=="192.0.2.1");require(canonical_subject(Kind::ip,"2001:DB8:0:0::1")=="2001:db8::1");
-    for(const auto value:{"host.invalid","127.0.0.1/32","127.000.0.1","[::1]","fe80::1%eth0",""}){require(!canonical_subject(Kind::ip,value));}
+    for(const auto value:{"host.invalid","127.0.0.1/33","127.000.0.1","[::1]","fe80::1%eth0",""}){require(!canonical_subject(Kind::ip,value));}
+    require(canonical_subject(Kind::ip,"192.0.2.129/24")=="192.0.2.0/24");
+    require(canonical_subject(Kind::ip,"2001:DB8:ABCD::123/48")=="2001:db8:abcd::/48");
+    require(canonical_subject(Kind::ip,"192.0.2.1/32")=="192.0.2.1");
+    for(const auto value:{"192.0.2.0/024","192.0.2.0/-1","2001:db8::/129","::ffff:192.0.2.0/120","192.0.2.0/24/1"}){require(!canonical_subject(Kind::ip,value));}
+    Directory networks({{Kind::ip,"192.0.2.0/24",30},{Kind::ip,"192.0.2.128/25",40},
+        {Kind::ip,"2001:db8::/32",{}},{Kind::ip,"192.0.2.5",20}});
+    fail_allocation=true;const auto network=networks.ip("::ffff:192.0.2.200",35),v6=networks.ip("2001:db8:ffff::1",100);fail_allocation=false;
+    require(network&&network->expires_at==40&&v6&&!v6->expires_at);
+    require(networks.ip("192.0.2.5",25)->expires_at==30&&!networks.ip("192.0.3.1",10)&&!networks.ip("192.0.2.200",40));
     require(!canonical_subject(Kind::account,"01")&&!canonical_subject(Kind::account,"9223372036854775808"));
     require(!canonical_subject(Kind::cid,std::string(39,'B')));const auto cid=std::string(39,'A');require(canonical_subject(Kind::cid,cid)==cid);
     Directory directory({{Kind::account,"7",20},{Kind::account,"7",30},{Kind::cid,cid,{}},{Kind::ip,"192.0.2.1",20}});

@@ -94,6 +94,8 @@ public:
     }
     [[nodiscard]] admin::MuteStatistics mute_statistics() const noexcept { return mute_statistics_; }
     [[nodiscard]] admin::KickStatistics kick_statistics() const noexcept { return kick_statistics_; }
+    // Owner-thread only: publish a complete immutable policy and close matching lifetimes.
+    std::size_t replace_bans(std::shared_ptr<const bans::Directory> policy);
     [[nodiscard]] chat::Statistics chat_statistics() const noexcept { return chat_statistics_; }
     [[nodiscard]] transfers::Statistics transfer_statistics() const noexcept { return transfer_statistics_; }
     [[nodiscard]] bool closing(Id id) const;

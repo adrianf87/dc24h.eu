@@ -278,7 +278,7 @@ function BansPanel({ csrf }: { csrf: string }) {
           {!selected && <>
             <label>{t.bansKind}<select name="kind">{(["account", "cid", "ip"] as const).map(kind =>
               <option key={kind} value={kind}>{t[`ban_${kind}`]}</option>)}</select></label>
-            <label>{t.bansSubject}<input name="subject" required maxLength={64}/></label>
+            <label>{t.bansSubject}<input name="subject" required maxLength={64} placeholder="192.0.2.0/24 · 2001:db8::/32"/></label>
             <label>{t.bansReason}<input name="reason" required maxLength={256}/></label>
             <label>{t.bansExpiryMode}<select value={expiry} onChange={event => setExpiry(event.target.value)}>
               <option value="permanent">{t.bansPermanent}</option><option value="duration">{t.bansForDuration}</option>
@@ -362,7 +362,17 @@ function HubPanel() {
     [local("Search", "Wyszukiwanie"), <SearchStatistics snapshot={status} t={t} number={number}/>],
     [local("Transfers", "Transfery"), <TransferStatistics snapshot={status} t={t} number={number}/>],
     [local("Moderation", "Moderacja"), <><KickStatistics snapshot={status} t={t}/><MuteStatistics snapshot={status} t={t}/>
-      <ModerationRules snapshot={status} t={t}/></>],
+      <ModerationRules snapshot={status} t={t}/>{status.ban_refresh && <section className="surface operation-card">
+      <h3>{local("Live ban refresh", "Odświeżanie banów na żywo")}</h3>
+      <p>{!status.ban_refresh.enabled ? local("Disabled", "Wyłączone") : status.ban_refresh.degraded ?
+        local("SQL unavailable; last complete policy retained", "SQL niedostępny; zachowano ostatnią kompletną politykę") :
+        local("Enabled", "Włączone")}</p>
+      <dl className="data-list"><dt>{local("Successful reads", "Udane odczyty")}</dt><dd>{status.ban_refresh.reads}</dd>
+      <dt>{local("Failed reads", "Błędy odczytu")}</dt><dd>{status.ban_refresh.failures}</dd>
+      <dt>{local("Applied snapshots", "Wczytane migawki")}</dt><dd>{status.ban_refresh.applied}</dd>
+      <dt>{local("Sessions blocked by refresh", "Sesje zamknięte przez odświeżenie")}</dt><dd>{status.ban_refresh.sessions_closed}</dd>
+      <dt>{local("Last successful read", "Ostatni poprawny odczyt")}</dt><dd>{status.ban_refresh.last_success_at ? new Date(status.ban_refresh.last_success_at*1000).toLocaleString(locale) : "—"}</dd></dl>
+      </section>}</>],
     [local("Effective configuration and roles", "Efektywna konfiguracja i role"),
       <><StartupConfiguration snapshot={status} t={t} number={number}/><Roles snapshot={status} t={t}/></>],
   ] : [];

@@ -314,6 +314,11 @@ std::string status_json(const Snapshot& value) {
         mute_json+=std::to_string(value.mute.values[i]);mute_json+='"';
     }
     mute_json+='}';
+    const auto& ban=value.ban_refresh;
+    const std::string ban_json=std::string("{\"enabled\":")+(ban.enabled?"true":"false")+
+        ",\"degraded\":"+(ban.degraded?"true":"false")+",\"reads\":\""+std::to_string(ban.reads)+
+        "\",\"failures\":\""+std::to_string(ban.failures)+"\",\"applied\":\""+std::to_string(ban.applied)+
+        "\",\"sessions_closed\":\""+std::to_string(ban.sessions_closed)+"\",\"last_success_at\":"+std::to_string(ban.last_success_at)+"}";
     return "{\"api_version\":\"v1\",\"observation\":{\"schema\":1,\"observed_unix_ms\":" +
         std::to_string(observed_unix_ms) + "},\"server\":{\"product_id\":\"dc24h\",\"name\":\"dc24h.eu\",\"version\":\"" +
         std::string(dc24h::version) + "\",\"core_running\":" + (value.core_running ? "true" : "false") +
@@ -326,7 +331,7 @@ std::string status_json(const Snapshot& value) {
         ",\"received_bytes\":" + std::to_string(value.received_bytes) + ",\"sent_bytes\":" + std::to_string(value.sent_bytes) +
         ",\"peak_connections\":" + std::to_string(value.peak_connections) + "},\"users\":{\"online\":" +
         std::to_string(value.online_users) + ",\"peak_online\":" + std::to_string(value.peak_online_users) +
-        ",\"successful_logins\":" + std::to_string(value.successful_logins) + "},\"chat\":" + chat_json + ",\"kick\":"+kick_json+",\"mute\":"+mute_json+",\"search\":" + search_json(value) + ",\"transfers\":" + transfers_json(value.transfers, value.transfer_settings) + ",\"database\":{\"enabled\":" +
+        ",\"successful_logins\":" + std::to_string(value.successful_logins) + "},\"chat\":" + chat_json + ",\"kick\":"+kick_json+",\"mute\":"+mute_json+",\"ban_refresh\":"+ban_json+",\"search\":" + search_json(value) + ",\"transfers\":" + transfers_json(value.transfers, value.transfer_settings) + ",\"database\":{\"enabled\":" +
         (value.database_enabled ? "true" : "false") + "},\"dashboard\":" + dashboard_json(value) +
         (value.configuration ? ",\"configuration\":" + configuration_json(*value.configuration) : "") +
         ",\"monitoring\":" + monitoring_json(value) + "}\n";

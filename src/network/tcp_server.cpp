@@ -212,7 +212,7 @@ Endpoint parse_endpoint(std::string_view text) {
 }
 
 TcpServer::TcpServer(logging::Logger& logger, Options options)
-    : logger_(logger), options_(std::move(options)) {
+    : logger_(logger), options_(std::move(options)), pending_bans_(options_.bans) {
     if ((options_.listeners.empty() && options_.tls_listeners.empty()) ||
         options_.listeners.size() + options_.tls_listeners.size() > 16 ||
         options_.max_connections == 0 || options_.max_connections > 65535 ||
@@ -252,6 +252,17 @@ void TcpServer::request_stop() noexcept {
     while (::write(wake_fd_, &value, sizeof(value)) == -1 && errno == EINTR) {}
 }
 
+void TcpServer::note_ban_refresh(bool success) noexcept {
+    auto& counter=success?ban_reads_:ban_failures_;
+    if(counter.load()!=std::numeric_limits<std::uint64_t>::max()){counter.fetch_add(1);}
+    if(success){ban_last_success_.store(bans::Directory::now());}
+    ban_degraded_.store(!success);
+}
+
+void TcpServer::publish_bans(std::shared_ptr<const bans::Directory> policy) noexcept {
+    if(policy){std::atomic_store(&pending_bans_,std::move(policy));}
+}
+
 Statistics TcpServer::statistics() const noexcept {
     Statistics result{active_.load(), accepted_.load(), rejected_.load(), received_bytes_.load(),
             adc_frames_.load(), adc_unknown_.load(), adc_invalid_.load(), adc_keepalives_.load(),
@@ -278,6 +289,7 @@ Statistics TcpServer::statistics() const noexcept {
     for(std::size_t i=0;i<transfer_statistics_.size();++i){result.transfers.values[i]=transfer_statistics_[i].load();}
     for(std::size_t i=0;i<kick_statistics_.size();++i){result.kick.values[i]=kick_statistics_[i].load();}
     for(std::size_t i=0;i<mute_statistics_.size();++i){result.mute.values[i]=mute_statistics_[i].load();}
+    result.ban_refresh={bool(options_.bans),ban_degraded_.load(),ban_reads_.load(),ban_failures_.load(),ban_applied_.load(),ban_closed_.load(),ban_last_success_.load()};
     return result;
 }
 
@@ -369,7 +381,8 @@ void TcpServer::run() {
     login_limits.users=options_.users;
     login_limits.authentication=options_.authentication;
     login_limits.authentication_limits=options_.authentication_limits;
-    login_limits.roles=options_.roles;login_limits.bans=options_.bans;
+    auto current_bans=std::atomic_load(&pending_bans_);
+    login_limits.roles=options_.roles;login_limits.bans=current_bans;
     adc::LoginHub login(login_limits);
     auto publish_users = [&]() noexcept {
         const auto value = login.sessions().statistics();
@@ -520,6 +533,13 @@ void TcpServer::run() {
         listeners_ready_.store(true);
     }
     while (!stop_.load()) {
+        if(auto policy=std::atomic_load(&pending_bans_);policy!=current_bans){
+            const auto closed=static_cast<std::uint64_t>(login.replace_bans(policy));
+            current_bans=std::move(policy);
+            if(ban_applied_.load()!=std::numeric_limits<std::uint64_t>::max()){ban_applied_.fetch_add(1);}
+            const auto before=ban_closed_.load();
+            ban_closed_.store(before+std::min(closed,std::numeric_limits<std::uint64_t>::max()-before));
+        }
         if (!accepting && Clock::now() >= resume_accepting) {
             for (std::size_t i = 0; i < listeners.size(); ++i) {
                 watch(epoll.get(), listeners[i].get(), i + 1, EPOLLIN);
@@ -630,7 +650,7 @@ void TcpServer::run() {
                     }
                     const auto admitted_at = Clock::now();
                     const auto key = peer_identity(remote);
-                    if(options_.bans&&options_.bans->ip(std::string_view(key).substr(2),bans::Directory::now())){
+                    if(current_bans&&current_bans->ip(std::string_view(key).substr(2),bans::Directory::now())){
                         rejected_.fetch_add(1);security_rejected_.fetch_add(1);
                         continue; // Drop banned addresses before TLS/model/SID allocation; no payload logs.
                     }

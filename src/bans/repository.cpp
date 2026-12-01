@@ -82,7 +82,7 @@ std::vector<Record> Repository::list(std::uint64_t after,Filter filter,Timestamp
 }
 std::shared_ptr<const Directory> Repository::load(Timestamp now){
     if(now<0||now>accounts::max_timestamp){fail(ErrorKind::invalid_input);}require_schema();
-    auto transaction=connection_.transaction();std::vector<Rule> rules;std::uint64_t after{};
+    auto transaction=connection_.transaction(database::Snapshot::consistent);std::vector<Rule> rules;std::uint64_t after{};
     for(;;){
         const auto result=connection_.query("SELECT "+std::string(columns)+" FROM dc24h_bans WHERE id>? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?) ORDER BY id LIMIT 1024",params(after,now),{1024,10,256,1024*1024});
         for(const auto& row:result.rows){const auto r=decode(row);if(rules.size()==max_active_bans){fail(ErrorKind::capacity);}rules.push_back({r.kind,r.subject,r.expires_at});after=r.id;}

@@ -105,6 +105,7 @@ struct Statistics {
     transfers::Statistics transfers{};
     admin::KickStatistics kick{};
     admin::MuteStatistics mute{};
+    bans::RefreshStatistics ban_refresh{};
 };
 
 class TcpServer final {
@@ -126,6 +127,9 @@ public:
     [[nodiscard]] bool listeners_ready() const noexcept { return listeners_ready_.load(); }
     // Called by the private API worker. Only a fully validated context is published.
     [[nodiscard]] bool reload_tls();
+    // Worker publishes only complete immutable SQL snapshots; reactor owns application.
+    void publish_bans(std::shared_ptr<const bans::Directory> policy) noexcept;
+    void note_ban_refresh(bool success) noexcept;
     // Plain copy of ready sessions. The mutex guards this copy only.
     // Session models stay on the reactor thread.
     [[nodiscard]] users::PresenceDirectory presence() const;
@@ -139,6 +143,10 @@ private:
     std::atomic<bool> listeners_ready_{false};
     // Use the shared_ptr atomic free functions for compatibility with libstdc++ 11.
     std::shared_ptr<const adcs::Context> tls_context_;
+    std::shared_ptr<const bans::Directory> pending_bans_;
+    std::atomic<bool> ban_degraded_{false};
+    std::atomic<std::uint64_t> ban_reads_{0},ban_failures_{0},ban_applied_{0},ban_closed_{0};
+    std::atomic<bans::Timestamp> ban_last_success_{0};
     std::atomic<std::size_t> active_{0};
     std::atomic<std::uint64_t> accepted_{0};
     std::atomic<std::uint64_t> rejected_{0};

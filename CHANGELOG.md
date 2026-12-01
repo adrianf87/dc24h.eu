@@ -1,5 +1,12 @@
 # Changelog
 
+## dc24h.eu RC.1 Build 22 — 2026-12-01 (source candidate; no production activation)
+
+- Introduce bounded IPv4/IPv6 CIDR bans using the existing IP kind and SQL schema.
+- Refresh committed ban snapshots off the reactor; enforce updated policies against existing and new connections, retain the last complete policy on refresh failure, and report aggregate refresh telemetry.
+- Extend native, disposable MariaDB, and WebAdmin tests. Live HTTP kick, ADC ban commands and durable kick history are separate work; do not mark moderation complete.
+
+
 ## dc24h.eu RC.1 Build 21 — 2026-12-01 (source candidate; no production activation)
 
 - Synchronize remote and public WebAdmin authentication fixtures with the implemented configuration capability; keep strict grant validation.

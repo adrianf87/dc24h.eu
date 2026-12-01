@@ -2,6 +2,7 @@
 
 #include "dc24h/chat/statistics.hpp"
 #include "dc24h/admin/kick.hpp"
+#include "dc24h/bans/bans.hpp"
 #include "dc24h/admin/mute.hpp"
 #include "dc24h/transfers/statistics.hpp"
 #include "dc24h/transfers/security.hpp"
@@ -58,6 +59,7 @@ struct Snapshot {
     std::uint64_t reactor_samples{}, reactor_last_ms{}, reactor_max_ms{};
     // Internal-only transport readiness. Not serialized in API v1 status.
     bool listeners_ready{};
+    bans::RefreshStatistics ban_refresh{};
 };
 // Fixed read-only summary of counters already stored on Snapshot. Decimal
 // strings keep the full uint64 range. No SQL, secrets, names or derived rates.

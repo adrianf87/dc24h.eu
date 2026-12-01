@@ -450,6 +450,41 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
         (void)enqueue(peer, make_status(*StatusCode::parse("125"), "Command not implemented", offending));
     }
 }
+std::size_t LoginHub::replace_bans(std::shared_ptr<const bans::Directory> policy) {
+    if(!policy){throw std::invalid_argument("Missing ban snapshot");}
+    limits_.bans=std::move(policy);
+    const auto at=bans::Directory::now();
+    std::size_t closed{};
+    for(auto& [id,owned]:peers_){
+        auto& peer=*owned;
+        if(peer.lifecycle.closing()||peer.lifecycle.immediate()){continue;}
+        auto decision=limits_.bans->ip(peer.peer_address,at);
+        const auto merge=[&](const std::optional<bans::Decision>& candidate){
+            if(candidate&&(!decision||(decision->expires_at&&(!candidate->expires_at||*candidate->expires_at>*decision->expires_at)))){decision=candidate;}
+        };
+        if(peer.session.info()){
+            if(const auto cid=peer.session.info()->field("ID")){merge(limits_.bans->cid(*cid,at));}
+        }
+        if(const auto auth=peer.lifecycle.authentication()){merge(limits_.bans->account(auth->account_id.value(),at));}
+        else if(peer.pending_account){merge(limits_.bans->account(*peer.pending_account,at));}
+        else if(peer.verified_account){merge(limits_.bans->account(peer.verified_account->value(),at));}
+        if(!decision){continue;}
+        ++closed;
+        const auto now=users::Clock::now();
+        (void)search_.forget_searches(peer.lifecycle.id());
+        if(peer.lifecycle.phase()==users::Phase::accepted){
+            check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::banned,now));
+            continue;
+        }
+        try {
+            const auto left=decision->expires_at?std::max<std::int64_t>(1,*decision->expires_at-at):-1;
+            reject(peer,decision->expires_at?"232":"231",{},"Access blocked",users::CloseCause::banned,now,left);
+        }catch(const std::bad_alloc&){
+            check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::banned,now));
+        }
+    }
+    return closed;
+}
 void LoginHub::limit_authentication(Peer& peer) {
     reject(peer,"223",{}, {},users::CloseCause::authentication_limit);
 }
