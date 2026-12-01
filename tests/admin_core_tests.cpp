@@ -34,7 +34,7 @@ void unit() {
     }
     require(!parse_action("ownership.force")&&!parse_action("ACCOUNTS.CREATE"));
     for(auto action:action_catalog){require(audit::known_action(action_key(action)));}
-    require(!audit::known_action("users.kick")&&!audit::known_action("users.mute")&&!audit::known_action("accounts.password "));
+    require(audit::known_action("users.kick")&&!audit::known_action("users.mute")&&!audit::known_action("accounts.password "));
     require(action_key(static_cast<Action>(99)).empty());
     Command c;c.action=Action::bootstrap_owner;c.name="Owner";c.password=proof;
     rejects(ErrorKind::forbidden,[&]{(void)api.execute(c);});
@@ -116,6 +116,20 @@ void integration(const database::Options& options) {
     require(first.size()==16);
     const auto second=api.audit_list(transfer.new_owner.account.id().value(),proof,first.back().id);
     require(second.size()==1&&second.front().id>first.back().id);
+    // The existing authorized audit endpoint must expose durable kick intents
+    // and their final outcomes without changing the account/ban event contract.
+    const auto actor_id=transfer.new_owner.account.id().value();
+    audit::Repository kick_audit(db);
+    const auto started=kick_audit.begin_kick(actor_id,123,40);
+    const auto completed=kick_audit.begin_kick(actor_id,124,40);
+    const auto failed=kick_audit.begin_kick(actor_id,125,40);
+    kick_audit.finish_kick(completed,actor_id,true);
+    kick_audit.finish_kick(failed,actor_id,false);
+    const auto kicks=api.audit_list(actor_id,proof,second.front().id);
+    require(kicks.size()==3);
+    require(kicks[0].id==started&&kicks[0].action=="users.kick"&&kicks[0].target_kind=="session"&&kicks[0].target_id==123&&kicks[0].actor_id==actor_id&&kicks[0].outcome=="started");
+    require(kicks[1].id==completed&&kicks[1].target_id==124&&kicks[1].outcome=="succeeded");
+    require(kicks[2].id==failed&&kicks[2].target_id==125&&kicks[2].outcome=="failed");
     require(local.statistics().succeeded==2&&api.statistics().refused==6);
     auto limited=options;limited.user="management_limited";Engine restricted(limited,Origin::maintenance_api);
     c={};c.action=Action::role;c.actor=ref(transfer.new_owner);c.target=ref(transfer.former_owner);c.proof=proof;c.role=Role::operator_;c.time=40;

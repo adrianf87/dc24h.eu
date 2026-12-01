@@ -134,7 +134,7 @@ class RemoteConfiguration(unittest.TestCase):
                          "flags | constants.O_NOFOLLOW"):
             self.assertIn(expected, private_paths)
 
-    def test_no_new_migration_and_separate_ui(self):
+    def test_current_migration_catalog_and_separate_ui(self):
         ui = self.text("webadmin/src/remote/RemoteApp.tsx")
         self.assertIn("X-DC24H-Remote-CSRF", ui)
         self.assertIn('call("logout"', ui)
@@ -153,7 +153,8 @@ class RemoteConfiguration(unittest.TestCase):
         self.assertIn("remote.gateway.config", self.text("CMakeLists.txt"))
         self.assertIn("apache2.remote.gateway", self.text("CMakeLists.txt"))
         self.assertIn("remote.pilot.preflight", self.text("CMakeLists.txt"))
-        self.assertEqual(len(list((ROOT / "database/migrations").glob("*.sql"))), 11)
+        self.assertEqual(len(list((ROOT / "database/migrations").glob("*.sql"))), 12)
+        self.assertTrue((ROOT / "database/migrations/0012_live_kick_audit.sql").is_file())
 
 
 if __name__ == "__main__":
