@@ -3,6 +3,8 @@
 #include "dc24h/security/authentication_limits.hpp"
 #include <exception>
 #include <memory>
+#include <map>
+#include <array>
 #include <unordered_map>
 #include <vector>
 
@@ -47,18 +49,29 @@ inline constexpr std::uint64_t max_duration_seconds=365ULL*24*60*60;
 [[nodiscard]] Timestamp expires_after(Timestamp now,std::uint64_t seconds);
 struct Rule {Kind kind;std::string subject;std::optional<Timestamp> expires_at;};
 struct Decision {std::optional<Timestamp> expires_at;};
-// Immutable startup snapshot; checks allocate nothing and read no SQL/secrets.
-// Expiration is evaluated on each admission. Revocation/addition needs restart.
+// Aggregate process-local telemetry, no subjects/reasons/accounts.
+struct RefreshStatistics {
+    bool enabled{},degraded{};
+    std::uint64_t reads{},failures{},applied{},sessions_closed{};
+    Timestamp last_success_at{};
+};
+// Immutable policy snapshot; checks allocate nothing and read no SQL/secrets.
+// Expiration is evaluated on each admission. The reactor can replace a snapshot.
 class Directory final {
 public:
     explicit Directory(const std::vector<Rule>& rules);
     [[nodiscard]] std::optional<Decision> ip(std::string_view numeric,Timestamp now) const noexcept;
+    [[nodiscard]] std::optional<Decision> ip(const security::AuthenticationAddress& address,Timestamp now) const noexcept;
     [[nodiscard]] std::optional<Decision> cid(std::string_view value,Timestamp now) const noexcept;
     [[nodiscard]] std::optional<Decision> account(std::uint64_t id,Timestamp now) const noexcept;
     [[nodiscard]] static Timestamp now() noexcept;
+    [[nodiscard]] bool operator==(const Directory&) const = default;
 private:
     struct Hash {using is_transparent=void;std::size_t operator()(std::string_view s) const noexcept{return std::hash<std::string_view>{}(s);}};
     std::unordered_map<security::AuthenticationAddress,std::optional<Timestamp>,security::AuthenticationAddressHash> ips_;
+    // Family + masked address + prefix length; at most 129 lookup probes, no allocations.
+    std::map<std::array<unsigned char,18>,std::optional<Timestamp>> networks_;
+    std::array<bool,129> v4_prefixes_{},v6_prefixes_{};
     std::unordered_map<std::string,std::optional<Timestamp>,Hash,std::equal_to<>> cids_;
     std::unordered_map<std::uint64_t,std::optional<Timestamp>> accounts_;
 };

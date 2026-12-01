@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Remote 0.9.20-rc.1+build.21 gateway invariants, including HTTPS and systemd sandbox."""
+"""Remote 0.9.20-rc.1+build.22 gateway invariants, including HTTPS and systemd sandbox."""
 from pathlib import Path
 import unittest
 
@@ -134,7 +134,7 @@ class RemoteConfiguration(unittest.TestCase):
                          "flags | constants.O_NOFOLLOW"):
             self.assertIn(expected, private_paths)
 
-    def test_no_new_migration_and_separate_ui(self):
+    def test_current_migration_catalog_and_separate_ui(self):
         ui = self.text("webadmin/src/remote/RemoteApp.tsx")
         self.assertIn("X-DC24H-Remote-CSRF", ui)
         self.assertIn('call("logout"', ui)
@@ -145,15 +145,16 @@ class RemoteConfiguration(unittest.TestCase):
         self.assertNotIn("sessionStorage", ui)
         self.assertNotIn("Start/Stop/Restart", ui)
         self.assertIn('remote.html', self.text("webadmin/vite.config.ts"))
-        self.assertIn('set(DC24H_VERSION "0.9.20-rc.1+build.21")', self.text("CMakeLists.txt"))
-        self.assertIn('WEBADMIN_VERSION = "0.9.20-rc.1+build.21"', self.text("webadmin/src/lib/status.ts"))
+        self.assertIn('set(DC24H_VERSION "0.9.20-rc.1+build.22")', self.text("CMakeLists.txt"))
+        self.assertIn('WEBADMIN_VERSION = "0.9.20-rc.1+build.22"', self.text("webadmin/src/lib/status.ts"))
         self.assertIn("feature/stage4-webadmin-dedicated-service", self.text(".github/workflows/build.yml"))
         self.assertIn("runs-on: ${{ matrix.os }}", self.text(".github/workflows/build.yml"))
         self.assertNotIn("runs-on: [self-hosted", self.text(".github/workflows/build.yml"))
         self.assertIn("remote.gateway.config", self.text("CMakeLists.txt"))
         self.assertIn("apache2.remote.gateway", self.text("CMakeLists.txt"))
         self.assertIn("remote.pilot.preflight", self.text("CMakeLists.txt"))
-        self.assertEqual(len(list((ROOT / "database/migrations").glob("*.sql"))), 11)
+        self.assertEqual(len(list((ROOT / "database/migrations").glob("*.sql"))), 12)
+        self.assertTrue((ROOT / "database/migrations/0012_live_kick_audit.sql").is_file())
 
 
 if __name__ == "__main__":

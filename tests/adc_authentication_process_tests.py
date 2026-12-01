@@ -280,8 +280,9 @@ class AuthenticationTests(unittest.TestCase):
                 self.assertEqual(target.line(),b'IQUI ' + target.sid + b' ID' + actor.sid + b' TL0 MSPrivateKickReason')
                 self.assertEqual(target.peer.recv(1),b'')
                 self.assertEqual(witness.line(),b'IQUI ' + target.sid)
-                first, second = actor.line(), actor.line()
-                self.assertEqual({first,second},{b'ISTA 000 User\\skicked FCBMSG',b'IQUI ' + target.sid})
+                messages = {actor.line(), actor.line(), actor.line()}
+                self.assertEqual(messages,{b'ISTA 000 Kick\\squeued;\\sawaiting\\saudit FCBMSG',
+                    b'ISTA 000 User\\skicked;\\saudit\\ssaved FCBMSG',b'IQUI ' + target.sid})
                 status=fetch_status(endpoint,token)
                 self.assertEqual(status['kick']['succeeded'],'1')
                 self.assertEqual(status['kick']['refused'],'1')
@@ -294,6 +295,39 @@ class AuthenticationTests(unittest.TestCase):
                 self.assertIn(b'event=kicked',hub.log)
                 for secret in (b'PrivateKickReason',b'+kick',PASSWORD,b'HPAS',b'IGPA'):
                     self.assertNotIn(secret,hub.log)
+
+    def test_live_ban_commands(self):
+        for secure in (False, True):
+            with self.subTest(secure=secure):
+                hub, root, cert = self.hub(False)
+                actor = self.peer(hub, cert, secure)
+                challenge = self.identify(actor, b'OperatorADC', 15)
+                actor.send(b'HPAS ' + response(challenge[5:])); self.finish(actor)
+                for command, nick, seed in ((b'+ban', b'CommandGuest', 101), (b'+tempban', b'CommandTemp', 102)):
+                    target = self.peer(hub, cert, secure)
+                    target.peer.settimeout(8); actor.peer.settimeout(8)
+                    target.login(nick, seed, welcome=WELCOME)
+                    self.assertTrue(actor.line().startswith(b'BINF ' + target.sid))
+                    target.send(b'BMSG ' + target.sid + b' +ban\\sOperatorADC')
+                    self.assertTrue(target.line().startswith(b'ISTA 125 Ban\\sdenied'))
+                    suffix = b'\\s60' if command == b'+tempban' else b''
+                    actor.send(b'BMSG ' + actor.sid + b' ' + command + b'\\s' + nick + suffix + b'\\sCommandBanTest')
+                    self.assertTrue(actor.line().startswith(b'ISTA 000 Moderation\\squeued'))
+                    self.assertTrue(target.line().startswith(b'ISTA 232 ' if suffix else b'ISTA 231 '))
+                    self.assertTrue(target.line().startswith(b'IQUI ' + target.sid))
+                    self.assertEqual(target.peer.recv(1), b'')
+                    lines = [actor.line(), actor.line()]
+                    saved = next(line for line in lines if line.startswith(b'ISTA 000 Ban\\ssaved;\\sID\\s'))
+                    self.assertIn(b'IQUI ' + target.sid, lines)
+                    ban_id = saved.split(b'\\s')[-1].split(b' ')[0]
+                    self.assertTrue(ban_id.isdigit())
+                    actor.send(b'BMSG ' + actor.sid + b' +unban\\s' + ban_id)
+                    self.assertTrue(actor.line().startswith(b'ISTA 000 Moderation\\squeued'))
+                    self.assertTrue(actor.line().startswith(b'ISTA 000 Ban\\srevoked;\\sID\\s' + ban_id))
+                    # The policy refresh is independent of the SQL acknowledgement.
+                    time.sleep(2.5)
+                hub.stop()
+                self.assertNotIn(b'CommandBanTest', hub.log)
 
     def test_role_grants_guest_policy_and_global_switches(self):
         for secure in (False, True):

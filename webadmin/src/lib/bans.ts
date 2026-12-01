@@ -7,9 +7,32 @@ export function parseBan(value:unknown):Ban{
  if(typeof r.subject==="string"){
   if(r.kind==="account")subject=id(r.subject);
   if(r.kind==="cid")subject=/^[A-Z2-7]{38}[AIQY]$/.test(r.subject);
-  if(r.kind==="ip"&&r.subject.length<=45){
-   if(r.subject.includes(":")){try{subject=/^[0-9a-f:.]+$/.test(r.subject)&&!!new URL(`http://[${r.subject}]/`).hostname;}catch{}}
-   else subject=/^(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/.test(r.subject)&&r.subject.split(".").every(p=>Number(p)<=255);
+  if(r.kind==="ip"&&r.subject.length<=64){
+   const parts=r.subject.split("/");
+   const address=parts[0],isV6=address.includes(":");
+   let bytes:number[]=[];
+   if(isV6){
+    try{
+     if(!/^[0-9a-f:.]+$/.test(address))throw Error();
+     const canonical=new URL(`http://[${address}]/`).hostname.slice(1,-1);
+     if(canonical.startsWith("::ffff:"))throw Error();
+     const sides=canonical.split("::"),head=sides[0]?sides[0].split(":"):[],tail=sides.length===2&&sides[1]?sides[1].split(":"):[];
+     const groups=sides.length===2?[...head,...Array(8-head.length-tail.length).fill("0"),...tail]:head;
+     if(groups.length!==8)throw Error();
+     bytes=groups.flatMap(g=>{const n=parseInt(g,16);return [n>>8,n&255];});
+    }catch{}
+   }else if(/^(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/.test(address)&&address.split(".").every(p=>Number(p)<=255)){
+    bytes=address.split(".").map(Number);
+   }
+   subject=bytes.length===(isV6?16:4)&&parts.length===1;
+   if(bytes.length===(isV6?16:4)&&parts.length===2&&/^(0|[1-9]\d{0,2})$/.test(parts[1])){
+    const prefix=Number(parts[1]);
+    // Server normalizes a full-length prefix to an exact address.
+    subject=prefix<bytes.length*8&&bytes.every((byte,i)=>{
+     const bits=Math.max(0,Math.min(8,prefix-i*8));
+     return (byte&((1<<(8-bits))-1))===0;
+    });
+   }
   }
  }
  if(!id(r.id)||!id(r.created_by)||!id(r.revision)||!subject||typeof r.reason!=="string"||!r.reason||new TextEncoder().encode(r.reason).length>256||/[\p{C}\p{Zl}\p{Zp}]/u.test(r.reason)||r.reason.normalize("NFC")!==r.reason||

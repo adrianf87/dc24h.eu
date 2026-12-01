@@ -108,4 +108,4 @@ def exercise(binary, config, folder, sql):
     finally:
         sql('DROP TABLE IF EXISTS dc24h.dc24h_emails')
     # Empty/current migration history and serving config must not be altered.
-    assert sql('SELECT COUNT(*) FROM dc24h.dc24h_schema_migrations') == '11'
+    assert sql('SELECT COUNT(*) FROM dc24h.dc24h_schema_migrations') == '12'

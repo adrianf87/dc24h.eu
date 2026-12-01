@@ -2,6 +2,7 @@
 
 #include "dc24h/adc/inf.hpp"
 #include "dc24h/admin/kick.hpp"
+#include "dc24h/admin/live_moderation.hpp"
 #include "dc24h/admin/mute.hpp"
 #include "dc24h/bans/bans.hpp"
 #include "dc24h/adc/authentication.hpp"
@@ -46,6 +47,7 @@ struct LoginLimits {
     security::AuthenticationLimits authentication_limits{};
     security::RolePolicy roles{};
     std::shared_ptr<const bans::Directory> bans{};
+    std::shared_ptr<admin::LiveModeration> moderation{};
 };
 enum class CloseReason { login_timeout, idle_timeout, partial_frame_timeout, security_quota, negotiation_limit, identity_limit };
 
@@ -94,6 +96,9 @@ public:
     }
     [[nodiscard]] admin::MuteStatistics mute_statistics() const noexcept { return mute_statistics_; }
     [[nodiscard]] admin::KickStatistics kick_statistics() const noexcept { return kick_statistics_; }
+    // Owner-thread only: publish a complete immutable policy and close matching lifetimes.
+    void poll_moderation();
+    std::size_t replace_bans(std::shared_ptr<const bans::Directory> policy);
     [[nodiscard]] chat::Statistics chat_statistics() const noexcept { return chat_statistics_; }
     [[nodiscard]] transfers::Statistics transfer_statistics() const noexcept { return transfer_statistics_; }
     [[nodiscard]] bool closing(Id id) const;
@@ -119,6 +124,9 @@ public:
     // Live kick: hierarchy checked, target immediately loses routing/auth access,
     // bounded terminal notice drains before transport close. No ban or SQL write.
     [[nodiscard]] admin::KickError kick(Id actor,Id target,std::string_view reason={},
+        users::TimePoint now=users::Clock::now());
+    // Trusted API actor has already proved account credentials and session.
+    [[nodiscard]] admin::KickError kick_verified(admin::VerifiedKickActor actor,Id target,std::string_view reason,
         users::TimePoint now=users::Clock::now());
     [[nodiscard]] admin::MuteError mute(Id actor,Id target,admin::MuteScope scope,bool enabled,
         users::TimePoint now=users::Clock::now());
@@ -150,7 +158,10 @@ private:
     void receive_connection(Id id, const Message& message, users::TimePoint now, transfers::Attempt& attempt);
     void receive_impl(Id id, const Message& message, chat::FloodClock::time_point chat_now, transfers::Attempt& transfer_attempt);
     void route_status(Id id, const Message& message);
+    bool route_ban(Id id,const Message& message,users::TimePoint now);
     bool route_mute(Id id,const Message& message,users::TimePoint now);
+    admin::KickError kick_impl(std::optional<Id> actor,std::optional<admin::VerifiedKickActor> verified,
+        Id target,std::string_view reason,users::TimePoint now);
     bool route_kick(Id id,const Message& message,users::TimePoint now);
     void route_chat(Id id, const Message& message, chat::Attempt& attempt);
     void relay(Id except, const Message& message);

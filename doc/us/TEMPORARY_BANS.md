@@ -1,5 +1,7 @@
 # Temporary Bans — alpha-0.8.6
 
+**RC.1 Build 22 candidate:** IP bans also accept IPv4/IPv6 CIDR. The hub refreshes committed ban snapshots from a dedicated read-only SQL worker (normal polling interval two seconds, plus SQL/reactor latency); matching online or pending sessions are closed by the reactor. On SQL failure it retains the last complete policy and logs degradation. The maintenance API still conservatively returns `restart_required: true` because it cannot confirm the live hub has consumed a specific write. The following text is historical where it describes a startup-only snapshot. See [live bans](LIVE_BANS.md).
+
 This increment builds on [Ban Core](BAN_CORE.md): absolute expiry and automatic
 admission checks already existed in alpha-0.8.5. It adds relative durations,
 central lifecycle helpers, filtered history and a server-based WebAdmin countdown.

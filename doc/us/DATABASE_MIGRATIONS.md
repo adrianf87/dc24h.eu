@@ -1,8 +1,8 @@
 # Database Migrations — alpha-0.7.2
 
-## Current RC.1 Build 21 schema
+## Current RC.1 Build 22 schema
 
-The hub migration catalog covers 0001–0011 ([manifest](../../database/migrations/manifest.json)); the separate Stage IV catalog covers 0001–0006. Historical v6–v9 entries below do not describe the current schema. Stage IV [0004](../../database/stage4/0004_dc24h_table_names.sql) introduces dc24h_ table names and the distinct dc24h_webadmin_schema_migrations ledger. [0005](../../database/stage4/0005_webadmin_owner_login.sql) updates the WebAdmin Owner activation procedure to use the initial_owner flag. [0006](../../database/stage4/0006_installation_inventory.sql) adds dc24h_installed_releases, dc24h_schema_versions and dc24h_installed_files to record release/schema versions and file metadata, not secret contents. Hashes of files marked secret are omitted.
+The hub migration catalog covers 0001–0012 ([manifest](../../database/migrations/manifest.json)); the separate Stage IV catalog covers 0001–0006. Historical v6–v9 entries below do not describe the current schema. Stage IV [0004](../../database/stage4/0004_dc24h_table_names.sql) introduces dc24h_ table names and the distinct dc24h_webadmin_schema_migrations ledger. [0005](../../database/stage4/0005_webadmin_owner_login.sql) updates the WebAdmin Owner activation procedure to use the initial_owner flag. [0006](../../database/stage4/0006_installation_inventory.sql) adds dc24h_installed_releases, dc24h_schema_versions and dc24h_installed_files to record release/schema versions and file metadata, not secret contents. Hashes of files marked secret are omitted.
 
 Preserve prior migration files and checksums. Before changing an existing database, take a matched SQL/private-state backup and follow the [migration and rollback guide](REBRAND_MIGRATION.md). The destructive installer reset is not a migration; see [installation](INSTALLATION.md). The entries below are historical.
 

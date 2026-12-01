@@ -1,4 +1,4 @@
-export const AUDIT_ACTIONS = ["accounts.create","accounts.activate","accounts.disable","accounts.password","accounts.reset","accounts.role","ownership.bootstrap","ownership.transfer","bans.create","bans.revoke","configuration.write","configuration.restore","hub.start","hub.stop","hub.restart"] as const;
+export const AUDIT_ACTIONS = ["accounts.create","accounts.activate","accounts.disable","accounts.password","accounts.reset","accounts.role","ownership.bootstrap","ownership.transfer","bans.create","bans.revoke","configuration.write","configuration.restore","hub.start","hub.stop","hub.restart","users.kick"] as const;
 const id = (value: unknown): value is string => typeof value === "string" && /^[1-9]\d{0,18}$/.test(value) && BigInt(value) <= 9223372036854775807n;
 const time = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 253402300799;
 export interface AuditEvent {
@@ -6,7 +6,7 @@ export interface AuditEvent {
   occurred_at: number;
   action: typeof AUDIT_ACTIONS[number];
   actor_id: string;
-  target_kind: "account" | "ban" | "configuration" | "service";
+  target_kind: "account" | "ban" | "configuration" | "service" | "session";
   target_id: string;
   outcome: "started" | "succeeded" | "failed";
 }
@@ -23,7 +23,9 @@ export function parseAuditEvent(value: unknown): AuditEvent {
         (row.outcome === "started" || row.outcome === "succeeded" || row.outcome === "failed") :
         service ? serviceAction && row.target_id === "1" &&
         (row.outcome === "started" || row.outcome === "succeeded" || row.outcome === "failed") :
-        (row.target_kind === "account" || row.target_kind === "ban") && !configAction && !serviceAction && row.outcome === "succeeded")) {
+        row.target_kind === "session" ? row.action === "users.kick" &&
+        (row.outcome === "started" || row.outcome === "succeeded" || row.outcome === "failed") :
+        (row.target_kind === "account" || row.target_kind === "ban") && !configAction && !serviceAction && row.action !== "users.kick" && row.outcome === "succeeded")) {
     throw new Error("Invalid audit event");
   }
   return {id: row.id, occurred_at: row.occurred_at, action: row.action as AuditEvent["action"], actor_id: row.actor_id,

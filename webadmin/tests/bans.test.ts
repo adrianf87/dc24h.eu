@@ -5,6 +5,9 @@ const ban={id:"9223372036854775807",kind:"ip",subject:"2001:db8::1",reason:"Poli
 test("ban metadata preserves IDs and rejects malformed subjects, times and secret fields",()=>{
  assert.deepEqual(parseBan({...ban,proof:"secret"}),ban);
  for(const patch of [{id:1},{kind:"host"},{subject:"evil.example"},{subject:"127.0.0.1/32"},{reason:"bad\nreason"},{reason:"e\u0301"},{expires_at:0},{revoked_by:"1"},{revoked_at:0}])assert.throws(()=>parseBan({...ban,...patch}));
+ assert.equal(parseBan({...ban,subject:"192.0.2.0/24"}).subject,"192.0.2.0/24");
+ assert.equal(parseBan({...ban,subject:"2001:db8::/32"}).subject,"2001:db8::/32");
+ for(const subject of ["192.0.2.1/24","2001:db8::1/32","2001:db8::/129","::ffff:c000:200/120"])assert.throws(()=>parseBan({...ban,subject}));
  assert.equal(parseBan({...ban,kind:"account",subject:"7"}).subject,"7");
  assert.equal(parseBan({...ban,kind:"cid",subject:"A".repeat(39)}).kind,"cid");
  assert.throws(()=>parseBan({...ban,kind:"cid",subject:"B".repeat(39)}));

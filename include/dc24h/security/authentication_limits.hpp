@@ -18,6 +18,8 @@ class AuthenticationAddress final {
 public:
     [[nodiscard]] static std::optional<AuthenticationAddress> parse(std::string_view numeric) noexcept;
     friend bool operator==(const AuthenticationAddress&, const AuthenticationAddress&) = default;
+    // Canonical numeric address (family byte, then 16 network-order bytes).
+    [[nodiscard]] const std::array<unsigned char,17>& bytes() const noexcept { return bytes_; }
 private:
     friend struct AuthenticationAddressHash;
     explicit AuthenticationAddress(std::array<unsigned char,17> bytes) noexcept : bytes_(bytes) {}

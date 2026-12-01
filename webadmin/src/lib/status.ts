@@ -13,8 +13,8 @@ import { parseConfiguration } from "./configuration.ts";
 import type { StartupConfiguration } from "./configuration.ts";
 const PRODUCT_ID = "dc24h";
 const STATUS_API_VERSION = "v1";
-export const WEBADMIN_VERSION = "0.9.20-rc.1+build.21";
-export const WEBADMIN_RELEASE_NAME = "RC.1 Build 21";
+export const WEBADMIN_VERSION = "0.9.20-rc.1+build.22";
+export const WEBADMIN_RELEASE_NAME = "RC.1 Build 22";
 export interface HubSnapshot {
   api_version: typeof STATUS_API_VERSION;
   server: {
@@ -50,6 +50,7 @@ export interface HubSnapshot {
     refused: number;
   };
   kick?: KickSnapshot;
+  ban_refresh?: BanRefreshSnapshot;
   mute?: MuteSnapshot;
   dashboard?: DashboardSnapshot;
   search?: SearchSnapshot;
@@ -69,6 +70,21 @@ export interface RemoteStatusProjection {
   chat: { received: number; rejected: number };
   search?: { queries: number; results: number };
   transfers?: { ctm: number; rcm: number };
+}
+export interface BanRefreshSnapshot {
+  enabled: boolean; degraded: boolean; reads: string; failures: string; applied: string;
+  sessions_closed: string; last_success_at: number;
+}
+function parseBanRefresh(value: unknown): BanRefreshSnapshot {
+  const r=record(value);
+  if(typeof r.enabled!=="boolean"||typeof r.degraded!=="boolean"||typeof r.last_success_at!=="number"||
+    !Number.isSafeInteger(r.last_success_at)||r.last_success_at<0||r.last_success_at>253402300799)throw Error("Invalid ban refresh status");
+  const decimal=(v:unknown):string=>{
+    if(typeof v!=="string"||!/^(0|[1-9]\d{0,19})$/.test(v)||BigInt(v)>18446744073709551615n)throw Error("Invalid ban refresh counter");
+    return v;
+  };
+  return {enabled:r.enabled,degraded:r.degraded,reads:decimal(r.reads),failures:decimal(r.failures),applied:decimal(r.applied),
+    sessions_closed:decimal(r.sessions_closed),last_success_at:r.last_success_at};
 }
 export interface MonitoringSample {
   available: boolean;
@@ -207,6 +223,7 @@ export function parseSnapshot(value: unknown): HubSnapshot {
   const configuration = root.configuration === undefined ? undefined : parseConfiguration(root.configuration);
   if(configuration && configuration.database.enabled !== database.enabled) throw new Error("Inconsistent database configuration");
   const kick = root.kick === undefined ? undefined : parseKick(root.kick);
+  const ban_refresh = root.ban_refresh === undefined ? undefined : parseBanRefresh(root.ban_refresh);
   const mute = root.mute === undefined ? undefined : parseMute(root.mute);
   const search = root.search === undefined ? undefined : parseSearch(root.search);
   const transfers = root.transfers === undefined ? undefined : parseTransfers(root.transfers);
@@ -296,6 +313,7 @@ export function parseSnapshot(value: unknown): HubSnapshot {
   return {
     api_version: STATUS_API_VERSION,
     ...(kick === undefined ? {} : { kick }),
+    ...(ban_refresh === undefined ? {} : { ban_refresh }),
     ...(mute === undefined ? {} : { mute }),
     ...(dashboard === undefined ? {} : { dashboard }),
     server: {

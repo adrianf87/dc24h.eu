@@ -1,5 +1,7 @@
 # Ban Core — alpha-0.8.5
 
+**RC.1 Build 22 candidate:** IP bans also accept IPv4/IPv6 CIDR. The hub refreshes committed ban snapshots from a dedicated read-only SQL worker (normal polling interval two seconds, plus SQL/reactor latency); matching online or pending sessions are closed by the reactor. On SQL failure it retains the last complete policy and logs degradation. The maintenance API still conservatively returns `restart_required: true` because it cannot confirm the live hub has consumed a specific write. The following text is historical where it describes a startup-only snapshot. See [live bans](LIVE_BANS.md).
+
 **alpha-0.8.6 Temporary Bans:** [Relative duration, automatic expiry and server-clock UI](TEMPORARY_BANS.md) extend Ban Core while preserving schema v8 and SQL migrations 1–8. Use the new duration/filter API contract described there.
 
 The hub now stores and enforces permanent or expiring admission blocks for account

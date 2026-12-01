@@ -2,7 +2,7 @@
 
 Dla istniejącej instalacji z tym samym rekordem i parametrami zobacz eksperymentalny [tryb aktualizacji offline](SERVER_UPGRADE.md). Nie zastępuj go destrukcyjnym resetem.
 
-## Instalacja huba ADCS i WebAdmin (RC.1 Build 21)
+## Instalacja huba ADCS i WebAdmin (RC.1 Build 22)
 
 Instalator przygotowuje instalację testową na świeżym Debianie lub Ubuntu z systemd. Wymaga uprawnień root, sprawdzonego checkoutu, Node.js 24 LTS z npm (domyślnie /opt/node24-release), certyfikatów TLS z kluczami, dostępu do MariaDB i działającego konta SMTP. Dla istniejącej instalacji stosuj [procedurę migracji i wycofania](REBRAND_MIGRATION.md).
 
@@ -64,7 +64,7 @@ Skorzystaj z wypisanych adresów HTTPS i adcs://. [Procedury Stage IV](STAGE_IV_
 
 ## Budowanie do lokalnych testów
 
-Zbuduj 0.9.20-rc.1+build.21 do lokalnych testów i uruchom hub na adresie loopback. Przy aktualizacji z Twilight lub zastanej instalacji systemd skorzystaj z [instrukcji migracji i wycofania](REBRAND_MIGRATION.md).
+Zbuduj 0.9.20-rc.1+build.22 do lokalnych testów i uruchom hub na adresie loopback. Przy aktualizacji z Twilight lub zastanej instalacji systemd skorzystaj z [instrukcji migracji i wycofania](REBRAND_MIGRATION.md).
 
 **alpha-0.8.5 Ban Core:** [Trwałe blokady wejścia kont/CID/IP](BAN_CORE.md) dodają jawny schemat v8, dodawanie/cofanie z hasłem, egzekwowanie ze startu i wygaśnięcie. Admin Core ma dziesięć poleceń; users.ban/blocks.manage działają. Zastępuje wcześniejsze opisy v7/planowanych banów.
 

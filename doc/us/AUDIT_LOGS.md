@@ -15,3 +15,5 @@ The action codes are `accounts.create`, `accounts.activate`, `accounts.disable`,
 WebAdmin shows the history at `#audit` in English and Polish. The page is read-only. The password stays in memory only long enough to request the next page, the field is cleared after submit, and the value is not written to web storage. Stop serving hubs before a maintenance write, then restart. Browsing the history does not require that restart by itself.
 
 Live kick and mute remain session counters. Configuration writes and live hub administration remain pending.
+
+**RC.1 Build 22:** migration 0012 extends audit with `users.kick` (session target, started/succeeded/failed). See [live moderation](LIVE_BANS.md).

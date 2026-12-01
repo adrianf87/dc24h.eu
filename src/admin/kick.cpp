@@ -15,6 +15,22 @@ KickError KickCore::check(users::SessionId actor,users::SessionId target,users::
     if(security::moderate(security::ModerationOperation::kick,{source->role},view,policy_).refusal!=security::ModerationRefusal::none){return KickError::forbidden;}
     return KickError::none;
 }
+KickError KickCore::check_verified(VerifiedKickActor actor,users::SessionId target) const noexcept {
+    const auto* destination=sessions_.find(target);
+    if(!destination||!destination->ready()){return KickError::unavailable;}
+    const auto auth=destination->authentication();
+    if(auth&&auth->account_id==actor.account){return KickError::forbidden;}
+    security::ModerationTarget view;
+    view.subject=security::ModerationSubject::session;
+    view.role=auth?auth->role:accounts::Role::guest;
+    return security::moderate(security::ModerationOperation::kick,{actor.role},view,policy_).refusal
+        ==security::ModerationRefusal::none?KickError::none:KickError::forbidden;
+}
+KickError KickCore::apply_verified(VerifiedKickActor actor,users::SessionId target,users::TimePoint now) noexcept {
+    const auto error=check_verified(actor,target);if(error!=KickError::none){return error;}
+    if(sessions_.begin_close(target,users::CloseCause::kicked,now)){return KickError::invalid_time;}
+    return KickError::none;
+}
 KickError KickCore::apply(users::SessionId actor,users::SessionId target,users::TimePoint now) noexcept {
     const auto error=check(actor,target,now);if(error!=KickError::none){return error;}
     if(sessions_.begin_close(target,users::CloseCause::kicked,now)){return KickError::invalid_time;}

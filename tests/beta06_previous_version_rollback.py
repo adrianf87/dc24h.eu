@@ -50,7 +50,7 @@ def run(current_binary, previous_binary, previous_checkout):
     if execute(previous_binary, "--version") != PREVIOUS_VERSION:
         raise AssertionError("Historical binary is not beta-0.5.16")
     current_version = execute(current_binary, "--version")
-    if current_version != "dc24h.eu RC.1 Build 21 (0.9.20-rc.1+build.21)":
+    if current_version != "dc24h.eu RC.1 Build 22 (0.9.20-rc.1+build.22)":
         raise AssertionError("A same-version package copy cannot prove historical rollback")
 
     with tempfile.TemporaryDirectory(prefix="dc24h-beta06-prior-version-") as directory:
@@ -60,7 +60,7 @@ def run(current_binary, previous_binary, previous_checkout):
         try:
             first.initialize(); first.start()
             current_config = first.setup_schema()
-            execute(current_binary, "--config", str(current_config), "--migrate-database")
+            execute(previous_binary, "--config", str(current_config), "--migrate-database")
             first.sql("INSERT INTO dc24h.dc24h_accounts "
                       "(id,name,role,status,created_at,updated_at,revision) "
                       "VALUES (7,'ci-prior-version','owner','active',1,2,2);"
@@ -77,6 +77,10 @@ def run(current_binary, previous_binary, previous_checkout):
             pair.mkdir(mode=0o700)
             matched.bundle.create_pair(dump, snapshot, pair, sha)
             matched.bundle.verified_pair(dump, snapshot, pair / matched.bundle.NAME, sha)
+            # Test the actual forward migration only after capturing the v11 checkpoint.
+            execute(current_binary, "--config", str(current_config), "--migrate-database")
+            if "version=12 latest=12 pending=0 dirty=no" not in execute(current_binary, "--config", str(current_config), "--database-status"):
+                raise AssertionError("Forward migration to schema v12 failed")
             first.stop()
 
             # Reproduce an incompatible copied package, then select the
@@ -98,14 +102,14 @@ def run(current_binary, previous_binary, previous_checkout):
             prior.restore_sql(dump)
             restored = base / "restored-gateway"
             matched.private.restore_to_fresh_directory(snapshot, restored)
-            matched.verify_recovered(prior, restored, rolled_back)
+            matched.verify_recovered(prior, restored, rolled_back, expected_version=11)
             status = execute(rolled_back, "--config", str(config), "--database-status")
             if "version=11 latest=11 pending=0 dirty=no" not in status:
                 raise AssertionError("Prior binary rejected unchanged MariaDB v11 schema")
             # Full service restart checks the same binary/config/SQL shape,
             # never writes to the active development workspace or live host.
             prior.stop(); prior.start()
-            matched.verify_recovered(prior, restored, rolled_back)
+            matched.verify_recovered(prior, restored, rolled_back, expected_version=11)
 
             report_dir = os.environ.get("DC24H_VM_REPORT_DIR")
             if report_dir:

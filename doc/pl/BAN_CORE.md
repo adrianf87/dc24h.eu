@@ -1,5 +1,7 @@
 # Ban Core — alpha-0.8.5
 
+**Kandydat RC.1 Build 22:** bany IP obsługują również podsieci IPv4/IPv6 CIDR. Hub odświeża zatwierdzony katalog blokad przez oddzielny wątek SQL tylko do odczytu (standardowy odstęp dwóch sekund plus opóźnienie SQL/reaktora); reaktor zamyka pasujące sesje aktywne i oczekujące. Przy awarii SQL pozostaje ostatnia kompletna polityka, a awaria trafia do logu. API serwisowe nadal ostrożnie zwraca `restart_required: true`, ponieważ nie potwierdza wczytania konkretnego zapisu przez działający hub. Poniższe opisy migawki startowej mają charakter historyczny. Zobacz [bany na żywo](LIVE_BANS.md).
+
 **alpha-0.8.6 Temporary Bans:** [Czas trwania, automatyczne wygaśnięcie i czas serwera w UI](TEMPORARY_BANS.md) rozwijają Ban Core bez zmiany schematu v8 i migracji SQL 1–8. Nowy kontrakt czasu trwania i filtrów API opisano w podanym dokumencie.
 
 Hub przechowuje i egzekwuje stałe lub czasowe blokady ID kont, kanonicznych CID

@@ -278,7 +278,7 @@ function BansPanel({ csrf }: { csrf: string }) {
           {!selected && <>
             <label>{t.bansKind}<select name="kind">{(["account", "cid", "ip"] as const).map(kind =>
               <option key={kind} value={kind}>{t[`ban_${kind}`]}</option>)}</select></label>
-            <label>{t.bansSubject}<input name="subject" required maxLength={64}/></label>
+            <label>{t.bansSubject}<input name="subject" required maxLength={64} placeholder="192.0.2.0/24 · 2001:db8::/32"/></label>
             <label>{t.bansReason}<input name="reason" required maxLength={256}/></label>
             <label>{t.bansExpiryMode}<select value={expiry} onChange={event => setExpiry(event.target.value)}>
               <option value="permanent">{t.bansPermanent}</option><option value="duration">{t.bansForDuration}</option>
@@ -331,17 +331,20 @@ function AuditPanel({ csrf }: { csrf: string }) {
   </section>;
 }
 
-type Presence = { truncated: boolean; users: { nickname: string; role: keyof typeof roleRank | "guest";
+type Presence = { truncated: boolean; moderation_instance?: string; users: { session?: string; nickname: string; role: keyof typeof roleRank | "guest";
   transport: "adc" | "adcs"; public_muted: boolean; private_muted: boolean }[] };
 
-function HubPanel() {
+function HubPanel({csrf, role}: {csrf: string; role: "owner" | "administrator"}) {
+  const request = useAdmin(csrf);
   const activity = useOperation();
+  const [selected, setSelected] = useState<Presence["users"][number] | null>(null);
   const [status, setStatus] = useState<HubSnapshot | null>(null);
   const [presence, setPresence] = useState<Presence | null>(null);
   const [health, setHealth] = useState<"ok" | "unavailable">("unavailable");
   const [ready, setReady] = useState<"ready" | "unavailable">("unavailable");
   const [checked, setChecked] = useState(false);
   function load() {
+    setSelected(null);
     void activity.run(async signal => {
       const [snapshot, users, liveness, readiness] = await Promise.allSettled([
         api<HubSnapshot>("hub/status", signal), api<Presence>("hub/users", signal),
@@ -356,13 +359,34 @@ function HubPanel() {
       setChecked(true);
     });
   }
+  function kick(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected?.session || !presence?.moderation_instance) return;
+    const data = new FormData(event.currentTarget);
+    const target_session = selected.session;
+    const instance = presence.moderation_instance;
+    event.currentTarget.reset();
+    setSelected(null);
+    void activity.run(signal => request("kick.live", { target_session, instance, proof: String(data.get("proof")),
+      reason: String(data.get("reason")), confirm: "KICK" }, signal), () => setPresence(null), true);
+  }
   const sections: [string, ReactNode][] = status ? [
     [local("Overview and diagnostics", "Przegląd i diagnostyka"), <Dashboard snapshot={status} t={t} locale={locale}/>],
     [local("Chat", "Czat"), <ChatStatistics snapshot={status} t={t} number={number}/>],
     [local("Search", "Wyszukiwanie"), <SearchStatistics snapshot={status} t={t} number={number}/>],
     [local("Transfers", "Transfery"), <TransferStatistics snapshot={status} t={t} number={number}/>],
     [local("Moderation", "Moderacja"), <><KickStatistics snapshot={status} t={t}/><MuteStatistics snapshot={status} t={t}/>
-      <ModerationRules snapshot={status} t={t}/></>],
+      <ModerationRules snapshot={status} t={t}/>{status.ban_refresh && <section className="surface operation-card">
+      <h3>{local("Live ban refresh", "Odświeżanie banów na żywo")}</h3>
+      <p>{!status.ban_refresh.enabled ? local("Disabled", "Wyłączone") : status.ban_refresh.degraded ?
+        local("SQL unavailable; last complete policy retained", "SQL niedostępny; zachowano ostatnią kompletną politykę") :
+        local("Enabled", "Włączone")}</p>
+      <dl className="data-list"><dt>{local("Successful reads", "Udane odczyty")}</dt><dd>{status.ban_refresh.reads}</dd>
+      <dt>{local("Failed reads", "Błędy odczytu")}</dt><dd>{status.ban_refresh.failures}</dd>
+      <dt>{local("Applied snapshots", "Wczytane migawki")}</dt><dd>{status.ban_refresh.applied}</dd>
+      <dt>{local("Sessions blocked by refresh", "Sesje zamknięte przez odświeżenie")}</dt><dd>{status.ban_refresh.sessions_closed}</dd>
+      <dt>{local("Last successful read", "Ostatni poprawny odczyt")}</dt><dd>{status.ban_refresh.last_success_at ? new Date(status.ban_refresh.last_success_at*1000).toLocaleString(locale) : "—"}</dd></dl>
+      </section>}</>],
     [local("Effective configuration and roles", "Efektywna konfiguracja i role"),
       <><StartupConfiguration snapshot={status} t={t} number={number}/><Roles snapshot={status} t={t}/></>],
   ] : [];
@@ -395,8 +419,17 @@ function HubPanel() {
         {presence?.truncated && <p className="api-note">{local("The server returned a limited user list.", "Serwer zwrócił ograniczoną listę użytkowników.")}</p>}
         {presence && (presence.users.length ? <ul className="data-list">{presence.users.map((user, index) =>
           <li key={index}><strong>{user.nickname}</strong><span>{user.transport.toUpperCase()} · {t[`role_${user.role}`]}
-            {user.public_muted || user.private_muted ? " · " + t.mute : ""}</span></li>)}</ul> :
+            {user.public_muted || user.private_muted ? " · " + t.mute : ""}</span>
+            {presence.moderation_instance && user.session && (user.role === "guest" || roleRank[user.role] < roleRank[role]) &&
+              <button type="button" disabled={activity.busy} onClick={() => setSelected(user)}>Kick</button>}</li>)}</ul> :
           <p className="empty-panel">{local("No users online.", "Brak użytkowników online.")}</p>)}
+        {selected && <form onSubmit={kick}>
+          <h3>Kick: {selected.nickname}</h3>
+          <label>{local("Reason", "Powód")}<input name="reason" required maxLength={256}/></label>
+          <Proof/><Confirm/>
+          <button type="submit" disabled={activity.busy}>{local("Disconnect user", "Rozłącz użytkownika")}</button>
+          <button type="button" onClick={() => setSelected(null)}>{local("Cancel", "Anuluj")}</button>
+        </form>}
       </details>
     </section>}
   </div>;
@@ -594,7 +627,7 @@ export function Operations({ csrf, role, overview }: { csrf: string; role: "owne
       <header className="workspace-heading"><h1>{views[section].title}</h1></header>
       <div className="api-panel">
         {section === "overview" && overview}
-        {section === "hub" && <HubPanel/>}
+        {section === "hub" && <HubPanel csrf={csrf} role={role}/>}
         {section === "accounts" && <AccountsPanel csrf={csrf} role={role}/>}
         {section === "bans" && <BansPanel csrf={csrf}/>}
         {section === "audit" && <AuditPanel csrf={csrf}/>}

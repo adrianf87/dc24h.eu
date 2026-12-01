@@ -12,6 +12,8 @@ namespace dc24h::api {
 // discovery. No account writes, management actions, role changes or public
 // network listeners. All other account routes are unconditionally denied.
 [[nodiscard]] AccountHandler public_account_access_handler(database::Options options);
+using LiveKick = std::function<std::optional<admin::KickError>(admin::VerifiedKickActor,std::uint64_t,std::string_view)>;
+[[nodiscard]] AccountHandler stage4_kick_handler(database::Options options,std::string instance,LiveKick kick);
 // Scoped password operations for the dedicated Stage IV process.
 [[nodiscard]] AccountHandler stage4_account_handler(database::Options options);
 }

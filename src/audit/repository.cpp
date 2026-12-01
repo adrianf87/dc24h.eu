@@ -7,10 +7,10 @@ namespace dc24h::audit {
 namespace {
 [[noreturn]] void fail(ErrorKind kind) { throw Error(kind); }
 constexpr auto maximum = std::uint64_t(std::numeric_limits<std::int64_t>::max());
-constexpr std::array<std::string_view,15> actions{
+constexpr std::array<std::string_view,16> actions{
     "accounts.create","accounts.activate","accounts.disable","accounts.password","accounts.reset","accounts.role",
     "ownership.bootstrap","ownership.transfer","bans.create","bans.revoke","configuration.write","configuration.restore",
-    "hub.start","hub.stop","hub.restart"};
+    "hub.start","hub.stop","hub.restart","users.kick"};
 bool identifier(std::uint64_t value) noexcept { return value && value <= maximum; }
 std::uint64_t number(const database::Cell& cell) {
     if (!cell || cell->empty() || cell->size() > 20) { fail(ErrorKind::invalid_record); }
@@ -70,7 +70,7 @@ void Repository::require_schema() {
 void Repository::append_in_transaction(std::string_view action, std::uint64_t actor, std::string_view target_kind,
     std::uint64_t target, std::int64_t occurred_at) {
     if (!connection_.in_transaction()) { throw database::Error(database::ErrorKind::transaction, database::Operation::begin); }
-    if (!known_action(action) || action=="hub.start" || action=="hub.stop" || action=="hub.restart" ||
+    if (!known_action(action) || action=="hub.start" || action=="hub.stop" || action=="hub.restart" || action=="users.kick" ||
         (target_kind != "account" && target_kind != "ban") || !identifier(actor) || !identifier(target) ||
         occurred_at < 0 || occurred_at > 253402300799) { fail(ErrorKind::invalid_input); }
     database::Parameters values;
@@ -126,6 +126,24 @@ void Repository::finish_service(std::uint64_t event_id, std::uint64_t actor, boo
         {std::string(succeeded?"succeeded":"failed"),event_id,actor});
     if(result.affected_rows!=1){fail(ErrorKind::invalid_record);}
 }
+std::uint64_t Repository::begin_kick(std::uint64_t actor,std::uint64_t target,std::int64_t occurred_at) {
+    if(connection_.in_transaction()||!identifier(actor)||!identifier(target)||occurred_at<0||occurred_at>253402300799){fail(ErrorKind::invalid_input);}
+    require_schema();
+    const auto status=database::inspect_migrations(connection_);
+    if(status.current_version<12||status.pending||status.dirty){fail(ErrorKind::schema);}
+    const auto result=connection_.execute_prepared(
+        "INSERT INTO dc24h_audit_events(occurred_at,action,actor_id,target_kind,target_id,outcome) VALUES (?,'users.kick',?,'session',?,'started')",
+        {occurred_at,actor,target});
+    if(result.affected_rows!=1||!identifier(result.insert_id)){fail(ErrorKind::invalid_record);}
+    return result.insert_id;
+}
+void Repository::finish_kick(std::uint64_t event_id,std::uint64_t actor,bool succeeded) {
+    if(connection_.in_transaction()||!identifier(event_id)||!identifier(actor)){fail(ErrorKind::invalid_input);}
+    const auto result=connection_.execute_prepared(
+        "UPDATE dc24h_audit_events SET outcome=? WHERE id=? AND actor_id=? AND action='users.kick' AND target_kind='session' AND outcome='started'",
+        {std::string(succeeded?"succeeded":"failed"),event_id,actor});
+    if(result.affected_rows!=1){fail(ErrorKind::invalid_record);}
+}
 std::vector<Event> Repository::list(std::uint64_t after) {
     if (after > maximum) { fail(ErrorKind::invalid_input); }
     require_schema();
@@ -144,12 +162,13 @@ std::vector<Event> Repository::list(std::uint64_t after) {
         const bool transitional = *row[6] == "started" || completed || *row[6] == "failed";
         const bool legacy = (*row[4] == "account" || *row[4] == "ban") && completed &&
             *row[2] != "configuration.write" && *row[2] != "configuration.restore" &&
-            *row[2] != "hub.start" && *row[2] != "hub.stop" && *row[2] != "hub.restart";
+            *row[2] != "hub.start" && *row[2] != "hub.stop" && *row[2] != "hub.restart" && *row[2] != "users.kick";
         const bool configuration = *row[4] == "configuration" && row[5] && *row[5] == "1" &&
             (*row[2] == "configuration.write" || *row[2] == "configuration.restore") && transitional;
         const bool service = *row[4] == "service" && row[5] && *row[5] == "1" &&
             (*row[2] == "hub.start" || *row[2] == "hub.stop" || *row[2] == "hub.restart") && transitional;
-        if (!legacy && !configuration && !service) {
+        const bool kick = *row[4] == "session" && *row[2] == "users.kick" && transitional;
+        if (!legacy && !configuration && !service && !kick) {
             fail(ErrorKind::invalid_record);
         }
         Event event{number(row[0]), timestamp(row[1]), *row[2], number(row[3]), *row[4], number(row[5]), *row[6]};

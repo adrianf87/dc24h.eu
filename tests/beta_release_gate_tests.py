@@ -1,4 +1,4 @@
-"""Non-deploying 0.9.20-rc.1+build.21 guardrails, retaining beta-0.3 release history.
+"""Non-deploying 0.9.20-rc.1+build.22 guardrails, retaining beta-0.3 release history.
 
 This is a deterministic source review gate, NOT a replacement for hosted CI,
 real HTTPS/service integration, an operational penetration test or sign-off.
@@ -9,7 +9,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.9.20-rc.1+build.21"
+VERSION = "0.9.20-rc.1+build.22"
 
 
 def source(path):
@@ -52,7 +52,7 @@ class BetaReleaseGate(unittest.TestCase):
         public = source("config/apache2-webadmin-https.conf.example")
         self.assertNotIn("/remote/v1/", public)
         self.assertNotIn("ProxyPass /remote", public)
-        self.assertEqual(len(list((ROOT / "database/migrations").glob("*.sql"))), 11)
+        self.assertEqual(len(list((ROOT / "database/migrations").glob("*.sql"))), 12)
 
     def test_mfa_and_fixed_audit_security_controls_remain(self):
         mfa = source("webadmin/server/remote-mfa.ts")

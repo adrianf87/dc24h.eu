@@ -314,6 +314,11 @@ std::string status_json(const Snapshot& value) {
         mute_json+=std::to_string(value.mute.values[i]);mute_json+='"';
     }
     mute_json+='}';
+    const auto& ban=value.ban_refresh;
+    const std::string ban_json=std::string("{\"enabled\":")+(ban.enabled?"true":"false")+
+        ",\"degraded\":"+(ban.degraded?"true":"false")+",\"reads\":\""+std::to_string(ban.reads)+
+        "\",\"failures\":\""+std::to_string(ban.failures)+"\",\"applied\":\""+std::to_string(ban.applied)+
+        "\",\"sessions_closed\":\""+std::to_string(ban.sessions_closed)+"\",\"last_success_at\":"+std::to_string(ban.last_success_at)+"}";
     return "{\"api_version\":\"v1\",\"observation\":{\"schema\":1,\"observed_unix_ms\":" +
         std::to_string(observed_unix_ms) + "},\"server\":{\"product_id\":\"dc24h\",\"name\":\"dc24h.eu\",\"version\":\"" +
         std::string(dc24h::version) + "\",\"core_running\":" + (value.core_running ? "true" : "false") +
@@ -326,7 +331,7 @@ std::string status_json(const Snapshot& value) {
         ",\"received_bytes\":" + std::to_string(value.received_bytes) + ",\"sent_bytes\":" + std::to_string(value.sent_bytes) +
         ",\"peak_connections\":" + std::to_string(value.peak_connections) + "},\"users\":{\"online\":" +
         std::to_string(value.online_users) + ",\"peak_online\":" + std::to_string(value.peak_online_users) +
-        ",\"successful_logins\":" + std::to_string(value.successful_logins) + "},\"chat\":" + chat_json + ",\"kick\":"+kick_json+",\"mute\":"+mute_json+",\"search\":" + search_json(value) + ",\"transfers\":" + transfers_json(value.transfers, value.transfer_settings) + ",\"database\":{\"enabled\":" +
+        ",\"successful_logins\":" + std::to_string(value.successful_logins) + "},\"chat\":" + chat_json + ",\"kick\":"+kick_json+",\"mute\":"+mute_json+(ban.enabled?",\"ban_refresh\":"+ban_json:std::string{})+",\"search\":" + search_json(value) + ",\"transfers\":" + transfers_json(value.transfers, value.transfer_settings) + ",\"database\":{\"enabled\":" +
         (value.database_enabled ? "true" : "false") + "},\"dashboard\":" + dashboard_json(value) +
         (value.configuration ? ",\"configuration\":" + configuration_json(*value.configuration) : "") +
         ",\"monitoring\":" + monitoring_json(value) + "}\n";
@@ -353,6 +358,8 @@ struct Server::Impl {
     AccountHandler accounts;
     UsersProvider users;
     TlsReload tls_reload;
+    AccountHandler live_kick;
+    std::string moderation_instance;
     std::string token;
     Fd directory;
     Fd listener;
@@ -364,9 +371,11 @@ struct Server::Impl {
     std::jthread worker;
 
     Impl(logging::Logger& log, Options config, StatusProvider provider, FailureHandler handler,
-         AccountHandler account_handler, UsersProvider user_provider, TlsReload reload)
+         AccountHandler account_handler, UsersProvider user_provider, TlsReload reload,
+         AccountHandler kick_handler,std::string instance)
         : logger(log), options(std::move(config)), status(std::move(provider)), failure(std::move(handler)),
-          accounts(std::move(account_handler)), users(std::move(user_provider)), tls_reload(std::move(reload)) {
+          accounts(std::move(account_handler)), users(std::move(user_provider)), tls_reload(std::move(reload)),
+          live_kick(std::move(kick_handler)),moderation_instance(std::move(instance)) {
         validate(options);
         if (!options.enabled || !status || !failure) { throw std::invalid_argument("Invalid local API settings"); }
         try { token = security::read_private_secret(options.token_file); }
@@ -430,6 +439,7 @@ struct Server::Impl {
     std::string dispatch(const Request& request) {
         const bool head = request.method == "HEAD";
         if (!authenticate(request.authorization, token)) { return response(401, "{\"error\":\"unauthorized\"}\n", head); }
+        if (live_kick && request.target == "/api/v1/stage4/kick") { return live_kick(request); }
         if (tls_reload.apply && request.target == "/api/v1/tls/reload") {
             if (!request.body.empty()) { return response(400, "{\"error\":\"bad_request\"}\n"); }
             if (request.method == "GET") {
@@ -469,7 +479,14 @@ struct Server::Impl {
                 : response(503, "{\"error\":\"not_ready\"}\n");
         }
         if (request.target == "/api/v1/status") { return response(200, status_json(status())); }
-        if (request.target == "/api/v1/users" && users) { return response(200, users_json(users())); }
+        if (request.target == "/api/v1/users" && users) {
+            auto json=users_json(users());
+            if(live_kick&&!moderation_instance.empty()){
+                json.resize(json.size()-2);
+                json+=",\"moderation_instance\":"+json_text(moderation_instance)+"}\n";
+            }
+            return response(200,json);
+        }
         return response(404, "{\"error\":\"not_found\"}\n");
     }
     bool service(Peer& peer, short events) {
@@ -486,7 +503,8 @@ struct Server::Impl {
             if (count < 0) { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
             peer.input.append(buffer.data(), static_cast<std::size_t>(count));
             OPENSSL_cleanse(buffer.data(), buffer.size());
-            auto parsed = parse_request(peer.input, bool(accounts));
+            auto parsed = parse_request(peer.input, bool(accounts) ||
+                (live_kick && peer.input.starts_with("POST /api/v1/stage4/kick HTTP/1.1\r\n")));
             struct Erase {
                 Request& request;
                 ~Erase() {
@@ -550,9 +568,11 @@ struct Server::Impl {
 };
 
 Server::Server(logging::Logger& logger, Options options, StatusProvider status, FailureHandler failure,
-               AccountHandler accounts, UsersProvider users, TlsReload tls_reload)
+               AccountHandler accounts, UsersProvider users, TlsReload tls_reload,
+               AccountHandler live_kick,std::string moderation_instance)
     : impl_(std::make_unique<Impl>(logger, std::move(options), std::move(status), std::move(failure),
-                                  std::move(accounts), std::move(users), std::move(tls_reload))) {}
+                                  std::move(accounts), std::move(users), std::move(tls_reload),
+                                  std::move(live_kick),std::move(moderation_instance))) {}
 Server::~Server() = default;
 void Server::start() {
     if (impl_->started) { throw std::logic_error("Local API start may only be called once"); }

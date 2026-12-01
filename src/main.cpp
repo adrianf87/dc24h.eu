@@ -1,3 +1,4 @@
+#include <openssl/rand.h>
 #include "dc24h/adcs/tls.hpp"
 #include "dc24h/api/accounts.hpp"
 #include "dc24h/accounts/adc_authentication.hpp"
@@ -9,6 +10,8 @@
 #include "dc24h/network/tcp_server.hpp"
 #include "dc24h/version.hpp"
 #include "dc24h/bans/repository.hpp"
+#include "dc24h/audit/repository.hpp"
+#include "dc24h/security/moderation.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -171,6 +174,10 @@ int main(int argc, char* argv[]) {
                 tls_reload.certificate_chain = parsed.settings.network.tls_certificate;
                 tls_reload.private_key = parsed.settings.network.tls_private_key;
             }
+            const auto moderation_roles=parsed.settings.network.roles;
+            auto initial_bans=parsed.settings.network.bans;
+            auto moderation=database?std::make_shared<dc24h::admin::LiveModeration>():nullptr;
+            parsed.settings.network.moderation=moderation;
             dc24h::network::TcpServer network(logger, std::move(parsed.settings.network));
             if (!tls_reload.hostname.empty()) { tls_reload.apply = [&network] { return network.reload_tls(); }; }
             dc24h::core::Server server(logger, &network);
@@ -184,6 +191,18 @@ int main(int argc, char* argv[]) {
                 std::string_view(stage4_private_ack) == "OWNER_WEBADMIN_PUBLIC_ACTIVATION_GO";
             std::unique_ptr<dc24h::api::Server> api;
             if (parsed.settings.api.enabled) {
+                std::string moderation_instance;
+                dc24h::api::AccountHandler live_kick;
+                if(database){
+                    unsigned char random[16]{};
+                    if(RAND_bytes(random,sizeof(random))!=1){throw std::runtime_error("Moderation instance generation failed");}
+                    constexpr char hex[]="0123456789abcdef";
+                    for(auto b:random){moderation_instance+=hex[b>>4];moderation_instance+=hex[b&15];}
+                    live_kick=dc24h::api::stage4_kick_handler(parsed.settings.database,moderation_instance,
+                        [&](dc24h::admin::VerifiedKickActor actor,std::uint64_t target,std::string_view reason){
+                            return network.request_kick(actor,target,reason);
+                        });
+                }
                 struct CpuWindow {
                     bool have{false};
                     std::uint64_t cpu_ms{0};
@@ -230,16 +249,103 @@ int main(int argc, char* argv[]) {
                         stats.sessions_created, stats.sessions_completed,
                         stats.login_samples, stats.login_last_ms, stats.login_max_ms,
                         stats.reactor_samples, stats.reactor_last_ms, stats.reactor_max_ms,
-                        network.listeners_ready()};
+                        network.listeners_ready(),stats.ban_refresh};
                 }, [&] { signal_error.store(true); server.request_stop(); },
                 database && stage4_private_auth
                     ? dc24h::api::public_account_access_handler(parsed.settings.database)
                     : dc24h::api::AccountHandler{},
-                [&] { return network.presence(); }, std::move(tls_reload));
+                [&] { return network.presence(); }, std::move(tls_reload),
+                std::move(live_kick),std::move(moderation_instance));
                 api->start();
             }
 
 
+            // Dedicated read-only SQL worker; retain the last complete policy on failure.
+            std::jthread ban_thread;
+            if(database){
+                ban_thread=std::jthread([&, previous=std::move(initial_bans)](std::stop_token stop) mutable {
+                    bool degraded=false;
+                    while(!stop.stop_requested()){
+                        try{
+                            dc24h::database::Connection reader(parsed.settings.database);
+                            auto next=dc24h::bans::Repository(reader).load(dc24h::bans::Directory::now());
+                            if(stop.stop_requested()){break;}
+                            if(!previous||*next!=*previous){network.publish_bans(next);previous=std::move(next);}
+                            network.note_ban_refresh(true);
+                            if(degraded){logger.info("Ban policy refresh recovered");degraded=false;}
+                        }catch(...){
+                            network.note_ban_refresh(false);
+                            if(!degraded){logger.warning("Ban policy refresh unavailable; retaining last complete policy");degraded=true;}
+                        }
+                        for(unsigned i=0;i<20&&!stop.stop_requested();++i){std::this_thread::sleep_for(std::chrono::milliseconds(100));}
+                    }
+                });
+            }
+            // The SQL worker owns credential revalidation and durable writes.
+            // A kick is only applied after its intent has committed. A crash or
+            // lost acknowledgement leaves a started audit record for review.
+            std::jthread moderation_thread;
+            if(moderation){
+                moderation_thread=std::jthread([&](std::stop_token stop){
+                    using namespace dc24h;
+                    using admin::LiveState;using admin::LiveAction;
+                    for(;;){
+                        bool work=false;
+                        for(const auto& job:moderation->snapshot()){
+                            if(!job){continue;}
+                            const auto state=job->state.load();
+                            if(state!=LiveState::finish&&(state!=LiveState::queued||stop.stop_requested())){continue;}
+                            job->state.store(LiveState::working);
+                            work=true;
+                            try{
+                                database::Connection connection(parsed.settings.database);
+                                audit::Repository audit(connection);
+                                if(state==LiveState::finish){
+                                    audit.finish_kick(job->record_id,job->actor_account,job->succeeded);
+                                    job->state.store(LiveState::complete);
+                                    continue;
+                                }
+                                const auto id=accounts::AccountId::from_value(job->actor_account);
+                                const auto actor=id?accounts::AccountRepository(connection).find_by_id(*id):std::nullopt;
+                                if(!actor||actor->account.status()!=accounts::Status::active||actor->account.role()!=job->actor_role||
+                                    connection.scalar("SELECT COUNT(*) FROM dc24h_account_adc_credentials WHERE account_id=?",
+                                        {std::to_string(job->actor_account)})!="1"){
+                                    job->succeeded=false;job->state.store(LiveState::complete);continue;
+                                }
+                                const auto now=bans::Directory::now();
+                                if(job->action==LiveAction::kick){
+                                    if(!security::actor_may(security::ModerationOperation::kick,job->actor_role,moderation_roles)){
+                                        job->succeeded=false;job->state.store(LiveState::complete);continue;
+                                    }
+                                    job->record_id=audit.begin_kick(job->actor_account,job->target,now);
+                                    job->state.store(LiveState::prepared);
+                                    continue;
+                                }
+                                bans::Service service(connection);
+                                if(job->action==LiveAction::ban){
+                                    const auto expiry=job->duration?std::optional<bans::Timestamp>{bans::expires_after(now,job->duration)}:std::nullopt;
+                                    job->record_id=service.create_authenticated(*actor,job->kind,job->subject,job->reason,expiry,now).id;
+                                }else{
+                                    const auto record=bans::Repository(connection).find(job->target);
+                                    if(!record){job->succeeded=false;job->state.store(LiveState::complete);continue;}
+                                    job->record_id=service.revoke_authenticated(*actor,*record,now).id;
+                                }
+                                job->succeeded=true;job->state.store(LiveState::complete);
+                            }catch(const bans::Error& error){
+                                if(error.kind()==bans::ErrorKind::forbidden||error.kind()==bans::ErrorKind::invalid_input||
+                                    error.kind()==bans::ErrorKind::stale||error.kind()==bans::ErrorKind::not_found){
+                                    job->succeeded=false;job->state.store(LiveState::complete);
+                                }else{logger.warning("Moderation storage unavailable");job->state.store(LiveState::failed);}
+                            }catch(...){
+                                logger.warning("Moderation result not confirmed; inspect audit");
+                                job->state.store(LiveState::failed);
+                            }
+                        }
+                        if(stop.stop_requested()){break;}
+                        if(!work){std::this_thread::sleep_for(std::chrono::milliseconds(50));}
+                    }
+                });
+            }
             std::jthread signal_thread([&](std::stop_token stop) {
                 try {
                     if (const auto signal = signals.wait(stop)) {
@@ -255,6 +361,10 @@ int main(int argc, char* argv[]) {
             });
 
             server.run();
+            moderation_thread.request_stop();
+            if(moderation_thread.joinable()){moderation_thread.join();}
+            ban_thread.request_stop();
+            if(ban_thread.joinable()){ban_thread.join();}
             signal_thread.request_stop();
             signal_thread.join();
             api.reset(); // Stop/join callbacks before Core, Network and database destruction.

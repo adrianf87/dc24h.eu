@@ -96,5 +96,18 @@ void admission() {
     auto settings=limits();settings.bans=std::make_shared<const bans::Directory>(std::vector<bans::Rule>{{bans::Kind::account,"1",bans::Directory::now()-1}});
     LoginHub hub(settings);(void)login(hub,1,1);require(hub.ready(1));
 }
+void live_policy(){
+    LoginHub hub(limits());
+    (void)login(hub,1,1);(void)login(hub,2,88);(void)login(hub,3,99);clear(hub,{1,2,3});
+    require(hub.replace_bans(std::make_shared<const bans::Directory>(std::vector<bans::Rule>{{bans::Kind::account,"1",{}},{bans::Kind::cid,cid(99),{}}}))==2);
+    require(!hub.ready(1)&&hub.closing(1)&&!hub.authenticated_session(1));
+    require(!hub.ready(3)&&hub.closing(3)&&hub.ready(2));
+    require(drain(hub,1).find("ISTA 231 Access\\sblocked")!=std::string::npos);
+    hub.disconnect(1);hub.disconnect(3);
+    require(hub.replace_bans(std::make_shared<const bans::Directory>(std::vector<bans::Rule>{}))==0);
+    (void)login(hub,4,1);require(hub.ready(4));
+    require(hub.replace_bans(std::make_shared<const bans::Directory>(std::vector<bans::Rule>{{bans::Kind::ip,"127.0.0.0/8",{}}}))==2);
+    require(hub.closing(2)&&hub.closing(4));
 }
-int main(){try{admission();std::cout<<"Ban admission precedes account challenge and public presence\n";}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+}
+int main(){try{admission();live_policy();std::cout<<"Ban admission precedes account challenge and public presence\n";}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

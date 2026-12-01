@@ -30,8 +30,8 @@ MIGRATION_ROW = re.compile(
 )
 
 
-def expected_migration_identities():
-    """Rebuild CMake's embedded v11 name/checksum identities from trusted SQL.
+def expected_migration_identities(version_limit=11):
+    """Rebuild CMake's embedded v11/v12 name/checksum identities from trusted SQL.
 
     This is an offline *source-consistency* check, not verification that a
     restored MariaDB instance contains the required schema or constraints.
@@ -39,7 +39,7 @@ def expected_migration_identities():
     root = Path(__file__).resolve().parents[1] / "database" / "migrations"
     catalog = json.loads((root / "manifest.json").read_text(encoding="utf8"))
     if not isinstance(catalog, dict) or set(catalog) != {"migrations"} or (
-            not isinstance(catalog["migrations"], list) or len(catalog["migrations"]) != 11):
+            not isinstance(catalog["migrations"], list) or len(catalog["migrations"]) != 12 or version_limit not in (11, 12)):
         raise ValueError("Invalid trusted migration catalog")
     expected = {}
     for version, item in enumerate(catalog["migrations"], start=1):
@@ -64,7 +64,7 @@ def expected_migration_identities():
                    b"".join(str(len(statement)).encode("ascii") + b":" + statement
                             for statement in statements))
         expected[version] = (item["name"].encode("ascii"), hashlib.sha256(payload).hexdigest().encode("ascii"))
-    return expected
+    return {version: identity for version, identity in expected.items() if version <= version_limit}
 
 
 def _redacted_row_shape(values):
@@ -115,13 +115,13 @@ def _redacted_row_shape(values):
 
 
 def sql_migration_row_count(dump):
-    """Fail closed unless a standard offline export contains all 11 applied rows.
+    """Fail closed unless a standard offline export contains an exact v11 or v12 applied prefix.
 
     No SQL is executed, printed or parsed as trusted executable statements.
     Caller already verified this owner's SQL file and matched its paired hash.
     """
     table_count, versions = 0, {}
-    identities = expected_migration_identities()
+    identities = expected_migration_identities(12)
     path = Path(dump)
     # Pin the parent directory and the opened file across the separate SQL
     # shape pass; no ancestor/path swap may redirect a later restore decision.
@@ -188,8 +188,8 @@ def sql_migration_row_count(dump):
             raise ValueError("SQL recovery source changed during preflight")
     if table_count != 1:
         raise ValueError(f"Migration table declaration count invalid ({min(table_count, 2)})")
-    if set(versions) != set(range(1, 12)):
-        raise ValueError(f"Applied schema-v11 migration row count invalid ({min(len(versions), 12)})")
+    if len(versions) not in (11, 12) or set(versions) != set(range(1, len(versions) + 1)):
+        raise ValueError(f"Applied migration row count invalid ({min(len(versions), 13)})")
     return len(versions)
 
 
