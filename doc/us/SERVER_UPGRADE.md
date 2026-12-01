@@ -1,14 +1,14 @@
-# Offline upgrade — RC.1 Build 25
+# Offline upgrade — RC.1 Build 26
 
-**Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). This is separate from fresh install and reset. The schema label is derived from CMake and WebAdmin (dc24h.eu RC.1 Build 25 for this build); numeric migration versions remain independent.
+**Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). This is separate from fresh install and reset. The schema label is derived from CMake and WebAdmin (dc24h.eu RC.1 Build 26 for this build); numeric migration versions remain independent.
 
-## Build 25 upgrade metadata and path
+## Build 26 upgrade metadata and path
 
-- Target hub and WebAdmin version: `0.9.20-rc.1+build.25`; release and schema label: `dc24h.eu RC.1 Build 25`. Browser manifest: `config/upgrades/0.9.20-rc.1+build.25.json`, accepting source Builds 20, 21, 22, 23, 24 and 25 subject to compatible installation inventory and migration history.
-- SQL catalogs are unchanged: native migrations 1–12 and WebAdmin migrations 1–6. Do not add a dummy migration or modify applied migration checksums. Bootstrap records the new label and schema history in `dc24h_schema_versions`; inventory records the release, Git SHA and files in `dc24h_installed_releases` and `dc24h_installed_files`.
-- Select the same database or a copy into an empty database in the browser wizard to preserve data. Retain accounts, roles, passwords, statuses, email, legacy mappings, ADC credentials and key, SMTP settings, history and bans. Legacy ADC1 credentials remain readable; new ADC2 credentials require no stored CID. Login never reads the persisted CID. Accounts without ADC credentials still require separate ADC password enrollment; a scrypt verifier cannot recover that password. Never automatically merge two existing Owners. Only the fresh-database option creates a new shared Owner without copying old data.
+- The browser upgrade manifest `config/upgrades/0.9.20-rc.1+build.26.json` accepts Builds 20–26 with compatible installation inventory and migration history. The target hub and WebAdmin version is `0.9.20-rc.1+build.26`.
+- This build uses native migration 12 and WebAdmin migration 7. Migration 7 activates hub access for an initial shared Owner with an existing ADC credential whose account still has its original disabled status and whose email is pending verification. WebAdmin continues to require the email code.
+- Select the same database or a copy into an empty database in the browser wizard to preserve accounts, roles, passwords, email, legacy mappings, ADC credentials and key, SMTP settings, history and bans. Accounts without ADC credentials require ADC password enrollment. The fresh-database option creates one new shared Owner.
 - Browser upgrade starts services after installation; offline mode below does not. Offline mode remains restricted to the legacy profile with separate Owners and three managed local SQL service accounts; it is not the path for browser deployments with a single external SQL account or one shared Owner.
-- Qualify Build 24 → 25 on a copy before use: verify retention of the ADC key, correct-password login with different valid PID/CID pairs, wrong-password and PID/CID mismatch refusal, WebAdmin/email and inventory. Roll back using matched files, database and keys from the same pre-upgrade backup. Build 23 cannot read new ADC2 credentials; do not roll back binaries alone. Retain existing backups and certificates. A manifest is not production qualification.
+- Qualify Build 25 → 26 on a copy. Verify that the shared Owner can log in over ADCS before email confirmation, that the hub rejects an incorrect password or PID/CID mismatch, and that WebAdmin requires the first email code. Check retention of the ADC key and inventory. For rollback, restore the matching files, database and keys from the pre-upgrade backup.
 
 ## Supported profile
 

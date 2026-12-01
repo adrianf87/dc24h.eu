@@ -107,6 +107,9 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
     assert.equal((await ownerBegin()).status, 403);
     assert.equal(await count("SELECT COUNT(*) n FROM dc24h_challenges"), 0);
     smtpWorks = true;
+    // Shared hub enrollment can activate the account before the first WebAdmin code.
+    await root.execute("UPDATE dc24h_accounts SET status='active',revision=revision+1 WHERE name='Owner'");
+    assert.equal(await count("SELECT COUNT(*) n FROM dc24h_emails WHERE verified_at IS NULL"), 1);
     assert.equal((await ownerBegin()).status, 200);
     assert.equal(messages.at(-1)?.email, adminEmail);
     assert.equal((await owner.request("session")).status, 401);

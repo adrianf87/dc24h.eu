@@ -1,7 +1,6 @@
 #pragma once
-#include "dc24h/accounts/account.hpp"
+#include "dc24h/accounts/repository.hpp"
 #include "dc24h/adc/authentication.hpp"
-#include "dc24h/database/database.hpp"
 #include <memory>
 #include <stdexcept>
 
@@ -42,7 +41,14 @@ public:
     // The verified CID belongs to the login session, never the account directory.
     void enroll(AccountId account,std::string_view account_password,std::string_view adc_password,Timestamp created_at,
                 bool allow_same_password = false, bool session_cid = false);
+    // Install the initial WebAdmin Owner's password for hub login. A pending
+    // bootstrap account becomes active with the credential in one transaction.
+    [[nodiscard]] StoredAccount enroll_shared_owner(AccountId account, std::string_view password,
+        Timestamp created_at, bool session_cid);
 private:
+    enum class Enrollment { separate_password, owner_password, shared_owner };
+    StoredAccount enroll_credential(AccountId account, std::string_view account_password,
+        std::string_view adc_password, Timestamp time, Enrollment mode, bool require_unmapped);
     database::Connection& connection_;
     const AdcSecretKey& key_;
 };

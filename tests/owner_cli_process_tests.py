@@ -105,21 +105,42 @@ def exercise(binary, config, folder, sql):
              '--adc-key-file', key, '--password-file', proof, '--confirm-stopped', success=True)
         assert sql('SELECT COUNT(*) FROM dc24h.dc24h_account_adc_credentials') == '1'
         assert sql("SELECT COUNT(*) FROM dc24h.dc24h_accounts WHERE role='owner'") == '2'
-        # Explicit shared-Owner mode seals the existing account password without
-        # ever binding a client CID. The disabled status remains until e-mail verification.
+        # Shared enrollment activates hub access with the existing password.
+        # The WebAdmin mailbox still awaits its first code.
         session = ['--hub-enroll-owner', 'WebPanelOwner', '--session-cid',
                    '--adc-key-file', key, '--password-file', web_proof]
         call(*session, '--confirm-stopped')  # Shared Owner opt-in required.
         call(*session[:-1], wrong, '--share-webadmin-owner', '--confirm-stopped')
         assert sql(f"SELECT COUNT(*) FROM dc24h.dc24h_account_identities WHERE account_id={web_owner}") == '0'
-        call(*session, '--share-webadmin-owner', '--confirm-stopped', success=True)
+        assert sql(f"SELECT CONCAT(status,':',revision) FROM dc24h.dc24h_accounts WHERE id={web_owner}") == 'disabled:1'
+        result = call(*session, '--share-webadmin-owner', '--confirm-stopped', success=True)
+        assert f'owner_id={web_owner} owner_revision=2' in result.stdout
         assert sql(f"SELECT LEFT(secret,9) FROM dc24h.dc24h_account_adc_credentials WHERE account_id={web_owner}") == 'DC24HADC2'
         assert sql(f"SELECT COUNT(*) FROM dc24h.dc24h_account_identities WHERE account_id={web_owner}") == '0'
-        assert sql(f"SELECT status FROM dc24h.dc24h_accounts WHERE id={web_owner}") == 'disabled'
+        assert sql(f"SELECT CONCAT(status,':',revision) FROM dc24h.dc24h_accounts WHERE id={web_owner}") == 'active:2'
+        assert sql(f"SELECT verified_at IS NULL FROM dc24h.dc24h_emails WHERE account_id={web_owner}") == '1'
         call(*session, '--share-webadmin-owner', '--confirm-stopped')  # Cannot overwrite.
         call('--hub-enroll-owner', 'WebPanelOwner', '--nickname', 'WebPanelOwner', '--cid', cid2,
              '--adc-key-file', key, '--password-file', web_proof, '--share-webadmin-owner', '--confirm-stopped')
         assert sql(f"SELECT COUNT(*) FROM dc24h.dc24h_account_identities WHERE account_id={web_owner}") == '0'
+
+        # Run the migration on a Build 26 bootstrap row with its original credential.
+        migration = Path(__file__).resolve().parents[1] / 'database/stage4/0007_shared_owner_hub_login.sql'
+        procedure, backfill = migration.read_text(encoding='utf-8').strip().split('\n@@\n')
+        sql('USE dc24h;\nDELIMITER //\n' + procedure + '//\nDELIMITER ;\n')
+        backfill = 'USE dc24h;\n' + backfill + ';'
+        sql(f"UPDATE dc24h.dc24h_accounts SET status='disabled' WHERE id={web_owner}")
+        sql(backfill)
+        assert sql(f"SELECT CONCAT(status,':',revision) FROM dc24h.dc24h_accounts WHERE id={web_owner}") == 'disabled:2'
+        sql(f"UPDATE dc24h.dc24h_accounts SET revision=1,updated_at=created_at WHERE id={web_owner}")
+        sql(backfill)
+        sql(backfill)  # Migration replay must leave the activated revision alone.
+        assert sql(f"SELECT CONCAT(status,':',revision) FROM dc24h.dc24h_accounts WHERE id={web_owner}") == 'active:2'
+        assert sql(f"SELECT verified_at IS NULL FROM dc24h.dc24h_emails WHERE account_id={web_owner}") == '1'
+        assert sql(f"SELECT LEFT(secret,9) FROM dc24h.dc24h_account_adc_credentials WHERE account_id={web_owner}") == 'DC24HADC2'
+        sql(f"CALL dc24h.stage4_confirm_owner({web_owner},2,UNIX_TIMESTAMP() * 1000)")
+        assert sql(f"SELECT CONCAT(status,':',revision) FROM dc24h.dc24h_accounts WHERE id={web_owner}") == 'active:3'
+        assert sql(f"SELECT verified_at IS NOT NULL FROM dc24h.dc24h_emails WHERE account_id={web_owner}") == '1'
     finally:
         sql('DROP TABLE IF EXISTS dc24h.dc24h_emails')
     # Empty/current migration history and serving config must not be altered.

@@ -171,24 +171,24 @@ class WebInstallerTests(unittest.TestCase):
         with self.assertRaisesRegex(UpgradeError, "release"):
             form_settings(installer, self.web, old, self.releases, {**separate, "release": "/etc", "database_mode": "copy"})
 
-    def test_build25_upgrade_manifest_and_inventory_metadata(self):
+    def test_build26_upgrade_manifest_and_inventory_metadata(self):
         meta = installer.release_metadata(ROOT)
-        self.assertEqual(self.release.version, "0.9.20-rc.1+build.25")
+        self.assertEqual(self.release.version, "0.9.20-rc.1+build.26")
         self.assertEqual(meta["hub_version"], self.release.version)
         self.assertEqual(meta["webadmin_version"], self.release.version)
-        self.assertEqual(meta["db_schema_version"], "dc24h.eu RC.1 Build 25")
+        self.assertEqual(meta["db_schema_version"], "dc24h.eu RC.1 Build 26")
         self.assertEqual(meta["release_name"], meta["db_schema_version"])
-        self.assertEqual((self.release.hub_migration, self.release.webadmin_migration), (12, 6))
-        expected = tuple(f"0.9.20-rc.1+build.{build}" for build in range(20, 26))
+        self.assertEqual((self.release.hub_migration, self.release.webadmin_migration), (12, 7))
+        expected = tuple(f"0.9.20-rc.1+build.{build}" for build in range(20, 27))
         self.assertEqual(self.release.from_versions, expected)
         for version in expected:
             self.release.accepts({"version": version, "native": 12, "webadmin": 6})
-        for current in ({"version": "0.9.20-rc.1+build.26", "native": 12, "webadmin": 6},
+        for current in ({"version": "0.9.20-rc.1+build.27", "native": 12, "webadmin": 7},
                         {"version": expected[-2], "native": 13, "webadmin": 6},
-                        {"version": expected[-2], "native": 12, "webadmin": 7}):
+                        {"version": expected[-2], "native": 12, "webadmin": 8}):
             with self.assertRaises(UpgradeError):
                 self.release.accepts(current)
-        legacy = json.loads((ROOT / "config/upgrades/0.9.20-rc.1+build.24.json").read_text())
+        legacy = json.loads((ROOT / "config/upgrades/0.9.20-rc.1+build.25.json").read_text())
         self.assertEqual(legacy["version"], expected[-2])
         self.assertNotIn(expected[-1], legacy["from"])
         self.assertEqual((legacy["hub_migration"], legacy["webadmin_migration"]), (12, 6))
@@ -202,7 +202,7 @@ class WebInstallerTests(unittest.TestCase):
         checksums = [[str(index), digest(path)] for index, path in enumerate(sorted(directory.glob("*.sql")), 1)]
         sql = shipped_procedures(directory, checksums)
         self.assertIn("DELIMITER //", sql)
-        self.assertIn("CREATE OR REPLACE PROCEDURE stage4_confirm_owner", sql)
+        self.assertIn("WHERE a.id=aid AND a.role='owner' AND a.revision=expected", sql)
         self.assertIn("CREATE OR REPLACE PROCEDURE stage4_confirm_registration", sql)
         checksums[-1][-1] = "x" * 64
         with self.assertRaisesRegex(UpgradeError, "ledger"):

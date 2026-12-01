@@ -1,5 +1,11 @@
 # Changelog
 
+## dc24h.eu RC.1 Build 26 — 2026-12-02
+
+- Activate the shared Owner's hub access when the installer enrolls the ADC password. WebAdmin still verifies the mailbox and requires an email code to sign in.
+- WebAdmin migration 7 activates previously enrolled shared Owners whose bootstrap status blocked ADCS password login. It preserves their credentials, keys and email verification status.
+- Report `0.9.20-rc.1+build.26` in the hub and WebAdmin. The browser upgrade manifest accepts Builds 20–26 with hub migration 12 and WebAdmin migration 7.
+
 ## dc24h.eu RC.1 Build 25 — 2026-12-01 (source candidate; no production activation)
 
 - Advance hub, WebAdmin and database release metadata to `0.9.20-rc.1+build.25`; retain native migration 12 and WebAdmin migration 6 without changing applied SQL.

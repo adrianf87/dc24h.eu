@@ -1,14 +1,14 @@
-# Aktualizacja offline — RC.1 Build 25
+# Aktualizacja offline — RC.1 Build 26
 
-**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Ten tryb jest odrębny od resetu i świeżej instalacji. Wersja pochodzi z CMake i WebAdmin; dla Build 25 jest to dc24h.eu RC.1 Build 25, a numery migracji pozostają odrębne.
+**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Ten tryb jest odrębny od resetu i świeżej instalacji. Wersja pochodzi z CMake i WebAdmin; dla Build 26 jest to dc24h.eu RC.1 Build 26, a numery migracji pozostają odrębne.
 
-## Metadane i ścieżka upgrade do Build 25
+## Metadane i ścieżka upgrade do Build 26
 
-- Wersja docelowa huba i WebAdmin: `0.9.20-rc.1+build.25`; etykieta wydania i schematu: `dc24h.eu RC.1 Build 25`. Manifest kreatora WWW: `config/upgrades/0.9.20-rc.1+build.25.json`, wersje źródłowe Build 20, 21, 22, 23, 24 oraz 25. Warunkiem jest zgodny inwentarz instalacji i historia migracji.
-- Katalogi SQL pozostają niezmienione: migracje natywne 1–12, WebAdmin 1–6. Nie dopisuj pustej migracji ani nie zmieniaj sum kontrolnych wcześniej wykonanych migracji. Bootstrap zapisuje nową etykietę i historię schematu w `dc24h_schema_versions`; inwentarz rejestruje nowe wydanie, SHA Git i pliki w `dc24h_installed_releases` oraz `dc24h_installed_files`.
-- W kreatorze WWW wybierz tę samą bazę albo kopię do pustej bazy, aby zachować dane. Zachowaj wszystkie konta, role, hasła, statusy, e-maile, istniejące mapowania, poświadczenia ADC, klucz ADC, konfigurację SMTP, historię i bany. Stare poświadczenia ADC1 pozostają czytelne; nowe poświadczenia ADC2 nie wymagają CID. Logowanie nie odczytuje zapisanego CID. Konta bez poświadczenia ADC nadal wymagają osobnego przygotowania hasła ADC; nie da się go odzyskać z weryfikatora scrypt. Nie scalaj automatycznie dwóch istniejących Ownerów. Tylko wariant świeżej bazy tworzy jedno nowe wspólne konto Ownera i nie przenosi starych danych.
+- Manifest kreatora WWW `config/upgrades/0.9.20-rc.1+build.26.json` akceptuje buildy 20–26 ze zgodnym inwentarzem instalacji i historią migracji. Wersja docelowa huba i WebAdmina to `0.9.20-rc.1+build.26`.
+- Ten build obejmuje migrację natywną 12 i migrację WebAdmina 7. Migracja 7 aktywuje dostęp do huba dla wspólnego Ownera, który ma poświadczenie ADC i nadal ma pierwotny status `disabled` oraz niezweryfikowany e-mail. WebAdmin nadal wymaga kodu z e-maila.
+- W kreatorze WWW wybierz tę samą bazę albo kopię do pustej bazy, aby zachować konta, role, hasła, e-maile, istniejące mapowania, poświadczenia i klucz ADC, konfigurację SMTP, historię i bany. Konta bez poświadczenia ADC wymagają ustawienia hasła ADC. Wariant świeżej bazy tworzy jedno nowe wspólne konto Ownera.
 - Kreator WWW uruchamia usługi po aktualizacji; tryb offline poniżej ich nie uruchamia. Tryb offline pozostaje ograniczony do starszego profilu z osobnymi kontami Owner i trzema zarządzanymi lokalnymi kontami SQL; nie jest ścieżką dla instalacji WWW z jednym zewnętrznym kontem SQL lub jednym wspólnym Ownerem.
-- Przed użyciem wykonaj test aktualizacji Build 24 → 25 na kopii, sprawdź zachowanie klucza ADC, logowanie z poprawnym hasłem i różnymi poprawnymi parami PID/CID, odmowę błędnego hasła i niezgodnego PID/CID, WebAdmin/e-mail oraz inwentarz. Po rollbacku przywróć razem pliki, bazę i klucze z tej samej kopii sprzed aktualizacji. Build 23 nie obsługuje nowych poświadczeń ADC2; nie cofaj jedynie binariów. Zachowaj dotychczasowe kopie i certyfikaty. Manifest nie oznacza kwalifikacji produkcyjnej.
+- Przetestuj aktualizację z builda 25 do 26 na kopii. Sprawdź logowanie wspólnego Ownera po ADCS przed potwierdzeniem e-maila, odrzucenie błędnego hasła lub pary PID/CID oraz pierwszy kod e-mail w WebAdminie. Sprawdź zachowanie klucza ADC i inwentarz. Przy wycofaniu aktualizacji przywróć razem pliki, bazę i klucze z kopii sprzed aktualizacji.
 
 ## Zakres i wymagania
 
