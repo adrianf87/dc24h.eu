@@ -53,10 +53,10 @@ function samplePayload() {
   };
 }
 
-test("release metadata matches dc24h.eu RC.1 Build 24 and validates inventory payloads", () => {
-  assert.equal(CURRENT_RELEASE_NAME, "dc24h.eu RC.1 Build 24");
-  assert.equal(CURRENT_HUB_VERSION, "0.9.20-rc.1+build.24");
-  assert.equal(CURRENT_WEBADMIN_VERSION, "0.9.20-rc.1+build.24");
+test("release metadata matches dc24h.eu RC.1 Build 25 and validates inventory payloads", () => {
+  assert.equal(CURRENT_RELEASE_NAME, "dc24h.eu RC.1 Build 25");
+  assert.equal(CURRENT_HUB_VERSION, "0.9.20-rc.1+build.25");
+  assert.equal(CURRENT_WEBADMIN_VERSION, "0.9.20-rc.1+build.25");
 
   const parsed = validateInventoryPayload(samplePayload());
   assert.equal(parsed.files.length, 2);
@@ -203,7 +203,7 @@ test("recordInstallationInventory and syncSchemaVersion track initial install, r
   const first = await recordInstallationInventory(mockDb, initial, 1700000000);
   assert.equal(first.action, "install");
   assert.equal(first.release_id, 1);
-  assert.equal(first.db_schema_version, "dc24h.eu RC.1 Build 24");
+  assert.equal(first.db_schema_version, "dc24h.eu RC.1 Build 25");
   assert.equal(first.files_recorded, 2);
   assert.equal(releases.length, 1);
   assert.equal(schemas.length, 1);
@@ -240,10 +240,10 @@ test("recordInstallationInventory and syncSchemaVersion track initial install, r
   webMax = 7;
   const upgradedPayload = validateInventoryPayload({
     ...samplePayload(),
-    release_name: "dc24h.eu RC.1 Build 24",
-    hub_version: "0.9.20-rc.1+build.24",
-    webadmin_version: "0.9.20-rc.1+build.24",
-    db_schema_version: "dc24h.eu RC.1 Build 24",
+    release_name: "dc24h.eu RC.1 Build 25",
+    hub_version: "0.9.20-rc.1+build.25",
+    webadmin_version: "0.9.20-rc.1+build.25",
+    db_schema_version: "dc24h.eu RC.1 Build 25",
     git_commit: "2".repeat(40),
   });
   const upgraded = await recordInstallationInventory(mockDb, upgradedPayload, 1700000500);
@@ -256,8 +256,8 @@ test("recordInstallationInventory and syncSchemaVersion track initial install, r
   assert.equal(schemas.length, 2);
   assert.equal(schemas[0]!.is_current, false);
   assert.equal(schemas[1]!.is_current, true);
-  assert.equal(schemas[1]!.schema_version, "dc24h.eu RC.1 Build 24");
-  assert.equal(schemas[1]!.previous_schema_version, "dc24h.eu RC.1 Build 24");
+  assert.equal(schemas[1]!.schema_version, "dc24h.eu RC.1 Build 25");
+  assert.equal(schemas[1]!.previous_schema_version, "dc24h.eu RC.1 Build 25");
   assert.equal(schemas[1]!.native_migration_version, 12);
   assert.equal(schemas[1]!.webadmin_migration_version, 7);
 });
