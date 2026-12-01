@@ -1,6 +1,14 @@
-# Aktualizacja offline — RC.1 Build 23
+# Aktualizacja offline — RC.1 Build 24
 
-**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Ten tryb jest odrębny od resetu i świeżej instalacji. Wersja pochodzi z CMake i WebAdmin; dla Build 20 jest to dc24h.eu RC.1 Build 23, a numery migracji pozostają odrębne.
+**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Ten tryb jest odrębny od resetu i świeżej instalacji. Wersja pochodzi z CMake i WebAdmin; dla Build 24 jest to dc24h.eu RC.1 Build 24, a numery migracji pozostają odrębne.
+
+## Metadane i ścieżka upgrade do Build 24
+
+- Wersja docelowa huba i WebAdmin: `0.9.20-rc.1+build.24`; etykieta wydania i schematu: `dc24h.eu RC.1 Build 24`. Manifest kreatora WWW: `config/upgrades/0.9.20-rc.1+build.24.json`, wersje źródłowe Build 20, 21, 22, 23 oraz 24. Warunkiem jest zgodny inwentarz instalacji i historia migracji.
+- Katalogi SQL pozostają niezmienione: migracje natywne 1–12, WebAdmin 1–6. Nie dopisuj pustej migracji ani nie zmieniaj sum kontrolnych wcześniej wykonanych migracji. Bootstrap zapisuje nową etykietę i historię schematu w `dc24h_schema_versions`; inwentarz rejestruje nowe wydanie, SHA Git i pliki w `dc24h_installed_releases` oraz `dc24h_installed_files`.
+- W kreatorze WWW wybierz tę samą bazę albo kopię do pustej bazy, aby zachować dane. Zachowaj wszystkie konta, role, hasła, statusy, e-maile, istniejące mapowania, poświadczenia ADC, klucz ADC, konfigurację SMTP, historię i bany. Stare poświadczenia ADC1 pozostają czytelne; nowe poświadczenia ADC2 nie wymagają CID. Logowanie nie odczytuje zapisanego CID. Konta bez poświadczenia ADC nadal wymagają osobnego przygotowania hasła ADC; nie da się go odzyskać z weryfikatora scrypt. Nie scalaj automatycznie dwóch istniejących Ownerów. Tylko wariant świeżej bazy tworzy jedno nowe wspólne konto Ownera i nie przenosi starych danych.
+- Kreator WWW uruchamia usługi po aktualizacji; tryb offline poniżej ich nie uruchamia. Tryb offline pozostaje ograniczony do starszego profilu z osobnymi kontami Owner i trzema zarządzanymi lokalnymi kontami SQL; nie jest ścieżką dla instalacji WWW z jednym zewnętrznym kontem SQL lub jednym wspólnym Ownerem.
+- Przed użyciem wykonaj test aktualizacji Build 23 → 24 na kopii, sprawdź zachowanie klucza ADC, logowanie z poprawnym hasłem i różnymi poprawnymi parami PID/CID, odmowę błędnego hasła i niezgodnego PID/CID, WebAdmin/e-mail oraz inwentarz. Po rollbacku przywróć razem pliki, bazę i klucze z tej samej kopii sprzed aktualizacji. Build 23 nie obsługuje nowych poświadczeń ADC2; nie cofaj jedynie binariów. Zachowaj dotychczasowe kopie i certyfikaty. Manifest nie oznacza kwalifikacji produkcyjnej.
 
 ## Zakres i wymagania
 

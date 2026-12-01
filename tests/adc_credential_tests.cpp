@@ -87,7 +87,39 @@ void integration(const Options& options,const std::string& key_path) {
       try { service.enroll(absent.account.id(),account_password,adc_password,42); require(false); }
       catch (const dc24h::database::Error& error) { require(error.kind() == dc24h::database::ErrorKind::transaction); }
       transaction.rollback(); }
+    // Provision a registered account and a shared Owner without any persisted CID.
+    auto registered = RegistrationService(c).create_account("SessionRegistered",account_password,42);
+    registered = AccountRepository(c).update(registered,std::get<Account>(registered.account.with_access(Role::registered,Status::active,42)));
+    service.enroll(registered.account.id(),account_password,adc_password,42);
+    require(!IdentityRepository(c).find_by_account(registered.account.id()));
+    // Provision a shared Owner credential without any persisted nickname/CID pair.
+    auto shared = RegistrationService(c).create_account("SessionOwner",account_password,42);
+    shared = AccountRepository(c).update(shared,std::get<Account>(shared.account.with_access(Role::owner,Status::active,42)));
+    rejects(AdcCredentialErrorKind::input,[&] { service.enroll(one.account.id(),account_password,account_password,42,true,true); });
+    rejects(AdcCredentialErrorKind::mapping,[&] { service.enroll(owner.account.id(),account_password,account_password,42,true,true); });
+    rejects(AdcCredentialErrorKind::input,[&] { service.enroll(shared.account.id(),account_password,adc_password,42,true,true); });
+    rejects(AdcCredentialErrorKind::proof,[&] { service.enroll(shared.account.id(),"Wrong ownership password!",account_password,42,true,true); });
+    service.enroll(shared.account.id(),account_password,account_password,42,true,true);
+    require(!IdentityRepository(c).find_by_account(shared.account.id()));
+    require(c.scalar("SELECT LEFT(secret,9) FROM dc24h_account_adc_credentials WHERE account_id=?",
+                     {std::to_string(shared.account.id().value())}) == "DC24HADC2");
     const auto source = AdcAuthenticationDirectory::load(c,key);
+    for (unsigned seed : {101U,102U}) {
+        dc24h::adc::PasswordChallenge challenge;
+        const auto prepared = source->prepare("SessionOwner",cid(seed),dc24h::users::Transport::adcs,challenge);
+        const auto& auth = std::get<dc24h::adc::PasswordAuthentication>(prepared);
+        require(auth.account_id == shared.account.id().value() && auth.role == Role::owner);
+        require(source->open_challenge(auth.account_id,challenge).has_value());
+        require(source->allows_identity("SessionOwner",cid(seed),auth.account_id));
+        require(!source->allows_identity("SessionOwner",cid(seed),{}));
+        require(!source->allows_identity("Renamed",cid(seed),auth.account_id));
+    }
+    { dc24h::adc::PasswordChallenge challenge;
+      require(std::holds_alternative<dc24h::adc::PasswordAuthentication>(
+          source->prepare("SessionOwner",cid(7),dc24h::users::Transport::adcs,challenge)));
+      require(std::holds_alternative<dc24h::adc::DeniedAuthentication>(
+          source->prepare("SessionOwner",cid(101),dc24h::users::Transport::adc,challenge))); }
+    require(!IdentityRepository(c).find_by_account(shared.account.id()));
     struct Expected { const char* nickname; unsigned seed; Role role; };
     for (const auto& expected : {Expected{"RegisteredADC",7,Role::registered}, Expected{"ModeratorADC",12,Role::moderator},
                                 Expected{"AdministratorADC",13,Role::administrator}, Expected{"VipADC",14,Role::vip}, Expected{"OperatorADC",15,Role::operator_}, Expected{"OwnerADC",16,Role::owner}}) {
@@ -114,7 +146,7 @@ void integration(const Options& options,const std::string& key_path) {
       require(std::get<dc24h::adc::PasswordAuthentication>(old).role == Role::moderator);
       require(std::get<dc24h::adc::PasswordAuthentication>(fresh).role == Role::registered); }
     (void)AccountRepository(c).update(downgraded_account,std::get<Account>(downgraded_account.account.with_access(Role::moderator,Status::active,44)));
-    for (const auto& pair : {std::pair{"RegisteredADC",cid(8)},std::pair{"OtherNick",cid(7)},std::pair{"DisabledADC",cid(8)},std::pair{"MissingADC",cid(9)}}) {
+    for (const auto& pair : {std::pair{"DisabledADC",cid(8)},std::pair{"MissingADC",cid(9)}}) {
         dc24h::adc::PasswordChallenge challenge;
         require(std::holds_alternative<dc24h::adc::DeniedAuthentication>(source->prepare(pair.first,pair.second,dc24h::users::Transport::adcs,challenge)));
     }
@@ -122,6 +154,18 @@ void integration(const Options& options,const std::string& key_path) {
       require(std::holds_alternative<dc24h::adc::DeniedAuthentication>(source->prepare("RegisteredADC",cid(7),dc24h::users::Transport::adc,challenge))); }
     { dc24h::adc::PasswordChallenge challenge;
       require(std::holds_alternative<dc24h::adc::GuestAuthentication>(source->prepare("Guest",cid(100),dc24h::users::Transport::adc,challenge))); }
+    for (const auto& nickname : {"RegisteredADC","SessionRegistered"}) {
+        for (unsigned seed : {7U,8U,105U,106U}) {
+            dc24h::adc::PasswordChallenge challenge;
+            const auto result = source->prepare(nickname,cid(seed),dc24h::users::Transport::adcs,challenge);
+            const auto& auth = std::get<dc24h::adc::PasswordAuthentication>(result);
+            require(auth.role == Role::registered);
+            require(source->allows_identity(nickname,cid(seed),auth.account_id));
+        }
+    }
+    { dc24h::adc::PasswordChallenge challenge;
+      require(std::holds_alternative<dc24h::adc::GuestAuthentication>(source->prepare("OtherNick",cid(7),dc24h::users::Transport::adcs,challenge))); }
+    require(!IdentityRepository(c).find_by_account(registered.account.id()));
     require(source->allows_identity("RegisteredADC",cid(7),one.account.id().value()));
     require(!source->allows_identity("Changed",cid(7),one.account.id().value()));
     require(!source->allows_identity("RegisteredADC",cid(7),{}));

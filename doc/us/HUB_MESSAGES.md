@@ -29,10 +29,10 @@ Dispatch allocates no storage after sink construction. It reports queued, unavai
 Each LoginHub prepares one shared fixed greeting:
 
 ```text
-Welcome ExampleUser to 0.9.20-rc.1+build.23.
+Welcome ExampleUser to 0.9.20-rc.1+build.24.
 ```
 
-Build 23 uses the approved ADC nickname and compiled runtime version for each session (guest or authenticated). Custom greetings remain literal.
+Since Build 23, the hub uses the approved ADC nickname and compiled runtime version for each session (guest or authenticated). Custom greetings remain literal.
 
 After valid guest identity approval, the output order is hub IINF, existing public user BINF frames, own BINF, then the greeting IMSG. Any later presence/chat follows in the same FIFO. The greeting is queued before registry commit and public publication; its full wire size is reserved in the aggregate welcome budget. A failed/over-budget welcome does not publish a user or greeting.
 

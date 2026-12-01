@@ -316,8 +316,9 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
     const std::string fourcc(1, static_cast<char>(message.type));
     const std::string offending = fourcc + message.command;
     if (before == ConnectionState::normal && !peer.lifecycle.ready()) { reject(peer, "244", offending); return; }
-    if (message.kind == Command::inf && message.type == MessageType::broadcast) {
-        // Check prospective nickname before the session commits an update.
+    if (before != ConnectionState::identify && message.kind == Command::inf && message.type == MessageType::broadcast) {
+        // Check prospective nickname before the session commits a live update.
+        // Initial BINF must pass CID/PID verification before any nickname lookup.
         for (const auto& token : message.parameters) {
             const auto field = parse_named_parameter(token);
             if (field && field->name == "NI") {
@@ -397,6 +398,14 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
         complete_login(peer);
     } else if (message.kind == Command::inf) {
         const auto& metadata = *peer.session.info();
+        // Initial INF validation is unconditional (even when account authentication
+        // is disabled). Never enter guest admission or password verification
+        // without the successful Tiger(PID)==CID proof.
+        if (before == ConnectionState::identify) {
+            if (!metadata.identity()) { reject(peer,"227",offending); return; }
+            const auto* nickname = sessions_.by_nickname(*metadata.field("NI"));
+            if (nickname && nickname->id().value() != id) { reject(peer,"222"); return; }
+        }
         const std::string cid(*metadata.field("ID"));
         const auto* duplicate = sessions_.by_cid(cid);
         if (duplicate && duplicate->id().value() != id) { reject(peer, "224"); return; }

@@ -41,13 +41,19 @@ int main(int argc,char* argv[]) {
                 "dc24h-owner --config maintenance.ini --bootstrap NAME --password-file FILE --confirm-stopped\n"
                 "dc24h-owner --config maintenance.ini --stage4-bootstrap NAME --password-file FILE [--email-file FILE] --confirm-stopped\n"
                 "dc24h-owner --config maintenance.ini --hub-enroll-owner NAME --nickname NICK --cid CID --adc-key-file FILE --password-file FILE [--share-webadmin-owner] --confirm-stopped\n"
+                "dc24h-owner --config maintenance.ini --hub-enroll-owner NAME --session-cid --share-webadmin-owner --adc-key-file FILE --password-file FILE --confirm-stopped\n"
                 "dc24h-owner --config maintenance.ini --transfer OWNER_ID --revision REV --to ADMIN_ID --to-revision REV --password-file FILE --target-password-file FILE --confirm-stopped\n"
                 "Passwords must be in private same-UID regular files (0600), never command arguments.\n"; return 0;
         }
-        std::map<std::string,std::string> options; bool confirmed = false, shared_owner = false;
+        std::map<std::string,std::string> options; bool confirmed = false, shared_owner = false, session_cid = false;
         for (int i = 1; i < argc; ++i) {
             const std::string key = argv[i];
             if (key == "--confirm-stopped") { if (confirmed) { throw std::runtime_error("Duplicate option"); } confirmed = true; continue; }
+            if (key == "--session-cid") {
+                if (session_cid) { throw std::runtime_error("Duplicate option"); }
+                session_cid = true;
+                continue;
+            }
             if (key == "--share-webadmin-owner") {
                 if (shared_owner) { throw std::runtime_error("Duplicate option"); }
                 shared_owner = true;
@@ -59,11 +65,13 @@ int main(int argc,char* argv[]) {
             if (++i == argc || !options.emplace(key,argv[i]).second) { throw std::runtime_error("Invalid option"); }
         }
         const bool enroll = options.contains("--hub-enroll-owner");
-        if (!enroll && (shared_owner || options.contains("--nickname") || options.contains("--cid") ||
+        if (!enroll && (shared_owner || session_cid || options.contains("--nickname") || options.contains("--cid") ||
                         options.contains("--adc-key-file"))) {
             throw std::runtime_error("Invalid options");
         }
-        if (enroll && (!confirmed || options.size() != 6 || !options.contains("--nickname") || !options.contains("--cid") ||
+        if (enroll && (!confirmed || options.size() != (session_cid ? 4U : 6U) ||
+                       (session_cid ? (!shared_owner || options.contains("--nickname") || options.contains("--cid"))
+                                    : (!options.contains("--nickname") || !options.contains("--cid"))) ||
                        !options.contains("--adc-key-file") || !options.contains("--password-file") || !options.contains("--config"))) {
             throw std::runtime_error("Invalid options");
         }
@@ -80,8 +88,9 @@ int main(int argc,char* argv[]) {
         if (enroll) {
             // Enrollment uses an exact ADC nickname/CID and proof of the existing Owner password.
             const auto name = accounts::AccountName::create(options.at("--hub-enroll-owner"));
-            const auto identity = accounts::IdentityKey::create(options.at("--nickname"),options.at("--cid"));
-            if (!name || !identity) { throw std::runtime_error("Invalid input"); }
+            const auto identity = session_cid ? std::nullopt :
+                accounts::IdentityKey::create(options.at("--nickname"),options.at("--cid"));
+            if (!name || (!session_cid && !identity)) { throw std::runtime_error("Invalid input"); }
             Secret secret{security::read_private_secret(options.at("--password-file"))};
             const auto key = accounts::AdcSecretKey::load(options.at("--adc-key-file"));
             database::Connection connection(settings.database);
@@ -95,12 +104,16 @@ int main(int argc,char* argv[]) {
             if (web_owner != shared_owner) { throw std::runtime_error("Invalid input"); }
             const auto enrolled_at = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
             accounts::IdentityRepository identities(connection);
-            if (const auto existing = identities.find_by_account(stored->account.id())) {
+            if (session_cid) {
+                if (identities.find_by_account(stored->account.id())) { throw std::runtime_error("Conflicting identity"); }
+            } else if (const auto existing = identities.find_by_account(stored->account.id())) {
                 if (existing->identity != *identity) { throw std::runtime_error("Conflicting identity"); }
             } else {
+                if (connection.scalar("SELECT COUNT(*) FROM dc24h_account_adc_credentials WHERE account_id=?",
+                    {std::to_string(stored->account.id().value())}) != "0") { throw std::runtime_error("Conflicting credential"); }
                 (void)identities.bind(stored->account.id(),*identity,enrolled_at);
             }
-            accounts::AdcCredentialService(connection,*key).enroll(stored->account.id(),secret.text,secret.text,enrolled_at,true);
+            accounts::AdcCredentialService(connection,*key).enroll(stored->account.id(),secret.text,secret.text,enrolled_at,true,session_cid);
             std::cout << i18n::translate("Owner provisioning completed",language) << '\n'; metadata("owner",*stored);
             return 0;
         }

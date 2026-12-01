@@ -4,6 +4,7 @@
 #include "dc24h/accounts/registration.hpp"
 #include "dc24h/accounts/repository.hpp"
 #include "dc24h/security/secret_file.hpp"
+#include "dc24h/text/public_text.hpp"
 #include "registration_internal.hpp"
 #include "adc_storage_internal.hpp"
 #include <openssl/crypto.h>
@@ -15,7 +16,7 @@
 
 namespace dc24h::accounts {
 namespace {
-constexpr std::string_view magic = "DC24HADC1";
+constexpr std::string_view magic = "DC24HADC1", session_magic = "DC24HADC2";
 constexpr std::size_t nonce_bytes = 12, tag_bytes = 16, max_envelope = 1100;
 [[noreturn]] void fail(AdcCredentialErrorKind kind) { throw AdcCredentialError(kind); }
 struct PlainSecret {
@@ -37,9 +38,10 @@ template<class T> T number(const database::Cell& cell) {
     if (error != std::errc{} || end != cell->data()+cell->size() || std::to_string(value) != *cell) { fail(AdcCredentialErrorKind::invalid_record); }
     return value;
 }
-std::array<unsigned char,magic.size()+16> aad(AccountId account,Timestamp time) noexcept {
+std::array<unsigned char,magic.size()+16> aad(AccountId account,Timestamp time,bool session_cid) noexcept {
     std::array<unsigned char,magic.size()+16> bytes{};
-    std::copy(magic.begin(),magic.end(),bytes.begin());
+    const auto format = session_cid ? session_magic : magic;
+    std::copy(format.begin(),format.end(),bytes.begin());
     const auto id = account.value(), seconds = static_cast<std::uint64_t>(time);
     for (unsigned i = 0; i < 8; ++i) {
         bytes[magic.size()+i] = static_cast<unsigned char>(id >> ((7-i)*8));
@@ -48,13 +50,14 @@ std::array<unsigned char,magic.size()+16> aad(AccountId account,Timestamp time) 
     return bytes;
 }
 using Context = std::unique_ptr<EVP_CIPHER_CTX,decltype(&EVP_CIPHER_CTX_free)>;
-std::string seal(const std::array<unsigned char,32>& key,AccountId account,Timestamp time,std::string_view password) {
+std::string seal(const std::array<unsigned char,32>& key,AccountId account,Timestamp time,std::string_view password,bool session_cid) {
     std::string output(magic.size()+nonce_bytes+password.size()+tag_bytes,'\0');
-    std::copy(magic.begin(),magic.end(),output.begin());
+    const auto format = session_cid ? session_magic : magic;
+    std::copy(format.begin(),format.end(),output.begin());
     auto* raw = reinterpret_cast<unsigned char*>(output.data());
     auto* nonce = raw+magic.size(); auto* cipher = nonce+nonce_bytes;
     Context context(EVP_CIPHER_CTX_new(),&EVP_CIPHER_CTX_free);
-    const auto associated = aad(account,time); int count = 0, final = 0;
+    const auto associated = aad(account,time,session_cid); int count = 0, final = 0;
     if (!context || RAND_bytes(nonce,static_cast<int>(nonce_bytes)) != 1 ||
         EVP_EncryptInit_ex(context.get(),EVP_aes_256_gcm(),nullptr,key.data(),nonce) != 1 ||
         EVP_EncryptUpdate(context.get(),nullptr,&count,associated.data(),static_cast<int>(associated.size())) != 1 ||
@@ -65,8 +68,8 @@ std::string seal(const std::array<unsigned char,32>& key,AccountId account,Times
     }
     return output;
 }
-void open(const std::array<unsigned char,32>& key,AccountId account,Timestamp time,std::string_view record,PlainSecret& output) {
-    if (!record.starts_with(magic) || record.size() <= magic.size()+nonce_bytes+tag_bytes ||
+void open(const std::array<unsigned char,32>& key,AccountId account,Timestamp time,std::string_view record,PlainSecret& output,bool session_cid) {
+    if (!record.starts_with(session_cid ? session_magic : magic) || record.size() <= magic.size()+nonce_bytes+tag_bytes ||
         record.size() > magic.size()+nonce_bytes+tag_bytes+1024 || time < 0 || time > max_timestamp) {
         fail(AdcCredentialErrorKind::invalid_record);
     }
@@ -75,7 +78,7 @@ void open(const std::array<unsigned char,32>& key,AccountId account,Timestamp ti
     const auto* nonce = raw+magic.size(); const auto* cipher = nonce+nonce_bytes;
     std::array<unsigned char,tag_bytes> tag{};
     std::copy_n(cipher+size,tag.size(),tag.begin());
-    const auto associated = aad(account,time); Context context(EVP_CIPHER_CTX_new(),&EVP_CIPHER_CTX_free);
+    const auto associated = aad(account,time,session_cid); Context context(EVP_CIPHER_CTX_new(),&EVP_CIPHER_CTX_free);
     int count = 0, final = 0;
     if (!context || EVP_DecryptInit_ex(context.get(),EVP_aes_256_gcm(),nullptr,key.data(),nonce) != 1 ||
         EVP_DecryptUpdate(context.get(),nullptr,&count,associated.data(),static_cast<int>(associated.size())) != 1 ||
@@ -139,12 +142,13 @@ std::shared_ptr<const AdcSecretKey> AdcSecretKey::load(const std::string& path) 
     return key;
 }
 void AdcCredentialService::enroll(AccountId account,std::string_view account_password,std::string_view adc_password,Timestamp time,
-                                  bool allow_same_password) {
+                                  bool allow_same_password,bool session_cid) {
     if (time < 0 || time > max_timestamp) { fail(AdcCredentialErrorKind::input); }
     detail::validate_password(adc_password);
     AccountRepository repository(connection_);
     const auto stored = repository.find_by_id(account);
-    if (!stored || time < stored->account.times().created_at) { fail(AdcCredentialErrorKind::input); }
+    if (!stored || time < stored->account.times().created_at ||
+        (allow_same_password && stored->account.role() != Role::owner)) { fail(AdcCredentialErrorKind::input); }
     RegistrationService(connection_).require_credentials_schema();
     require_storage(connection_);
     struct EraseProof {
@@ -165,14 +169,23 @@ void AdcCredentialService::enroll(AccountId account,std::string_view account_pas
     } catch (const RegistrationError& error) {
         fail(error.kind() == RegistrationErrorKind::crypto ? AdcCredentialErrorKind::crypto : AdcCredentialErrorKind::input);
     }
-    if (!allow_same_password && account_password.size() == adc_password.size() &&
-        CRYPTO_memcmp(account_password.data(),adc_password.data(),account_password.size()) == 0) {
-        fail(AdcCredentialErrorKind::same_password);
-    }
-    if (!IdentityRepository(connection_).find_by_account(account)) { fail(AdcCredentialErrorKind::mapping); }
-    auto encrypted = seal(key_.bytes_,account,time,adc_password); EraseString erase{encrypted};
+    const bool same_password = account_password.size() == adc_password.size() &&
+        CRYPTO_memcmp(account_password.data(),adc_password.data(),account_password.size()) == 0;
+    if (!allow_same_password && same_password) { fail(AdcCredentialErrorKind::same_password); }
+    if (session_cid && allow_same_password && !same_password) { fail(AdcCredentialErrorKind::input); }
+    const auto identity = IdentityRepository(connection_).find_by_account(account);
+    if (session_cid && identity) { fail(AdcCredentialErrorKind::mapping); }
+    // A new account needs no pre-enrolled client identity. Legacy mapped accounts
+    // retain their envelope format, but no stored CID is used to authenticate.
+    session_cid = !identity.has_value();
+    auto encrypted = seal(key_.bytes_,account,time,adc_password,session_cid); EraseString erase{encrypted};
     auto transaction = connection_.transaction();
     if (repository.locked_in_transaction(account) != stored) { fail(AdcCredentialErrorKind::conflict); }
+    if (session_cid) {
+        const auto mapping = connection_.query("SELECT account_id FROM dc24h_account_identities WHERE account_id=? FOR UPDATE",
+                                               parameters(account.value()),{1,1,20,20});
+        if (!mapping.rows.empty()) { fail(AdcCredentialErrorKind::mapping); }
+    }
     auto current = connection_.query("SELECT verifier,created_at FROM dc24h_account_credentials WHERE account_id=? FOR UPDATE",
         parameters(account.value()),{1,2,192,256});
     EraseProof erase_current{current};
@@ -188,13 +201,13 @@ void AdcCredentialService::enroll(AccountId account,std::string_view account_pas
     transaction.commit();
 }
 struct AdcAuthenticationDirectory::Impl {
-    struct Record { AccountId id; IdentityKey identity; Role role; Status status; std::optional<std::string> secret; Timestamp created_at; };
+    struct Record { AccountId id; bool session_cid; Role role; Status status; std::optional<std::string> secret; Timestamp created_at; };
     std::shared_ptr<const AdcSecretKey> key;
     bool require_tls;
     std::vector<Record> records;
     // Transparent allocation-free lookups on the reactor.
     struct Hash { using is_transparent = void; std::size_t operator()(std::string_view value) const noexcept { return std::hash<std::string_view>{}(value); } };
-    std::unordered_map<std::string,std::size_t,Hash,std::equal_to<>> nicknames,cids;
+    std::unordered_map<std::string,std::size_t,Hash,std::equal_to<>> nicknames;
 };
 AdcAuthenticationDirectory::AdcAuthenticationDirectory(std::unique_ptr<Impl> impl) noexcept : impl_(std::move(impl)) {}
 AdcAuthenticationDirectory::~AdcAuthenticationDirectory() = default;
@@ -208,50 +221,64 @@ std::shared_ptr<const AdcAuthenticationDirectory> AdcAuthenticationDirectory::lo
     auto transaction = connection.transaction(); std::uint64_t after = 0;
     for (;;) {
         const auto result = connection.query(
-            "SELECT a.id,a.name,a.role,a.status,a.created_at,a.updated_at,a.last_login_at,i.nickname,i.cid,c.secret,c.created_at AS credential_created_at "
-            "FROM dc24h_account_identities i JOIN dc24h_accounts a ON a.id=i.account_id LEFT JOIN dc24h_account_adc_credentials c ON c.account_id=a.id WHERE a.id>? ORDER BY a.id LIMIT 64",
-            parameters(after),{64,11,max_envelope,131072});
+            "SELECT a.id,a.name,a.role,a.status,a.created_at,a.updated_at,a.last_login_at,i.nickname,c.secret,c.created_at AS credential_created_at "
+            "FROM dc24h_accounts a LEFT JOIN dc24h_account_identities i ON a.id=i.account_id "
+            "LEFT JOIN dc24h_account_adc_credentials c ON c.account_id=a.id "
+            "WHERE a.id>? ORDER BY a.id LIMIT 64",
+            parameters(after),{64,10,max_envelope,131072});
         if (result.rows.empty()) { break; }
         for (const auto& row : result.rows) {
-            if (impl->records.size() == max_accounts || row.size() != 11 || !row[1] || !row[2] || !row[3] || !row[7] || !row[8]) { fail(AdcCredentialErrorKind::invalid_record); }
+            if (impl->records.size() == max_accounts || row.size() != 10 || !row[1] || !row[2] || !row[3]) {
+                fail(AdcCredentialErrorKind::invalid_record);
+            }
             const auto id = number<std::uint64_t>(row[0]); const auto role = parse_role(*row[2]); const auto status = parse_status(*row[3]);
             if (id <= after || !role || !status) { fail(AdcCredentialErrorKind::invalid_record); }
             Times times{number<Timestamp>(row[4]),number<Timestamp>(row[5]),{}}; if (row[6]) { times.last_login_at = number<Timestamp>(row[6]); }
             const auto account = Account::create({id,*row[1],*role,*status,times});
-            auto identity = IdentityKey::create(*row[7],*row[8]);
-            if (!std::holds_alternative<Account>(account) || !identity || row[9].has_value() != row[10].has_value()) { fail(AdcCredentialErrorKind::invalid_record); }
-            const auto time = row[10] ? number<Timestamp>(row[10]) : Timestamp{0};
-            if (row[9] && time < times.created_at) { fail(AdcCredentialErrorKind::invalid_record); }
-            if (row[9]) { PlainSecret plain; open(impl->key->bytes_,*AccountId::from_value(id),time,*row[9],plain); }
+            // Legacy rows may supply a nickname, never a CID. New accounts use
+            // their account name. Keep both credential envelope formats readable.
+            const auto& nickname = row[7] ? *row[7] : *row[1];
+            const bool session_cid = row[8] && row[8]->starts_with(session_magic);
+            if (!std::holds_alternative<Account>(account) || nickname.empty() ||
+                nickname.size() > max_identity_nickname_bytes || !text::valid_public_text(nickname,true) ||
+                row[8].has_value() != row[9].has_value()) { fail(AdcCredentialErrorKind::invalid_record); }
+            const auto time = row[9] ? number<Timestamp>(row[9]) : Timestamp{0};
+            if (row[8] && time < times.created_at) { fail(AdcCredentialErrorKind::invalid_record); }
+            if (row[8]) { PlainSecret plain; open(impl->key->bytes_,*AccountId::from_value(id),time,*row[8],plain,session_cid); }
             const auto index = impl->records.size();
-            if (!impl->nicknames.emplace(identity->nickname(),index).second || !impl->cids.emplace(identity->cid().text(),index).second) { fail(AdcCredentialErrorKind::invalid_record); }
-            impl->records.push_back({*AccountId::from_value(id),std::move(*identity),*role,*status,row[9],time}); after = id;
+            // Reserve registered nicknames even before activation or after credential revocation.
+            if (!impl->nicknames.emplace(nickname,index).second) { fail(AdcCredentialErrorKind::invalid_record); }
+            impl->records.push_back({*AccountId::from_value(id),session_cid,*role,*status,row[8],time}); after = id;
         }
     }
     transaction.commit();
     return std::shared_ptr<const AdcAuthenticationDirectory>(new AdcAuthenticationDirectory(std::move(impl)));
 }
-adc::AuthenticationPreparation AdcAuthenticationDirectory::prepare(std::string_view nickname,std::string_view cid,
+adc::AuthenticationPreparation AdcAuthenticationDirectory::prepare(std::string_view nickname,std::string_view /*cid*/,
     users::Transport transport,adc::PasswordChallenge&) const {
-    const auto nick = impl_->nicknames.find(nickname), client = impl_->cids.find(cid);
-    if (nick == impl_->nicknames.end() && client == impl_->cids.end()) { return adc::GuestAuthentication{}; }
-    if (nick == impl_->nicknames.end() || client == impl_->cids.end() || nick->second != client->second) { return adc::DeniedAuthentication{}; }
+    // LoginHub admits only a successfully verified protocol identity. Account
+    // authentication is independent of CID: nickname selects the credential,
+    // and only successful GPA/PAS proves the password.
+    const auto nick = impl_->nicknames.find(nickname);
+    if (nick == impl_->nicknames.end()) { return adc::GuestAuthentication{}; }
     const auto& record = impl_->records[nick->second];
-    if (record.status != Status::active || !record.secret || (impl_->require_tls && transport != users::Transport::adcs)) { return adc::DeniedAuthentication{}; }
+    if (record.status != Status::active || !record.secret ||
+        ((impl_->require_tls || record.session_cid) && transport != users::Transport::adcs)) { return adc::DeniedAuthentication{}; }
     return adc::PasswordAuthentication{record.id.value(),adc::Message{adc::MessageType::info,{},adc::Command::unknown,{},{},{},{},{}},record.role,true};
 }
 std::optional<adc::Message> AdcAuthenticationDirectory::open_challenge(std::uint64_t account,adc::PasswordChallenge& challenge) const {
     const Impl::Record* found = nullptr;
     for (const auto& record : impl_->records) { if (record.id.value() == account) { found = &record; break; } }
     if (!found || found->status != Status::active || !found->secret) { fail(AdcCredentialErrorKind::invalid_record); }
-    PlainSecret plain; open(impl_->key->bytes_,found->id,found->created_at,*found->secret,plain);
+    PlainSecret plain; open(impl_->key->bytes_,found->id,found->created_at,*found->secret,plain,found->session_cid);
     auto prepared = challenge.issue(plain.view(),adc::SessionHash::tiger192);
     if (!std::holds_alternative<adc::Message>(prepared)) { fail(AdcCredentialErrorKind::crypto); }
     return std::get<adc::Message>(std::move(prepared));
 }
-bool AdcAuthenticationDirectory::allows_identity(std::string_view nickname,std::string_view cid,std::optional<std::uint64_t> account) const noexcept {
-    const auto nick = impl_->nicknames.find(nickname), client = impl_->cids.find(cid);
-    if (!account) { return nick == impl_->nicknames.end() && client == impl_->cids.end(); }
-    return nick != impl_->nicknames.end() && client != impl_->cids.end() && nick->second == client->second && impl_->records[nick->second].id.value() == *account;
+bool AdcAuthenticationDirectory::allows_identity(std::string_view nickname,std::string_view /*cid*/,std::optional<std::uint64_t> account) const noexcept {
+    const auto nick = impl_->nicknames.find(nickname);
+    if (!account) { return nick == impl_->nicknames.end(); }
+    // The session has already verified Tiger(PID)==CID; INF cannot change ID.
+    return nick != impl_->nicknames.end() && impl_->records[nick->second].id.value() == *account;
 }
 } // namespace dc24h::accounts

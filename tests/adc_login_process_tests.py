@@ -14,7 +14,7 @@ from tls_support import credentials, connect_tls, tls_endpoint
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'scripts'))
 from stage4_perf_probe import process_cpu_seconds, rss_kib
 
-HUB_WELCOME = b'IMSG Welcome\\s<user-login>\\sto\\s0.9.20-rc.1+build.23.'
+HUB_WELCOME = b'IMSG Welcome\\s<user-login>\\sto\\s0.9.20-rc.1+build.24.'
 
 
 def hub_welcome(nick):
@@ -227,12 +227,15 @@ class LoginProcessTests(unittest.TestCase):
                 self.assertTrue(peer.line().startswith(b'ISTA ' + status + b' '))
                 self.assertTrue(peer.line().startswith(b'IQUI '+peer.sid+b' '))
                 self.assertEqual(peer.peer.recv(1), b'')
-            bad = self.peer(hub, cert, encrypted)
-            bad.handshake()
-            bad.send(bad.identity(b'Bad', 3).replace(pair(3)[1], pair(4)[1]))
-            self.assertTrue(bad.line().startswith(b'ISTA 227 '))
-            self.assertTrue(bad.line().startswith(b'IQUI '+bad.sid+b' '))
-            self.assertEqual(bad.peer.recv(1), b'')
+            # Invalid PID/CID must disconnect even when the nickname or CID
+            # collides with an already connected user.
+            for nick, wrong_seed in ((b'Bad',4), (b'Owner',4), (b'Bad',1)):
+                bad = self.peer(hub, cert, encrypted)
+                bad.handshake()
+                bad.send(bad.identity(nick, 3).replace(pair(3)[1], pair(wrong_seed)[1]))
+                self.assertTrue(bad.line().startswith(b'ISTA 227 '))
+                self.assertTrue(bad.line().startswith(b'IQUI '+bad.sid+b' '))
+                self.assertEqual(bad.peer.recv(1), b'')
         owner.send(b'BINF ' + owner.sid + b' DEStillHere')
         self.assertIn(b'DEStillHere', owner.line())  # No failed guest joined before this echo.
         attacker = self.peer(hub, cert)

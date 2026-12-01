@@ -105,6 +105,21 @@ def exercise(binary, config, folder, sql):
              '--adc-key-file', key, '--password-file', proof, '--confirm-stopped', success=True)
         assert sql('SELECT COUNT(*) FROM dc24h.dc24h_account_adc_credentials') == '1'
         assert sql("SELECT COUNT(*) FROM dc24h.dc24h_accounts WHERE role='owner'") == '2'
+        # Explicit shared-Owner mode seals the existing account password without
+        # ever binding a client CID. The disabled status remains until e-mail verification.
+        session = ['--hub-enroll-owner', 'WebPanelOwner', '--session-cid',
+                   '--adc-key-file', key, '--password-file', web_proof]
+        call(*session, '--confirm-stopped')  # Shared Owner opt-in required.
+        call(*session[:-1], wrong, '--share-webadmin-owner', '--confirm-stopped')
+        assert sql(f"SELECT COUNT(*) FROM dc24h.dc24h_account_identities WHERE account_id={web_owner}") == '0'
+        call(*session, '--share-webadmin-owner', '--confirm-stopped', success=True)
+        assert sql(f"SELECT LEFT(secret,9) FROM dc24h.dc24h_account_adc_credentials WHERE account_id={web_owner}") == 'DC24HADC2'
+        assert sql(f"SELECT COUNT(*) FROM dc24h.dc24h_account_identities WHERE account_id={web_owner}") == '0'
+        assert sql(f"SELECT status FROM dc24h.dc24h_accounts WHERE id={web_owner}") == 'disabled'
+        call(*session, '--share-webadmin-owner', '--confirm-stopped')  # Cannot overwrite.
+        call('--hub-enroll-owner', 'WebPanelOwner', '--nickname', 'WebPanelOwner', '--cid', cid2,
+             '--adc-key-file', key, '--password-file', web_proof, '--share-webadmin-owner', '--confirm-stopped')
+        assert sql(f"SELECT COUNT(*) FROM dc24h.dc24h_account_identities WHERE account_id={web_owner}") == '0'
     finally:
         sql('DROP TABLE IF EXISTS dc24h.dc24h_emails')
     # Empty/current migration history and serving config must not be altered.

@@ -170,8 +170,7 @@ class AuthenticationTests(unittest.TestCase):
                 self.assertEqual(observer.line(), b'IQUI ' + peer.sid)
             # A correct response for one challenge must fail on the next connection.
             previous = response(nonce)
-        for nick, seed, secure in ((b'RegisteredADC', 10, True), (b'OtherNick', 7, True),
-                                   (b'DisabledADC', 8, True), (b'MissingADC', 9, True),
+        for nick, seed, secure in ((b'DisabledADC', 8, True), (b'MissingADC', 9, True),
                                    (b'RegisteredADC', 7, False)):
             peer = self.peer(hub, cert, secure)
             self.failed(peer, self.identify(peer, nick, seed))
@@ -179,6 +178,87 @@ class AuthenticationTests(unittest.TestCase):
         self.assertEqual(hub.log.count(b'event=login_ready'), 2)
         for value in (PASSWORD, b'HPAS', b'IGPA', b'AuthenticatedChat', b'DC24HADC1', b'$dc24h-scrypt$'):
             self.assertNotIn(value, hub.log)
+
+    def test_shared_owner_accepts_different_verified_session_cids_with_password(self):
+        hub, _, cert = self.hub()
+        for seed in (101, 102):
+            peer = self.peer(hub, cert)
+            challenge = self.identify(peer, b'SessionOwner', seed)
+            self.assertTrue(challenge.startswith(b'IGPA '))
+            peer.send(b'HPAS ' + response(challenge[5:], b'Account ownership password 42!'))
+            self.finish(peer)
+            peer.send(b'BINF ' + peer.sid + b' NIRenamed')
+            self.failed(peer)
+        peer = self.peer(hub, cert)
+        challenge = self.identify(peer, b'SessionOwner', 103)
+        self.assertTrue(challenge.startswith(b'IGPA '))
+        peer.send(b'HPAS ' + response(challenge[5:], b'Wrong owner password!'))
+        self.failed(peer)
+        peer = self.peer(hub, cert, False)
+        self.failed(peer, self.identify(peer, b'SessionOwner', 104))
+        hub.stop()
+
+    def test_registered_pid_cid_pair_is_verified_before_password_and_not_persisted(self):
+        # The parent runs this suite against a disposable MariaDB instance.
+        source = configparser.ConfigParser(interpolation=None)
+        self.assertTrue(source.read(BASE))
+        db_socket = source['database']['socket']
+        self.assertTrue(Path(db_socket).is_socket())
+
+        def mappings():
+            result = subprocess.run(
+                ['mariadb', '--no-defaults', '--skip-ssl', '--protocol=socket',
+                 '--socket=' + db_socket, '--user=root', '--batch', '--skip-column-names'],
+                input="SELECT account_id,nickname,cid,created_at FROM dc24h.dc24h_account_identities ORDER BY account_id;",
+                text=True, capture_output=True, timeout=8)
+            self.assertEqual(result.returncode, 0)
+            return result.stdout
+
+        before = mappings()
+        hub, _, cert = self.hub()
+        # The same protocol gate applies to every role and both transports,
+        # regardless of whether that transport allows password authentication.
+        for secure in (False, True):
+            for nick in (b'UnregisteredGuest', b'RegisteredADC', b'SessionRegistered',
+                         b'DisabledADC', b'VipADC', b'ModeratorADC', b'OperatorADC',
+                         b'AdministratorADC', b'OwnerADC', b'SessionOwner'):
+                with self.subTest(secure=secure, nick=nick):
+                    peer = self.peer(hub, cert, secure)
+                    peer.handshake()
+                    pid, _ = pair(105)
+                    _, wrong_cid = pair(106)
+                    peer.send(b'BINF ' + peer.sid + b' NI' + nick + b' ID' + wrong_cid + b' PD' + pid + b' I40.0.0.0')
+                    self.assertTrue(peer.line().startswith(b'ISTA 227 '))
+                    self.assertTrue(peer.line().startswith(b'IQUI ' + peer.sid + b' '))
+                    self.assertEqual(peer.peer.recv(1), b'')
+        # Start a new hub so deliberate invalid identities cannot exhaust the
+        # IP/identity attempt budgets of the positive password tests.
+        hub.stop()
+        for seed in (105, 106):
+            pid, cid = pair(seed)
+            self.assertNotIn(pid, hub.log)
+            self.assertNotIn(cid, hub.log)
+        hub, _, cert = self.hub()
+        for nick in (b'RegisteredADC', b'SessionRegistered'):
+            peer = self.peer(hub, cert)
+            challenge = self.identify(peer, nick, 107)
+            self.assertTrue(challenge.startswith(b'IGPA '))
+            peer.send(b'HPAS ' + response(challenge[5:], b'Wrong ADC password!'))
+            self.failed(peer)
+            for seed in (105, 106):
+                peer = self.peer(hub, cert)
+                challenge = self.identify(peer, nick, seed)
+                self.assertTrue(challenge.startswith(b'IGPA '))
+                peer.send(b'HPAS ' + response(challenge[5:]))
+                self.finish(peer)
+                peer.send(b'BINF ' + peer.sid + b' NIRenamed')
+                self.failed(peer)
+        hub.stop()
+        self.assertEqual(mappings(), before)
+        for seed in (105, 106):
+            pid, cid = pair(seed)
+            self.assertNotIn(pid, hub.log)
+            self.assertNotIn(cid, hub.log)
 
     def test_vip_operator_owner_logins_and_public_policy(self):
         root, ini, cert = self.config(False, policy='[roles]\nvip_permissions=users.kick,audit.read\n')

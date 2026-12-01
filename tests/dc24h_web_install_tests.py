@@ -41,8 +41,7 @@ class WebInstallerTests(unittest.TestCase):
             "action": "new", "db_name": "dc24h_test_install", "db_host": "127.0.0.1", "db_port": "3306",
             "db_user": "dc24h_app", "db_password": "Existing.DbPassword42", "domain_mode": "keep",
             "web_owner": "PanelOwner", "web_password": "Fixture.PanelPassword-42!",
-            "owner_email": "owner@example.test", "shared_owner": "no", "hub_owner": "HubOwner",
-            "hub_password": "Fixture.HubPassword-43!", "owner_cid": "A" * 39, "smtp_host": "smtp.example.test",
+            "owner_email": "owner@example.test", "smtp_host": "smtp.example.test",
             "smtp_port": "465", "smtp_user": "mail@example.test", "smtp_password": "Fixture.MailPassword-44!",
             "smtp_starttls": "false",
         }
@@ -90,20 +89,42 @@ class WebInstallerTests(unittest.TestCase):
             self.assertIn('SSLCertificateFile "' + str(path / "cert.pem") + '"', tls)
             self.assertNotIn("SSLEngine", setup_apache_config(self.web, "/run/setup.sock", "17178"))
 
-    def test_fresh_shared_and_independent_owners_and_domains(self):
+    def test_fresh_install_has_one_owner_for_both_interfaces(self):
         form = form_settings(installer, self.web, None, self.releases, self.values)
-        self.assertNotEqual(form.web_owner, form.hub_owner)
-        self.assertEqual(form.hub_domain, form.web_domain)
-        values = {**self.values, "domain_mode": "split", "web_domain": "new-panel.example.test",
-                  "hub_domain": "hub.example.test", "shared_owner": "yes"}
-        form = form_settings(installer, self.web, None, self.releases, values)
+        self.assertTrue(form.shared_owner)
+        self.assertEqual(form.web_owner, self.values["web_owner"])
         self.assertEqual(form.hub_owner, form.web_owner)
         self.assertEqual(form.hub_password, form.web_password)
+        self.assertEqual(form.owner_cid, "")
+        self.assertEqual(form.hub_domain, form.web_domain)
+        self.assertNotIn(form.web_password, repr(form))
+        values = {**self.values, "domain_mode": "split", "web_domain": "new-panel.example.test",
+                  "hub_domain": "hub.example.test"}
+        form = form_settings(installer, self.web, None, self.releases, values)
+        self.assertTrue(form.shared_owner)
         self.assertEqual(form.web_domain, "new-panel.example.test")
         self.assertEqual(form.hub_domain, "hub.example.test")
-        self.assertNotIn(form.web_password, repr(form))
-        with self.assertRaisesRegex(UpgradeError, "login"):
-            form_settings(installer, self.web, None, self.releases, {**self.values, "hub_owner": "panelowner"})
+
+    def test_second_owner_fields_cannot_bypass_shared_account(self):
+        for fields in ({"shared_owner": "no"}, {"hub_owner": "OtherOwner"},
+                       {"hub_password": "Fixture.OtherPassword-44!"}, {"owner_cid": "A" * 39}):
+            with self.subTest(fields=tuple(fields)), self.assertRaisesRegex(UpgradeError, "jednym kontem"):
+                form_settings(installer, self.web, None, self.releases, {**self.values, **fields})
+
+    def test_owner_password_stays_distinct_from_service_credentials(self):
+        for key in ("db_password", "smtp_password"):
+            with self.subTest(key=key), self.assertRaisesRegex(UpgradeError, "różnych haseł"):
+                form_settings(installer, self.web, None, self.releases,
+                              {**self.values, key: self.values["web_password"]})
+
+    def test_browser_form_has_no_second_owner_controls(self):
+        markup = (ROOT / "scripts/web-installer/index.html").read_text(encoding="utf-8")
+        script = (ROOT / "scripts/web-installer/setup.js").read_text(encoding="utf-8")
+        self.assertEqual(markup.count('name="web_owner"'), 1)
+        self.assertEqual(markup.count('name="web_password"'), 1)
+        for key in ("shared_owner", "hub_owner", "hub_password", "hub-account", "owner_cid"):
+            self.assertNotIn(key, markup)
+            self.assertNotIn(key, script)
 
     def test_upgrade_selects_a_release_and_one_of_three_database_modes(self):
         old = {"plan": {"database": "previous_hub", "hub": {"domain": "old-hub.example.test"},
@@ -114,6 +135,8 @@ class WebInstallerTests(unittest.TestCase):
                              {**shared, "database_mode": "same", "db_name": "previous_hub"})
         self.assertIs(same.target, same.source)
         self.assertEqual(same.web_owner, "PreviousPanel")
+        self.assertEqual(same.hub_owner, "PreviousOwner")
+        self.assertFalse(same.shared_owner)
         self.assertFalse(same.web_password)
         self.assertEqual(same.web_domain, "old-panel.example.test")
         self.assertEqual(same.hub_domain, "old-hub.example.test")
@@ -122,11 +145,38 @@ class WebInstallerTests(unittest.TestCase):
         copied = form_settings(installer, self.web, old, self.releases, {**separate, "database_mode": "copy"})
         fresh = form_settings(installer, self.web, old, self.releases, {**separate, "database_mode": "fresh"})
         self.assertTrue(copied.preserve_accounts)
+        self.assertEqual(copied.hub_owner, "PreviousOwner")
+        self.assertFalse(copied.shared_owner)
         self.assertFalse(fresh.preserve_accounts)
+        self.assertTrue(fresh.shared_owner)
+        self.assertEqual(fresh.hub_owner, fresh.web_owner)
+        self.assertEqual(fresh.hub_password, fresh.web_password)
         self.assertNotEqual(fresh.target.name, fresh.source.name)
         self.assertEqual(fresh.web_owner, self.values["web_owner"])
         with self.assertRaisesRegex(UpgradeError, "release"):
             form_settings(installer, self.web, old, self.releases, {**separate, "release": "/etc", "database_mode": "copy"})
+
+    def test_build24_upgrade_manifest_and_inventory_metadata(self):
+        meta = installer.release_metadata(ROOT)
+        self.assertEqual(self.release.version, "0.9.20-rc.1+build.24")
+        self.assertEqual(meta["hub_version"], self.release.version)
+        self.assertEqual(meta["webadmin_version"], self.release.version)
+        self.assertEqual(meta["db_schema_version"], "dc24h.eu RC.1 Build 24")
+        self.assertEqual(meta["release_name"], meta["db_schema_version"])
+        self.assertEqual((self.release.hub_migration, self.release.webadmin_migration), (12, 6))
+        expected = tuple(f"0.9.20-rc.1+build.{build}" for build in range(20, 25))
+        self.assertEqual(self.release.from_versions, expected)
+        for version in expected:
+            self.release.accepts({"version": version, "native": 12, "webadmin": 6})
+        for current in ({"version": "0.9.20-rc.1+build.25", "native": 12, "webadmin": 6},
+                        {"version": expected[-2], "native": 13, "webadmin": 6},
+                        {"version": expected[-2], "native": 12, "webadmin": 7}):
+            with self.assertRaises(UpgradeError):
+                self.release.accepts(current)
+        legacy = json.loads((ROOT / "config/upgrades/0.9.20-rc.1+build.23.json").read_text())
+        self.assertEqual(legacy["version"], expected[-2])
+        self.assertNotIn(expected[-1], legacy["from"])
+        self.assertEqual((legacy["hub_migration"], legacy["webadmin_migration"]), (12, 6))
 
     def test_catalog_versions_and_procedures_match_the_shipped_sql(self):
         self.release.accepts({"version": self.release.version, "native": self.release.hub_migration,

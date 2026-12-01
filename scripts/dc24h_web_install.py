@@ -154,19 +154,20 @@ def form_settings(i, web, installed, releases, values):
                          web_certificate_directory, hub_certificate_directory, web_owner, hub_owner, "", "",
                          web_owner == hub_owner, "", "", "", {})
 
-    web_owner = account("web_owner")
-    web_password = password("web_password", 15, "WebAdmin")
-    shared_owner = pick("shared_owner", {"yes", "no"}) == "yes"
-    hub_owner = web_owner if shared_owner else account("hub_owner")
-    hub_password = web_password if shared_owner else password("hub_password", 15, "Ownera huba")
-    recovery.require(shared_owner or web_owner.lower() != hub_owner.lower(), "Podaj osobne loginy dla obu kont")
+    # Every newly provisioned Owner is a single account used by both interfaces.
+    # Preserve pre-existing independent accounts only in data-preserving upgrades.
+    recovery.require(not any(key in values for key in ("shared_owner", "hub_owner", "hub_password", "owner_cid")),
+                     "Użyj aktualnego formularza z jednym kontem Ownera")
+    web_owner = hub_owner = account("web_owner")
+    web_password = hub_password = password("web_password", 15, "Ownera")
+    shared_owner = True
     owner_email = values.get("owner_email", "").lower()
     mail_from = values.get("smtp_from", "").strip() or owner_email
     for address in (owner_email, mail_from):
         recovery.require(len(address) <= 254 and ".." not in address and i.MAILBOX.fullmatch(address),
                          "Wpisz poprawny adres e-mail")
-    cid = values.get("owner_cid", "").strip().upper()
-    recovery.require(not cid or i.ADC_CID.fullmatch(cid), "Nieprawidłowy CID klienta ADC")
+    # The shared Owner uses the client's verified CID only in the live hub session.
+    cid = ""
     smtp_password = password("smtp_password", 12, "SMTP")
     smtp_host = values.get("smtp_host", "")
     smtp_user = values.get("smtp_user", "")
@@ -174,8 +175,8 @@ def form_settings(i, web, installed, releases, values):
     smtp_starttls = pick("smtp_starttls", {"true", "false"})
     recovery.require(HOST.fullmatch(smtp_host) and i.port(smtp_port) and
                      re.fullmatch(r"[a-zA-Z0-9@._+%-]{1,254}", smtp_user), "Sprawdź dane serwera SMTP")
-    distinct = [web_password, smtp_password, target.password] + ([] if shared_owner else [hub_password])
-    recovery.require(len(set(distinct)) == len(distinct), "Użyj różnych haseł dla usług i niezależnych kont")
+    distinct = [web_password, smtp_password, target.password]
+    recovery.require(len(set(distinct)) == len(distinct), "Użyj różnych haseł dla Ownera, SMTP i MariaDB")
     smtp = {"SMTP_HOST": smtp_host, "SMTP_USERNAME": smtp_user, "SMTP_FROM": mail_from,
             "SMTP_PORT": smtp_port, "SMTP_STARTTLS": smtp_starttls}
     return SetupForm(action, database_mode, release, target, source, web_domain, hub_domain,
