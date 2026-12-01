@@ -3,46 +3,49 @@
 ## Interactive ADCS hub and WebAdmin installation
 
 Run the installer from a reviewed checkout on a fresh Debian or Ubuntu systemd host.
-Follow the [migration and rollback guide](REBRAND_MIGRATION.md) for existing installations.
+Follow the [migration and rollback guide](REBRAND_MIGRATION.md) for existing installations. Preparation is for controlled testing, not production approval.
 
 ```sh
 # Interactive installation:
 sudo ./scripts/install_dc24h.py
 
 # Non-interactive installation from a private config file (recommended):
-sudo cp config/install-dc24h.conf.example /root/install-dc24h.conf
-sudo chmod 600 /root/install-dc24h.conf
+sudo install -m 600 -o root -g root config/install-dc24h.conf.example /root/install-dc24h.conf
 # Edit /root/install-dc24h.conf, then run:
 sudo ./scripts/install_dc24h.py --config /root/install-dc24h.conf
-# To discard leftover inactive files / /etc/dc24h/installer.json from an aborted earlier attempt:
-sudo ./scripts/install_dc24h.py --config /root/install-dc24h.conf --reset-install
 ```
 
-- By default, WebAdmin and the ADCS hub bind to the server's **WAN** (non-loopback) IPv4 interface rather than `127.0.0.1`. Setting `WEBADMIN_BIND_IPV4` / `HUB_BIND_IPV4` to `auto`, `wan`, `0.0.0.0`, or leaving them blank automatically selects the server's external/WAN interface IPv4 (preferring the public IPv4 when assigned directly to the host, or the default-route interface IPv4 behind NAT).
-- When using `--config`, every setting and password (`MARIADB_HUB_PASSWORD`, `WEBADMIN_OWNER_PASSWORD`, `HUB_OWNER_PASSWORD`, `SMTP_PASSWORD`, and optional `MARIADB_ROOT_PASSWORD`) is provided explicitly in the configuration file (no automatic password generation). Optionally set `CREDENTIALS_OUTPUT_FILE` to write a `0600` `.txt` summary of the configured logins and endpoints.
+Copy the [configuration template](../../config/install-dc24h.conf.example) only to a new private file; do not overwrite existing credentials. Use UTF-8 literal KEY=value lines (no shell expansion or surrounding quotes); blank lines and lines beginning with # are allowed. Unknown/duplicate keys, symlinks, non-regular files and files over 64 KiB are rejected. The root-owned file is tightened to mode 0600 if necessary. Never commit it.
+
+- By default, WebAdmin and the ADCS hub bind to the server's **WAN** (non-loopback) IPv4 interface rather than `127.0.0.1`. Setting `WEBADMIN_BIND_IPV4` / `HUB_BIND_IPV4` to `auto`, `wan`, `0.0.0.0`, or leaving them blank automatically selects the server's external/WAN interface IPv4 (preferring the public IPv4 when assigned directly to the host, or the default-route interface IPv4 behind NAT). 0.0.0.0 requests automatic selection, not a wildcard listener. An empty HUB_BIND_IPV4 with HUB_REUSE_WEBADMIN=true inherits the WebAdmin bind. Behind NAT set the actual public IPv4 separately; detection alone cannot discover the translated address.
+- When using `--config`, every setting and password (`MARIADB_HUB_PASSWORD`, `WEBADMIN_OWNER_PASSWORD`, `HUB_OWNER_PASSWORD`, `SMTP_PASSWORD`, and optional `MARIADB_ROOT_PASSWORD`) is provided explicitly in the configuration file (no automatic password generation). Both Owner passwords must have at least 15 characters, the hub SQL password 20, and the existing SMTP password 12; these four must differ and have at least eight distinct characters, no surrounding whitespace or placeholder values. Blank or auto Owner/hub SQL passwords are rejected. Optionally set CREDENTIALS_OUTPUT_FILE to an absolute .txt path for a root:root 0600 summary. It contains plaintext Owner and hub SQL passwords, but not SMTP or database-administrator passwords; leave empty to skip. Protect it as a secret.
 - SMTP defaults to direct **SSL/TLS on port `465`** (`SMTP_SSL=true`, `msmtp` `tls_starttls off`). Set `SMTP_SSL=false` and `SMTP_PORT=587` if your provider uses STARTTLS.
 
 - Prepare a verified Node.js 24 LTS distribution with npm. The default location is `/opt/node24-release`. See the [Stage IV operations guide](STAGE_IV_DEDICATED_SERVICE.md) for release verification.
 - Have a trusted TLS certificate and matching key for each selected domain. The same certificate files can serve both endpoints when they share a domain. Enter the server's local interface IPv4 when NAT forwards traffic from the public IPv4.
 - Select the public HTTPS and ADCS ports. WebAdmin defaults to `7178` and the hub to `1512`. Port `443` uses Apache's standard shared HTTPS listener. For another HTTPS port use an available address and port pair.
 - Supply the MariaDB connection parameters: host (`127.0.0.1` for local or a hostname/IPv4 for an existing server), TCP port (`3306` by default), Unix socket (`/run/mysqld/mysqld.sock` for local socket auth, or `none` to use TCP `host:port`), database name and dedicated hub login (up to 27 lowercase letters, digits, and underscores, beginning with a letter; may be a new or already pre-created database/account), plus the MariaDB administrator login and password (press Enter for local root socket authentication). The hub, WebAdmin and the WebAdmin account service use distinct SQL accounts in the same database.
-- If the selected database already exists and contains tables or routines from another installation, the installer can (with explicit confirmation) create a root-only SQL backup under `/var/backups/dc24h/` via `mariadb-dump`, optionally export existing non-owner `dc24h` users (accounts, password verifiers, verified emails, hub identities and bans), completely wipe all old tables/views/routines/events from that database, recreate the fresh schema, and import the exported users into the new tables (skipping conflicts with the newly created WebAdmin Owner and Hub Owner; imported hub identities must re-enroll ADC passwords under the new hub key).
+- If the selected database already exists and contains tables or routines from another installation, the installer can (after interactive confirmation or explicit MARIADB_RESET_EXISTING=true in config mode) create a root-only SQL backup under `/var/backups/dc24h/` via `mariadb-dump`, optionally export (MARIADB_IMPORT_EXISTING_USERS=true) existing non-owner `dc24h` users (accounts, password verifiers, verified emails, hub identities and bans), completely wipe all old tables/views/routines/events from that database, recreate the fresh schema, and import the exported users into the new tables (skipping conflicts with the newly created WebAdmin Owner and Hub Owner; imported hub identities must re-enroll ADC passwords under the new hub key).
 - During installation, the installer records the installed software release (`dc24h.eu RC.1 Build 5`), hub and WebAdmin versions, the versioned database schema label (`dc24h_schema_versions`), and every file copied or generated on the host (`dc24h_installed_files` linked to `dc24h_installed_releases`, with SHA-256 digests for non-secret files and redacted hashes for secrets) in MariaDB so future upgrades can inspect installed versions, schema history and file locations.
 - Choose a separate **WebAdmin Owner** login and password (minimum 15 characters) together with the email address that should receive WebAdmin enrollment and login codes, and choose a separate **Hub Owner** login and password (minimum 15 characters, distinct from WebAdmin Owner) for the first hub account. Optionally enter the 39-character ADC CID (ending in `A`, `I`, `Q`, or `Y`) of your client so that the installer binds the Hub Owner nickname to it, seals the Hub Owner password with a dedicated hub-owned key (`/var/lib/dc24h-stage3/adc.key`) and enables hub account authentication with every role (guest, registered, VIP, moderator, operator, administrator, owner). Press Enter to enroll the CID later. The installer stores the WebAdmin Owner email in lowercase and offers `admin@dc24h.eu` as the default. Use an authenticated SMTP account authorized to send as `admin@dc24h.eu`. The installer uses hidden password prompts, requires distinct WebAdmin Owner, Hub Owner, hub database and SMTP passwords, and asks for confirmation before installing approved missing packages and building with the detected or selected number of logical CPUs.
+
+### Resume or reset an interrupted installation
 
 If preparation is interrupted, run the installer again with the same endpoints,
 certificate paths, WebAdmin Owner login, Hub Owner login, database name, hub
 login and socket. Re-enter the existing WebAdmin Owner email, hub SQL password
 and Hub Owner ADC CID if those accounts were created.
 Keep the root-only installation record `/etc/dc24h/installer.json` with the
-matched private state and database backup.
+matched private state and database backup. The record contains installation secrets, and a mismatched plan is reported rather than silently reused.
+
+**Destructive reset, not an upgrade or rollback:** only for an aborted inactive installation, after verified backups of SQL and private state, use --reset-install or RESET_EXISTING_INSTALL=true. The installer refuses an enabled Stage IV Apache site, active checked units or unit drop-ins. Reset removes configuration, service state (including hub/WebAdmin private state), program files, units and the installation record; it is not just deletion of a JSON file. SQL reset is separate: MARIADB_RESET_EXISTING=false is the default and prevents clearing a foreign nonempty database in config mode. Either reset option can cause bootstrap to rotate an existing hub SQL password. Never use reset on a live installation or shared database.
 Both existing Owner accounts keep their established passwords on retry; re-enter the Hub Owner password so the hub credential can be proven if not yet enrolled. Hub account changes are startup snapshots, so restart the hub after enrolling or changing Hub Owner credentials (a password change removes the hub credential; re-enroll it with `dc24h-owner --hub-enroll-owner`).
 
 The Hub Owner account is active immediately on the hub (it has no WebAdmin mailbox and cannot sign in to WebAdmin), while the WebAdmin Owner account activates after the first email-code login in WebAdmin (and cannot be enrolled for hub ADC login). The Hub Owner credential is stored reversibly (AES-256-GCM, external key) so ADC GPA/PAS can verify it. Protect `/var/lib/dc24h-stage3/adc.key` and the database backup separately.
 
 After preparation, check DNS, port ownership, TLS and SMTP delivery. The
 [Stage IV operations guide](STAGE_IV_DEDICATED_SERVICE.md#start-smtp-qualification-and-https)
-describes the SMTP probe. For an approved activation on the selected host, run
+describes the SMTP probe. For a separately Owner-approved activation on the selected host, run
 the following as root.
 
 ```sh
