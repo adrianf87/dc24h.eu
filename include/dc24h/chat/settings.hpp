@@ -2,12 +2,13 @@
 
 #include "dc24h/chat/anti_flood.hpp"
 #include "dc24h/text/public_text.hpp"
+#include "dc24h/version.hpp"
 
 #include <string>
 #include <string_view>
 
 namespace dc24h::chat {
-inline constexpr std::string_view default_welcome_message = "Welcome to dc24h.eu. Guest access is enabled.";
+inline constexpr std::string_view default_welcome_message = dc24h::welcome_message;
 inline constexpr std::size_t max_welcome_bytes = 4096;
 struct Policy {
     std::size_t max_text_bytes{text::max_chat_text_bytes};

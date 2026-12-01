@@ -29,7 +29,7 @@ Dispatch nie alokuje po utworzeniu callbacka. Zwraca liczniki queued, unavailabl
 Każdy LoginHub przygotowuje jeden współdzielony stały komunikat:
 
 ```text
-Welcome to dc24h.eu. Guest access is enabled.
+Welcome to dc24h.eu. Version: 0.9.20-rc.1+build.23.
 ```
 
 Po zatwierdzeniu poprawnej tożsamości gościa kolejność wyjścia to IINF huba, BINF obecnych publicznych użytkowników, własne BINF, następnie powitalne IMSG. Kolejne zdarzenia obecności/czatu trafiają dalej w tym samym FIFO. Powitanie jest kolejkowane przed zatwierdzeniem rejestru i publikacją; pełna długość ramki jest rezerwowana w łącznym budżecie powitania. Błąd lub przekroczenie budżetu nie publikuje użytkownika ani komunikatu.

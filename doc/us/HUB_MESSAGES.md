@@ -29,7 +29,7 @@ Dispatch allocates no storage after sink construction. It reports queued, unavai
 Each LoginHub prepares one shared fixed greeting:
 
 ```text
-Welcome to dc24h.eu. Guest access is enabled.
+Welcome to dc24h.eu. Version: 0.9.20-rc.1+build.23.
 ```
 
 After valid guest identity approval, the output order is hub IINF, existing public user BINF frames, own BINF, then the greeting IMSG. Any later presence/chat follows in the same FIFO. The greeting is queued before registry commit and public publication; its full wire size is reserved in the aggregate welcome budget. A failed/over-budget welcome does not publish a user or greeting.

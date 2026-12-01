@@ -47,8 +47,8 @@ class HubMessagesProcessTests(unittest.TestCase):
                 self.assertTrue(watcher.line().startswith(b'BINF '+replacement.sid+b' '))
                 replacement.peer.close(); self.assertEqual(watcher.line(),b'IQUI '+replacement.sid)
             status=json.dumps(fetch_status(endpoint,token))
-            self.assertNotIn('SystemSpoofSecret',status); self.assertNotIn('Guest access is enabled',status)
-            hub.stop(); self.assertNotIn(b'SystemSpoofSecret',hub.log); self.assertNotIn(b'Guest access is enabled',hub.log)
+            self.assertNotIn('SystemSpoofSecret',status); self.assertNotIn('Welcome to dc24h.eu. Version:',status)
+            hub.stop(); self.assertNotIn(b'SystemSpoofSecret',hub.log); self.assertNotIn(b'Welcome to dc24h.eu. Version:',hub.log)
 
 
 if __name__ == '__main__':

@@ -336,7 +336,11 @@ Settings parse_file_data(const std::string& filename, const std::string& data) {
             } else if (section == "chat" && key == "welcome_enabled") {
                 settings.network.chat.welcome_enabled = connection_logging(value);
             } else if (section == "chat" && key == "welcome_message") {
-                settings.network.chat.welcome_message = value;
+                // Resolve the stock greeting template, including older installed defaults.
+                settings.network.chat.welcome_message =
+                    (value == "Welcome to dc24h.eu. Guest access is enabled." ||
+                     value == "Welcome to dc24h.eu. Version: <version>.")
+                    ? std::string(chat::default_welcome_message) : value;
             } else if (section == "transfers" && key == "allowed_protocols") {
                 settings.network.transfers.allowed_protocols = transfers::ProtocolPolicy::parse(value);
             } else if (section == "transfers" && key == "ctm_enabled") {

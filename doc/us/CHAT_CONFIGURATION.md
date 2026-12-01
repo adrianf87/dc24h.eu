@@ -13,7 +13,7 @@ Based directly on main `6d61edfdd2057a77f8c4722a1495cfa37bea7b19`, after the Ant
 | `private_enabled` | on | on/off; client DMSG and EMSG |
 | `actions_enabled` | on | on/off; actual ME1 actions in B/D/E |
 | `welcome_enabled` | on | on/off; initial per-client IMSG greeting |
-| `welcome_message` | Welcome to dc24h.eu. Guest access is enabled. | Nonempty UTF-8/NFC text, at most 4096 bytes when enabled |
+| `welcome_message` | Welcome to dc24h.eu. Version: <version>. | Nonempty UTF-8/NFC text, at most 4096 bytes when enabled |
 | `max_messages_per_second` | 5 | 1–1000000 |
 | `message_burst` | 10 | 1–1000000 |
 | `max_bytes_per_second` | 32768 | 1–16777216 |
@@ -28,7 +28,7 @@ public_enabled = on
 private_enabled = on
 actions_enabled = on
 welcome_enabled = on
-welcome_message = Welcome to dc24h.eu. Guest access is enabled.
+welcome_message = Welcome to dc24h.eu. Version: <version>.
 max_messages_per_second = 5
 message_burst = 10
 max_bytes_per_second = 32768
