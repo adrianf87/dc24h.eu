@@ -751,6 +751,51 @@ AccountHandler public_account_access_handler(database::Options options) {
     };
 }
 
+AccountHandler stage4_kick_handler(database::Options options,std::string instance,LiveKick kick) {
+    return [options=std::move(options),instance=std::move(instance),kick=std::move(kick),
+            last=std::chrono::steady_clock::time_point{}](const Request& request) mutable {
+        try {
+            if(request.method!="POST"){throw HttpError{405,"method_not_allowed"};}
+            Fields fields;form(request.body,fields);
+            fields.exact({"session_digest","target_session","instance","proof","reason","confirm"});
+            if(fields.get("confirm")!="KICK"||fields.get("reason").size()>admin::max_kick_reason_bytes){bad();}
+            if(fields.get("instance")!=instance){throw HttpError{409,"stale"};}
+            const auto target=number(fields.get("target_session"));
+            const auto at=std::chrono::steady_clock::now();
+            if(last!=std::chrono::steady_clock::time_point{}&&at-last<std::chrono::seconds(1)){
+                throw HttpError{429,"rate_limited"};
+            }
+            last=at;
+            const auto digest=fields.get("session_digest");
+            const auto actor=stage4_actor(options,digest,stage4_now());
+            const auto id=AccountId::from_value(actor.account.id);
+            if(!id){throw HttpError{403,"forbidden"};}
+            database::Connection connection(options);
+            const auto proof=PasswordSecurityService(connection).verify(*id,fields.get("proof"));
+            if(proof==PasswordVerification::unavailable){throw HttpError{503,"unavailable"};}
+            if(proof!=PasswordVerification::matched){throw HttpError{403,"proof_refused"};}
+            const auto current=stage4_actor(options,digest,stage4_now());
+            if(current.account.id!=actor.account.id||current.account.revision!=actor.account.revision||current.role!=actor.role){
+                throw HttpError{401,"unauthorized"};
+            }
+            const auto result=kick({*id,current.role},target,fields.get("reason"));
+            if(!result){throw HttpError{503,"outcome_unknown"};}
+            switch(*result){
+                case admin::KickError::none:return response(200,"{\"kicked\":true}");
+                case admin::KickError::forbidden:throw HttpError{403,"forbidden"};
+                case admin::KickError::unavailable:throw HttpError{404,"not_found"};
+                case admin::KickError::invalid_reason:bad();
+                case admin::KickError::invalid_time:throw HttpError{409,"stale"};
+                case admin::KickError::resources:throw HttpError{503,"unavailable"};
+            }
+        } catch(const HttpError& error){return response(error.status,"{\"error\":"+json_string(error.key)+"}");}
+          catch(const PasswordSecurityError& error){
+            if(error.kind()==PasswordSecurityErrorKind::invalid_password){return response(403,"{\"error\":\"proof_refused\"}");}
+          } catch(...){}
+        return response(503,"{\"error\":\"unavailable\"}");
+    };
+}
+
 AccountHandler stage4_account_handler(database::Options options) {
     // Equalize the expensive branch for unknown and ineligible identities.
     auto dummy = std::make_shared<accounts::detail::EncodedPassword>();

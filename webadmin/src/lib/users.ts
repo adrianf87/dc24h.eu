@@ -15,6 +15,7 @@ export interface HubUsersDirectory {
   schema: 1;
   truncated: boolean;
   users: HubUser[];
+  moderation_instance?: string;
 }
 
 export type SessionDecision = "allowed" | "missing_permission" | "not_lower";
@@ -72,7 +73,10 @@ export function parseHubUsers(value: unknown): HubUsersDirectory {
     sids.add(user.sid);
     return user;
   });
-  return { schema: 1, truncated: root.truncated, users };
+  const instance = root.moderation_instance;
+  if (instance !== undefined && (typeof instance !== "string" || !/^[a-f0-9]{32}$/.test(instance)))
+    throw new Error("Invalid moderation instance");
+  return { schema: 1, truncated: root.truncated, users, ...(instance === undefined ? {} : { moderation_instance: instance }) };
 }
 
 // Same lower-role rule as security::moderate for a session target. This preview

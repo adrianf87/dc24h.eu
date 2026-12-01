@@ -130,11 +130,17 @@ public:
     // Worker publishes only complete immutable SQL snapshots; reactor owns application.
     void publish_bans(std::shared_ptr<const bans::Directory> policy) noexcept;
     void note_ban_refresh(bool success) noexcept;
+    // Bounded single-slot handoff; the reactor alone changes live sessions.
+    [[nodiscard]] std::optional<admin::KickError> request_kick(admin::VerifiedKickActor actor,
+        std::uint64_t target,std::string_view reason);
     // Plain copy of ready sessions. The mutex guards this copy only.
     // Session models stay on the reactor thread.
     [[nodiscard]] users::PresenceDirectory presence() const;
 
 private:
+    struct KickJob;
+    std::mutex kick_mu_;
+    std::shared_ptr<KickJob> kick_job_;
     logging::Logger& logger_;
     Options options_;
     int wake_fd_{-1};

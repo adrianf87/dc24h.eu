@@ -7,7 +7,7 @@ This candidate extends the existing MariaDB ban service. No SQL migration or pri
 - If the refresh fails, the last complete policy remains active and a fixed warning is logged. A newly committed ban is not guaranteed to take effect until SQL recovers. No retry of a write is performed.
 - `GET /api/v1/status` has an aggregate `ban_refresh` object: enabled, degraded, reads, failures, applied, sessions_closed and last_success_at (UTC Unix seconds, 0 before the first successful background read). The counters are decimal strings and reset with the process. This reports refresh health, not an acknowledgment for an individual ban.
 - Existing private maintenance and Stage IV create/revoke responses still return `restart_required: true` for compatibility with older hubs and because the account service cannot confirm consumption of an individual write. For a healthy Build 22 hub the refresh does not itself need a restart. Confirm enforcement in controlled tests; use maintenance/restart if refresh cannot be confirmed.
-- Existing `+kick` remains live. This change does not add a live HTTP kick endpoint, ADC ban commands or durable kick history.
+- Existing `+kick` remains live. The private `POST /api/v1/stage4/kick` is now reachable through authenticated WebAdmin. It requires an Owner/Administrator session, current password, KICK confirmation, process instance and target lifetime ID. The reactor rechecks hierarchy and denies own account and equal/higher role. A bounded single-slot handoff avoids SQL in the reactor. The installer grants the hub SELECT only on `dc24h_account_credentials`, `dc24h_emails`, `dc24h_sessions`; existing installations require the grant upgrade. ADC ban commands and durable kick history remain outside this candidate.
 
 ## Qualification
 

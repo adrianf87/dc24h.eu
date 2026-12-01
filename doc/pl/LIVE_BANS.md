@@ -7,7 +7,7 @@ Rozszerzenie istniejącej usługi banów MariaDB, bez zmiany migracji SQL i gran
 - Awaria odświeżania pozostawia ostatni poprawny katalog i zapisuje stałe ostrzeżenie w logu. Nowy ban może nie zostać zastosowany do czasu odzyskania SQL. Nie ponawiamy zapisów.
 - `GET /api/v1/status` zawiera agregat `ban_refresh`: enabled, degraded, reads, failures, applied, sessions_closed, last_success_at (UTC Unix, 0 przed pierwszym poprawnym odczytem w tle). Liczniki są ciągami dziesiętnymi i zerują się przy restarcie. To stan odświeżania, nie potwierdzenie konkretnego bana.
 - Dotychczasowe API serwisowe i Stage IV nadal zwracają `restart_required: true`, ponieważ osobna usługa kont nie potwierdza wczytania konkretnego zapisu i może współpracować ze starszym hubem. W sprawnym Build 22 samo odświeżanie nie wymaga restartu. Jeśli egzekwowania nie można potwierdzić, pozostaje procedura serwisowa i restart.
-- Dotychczasowy `+kick` pozostaje operacją na żywo. Ta zmiana nie dodaje HTTP kick, komend ADC ban/unban ani trwałego audytu kicków.
+- `+kick` nadal działa na żywo. Dodano prywatny `POST /api/v1/stage4/kick`, dostępny przez uwierzytelniony WebAdmin. Wymaga sesji Owner/Administrator, aktualnego hasła, potwierdzenia KICK, identyfikatora instancji procesu i numeru sesji docelowej. Reaktor ponownie sprawdza hierarchię i nie pozwala wyrzucić własnego konta ani równorzędnej/wyższej roli. Żądanie oczekuje w pojedynczym ograniczonym slocie, bez SQL w reaktorze. Instalator dodaje hubowi wyłącznie SELECT dla `dc24h_account_credentials`, `dc24h_emails`, `dc24h_sessions`; starsza instalacja wymaga aktualizacji uprawnień. Komendy ADC ban/unban i trwała historia kicków pozostają poza tym kandydatem.
 
 ## Weryfikacja
 

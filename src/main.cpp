@@ -1,3 +1,4 @@
+#include <openssl/rand.h>
 #include "dc24h/adcs/tls.hpp"
 #include "dc24h/api/accounts.hpp"
 #include "dc24h/accounts/adc_authentication.hpp"
@@ -185,6 +186,18 @@ int main(int argc, char* argv[]) {
                 std::string_view(stage4_private_ack) == "OWNER_WEBADMIN_PUBLIC_ACTIVATION_GO";
             std::unique_ptr<dc24h::api::Server> api;
             if (parsed.settings.api.enabled) {
+                std::string moderation_instance;
+                dc24h::api::AccountHandler live_kick;
+                if(database){
+                    unsigned char random[16]{};
+                    if(RAND_bytes(random,sizeof(random))!=1){throw std::runtime_error("Moderation instance generation failed");}
+                    constexpr char hex[]="0123456789abcdef";
+                    for(auto b:random){moderation_instance+=hex[b>>4];moderation_instance+=hex[b&15];}
+                    live_kick=dc24h::api::stage4_kick_handler(parsed.settings.database,moderation_instance,
+                        [&](dc24h::admin::VerifiedKickActor actor,std::uint64_t target,std::string_view reason){
+                            return network.request_kick(actor,target,reason);
+                        });
+                }
                 struct CpuWindow {
                     bool have{false};
                     std::uint64_t cpu_ms{0};
@@ -236,7 +249,8 @@ int main(int argc, char* argv[]) {
                 database && stage4_private_auth
                     ? dc24h::api::public_account_access_handler(parsed.settings.database)
                     : dc24h::api::AccountHandler{},
-                [&] { return network.presence(); }, std::move(tls_reload));
+                [&] { return network.presence(); }, std::move(tls_reload),
+                std::move(live_kick),std::move(moderation_instance));
                 api->start();
             }
 

@@ -122,6 +122,9 @@ public:
     // bounded terminal notice drains before transport close. No ban or SQL write.
     [[nodiscard]] admin::KickError kick(Id actor,Id target,std::string_view reason={},
         users::TimePoint now=users::Clock::now());
+    // Trusted API actor has already proved account credentials and session.
+    [[nodiscard]] admin::KickError kick_verified(admin::VerifiedKickActor actor,Id target,std::string_view reason,
+        users::TimePoint now=users::Clock::now());
     [[nodiscard]] admin::MuteError mute(Id actor,Id target,admin::MuteScope scope,bool enabled,
         users::TimePoint now=users::Clock::now());
     [[nodiscard]] std::optional<users::ChatMute> chat_mute(Id id) const noexcept;
@@ -153,6 +156,8 @@ private:
     void receive_impl(Id id, const Message& message, chat::FloodClock::time_point chat_now, transfers::Attempt& transfer_attempt);
     void route_status(Id id, const Message& message);
     bool route_mute(Id id,const Message& message,users::TimePoint now);
+    admin::KickError kick_impl(std::optional<Id> actor,std::optional<admin::VerifiedKickActor> verified,
+        Id target,std::string_view reason,users::TimePoint now);
     bool route_kick(Id id,const Message& message,users::TimePoint now);
     void route_chat(Id id, const Message& message, chat::Attempt& attempt);
     void relay(Id except, const Message& message);

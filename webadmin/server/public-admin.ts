@@ -40,6 +40,12 @@ const operations = {
   "accounts.reset": { fields: { ...target, password }, parse: accountResult },
   "accounts.role": { fields: { ...target, role: value => value !== "owner" &&
     (ACCOUNT_ROLES as readonly string[]).includes(value) }, parse: accountResult },
+  "kick.live": { fields: { target_session: value => /^[1-9][0-9]{0,18}$/.test(value) && BigInt(value)<=9223372036854775807n,
+    instance: value => /^[a-f0-9]{32}$/.test(value), proof, reason: text(256), confirm: value => value === "KICK" },
+    parse: (value: unknown) => {
+      if (!value || typeof value !== "object" || !("kicked" in value) || value.kicked !== true) throw Error("invalid_kick_result");
+      return { kicked: true as const };
+    } },
   "bans.list": { fields: { ...cursor, state: value => (BAN_FILTERS as readonly string[]).includes(value) }, parse: parseBans },
   "bans.create": { fields: { proof, kind: value => ["account", "cid", "ip"].includes(value),
     subject: text(64), reason: text(256), expiry },

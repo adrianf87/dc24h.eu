@@ -16,6 +16,7 @@
 #include <cerrno>
 #include <charconv>
 #include <chrono>
+#include <condition_variable>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -250,6 +251,35 @@ void TcpServer::request_stop() noexcept {
     const std::uint64_t value = 1;
     // EAGAIN means a wakeup is already queued. The eventfd stays valid until join.
     while (::write(wake_fd_, &value, sizeof(value)) == -1 && errno == EINTR) {}
+}
+
+struct TcpServer::KickJob {
+    admin::VerifiedKickActor actor;
+    std::uint64_t target;
+    std::string reason;
+    std::mutex mutex;
+    std::condition_variable done;
+    std::optional<admin::KickError> result;
+    bool cancelled{false};
+    KickJob(admin::VerifiedKickActor a,std::uint64_t t,std::string_view r):actor(a),target(t),reason(r){}
+};
+
+std::optional<admin::KickError> TcpServer::request_kick(admin::VerifiedKickActor actor,std::uint64_t target,
+                                                       std::string_view reason) {
+    if(!listeners_ready()||stop_.load()){return std::nullopt;}
+    if(reason.size()>admin::max_kick_reason_bytes){return admin::KickError::invalid_reason;}
+    auto job=std::make_shared<KickJob>(actor,target,reason);
+    {
+        std::lock_guard lock(kick_mu_);
+        if(kick_job_){return std::nullopt;}
+        kick_job_=job;
+    }
+    std::unique_lock lock(job->mutex);
+    if(!job->done.wait_for(lock,std::chrono::milliseconds(1500),[&]{return job->result.has_value();})){
+        job->cancelled=true; // cancellation precedes execution under this same lock
+        return std::nullopt;
+    }
+    return job->result;
 }
 
 void TcpServer::note_ban_refresh(bool success) noexcept {
@@ -533,6 +563,18 @@ void TcpServer::run() {
         listeners_ready_.store(true);
     }
     while (!stop_.load()) {
+        std::shared_ptr<KickJob> job;
+        {
+            std::lock_guard lock(kick_mu_);
+            job=std::move(kick_job_);
+        }
+        if(job){
+            std::lock_guard lock(job->mutex);
+            if(!job->cancelled){
+                job->result=login.kick_verified(job->actor,job->target,job->reason);
+                job->done.notify_one();
+            }
+        }
         if(auto policy=std::atomic_load(&pending_bans_);policy!=current_bans){
             const auto closed=static_cast<std::uint64_t>(login.replace_bans(policy));
             current_bans=std::move(policy);

@@ -331,17 +331,20 @@ function AuditPanel({ csrf }: { csrf: string }) {
   </section>;
 }
 
-type Presence = { truncated: boolean; users: { nickname: string; role: keyof typeof roleRank | "guest";
+type Presence = { truncated: boolean; moderation_instance?: string; users: { session?: string; nickname: string; role: keyof typeof roleRank | "guest";
   transport: "adc" | "adcs"; public_muted: boolean; private_muted: boolean }[] };
 
-function HubPanel() {
+function HubPanel({csrf, role}: {csrf: string; role: "owner" | "administrator"}) {
+  const request = useAdmin(csrf);
   const activity = useOperation();
+  const [selected, setSelected] = useState<Presence["users"][number] | null>(null);
   const [status, setStatus] = useState<HubSnapshot | null>(null);
   const [presence, setPresence] = useState<Presence | null>(null);
   const [health, setHealth] = useState<"ok" | "unavailable">("unavailable");
   const [ready, setReady] = useState<"ready" | "unavailable">("unavailable");
   const [checked, setChecked] = useState(false);
   function load() {
+    setSelected(null);
     void activity.run(async signal => {
       const [snapshot, users, liveness, readiness] = await Promise.allSettled([
         api<HubSnapshot>("hub/status", signal), api<Presence>("hub/users", signal),
@@ -355,6 +358,17 @@ function HubPanel() {
       setReady(readiness.status === "fulfilled" ? readiness.value.status : "unavailable");
       setChecked(true);
     });
+  }
+  function kick(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected?.session || !presence?.moderation_instance) return;
+    const data = new FormData(event.currentTarget);
+    const target_session = selected.session;
+    const instance = presence.moderation_instance;
+    event.currentTarget.reset();
+    setSelected(null);
+    void activity.run(signal => request("kick.live", { target_session, instance, proof: String(data.get("proof")),
+      reason: String(data.get("reason")), confirm: "KICK" }, signal), () => setPresence(null), true);
   }
   const sections: [string, ReactNode][] = status ? [
     [local("Overview and diagnostics", "Przegląd i diagnostyka"), <Dashboard snapshot={status} t={t} locale={locale}/>],
@@ -405,8 +419,17 @@ function HubPanel() {
         {presence?.truncated && <p className="api-note">{local("The server returned a limited user list.", "Serwer zwrócił ograniczoną listę użytkowników.")}</p>}
         {presence && (presence.users.length ? <ul className="data-list">{presence.users.map((user, index) =>
           <li key={index}><strong>{user.nickname}</strong><span>{user.transport.toUpperCase()} · {t[`role_${user.role}`]}
-            {user.public_muted || user.private_muted ? " · " + t.mute : ""}</span></li>)}</ul> :
+            {user.public_muted || user.private_muted ? " · " + t.mute : ""}</span>
+            {presence.moderation_instance && user.session && (user.role === "guest" || roleRank[user.role] < roleRank[role]) &&
+              <button type="button" disabled={activity.busy} onClick={() => setSelected(user)}>Kick</button>}</li>)}</ul> :
           <p className="empty-panel">{local("No users online.", "Brak użytkowników online.")}</p>)}
+        {selected && <form onSubmit={kick}>
+          <h3>Kick: {selected.nickname}</h3>
+          <label>{local("Reason", "Powód")}<input name="reason" required maxLength={256}/></label>
+          <Proof/><Confirm/>
+          <button type="submit" disabled={activity.busy}>{local("Disconnect user", "Rozłącz użytkownika")}</button>
+          <button type="button" onClick={() => setSelected(null)}>{local("Cancel", "Anuluj")}</button>
+        </form>}
       </details>
     </section>}
   </div>;
@@ -604,7 +627,7 @@ export function Operations({ csrf, role, overview }: { csrf: string; role: "owne
       <header className="workspace-heading"><h1>{views[section].title}</h1></header>
       <div className="api-panel">
         {section === "overview" && overview}
-        {section === "hub" && <HubPanel/>}
+        {section === "hub" && <HubPanel csrf={csrf} role={role}/>}
         {section === "accounts" && <AccountsPanel csrf={csrf} role={role}/>}
         {section === "bans" && <BansPanel csrf={csrf}/>}
         {section === "audit" && <AuditPanel csrf={csrf}/>}

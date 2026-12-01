@@ -135,7 +135,8 @@ class BridgeHandler(BaseHTTPRequestHandler):
         self.forward()
 
     def forward(self):
-        live_path = LIVE_ROUTES.get(self.path) if self.command == "GET" else None
+        live_path = LIVE_ROUTES.get(self.path) if self.command == "GET" else (
+            "/api/v1/stage4/kick" if self.command == "POST" and self.path == "/api/v1/stage4/hub/kick" else None)
         if not live_path and (self.command, self.path) not in ROUTES:
             self.reply(404, b'{"error":"not_found"}')
             return

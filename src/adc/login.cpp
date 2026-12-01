@@ -757,24 +757,32 @@ namespace {
 void kick_increment(std::uint64_t& value) noexcept { if(value!=std::numeric_limits<std::uint64_t>::max()){++value;} }
 }
 admin::KickError LoginHub::kick(Id actor,Id target,std::string_view reason,users::TimePoint now) {
+    return kick_impl(actor,{},target,reason,now);
+}
+admin::KickError LoginHub::kick_verified(admin::VerifiedKickActor actor,Id target,std::string_view reason,users::TimePoint now) {
+    return kick_impl({},actor,target,reason,now);
+}
+admin::KickError LoginHub::kick_impl(std::optional<Id> actor,std::optional<admin::VerifiedKickActor> verified,
+                                    Id target,std::string_view reason,users::TimePoint now) {
     using admin::KickError;auto& stats=kick_statistics_.values;kick_increment(stats[0]);
-    const auto source=users::SessionId::from_value(actor),destination=users::SessionId::from_value(target);
+    const auto source=actor?users::SessionId::from_value(*actor):std::nullopt;
+    const auto destination=users::SessionId::from_value(target);
     const auto denied=[&](KickError error){kick_increment(stats[2]);return error;};
-    if(!source||!destination){return denied(KickError::unavailable);}
-    const auto permission=kick_core_.check(*source,*destination,now);
+    if((!source&&!verified)||!destination){return denied(KickError::unavailable);}
+    const auto permission=verified?kick_core_.check_verified(*verified,*destination):kick_core_.check(*source,*destination,now);
     if(permission!=KickError::none){return denied(permission);}
     bool committed=false;
     try {
         if(reason.size()>admin::max_kick_reason_bytes||!text::valid_public_text(reason)){return denied(KickError::invalid_reason);}
         if(reason.empty()){reason="Kicked from hub";}
         auto& peer=*peers_.at(target);
-        const auto actor_sid=Sid::parse(session_model(actor).identity()->sid());
+        const auto actor_sid=actor?Sid::parse(session_model(*actor).identity()->sid()):std::nullopt;
         const auto target_sid=Sid::parse(peer.lifecycle.identity()->sid());
-        if(!actor_sid||!target_sid){return denied(KickError::unavailable);}
+        if((actor&&!actor_sid)||!target_sid){return denied(KickError::unavailable);}
         auto status=make_status(*StatusCode::parse("230"),reason);
         QuitOptions options;options.initiator=actor_sid;options.message=reason;options.reconnect_after=0;
         auto quit=make_quit(*target_sid,options);
-        const auto error=kick_core_.apply(*source,*destination,now);
+        const auto error=verified?kick_core_.apply_verified(*verified,*destination,now):kick_core_.apply(*source,*destination,now);
         if(error!=KickError::none){return denied(error);}
         committed=true;kick_increment(stats[1]);
         (void)search_.forget_searches(*destination);

@@ -120,6 +120,22 @@ void hierarchy_and_command() {
     require(drain(hub,2).empty());
     (void)mod;
 }
+void verified_actor() {
+    using admin::KickError;
+    LoginHub hub(limits());
+    const auto reg=login(hub,1,1);
+    (void)login(hub,3,3);(void)login(hub,6,6);clear(hub,{1,3,6});
+    const admin::VerifiedKickActor owner{*accounts::AccountId::from_value(100),Role::owner};
+    const admin::VerifiedKickActor administrator{*accounts::AccountId::from_value(101),Role::administrator};
+    require(hub.kick_verified(administrator,3,"equal")==KickError::forbidden);
+    require(hub.kick_verified(owner,6,"equal")==KickError::forbidden);
+    require(hub.kick_verified(owner,999,"missing")==KickError::unavailable);
+    require(hub.kick_verified(owner,1,"web kick")==KickError::none);
+    require(hub.closing(1)&&!hub.authenticated_session(1));
+    const auto notice=drain(hub,1);
+    require(notice.find("ISTA 230 web\\skick")!=std::string::npos);
+    require(notice.ends_with("IQUI "+reg+" TL0 MSweb\\skick\n"));
+}
 void source_and_flood() {
     auto settings=limits();settings.anti_flood=chat::FloodLimits{1,1,16384,16384};
     LoginHub hub(settings);const auto mod=login(hub,2,2);const auto guest=login(hub,8,88);clear(hub,{2,8});
@@ -168,5 +184,5 @@ void queue_cap_and_chat_disabled() {
 }
 
 }
-int main(){try{hierarchy_and_command();source_and_flood();pinned_output_and_failures();queue_cap_and_chat_disabled();std::cout<<"Live kick hierarchy, private commands and queue safety passed\n";}
+int main(){try{hierarchy_and_command();verified_actor();source_and_flood();pinned_output_and_failures();queue_cap_and_chat_disabled();std::cout<<"Live kick hierarchy, private commands and queue safety passed\n";}
 catch(const std::exception& e){fail_after=-1;std::cerr<<e.what()<<'\n';return 1;}}

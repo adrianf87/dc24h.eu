@@ -84,7 +84,8 @@ struct TlsReload {
 class Server final {
 public:
     Server(logging::Logger& logger, Options options, StatusProvider status, FailureHandler failure,
-        AccountHandler accounts = {}, UsersProvider users = {}, TlsReload tls_reload = {});
+        AccountHandler accounts = {}, UsersProvider users = {}, TlsReload tls_reload = {},
+        AccountHandler live_kick = {}, std::string moderation_instance = {});
     ~Server();
     Server(const Server&) = delete;
     Server& operator=(const Server&) = delete;
