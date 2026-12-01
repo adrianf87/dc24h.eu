@@ -1,5 +1,66 @@
 # Instalacja na Debian / Ubuntu
 
+## Instalacja huba ADCS i WebAdmin (RC.1 Build 5)
+
+Instalator przygotowuje instalację testową na świeżym Debianie lub Ubuntu z systemd. Wymaga uprawnień root, sprawdzonego checkoutu, Node.js 24 LTS z npm (domyślnie /opt/node24-release), certyfikatów TLS z kluczami, dostępu do MariaDB i działającego konta SMTP. Dla istniejącej instalacji stosuj [procedurę migracji i wycofania](REBRAND_MIGRATION.md).
+
+```sh
+# Tryb interaktywny
+sudo python3 scripts/install_dc24h.py
+
+# Alternatywnie: tryb bez pytań, po ręcznym uzupełnieniu nowego pliku
+sudo install -m 600 -o root -g root config/install-dc24h.conf.example /root/install-dc24h.conf
+sudoedit /root/install-dc24h.conf
+sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf
+```
+
+Skopiuj [przykład konfiguracji](../../config/install-dc24h.conf.example) do nowego prywatnego pliku; nie nadpisuj istniejących poświadczeń. Format UTF-8: KEY=value, bez ekspansji powłoki i otaczających cudzysłowów. Puste wiersze i komentarze rozpoczynające się od # są dozwolone. Nieznane i powtórzone klucze są odrzucane. Plik musi być zwykłym plikiem należącym do root, bez dowiązania symbolicznego, nie większym niż 64 KiB; instalator ogranicza zbyt szerokie uprawnienia do 0600. Nie dodawaj go do Git.
+
+### Ustawienia instalatora
+
+| Obszar | Klucze i wartości domyślne |
+| --- | --- |
+| Budowanie | `NODE_DIR=/opt/node24-release`, `BUILD_JOBS=auto` (liczba logicznych CPU z nproc), `INSTALL_MISSING_PACKAGES=true` zezwala na instalację brakujących pakietów apt bez pytania. |
+| WebAdmin | `WEBADMIN_DOMAIN`, `WEBADMIN_PUBLIC_IPV4`, `WEBADMIN_BIND_IPV4=auto`, `WEBADMIN_PORT=7178`, `WEBADMIN_TLS_FULLCHAIN`, `WEBADMIN_TLS_PRIVATE_KEY`. Port 443 korzysta ze standardowego nasłuchu HTTPS Apache. |
+| Hub ADCS | `HUB_REUSE_WEBADMIN=true` współdzieli domenę, publiczny IPv4 i certyfikat; można je skonfigurować osobno. `HUB_BIND_IPV4=auto`, `HUB_PORT=1512`. |
+| MariaDB | `MARIADB_HOST=127.0.0.1`, `MARIADB_PORT=3306`, `MARIADB_SOCKET=/run/mysqld/mysqld.sock` (dla TCP: none), `MARIADB_DATABASE=dc24h`, `MARIADB_HUB_USER=dc24h_hub`, `MARIADB_ROOT_USER=root`. Puste hasło administratora przy lokalnym uwierzytelnianiu przez socket. |
+| SMTP | `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD`; domyślnie `SMTP_PORT=465`, `SMTP_SSL=true` (bezpośredni TLS, msmtp tls_starttls off). Dla STARTTLS ustaw jednocześnie `SMTP_SSL=false` i `SMTP_PORT=587`. |
+| Podsumowanie | Opcjonalne `CREDENTIALS_OUTPUT_FILE` — bezwzględna ścieżka do pliku .txt, np. /root/dc24h-credentials.txt; pusta wartość oznacza brak pliku. |
+
+Domyślnie HTTPS i ADCS wybierają interfejs IPv4 inny niż loopback. Wartości bind auto, wan, 0.0.0.0 lub puste oznaczają wybór adresu interfejsu WAN, nie nasłuch na wszystkich adresach; przy współdzielonym endpoincie pusty HUB_BIND_IPV4 dziedziczy bind WebAdmin. Za NAT podaj rzeczywisty lokalny adres interfejsu jako bind, a właściwy publiczny IPv4 osobno. Detekcja nie ustala publicznego adresu translacji NAT. Sprawdź DNS, routing, firewall, porty i certyfikaty. Backend WebAdmin i API huba pozostają prywatne.
+
+### Dwa niezależne konta Owner
+
+- WebAdmin Owner: WEBADMIN_OWNER_LOGIN, WEBADMIN_OWNER_EMAIL (domyślnie admin@dc24h.eu, zapisywany małymi literami), WEBADMIN_OWNER_PASSWORD. Konto aktywuje się po pierwszym logowaniu z kodem e-mail; nie może zostać zarejestrowane do logowania ADC.
+- Hub Owner: HUB_OWNER_LOGIN, HUB_OWNER_PASSWORD i opcjonalne HUB_OWNER_CID (39 znaków, końcówka A/I/Q/Y). Login musi różnić się od WebAdmin Owner także bez uwzględniania wielkości liter. Konto huba jest aktywne bez skrzynki WebAdmin i nie może logować się do WebAdmin. Pusty CID oznacza późniejszą rejestrację przez dc24h-owner --hub-enroll-owner. Instalator włącza uwierzytelnianie huba dla siedmiu ról: guest, registered, VIP, moderator, operator, administrator, owner.
+- Hasła ustaw jawnie: oba Owner — minimum 15 znaków, MARIADB_HUB_PASSWORD — minimum 20, istniejące SMTP_PASSWORD — minimum 12. Te cztery hasła muszą być różne, jednowierszowe, z co najmniej ośmioma różnymi znakami, bez otaczających spacji i wartości zastępczych. Nie ma automatycznego generowania haseł tych kont: pusta wartość lub auto nie są akceptowane jako nowe hasło Owner/Hub SQL.
+- Opcjonalne podsumowanie root:root 0600 zawiera jawne hasła obu Owner i SQL huba; nie zawiera hasła administratora MariaDB ani SMTP. Traktuj je jak sekret. Klucz ADC /var/lib/dc24h-stage3/adc.key i kopię SQL przechowuj osobno. Po zmianie hasła Hub Owner odtwórz poświadczenie ADC i zrestartuj hub, ponieważ uwierzytelnianie korzysta z migawki startowej.
+
+### Wznowienie i reset
+
+Przy ponowieniu używaj tych samych endpointów, ścieżek TLS, loginów, parametrów bazy oraz dotychczasowych haseł i CID. Prywatny /etc/dc24h/installer.json zawiera identyfikator i sekrety instalacji; różnice planu są zgłaszane przez instalator. Nie usuwaj go ręcznie podczas zwykłego wznowienia.
+
+**Reset jest destrukcyjny, nie jest aktualizacją ani rollbackiem.** Wyłącznie dla przerwanej, nieaktywnej instalacji po wykonaniu i sprawdzeniu kopii danych oraz prywatnego stanu można użyć `--reset-install` albo `RESET_EXISTING_INSTALL=true`. Instalator odmawia, gdy witryna Apache etapu IV jest włączona lub sprawdzane jednostki są aktywne albo mają drop-iny. Reset usuwa m.in. katalogi konfiguracji, stan huba/WebAdmin, pliki programów, jednostki i rekord instalacji. Nie ogranicza się do usunięcia JSON-a.
+
+Reset SQL to oddzielna opcja. Domyślne `MARIADB_RESET_EXISTING=false` chroni obcą niepustą bazę przed wyczyszczeniem w trybie bez pytań. Po jawnej zgodzie (w trybie interaktywnym lub przez `MARIADB_RESET_EXISTING=true`) instalator wykonuje kopię SQL pod /var/backups/dc24h/, opcjonalnie eksportuje dotychczasowych użytkowników bez roli owner (MARIADB_IMPORT_EXISTING_USERS=true), usuwa wszystkie obiekty wskazanej bazy i odtwarza schemat. Import zachowuje m.in. weryfikatory haseł, e-maile, tożsamości i bany, pomijając konflikty; zaimportowane tożsamości ADC wymagają ponownej rejestracji hasła z nowym kluczem. W trybie resetu instalacji lub bazy bootstrap może zmienić hasło istniejącego konta SQL huba. Nie używaj resetu na działającej instalacji lub współdzielonej bazie.
+
+Migracje Stage IV 0005 i 0006 obsługują rozdzielone konta Owner i inwentarz instalacji: dc24h_installed_releases, dc24h_schema_versions, dc24h_installed_files. Zobacz [migracje bazy](DATABASE_MIGRATIONS.md). Inwentarz zapisuje wersje, ścieżki i metadane plików; hasze sekretów są pomijane.
+
+### Aktywacja po przygotowaniu
+
+Dopiero po odrębnej zgodzie Ownera i kontroli DNS, routingu, SMTP, TLS oraz portów wykonaj na zatwierdzonym hoście jako root:
+
+```sh
+systemctl enable --now dc24h-stage3-adcs.service dc24h-stage4-webadmin.service
+a2enmod ssl headers rewrite proxy proxy_http
+a2ensite dc24h-stage4-webadmin
+apache2ctl configtest && systemctl reload apache2
+```
+
+Skorzystaj z wypisanych adresów HTTPS i adcs://. [Procedury Stage IV](STAGE_IV_DEDICATED_SERVICE.md) opisują dodatkową kwalifikację SMTP. Przygotowanie instalacji ani test statyczny nie oznaczają zgody na produkcję.
+
+## Budowanie do lokalnych testów
+
 Zbuduj 0.9.20-rc.1+build.5 do lokalnych testów i uruchom hub na adresie loopback. Przy aktualizacji z Twilight lub zastanej instalacji systemd skorzystaj z [instrukcji migracji i wycofania](REBRAND_MIGRATION.md).
 
 **alpha-0.8.5 Ban Core:** [Trwałe blokady wejścia kont/CID/IP](BAN_CORE.md) dodają jawny schemat v8, dodawanie/cofanie z hasłem, egzekwowanie ze startu i wygaśnięcie. Admin Core ma dziesięć poleceń; users.ban/blocks.manage działają. Zastępuje wcześniejsze opisy v7/planowanych banów.

@@ -1,5 +1,9 @@
 # dc24h.eu-twilight — Stage VI: full qualification and OWNER release decision
 
+## Current dc24h.eu source — 2026-12-01 update
+
+The current [dc24h_stage6_preflight.py](../../scripts/dc24h_stage6_preflight.py) checks canonical repository adrianf87/dc24h.eu, dc24h.eu branding, API v1 with product_id=dc24h, 10 display files and 6 workflows, Origin/RP ID guards and the systemd migration marker. Its report remains NO-GO; it does not verify CI, downloaded ZIPs or Owner authorization. The report below documents historical Twilight, not current main. Current procedures: [installation](INSTALLATION.md) and [migration](REBRAND_MIGRATION.md).
+
 **Status: QUALIFICATION IN PROGRESS — release NO-GO.** OWNER accepted Stage V on 2026-11-25, but merge of [PR #9](https://github.com/adrianf87/dc24h.eu-twilight/pull/9) was deferred until Stage VI is complete. The live-branding audit now includes WebAdmin footers and the ADC hub identity visible to clients. Nothing here authorizes tagging, deployment, private-state migration or a public listener. [Issue #1](https://github.com/adrianf87/dc24h.eu-twilight/issues/1) remains the governing checklist.
 
 ## Rebranding scope and intentional exceptions

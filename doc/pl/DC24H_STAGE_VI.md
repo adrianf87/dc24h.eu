@@ -1,5 +1,9 @@
 # dc24h.eu-twilight — Etap VI: kwalifikacja wydania i decyzja OWNER
 
+## Bieżące źródła dc24h.eu — aktualizacja 2026-12-01
+
+Aktualny skrypt [dc24h_stage6_preflight.py](../../scripts/dc24h_stage6_preflight.py) sprawdza kanoniczne repozytorium adrianf87/dc24h.eu, nazwę dc24h.eu, API v1 z product_id=dc24h, 10 plików interfejsu i 6 workflow oraz ochronę Origin/RP ID i znacznik migracji systemd. Raport nadal ma status NO-GO; nie potwierdza CI, pobranych ZIP-ów ani zgody Ownera. Poniższy raport dotyczy historycznego Twilight, nie bieżącego stanu main. Aktualne procedury: [instalacja](INSTALLATION.md) i [migracja](REBRAND_MIGRATION.md).
+
 **Stan: KWALIFIKACJA W TOKU — NO-GO dla wydania.** OWNER zaakceptował Etap V 2026-11-25, lecz scalenie [PR #9](https://github.com/adrianf87/dc24h.eu-twilight/pull/9) zostało odroczone do końca Etapu VI. Rozszerzono audyt aktywnej marki o stopki WebAdmin i widoczną dla klientów tożsamość huba ADC. **Nie** oznacza to zgody na tag, wdrożenie, migrację prywatnego stanu ani uruchomienie publicznego listenera. Źródłem checklisty pozostaje [Issue #1](https://github.com/adrianf87/dc24h.eu-twilight/issues/1).
 
 ## Granice rebrandingu i wyjątki
