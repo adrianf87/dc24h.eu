@@ -70,11 +70,12 @@ class PublicStageIVBoundaryTests(unittest.TestCase):
         self.assertIn("Fixed sender | `admin@dc24h.eu` via local `msmtp -t`", document)
         self.assertIn("cookies do **not** isolate by TCP port", document)
 
-    def test_mail_transport_has_fixed_sender_and_no_shell(self):
+    def test_mail_transport_has_operator_configured_sender_and_no_shell(self):
         mailer = (ROOT / "webadmin/server/public-msmtp.ts").read_text(encoding="utf-8")
         self.assertIn('spawn(binary, ["--file=" + mailConfiguration, "-t"]', mailer)
         self.assertIn('dedicatedMsmtpConfigReady()', mailer)
-        self.assertIn('From: admin@dc24h.eu', mailer)
+        self.assertIn('sender = "admin@dc24h.eu"', mailer)
+        self.assertIn('!isSafeMailbox(sender)', mailer)
         self.assertIn('To: " + recipient', mailer)
         self.assertNotIn('odbiorca@gmail.com', mailer)
         gateway = (ROOT / "webadmin/server/public-gateway.ts").read_text(encoding="utf-8")

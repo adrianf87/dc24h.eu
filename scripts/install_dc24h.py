@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Build and provision a fresh dc24h.eu hub and WebAdmin on Debian or Ubuntu."""
+"""Install or upgrade dc24h.eu and WebAdmin on Debian or Ubuntu."""
 
 import argparse
 import fcntl
@@ -397,12 +397,13 @@ def read_owned(path, mode=0o600, uid=0, gid=0):
         return stream.read(65536)
 
 
-def publish(path, data, mode=0o600, uid=0, gid=0):
+def publish(path, data, mode=0o600, uid=0, gid=0, *, replace=False):
     existing = read_owned(path, mode, uid, gid)
     if existing is not None:
-        if existing != data:
+        if existing == data:
+            return
+        if not replace:
             raise InstallationError(f"Existing file differs from the installation plan: {path}")
-        return
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".dc24h-install-")
     try:
         with os.fdopen(fd, "wb") as stream:
@@ -411,9 +412,19 @@ def publish(path, data, mode=0o600, uid=0, gid=0):
             os.fchown(stream.fileno(), uid, gid)
             os.fchmod(stream.fileno(), mode)
             os.fsync(stream.fileno())
-        os.link(temporary, path, follow_symlinks=False)
+        if existing is None:
+            os.link(temporary, path, follow_symlinks=False)
+        else:
+            if read_owned(path, mode, uid, gid) != existing:
+                raise InstallationError(f"Installed file changed during replacement: {path}")
+            os.replace(temporary, path)
+        parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(parent)
+        finally:
+            os.close(parent)
     finally:
-        os.unlink(temporary)
+        Path(temporary).unlink(missing_ok=True)
 
 
 def directory(path, mode, uid=0, gid=0):
@@ -452,8 +463,8 @@ def plan_with_added_listeners(plan, hub_settings):
     return {**plan, "hub": saved_hub}
 
 
-def publish_installation_record(record):
-    publish(INSTALL_RECORD, (json.dumps(record, indent=2) + "\n").encode())
+def publish_installation_record(record, *, replace=False):
+    publish(INSTALL_RECORD, (json.dumps(record, indent=2) + "\n").encode(), replace=replace)
 
 
 def reset_aborted_installation():
@@ -496,10 +507,11 @@ def reset_aborted_installation():
         print("Reset previous inactive installation artifacts: " + ", ".join(removed))
 
 
-def installation_record(plan, reset_install=False):
+def installation_record(plan, reset_install=False, *, persist=True):
     if reset_install:
         reset_aborted_installation()
-    directory(CONFIG, 0o700)
+    if persist or os.path.lexists(CONFIG):
+        directory(CONFIG, 0o700)
     saved = read_owned(INSTALL_RECORD)
     if saved is not None:
         record = json.loads(saved)
@@ -514,7 +526,7 @@ def installation_record(plan, reset_install=False):
             )
         record["plan"] = plan
     else:
-        if any(CONFIG.iterdir()) or any(os.path.lexists(path) for path in (
+        if (CONFIG.exists() and any(CONFIG.iterdir())) or any(os.path.lexists(path) for path in (
             APACHE_SITE, Path("/opt/dc24h"), Path("/opt/dc24h-stage3"), HUB_CONFIG, HUB_STATE,
             Path("/var/lib/dc24h-stage4"), Path("/var/lib/dc24h-stage4-auth"),
             Path("/usr/local/share/dc24h/stage4"), Path("/usr/local/sbin/dc24h-stage4-init"),
@@ -534,12 +546,14 @@ def installation_record(plan, reset_install=False):
             raise InstallationError(f"Review the state and drop-ins of {unit} before installation.")
         if (saved is None or unit in LEGACY_SERVICES) and "LoadState=not-found" not in properties:
             raise InstallationError(f"An existing unit needs the documented upgrade procedure: {unit}")
-    publish_installation_record(record)
+    if persist:
+        publish_installation_record(record, replace=saved is not None)
     return record
 
 
 def bootstrap(record, web, database, hub_user, root_user, db_host, db_port, db_socket, webadmin_owner, admin_email,
-              hub_owner, credentials, smtp, hub_owner_cid="", update_hub_db_password=False):
+              hub_owner, credentials, smtp, hub_owner_cid="", update_hub_db_password=False, *,
+              web_scheme="https", existing_database_account=False, shared_owner=False, keep_owners=False):
     template = (SOURCE / "config/stage4-webadmin-bootstrap.env.example").read_text(encoding="utf-8")
     fields = dict(line.split("=", 1) for line in template.splitlines() if line and not line.startswith("#"))
     fields.update(
@@ -555,14 +569,22 @@ def bootstrap(record, web, database, hub_user, root_user, db_host, db_port, db_s
         WEBADMIN_HOST=web.domain, WEBADMIN_PUBLIC_PORT=web.port, WEBADMIN_BIND_IPV4=web.bind_ipv4,
         INSTALLATION_ID=record["id"], OWNER_ADC_CID=hub_owner_cid, **smtp,
     )
+    if existing_database_account:
+        fields.update(
+            MARIADB_EXISTING_USER="true", MARIADB_APP_USERNAME=hub_user, MARIADB_APP_PASSWORD=credentials["hub_db"],
+            MARIADB_ROOT_USERNAME=hub_user, MARIADB_ROOT_PASSWORD=credentials["hub_db"],
+            WEBADMIN_HTTPS="true" if web_scheme == "https" else "false",
+            HUB_OWNER_SHARED="true" if shared_owner else "false", KEEP_OWNERS="true" if keep_owners else "false",
+        )
     run("/usr/local/sbin/dc24h-stage4-init", "--stdin",
         input="".join(f"{field}={value}\n" for field, value in fields.items()).encode("utf-8"))
 
 
-def release_metadata():
+def release_metadata(source=None):
     """Read the hub and WebAdmin release name and versions from the checked-out source tree."""
-    cmake_text = (SOURCE / "CMakeLists.txt").read_text(encoding="utf-8")
-    status_text = (SOURCE / "webadmin/src/lib/status.ts").read_text(encoding="utf-8")
+    source = SOURCE if source is None else source
+    cmake_text = (source / "CMakeLists.txt").read_text(encoding="utf-8")
+    status_text = (source / "webadmin/src/lib/status.ts").read_text(encoding="utf-8")
     hub_ver = re.search(r'set\(DC24H_VERSION\s+"([^"]+)"\)', cmake_text)
     rel_name = re.search(r'set\(DC24H_RELEASE_NAME\s+"([^"]+)"\)', cmake_text)
     web_ver = re.search(r'export const WEBADMIN_VERSION\s*=\s*"([^"]+)"', status_text)
@@ -573,7 +595,7 @@ def release_metadata():
         raise InstallationError("Hub and WebAdmin release metadata differ.")
     release_name = f"dc24h.eu {rel_name.group(1)}"
     git_commit = None
-    git_res = subprocess.run(["git", "-C", str(SOURCE), "rev-parse", "HEAD"],
+    git_res = subprocess.run(["git", "-C", str(source), "rev-parse", "HEAD"],
                              env=COMMAND_ENV, capture_output=True, text=True)
     if git_res.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", git_res.stdout.strip()):
         git_commit = git_res.stdout.strip()
@@ -628,7 +650,8 @@ def describe_installed_file(component, path_str, source_path, is_secret):
     }
 
 
-def record_inventory(record, db_host, db_port, db_socket, database, root_user, root_password, manifest_entries):
+def record_inventory(record, db_host, db_port, db_socket, database, root_user, root_password, manifest_entries,
+                     *, source=None):
     """Persist release/schema versions and every installed/copied file path in MariaDB for future upgrades."""
     extra_entries = [
         {"component": "config", "installed_path": str(HUB_CONFIG / "dc24h.ini"),
@@ -667,7 +690,7 @@ def record_inventory(record, db_host, db_port, db_socket, database, root_user, r
         seen.add(path_str)
         files.append(describe_installed_file(
             entry["component"], path_str, entry.get("source_path"), entry.get("is_secret", False)))
-    meta = release_metadata()
+    meta = release_metadata(source) if source is not None else release_metadata()
     payload = {
         "database": {
             "name": database,
@@ -681,9 +704,13 @@ def record_inventory(record, db_host, db_port, db_socket, database, root_user, r
         **meta,
         "files": files,
     }
-    output = run("/usr/local/sbin/dc24h-stage4-init", "--record-inventory",
-                 input=(json.dumps(payload) + "\n").encode("utf-8"),
-                 capture_output=True).stdout.decode("utf-8")
+    # Node's standard input can be a nonblocking pipe. The inventory can
+    # exceed a pipe buffer, so provide it through an anonymous private file.
+    with tempfile.TemporaryFile() as inventory:
+        inventory.write((json.dumps(payload) + "\n").encode("utf-8"))
+        inventory.seek(0)
+        output = run("/usr/local/sbin/dc24h-stage4-init", "--record-inventory",
+                     stdin=inventory, capture_output=True).stdout.decode("utf-8")
     return json.loads(output)
 
 
@@ -821,17 +848,18 @@ def adc_key(record):
                     hashlib.sha256).hexdigest()
 
 
-def prepare_hub_state(record, hub_password):
+def prepare_hub_state(record, hub_password, *, replace=False):
     """Create the hub private state before WebAdmin initialization enrolls the Owner hub credential."""
     uid, gid = hub_identity()
     directory(HUB_CONFIG, 0o750, gid=gid)
     directory(HUB_STATE, 0o700, uid, gid)
-    publish(HUB_STATE / "database.password", hub_password.encode("utf-8"), uid=uid, gid=gid)
-    publish(HUB_STATE / "api.token", record["hub_token"].encode("ascii"), uid=uid, gid=gid)
-    publish(HUB_STATE / "adc.key", adc_key(record).encode("ascii"), uid=uid, gid=gid)
+    publish(HUB_STATE / "database.password", hub_password.encode("utf-8"), uid=uid, gid=gid, replace=replace)
+    publish(HUB_STATE / "api.token", record["hub_token"].encode("ascii"), uid=uid, gid=gid, replace=replace)
+    publish(HUB_STATE / "adc.key", adc_key(record).encode("ascii"), uid=uid, gid=gid, replace=replace)
 
 
-def install_hub(hub, database, user, db_host, db_port, db_socket):
+def install_hub(hub, database, user, db_host, db_port, db_socket, *,
+                trusted_certificate=True, source=None, replace=False):
     uid, gid = hub_identity()
     db_location = f"socket = {db_socket}" if db_socket else f"socket =\nhost = {db_host}\nport = {db_port}"
     bind_addresses = hub.bind_addresses()
@@ -865,16 +893,18 @@ key_file = {HUB_STATE}/adc.key
 max_accounts = 1024
 require_tls = on
 """
-    publish(HUB_CONFIG / "dc24h.ini", config.encode(), 0o640, gid=gid)
-    unit = (SOURCE / "config/dc24h-stage3-adcs.service.example").read_text(encoding="utf-8")
+    publish(HUB_CONFIG / "dc24h.ini", config.encode(), 0o640, gid=gid, replace=replace)
+    source = SOURCE if source is None else source
+    unit = (source / "config/dc24h-stage3-adcs.service.example").read_text(encoding="utf-8")
     needs_bind_capability = any(int(tcp_port) < 1024 for _, tcp_port in hub.listener_ports())
     replacements = {
-        "@HUB_HOSTNAME@": hub.domain, "@HUB_FULLCHAIN@": hub.fullchain, "@HUB_KEY@": hub.private_key,
+        "@HUB_HOSTNAME@": hub.domain if trusted_certificate else "",
+        "@HUB_FULLCHAIN@": hub.fullchain, "@HUB_KEY@": hub.private_key,
         "@HUB_CAPABILITY@": "CAP_NET_BIND_SERVICE" if needs_bind_capability else "",
     }
     for field, value in replacements.items():
         unit = unit.replace(field, value)
-    publish(HUB_UNIT, unit.encode(), 0o644)
+    publish(HUB_UNIT, unit.encode(), 0o644, replace=replace)
     help_text = run("systemd-analyze", "--help", capture_output=True, text=True).stdout
     verify_args = ["--recursive-errors=no"] if "--recursive-errors=" in help_text else []
     run("systemd-analyze", *verify_args, "verify", str(HUB_UNIT))
@@ -1420,6 +1450,7 @@ def main():
         help="Discard leftover inactive files and /etc/dc24h/installer.json from an aborted previous installation before installing.",
     )
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--terminal", action="store_true", help="Use the terminal-only interactive installer")
     modes.add_argument("--check-config", action="store_true", help="Validate --config FILE without installing or resetting")
     modes.add_argument("--upgrade-plan", action="store_true", help="Inspect existing release and file plan")
     modes.add_argument("--upgrade-prepare", action="store_true", help="Back up and rehearse a clean database on isolated MariaDB")
@@ -1427,7 +1458,15 @@ def main():
     parser.add_argument("--upgrade-scratch-socket", help="Empty isolated local MariaDB socket")
     parser.add_argument("--confirm-upgrade", action="store_true", help="Authorize offline upgrade after recovery rehearsal")
     parser.add_argument("--allow-legacy-inventory", action="store_true", help="Acknowledge the old lockfile-only npm inventory")
+    parser.add_argument("--release-source", action="append", default=[], metavar="DIRECTORY",
+                        help="Additional trusted checkout to offer in the browser upgrade menu")
+    parser.add_argument("--setup-port", metavar="PORT", help="Port for the temporary Apache installer")
     args = parser.parse_args()
+    if (args.release_source or args.setup_port) and (args.config or args.reset_install or any(
+            (args.terminal, args.check_config, args.upgrade_plan, args.upgrade_prepare, args.upgrade))):
+        parser.error("--release-source and --setup-port are for the browser installer")
+    if args.setup_port and not listener_port(args.setup_port):
+        parser.error("Invalid --setup-port")
     try:
         if args.check_config:
             if not args.config or args.reset_install or args.upgrade_scratch_socket or args.confirm_upgrade or args.allow_legacy_inventory:
@@ -1439,7 +1478,11 @@ def main():
         else:
             if args.upgrade_scratch_socket or args.confirm_upgrade or args.allow_legacy_inventory:
                 parser.error("Upgrade options require an upgrade mode")
-            install(config_path=args.config, reset_install=args.reset_install)
+            if args.config or args.terminal or args.reset_install:
+                install(config_path=args.config, reset_install=args.reset_install)
+            else:
+                from dc24h_web_install import run_web_install
+                run_web_install(sys.modules[__name__], args.release_source, args.setup_port)
     except (EOFError, KeyboardInterrupt, getpass.GetPassWarning):
         print("\nInstallation interrupted.", file=sys.stderr)
         return 1

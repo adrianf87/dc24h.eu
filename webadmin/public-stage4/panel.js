@@ -32,8 +32,8 @@ async function send(event) {
   submit.disabled = true;
   message("Sprawdzanie hasła i wysyłanie kodu…");
   try {
-    if (!window.isSecureContext) throw Error("Wymagane HTTPS.");
     const initial = await call("challenge");
+    if (window.location.protocol !== "https:" && initial.transport !== "http") throw Error("Wymagane HTTPS.");
     const username = $("#actor").value;
     const password = $("#password").value;
     $("#password").value = "";

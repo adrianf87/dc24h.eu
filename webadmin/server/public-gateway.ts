@@ -45,8 +45,9 @@ const secret = () => randomBytes(32).toString("hex");
 const sameSecret = (actual: unknown, expected: string) =>
   typeof actual === "string" && /^[0-9a-f]{64}$/.test(actual) &&
   timingSafeEqual(Buffer.from(actual, "hex"), Buffer.from(expected, "hex"));
-const cookie = (name: string, value: string, age: number) =>
-  `${name}=${value}; Path=/; Max-Age=${age}; Secure; HttpOnly; SameSite=Strict`;
+const formatCookie = (name: string, value: string, age: number, secure: boolean) =>
+  `${name}=${value}; Path=/; Max-Age=${age};${secure ? " Secure;" : ""} HttpOnly; SameSite=Strict`;
+const cookie = (name: string, value: string, age: number) => formatCookie(name, value, age, true);
 const clear = (name: string) => cookie(name, "", 0);
 const readCookie = (req: IncomingMessage, name: string): string => {
   const raw = req.headers.cookie;
@@ -310,6 +311,11 @@ type DatabaseGateway = {
 };
 
 export function databasePublicGateway({ db, backend, sendCode, now = Date.now, origin = PUBLIC_WEBADMIN_ORIGIN }: DatabaseGateway) {
+  const secure = !origin.startsWith("http://");
+  const cookieName = (name: string) => secure ? name : name.replace("__Host-", "") + "_http";
+  const cookie = (name: string, value: string, age: number) => formatCookie(cookieName(name), value, age, secure);
+  const clear = (name: string) => cookie(name, "", 0);
+  const readSiteCookie = (req: IncomingMessage, name: string) => readCookie(req, cookieName(name));
   const initials = new Map<string, number>();
   let registrationSends = 0;
   const reply = (res: ServerResponse, status: number, data: object, cookies: string[] = []) => {
@@ -367,10 +373,11 @@ export function databasePublicGateway({ db, backend, sendCode, now = Date.now, o
         if (!await limited(endpoint, ip, 120, 20) || initials.size >= 128) return rateLimited();
         const token = opaque();
         initials.set(token, t + minutes);
-        return reply(res, 200, { schema: 1, csrf: db.csrf("init", token) }, [cookie(initialCookie, token, 60)]);
+        return reply(res, 200, { schema: 1, csrf: db.csrf("init", token), ...(!secure ? { transport: "http" } : {}) },
+          [cookie(initialCookie, token, 60)]);
       }
       if (endpoint === "login/send" || endpoint === "register/send") {
-        const init = readCookie(req, initialCookie);
+        const init = readSiteCookie(req, initialCookie);
         const expiry = initials.get(init) ?? 0;
         if (expiry <= now() || !db.isCsrf("init", init, supplied))
           return reply(res, 403, { error: "csrf_required" });
@@ -411,7 +418,7 @@ export function databasePublicGateway({ db, backend, sendCode, now = Date.now, o
       }
       if (endpoint === "login/verify" || endpoint === "register/verify") {
         const registration = endpoint === "register/verify";
-        const ticket = readCookie(req, pendingCookie);
+        const ticket = readSiteCookie(req, pendingCookie);
         if (!validToken(ticket) || !db.isCsrf(registration ? "register" : "login", ticket, supplied))
           return reply(res, 403, { error: "csrf_required" });
         const data = await body(req).catch(() => null);
@@ -425,7 +432,7 @@ export function databasePublicGateway({ db, backend, sendCode, now = Date.now, o
         return reply(res, 200, outputSession(approved), [clear(pendingCookie), cookie(sessionCookie, approved.token, 600)]);
       }
 
-      const token = readCookie(req, sessionCookie);
+      const token = readSiteCookie(req, sessionCookie);
       const active = validToken(token) && await db.session(token);
       if (!active) return reply(res, 401, { error: "unauthorized" }, [clear(sessionCookie)]);
       if (endpoint === "tls/renewal" || endpoint === "tls/renewal/check") {

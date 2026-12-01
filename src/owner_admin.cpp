@@ -40,21 +40,27 @@ int main(int argc,char* argv[]) {
             std::cout << "Stop every serving hub and maintenance process first. No listeners or migrations.\n"
                 "dc24h-owner --config maintenance.ini --bootstrap NAME --password-file FILE --confirm-stopped\n"
                 "dc24h-owner --config maintenance.ini --stage4-bootstrap NAME --password-file FILE [--email-file FILE] --confirm-stopped\n"
-                "dc24h-owner --config maintenance.ini --hub-enroll-owner NAME --nickname NICK --cid CID --adc-key-file FILE --password-file FILE --confirm-stopped\n"
+                "dc24h-owner --config maintenance.ini --hub-enroll-owner NAME --nickname NICK --cid CID --adc-key-file FILE --password-file FILE [--share-webadmin-owner] --confirm-stopped\n"
                 "dc24h-owner --config maintenance.ini --transfer OWNER_ID --revision REV --to ADMIN_ID --to-revision REV --password-file FILE --target-password-file FILE --confirm-stopped\n"
                 "Passwords must be in private same-UID regular files (0600), never command arguments.\n"; return 0;
         }
-        std::map<std::string,std::string> options; bool confirmed = false;
+        std::map<std::string,std::string> options; bool confirmed = false, shared_owner = false;
         for (int i = 1; i < argc; ++i) {
             const std::string key = argv[i];
             if (key == "--confirm-stopped") { if (confirmed) { throw std::runtime_error("Duplicate option"); } confirmed = true; continue; }
+            if (key == "--share-webadmin-owner") {
+                if (shared_owner) { throw std::runtime_error("Duplicate option"); }
+                shared_owner = true;
+                continue;
+            }
             if (key != "--config" && key != "--bootstrap" && key != "--stage4-bootstrap" && key != "--password-file" && key != "--email-file" && key != "--transfer" &&
                 key != "--revision" && key != "--to" && key != "--to-revision" && key != "--target-password-file" &&
                 key != "--hub-enroll-owner" && key != "--nickname" && key != "--cid" && key != "--adc-key-file") { throw std::runtime_error("Unknown option"); }
             if (++i == argc || !options.emplace(key,argv[i]).second) { throw std::runtime_error("Invalid option"); }
         }
         const bool enroll = options.contains("--hub-enroll-owner");
-        if (!enroll && (options.contains("--nickname") || options.contains("--cid") || options.contains("--adc-key-file"))) {
+        if (!enroll && (shared_owner || options.contains("--nickname") || options.contains("--cid") ||
+                        options.contains("--adc-key-file"))) {
             throw std::runtime_error("Invalid options");
         }
         if (enroll && (!confirmed || options.size() != 6 || !options.contains("--nickname") || !options.contains("--cid") ||
@@ -72,8 +78,7 @@ int main(int argc,char* argv[]) {
         language = settings.logging.language;
         if (!settings.database.enabled || settings.authentication.enabled) { throw std::runtime_error("Invalid maintenance configuration"); }
         if (enroll) {
-            // Only the hub Owner shares its password with its hub (ADC) credential. The installer, not a
-            // browser or hub client, supplies the exact ADC nickname/CID; the scrypt proof is still required.
+            // Enrollment uses an exact ADC nickname/CID and proof of the existing Owner password.
             const auto name = accounts::AccountName::create(options.at("--hub-enroll-owner"));
             const auto identity = accounts::IdentityKey::create(options.at("--nickname"),options.at("--cid"));
             if (!name || !identity) { throw std::runtime_error("Invalid input"); }
@@ -82,13 +87,12 @@ int main(int argc,char* argv[]) {
             database::Connection connection(settings.database);
             const auto stored = accounts::AccountRepository(connection).find_by_name(*name);
             if (!stored || stored->account.role() != accounts::Role::owner) { throw std::runtime_error("Invalid input"); }
-            // The WebAdmin Owner (initial_owner mailbox) has its own password and never signs in to the hub.
-            if (connection.scalar("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() "
+            const bool web_owner = connection.scalar(
+                    "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() "
                     "AND table_name='dc24h_emails'") == "1" &&
                 connection.scalar("SELECT COUNT(*) FROM dc24h_emails WHERE account_id=? AND initial_owner=1",
-                    {std::to_string(stored->account.id().value())}) != "0") {
-                throw std::runtime_error("Invalid input");
-            }
+                    {std::to_string(stored->account.id().value())}) != "0";
+            if (web_owner != shared_owner) { throw std::runtime_error("Invalid input"); }
             const auto enrolled_at = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
             accounts::IdentityRepository identities(connection);
             if (const auto existing = identities.find_by_account(stored->account.id())) {

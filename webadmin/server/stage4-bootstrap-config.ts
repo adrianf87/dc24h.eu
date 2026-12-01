@@ -8,9 +8,9 @@ import { installerDatabase, stage4Identifier } from "./stage4-store.ts";
 
 const fixed = {
   ADMIN_ROLE: "owner",
-  ADMIN_REQUIRE_EMAIL_OTP: "true", SMTP_FROM: "admin@dc24h.eu", SMTP_AUTH: "true",
+  ADMIN_REQUIRE_EMAIL_OTP: "true", SMTP_AUTH: "true",
   SMTP_TLS: "true", SMTP_VERIFY_CERTIFICATE: "true",
-  WEBADMIN_INTERNAL_HOST: "127.0.0.1", WEBADMIN_INTERNAL_PORT: "4278", WEBADMIN_HTTPS: "true",
+  WEBADMIN_INTERNAL_HOST: "127.0.0.1", WEBADMIN_INTERNAL_PORT: "4278",
   WEBADMIN_REQUIRE_PASSWORD: "true", WEBADMIN_REQUIRE_EMAIL_OTP: "true",
   WEBADMIN_REGISTRATION_EMAIL_VERIFICATION: "true",
 };
@@ -18,11 +18,12 @@ const variable = [
   "STAGE4_ENVIRONMENT", "MARIADB_APPROVED_DATABASE", "ADMIN_USERNAME", "ADMIN_EMAIL", "ADMIN_INITIAL_PASSWORD", "SMTP_HOST",
   "SMTP_PORT", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_STARTTLS", "MARIADB_HOST", "MARIADB_PORT",
   "MARIADB_SOCKET", "MARIADB_ROOT_USERNAME", "MARIADB_ROOT_PASSWORD", "MARIADB_DATABASE",
-  "MARIADB_APP_USERNAME", "MARIADB_APP_PASSWORD", "WEBADMIN_HOST", "WEBADMIN_PUBLIC_PORT",
+  "MARIADB_APP_USERNAME", "MARIADB_APP_PASSWORD", "WEBADMIN_HOST", "WEBADMIN_PUBLIC_PORT", "WEBADMIN_HTTPS", "SMTP_FROM",
 ] as const;
 const installerFields = ["WEBADMIN_BIND_IPV4", "MARIADB_HUB_USERNAME", "MARIADB_HUB_PASSWORD",
   "MARIADB_HUB_UPDATE_PASSWORD", "INSTALLATION_ID",
-  "HUB_OWNER_USERNAME", "HUB_OWNER_PASSWORD", "OWNER_ADC_CID"] as const;
+  "HUB_OWNER_USERNAME", "HUB_OWNER_PASSWORD", "OWNER_ADC_CID", "MARIADB_EXISTING_USER",
+  "HUB_OWNER_SHARED", "KEEP_OWNERS"] as const;
 type Key = keyof typeof fixed | typeof variable[number] | typeof installerFields[number];
 const keys = new Set<string>([...Object.keys(fixed), ...variable]);
 const installerKeys = new Set<string>([...keys, ...installerFields]);
@@ -86,13 +87,22 @@ export function loadBootstrap(path: string | undefined) {
   };
   for (const [key, expected] of Object.entries(fixed))
     requireField(key as Key, values[key as Key] === expected);
+  const externalDatabase = values.MARIADB_EXISTING_USER === "true";
+  const sharedOwner = values.HUB_OWNER_SHARED === "true";
+  const keepOwners = values.KEEP_OWNERS === "true";
+  for (const flag of ["MARIADB_EXISTING_USER", "HUB_OWNER_SHARED", "KEEP_OWNERS"] as const) {
+    if (values[flag] !== undefined)
+      requireField(flag, externalDatabase && /^(true|false)$/.test(values[flag]));
+  }
+  const allowHttp = externalDatabase && values.WEBADMIN_HTTPS === "false";
+  requireField("WEBADMIN_HTTPS", values.WEBADMIN_HTTPS === "true" || allowHttp);
   // WebAdmin Owner login chosen by the server administrator (same rule as the WebAdmin login form).
   const loginName = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
   requireField("ADMIN_USERNAME", loginName.test(values.ADMIN_USERNAME ?? "") &&
     (values.ADMIN_USERNAME ?? "").toLowerCase() !== "guest");
   const webHost = values.WEBADMIN_HOST ?? "";
   const bindAddress = fromInstaller ? values.WEBADMIN_BIND_IPV4 : undefined;
-  const publicOrigin = fromInstaller ? webAdminOrigin(webHost, values.WEBADMIN_PUBLIC_PORT) :
+  const publicOrigin = fromInstaller ? webAdminOrigin(webHost, values.WEBADMIN_PUBLIC_PORT, allowHttp ? "http" : "https") :
     approvedStage4Origin(values.WEBADMIN_PUBLIC_PORT);
   if (fromInstaller) {
     requireField("WEBADMIN_BIND_IPV4", isStage4BindAddress(bindAddress ?? ""));
@@ -107,10 +117,11 @@ export function loadBootstrap(path: string | undefined) {
   requireField("MARIADB_APPROVED_DATABASE", values.MARIADB_APPROVED_DATABASE === values.MARIADB_DATABASE);
   requireField("MARIADB_APP_USERNAME", stage4Identifier.test(values.MARIADB_APP_USERNAME ?? "") &&
     !reservedUsers.includes(values.MARIADB_APP_USERNAME) &&
-    (values.MARIADB_APP_USERNAME.endsWith("_production") === (values.STAGE4_ENVIRONMENT === "production")));
+    (externalDatabase || values.MARIADB_APP_USERNAME.endsWith("_production") === (values.STAGE4_ENVIRONMENT === "production")));
   requireField("MARIADB_ROOT_USERNAME", stage4Identifier.test(values.MARIADB_ROOT_USERNAME ?? "") &&
-    values.MARIADB_ROOT_USERNAME !== values.MARIADB_APP_USERNAME &&
-    values.MARIADB_ROOT_USERNAME !== values.MARIADB_APP_USERNAME + "_auth");
+    (externalDatabase ? values.MARIADB_ROOT_USERNAME === values.MARIADB_APP_USERNAME :
+      values.MARIADB_ROOT_USERNAME !== values.MARIADB_APP_USERNAME &&
+      values.MARIADB_ROOT_USERNAME !== values.MARIADB_APP_USERNAME + "_auth"));
   if (fromInstaller) {
     requireField("MARIADB_HOST", /^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$/.test(values.MARIADB_HOST ?? ""));
     requireField("MARIADB_PORT", /^[1-9]\d{0,4}$/.test(values.MARIADB_PORT ?? "") && Number(values.MARIADB_PORT) <= 65535);
@@ -123,42 +134,53 @@ export function loadBootstrap(path: string | undefined) {
   }
   requireField("ADMIN_INITIAL_PASSWORD", values.ADMIN_INITIAL_PASSWORD === "" ||
     passwordOK(values.ADMIN_INITIAL_PASSWORD ?? "", 15));
-  requireField("ADMIN_EMAIL", isSafeMailbox(values.ADMIN_EMAIL));
+  requireField("ADMIN_EMAIL", (keepOwners && values.ADMIN_EMAIL === "") || isSafeMailbox(values.ADMIN_EMAIL));
   values.ADMIN_EMAIL = values.ADMIN_EMAIL.toLowerCase();
-  requireField("MARIADB_APP_PASSWORD", passwordOK(values.MARIADB_APP_PASSWORD ?? "", 20));
+  requireField("MARIADB_APP_PASSWORD", externalDatabase ?
+    Boolean(values.MARIADB_APP_PASSWORD) && Buffer.byteLength(values.MARIADB_APP_PASSWORD) <= 1024 :
+    passwordOK(values.MARIADB_APP_PASSWORD ?? "", 20));
   requireField("MARIADB_ROOT_PASSWORD", fromInstaller ?
     Buffer.byteLength(values.MARIADB_ROOT_PASSWORD ?? "") <= 1024 :
     values.MARIADB_ROOT_PASSWORD === "" || passwordOK(values.MARIADB_ROOT_PASSWORD ?? "", 12));
   if (fromInstaller) {
     const user = values.MARIADB_HUB_USERNAME;
     requireField("MARIADB_HUB_USERNAME", stage4Identifier.test(user ?? "") && !reservedUsers.includes(user) &&
-      ![values.MARIADB_APP_USERNAME, values.MARIADB_APP_USERNAME + "_auth", values.MARIADB_ROOT_USERNAME].includes(user));
-    requireField("MARIADB_HUB_PASSWORD", passwordOK(values.MARIADB_HUB_PASSWORD ?? "", 20));
+      (externalDatabase ? user === values.MARIADB_APP_USERNAME :
+        ![values.MARIADB_APP_USERNAME, values.MARIADB_APP_USERNAME + "_auth", values.MARIADB_ROOT_USERNAME].includes(user)));
+    requireField("MARIADB_HUB_PASSWORD", externalDatabase ?
+      values.MARIADB_HUB_PASSWORD === values.MARIADB_APP_PASSWORD &&
+      values.MARIADB_ROOT_PASSWORD === values.MARIADB_APP_PASSWORD :
+      passwordOK(values.MARIADB_HUB_PASSWORD ?? "", 20));
     if (values.MARIADB_HUB_UPDATE_PASSWORD !== undefined &&
         !/^(true|false)$/.test(values.MARIADB_HUB_UPDATE_PASSWORD)) {
       throw Error("Invalid bootstrap field MARIADB_HUB_UPDATE_PASSWORD");
     }
   }
   if (fromInstaller) {
-    // The hub Owner is a second, independent account: own login, own password, optional ADC client CID.
     const hubLogin = values.HUB_OWNER_USERNAME ?? "";
     requireField("HUB_OWNER_USERNAME", loginName.test(hubLogin) &&
       hubLogin.toLowerCase() !== "guest" &&
-      hubLogin.toLowerCase() !== (values.ADMIN_USERNAME ?? "").toLowerCase());
-    requireField("HUB_OWNER_PASSWORD", passwordOK(values.HUB_OWNER_PASSWORD ?? "", 15));
+      (sharedOwner ? hubLogin === values.ADMIN_USERNAME :
+        hubLogin.toLowerCase() !== values.ADMIN_USERNAME.toLowerCase()));
+    requireField("HUB_OWNER_PASSWORD", (keepOwners && values.HUB_OWNER_PASSWORD === "") ||
+      (passwordOK(values.HUB_OWNER_PASSWORD ?? "", 15) &&
+       (!sharedOwner || values.HUB_OWNER_PASSWORD === values.ADMIN_INITIAL_PASSWORD)));
     const cid = values.OWNER_ADC_CID ?? "";
     if (cid && !/^[A-Z2-7]{38}[AIQY]$/.test(cid)) throw Error("Invalid bootstrap field OWNER_ADC_CID");
   }
-  requireField("SMTP_HOST", /^[a-zA-Z0-9](?:[a-zA-Z0-9.-]{0,251}[a-zA-Z0-9])?$/.test(values.SMTP_HOST ?? ""));
-  requireField("SMTP_PORT", /^[1-9]\d{0,4}$/.test(values.SMTP_PORT ?? "") && Number(values.SMTP_PORT) <= 65535);
-  requireField("SMTP_STARTTLS", /^(true|false)$/.test(values.SMTP_STARTTLS ?? ""));
-  requireField("SMTP_USERNAME", /^[a-zA-Z0-9@._+%-]{1,254}$/.test(values.SMTP_USERNAME ?? ""));
-  requireField("SMTP_PASSWORD", passwordOK(values.SMTP_PASSWORD ?? "", 12));
-  const passwords = [values.ADMIN_INITIAL_PASSWORD, values.HUB_OWNER_PASSWORD, values.SMTP_PASSWORD,
-    values.MARIADB_APP_PASSWORD, values.MARIADB_HUB_PASSWORD].filter(Boolean);
+  if (!keepOwners) {
+    requireField("SMTP_FROM", externalDatabase ? isSafeMailbox(values.SMTP_FROM) : values.SMTP_FROM === "admin@dc24h.eu");
+    requireField("SMTP_HOST", /^[a-zA-Z0-9](?:[a-zA-Z0-9.-]{0,251}[a-zA-Z0-9])?$/.test(values.SMTP_HOST ?? ""));
+    requireField("SMTP_PORT", /^[1-9]\d{0,4}$/.test(values.SMTP_PORT ?? "") && Number(values.SMTP_PORT) <= 65535);
+    requireField("SMTP_STARTTLS", /^(true|false)$/.test(values.SMTP_STARTTLS ?? ""));
+    requireField("SMTP_USERNAME", /^[a-zA-Z0-9@._+%-]{1,254}$/.test(values.SMTP_USERNAME ?? ""));
+    requireField("SMTP_PASSWORD", passwordOK(values.SMTP_PASSWORD ?? "", 12));
+  }
+  const passwords = [values.ADMIN_INITIAL_PASSWORD, sharedOwner ? "" : values.HUB_OWNER_PASSWORD, values.SMTP_PASSWORD,
+    values.MARIADB_APP_PASSWORD, externalDatabase ? "" : values.MARIADB_HUB_PASSWORD].filter(Boolean);
   if (new Set(passwords).size !== passwords.length) throw Error("Use distinct Stage IV credentials");
   if (!checkStage4ApacheSite(publicOrigin, undefined, bindAddress)) throw Error("Stage IV Apache site is missing");
-  return Object.assign(values, { publicOrigin, fromInstaller });
+  return Object.assign(values, { publicOrigin, fromInstaller, externalDatabase, allowHttp, sharedOwner, keepOwners });
 }
 
 export function msmtpConfig(values: ReturnType<typeof loadBootstrap>) {
@@ -167,6 +189,6 @@ export function msmtpConfig(values: ReturnType<typeof loadBootstrap>) {
     "defaults", "auth on", "tls on", "tls_certcheck on", "tls_trust_file system",
     "tls_starttls " + (values.SMTP_STARTTLS === "true" ? "on" : "off"),
     "timeout 8", "account default", "host " + values.SMTP_HOST, "port " + values.SMTP_PORT,
-    "from admin@dc24h.eu", "user " + values.SMTP_USERNAME, 'password "' + values.SMTP_PASSWORD + '"', "",
+    "from " + values.SMTP_FROM, "user " + values.SMTP_USERNAME, 'password "' + values.SMTP_PASSWORD + '"', "",
   ].join("\n");
 }

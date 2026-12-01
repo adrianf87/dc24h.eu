@@ -2,13 +2,34 @@
 
 Dla istniejącej instalacji z tym samym rekordem i parametrami zobacz eksperymentalny [tryb aktualizacji offline](SERVER_UPGRADE.md). Nie zastępuj go destrukcyjnym resetem.
 
+## Instalator w przeglądarce
+
+Na Debianie lub Ubuntu z systemd przygotuj Apache2, MariaDB, Node.js 24 LTS z npm oraz konto z uprawnieniami do utworzonej wcześniej bazy MariaDB. Konto SQL potrzebuje uprawnień do tabel i procedur w tej bazie. Uruchom skrypt w terminalu jako root.
+
+```sh
+sudo python3 scripts/install_dc24h.py
+```
+
+Wybierz `1` dla HTTP lub `2` dla HTTPS. Przy HTTPS wybierz `1` dla własnego certyfikatu lub `2` dla Let's Encrypt. Następnie wpisz domenę WebAdmin i katalog certyfikatu. Dla Let's Encrypt domyślny katalog to `/etc/letsencrypt/live/<domena>` z plikami `fullchain.pem` i `privkey.pem`. Dla własnego certyfikatu możesz użyć `cert.pem` albo `fullchain.pem`, oraz `privkey.pem`. Certyfikat musi zawierać domenę w DNS SAN.
+
+Otwórz wypisany adres tymczasowego kreatora Apache i wprowadź kod z terminala. Kreator korzysta z osobnego portu, także podczas aktualizacji. Jeśli zapora przepuszcza tylko wybrane porty, możesz wskazać port kreatora przez `--setup-port PORT`. Wybrany protokół obowiązuje również w WebAdmin. HTTP przesyła dane formularza i logowania bez szyfrowania.
+
+- Przy nowej instalacji podaj host, port, nazwę pustej bazy, login i hasło konta SQL. Dane logowania WebAdmin obejmują adres e-mail i konto SMTP do wysyłania jednorazowych kodów.
+- Wybierz wspólne konto WebAdmin i Ownera huba albo wprowadź osobny login i hasło Ownera. Opcjonalny CID od razu zapisuje powiązanie z klientem ADC. Bez CID możesz użyć później `dc24h-owner --hub-enroll-owner`, dla wspólnego konta z opcją `--share-webadmin-owner`. Wspólne konto staje się aktywne po potwierdzeniu pierwszego kodu WebAdmin. Hub wczytuje ten stan przy restarcie.
+- Możesz zachować domeny, ustawić nową wspólną domenę albo podać oddzielne domeny WebAdmin i huba. Dla nowej domeny TLS możesz wskazać katalog jej certyfikatu. Jeśli hub nie ma odpowiedniego certyfikatu, instalator tworzy self-signed dla ADCS i podaje odcisk certyfikatu w adresie połączenia.
+- Przy aktualizacji wybierz wydanie docelowe i sposób użycia bazy. Możesz zaktualizować obecną bazę, skopiować dane do pustej bazy albo użyć pustej bazy bez danych. W dwóch ostatnich trybach podaj również dane starej bazy do kopii zapasowej. Przy zachowaniu danych pozostają konta i konfiguracja poczty. Wariant z pustą bazą prosi o nowe konta.
+
+Przed aktualizacją instalator sprawdza istniejący rekord i inwentarz oraz zapisuje kopię bazy i zarządzanych plików pod `/var/backups/dc24h/`. Aktualizacja obsługuje dedykowany schemat dc24h z tabelami InnoDB i dostarczonymi procedurami. Menu korzysta z manifestów wydania. Dodatkowe zaufane checkouty możesz przekazać przez `--release-source KATALOG`.
+
+Dla nowej wersji dołącz migracje do `database/migrations/` lub `database/stage4/` oraz zaktualizuj inwentarz w `scripts/stage4_install.py`, jeśli zmienia się lista instalowanych plików. Wygeneruj manifest poleceniem `python3 scripts/dc24h_web_upgrade.py --from-version WERSJA`. Parametr `--from-version` można powtórzyć dla każdej obsługiwanej wersji źródłowej.
+
 ## Instalacja huba ADC/ADCS i WebAdmin (RC.1 Build 23)
 
 Instalator przygotowuje instalację testową na świeżym Debianie lub Ubuntu z systemd. Wymaga uprawnień root, sprawdzonego checkoutu, Node.js 24 LTS z npm (domyślnie /opt/node24-release), certyfikatów TLS z kluczami, dostępu do MariaDB i działającego konta SMTP. Dla istniejącej instalacji stosuj [procedurę migracji i wycofania](REBRAND_MIGRATION.md).
 
 ```sh
-# Tryb interaktywny
-sudo python3 scripts/install_dc24h.py
+# Tryb interaktywny w terminalu
+sudo python3 scripts/install_dc24h.py --terminal
 
 # Alternatywnie: tryb bez pytań, po ręcznym uzupełnieniu nowego pliku
 sudo install -m 600 -o root -g root config/install-dc24h.conf.example /root/install-dc24h.conf
