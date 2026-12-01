@@ -542,16 +542,22 @@ async function main() {
           if (!config.HUB_OWNER_PASSWORD) throw Error("HUB_OWNER_PASSWORD is required for a fresh database");
           bootstrapOwner("--bootstrap", hubName, config.HUB_OWNER_PASSWORD);
         }
-        if (hubName && config.OWNER_ADC_CID) {
-          // The hub Owner signs in with the hub password: bind its ADC nickname/CID and seal that password with the
-          // hub-owned ADC key. dc24h-owner still proves the scrypt verifier before it writes.
+        if (hubName && (config.sharedOwner || config.OWNER_ADC_CID)) {
+          // New shared Owners authenticate with the account password over ADCS.
+          // Their CID is verified by the hub at login and never enrolled in SQL.
+          // Legacy independent Owners keep explicit nickname/CID enrollment.
+          const sessionCid = config.sharedOwner && !config.OWNER_ADC_CID;
           phase = "Hub Owner credential";
-          const enrolled = await db.query("SELECT i.nickname, i.cid FROM dc24h_account_adc_credentials c " +
-            "JOIN dc24h_accounts a ON a.id=c.account_id JOIN dc24h_account_identities i ON i.account_id=a.id " +
-            "WHERE a.name=? AND a.role='owner'", [hubName]) as { nickname: Buffer; cid: Buffer }[];
+          const enrolled = await db.query("SELECT i.nickname, i.cid, LEFT(c.secret,9) AS format FROM dc24h_account_adc_credentials c " +
+            "JOIN dc24h_accounts a ON a.id=c.account_id LEFT JOIN dc24h_account_identities i ON i.account_id=a.id " +
+            "WHERE a.name=? AND a.role='owner'", [hubName]) as { nickname: Buffer | null; cid: Buffer | null; format: Buffer }[];
           if (enrolled.length) {
-            if (enrolled[0]!.nickname.toString() !== hubName || enrolled[0]!.cid.toString() !== config.OWNER_ADC_CID)
-              throw Error("Existing Owner requires an audited operator migration");
+            const row = enrolled[0]!;
+            const compatible = sessionCid
+              ? row.format.toString() === "DC24HADC2" && row.nickname === null && row.cid === null
+              : row.format.toString() === "DC24HADC1" && row.nickname?.toString() === hubName &&
+                row.cid?.toString() === config.OWNER_ADC_CID;
+            if (!compatible) throw Error("Existing Owner requires an audited operator migration");
           } else {
             const adcKey = join(hubState, "adc.key");
             if (!config.HUB_OWNER_PASSWORD || !existingSecret(adcKey, auth.uid)) throw Error("Hub ADC key is missing");
@@ -565,7 +571,8 @@ async function main() {
               publish(join(hubScratch, "native.ini"), nativeConfig(endpoint, name, migrator, sqlPassword), auth.uid, auth.gid);
               publish(ownerPassword, config.HUB_OWNER_PASSWORD, auth.uid, auth.gid);
               command(binary("dc24h-owner"), ["--config", join(hubScratch, "native.ini"),
-                "--hub-enroll-owner", hubName, "--nickname", hubName, "--cid", config.OWNER_ADC_CID,
+                "--hub-enroll-owner", hubName,
+                ...(sessionCid ? ["--session-cid"] : ["--nickname", hubName, "--cid", config.OWNER_ADC_CID]),
                 "--adc-key-file", adcKey, "--password-file", ownerPassword,
                 ...(config.sharedOwner ? ["--share-webadmin-owner"] : []), "--confirm-stopped"], auth);
             } finally { rmSync(hubScratch, { recursive: true, force: true }); }

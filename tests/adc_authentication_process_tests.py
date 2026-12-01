@@ -180,6 +180,26 @@ class AuthenticationTests(unittest.TestCase):
         for value in (PASSWORD, b'HPAS', b'IGPA', b'AuthenticatedChat', b'DC24HADC1', b'$dc24h-scrypt$'):
             self.assertNotIn(value, hub.log)
 
+    def test_shared_owner_accepts_different_verified_session_cids_with_password(self):
+        hub, _, cert = self.hub()
+        for seed in (101, 102):
+            peer = self.peer(hub, cert)
+            challenge = self.identify(peer, b'SessionOwner', seed)
+            self.assertTrue(challenge.startswith(b'IGPA '))
+            peer.send(b'HPAS ' + response(challenge[5:], b'Account ownership password 42!'))
+            self.finish(peer)
+            peer.send(b'BINF ' + peer.sid + b' NIRenamed')
+            self.failed(peer)
+        peer = self.peer(hub, cert)
+        challenge = self.identify(peer, b'SessionOwner', 103)
+        self.assertTrue(challenge.startswith(b'IGPA '))
+        peer.send(b'HPAS ' + response(challenge[5:], b'Wrong owner password!'))
+        self.failed(peer)
+        for seed, secure in ((7, True), (104, False)):
+            peer = self.peer(hub, cert, secure)
+            self.failed(peer, self.identify(peer, b'SessionOwner', seed))
+        hub.stop()
+
     def test_vip_operator_owner_logins_and_public_policy(self):
         root, ini, cert = self.config(False, policy='[roles]\nvip_permissions=users.kick,audit.read\n')
         endpoint, token = enable_api(ini, root)

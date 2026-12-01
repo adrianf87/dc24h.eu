@@ -89,8 +89,7 @@
         <label>Hasło Ownera (Hub i WebAdmin) <input name="web_password" type="password" autocomplete="new-password" minlength="15" required></label>
         <label>E-mail do kodów logowania <input name="owner_email" type="email" required></label>
       </div>
-      <label>CID klienta Ownera (opcjonalnie) <input name="owner_cid" maxlength="39"></label>
-      <p>Podaj CID klienta ADC/ADCS, aby powiązać go z kontem Ownera podczas instalacji. Bez CID trzeba później zarejestrować klienta. Najpierw potwierdź kod e-mail w WebAdmin, a następnie zrestartuj hub i połącz się z nim wybranym loginem i hasłem.</p>
+      <p>CID zostanie pobrany i zweryfikowany automatycznie podczas logowania klienta ADCS. Nie zapisujemy powiązania CID z kontem w bazie. Najpierw potwierdź kod e-mail w WebAdmin, następnie zrestartuj hub i połącz się z nim wybranym loginem i hasłem przez ADCS.</p>
     </fieldset>
 
     <fieldset id="smtp" hidden disabled>

@@ -37,8 +37,10 @@ public:
     AdcCredentialService(database::Connection& connection,const AdcSecretKey& key) noexcept : connection_(connection),key_(key) {}
     // allow_same_password is an explicit trusted-installer opt-in used only to give the
     // Owner one password on the hub and in WebAdmin. The default keeps the byte-different rule.
+    // session_cid is restricted to that Owner and explicitly seals a credential
+    // without an identity mapping; the verified CID belongs to the login session.
     void enroll(AccountId account,std::string_view account_password,std::string_view adc_password,Timestamp created_at,
-                bool allow_same_password = false);
+                bool allow_same_password = false, bool session_cid = false);
 private:
     database::Connection& connection_;
     const AdcSecretKey& key_;

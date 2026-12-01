@@ -156,7 +156,7 @@ def form_settings(i, web, installed, releases, values):
 
     # Every newly provisioned Owner is a single account used by both interfaces.
     # Preserve pre-existing independent accounts only in data-preserving upgrades.
-    recovery.require(not any(key in values for key in ("shared_owner", "hub_owner", "hub_password")),
+    recovery.require(not any(key in values for key in ("shared_owner", "hub_owner", "hub_password", "owner_cid")),
                      "Użyj aktualnego formularza z jednym kontem Ownera")
     web_owner = hub_owner = account("web_owner")
     web_password = hub_password = password("web_password", 15, "Ownera")
@@ -166,8 +166,8 @@ def form_settings(i, web, installed, releases, values):
     for address in (owner_email, mail_from):
         recovery.require(len(address) <= 254 and ".." not in address and i.MAILBOX.fullmatch(address),
                          "Wpisz poprawny adres e-mail")
-    cid = values.get("owner_cid", "").strip().upper()
-    recovery.require(not cid or i.ADC_CID.fullmatch(cid), "Nieprawidłowy CID klienta ADC")
+    # The shared Owner uses the client's verified CID only in the live hub session.
+    cid = ""
     smtp_password = password("smtp_password", 12, "SMTP")
     smtp_host = values.get("smtp_host", "")
     smtp_user = values.get("smtp_user", "")

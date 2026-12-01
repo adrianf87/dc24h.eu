@@ -41,7 +41,7 @@ class WebInstallerTests(unittest.TestCase):
             "action": "new", "db_name": "dc24h_test_install", "db_host": "127.0.0.1", "db_port": "3306",
             "db_user": "dc24h_app", "db_password": "Existing.DbPassword42", "domain_mode": "keep",
             "web_owner": "PanelOwner", "web_password": "Fixture.PanelPassword-42!",
-            "owner_email": "owner@example.test", "owner_cid": "A" * 39, "smtp_host": "smtp.example.test",
+            "owner_email": "owner@example.test", "smtp_host": "smtp.example.test",
             "smtp_port": "465", "smtp_user": "mail@example.test", "smtp_password": "Fixture.MailPassword-44!",
             "smtp_starttls": "false",
         }
@@ -95,7 +95,7 @@ class WebInstallerTests(unittest.TestCase):
         self.assertEqual(form.web_owner, self.values["web_owner"])
         self.assertEqual(form.hub_owner, form.web_owner)
         self.assertEqual(form.hub_password, form.web_password)
-        self.assertEqual(form.owner_cid, self.values["owner_cid"])
+        self.assertEqual(form.owner_cid, "")
         self.assertEqual(form.hub_domain, form.web_domain)
         self.assertNotIn(form.web_password, repr(form))
         values = {**self.values, "domain_mode": "split", "web_domain": "new-panel.example.test",
@@ -107,7 +107,7 @@ class WebInstallerTests(unittest.TestCase):
 
     def test_second_owner_fields_cannot_bypass_shared_account(self):
         for fields in ({"shared_owner": "no"}, {"hub_owner": "OtherOwner"},
-                       {"hub_password": "Fixture.OtherPassword-44!"}):
+                       {"hub_password": "Fixture.OtherPassword-44!"}, {"owner_cid": "A" * 39}):
             with self.subTest(fields=tuple(fields)), self.assertRaisesRegex(UpgradeError, "jednym kontem"):
                 form_settings(installer, self.web, None, self.releases, {**self.values, **fields})
 
@@ -122,7 +122,7 @@ class WebInstallerTests(unittest.TestCase):
         script = (ROOT / "scripts/web-installer/setup.js").read_text(encoding="utf-8")
         self.assertEqual(markup.count('name="web_owner"'), 1)
         self.assertEqual(markup.count('name="web_password"'), 1)
-        for key in ("shared_owner", "hub_owner", "hub_password", "hub-account"):
+        for key in ("shared_owner", "hub_owner", "hub_password", "hub-account", "owner_cid"):
             self.assertNotIn(key, markup)
             self.assertNotIn(key, script)
 
