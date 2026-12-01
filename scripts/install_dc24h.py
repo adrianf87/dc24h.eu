@@ -74,6 +74,17 @@ class Endpoint:
     private_key: str
 
 
+@dataclass(frozen=True)
+class HubEndpoint(Endpoint):
+    adc_port: str
+
+    def listener_ports(self):
+        listeners = [("ADCS", self.port)]
+        if self.adc_port != "none":
+            listeners.append(("ADC", self.adc_port))
+        return listeners
+
+
 def run(*args, **options):
     return subprocess.run(args, env=COMMAND_ENV, check=True, **options)
 
@@ -97,7 +108,7 @@ CONFIG_KEYS = {
     "NODE_DIR", "BUILD_JOBS", "INSTALL_MISSING_PACKAGES", "RESET_EXISTING_INSTALL",
     "WEBADMIN_DOMAIN", "WEBADMIN_PUBLIC_IPV4", "WEBADMIN_BIND_IPV4", "WEBADMIN_PORT",
     "WEBADMIN_TLS_FULLCHAIN", "WEBADMIN_TLS_PRIVATE_KEY",
-    "HUB_REUSE_WEBADMIN", "HUB_DOMAIN", "HUB_PUBLIC_IPV4", "HUB_BIND_IPV4", "HUB_PORT",
+    "HUB_REUSE_WEBADMIN", "HUB_DOMAIN", "HUB_PUBLIC_IPV4", "HUB_BIND_IPV4", "HUB_PORT", "HUB_ADC_PORT",
     "HUB_TLS_FULLCHAIN", "HUB_TLS_PRIVATE_KEY",
     "MARIADB_HOST", "MARIADB_PORT", "MARIADB_SOCKET", "MARIADB_DATABASE",
     "MARIADB_RESET_EXISTING", "MARIADB_IMPORT_EXISTING_USERS",
@@ -181,7 +192,7 @@ def assigned_ipv4_addresses():
 
 
 def detect_wan_ipv4(preferred_public_ipv4=None):
-    """Detect the server's non-loopback WAN/interface IPv4 for external WebAdmin and ADCS listeners."""
+    """Detect the server's non-loopback IPv4 for the WebAdmin and hub listeners."""
     assigned = assigned_ipv4_addresses()
     if preferred_public_ipv4 and preferred_public_ipv4 in assigned:
         addr = ipaddress.IPv4Address(preferred_public_ipv4)
@@ -219,6 +230,18 @@ def port(value):
     return bool(re.fullmatch(r"[1-9][0-9]{0,4}", value)) and int(value) <= 65535
 
 
+def listener_port(value):
+    return port(value) and value not in {"3306", "4278"}
+
+
+def valid_adc_port(value):
+    return value.lower() == "none" or listener_port(value)
+
+
+def default_adc_port(web_port, adcs_port):
+    return next(candidate for candidate in ("1511", "1512", "1513") if candidate not in {web_port, adcs_port})
+
+
 def tls_path(value):
     return bool(re.fullmatch(r"/[a-zA-Z0-9._/-]+", value)) and Path(value).is_file()
 
@@ -244,8 +267,7 @@ def endpoint(label, default_port, shared=None):
         default_bind,
     )
     bind_ipv4 = resolve_bind_ipv4(bind_raw, public_ipv4, f"{label} bind IPv4")
-    tcp_port = ask(f"{label} TCP port (1-65535, except 3306 and 4278)",
-                   lambda value: port(value) and value not in {"3306", "4278"}, default_port)
+    tcp_port = ask(f"{label} TCP port (1-65535, except 3306 and 4278)", listener_port, default_port)
     if shared:
         fullchain, private_key = shared.fullchain, shared.private_key
     else:
@@ -255,21 +277,28 @@ def endpoint(label, default_port, shared=None):
     return Endpoint(domain, public_ipv4, bind_ipv4, tcp_port, fullchain, private_key)
 
 
+def validate_listener_conflicts(web, hub):
+    if hub.adc_port == hub.port:
+        raise InstallationError("Select distinct TCP ports for ADC and ADCS.")
+    shared_ipv4 = {web.public_ipv4, web.bind_ipv4} & {hub.public_ipv4, hub.bind_ipv4}
+    for protocol, tcp_port in hub.listener_ports():
+        if web.port == tcp_port and (web.port == "443" or shared_ipv4):
+            raise InstallationError(f"Select distinct HTTPS and {protocol} listener addresses or ports.")
+
+
 def verify_endpoints(web, hub):
-    if web.port == hub.port and (web.port == "443" or
-                                {web.public_ipv4, web.bind_ipv4} & {hub.public_ipv4, hub.bind_ipv4}):
-        raise InstallationError("Select distinct HTTPS and ADCS listener addresses or ports.")
-    interfaces = json.loads(run("ip", "-j", "-4", "address", "show", capture_output=True).stdout)
-    assigned = {item["local"] for interface in interfaces for item in interface.get("addr_info", [])}
-    for name, selected in (("WebAdmin", web), ("Hub", hub)):
+    validate_listener_conflicts(web, hub)
+    assigned = set(assigned_ipv4_addresses())
+    web_listeners = [] if web.port == "443" else [("WebAdmin", web.port)]
+    for name, selected, listeners in (("WebAdmin", web, web_listeners), ("Hub", hub, hub.listener_ports())):
         if selected.bind_ipv4 not in assigned:
             raise InstallationError(f"{name} bind address {selected.bind_ipv4} is absent from local interfaces.")
-        if name == "Hub" or selected.port != "443":
+        for protocol, tcp_port in listeners:
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
                 try:
-                    probe.bind((selected.bind_ipv4, int(selected.port)))
+                    probe.bind((selected.bind_ipv4, int(tcp_port)))
                 except OSError:
-                    raise InstallationError(f"{name} listener {selected.bind_ipv4}:{selected.port} is unavailable.") from None
+                    raise InstallationError(f"{protocol} listener {selected.bind_ipv4}:{tcp_port} is unavailable.") from None
         try:
             options = {"stdout": subprocess.PIPE, "stderr": subprocess.DEVNULL}
             san = run("openssl", "x509", "-in", selected.fullchain, "-noout", "-ext", "subjectAltName", **options)
@@ -343,6 +372,15 @@ def describe_plan_diff(saved_plan, current_plan, prefix=""):
     return diffs
 
 
+def plan_with_adc_port(plan, adc_port):
+    """Fill the ADC setting when resuming or upgrading a record made before it existed."""
+    return {**plan, "hub": {"adc_port": adc_port, **plan.get("hub", {})}}
+
+
+def publish_installation_record(record):
+    publish(INSTALL_RECORD, (json.dumps(record, indent=2) + "\n").encode())
+
+
 def reset_aborted_installation():
     """Remove leftover files from an inactive/aborted previous installation so a fresh install can proceed."""
     if os.path.lexists(APACHE_ENABLED):
@@ -390,14 +428,16 @@ def installation_record(plan, reset_install=False):
     saved = read_owned(INSTALL_RECORD)
     if saved is not None:
         record = json.loads(saved)
-        if record["plan"] != plan:
-            diffs = describe_plan_diff(record["plan"], plan)
+        saved_plan = plan_with_adc_port(record["plan"], plan["hub"]["adc_port"])
+        if saved_plan != plan:
+            diffs = describe_plan_diff(saved_plan, plan)
             details = "; ".join(diffs[:6]) + (" ..." if len(diffs) > 6 else "")
             raise InstallationError(
                 f"Settings differ from the installation recorded in {INSTALL_RECORD} ({details}). "
                 "Use the original settings to resume, or pass --reset-install (or set RESET_EXISTING_INSTALL=true) "
                 "to discard the aborted inactive installation and start fresh."
             )
+        record["plan"] = plan
     else:
         if any(CONFIG.iterdir()) or any(os.path.lexists(path) for path in (
             APACHE_SITE, Path("/opt/dc24h"), Path("/opt/dc24h-stage3"), HUB_CONFIG, HUB_STATE,
@@ -419,7 +459,7 @@ def installation_record(plan, reset_install=False):
             raise InstallationError(f"Review the state and drop-ins of {unit} before installation.")
         if (saved is None or unit in LEGACY_SERVICES) and "LoadState=not-found" not in properties:
             raise InstallationError(f"An existing unit needs the documented upgrade procedure: {unit}")
-    publish(INSTALL_RECORD, (json.dumps(record, indent=2) + "\n").encode())
+    publish_installation_record(record)
     return record
 
 
@@ -719,8 +759,9 @@ def prepare_hub_state(record, hub_password):
 def install_hub(hub, database, user, db_host, db_port, db_socket):
     uid, gid = hub_identity()
     db_location = f"socket = {db_socket}" if db_socket else f"socket =\nhost = {db_host}\nport = {db_port}"
+    adc_listener = "none" if hub.adc_port == "none" else f"{hub.bind_ipv4}:{hub.adc_port}"
     config = f"""[network]
-listen = none
+listen = {adc_listener}
 adcs_listen = {hub.bind_ipv4}:{hub.port}
 
 [tls]
@@ -747,9 +788,10 @@ require_tls = on
 """
     publish(HUB_CONFIG / "dc24h.ini", config.encode(), 0o640, gid=gid)
     unit = (SOURCE / "config/dc24h-stage3-adcs.service.example").read_text(encoding="utf-8")
+    needs_bind_capability = any(int(tcp_port) < 1024 for _, tcp_port in hub.listener_ports())
     replacements = {
         "@HUB_HOSTNAME@": hub.domain, "@HUB_FULLCHAIN@": hub.fullchain, "@HUB_KEY@": hub.private_key,
-        "@HUB_CAPABILITY@": "CAP_NET_BIND_SERVICE" if int(hub.port) < 1024 else "",
+        "@HUB_CAPABILITY@": "CAP_NET_BIND_SERVICE" if needs_bind_capability else "",
     }
     for field, value in replacements.items():
         unit = unit.replace(field, value)
@@ -871,7 +913,7 @@ def load_install_settings_from_config(config_path, detected_cpus):
     web_pub_raw = cfg.get("WEBADMIN_PUBLIC_IPV4", "")
     web_pub = detect_wan_ipv4() if web_pub_raw.lower() in {"", "auto", "wan"} else req("WEBADMIN_PUBLIC_IPV4", ipv4)
     web_bind = resolve_bind_ipv4(cfg.get("WEBADMIN_BIND_IPV4", "auto"), web_pub, "WEBADMIN_BIND_IPV4")
-    web_port = req("WEBADMIN_PORT", lambda v: port(v) and v not in {"3306", "4278"}, "7178")
+    web_port = req("WEBADMIN_PORT", listener_port, "7178")
     cert_dir = f"/etc/letsencrypt/live/{web_domain}"
     web_chain = req("WEBADMIN_TLS_FULLCHAIN", tls_path, f"{cert_dir}/fullchain.pem")
     web_key = req("WEBADMIN_TLS_PRIVATE_KEY", tls_path, f"{cert_dir}/privkey.pem")
@@ -892,8 +934,10 @@ def load_install_settings_from_config(config_path, detected_cpus):
         hub_bind = web.bind_ipv4
     else:
         hub_bind = resolve_bind_ipv4(hub_bind_raw or "auto", hub_pub, "HUB_BIND_IPV4")
-    hub_port = req("HUB_PORT", lambda v: port(v) and v not in {"3306", "4278"}, "1512")
-    hub = Endpoint(hub_domain, hub_pub, hub_bind, hub_port, hub_chain, hub_key)
+    hub_port = req("HUB_PORT", listener_port, "1512")
+    adc_port = req("HUB_ADC_PORT", valid_adc_port, default_adc_port(web_port, hub_port)).lower()
+    hub = HubEndpoint(hub_domain, hub_pub, hub_bind, hub_port, hub_chain, hub_key, adc_port)
+    validate_listener_conflicts(web, hub)
 
     db_host = req("MARIADB_HOST", lambda v: re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", v) is not None, "127.0.0.1")
     db_port = req("MARIADB_PORT", port, "3306")
@@ -992,6 +1036,9 @@ def write_credentials_file(output_path, meta, web, hub, db_host, db_port, db_soc
     db_target = f"socket {db_socket}" if db_socket else f"{db_host}:{db_port}"
     smtp_mode = "SSL/TLS (direct)" if smtp["SMTP_STARTTLS"] == "false" else "STARTTLS"
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    adc_guest_address = []
+    if hub.adc_port != "none":
+        adc_guest_address = [f"ADC guest address: adc://{hub.domain}:{hub.adc_port}", ""]
 
     lines = [
         f"dc24h.eu Installation Credentials - {meta['release_name']}",
@@ -1004,6 +1051,7 @@ def write_credentials_file(output_path, meta, web, hub, db_host, db_port, db_soc
         f"Email:    {admin_email}",
         f"Password: {credentials['webadmin_owner']}",
         "",
+        *adc_guest_address,
         "[ADCS Hub Owner]",
         f"Address:  adcs://{hub.domain}:{hub.port}",
         f"Login:    {hub_owner}",
@@ -1062,10 +1110,6 @@ def check_installer_config(config_path):
     meta = release_metadata()
     settings = load_install_settings_from_config(config_path, detected)
     validate_node_version(settings["node_dir"])
-    web, hub = settings["web"], settings["hub"]
-    if web.port == hub.port and (web.port == "443" or
-                                {web.public_ipv4, web.bind_ipv4} & {hub.public_ipv4, hub.bind_ipv4}):
-        raise InstallationError("Select distinct HTTPS and ADCS listener addresses or ports.")
     print(f"Installer configuration valid for {meta['release_name']}.")
     if settings["reset_existing_install"] or settings["reset_existing_db"]:
         print("Warning: destructive reset requested by configuration; no reset was performed.")
@@ -1118,7 +1162,11 @@ def install(config_path=None, reset_install=False):
                    bool(re.fullmatch(r"[1-9][0-9]{0,8}", value)), detected)
         web = endpoint("WebAdmin", "7178")
         reuse = confirm("Use the WebAdmin domain and public IPv4 for the hub", default=True)
-        hub = endpoint("ADCS hub", "1512", web if reuse else None)
+        adcs = endpoint("ADCS hub", "1512", web if reuse else None)
+        adc_port = ask("ADC hub TCP port (or 'none' to disable)", valid_adc_port,
+                       default_adc_port(web.port, adcs.port)).lower()
+        hub = HubEndpoint(**asdict(adcs), adc_port=adc_port)
+        validate_listener_conflicts(web, hub)
         db_host = ask("MariaDB host (127.0.0.1 for local or hostname/IPv4 for existing server)", lambda value:
                       re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", value) is not None, "127.0.0.1")
         db_port = ask("MariaDB TCP port", port, "3306")
@@ -1192,6 +1240,8 @@ def install(config_path=None, reset_install=False):
     print(f"WebAdmin {origin} ({web.public_ipv4}, bind {web.bind_ipv4}), Owner login {webadmin_owner}")
     print(f"ADCS hub adcs://{hub.domain}:{hub.port} ({hub.public_ipv4}, bind {hub.bind_ipv4}), Owner login {hub_owner}"
           + (" (ADC CID enrolled)" if hub_owner_cid else " (no hub CID enrolled yet)"))
+    if hub.adc_port != "none":
+        print(f"ADC hub adc://{hub.domain}:{hub.adc_port} ({hub.public_ipv4}, bind {hub.bind_ipv4}), guest access")
     db_target = f"socket {db_socket}" if db_socket else f"{db_host}:{db_port}"
     print(f"Hub database {database} ({db_target}), login {hub_user}, build jobs {jobs}.")
     print(f"SMTP {smtp['SMTP_HOST']}:{smtp['SMTP_PORT']} ({smtp_mode})"

@@ -2,7 +2,7 @@
 
 Dla istniejącej instalacji z tym samym rekordem i parametrami zobacz eksperymentalny [tryb aktualizacji offline](SERVER_UPGRADE.md). Nie zastępuj go destrukcyjnym resetem.
 
-## Instalacja huba ADCS i WebAdmin (RC.1 Build 23)
+## Instalacja huba ADC/ADCS i WebAdmin (RC.1 Build 23)
 
 Instalator przygotowuje instalację testową na świeżym Debianie lub Ubuntu z systemd. Wymaga uprawnień root, sprawdzonego checkoutu, Node.js 24 LTS z npm (domyślnie /opt/node24-release), certyfikatów TLS z kluczami, dostępu do MariaDB i działającego konta SMTP. Dla istniejącej instalacji stosuj [procedurę migracji i wycofania](REBRAND_MIGRATION.md).
 
@@ -25,12 +25,14 @@ Skopiuj [przykład konfiguracji](../../config/install-dc24h.conf.example) do now
 | --- | --- |
 | Budowanie | `NODE_DIR=/opt/node24-release`, `BUILD_JOBS=auto` (liczba logicznych CPU z nproc), `INSTALL_MISSING_PACKAGES=true` zezwala na instalację brakujących pakietów apt bez pytania. |
 | WebAdmin | `WEBADMIN_DOMAIN`, `WEBADMIN_PUBLIC_IPV4`, `WEBADMIN_BIND_IPV4=auto`, `WEBADMIN_PORT=7178`, `WEBADMIN_TLS_FULLCHAIN`, `WEBADMIN_TLS_PRIVATE_KEY`. Port 443 korzysta ze standardowego nasłuchu HTTPS Apache. |
-| Hub ADCS | `HUB_REUSE_WEBADMIN=true` współdzieli domenę, publiczny IPv4 i certyfikat; można je skonfigurować osobno. `HUB_BIND_IPV4=auto`, `HUB_PORT=1512`. |
+| Hub ADC/ADCS | `HUB_REUSE_WEBADMIN=true` współdzieli domenę, publiczny IPv4 i certyfikat. `HUB_BIND_IPV4=auto`, `HUB_ADC_PORT=1511` dla ADC i `HUB_PORT=1512` dla ADCS. |
 | MariaDB | `MARIADB_HOST=127.0.0.1`, `MARIADB_PORT=3306`, `MARIADB_SOCKET=/run/mysqld/mysqld.sock` (dla TCP: none), `MARIADB_DATABASE=dc24h`, `MARIADB_HUB_USER=dc24h_hub`, `MARIADB_ROOT_USER=root`. Puste hasło administratora przy lokalnym uwierzytelnianiu przez socket. |
 | SMTP | `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD`; domyślnie `SMTP_PORT=465`, `SMTP_SSL=true` (bezpośredni TLS, msmtp tls_starttls off). Dla STARTTLS ustaw `SMTP_SSL=false`; puste `SMTP_PORT` dobierze 587 (465 dla bezpośredniego TLS). Można podać jawny port dostawcy. Sprzeczne wartości `SMTP_SSL` i starszego `SMTP_STARTTLS` są odrzucane. |
 | Podsumowanie | Opcjonalne `CREDENTIALS_OUTPUT_FILE` — bezwzględna ścieżka do pliku .txt, np. /root/dc24h-credentials.txt; pusta wartość oznacza brak pliku. |
 
-Domyślnie HTTPS i ADCS wybierają interfejs IPv4 inny niż loopback. Wartości bind auto, wan, 0.0.0.0 lub puste oznaczają wybór adresu interfejsu WAN, nie nasłuch na wszystkich adresach; przy współdzielonym endpoincie pusty HUB_BIND_IPV4 dziedziczy bind WebAdmin. Za NAT podaj rzeczywisty lokalny adres interfejsu jako bind, a właściwy publiczny IPv4 osobno. Detekcja nie ustala publicznego adresu translacji NAT. Sprawdź DNS, routing, firewall, porty i certyfikaty. Backend WebAdmin i API huba pozostają prywatne.
+Domyślnie HTTPS oraz oba protokoły huba korzystają z interfejsu WAN IPv4. Wartości `auto`, `wan`, `0.0.0.0` lub puste oznaczają automatyczny wybór IPv4 interfejsu. Przy `HUB_REUSE_WEBADMIN=true` pusty `HUB_BIND_IPV4` dziedziczy adres nasłuchu WebAdmin. Za NAT podaj publiczny IPv4 osobno. Sprawdź DNS, routing, firewall, porty i certyfikaty. Backend WebAdmin i API huba pozostają prywatne.
+
+Jeśli pominiesz `HUB_ADC_PORT`, instalator wybierze pierwszy z portów `1511`, `1512` i `1513` spoza ustawionych portów HTTPS i ADCS. Ustaw `HUB_ADC_PORT=none`, aby udostępnić wyłącznie ADCS. Przy wznowieniu lub aktualizacji instalacji ze starszym rekordem instalator zapisze wybrany port ADC obok dotychczasowych ustawień.
 
 ### Dwa niezależne konta Owner
 
@@ -60,7 +62,7 @@ a2ensite dc24h-stage4-webadmin
 apache2ctl configtest && systemctl reload apache2
 ```
 
-Skorzystaj z wypisanych adresów HTTPS i adcs://. [Procedury Stage IV](STAGE_IV_DEDICATED_SERVICE.md) opisują dodatkową kwalifikację SMTP. Przygotowanie instalacji ani test statyczny nie oznaczają zgody na produkcję.
+Użyj wypisanego adresu `adc://` dla gości, `adcs://` dla połączeń TLS i kont zarejestrowanych oraz HTTPS dla WebAdmin. [Procedury Stage IV](STAGE_IV_DEDICATED_SERVICE.md) opisują dodatkową kwalifikację SMTP. Przygotowanie instalacji ani test statyczny nie oznaczają zgody na produkcję.
 
 ## Budowanie do lokalnych testów
 

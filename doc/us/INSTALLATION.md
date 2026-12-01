@@ -2,7 +2,7 @@
 
 For an existing installation with the same record and settings, see the experimental [offline upgrade mode](SERVER_UPGRADE.md). Do not substitute destructive reset for upgrade.
 
-## Interactive ADCS hub and WebAdmin installation
+## Installing the ADC/ADCS hub and WebAdmin
 
 Run the installer from a reviewed checkout on a fresh Debian or Ubuntu systemd host.
 Follow the [migration and rollback guide](REBRAND_MIGRATION.md) for existing installations. Preparation is for controlled testing, not production approval.
@@ -21,13 +21,14 @@ sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf
 
 Copy the [configuration template](../../config/install-dc24h.conf.example) only to a new private file; do not overwrite existing credentials. Use UTF-8 literal KEY=value lines (no shell expansion or surrounding quotes); blank lines and lines beginning with # are allowed. Unknown/duplicate keys, symlinks, non-regular files and files over 64 KiB are rejected. The root-owned file is tightened to mode 0600 if necessary. Never commit it. Install Git, Python 3 and iproute2 before using automatic IPv4 detection. The check-config mode validates settings, Node 24, release metadata and endpoint collisions, without installing packages, building, resetting or connecting to SQL/SMTP. It may tighten config permissions to 0600; full TLS/listener and external service checks remain separate.
 
-- By default, WebAdmin and the ADCS hub bind to the server's **WAN** (non-loopback) IPv4 interface rather than `127.0.0.1`. Setting `WEBADMIN_BIND_IPV4` / `HUB_BIND_IPV4` to `auto`, `wan`, `0.0.0.0`, or leaving them blank automatically selects the server's external/WAN interface IPv4 (preferring the public IPv4 when assigned directly to the host, or the default-route interface IPv4 behind NAT). 0.0.0.0 requests automatic selection, not a wildcard listener. An empty HUB_BIND_IPV4 with HUB_REUSE_WEBADMIN=true inherits the WebAdmin bind. Behind NAT set the actual public IPv4 separately; detection alone cannot discover the translated address.
+- By default, WebAdmin and both hub listeners bind to the server's **WAN** IPv4 interface. Setting `WEBADMIN_BIND_IPV4` or `HUB_BIND_IPV4` to `auto`, `wan` or `0.0.0.0`, or leaving them blank, selects the interface IPv4 automatically. The installer prefers the public IPv4 when assigned directly to the host, or the default-route interface IPv4 behind NAT. An empty `HUB_BIND_IPV4` with `HUB_REUSE_WEBADMIN=true` inherits the WebAdmin bind. Behind NAT set the public IPv4 separately.
 - When using `--config`, every setting and password (`MARIADB_HUB_PASSWORD`, `WEBADMIN_OWNER_PASSWORD`, `HUB_OWNER_PASSWORD`, `SMTP_PASSWORD`, and optional `MARIADB_ROOT_PASSWORD`) is provided explicitly in the configuration file (no automatic password generation). Both Owner passwords must have at least 15 characters, the hub SQL password 20, and the existing SMTP password 12; these four must differ and have at least eight distinct characters, no surrounding whitespace or placeholder values. Blank or auto Owner/hub SQL passwords are rejected. Optionally set CREDENTIALS_OUTPUT_FILE to an absolute .txt path for a root:root 0600 summary. It contains plaintext Owner and hub SQL passwords, but not SMTP or database-administrator passwords; leave empty to skip. Protect it as a secret.
 - SMTP defaults to direct **SSL/TLS on port `465`** (`SMTP_SSL=true`, `msmtp` `tls_starttls off`). Set `SMTP_SSL=false` for STARTTLS; leave `SMTP_PORT` blank to select 587 automatically or set the provider's actual port. Conflicting `SMTP_SSL` and legacy `SMTP_STARTTLS` values are rejected.
 
 - Prepare a verified Node.js 24 LTS distribution with npm. The default location is `/opt/node24-release`. See the [Stage IV operations guide](STAGE_IV_DEDICATED_SERVICE.md) for release verification.
 - Have a trusted TLS certificate and matching key for each selected domain. The same certificate files can serve both endpoints when they share a domain. Enter the server's local interface IPv4 when NAT forwards traffic from the public IPv4.
-- Select the public HTTPS and ADCS ports. WebAdmin defaults to `7178` and the hub to `1512`. Port `443` uses Apache's standard shared HTTPS listener. For another HTTPS port use an available address and port pair.
+- Configure the TCP ports with `WEBADMIN_PORT` (HTTPS, default `7178`), `HUB_PORT` (ADCS, default `1512`) and `HUB_ADC_PORT` (ADC, default `1511`). If `HUB_ADC_PORT` is omitted, the installer selects the first of `1511`, `1512` and `1513` outside the configured HTTPS and ADCS ports. Set `HUB_ADC_PORT=none` for an ADCS-only hub. WebAdmin port `443` uses Apache's standard shared HTTPS listener.
+- When resuming or upgrading an installation whose record predates `HUB_ADC_PORT`, the installer records the selected ADC port along with the existing endpoints.
 - Supply the MariaDB connection parameters: host (`127.0.0.1` for local or a hostname/IPv4 for an existing server), TCP port (`3306` by default), Unix socket (`/run/mysqld/mysqld.sock` for local socket auth, or `none` to use TCP `host:port`), database name and dedicated hub login (up to 27 lowercase letters, digits, and underscores, beginning with a letter; may be a new or already pre-created database/account), plus the MariaDB administrator login and password (press Enter for local root socket authentication). The hub, WebAdmin and the WebAdmin account service use distinct SQL accounts in the same database.
 - If the selected database already exists and contains tables or routines from another installation, the installer can (after interactive confirmation or explicit MARIADB_RESET_EXISTING=true in config mode) create a root-only SQL backup under `/var/backups/dc24h/` via `mariadb-dump`, optionally export (MARIADB_IMPORT_EXISTING_USERS=true) existing non-owner `dc24h` users (accounts, password verifiers, verified emails, hub identities and bans), completely wipe all old tables/views/routines/events from that database, recreate the fresh schema, and import the exported users into the new tables (skipping conflicts with the newly created WebAdmin Owner and Hub Owner; imported hub identities must re-enroll ADC passwords under the new hub key).
 - During installation, the installer records the installed software release (`dc24h.eu RC.1 Build 23`), hub and WebAdmin versions, the versioned database schema label (`dc24h_schema_versions`), and every file copied or generated on the host (`dc24h_installed_files` linked to `dc24h_installed_releases`, with SHA-256 digests for non-secret files and redacted hashes for secrets) in MariaDB so future upgrades can inspect installed versions, schema history and file locations.
@@ -59,8 +60,8 @@ a2ensite dc24h-stage4-webadmin
 apache2ctl configtest && systemctl reload apache2
 ```
 
-Connect to the hub using the printed `adcs://` URL and sign in to WebAdmin via
-the printed HTTPS URL. Keep MariaDB, the WebAdmin loopback backend, and the
+Use the printed `adc://` URL for guest access, `adcs://` for TLS and registered
+accounts, and HTTPS for WebAdmin. Keep MariaDB, the WebAdmin loopback backend, and the
 hub's Unix API private. Manage DNS, NAT, firewall and certificate renewal
 through the host's deployment procedures.
 
