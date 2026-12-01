@@ -250,13 +250,13 @@ def main(argv: list[str] | None = None) -> int:
             if res.returncode == 0:
                 print("Bootstrap accepted invalid configuration", file=sys.stderr)
                 sys.exit(1)
-            assert expected_text in combined
+            assert expected_text in combined, f"Expected bootstrap refusal: {expected_text}"
             assert not STATE.exists()
 
         reject_bootstrap(
             r"(?m)^WEBADMIN_PUBLIC_PORT=.*",
             f"WEBADMIN_PUBLIC_PORT={other_port}",
-            "Stage IV Apache site does not match the selected HTTPS Origin",
+            "Stage IV Apache site does not match the selected Origin",
         )
         reject_bootstrap(
             r"(?m)^WEBADMIN_PUBLIC_PORT=.*",

@@ -165,11 +165,21 @@ class WebInstallerTests(unittest.TestCase):
                 body = json.dumps(self.values)
                 self.assertEqual(request("GET", "/")[0], 200)
                 self.assertEqual(request("GET", "/status")[0], 403)
-                self.assertEqual(request("POST", "/install", body, {**headers, "Origin": "http://other.test"})[0], 403)
+                # Rejections below must happen before the server reads the body.
+                # Send only headers with the intended length, avoiding a race between
+                # http.client's separate body write and the server closing the socket.
+                reject_headers = {**headers, "Content-Length": str(len(body.encode("utf-8")))}
+                self.assertEqual(request("POST", "/install", headers={**reject_headers, "Origin": "http://other.test"})[0], 403)
+                self.assertEqual(request("POST", "/install", headers={**reject_headers, "X-DC24H-Setup-Token": "invalid"})[0], 403)
+                self.assertEqual(request("POST", "/install", headers={
+                    key: value for key, value in reject_headers.items() if key != "X-DC24H-Setup-Token"
+                })[0], 403)
+                self.assertTrue(server.jobs.empty())
                 self.assertEqual(request("POST", "/install", '{"action":[]}', headers)[0], 400)
                 self.assertEqual(request("POST", "/install", body, headers)[0], 202)
                 self.assertEqual(server.jobs.get_nowait().target.name, self.values["db_name"])
-                self.assertEqual(request("POST", "/install", body, headers)[0], 409)
+                self.assertEqual(request("POST", "/install", headers=reject_headers)[0], 409)
+                self.assertTrue(server.jobs.empty())
                 response = request("GET", "/status", headers=headers)
                 self.assertEqual(response[0], 200)
                 self.assertNotIn(self.values["db_password"].encode(), response[1])
