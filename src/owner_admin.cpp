@@ -86,7 +86,7 @@ int main(int argc,char* argv[]) {
         language = settings.logging.language;
         if (!settings.database.enabled || settings.authentication.enabled) { throw std::runtime_error("Invalid maintenance configuration"); }
         if (enroll) {
-            // Enrollment uses an exact ADC nickname/CID and proof of the existing Owner password.
+            // Enrollment proves the existing Owner password. Legacy mode also binds a nickname and CID.
             const auto name = accounts::AccountName::create(options.at("--hub-enroll-owner"));
             const auto identity = session_cid ? std::nullopt :
                 accounts::IdentityKey::create(options.at("--nickname"),options.at("--cid"));
@@ -94,7 +94,7 @@ int main(int argc,char* argv[]) {
             Secret secret{security::read_private_secret(options.at("--password-file"))};
             const auto key = accounts::AdcSecretKey::load(options.at("--adc-key-file"));
             database::Connection connection(settings.database);
-            const auto stored = accounts::AccountRepository(connection).find_by_name(*name);
+            auto stored = accounts::AccountRepository(connection).find_by_name(*name);
             if (!stored || stored->account.role() != accounts::Role::owner) { throw std::runtime_error("Invalid input"); }
             const bool web_owner = connection.scalar(
                     "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() "
@@ -113,7 +113,12 @@ int main(int argc,char* argv[]) {
                     {std::to_string(stored->account.id().value())}) != "0") { throw std::runtime_error("Conflicting credential"); }
                 (void)identities.bind(stored->account.id(),*identity,enrolled_at);
             }
-            accounts::AdcCredentialService(connection,*key).enroll(stored->account.id(),secret.text,secret.text,enrolled_at,true,session_cid);
+            accounts::AdcCredentialService credentials(connection, *key);
+            if (shared_owner) {
+                *stored = credentials.enroll_shared_owner(stored->account.id(), secret.text, enrolled_at, session_cid);
+            } else {
+                credentials.enroll(stored->account.id(), secret.text, secret.text, enrolled_at, true);
+            }
             std::cout << i18n::translate("Owner provisioning completed",language) << '\n'; metadata("owner",*stored);
             return 0;
         }

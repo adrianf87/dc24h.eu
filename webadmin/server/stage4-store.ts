@@ -21,7 +21,7 @@ export const installerDatabase = (name: unknown): name is string =>
 export const stage4Migrations = [
   "0001_tables.sql", "0002_activation.sql", "0003_configurable_owner_email.sql",
   "0004_dc24h_table_names.sql", "0005_webadmin_owner_login.sql",
-  "0006_installation_inventory.sql",
+  "0006_installation_inventory.sql", "0007_shared_owner_hub_login.sql",
 ] as const;
 type AccountRow = {
   id: bigint; revision: bigint; role: Buffer; status: Buffer; email: string; initial_owner: number | null;
@@ -120,7 +120,7 @@ export function openStage4Store(config: RuntimeConfiguration, now = Date.now) {
       const account = await readAccount(db, identity.id, true);
       if (!account || String(account.revision) !== identity.revision) return null;
       const pending = account.initial_owner === 1 && account.verified_at === null &&
-        account.role.toString() === "owner" && account.status.toString() === "disabled";
+        account.role.toString() === "owner";
       if (!pending && (account.verified_at === null || account.status.toString() !== "active")) return null;
       if (!isSafeMailbox(account.email)) return null;
       return { ...await begin(db, pending ? "owner" : "login", identity), email: account.email };

@@ -143,10 +143,20 @@ std::shared_ptr<const AdcSecretKey> AdcSecretKey::load(const std::string& path) 
 }
 void AdcCredentialService::enroll(AccountId account,std::string_view account_password,std::string_view adc_password,Timestamp time,
                                   bool allow_same_password,bool session_cid) {
+    (void)enroll_credential(account, account_password, adc_password, time,
+        allow_same_password ? Enrollment::owner_password : Enrollment::separate_password, session_cid);
+}
+StoredAccount AdcCredentialService::enroll_shared_owner(AccountId account, std::string_view password,
+    Timestamp time, bool session_cid) {
+    return enroll_credential(account, password, password, time, Enrollment::shared_owner, session_cid);
+}
+StoredAccount AdcCredentialService::enroll_credential(AccountId account, std::string_view account_password,
+    std::string_view adc_password, Timestamp time, Enrollment mode, bool require_unmapped) {
     if (time < 0 || time > max_timestamp) { fail(AdcCredentialErrorKind::input); }
     detail::validate_password(adc_password);
     AccountRepository repository(connection_);
-    const auto stored = repository.find_by_id(account);
+    auto stored = repository.find_by_id(account);
+    const bool allow_same_password = mode != Enrollment::separate_password;
     if (!stored || time < stored->account.times().created_at ||
         (allow_same_password && stored->account.role() != Role::owner)) { fail(AdcCredentialErrorKind::input); }
     RegistrationService(connection_).require_credentials_schema();
@@ -172,15 +182,25 @@ void AdcCredentialService::enroll(AccountId account,std::string_view account_pas
     const bool same_password = account_password.size() == adc_password.size() &&
         CRYPTO_memcmp(account_password.data(),adc_password.data(),account_password.size()) == 0;
     if (!allow_same_password && same_password) { fail(AdcCredentialErrorKind::same_password); }
-    if (session_cid && allow_same_password && !same_password) { fail(AdcCredentialErrorKind::input); }
+    if (require_unmapped && allow_same_password && !same_password) { fail(AdcCredentialErrorKind::input); }
     const auto identity = IdentityRepository(connection_).find_by_account(account);
-    if (session_cid && identity) { fail(AdcCredentialErrorKind::mapping); }
+    if (require_unmapped && identity) { fail(AdcCredentialErrorKind::mapping); }
     // A new account needs no pre-enrolled client identity. Legacy mapped accounts
     // retain their envelope format, but no stored CID is used to authenticate.
-    session_cid = !identity.has_value();
+    const bool session_cid = !identity.has_value();
     auto encrypted = seal(key_.bytes_,account,time,adc_password,session_cid); EraseString erase{encrypted};
     auto transaction = connection_.transaction();
     if (repository.locked_in_transaction(account) != stored) { fail(AdcCredentialErrorKind::conflict); }
+    const bool activate_owner = mode == Enrollment::shared_owner && stored->account.status() == Status::disabled;
+    if (mode == Enrollment::shared_owner) {
+        const auto mailbox = connection_.query(
+            "SELECT verified_at FROM dc24h_emails WHERE account_id=? AND initial_owner=1 FOR UPDATE",
+            parameters(account.value()), {1,1,20,20});
+        if (mailbox.rows.size() != 1 ||
+            (activate_owner && (mailbox.rows[0][0] || stored->revision != 1 || time < stored->account.times().updated_at))) {
+            fail(AdcCredentialErrorKind::input);
+        }
+    }
     if (session_cid) {
         const auto mapping = connection_.query("SELECT account_id FROM dc24h_account_identities WHERE account_id=? FOR UPDATE",
                                                parameters(account.value()),{1,1,20,20});
@@ -198,7 +218,12 @@ void AdcCredentialService::enroll(AccountId account,std::string_view account_pas
         if (error.kind() == database::ErrorKind::constraint && error.native_code() == 1062 && !error.outcome_unknown()) { fail(AdcCredentialErrorKind::conflict); }
         throw;
     }
+    if (activate_owner) {
+        const auto active = stored->account.with_access(Role::owner, Status::active, time);
+        *stored = repository.update_in_transaction(*stored, std::get<Account>(active));
+    }
     transaction.commit();
+    return std::move(*stored);
 }
 struct AdcAuthenticationDirectory::Impl {
     struct Record { AccountId id; bool session_cid; Role role; Status status; std::optional<std::string> secret; Timestamp created_at; };

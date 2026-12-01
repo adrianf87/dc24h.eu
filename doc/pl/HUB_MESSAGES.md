@@ -29,7 +29,7 @@ Dispatch nie alokuje po utworzeniu callbacka. Zwraca liczniki queued, unavailabl
 Każdy LoginHub przygotowuje jeden współdzielony stały komunikat:
 
 ```text
-Welcome ExampleUser to 0.9.20-rc.1+build.25.
+Welcome ExampleUser to 0.9.20-rc.1+build.26.
 ```
 
 Od Build 23 hub używa zatwierdzonego nicku ADC oraz wersji skompilowanego huba dla każdej sesji (gościa lub uwierzytelnionej). Własne powitania pozostają literalne.
