@@ -779,7 +779,7 @@ def parse_bool(value, key):
         return True
     if low in {"false", "0", "no", "n", "off"}:
         return False
-    raise InstallationError(f"Invalid boolean value for {key}: {value!r}")
+    raise InstallationError(f"Invalid boolean value for {key}")
 
 
 def valid_credentials_output_path(value):
@@ -804,7 +804,13 @@ def parse_config_file(config_path):
             raise InstallationError(f"Installer config file must be owned by the invoking user (root): {path}")
         if stat.S_IMODE(info.st_mode) & 0o077:
             os.fchmod(stream.fileno(), 0o600)
-        text = stream.read(65536).decode("utf-8")
+        data = stream.read(65537)
+        if len(data) > 65536:
+            raise InstallationError("Installer config file exceeds 64 KiB")
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            raise InstallationError("Installer config file must be valid UTF-8") from None
     values = {}
     for line_no, raw_line in enumerate(text.splitlines(), 1):
         line = raw_line.strip()
@@ -814,17 +820,33 @@ def parse_config_file(config_path):
             raise InstallationError(f"Malformed line {line_no} in {path}")
         key, val = raw_line.split("=", 1)
         key = key.strip()
-        val = val.strip()
         if key not in CONFIG_KEYS:
-            raise InstallationError(f"Unknown configuration key {key!r} at line {line_no} in {path}")
+            raise InstallationError(f"Unknown configuration key at line {line_no} in {path}")
+        if key.endswith("_PASSWORD") and val != val.strip():
+            raise InstallationError(f"Surrounding whitespace is not allowed for {key}")
+        val = val.strip()
         if key in values:
             raise InstallationError(f"Duplicate configuration key {key!r} at line {line_no} in {path}")
         values[key] = val
     return values
 
 
+def smtp_settings(cfg):
+    """Resolve explicit TLS mode and the matching default submission port."""
+    direct = parse_bool(cfg["SMTP_SSL"], "SMTP_SSL") if "SMTP_SSL" in cfg else None
+    starttls = parse_bool(cfg["SMTP_STARTTLS"], "SMTP_STARTTLS") if "SMTP_STARTTLS" in cfg else None
+    if direct is not None and starttls is not None and direct == starttls:
+        raise InstallationError("SMTP_SSL and SMTP_STARTTLS specify conflicting TLS modes")
+    if starttls is None:
+        starttls = not direct if direct is not None else False
+    selected_port = cfg.get("SMTP_PORT", "") or ("587" if starttls else "465")
+    if not port(selected_port):
+        raise InstallationError("Invalid configuration value for SMTP_PORT")
+    return selected_port, "true" if starttls else "false"
+
+
 def load_install_settings_from_config(config_path, detected_cpus):
-    """Validate all installation settings from a config file and auto-generate 32-char passwords where requested."""
+    """Validate installer settings; account and SMTP passwords must be explicit."""
     cfg = parse_config_file(config_path)
 
     def req(key, validator, default=None):
@@ -901,15 +923,8 @@ def load_install_settings_from_config(config_path, detected_cpus):
         raise InstallationError("Invalid configuration value for HUB_OWNER_CID")
 
     smtp_host = req("SMTP_HOST", lambda v: re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", v) is not None)
-    smtp_port = req("SMTP_PORT", port, "465")
+    smtp_port, smtp_starttls = smtp_settings(cfg)
     smtp_username = req("SMTP_USERNAME", lambda v: re.fullmatch(r"[a-zA-Z0-9@._+%-]{1,254}", v) is not None, "admin@dc24h.eu")
-    if "SMTP_SSL" in cfg:
-        smtp_ssl = parse_bool(cfg["SMTP_SSL"], "SMTP_SSL")
-        smtp_starttls = "false" if smtp_ssl else "true"
-    elif "SMTP_STARTTLS" in cfg:
-        smtp_starttls = "true" if parse_bool(cfg["SMTP_STARTTLS"], "SMTP_STARTTLS") else "false"
-    else:
-        smtp_starttls = "false"
     smtp_password = cfg.get("SMTP_PASSWORD", "")
     if not validate_password_value(smtp_password, 12):
         raise InstallationError("Invalid configuration value for SMTP_PASSWORD (must be an existing SMTP password, min 12 chars)")
@@ -925,6 +940,10 @@ def load_install_settings_from_config(config_path, detected_cpus):
     webadmin_owner_pw = require_password("WEBADMIN_OWNER_PASSWORD", 15)
     hub_owner_pw = require_password("HUB_OWNER_PASSWORD", 15)
     hub_db_pw = require_password("MARIADB_HUB_PASSWORD", 20)
+
+    credentials = {"webadmin_owner": webadmin_owner_pw, "hub_owner": hub_owner_pw,
+                   "hub_db": hub_db_pw, "root": root_password, "smtp": smtp_password}
+    validate_distinct_passwords(credentials)
 
     raw_creds_out = cfg.get("CREDENTIALS_OUTPUT_FILE", "")
     if raw_creds_out:
@@ -959,13 +978,7 @@ def load_install_settings_from_config(config_path, detected_cpus):
             "SMTP_USERNAME": smtp_username,
             "SMTP_STARTTLS": smtp_starttls,
         },
-        "credentials": {
-            "webadmin_owner": webadmin_owner_pw,
-            "hub_owner": hub_owner_pw,
-            "hub_db": hub_db_pw,
-            "root": root_password,
-            "smtp": smtp_password,
-        },
+        "credentials": credentials,
         "credentials_output": credentials_output,
     }
 
@@ -1026,6 +1039,37 @@ def write_credentials_file(output_path, meta, web, hub, db_host, db_port, db_soc
             pass
         raise
     return str(target)
+
+
+def validate_distinct_passwords(credentials):
+    if len({credentials["webadmin_owner"], credentials["hub_owner"], credentials["hub_db"], credentials["smtp"]}) != 4:
+        raise InstallationError("Use distinct WebAdmin Owner, Hub Owner, hub database and SMTP passwords.")
+
+
+def validate_node_version(node_dir):
+    version = run(node_dir + "/bin/node", "--version", capture_output=True, text=True).stdout
+    if not version.startswith("v24."):
+        raise InstallationError("Node.js 24 LTS with npm is required.")
+
+
+def check_installer_config(config_path):
+    """Validate settings without installing, resetting, building, or connecting to SQL/SMTP."""
+    if os.geteuid() != 0:
+        raise InstallationError("Run installer configuration checks as root.")
+    if platform_id() not in {"debian", "ubuntu"}:
+        raise InstallationError("The installer requires Debian or Ubuntu with systemd.")
+    detected = run("nproc", capture_output=True, text=True).stdout.strip()
+    meta = release_metadata()
+    settings = load_install_settings_from_config(config_path, detected)
+    validate_node_version(settings["node_dir"])
+    web, hub = settings["web"], settings["hub"]
+    if web.port == hub.port and (web.port == "443" or
+                                {web.public_ipv4, web.bind_ipv4} & {hub.public_ipv4, hub.bind_ipv4}):
+        raise InstallationError("Select distinct HTTPS and ADCS listener addresses or ports.")
+    print(f"Installer configuration valid for {meta['release_name']}.")
+    if settings["reset_existing_install"] or settings["reset_existing_db"]:
+        print("Warning: destructive reset requested by configuration; no reset was performed.")
+    print("No installation performed. TLS trust, listener availability, SQL and SMTP require separate checks.")
 
 
 def install(config_path=None, reset_install=False):
@@ -1140,11 +1184,8 @@ def install(config_path=None, reset_install=False):
             "",
         )
 
-    version = run(node_dir + "/bin/node", "--version", capture_output=True, text=True).stdout
-    if not version.startswith("v24."):
-        raise InstallationError("Node.js 24 LTS with npm is required.")
-    if len({credentials["webadmin_owner"], credentials["hub_owner"], credentials["hub_db"], credentials["smtp"]}) != 4:
-        raise InstallationError("Use distinct WebAdmin Owner, Hub Owner, hub database and SMTP passwords.")
+    validate_node_version(node_dir)
+    validate_distinct_passwords(credentials)
     origin = "https://" + web.domain + (":" + web.port if web.port != "443" else "")
     smtp_mode = "SSL/TLS" if smtp["SMTP_STARTTLS"] == "false" else "STARTTLS"
     print(f"Release {meta['release_name']} (DB schema version: {meta['db_schema_version']})")
@@ -1242,6 +1283,7 @@ def main():
         help="Discard leftover inactive files and /etc/dc24h/installer.json from an aborted previous installation before installing.",
     )
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--check-config", action="store_true", help="Validate --config FILE without installing or resetting")
     modes.add_argument("--upgrade-plan", action="store_true", help="Inspect existing release and file plan")
     modes.add_argument("--upgrade-prepare", action="store_true", help="Back up and rehearse a clean database on isolated MariaDB")
     modes.add_argument("--upgrade", action="store_true", help="Apply a qualified offline upgrade")
@@ -1250,7 +1292,11 @@ def main():
     parser.add_argument("--allow-legacy-inventory", action="store_true", help="Acknowledge the old lockfile-only npm inventory")
     args = parser.parse_args()
     try:
-        if args.upgrade_plan or args.upgrade_prepare or args.upgrade:
+        if args.check_config:
+            if not args.config or args.reset_install or args.upgrade_scratch_socket or args.confirm_upgrade or args.allow_legacy_inventory:
+                parser.error("--check-config requires --config FILE and no reset/upgrade options")
+            check_installer_config(args.config)
+        elif args.upgrade_plan or args.upgrade_prepare or args.upgrade:
             from dc24h_upgrade import run_upgrade
             run_upgrade(sys.modules[__name__], args)
         else:

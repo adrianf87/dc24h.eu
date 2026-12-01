@@ -13,10 +13,11 @@ sudo python3 scripts/install_dc24h.py
 # Alternatywnie: tryb bez pytań, po ręcznym uzupełnieniu nowego pliku
 sudo install -m 600 -o root -g root config/install-dc24h.conf.example /root/install-dc24h.conf
 sudoedit /root/install-dc24h.conf
+sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf --check-config
 sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf
 ```
 
-Skopiuj [przykład konfiguracji](../../config/install-dc24h.conf.example) do nowego prywatnego pliku; nie nadpisuj istniejących poświadczeń. Format UTF-8: KEY=value, bez ekspansji powłoki i otaczających cudzysłowów. Puste wiersze i komentarze rozpoczynające się od # są dozwolone. Nieznane i powtórzone klucze są odrzucane. Plik musi być zwykłym plikiem należącym do root, bez dowiązania symbolicznego, nie większym niż 64 KiB; instalator ogranicza zbyt szerokie uprawnienia do 0600. Nie dodawaj go do Git.
+Skopiuj [przykład konfiguracji](../../config/install-dc24h.conf.example) do nowego prywatnego pliku; nie nadpisuj istniejących poświadczeń. Format UTF-8: KEY=value, bez ekspansji powłoki i otaczających cudzysłowów. Puste wiersze i komentarze rozpoczynające się od # są dozwolone. Nieznane i powtórzone klucze są odrzucane. Plik musi być zwykłym plikiem należącym do root, bez dowiązania symbolicznego, nie większym niż 64 KiB; instalator ogranicza zbyt szerokie uprawnienia do 0600. Nie dodawaj go do Git. Przed automatycznym wykrywaniem IPv4 zapewnij Git, Python 3 i iproute2. Tryb `--check-config` sprawdza ustawienia, wersję Node 24, metadane wydania i kolizje endpointów bez instalacji pakietów, kompilacji, resetu ani połączeń z SQL/SMTP. Może ograniczyć prawa pliku do 0600; nie sprawdza zaufania TLS, dostępności nasłuchu ani usług zewnętrznych.
 
 ### Ustawienia instalatora
 
@@ -26,7 +27,7 @@ Skopiuj [przykład konfiguracji](../../config/install-dc24h.conf.example) do now
 | WebAdmin | `WEBADMIN_DOMAIN`, `WEBADMIN_PUBLIC_IPV4`, `WEBADMIN_BIND_IPV4=auto`, `WEBADMIN_PORT=7178`, `WEBADMIN_TLS_FULLCHAIN`, `WEBADMIN_TLS_PRIVATE_KEY`. Port 443 korzysta ze standardowego nasłuchu HTTPS Apache. |
 | Hub ADCS | `HUB_REUSE_WEBADMIN=true` współdzieli domenę, publiczny IPv4 i certyfikat; można je skonfigurować osobno. `HUB_BIND_IPV4=auto`, `HUB_PORT=1512`. |
 | MariaDB | `MARIADB_HOST=127.0.0.1`, `MARIADB_PORT=3306`, `MARIADB_SOCKET=/run/mysqld/mysqld.sock` (dla TCP: none), `MARIADB_DATABASE=dc24h`, `MARIADB_HUB_USER=dc24h_hub`, `MARIADB_ROOT_USER=root`. Puste hasło administratora przy lokalnym uwierzytelnianiu przez socket. |
-| SMTP | `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD`; domyślnie `SMTP_PORT=465`, `SMTP_SSL=true` (bezpośredni TLS, msmtp tls_starttls off). Dla STARTTLS ustaw jednocześnie `SMTP_SSL=false` i `SMTP_PORT=587`. |
+| SMTP | `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD`; domyślnie `SMTP_PORT=465`, `SMTP_SSL=true` (bezpośredni TLS, msmtp tls_starttls off). Dla STARTTLS ustaw `SMTP_SSL=false`; puste `SMTP_PORT` dobierze 587 (465 dla bezpośredniego TLS). Można podać jawny port dostawcy. Sprzeczne wartości `SMTP_SSL` i starszego `SMTP_STARTTLS` są odrzucane. |
 | Podsumowanie | Opcjonalne `CREDENTIALS_OUTPUT_FILE` — bezwzględna ścieżka do pliku .txt, np. /root/dc24h-credentials.txt; pusta wartość oznacza brak pliku. |
 
 Domyślnie HTTPS i ADCS wybierają interfejs IPv4 inny niż loopback. Wartości bind auto, wan, 0.0.0.0 lub puste oznaczają wybór adresu interfejsu WAN, nie nasłuch na wszystkich adresach; przy współdzielonym endpoincie pusty HUB_BIND_IPV4 dziedziczy bind WebAdmin. Za NAT podaj rzeczywisty lokalny adres interfejsu jako bind, a właściwy publiczny IPv4 osobno. Detekcja nie ustala publicznego adresu translacji NAT. Sprawdź DNS, routing, firewall, porty i certyfikaty. Backend WebAdmin i API huba pozostają prywatne.

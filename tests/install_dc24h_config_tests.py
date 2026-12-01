@@ -7,6 +7,8 @@ import re
 import stat
 import tempfile
 import unittest
+from unittest.mock import patch
+from types import SimpleNamespace
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -125,6 +127,28 @@ class InstallConfigTests(unittest.TestCase):
                     with self.assertRaises(self.mod.InstallationError):
                         self.mod.load_install_settings_from_config(str(mutated), "8")
 
+            # Passwords must remain distinct and must not be silently trimmed.
+            for replacement in (creds["webadmin_owner"], " " + creds["hub_owner"]):
+                invalid = base / "invalid-password.conf"
+                invalid.write_text(re.sub(r"(?m)^HUB_OWNER_PASSWORD=.*",
+                    "HUB_OWNER_PASSWORD=" + replacement, conf.read_text(encoding="utf-8")), encoding="utf-8")
+                with self.assertRaises(self.mod.InstallationError):
+                    self.mod.load_install_settings_from_config(str(invalid), "8")
+
+            # Check-only does not invoke installation, package management, or database operations.
+            with patch.object(self.mod.os, "geteuid", return_value=0), \
+                 patch.object(self.mod, "platform_id", return_value="ubuntu"), \
+                 patch.object(self.mod, "run", return_value=SimpleNamespace(stdout="8")), \
+                 patch.object(self.mod, "load_install_settings_from_config", return_value=settings), \
+                 patch.object(self.mod, "validate_node_version"), \
+                 patch.object(self.mod, "install") as install_mock, \
+                 patch.object(self.mod, "missing_packages") as packages_mock, \
+                 patch.object(self.mod, "db_operation") as db_mock:
+                self.mod.check_installer_config(str(conf))
+                install_mock.assert_not_called()
+                packages_mock.assert_not_called()
+                db_mock.assert_not_called()
+
             # Empty CREDENTIALS_OUTPUT_FILE is allowed (optional summary file).
             no_out = base / "no-out.conf"
             no_out.write_text(
@@ -157,6 +181,31 @@ class InstallConfigTests(unittest.TestCase):
             )
             with self.assertRaises(self.mod.InstallationError):
                 self.mod.load_install_settings_from_config(str(same_login), "8")
+
+    def test_smtp_mode_defaults_and_conflicts(self):
+        self.assertEqual(self.mod.smtp_settings({}), ("465", "false"))
+        self.assertEqual(self.mod.smtp_settings({"SMTP_SSL": "false"}), ("587", "true"))
+        self.assertEqual(self.mod.smtp_settings({"SMTP_STARTTLS": "true"}), ("587", "true"))
+        self.assertEqual(self.mod.smtp_settings({"SMTP_SSL": "true", "SMTP_STARTTLS": "false",
+                                                 "SMTP_PORT": "2465"}), ("2465", "false"))
+        for cfg in ({"SMTP_SSL": "true", "SMTP_STARTTLS": "true"},
+                    {"SMTP_SSL": "false", "SMTP_STARTTLS": "false"}, {"SMTP_PORT": "0"}):
+            with self.assertRaises(self.mod.InstallationError):
+                self.mod.smtp_settings(cfg)
+
+    def test_invalid_config_diagnostics_do_not_echo_secret_values(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config"
+            path.write_bytes(b"SMTP_PASSWORD=private\xff\n")
+            with self.assertRaisesRegex(self.mod.InstallationError, "valid UTF-8"):
+                self.mod.parse_config_file(path)
+            path.write_text("SecretAccidentallyUsedAsKey=secret\n", encoding="utf-8")
+            with self.assertRaises(self.mod.InstallationError) as err:
+                self.mod.parse_config_file(path)
+            self.assertNotIn("SecretAccidentallyUsedAsKey", str(err.exception))
+        with self.assertRaises(self.mod.InstallationError) as err:
+            self.mod.parse_bool("SecretMistakenForBoolean", "SMTP_SSL")
+        self.assertNotIn("SecretMistakenForBoolean", str(err.exception))
 
     def test_plan_diff_and_reset_flag_in_config(self):
         saved = {

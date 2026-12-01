@@ -1,6 +1,7 @@
 # dc24h.eu installer configuration file
 # Copy to a root-only file (e.g. /root/install-dc24h.conf, chmod 600), fill in
 # all required fields and explicit passwords, and run:
+#   sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf --check-config
 #   sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf
 #
 # All passwords (MARIADB_HUB_PASSWORD, WEBADMIN_OWNER_PASSWORD, HUB_OWNER_PASSWORD
@@ -63,8 +64,9 @@ HUB_OWNER_PASSWORD=
 
 # SMTP settings for WebAdmin login codes (direct SSL/TLS on port 465 by default)
 SMTP_HOST=
-SMTP_PORT=465
-# true = direct SSL/TLS (port 465, msmtp tls_starttls off); false = STARTTLS (port 587)
+SMTP_PORT=
+# Leave port empty for 465 (direct TLS) or 587 (STARTTLS); set an explicit port for your provider.
+# true = direct SSL/TLS (msmtp tls_starttls off); false = STARTTLS.
 SMTP_SSL=true
 SMTP_USERNAME=admin@dc24h.eu
 # Existing SMTP account password (required, min 12 characters)
