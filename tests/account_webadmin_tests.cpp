@@ -167,7 +167,7 @@ void run(const database::Options& options) {
     require(management.find("\"key\":\"accounts\",\"permission\":\"accounts.manage\",\"allowed\":true,\"implemented\":true")!=std::string::npos);
     require(management.find("\"key\":\"roles\",\"permission\":\"roles.manage\",\"allowed\":true,\"implemented\":true")!=std::string::npos);
     require(management.find("\"key\":\"bans\",\"permission\":\"users.ban+blocks.manage\",\"allowed\":true,\"implemented\":true")!=std::string::npos);
-    require(management.find("\"key\":\"configuration\",\"permission\":\"configuration.manage\",\"allowed\":true,\"implemented\":false")!=std::string::npos);
+    require(management.find("\"key\":\"configuration\",\"permission\":\"configuration.manage\",\"allowed\":true,\"implemented\":true")!=std::string::npos);
     require(management.find("\"key\":\"hub\",\"permission\":\"hub.manage\",\"allowed\":false,\"implemented\":true")!=std::string::npos);
     require(management.find(grant)==std::string::npos&&management.find("WebAdmin")==std::string::npos);
     require(call("GET","/api/v1/management","",false).starts_with("HTTP/1.1 401"));
@@ -213,7 +213,7 @@ void run(const database::Options& options) {
     require(limited.find("\"key\":\"accounts\",\"permission\":\"accounts.manage\",\"allowed\":false,\"implemented\":true")!=std::string::npos);
     require(limited.find("\"key\":\"roles\",\"permission\":\"roles.manage\",\"allowed\":false,\"implemented\":true")!=std::string::npos);
     require(limited.find("\"key\":\"bans\",\"permission\":\"users.ban+blocks.manage\",\"allowed\":true,\"implemented\":true")!=std::string::npos);
-    require(limited.find("\"key\":\"configuration\",\"permission\":\"configuration.manage\",\"allowed\":false,\"implemented\":false")!=std::string::npos);
+    require(limited.find("\"key\":\"configuration\",\"permission\":\"configuration.manage\",\"allowed\":false,\"implemented\":true")!=std::string::npos);
     require(limited.find("\"key\":\"hub\",\"permission\":\"hub.manage\",\"allowed\":false,\"implemented\":true")!=std::string::npos);
     require(limited.find(grant)==std::string::npos&&limited.find(csrf)==std::string::npos&&limited.find("password")==std::string::npos);
     handler=api::account_handler(options,review);grant.clear();session.clear();csrf.clear();

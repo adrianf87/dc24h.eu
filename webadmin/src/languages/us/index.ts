@@ -174,7 +174,7 @@ export const us = {
   rolesNo: "No",
   rolesImplemented: "Available service",
   rolesPlanned: "Reserved policy; action pending",
-  rolesSupportNote: "A permission grant does not create an endpoint. Kick uses the trusted session service. Account/role and ban changes use the stopped-hub maintenance API; ban expiry is checked automatically at admission. Mute uses the authenticated session service. Audit history lists successful account, ownership and ban maintenance for an active account with audit.read. Live kick and mute are not rows in that history. Configuration changes and live hub administration remain pending.",
+  rolesSupportNote: "A permission grant does not create an endpoint. Kick uses the trusted session service. Account/role and ban changes use the stopped-hub maintenance API; ban expiry is checked automatically at admission. Mute uses the authenticated session service. Audit history lists successful account, ownership and ban maintenance for an active account with audit.read. Live kick and mute are not rows in that history. Configuration uses the restricted local maintenance editor; only Owner may control the fixed local hub service. Runtime availability and global limits still apply.",
   role_guest: "Guest",
   role_registered: "Registered",
   role_vip: "VIP",

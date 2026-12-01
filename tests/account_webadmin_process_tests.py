@@ -86,7 +86,7 @@ def exercise(binary, seed, config, db_socket, password, token, api_socket):
         assert re.fullmatch(r'[0-9a-f]{32}', access['session'])
         assert re.fullmatch(r'[0-9a-f]{64}', access['csrf']) and access['csrf'] != access['grant']
         permissions = {item['key']: item for item in access['permissions']}
-        assert permissions['configuration.manage'] == {'key': 'configuration.manage', 'granted': True, 'implemented': False}
+        assert permissions['configuration.manage'] == {'key': 'configuration.manage', 'granted': True, 'implemented': True}
         assert permissions['hub.manage'] == {'key': 'hub.manage', 'granted': False, 'implemented': True}
         assert len(access['permissions']) == 17 and len(access['routes']) == 12
         first = access['grant']

@@ -25,10 +25,10 @@ int main() {
     using accounts::Role;
     require(admin::permission_facts(Role::administrator).size() == security::permission_catalog.size());
     require(admin::access_routes.size() == 12);
-    require(fact(Role::administrator, "configuration.manage", true, false));
+    require(fact(Role::administrator, "configuration.manage", true, true));
     require(fact(Role::administrator, "hub.manage", false, true));
     require(fact(Role::owner, "hub.manage", true, true));
-    require(fact(Role::owner, "configuration.manage", true, false));
+    require(fact(Role::owner, "configuration.manage", true, true));
     require(fact(Role::registered, "accounts.password.change", true, true));
     require(fact(Role::registered, "accounts.manage", false, true));
     require(admin::route_allowed(Role::registered, "GET", "/api/v1/admin"));
@@ -46,6 +46,16 @@ int main() {
     require(admin::route_allowed(Role::owner, "GET", "/api/v1/management/configuration"));
     require(!admin::route_allowed(Role::operator_, "GET", "/api/v1/management/configuration"));
     require(!admin::route_allowed(Role::registered, "POST", "/api/v1/management/configuration"));
+    for (const auto role : accounts::role_catalog) {
+        const bool allowed = role == Role::administrator || role == Role::owner;
+        require(fact(role, "configuration.manage", allowed, true));
+        require(admin::route_allowed(role, "GET", "/api/v1/management/configuration") == allowed);
+        require(admin::route_allowed(role, "POST", "/api/v1/management/configuration") == allowed);
+        require(admin::route_allowed(role, "POST", "/api/v1/management/configuration/write") == allowed);
+        require(admin::route_allowed(role, "POST", "/api/v1/management/configuration/restore") == allowed);
+        require(!admin::route_allowed(role, "GET", "/api/v1/management/configuration/write"));
+        require(!admin::route_allowed(role, "GET", "/api/v1/management/configuration/restore"));
+    }
     require(!admin::route_allowed(Role::owner, "GET", "/api/v1/management/configuration?x=1"));
     require(!admin::route_allowed(Role::owner, "POST", "/api/v1/management/configuration/extra"));
     require(admin::route_allowed(Role::owner, "GET", "/api/v1/management/hub/status"));

@@ -202,7 +202,8 @@ class AuthenticationTests(unittest.TestCase):
         self.assertTrue(implemented['users.ban'])
         self.assertTrue(implemented['users.mute'])
         self.assertTrue(implemented['audit.read'])
-        self.assertFalse(implemented['configuration.manage'])
+        self.assertTrue(implemented['configuration.manage'])
+        self.assertTrue(all(implemented.values()))
         self.assertTrue(implemented['hub.manage'])
         hub.stop()
 

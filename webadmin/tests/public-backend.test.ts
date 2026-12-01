@@ -36,7 +36,7 @@ test("real Unix-socket bridge rechecks a scoped C++ grant and projects only publ
         res.end(JSON.stringify({ maintenance: true, restart_required: true, expires_in: 600,
           actor: { id: "7", role: "owner", status: "active" }, grant, session: cSession, csrf,
           permissions: PERMISSION_KEYS.map(key => ({ key, granted: true,
-            implemented: key !== "configuration.manage" })),
+            implemented: true })),
           routes: ACCESS_ROUTES.map(([method, path, permission]) => ({
             method, path, permission, allowed: true })),
         })); return;
@@ -56,7 +56,7 @@ test("real Unix-socket bridge rechecks a scoped C++ grant and projects only publ
           areas: [
             ["accounts", "accounts.manage", true], ["roles", "roles.manage", true],
             ["bans", "users.ban+blocks.manage", true],
-            ["configuration", "configuration.manage", false], ["hub", "hub.manage", true],
+            ["configuration", "configuration.manage", true], ["hub", "hub.manage", true],
           ].map(([key, permission, implemented]) => ({ key, permission, implemented, allowed: true })),
         })); return;
       }

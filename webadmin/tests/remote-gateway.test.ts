@@ -21,7 +21,7 @@ const access = {
   maintenance: true, restart_required: true, expires_in: 600,
   actor: { id: "7", role: "administrator", status: "active" },
   grant, session, csrf,
-  permissions: PERMISSION_KEYS.map((key) => ({ key, granted: true, implemented: key !== "configuration.manage" })),
+  permissions: PERMISSION_KEYS.map((key) => ({ key, granted: true, implemented: true })),
   routes: ACCESS_ROUTES.map(([method, path, permission]) => ({ method, path, permission, allowed: true })),
 };
 const management = (allowed: boolean) => ({
@@ -30,7 +30,7 @@ const management = (allowed: boolean) => ({
     { key: "accounts", permission: "accounts.manage", implemented: true, allowed },
     { key: "roles", permission: "roles.manage", implemented: true, allowed },
     { key: "bans", permission: "users.ban+blocks.manage", implemented: true, allowed },
-    { key: "configuration", permission: "configuration.manage", implemented: false, allowed },
+    { key: "configuration", permission: "configuration.manage", implemented: true, allowed },
     { key: "hub", permission: "hub.manage", implemented: true, allowed },
   ],
 });
@@ -269,7 +269,7 @@ test("remote gateway authenticates a real API proof but projects only approved a
     assert.equal(summary.status, 200);
     assert.deepEqual(JSON.parse(summary.data), {
       schema: 1, mode: "read-only",
-      server: { version: "0.9.20-rc.1+build.20", running: true, uptime_seconds: 3661 },
+      server: { version: "0.9.20-rc.1+build.21", running: true, uptime_seconds: 3661 },
       network: { active_connections: 7, accepted_connections: 48 },
       users: { online: 4, peak_online: 6 }, chat: { received: 12, rejected: 2 },
     });

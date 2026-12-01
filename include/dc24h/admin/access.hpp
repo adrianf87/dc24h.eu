@@ -18,8 +18,8 @@ namespace dc24h::admin {
 // them. They are not written to SQL and do not add an audit row.
 // Each slot also holds a public session id and a separate CSRF secret.
 // allows() is evaluated with the default role table. A configured VIP mask
-// is not applied to a grant. configuration.manage stays
-// unimplemented. POST /api/v1/management/authorize checks the live grant and
+// is not applied to a grant. configuration.manage uses the restricted local
+// editor. POST /api/v1/management/authorize checks the live grant and
 // does not execute the operation. That contract is not one of the twelve routes.
 // Exact configuration edit routes and the Owner-only fixed hub status/action
 // routes are separately gated; the broad authorize contract never executes.
