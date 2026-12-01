@@ -168,10 +168,10 @@ void AdcCredentialService::enroll(AccountId account,std::string_view account_pas
     } catch (const RegistrationError& error) {
         fail(error.kind() == RegistrationErrorKind::crypto ? AdcCredentialErrorKind::crypto : AdcCredentialErrorKind::input);
     }
-    if (!allow_same_password && account_password.size() == adc_password.size() &&
-        CRYPTO_memcmp(account_password.data(),adc_password.data(),account_password.size()) == 0) {
-        fail(AdcCredentialErrorKind::same_password);
-    }
+    const bool same_password = account_password.size() == adc_password.size() &&
+        CRYPTO_memcmp(account_password.data(),adc_password.data(),account_password.size()) == 0;
+    if (!allow_same_password && same_password) { fail(AdcCredentialErrorKind::same_password); }
+    if (session_cid && !same_password) { fail(AdcCredentialErrorKind::input); }
     const auto identity = IdentityRepository(connection_).find_by_account(account);
     if (session_cid == identity.has_value()) { fail(AdcCredentialErrorKind::mapping); }
     auto encrypted = seal(key_.bytes_,account,time,adc_password,session_cid); EraseString erase{encrypted};

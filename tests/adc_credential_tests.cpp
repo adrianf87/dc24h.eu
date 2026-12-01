@@ -92,6 +92,8 @@ void integration(const Options& options,const std::string& key_path) {
     shared = AccountRepository(c).update(shared,std::get<Account>(shared.account.with_access(Role::owner,Status::active,42)));
     rejects(AdcCredentialErrorKind::input,[&] { service.enroll(one.account.id(),account_password,account_password,42,true,true); });
     rejects(AdcCredentialErrorKind::mapping,[&] { service.enroll(owner.account.id(),account_password,account_password,42,true,true); });
+    rejects(AdcCredentialErrorKind::input,[&] { service.enroll(shared.account.id(),account_password,adc_password,42,true,true); });
+    rejects(AdcCredentialErrorKind::proof,[&] { service.enroll(shared.account.id(),"Wrong ownership password!",account_password,42,true,true); });
     service.enroll(shared.account.id(),account_password,account_password,42,true,true);
     require(!IdentityRepository(c).find_by_account(shared.account.id()));
     require(c.scalar("SELECT LEFT(secret,9) FROM dc24h_account_adc_credentials WHERE account_id=?",
