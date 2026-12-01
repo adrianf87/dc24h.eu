@@ -471,10 +471,19 @@ def release_metadata():
 def describe_installed_file(component, path_str, source_path, is_secret):
     """Inspect an installed regular file on disk and return its DB inventory record."""
     info = os.lstat(path_str)
-    if not stat.S_ISREG(info.st_mode):
+    npm_link = (stat.S_ISLNK(info.st_mode) and source_path == "generated:npm-ci-link"
+                and Path("/opt/dc24h/webadmin/node_modules") in Path(path_str).parents)
+    if not stat.S_ISREG(info.st_mode) and not npm_link:
         raise InstallationError(f"Expected regular installed file: {path_str}")
     digest = None
-    if not is_secret:
+    if npm_link:
+        # The database stores a link-target digest, never dereferences the link.
+        target = os.readlink(path_str)
+        if Path(target).is_absolute() or not Path(path_str).resolve(strict=True).is_relative_to(
+                Path("/opt/dc24h/webadmin/node_modules")):
+            raise InstallationError("Unsafe npm dependency symlink")
+        digest = hashlib.sha256(os.fsencode(target)).hexdigest()
+    elif not is_secret:
         hasher = hashlib.sha256()
         with open(path_str, "rb") as stream:
             for chunk in iter(lambda: stream.read(65536), b""):
@@ -533,9 +542,11 @@ def record_inventory(record, db_host, db_port, db_socket, database, root_user, r
     ]
     seen = set()
     files = []
-    for entry in (*manifest_entries, *extra_entries):
+    for index, entry in enumerate((*manifest_entries, *extra_entries)):
         path_str = entry["installed_path"]
         if path_str in seen or not os.path.lexists(path_str):
+            if index < len(manifest_entries):
+                raise InstallationError(f"Missing or duplicate required installed file: {path_str}")
             continue
         seen.add(path_str)
         files.append(describe_installed_file(
@@ -1226,9 +1237,21 @@ def main():
         action="store_true",
         help="Discard leftover inactive files and /etc/dc24h/installer.json from an aborted previous installation before installing.",
     )
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--upgrade-plan", action="store_true", help="Inspect existing release and file plan")
+    modes.add_argument("--upgrade-prepare", action="store_true", help="Back up and rehearse a clean database on isolated MariaDB")
+    modes.add_argument("--upgrade", action="store_true", help="Apply a qualified offline upgrade")
+    parser.add_argument("--upgrade-scratch-socket", help="Empty isolated local MariaDB socket")
+    parser.add_argument("--confirm-upgrade", action="store_true", help="Authorize offline upgrade after recovery rehearsal")
     args = parser.parse_args()
     try:
-        install(config_path=args.config, reset_install=args.reset_install)
+        if args.upgrade_plan or args.upgrade_prepare or args.upgrade:
+            from dc24h_upgrade import run_upgrade
+            run_upgrade(sys.modules[__name__], args)
+        else:
+            if args.upgrade_scratch_socket or args.confirm_upgrade:
+                parser.error("Upgrade options require an upgrade mode")
+            install(config_path=args.config, reset_install=args.reset_install)
     except (EOFError, KeyboardInterrupt, getpass.GetPassWarning):
         print("\nInstallation interrupted.", file=sys.stderr)
         return 1

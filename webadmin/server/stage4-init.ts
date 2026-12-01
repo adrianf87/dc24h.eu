@@ -204,7 +204,7 @@ async function verifyInstallation(db: Connection, id: string) {
   }
 }
 
-async function migrate(db: Connection) {
+async function migrate(db: Connection, migrationRoot = install) {
   const ledgers = await db.query("SELECT TABLE_NAME name FROM information_schema.TABLES " +
     "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN (?,?)", [legacyLedger, webLedger]) as { name: string }[];
   if (ledgers.length > 1) throw Error("Conflicting Stage IV migration catalogs");
@@ -222,7 +222,7 @@ async function migrate(db: Connection) {
       (ledger === legacyLedger && applied.length > 3))
     throw Error("Unexpected Stage IV migration catalog");
   for (const [index, file] of stage4Migrations.entries()) {
-    const sql = readFileSync(join(install, "database/stage4", file), "utf8");
+    const sql = readFileSync(join(migrationRoot, "database/stage4", file), "utf8");
     const checksum = createHash("sha256").update(sql).digest("hex");
     const previous = applied[index];
     if (previous) {
@@ -365,8 +365,49 @@ async function runDatabaseOperation(mode: DbOperationMode) {
   }
 }
 
+// Migration-only path for a disposable isolated upgrade rehearsal, never for
+// the active service database. No bootstrap, grants or runtime state writes.
+async function runUpgradeSchema(args: string[]) {
+  const [socket, name, installationId, nativeBinary, source] = args;
+  if (process.geteuid?.() !== 0 || args.length !== 5 ||
+      !socket || !/^\/run\/(?:[a-zA-Z0-9_-]+\/)+[a-zA-Z0-9_.-]+\.sock$/.test(socket) ||
+      !name || !/^[a-z][a-z0-9_]{0,26}$/.test(name) ||
+      ["mysql", "sys", "information_schema", "performance_schema", "dc24h_stage4_test"].includes(name) ||
+      !installationId || !/^[0-9a-f]{64}$/.test(installationId) ||
+      !nativeBinary?.startsWith("/") || !source?.startsWith("/"))
+    throw Error("Invalid upgrade rehearsal arguments");
+  const db = await mariadb.createConnection({ socketPath: socket, user: "root",
+    database: name, connectTimeout: 3000, socketTimeout: 30000 });
+  const scratch = mkdtempSync("/run/dc24h-upgrade-schema-");
+  try {
+    const rows = await db.query("SELECT @@skip_networking network, @@log_bin binlog, " +
+      "@@event_scheduler events") as { network: number; binlog: number; events: string }[];
+    if (Number(rows[0]?.network) !== 1 || Number(rows[0]?.binlog) !== 0 ||
+        !["OFF", "DISABLED"].includes(String(rows[0]?.events).toUpperCase()))
+      throw Error("Upgrade rehearsal requires isolated MariaDB");
+    const schemas = await db.query("SELECT SCHEMA_NAME name FROM information_schema.SCHEMATA") as { name: string }[];
+    if (schemas.some(row => !["mysql", "sys", "information_schema", "performance_schema", name].includes(row.name)))
+      throw Error("Upgrade rehearsal contains unexpected databases");
+    await verifyInstallation(db, installationId);
+    const secret = join(scratch, "sql.password");
+    publish(secret, safeToken()); // root authentication uses the isolated Unix socket
+    publish(join(scratch, "native.ini"), nativeConfig({ socketPath: socket, host: "127.0.0.1", port: 3306 },
+      name, "root", secret));
+    command(nativeBinary, ["--config", join(scratch, "native.ini"), "--migrate-database"]);
+    command(nativeBinary, ["--config", join(scratch, "native.ini"), "--database-status"]);
+    await migrate(db, source);
+  } finally {
+    await db.end().catch(() => {});
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   const args = process.argv.slice(2);
+  if (args[0] === "--upgrade-schema") {
+    await runUpgradeSchema(args.slice(1));
+    return;
+  }
   if (args.length === 1 && !process.stdin.isTTY) {
     if (args[0] === "--record-inventory") {
       await runRecordInventory();

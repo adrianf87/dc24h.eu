@@ -226,6 +226,15 @@ test("recordInstallationInventory and syncSchemaVersion track initial install, r
   });
   assert.equal(noop.updated, false);
 
+  // A different source SHA with the same version is still an upgrade.
+  const sameLabel = await recordInstallationInventory(mockDb,
+    { ...initial, git_commit: "3".repeat(40) }, 1700000300);
+  assert.equal(sameLabel.action, "upgrade");
+  assert.equal(sameLabel.release_id, 2);
+  assert.equal(releases[0]!.is_current, false);
+  assert.equal(files.filter(f => f.release_id === 1).length, 2);
+  assert.equal(schemas.length, 1);
+
   // Upgrading to a newer release marks previous rows non-current and chains previous_schema_version.
   nativeMax = 12;
   webMax = 7;
@@ -239,10 +248,11 @@ test("recordInstallationInventory and syncSchemaVersion track initial install, r
   });
   const upgraded = await recordInstallationInventory(mockDb, upgradedPayload, 1700000500);
   assert.equal(upgraded.action, "upgrade");
-  assert.equal(upgraded.release_id, 2);
-  assert.equal(releases.length, 2);
+  assert.equal(upgraded.release_id, 3);
+  assert.equal(releases.length, 3);
   assert.equal(releases[0]!.is_current, false);
-  assert.equal(releases[1]!.is_current, true);
+  assert.equal(releases[1]!.is_current, false);
+  assert.equal(releases[2]!.is_current, true);
   assert.equal(schemas.length, 2);
   assert.equal(schemas[0]!.is_current, false);
   assert.equal(schemas[1]!.is_current, true);
