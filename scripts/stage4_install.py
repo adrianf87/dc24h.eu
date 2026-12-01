@@ -159,6 +159,9 @@ def configure_msmtp_apparmor() -> None:
         print("Stage IV: hosted CI: no host AppArmor policy changes")
     elif profile.is_file() and shutil.which("apparmor_parser"):
         run_checked(["install", "-d", "-m", "0755", "/etc/apparmor.d/local"])
+        if local_policy.is_symlink() or (local_policy.exists() and
+                (not local_policy.is_file() or local_policy.stat().st_uid != 0)):
+            refuse("Unsafe local msmtp AppArmor policy")
         existing_lines = (
             local_policy.read_text(encoding="utf-8", errors="replace").splitlines()
             if local_policy.exists()
@@ -181,6 +184,51 @@ def configure_msmtp_apparmor() -> None:
                 print("Stage IV: failed to reload active msmtp AppArmor profile", file=sys.stderr)
                 sys.exit(1)
         print("Stage IV: msmtp AppArmor policy installed")
+
+
+def planned_manifest(source: Path, node: Path) -> list[dict[str, object]]:
+    sql_files = sorted(str(p) for p in (source / "database" / "stage4").glob("*.sql"))
+    manifest: list[dict[str, object]] = [
+        {"component": "runtime", "installed_path": str(TARGET / "node24" / "bin" / "node"),
+         "source_path": str(node), "is_secret": False},
+        *(
+            {"component": "hub", "installed_path": str(TARGET / "bin" / program),
+             "source_path": f"build/{program}", "is_secret": False}
+            for program in ("dc24h", "dc24h-owner", "dc24h-account-admin")
+        ),
+        {"component": "script", "installed_path": "/usr/local/sbin/dc24h-stage4-init",
+         "source_path": "scripts/dc24h_stage4_init.py", "is_secret": False},
+        {"component": "script", "installed_path": str(TARGET / "scripts" / "stage4_webadmin_bridge.py"),
+         "source_path": "scripts/stage4_webadmin_bridge.py", "is_secret": False},
+        *(
+            {"component": "database", "installed_path": str(TARGET / "database" / "stage4" / Path(sql_file).name),
+             "source_path": f"database/stage4/{Path(sql_file).name}", "is_secret": False}
+            for sql_file in sql_files
+        ),
+        {"component": "webadmin", "installed_path": str(TARGET / "webadmin" / "dist" / "public-main.mjs"),
+         "source_path": "webadmin/dist/public-main.mjs", "is_secret": False},
+        {"component": "webadmin", "installed_path": str(TARGET / "webadmin" / "dist" / "stage4-init.mjs"),
+         "source_path": "webadmin/dist/stage4-init.mjs", "is_secret": False},
+        {"component": "webadmin", "installed_path": str(TARGET / "webadmin" / "package.json"),
+         "source_path": "webadmin/package.json", "is_secret": False},
+        {"component": "webadmin", "installed_path": str(TARGET / "webadmin" / "package-lock.json"),
+         "source_path": "webadmin/package-lock.json", "is_secret": False},
+        *(
+            {"component": "webadmin", "installed_path": f"/usr/local/share/dc24h/stage4/{asset}",
+             "source_path": f"webadmin/public-stage4/{asset}", "is_secret": False}
+            for asset in ("index.html", "panel.css", "panel.js", "panel-react.js")
+        ),
+        {"component": "config", "installed_path": "/etc/sysusers.d/dc24h-stage4-webadmin.conf",
+         "source_path": "config/dc24h-stage4-webadmin.sysusers.example", "is_secret": False},
+        *(
+            {"component": "systemd", "installed_path": str(UNIT_DIRECTORY / f"{unit}.service"),
+             "source_path": f"config/{unit}.service.example", "is_secret": False}
+            for unit in UNITS
+        ),
+        {"component": "apache", "installed_path": "/etc/apache2/sites-available/dc24h-stage4-webadmin.conf",
+         "source_path": "config/apache2-webadmin-public.conf.example", "is_secret": False},
+    ]
+    return manifest
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -336,54 +384,22 @@ def main(argv: list[str] | None = None) -> int:
     apache_site(node, source, public_port, "publish", webadmin_host, webadmin_bind, certificate, private_key)
 
     if manifest_out is not None:
-        manifest: list[dict[str, object]] = [
-            {"component": "runtime", "installed_path": str(TARGET / "node24" / "bin" / "node"),
-             "source_path": str(node), "is_secret": False},
-            *(
-                {"component": "hub", "installed_path": str(TARGET / "bin" / program),
-                 "source_path": f"build/{program}", "is_secret": False}
-                for program in ("dc24h", "dc24h-owner", "dc24h-account-admin")
-            ),
-            {"component": "script", "installed_path": "/usr/local/sbin/dc24h-stage4-init",
-             "source_path": "scripts/dc24h_stage4_init.py", "is_secret": False},
-            {"component": "script", "installed_path": str(TARGET / "scripts" / "stage4_webadmin_bridge.py"),
-             "source_path": "scripts/stage4_webadmin_bridge.py", "is_secret": False},
-            *(
-                {"component": "database", "installed_path": str(TARGET / "database" / "stage4" / Path(sql_file).name),
-                 "source_path": f"database/stage4/{Path(sql_file).name}", "is_secret": False}
-                for sql_file in sql_files
-            ),
-            {"component": "webadmin", "installed_path": str(TARGET / "webadmin" / "dist" / "public-main.mjs"),
-             "source_path": "webadmin/dist/public-main.mjs", "is_secret": False},
-            {"component": "webadmin", "installed_path": str(TARGET / "webadmin" / "dist" / "stage4-init.mjs"),
-             "source_path": "webadmin/dist/stage4-init.mjs", "is_secret": False},
-            {"component": "webadmin", "installed_path": str(TARGET / "webadmin" / "package.json"),
-             "source_path": "webadmin/package.json", "is_secret": False},
-            {"component": "webadmin", "installed_path": str(TARGET / "webadmin" / "package-lock.json"),
-             "source_path": "webadmin/package-lock.json", "is_secret": False},
-            *(
-                {"component": "webadmin", "installed_path": f"/usr/local/share/dc24h/stage4/{asset}",
-                 "source_path": f"webadmin/public-stage4/{asset}", "is_secret": False}
-                for asset in ("index.html", "panel.css", "panel.js", "panel-react.js")
-            ),
-            {"component": "config", "installed_path": "/etc/sysusers.d/dc24h-stage4-webadmin.conf",
-             "source_path": "config/dc24h-stage4-webadmin.sysusers.example", "is_secret": False},
-            *(
-                {"component": "systemd", "installed_path": str(UNIT_DIRECTORY / f"{unit}.service"),
-                 "source_path": f"config/{unit}.service.example", "is_secret": False}
-                for unit in UNITS
-            ),
-            {"component": "apache", "installed_path": "/etc/apache2/sites-available/dc24h-stage4-webadmin.conf",
-             "source_path": "config/apache2-webadmin-public.conf.example", "is_secret": False},
-        ]
-        npm_lock = TARGET / "webadmin" / "node_modules" / ".package-lock.json"
-        if npm_lock.is_file():
-            manifest.append({
-                "component": "webadmin",
-                "installed_path": str(npm_lock),
-                "source_path": "generated:npm-ci-omit-dev",
-                "is_secret": False,
-            })
+        manifest = planned_manifest(source, node)
+        npm_root = TARGET / "webadmin" / "node_modules"
+        for root, dirs, names in os.walk(npm_root, followlinks=False):
+            dirs.sort()
+            for name in sorted(names + [d for d in dirs if (Path(root) / d).is_symlink()]):
+                path = Path(root) / name
+                if path.is_symlink() or path.is_file():
+                    manifest.append({
+                        "component": "webadmin", "installed_path": str(path),
+                        "source_path": "generated:npm-ci-link" if path.is_symlink() else "generated:npm-ci-omit-dev",
+                        "is_secret": False,
+                    })
+        policy = Path("/etc/apparmor.d/local/usr.bin.msmtp")
+        if policy.is_file() and not policy.is_symlink() and "owner /var/lib/dc24h-stage4/.msmtprc r," in policy.read_text(encoding="utf-8", errors="replace"):
+            manifest.append({"component": "config", "installed_path": str(policy),
+                             "source_path": "generated:msmtp-apparmor-policy", "is_secret": False})
         manifest_out.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return 0
 

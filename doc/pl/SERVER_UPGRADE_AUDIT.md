@@ -1,5 +1,7 @@
 # Audyt aktualizacji serwera i bazy — RC.1 Build 5
 
+Historyczny audyt przed implementacją. Aktualny eksperymentalny mechanizm opisuje [Aktualizacja offline](SERVER_UPGRADE.md); NO-GO do czasu kwalifikacji pozostaje.
+
 **Stan: projekt aktualizacji / NO-GO dla automatycznej aktualizacji produkcyjnej.**
 Przegląd statyczny źródeł na commicie [e988d92](https://github.com/adrianf87/dc24h.eu/commit/e988d9281a4e1faadef63dc75224c277594f56d6), 2026-12-01. Nie wykonano instalacji ani testów na rzeczywistym MariaDB/systemd; nie weryfikowano wyników CI. Ten dokument nie włącza nowego trybu aktualizacji.
 

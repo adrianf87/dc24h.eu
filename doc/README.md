@@ -1,6 +1,6 @@
 # dc24h.eu technical documentation
 
-**Current dc24h.eu code:** 0.9.20-rc.1+build.5 (dc24h.eu RC.1 Build 5), derived from the [High Starter RC1](https://github.com/adrianf87/dc24h.eu-high-starter/releases/tag/v0.9.20-rc.1) baseline and [Twilight development work](https://github.com/adrianf87/dc24h.eu-twilight/issues/1). This label denotes testing only. Release and production activation require Owner approval.
+**Current dc24h.eu code:** 0.9.20-rc.1+build.20 (dc24h.eu RC.1 Build 20), derived from the [High Starter RC1](https://github.com/adrianf87/dc24h.eu-high-starter/releases/tag/v0.9.20-rc.1) baseline and [Twilight development work](https://github.com/adrianf87/dc24h.eu-twilight/issues/1). This label denotes testing only. Release and production activation require Owner approval.
 
 ## Start here (current repository)
 
@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | Documentation navigation | [EN/US index](us/README.md) | [Indeks PL](pl/README.md) |
 | Install and configure | [Installation](us/INSTALLATION.md) | [Instalacja](pl/INSTALLATION.md) |
-| Upgrade and rollback | [Migration guide](us/REBRAND_MIGRATION.md) | [Migracja i wycofanie](pl/REBRAND_MIGRATION.md) |
+| Upgrade and rollback | [Migration guide](us/REBRAND_MIGRATION.md) · [Experimental offline upgrade](us/SERVER_UPGRADE.md) | [Migracja i wycofanie](pl/REBRAND_MIGRATION.md) · [Eksperymentalna aktualizacja offline](pl/SERVER_UPGRADE.md) |
 | Architecture and security | [Architecture](us/ARCHITECTURE.md) · [Security](us/SECURITY.md) | [Architektura](pl/ARCHITECTURE.md) · [Bezpieczeństwo](pl/SECURITY.md) |
 | Testing and CI | [Testing](us/TESTING.md) · [GitHub Actions](us/GITHUB_CI.md) | [Testy](pl/TESTING.md) · [GitHub Actions](pl/GITHUB_CI.md) |
 | Current-source preflight (not a release approval) | [Stage VI](us/DC24H_STAGE_VI.md) | [Etap VI](pl/DC24H_STAGE_VI.md) |

@@ -451,8 +451,11 @@ def release_metadata():
     hub_ver = re.search(r'set\(DC24H_VERSION\s+"([^"]+)"\)', cmake_text)
     rel_name = re.search(r'set\(DC24H_RELEASE_NAME\s+"([^"]+)"\)', cmake_text)
     web_ver = re.search(r'export const WEBADMIN_VERSION\s*=\s*"([^"]+)"', status_text)
-    if not hub_ver or not rel_name or not web_ver:
+    web_name = re.search(r'export const WEBADMIN_RELEASE_NAME\s*=\s*"([^"]+)"', status_text)
+    if not hub_ver or not rel_name or not web_ver or not web_name:
         raise InstallationError("Cannot determine hub or WebAdmin release version from source tree.")
+    if hub_ver.group(1) != web_ver.group(1) or rel_name.group(1) != web_name.group(1):
+        raise InstallationError("Hub and WebAdmin release metadata differ.")
     release_name = f"dc24h.eu {rel_name.group(1)}"
     git_commit = None
     git_res = subprocess.run(["git", "-C", str(SOURCE), "rev-parse", "HEAD"],
@@ -471,10 +474,19 @@ def release_metadata():
 def describe_installed_file(component, path_str, source_path, is_secret):
     """Inspect an installed regular file on disk and return its DB inventory record."""
     info = os.lstat(path_str)
-    if not stat.S_ISREG(info.st_mode):
+    npm_link = (stat.S_ISLNK(info.st_mode) and source_path == "generated:npm-ci-link"
+                and Path("/opt/dc24h/webadmin/node_modules") in Path(path_str).parents)
+    if not stat.S_ISREG(info.st_mode) and not npm_link:
         raise InstallationError(f"Expected regular installed file: {path_str}")
     digest = None
-    if not is_secret:
+    if npm_link:
+        # The database stores a link-target digest, never dereferences the link.
+        target = os.readlink(path_str)
+        if Path(target).is_absolute() or not Path(path_str).resolve(strict=True).is_relative_to(
+                Path("/opt/dc24h/webadmin/node_modules")):
+            raise InstallationError("Unsafe npm dependency symlink")
+        digest = hashlib.sha256(os.fsencode(target)).hexdigest()
+    elif not is_secret:
         hasher = hashlib.sha256()
         with open(path_str, "rb") as stream:
             for chunk in iter(lambda: stream.read(65536), b""):
@@ -536,7 +548,7 @@ def record_inventory(record, db_host, db_port, db_socket, database, root_user, r
     for entry in (*manifest_entries, *extra_entries):
         path_str = entry["installed_path"]
         if path_str in seen or not os.path.lexists(path_str):
-            continue
+            raise InstallationError(f"Missing or duplicate required installed file: {path_str}")
         seen.add(path_str)
         files.append(describe_installed_file(
             entry["component"], path_str, entry.get("source_path"), entry.get("is_secret", False)))
@@ -1195,12 +1207,15 @@ def install(config_path=None, reset_install=False):
             if imported["imported_identities"] > 0:
                 print("Note: imported hub identities keep their nick/CID bindings; re-enroll their ADC passwords under the new hub key.")
         install_hub(hub, database, hub_user, db_host, db_port, db_socket)
-        summary = record_inventory(record, db_host, db_port, db_socket, database, root_user,
-                                   credentials["root"], manifest_entries)
         saved_creds = write_credentials_file(
             credentials_output, meta, web, hub, db_host, db_port, db_socket, database, hub_user,
             webadmin_owner, admin_email, hub_owner, hub_owner_cid, credentials, smtp,
         ) if credentials_output else None
+        if saved_creds:
+            manifest_entries.append({"component": "config", "installed_path": saved_creds,
+                                     "source_path": "generated:credentials-summary", "is_secret": True})
+        summary = record_inventory(record, db_host, db_port, db_socket, database, root_user,
+                                   credentials["root"], manifest_entries)
     if backup_info is not None:
         print(f"Pre-install database backup preserved at {backup_info['path']}.")
     if saved_creds is not None:
@@ -1226,9 +1241,22 @@ def main():
         action="store_true",
         help="Discard leftover inactive files and /etc/dc24h/installer.json from an aborted previous installation before installing.",
     )
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--upgrade-plan", action="store_true", help="Inspect existing release and file plan")
+    modes.add_argument("--upgrade-prepare", action="store_true", help="Back up and rehearse a clean database on isolated MariaDB")
+    modes.add_argument("--upgrade", action="store_true", help="Apply a qualified offline upgrade")
+    parser.add_argument("--upgrade-scratch-socket", help="Empty isolated local MariaDB socket")
+    parser.add_argument("--confirm-upgrade", action="store_true", help="Authorize offline upgrade after recovery rehearsal")
+    parser.add_argument("--allow-legacy-inventory", action="store_true", help="Acknowledge the old lockfile-only npm inventory")
     args = parser.parse_args()
     try:
-        install(config_path=args.config, reset_install=args.reset_install)
+        if args.upgrade_plan or args.upgrade_prepare or args.upgrade:
+            from dc24h_upgrade import run_upgrade
+            run_upgrade(sys.modules[__name__], args)
+        else:
+            if args.upgrade_scratch_socket or args.confirm_upgrade or args.allow_legacy_inventory:
+                parser.error("Upgrade options require an upgrade mode")
+            install(config_path=args.config, reset_install=args.reset_install)
     except (EOFError, KeyboardInterrupt, getpass.GetPassWarning):
         print("\nInstallation interrupted.", file=sys.stderr)
         return 1

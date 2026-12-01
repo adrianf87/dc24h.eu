@@ -206,7 +206,7 @@ export async function recordInstallationInventory(
     const { nativeVersion, webadminVersion } = await migrationVersions(db);
     const currentRows = await db.query(
       "SELECT id, installation_id, release_name, hub_version, webadmin_version, db_schema_version, " +
-      "native_migration_version, webadmin_migration_version, action " +
+      "native_migration_version, webadmin_migration_version, git_commit, action " +
       "FROM dc24h_installed_releases WHERE is_current=TRUE ORDER BY id DESC LIMIT 1 FOR UPDATE") as {
         id: number | bigint;
         installation_id: string;
@@ -216,6 +216,7 @@ export async function recordInstallationInventory(
         db_schema_version: string;
         native_migration_version: number;
         webadmin_migration_version: number;
+        git_commit: string | null;
         action: "install" | "upgrade";
       }[];
     const current = currentRows[0];
@@ -227,6 +228,7 @@ export async function recordInstallationInventory(
         current.hub_version === payload.hub_version &&
         current.webadmin_version === payload.webadmin_version &&
         current.db_schema_version === payload.db_schema_version &&
+        current.git_commit === (payload.git_commit ?? null) &&
         Number(current.native_migration_version) === nativeVersion &&
         Number(current.webadmin_migration_version) === webadminVersion) {
       releaseId = Number(current.id);
