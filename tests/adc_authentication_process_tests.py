@@ -216,17 +216,35 @@ class AuthenticationTests(unittest.TestCase):
 
         before = mappings()
         hub, _, cert = self.hub()
+        # The same protocol gate applies to every role and both transports,
+        # regardless of whether that transport allows password authentication.
+        for secure in (False, True):
+            for nick in (b'UnregisteredGuest', b'RegisteredADC', b'SessionRegistered',
+                         b'DisabledADC', b'VipADC', b'ModeratorADC', b'OperatorADC',
+                         b'AdministratorADC', b'OwnerADC', b'SessionOwner'):
+                with self.subTest(secure=secure, nick=nick):
+                    peer = self.peer(hub, cert, secure)
+                    peer.handshake()
+                    pid, _ = pair(105)
+                    _, wrong_cid = pair(106)
+                    peer.send(b'BINF ' + peer.sid + b' NI' + nick + b' ID' + wrong_cid + b' PD' + pid + b' I40.0.0.0')
+                    self.assertTrue(peer.line().startswith(b'ISTA 227 '))
+                    self.assertTrue(peer.line().startswith(b'IQUI ' + peer.sid + b' '))
+                    self.assertEqual(peer.peer.recv(1), b'')
+        # Start a new hub so deliberate invalid identities cannot exhaust the
+        # IP/identity attempt budgets of the positive password tests.
+        hub.stop()
+        for seed in (105, 106):
+            pid, cid = pair(seed)
+            self.assertNotIn(pid, hub.log)
+            self.assertNotIn(cid, hub.log)
+        hub, _, cert = self.hub()
         for nick in (b'RegisteredADC', b'SessionRegistered'):
-            # Both legacy and new accounts must reject a well-formed CID whose
-            # Tiger digest does not match the PID, before any IGPA is emitted.
             peer = self.peer(hub, cert)
-            peer.handshake()
-            pid, _ = pair(105)
-            _, wrong_cid = pair(106)
-            peer.send(b'BINF ' + peer.sid + b' NI' + nick + b' ID' + wrong_cid + b' PD' + pid + b' I40.0.0.0')
-            self.assertTrue(peer.line().startswith(b'ISTA 227 '))
-            self.assertTrue(peer.line().startswith(b'IQUI ' + peer.sid + b' '))
-            self.assertEqual(peer.peer.recv(1), b'')
+            challenge = self.identify(peer, nick, 107)
+            self.assertTrue(challenge.startswith(b'IGPA '))
+            peer.send(b'HPAS ' + response(challenge[5:], b'Wrong ADC password!'))
+            self.failed(peer)
             for seed in (105, 106):
                 peer = self.peer(hub, cert)
                 challenge = self.identify(peer, nick, seed)

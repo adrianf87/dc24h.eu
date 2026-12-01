@@ -254,11 +254,11 @@ std::shared_ptr<const AdcAuthenticationDirectory> AdcAuthenticationDirectory::lo
     transaction.commit();
     return std::shared_ptr<const AdcAuthenticationDirectory>(new AdcAuthenticationDirectory(std::move(impl)));
 }
-adc::AuthenticationPreparation AdcAuthenticationDirectory::prepare(std::string_view nickname,std::string_view cid,
+adc::AuthenticationPreparation AdcAuthenticationDirectory::prepare(std::string_view nickname,std::string_view /*cid*/,
     users::Transport transport,adc::PasswordChallenge&) const {
-    // InfValidator has already verified Tiger(PID)==CID. CID is exclusively
-    // live session data and never an account lookup key.
-    if (!adc::TigerCid::parse(cid)) { return adc::DeniedAuthentication{}; }
+    // LoginHub admits only a successfully verified protocol identity. Account
+    // authentication is independent of CID: nickname selects the credential,
+    // and only successful GPA/PAS proves the password.
     const auto nick = impl_->nicknames.find(nickname);
     if (nick == impl_->nicknames.end()) { return adc::GuestAuthentication{}; }
     const auto& record = impl_->records[nick->second];
@@ -275,8 +275,7 @@ std::optional<adc::Message> AdcAuthenticationDirectory::open_challenge(std::uint
     if (!std::holds_alternative<adc::Message>(prepared)) { fail(AdcCredentialErrorKind::crypto); }
     return std::get<adc::Message>(std::move(prepared));
 }
-bool AdcAuthenticationDirectory::allows_identity(std::string_view nickname,std::string_view cid,std::optional<std::uint64_t> account) const noexcept {
-    if (!adc::TigerCid::parse(cid)) { return false; }
+bool AdcAuthenticationDirectory::allows_identity(std::string_view nickname,std::string_view /*cid*/,std::optional<std::uint64_t> account) const noexcept {
     const auto nick = impl_->nicknames.find(nickname);
     if (!account) { return nick == impl_->nicknames.end(); }
     // The session has already verified Tiger(PID)==CID; INF cannot change ID.
