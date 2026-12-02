@@ -290,15 +290,14 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
       assert.equal((await client.request("login/verify", { code: messages.at(-1)!.code })).status, 200);
     }
     const issued = time;
-    time = issued + 119_999;
+    time = issued + 1_799_999;
     assert.equal((await active.request("session")).status, 200);
-    time = issued + 120_000;
+    time = issued + 1_800_000;
     assert.equal((await idle.request("session")).status, 401);
-    for (const age of [220_000, 320_000, 420_000, 520_000, 599_999]) {
-      time = issued + age;
-      assert.equal((await active.request("session")).status, 200);
-    }
-    time = issued + 600_000;
+    // Activity renews the deadline beyond the former ten-minute absolute cap.
+    time = issued + 3_599_998;
+    assert.equal((await active.request("session")).status, 200);
+    time += 1_800_000;
     assert.equal((await active.request("session")).status, 401);
 
     const resend = browser("192.0.2.18");
