@@ -39,8 +39,9 @@ FORBIDDEN_FIELD = re.compile(r"(?:password|cookie|authorization|access_token|ref
                              r"totp_secret|private_key|recovery_secret|raw_sql|raw_trace|"
                              r"actor_id|ip_address|credential_secret)\Z", re.I)
 PREFLIGHT_REPORTS = {
-    "twilight-stage6-preflight.json": ("twilight-stage-vi-static-preflight", 12, 5),
-    "dc24h-rebrand-preflight.json": ("dc24h-rebrand-static-preflight", 10, 6),
+    "twilight-stage6-preflight.json": ("twilight-stage-vi-static-preflight", (12,), 5),
+    # Keep the original inventory valid for archived reports.
+    "dc24h-rebrand-preflight.json": ("dc24h-rebrand-static-preflight", (10, 13), 6),
 }
 
 # Static, reviewable file inventory for the existing redacted upload folders.
@@ -118,7 +119,7 @@ def _no_sensitive_fields(value, depth=0):
 
 def _report_semantics(name, report):
     if name in PREFLIGHT_REPORTS:
-        stage, display_files, workflows = PREFLIGHT_REPORTS[name]
+        stage, display_file_counts, workflows = PREFLIGHT_REPORTS[name]
         true_fields = (
             "active_branding_and_api_name_strict", "passkey_origin_rpid_guards_present",
             "legacy_systemd_conflict_and_marker_present",
@@ -135,7 +136,7 @@ def _report_semantics(name, report):
                 report.get("stage") != stage or
                 report.get("status") != "NO-GO" or
                 report.get("os_image") not in ("ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04") or
-                report.get("active_display_files_checked") != display_files or
+                report.get("active_display_files_checked") not in display_file_counts or
                 report.get("github_workflows_checked") != workflows or
                 not all(report.get(key) is True for key in true_fields) or
                 not all(report.get(key) is False for key in false_fields)):

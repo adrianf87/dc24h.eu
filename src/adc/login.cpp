@@ -162,13 +162,15 @@ bool default_welcome(const LoginLimits& limits) noexcept {
 
 std::array<SharedHubMessageFrame, 5> welcome_summary(std::string_view nickname, const hub::Profile& profile,
         std::chrono::seconds elapsed, const InitialUserList& users) {
-    return {
-        welcome_packet("Welcome " + std::string(nickname) + " to " + profile.name),
-        welcome_packet("Software: dc24h.eu " + std::string(dc24h::version)),
-        welcome_packet("Uptime: " + format_uptime(elapsed)),
-        welcome_packet("Users: " + std::to_string(users.online_users())),
-        welcome_packet("Share: " + format_share(users.shared_bytes())),
-    };
+    // GCC 11 can leak earlier frames when a later initializer throws. Assign
+    // into an already constructed array so every frame is cleaned up.
+    std::array<SharedHubMessageFrame, 5> summary{};
+    summary[0] = welcome_packet("Welcome " + std::string(nickname) + " to " + profile.name);
+    summary[1] = welcome_packet("Software: dc24h.eu " + std::string(dc24h::version));
+    summary[2] = welcome_packet("Uptime: " + format_uptime(elapsed));
+    summary[3] = welcome_packet("Users: " + std::to_string(users.online_users()));
+    summary[4] = welcome_packet("Share: " + format_share(users.shared_bytes()));
+    return summary;
 }
 
 void check_model(users::MutationResult result) {

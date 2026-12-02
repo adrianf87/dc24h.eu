@@ -98,7 +98,7 @@ class WebInstallerTests(unittest.TestCase):
             with self.assertRaises(CertificateError):
                 verify_files(path, "wrong.example.test", public_trust=False)
 
-    @unittest.skipUnless(os.geteuid() == 0, "managed certificate storage requires root ownership")
+    @patch("dc24h_certificates._TRUSTED_OWNER_UID", os.geteuid())
     def test_independent_certificate_sources_and_invalid_update_preserves_selection(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp)
@@ -120,6 +120,9 @@ class WebInstallerTests(unittest.TestCase):
             store.save_domains(domains)
             settings = store.status()
             self.assertEqual({name: entry["domain"] for name, entry in settings.items()}, domains)
+            with patch("dc24h_certificates._TRUSTED_OWNER_UID", os.geteuid() + 1):
+                with self.assertRaisesRegex(CertificateError, "Unsafe certificate directory"):
+                    store.status()
             hub, panel = store.current("hub"), store.current("webadmin")
             self.assertEqual((hub / "fullchain.pem").read_bytes(), inputs["hub"][0].read_bytes())
             self.assertEqual((panel / "fullchain.pem").read_bytes(), inputs["webadmin"][0].read_bytes())

@@ -24,6 +24,7 @@ ACCOUNT_PID = CONTROL.with_name("account-admin.pid")
 DOMAIN = re.compile(r"[a-z0-9][a-z0-9.-]{0,252}", re.ASCII)
 LINEAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}", re.ASCII)
 LIMIT = 128 * 1024
+_TRUSTED_OWNER_UID = 0
 
 
 class CertificateError(ValueError):
@@ -32,7 +33,7 @@ class CertificateError(ValueError):
 
 def trusted_directory(directory, *, private=False):
     info = directory.lstat()
-    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != _TRUSTED_OWNER_UID or info.st_mode & 0o022
             or private and stat.S_IMODE(info.st_mode) != 0o700):
         raise CertificateError("Unsafe certificate directory")
 
@@ -48,7 +49,7 @@ def read_root_file(path, *, private=False):
         with os.fdopen(fd, "rb") as source:
             info = os.fstat(source.fileno())
             mask = 0o077 if private else 0o022
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & mask:
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != _TRUSTED_OWNER_UID or info.st_mode & mask:
                 raise CertificateError("Unsafe certificate file")
             value = source.read(LIMIT + 1)
             if not value or len(value) > LIMIT:
@@ -85,7 +86,7 @@ def certbot_files(directory):
     for filename in FILES:
         live_file = directory / filename
         info = live_file.lstat()
-        if not stat.S_ISLNK(info.st_mode) or info.st_uid != 0:
+        if not stat.S_ISLNK(info.st_mode) or info.st_uid != _TRUSTED_OWNER_UID:
             raise CertificateError("Invalid Certbot symlink")
         real_file = Path(os.path.normpath(directory / os.readlink(live_file)))
         version = re.fullmatch(re.escape(Path(filename).stem) + r"([1-9][0-9]*)\.pem", real_file.name)
@@ -170,7 +171,7 @@ class CertificateStore:
         trusted_directory(directory, private=True)
         current = self.current(target)
         info = current.lstat()
-        if not stat.S_ISLNK(info.st_mode) or info.st_uid != 0:
+        if not stat.S_ISLNK(info.st_mode) or info.st_uid != _TRUSTED_OWNER_UID:
             raise CertificateError("Invalid current certificate link")
         destination = os.readlink(current)
         if re.fullmatch(r"versions/[a-f0-9]{64}", destination):
