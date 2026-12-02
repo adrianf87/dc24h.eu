@@ -335,6 +335,82 @@ class AuthenticationTests(unittest.TestCase):
         hub.stop()
 
 
+    def test_webadmin_owner_edits_live_settings_privately_and_persists_them(self):
+        root, ini, cert = self.config()
+        profile = root / 'profile.ini'
+        hublist = root / 'hublist.ini'
+        profile.write_text('name=Polska\ndescription=Direct Connect Polska\ntopic=\n', encoding='utf-8')
+        hublist.write_text('[hublist]\nenabled=off\n', encoding='utf-8')
+        for path in (profile, hublist):
+            path.chmod(0o600)
+        with ini.open('a', encoding='utf-8') as config:
+            config.write('\n[hub]\nprofile_file=profile.ini\n[hublist]\nsettings_file=hublist.ini\n')
+        endpoint, token = enable_api(ini, root)
+        hub = Hub(self, '--config', str(ini))
+        guest = self.peer(hub, cert)
+        guest.login(b'WebAdminGuest', 81, welcome=WELCOME)
+        administrator = self.peer(hub, cert)
+        owner = self.peer(hub, cert)
+        for peer, nick, seed, observers in ((administrator, b'AdministratorADC', 13, [guest]),
+                                             (owner, b'OwnerADC', 16, [guest, administrator])):
+            challenge = self.identify(peer, nick, seed)
+            self.assertTrue(challenge.startswith(b'IGPA '))
+            peer.send(b'HPAS ' + response(challenge[5:]))
+            own_info = self.finish(peer)
+            for observer in observers:
+                self.assertEqual(observer.line(), own_info)
+
+        def send(peer, command):
+            peer.send(b'BMSG ' + peer.sid + b' ' + command.encode().replace(b' ', rb'\s'))
+
+        for peer in (guest, administrator):
+            send(peer, '!webadmin set hublist.registration_interval 42')
+            self.assertIn(rb'ISTA 125 WebAdmin\srequires\san\sauthenticated\sOwner', peer.line())
+
+        send(owner, '!webadmin')
+        listed = owner.line()
+        self.assertTrue(listed.startswith(b'IMSG '), listed)
+        keys = {line.split(b'=', 1)[0] for line in listed[5:].split(rb'\n')}
+        self.assertEqual(keys, {b'hub.name', b'hub.description', b'hub.topic', b'hublist.enabled', b'hublist.ping_enabled',
+                                b'hublist.register_on_startup', b'hublist.registration_interval', b'hublist.address',
+                                b'hublist.website', b'hublist.network', b'hublist.owner', b'hublist.targets', b'hublist.published'})
+
+        path = '/api/v1/hublist'
+        self.assertEqual(fetch_status(endpoint, token, path)['registration_interval'], 21600)
+        for command, expected in (
+            ('set hublist.registration_interval 31536001', rb'IMSG Invalid\sWebAdmin\svalue'),
+            ('set hublist.registration_interval 3600', rb'IMSG Saved\shublist.registration_interval'),
+            ('get hublist.registration_interval', b'IMSG hublist.registration_interval=3600'),
+            ('set hublist.published website network', rb'IMSG Saved\shublist.published'),
+            ('set hublist.published', rb'IMSG Saved\shublist.published'),
+        ):
+            send(owner, '!webadmin ' + command)
+            self.assertEqual(owner.line(), expected)
+        saved = fetch_status(endpoint, token, path)
+        self.assertEqual(saved['registration_interval'], 3600)
+        self.assertEqual(saved['published'], [])
+        self.assertFalse(saved['enabled'])
+
+        chat = b'BMSG ' + owner.sid + b' !webadministrator'
+        owner.send(chat)
+        for peer in (guest, administrator, owner):
+            self.assertEqual(peer.line(), chat)
+
+        send(owner, '!webadmin set hub.name Polska Północ')
+        profile_update = ' NIPolska\\sPółnoc '.encode()
+        replies = [owner.line(), owner.line()]
+        self.assertIn(rb'IMSG Saved\shub.name', replies)
+        self.assertTrue(any(line.startswith(b'IINF ') and profile_update in line for line in replies), replies)
+        for peer in (guest, administrator):
+            self.assertIn(profile_update, peer.line())
+        hub.stop()
+
+        restarted = Hub(self, '--config', str(ini))
+        self.assertEqual(fetch_status(endpoint, token, path)['registration_interval'], 3600)
+        self.assertEqual(fetch_status(endpoint, token, '/api/v1/hub/profile'),
+                         {'name': 'Polska Północ', 'description': 'Direct Connect Polska', 'topic': '', 'editable': True})
+        restarted.stop()
+
     def test_live_mute_public_private_scope_and_restore(self):
         for secure in (False, True):
             with self.subTest(secure=secure):

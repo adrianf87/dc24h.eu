@@ -1,6 +1,8 @@
 #include <openssl/rand.h>
 #include "dc24h/adcs/tls.hpp"
 #include "dc24h/api/accounts.hpp"
+#include "dc24h/api/webadmin.hpp"
+#include "dc24h/admin/live_webadmin.hpp"
 #include "dc24h/accounts/adc_authentication.hpp"
 #include "dc24h/configuration/configuration.hpp"
 #include "dc24h/core/server.hpp"
@@ -185,6 +187,9 @@ int main(int argc, char* argv[]) {
             auto initial_bans=parsed.settings.network.bans;
             auto moderation=database?std::make_shared<dc24h::admin::LiveModeration>():nullptr;
             parsed.settings.network.moderation=moderation;
+            const auto webadmin = database && parsed.settings.authentication.enabled
+                ? std::make_shared<dc24h::admin::LiveWebAdmin>() : nullptr;
+            parsed.settings.network.webadmin = webadmin;
             dc24h::network::TcpServer network(logger, std::move(parsed.settings.network));
             std::unique_ptr<dc24h::hublist::Registrar> registrar;
             if (hublist->editable() || hublist->get()->registers()) {
@@ -365,6 +370,21 @@ int main(int argc, char* argv[]) {
                     }
                 });
             }
+            std::jthread webadmin_thread;
+            if (webadmin) {
+                dc24h::api::Options account_api;
+                const char* socket = std::getenv("DC24H_WEBADMIN_AUTH_SOCKET");
+                const char* token_file = std::getenv("DC24H_WEBADMIN_AUTH_TOKEN_FILE");
+                if (socket && token_file) {
+                    account_api.enabled = true;
+                    account_api.socket_path = socket;
+                    account_api.token_file = token_file;
+                }
+                webadmin_thread = std::jthread([&, account_api = std::move(account_api)](std::stop_token stop) {
+                    dc24h::api::serve_webadmin_commands(stop, *webadmin, *hub_profile, *hublist,
+                        parsed.settings.database, account_api);
+                });
+            }
             std::jthread signal_thread([&](std::stop_token stop) {
                 try {
                     if (const auto signal = signals.wait(stop)) {
@@ -380,6 +400,8 @@ int main(int argc, char* argv[]) {
             });
 
             server.run();
+            webadmin_thread.request_stop();
+            if (webadmin_thread.joinable()) { webadmin_thread.join(); }
             moderation_thread.request_stop();
             if(moderation_thread.joinable()){moderation_thread.join();}
             ban_thread.request_stop();

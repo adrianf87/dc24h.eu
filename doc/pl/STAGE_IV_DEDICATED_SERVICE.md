@@ -2,8 +2,27 @@
 
 Build 27 łączy hub, API kont, most i WebAdmin w `dc24h.eu.service`.
 Użyj wspólnego instalatora i sprawdź start poleceniem `systemctl status dc24h.eu.service`.
-Poniższa procedura dotyczy osobnych jednostek dostarczanych do builda 26.
 [Instalacja](INSTALLATION.md) · [Aktualizacja](SERVER_UPGRADE.md)
+
+## Zmiana ustawień WebAdmin z huba
+
+Od builda 31 zaloguj się do huba jako Owner i wpisz `!webadmin` na głównym czacie, aby zobaczyć ustawienia dostępne do edycji w tej instalacji. Odpowiedź trafia tylko do Twojej sesji. Użyj `!webadmin get <klucz>`, aby odczytać jedną wartość, i `!webadmin set <klucz> <wartość>`, aby ją zapisać.
+
+| Ustawienie | Wartość |
+| --- | --- |
+| `hub.name`, `hub.description`, `hub.topic` | Tekst. `!webadmin set hub.topic` czyści temat. |
+| `hublist.enabled`, `hublist.ping_enabled`, `hublist.register_on_startup` | `on` lub `off` |
+| `hublist.registration_interval` | Sekundy. `!webadmin set hublist.registration_interval 3600` ustawia jedną godzinę. `0` wyłącza rejestrację okresową. |
+| `hublist.address`, `hublist.website`, `hublist.network`, `hublist.owner` | Publiczne dane huba wysyłane do katalogów |
+| `hublist.targets`, `hublist.published` | Adresy katalogów lub nazwy publikowanych pól rozdzielone spacjami. Pomiń wartość, aby wyczyścić listę. |
+| `certificates.hub`, `certificates.webadmin` | `custom` dla przygotowanych plików lub `letsencrypt /etc/letsencrypt/live/<nazwa>` |
+| `tls.renewal` | `on` lub `off`. Wyślij polecenie w ciągu pięciu minut od zalogowania do huba. |
+
+API huba i polecenie korzystają z tych samych zapisanych ustawień profilu i hublisty. Do wyboru certyfikatów i zmiany odnawiania TLS polecenie używa prywatnego API usługi kont. Zmiana źródła certyfikatu ADCS zaczyna działać po restarcie `dc24h.eu.service`, a zmiana źródła certyfikatu HTTPS WebAdmin po przeładowaniu Apache.
+
+## Starsza instalacja z osobnymi usługami
+
+Poniższa procedura dotyczy osobnych jednostek dostarczanych do builda 26.
 
 Na hoście z jednostkami Twilight lub instalacją o nowych nazwach najpierw wykonaj [procedurę migracji i wycofania](REBRAND_MIGRATION.md).
 

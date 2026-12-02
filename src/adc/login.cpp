@@ -73,6 +73,15 @@ struct LoginHub::Peer {
     PresenceGuard presence{};
 };
 namespace {
+constexpr std::string_view webadmin_prefix = "!webadmin";
+bool webadmin_command(const Message& message) noexcept {
+    if (message.kind != Command::msg || message.type != MessageType::broadcast || message.parameters.empty()) {
+        return false;
+    }
+    const std::string_view text = message.parameters[0];
+    return text.starts_with(webadmin_prefix) &&
+        (text.size() == webadmin_prefix.size() || text[webadmin_prefix.size()] == ' ');
+}
 bool kick_command(const Message& message) noexcept {
     if(message.kind!=Command::msg||message.type!=MessageType::broadcast||message.parameters.empty()){return false;}
     const std::string_view text=message.parameters[0];return text=="+kick"||text.starts_with("+kick ");
@@ -422,7 +431,8 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
     if (peer.lifecycle.closing() || peer.lifecycle.immediate()) { return; }
     search::Attempt search_attempt(message.kind==Command::sch || message.kind==Command::res ? &search_statistics_ : nullptr,
         message.kind==Command::res ? search::Kind::result : search::Kind::query);
-    chat::Attempt attempt(!kick_command(message) && !mute_command(message) && !ban_command(message) && message.kind == Command::msg &&
+    chat::Attempt attempt(!kick_command(message) && !mute_command(message) && !ban_command(message) &&
+        !webadmin_command(message) && message.kind == Command::msg &&
         (message.type == MessageType::broadcast || message.type == MessageType::direct || message.type == MessageType::echo)
         ? &chat_statistics_ : nullptr);
     if (peer.lifecycle.phase() == users::Phase::accepted) {
@@ -580,7 +590,8 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
                 return;
             }
         }
-        if(route_kick(id,message,chat_now)||route_mute(id,message,chat_now)||route_ban(id,message,chat_now)){return;}
+        if (route_webadmin(id, message, chat_now) || route_kick(id,message,chat_now) ||
+            route_mute(id,message,chat_now) || route_ban(id,message,chat_now)) { return; }
         route_chat(id,message,attempt);
     } else if (message.kind == Command::sch) {
         receive_search(id, message, chat_now, search_attempt);
@@ -1141,6 +1152,46 @@ bool LoginHub::route_mute(Id id,const Message& message,users::TimePoint now) {
     }catch(const std::bad_alloc&){(void)sessions_.force_close(sender.lifecycle.id(),users::CloseCause::internal_error,now);}
     return true;
 }
+bool LoginHub::route_webadmin(Id id, const Message& message, users::TimePoint now) {
+    if (!webadmin_command(message)) { return false; }
+    auto& sender = *peers_.at(id);
+    try {
+        const auto notify = [&](std::string_view code, std::string_view description) {
+            (void)enqueue(sender, make_status(*StatusCode::parse(code), description, "BMSG"));
+        };
+        const auto actor = authenticated_session(id);
+        if (!actor || actor->role != accounts::Role::owner) {
+            notify("125", "WebAdmin requires an authenticated Owner");
+            return true;
+        }
+        auto input = std::string_view(message.parameters.front()).substr(webadmin_prefix.size());
+        if (input.starts_with(' ')) { input.remove_prefix(1); }
+        if (message.parameters.size() != 1 || input.size() > hublist::max_target_bytes + 64 ||
+            input.find('\n') != std::string_view::npos) {
+            notify("100", admin::webadmin_usage);
+        } else if (!limits_.webadmin) {
+            notify("100", "WebAdmin settings unavailable");
+        } else if (!limits_.webadmin->submit(std::make_shared<admin::WebAdminJob>(*actor, input))) {
+            notify("100", "WebAdmin is processing another request");
+        }
+    } catch (const std::bad_alloc&) {
+        (void)sessions_.force_close(sender.lifecycle.id(), users::CloseCause::internal_error, now);
+    }
+    return true;
+}
+
+void LoginHub::poll_webadmin() {
+    if (!limits_.webadmin) { return; }
+    const auto job = limits_.webadmin->take_reply();
+    if (!job || authenticated_session(job->actor.session_id.value()) != job->actor) { return; }
+    const auto reply = job->error.empty() ? std::string_view(job->reply) : job->error;
+    try {
+        (void)send_hub_message(reply, job->actor.session_id);
+    } catch (const std::bad_alloc&) {
+        (void)sessions_.force_close(job->actor.session_id, users::CloseCause::internal_error, users::Clock::now());
+    }
+}
+
 void LoginHub::route_chat(Id id, const Message& message, chat::Attempt& attempt) {
     auto& sender=*peers_.at(id);
     try {

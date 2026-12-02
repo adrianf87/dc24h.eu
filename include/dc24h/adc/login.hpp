@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dc24h/hublist/settings.hpp"
+#include "dc24h/admin/live_webadmin.hpp"
 
 #include "dc24h/adc/inf.hpp"
 #include "dc24h/admin/kick.hpp"
@@ -53,6 +54,7 @@ struct LoginLimits {
     std::shared_ptr<const bans::Directory> bans{};
     std::shared_ptr<admin::LiveModeration> moderation{};
     std::shared_ptr<const hublist::Settings> hublist{};
+    std::shared_ptr<admin::LiveWebAdmin> webadmin{};
 };
 enum class CloseReason { login_timeout, idle_timeout, partial_frame_timeout, security_quota, negotiation_limit, identity_limit };
 
@@ -106,6 +108,7 @@ public:
     [[nodiscard]] admin::KickStatistics kick_statistics() const noexcept { return kick_statistics_; }
     // Owner-thread only: publish a complete immutable policy and close matching lifetimes.
     void poll_moderation();
+    void poll_webadmin();
     std::size_t replace_bans(std::shared_ptr<const bans::Directory> policy);
     [[nodiscard]] chat::Statistics chat_statistics() const noexcept { return chat_statistics_; }
     [[nodiscard]] transfers::Statistics transfer_statistics() const noexcept { return transfer_statistics_; }
@@ -171,6 +174,7 @@ private:
     admin::KickError kick_impl(std::optional<Id> actor,std::optional<admin::VerifiedKickActor> verified,
         Id target,std::string_view reason,users::TimePoint now);
     bool route_kick(Id id,const Message& message,users::TimePoint now);
+    bool route_webadmin(Id id, const Message& message, users::TimePoint now);
     void route_chat(Id id, const Message& message, chat::Attempt& attempt);
     void relay(Id except, const Message& message);
     void announce_departure(const Departure& departure);

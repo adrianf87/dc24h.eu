@@ -17,11 +17,11 @@ def enable_api(ini, directory):
     return endpoint, token
 
 
-def fetch_status(endpoint, token):
+def fetch_status(endpoint, token, target='/api/v1/status'):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
         peer.settimeout(3)
         peer.connect(str(endpoint))
-        peer.sendall(('GET /api/v1/status HTTP/1.1\r\nHost: local\r\nAuthorization: Bearer ' + token + '\r\n\r\n').encode())
+        peer.sendall((f'GET {target} HTTP/1.1\r\nHost: local\r\nAuthorization: Bearer {token}\r\n\r\n').encode())
         response = bytearray()
         while True:
             chunk = peer.recv(4096)

@@ -2,7 +2,9 @@
 
 #include "dc24h/hub/profile.hpp"
 
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 
 namespace dc24h::configuration {
@@ -16,9 +18,11 @@ public:
     [[nodiscard]] bool editable() const noexcept { return !filename_.empty(); }
     [[nodiscard]] bool profile_editable() const noexcept { return full_profile_; }
     void update(hub::Profile profile);
+    void edit(const std::function<void(hub::Profile&)>& change);
 private:
     std::string filename_;
     bool full_profile_{};
+    std::mutex write_mutex_;
     std::shared_ptr<const hub::Profile> current_;
 };
 }

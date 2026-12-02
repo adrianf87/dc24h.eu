@@ -3,7 +3,9 @@
 #include "dc24h/core/termination_signals.hpp"
 #include "dc24h/logging/logger.hpp"
 #include "dc24h/version.hpp"
+#include <charconv>
 #include <csignal>
+#include <cstdlib>
 #include <iostream>
 #include <memory>
 #include <stop_token>
@@ -19,6 +21,13 @@ int main(int argc,char* argv[]) {
         auto settings=dc24h::configuration::parse_arguments(3,argv).settings;
         if(!settings.database.enabled||!settings.api.enabled||settings.authentication.enabled){
             throw std::runtime_error("Account maintenance requires database/API enabled and ADC authentication disabled");
+        }
+        if (const char* pid = std::getenv("DC24H_WEBADMIN_HUB_PID"); stage4 && pid) {
+            const std::string_view value(pid);
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), settings.api.webadmin_hub_pid);
+            if (error != std::errc{} || end != value.data() + value.size() || settings.api.webadmin_hub_pid < 2) {
+                throw std::runtime_error("Invalid supervised hub process ID");
+            }
         }
         // Validate storage/credentials before binding the administrative socket.
         { dc24h::database::Connection check(settings.database);const auto status=dc24h::database::inspect_migrations(check);

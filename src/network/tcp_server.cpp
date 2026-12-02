@@ -425,6 +425,7 @@ void TcpServer::run() {
     if (active_profile) { login_limits.hub_profile = *active_profile; }
     auto active_hublist = options_.current_hublist ? options_.current_hublist() : nullptr;
     login_limits.hublist = active_hublist;
+    login_limits.webadmin = options_.webadmin;
     adc::LoginHub login(login_limits);
     auto next_hublist_sample = Clock::time_point{};
     auto publish_users = [&]() noexcept {
@@ -584,6 +585,7 @@ void TcpServer::run() {
             }
         }
         login.poll_moderation();
+        login.poll_webadmin();
         std::shared_ptr<KickJob> job;
         {
             std::lock_guard lock(kick_mu_);

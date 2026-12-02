@@ -27,6 +27,8 @@ struct Options {
     std::string token_file;
     unsigned int max_connections{16};
     unsigned int request_timeout{2};
+    // Set only by the Stage IV account service from its supervisor.
+    int webadmin_hub_pid{};
 };
 void validate(const Options& options);
 

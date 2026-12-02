@@ -30,6 +30,7 @@
 #include <vector>
 
 namespace dc24h::logging { class Logger; }
+namespace dc24h::admin { class LiveWebAdmin; }
 namespace dc24h::adc { class AuthenticationSource; }
 namespace dc24h::adcs { class Context; }
 
@@ -80,6 +81,7 @@ struct Options {
     std::shared_ptr<admin::LiveModeration> moderation{};
     std::function<std::shared_ptr<const hub::Profile>()> current_hub_profile;
     std::function<std::shared_ptr<const hublist::Settings>()> current_hublist;
+    std::shared_ptr<admin::LiveWebAdmin> webadmin;
 };
 
 struct Statistics {
