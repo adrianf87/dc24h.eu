@@ -130,3 +130,8 @@ For ADCS, configure certificate and key paths readable by the service user. The 
 For explicit file settings, copy the [example](../../config/dc24h.ini.example), adjust paths and run `./build/dc24h --config config/dc24h.ini --check-config` before normal startup with the same `--config`. Local INI files are ignored by Git.
 
 For the installed static HTTPS template, certificate paths, local access policy and explicit Apache activation, see [APACHE2_HTTPS.md](APACHE2_HTTPS.md). The reverse-proxy example is installed beside it; see [APACHE2_PROXY.md](APACHE2_PROXY.md). Both are always installed under `etc/dc24h`; no certificate, site or service is activated by CMake.
+
+
+### SMTP sender and browser upgrades
+
+The Owner mailbox receives login codes; it is not the default SMTP sender. A blank sender defaults to the SMTP login if it is an email address. For a non-email login, specify a provider-authorized sender explicitly. The installer sends a test message to the sender before activating new or replaced SMTP settings; submission failure aborts deployment. Account-preserving upgrades can retain SMTP or replace and test it without changing the Owner password or mailbox. Older selected releases may not support replacement. WebAdmin reports sanitized mailer process status in `journalctl -u dc24h.eu.service`, without credentials or raw SMTP replies.

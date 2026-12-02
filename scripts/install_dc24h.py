@@ -586,6 +586,8 @@ def bootstrap(record, web, database, hub_user, root_user, db_host, db_port, db_s
             HUB_OWNER_SHARED="true" if webadmin_owner == hub_owner else "false",
             KEEP_OWNERS="true" if keep_owners else "false",
         )
+    if existing_database_account and keep_owners and smtp:
+        fields["SMTP_REPLACE"] = "true"
     run("/usr/local/sbin/dc24h-stage4-init", "--stdin",
         input="".join(f"{field}={value}\n" for field, value in fields.items()).encode("utf-8"))
 

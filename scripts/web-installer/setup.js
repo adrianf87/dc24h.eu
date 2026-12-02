@@ -23,7 +23,8 @@ function update() {
   show("web-domain", changed);
   show("hub-domain", field("domain_mode").value === "split");
   show("accounts", Boolean(action) && fresh);
-  show("smtp", Boolean(action) && fresh);
+  show("smtp-options", upgrade && !fresh);
+  show("smtp", Boolean(action) && (fresh || field("smtp_mode").value === "replace"));
   show("confirmation", Boolean(action));
   document.querySelector("#database-title").textContent = upgrade && same ? "Obecna baza danych" : "Docelowa baza danych";
   submit.textContent = upgrade ? "Aktualizuj" : "Zainstaluj";

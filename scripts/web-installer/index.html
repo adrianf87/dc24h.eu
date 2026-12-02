@@ -92,8 +92,18 @@
       <p>CID zostanie pobrany i zweryfikowany automatycznie podczas logowania klienta ADCS. Nie zapisujemy powiązania CID z kontem w bazie. Najpierw potwierdź kod e-mail w WebAdmin, następnie zrestartuj hub i połącz się z nim wybranym loginem i hasłem przez ADCS.</p>
     </fieldset>
 
+    <fieldset id="smtp-options" hidden disabled>
+      <legend>Konfiguracja poczty podczas aktualizacji</legend>
+      <label>SMTP
+        <select name="smtp_mode">
+          <option value="keep">Zachowaj dotychczasową konfigurację</option>
+          <option value="replace">Zmień i przetestuj konfigurację SMTP</option>
+        </select>
+      </label>
+    </fieldset>
     <fieldset id="smtp" hidden disabled>
       <legend>Poczta dla kodów logowania</legend>
+      <p>Adres Ownera jest odbiorcą kodów, nie nadawcą. Domyślny nadawca to login SMTP, jeżeli jest adresem e-mail. Inny nadawca musi być autoryzowany przez dostawcę poczty. Instalator wysyła test do nadawcy.</p>
       <div class="grid">
         <label>Serwer SMTP <input name="smtp_host" required></label>
         <label>Port SMTP <input name="smtp_port" value="465" inputmode="numeric" required></label>

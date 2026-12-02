@@ -130,3 +130,8 @@ ADCS wymaga certyfikatu i klucza z prawami odczytu dla konta usługi. Hub może 
 Aby użyć pliku, skopiuj [przykład](../../config/dc24h.ini.example), dostosuj ścieżki i wykonaj `./build/dc24h --config config/dc24h.ini --check-config`, a następnie uruchom z tym samym `--config`. Lokalne INI są ignorowane przez Git.
 
 Instalowany szablon HTTPS, ścieżki certyfikatów, dostęp lokalny i jawna aktywacja Apache: [APACHE2_HTTPS.md](APACHE2_HTTPS.md). Przykład odwrotnego proxy jest instalowany obok niego: [APACHE2_PROXY.md](APACHE2_PROXY.md). Oba zawsze trafiają do `etc/dc24h`; CMake nie aktywuje certyfikatu, witryny ani usługi.
+
+
+### Nadawca SMTP i aktualizacje WWW
+
+Adres e-mail Ownera służy wyłącznie do odbioru kodów. Jeżeli pole nadawcy jest puste, instalator WWW używa loginu SMTP (musi być adresem e-mail). Dla loginu niebędącego adresem e-mail podaj osobny, autoryzowany adres nadawcy. Instalator wysyła wiadomość testową do nadawcy przed aktywacją nowej lub zmienionej konfiguracji; odrzucenie SMTP przerywa operację. Podczas aktualizacji zachowującej konta wybierz zachowanie SMTP albo zmianę i test konfiguracji, bez zmiany hasła i e-maila Ownera. Starsze wersje mogą nie obsługiwać tej opcji. Błędy wysyłki WebAdmina są raportowane w `journalctl -u dc24h.eu.service` jako bezpieczny status procesu (bez hasła i treści odpowiedzi SMTP).

@@ -38,7 +38,10 @@ export function createMsmtpSender(binary = "/usr/bin/msmtp", sender = "admin@dc2
   if (binary !== "/usr/bin/msmtp" || !isSafeMailbox(sender)) throw Error("Invalid msmtp settings");
   return (recipient: string, code: string): Promise<boolean> => {
     if (!isSafeMailbox(recipient) || !/^[0-9]{8}$/.test(code) ||
-        !dedicatedMsmtpConfigReady()) return Promise.resolve(false);
+        !dedicatedMsmtpConfigReady()) {
+      process.stderr.write("[stage4] SMTP refused: invalid input or private configuration\n");
+      return Promise.resolve(false);
+    }
     return new Promise(resolve => {
       let finished = false, timedOut = false;
       const complete = (ok: boolean) => {
@@ -50,9 +53,20 @@ export function createMsmtpSender(binary = "/usr/bin/msmtp", sender = "admin@dc2
         env: { HOME: mailDirectory, PATH: "/usr/bin:/bin", LANG: "C.UTF-8" },
       });
       const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, 10_000);
-      child.once("error", () => complete(false));
-      child.once("close", exitCode => complete(!timedOut && exitCode === 0));
-      child.stdin.on("error", () => complete(false));
+      child.once("error", () => {
+        if (!finished) process.stderr.write("[stage4] SMTP subprocess could not start\n");
+        complete(false);
+      });
+      child.once("close", exitCode => {
+        if (!finished && (timedOut || exitCode !== 0))
+          process.stderr.write(timedOut ? "[stage4] SMTP submission timed out\n" :
+            "[stage4] SMTP submission failed (exit=" + (exitCode ?? "signal") + ")\n");
+        complete(!timedOut && exitCode === 0);
+      });
+      child.stdin.on("error", () => {
+        if (!finished) process.stderr.write("[stage4] SMTP message input failed\n");
+        complete(false);
+      });
       child.stdin.end(createLoginMessage(recipient, code, sender));
     });
   };

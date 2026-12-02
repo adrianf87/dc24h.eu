@@ -23,7 +23,7 @@ const variable = [
 const installerFields = ["WEBADMIN_BIND_IPV4", "MARIADB_HUB_USERNAME", "MARIADB_HUB_PASSWORD",
   "MARIADB_HUB_UPDATE_PASSWORD", "INSTALLATION_ID",
   "HUB_OWNER_USERNAME", "HUB_OWNER_PASSWORD", "OWNER_ADC_CID", "MARIADB_EXISTING_USER",
-  "HUB_OWNER_SHARED", "KEEP_OWNERS"] as const;
+  "HUB_OWNER_SHARED", "KEEP_OWNERS", "SMTP_REPLACE"] as const;
 type Key = keyof typeof fixed | typeof variable[number] | typeof installerFields[number];
 const keys = new Set<string>([...Object.keys(fixed), ...variable]);
 const installerKeys = new Set<string>([...keys, ...installerFields]);
@@ -89,6 +89,9 @@ export function loadBootstrap(path: string | undefined) {
     requireField(key as Key, values[key as Key] === expected);
   const externalDatabase = values.MARIADB_EXISTING_USER === "true";
   const keepOwners = values.KEEP_OWNERS === "true";
+  const replaceSmtp = values.SMTP_REPLACE === "true";
+  if (values.SMTP_REPLACE !== undefined && (!externalDatabase || !keepOwners || !replaceSmtp))
+    throw Error("Invalid bootstrap field SMTP_REPLACE");
   // The web installer provisions a shared Owner when setting up an empty database.
   const sharedOwner = externalDatabase && !keepOwners;
   for (const flag of ["MARIADB_EXISTING_USER", "HUB_OWNER_SHARED", "KEEP_OWNERS"] as const) {
@@ -172,7 +175,7 @@ export function loadBootstrap(path: string | undefined) {
     const cid = values.OWNER_ADC_CID ?? "";
     if (cid && !/^[A-Z2-7]{38}[AIQY]$/.test(cid)) throw Error("Invalid bootstrap field OWNER_ADC_CID");
   }
-  if (!keepOwners) {
+  if (!keepOwners || replaceSmtp) {
     requireField("SMTP_FROM", externalDatabase ? isSafeMailbox(values.SMTP_FROM) : values.SMTP_FROM === "admin@dc24h.eu");
     requireField("SMTP_HOST", /^[a-zA-Z0-9](?:[a-zA-Z0-9.-]{0,251}[a-zA-Z0-9])?$/.test(values.SMTP_HOST ?? ""));
     requireField("SMTP_PORT", /^[1-9]\d{0,4}$/.test(values.SMTP_PORT ?? "") && Number(values.SMTP_PORT) <= 65535);
@@ -184,7 +187,7 @@ export function loadBootstrap(path: string | undefined) {
     values.MARIADB_APP_PASSWORD, externalDatabase ? "" : values.MARIADB_HUB_PASSWORD].filter(Boolean);
   if (new Set(passwords).size !== passwords.length) throw Error("Use distinct Stage IV credentials");
   if (!checkStage4ApacheSite(publicOrigin, undefined, bindAddress)) throw Error("Stage IV Apache site is missing");
-  return Object.assign(values, { publicOrigin, fromInstaller, externalDatabase, allowHttp, sharedOwner, keepOwners });
+  return Object.assign(values, { publicOrigin, fromInstaller, externalDatabase, allowHttp, sharedOwner, keepOwners, replaceSmtp });
 }
 
 export function msmtpConfig(values: ReturnType<typeof loadBootstrap>) {
