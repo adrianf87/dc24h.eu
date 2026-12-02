@@ -242,7 +242,7 @@ class Host:
             raise Refused("http01_unavailable") from None
 
     def check_hub(self, config):
-        unit = self.show(HUB, "ActiveState", "CanReload", "ExecReload")
+        unit = self.show(HUB, "ActiveState", "CanReload", "ExecReload", "Environment")
         expected = (f"argv[]=/usr/bin/setpriv --reuid={HUB_USER} --regid={HUB_USER} --clear-groups "
                     "--no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all -- "
                     f"/usr/bin/python3 -I {BRIDGE} tls-reload ;")
@@ -250,10 +250,14 @@ class Host:
         if (unit.get("ActiveState") != "active" or unit.get("CanReload") != "yes" or
                 script.count("argv[]=") != 1 or expected not in script or "ignore_errors=yes" in script):
             raise Refused("hub_reload_unavailable")
+        probe_env = {"DC24H_TLS_RELOAD_HOSTNAME": config.hostname}
+        home = re.search(r"(?:^| )DC24H_HUB_HOME=(/[a-zA-Z0-9._/-]+)(?= |$)", unit.get("Environment", ""))
+        if home:
+            probe_env["DC24H_HUB_HOME"] = home[1]
         try:
             command(["/usr/bin/setpriv", "--no-new-privs", "--reuid", HUB_USER, "--regid", HUB_USER,
                      "--clear-groups", "/usr/bin/python3", "-I", BRIDGE, "tls-probe"],
-                    extra_env={"DC24H_TLS_RELOAD_HOSTNAME": config.hostname}, timeout=3)
+                    extra_env=probe_env, timeout=3)
         except (OSError, subprocess.SubprocessError):
             raise Refused("hub_reload_unavailable") from None
 

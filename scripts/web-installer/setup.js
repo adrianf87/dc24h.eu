@@ -22,6 +22,7 @@ function update() {
   show("domains", Boolean(action));
   show("web-domain", changed);
   show("hub-domain", field("domain_mode").value === "split");
+  show("hub-home", action === "new");
   show("accounts", Boolean(action) && fresh);
   show("smtp-options", upgrade && !fresh);
   show("smtp", Boolean(action) && (fresh || field("smtp_mode").value === "replace"));
@@ -32,6 +33,9 @@ function update() {
     const webDomain = upgrade ? options.previous_web_domain : options.web_domain;
     const hubDomain = upgrade ? options.hub_domain : options.web_domain;
     document.querySelector("#default-domains").textContent = "WebAdmin " + webDomain + " · Hub " + hubDomain;
+    const newHubDomain = field("domain_mode").value === "split"
+      ? field("hub_domain").value : changed ? field("web_domain").value : hubDomain;
+    field("hub_home").placeholder = options.hub_home_base + "/" + (newHubDomain.trim().toLowerCase() || hubDomain);
   }
 }
 

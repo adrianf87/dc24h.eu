@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+from dc24h_home import HOME_BASE, install_paths, valid_hub_home
 from dc24h_service import MANAGED_UNITS, SPLIT_UNITS, UNIT, units_for_release
 
 
@@ -33,8 +34,6 @@ COMMAND_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
 CONFIG = Path("/etc/dc24h")
 BACKUP_DIR = Path("/var/backups/dc24h")
 INSTALL_RECORD = CONFIG / "installer.json"
-HUB_CONFIG = Path("/etc/dc24h-stage3")
-HUB_STATE = Path("/var/lib/dc24h-stage3")
 SYSTEMD_DIR = Path("/etc/systemd/system")
 HUB_UNIT = SYSTEMD_DIR / UNIT
 APACHE_SITE = Path("/etc/apache2/sites-available/dc24h-stage4-webadmin.conf")
@@ -118,7 +117,7 @@ CONFIG_KEYS = {
     "WEBADMIN_DOMAIN", "WEBADMIN_PUBLIC_IPV4", "WEBADMIN_BIND_IPV4", "WEBADMIN_PORT",
     "WEBADMIN_TLS_FULLCHAIN", "WEBADMIN_TLS_PRIVATE_KEY",
     "HUB_REUSE_WEBADMIN", "HUB_DOMAIN", "HUB_PUBLIC_IPV4", "HUB_BIND_IPV4", "HUB_PORT", "HUB_ADC_PORT",
-    "HUB_BIND_IPV6", "HUB_TLS_FULLCHAIN", "HUB_TLS_PRIVATE_KEY",
+    "HUB_BIND_IPV6", "HUB_TLS_FULLCHAIN", "HUB_TLS_PRIVATE_KEY", "HUB_HOME",
     "MARIADB_HOST", "MARIADB_PORT", "MARIADB_SOCKET", "MARIADB_DATABASE",
     "MARIADB_RESET_EXISTING", "MARIADB_IMPORT_EXISTING_USERS",
     "MARIADB_HUB_USER", "MARIADB_HUB_PASSWORD", "MARIADB_ROOT_USER", "MARIADB_ROOT_PASSWORD",
@@ -480,12 +479,13 @@ def reset_aborted_installation():
                          capture_output=True, text=True).stdout.splitlines()
         if "ActiveState=inactive" not in properties or "DropInPaths=" not in properties:
             raise InstallationError(f"Cannot reset while {unit} is active or has drop-ins. Stop it first.")
+    if os.path.lexists(CONFIG):
+        directory(CONFIG, 0o700)
+    saved = read_owned(INSTALL_RECORD)
+    paths = install_paths(json.loads(saved)["plan"].get("hub_home") if saved else None)
+    paths.check_home()
     targets = (
-        CONFIG,
-        HUB_CONFIG,
-        HUB_STATE,
-        Path("/var/lib/dc24h-stage4"),
-        Path("/var/lib/dc24h-stage4-auth"),
+        CONFIG, *(paths.managed_trees or (paths.hub, paths.hub_state, paths.web_mail, paths.web_auth)),
         Path("/opt/dc24h"),
         Path("/opt/dc24h-stage3"),
         Path("/usr/local/share/dc24h/stage4"),
@@ -509,6 +509,8 @@ def reset_aborted_installation():
 
 
 def installation_record(plan, reset_install=False, *, persist=True):
+    paths = install_paths(plan.get("hub_home"))
+    paths.check_home()
     if reset_install:
         reset_aborted_installation()
     if persist or os.path.lexists(CONFIG):
@@ -527,9 +529,10 @@ def installation_record(plan, reset_install=False, *, persist=True):
             )
         record["plan"] = plan
     else:
+        legacy = install_paths()
         if (CONFIG.exists() and any(CONFIG.iterdir())) or any(os.path.lexists(path) for path in (
-            APACHE_SITE, Path("/opt/dc24h"), Path("/opt/dc24h-stage3"), HUB_CONFIG, HUB_STATE,
-            Path("/var/lib/dc24h-stage4"), Path("/var/lib/dc24h-stage4-auth"),
+            APACHE_SITE, Path("/opt/dc24h"), Path("/opt/dc24h-stage3"), legacy.hub, legacy.hub_state,
+            legacy.web_mail, legacy.web_auth, *paths.managed_trees,
             Path("/usr/local/share/dc24h/stage4"), Path("/usr/local/sbin/dc24h-stage4-init"),
         )):
             raise InstallationError(
@@ -588,6 +591,8 @@ def bootstrap(record, web, database, hub_user, root_user, db_host, db_port, db_s
         )
     if existing_database_account and keep_owners and smtp:
         fields["SMTP_REPLACE"] = "true"
+    if hub_home := record.get("plan", {}).get("hub_home"):
+        fields["HUB_HOME"] = hub_home
     run("/usr/local/sbin/dc24h-stage4-init", "--stdin",
         input="".join(f"{field}={value}\n" for field, value in fields.items()).encode("utf-8"))
 
@@ -665,35 +670,39 @@ def describe_installed_file(component, path_str, source_path, is_secret):
 def record_inventory(record, db_host, db_port, db_socket, database, root_user, root_password, manifest_entries,
                      *, source=None):
     """Persist release/schema versions and every installed/copied file path in MariaDB for future upgrades."""
+    paths = install_paths(record["plan"].get("hub_home"))
     unit = units_for_release(SOURCE if source is None else source)[0]
     extra_entries = [
-        {"component": "config", "installed_path": str(HUB_CONFIG / "dc24h.ini"),
+        {"component": "config", "installed_path": str(paths.hub / "dc24h.ini"),
          "source_path": "generated:dc24h.ini", "is_secret": False},
         {"component": "systemd", "installed_path": str(SYSTEMD_DIR / unit),
          "source_path": f"config/{unit}.example", "is_secret": False},
-        {"component": "config", "installed_path": str(HUB_STATE / "database.password"),
+        {"component": "config", "installed_path": str(paths.hub_state / "database.password"),
          "source_path": "generated:hub-db-password", "is_secret": True},
-        {"component": "config", "installed_path": str(HUB_STATE / "api.token"),
+        {"component": "config", "installed_path": str(paths.hub_state / "api.token"),
          "source_path": "generated:hub-api-token", "is_secret": True},
-        {"component": "config", "installed_path": str(HUB_STATE / "adc.key"),
+        {"component": "config", "installed_path": str(paths.hub_state / "adc.key"),
          "source_path": "generated:hub-adc-key", "is_secret": True},
         {"component": "config", "installed_path": str(INSTALL_RECORD),
          "source_path": "generated:installer.json", "is_secret": True},
-        {"component": "config", "installed_path": str(CONFIG / "stage4-runtime.json"),
+        {"component": "config", "installed_path": str(paths.web_config / "stage4-runtime.json"),
          "source_path": "generated:stage4-runtime.json", "is_secret": True},
-        {"component": "config", "installed_path": str(CONFIG / "stage4-activation.env"),
+        {"component": "config", "installed_path": str(paths.web_config / "stage4-activation.env"),
          "source_path": "generated:stage4-activation.env", "is_secret": False},
-        {"component": "config", "installed_path": str(CONFIG / "stage4-auth-key"),
+        {"component": "config", "installed_path": str(paths.web_config / "stage4-auth-key"),
          "source_path": "generated:stage4-auth-key", "is_secret": True},
-        {"component": "config", "installed_path": "/var/lib/dc24h-stage4/.msmtprc",
+        {"component": "config", "installed_path": str(paths.web_mail / ".msmtprc"),
          "source_path": "generated:msmtprc", "is_secret": True},
-        {"component": "config", "installed_path": "/var/lib/dc24h-stage4-auth/auth-db.password",
+        {"component": "config", "installed_path": str(paths.web_auth / "auth-db.password"),
          "source_path": "generated:stage4-auth-db-password", "is_secret": True},
-        {"component": "config", "installed_path": "/var/lib/dc24h-stage4-auth/api.token",
+        {"component": "config", "installed_path": str(paths.web_auth / "api.token"),
          "source_path": "generated:stage4-auth-api-token", "is_secret": True},
-        {"component": "config", "installed_path": "/var/lib/dc24h-stage4-auth/auth.ini",
+        {"component": "config", "installed_path": str(paths.web_auth / "auth.ini"),
          "source_path": "generated:stage4-auth.ini", "is_secret": False},
     ]
+    if paths.home:
+        extra_entries.append({"component": "config", "installed_path": str(paths.hub / "motd.txt"),
+                              "source_path": "generated:motd", "is_secret": False})
     seen = set()
     files = []
     for entry in (*manifest_entries, *extra_entries):
@@ -855,6 +864,11 @@ def hub_identity():
     return identity.pw_uid, identity.pw_gid
 
 
+def create_hub_user(paths):
+    home = paths.home or paths.hub_state
+    run("systemd-sysusers", "--inline", f'u dc24h-stage3 - "dc24h ADCS hub" {home} /usr/sbin/nologin')
+
+
 def adc_key(record):
     """Stable per-installation key that seals ADC passwords; kept only in the hub-owned key file."""
     return hmac.new(bytes.fromhex(record["hub_token"]), b"dc24h-adc-key-v1:" + record["id"].encode("ascii"),
@@ -863,17 +877,24 @@ def adc_key(record):
 
 def prepare_hub_state(record, hub_password, *, replace=False):
     """Create the hub private state before WebAdmin initialization enrolls the Owner hub credential."""
+    paths = install_paths(record["plan"].get("hub_home"))
+    paths.check_home(create=True)
     uid, gid = hub_identity()
-    directory(HUB_CONFIG, 0o750, gid=gid)
-    directory(HUB_STATE, 0o700, uid, gid)
-    publish(HUB_STATE / "database.password", hub_password.encode("utf-8"), uid=uid, gid=gid, replace=replace)
-    publish(HUB_STATE / "api.token", record["hub_token"].encode("ascii"), uid=uid, gid=gid, replace=replace)
-    publish(HUB_STATE / "adc.key", adc_key(record).encode("ascii"), uid=uid, gid=gid, replace=replace)
+    if paths.home:
+        for path in paths.managed_trees:
+            directory(path, 0o755)
+    else:
+        directory(paths.hub, 0o750, gid=gid)
+    directory(paths.hub_state, 0o700, uid, gid)
+    publish(paths.hub_state / "database.password", hub_password.encode("utf-8"), uid=uid, gid=gid, replace=replace)
+    publish(paths.hub_state / "api.token", record["hub_token"].encode("ascii"), uid=uid, gid=gid, replace=replace)
+    publish(paths.hub_state / "adc.key", adc_key(record).encode("ascii"), uid=uid, gid=gid, replace=replace)
 
 
 def install_hub(hub, database, user, db_host, db_port, db_socket, *,
-                trusted_certificate=True, source=None, replace=False):
+                trusted_certificate=True, source=None, replace=False, hub_home=None):
     uid, gid = hub_identity()
+    paths = install_paths(hub_home)
     source = SOURCE if source is None else source
     unit_file = SYSTEMD_DIR / units_for_release(source)[0]
     tls_directory = "/run/dc24h-stage3-api" if unit_file == HUB_UNIT else f"/run/credentials/{unit_file.name}"
@@ -896,20 +917,25 @@ enabled = on
 {db_location}
 name = {database}
 user = {user}
-password_file = {HUB_STATE}/database.password
+password_file = {paths.hub_state}/database.password
 
 [api]
 enabled = on
 socket = /run/dc24h-stage3-api/hub.sock
-token_file = {HUB_STATE}/api.token
+token_file = {paths.hub_state}/api.token
 
 [authentication]
 enabled = on
-key_file = {HUB_STATE}/adc.key
+key_file = {paths.hub_state}/adc.key
 max_accounts = 1024
 require_tls = on
 """
-    publish(HUB_CONFIG / "dc24h.ini", config.encode(), 0o640, gid=gid, replace=replace)
+    if paths.home:
+        config += "\n[chat]\nmotd_file = motd.txt\n"
+        motd = paths.hub / "motd.txt"
+        if not os.path.lexists(motd):
+            publish(motd, b"", 0o644)
+    publish(paths.hub / "dc24h.ini", config.encode(), 0o640, gid=gid, replace=replace)
     unit = (source / "config" / f"{unit_file.name}.example").read_text(encoding="utf-8")
     needs_bind_capability = any(int(tcp_port) < 1024 for _, tcp_port in hub.listener_ports())
     replacements = {
@@ -917,15 +943,20 @@ require_tls = on
         "@HUB_FULLCHAIN@": hub.fullchain, "@HUB_KEY@": hub.private_key,
         "@HUB_CAPABILITY@": "CAP_NET_BIND_SERVICE" if needs_bind_capability else "",
         "@HUB_BIND_LOW_PORT@": "yes" if needs_bind_capability else "no",
+        "@HUB_HOME@": str(paths.home or ""),
+        "@WEBADMIN_CONFIG@": str(paths.web_config),
+        "@DATA_WRITE_PATHS@": " ".join(map(str, (paths.hub_state, paths.web_auth, paths.web_mail))),
     }
     for field, value in replacements.items():
         unit = unit.replace(field, value)
+    if paths.home and paths.home.is_relative_to("/home"):
+        unit = unit.replace("ProtectHome=true", f"ProtectHome=tmpfs\nBindPaths={paths.home}")
     publish(unit_file, unit.encode(), 0o644, replace=replace)
     help_text = run("systemd-analyze", "--help", capture_output=True, text=True).stdout
     verify_args = ["--recursive-errors=no"] if "--recursive-errors=" in help_text else []
     run("systemd-analyze", *verify_args, "verify", str(unit_file))
     run("runuser", "-u", "dc24h-stage3", "--", "/opt/dc24h/bin/dc24h",
-        "--config", str(HUB_CONFIG / "dc24h.ini"), "--database-status")
+        "--config", str(paths.hub / "dc24h.ini"), "--database-status")
     run("systemctl", "daemon-reload")
 
 
@@ -1064,6 +1095,7 @@ def load_install_settings_from_config(config_path, detected_cpus):
     hub_bind_ipv6 = resolve_bind_ipv6(cfg.get("HUB_BIND_IPV6", "auto"))
     hub = HubEndpoint(hub_domain, hub_pub, hub_bind, hub_port, hub_chain, hub_key, adc_port, hub_bind_ipv6)
     validate_listener_conflicts(web, hub)
+    hub_home = req("HUB_HOME", lambda value: not value or valid_hub_home(value)) or None
 
     db_host = req("MARIADB_HOST", lambda v: re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", v) is not None, "127.0.0.1")
     db_port = req("MARIADB_PORT", port, "3306")
@@ -1129,6 +1161,7 @@ def load_install_settings_from_config(config_path, detected_cpus):
         "jobs": jobs,
         "web": web,
         "hub": hub,
+        "hub_home": hub_home,
         "db_host": db_host,
         "db_port": db_port,
         "local_db": local_db,
@@ -1235,6 +1268,8 @@ def check_installer_config(config_path):
     detected = run("nproc", capture_output=True, text=True).stdout.strip()
     meta = release_metadata()
     settings = load_install_settings_from_config(config_path, detected)
+    if settings["hub_home"]:
+        install_paths(settings["hub_home"]).check_home()
     validate_node_version(settings["node_dir"])
     print(f"Installer configuration valid for {meta['release_name']}.")
     if settings["reset_existing_install"] or settings["reset_existing_db"]:
@@ -1262,6 +1297,7 @@ def install(config_path=None, reset_install=False):
         jobs = settings["jobs"]
         web = settings["web"]
         hub = settings["hub"]
+        hub_home = settings["hub_home"]
         db_host = settings["db_host"]
         db_port = settings["db_port"]
         local_db = settings["local_db"]
@@ -1297,6 +1333,11 @@ def install(config_path=None, reset_install=False):
                        default_adc_port(web.port, adcs.port)).lower()
         hub = HubEndpoint(**asdict(adcs), adc_port=adc_port, bind_ipv6=resolve_bind_ipv6(hub_bind_ipv6))
         validate_listener_conflicts(web, hub)
+        hub_home = ask(
+            f"Hub home directory (Enter for the recorded home or {HOME_BASE / hub.domain})",
+            lambda value: not value or valid_hub_home(value),
+            "",
+        ) or None
         db_host = ask("MariaDB host (127.0.0.1 for local or hostname/IPv4 for existing server)", lambda value:
                       re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", value) is not None, "127.0.0.1")
         db_port = ask("MariaDB TCP port", port, "3306")
@@ -1375,6 +1416,7 @@ def install(config_path=None, reset_install=False):
           + (" (ADC CID enrolled)" if hub_owner_cid else " (no hub CID enrolled yet)"))
     if hub.adc_port != "none":
         print(f"ADC hub adc://{hub.domain}:{hub.adc_port} ({hub_bind_summary}), guest access")
+    print(f"Hub home directory: {hub_home or f'recorded location or {HOME_BASE / hub.domain}'}")
     db_target = f"socket {db_socket}" if db_socket else f"{db_host}:{db_port}"
     print(f"Hub database {database} ({db_target}), login {hub_user}, build jobs {jobs}.")
     print(f"SMTP {smtp['SMTP_HOST']}:{smtp['SMTP_PORT']} ({smtp_mode})"
@@ -1391,6 +1433,15 @@ def install(config_path=None, reset_install=False):
     with open("/run/dc24h-install.lock", "a", opener=lambda path, flags:
               os.open(path, flags | os.O_NOFOLLOW, 0o600)) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if hub_home is None:
+            if os.path.lexists(CONFIG):
+                directory(CONFIG, 0o700)
+            saved = None if reset_install else read_owned(INSTALL_RECORD)
+            hub_home = json.loads(saved)["plan"].get("hub_home") if saved else str(HOME_BASE / hub.domain)
+        paths = install_paths(hub_home)
+        paths.check_home()
+        if hub_home:
+            plan["hub_home"] = hub_home
         if packages:
             run("apt-get", "update", umask=0o022)
             run("apt-get", "install", "-y", "--no-install-recommends", *packages, umask=0o022)
@@ -1398,13 +1449,14 @@ def install(config_path=None, reset_install=False):
         record = installation_record(plan, reset_install=reset_install)
         if local_db or db_socket:
             run("systemctl", "start", "mariadb.service")
-        run("systemd-sysusers", "--inline", 'u dc24h-stage3 - "dc24h ADCS hub" /var/lib/dc24h-stage3 /usr/sbin/nologin')
+        create_hub_user(paths)
         with tempfile.TemporaryDirectory(prefix="dc24h-build-", dir="/var/tmp") as build:
             manifest_path = Path(build) / "installed-files.json"
             run("cmake", "-S", str(SOURCE), "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=OFF")
             run("cmake", "--build", build, "--parallel", jobs, "--target", "dc24h", "dc24h-owner", "dc24h-account-admin")
             run(sys.executable, str(SOURCE / "scripts/stage4_install.py"),
                 "--manifest-out", str(manifest_path),
+                *(("--hub-home", hub_home) if hub_home else ()),
                 node_dir, build, web.port, web.domain, web.bind_ipv4,
                 web.fullchain, web.private_key, umask=0o022)
             manifest_entries = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -1430,7 +1482,7 @@ def install(config_path=None, reset_install=False):
                   f"{imported['imported_bans']} bans.")
             if imported["imported_identities"] > 0:
                 print("Note: imported hub identities keep their nick/CID bindings; re-enroll their ADC passwords under the new hub key.")
-        install_hub(hub, database, hub_user, db_host, db_port, db_socket)
+        install_hub(hub, database, hub_user, db_host, db_port, db_socket, hub_home=hub_home)
         saved_creds = write_credentials_file(
             credentials_output, meta, web, hub, db_host, db_port, db_socket, database, hub_user,
             webadmin_owner, admin_email, hub_owner, hub_owner_cid, credentials, smtp,

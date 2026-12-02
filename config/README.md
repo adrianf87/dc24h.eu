@@ -3,6 +3,9 @@
 The integrated installer renders `dc24h.eu.service.example` for the hub,
 private account API, Unix bridge and WebAdmin. The Node process uses the
 dedicated `dc24h-webadmin` account from `dc24h-stage4-webadmin.sysusers.example`.
+On a new installation, the hub and WebAdmin read their configuration from
+`hub/` and `webadmin/` under `/var/lib/dc24h.eu/<hub-domain>/` or the selected
+`HUB_HOME`.
 See the installation guides for service activation and upgrades.
 [US](../doc/us/INSTALLATION.md) | [PL](../doc/pl/INSTALLATION.md)
 

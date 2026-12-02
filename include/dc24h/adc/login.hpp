@@ -41,6 +41,7 @@ struct LoginLimits {
     std::optional<chat::FloodLimits> anti_flood{};
     chat::Policy chat{};
     std::optional<std::string> welcome_text{std::string(chat::default_welcome_message)};
+    std::optional<std::string> motd_text;
     search::SecuritySettings search{};
     transfers::SecuritySettings transfers{};
     std::shared_ptr<const AuthenticationSource> authentication{};
@@ -182,6 +183,7 @@ private:
     MessageRouter message_router_;
     HubMessages hub_messages_;
     SharedHubMessageFrame welcome_message_;
+    SharedHubMessageFrame motd_message_;
     UserLogin user_login_;
     UserList user_list_;
     InfUpdates inf_updates_;

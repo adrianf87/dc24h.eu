@@ -11,11 +11,13 @@ from tls_support import credentials, connect_tls
 
 
 class ChatConfigurationProcessTests(unittest.TestCase):
-    def hub(self, policy):
+    def hub(self, policy, motd=None):
         directory=tempfile.TemporaryDirectory(prefix='dc24h-chat-config-')
         self.addCleanup(directory.cleanup)
         cert,_=credentials(directory.name)
         ini=pathlib.Path(directory.name)/'hub.ini'
+        if motd is not None:
+            (ini.parent/'motd.txt').write_bytes(motd)
         ini.write_text('[network]\nlisten=127.0.0.1:0\nadcs_listen=127.0.0.1:0\n'
                        '[tls]\ncertificate=certificate.pem\nprivate_key=private.pem\n'
                        '[chat]\nmax_messages_per_second=1000\nmessage_burst=1000\n'
@@ -78,6 +80,18 @@ class ChatConfigurationProcessTests(unittest.TestCase):
                 peers=self.peers(hub,cert,True,HUB_WELCOME)
                 self.fence(peers,peers[0])
                 hub.stop()
+
+    def test_motd_file_follows_the_welcome_for_adc_and_adcs(self):
+        hub, cert, _, _ = self.hub('motd_file = motd.txt\n', 'Witaj na hubie\r\nDruga linia\r\n'.encode())
+        adc = Peer(self, hub.connect())
+        adc.login(b'MotdADC', 1)
+        self.assertEqual(adc.line(), b'IMSG Witaj\\sna\\shubie\\nDruga\\slinia')
+        adcs = Peer(self, connect_tls(self, hub, cert))
+        adcs.login(b'MotdADCS', 2)
+        self.assertEqual(adcs.line(), b'IMSG Witaj\\sna\\shubie\\nDruga\\slinia')
+        self.assertTrue(adc.line().startswith(b'BINF ' + adcs.sid + b' '))
+        self.fence((adc, adcs), adc)
+        hub.stop()
 
     def test_decoded_text_limit_custom_welcome_and_recovery(self):
         welcome_text=r'CFGSecret Żółw\n PMAAAB ME1'

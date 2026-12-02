@@ -23,7 +23,7 @@ Przed aktualizacją instalator sprawdza istniejący rekord i inwentarz oraz zapi
 
 Dla nowej wersji dołącz migracje do `database/migrations/` lub `database/stage4/` oraz zaktualizuj inwentarz w `scripts/stage4_install.py`, jeśli zmienia się lista instalowanych plików. Wygeneruj manifest poleceniem `python3 scripts/dc24h_web_upgrade.py --from-version WERSJA`. Parametr `--from-version` można powtórzyć dla każdej obsługiwanej wersji źródłowej.
 
-## Instalacja huba ADC/ADCS i WebAdmin (RC.1 Build 28)
+## Instalacja huba ADC/ADCS i WebAdmin (RC.1 Build 29)
 
 Instalator przygotowuje instalację testową na świeżym Debianie lub Ubuntu z systemd. Wymaga uprawnień root, sprawdzonego checkoutu, Node.js 24 LTS z npm (domyślnie /opt/node24-release), certyfikatów TLS z kluczami, dostępu do MariaDB i działającego konta SMTP. Dla istniejącej instalacji stosuj [procedurę migracji i wycofania](REBRAND_MIGRATION.md).
 
@@ -57,12 +57,26 @@ Domyślnie HTTPS oraz oba protokoły huba korzystają z interfejsu WAN IPv4. War
 
 Jeśli pominiesz `HUB_ADC_PORT`, instalator wybierze pierwszy z portów `1511`, `1512` i `1513` spoza ustawionych portów HTTPS i ADCS. Ustaw `HUB_ADC_PORT=none`, aby udostępnić wyłącznie ADCS. Przy wznowieniu lub aktualizacji instalacji ze starszym rekordem instalator może dodać port ADC i adres IPv6 do zapisanych ustawień.
 
+### Katalog domowy huba
+
+Domyślna ścieżka dla nowej instalacji to `/var/lib/dc24h.eu/<domena-huba>`. Własną ścieżkę podaj w kreatorze WWW, w terminalu albo w pliku konfiguracji, np. `HUB_HOME=/srv/dc24h/moj-hub`. Użyj bezwzględnej ścieżki bez spacji. Istniejące katalogi w tej ścieżce muszą należeć do roota, być dostępne dla obu usług i mieć prawo zapisu tylko dla roota. Instalator odrzuca dowiązania symboliczne.
+
+| Ścieżka względem katalogu domowego huba | Zawartość |
+| --- | --- |
+| `hub/dc24h.ini` | Konfiguracja ADC i ADCS |
+| `hub/motd.txt` | Opcjonalna publiczna wiadomość wyświetlana klientom po powitaniu |
+| `hub/state/` | Hasło bazy huba, token API i klucz ADC |
+| `hub/tls/` | Certyfikat i klucz ADCS wygenerowane przez kreator WWW |
+| `webadmin/private/`, `webadmin/auth/`, `webadmin/mail/` | Konfiguracja WebAdmina, usługi kont i SMTP |
+
+Edytuj `hub/motd.txt` jako root i zrestartuj `dc24h.eu.service`, aby zastosować zmianę. Plik przyjmuje tekst UTF-8/NFC do 4096 bajtów. Pusty plik wyłącza komunikat MOTD. Przy aktualizacji instalator używa zapisanych ścieżek, także dla instalacji sprzed Build 29.
+
 ### Dwa niezależne konta Owner
 
 - WebAdmin Owner: WEBADMIN_OWNER_LOGIN, WEBADMIN_OWNER_EMAIL (domyślnie admin@dc24h.eu, zapisywany małymi literami), WEBADMIN_OWNER_PASSWORD. Konto aktywuje się po pierwszym logowaniu z kodem e-mail; nie może zostać zarejestrowane do logowania ADC.
 - Hub Owner: HUB_OWNER_LOGIN, HUB_OWNER_PASSWORD i opcjonalne HUB_OWNER_CID (39 znaków, końcówka A/I/Q/Y). Login musi różnić się od WebAdmin Owner także bez uwzględniania wielkości liter. Konto huba jest aktywne bez skrzynki WebAdmin i nie może logować się do WebAdmin. Pusty CID oznacza późniejszą rejestrację przez dc24h-owner --hub-enroll-owner. Instalator włącza uwierzytelnianie huba dla siedmiu ról: guest, registered, VIP, moderator, operator, administrator, owner.
 - Hasła ustaw jawnie: oba Owner — minimum 15 znaków, MARIADB_HUB_PASSWORD — minimum 20, istniejące SMTP_PASSWORD — minimum 12. Te cztery hasła muszą być różne, jednowierszowe, z co najmniej ośmioma różnymi znakami, bez otaczających spacji i wartości zastępczych. Nie ma automatycznego generowania haseł tych kont: pusta wartość lub auto nie są akceptowane jako nowe hasło Owner/Hub SQL.
-- Opcjonalne podsumowanie root:root 0600 zawiera jawne hasła obu Owner i SQL huba; nie zawiera hasła administratora MariaDB ani SMTP. Traktuj je jak sekret. Klucz ADC /var/lib/dc24h-stage3/adc.key i kopię SQL przechowuj osobno. Po zmianie hasła Hub Owner odtwórz poświadczenie ADC i zrestartuj hub, ponieważ uwierzytelnianie korzysta z migawki startowej.
+- Opcjonalne podsumowanie root:root 0600 zawiera jawne hasła obu Owner i SQL huba; nie zawiera hasła administratora MariaDB ani SMTP. Traktuj je jak sekret. Klucz ADC `hub/state/adc.key` i kopię SQL przechowuj osobno. Po zmianie hasła Hub Owner odtwórz poświadczenie ADC i zrestartuj hub, ponieważ uwierzytelnianie korzysta z migawki startowej.
 
 ### Wznowienie i reset
 
@@ -89,7 +103,7 @@ Użyj wypisanego adresu `adc://` dla gości, `adcs://` dla połączeń TLS i kon
 
 ## Budowanie do lokalnych testów
 
-Zbuduj 0.9.20-rc.1+build.28 do lokalnych testów i uruchom hub na adresie loopback. Przy aktualizacji z Twilight lub zastanej instalacji systemd skorzystaj z [instrukcji migracji i wycofania](REBRAND_MIGRATION.md).
+Zbuduj 0.9.20-rc.1+build.29 do lokalnych testów i uruchom hub na adresie loopback. Przy aktualizacji z Twilight lub zastanej instalacji systemd skorzystaj z [instrukcji migracji i wycofania](REBRAND_MIGRATION.md).
 
 **alpha-0.8.5 Ban Core:** [Trwałe blokady wejścia kont/CID/IP](BAN_CORE.md) dodają jawny schemat v8, dodawanie/cofanie z hasłem, egzekwowanie ze startu i wygaśnięcie. Admin Core ma dziesięć poleceń; users.ban/blocks.manage działają. Zastępuje wcześniejsze opisy v7/planowanych banów.
 

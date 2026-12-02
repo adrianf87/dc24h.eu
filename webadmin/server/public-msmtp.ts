@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
 import { lstatSync } from "node:fs";
+import { join } from "node:path";
 
-const mailDirectory = "/var/lib/dc24h-stage4";
+const hubHome = process.env.DC24H_HUB_HOME;
+const mailDirectory = hubHome ? join(hubHome, "webadmin/mail") : "/var/lib/dc24h-stage4";
 const mailConfiguration = mailDirectory + "/.msmtprc";
 
 // Never fall back to root's ~/.msmtprc, a system-wide account or SMTP

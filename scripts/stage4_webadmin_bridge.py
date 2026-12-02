@@ -24,9 +24,10 @@ from http.server import BaseHTTPRequestHandler
 
 BRIDGE_SOCKET = Path("/run/dc24h-stage4-bridge/bridge.sock")
 AUTH_SOCKET = Path("/run/dc24h-stage4-auth/api.sock")
-AUTH_TOKEN = Path("/var/lib/dc24h-stage4-auth/api.token")
 LIVE_SOCKET = Path("/run/dc24h-stage3-api/hub.sock")
-LIVE_TOKEN = Path("/var/lib/dc24h-stage3/api.token")
+HUB_HOME = os.environ.get("DC24H_HUB_HOME")
+AUTH_TOKEN = Path(HUB_HOME) / "webadmin/auth/api.token" if HUB_HOME else Path("/var/lib/dc24h-stage4-auth/api.token")
+LIVE_TOKEN = Path(HUB_HOME) / "hub/state/api.token" if HUB_HOME else Path("/var/lib/dc24h-stage3/api.token")
 LIVE_ROUTES = {
     "/api/v1/stage4/hub/health": "/api/v1/health",
     "/api/v1/stage4/hub/ready": "/api/v1/ready",

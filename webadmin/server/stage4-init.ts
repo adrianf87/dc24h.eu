@@ -20,7 +20,6 @@ import { withPinnedPrivateParent } from "./remote-private-path.ts";
 import { stage4Migrations } from "./stage4-store.ts";
 
 const install = "/opt/dc24h";
-const hubState = "/var/lib/dc24h-stage3";
 const readOnlyTables = ["dc24h_schema_migrations"];
 const webTables = ["dc24h_challenges", "dc24h_registrations", "dc24h_attempts", "dc24h_sessions"];
 const renamedTables = [...webTables, "dc24h_emails", "dc24h_audit", "dc24h_recovery"];
@@ -427,9 +426,11 @@ async function main() {
     throw Error("Usage: dc24h-stage4-init [--config /etc/dc24h/file.env | --stdin | --record-inventory | --inspect-db | --export-users | --clear-db | --import-users]");
   const config = loadBootstrap(fromInstaller ? undefined : args[1] ?? defaultConfig);
   const production = config.STAGE4_ENVIRONMENT === "production";
-  const webPath = "/var/lib/dc24h-stage4";
-  const authPath = "/var/lib/dc24h-stage4-auth";
-  const state = production ? "/etc/dc24h" : "/etc/dc24h/stage4-test";
+  const home = config.HUB_HOME;
+  const hubState = home ? join(home, "hub/state") : "/var/lib/dc24h-stage3";
+  const webPath = home ? join(home, "webadmin/mail") : "/var/lib/dc24h-stage4";
+  const authPath = home ? join(home, "webadmin/auth") : "/var/lib/dc24h-stage4-auth";
+  const state = home ? join(home, "webadmin/private") : production ? "/etc/dc24h" : "/etc/dc24h/stage4-test";
   const web = production ? uidGid("dc24h-webadmin") : { uid: 0, gid: 0 };
   const auth = production ? uidGid("dc24h-stage3") : { uid: 0, gid: 0 };
   if (production) {

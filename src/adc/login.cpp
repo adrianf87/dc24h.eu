@@ -156,7 +156,7 @@ std::string_view status_description(std::string_view code) noexcept {
 }
 } // namespace
 
-LoginHub::LoginHub(LoginLimits limits) : limits_(limits), authentication_limiter_(limits.authentication_limits), pool_(std::make_shared<SidPool>()), sessions_(limits.users.bounded_by(limits.connections)), kick_core_(sessions_,limits.roles), mute_core_(sessions_,limits.roles), search_(sessions_,limits.search.tokens), search_router_(search_), result_router_(search_), transfers_(sessions_,limits.transfers,this), connection_router_(transfers_), status_router_(sessions_), chat_(sessions_), message_router_(chat_,limits.chat), hub_messages_(sessions_), welcome_message_(welcome_packet(limits.welcome_text)), user_login_(sessions_), user_list_(sessions_), inf_updates_(sessions_), user_disconnect_(sessions_) {
+LoginHub::LoginHub(LoginLimits limits) : limits_(limits), authentication_limiter_(limits.authentication_limits), pool_(std::make_shared<SidPool>()), sessions_(limits.users.bounded_by(limits.connections)), kick_core_(sessions_,limits.roles), mute_core_(sessions_,limits.roles), search_(sessions_,limits.search.tokens), search_router_(search_), result_router_(search_), transfers_(sessions_,limits.transfers,this), connection_router_(transfers_), status_router_(sessions_), chat_(sessions_), message_router_(chat_,limits.chat), hub_messages_(sessions_), welcome_message_(welcome_packet(limits.welcome_text)), motd_message_(welcome_packet(limits.motd_text)), user_login_(sessions_), user_list_(sessions_), inf_updates_(sessions_), user_disconnect_(sessions_) {
     security::validate(limits.roles);
     search::validate_security(limits.search);
     transfers::validate_limits(limits.transfers.flood);
@@ -536,7 +536,8 @@ void LoginHub::complete_login(Peer& peer) {
             greeting.replace(position, placeholder.size(), *nick);
             notice = welcome_packet(std::optional<std::string>{std::move(greeting)});
         }
-        const auto notice_bytes = notice ? notice->wire().size() : 0;
+        const auto notice_bytes = (notice ? notice->wire().size() : 0) +
+            (motd_message_ ? motd_message_->wire().size() : 0);
         if (notice_bytes > available) {
             check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::output_limit,users::Clock::now()));
             return;
@@ -561,6 +562,7 @@ void LoginHub::complete_login(Peer& peer) {
         // Client sees its own INF before system chat. Queue before the
         // registry commit/publication; readiness still ends at own INF.
         if (notice && !enqueue_shared(peer, notice)) { return; }
+        if (motd_message_ && !enqueue_shared(peer, motd_message_)) { return; }
         if (const auto error = user_login_.register_approved(peer.lifecycle.id(), peer.session, users::Clock::now())) {
             reject(peer, user_login_status(*error)); return;
         }

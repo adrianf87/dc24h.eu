@@ -1,5 +1,11 @@
 # Changelog
 
+## dc24h.eu RC.1 Build 29
+
+- Default new installations to `/var/lib/dc24h.eu/<hub-domain>`. Choose an absolute hub home in the browser or terminal installer, or set `HUB_HOME` in the installer config.
+- Store the hub configuration, editable MOTD, and private state under `hub/`. Store WebAdmin runtime configuration, account service state, and SMTP configuration under `webadmin/`.
+- Include the recorded home in upgrade backups and keep the data paths of earlier installations. The Build 29 manifest accepts Builds 20–29 with native migration 12 and WebAdmin migration 7.
+
 ## dc24h.eu RC.1 Build 28 — SMTP hotfix (source candidate)
 
 - Default the browser installer sender to the SMTP login, never the Owner mailbox; require an explicit authorized sender for non-email SMTP logins.

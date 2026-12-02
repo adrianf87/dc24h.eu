@@ -171,6 +171,19 @@ std::string read_file(const std::string& filename) {
     struct Close { int fd; ~Close() { ::close(fd); } } close{fd};
     return read_fd(fd);
 }
+
+std::string read_motd(const std::string& filename) {
+    const auto data = read_file(filename);
+    std::string message;
+    message.reserve(data.size());
+    for (std::size_t i = data.starts_with("\xEF\xBB\xBF") ? 3 : 0; i < data.size(); ++i) {
+        if (data[i] == '\r' && i + 1 < data.size() && data[i + 1] == '\n') { continue; }
+        message.push_back(data[i]);
+    }
+    if (message.ends_with('\n')) { message.pop_back(); }
+    chat::validate_welcome(message, false);
+    return message;
+}
 } // namespace
 
 void validate(const Settings& settings) {
@@ -344,6 +357,8 @@ Settings parse_file_data(const std::string& filename, const std::string& data) {
                      value == "Welcome <user-login> to dc24h.eu Version: <version>." ||
                      value == "Welcome to dc24h.eu. Version: " + std::string(dc24h::version) + ".")
                     ? std::string(chat::default_welcome_message) : value;
+            } else if (section == "chat" && key == "motd_file") {
+                settings.network.chat.motd = read_motd(resolve_path(value, path.parent_path()));
             } else if (section == "transfers" && key == "allowed_protocols") {
                 settings.network.transfers.allowed_protocols = transfers::ProtocolPolicy::parse(value);
             } else if (section == "transfers" && key == "ctm_enabled") {

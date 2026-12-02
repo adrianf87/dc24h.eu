@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 
+from dc24h_home import install_paths
 from dc24h_service import MANAGED_UNITS, units_for_release
 
 
@@ -411,9 +412,15 @@ def rebuild_database(prod, scratch, name, folder, migrate, old_sql, old_hash):
     return prepared, prepared_hash, migrated_hash
 
 
-def snapshot_files(folder, *, require_installation=True):
+def snapshot_paths(hub_home):
+    paths = install_paths(hub_home)
+    paths.check_home()
+    return (*SNAPSHOT, *map(str, paths.managed_trees))
+
+
+def snapshot_files(folder, *, require_installation=True, hub_home=None):
     present = []
-    for value in SNAPSHOT:
+    for value in snapshot_paths(hub_home):
         p = Path(value)
         if not os.path.lexists(p):
             continue
@@ -440,12 +447,12 @@ def snapshot_files(folder, *, require_installation=True):
     return target, digest(target)
 
 
-def restore_files(folder, archive, expected):
+def restore_files(folder, archive, expected, *, hub_home=None):
     require(digest(archive) == expected, "File backup checksum mismatch")
     # Never recursively delete a failed deployment. Quarantine each dedicated
     # tree/fixed file on its own filesystem, then restore the verified snapshot.
     quarantine = []
-    for value in SNAPSHOT:
+    for value in snapshot_paths(hub_home):
         p = Path(value)
         if not os.path.lexists(p):
             continue
@@ -571,10 +578,17 @@ def run_upgrade(i, args):
     record_bytes = i.read_owned(i.INSTALL_RECORD)
     require(record_bytes is not None, "No existing installer record")
     record = json.loads(record_bytes)
+    hub_home = record["plan"].get("hub_home")
+    require(cfg["hub_home"] is None or cfg["hub_home"] == hub_home,
+            "Upgrade uses the hub home recorded at installation")
+    paths = install_paths(hub_home)
+    paths.check_home()
     plan = {"webadmin": asdict(cfg["web"]), "hub": asdict(cfg["hub"]),
             "webadmin_owner": cfg["webadmin_owner"], "hub_owner": cfg["hub_owner"],
             "database": name, "hub_user": cfg["hub_user"], "db_host": cfg["db_host"],
             "db_port": cfg["db_port"], "socket": cfg["db_socket"]}
+    if hub_home:
+        plan["hub_home"] = hub_home
     saved_plan = i.plan_with_added_listeners(record["plan"], plan["hub"])
     require(saved_plan == plan and re.fullmatch(r"[0-9a-f]{64}", record["id"]),
             "Upgrade cannot change installation identity or endpoint settings")
@@ -618,7 +632,7 @@ def run_upgrade(i, args):
         require(i.run(str(node), "--version", capture_output=True, text=True).stdout.startswith("v24."),
                 "Node 24 required")
         uid, gid = i.hub_identity()
-        require(i.read_owned(i.HUB_STATE / "database.password", uid=uid, gid=gid)
+        require(i.read_owned(paths.hub_state / "database.password", uid=uid, gid=gid)
                 == cfg["credentials"]["hub_db"].encode(), "Hub SQL password differs from existing installation")
         i.verify_endpoints(cfg["web"], cfg["hub"])
         owners = prod.rows("SELECT JSON_OBJECT('name',CONVERT(name USING utf8mb4)) "
@@ -655,7 +669,7 @@ def run_upgrade(i, args):
             prod.idle()
             old_sql = folder / "original.sql"
             old_hash = prod.dump(name, old_sql)
-            archive, archive_hash = snapshot_files(folder)
+            archive, archive_hash = snapshot_files(folder, hub_home=hub_home)
             grants = capture_grants(prod, name, record, cfg["hub_user"])
             grant_path = folder / "grants.json"
             with grant_path.open("x", encoding="utf-8") as out:
@@ -693,7 +707,7 @@ def run_upgrade(i, args):
                     "SQL grants changed after backup")
             # Leave room to restore the previous tree even with the failed
             # installation quarantined. This is intentionally conservative.
-            for value in SNAPSHOT:
+            for value in snapshot_paths(hub_home):
                 p = Path(value)
                 if p.exists():
                     require(shutil.disk_usage(p).free >= archive.stat().st_size + 64 * 1024 * 1024,
@@ -727,7 +741,8 @@ def run_upgrade(i, args):
                 i.run("systemctl", "daemon-reload")
                 manifest_path = Path(build) / "installed-files.json"
                 i.run(sys.executable, str(i.SOURCE / "scripts/stage4_install.py"),
-                      "--manifest-out", str(manifest_path), cfg["node_dir"], build,
+                      "--manifest-out", str(manifest_path),
+                      *(("--hub-home", hub_home) if hub_home else ()), cfg["node_dir"], build,
                       cfg["web"].port, cfg["web"].domain, cfg["web"].bind_ipv4,
                       cfg["web"].fullchain, cfg["web"].private_key, umask=0o022)
                 new_manifest = json.loads(manifest_path.read_text())
@@ -751,7 +766,7 @@ def run_upgrade(i, args):
                         "Restored production data differs from qualified scratch data")
                 bootstrap()  # reconcile grants; do not re-enroll or rotate Owner credentials
                 i.install_hub(cfg["hub"], name, cfg["hub_user"], cfg["db_host"],
-                              cfg["db_port"], cfg["db_socket"], replace=True)
+                              cfg["db_port"], cfg["db_socket"], replace=True, hub_home=hub_home)
                 if record["plan"] != plan:
                     record["plan"] = plan
                     i.publish_installation_record(record, replace=True)
@@ -785,7 +800,7 @@ def run_upgrade(i, args):
                         failed.append("database")
                 if files_changed:
                     try:
-                        restore_files(folder, archive, archive_hash)
+                        restore_files(folder, archive, archive_hash, hub_home=hub_home)
                         i.run("systemctl", "daemon-reload")
                         if enabled:
                             i.run("systemctl", "enable", *enabled)
@@ -802,7 +817,7 @@ def run_upgrade(i, args):
                         require(digest(grant_path) == grant_hash, "Grant backup checksum mismatch")
                         restore_grants(prod, json.loads(grant_path.read_text()))
                         i.run("runuser", "-u", "dc24h-stage3", "--", "/opt/dc24h/bin/dc24h",
-                              "--config", str(i.HUB_CONFIG / "dc24h.ini"), "--database-status")
+                              "--config", str(paths.hub / "dc24h.ini"), "--database-status")
                     except (Exception, KeyboardInterrupt):
                         failed.append("grants-or-database-status")
                 recovery_journal(folder, "rollback-failed" if failed else "rolled-back-offline",
