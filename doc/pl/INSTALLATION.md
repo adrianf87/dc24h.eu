@@ -83,6 +83,14 @@ Dla własnego certyfikatu umieść jako root pliki `fullchain.pem` i `privkey.pe
 
 Po zapisaniu wyboru lub odnowieniu go przez Certbota zrestartuj `dc24h.eu.service` dla ADCS lub przeładuj `apache2` dla WebAdmina HTTPS. W pliku konfiguracji instalatora możesz podać odrębne `HUB_TLS_FULLCHAIN` i `HUB_TLS_PRIVATE_KEY` także przy wspólnej domenie.
 
+### Katalogi hubów
+
+W WebAdminie otwórz **Ustawienia → Katalogi hubów**. Owner może zapisać ustawienia z aktualnym hasłem. Włącz obsługę katalogów, podaj publiczny adres huba i wpisz do czterech adresów rejestracji. Port każdego katalogu podaj w jego adresie. Domyślny interwał wynosi 21600 sekund. Wartość `0` wyłącza automatyczną rejestrację. Odpowiedzi ADC PING mają osobny przełącznik.
+
+Zgłoszenia pod adresy `adc://` i `adcs://` uzgadniają ADPING i wysyłają `HINF`. Dla `http://` i `https://` hub wysyła `IINF` w żądaniu POST. Użyj publicznego adresu rejestracji dostawcy. Jeśli pominięto ścieżkę HTTP, domyślna to `/register`. Domyślne porty to 1511 dla ADC i ADCS, 80 dla HTTP i 443 dla HTTPS. Połączenia ADCS i HTTPS weryfikują certyfikat serwera. WebAdmin pokazuje wynik ostatniej próby dla każdego adresu. [Specyfikacja ADC PING](https://adc.sourceforge.io/ADC-EXT.html#_ping_pinger_extension), [Format rejestracji HTTP w dokumentacji uhub](https://www.uhub.org/doc/config.html)
+
+Instalator zapisuje ustawienia w `hub/state/hublist.ini` i ustawia publiczny adres ADCS wybrany podczas instalacji. W konfiguracji samodzielnej użyj sekcji `[hublist]`, `[hublist.identity]` i `[hublist.publish]` z przykładowego INI. Nazwa i opis pochodzą z profilu huba, liczby użytkowników i udziałów z aktywnych sesji, a limit użytkowników z obowiązującej konfiguracji. Pola limitów udziałów, slotów i podłączonych hubów są pomijane, gdy hub nie egzekwuje takiego limitu. Dostępność, ocenę i geolokalizację ustala katalog.
+
 ### Dwa niezależne konta Owner
 
 - WebAdmin Owner: WEBADMIN_OWNER_LOGIN, WEBADMIN_OWNER_EMAIL (domyślnie admin@dc24h.eu, zapisywany małymi literami), WEBADMIN_OWNER_PASSWORD. Konto aktywuje się po pierwszym logowaniu z kodem e-mail; nie może zostać zarejestrowane do logowania ADC.
@@ -139,7 +147,7 @@ Systemy docelowe: Debian 12/13 oraz Ubuntu 22.04/24.04/26.04 LTS. Zakres rzeczyw
 
 ```sh
 sudo apt-get update
-sudo apt-get install build-essential cmake git python3 libutf8proc-dev libgcrypt20-dev libssl-dev openssl ncdc libmariadb-dev
+sudo apt-get install build-essential cmake git python3 libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev openssl ncdc libmariadb-dev
 git clone --branch main https://github.com/adrianf87/dc24h.eu.git
 cd dc24h.eu
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release

@@ -1,4 +1,6 @@
 #pragma once
+
+#include "dc24h/hublist/settings.hpp"
 #include "dc24h/bans/bans.hpp"
 #include "dc24h/admin/kick.hpp"
 #include "dc24h/admin/live_moderation.hpp"
@@ -77,6 +79,7 @@ struct Options {
     std::shared_ptr<const adc::AuthenticationSource> authentication{};
     std::shared_ptr<admin::LiveModeration> moderation{};
     std::function<std::shared_ptr<const hub::Profile>()> current_hub_profile;
+    std::function<std::shared_ptr<const hublist::Settings>()> current_hublist;
 };
 
 struct Statistics {
@@ -141,6 +144,8 @@ public:
     // Plain copy of ready sessions. The mutex guards this copy only.
     // Session models stay on the reactor thread.
     [[nodiscard]] users::PresenceDirectory presence() const;
+    [[nodiscard]] std::optional<hublist::Statistics> hublist_statistics(
+        const std::shared_ptr<const hublist::Settings>& settings) const;
 
 private:
     struct KickJob;
@@ -152,6 +157,9 @@ private:
     std::atomic<bool> stop_{false};
     std::atomic<bool> used_{false};
     std::atomic<bool> listeners_ready_{false};
+    mutable std::mutex hublist_mu_;
+    std::shared_ptr<const hublist::Settings> sampled_hublist_;
+    hublist::Statistics hublist_statistics_;
     // Use the shared_ptr atomic free functions for compatibility with libstdc++ 11.
     std::shared_ptr<const adcs::Context> tls_context_;
     std::shared_ptr<const bans::Directory> pending_bans_;

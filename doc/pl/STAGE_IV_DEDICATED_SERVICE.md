@@ -43,7 +43,7 @@ instalację w konsoli dostawcy, jako root.
 
 ```sh
 apt-get update
-apt-get install cmake g++ libssl-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev \
+apt-get install cmake g++ libssl-dev libcurl4-openssl-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev \
   mariadb-server mariadb-client msmtp apache2 ca-certificates
 cmake -S . -B build-stage4 -DCMAKE_BUILD_TYPE=Release
 cmake --build build-stage4 --parallel "$(nproc)" --target dc24h dc24h-owner dc24h-account-admin

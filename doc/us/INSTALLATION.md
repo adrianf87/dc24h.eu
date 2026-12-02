@@ -81,6 +81,14 @@ Open **Settings → Certificate settings** to see each domain, selected source a
 
 After saving a selection or renewing it with Certbot, restart `dc24h.eu.service` for ADCS and reload `apache2` for WebAdmin HTTPS as applicable. In terminal config mode the `HUB_TLS_FULLCHAIN` and `HUB_TLS_PRIVATE_KEY` settings can select a separate certificate even if both services use the same domain.
 
+### Hub directories
+
+Open **Settings → Hub directories** in WebAdmin. The Owner can enable the feature, set the public hub address and enter up to four registration URLs. Each URL can include its own port. The default interval is 21600 seconds. Set it to `0` to disable automatic registration. ADC PING replies have their own switch.
+
+An `adc://` or `adcs://` target negotiates ADPING and receives `HINF`. An `http://` or `https://` target receives `IINF` in a POST request. Use the provider's public registration URL. The default HTTP path is `/register`. The default ports are 1511 for ADC and ADCS, 80 for HTTP and 443 for HTTPS. ADCS and HTTPS registration verify the server certificate. WebAdmin shows the last outcome for each target. [ADC PING specification](https://adc.sourceforge.io/ADC-EXT.html#_ping_pinger_extension), [uhub HTTP registration format](https://www.uhub.org/doc/config.html)
+
+The installer stores these settings in `hub/state/hublist.ini` and sets the public ADCS address chosen during installation. Standalone setups can use the `[hublist]`, `[hublist.identity]` and `[hublist.publish]` sections in the example INI. Name and description come from the hub profile. User counts and shared totals come from online sessions. Advertised capacity uses the effective configuration. Share, slot and hub-count limits are omitted when the hub has no corresponding limit. Availability, ratings and geolocation come from the directory.
+
 ### Resume or reset an interrupted installation
 
 If preparation is interrupted, run the installer again with the same endpoints,
@@ -138,7 +146,7 @@ Targets: Debian 12/13 and Ubuntu 22.04/24.04/26.04 LTS. Only the locally tested 
 
 ```sh
 sudo apt-get update
-sudo apt-get install build-essential cmake git python3 libutf8proc-dev libgcrypt20-dev libssl-dev openssl ncdc libmariadb-dev
+sudo apt-get install build-essential cmake git python3 libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev openssl ncdc libmariadb-dev
 git clone --branch main https://github.com/adrianf87/dc24h.eu.git
 cd dc24h.eu
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release

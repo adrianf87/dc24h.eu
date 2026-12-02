@@ -172,6 +172,94 @@ class ApiProcessTests(unittest.TestCase):
         self.assertEqual(fx.decode(fx.request(target='/api/v1/hub/profile'))[1],
                          {'name': 'Europe', 'description': 'European hub', 'topic': 'Music', 'editable': False})
 
+    def test_hublist_settings_pinger_and_local_registration_destination(self):
+        fx = Fixture(self, '\n[hub]\nname=Europe\ndescription=Direct Connect Europa\n'
+                           '[hublist]\nsettings_file=hublist.ini\n[users]\nmax_users=32\n'
+                           '[network]\nadcs_listen=127.0.0.1:0\n'
+                           '[tls]\ncertificate=certificate.pem\nprivate_key=private.pem\n')
+        cert, _ = credentials(fx.folder)
+        settings = fx.folder / 'hublist.ini'
+        settings.write_text('[hublist]\nenabled=off\n', encoding='utf-8')
+        settings.chmod(0o600)
+        hub = fx.start()
+        peer = Peer(self, hub.connect())
+        peer.login(b'PublicShare', 54, hub_name=b'Europe', share=1024)
+        peer.send(b'BINF ' + peer.sid + b' SF27')
+        self.assertEqual(peer.line(), b'BINF ' + peer.sid + b' SF27')
+        path = '/api/v1/hublist'
+        initial = fx.decode(fx.request(target=path))[1]
+        self.assertFalse(initial['enabled'])
+        self.assertTrue(initial['editable'])
+        fx.decode(fx.request(target=path, auth=False), 401)
+
+        with socket.socket() as destination:
+            destination.bind(('127.0.0.1', 0))
+            destination.listen()
+            destination.settimeout(.2)
+            target = f'http://127.0.0.1:{destination.getsockname()[1]}/register'
+            values = {'enabled': 'on', 'ping_enabled': 'on', 'register_on_startup': 'on',
+                      'registration_interval': '0', 'targets': target, 'address': 'adcs://hub.example.test:1512',
+                      'website': 'https://hub.example.test', 'network': 'Europe Network', 'owner': 'Public Owner',
+                      'published': 'website network software users total_share total_files maximum_users uptime minimum_slots'}
+
+            def save(expected=200, **changes):
+                body = urlencode({**values, **changes})
+                head = f'Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {len(body)}\r\n'
+                return fx.decode(fx.request('POST', path, body=body, headers=head), expected)[1]
+
+            save(400, targets='https://owner:secret@hub.example.test/register')
+            self.assertEqual(settings.read_text(), '[hublist]\nenabled=off\n')
+            self.assertIsNone(save()['registration'])
+            with self.assertRaises(TimeoutError):
+                destination.accept()
+
+            for encrypted in (False, True):
+                probe = Peer(self, connect_tls(self, hub, cert) if encrypted else hub.connect())
+                probe.send(b'HSUP ADBASE ADTIGR ADPING')
+                self.assertEqual(probe.line(), b'ISUP ADBASE ADTIGR ADPING')
+                sid = probe.line()
+                self.assertRegex(sid, rb'^ISID [A-Z2-7]{4}$')
+                probe.sid = sid[5:]
+                info = probe.line()
+                self.assertTrue(info.startswith(b'IINF '))
+                fields = {part[:2]: part[2:] for part in info.split()[1:]}
+                for key, value in {
+                    b'NI': b'Europe', b'DE': rb'Direct\sConnect\sEuropa', b'AP': b'dc24h.eu',
+                    b'HH': b'adcs://hub.example.test:1512', b'WS': b'https://hub.example.test',
+                    b'NE': rb'Europe\sNetwork', b'UC': b'1', b'SS': b'1024', b'SF': b'27', b'MC': b'32',
+                }.items():
+                    self.assertEqual(fields[key], value)
+                self.assertTrue(fields[b'UP'].isdigit())
+                self.assertTrue({b'VE', b'OW', b'ML'}.isdisjoint(fields))
+                self.assertEqual(fetch_status(fx.endpoint, fx.token)['users']['online'], 1)
+                if encrypted:
+                    # The normal login continues directly with the roster.
+                    probe.send(probe.identity(b'ListingGuest', 55))
+                    self.assertTrue(probe.line().startswith(b'BINF ' + peer.sid + b' '))
+                    self.assertTrue(probe.line().startswith(b'BINF ' + probe.sid + b' '))
+                    probe.read_welcome(b'ListingGuest', b'Europe')
+                    self.assertTrue(peer.line().startswith(b'BINF ' + probe.sid + b' '))
+                probe.peer.close()
+
+            save(registration_interval='60')
+            for _ in range(40):
+                current = fx.decode(fx.request(target=path))[1]['registration']
+                if current is not None:
+                    break
+                time.sleep(.05)
+            self.assertIsNotNone(current)
+            self.assertEqual(current['attempts'], [{'target': target, 'outcome': 'unavailable'}])
+            with self.assertRaises(TimeoutError):
+                destination.accept()
+            save(registration_interval='0', ping_enabled='off')
+            hub.stop()
+
+        fx.start()
+        persisted = fx.decode(fx.request(target=path))[1]
+        self.assertEqual((persisted['registration_interval'], persisted['ping_enabled']), (0, False))
+        normal = Peer(self, fx.hub.connect())
+        normal.login(b'NormalGuest', 56, hub_name=b'Europe')
+
     def test_authentication_routes_and_real_counters(self):
         fx = Fixture(self); hub = fx.start('--log-connections', 'on')
         self.assertEqual(stat.S_IMODE(fx.endpoint.stat().st_mode), 0o600)

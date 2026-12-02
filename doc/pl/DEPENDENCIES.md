@@ -2,7 +2,7 @@
 
 Kontrola bibliotek i automatyczne testy bezpieczeństwa. Gałąź powstaje z main `6940992`. Nazwa gałęzi to `alpha-0.9.17`.
 
-Konfiguracja wymaga OpenSSL 3. Pliki wykonywalne huba muszą bezpośrednio łączyć OpenSSL, libgcrypt, MariaDB i dokładnie jeden SONAME utf8proc oraz żadnej innej biblioteki produktu. Zależności WebAdmin zostają na dokładnych wersjach z rejestru npm. Istniejące testy bezpieczeństwa zostają zarejestrowane. Nie ma nowej trasy, klucza INI, migracji schematu, ustawienia Apache, flagi CLI, strony WebAdmin ani pola statusu. To nie jest baza podatności i to nie uruchamia `npm audit`.
+Konfiguracja wymaga OpenSSL 3 i libcurl w wersji co najmniej 7.68. Trzy programy natywne łączą bezpośrednio OpenSSL, libgcrypt, MariaDB i jeden SONAME utf8proc. Program `dc24h` łączy też libcurl do rejestracji w katalogach hubów. Audyt sprawdza dokładne wersje npm, integralność lockfile i nazwy wymaganych testów bezpieczeństwa.
 
 ## Pliki wykonywalne huba
 

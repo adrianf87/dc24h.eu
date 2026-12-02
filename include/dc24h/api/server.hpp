@@ -80,6 +80,9 @@ inline constexpr std::string_view hub_name_path = "/api/v1/hub/name";
 inline constexpr std::string_view stage4_hub_name_path = "/api/v1/stage4/hub/name";
 inline constexpr std::string_view hub_profile_path = "/api/v1/hub/profile";
 inline constexpr std::string_view stage4_hub_profile_path = "/api/v1/stage4/hub/profile";
+inline constexpr std::string_view hublist_path = "/api/v1/hublist";
+inline constexpr std::string_view stage4_hublist_path = "/api/v1/stage4/hublist";
+inline constexpr std::string_view stage4_hublist_status_path = "/api/v1/stage4/hublist/status";
 
 struct TlsReload {
     std::string hostname;
@@ -95,7 +98,8 @@ class Server final {
 public:
     Server(logging::Logger& logger, Options options, StatusProvider status, FailureHandler failure,
         AccountHandler accounts = {}, UsersProvider users = {}, TlsReload tls_reload = {},
-        AccountHandler live_kick = {}, std::string moderation_instance = {}, AccountHandler hub_profile = {});
+        AccountHandler live_kick = {}, std::string moderation_instance = {}, AccountHandler hub_profile = {},
+        AccountHandler hublist = {});
     ~Server();
     Server(const Server&) = delete;
     Server& operator=(const Server&) = delete;

@@ -60,7 +60,7 @@ jobs:
       - name: Install native fixture packages
         run: |
           bash .github/scripts/install-ci-deps.sh \
-            build-essential cmake libssl-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev \
+            build-essential cmake libssl-dev libcurl4-openssl-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev \
             mariadb-server apache2 msmtp openssl ncdc
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         id: node_setup

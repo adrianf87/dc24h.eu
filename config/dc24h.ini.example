@@ -13,6 +13,30 @@ topic =
 # Select just one profile file option. Older installations may use name_file.
 # name_file = state/hub-name.txt
 
+[hublist]
+enabled = off
+ping_enabled = on
+register_on_startup = on
+registration_interval = 21600
+targets =
+# The installer enables editing through this separate, hub-owned file.
+# settings_file = state/hublist.ini
+
+[hublist.identity]
+address =
+website =
+network =
+owner =
+
+[hublist.publish]
+software = on
+version = on
+users = on
+total_share = on
+total_files = on
+maximum_users = on
+uptime = on
+
 [network]
 listen = 127.0.0.1:1511
 # Uncomment to also accept ADC on IPv6 loopback.

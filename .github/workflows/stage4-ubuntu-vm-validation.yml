@@ -41,7 +41,7 @@ jobs:
       - name: Compile isolated Stage IV hub on Ubuntu
         run: |
           bash .github/scripts/install-ci-deps.sh \
-            build-essential cmake libssl-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev
+            build-essential cmake libssl-dev libcurl4-openssl-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev
           cmake -S . -B build/Stage4VM -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
           cmake --build build/Stage4VM --target dc24h --parallel 4
       - name: Exercise bounded ADC/ADCS loopback and endurance

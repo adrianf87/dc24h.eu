@@ -8,6 +8,7 @@
 - Derive the home for a new installation from its hub name, such as `/var/lib/dc24h.eu/polska`. Choose an absolute path in the browser or terminal installer, or set `HUB_HOME` in the installer config.
 - Store the hub configuration, editable MOTD, and private state under `hub/`. Store WebAdmin runtime configuration, account service state, and SMTP configuration under `webadmin/`.
 - Select custom or Let's Encrypt certificates independently for ADCS and WebAdmin HTTPS. Custom certificates use the installation's `ssl/` directory, and WebAdmin displays the selected Certbot directory.
+- Enable ADC PING for hublist pingers and configure automatic registration in the hub API and WebAdmin. Each registry URL can include its own port, and operators can choose the public fields to send.
 - Include the recorded home in upgrade backups and keep the data paths of earlier installations. The Build 29 manifest accepts Builds 20–29 with native migration 12 and WebAdmin migration 7.
 
 ## dc24h.eu RC.1 Build 28 — SMTP hotfix (source candidate)

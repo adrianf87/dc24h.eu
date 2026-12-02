@@ -4,6 +4,7 @@
 #include "dc24h/database/database.hpp"
 #include "dc24h/api/server.hpp"
 #include "dc24h/configuration/hub_profile.hpp"
+#include "dc24h/configuration/hublist.hpp"
 #include "dc24h/network/tcp_server.hpp"
 #include "dc24h/text/public_text.hpp"
 
@@ -31,6 +32,8 @@ struct Settings {
     hub::Profile hub_profile;
     std::string hub_name_file;
     std::string hub_profile_file;
+    hublist::Settings hublist;
+    std::string hublist_file;
     // Parsing provenance, used to preserve TLS-only CLI defaults and protect the INI.
     bool implicit_plain_listener{true};
     std::string source_file;

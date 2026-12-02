@@ -204,6 +204,16 @@ void validate(const Settings& settings) {
             }
         }
     }
+    hublist::validate(settings.hublist);
+    if (!settings.hublist_file.empty()) {
+        for (const auto& other : {settings.source_file, profile_file, net.tls_certificate, net.tls_private_key,
+                settings.database.password_file, settings.database.socket, settings.api.token_file,
+                settings.api.socket_path, settings.logging.file_path, settings.authentication.key_file}) {
+            if (!other.empty() && same_file(settings.hublist_file, other)) {
+                throw std::invalid_argument("Hublist settings must use a separate file");
+            }
+        }
+    }
     if (settings.authentication.max_accounts == 0 || settings.authentication.max_accounts > 4096) {
         throw std::invalid_argument("Invalid ADC authentication configuration");
     }
@@ -281,7 +291,11 @@ api::ConfigurationSnapshot public_settings(const Settings& settings, bool mainte
 }
 
 namespace {
-Settings parse_file_data(const std::string& filename, const std::string& data) {
+bool hublist_section(std::string_view section) noexcept {
+    return section == "hublist" || section == "hublist.identity" || section == "hublist.publish";
+}
+
+Settings parse_file_data(const std::string& filename, const std::string& data, bool hublist_only = false) {
     std::error_code ec;
     const auto path = fs::canonical(filename, ec);
     if (ec) { throw std::invalid_argument("Cannot resolve configuration file path"); }
@@ -316,6 +330,8 @@ Settings parse_file_data(const std::string& filename, const std::string& data) {
                 throw std::invalid_argument("Invalid section at line " + std::to_string(line_number));
             }
             section = trim(std::string_view(text).substr(1, text.size() - 2));
+            if (hublist_section(section)) { continue; }
+            if (hublist_only) { throw std::invalid_argument("Unexpected section in hublist settings"); }
             if (section != "hub" && section != "network" && section != "tls" && section != "logging" && section != "general" && section != "security" && section != "database" && section != "api" && section != "users" && section != "chat" && section != "search" && section != "transfers" && section != "authentication" && section != "roles") {
                 throw std::invalid_argument("Unknown configuration section at line " + std::to_string(line_number));
             }
@@ -332,7 +348,11 @@ Settings parse_file_data(const std::string& filename, const std::string& data) {
             throw std::invalid_argument("Duplicate configuration key at line " + std::to_string(line_number));
         }
         try {
-            if (section == "hub" && key == "name") {
+            if (section == "hublist" && key == "settings_file" && !hublist_only) {
+                settings.hublist_file = resolve_path(value, path.parent_path());
+            } else if (hublist_section(section)) {
+                hublist::apply_setting(settings.hublist, section, key, value);
+            } else if (section == "hub" && key == "name") {
                 settings.hub_profile.name = value;
             } else if (section == "hub" && key == "description") {
                 settings.hub_profile.description = value;
@@ -862,6 +882,31 @@ void HubProfile::update(hub::Profile profile) {
     auto updated = std::make_shared<const hub::Profile>(std::move(profile));
     const auto bytes = full_profile_ ? "name=" + updated->name + "\ndescription=" + updated->description +
         "\ntopic=" + updated->topic + '\n' : updated->name + '\n';
+    LockedConfig storage(filename_);
+    const auto current = storage.primary();
+    storage.check_primary(current.state);
+    try { storage.persist_primary(bytes, current.state.st_mode); }
+    catch (const WriteOutcomeUnknown&) {
+        std::atomic_store(&current_, std::move(updated));
+        throw;
+    }
+    std::atomic_store(&current_, std::move(updated));
+}
+
+Hublist::Hublist(const Settings& settings) : filename_(settings.hublist_file) {
+    auto current = editable() ? parse_file_data(filename_, read_file(filename_), true).hublist : settings.hublist;
+    hublist::validate(current);
+    current_ = std::make_shared<const hublist::Settings>(std::move(current));
+}
+
+std::shared_ptr<const hublist::Settings> Hublist::get() const noexcept { return std::atomic_load(&current_); }
+
+void Hublist::update(hublist::Settings settings) {
+    if (!editable()) { throw std::invalid_argument("Hublist settings are read-only"); }
+    hublist::validate(settings);
+    if (*get() == settings) { return; }
+    const auto bytes = hublist::ini(settings);
+    auto updated = std::make_shared<const hublist::Settings>(std::move(settings));
     LockedConfig storage(filename_);
     const auto current = storage.primary();
     storage.check_primary(current.state);

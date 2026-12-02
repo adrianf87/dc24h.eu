@@ -7,6 +7,7 @@
 #include "dc24h/accounts/registration.hpp"
 #include "../accounts/registration_internal.hpp"
 #include "dc24h/configuration/configuration.hpp"
+#include "dc24h/hublist/registration.hpp"
 #include "dc24h/security/roles.hpp"
 #include <openssl/crypto.h>
 #include <cerrno>
@@ -56,11 +57,11 @@ struct Fields {
 int hex(char c) {
     if(c>='0'&&c<='9'){return c-'0';}if(c>='A'&&c<='F'){return c-'A'+10;}if(c>='a'&&c<='f'){return c-'a'+10;}bad();
 }
-void form(std::string_view body, Fields& fields) {
+void form(std::string_view body, Fields& fields, std::size_t maximum_fields = 7) {
     if(body.empty()||body.size()>7000){bad();}
     while(!body.empty()) {
         auto end=body.find('&');auto part=body.substr(0,end);auto equal=part.find('=');
-        if(equal==std::string_view::npos||equal==0||fields.values.size()>=7){bad();}
+        if(equal==std::string_view::npos||equal==0||fields.values.size()>=maximum_fields){bad();}
         std::string key(part.substr(0,equal));
         if(key.find_first_not_of("abcdefghijklmnopqrstuvwxyz_")!=std::string::npos){bad();}
         auto [it,inserted]=fields.values.emplace(std::move(key),std::string{});if(!inserted){bad();}
@@ -815,6 +816,100 @@ AccountHandler public_account_access_handler(database::Options options) {
             return private_auth(request);
         }
         return response(404, "{\"error\":\"not_found\"}");
+    };
+}
+
+AccountHandler hublist_handler(std::shared_ptr<configuration::Hublist> config,
+    database::Options options, RegistrationStatusProvider status) {
+    return [config = std::move(config), options = std::move(options), status = std::move(status)](const Request& request) {
+        const auto result = [&] {
+            const auto s = config->get();
+            const auto boolean = [](bool value) { return value ? "true" : "false"; };
+            const auto append_array = [](std::string& out, std::string_view value) {
+                if (!out.ends_with('[')) { out += ','; }
+                out += json_string(value);
+            };
+            std::string json = "{\"editable\":" + std::string(boolean(config->editable())) +
+                ",\"enabled\":" + boolean(s->enabled) + ",\"ping_enabled\":" + boolean(s->ping_enabled) +
+                ",\"register_on_startup\":" + boolean(s->register_on_startup) +
+                ",\"registration_interval\":" + std::to_string(s->registration_interval) +
+                ",\"address\":" + json_string(s->address) + ",\"website\":" + json_string(s->website) +
+                ",\"network\":" + json_string(s->network) + ",\"owner\":" + json_string(s->owner) + ",\"targets\":[";
+            for (const auto& target : s->targets) { append_array(json, target); }
+            json += "],\"published\":[";
+            for (std::size_t i = 0; i < hublist::publish_fields.size(); ++i) {
+                if (s->sends(static_cast<hublist::Field>(i))) { append_array(json, hublist::publish_fields[i]); }
+            }
+            json += "],\"registration\":";
+            const auto last = status ? status() : nullptr;
+            if (last && last->settings == s) {
+                json += "{\"attempted_at\":" + std::to_string(last->attempted_at) + ",\"attempts\":[";
+                for (const auto& attempt : last->attempts) {
+                    if (!json.ends_with('[')) { json += ','; }
+                    json += "{\"target\":" + json_string(attempt.target) + ",\"outcome\":" + json_string(attempt.outcome) + "}";
+                }
+                json += "]}";
+            } else { json += "null"; }
+            return response(200, json + '}');
+        };
+        try {
+            const bool local = request.target == hublist_path;
+            if (local && request.method == "GET") { return result(); }
+            if (request.method != "POST") { throw HttpError{405,"method_not_allowed"}; }
+            if (!local && !options.enabled) { throw HttpError{404,"not_found"}; }
+            Fields fields;
+            form(request.body, fields, 12);
+            if (request.target == stage4_hublist_status_path) {
+                fields.exact({"session_digest"});
+                (void)stage4_actor(options, fields.get("session_digest"), stage4_now());
+                return result();
+            }
+            if (!config->editable()) { throw HttpError{403,"forbidden"}; }
+            if (local) {
+                fields.exact({"enabled","ping_enabled","register_on_startup","registration_interval","targets",
+                    "address","website","network","owner","published"});
+            } else {
+                fields.exact({"enabled","ping_enabled","register_on_startup","registration_interval","targets",
+                    "address","website","network","owner","published","session_digest","proof"});
+            }
+            hublist::Settings proposed;
+            for (const auto* key : {"enabled","ping_enabled","register_on_startup","registration_interval","targets"}) {
+                hublist::apply_setting(proposed, "hublist", key, fields.get(key));
+            }
+            for (const auto* key : {"address","website","network","owner"}) {
+                hublist::apply_setting(proposed, "hublist.identity", key, fields.get(key));
+            }
+            hublist::set_published(proposed, fields.get("published"));
+            hublist::validate(proposed);
+            if (local) {
+                config->update(std::move(proposed));
+                return result();
+            }
+            const auto digest = fields.get("session_digest");
+            const auto actor = stage4_actor(options, digest, stage4_now());
+            if (actor.role != Role::owner) { throw HttpError{403,"forbidden"}; }
+            database::Connection connection(options);
+            verify_stage4_proof(connection, actor, fields.get("proof"));
+            const auto at = stage4_now();
+            const auto verified = stage4_actor(options, digest, at);
+            if (verified.role != actor.role || verified.account.id != actor.account.id ||
+                verified.account.revision != actor.account.revision) { throw HttpError{401,"unauthorized"}; }
+            audit::Repository audit(connection);
+            const auto event = audit.begin_configuration("configuration.write", actor.account.id, at / 1000);
+            try { config->update(std::move(proposed)); }
+            catch (const configuration::WriteOutcomeUnknown&) { throw; }
+            catch (...) {
+                audit.finish_configuration(event, actor.account.id, false);
+                throw;
+            }
+            try { audit.finish_configuration(event, actor.account.id, true); }
+            catch (...) { throw configuration::WriteOutcomeUnknown(); }
+            return result();
+        } catch (const HttpError& error) { return response(error.status, "{\"error\":" + json_string(error.key) + "}"); }
+          catch (const std::invalid_argument&) { return response(400, "{\"error\":\"invalid_input\"}"); }
+          catch (const configuration::StaleReview&) { return response(409, "{\"error\":\"stale\"}"); }
+          catch (const configuration::WriteOutcomeUnknown&) { return response(503, "{\"error\":\"outcome_unknown\"}"); }
+          catch (...) { return response(503, "{\"error\":\"unavailable\"}"); }
     };
 }
 

@@ -509,7 +509,7 @@ Use `--language pl` for Polish help and operator messages; `us` is the default.
 Add explicit `--listen` options to enable mixed plaintext/TLS service.
 
 Stop with Ctrl+C or SIGTERM. The key must not be committed to Git.
-CMake 3.22+, C++20, OpenSSL and utf8proc development packages are required.
+CMake 3.22+, C++20, OpenSSL, libcurl and utf8proc development packages are required.
 
 Documentation: [English (US)](doc/us/README.md) | [Polski](doc/pl/README.md) | [Module documentation index](doc/README.md) | [CHANGELOG.md](CHANGELOG.md).
 

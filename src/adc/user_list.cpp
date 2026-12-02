@@ -18,7 +18,7 @@ Message hub_information(const hub::Profile& profile) {
     return info;
 }
 UserListResult UserList::prepare(users::SessionId joining, const ClientSession& client,
-        const InfoLookup& lookup, std::size_t budget, const hub::Profile& profile) const {
+        const InfoLookup& lookup, std::size_t budget, const hub::Profile& profile, bool include_hub_info) const {
     const auto* model = sessions_.find(joining);
     if (!model || model->phase() != users::Phase::negotiating || client.state() != ConnectionState::normal) {
         return UserListError::invalid_state;
@@ -45,7 +45,7 @@ UserListResult UserList::prepare(users::SessionId joining, const ClientSession& 
     // Construct each parameter in an owned vector. A temporary initializer_list
     // of heap-backed strings can leak during injected allocation failure on
     // GCC 11 (Ubuntu 22.04), before the aggregate Message is fully created.
-    if (!append(hub_information(profile))) { return UserListError::output_limit; }
+    if (include_hub_info && !append(hub_information(profile))) { return UserListError::output_limit; }
     std::uint64_t after = 0;
     for (;;) {
         const auto page = sessions_.public_users(after, users::SessionManager::max_page_size);

@@ -23,6 +23,7 @@ export type HubRead = "health" | "ready" | "status" | "users";
 type APIPath = "/api/v1/admin/access" | "/api/v1/management" | "/api/v1/status" |
   "/api/v1/stage4/identity-summary" | "/api/v1/stage4/admin" |
   "/api/v1/stage4/hub/kick" | "/api/v1/stage4/hub/name" | "/api/v1/stage4/hub/profile" |
+  "/api/v1/stage4/hublist" | "/api/v1/stage4/hublist/status" |
   "/api/v1/stage4/tls/renewal" | `/api/v1/stage4/hub/${HubRead}`;
 
 export class PublicUpstreamError extends Error {
@@ -182,6 +183,9 @@ export function publicBackend(config: PublicBackendCredentials) {
         new URLSearchParams({ ...values, session_digest: sessionDigest }).toString());
       if (operation === "hub.profile.set") return call("/api/v1/stage4/hub/profile", "POST",
         new URLSearchParams({ ...values, session_digest: sessionDigest }).toString());
+      if (operation === "hublist.status" || operation === "hublist.set")
+        return call(operation === "hublist.status" ? "/api/v1/stage4/hublist/status" : "/api/v1/stage4/hublist", "POST",
+          new URLSearchParams({ ...values, session_digest: sessionDigest }).toString());
       return call("/api/v1/stage4/admin", "POST",
         new URLSearchParams({ ...values, operation, session_digest: sessionDigest }).toString());
     },

@@ -330,13 +330,17 @@ class InstallConfigTests(unittest.TestCase):
              patch.object(self.mod, "publish") as publish:
             self.mod.install_hub(hub, "dc24h", "dc24h_hub", "localhost", "3306",
                                  "/run/mysqld/mysqld.sock", hub_home=home, hub_name="Polska")
-        motd, profile_file, config, unit = publish.call_args_list
+        motd, profile_file, hublist_file, config, unit = publish.call_args_list
         self.assertEqual(motd.args, (Path(home) / "hub/motd", b"", 0o644))
         self.assertEqual(profile_file.args,
                          (Path(home) / "hub/state/hub-profile.ini", b"name=Polska\ndescription=Direct Connect hub\ntopic=\n"))
+        self.assertEqual(hublist_file.args[0], Path(home) / "hub/state/hublist.ini")
+        self.assertIn(b"enabled = off", hublist_file.args[1])
+        self.assertIn(b"address = adcs://hub.example:1512", hublist_file.args[1])
         self.assertEqual(config.args[0], Path(home) / "hub/dc24h.ini")
         self.assertIn(b"motd_file = motd", config.args[1])
         self.assertIn(f"profile_file = {home}/hub/state/hub-profile.ini".encode(), config.args[1])
+        self.assertIn(f"settings_file = {home}/hub/state/hublist.ini".encode(), config.args[1])
         self.assertIn(f"token_file = {home}/hub/state/api.token".encode(), config.args[1])
         rendered = unit.args[1].decode()
         self.assertIn(f"Environment=DC24H_HUB_HOME={home}\n", rendered)
@@ -351,7 +355,7 @@ class InstallConfigTests(unittest.TestCase):
                                    f"{home}/ssl/hub/current/fullchain.pem", f"{home}/ssl/hub/current/privkey.pem", "1511")
         with patch.object(self.mod, "hub_identity", return_value=(1000, 1000)), \
              patch.object(self.mod, "run", return_value=SimpleNamespace(stdout="")), \
-             patch.object(self.mod, "read_owned", side_effect=[b"MOTD:\n   Welcome\n", None, "Europa Północ\n".encode()]), \
+             patch.object(self.mod, "read_owned", side_effect=[b"MOTD:\n   Welcome\n", None, "Europa Północ\n".encode(), None]), \
              patch.object(self.mod, "publish") as publish:
             self.mod.install_hub(hub, "dc24h", "dc24h_hub", "localhost", "3306",
                                  "/run/mysqld/mysqld.sock", hub_home=home, hub_name="Polska")

@@ -12,6 +12,7 @@
 #include "dc24h/bans/repository.hpp"
 #include "dc24h/audit/repository.hpp"
 #include "dc24h/security/moderation.hpp"
+#include "dc24h/hublist/registration.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -75,6 +76,7 @@ int main(int argc, char* argv[]) {
     if (parsed.check_only) {
         try {
             (void)dc24h::configuration::HubProfile(parsed.settings);
+            (void)dc24h::configuration::Hublist(parsed.settings);
             if (parsed.settings.authentication.enabled) {
                 (void)dc24h::accounts::AdcSecretKey::load(parsed.settings.authentication.key_file);
             }
@@ -177,11 +179,20 @@ int main(int argc, char* argv[]) {
             }
             const auto moderation_roles=parsed.settings.network.roles;
             const auto hub_profile = std::make_shared<dc24h::configuration::HubProfile>(parsed.settings);
+            const auto hublist = std::make_shared<dc24h::configuration::Hublist>(parsed.settings);
             parsed.settings.network.current_hub_profile = [hub_profile] { return hub_profile->get(); };
+            parsed.settings.network.current_hublist = [hublist] { return hublist->get(); };
             auto initial_bans=parsed.settings.network.bans;
             auto moderation=database?std::make_shared<dc24h::admin::LiveModeration>():nullptr;
             parsed.settings.network.moderation=moderation;
             dc24h::network::TcpServer network(logger, std::move(parsed.settings.network));
+            std::unique_ptr<dc24h::hublist::Registrar> registrar;
+            if (hublist->editable() || hublist->get()->registers()) {
+                registrar = std::make_unique<dc24h::hublist::Registrar>([hublist] { return hublist->get(); },
+                    [hub_profile] { return hub_profile->get(); },
+                    [&](const auto& settings) { return network.hublist_statistics(settings); },
+                    [&] { return network.listeners_ready(); });
+            }
             if (!tls_reload.hostname.empty()) { tls_reload.apply = [&network] { return network.reload_tls(); }; }
             dc24h::core::Server server(logger, &network);
             std::atomic<bool> signal_error{false};
@@ -261,7 +272,9 @@ int main(int argc, char* argv[]) {
                     : dc24h::api::AccountHandler{},
                 [&] { return network.presence(); }, std::move(tls_reload),
                 std::move(live_kick),std::move(moderation_instance),
-                dc24h::api::hub_profile_handler(hub_profile,parsed.settings.database));
+                dc24h::api::hub_profile_handler(hub_profile,parsed.settings.database),
+                dc24h::api::hublist_handler(hublist, parsed.settings.database,
+                    [&] { return registrar ? registrar->status() : nullptr; }));
                 api->start();
             }
 

@@ -51,7 +51,7 @@ PACKAGE_GROUPS = {
     "MariaDB": ("mariadb-server", "mariadb-client"),
     "Build and runtime dependencies": (
         "build-essential", "cmake", "libssl-dev", "libgcrypt20-dev", "libutf8proc-dev",
-        "libmariadb-dev", "msmtp", "ca-certificates", "openssl", "iproute2",
+        "libmariadb-dev", "libcurl4-openssl-dev", "msmtp", "ca-certificates", "openssl", "iproute2",
     ),
 }
 ACCOUNT_LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
@@ -781,6 +781,9 @@ def record_inventory(record, db_host, db_port, db_socket, database, root_user, r
     elif supports_hub_name(selected_source):
         extra_entries.append({"component": "config", "installed_path": str(paths.hub_name_file),
                               "source_path": "generated:hub-name", "is_secret": False})
+    if (selected_source / "include/dc24h/configuration/hublist.hpp").is_file():
+        extra_entries.append({"component": "config", "installed_path": str(paths.hub_state / "hublist.ini"),
+                              "source_path": "generated:hublist", "is_secret": False})
     seen = set()
     files = []
     for entry in (*manifest_entries, *extra_entries):
@@ -1028,6 +1031,12 @@ require_tls = on
         if read_owned(paths.hub_name_file, uid=uid, gid=gid) is None:
             publish(paths.hub_name_file, (hub_name + "\n").encode("utf-8"), uid=uid, gid=gid)
         config += f"\n[hub]\nname_file = {paths.hub_name_file}\n"
+    if (source / "include/dc24h/configuration/hublist.hpp").is_file():
+        hublist = paths.hub_state / "hublist.ini"
+        if read_owned(hublist, uid=uid, gid=gid) is None:
+            data = f"[hublist]\nenabled = off\n\n[hublist.identity]\naddress = adcs://{hub.domain}:{hub.port}\n"
+            publish(hublist, data.encode("ascii"), uid=uid, gid=gid)
+        config += f"\n[hublist]\nsettings_file = {hublist}\n"
     publish(paths.hub / "dc24h.ini", config.encode(), 0o640, gid=gid, replace=replace)
     unit = (source / "config" / f"{unit_file.name}.example").read_text(encoding="utf-8")
     needs_bind_capability = any(int(tcp_port) < 1024 for _, tcp_port in hub.listener_ports())

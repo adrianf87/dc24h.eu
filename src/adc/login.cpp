@@ -1,4 +1,5 @@
 #include "dc24h/adc/login.hpp"
+#include "dc24h/adc/hublist.hpp"
 #include "dc24h/adc/sch.hpp"
 #include "dc24h/adc/res.hpp"
 #include "dc24h/adc/serializer.hpp"
@@ -48,8 +49,9 @@ struct LoginHub::Peer {
     }
     Peer(std::shared_ptr<SidPool> pool, std::string_view address, const users::Session& model,
          const std::optional<chat::FloodLimits>& limits, const search::SecuritySettings& search_settings,
-         const transfers::SecuritySettings& transfer_settings)
-        : session(std::move(pool), address), peer_address(address_key(address)), lifecycle(model), search_guard(search_settings), search_permissions(search_settings.guests),
+         const transfers::SecuritySettings& transfer_settings, bool ping)
+        : session(std::move(pool), address, ping ? SupportPolicy{{"BASE", "TIGR", "PING"}} : SupportPolicy{}),
+          peer_address(address_key(address)), lifecycle(model), search_guard(search_settings), search_permissions(search_settings.guests),
           transfer_permissions(transfer_settings.guests), transfer_guard(transfer_settings.flood) { if (limits) { anti_flood.emplace(*limits); } }
     ClientSession session;
     security::AuthenticationAddress peer_address;
@@ -62,6 +64,7 @@ struct LoginHub::Peer {
     std::size_t offset{0};
     std::size_t queued{0};
     bool quit_queued{false};
+    bool hub_info_sent{};
     std::optional<chat::FloodGuard> anti_flood;
     search::SearchGuard search_guard;
     search::Permissions search_permissions;
@@ -233,7 +236,8 @@ void LoginHub::connect(Id id, std::string_view address, users::Transport transpo
     const auto model = std::get_if<const users::Session*>(&registered);
     if (!model) { throw std::logic_error("Duplicate, reused or excess login connection"); }
     try {
-        auto peer = std::make_unique<Peer>(pool_, address, **model, limits_.anti_flood, limits_.search, limits_.transfers);
+        auto peer = std::make_unique<Peer>(pool_, address, **model, limits_.anti_flood, limits_.search, limits_.transfers,
+            limits_.hublist && limits_.hublist->pings());
         if (transport == users::Transport::adc) { check_model(sessions_.start_negotiation(peer->lifecycle.id(),accepted)); }
         peers_.emplace(id,std::move(peer));
     } catch (...) {
@@ -269,6 +273,36 @@ void LoginHub::update_hub_profile(const hub::Profile& profile) {
             check_model(sessions_.force_close(peer->lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));
         }
     }
+}
+
+void LoginHub::update_hublist(std::shared_ptr<const hublist::Settings> settings) noexcept {
+    limits_.hublist = std::move(settings);
+    next_hublist_sample_ = {};
+}
+
+hublist::Statistics LoginHub::hublist_statistics(users::TimePoint now) noexcept {
+    if (now >= next_hublist_sample_) {
+        // Pingers and the registrar share one bounded scan per second.
+        constexpr auto max_integer = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
+        const auto add = [](std::uint64_t& total, std::optional<std::int64_t> declared) {
+            total += std::min(max_integer - total, static_cast<std::uint64_t>(declared.value_or(0)));
+        };
+        hublist_sample_.users = sessions_.statistics().online();
+        hublist_sample_.shared_bytes = 0;
+        hublist_sample_.shared_files = 0;
+        hublist_sample_.maximum_users = limits_.users.bounded_by(limits_.connections).max_users;
+        for (const auto& [id, peer] : peers_) {
+            (void)id;
+            if (!peer->lifecycle.ready() || !peer->session.info()) { continue; }
+            add(hublist_sample_.shared_bytes, peer->session.info()->integer("SS"));
+            add(hublist_sample_.shared_files, peer->session.info()->integer("SF"));
+        }
+        next_hublist_sample_ = now + std::chrono::seconds(1);
+    }
+    auto result = hublist_sample_;
+    result.uptime = static_cast<std::uint64_t>(std::max<std::int64_t>(0,
+        std::chrono::duration_cast<std::chrono::seconds>(now - started_at_).count()));
+    return result;
 }
 
 bool LoginHub::enqueue_prepared(Peer& peer, const Message& message, std::string wire, Completion completion) {
@@ -612,7 +646,7 @@ void LoginHub::complete_login(Peer& peer) {
             [this](users::SessionId owner) -> const ClientInfo* {
                 const auto found = peers_.find(owner.value());
                 return found != peers_.end() && found->second->session.info() ? &*found->second->session.info() : nullptr;
-            }, available - fixed_bytes, limits_.hub_profile);
+            }, available - fixed_bytes, limits_.hub_profile, !peer.hub_info_sent);
         if (const auto* error = std::get_if<UserListError>(&result)) {
             const auto cause = *error == UserListError::output_limit ? users::CloseCause::output_limit : users::CloseCause::internal_error;
             check_model(sessions_.force_close(peer.lifecycle.id(),cause,users::Clock::now()));
@@ -1235,7 +1269,13 @@ bool LoginHub::consume(Id id, std::size_t bytes) {
     }
     if (frame.completion == Completion::support) {
         if (const auto error = peer.session.prepare_sid()) { reject(peer, sid_status_code(*error)); return false; }
-        (void)enqueue(peer, *peer.session.sid_reply());
+        if (!enqueue(peer, *peer.session.sid_reply())) { return false; }
+        const auto& support = peer.session.support();
+        const auto& local = support.local_features();
+        if (limits_.hublist && limits_.hublist->pings() && support.peer_supports("PING") &&
+            std::binary_search(local.begin(), local.end(), "PING")) {
+            peer.hub_info_sent = enqueue(peer, hublist_information(limits_.hub_profile, *limits_.hublist, hublist_statistics()));
+        }
     } else if (frame.completion == Completion::authentication) {
         if (!peer.authentication.sent()) {
             check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));

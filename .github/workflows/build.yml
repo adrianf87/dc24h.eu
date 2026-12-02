@@ -44,7 +44,7 @@ jobs:
       - name: Install Ubuntu C++ and integration dependencies
         run: |
           bash .github/scripts/install-ci-deps.sh \
-            build-essential cmake python3 libutf8proc-dev libgcrypt20-dev libssl-dev \
+            build-essential cmake python3 libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev \
             libmariadb-dev mariadb-server apache2 openssl ncdc msmtp certbot pebble iproute2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -122,7 +122,7 @@ jobs:
         run: |
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake python3 libutf8proc-dev libgcrypt20-dev \
-            libssl-dev libmariadb-dev
+            libssl-dev libcurl4-openssl-dev libmariadb-dev
       - name: Compile and test under sanitizer
         run: |
           cmake -S . -B "$RUNNER_TEMP/dc24h-sanitizer" -DCMAKE_BUILD_TYPE=Debug \

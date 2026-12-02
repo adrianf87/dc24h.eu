@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { Activity, ArrowLeft, ArrowRight, Ban, ClipboardList, LayoutDashboard, RefreshCw, Server, Settings, ShieldCheck, UsersRound } from "lucide-react";
 import { Dashboard } from "../components/Dashboard.tsx";
@@ -16,6 +16,8 @@ import { BAN_FILTERS, banState } from "../lib/bans.ts";
 import { CERTIFICATE_TARGETS, isCertbotDirectory } from "../lib/certificates.ts";
 import type { CertificateMode, CertificateSelection, CertificateTarget } from "../lib/certificates.ts";
 import { isHubName, isHubProfileField, MAX_HUB_NAME_BYTES, MAX_HUB_PROFILE_FIELD_BYTES } from "../lib/hub-name.ts";
+import { HUBLIST_INTERVAL_MAX, isHublistTargets } from "../lib/hublist.ts";
+import type { HublistField, HublistSettings } from "../lib/hublist.ts";
 import { pl } from "../languages/pl/index.ts";
 import { us } from "../languages/us/index.ts";
 import type { HubSnapshot } from "../lib/status.ts";
@@ -661,6 +663,132 @@ function CertificateSettings({ csrf, owner }: { csrf: string; owner: boolean }) 
   </section>;
 }
 
+const hublistFields: Partial<Record<HublistField, string>> = {
+  website: local("Website", "Witryna"),
+  network: local("Network", "Sieć"),
+  owner: local("Public owner name", "Publiczna nazwa właściciela"),
+  software: local("Software", "Oprogramowanie"),
+  version: local("Software version", "Wersja oprogramowania"),
+  users: local("Online users", "Użytkownicy online"),
+  total_share: local("Total share", "Łączny rozmiar udziałów"),
+  total_files: local("Total files", "Liczba udostępnionych plików"),
+  maximum_users: local("Maximum users", "Limit użytkowników"),
+  uptime: local("Uptime", "Czas działania"),
+};
+const hublistOutcomes = {
+  accepted: local("Accepted", "Przyjęte"),
+  sent: local("Sent", "Wysłane"),
+  rejected: local("Rejected by the registry", "Odrzucone przez katalog"),
+  unavailable: local("Connection failed", "Połączenie nieudane"),
+  protocol_error: local("Registry did not negotiate ADC PING", "Katalog nie uzgodnił ADC PING"),
+};
+
+function HublistForm({ settings, busy, save }: {
+  settings: HublistSettings;
+  busy: boolean;
+  save: (data: PublicAdminInput<"hublist.set">) => void;
+}) {
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const text = (name: string) => String(data.get(name) ?? "").trim();
+    const selected = (name: string) => data.has(name) ? "on" : "off";
+    const targets = text("targets").split(/\s+/).join(" ");
+    if (!isHublistTargets(targets)) {
+      const input = form.elements.namedItem("targets") as HTMLTextAreaElement;
+      input.setCustomValidity(local("Enter up to four distinct registration addresses.",
+        "Wpisz do czterech różnych adresów rejestracji."));
+      input.reportValidity();
+      return;
+    }
+    const published = [
+      ...settings.published.filter(field => !Object.hasOwn(hublistFields, field)),
+      ...data.getAll("published").map(String),
+    ].join(" ");
+    save({
+      enabled: selected("enabled"), ping_enabled: selected("ping_enabled"),
+      register_on_startup: selected("register_on_startup"),
+      registration_interval: text("registration_interval"), address: text("address"), website: text("website"),
+      network: text("network"), owner: text("owner"), targets, published, proof: String(data.get("proof") ?? ""),
+    });
+    (form.elements.namedItem("proof") as HTMLInputElement).value = "";
+  }
+  return <form onSubmit={submit}><fieldset disabled={busy}>
+    <label className="api-confirm"><input name="enabled" type="checkbox" defaultChecked={settings.enabled}/>
+      {local("Enable hublist support", "Włącz obsługę katalogów")}</label>
+    <label className="api-confirm"><input name="ping_enabled" type="checkbox" defaultChecked={settings.ping_enabled}/>
+      {local("Answer ADC PING", "Odpowiadaj na ADC PING")}</label>
+    <label className="api-confirm"><input name="register_on_startup" type="checkbox" defaultChecked={settings.register_on_startup}/>
+      {local("Register at startup", "Rejestruj przy starcie")}</label>
+    <label>{local("Registration interval in seconds", "Interwał rejestracji w sekundach")}
+      <input name="registration_interval" type="number" min={0} max={HUBLIST_INTERVAL_MAX}
+        required defaultValue={settings.registration_interval}/>
+    </label>
+    <p className="api-note">{local("Set the interval to 0 to disable automatic registration.",
+      "Ustaw interwał na 0, aby wyłączyć automatyczną rejestrację.")}</p>
+    <label>{local("Registration addresses", "Adresy rejestracji")}
+      <textarea name="targets" rows={3} maxLength={1024} defaultValue={settings.targets.join("\n")}
+        placeholder="https://registry.example.org:8443/register"
+        onInput={event => event.currentTarget.setCustomValidity("")}/>
+    </label>
+    <label>{local("Public ADC or ADCS address", "Publiczny adres ADC lub ADCS")}
+      <input name="address" maxLength={256} defaultValue={settings.address} placeholder="adcs://hub.example.org:1512"/>
+    </label>
+    <label>{local("Website URL", "Adres witryny")}<input name="website" type="url" maxLength={256} defaultValue={settings.website}/></label>
+    <label>{local("Network", "Sieć")}<input name="network" maxLength={128} defaultValue={settings.network}/></label>
+    <label>{local("Public owner name", "Publiczna nazwa właściciela")}
+      <input name="owner" maxLength={128} defaultValue={settings.owner}/>
+    </label>
+    <fieldset>
+      <legend>{local("Optional data to publish", "Opcjonalne dane do publikacji")}</legend>
+      {Object.entries(hublistFields).map(([field, label]) => <label className="api-confirm" key={field}>
+        <input type="checkbox" name="published" value={field}
+          defaultChecked={settings.published.includes(field as HublistField)}/>{label}
+      </label>)}
+    </fieldset>
+    <Proof/>
+    <button type="submit">{local("Save hublist settings", "Zapisz ustawienia katalogów")}</button>
+  </fieldset></form>;
+}
+
+function HublistPanel({ csrf, owner }: { csrf: string; owner: boolean }) {
+  const request = useAdmin(csrf);
+  const work = useOperation();
+  const [settings, setSettings] = useState<HublistSettings | null>(null);
+  const refresh = () => work.run(signal => request("hublist.status", {}, signal), setSettings);
+  useEffect(() => { void refresh(); }, []);
+  const save = (data: PublicAdminInput<"hublist.set">) =>
+    void work.run(signal => request("hublist.set", data, signal), setSettings, true);
+  return <section className="surface operation-card">
+    <div className="api-heading">
+      <h2>{local("Hub directories", "Katalogi hubów")}</h2>
+      <button type="button" disabled={work.busy} onClick={() => void refresh()}>
+        {local("Refresh directory status", "Odśwież stan katalogów")}
+      </button>
+    </div>
+    <Notice {...work}/>
+    {settings && <>
+      <dl className="tls-details">
+        <dt>{local("ADC PING", "ADC PING")}</dt>
+        <dd>{settings.enabled && settings.ping_enabled ? local("Enabled", "Włączone") : local("Disabled", "Wyłączone")}</dd>
+        <dt>{local("Automatic registration", "Automatyczna rejestracja")}</dt>
+        <dd>{settings.enabled && settings.registration_interval > 0 && settings.targets.length > 0
+          ? local("Enabled", "Włączona") : local("Disabled", "Wyłączona")}</dd>
+        <dt>{local("Last registration attempt", "Ostatnia próba rejestracji")}</dt>
+        <dd>{settings.registration ? new Date(settings.registration.attempted_at * 1000).toLocaleString(locale) : "—"}</dd>
+        {settings.targets.map(target => {
+          const attempt = settings.registration?.attempts.find(item => item.target === target);
+          return <Fragment key={target}><dt><code>{target}</code></dt>
+            <dd>{attempt ? hublistOutcomes[attempt.outcome] : "—"}</dd></Fragment>;
+        })}
+      </dl>
+      {owner && settings.editable && <HublistForm settings={settings} busy={work.busy} save={save}
+        key={JSON.stringify({ ...settings, registration: null })}/>}
+    </>}
+  </section>;
+}
+
 function TlsPanel({ csrf, owner }: { csrf: string; owner: boolean }) {
   const work = useOperation();
   const [status, setStatus] = useState<TlsRenewalStatus | null>(null);
@@ -781,6 +909,7 @@ export function Operations({ csrf, role, overview }: { csrf: string; role: "owne
         {section === "permissions" && <PermissionsPanel csrf={csrf}/>}
         {section === "settings" && <div className="view-stack">
           <CertificateSettings csrf={csrf} owner={role === "owner"}/>
+          <HublistPanel csrf={csrf} owner={role === "owner"}/>
           <TlsPanel csrf={csrf} owner={role === "owner"}/>
         </div>}
       </div>

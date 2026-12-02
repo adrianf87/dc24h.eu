@@ -204,6 +204,8 @@ All routes require authentication. JSON keys/protocol errors remain EN/US regard
 | `POST /api/v1/hub/name` | 200 with the saved name when `[hub] profile_file` or `name_file` is configured |
 | `GET /api/v1/hub/profile` | 200 with `name`, `description`, `topic` and `editable` |
 | `POST /api/v1/hub/profile` | 200 with the saved profile when `[hub] profile_file` is configured |
+| `GET /api/v1/hublist` | 200 with directory settings and the latest registration results |
+| `POST /api/v1/hublist` | 200 with saved settings when `[hublist] settings_file` is configured |
 
 ```json
 {
@@ -220,6 +222,8 @@ The Unix API accepts `application/x-www-form-urlencoded` with `name` for a renam
 The Stage IV WebAdmin uses `POST /stage4/v1/admin` with operation `hub.profile.set`, the three fields and `proof` containing the current password. Operation `hub.name.set` accepts only `name` and `proof`. Both require a WebAdmin session, its CSRF token and the configuration permission.
 
 Operation `certificates.status` returns the domain, source and directory for the `hub` and `webadmin` listeners. The Owner can save a certificate source with `certificates.set`, `target`, `mode`, `directory` and current-password `proof`. Use mode `letsencrypt` with a Certbot directory or `custom` with an empty `directory` to use the listener's staged files. Changes take effect after the relevant service restart or reload.
+
+The local hublist API accepts form fields `enabled`, `ping_enabled`, `register_on_startup`, `registration_interval`, `address`, `website`, `network`, `owner`, `targets` and `published`. Switches use `on` or `off`. Separate targets and published fields with spaces. WebAdmin uses `hublist.status` to read and `hublist.set` to write the same fields with current-password `proof`. Writes require an Owner session and CSRF token. Changes apply live.
 
 alpha-0.8.11 adds a `dashboard` object on this same response. Its fixed fields and the WebAdmin page are specified in [WebAdmin Dashboard](WEBADMIN_DASHBOARD.md). The JSON example above is the alpha-0.4.4 shape and does not list later objects.
 

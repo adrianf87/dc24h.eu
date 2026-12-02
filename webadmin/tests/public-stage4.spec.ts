@@ -390,3 +390,45 @@ test("certificate settings save the selected Certbot directory for WebAdmin only
   await expect(panel.getByText(directory, { exact: true })).toBeVisible();
   await expect(hub.getByText(initial.hub.directory, { exact: true })).toBeVisible();
 });
+
+test("Owner configures hublist registration and selects the published data", async ({ page }) => {
+  const csrf = "a".repeat(64);
+  const targets = ["https://list.example.org:8443/register", "adcs://registry.example.org:1512"];
+  const initial = { editable: true, enabled: false, ping_enabled: true, register_on_startup: true,
+    registration_interval: 21600, address: "adcs://hub.example.org:1512", website: "", network: "", owner: "",
+    targets: [], published: ["software", "users", "total_share"], registration: null };
+  await page.route("**/stage4/v1/**", async route => {
+    const request = route.request();
+    const endpoint = new URL(request.url()).pathname;
+    if (endpoint.endsWith("/session"))
+      return route.fulfill({ json: { schema: 1, authenticated: true, role: "owner", csrf } });
+    if (endpoint.endsWith("/admin")) {
+      const input = request.postDataJSON();
+      if (input.operation === "hublist.status") return route.fulfill({ json: { schema: 1, data: initial } });
+      if (input.operation === "hublist.set") {
+        expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
+        expect(input).toEqual({ operation: "hublist.set", enabled: "on", ping_enabled: "on",
+          register_on_startup: "on", registration_interval: "1800", address: initial.address,
+          website: "", network: "", owner: "", targets: targets.join(" "),
+          published: "software users", proof: "Synthetic hublist password" });
+        return route.fulfill({ json: { schema: 1, data: { ...initial, enabled: true, targets,
+          registration_interval: 1800, published: ["software", "users"], registration: {
+            attempted_at: 1795500100, attempts: [{ target: targets[0], outcome: "accepted" }],
+          } } } });
+      }
+    }
+    return route.fulfill({ status: 404, json: { error: "not_found" } });
+  });
+  await page.goto("/public-stage4/index.html");
+  await page.getByRole("button", { name: "Ustawienia", exact: true }).click();
+  const settings = page.locator("section").filter({ has: page.getByRole("heading", { name: "Katalogi hubów" }) }).last();
+  await settings.getByLabel("Włącz obsługę katalogów").check();
+  await settings.getByLabel("Interwał rejestracji w sekundach").fill("1800");
+  await settings.getByLabel("Adresy rejestracji").fill(targets.join("\n"));
+  await settings.getByLabel("Łączny rozmiar udziałów").uncheck();
+  await settings.getByLabel("Twoje aktualne hasło").fill("Synthetic hublist password");
+  await settings.getByRole("button", { name: "Zapisz ustawienia katalogów" }).click();
+  await expect(settings.getByText("Przyjęte", { exact: true })).toBeVisible();
+  await expect(settings.getByText(targets[1], { exact: true })).toBeVisible();
+  await expect(settings.getByLabel("Twoje aktualne hasło")).toHaveValue("");
+});
