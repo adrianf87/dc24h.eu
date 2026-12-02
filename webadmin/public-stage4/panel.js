@@ -13,6 +13,61 @@ const message = text => {
 };
 let csrf = "", pendingCsrf = "", registering = false;
 
+// Track interactive use, not background polling. The server independently
+// enforces the rolling 30-minute session deadline.
+const idleMs = 30 * 60_000;
+const activityIntervalMs = 15_000;
+let idleTimer, activityTimer, lastActivity = 0, lastRenewal = 0;
+let tracking = false;
+
+function stopActivityTracking() {
+  tracking = false;
+  clearTimeout(idleTimer);
+  clearTimeout(activityTimer);
+  activityTimer = undefined;
+}
+
+function scheduleIdle() {
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    if (!tracking) return;
+    if (Date.now() - lastActivity < idleMs) { scheduleIdle(); return; }
+    leave();
+    message("Sesja wygasła po 30 minutach bezczynności. Zaloguj się ponownie.");
+  }, Math.max(0, idleMs - (Date.now() - lastActivity)));
+}
+
+function renewActivity() {
+  activityTimer = undefined;
+  if (!tracking || Date.now() - lastActivity >= idleMs) return;
+  lastRenewal = Date.now();
+  // Renew only following a real browser interaction. Network failures do not
+  // themselves end a session; the independent server deadline still applies.
+  void call("session").catch(() => {});
+}
+
+function noteActivity(event) {
+  if (!tracking || !event.isTrusted) return;
+  const now = Date.now();
+  if (now - lastActivity >= idleMs) { scheduleIdle(); return; }
+  lastActivity = now;
+  scheduleIdle();
+  if (activityTimer === undefined) {
+    activityTimer = setTimeout(renewActivity, Math.max(0, activityIntervalMs - (now - lastRenewal)));
+  }
+}
+
+function startActivityTracking() {
+  stopActivityTracking();
+  tracking = true;
+  lastActivity = lastRenewal = Date.now();
+  scheduleIdle();
+}
+
+for (const name of ["pointerdown", "pointermove", "keydown", "wheel", "input"]) {
+  document.addEventListener(name, noteActivity, { passive: true });
+}
+
 async function call(path, data, token = "") {
   const post = data !== undefined;
   const response = await fetch(api + path, {
@@ -78,6 +133,7 @@ function enter(session, showMessage = true) {
   $("#refresh").hidden = !["owner", "administrator"].includes(session.role);
   $("#role").textContent = roleLabels.get(session.role) ?? session.role;
   if (showMessage) message("Zalogowano: hasło i kod e-mail potwierdzone.");
+  startActivityTracking();
   announceSession();
 }
 function announceSession() {
@@ -88,6 +144,7 @@ function announceSession() {
 }
 document.addEventListener("stage4:session-request", announceSession);
 function leave() {
+  stopActivityTracking();
   document.dispatchEvent(new Event("stage4:logout"));
   csrf = "";
   pendingCsrf = "";
