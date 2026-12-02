@@ -26,10 +26,10 @@ Dispatch allocates no storage after sink construction. It reports queued, unavai
 
 ## Live welcome
 
-Build 27 sends the following default greeting for a user named `ExampleUser`.
+Build 28 sends the following default greeting for a user named `ExampleUser`.
 
 ```text
-Welcome ExampleUser to dc24h.eu Version: 0.9.20-rc.1+build.27.
+Welcome ExampleUser to dc24h.eu Version: 0.9.20-rc.1+build.28.
 ```
 
 The hub inserts the approved ADC nickname and compiled runtime version for each guest or authenticated session. It sends custom greetings as configured.

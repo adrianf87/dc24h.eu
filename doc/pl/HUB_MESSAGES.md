@@ -26,10 +26,10 @@ Dispatch nie alokuje po utworzeniu callbacka. Zwraca liczniki queued, unavailabl
 
 ## Powitanie w działającym serwerze
 
-Build 27 wysyła następujące domyślne powitanie użytkownikowi `ExampleUser`.
+Build 28 wysyła następujące domyślne powitanie użytkownikowi `ExampleUser`.
 
 ```text
-Welcome ExampleUser to dc24h.eu Version: 0.9.20-rc.1+build.27.
+Welcome ExampleUser to dc24h.eu Version: 0.9.20-rc.1+build.28.
 ```
 
 Hub wstawia zatwierdzony nick ADC i skompilowaną wersję dla każdej sesji gościa lub zalogowanego użytkownika. Własne powitania wysyła zgodnie z konfiguracją.
