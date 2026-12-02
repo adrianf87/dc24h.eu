@@ -1,5 +1,10 @@
 # Changelog
 
+## dc24h.eu RC.1 Build 30
+
+- Public WebAdmin sessions expire after 30 minutes of inactivity. Browser activity renews the session and cookie; the MariaDB store and C++ authorization enforce the same rolling deadline. Preserve login challenge expiry, fresh-login checks and revocation rules.
+- Keep native migration 12 and WebAdmin migration 7; accept upgrades from Builds 20–30.
+
 ## dc24h.eu RC.1 Build 29
 
 - Set a public hub name in the installer, the hub API or WebAdmin. ADC and ADCS clients receive the name during login and when it changes. Status reports the hub name alongside the software identity.

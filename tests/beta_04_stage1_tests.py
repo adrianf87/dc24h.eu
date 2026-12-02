@@ -11,8 +11,8 @@ def read(path):
 
 class StageOneGate(unittest.TestCase):
     def test_release_and_hosted_ci(self):
-        self.assertIn('set(DC24H_VERSION "0.9.20-rc.1+build.29")', read("CMakeLists.txt"))
-        self.assertIn('WEBADMIN_VERSION = "0.9.20-rc.1+build.29"', read("webadmin/src/lib/status.ts"))
+        self.assertIn('set(DC24H_VERSION "0.9.20-rc.1+build.30")', read("CMakeLists.txt"))
+        self.assertIn('WEBADMIN_VERSION = "0.9.20-rc.1+build.30"', read("webadmin/src/lib/status.ts"))
         workflow = read(".github/workflows/build.yml")
         for expected in ("feature/stage4-webadmin-dedicated-service", "ubuntu-22.04",
                          "ctest --test-dir", "npm audit --omit=dev --audit-level=high",

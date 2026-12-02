@@ -14,6 +14,7 @@ export type RuntimeConfiguration = {
   externalDatabase?: boolean;
   mailFrom?: string;
 };
+export const stage4SessionIdleMs = 30 * 60_000;
 export const stage4Identifier = /^[a-z][a-z0-9_]{0,26}$/;
 export const installerDatabase = (name: unknown): name is string =>
   typeof name === "string" && stage4Identifier.test(name) &&
@@ -185,7 +186,7 @@ export function openStage4Store(config: RuntimeConfiguration, now = Date.now) {
         await db.execute("DELETE FROM dc24h_challenges WHERE ticket=?", [id]);
         const token = opaque();
         await db.execute("INSERT INTO dc24h_sessions(token,account_id,revision,issued_at,seen_at,expires_at) " +
-          "VALUES(?,?,?,?,?,?)", [digest(token), accountId, account.revision, at, at, at + 600_000]);
+          "VALUES(?,?,?,?,?,?)", [digest(token), accountId, account.revision, at, at, at + stage4SessionIdleMs]);
         await audit(db, "login", accountId);
         return { token, identity: decode(account), issued: at };
       });
@@ -203,11 +204,15 @@ export function openStage4Store(config: RuntimeConfiguration, now = Date.now) {
     const entry = rows[0], at = now();
     if (!entry || entry.status.toString() !== "active" || entry.verified_at === null ||
         entry.revision !== entry.session_revision || at < Number(entry.seen_at) ||
-        at >= Number(entry.expires_at) || at - Number(entry.seen_at) >= 120_000) return null;
+        at >= Number(entry.expires_at) || at - Number(entry.seen_at) >= stage4SessionIdleMs) return null;
     return { token, identity: decode(entry), issued: Number(entry.issued_at) };
   }
   async function touch(token: string) {
-    await pool.execute("UPDATE dc24h_sessions SET seen_at=GREATEST(seen_at,?) WHERE token=?", [now(), digest(token)]);
+    const at = now();
+    // Never revive an expired session or move its clock backwards.
+    await pool.execute("UPDATE dc24h_sessions SET seen_at=?,expires_at=? " +
+      "WHERE token=? AND seen_at<=? AND seen_at>? AND expires_at>?",
+      [at, at + stage4SessionIdleMs, digest(token), at, at - stage4SessionIdleMs, at]);
   }
   async function revoke(token: string, accountId: string, event: "logout" | "revoke_sessions" | "password_change") {
     await transaction(async db => {

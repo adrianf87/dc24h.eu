@@ -48,14 +48,26 @@ def main():
             assert renewal.schedule() == ("disabled", None)
             renewal.set_schedule("enable")
             renewal.set_schedule("enable")
-            schedule, due = renewal.schedule()
-            assert schedule == "active" and isinstance(due, int)
             link = Path("/etc/systemd/system/timers.target.wants") / host.timer
             assert link.is_symlink() and link.resolve() == timer
+            # A timer can already be running its oneshot immediately after
+            # enable --now. In that state systemd may report no next elapse
+            # until the service exits. Require BOTH a real activation and a
+            # valid next calendar elapse, but allow that transient state to
+            # settle within the original bounded fixture deadline.
             deadline = time.monotonic() + 15
-            while not fired.exists() and time.monotonic() < deadline:
+            while True:
+                schedule, due = renewal.schedule()
+                if schedule == "active" and isinstance(due, int) and fired.exists():
+                    break
+                if time.monotonic() >= deadline:
+                    details = host.show(TIMER, "LoadState", "ActiveState", "SubState",
+                                        "UnitFileState", "NextElapseUSecRealtime",
+                                        "LastTriggerUSec")
+                    raise AssertionError(
+                        f"timer did not fire and settle: fired={fired.exists()}, "
+                        f"schedule={schedule!r}, due={due!r}, systemd={details!r}")
                 time.sleep(0.25)
-            assert fired.exists(), "the real systemd timer did not activate its isolated unit"
             renewal.set_schedule("disable")
             renewal.set_schedule("disable")
             assert renewal.schedule() == ("disabled", None) and not link.is_symlink()

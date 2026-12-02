@@ -243,3 +243,6 @@ service state separately from independent external TLS, denied-route,
 role/session, restart and rollback acceptance. New documentation commits
 require their own exact-head CI verification; green CI or operator evidence
 alone is not `OWNER STAGE IV ACCEPTANCE` or `OWNER MERGE GO`.
+
+
+Build 30 uses a rolling 30-minute inactivity deadline for public WebAdmin. Real browser activity renews the session; an idle panel returns to login. MariaDB and the private C++ API independently enforce session validity. Login challenge expiry and fresh-login requirements for sensitive operations are unchanged.

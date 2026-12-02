@@ -218,3 +218,6 @@ stan usług, doręczenie poczty oraz niezależne testy TLS, odmów dostępu,
 uprawnień, sesji, odtworzenia i rollbacku. Po zmianach dokumentacji powstaje
 nowy SHA wymagający osobnej weryfikacji CI. Zielone CI i potwierdzenie
 operatora nie są `OWNER STAGE IV ACCEPTANCE` ani `OWNER MERGE GO`.
+
+
+W Build 30 publiczny WebAdmin stosuje 30-minutowy odnawialny limit bezczynności. Aktywność w przeglądarce odnawia sesję, a bezczynny panel wraca do logowania. MariaDB oraz prywatne API C++ niezależnie weryfikują ważność sesji. Terminy ważności kodów i wymóg świeżego logowania dla operacji wrażliwych pozostają bez zmian.

@@ -444,7 +444,7 @@ Stage4Actor stage4_actor(const database::Options& options, std::string_view dige
         "SELECT a.id,a.revision,a.role,s.issued_at FROM dc24h_sessions s JOIN dc24h_accounts a ON a.id=s.account_id "
         "JOIN dc24h_emails e ON e.account_id=a.id WHERE s.token=UNHEX(?) AND a.status='active' "
         "AND a.revision=s.revision AND e.verified_at IS NOT NULL AND s.seen_at<=? AND s.seen_at>? AND s.expires_at>?",
-        {std::string(digest), now, now - 120000, now}, {1,4,32,160});
+        {std::string(digest), now, now - 30 * 60 * 1000, now}, {1,4,32,160});
     if (result.rows.empty()) { throw HttpError{401,"unauthorized"}; }
     const auto& row = result.rows.front();
     if (!row[0] || !row[1] || !row[2] || !row[3]) { throw HttpError{503,"unavailable"}; }

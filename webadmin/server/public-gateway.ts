@@ -3,7 +3,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import { isSafeMailbox } from "./public-msmtp.ts";
-import { opaque, stage4SessionDigest, validToken } from "./stage4-store.ts";
+import { opaque, stage4SessionDigest, stage4SessionIdleMs, validToken } from "./stage4-store.ts";
 import type { Stage4Store } from "./stage4-store.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { PublicUpstreamError } from "./public-backend.ts";
@@ -347,8 +347,10 @@ export function databasePublicGateway({ db, backend, sendCode, now = Date.now, o
     extra: [string, number, number][] = []) => db.allowed([
       [endpoint + ":all", global, minutes], [endpoint + ":ip:" + ip, perIp, minutes], ...extra,
     ]);
+  const sessionMaxAge = stage4SessionIdleMs / 1000;
+  const renewSessionCookie = (token: string) => cookie(sessionCookie, token, sessionMaxAge);
   const outputSession = (session: { token: string; identity: { role: string } }) => ({
-    schema: 1, authenticated: true, role: session.identity.role, csrf: db.csrf("session", session.token),
+    schema: 1, authenticated: true, role: session.identity.role, csrf: db.csrf("session", session.token), expires_in: sessionMaxAge,
   });
   const deliver = async (ticket: string, email: string, code: string) => {
     const ok = await sendCode(email, code).catch(() => false);
@@ -429,7 +431,7 @@ export function databasePublicGateway({ db, backend, sendCode, now = Date.now, o
         if (!approved) return reply(res, 403, { error: "code_refused" });
         if ("registered" in approved)
           return reply(res, 200, { schema: 1, registered: true }, [clear(pendingCookie)]);
-        return reply(res, 200, outputSession(approved), [clear(pendingCookie), cookie(sessionCookie, approved.token, 600)]);
+        return reply(res, 200, outputSession(approved), [clear(pendingCookie), renewSessionCookie(approved.token)]);
       }
 
       const token = readSiteCookie(req, sessionCookie);
@@ -467,7 +469,7 @@ export function databasePublicGateway({ db, backend, sendCode, now = Date.now, o
               verified.identity.revision !== active.identity.revision || verified.identity.role !== active.identity.role)
             return reply(res, 401, { error: "unauthorized" }, [clear(sessionCookie)]);
           await db.touch(token);
-          return reply(res, 200, { schema: 1, data: result });
+          return reply(res, 200, { schema: 1, data: result }, [renewSessionCookie(token)]);
         } catch (error) {
           if (error instanceof PublicUpstreamError) {
             if (error.status === 401) return reply(res, 401, { error: "unauthorized" }, [clear(sessionCookie)]);
@@ -519,7 +521,7 @@ export function databasePublicGateway({ db, backend, sendCode, now = Date.now, o
             verified.identity.role !== active.identity.role)
           return reply(res, 401, { error: "unauthorized" }, [clear(sessionCookie)]);
         await db.touch(token);
-        return reply(res, 200, { schema: 1, data: result });
+        return reply(res, 200, { schema: 1, data: result }, [renewSessionCookie(token)]);
       }
       if (method === "POST" && !db.isCsrf("session", token, supplied))
         return reply(res, 403, { error: "csrf_required" });
@@ -529,11 +531,11 @@ export function databasePublicGateway({ db, backend, sendCode, now = Date.now, o
         const available = await backend.health();
         if (!await db.session(token)) return reply(res, 401, { error: "unauthorized" }, [clear(sessionCookie)]);
         await db.touch(token);
-        return reply(res, 200, { schema: 1, summary: { account_service: available ? "available" : "unavailable" } });
+        return reply(res, 200, { schema: 1, summary: { account_service: available ? "available" : "unavailable" } }, [renewSessionCookie(token)]);
       }
       if (endpoint === "session") {
         await db.touch(token);
-        return reply(res, 200, outputSession(active));
+        return reply(res, 200, outputSession(active), [renewSessionCookie(token)]);
       }
       const data = await body(req).catch(() => null);
       if (endpoint === "password/change") {
