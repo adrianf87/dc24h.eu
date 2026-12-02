@@ -1,0 +1,36 @@
+# Hub commands and Web API
+
+Enter commands in the main chat of an ADC or ADCS client. The hub replies only to your session. `!help` lists commands available to your role. `!help webadmin` shows the syntax for editing settings, and `!help +ban` describes a moderation command.
+
+## Commands
+
+| Command | Behavior and access | Web API equivalent |
+| --- | --- | --- |
+| `!help [command]` | List commands or read help for one command. Available to everyone. | Help is available in hub chat. |
+| `!hubinfo` | Hub name, description, topic, version, uptime, users and declared share. Available to everyone. | `GET /stage4/v1/hub/status` exposes the hub profile and metrics. |
+| `!sysinfo` | Operating system, kernel, architecture, logical CPUs, RAM, system uptime and process memory. Owner only. | `GET /stage4/v1/hub/status` exposes hub process metrics. Host information is available in hub chat. |
+| `!webadmin` | List settings available to edit. Owner only. | `GET /stage4/v1/hub/status`, the `hublist.status` and `certificates.status` operations, and `GET /stage4/v1/tls/renewal`. |
+| `!webadmin get <key>` | Read one setting. Owner only. | Same reads as `!webadmin`. |
+| `!webadmin set <key> [value]` | Save a setting. Omit the value to clear an optional field. Owner only. | `hub.name.set`, `hub.profile.set`, `hublist.set` and `certificates.set`, plus `POST /stage4/v1/tls/renewal`. |
+| `!reload` | Reapply live settings from saved configuration. Owner only. | The hub command reloads files. WebAdmin saves profile and hublist settings directly through the API. |
+| `!restart` | Stop and start the hub instance with saved configuration. Disconnects ADC and ADCS sessions. Owner only. | For the legacy `dc24h.service` unit, maintenance API `POST /api/v1/management/hub/restart`. The integrated installation exposes the hub command. |
+| `+kick <nick> [reason]` | Disconnect a user. Requires `users.kick` and a lower-role target. | `kick.live` takes the session and instance from `GET /stage4/v1/hub/users`. |
+| `+mute <nick> [public\|private\|all]` | Mute chat for the target session. Requires `users.mute` and a lower-role target. Defaults to `all`. | `GET /stage4/v1/hub/users` reads the state. Apply the mute in hub chat. |
+| `+unmute <nick> [public\|private\|all]` | Lift a mute. The rules for `+mute` apply. | `GET /stage4/v1/hub/users` reads the state. Lift the mute in hub chat. |
+| `+ban <target> [reason]` | Create a permanent ban. Requires ban moderation permissions. | `bans.create` with `expiry` set to `permanent`. |
+| `+tempban <target> <seconds> [reason]` | Create a ban for 1 to 31536000 seconds. The rules for `+ban` apply. | `bans.create` with `expiry` in `duration:<seconds>` format. |
+| `+unban <ban-id>` | Revoke a ban by ID. Requires ban moderation permissions. | `bans.revoke` takes the `id` and `revision` from `bans.list`. |
+
+Targets for `+ban` and `+tempban` can be a nickname, `account:<id>`, `cid:<CID>` or `ip:<address>`. Web API takes a `kind` of `account`, `cid` or `ip` and the value in `subject`. Moderation role and target rules apply. [Live bans](LIVE_BANS.md)
+
+## Reload and restart
+
+`!reload` reads the hub profile, hublist settings, welcome and MOTD, chat policy (`max_text_bytes`, `public_enabled`, `private_enabled`, `actions_enabled`) and `network.idle_timeout`. New logins see the updated welcome and MOTD. The hub validates the files before applying changes and retains active settings if validation fails.
+
+`!restart` also applies startup settings such as listen ports, user limits and profile and hublist file paths. The hub checks the saved configuration before disconnecting users. If the new instance fails to start, the hub attempts to resume with the previous settings. WebAdmin and the account service keep running. The restart has a `hub.restart` audit entry.
+
+Applying the ADCS certificate source selected in WebAdmin requires restarting `dc24h.eu.service`, which reads the files managed by systemd.
+
+## Web API calls
+
+The named operations are JSON `operation` values for `POST /stage4/v1/admin`. Mutations require a WebAdmin session, CSRF, the appropriate role, and password proof in `proof`. For `POST /stage4/v1/tls/renewal`, send `enabled` and `password` from a fresh Owner session. [Editable `!webadmin` settings](STAGE_IV_DEDICATED_SERVICE.md#edit-webadmin-settings-from-the-hub) · [Legacy maintenance API](SERVICE_OPERATIONS.md)

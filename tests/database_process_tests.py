@@ -377,6 +377,10 @@ def main():
                         'Live kick history missing after hub shutdown')
                 require(int(sql("SELECT COUNT(*) FROM dc24h.dc24h_bans WHERE reason='CommandBanTest' AND revoked_at IS NOT NULL")) >= 2,
                         'ADC ban/unban history missing')
+                for outcome in ('succeeded', 'failed'):
+                    require(int(sql("SELECT COUNT(*) FROM dc24h.dc24h_audit_events WHERE action='hub.restart' "
+                                    f"AND target_kind='service' AND outcome='{outcome}'")) >= 1,
+                            f'Hub restart audit missing outcome {outcome}')
             if PASSWORD_TEST:
                 sql("CREATE USER 'password_limited'@'localhost' IDENTIFIED BY PASSWORD '" + native_hash + "';"
                     "CREATE USER 'password_no_credentials'@'localhost' IDENTIFIED BY PASSWORD '" + native_hash + "';"

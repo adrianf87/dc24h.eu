@@ -73,21 +73,81 @@ struct LoginHub::Peer {
     PresenceGuard presence{};
 };
 namespace {
-bool kick_command(const Message& message) noexcept {
-    if(message.kind!=Command::msg||message.type!=MessageType::broadcast||message.parameters.empty()){return false;}
-    const std::string_view text=message.parameters[0];return text=="+kick"||text.starts_with("+kick ");
-}
-bool ban_command(const Message& message) noexcept {
-    if(message.kind!=Command::msg||message.type!=MessageType::broadcast||message.parameters.empty()){return false;}
-    const std::string_view text=message.parameters[0];
-    return text=="+ban"||text.starts_with("+ban ")||text=="+tempban"||text.starts_with("+tempban ")||
-        text=="+unban"||text.starts_with("+unban ");
-}
+using admin::HubCommand;
+struct HubCommandInfo {
+    HubCommand command;
+    std::string_view name, usage, summary;
+};
+constexpr HubCommandInfo hub_commands[]{
+    {HubCommand::help, "!help", "!help [command]", "Show the commands you can use or help for one command."},
+    {HubCommand::hubinfo, "!hubinfo", "!hubinfo", "Show the hub profile, software, uptime and user totals."},
+    {HubCommand::sysinfo, "!sysinfo", "!sysinfo", "Show the operating system, CPU count, memory and uptime."},
+    {HubCommand::webadmin, "!webadmin", "!webadmin [get <key> | set <key> [value]]", "List or edit WebAdmin settings."},
+    {HubCommand::reload, "!reload", "!reload", "Reload the hub profile, hublist, welcome, MOTD, chat policy and idle timeout."},
+    {HubCommand::restart, "!restart", "!restart", "Restart the hub with the saved configuration and disconnect all hub sessions."},
+    {HubCommand::kick, "+kick", "+kick <nickname> [reason]", "Disconnect a user."},
+    {HubCommand::mute, "+mute", "+mute <nickname> [public|private|all]", "Mute a user's chat for this session."},
+    {HubCommand::unmute, "+unmute", "+unmute <nickname> [public|private|all]", "Restore a user's chat for this session."},
+    {HubCommand::ban, "+ban", "+ban <nick|account:id|cid:CID|ip:address> [reason]", "Create a permanent ban."},
+    {HubCommand::tempban, "+tempban", "+tempban <nick|account:id|cid:CID|ip:address> <seconds> [reason]", "Create a temporary ban."},
+    {HubCommand::unban, "+unban", "+unban <ban-id>", "Revoke a ban by its record ID."},
+};
+
 std::string_view take_word(std::string_view& text) noexcept {
     const auto space=text.find(' ');
     const auto word=text.substr(0,space);
     text=space==std::string_view::npos?std::string_view{}:text.substr(space+1);
     return word;
+}
+
+const HubCommandInfo* find_hub_command(const Message& message) noexcept {
+    if (message.kind != Command::msg || message.type != MessageType::broadcast || message.parameters.empty()) { return nullptr; }
+    auto text = std::string_view(message.parameters.front());
+    if (text.empty() || (text.front() != '!' && text.front() != '+')) { return nullptr; }
+    const auto name = take_word(text);
+    for (const auto& entry : hub_commands) {
+        if (entry.name == name) { return &entry; }
+    }
+    return nullptr;
+}
+
+bool command_visible(HubCommand command, accounts::Role role, const LoginLimits& limits) noexcept {
+    using security::ModerationOperation;
+    switch (command) {
+    case HubCommand::help: case HubCommand::hubinfo: return true;
+    case HubCommand::sysinfo: case HubCommand::webadmin: case HubCommand::reload: case HubCommand::restart:
+        return role == accounts::Role::owner && limits.hub_commands != nullptr;
+    case HubCommand::kick: return security::actor_may(ModerationOperation::kick, role, limits.roles);
+    case HubCommand::mute: return security::actor_may(ModerationOperation::mute, role, limits.roles);
+    case HubCommand::unmute: return security::actor_may(ModerationOperation::unmute, role, limits.roles);
+    case HubCommand::ban: case HubCommand::tempban:
+        return limits.moderation && security::actor_may(ModerationOperation::ban_cid, role, limits.roles);
+    case HubCommand::unban:
+        return limits.moderation && security::actor_may(ModerationOperation::ban_cid, role, limits.roles) &&
+            security::actor_may(ModerationOperation::revoke_ban, role, limits.roles);
+    }
+    return false;
+}
+
+std::string hub_help(std::string_view name, accounts::Role role, const LoginLimits& limits) {
+    std::string reply = "Enter commands in the hub's main chat. The hub replies only to you.";
+    if (name.empty()) {
+        for (const auto& entry : hub_commands) {
+            if (command_visible(entry.command, role, limits)) { reply.append("\n").append(entry.usage).append("  ").append(entry.summary); }
+        }
+        return reply;
+    }
+    for (const auto& entry : hub_commands) {
+        if ((name != entry.name && name != entry.name.substr(1)) || !command_visible(entry.command, role, limits)) { continue; }
+        reply.append("\n").append(entry.usage).append("\n").append(entry.summary);
+        if (entry.command == HubCommand::webadmin) {
+            reply += "\n!webadmin lists editable keys. Use !webadmin get <key> to read one value. "
+                "Use !webadmin set <key> <value> to save it. Omit the value to clear an optional setting."
+                "\nSet a one-hour interval with !webadmin set hublist.registration_interval 3600";
+        }
+        return reply;
+    }
+    return "No help for that command. Use !help for available commands.";
 }
 std::optional<std::uint64_t> moderation_number(std::string_view text) noexcept {
     std::uint64_t value{};
@@ -95,11 +155,6 @@ std::optional<std::uint64_t> moderation_number(std::string_view text) noexcept {
     const auto [end,error]=std::from_chars(text.data(),text.data()+text.size(),value);
     if(error!=std::errc{}||end!=text.data()+text.size()||value==0||value>std::uint64_t(std::numeric_limits<std::int64_t>::max())){return {};}
     return value;
-}
-bool mute_command(const Message& message) noexcept {
-    if(message.kind!=Command::msg||message.type!=MessageType::broadcast||message.parameters.empty()){return false;}
-    const std::string_view text=message.parameters[0];
-    return text=="+mute"||text.starts_with("+mute ")||text=="+unmute"||text.starts_with("+unmute ");
 }
 std::size_t message_bytes(const Message& message) noexcept {
     constexpr auto cap = max_frame_bytes + 1;
@@ -156,8 +211,8 @@ std::string format_share(long double bytes) {
     return result.str();
 }
 
-bool default_welcome(const LoginLimits& limits) noexcept {
-    return limits.welcome_text && *limits.welcome_text == chat::default_welcome_message;
+bool default_welcome(const std::optional<std::string>& welcome) noexcept {
+    return welcome && *welcome == chat::default_welcome_message;
 }
 
 std::array<SharedHubMessageFrame, 5> welcome_summary(std::string_view nickname, const hub::Profile& profile,
@@ -217,7 +272,7 @@ std::string_view status_description(std::string_view code) noexcept {
 } // namespace
 
 LoginHub::LoginHub(LoginLimits limits) : limits_(limits), authentication_limiter_(limits.authentication_limits), pool_(std::make_shared<SidPool>()), sessions_(limits.users.bounded_by(limits.connections)), kick_core_(sessions_,limits.roles), mute_core_(sessions_,limits.roles), search_(sessions_,limits.search.tokens), search_router_(search_), result_router_(search_), transfers_(sessions_,limits.transfers,this), connection_router_(transfers_), status_router_(sessions_), chat_(sessions_), message_router_(chat_,limits.chat), hub_messages_(sessions_),
-    welcome_message_(default_welcome(limits) ? SharedHubMessageFrame{} : welcome_packet(limits.welcome_text)), motd_message_(welcome_packet(limits.motd_text)),
+    welcome_message_(default_welcome(limits.welcome_text) ? SharedHubMessageFrame{} : welcome_packet(limits.welcome_text)), motd_message_(welcome_packet(limits.motd_text)),
     topic_message_(topic_packet(limits.hub_profile.topic)), user_login_(sessions_), user_list_(sessions_), inf_updates_(sessions_), user_disconnect_(sessions_) {
     security::validate(limits.roles);
     search::validate_security(limits.search);
@@ -280,6 +335,15 @@ void LoginHub::update_hub_profile(const hub::Profile& profile) {
 void LoginHub::update_hublist(std::shared_ptr<const hublist::Settings> settings) noexcept {
     limits_.hublist = std::move(settings);
     next_hublist_sample_ = {};
+}
+
+void LoginHub::update_chat(chat::Policy policy, std::optional<std::string> welcome, const std::optional<std::string>& motd) {
+    auto next_welcome = default_welcome(welcome) ? SharedHubMessageFrame{} : welcome_packet(welcome);
+    auto next_motd = welcome_packet(motd);
+    message_router_.update_policy(policy);
+    limits_.welcome_text = std::move(welcome);
+    welcome_message_ = std::move(next_welcome);
+    motd_message_ = std::move(next_motd);
 }
 
 hublist::Statistics LoginHub::hublist_statistics(users::TimePoint now) noexcept {
@@ -422,7 +486,8 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
     if (peer.lifecycle.closing() || peer.lifecycle.immediate()) { return; }
     search::Attempt search_attempt(message.kind==Command::sch || message.kind==Command::res ? &search_statistics_ : nullptr,
         message.kind==Command::res ? search::Kind::result : search::Kind::query);
-    chat::Attempt attempt(!kick_command(message) && !mute_command(message) && !ban_command(message) && message.kind == Command::msg &&
+    const auto* command = find_hub_command(message);
+    chat::Attempt attempt(!command && message.kind == Command::msg &&
         (message.type == MessageType::broadcast || message.type == MessageType::direct || message.type == MessageType::echo)
         ? &chat_statistics_ : nullptr);
     if (peer.lifecycle.phase() == users::Phase::accepted) {
@@ -580,7 +645,7 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
                 return;
             }
         }
-        if(route_kick(id,message,chat_now)||route_mute(id,message,chat_now)||route_ban(id,message,chat_now)){return;}
+        if (command) { route_hub_command(id, message, command->command, chat_now); return; }
         route_chat(id,message,attempt);
     } else if (message.kind == Command::sch) {
         receive_search(id, message, chat_now, search_attempt);
@@ -656,7 +721,7 @@ void LoginHub::complete_login(Peer& peer) {
         }
         auto& user_list = std::get<InitialUserList>(result);
         std::array<SharedHubMessageFrame, 5> summary{};
-        if (default_welcome(limits_)) {
+        if (default_welcome(limits_.welcome_text)) {
             // UserList has verified the nickname and collected only ready users' shares.
             summary = welcome_summary(*peer.session.info()->field("NI"), limits_.hub_profile,
                 std::chrono::duration_cast<std::chrono::seconds>(users::Clock::now() - started_at_), user_list);
@@ -998,8 +1063,7 @@ void LoginHub::poll_moderation() {
         }
     }
 }
-bool LoginHub::route_ban(Id id,const Message& message,users::TimePoint now) {
-    if(!ban_command(message)){return false;}
+void LoginHub::route_ban(Id id,const Message& message,users::TimePoint now) {
     auto& sender=*peers_.at(id);
     try {
         const auto notify=[&](std::string_view code,std::string_view description){
@@ -1007,10 +1071,10 @@ bool LoginHub::route_ban(Id id,const Message& message,users::TimePoint now) {
         };
         const auto actor=authenticated_session(id);
         if(!actor||!security::actor_may(security::ModerationOperation::ban_cid,actor->role,limits_.roles)){
-            notify("125","Ban denied");return true;
+            notify("125","Ban denied");return;
         }
-        if(!limits_.moderation){notify("100","Moderation storage unavailable");return true;}
-        if(message.parameters.size()!=1){notify("100","Invalid ban command");return true;}
+        if(!limits_.moderation){notify("100","Moderation storage unavailable");return;}
+        if(message.parameters.size()!=1){notify("100","Invalid ban command");return;}
         std::string_view input=message.parameters[0];
         const auto command=take_word(input);
         const auto subject=take_word(input);
@@ -1018,17 +1082,17 @@ bool LoginHub::route_ban(Id id,const Message& message,users::TimePoint now) {
         job->actor_session=id;job->actor_account=actor->account_id.value();job->actor_role=actor->role;
         if(command=="+unban"){
             const auto ban_id=moderation_number(subject);
-            if(!ban_id||!input.empty()){notify("100","Use +unban <ban-id>");return true;}
+            if(!ban_id||!input.empty()){notify("100","Use +unban <ban-id>");return;}
             job->action=admin::LiveAction::unban;job->target=*ban_id;
         }else{
-            if(subject.empty()){notify("100","Use +ban <nick|account:id|cid:CID|ip:address> [reason]");return true;}
+            if(subject.empty()){notify("100","Use +ban <nick|account:id|cid:CID|ip:address> [reason]");return;}
             if(command=="+tempban"){
                 const auto duration=moderation_number(take_word(input));
-                if(!duration||*duration>bans::max_duration_seconds){notify("100","Use +tempban <target> <seconds> [reason]");return true;}
+                if(!duration||*duration>bans::max_duration_seconds){notify("100","Use +tempban <target> <seconds> [reason]");return;}
                 job->duration=*duration;
             }
             if(input.empty()){input="Banned from hub";}
-            if(input.size()>256||!text::valid_public_text(input)){notify("100","Invalid ban reason");return true;}
+            if(input.size()>256||!text::valid_public_text(input)){notify("100","Invalid ban reason");return;}
             job->reason=input;job->action=admin::LiveAction::ban;
             if(subject.starts_with("account:")){job->kind=bans::Kind::account;job->subject=subject.substr(8);}
             else if(subject.starts_with("cid:")){job->kind=bans::Kind::cid;job->subject=subject.substr(4);}
@@ -1036,30 +1100,28 @@ bool LoginHub::route_ban(Id id,const Message& message,users::TimePoint now) {
             else {
                 const auto* target=sessions_.by_nickname(subject);
                 if(!target||!target->ready()||kick_core_.check(sender.lifecycle.id(),target->id(),now)!=admin::KickError::none){
-                    notify("125","Target unavailable or ban denied");return true;
+                    notify("125","Target unavailable or ban denied");return;
                 }
                 if(const auto auth=target->authentication()){
                     job->kind=bans::Kind::account;job->subject=std::to_string(auth->account_id.value());
                 }else {
                     const auto& peer=*peers_.at(target->id().value());
                     const auto cid=peer.session.info()?peer.session.info()->field("ID"):std::nullopt;
-                    if(!cid){notify("100","Target identity unavailable");return true;}
+                    if(!cid){notify("100","Target identity unavailable");return;}
                     job->kind=bans::Kind::cid;job->subject=*cid;
                 }
             }
             const auto canonical=bans::canonical_subject(job->kind,job->subject);
-            if(!canonical){notify("100","Invalid ban target");return true;}
+            if(!canonical){notify("100","Invalid ban target");return;}
             job->subject=*canonical;
         }
-        if(!limits_.moderation->submit(std::move(job))){notify("100","Moderation busy");return true;}
+        if(!limits_.moderation->submit(std::move(job))){notify("100","Moderation busy");return;}
         notify("000","Moderation queued; awaiting database confirmation");
     }catch(const std::bad_alloc&){(void)sessions_.force_close(sender.lifecycle.id(),users::CloseCause::internal_error,now);}
-    return true;
 }
-bool LoginHub::route_kick(Id id,const Message& message,users::TimePoint now) {
+void LoginHub::route_kick(Id id,const Message& message,users::TimePoint now) {
     // Only a plain public chat command is consumed; private messages never turn
     // into administrative commands. State/source and shared flood checks ran first.
-    if(!kick_command(message)){return false;}
     auto command=std::string_view(message.parameters[0]);
     admin::KickError result=admin::KickError::invalid_reason;
     if(message.parameters.size()==1&&command.size()>6){
@@ -1077,9 +1139,9 @@ bool LoginHub::route_kick(Id id,const Message& message,users::TimePoint now) {
                     const bool queued=limits_.moderation->submit(std::move(job));
                     (void)enqueue(*peers_.at(id),make_status(*StatusCode::parse(queued?"000":"100"),
                         queued?"Kick queued; awaiting audit":"Moderation busy","BMSG"));
-                    return true;
+                    return;
                 }
-            }catch(const std::bad_alloc&){(void)sessions_.force_close(peers_.at(id)->lifecycle.id(),users::CloseCause::internal_error,now);return true;}
+            }catch(const std::bad_alloc&){(void)sessions_.force_close(peers_.at(id)->lifecycle.id(),users::CloseCause::internal_error,now);return;}
         }
         // No database: preserve the existing in-memory kick. With a database
         // an eligible kick must go through the durable intent path.
@@ -1094,7 +1156,6 @@ bool LoginHub::route_kick(Id id,const Message& message,users::TimePoint now) {
         const auto description=result==admin::KickError::none?"User kicked":result==admin::KickError::forbidden?"Kick denied":"Kick refused; use +kick <nickname> [reason]";
         (void)enqueue(sender,make_status(*StatusCode::parse(code),description,"BMSG"));
     }catch(const std::bad_alloc&){(void)sessions_.force_close(sender.lifecycle.id(),users::CloseCause::internal_error,now);}
-    return true;
 }
 std::optional<users::ChatMute> LoginHub::chat_mute(Id id) const noexcept {
     const auto session=users::SessionId::from_value(id);const auto* model=session?sessions_.find(*session):nullptr;
@@ -1122,8 +1183,7 @@ admin::MuteError LoginHub::mute(Id actor,Id target,admin::MuteScope scope,bool e
         kick_increment(stats[committed?5:4]);return committed?MuteError::none:MuteError::resources;
     }
 }
-bool LoginHub::route_mute(Id id,const Message& message,users::TimePoint now) {
-    if(!mute_command(message)){return false;}
+void LoginHub::route_mute(Id id,const Message& message,users::TimePoint now) {
     auto text=std::string_view(message.parameters[0]);const bool enabled=text.starts_with("+mute");
     const std::size_t prefix=enabled?6:8;auto result=admin::MuteError::invalid_scope;
     if(message.parameters.size()==1&&text.size()>prefix){
@@ -1139,8 +1199,77 @@ bool LoginHub::route_mute(Id id,const Message& message,users::TimePoint now) {
             result==admin::MuteError::forbidden?"Mute denied":"Mute refused; use +mute or +unmute <nickname> [public|private|all]";
         (void)enqueue(sender,make_status(*StatusCode::parse(code),description,"BMSG"));
     }catch(const std::bad_alloc&){(void)sessions_.force_close(sender.lifecycle.id(),users::CloseCause::internal_error,now);}
-    return true;
 }
+void LoginHub::route_hub_command(Id id, const Message& message, HubCommand command, users::TimePoint now) {
+    switch (command) {
+    case HubCommand::kick: route_kick(id, message, now); return;
+    case HubCommand::mute: case HubCommand::unmute: route_mute(id, message, now); return;
+    case HubCommand::ban: case HubCommand::tempban: case HubCommand::unban: route_ban(id, message, now); return;
+    default: break;
+    }
+    auto& sender = *peers_.at(id);
+    try {
+        const auto notify = [&](std::string_view code, std::string_view description) {
+            (void)enqueue(sender, make_status(*StatusCode::parse(code), description, "BMSG"));
+        };
+        auto input = std::string_view(message.parameters.front());
+        const auto name = take_word(input);
+        const bool has_arguments = input.find_first_not_of(' ') != std::string_view::npos;
+        if (message.parameters.size() != 1 || input.find('\n') != std::string_view::npos ||
+            (command == HubCommand::webadmin && input.size() > hublist::max_target_bytes + 64) ||
+            (command != HubCommand::help && command != HubCommand::webadmin && has_arguments)) {
+            notify("100", command == HubCommand::webadmin ? admin::webadmin_usage : "Use !help " + std::string(name));
+            return;
+        }
+        const auto actor = authenticated_session(id);
+        if (command == HubCommand::help) {
+            if (has_arguments) {
+                const auto first = input.find_first_not_of(' ');
+                input = input.substr(first, input.find_last_not_of(' ') - first + 1);
+            } else { input = {}; }
+            const auto role = actor ? actor->role : accounts::Role::guest;
+            (void)send_hub_message(hub_help(input, role, limits_), sender.lifecycle.id());
+            return;
+        }
+        if (command == HubCommand::hubinfo) {
+            const auto& profile = limits_.hub_profile;
+            const auto stats = hublist_statistics(now);
+            const auto text = "Hub: " + profile.name + "\nDescription: " + profile.description + "\nTopic: " + profile.topic +
+                "\nSoftware: dc24h.eu " + std::string(dc24h::version) + "\nUptime: " + format_uptime(std::chrono::seconds(stats.uptime)) +
+                "\nUsers: " + std::to_string(sessions_.statistics().online()) + " / " + std::to_string(stats.maximum_users) +
+                "\nShare: " + format_share(stats.shared_bytes);
+            (void)send_hub_message(text, sender.lifecycle.id());
+            return;
+        }
+        if (!actor || actor->role != accounts::Role::owner) {
+            notify("125", command == HubCommand::webadmin ? "WebAdmin requires an authenticated Owner" :
+                "This command requires an authenticated Owner");
+            return;
+        }
+        if (!limits_.hub_commands) {
+            notify("100", "Hub administration unavailable");
+        } else if (!limits_.hub_commands->submit(std::make_shared<admin::HubCommandJob>(*actor, command, input))) {
+            notify("100", "The hub is processing another Owner command");
+        }
+    } catch (const std::bad_alloc&) {
+        (void)sessions_.force_close(sender.lifecycle.id(), users::CloseCause::internal_error, now);
+    }
+}
+
+std::optional<users::SessionId> LoginHub::poll_hub_commands() {
+    if (!limits_.hub_commands) { return {}; }
+    const auto job = limits_.hub_commands->take_reply();
+    if (!job) { return {}; }
+    if (authenticated_session(job->actor.session_id.value()) == job->actor) {
+        const auto reply = job->error.empty() ? std::string_view(job->reply) : job->error;
+        try { (void)send_hub_message(reply, job->actor.session_id); }
+        catch (const std::bad_alloc&) {
+            (void)sessions_.force_close(job->actor.session_id, users::CloseCause::internal_error, users::Clock::now());
+        }
+    }
+    return job->restart ? std::optional{job->actor.session_id} : std::nullopt;
+}
+
 void LoginHub::route_chat(Id id, const Message& message, chat::Attempt& attempt) {
     auto& sender=*peers_.at(id);
     try {

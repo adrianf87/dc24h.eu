@@ -1,5 +1,11 @@
 # Changelog
 
+## dc24h.eu RC.1 Build 31
+
+- Add the Owner-only `!webadmin` hub command for editing the hub profile, hublist settings, certificate sources and TLS renewal. The command uses the same settings storage and host controls as WebAdmin.
+- Add role-aware `!help`, `!hubinfo` and Owner commands `!sysinfo`, `!reload` and `!restart`. Document the hub commands and their Web API counterparts in English and Polish.
+- The browser upgrade manifest accepts Builds 20–31 with native migration 12 and WebAdmin migration 7.
+
 ## dc24h.eu RC.1 Build 30
 
 - Public WebAdmin sessions expire after 30 minutes of inactivity. Browser activity renews the session and cookie; the MariaDB store and C++ authorization enforce the same rolling deadline. Preserve login challenge expiry, fresh-login checks and revocation rules.

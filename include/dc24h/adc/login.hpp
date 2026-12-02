@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dc24h/hublist/settings.hpp"
+#include "dc24h/admin/live_hub_commands.hpp"
 
 #include "dc24h/adc/inf.hpp"
 #include "dc24h/admin/kick.hpp"
@@ -53,6 +54,7 @@ struct LoginLimits {
     std::shared_ptr<const bans::Directory> bans{};
     std::shared_ptr<admin::LiveModeration> moderation{};
     std::shared_ptr<const hublist::Settings> hublist{};
+    std::shared_ptr<admin::LiveHubCommands> hub_commands{};
 };
 enum class CloseReason { login_timeout, idle_timeout, partial_frame_timeout, security_quota, negotiation_limit, identity_limit };
 
@@ -71,6 +73,7 @@ public:
     void transport_ready(Id id, users::TimePoint now = users::Clock::now());
     void update_hub_profile(const hub::Profile& profile);
     void update_hublist(std::shared_ptr<const hublist::Settings> settings) noexcept;
+    void update_chat(chat::Policy policy, std::optional<std::string> welcome, const std::optional<std::string>& motd);
     [[nodiscard]] hublist::Statistics hublist_statistics(users::TimePoint now = users::Clock::now()) noexcept;
     void receive(Id id, const Message& message, chat::FloodClock::time_point chat_now = chat::FloodClock::now());
     // Trusted owner-thread capability update for a ready lifetime ID only.
@@ -106,6 +109,7 @@ public:
     [[nodiscard]] admin::KickStatistics kick_statistics() const noexcept { return kick_statistics_; }
     // Owner-thread only: publish a complete immutable policy and close matching lifetimes.
     void poll_moderation();
+    [[nodiscard]] std::optional<users::SessionId> poll_hub_commands();
     std::size_t replace_bans(std::shared_ptr<const bans::Directory> policy);
     [[nodiscard]] chat::Statistics chat_statistics() const noexcept { return chat_statistics_; }
     [[nodiscard]] transfers::Statistics transfer_statistics() const noexcept { return transfer_statistics_; }
@@ -166,11 +170,12 @@ private:
     void receive_connection(Id id, const Message& message, users::TimePoint now, transfers::Attempt& attempt);
     void receive_impl(Id id, const Message& message, chat::FloodClock::time_point chat_now, transfers::Attempt& transfer_attempt);
     void route_status(Id id, const Message& message);
-    bool route_ban(Id id,const Message& message,users::TimePoint now);
-    bool route_mute(Id id,const Message& message,users::TimePoint now);
+    void route_ban(Id id,const Message& message,users::TimePoint now);
+    void route_mute(Id id,const Message& message,users::TimePoint now);
     admin::KickError kick_impl(std::optional<Id> actor,std::optional<admin::VerifiedKickActor> verified,
         Id target,std::string_view reason,users::TimePoint now);
-    bool route_kick(Id id,const Message& message,users::TimePoint now);
+    void route_kick(Id id,const Message& message,users::TimePoint now);
+    void route_hub_command(Id id, const Message& message, admin::HubCommand command, users::TimePoint now);
     void route_chat(Id id, const Message& message, chat::Attempt& attempt);
     void relay(Id except, const Message& message);
     void announce_departure(const Departure& departure);

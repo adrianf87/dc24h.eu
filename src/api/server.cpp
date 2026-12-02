@@ -1,5 +1,6 @@
 #include "dc24h/api/server.hpp"
 #include "dc24h/api/http.hpp"
+#include "dc24h/api/webadmin.hpp"
 #include "dc24h/logging/logger.hpp"
 #include "dc24h/security/secret_file.hpp"
 #include "dc24h/version.hpp"
@@ -192,16 +193,17 @@ struct Fd {
 };
 struct Peer {
     Fd fd;
+    int pid;
     std::string input;
     std::string output;
     std::size_t sent{0};
     Clock::time_point accepted{Clock::now()};
     Clock::time_point output_ready{Clock::now()};
-    explicit Peer(Fd socket) : fd(std::move(socket)) {}
+    Peer(Fd socket, int process_id) : fd(std::move(socket)), pid(process_id) {}
     Peer(Peer&&) noexcept = default;
     Peer& operator=(Peer&& other) noexcept {
         if(this!=&other) {
-            OPENSSL_cleanse(input.data(),input.size());fd=std::move(other.fd);input=std::move(other.input);
+            OPENSSL_cleanse(input.data(),input.size());fd=std::move(other.fd);pid=other.pid;input=std::move(other.input);
             output=std::move(other.output);sent=other.sent;accepted=other.accepted;output_ready=other.output_ready;
         }
         return *this;
@@ -444,9 +446,14 @@ struct Server::Impl {
             throw std::runtime_error("Cannot listen on local API socket");
         }
     }
-    std::string dispatch(const Request& request) {
+    std::string dispatch(const Request& request, int peer_pid) {
         const bool head = request.method == "HEAD";
         if (!authenticate(request.authorization, token)) { return response(401, "{\"error\":\"unauthorized\"}\n", head); }
+        if (request.target == webadmin_host_path) {
+            if (!accounts || options.webadmin_hub_pid < 2) { return response(404, "{\"error\":\"not_found\"}", head); }
+            if (peer_pid != options.webadmin_hub_pid) { return response(403, "{\"error\":\"forbidden\"}", head); }
+            return accounts(request);
+        }
         if (live_kick && request.target == "/api/v1/stage4/kick") { return live_kick(request); }
         if (hub_profile && (request.target == hub_name_path || request.target == stage4_hub_name_path ||
                             request.target == hub_profile_path || request.target == stage4_hub_profile_path)) {
@@ -531,6 +538,7 @@ struct Server::Impl {
             struct Erase {
                 Request& request;
                 ~Erase() {
+                    OPENSSL_cleanse(request.authorization.data(), request.authorization.size());
                     OPENSSL_cleanse(request.body.data(), request.body.size());
                     OPENSSL_cleanse(request.admin_grant.data(), request.admin_grant.size());
                     OPENSSL_cleanse(request.admin_csrf.data(), request.admin_csrf.size());
@@ -538,7 +546,7 @@ struct Server::Impl {
                 }
             } erase{parsed.request};
             if (parsed.state == ParseState::complete) {
-                peer.output = dispatch(parsed.request);
+                peer.output = dispatch(parsed.request, peer.pid);
                 peer.output_ready = Clock::now();
                 OPENSSL_cleanse(peer.input.data(), peer.input.size()); peer.input.clear();
             }
@@ -584,7 +592,7 @@ struct Server::Impl {
                 if (peers.size() >= options.max_connections ||
                     ::getsockopt(socket.value, SOL_SOCKET, SO_PEERCRED, &credentials, &size) != 0 ||
                     size != sizeof(credentials) || credentials.uid != ::geteuid()) { continue; }
-                peers.emplace_back(std::move(socket));
+                peers.emplace_back(std::move(socket), credentials.pid);
             }
         }
     }

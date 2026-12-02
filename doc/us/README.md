@@ -1,10 +1,11 @@
 # dc24h.eu documentation
 
-**Current code:** 0.9.20-rc.1+build.30 (dc24h.eu RC.1 Build 30; testing only). See the [installation guide](INSTALLATION.md), [rebranding migration and rollback guide](REBRAND_MIGRATION.md), and [historical Twilight records](DC24H_STAGE_V.md).
+**Current code:** 0.9.20-rc.1+build.31 (dc24h.eu RC.1 Build 31; testing only). See the [installation guide](INSTALLATION.md), [rebranding migration and rollback guide](REBRAND_MIGRATION.md), and [historical Twilight records](DC24H_STAGE_V.md).
 
 ## Current documentation
 
 - [Installation](INSTALLATION.md) · [Migration and rollback](REBRAND_MIGRATION.md) · [Build](BUILD.md)
+- [Hub commands and Web API](HUB_COMMANDS.md)
 - [Architecture](ARCHITECTURE.md) · [Security](SECURITY.md) · [Testing](TESTING.md) · [GitHub Actions CI](GITHUB_CI.md)
 - [Current-source Stage VI preflight and NO-GO boundaries](DC24H_STAGE_VI.md) · [Historical High Starter RC1 evidence](BETA_0.9_STAGE_V.md)
 - English-only historical records: [Stage II Debian 13](PUBLIC_STAGE_II_DEBIAN13.md) · [Stage III ADCS](PUBLIC_STAGE_III_ADCS.md) · [qualification](PUBLIC_STAGE_III_QUALIFICATION.md) · [pre-merge](PUBLIC_STAGE_III_PREMERGE.md)

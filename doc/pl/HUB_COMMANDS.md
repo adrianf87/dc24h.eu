@@ -1,0 +1,36 @@
+# Polecenia huba i Web API
+
+Wpisuj polecenia w głównym czacie klienta ADC lub ADCS. Hub odpowiada w Twojej sesji. `!help` pokazuje polecenia dostępne dla Twojej roli. `!help webadmin` pokazuje składnię, a `!help +ban` opisuje polecenie moderacji.
+
+## Polecenia
+
+| Polecenie | Działanie i dostęp | Odpowiednik w Web API |
+| --- | --- | --- |
+| `!help [polecenie]` | Spis poleceń lub pomoc dla jednej komendy. Dostępne dla każdego. | Pomoc działa na czacie huba. |
+| `!hubinfo` | Nazwa, opis, temat, wersja, czas pracy, liczba użytkowników i łączna wielkość deklarowanych udziałów. Dostępne dla każdego. | `GET /stage4/v1/hub/status` udostępnia profil i metryki huba. |
+| `!sysinfo` | System, jądro, architektura, liczba procesorów logicznych, RAM, czas pracy systemu i pamięć procesu. Tylko Owner. | `GET /stage4/v1/hub/status` udostępnia metryki procesu huba. Dane systemu są dostępne przez polecenie na czacie. |
+| `!webadmin` | Lista ustawień dostępnych do edycji. Tylko Owner. | `GET /stage4/v1/hub/status`, operacje `hublist.status` i `certificates.status` oraz `GET /stage4/v1/tls/renewal`. |
+| `!webadmin get <klucz>` | Odczyt pojedynczego ustawienia. Tylko Owner. | Te same odczyty co dla `!webadmin`. |
+| `!webadmin set <klucz> [wartość]` | Zapis ustawienia. Pominięcie wartości czyści opcjonalne pole. Tylko Owner. | Operacje `hub.name.set`, `hub.profile.set`, `hublist.set` i `certificates.set` oraz `POST /stage4/v1/tls/renewal`. |
+| `!reload` | Wczytanie ustawień działających na żywo z zapisanej konfiguracji. Tylko Owner. | Przeładowanie z pliku wykonuje się z czatu huba. WebAdmin zapisuje ustawienia profilu i hublisty bezpośrednio przez API. |
+| `!restart` | Zatrzymanie i ponowne uruchomienie instancji huba z zapisanej konfiguracji. Rozłącza sesje ADC i ADCS. Tylko Owner. | Starsza instalacja z jednostką `dc24h.service` ma `POST /api/v1/management/hub/restart` w API obsługowym. W zintegrowanej instalacji polecenie działa na czacie huba. |
+| `+kick <nick> [powód]` | Rozłączenie użytkownika. Wymaga uprawnienia `users.kick` i niższej roli celu. | Operacja `kick.live` wskazuje sesję i instancję z `GET /stage4/v1/hub/users`. |
+| `+mute <nick> [public\|private\|all]` | Wyciszenie na czas sesji. Wymaga `users.mute` i niższej roli celu. Domyślnie `all`. | `GET /stage4/v1/hub/users` odczytuje stan. Wyciszenie zmienia się na czacie. |
+| `+unmute <nick> [public\|private\|all]` | Cofnięcie wyciszenia. Obowiązują zasady `+mute`. | `GET /stage4/v1/hub/users` odczytuje stan. Cofnięcie wykonuje się na czacie. |
+| `+ban <cel> [powód]` | Ban stały. Wymaga uprawnień moderacji banów. | Operacja `bans.create` z `expiry` równym `permanent`. |
+| `+tempban <cel> <sekundy> [powód]` | Ban czasowy od 1 do 31536000 sekund. Obowiązują zasady `+ban`. | Operacja `bans.create` z `expiry` w formacie `duration:<sekundy>`. |
+| `+unban <id-bana>` | Cofnięcie bana po ID. Wymaga uprawnień moderacji banów. | Operacja `bans.revoke` przyjmuje `id` i `revision` z `bans.list`. |
+
+Cel `+ban` i `+tempban` może być nickiem, `account:<id>`, `cid:<CID>` lub `ip:<adres>`. Web API przyjmuje typ celu `account`, `cid` albo `ip` i jego wartość w `subject`. Obowiązują reguły hierarchii i uprawnień moderatorów. [Bany na żywo](LIVE_BANS.md)
+
+## Przeładowanie i restart
+
+`!reload` wczytuje profil huba, ustawienia hublisty, powitanie i MOTD, politykę czatu (`max_text_bytes`, `public_enabled`, `private_enabled`, `actions_enabled`) oraz `network.idle_timeout`. Zmiany powitania i MOTD zobaczą nowo logujący się użytkownicy. Hub waliduje pliki przed zastosowaniem zmian, a przy błędzie zachowuje działające ustawienia.
+
+`!restart` stosuje również ustawienia startowe, takie jak porty nasłuchu, limity użytkowników i ścieżki plików profilu oraz hublisty. Hub sprawdza zapisaną konfigurację przed rozłączeniem sesji. Jeśli nowa instancja nie może wystartować, hub podejmuje próbę uruchomienia z poprzednimi ustawieniami. Panel i usługa kont pozostają uruchomione. Restart ma wpis `hub.restart` w audycie.
+
+Zastosowanie źródła certyfikatu ADCS wybranego w WebAdmin wymaga restartu jednostki `dc24h.eu.service`, która wczytuje pliki zarządzane przez systemd.
+
+## Wywołania Web API
+
+Podane nazwy operacji są wartościami pola JSON `operation` w `POST /stage4/v1/admin`. Mutacje wymagają sesji WebAdmin, CSRF, odpowiednich uprawnień i potwierdzenia hasłem w polu `proof`. Dla `POST /stage4/v1/tls/renewal` użyj `enabled` i `password` w świeżej sesji Ownera. [Ustawienia `!webadmin`](STAGE_IV_DEDICATED_SERVICE.md#zmiana-ustawień-webadmin-z-huba) · [Starsze API obsługowe](SERVICE_OPERATIONS.md)

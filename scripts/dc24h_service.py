@@ -83,7 +83,9 @@ def prepare_programs():
     data_env = {**BASE_ENV, "DC24H_HUB_HOME": home} if home else BASE_ENV
     hub_directory = Path(home) / "hub" if home else Path("/etc/dc24h-stage3")
     auth_directory = Path(home) / "webadmin/auth" if home else Path("/var/lib/dc24h-stage4-auth")
-    hub_env = {**BASE_ENV, "HOME": home or hub.pw_dir}
+    hub_env = {**BASE_ENV, "HOME": home or hub.pw_dir,
+               "DC24H_WEBADMIN_AUTH_SOCKET": str(RUNTIME / "dc24h-stage4-auth/api.sock"),
+               "DC24H_WEBADMIN_AUTH_TOKEN_FILE": str(auth_directory / "api.token")}
     hub_env.update({name: os.environ[name] for name in (
         "DC24H_TLS_RELOAD_HOSTNAME", "DC24H_STAGE4_PRIVATE_AUTH_ACK") if name in os.environ})
     web_env = {**data_env, "HOME": str(Path(home) / "webadmin") if home else web.pw_dir,
@@ -190,7 +192,11 @@ def supervise(programs):
                 return
             if program.name == "WebAdmin" and not wait_for(bridge_ready, "Account bridge did not bind"):
                 return
-            child = subprocess.Popen(program.command, cwd=program.directory, env=program.env)
+            env = program.env
+            if program.name == "account-admin":
+                hub = next(child for name, child in children if name == "hub")
+                env = {**env, "DC24H_WEBADMIN_HUB_PID": str(hub.pid)}
+            child = subprocess.Popen(program.command, cwd=program.directory, env=env)
             children.append((program.name, child))
             if program.name == "account-admin":
                 with AUTH_PID.open("x", encoding="ascii") as record:

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 namespace dc24h::monitoring {
@@ -21,4 +22,6 @@ struct ProcessSample {
 
 // Reads only /proc/self/stat. Never throws and never logs the record.
 [[nodiscard]] ProcessSample read_process() noexcept;
+// Host and process details for the authenticated Owner command.
+[[nodiscard]] std::string system_information();
 } // namespace dc24h::monitoring

@@ -30,6 +30,7 @@
 #include <vector>
 
 namespace dc24h::logging { class Logger; }
+namespace dc24h::admin { class LiveHubCommands; }
 namespace dc24h::adc { class AuthenticationSource; }
 namespace dc24h::adcs { class Context; }
 
@@ -59,6 +60,17 @@ inline constexpr std::size_t read_buffer_bytes = 8192;
 // A false result may have applied an earlier option; the caller closes the socket.
 [[nodiscard]] bool protect_tcp_socket(int fd, std::chrono::milliseconds user_timeout) noexcept;
 
+struct LiveSettings {
+    LiveSettings(std::chrono::seconds idle, const chat::Settings& settings)
+        : idle_timeout(idle), chat_policy(settings.policy),
+          welcome(settings.welcome_enabled ? std::optional{settings.welcome_message} : std::nullopt),
+          motd(settings.motd.empty() ? std::nullopt : std::optional{settings.motd}) {}
+
+    std::chrono::seconds idle_timeout;
+    chat::Policy chat_policy;
+    std::optional<std::string> welcome, motd;
+};
+
 struct Options {
     std::vector<Endpoint> listeners{{"127.0.0.1", 1511}};
     std::vector<Endpoint> tls_listeners{};
@@ -80,6 +92,8 @@ struct Options {
     std::shared_ptr<admin::LiveModeration> moderation{};
     std::function<std::shared_ptr<const hub::Profile>()> current_hub_profile;
     std::function<std::shared_ptr<const hublist::Settings>()> current_hublist;
+    std::function<std::shared_ptr<const LiveSettings>()> current_live_settings;
+    std::shared_ptr<admin::LiveHubCommands> hub_commands;
 };
 
 struct Statistics {
@@ -133,6 +147,8 @@ public:
     // Becomes true only after all configured listeners have been bound and
     // watched; clears on every normal or exceptional reactor exit.
     [[nodiscard]] bool listeners_ready() const noexcept { return listeners_ready_.load(); }
+    // Read after run() returns. A verified Owner requested an orderly restart.
+    [[nodiscard]] bool restart_requested() const noexcept { return restart_requested_; }
     // Called by the private API worker. Only a fully validated context is published.
     [[nodiscard]] bool reload_tls();
     // Worker publishes only complete immutable SQL snapshots; reactor owns application.
@@ -148,6 +164,7 @@ public:
         const std::shared_ptr<const hublist::Settings>& settings) const;
 
 private:
+    bool restart_requested_{};
     struct KickJob;
     std::mutex kick_mu_;
     std::shared_ptr<KickJob> kick_job_;

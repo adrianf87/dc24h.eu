@@ -46,10 +46,11 @@ public:
     explicit PrivateChat(const chat::Core& core, chat::Policy policy = {}) : core_(core), policy_(policy) { chat::validate_policy(policy_); }
     PrivateChat(const PrivateChat&) = delete;
     PrivateChat& operator=(const PrivateChat&) = delete;
+    void update_policy(chat::Policy policy) { chat::validate_policy(policy); policy_ = policy; }
     [[nodiscard]] std::variant<PrivateDelivery, PrivateChatError> prepare(users::SessionId sender, const Message& message) const;
     [[nodiscard]] std::variant<chat::DispatchReport, chat::Error> dispatch(const PrivateDelivery& message, const Sink& sink) const;
 private:
     const chat::Core& core_;
-    const chat::Policy policy_;
+    chat::Policy policy_;
 };
 } // namespace dc24h::adc

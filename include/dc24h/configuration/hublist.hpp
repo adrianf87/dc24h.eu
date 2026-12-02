@@ -2,10 +2,13 @@
 
 #include "dc24h/hublist/settings.hpp"
 
+#include <functional>
 #include <memory>
+#include <mutex>
 
 namespace dc24h::configuration {
 struct Settings;
+class HubProfile;
 
 class Hublist final {
 public:
@@ -13,8 +16,11 @@ public:
     [[nodiscard]] std::shared_ptr<const hublist::Settings> get() const noexcept;
     [[nodiscard]] bool editable() const noexcept { return !filename_.empty(); }
     void update(hublist::Settings settings);
+    void edit(const std::function<void(hublist::Settings&)>& change);
 private:
+    friend void reload_hub_files(const Settings&, HubProfile&, Hublist&);
     std::string filename_;
+    std::mutex write_mutex_;
     std::shared_ptr<const hublist::Settings> current_;
 };
 }

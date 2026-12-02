@@ -1,6 +1,8 @@
 #include "dc24h/monitoring/process.hpp"
 
 #include <fcntl.h>
+#include <sys/sysinfo.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 
 #include <array>
@@ -84,5 +86,27 @@ ProcessSample read_process() noexcept {
     }
     if (used == 0 || used == buffer.size()) { return {}; }
     return parse_stat(std::string_view(buffer.data(), used), ::sysconf(_SC_CLK_TCK), ::sysconf(_SC_PAGESIZE));
+}
+
+std::string system_information() {
+    std::string result;
+    struct utsname host{};
+    if (::uname(&host) == 0) {
+        result = "System: " + std::string(host.sysname) + "\nKernel: " + host.release + "\nArchitecture: " + host.machine;
+    } else { result = "System information unavailable"; }
+    if (const auto cpus = ::sysconf(_SC_NPROCESSORS_ONLN); cpus > 0) {
+        result += "\nLogical CPUs: " + std::to_string(cpus);
+    }
+    constexpr std::uint64_t mebibyte = 1024 * 1024;
+    struct sysinfo info{};
+    if (::sysinfo(&info) == 0) {
+        const auto memory_mib = [&](unsigned long units) { return static_cast<std::uint64_t>(units) * info.mem_unit / mebibyte; };
+        result += "\nRAM: " + std::to_string(memory_mib(info.totalram)) + " MiB total, " +
+            std::to_string(memory_mib(info.freeram)) + " MiB free\nSystem uptime: " + std::to_string(info.uptime) + " s";
+    }
+    if (const auto process = read_process(); process.available) {
+        result += "\nHub RSS: " + std::to_string(process.rss_bytes / mebibyte) + " MiB";
+    }
+    return result;
 }
 } // namespace dc24h::monitoring

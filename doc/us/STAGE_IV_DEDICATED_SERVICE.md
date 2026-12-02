@@ -2,8 +2,27 @@
 
 Build 27 runs the hub, account API, bridge and WebAdmin as `dc24h.eu.service`.
 Use the integrated installer and check startup with `systemctl status dc24h.eu.service`.
-The procedure below applies to the split units shipped through Build 26.
 [Installation](INSTALLATION.md) · [Upgrade](SERVER_UPGRADE.md)
+
+## Edit WebAdmin settings from the hub
+
+Starting with Build 31, sign in to the hub as Owner and enter `!webadmin` in the main chat to see the editable settings on that installation. The hub delivers the reply only to your session. Use `!webadmin get <key>` to read a single value and `!webadmin set <key> <value>` to save it.
+
+| Setting | Value |
+| --- | --- |
+| `hub.name`, `hub.description`, `hub.topic` | Text. `!webadmin set hub.topic` clears the topic. |
+| `hublist.enabled`, `hublist.ping_enabled`, `hublist.register_on_startup` | `on` or `off` |
+| `hublist.registration_interval` | Seconds. `!webadmin set hublist.registration_interval 3600` sets one hour. `0` disables timed registration. |
+| `hublist.address`, `hublist.website`, `hublist.network`, `hublist.owner` | Public hublist metadata |
+| `hublist.targets`, `hublist.published` | Space-separated registration URLs or publication field names. Omit the value to clear the list. |
+| `certificates.hub`, `certificates.webadmin` | `custom` for staged certificate files or `letsencrypt /etc/letsencrypt/live/<name>` |
+| `tls.renewal` | `on` or `off`. Send the command within five minutes of signing in to the hub. |
+
+The serving hub API and the command share the saved profile and hublist settings. The command uses the private account API for managed certificate selection and TLS renewal. ADCS certificate source changes take effect after restarting `dc24h.eu.service`. WebAdmin HTTPS source changes take effect after reloading Apache.
+
+## Legacy split services
+
+The procedure below applies to the split units shipped through Build 26.
 
 For a host running Twilight units or an existing installation under these names, follow the [migration and rollback guide](REBRAND_MIGRATION.md) first.
 

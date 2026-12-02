@@ -1,5 +1,6 @@
 #include "dc24h/api/accounts.hpp"
 #include "dc24h/api/http.hpp"
+#include "dc24h/api/webadmin.hpp"
 #include "dc24h/admin/access.hpp"
 #include "dc24h/admin/core.hpp"
 #include "dc24h/audit/repository.hpp"
@@ -500,7 +501,7 @@ std::string tls_controller(std::string_view operation, std::uint64_t actor) {
     const auto result = root_control("/run/dc24h-tls-control.sock", std::string(operation) + " " +
         std::to_string(actor) + "\n", 18, "tls_unavailable", failure);
     if (!result.starts_with("{\"schema\":1,\"configured\":")) { throw HttpError{503,failure}; }
-    return response(200, result);
+    return result;
 }
 
 void verify_stage4_proof(database::Connection& connection, const Stage4Actor& actor, std::string_view proof) {
@@ -544,7 +545,7 @@ std::string stage4_tls_renewal(const Request& request, const database::Options& 
             throw HttpError{401,"unauthorized"};
         }
     }
-    return tls_controller(operation, actor.account.id);
+    return response(200, tls_controller(operation, actor.account.id));
 }
 
 std::string certificate_control(std::string_view message, bool mutation) {
@@ -558,6 +559,39 @@ std::string certificate_control(std::string_view message, bool mutation) {
     return result;
 }
 
+constexpr std::string_view lineage_prefix = "/etc/letsencrypt/live/";
+bool valid_lineage(std::string_view directory) {
+    return directory.starts_with(lineage_prefix) && directory.size() > lineage_prefix.size() &&
+        directory.size() <= lineage_prefix.size() + 255 && directory.substr(lineage_prefix.size()).find_first_not_of(
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-") == std::string_view::npos;
+}
+
+void validate_certificate_selection(std::string_view target, std::string_view mode, std::string_view directory) {
+    if (target != "hub" && target != "webadmin") { bad(); }
+    if (mode == "letsencrypt") {
+        if (!valid_lineage(directory)) { bad(); }
+    } else if (mode != "custom" || !directory.empty()) { bad(); }
+}
+
+std::string select_certificate(database::Connection& connection, std::uint64_t actor, std::int64_t at,
+    std::string_view target, std::string_view mode, std::string_view directory) {
+    audit::Repository audit(connection);
+    const auto event = audit.begin_configuration("configuration.write", actor, at / 1000);
+    std::string result;
+    try {
+        result = certificate_control("select " + std::string(target) + " " + std::string(mode) + " " +
+            std::string(directory) + "\n", true);
+    } catch (const HttpError& error) {
+        if (std::string_view(error.key) != "outcome_unknown") {
+            audit.finish_configuration(event, actor, false);
+        }
+        throw;
+    }
+    try { audit.finish_configuration(event, actor, true); }
+    catch (...) { throw HttpError{503,"outcome_unknown"}; }
+    return result;
+}
+
 std::string stage4_certificate_selection(const Fields& fields, const database::Options& options,
     const Stage4Actor& actor) {
     fields.exact({"operation","session_digest","target","mode","directory","proof"});
@@ -565,13 +599,7 @@ std::string stage4_certificate_selection(const Fields& fields, const database::O
     const auto target = fields.get("target");
     const auto mode = fields.get("mode");
     const auto directory = fields.get("directory");
-    constexpr std::string_view live = "/etc/letsencrypt/live/";
-    if (target != "hub" && target != "webadmin") { bad(); }
-    if (mode == "letsencrypt") {
-        if (!directory.starts_with(live) || directory.size() <= live.size() || directory.size() > live.size() + 255 ||
-            directory.substr(live.size()).find_first_not_of(
-                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-") != std::string_view::npos) { bad(); }
-    } else if (mode != "custom" || !directory.empty()) { bad(); }
+    validate_certificate_selection(target, mode, directory);
 
     database::Connection connection(options);
     verify_stage4_proof(connection, actor, fields.get("proof"));
@@ -579,21 +607,97 @@ std::string stage4_certificate_selection(const Fields& fields, const database::O
     const auto verified = stage4_actor(options, fields.get("session_digest"), at);
     if (verified.role != actor.role || verified.account.id != actor.account.id ||
         verified.account.revision != actor.account.revision) { throw HttpError{401,"unauthorized"}; }
-    audit::Repository audit(connection);
-    const auto event = audit.begin_configuration("configuration.write", actor.account.id, at / 1000);
-    std::string result;
-    try {
-        result = certificate_control("select " + std::string(target) + " " + std::string(mode) + " " +
-            std::string(directory) + "\n", true);
-    } catch (const HttpError& error) {
-        if (std::string_view(error.key) != "outcome_unknown") {
-            audit.finish_configuration(event, actor.account.id, false);
+    return response(200, select_certificate(connection, actor.account.id, at, target, mode, directory));
+}
+
+std::string_view host_string(std::string_view json, std::string_view prefix) {
+    const auto start = json.find(prefix);
+    if (start == std::string_view::npos) { return {}; }
+    json.remove_prefix(start + prefix.size());
+    const auto end = json.find('"');
+    return end == std::string_view::npos ? std::string_view{} : json.substr(0, end);
+}
+
+std::string webadmin_host_settings(std::uint64_t actor, std::string_view key) {
+    std::string result = "{\"settings\":[";
+    const auto append = [&](std::string_view name, std::string_view value) {
+        if (!result.ends_with('[')) { result += ','; }
+        result += json_string(std::string(name) + '=' + std::string(value));
+    };
+    if (key != tls_renewal_setting) {
+        try {
+            const auto certificates = certificate_control("status\n", false);
+            for (const auto name : certificate_settings) {
+                if (!key.empty() && key != name) { continue; }
+                const auto target = name.substr(std::string_view("certificates.").size());
+                const auto prefix = '"' + std::string(target) + "\":{";
+                const auto start = certificates.find(prefix);
+                if (start == std::string::npos) { continue; }
+                auto selection = std::string_view(certificates).substr(start + prefix.size());
+                selection = selection.substr(0, selection.find('}'));
+                const auto mode = host_string(selection, "\"mode\":\"");
+                const auto directory = host_string(selection, "\"directory\":\"");
+                if (mode == "custom") { append(name, mode); }
+                else if (mode == "letsencrypt" && valid_lineage(directory)) {
+                    append(name, std::string(mode) + ' ' + std::string(directory));
+                }
+            }
+        } catch (const HttpError&) {
+            if (!key.empty()) { throw; }
         }
-        throw;
     }
-    try { audit.finish_configuration(event, actor.account.id, true); }
-    catch (...) { throw HttpError{503,"outcome_unknown"}; }
-    return response(200, result);
+    if (key.empty() || key == tls_renewal_setting) {
+        try {
+            const auto renewal = tls_controller("status", actor);
+            if (renewal.starts_with("{\"schema\":1,\"configured\":true,")) {
+                const auto schedule = host_string(renewal, "\"schedule\":\"");
+                if (schedule == "active" || schedule == "disabled" || schedule == "inconsistent") {
+                    append(tls_renewal_setting, schedule == "active" ? "on" : "off");
+                }
+            }
+        } catch (const HttpError&) {
+            if (!key.empty()) { throw; }
+        }
+    }
+    return result + "]}";
+}
+
+std::string webadmin_host(const Request& request, const database::Options& options) {
+    if (request.method != "POST") { throw HttpError{405,"method_not_allowed"}; }
+    Fields fields;
+    form(request.body, fields);
+    const auto operation = fields.get("operation");
+    const auto key = fields.get("key");
+    const bool writing = operation == "set";
+    if (writing) { fields.exact({"operation", "actor_id", "key", "value"}); }
+    else {
+        fields.exact({"operation", "actor_id", "key"});
+        if (operation != "get") { bad(); }
+    }
+    const bool certificate = key == certificate_settings[0] || key == certificate_settings[1];
+    if (!certificate && key != tls_renewal_setting && (writing || !key.empty())) { bad(); }
+    const auto actor = number(fields.get("actor_id"));
+    database::Connection connection(options);
+    if (!active_hub_owner(connection, *AccountId::from_value(actor))) { throw HttpError{403,"forbidden"}; }
+    if (!writing) { return response(200, webadmin_host_settings(actor, key)); }
+
+    const auto value = fields.get("value");
+    if (certificate) {
+        const auto target = key.substr(std::string_view("certificates.").size());
+        const auto separator = value.find(' ');
+        const auto mode = value.substr(0, separator);
+        const auto directory = separator == std::string_view::npos ? std::string_view{} : value.substr(separator + 1);
+        validate_certificate_selection(target, mode, directory);
+        (void)select_certificate(connection, actor, stage4_now(), target, mode, directory);
+    } else {
+        if (value != "on" && value != "off") { bad(); }
+        const auto renewal = tls_controller(value == "on" ? "enable" : "disable", actor);
+        if (!renewal.ends_with(",\"request_error\":null}\n")) { throw HttpError{409,"renewal_refused"}; }
+        if (host_string(renewal, "\"schedule\":\"") != (value == "on" ? "active" : "disabled")) {
+            throw HttpError{503,"outcome_unknown"};
+        }
+    }
+    return response(200, "{\"saved\":true}");
 }
 
 std::string stage4_admin(const Request& request, const database::Options& options, admin::Engine& engine) {
@@ -943,8 +1047,12 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
                 proposed.topic = fields.get("topic");
             }
             if (!hub::valid_profile(proposed)) { bad(); }
+            const auto update = [&] {
+                if (full) { profile->update(std::move(proposed)); }
+                else { profile->edit([&](auto& current) { current.name = std::move(proposed.name); }); }
+            };
             if (!web) {
-                profile->update(std::move(proposed));
+                update();
                 return result();
             }
 
@@ -961,7 +1069,7 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
                 verified.role != actor.role) { throw HttpError{401,"unauthorized"}; }
             audit::Repository audit(connection);
             const auto event = audit.begin_configuration("configuration.write", actor.account.id, at / 1000);
-            try { profile->update(std::move(proposed)); }
+            try { update(); }
             catch (const configuration::WriteOutcomeUnknown&) { throw; }
             catch (...) {
                 audit.finish_configuration(event, actor.account.id, false);
@@ -1035,6 +1143,14 @@ AccountHandler stage4_account_handler(database::Options options) {
     accounts::detail::hash_password("stage4 dummy password proof", *dummy);
     auto engine = admin::Engine(options,admin::Origin::maintenance_api);
     return [options=std::move(options),dummy=std::move(dummy),engine=std::move(engine)](const Request& request) mutable {
+        if (request.target == webadmin_host_path) {
+            try { return webadmin_host(request, options); }
+            catch (const HttpError& error) { return response(error.status, "{\"error\":" + json_string(error.key) + "}"); }
+            catch (const database::Error& error) {
+                return response(503, error.outcome_unknown() ? "{\"error\":\"outcome_unknown\"}" : "{\"error\":\"unavailable\"}");
+            }
+            catch (...) { return response(503, "{\"error\":\"unavailable\"}"); }
+        }
         if (request.target == "/api/v1/stage4/tls/renewal") {
             try { return stage4_tls_renewal(request, options); }
             catch (const HttpError& error) { return response(error.status,"{\"error\":"+json_string(error.key)+"}"); }

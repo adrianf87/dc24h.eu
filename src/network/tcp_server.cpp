@@ -407,13 +407,15 @@ void TcpServer::run() {
     // Log readiness only after every configured listener has started successfully.
     for (const auto& address : addresses) { logger_.info(address); }
     std::unordered_map<std::uint64_t, Connection> connections;
+    auto active_settings = options_.current_live_settings ? options_.current_live_settings() : nullptr;
+    if (!active_settings) { active_settings = std::make_shared<const LiveSettings>(options_.idle_timeout, options_.chat); }
     adc::LoginLimits login_limits;
     login_limits.anti_flood = options_.chat.flood;
-    login_limits.chat = options_.chat.policy;
+    login_limits.chat = active_settings->chat_policy;
     login_limits.search = options_.search;
     login_limits.transfers = options_.transfers;
-    login_limits.welcome_text = options_.chat.welcome_enabled ? std::optional<std::string>(options_.chat.welcome_message) : std::nullopt;
-    if (!options_.chat.motd.empty()) { login_limits.motd_text = options_.chat.motd; }
+    login_limits.welcome_text = active_settings->welcome;
+    login_limits.motd_text = active_settings->motd;
     login_limits.connections=options_.max_connections;
     login_limits.users=options_.users;
     login_limits.authentication=options_.authentication;
@@ -425,6 +427,7 @@ void TcpServer::run() {
     if (active_profile) { login_limits.hub_profile = *active_profile; }
     auto active_hublist = options_.current_hublist ? options_.current_hublist() : nullptr;
     login_limits.hublist = active_hublist;
+    login_limits.hub_commands = options_.hub_commands;
     adc::LoginHub login(login_limits);
     auto next_hublist_sample = Clock::time_point{};
     auto publish_users = [&]() noexcept {
@@ -532,8 +535,8 @@ void TcpServer::run() {
             age >= options_.security.tls_handshake_timeout;
         const bool partial_expired = connection.partial_started &&
             now - *connection.partial_started >= options_.security.partial_frame_timeout;
-        const auto idle_timeout = options_.idle_timeout.count() == 0 && !session.was_ready()
-            ? default_idle_timeout : options_.idle_timeout;
+        const auto idle_timeout = active_settings->idle_timeout.count() == 0 && !session.was_ready()
+            ? default_idle_timeout : active_settings->idle_timeout;
         const bool idle_expired = idle_timeout.count() != 0 && now - connection.last_activity >= idle_timeout;
         const bool login_expired = !session.was_ready() && age >= options_.security.login_timeout;
         const bool output_expired = connection.output_progress &&
@@ -575,7 +578,24 @@ void TcpServer::run() {
     if (!stop_.load() && listeners.size() == options_.listeners.size() + options_.tls_listeners.size()) {
         listeners_ready_.store(true);
     }
+    struct RestartNotice { users::SessionId actor; Clock::time_point deadline; };
+    std::optional<RestartNotice> restart;
     while (!stop_.load()) {
+        if (const auto actor = login.poll_hub_commands()) {
+            restart = RestartNotice{*actor, Clock::now() + std::chrono::seconds(1)};
+        }
+        if (restart && (!connections.contains(restart->actor.value()) || login.output(restart->actor.value()).empty() ||
+            Clock::now() >= restart->deadline)) {
+            restart_requested_ = true;
+            break;
+        }
+        if (options_.current_live_settings) {
+            auto settings = options_.current_live_settings();
+            if (settings && settings != active_settings) {
+                login.update_chat(settings->chat_policy, settings->welcome, settings->motd);
+                active_settings = std::move(settings);
+            }
+        }
         if (options_.current_hub_profile) {
             auto profile = options_.current_hub_profile();
             if (profile && profile != active_profile) {
