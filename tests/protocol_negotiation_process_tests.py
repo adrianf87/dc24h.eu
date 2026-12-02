@@ -64,13 +64,14 @@ class ProtocolNegotiationProcessTests(unittest.TestCase):
                 def login(n, encrypted):
                     peer = Peer(self, connect_tls(self, hub, cert) if encrypted else hub.connect())
                     peer.handshake()
-                    identity = peer.identity(b'ProtocolUser' + str(n).encode(), n)
+                    nick = b'ProtocolUser' + str(n).encode()
+                    identity = peer.identity(nick, n)
                     identity = identity.replace(b'I40.0.0.0', b'I' + suffix + (b'::' if ipv6 else b'0.0.0.0'))
                     peer.send(identity)
                     line = peer.line()
                     while not line.startswith(b'BINF ' + peer.sid + b' '):
                         line = peer.line()
-                    self.assertTrue(peer.line().startswith(b'IMSG '))
+                    peer.read_welcome(nick)
                     for old in peers:
                         self.assertTrue(old.line().startswith(b'BINF ' + peer.sid + b' '))
                     peers.append(peer)

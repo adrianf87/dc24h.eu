@@ -17,7 +17,7 @@ from urllib.parse import urlencode
 
 from network_process_tests import Hub, BINARY, drain_until_eof
 from api_support import enable_api, fetch_status
-from adc_login_process_tests import Peer, hub_welcome, pair
+from adc_login_process_tests import Peer, pair
 from tls_support import connect_tls, credentials
 
 
@@ -91,12 +91,10 @@ class ApiProcessTests(unittest.TestCase):
         name_file.chmod(0o600)
         hub = fx.start()
         peer = Peer(self, hub.connect())
-        welcome = hub_welcome(b'HubNameTester').replace(b'dc24h.eu', b'Polska')
-        frames = peer.login(b'HubNameTester', 42, welcome=welcome)
+        frames = peer.login(b'HubNameTester', 42, hub_name=b'Polska')
         self.assertIn(b' NIPolska ', frames[0])
         secure_peer = Peer(self, connect_tls(self, hub, certificate))
-        welcome = hub_welcome(b'SecureNameTester').replace(b'dc24h.eu', b'Polska')
-        self.assertIn(b' NIPolska ', secure_peer.login(b'SecureNameTester', 43, welcome=welcome)[0])
+        self.assertIn(b' NIPolska ', secure_peer.login(b'SecureNameTester', 43, hub_name=b'Polska')[0])
         self.assertTrue(peer.line().startswith(b'BINF ' + secure_peer.sid + b' '))
 
         route = '/api/v1/hub/name'
@@ -124,8 +122,7 @@ class ApiProcessTests(unittest.TestCase):
         hub.stop()
 
         restarted = Peer(self, fx.start().connect())
-        welcome = hub_welcome(b'NewNameTester').replace(b'dc24h.eu', 'Europe\\sPółnoc'.encode())
-        self.assertIn(expected_inf, restarted.login(b'NewNameTester', 44, welcome=welcome)[0])
+        self.assertIn(expected_inf, restarted.login(b'NewNameTester', 44, hub_name=updated.encode())[0])
 
     def test_hub_description_and_topic_are_published_and_persisted(self):
         fx = Fixture(self, '\n[hub]\nprofile_file=hub-profile.ini\n')
@@ -134,8 +131,7 @@ class ApiProcessTests(unittest.TestCase):
         profile_file.chmod(0o600)
         hub = fx.start()
         peer = Peer(self, hub.connect())
-        welcome = hub_welcome(b'ProfileTester').replace(b'dc24h.eu', b'Polska')
-        info, *_ = peer.login(b'ProfileTester', 45, welcome=welcome)
+        info, *_ = peer.login(b'ProfileTester', 45, hub_name=b'Polska')
         self.assertIn(rb'DEDirect\sConnect\sPolska', info)
         self.assertEqual(peer.line(), rb'IMSG Topic:\sRozmowy')
 
@@ -164,8 +160,7 @@ class ApiProcessTests(unittest.TestCase):
         self.assertIn(b' NIEurope ', peer.line())
         hub.stop()
         restarted = Peer(self, fx.start().connect())
-        welcome = hub_welcome(b'ProfileReload').replace(b'dc24h.eu', b'Europe')
-        self.assertIn(' DEPolska\\sPółnoc'.encode(), restarted.login(b'ProfileReload', 46, welcome=welcome)[0])
+        self.assertIn(' DEPolska\\sPółnoc'.encode(), restarted.login(b'ProfileReload', 46, hub_name=b'Europe')[0])
         self.assertEqual(restarted.line(), 'IMSG Topic:\\sŚrodowe\\srozmowy'.encode())
         self.assertEqual(update(**{**saved, 'name': 'Europe', 'topic': ''})['topic'], '')
         self.assertEqual(restarted.line(), rb'IMSG Topic\scleared.')

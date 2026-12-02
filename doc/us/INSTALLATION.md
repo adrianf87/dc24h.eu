@@ -68,12 +68,12 @@ The installer stores these settings in `hub/state/hub-profile.ini`. To edit the 
 | Path relative to the hub home | Contents |
 | --- | --- |
 | `hub/dc24h.ini` | ADC and ADCS configuration |
-| `hub/motd.txt` | Optional public message shown to clients after the welcome |
+| `hub/motd` | Optional public message shown to clients after the welcome |
 | `hub/state/` | Public hub profile, hub database credential, API token and ADC key |
 | `ssl/hub/`, `ssl/webadmin/` | Separate certificate settings for ADCS and WebAdmin HTTPS |
 | `webadmin/private/`, `webadmin/auth/`, `webadmin/mail/` | WebAdmin runtime configuration, account service configuration and SMTP settings |
 
-Edit `hub/motd.txt` as root and restart `dc24h.eu.service` to apply the change. Use UTF-8/NFC text up to 4096 bytes. An empty file disables the MOTD. Upgrades use the installation's recorded paths, including the original layout for installations created before Build 29.
+Edit `hub/motd` as root and restart `dc24h.eu.service` to load it. Use UTF-8/NFC text up to 4096 bytes. Include any heading in the file. The hub preserves indentation, blank lines and the final line break. Remove or empty the file to hide the MOTD. Upgrades use the installation's recorded paths, including layouts from before Build 29. The installer copies an existing `hub/motd.txt` into `hub/motd` if needed.
 
 ### TLS certificates
 

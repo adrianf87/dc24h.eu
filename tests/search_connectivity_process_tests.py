@@ -29,10 +29,12 @@ class ConnectivityProcessTests(unittest.TestCase):
                     for n in range(3):
                         peer = Peer(self, connect_tls(self, hub, cert) if encrypted else hub.connect())
                         # Peer.login normally advertises I4; use the matching family.
-                        peer.handshake(); peer.send(peer.identity(b'PathUser' + str(n).encode(), n+1).replace(b'I40.0.0.0', b'I' + suffix + (b'::' if ipv6 else b'0.0.0.0')))
+                        nick = b'PathUser' + str(n).encode()
+                        peer.handshake()
+                        peer.send(peer.identity(nick, n+1).replace(b'I40.0.0.0', b'I' + suffix + (b'::' if ipv6 else b'0.0.0.0')))
                         line = peer.line()
                         while not line.startswith(b'BINF ' + peer.sid + b' '): line = peer.line()
-                        self.assertTrue(peer.line().startswith(b'IMSG '))
+                        peer.read_welcome(nick)
                         for existing in peers: self.assertTrue(existing.line().startswith(b'BINF ' + peer.sid + b' '))
                         peers.append(peer)
                     seeker, responder, other = peers

@@ -9,11 +9,15 @@
 #include "dc24h/security/moderation.hpp"
 #include "dc24h/text/public_text.hpp"
 
-#include <deque>
-#include <charconv>
 #include <algorithm>
-#include <new>
+#include <array>
+#include <charconv>
+#include <deque>
+#include <iomanip>
 #include <limits>
+#include <locale>
+#include <new>
+#include <sstream>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -116,6 +120,54 @@ SharedHubMessageFrame welcome_packet(const std::optional<std::string>& text) {
 SharedHubMessageFrame topic_packet(std::string_view topic) {
     return topic.empty() ? SharedHubMessageFrame{} : welcome_packet("Topic: " + std::string(topic));
 }
+
+std::string format_uptime(std::chrono::seconds elapsed) {
+    using namespace std::chrono;
+    constexpr std::array units{
+        std::pair{seconds(days(365)), "year"}, std::pair{seconds(days(7)), "week"},
+        std::pair{seconds(days(1)), "day"}, std::pair{seconds(hours(1)), "hour"},
+        std::pair{seconds(minutes(1)), "minute"}, std::pair{seconds(1), "second"},
+    };
+    std::string result;
+    for (const auto& [unit, name] : units) {
+        const auto count = elapsed / unit;
+        if (count == 0) { continue; }
+        elapsed %= unit;
+        if (!result.empty()) { result += ' '; }
+        result.append(std::to_string(count)).append(" ").append(name);
+        if (count != 1) { result += 's'; }
+    }
+    return result.empty() ? "0 seconds" : result;
+}
+
+std::string format_share(long double bytes) {
+    constexpr std::array units{"B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB", "YiB"};
+    std::size_t unit = 0;
+    while (bytes >= 1024 && unit + 1 < units.size()) {
+        bytes /= 1024;
+        ++unit;
+    }
+    std::ostringstream result;
+    result.imbue(std::locale::classic());
+    result << std::fixed << std::setprecision(unit == 0 ? 0 : 2) << bytes << ' ' << units[unit];
+    return result.str();
+}
+
+bool default_welcome(const LoginLimits& limits) noexcept {
+    return limits.welcome_text && *limits.welcome_text == chat::default_welcome_message;
+}
+
+std::array<SharedHubMessageFrame, 5> welcome_summary(std::string_view nickname, const hub::Profile& profile,
+        std::chrono::seconds elapsed, const InitialUserList& users) {
+    return {
+        welcome_packet("Welcome " + std::string(nickname) + " to " + profile.name),
+        welcome_packet("Software: dc24h.eu " + std::string(dc24h::version)),
+        welcome_packet("Uptime: " + format_uptime(elapsed)),
+        welcome_packet("Users: " + std::to_string(users.online_users())),
+        welcome_packet("Share: " + format_share(users.shared_bytes())),
+    };
+}
+
 void check_model(users::MutationResult result) {
     if (result) { throw std::logic_error("Session lifecycle transition rejected"); }
 }
@@ -159,7 +211,8 @@ std::string_view status_description(std::string_view code) noexcept {
 }
 } // namespace
 
-LoginHub::LoginHub(LoginLimits limits) : limits_(limits), authentication_limiter_(limits.authentication_limits), pool_(std::make_shared<SidPool>()), sessions_(limits.users.bounded_by(limits.connections)), kick_core_(sessions_,limits.roles), mute_core_(sessions_,limits.roles), search_(sessions_,limits.search.tokens), search_router_(search_), result_router_(search_), transfers_(sessions_,limits.transfers,this), connection_router_(transfers_), status_router_(sessions_), chat_(sessions_), message_router_(chat_,limits.chat), hub_messages_(sessions_), welcome_message_(welcome_packet(limits.welcome_text)), motd_message_(welcome_packet(limits.motd_text)),
+LoginHub::LoginHub(LoginLimits limits) : limits_(limits), authentication_limiter_(limits.authentication_limits), pool_(std::make_shared<SidPool>()), sessions_(limits.users.bounded_by(limits.connections)), kick_core_(sessions_,limits.roles), mute_core_(sessions_,limits.roles), search_(sessions_,limits.search.tokens), search_router_(search_), result_router_(search_), transfers_(sessions_,limits.transfers,this), connection_router_(transfers_), status_router_(sessions_), chat_(sessions_), message_router_(chat_,limits.chat), hub_messages_(sessions_),
+    welcome_message_(default_welcome(limits) ? SharedHubMessageFrame{} : welcome_packet(limits.welcome_text)), motd_message_(welcome_packet(limits.motd_text)),
     topic_message_(topic_packet(limits.hub_profile.topic)), user_login_(sessions_), user_list_(sessions_), inf_updates_(sessions_), user_disconnect_(sessions_) {
     security::validate(limits.roles);
     search::validate_security(limits.search);
@@ -545,26 +598,13 @@ void LoginHub::limit_authentication(Peer& peer) {
     reject(peer,"223",{}, {},users::CloseCause::authentication_limit);
 }
 void LoginHub::complete_login(Peer& peer) {
-    std::optional<InitialUserList> welcome;
     std::optional<Message> published;
     try {
         const auto available = std::min(limits_.output_per_client - peer.queued, limits_.output_total - queued_);
-        auto notice = welcome_message_;
-        if (limits_.welcome_text && *limits_.welcome_text == chat::default_welcome_message) {
-            const auto nick = peer.session.info() ? peer.session.info()->field("NI") : std::nullopt;
-            if (!nick) {
-                check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
-                return;
-            }
-            std::string greeting = "Welcome ";
-            greeting.append(*nick).append(" to ").append(limits_.hub_profile.name)
-                .append(" Version: ").append(dc24h::version).append(".");
-            notice = welcome_packet(std::optional<std::string>{std::move(greeting)});
-        }
-        const auto notice_bytes = (notice ? notice->wire().size() : 0) +
+        const auto fixed_bytes = (welcome_message_ ? welcome_message_->wire().size() : 0) +
             (motd_message_ ? motd_message_->wire().size() : 0) +
             (topic_message_ ? topic_message_->wire().size() : 0);
-        if (notice_bytes > available) {
+        if (fixed_bytes > available) {
             check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::output_limit,users::Clock::now()));
             return;
         }
@@ -572,14 +612,28 @@ void LoginHub::complete_login(Peer& peer) {
             [this](users::SessionId owner) -> const ClientInfo* {
                 const auto found = peers_.find(owner.value());
                 return found != peers_.end() && found->second->session.info() ? &*found->second->session.info() : nullptr;
-            }, available - notice_bytes, limits_.hub_profile);
+            }, available - fixed_bytes, limits_.hub_profile);
         if (const auto* error = std::get_if<UserListError>(&result)) {
             const auto cause = *error == UserListError::output_limit ? users::CloseCause::output_limit : users::CloseCause::internal_error;
             check_model(sessions_.force_close(peer.lifecycle.id(),cause,users::Clock::now()));
             return;
         }
-        welcome.emplace(std::move(std::get<InitialUserList>(result)));
-        auto prepared = std::move(*welcome).release();
+        auto& user_list = std::get<InitialUserList>(result);
+        std::array<SharedHubMessageFrame, 5> summary{};
+        if (default_welcome(limits_)) {
+            // UserList has verified the nickname and collected only ready users' shares.
+            summary = welcome_summary(*peer.session.info()->field("NI"), limits_.hub_profile,
+                std::chrono::duration_cast<std::chrono::seconds>(users::Clock::now() - started_at_), user_list);
+            auto remaining = available - fixed_bytes - user_list.wire_bytes();
+            for (const auto& frame : summary) {
+                if (frame->wire().size() > remaining) {
+                    check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::output_limit,users::Clock::now()));
+                    return;
+                }
+                remaining -= frame->wire().size();
+            }
+        }
+        auto prepared = std::move(user_list).release();
         published = prepared.back().message;
         for (std::size_t i = 0; i < prepared.size(); ++i) {
             if (!enqueue_prepared(peer, prepared[i].message, std::move(prepared[i].wire),
@@ -587,7 +641,10 @@ void LoginHub::complete_login(Peer& peer) {
         }
         // Client sees its own INF before system chat. Queue before the
         // registry commit/publication; readiness still ends at own INF.
-        if (notice && !enqueue_shared(peer, notice)) { return; }
+        for (const auto& frame : summary) {
+            if (frame && !enqueue_shared(peer, frame)) { return; }
+        }
+        if (welcome_message_ && !enqueue_shared(peer, welcome_message_)) { return; }
         if (motd_message_ && !enqueue_shared(peer, motd_message_)) { return; }
         if (topic_message_ && !enqueue_shared(peer, topic_message_)) { return; }
         if (const auto error = user_login_.register_approved(peer.lifecycle.id(), peer.session, users::Clock::now())) {

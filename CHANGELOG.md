@@ -4,6 +4,7 @@
 
 - Set a public hub name in the installer, the hub API or WebAdmin. ADC and ADCS clients receive the name during login and when it changes. Status reports the hub name alongside the software identity.
 - Edit the public hub description and topic in the hub configuration, local API or WebAdmin. Connected clients receive profile updates live.
+- Show the hub name, software version, uptime, online user count and total declared share at login. Read the optional MOTD from `hub/motd` with its original indentation and line breaks.
 - Derive the home for a new installation from its hub name, such as `/var/lib/dc24h.eu/polska`. Choose an absolute path in the browser or terminal installer, or set `HUB_HOME` in the installer config.
 - Store the hub configuration, editable MOTD, and private state under `hub/`. Store WebAdmin runtime configuration, account service state, and SMTP configuration under `webadmin/`.
 - Select custom or Let's Encrypt certificates independently for ADCS and WebAdmin HTTPS. Custom certificates use the installation's `ssl/` directory, and WebAdmin displays the selected Certbot directory.

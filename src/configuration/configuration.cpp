@@ -164,23 +164,23 @@ std::string read_fd(int fd) {
     }
     return data;
 }
-std::string read_file(const std::string& filename) {
+std::string read_file(const std::string& filename, bool allow_missing = false) {
     path_text(filename);
     const int fd = ::open(filename.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY);
+    if (fd < 0 && errno == ENOENT && allow_missing) { return {}; }
     if (fd < 0) { throw std::invalid_argument("Cannot open configuration file (regular file required, no symlink)"); }
     struct Close { int fd; ~Close() { ::close(fd); } } close{fd};
     return read_fd(fd);
 }
 
 std::string read_motd(const std::string& filename) {
-    const auto data = read_file(filename);
+    const auto data = read_file(filename, true);
     std::string message;
     message.reserve(data.size());
     for (std::size_t i = data.starts_with("\xEF\xBB\xBF") ? 3 : 0; i < data.size(); ++i) {
         if (data[i] == '\r' && i + 1 < data.size() && data[i + 1] == '\n') { continue; }
         message.push_back(data[i]);
     }
-    if (message.ends_with('\n')) { message.pop_back(); }
     chat::validate_welcome(message, false);
     return message;
 }
@@ -379,6 +379,7 @@ Settings parse_file_data(const std::string& filename, const std::string& data) {
                      value == "Welcome to dc24h.eu. Version: <version>." ||
                      value == "Welcome <user-login> to <version>." ||
                      value == "Welcome <user-login> to dc24h.eu Version: <version>." ||
+                     value == "Welcome <user-login> to dc24h.eu Version: " + std::string(dc24h::version) + "." ||
                      value == "Welcome to dc24h.eu. Version: " + std::string(dc24h::version) + ".")
                     ? std::string(chat::default_welcome_message) : value;
             } else if (section == "chat" && key == "motd_file") {

@@ -25,11 +25,12 @@ class TransferLimitsProcessTests(unittest.TestCase):
         for n in range(1, 4):
             peer = Peer(self, connect_tls(self, hub, cert) if n % 2 == 0 else hub.connect())
             peer.handshake(fragmented=True)
-            info = peer.identity(b'LimitsUser' + str(n).encode(), n)
+            nick = b'LimitsUser' + str(n).encode()
+            info = peer.identity(nick, n)
             peer.send(info.replace(b'I40.0.0.0', b'I' + suffix + (b'::' if ipv6 else b'0.0.0.0')) + b' SUTCP' + suffix)
             while not peer.line().startswith(b'BINF ' + peer.sid + b' '):
                 pass
-            self.assertTrue(peer.line().startswith(b'IMSG '))
+            peer.read_welcome(nick)
             for old in peers:
                 self.assertTrue(old.line().startswith(b'BINF ' + peer.sid + b' '))
             peers.append(peer)

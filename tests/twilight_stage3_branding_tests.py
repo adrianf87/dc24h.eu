@@ -53,21 +53,21 @@ class TwilightStageThreeBrandingTests(unittest.TestCase):
 
     def test_shared_adc_welcome_fixtures_match_runtime_version(self):
         self.assertIn("default_welcome_message = dc24h::welcome_message;", source("include/dc24h/chat/settings.hpp"))
-        self.assertIn('welcome_message = "Welcome <user-login> to dc24h.eu Version: @DC24H_VERSION@.";',
+        self.assertIn('welcome_message = "Welcome <user-login> to <hub-name>";',
                       source("cmake/version.hpp.in"))
-        self.assertIn("welcome_message = Welcome <user-login> to dc24h.eu Version: <version>.",
+        self.assertIn("welcome_message = Welcome <user-login> to <hub-name>",
                       source("config/dc24h.ini.example"))
         version = re.search(r'^set\(DC24H_VERSION "([^"]+)"\)$', source("CMakeLists.txt"), re.MULTILINE)
         self.assertIsNotNone(version)
-        expected = f"IMSG Welcome\\s<user-login>\\sto\\sdc24h.eu\\sVersion:\\s{version.group(1)}.".encode("ascii")
-        self.assertIn(f"HUB_WELCOME = {expected!r}", source("tests/adc_login_process_tests.py"))
+        expected = f"IMSG Software:\\sdc24h.eu\\s{version.group(1)}".encode("ascii")
+        self.assertIn(f"HUB_SOFTWARE = {expected!r}", source("tests/adc_login_process_tests.py"))
         for path in (
             "tests/private_chat_process_tests.py",
             "tests/message_routing_process_tests.py",
             "tests/user_session_process_tests.py",
             "tests/user_list_process_tests.py",
         ):
-            self.assertIn("hub_welcome(", source(path), path)
+            self.assertIn(".read_welcome(", source(path), path)
 
 
 

@@ -68,12 +68,12 @@ Instalator zapisuje profil w `hub/state/hub-profile.ini`. Przy ręcznej edycji z
 | Ścieżka względem katalogu domowego huba | Zawartość |
 | --- | --- |
 | `hub/dc24h.ini` | Konfiguracja ADC i ADCS |
-| `hub/motd.txt` | Opcjonalna publiczna wiadomość wyświetlana klientom po powitaniu |
+| `hub/motd` | Opcjonalna publiczna wiadomość wyświetlana klientom po powitaniu |
 | `hub/state/` | Publiczny profil huba, hasło bazy, token API i klucz ADC |
 | `ssl/hub/`, `ssl/webadmin/` | Osobne ustawienia certyfikatów ADCS i WebAdmin HTTPS |
 | `webadmin/private/`, `webadmin/auth/`, `webadmin/mail/` | Konfiguracja WebAdmina, usługi kont i SMTP |
 
-Edytuj `hub/motd.txt` jako root i zrestartuj `dc24h.eu.service`, aby zastosować zmianę. Plik przyjmuje tekst UTF-8/NFC do 4096 bajtów. Pusty plik wyłącza komunikat MOTD. Przy aktualizacji instalator używa zapisanych ścieżek, także dla instalacji sprzed Build 29.
+Edytuj `hub/motd` jako root i zrestartuj `dc24h.eu.service`, aby wczytać plik. Użyj tekstu UTF-8/NFC do 4096 bajtów. Jeśli chcesz wyświetlić nagłówek `MOTD:`, wpisz go w pliku. Hub zachowuje wcięcia, puste wiersze i końcowy znak nowego wiersza. Żeby ukryć komunikat, opróżnij plik lub go usuń. Podczas aktualizacji instalator korzysta z zapisanych ścieżek, także dla instalacji sprzed Build 29. Kopiuje dotychczasowe `hub/motd.txt`, jeśli brakuje `hub/motd`.
 
 ### Certyfikaty TLS
 

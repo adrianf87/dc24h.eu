@@ -56,7 +56,7 @@ class ChatProcessTests(unittest.TestCase):
             self.assertTrue(frames[0].startswith(b'IINF '))
             while not frames[-1].startswith(b'BINF '+waiting.sid+b' '):
                 frames.append(waiting.line())
-            self.assertEqual(waiting.line(), b'IMSG Welcome\\sLater\\sto\\sdc24h.eu\\sVersion:\\s0.9.20-rc.1+build.29.')
+            waiting.read_welcome(b'Later')
             self.assertTrue(all(not line.startswith(b'BMSG ') for line in frames))
             self.assertTrue(first.line().startswith(b'BINF '+waiting.sid+b' '))
             self.assertTrue(second.line().startswith(b'BINF '+waiting.sid+b' '))

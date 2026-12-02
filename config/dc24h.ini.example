@@ -40,9 +40,9 @@ private_enabled = on
 actions_enabled = on
 welcome_enabled = on
 # Literal single-line INI text, UTF-8/NFC, at most 4096 bytes; no escape expansion.
-welcome_message = Welcome <user-login> to dc24h.eu Version: <version>.
+welcome_message = Welcome <user-login> to <hub-name>
 # Optional public message shown after the greeting. Relative paths start at this INI's directory.
-# motd_file = motd.txt
+# motd_file = motd
 # Per connection lifetime, shared by public/private messages and ME actions.
 # Burst credits refill continuously; bytes count decoded message text, not fanout.
 max_messages_per_second = 5

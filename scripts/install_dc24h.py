@@ -773,7 +773,7 @@ def record_inventory(record, db_host, db_port, db_socket, database, root_user, r
          "source_path": "generated:stage4-auth.ini", "is_secret": False},
     ]
     if paths.home:
-        extra_entries.append({"component": "config", "installed_path": str(paths.hub / "motd.txt"),
+        extra_entries.append({"component": "config", "installed_path": str(paths.hub / "motd"),
                               "source_path": "generated:motd", "is_secret": False})
     if supports_hub_profile(selected_source):
         extra_entries.append({"component": "config", "installed_path": str(paths.hub_profile_file),
@@ -1009,10 +1009,10 @@ max_accounts = 1024
 require_tls = on
 """
     if paths.home:
-        config += "\n[chat]\nmotd_file = motd.txt\n"
-        motd = paths.hub / "motd.txt"
+        config += "\n[chat]\nmotd_file = motd\n"
+        motd = paths.hub / "motd"
         if not os.path.lexists(motd):
-            publish(motd, b"", 0o644)
+            publish(motd, read_owned(paths.hub / "motd.txt", 0o644) or b"", 0o644)
     if supports_hub_profile(source):
         if read_owned(paths.hub_profile_file, uid=uid, gid=gid) is None:
             legacy = read_owned(paths.hub_name_file, uid=uid, gid=gid)

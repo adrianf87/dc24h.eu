@@ -21,6 +21,7 @@ IMAGES = ("ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 ACTIVE_DISPLAY = {
     "src/main.cpp": (BRAND,),
+    "src/adc/login.cpp": ('welcome_packet("Software: dc24h.eu " + std::string(dc24h::version))',),
     "src/adc/user_list.cpp": ('emplace_back("NI").append(profile.name)', 'emplace_back("DE").append(profile.description)'),
     "include/dc24h/hub/profile.hpp": ('default_description = "Direct Connect hub"',),
     "include/dc24h/text/public_text.hpp": ('default_hub_name = "dc24h.eu"',),
@@ -30,7 +31,7 @@ ACTIVE_DISPLAY = {
         '#include "dc24h/version.hpp"',
         "default_welcome_message = dc24h::welcome_message;",
     ),
-    "config/dc24h.ini.example": (BRAND, "welcome_message = Welcome <user-login> to dc24h.eu Version: <version>."),
+    "config/dc24h.ini.example": (BRAND, "welcome_message = Welcome <user-login> to <hub-name>"),
     "webadmin/index.html": (BRAND,),
     "webadmin/remote.html": (BRAND,),
     "webadmin/src/lib/branding.ts": (BRAND,),
@@ -79,7 +80,7 @@ def evaluate(root, sha, os_image):
             raise ValueError("Unreviewed legacy user-facing branding: " + name)
         require(content, phrases, name)
     require(read(root, "cmake/version.hpp.in"),
-            ('std::string_view welcome_message = "Welcome <user-login> to dc24h.eu Version: @DC24H_VERSION@.";',),
+            ('std::string_view welcome_message = "Welcome <user-login> to <hub-name>";',),
             "ADC versioned welcome")
     # The visible version/banner and HTML metadata/title must *both* retain
     # the reviewed identity; a single remaining mention is not sufficient.

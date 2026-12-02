@@ -28,11 +28,12 @@ class TransferErrorsProcessTests(unittest.TestCase):
                     peer = Peer(self, connect_tls(self, hub, cert) if n % 2 == 0 else hub.connect())
                     peer.handshake(fragmented=True)
                     seed = n if identity_seed is None else identity_seed
-                    info = peer.identity(b'ErrorUser' + str(seed).encode(), seed)
+                    nick = b'ErrorUser' + str(seed).encode()
+                    info = peer.identity(nick, seed)
                     peer.send(info.replace(b'I40.0.0.0', b'I' + suffix + (b'::' if ipv6 else b'0.0.0.0')))
                     while not peer.line().startswith(b'BINF ' + peer.sid + b' '):
                         pass
-                    self.assertTrue(peer.line().startswith(b'IMSG '))
+                    peer.read_welcome(nick)
                     for old in peers:
                         self.assertTrue(old.line().startswith(b'BINF ' + peer.sid + b' '))
                     peers.append(peer)

@@ -25,13 +25,18 @@ class InitialUserList final {
 public:
     [[nodiscard]] const std::vector<PreparedWelcomeFrame>& frames() const noexcept { return frames_; }
     [[nodiscard]] std::size_t wire_bytes() const noexcept { return bytes_; }
+    [[nodiscard]] std::size_t online_users() const noexcept { return online_users_; }
+    [[nodiscard]] long double shared_bytes() const noexcept { return shared_bytes_; }
     [[nodiscard]] std::vector<PreparedWelcomeFrame> release() && { return std::move(frames_); }
 private:
     friend class UserList;
-    InitialUserList(std::vector<PreparedWelcomeFrame> frames, std::size_t bytes)
-        : frames_(std::move(frames)), bytes_(bytes) {}
+    InitialUserList(std::vector<PreparedWelcomeFrame> frames, std::size_t bytes,
+        std::size_t online_users, long double shared_bytes)
+        : frames_(std::move(frames)), bytes_(bytes), online_users_(online_users), shared_bytes_(shared_bytes) {}
     std::vector<PreparedWelcomeFrame> frames_;
     std::size_t bytes_;
+    std::size_t online_users_;
+    long double shared_bytes_;
 };
 using UserListResult = std::variant<InitialUserList, UserListError>;
 [[nodiscard]] Message hub_information(const hub::Profile& profile);

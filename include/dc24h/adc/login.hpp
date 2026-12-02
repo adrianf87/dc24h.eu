@@ -187,6 +187,7 @@ private:
     SharedHubMessageFrame welcome_message_;
     SharedHubMessageFrame motd_message_;
     SharedHubMessageFrame topic_message_;
+    const users::TimePoint started_at_{users::Clock::now()};
     UserLogin user_login_;
     UserList user_list_;
     InfUpdates inf_updates_;

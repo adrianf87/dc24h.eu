@@ -31,6 +31,9 @@ UserListResult UserList::prepare(users::SessionId joining, const ClientSession& 
         sessions_.by_nickname(*client.info()->field("NI"))) { return UserListError::invalid_identity; }
     std::vector<PreparedWelcomeFrame> frames;
     std::size_t bytes = 0;
+    // Include the recipient, who will be ready when these messages reach it.
+    std::size_t online_users = 1;
+    long double shared_bytes = static_cast<long double>(client.info()->integer("SS").value_or(0));
     const auto append = [&](Message message) {
         auto encoded = serialize(message);
         auto* wire = std::get_if<std::string>(&encoded);
@@ -55,11 +58,15 @@ UserListResult UserList::prepare(users::SessionId joining, const ClientSession& 
                 info->field("NI") != existing->identity()->nickname()) { return UserListError::inconsistent_source; }
             const auto sid = Sid::parse(existing->identity()->sid());
             if (!sid || sid->value() == 0) { return UserListError::inconsistent_source; }
+            if (existing->ready()) {
+                ++online_users;
+                shared_bytes += static_cast<long double>(info->integer("SS").value_or(0));
+            }
             if (!append(info->public_message(*sid))) { return UserListError::output_limit; }
         }
         after = page.back().value();
     }
     if (!append(client.info()->public_message(*own_sid))) { return UserListError::output_limit; }
-    return InitialUserList(std::move(frames), bytes);
+    return InitialUserList(std::move(frames), bytes, online_users, shared_bytes);
 }
 } // namespace dc24h::adc

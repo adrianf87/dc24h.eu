@@ -25,10 +25,11 @@ class ConnectionSecurityProcessTests(unittest.TestCase):
         for n in range(1, 4):
             peer = Peer(self, connect_tls(self, hub, cert) if n == 2 else hub.connect())
             peer.handshake()
-            peer.send(peer.identity(b'ConnectionSecurityUser' + str(n).encode(), n).replace(b'I40.0.0.0', b'I' + suffix + (b'::' if ipv6 else b'0.0.0.0')))
+            nick = b'ConnectionSecurityUser' + str(n).encode()
+            peer.send(peer.identity(nick, n).replace(b'I40.0.0.0', b'I' + suffix + (b'::' if ipv6 else b'0.0.0.0')))
             while not peer.line().startswith(b'BINF ' + peer.sid + b' '):
                 pass
-            self.assertTrue(peer.line().startswith(b'IMSG '))
+            peer.read_welcome(nick)
             for old in peers:
                 self.assertTrue(old.line().startswith(b'BINF ' + peer.sid + b' '))
             peers.append(peer)

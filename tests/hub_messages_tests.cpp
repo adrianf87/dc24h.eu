@@ -46,10 +46,12 @@ std::string join(LoginHub& hub, std::uint64_t owner, bool complete = true) {
     hub.receive(owner,parse("BINF "+sid+" NIUser"+std::to_string(owner)+" ID"+tiger_base32(*tiger192(pid))+" PD"+tiger_base32(pid)));
     if (complete) {
         const auto welcome = drain(hub,owner);
-        const auto greeting = "Welcome User" + std::to_string(owner) + " to dc24h.eu Version: " +
-            std::string(dc24h::version) + ".";
-        const auto expected = std::get<SharedHubMessageFrame>(make_hub_message(greeting));
-        require(hub.ready(owner) && welcome.ends_with(expected->wire()), "Welcome IMSG missing or incorrectly ordered");
+        const auto greeting = std::get<SharedHubMessageFrame>(
+            make_hub_message("Welcome User" + std::to_string(owner) + " to dc24h.eu"));
+        const auto software = std::get<SharedHubMessageFrame>(
+            make_hub_message("Software: dc24h.eu " + std::string(dc24h::version)));
+        require(hub.ready(owner) && welcome.find(greeting->wire() + software->wire()) != std::string::npos &&
+            welcome.ends_with("IMSG Share:\\s0\\sB\n"), "Welcome summary missing or incorrectly ordered");
     }
     return sid;
 }
