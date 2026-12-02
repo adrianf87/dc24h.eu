@@ -616,9 +616,10 @@ async function main() {
       publish(join(authDir, "auth.ini"),
         nativeConfig(endpoint, name, authUser, authFile, apiToken), auth.uid, auth.gid);
       const runtimePath = join(state, "stage4-runtime.json");
-      const mailFrom = config.keepOwners ?
+      const keepSmtp = config.keepOwners && !config.replaceSmtp;
+      const mailFrom = keepSmtp ?
         (JSON.parse(readFileSync(runtimePath, "utf8")) as { mailFrom?: string }).mailFrom : config.SMTP_FROM;
-      if (!config.keepOwners) publish(join(mailDir, ".msmtprc"), msmtpConfig(config), web.uid, web.gid);
+      if (!keepSmtp) publish(join(mailDir, ".msmtprc"), msmtpConfig(config), web.uid, web.gid);
       withPinnedPrivateParent(runtimePath, () => publish(runtimePath,
         JSON.stringify({
           environment: config.STAGE4_ENVIRONMENT, database: name,

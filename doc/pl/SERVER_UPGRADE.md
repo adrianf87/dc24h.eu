@@ -1,11 +1,11 @@
-# Aktualizacja offline — RC.1 Build 27
+# Aktualizacja offline — RC.1 Build 28
 
-**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Ten tryb jest odrębny od resetu i świeżej instalacji. Wersja pochodzi z CMake i WebAdmin; dla Build 27 jest to dc24h.eu RC.1 Build 27, a numery migracji pozostają odrębne.
+**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Ten tryb jest odrębny od resetu i świeżej instalacji. Wersja pochodzi z CMake i WebAdmin; dla Build 28 jest to dc24h.eu RC.1 Build 28, a numery migracji pozostają odrębne.
 
-## Metadane i ścieżka upgrade do Build 27
+## Metadane i ścieżka upgrade do Build 28
 
-- Manifest kreatora WWW `config/upgrades/0.9.20-rc.1+build.27.json` akceptuje buildy 20–27 ze zgodnym inwentarzem instalacji i historią migracji. Wersja docelowa huba i WebAdmina to `0.9.20-rc.1+build.27`.
-- Build 27 korzysta z migracji natywnej 12 i migracji WebAdmina 7. Instalator zatrzymuje i usuwa cztery jednostki zapisane w inwentarzu oraz instaluje `dc24h.eu.service`. Kreator WWW uruchamia nową jednostkę po konfiguracji, a w razie wycofania aktualizacji odtwarza poprzednie pliki usług i stan ich włączenia.
+- Manifest kreatora WWW `config/upgrades/0.9.20-rc.1+build.28.json` akceptuje buildy 20–28 ze zgodnym inwentarzem instalacji i historią migracji. Wersja docelowa huba i WebAdmina to `0.9.20-rc.1+build.28`.
+- Build 28 korzysta z migracji natywnej 12 i migracji WebAdmina 7. Instalator zatrzymuje i usuwa cztery jednostki zapisane w inwentarzu oraz instaluje `dc24h.eu.service`. Kreator WWW uruchamia nową jednostkę po konfiguracji, a w razie wycofania aktualizacji odtwarza poprzednie pliki usług i stan ich włączenia.
 - W kreatorze WWW wybierz tę samą bazę albo kopię do pustej bazy, aby zachować konta, role, hasła, e-maile, istniejące mapowania, poświadczenia i klucz ADC, konfigurację SMTP, historię i bany. Konta bez poświadczenia ADC wymagają ustawienia hasła ADC. Wariant świeżej bazy tworzy jedno nowe wspólne konto Ownera.
 - Kreator WWW uruchamia usługi po aktualizacji; tryb offline poniżej ich nie uruchamia. Tryb offline pozostaje ograniczony do starszego profilu z osobnymi kontami Owner i trzema zarządzanymi lokalnymi kontami SQL; nie jest ścieżką dla instalacji WWW z jednym zewnętrznym kontem SQL lub jednym wspólnym Ownerem.
 - Przetestuj aktualizację na kopii. Sprawdź `systemctl status dc24h.eu.service`, logowanie Ownera przez ADCS, kod WebAdmina oraz zapisany inwentarz. Przejrzyj lokalne drop-iny przed aktualizacją. Przy wycofaniu przywróć razem pliki, bazę, klucze i stan włączenia usług sprzed aktualizacji.

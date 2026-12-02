@@ -8,7 +8,7 @@ const data = {
   server: {
     product_id: "dc24h",
     name: "dc24h.eu",
-    version: "0.9.20-rc.1+build.27",
+    version: "0.9.20-rc.1+build.28",
     core_running: true,
     uptime_seconds: 3661,
   },

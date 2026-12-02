@@ -23,7 +23,7 @@ Przed aktualizacją instalator sprawdza istniejący rekord i inwentarz oraz zapi
 
 Dla nowej wersji dołącz migracje do `database/migrations/` lub `database/stage4/` oraz zaktualizuj inwentarz w `scripts/stage4_install.py`, jeśli zmienia się lista instalowanych plików. Wygeneruj manifest poleceniem `python3 scripts/dc24h_web_upgrade.py --from-version WERSJA`. Parametr `--from-version` można powtórzyć dla każdej obsługiwanej wersji źródłowej.
 
-## Instalacja huba ADC/ADCS i WebAdmin (RC.1 Build 27)
+## Instalacja huba ADC/ADCS i WebAdmin (RC.1 Build 28)
 
 Instalator przygotowuje instalację testową na świeżym Debianie lub Ubuntu z systemd. Wymaga uprawnień root, sprawdzonego checkoutu, Node.js 24 LTS z npm (domyślnie /opt/node24-release), certyfikatów TLS z kluczami, dostępu do MariaDB i działającego konta SMTP. Dla istniejącej instalacji stosuj [procedurę migracji i wycofania](REBRAND_MIGRATION.md).
 
@@ -89,7 +89,7 @@ Użyj wypisanego adresu `adc://` dla gości, `adcs://` dla połączeń TLS i kon
 
 ## Budowanie do lokalnych testów
 
-Zbuduj 0.9.20-rc.1+build.27 do lokalnych testów i uruchom hub na adresie loopback. Przy aktualizacji z Twilight lub zastanej instalacji systemd skorzystaj z [instrukcji migracji i wycofania](REBRAND_MIGRATION.md).
+Zbuduj 0.9.20-rc.1+build.28 do lokalnych testów i uruchom hub na adresie loopback. Przy aktualizacji z Twilight lub zastanej instalacji systemd skorzystaj z [instrukcji migracji i wycofania](REBRAND_MIGRATION.md).
 
 **alpha-0.8.5 Ban Core:** [Trwałe blokady wejścia kont/CID/IP](BAN_CORE.md) dodają jawny schemat v8, dodawanie/cofanie z hasłem, egzekwowanie ze startu i wygaśnięcie. Admin Core ma dziesięć poleceń; users.ban/blocks.manage działają. Zastępuje wcześniejsze opisy v7/planowanych banów.
 
@@ -130,3 +130,8 @@ ADCS wymaga certyfikatu i klucza z prawami odczytu dla konta usługi. Hub może 
 Aby użyć pliku, skopiuj [przykład](../../config/dc24h.ini.example), dostosuj ścieżki i wykonaj `./build/dc24h --config config/dc24h.ini --check-config`, a następnie uruchom z tym samym `--config`. Lokalne INI są ignorowane przez Git.
 
 Instalowany szablon HTTPS, ścieżki certyfikatów, dostęp lokalny i jawna aktywacja Apache: [APACHE2_HTTPS.md](APACHE2_HTTPS.md). Przykład odwrotnego proxy jest instalowany obok niego: [APACHE2_PROXY.md](APACHE2_PROXY.md). Oba zawsze trafiają do `etc/dc24h`; CMake nie aktywuje certyfikatu, witryny ani usługi.
+
+
+### Nadawca SMTP i aktualizacje WWW
+
+Adres e-mail Ownera służy wyłącznie do odbioru kodów. Jeżeli pole nadawcy jest puste, instalator WWW używa loginu SMTP (musi być adresem e-mail). Dla loginu niebędącego adresem e-mail podaj osobny, autoryzowany adres nadawcy. Instalator wysyła wiadomość testową do nadawcy przed aktywacją nowej lub zmienionej konfiguracji; odrzucenie SMTP przerywa operację. Podczas aktualizacji zachowującej konta wybierz zachowanie SMTP albo zmianę i test konfiguracji, bez zmiany hasła i e-maila Ownera. Starsze wersje mogą nie obsługiwać tej opcji. Błędy wysyłki WebAdmina są raportowane w `journalctl -u dc24h.eu.service` jako bezpieczny status procesu (bez hasła i treści odpowiedzi SMTP).

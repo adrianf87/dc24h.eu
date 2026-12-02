@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import install_dc24h as installer
 from dc24h_upgrade import UpgradeError, digest
-from dc24h_web_install import WebSettings, check_packages, certificate_from, form_settings, setup_apache_config, terminal_settings
+from dc24h_web_install import WebSettings, check_packages, certificate_from, form_settings, setup_apache_config, terminal_settings, verify_smtp_delivery
 from dc24h_web_setup import SetupServer
 from dc24h_web_upgrade import release_for, shipped_procedures
 
@@ -102,6 +102,52 @@ class WebInstallerTests(unittest.TestCase):
         self.assertEqual(form.web_domain, "new-panel.example.test")
         self.assertEqual(form.hub_domain, "hub.example.test")
 
+    def test_smtp_sender_is_independent_of_owner(self):
+        form = form_settings(installer, self.web, None, self.releases, self.values)
+        self.assertEqual(form.smtp["SMTP_FROM"], self.values["smtp_user"])
+        self.assertNotEqual(form.smtp["SMTP_FROM"], form.owner_email)
+        alias = {**self.values, "smtp_from": "authorized@example.test"}
+        self.assertEqual(form_settings(installer, self.web, None, self.releases, alias).smtp["SMTP_FROM"],
+                         alias["smtp_from"])
+        with self.assertRaisesRegex(UpgradeError, "adres nadawcy"):
+            form_settings(installer, self.web, None, self.releases, {**self.values, "smtp_user": "login"})
+        self.assertEqual(form_settings(installer, self.web, None, self.releases,
+                         {**alias, "smtp_user": "login"}).smtp["SMTP_FROM"], alias["smtp_from"])
+
+    def test_upgrade_can_replace_smtp_without_replacing_owner(self):
+        old = {"plan": {"database": self.values["db_name"], "hub": {"domain": "hub.example.test"},
+                        "webadmin": {"domain": "panel.example.test"},
+                        "webadmin_owner": "PreviousPanel", "hub_owner": "PreviousOwner"}}
+        values = {**self.values, "action": "upgrade", "release": self.release.version, "database_mode": "same"}
+        self.assertFalse(form_settings(installer, self.web, old, self.releases, values).smtp)
+        form = form_settings(installer, self.web, old, self.releases, {**values, "smtp_mode": "replace"})
+        self.assertTrue(form.preserve_accounts)
+        self.assertEqual(form.web_owner, "PreviousPanel")
+        self.assertEqual(form.owner_password, "")
+        self.assertEqual(form.owner_email, "")
+        self.assertEqual(form.smtp["SMTP_FROM"], self.values["smtp_user"])
+        with patch.object(installer, "run") as run:
+            installer.bootstrap({"id": "a" * 64, "web_password": "b" * 64},
+                installer.Endpoint(self.web.domain, self.web.bind, self.web.bind, self.web.port, "", ""),
+                form.target.name, form.target.user, form.target.user, form.target.host, form.target.port, "",
+                form.web_owner, "", form.previous_hub_owner,
+                {"webadmin_owner": "", "hub_db": form.target.password, "root": form.target.password,
+                 "smtp": form.smtp_password}, form.smtp, existing_database_account=True, keep_owners=True)
+        fields = dict(line.split("=", 1) for line in run.call_args.kwargs["input"].decode().splitlines())
+        self.assertEqual(fields["SMTP_REPLACE"], "true")
+        self.assertEqual(fields["KEEP_OWNERS"], "true")
+        self.assertEqual(fields["SMTP_FROM"], self.values["smtp_user"])
+
+    def test_smtp_submission_uses_installed_service_account_and_fails_closed(self):
+        smtp = {"SMTP_FROM": "mail@example.test"}
+        with patch.object(installer, "run") as run:
+            verify_smtp_delivery(installer, smtp)
+        self.assertEqual(run.call_args.args[:4], ("runuser", "-u", "dc24h-webadmin", "--"))
+        self.assertIn(b"From: mail@example.test\nTo: mail@example.test", run.call_args.kwargs["input"])
+        with patch.object(installer, "run", side_effect=subprocess.CalledProcessError(65, "msmtp")):
+            with self.assertRaisesRegex(UpgradeError, "Test SMTP"):
+                verify_smtp_delivery(installer, smtp)
+
     def test_fresh_bootstrap_provisions_the_same_owner_for_hub_and_webadmin(self):
         form = form_settings(installer, self.web, None, self.releases, self.values)
         db = form.target
@@ -171,24 +217,24 @@ class WebInstallerTests(unittest.TestCase):
         with self.assertRaisesRegex(UpgradeError, "release"):
             form_settings(installer, self.web, old, self.releases, {**separate, "release": "/etc", "database_mode": "copy"})
 
-    def test_build27_upgrade_manifest_and_inventory_metadata(self):
+    def test_build28_upgrade_manifest_and_inventory_metadata(self):
         meta = installer.release_metadata(ROOT)
-        self.assertEqual(self.release.version, "0.9.20-rc.1+build.27")
+        self.assertEqual(self.release.version, "0.9.20-rc.1+build.28")
         self.assertEqual(meta["hub_version"], self.release.version)
         self.assertEqual(meta["webadmin_version"], self.release.version)
-        self.assertEqual(meta["db_schema_version"], "dc24h.eu RC.1 Build 27")
+        self.assertEqual(meta["db_schema_version"], "dc24h.eu RC.1 Build 28")
         self.assertEqual(meta["release_name"], meta["db_schema_version"])
         self.assertEqual((self.release.hub_migration, self.release.webadmin_migration), (12, 7))
-        expected = tuple(f"0.9.20-rc.1+build.{build}" for build in range(20, 28))
+        expected = tuple(f"0.9.20-rc.1+build.{build}" for build in range(20, 29))
         self.assertEqual(self.release.from_versions, expected)
         for version in expected:
             self.release.accepts({"version": version, "native": 12, "webadmin": 7})
-        for current in ({"version": "0.9.20-rc.1+build.28", "native": 12, "webadmin": 7},
+        for current in ({"version": "0.9.20-rc.1+build.29", "native": 12, "webadmin": 7},
                         {"version": expected[-2], "native": 13, "webadmin": 6},
                         {"version": expected[-2], "native": 12, "webadmin": 8}):
             with self.assertRaises(UpgradeError):
                 self.release.accepts(current)
-        legacy = json.loads((ROOT / "config/upgrades/0.9.20-rc.1+build.26.json").read_text())
+        legacy = json.loads((ROOT / "config/upgrades/0.9.20-rc.1+build.27.json").read_text())
         self.assertEqual(legacy["version"], expected[-2])
         self.assertNotIn(expected[-1], legacy["from"])
         self.assertEqual((legacy["hub_migration"], legacy["webadmin_migration"]), (12, 7))

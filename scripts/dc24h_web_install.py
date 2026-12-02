@@ -116,6 +116,23 @@ def form_settings(i, web, installed, releases, values):
                          f"Hasło {label} musi mieć co najmniej {minimum} znaków i osiem różnych znaków")
         return value
 
+    def mailbox(value):
+        return len(value) <= 254 and ".." not in value and i.MAILBOX.fullmatch(value)
+
+    def smtp_settings():
+        smtp_password = password("smtp_password", 12, "SMTP")
+        smtp_host = values.get("smtp_host", "")
+        smtp_user = values.get("smtp_user", "").strip()
+        smtp_port = values.get("smtp_port", "")
+        smtp_starttls = pick("smtp_starttls", {"true", "false"})
+        recovery.require(HOST.fullmatch(smtp_host) and i.port(smtp_port) and
+                         re.fullmatch(r"[a-zA-Z0-9@._+%-]{1,254}", smtp_user), "Sprawdź dane serwera SMTP")
+        mail_from = values.get("smtp_from", "").strip() or smtp_user
+        recovery.require(mailbox(mail_from),
+                         "Podaj adres nadawcy SMTP, jeżeli login SMTP nie jest adresem e-mail")
+        return smtp_password, {"SMTP_HOST": smtp_host, "SMTP_USERNAME": smtp_user, "SMTP_FROM": mail_from,
+                               "SMTP_PORT": smtp_port, "SMTP_STARTTLS": smtp_starttls}
+
     action = pick("action", {"new", "upgrade"})
     target = existing_database(i, values)
     source = None
@@ -147,29 +164,29 @@ def form_settings(i, web, installed, releases, values):
 
     if action == "upgrade" and database_mode != "fresh":
         web_owner, hub_owner = (installed["plan"][key] for key in ("webadmin_owner", "hub_owner"))
+        mode = values.get("smtp_mode", "keep")
+        recovery.require(mode in {"keep", "replace"}, "Wybierz prawidłowy tryb SMTP")
+        smtp_password, smtp = "", {}
+        if mode == "replace":
+            # Older reviewed checkouts do not implement independent SMTP replacement.
+            bootstrap_source = releases[release].source / "webadmin/server/stage4-bootstrap-config.ts"
+            recovery.require('"SMTP_REPLACE"' in bootstrap_source.read_text(encoding="utf-8"),
+                             "Wybrana wersja nie obsługuje zmiany SMTP podczas aktualizacji")
+            smtp_password, smtp = smtp_settings()
+            recovery.require(smtp_password != target.password and smtp_password != source.password,
+                             "Użyj różnych haseł SMTP i MariaDB")
         return SetupForm(action, database_mode, release, target, source, web_domain, hub_domain,
-                         web_certificate_directory, hub_certificate_directory, web_owner, hub_owner, "", "", "", {})
+                         web_certificate_directory, hub_certificate_directory, web_owner, hub_owner, "", "", smtp_password, smtp)
 
     recovery.require(not any(key in values for key in ("shared_owner", "hub_owner", "hub_password", "owner_cid")),
                      "Użyj aktualnego formularza z jednym kontem Ownera")
     web_owner = account("web_owner")
     owner_password = password("web_password", 15, "Ownera")
     owner_email = values.get("owner_email", "").lower()
-    mail_from = values.get("smtp_from", "").strip() or owner_email
-    for address in (owner_email, mail_from):
-        recovery.require(len(address) <= 254 and ".." not in address and i.MAILBOX.fullmatch(address),
-                         "Wpisz poprawny adres e-mail")
-    smtp_password = password("smtp_password", 12, "SMTP")
-    smtp_host = values.get("smtp_host", "")
-    smtp_user = values.get("smtp_user", "")
-    smtp_port = values.get("smtp_port", "")
-    smtp_starttls = pick("smtp_starttls", {"true", "false"})
-    recovery.require(HOST.fullmatch(smtp_host) and i.port(smtp_port) and
-                     re.fullmatch(r"[a-zA-Z0-9@._+%-]{1,254}", smtp_user), "Sprawdź dane serwera SMTP")
+    recovery.require(mailbox(owner_email), "Wpisz poprawny adres e-mail Ownera")
+    smtp_password, smtp = smtp_settings()
     distinct = [owner_password, smtp_password, target.password]
     recovery.require(len(set(distinct)) == len(distinct), "Użyj różnych haseł dla Ownera, SMTP i MariaDB")
-    smtp = {"SMTP_HOST": smtp_host, "SMTP_USERNAME": smtp_user, "SMTP_FROM": mail_from,
-            "SMTP_PORT": smtp_port, "SMTP_STARTTLS": smtp_starttls}
     return SetupForm(action, database_mode, release, target, source, web_domain, hub_domain,
                      web_certificate_directory, hub_certificate_directory, web_owner, None,
                      owner_email, owner_password, smtp_password, smtp)
@@ -510,6 +527,21 @@ def wait_for_webadmin():
     raise recovery.UpgradeError("WebAdmin nie zgłosił gotowości na porcie lokalnym")
 
 
+def verify_smtp_delivery(i, smtp):
+    # Test the installed envelope sender with the actual credentials and UID.
+    # Do not expose SMTP replies, account secrets, or message bodies in setup logs.
+    sender = smtp["SMTP_FROM"]
+    message = (f"From: {sender}\nTo: {sender}\nSubject: dc24h.eu SMTP setup test\n\n"
+               "SMTP submission test from the dc24h.eu installer.\n").encode("ascii")
+    try:
+        i.run("runuser", "-u", "dc24h-webadmin", "--", "/usr/bin/msmtp",
+              "--file=/var/lib/dc24h-stage4/.msmtprc", "-t",
+              input=message, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise recovery.UpgradeError(
+            "Test SMTP nie powiódł się. Sprawdź login, hasło, TLS i uprawnienia nadawcy SMTP.") from None
+
+
 def activate(i, units):
     i.run("systemctl", "start", *units)
     wait_for_webadmin()
@@ -629,6 +661,9 @@ def deploy(i, server, web, form, release, installed, temporary):
         i.bootstrap(record, web_endpoint, db.name, db.user, db.user, db.host, db.port, db.socket or "",
                     form.web_owner, form.owner_email, form.previous_hub_owner, credentials, form.smtp,
                     web_scheme=web.scheme, existing_database_account=True, keep_owners=form.preserve_accounts)
+        if form.smtp:
+            server.update("Test wysyłania SMTP")
+            verify_smtp_delivery(i, form.smtp)
         i.install_hub(hub, db.name, db.user, db.host, db.port, db.socket or "",
                       trusted_certificate=certificate.public_trust, source=release.source, replace=True)
         i.record_inventory(record, db.host, db.port, db.socket or "", db.name, db.user, db.password,

@@ -1,5 +1,10 @@
 # Changelog
 
+## dc24h.eu RC.1 Build 28 — SMTP hotfix (source candidate)
+
+- Default the browser installer sender to the SMTP login, never the Owner mailbox; require an explicit authorized sender for non-email SMTP logins.
+- Allow account-preserving browser upgrades to replace SMTP independently, test newly configured delivery before activation, and log sanitized mailer failures. Preserve the existing systemd service and database schema. The Build 28 upgrade manifest accepts Builds 20–28 (native 12, WebAdmin 7).
+
 ## dc24h.eu RC.1 Build 27 — 2026-12-02
 
 - Manage the hub, account service, Unix bridge and WebAdmin together under `dc24h.eu.service`. The unit reports ready when the hub and WebAdmin are available.
