@@ -5,6 +5,9 @@ on:
     branches: [main]
   push:
     branches: [main, feature/stage4-webadmin-dedicated-service]
+  # Start a complete fresh matrix when qualification needs to be repeated.
+  # Partial job reruns do not recreate every artifact for github.run_attempt.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -200,3 +203,9 @@ jobs:
           name: stage3-qualification-report-${{ github.run_attempt }}
           path: ${{ runner.temp }}/report/
           if-no-files-found: error
+
+      - name: Explain attempt-scoped evidence requirements on retry failure
+        if: failure() && github.run_attempt != '1'
+        run: |
+          echo "::notice::Stage III requires every artifact to originate from the same run attempt. If only failed jobs were rerun, use Re-run all jobs or start a fresh Run workflow. Do not mix evidence from different attempts."
+          echo "Stage III requires complete same-attempt evidence. For an incomplete partial rerun, use **Re-run all jobs** or start a fresh **Run workflow**." >> "$GITHUB_STEP_SUMMARY"
