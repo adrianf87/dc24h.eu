@@ -1,0 +1,24 @@
+#pragma once
+
+#include "dc24h/hub/profile.hpp"
+
+#include <memory>
+#include <string>
+
+namespace dc24h::configuration {
+struct Settings;
+
+// The API worker and the reactor share an immutable profile.
+class HubProfile final {
+public:
+    explicit HubProfile(const Settings& settings);
+    [[nodiscard]] std::shared_ptr<const hub::Profile> get() const noexcept;
+    [[nodiscard]] bool editable() const noexcept { return !filename_.empty(); }
+    [[nodiscard]] bool profile_editable() const noexcept { return full_profile_; }
+    void update(hub::Profile profile);
+private:
+    std::string filename_;
+    bool full_profile_{};
+    std::shared_ptr<const hub::Profile> current_;
+};
+}

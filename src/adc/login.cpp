@@ -113,6 +113,9 @@ SharedHubMessageFrame welcome_packet(const std::optional<std::string>& text) {
     if (auto* frame = std::get_if<SharedHubMessageFrame>(&prepared)) { return std::move(*frame); }
     throw std::invalid_argument("Invalid chat welcome message");
 }
+SharedHubMessageFrame topic_packet(std::string_view topic) {
+    return topic.empty() ? SharedHubMessageFrame{} : welcome_packet("Topic: " + std::string(topic));
+}
 void check_model(users::MutationResult result) {
     if (result) { throw std::logic_error("Session lifecycle transition rejected"); }
 }
@@ -156,7 +159,8 @@ std::string_view status_description(std::string_view code) noexcept {
 }
 } // namespace
 
-LoginHub::LoginHub(LoginLimits limits) : limits_(limits), authentication_limiter_(limits.authentication_limits), pool_(std::make_shared<SidPool>()), sessions_(limits.users.bounded_by(limits.connections)), kick_core_(sessions_,limits.roles), mute_core_(sessions_,limits.roles), search_(sessions_,limits.search.tokens), search_router_(search_), result_router_(search_), transfers_(sessions_,limits.transfers,this), connection_router_(transfers_), status_router_(sessions_), chat_(sessions_), message_router_(chat_,limits.chat), hub_messages_(sessions_), welcome_message_(welcome_packet(limits.welcome_text)), motd_message_(welcome_packet(limits.motd_text)), user_login_(sessions_), user_list_(sessions_), inf_updates_(sessions_), user_disconnect_(sessions_) {
+LoginHub::LoginHub(LoginLimits limits) : limits_(limits), authentication_limiter_(limits.authentication_limits), pool_(std::make_shared<SidPool>()), sessions_(limits.users.bounded_by(limits.connections)), kick_core_(sessions_,limits.roles), mute_core_(sessions_,limits.roles), search_(sessions_,limits.search.tokens), search_router_(search_), result_router_(search_), transfers_(sessions_,limits.transfers,this), connection_router_(transfers_), status_router_(sessions_), chat_(sessions_), message_router_(chat_,limits.chat), hub_messages_(sessions_), welcome_message_(welcome_packet(limits.welcome_text)), motd_message_(welcome_packet(limits.motd_text)),
+    topic_message_(topic_packet(limits.hub_profile.topic)), user_login_(sessions_), user_list_(sessions_), inf_updates_(sessions_), user_disconnect_(sessions_) {
     security::validate(limits.roles);
     search::validate_security(limits.search);
     transfers::validate_limits(limits.transfers.flood);
@@ -191,14 +195,23 @@ void LoginHub::transport_ready(Id id, users::TimePoint now) {
     check_model(sessions_.start_negotiation(peers_.at(id)->lifecycle.id(),now));
 }
 
-void LoginHub::rename_hub(std::string_view name) {
-    if (name == limits_.hub_name) { return; }
-    const auto info = hub_information(name);
-    limits_.hub_name = name;
+void LoginHub::update_hub_profile(const hub::Profile& profile) {
+    const auto& previous = limits_.hub_profile;
+    if (profile == previous) { return; }
+    const bool changed_info = profile.name != previous.name || profile.description != previous.description;
+    const bool changed_topic = profile.topic != previous.topic;
+    const auto info = changed_info ? std::optional(hub_information(profile)) : std::nullopt;
+    auto next_topic = changed_topic ? topic_packet(profile.topic) : topic_message_;
+    const auto announcement = changed_topic && !next_topic ? welcome_packet(std::string("Topic cleared.")) : next_topic;
+    limits_.hub_profile = profile;
+    topic_message_ = std::move(next_topic);
     for (const auto& [id, peer] : peers_) {
         (void)id;
         if (!public_member(peer->lifecycle)) { continue; }
-        try { (void)enqueue(*peer, info); }
+        try {
+            if (info && !enqueue(*peer, *info)) { continue; }
+            if (changed_topic) { (void)enqueue_shared(*peer, announcement); }
+        }
         catch (const std::bad_alloc&) {
             check_model(sessions_.force_close(peer->lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));
         }
@@ -544,12 +557,13 @@ void LoginHub::complete_login(Peer& peer) {
                 return;
             }
             std::string greeting = "Welcome ";
-            greeting.append(*nick).append(" to ").append(limits_.hub_name)
+            greeting.append(*nick).append(" to ").append(limits_.hub_profile.name)
                 .append(" Version: ").append(dc24h::version).append(".");
             notice = welcome_packet(std::optional<std::string>{std::move(greeting)});
         }
         const auto notice_bytes = (notice ? notice->wire().size() : 0) +
-            (motd_message_ ? motd_message_->wire().size() : 0);
+            (motd_message_ ? motd_message_->wire().size() : 0) +
+            (topic_message_ ? topic_message_->wire().size() : 0);
         if (notice_bytes > available) {
             check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::output_limit,users::Clock::now()));
             return;
@@ -558,7 +572,7 @@ void LoginHub::complete_login(Peer& peer) {
             [this](users::SessionId owner) -> const ClientInfo* {
                 const auto found = peers_.find(owner.value());
                 return found != peers_.end() && found->second->session.info() ? &*found->second->session.info() : nullptr;
-            }, available - notice_bytes, limits_.hub_name);
+            }, available - notice_bytes, limits_.hub_profile);
         if (const auto* error = std::get_if<UserListError>(&result)) {
             const auto cause = *error == UserListError::output_limit ? users::CloseCause::output_limit : users::CloseCause::internal_error;
             check_model(sessions_.force_close(peer.lifecycle.id(),cause,users::Clock::now()));
@@ -575,6 +589,7 @@ void LoginHub::complete_login(Peer& peer) {
         // registry commit/publication; readiness still ends at own INF.
         if (notice && !enqueue_shared(peer, notice)) { return; }
         if (motd_message_ && !enqueue_shared(peer, motd_message_)) { return; }
+        if (topic_message_ && !enqueue_shared(peer, topic_message_)) { return; }
         if (const auto error = user_login_.register_approved(peer.lifecycle.id(), peer.session, users::Clock::now())) {
             reject(peer, user_login_status(*error)); return;
         }

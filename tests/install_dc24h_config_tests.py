@@ -330,12 +330,13 @@ class InstallConfigTests(unittest.TestCase):
              patch.object(self.mod, "publish") as publish:
             self.mod.install_hub(hub, "dc24h", "dc24h_hub", "localhost", "3306",
                                  "/run/mysqld/mysqld.sock", hub_home=home, hub_name="Polska")
-        motd, name_file, config, unit = publish.call_args_list
+        motd, profile_file, config, unit = publish.call_args_list
         self.assertEqual(motd.args, (Path(home) / "hub/motd.txt", b"", 0o644))
-        self.assertEqual(name_file.args, (Path(home) / "hub/state/hub-name.txt", b"Polska\n"))
+        self.assertEqual(profile_file.args,
+                         (Path(home) / "hub/state/hub-profile.ini", b"name=Polska\ndescription=Direct Connect hub\ntopic=\n"))
         self.assertEqual(config.args[0], Path(home) / "hub/dc24h.ini")
         self.assertIn(b"motd_file = motd.txt", config.args[1])
-        self.assertIn(f"name_file = {home}/hub/state/hub-name.txt".encode(), config.args[1])
+        self.assertIn(f"profile_file = {home}/hub/state/hub-profile.ini".encode(), config.args[1])
         self.assertIn(f"token_file = {home}/hub/state/api.token".encode(), config.args[1])
         rendered = unit.args[1].decode()
         self.assertIn(f"Environment=DC24H_HUB_HOME={home}\n", rendered)
@@ -343,6 +344,23 @@ class InstallConfigTests(unittest.TestCase):
         self.assertIn(f"ReadWritePaths={home}/hub/state {home}/webadmin/auth {home}/webadmin/mail\n", rendered)
         self.assertIn(f"ProtectHome=tmpfs\nBindPaths={home}\n", rendered)
         self.assertIn(str(config.args[0]), run.call_args_list[-2].args)
+
+    def test_existing_hub_name_is_migrated_to_the_profile(self):
+        home = "/var/lib/dc24h.eu/test"
+        hub = self.mod.HubEndpoint("hub.example", "198.51.100.10", "192.0.2.10", "1512",
+                                   f"{home}/ssl/hub/current/fullchain.pem", f"{home}/ssl/hub/current/privkey.pem", "1511")
+        with patch.object(self.mod, "hub_identity", return_value=(1000, 1000)), \
+             patch.object(self.mod, "run", return_value=SimpleNamespace(stdout="")), \
+             patch.object(self.mod, "read_owned", side_effect=[None, "Europa Północ\n".encode()]), \
+             patch.object(self.mod, "publish") as publish:
+            self.mod.install_hub(hub, "dc24h", "dc24h_hub", "localhost", "3306",
+                                 "/run/mysqld/mysqld.sock", hub_home=home, hub_name="Polska")
+        profile = next(call.args[1] for call in publish.call_args_list if call.args[0].name == "hub-profile.ini")
+        self.assertTrue(profile.startswith("name=Europa Północ\n".encode()))
+        unit = publish.call_args_list[-1].args[1].decode()
+        self.assertIn("Environment=DC24H_MANAGED_CERTIFICATES=yes\n", unit)
+        self.assertIn(f"LoadCredential=adcs-key.pem:{hub.private_key}\n", unit)
+        self.assertIn(f" {home}/ssl\n", unit)
 
     def test_preflight_probes_both_ports_on_ipv4_and_ipv6(self):
         web = self.mod.Endpoint("web.example", "198.51.100.10", "192.0.2.10", "7178", "/chain", "/key")

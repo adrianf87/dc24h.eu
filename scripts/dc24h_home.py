@@ -11,6 +11,7 @@ from typing import Optional
 
 HOME_BASE = Path("/var/lib/dc24h.eu")
 DEFAULT_HUB_NAME = "dc24h.eu"
+DEFAULT_HUB_DESCRIPTION = "Direct Connect hub"
 MAX_HUB_NAME_BYTES = 64
 LEGACY_HUB = Path("/etc/dc24h-stage3")
 LEGACY_HUB_STATE = Path("/var/lib/dc24h-stage3")
@@ -43,6 +44,10 @@ def supports_hub_name(source):
     return (source / "include/dc24h/configuration/hub_name.hpp").is_file()
 
 
+def supports_hub_profile(source):
+    return (source / "include/dc24h/configuration/hub_profile.hpp").is_file()
+
+
 def valid_hub_home(value):
     if not re.fullmatch(r"(?:/[A-Za-z0-9._-]{1,255}){2,}", value) or len(value) > 448:
         return False
@@ -73,6 +78,14 @@ class InstallPaths:
     @property
     def hub_name_file(self):
         return self.hub_state / "hub-name.txt"
+
+    @property
+    def hub_profile_file(self):
+        return self.hub_state / "hub-profile.ini"
+
+    @property
+    def ssl(self):
+        return self.home / "ssl" if self.home else None
 
     def check_home(self, *, create=False):
         if self.home is None:

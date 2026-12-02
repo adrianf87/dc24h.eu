@@ -9,6 +9,7 @@
 #include "dc24h/security/roles.hpp"
 #include "dc24h/users/limits.hpp"
 #include "dc24h/chat/settings.hpp"
+#include "dc24h/hub/profile.hpp"
 #include "dc24h/search/security.hpp"
 #include "dc24h/transfers/security.hpp"
 #include "dc24h/search/statistics.hpp"
@@ -75,7 +76,7 @@ struct Options {
     transfers::SecuritySettings transfers{};
     std::shared_ptr<const adc::AuthenticationSource> authentication{};
     std::shared_ptr<admin::LiveModeration> moderation{};
-    std::function<std::shared_ptr<const std::string>()> current_hub_name;
+    std::function<std::shared_ptr<const hub::Profile>()> current_hub_profile;
 };
 
 struct Statistics {

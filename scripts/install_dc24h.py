@@ -20,14 +20,15 @@ import subprocess
 import sys
 import tempfile
 import warnings
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+from dc24h_certificates import CertificateError, CertificateStore, FILES as CERTIFICATE_FILES, TARGETS as CERTIFICATE_TARGETS
 from dc24h_home import (
-    DEFAULT_HUB_NAME, default_hub_home, default_hub_name, install_paths,
-    supports_hub_name, valid_hub_home, valid_hub_name,
+    DEFAULT_HUB_DESCRIPTION, DEFAULT_HUB_NAME, default_hub_home, default_hub_name, install_paths,
+    supports_hub_name, supports_hub_profile, valid_hub_home, valid_hub_name,
 )
 from dc24h_service import MANAGED_UNITS, SPLIT_UNITS, UNIT, units_for_release
 
@@ -300,8 +301,12 @@ def default_adc_port(web_port, adcs_port):
     return next(candidate for candidate in ("1511", "1512", "1513") if candidate not in {web_port, adcs_port})
 
 
+def tls_path_syntax(value):
+    return bool(re.fullmatch(r"/[a-zA-Z0-9._/-]+", value))
+
+
 def tls_path(value):
-    return bool(re.fullmatch(r"/[a-zA-Z0-9._/-]+", value)) and Path(value).is_file()
+    return tls_path_syntax(value) and Path(value).is_file()
 
 
 def endpoint(label, default_port, shared=None):
@@ -326,7 +331,7 @@ def endpoint(label, default_port, shared=None):
     )
     bind_ipv4 = resolve_bind_ipv4(bind_raw, public_ipv4, f"{label} bind IPv4")
     tcp_port = ask(f"{label} TCP port (1-65535, except 3306 and 4278)", listener_port, default_port)
-    if shared:
+    if shared and confirm(f"Use the WebAdmin TLS certificate for the {label}", default=True):
         fullchain, private_key = shared.fullchain, shared.private_key
     else:
         certificate_dir = "/etc/letsencrypt/live/" + domain
@@ -361,7 +366,7 @@ def verify_tcp_listener(protocol, address, tcp_port):
         raise InstallationError(f"{protocol} listener {listener_address(address, tcp_port)} is unavailable.") from None
 
 
-def verify_endpoints(web, hub):
+def verify_endpoints(web, hub, *, custom_certificates=()):
     validate_listener_conflicts(web, hub)
     assigned = set(assigned_ipv4_addresses())
     if hub.bind_ipv6 not in {None, "::"}:
@@ -378,14 +383,76 @@ def verify_endpoints(web, hub):
         try:
             options = {"stdout": subprocess.PIPE, "stderr": subprocess.DEVNULL}
             san = run("openssl", "x509", "-in", selected.fullchain, "-noout", "-ext", "subjectAltName", **options)
+            trust = ["-partial_chain", "-trusted", selected.fullchain] if name in custom_certificates else []
             run("openssl", "verify", "-purpose", "sslserver", "-verify_hostname", selected.domain,
-                "-untrusted", selected.fullchain, selected.fullchain, **options)
+                *trust, "-untrusted", selected.fullchain, selected.fullchain, **options)
             certificate = run("openssl", "x509", "-in", selected.fullchain, "-noout", "-pubkey", **options)
             key = run("openssl", "pkey", "-in", selected.private_key, "-passin", "pass:", "-pubout", **options)
         except subprocess.CalledProcessError:
             raise InstallationError(f"{name} requires a trusted certificate for {selected.domain} and a readable key.") from None
         if b"DNS:" not in san.stdout or certificate.stdout != key.stdout:
             raise InstallationError(f"{name} TLS files must contain a DNS SAN and a matching private key.")
+
+
+def certificate_store(paths, source=None):
+    source = SOURCE if source is None else source
+    if paths.ssl and (source / "scripts/dc24h_certificates.py").is_file():
+        return CertificateStore(paths.ssl)
+    return None
+
+
+def current_certificate(paths, target, domain):
+    store = certificate_store(paths)
+    if store and os.path.lexists(store.settings) and store.domains()[target] == domain:
+        selected = store.selection(target, domain)
+        return (*map(str, (store.current(target) / name for name in CERTIFICATE_FILES)),
+                selected["mode"] == "letsencrypt")
+    return None
+
+
+def check_install_endpoints(web, hub, paths):
+    selected_web = current_certificate(paths, "webadmin", web.domain)
+    selected_hub = current_certificate(paths, "hub", hub.domain)
+    custom = [name for name, selected in (("WebAdmin", selected_web), ("Hub", selected_hub))
+              if selected and not selected[2]]
+    verify_endpoints(
+        replace(web, fullchain=selected_web[0], private_key=selected_web[1]) if selected_web else web,
+        replace(hub, fullchain=selected_hub[0], private_key=selected_hub[1]) if selected_hub else hub,
+        custom_certificates=custom,
+    )
+
+
+def configure_certificates(web, hub, paths, *, source=None, replace_targets=(), modes=None):
+    store = certificate_store(paths, source)
+    if not store:
+        return web, hub
+    # Existing optional coordinated-renewal deployments manage their own paths.
+    renewal = Path("/etc/dc24h-tls/served/current")
+    if not os.path.lexists(store.settings) and any(
+        Path(endpoint.fullchain).parent == renewal for endpoint in (hub, web)
+    ):
+        return web, hub
+    paths.check_home(create=True)
+    configured = {}
+    try:
+        previous = store.domains() if os.path.lexists(store.settings) else {}
+        domains = {"hub": hub.domain, "webadmin": web.domain if web.fullchain else None}
+        for target, endpoint in zip(CERTIFICATE_TARGETS, (hub, web)):
+            domain = domains[target]
+            if domain is None:
+                configured[target] = endpoint
+                continue
+            if previous.get(target) == domain and target not in replace_targets:
+                store.selection(target, domain)
+            else:
+                store.import_files(target, domain, endpoint.fullchain, endpoint.private_key, (modes or {}).get(target))
+            chain, key = (str(store.current(target) / name) for name in CERTIFICATE_FILES)
+            configured[target] = replace(endpoint, fullchain=chain, private_key=key)
+        if previous != domains:
+            store.save_domains(domains)
+    except (OSError, CertificateError) as error:
+        raise InstallationError(f"Cannot configure installed TLS certificates: {error}") from None
+    return configured["webadmin"], configured["hub"]
 
 
 def read_owned(path, mode=0o600, uid=0, gid=0):
@@ -489,6 +556,7 @@ def reset_aborted_installation():
     paths.check_home()
     targets = (
         CONFIG, *(paths.managed_trees or (paths.hub, paths.hub_state, paths.web_mail, paths.web_auth)),
+        *((paths.ssl,) if paths.ssl else ()),
         Path("/opt/dc24h"),
         Path("/opt/dc24h-stage3"),
         Path("/usr/local/share/dc24h/stage4"),
@@ -707,7 +775,10 @@ def record_inventory(record, db_host, db_port, db_socket, database, root_user, r
     if paths.home:
         extra_entries.append({"component": "config", "installed_path": str(paths.hub / "motd.txt"),
                               "source_path": "generated:motd", "is_secret": False})
-    if supports_hub_name(selected_source):
+    if supports_hub_profile(selected_source):
+        extra_entries.append({"component": "config", "installed_path": str(paths.hub_profile_file),
+                              "source_path": "generated:hub-profile", "is_secret": False})
+    elif supports_hub_name(selected_source):
         extra_entries.append({"component": "config", "installed_path": str(paths.hub_name_file),
                               "source_path": "generated:hub-name", "is_secret": False})
     seen = set()
@@ -942,7 +1013,16 @@ require_tls = on
         motd = paths.hub / "motd.txt"
         if not os.path.lexists(motd):
             publish(motd, b"", 0o644)
-    if supports_hub_name(source):
+    if supports_hub_profile(source):
+        if read_owned(paths.hub_profile_file, uid=uid, gid=gid) is None:
+            legacy = read_owned(paths.hub_name_file, uid=uid, gid=gid)
+            name = legacy.decode("utf-8").removesuffix("\n").removesuffix("\r") if legacy is not None else hub_name
+            if not valid_hub_name(name):
+                raise InstallationError("Invalid HUB_NAME")
+            profile = f"name={name}\ndescription={DEFAULT_HUB_DESCRIPTION}\ntopic=\n"
+            publish(paths.hub_profile_file, profile.encode("utf-8"), uid=uid, gid=gid)
+        config += f"\n[hub]\nprofile_file = {paths.hub_profile_file}\n"
+    elif supports_hub_name(source):
         if not valid_hub_name(hub_name):
             raise InstallationError("Invalid HUB_NAME")
         if read_owned(paths.hub_name_file, uid=uid, gid=gid) is None:
@@ -951,14 +1031,18 @@ require_tls = on
     publish(paths.hub / "dc24h.ini", config.encode(), 0o640, gid=gid, replace=replace)
     unit = (source / "config" / f"{unit_file.name}.example").read_text(encoding="utf-8")
     needs_bind_capability = any(int(tcp_port) < 1024 for _, tcp_port in hub.listener_ports())
+    store = certificate_store(paths, source)
+    managed_tls = store and Path(hub.fullchain).parent == store.current("hub")
+    write_paths = (paths.hub_state, paths.web_auth, paths.web_mail, *((paths.ssl,) if managed_tls else ()))
     replacements = {
         "@HUB_HOSTNAME@": hub.domain if trusted_certificate else "",
         "@HUB_FULLCHAIN@": hub.fullchain, "@HUB_KEY@": hub.private_key,
         "@HUB_CAPABILITY@": "CAP_NET_BIND_SERVICE" if needs_bind_capability else "",
         "@HUB_BIND_LOW_PORT@": "yes" if needs_bind_capability else "no",
         "@HUB_HOME@": str(paths.home or ""),
+        "@MANAGED_CERTIFICATES@": "yes" if managed_tls else "no",
         "@WEBADMIN_CONFIG@": str(paths.web_config),
-        "@DATA_WRITE_PATHS@": " ".join(map(str, (paths.hub_state, paths.web_auth, paths.web_mail))),
+        "@DATA_WRITE_PATHS@": " ".join(map(str, write_paths)),
     }
     for field, value in replacements.items():
         unit = unit.replace(field, value)
@@ -1056,9 +1140,10 @@ def smtp_settings(cfg):
     return selected_port, "true" if starttls else "false"
 
 
-def load_install_settings_from_config(config_path, detected_cpus):
+def load_install_settings_from_config(config_path, detected_cpus, *, require_tls_inputs=True):
     """Validate installer settings; account and SMTP passwords must be explicit."""
     cfg = parse_config_file(config_path)
+    certificate_path = tls_path if require_tls_inputs else tls_path_syntax
 
     def req(key, validator, default=None):
         val = cfg.get(key, "")
@@ -1084,20 +1169,22 @@ def load_install_settings_from_config(config_path, detected_cpus):
     web_bind = resolve_bind_ipv4(cfg.get("WEBADMIN_BIND_IPV4", "auto"), web_pub, "WEBADMIN_BIND_IPV4")
     web_port = req("WEBADMIN_PORT", listener_port, "7178")
     cert_dir = f"/etc/letsencrypt/live/{web_domain}"
-    web_chain = req("WEBADMIN_TLS_FULLCHAIN", tls_path, f"{cert_dir}/fullchain.pem")
-    web_key = req("WEBADMIN_TLS_PRIVATE_KEY", tls_path, f"{cert_dir}/privkey.pem")
+    web_chain = req("WEBADMIN_TLS_FULLCHAIN", certificate_path, f"{cert_dir}/fullchain.pem")
+    web_key = req("WEBADMIN_TLS_PRIVATE_KEY", certificate_path, f"{cert_dir}/privkey.pem")
     web = Endpoint(web_domain, web_pub, web_bind, web_port, web_chain, web_key)
 
     reuse = parse_bool(cfg.get("HUB_REUSE_WEBADMIN", "true"), "HUB_REUSE_WEBADMIN")
     if reuse:
-        hub_domain, hub_pub, hub_chain, hub_key = web.domain, web.public_ipv4, web.fullchain, web.private_key
+        hub_domain, hub_pub = web.domain, web.public_ipv4
+        chain_default, key_default = web.fullchain, web.private_key
     else:
         hub_domain = req("HUB_DOMAIN", dns_name).lower()
         hub_pub_raw = cfg.get("HUB_PUBLIC_IPV4", "")
         hub_pub = detect_wan_ipv4() if hub_pub_raw.lower() in {"", "auto", "wan"} else req("HUB_PUBLIC_IPV4", ipv4)
         hub_cert_dir = f"/etc/letsencrypt/live/{hub_domain}"
-        hub_chain = req("HUB_TLS_FULLCHAIN", tls_path, f"{hub_cert_dir}/fullchain.pem")
-        hub_key = req("HUB_TLS_PRIVATE_KEY", tls_path, f"{hub_cert_dir}/privkey.pem")
+        chain_default, key_default = f"{hub_cert_dir}/fullchain.pem", f"{hub_cert_dir}/privkey.pem"
+    hub_chain = req("HUB_TLS_FULLCHAIN", certificate_path, chain_default)
+    hub_key = req("HUB_TLS_PRIVATE_KEY", certificate_path, key_default)
     hub_bind_raw = cfg.get("HUB_BIND_IPV4", "")
     if reuse and not hub_bind_raw:
         hub_bind = web.bind_ipv4
@@ -1305,7 +1392,7 @@ def install(config_path=None, reset_install=False):
     print(f"Installing {meta['release_name']} (hub {meta['hub_version']}, WebAdmin {meta['webadmin_version']}).")
 
     if config_path is not None:
-        settings = load_install_settings_from_config(config_path, detected)
+        settings = load_install_settings_from_config(config_path, detected, require_tls_inputs=False)
         reset_install = reset_install or settings["reset_existing_install"]
         packages = missing_packages(auto_install=settings["auto_install_packages"])
         node_dir = settings["node_dir"]
@@ -1463,8 +1550,9 @@ def install(config_path=None, reset_install=False):
         if packages:
             run("apt-get", "update", umask=0o022)
             run("apt-get", "install", "-y", "--no-install-recommends", *packages, umask=0o022)
-        verify_endpoints(web, hub)
+        check_install_endpoints(web, hub, install_paths() if reset_install else paths)
         record = installation_record(plan, reset_install=reset_install)
+        web, hub = configure_certificates(web, hub, paths)
         if local_db or db_socket:
             run("systemctl", "start", "mariadb.service")
         create_hub_user(paths)

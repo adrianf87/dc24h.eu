@@ -415,7 +415,7 @@ def rebuild_database(prod, scratch, name, folder, migrate, old_sql, old_hash):
 def snapshot_paths(hub_home):
     paths = install_paths(hub_home)
     paths.check_home()
-    return (*SNAPSHOT, *map(str, paths.managed_trees))
+    return (*SNAPSHOT, *map(str, paths.managed_trees), *((str(paths.ssl),) if paths.ssl else ()))
 
 
 def snapshot_files(folder, *, require_installation=True, hub_home=None):
@@ -567,7 +567,7 @@ def run_upgrade(i, args):
     require(args.config and not args.reset_install, "Upgrade requires --config, without reset")
     os.umask(0o077)
     cfg = i.load_install_settings_from_config(
-        args.config, i.run("nproc", capture_output=True, text=True).stdout.strip())
+        args.config, i.run("nproc", capture_output=True, text=True).stdout.strip(), require_tls_inputs=False)
     require(not cfg["reset_existing_install"] and not cfg["reset_existing_db"],
             "Reset flags must be false in upgrade mode")
     require(cfg["db_socket"] and cfg["local_db"] and cfg["root_user"] == "root"
@@ -634,7 +634,7 @@ def run_upgrade(i, args):
         uid, gid = i.hub_identity()
         require(i.read_owned(paths.hub_state / "database.password", uid=uid, gid=gid)
                 == cfg["credentials"]["hub_db"].encode(), "Hub SQL password differs from existing installation")
-        i.verify_endpoints(cfg["web"], cfg["hub"])
+        i.check_install_endpoints(cfg["web"], cfg["hub"], paths)
         owners = prod.rows("SELECT JSON_OBJECT('name',CONVERT(name USING utf8mb4)) "
                            "FROM dc24h_accounts WHERE role='owner';", name)
         require(sorted(x["name"] for x in owners) ==
@@ -739,12 +739,12 @@ def run_upgrade(i, args):
                 if os.path.lexists(SITE):
                     verify_managed_file(indexed[SITE]).unlink()
                 i.run("systemctl", "daemon-reload")
+                web, hub = i.configure_certificates(cfg["web"], cfg["hub"], paths)
                 manifest_path = Path(build) / "installed-files.json"
                 i.run(sys.executable, str(i.SOURCE / "scripts/stage4_install.py"),
                       "--manifest-out", str(manifest_path),
                       *(("--hub-home", hub_home) if hub_home else ()), cfg["node_dir"], build,
-                      cfg["web"].port, cfg["web"].domain, cfg["web"].bind_ipv4,
-                      cfg["web"].fullchain, cfg["web"].private_key, umask=0o022)
+                      web.port, web.domain, web.bind_ipv4, web.fullchain, web.private_key, umask=0o022)
                 new_manifest = json.loads(manifest_path.read_text())
                 new_paths = {e["installed_path"] for e in new_manifest} | {str(i.HUB_UNIT)}
                 require(planned_paths <= new_paths, "Published manifest is incomplete")
@@ -765,7 +765,7 @@ def run_upgrade(i, args):
                 require(prod.dump(name, folder / "installed-data.sql", "data") == data_hash,
                         "Restored production data differs from qualified scratch data")
                 bootstrap()  # reconcile grants; do not re-enroll or rotate Owner credentials
-                i.install_hub(cfg["hub"], name, cfg["hub_user"], cfg["db_host"],
+                i.install_hub(hub, name, cfg["hub_user"], cfg["db_host"],
                               cfg["db_port"], cfg["db_socket"], replace=True, hub_home=hub_home,
                               hub_name=cfg["hub_name"] or DEFAULT_HUB_NAME)
                 if record["plan"] != plan:

@@ -323,7 +323,9 @@ std::string status_json(const Snapshot& value) {
         std::to_string(observed_unix_ms) + "},\"server\":{\"product_id\":\"dc24h\",\"name\":\"dc24h.eu\",\"version\":\"" +
         std::string(dc24h::version) + "\"" +
         (value.hub_name.empty() ? std::string{} : ",\"hub_name\":" + json_text(value.hub_name) +
-            ",\"hub_name_editable\":" + (value.hub_name_editable ? "true" : "false")) +
+            ",\"hub_name_editable\":" + (value.hub_name_editable ? "true" : "false") +
+            ",\"hub_description\":" + json_text(value.hub_description) + ",\"hub_topic\":" + json_text(value.hub_topic) +
+            ",\"hub_profile_editable\":" + (value.hub_profile_editable ? "true" : "false")) +
         ",\"core_running\":" + (value.core_running ? "true" : "false") +
         ",\"uptime_seconds\":" + std::to_string(value.uptime_seconds) + "},\"network\":{\"active_connections\":" +
         std::to_string(value.active_connections) + ",\"accepted_connections\":" + std::to_string(value.accepted_connections) +
@@ -362,7 +364,7 @@ struct Server::Impl {
     UsersProvider users;
     TlsReload tls_reload;
     AccountHandler live_kick;
-    AccountHandler hub_name;
+    AccountHandler hub_profile;
     std::string moderation_instance;
     std::string token;
     Fd directory;
@@ -379,7 +381,7 @@ struct Server::Impl {
          AccountHandler kick_handler,std::string instance, AccountHandler name_handler)
         : logger(log), options(std::move(config)), status(std::move(provider)), failure(std::move(handler)),
           accounts(std::move(account_handler)), users(std::move(user_provider)), tls_reload(std::move(reload)),
-          live_kick(std::move(kick_handler)), hub_name(std::move(name_handler)), moderation_instance(std::move(instance)) {
+          live_kick(std::move(kick_handler)), hub_profile(std::move(name_handler)), moderation_instance(std::move(instance)) {
         validate(options);
         if (!options.enabled || !status || !failure) { throw std::invalid_argument("Invalid local API settings"); }
         try { token = security::read_private_secret(options.token_file); }
@@ -444,8 +446,9 @@ struct Server::Impl {
         const bool head = request.method == "HEAD";
         if (!authenticate(request.authorization, token)) { return response(401, "{\"error\":\"unauthorized\"}\n", head); }
         if (live_kick && request.target == "/api/v1/stage4/kick") { return live_kick(request); }
-        if (hub_name && (request.target == hub_name_path || request.target == stage4_hub_name_path)) {
-            return hub_name(request);
+        if (hub_profile && (request.target == hub_name_path || request.target == stage4_hub_name_path ||
+                            request.target == hub_profile_path || request.target == stage4_hub_profile_path)) {
+            return hub_profile(request);
         }
         if (tls_reload.apply && request.target == "/api/v1/tls/reload") {
             if (!request.body.empty()) { return response(400, "{\"error\":\"bad_request\"}\n"); }
@@ -512,8 +515,10 @@ struct Server::Impl {
             OPENSSL_cleanse(buffer.data(), buffer.size());
             auto parsed = parse_request(peer.input, bool(accounts) ||
                 (live_kick && peer.input.starts_with("POST /api/v1/stage4/kick HTTP/1.1\r\n")) ||
-                (hub_name && (peer.input.starts_with("POST /api/v1/hub/name HTTP/1.1\r\n") ||
-                    peer.input.starts_with("POST /api/v1/stage4/hub/name HTTP/1.1\r\n"))));
+                (hub_profile && (peer.input.starts_with("POST /api/v1/hub/name HTTP/1.1\r\n") ||
+                    peer.input.starts_with("POST /api/v1/stage4/hub/name HTTP/1.1\r\n") ||
+                    peer.input.starts_with("POST /api/v1/hub/profile HTTP/1.1\r\n") ||
+                    peer.input.starts_with("POST /api/v1/stage4/hub/profile HTTP/1.1\r\n"))));
             struct Erase {
                 Request& request;
                 ~Erase() {
@@ -578,10 +583,10 @@ struct Server::Impl {
 
 Server::Server(logging::Logger& logger, Options options, StatusProvider status, FailureHandler failure,
                AccountHandler accounts, UsersProvider users, TlsReload tls_reload,
-               AccountHandler live_kick,std::string moderation_instance, AccountHandler hub_name)
+               AccountHandler live_kick,std::string moderation_instance, AccountHandler hub_profile)
     : impl_(std::make_unique<Impl>(logger, std::move(options), std::move(status), std::move(failure),
                                   std::move(accounts), std::move(users), std::move(tls_reload),
-                                  std::move(live_kick),std::move(moderation_instance),std::move(hub_name))) {}
+                                  std::move(live_kick),std::move(moderation_instance),std::move(hub_profile))) {}
 Server::~Server() = default;
 void Server::start() {
     if (impl_->started) { throw std::logic_error("Local API start may only be called once"); }

@@ -18,6 +18,7 @@ EnvironmentFile=@WEBADMIN_CONFIG@/stage4-activation.env
 Environment=DC24H_TLS_RELOAD_HOSTNAME=@HUB_HOSTNAME@
 Environment=DC24H_HUB_BIND_LOW_PORT=@HUB_BIND_LOW_PORT@
 Environment=DC24H_HUB_HOME=@HUB_HOME@
+Environment=DC24H_MANAGED_CERTIFICATES=@MANAGED_CERTIFICATES@
 LoadCredential=adcs-chain.pem:@HUB_FULLCHAIN@
 LoadCredential=adcs-key.pem:@HUB_KEY@
 LoadCredential=stage4-runtime.json:@WEBADMIN_CONFIG@/stage4-runtime.json

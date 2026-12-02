@@ -5,8 +5,12 @@ language = us
 
 [hub]
 name = dc24h.eu
-# Optional file containing the public hub name. With an enabled API, use a
-# dedicated file owned by the hub user for persistent changes through WebAdmin.
+description = Direct Connect hub
+topic =
+# The installer uses a hub-owned file containing name=, description= and topic=
+# on separate lines, in that order. This enables API and WebAdmin edits.
+# profile_file = state/hub-profile.ini
+# Select just one profile file option. Older installations may use name_file.
 # name_file = state/hub-name.txt
 
 [network]

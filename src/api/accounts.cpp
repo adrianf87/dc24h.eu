@@ -9,6 +9,7 @@
 #include "dc24h/configuration/configuration.hpp"
 #include "dc24h/security/roles.hpp"
 #include <openssl/crypto.h>
+#include <cerrno>
 #include <charconv>
 #include <chrono>
 #include <limits>
@@ -451,29 +452,29 @@ Stage4Actor stage4_actor(const database::Options& options, std::string_view dige
     return {{number(*row[0]), number(*row[1])}, *role, number(*row[3], true)};
 }
 
-std::string tls_controller(std::string_view operation, std::uint64_t actor) {
-    constexpr char path[] = "/run/dc24h-tls-control.sock";
+std::string root_control(std::string_view path, std::string_view message, long seconds,
+    const char* unavailable, const char* failure, bool optional = false) {
     const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (fd < 0) { throw HttpError{503,"tls_unavailable"}; }
+    if (fd < 0) { throw HttpError{503,unavailable}; }
     struct Close { int fd; ~Close() { (void)::close(fd); } } close{fd};
-    const timeval timeout{18L, 0};
+    const timeval timeout{seconds, 0};
     sockaddr_un address{};
     address.sun_family = AF_UNIX;
-    static_assert(sizeof(path) < sizeof(address.sun_path));
-    std::memcpy(address.sun_path, path, sizeof(path));
+    if (path.size() >= sizeof(address.sun_path)) { throw HttpError{503,unavailable}; }
+    std::memcpy(address.sun_path, path.data(), path.size());
     if (::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0 ||
-        ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) != 0 ||
-        ::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
-        throw HttpError{503,"tls_unavailable"};
+        ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) != 0) {
+        throw HttpError{503,unavailable};
+    }
+    if (::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
+        if (optional && (errno == ENOENT || errno == EACCES)) { return {}; }
+        throw HttpError{503,unavailable};
     }
     struct ucred peer{};
     socklen_t size = sizeof(peer);
     if (::getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) != 0 || size != sizeof(peer) || peer.uid != 0) {
-        throw HttpError{503,"tls_unavailable"};
+        throw HttpError{503,unavailable};
     }
-    const bool mutation = operation == "enable" || operation == "disable";
-    const auto failure = mutation ? "outcome_unknown" : "tls_unavailable";
-    const auto message = std::string(operation) + " " + std::to_string(actor) + "\n";
     if (::send(fd, message.data(), message.size(), MSG_NOSIGNAL) != static_cast<ssize_t>(message.size()) ||
         ::shutdown(fd, SHUT_WR) != 0) {
         throw HttpError{503,failure};
@@ -486,11 +487,30 @@ std::string tls_controller(std::string_view operation, std::uint64_t actor) {
         result.append(buffer, static_cast<std::size_t>(count));
         if (result.ends_with('\n')) { break; }
     }
-    if (!result.starts_with("{\"schema\":1,\"configured\":") || !result.ends_with("}\n") ||
+    if (!result.starts_with('{') || !result.ends_with("}\n") ||
         result.find_first_of("\r\n\0", 0, 3) != result.size() - 1) {
         throw HttpError{503,failure};
     }
+    return result;
+}
+
+std::string tls_controller(std::string_view operation, std::uint64_t actor) {
+    const auto failure = operation == "enable" || operation == "disable" ? "outcome_unknown" : "tls_unavailable";
+    const auto result = root_control("/run/dc24h-tls-control.sock", std::string(operation) + " " +
+        std::to_string(actor) + "\n", 18, "tls_unavailable", failure);
+    if (!result.starts_with("{\"schema\":1,\"configured\":")) { throw HttpError{503,failure}; }
     return response(200, result);
+}
+
+void verify_stage4_proof(database::Connection& connection, const Stage4Actor& actor, std::string_view proof) {
+    try {
+        const auto verdict = PasswordSecurityService(connection).verify(*AccountId::from_value(actor.account.id), proof);
+        if (verdict == PasswordVerification::unavailable) { throw HttpError{503,"unavailable"}; }
+        if (verdict != PasswordVerification::matched) { throw HttpError{403,"proof_refused"}; }
+    } catch (const PasswordSecurityError& error) {
+        if (error.kind() == PasswordSecurityErrorKind::invalid_password) { throw HttpError{403,"proof_refused"}; }
+        throw;
+    }
 }
 
 std::string stage4_tls_renewal(const Request& request, const database::Options& options) {
@@ -515,15 +535,7 @@ std::string stage4_tls_renewal(const Request& request, const database::Options& 
         };
         require_fresh_owner(actor, now);
         database::Connection connection(options);
-        const auto id = *AccountId::from_value(actor.account.id);
-        try {
-            const auto verdict = PasswordSecurityService(connection).verify(id, fields.get("proof"));
-            if (verdict == PasswordVerification::unavailable) { throw HttpError{503,"unavailable"}; }
-            if (verdict != PasswordVerification::matched) { throw HttpError{403,"proof_refused"}; }
-        } catch (const PasswordSecurityError& error) {
-            if (error.kind() == PasswordSecurityErrorKind::invalid_password) { throw HttpError{403,"proof_refused"}; }
-            throw;
-        }
+        verify_stage4_proof(connection, actor, fields.get("proof"));
         const auto verified_at = stage4_now();
         const auto verified = stage4_actor(options, digest, verified_at);
         require_fresh_owner(verified, verified_at);
@@ -534,6 +546,55 @@ std::string stage4_tls_renewal(const Request& request, const database::Options& 
     return tls_controller(operation, actor.account.id);
 }
 
+std::string certificate_control(std::string_view message, bool mutation) {
+    const auto failure = mutation ? "outcome_unknown" : "certificates_unavailable";
+    auto result = root_control("/run/dc24h-service/certificates.sock", message, 3, "certificates_unavailable",
+        failure, !mutation);
+    if (result.empty()) { return "{\"hub\":null,\"webadmin\":null}"; }
+    if (result == "{\"error\":\"invalid_certificate\"}\n") { throw HttpError{400,"invalid_certificate"}; }
+    if (result == "{\"error\":\"invalid_input\"}\n") { bad(); }
+    if (!result.starts_with("{\"hub\":")) { throw HttpError{503,failure}; }
+    return result;
+}
+
+std::string stage4_certificate_selection(const Fields& fields, const database::Options& options,
+    const Stage4Actor& actor) {
+    fields.exact({"operation","session_digest","target","mode","directory","proof"});
+    if (actor.role != Role::owner) { throw HttpError{403,"forbidden"}; }
+    const auto target = fields.get("target");
+    const auto mode = fields.get("mode");
+    const auto directory = fields.get("directory");
+    constexpr std::string_view live = "/etc/letsencrypt/live/";
+    if (target != "hub" && target != "webadmin") { bad(); }
+    if (mode == "letsencrypt") {
+        if (!directory.starts_with(live) || directory.size() <= live.size() || directory.size() > live.size() + 255 ||
+            directory.substr(live.size()).find_first_not_of(
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-") != std::string_view::npos) { bad(); }
+    } else if (mode != "custom" || !directory.empty()) { bad(); }
+
+    database::Connection connection(options);
+    verify_stage4_proof(connection, actor, fields.get("proof"));
+    const auto at = stage4_now();
+    const auto verified = stage4_actor(options, fields.get("session_digest"), at);
+    if (verified.role != actor.role || verified.account.id != actor.account.id ||
+        verified.account.revision != actor.account.revision) { throw HttpError{401,"unauthorized"}; }
+    audit::Repository audit(connection);
+    const auto event = audit.begin_configuration("configuration.write", actor.account.id, at / 1000);
+    std::string result;
+    try {
+        result = certificate_control("select " + std::string(target) + " " + std::string(mode) + " " +
+            std::string(directory) + "\n", true);
+    } catch (const HttpError& error) {
+        if (std::string_view(error.key) != "outcome_unknown") {
+            audit.finish_configuration(event, actor.account.id, false);
+        }
+        throw;
+    }
+    try { audit.finish_configuration(event, actor.account.id, true); }
+    catch (...) { throw HttpError{503,"outcome_unknown"}; }
+    return response(200, result);
+}
+
 std::string stage4_admin(const Request& request, const database::Options& options, admin::Engine& engine) {
     if (request.method != "POST") { throw HttpError{405,"method_not_allowed"}; }
     Fields fields;
@@ -541,6 +602,11 @@ std::string stage4_admin(const Request& request, const database::Options& option
     const auto operation = fields.get("operation");
     const auto now = stage4_now();
     const auto actor = stage4_actor(options, fields.get("session_digest"), now);
+    if (operation == "certificates.status") {
+        fields.exact({"operation","session_digest"});
+        return response(200, certificate_control("status\n", false));
+    }
+    if (operation == "certificates.set") { return stage4_certificate_selection(fields, options, actor); }
     const auto require = [&](security::Permission permission) {
         if (!security::allows(actor.role, permission)) { throw HttpError{403,"forbidden"}; }
     };
@@ -752,26 +818,38 @@ AccountHandler public_account_access_handler(database::Options options) {
     };
 }
 
-AccountHandler hub_name_handler(std::shared_ptr<configuration::HubName> name, database::Options options) {
-    return [name=std::move(name), options=std::move(options)](const Request& request) {
+AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> profile, database::Options options) {
+    return [profile=std::move(profile), options=std::move(options)](const Request& request) {
+        const bool full = request.target == hub_profile_path || request.target == stage4_hub_profile_path;
+        const bool web = request.target == stage4_hub_name_path || request.target == stage4_hub_profile_path;
+        const bool editable = full ? profile->profile_editable() : profile->editable();
         const auto result = [&] {
-            return response(200, "{\"name\":" + json_string(*name->get()) +
-                ",\"editable\":" + (name->editable() ? "true}" : "false}"));
+            const auto current = profile->get();
+            return response(200, "{\"name\":" + json_string(current->name) +
+                (full ? ",\"description\":" + json_string(current->description) + ",\"topic\":" +
+                    json_string(current->topic) : std::string{}) +
+                ",\"editable\":" + (editable ? "true}" : "false}"));
         };
         try {
-            const bool web = request.target == stage4_hub_name_path;
             if (!web && request.method == "GET") { return result(); }
             if (request.method != "POST") { throw HttpError{405,"method_not_allowed"}; }
-            if (!name->editable()) { throw HttpError{403,"forbidden"}; }
+            if (!editable) { throw HttpError{403,"forbidden"}; }
             if (web && !options.enabled) { throw HttpError{404,"not_found"}; }
             Fields fields;
             form(request.body, fields);
-            if (web) { fields.exact({"session_digest","proof","name"}); }
+            if (web && full) { fields.exact({"session_digest","proof","name","description","topic"}); }
+            else if (web) { fields.exact({"session_digest","proof","name"}); }
+            else if (full) { fields.exact({"name","description","topic"}); }
             else { fields.exact({"name"}); }
-            const auto proposed = fields.get("name");
-            if (!text::valid_hub_name(proposed)) { bad(); }
+            auto proposed = *profile->get();
+            proposed.name = fields.get("name");
+            if (full) {
+                proposed.description = fields.get("description");
+                proposed.topic = fields.get("topic");
+            }
+            if (!hub::valid_profile(proposed)) { bad(); }
             if (!web) {
-                name->rename(proposed);
+                profile->update(std::move(proposed));
                 return result();
             }
 
@@ -781,17 +859,14 @@ AccountHandler hub_name_handler(std::shared_ptr<configuration::HubName> name, da
                 throw HttpError{403,"forbidden"};
             }
             database::Connection connection(options);
-            const auto proof = PasswordSecurityService(connection).verify(*AccountId::from_value(actor.account.id),
-                fields.get("proof"));
-            if (proof == PasswordVerification::unavailable) { throw HttpError{503,"unavailable"}; }
-            if (proof != PasswordVerification::matched) { throw HttpError{403,"proof_refused"}; }
+            verify_stage4_proof(connection, actor, fields.get("proof"));
             const auto at = stage4_now();
             const auto verified = stage4_actor(options, digest, at);
             if (verified.account.id != actor.account.id || verified.account.revision != actor.account.revision ||
                 verified.role != actor.role) { throw HttpError{401,"unauthorized"}; }
             audit::Repository audit(connection);
             const auto event = audit.begin_configuration("configuration.write", actor.account.id, at / 1000);
-            try { name->rename(proposed); }
+            try { profile->update(std::move(proposed)); }
             catch (const configuration::WriteOutcomeUnknown&) { throw; }
             catch (...) {
                 audit.finish_configuration(event, actor.account.id, false);

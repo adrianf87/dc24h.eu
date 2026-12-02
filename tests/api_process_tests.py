@@ -65,7 +65,7 @@ class Fixture:
                 if not part:
                     break
                 response.extend(part)
-                self.case.assertLess(len(response), 8448)
+                self.case.assertLess(len(response), 12 * 1024)
         return bytes(response)
 
     def decode(self, raw, expected=200, head=False):
@@ -126,6 +126,56 @@ class ApiProcessTests(unittest.TestCase):
         restarted = Peer(self, fx.start().connect())
         welcome = hub_welcome(b'NewNameTester').replace(b'dc24h.eu', 'Europe\\sPółnoc'.encode())
         self.assertIn(expected_inf, restarted.login(b'NewNameTester', 44, welcome=welcome)[0])
+
+    def test_hub_description_and_topic_are_published_and_persisted(self):
+        fx = Fixture(self, '\n[hub]\nprofile_file=hub-profile.ini\n')
+        profile_file = fx.folder / 'hub-profile.ini'
+        profile_file.write_text('name=Polska\ndescription=Direct Connect Polska\ntopic=Rozmowy\n', encoding='utf-8')
+        profile_file.chmod(0o600)
+        hub = fx.start()
+        peer = Peer(self, hub.connect())
+        welcome = hub_welcome(b'ProfileTester').replace(b'dc24h.eu', b'Polska')
+        info, *_ = peer.login(b'ProfileTester', 45, welcome=welcome)
+        self.assertIn(rb'DEDirect\sConnect\sPolska', info)
+        self.assertEqual(peer.line(), rb'IMSG Topic:\sRozmowy')
+
+        route = '/api/v1/hub/profile'
+        initial = {'name': 'Polska', 'description': 'Direct Connect Polska', 'topic': 'Rozmowy', 'editable': True}
+        self.assertEqual(fx.decode(fx.request(target=route))[1], initial)
+
+        def update(target=route, expected=200, **values):
+            body = urlencode(values)
+            headers = f'Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {len(body)}\r\n'
+            return fx.decode(fx.request('POST', target, headers=headers, body=body), expected)[1]
+
+        update(expected=400, name='Polska', description='Zażółć\ntest', topic='Środa')
+        update(expected=400, name='Polska', description='Opis', topic='ę' * 129)
+        self.assertEqual(fx.decode(fx.request(target=route))[1], initial)
+        saved = {'name': 'Polska', 'description': 'Polska Północ', 'topic': 'Środowe rozmowy'}
+        self.assertEqual(update(**saved), {**saved, 'editable': True})
+        self.assertIn(' DEPolska\\sPółnoc'.encode(), peer.line())
+        self.assertEqual(peer.line(), 'IMSG Topic:\\sŚrodowe\\srozmowy'.encode())
+        snapshot = fetch_status(fx.endpoint, fx.token)['server']
+        self.assertEqual(snapshot['hub_description'], saved['description'])
+        self.assertEqual(snapshot['hub_topic'], saved['topic'])
+        self.assertTrue(snapshot['hub_profile_editable'])
+
+        self.assertEqual(update('/api/v1/hub/name', name='Europe'), {'name': 'Europe', 'editable': True})
+        self.assertIn(b' NIEurope ', peer.line())
+        hub.stop()
+        restarted = Peer(self, fx.start().connect())
+        welcome = hub_welcome(b'ProfileReload').replace(b'dc24h.eu', b'Europe')
+        self.assertIn(' DEPolska\\sPółnoc'.encode(), restarted.login(b'ProfileReload', 46, welcome=welcome)[0])
+        self.assertEqual(restarted.line(), 'IMSG Topic:\\sŚrodowe\\srozmowy'.encode())
+        self.assertEqual(update(**{**saved, 'name': 'Europe', 'topic': ''})['topic'], '')
+        self.assertEqual(restarted.line(), rb'IMSG Topic\scleared.')
+        self.assertTrue(profile_file.read_text(encoding='utf-8').endswith('\ntopic=\n'))
+
+    def test_static_hub_profile_is_available_through_api(self):
+        fx = Fixture(self, '\n[hub]\nname=Europe\ndescription=European hub\ntopic=Music\n')
+        fx.start()
+        self.assertEqual(fx.decode(fx.request(target='/api/v1/hub/profile'))[1],
+                         {'name': 'Europe', 'description': 'European hub', 'topic': 'Music', 'editable': False})
 
     def test_authentication_routes_and_real_counters(self):
         fx = Fixture(self); hub = fx.start('--log-connections', 'on')

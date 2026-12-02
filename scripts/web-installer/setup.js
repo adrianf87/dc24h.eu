@@ -30,12 +30,20 @@ function update() {
   document.querySelector("#database-title").textContent = upgrade && same ? "Obecna baza danych" : "Docelowa baza danych";
   submit.textContent = upgrade ? "Aktualizuj" : "Zainstaluj";
   if (options) {
+    show("web-cert", options.scheme === "https");
     const webDomain = upgrade ? options.previous_web_domain : options.web_domain;
     const hubDomain = upgrade ? options.hub_domain : options.web_domain;
     document.querySelector("#default-domains").textContent = "WebAdmin " + webDomain + " · Hub " + hubDomain;
     const newHubDomain = field("domain_mode").value === "split"
       ? field("hub_domain").value : changed ? field("web_domain").value : hubDomain;
     const domain = newHubDomain.trim().toLowerCase() || hubDomain;
+    const newWebDomain = (changed ? field("web_domain").value.trim().toLowerCase() : "") || webDomain;
+    for (const [prefix, dns] of [["web", newWebDomain], ["hub", domain]]) {
+      const custom = field(prefix + "_cert_mode").value === "custom";
+      const input = field(prefix + "_cert_dir");
+      input.required = custom;
+      input.placeholder = custom ? "/ścieżka/do/katalogu" : "/etc/letsencrypt/live/" + dns;
+    }
     const fallbackName = domain.length <= options.max_hub_name_bytes ? domain : options.default_hub_name;
     field("hub_name").placeholder = fallbackName;
     const name = field("hub_name").value || fallbackName;
@@ -89,6 +97,8 @@ async function monitor(headers) {
 
 form.addEventListener("change", update);
 field("hub_name").addEventListener("input", update);
+field("web_domain").addEventListener("input", update);
+field("hub_domain").addEventListener("input", update);
 form.addEventListener("submit", async event => {
   event.preventDefault();
   submit.disabled = true;
@@ -121,6 +131,5 @@ fetch("/options", { cache: "no-store" }).then(response => {
   options = data;
   form.querySelector('option[value="upgrade"]').disabled = !data.can_upgrade;
   for (const version of data.versions) field("release").add(new Option(version, version));
-  document.querySelector("#web-cert").hidden = data.scheme !== "https";
   update();
 }).catch(() => report("Nie można pobrać opcji instalacji.", true));

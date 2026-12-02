@@ -2,6 +2,7 @@
 
 import http.client
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -15,8 +16,12 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import install_dc24h as installer
+from dc24h_certificates import CertificateError, CertificateStore, FILES, certbot_files, verify_files
 from dc24h_upgrade import UpgradeError, digest
-from dc24h_web_install import WebSettings, check_packages, certificate_from, form_settings, setup_apache_config, terminal_settings, verify_smtp_delivery
+from dc24h_web_install import (
+    Certificate, WebSettings, certificate_from, check_packages, endpoint_settings, form_settings,
+    setup_apache_config, terminal_settings, verify_smtp_delivery,
+)
 from dc24h_web_setup import SetupServer
 from dc24h_web_upgrade import release_for, shipped_procedures
 
@@ -88,6 +93,65 @@ class WebInstallerTests(unittest.TestCase):
             self.assertIn("Listen 127.0.0.1:17178 https", tls)
             self.assertIn('SSLCertificateFile "' + str(path / "cert.pem") + '"', tls)
             self.assertNotIn("SSLEngine", setup_apache_config(self.web, "/run/setup.sock", "17178"))
+            (path / "cert.pem").rename(path / "fullchain.pem")
+            verify_files(path, "panel.example.test", public_trust=False)
+            with self.assertRaises(CertificateError):
+                verify_files(path, "wrong.example.test", public_trust=False)
+
+    @unittest.skipUnless(os.geteuid() == 0, "managed certificate storage requires root ownership")
+    def test_independent_certificate_sources_and_invalid_update_preserves_selection(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            store = CertificateStore(path / "ssl")
+            domains = {"hub": "hub.example.test", "webadmin": "panel.example.test"}
+            inputs = {}
+            for target, domain in domains.items():
+                source = path / target
+                source.mkdir(mode=0o700)
+                chain, key = [source / name for name in FILES]
+                subprocess.run(
+                    ["openssl", "req", "-x509", "-nodes", "-newkey", "ec",
+                     "-pkeyopt", "ec_paramgen_curve:prime256v1", "-days", "1",
+                     "-subj", "/CN=" + domain, "-addext", "subjectAltName=DNS:" + domain,
+                     "-out", str(chain), "-keyout", str(key)], check=True, capture_output=True,
+                )
+                inputs[target] = (chain, key)
+                store.import_files(target, domain, str(chain), str(key), "custom")
+            store.save_domains(domains)
+            settings = store.status()
+            self.assertEqual({name: entry["domain"] for name, entry in settings.items()}, domains)
+            hub, panel = store.current("hub"), store.current("webadmin")
+            self.assertEqual((hub / "fullchain.pem").read_bytes(), inputs["hub"][0].read_bytes())
+            self.assertEqual((panel / "fullchain.pem").read_bytes(), inputs["webadmin"][0].read_bytes())
+            self.assertEqual((hub / "privkey.pem").stat().st_mode & 0o777, 0o600)
+
+            staged = Path(settings["hub"]["staged_directory"])
+            (staged / "privkey.pem").write_bytes(inputs["webadmin"][1].read_bytes())
+            previous = hub.readlink()
+            with self.assertRaises(CertificateError):
+                store.select("hub", domains["hub"], "custom")
+            self.assertEqual(hub.readlink(), previous)
+
+            live = path / "letsencrypt/live"
+            archive = live.with_name("archive")
+            lineage = live / "panel.example.test-0001"
+            archived = archive / lineage.name
+            lineage.mkdir(parents=True)
+            archived.mkdir(parents=True)
+            for name, original in zip(FILES, inputs["webadmin"]):
+                destination = archived / name.replace(".pem", "1.pem")
+                destination.write_bytes(original.read_bytes())
+                (lineage / name).symlink_to(Path("../../archive") / lineage.name / destination.name)
+            with patch("dc24h_certificates.LIVE", live), patch("dc24h_certificates.ARCHIVE", archive):
+                self.assertEqual(certbot_files(lineage), [file.read_bytes() for file in inputs["webadmin"]])
+                with patch("dc24h_certificates.verify_files", wraps=lambda directory, domain, **_:
+                           verify_files(directory, domain, public_trust=False)) as check:
+                    store.select("webadmin", domains["webadmin"], "letsencrypt", str(lineage))
+                    self.assertTrue(check.call_args.kwargs["public_trust"])
+                self.assertEqual(store.status()["webadmin"]["directory"], str(lineage))
+                self.assertEqual(hub.readlink(), previous)
+                with self.assertRaises(CertificateError):
+                    store.select("webadmin", domains["webadmin"], "letsencrypt", str(live / "../archive"))
 
     def test_fresh_install_has_one_owner_for_both_interfaces(self):
         form = form_settings(installer, self.web, None, self.releases, self.values)
@@ -115,6 +179,27 @@ class WebInstallerTests(unittest.TestCase):
         for path in ("relative/hub", "/srv/../etc/hub", "/var/lib/dc24h-stage3/other", "/srv/hub%d"):
             with self.subTest(path=path), self.assertRaisesRegex(UpgradeError, "katalogu domowego"):
                 form_settings(installer, self.web, None, self.releases, {**custom, "hub_home": path})
+
+    def test_browser_install_selects_certificate_sources_independently(self):
+        web_certificate = Certificate("/etc/letsencrypt/live/panel.example.test/fullchain.pem",
+                                      "/etc/letsencrypt/live/panel.example.test/privkey.pem", True)
+        hub_certificate = Certificate("/srv/input/hub/fullchain.pem", "/srv/input/hub/privkey.pem", False)
+        web = WebSettings("https", self.web.domain, "443", self.web.bind, "letsencrypt", web_certificate, "/usr", "1")
+        form = form_settings(installer, web, None, self.releases, {
+            **self.values, "domain_mode": "split", "web_domain": self.web.domain, "hub_domain": "hub.example.test",
+            "web_cert_mode": "letsencrypt", "hub_cert_mode": "custom", "hub_cert_dir": "/srv/input/hub",
+        })
+        with patch("dc24h_web_install.certificate_from", side_effect=[web_certificate, hub_certificate]) as load, \
+             patch.object(installer, "resolve_bind_ipv6", return_value=None):
+            https, hub, certificate, generated = endpoint_settings(installer, web, form, None)
+        self.assertEqual(https.fullchain, web_certificate.chain)
+        self.assertEqual(hub.fullchain, hub_certificate.chain)
+        self.assertEqual(certificate, hub_certificate)
+        self.assertFalse(generated)
+        self.assertEqual([call.args[1:] for call in load.call_args_list], [
+            ("/etc/letsencrypt/live/panel.example.test", "panel.example.test", "letsencrypt"),
+            ("/srv/input/hub", "hub.example.test", "custom"),
+        ])
 
     def test_smtp_sender_is_independent_of_owner(self):
         form = form_settings(installer, self.web, None, self.releases, self.values)

@@ -318,3 +318,75 @@ test("the TLS panel displays the timer result and only Owners can change it", as
   await expect(page.getByText("tls.test", { exact: true })).toBeVisible();
   await expect(setting).toHaveCount(0);
 });
+
+test("WebAdmin saves the hub description and topic", async ({ page }) => {
+  const csrf = "a".repeat(64);
+  const server = { ...snapshot.server, hub_name: "Polska", hub_description: "Direct Connect",
+    hub_topic: "", hub_name_editable: true, hub_profile_editable: true };
+  await page.route("**/stage4/v1/**", async route => {
+    const request = route.request();
+    const endpoint = new URL(request.url()).pathname;
+    if (endpoint.endsWith("/session"))
+      return route.fulfill({ json: { schema: 1, authenticated: true, role: "owner", csrf } });
+    if (endpoint.endsWith("/hub/status"))
+      return route.fulfill({ json: { schema: 1, data: { ...snapshot, server } } });
+    if (endpoint.endsWith("/admin") && request.postDataJSON().operation === "hub.profile.set") {
+      expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
+      expect(request.postDataJSON()).toEqual({ operation: "hub.profile.set", name: "Polska",
+        description: "Polska Północ", topic: "Środowe rozmowy", proof: "Synthetic hub profile password" });
+      return route.fulfill({ json: { schema: 1, data: { name: "Polska", description: "Polska Północ",
+        topic: "Środowe rozmowy", editable: true } } });
+    }
+    return route.fulfill({ status: 404, json: { error: "not_found" } });
+  });
+  await page.goto("/public-stage4/index.html");
+  await page.getByRole("button", { name: "Hub na żywo", exact: true }).click();
+  await page.getByRole("button", { name: "Odśwież", exact: true }).click();
+  await page.getByLabel("Edytuj opis huba").fill("Polska Północ");
+  await page.getByLabel("Edytuj temat huba").fill("Środowe rozmowy");
+  await page.getByLabel("Twoje aktualne hasło").fill("Synthetic hub profile password");
+  await page.getByRole("button", { name: "Zapisz profil huba" }).click();
+  await expect(page.getByText("Środowe rozmowy", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Twoje aktualne hasło")).toHaveValue("");
+});
+
+test("certificate settings save the selected Certbot directory for WebAdmin only", async ({ page }) => {
+  const csrf = "a".repeat(64);
+  const custom = (target: string, domain: string) => ({
+    mode: "custom", domain, directory: `/var/lib/dc24h.eu/polska/ssl/${target}/current`,
+    staged_directory: `/var/lib/dc24h.eu/polska/ssl/${target}/staged`,
+  });
+  const initial = { hub: custom("hub", "hub.example.test"), webadmin: custom("webadmin", "panel.example.test") };
+  const directory = "/etc/letsencrypt/live/panel.example.test-0001";
+  await page.route("**/stage4/v1/**", async route => {
+    const request = route.request();
+    const endpoint = new URL(request.url()).pathname;
+    if (endpoint.endsWith("/session"))
+      return route.fulfill({ json: { schema: 1, authenticated: true, role: "owner", csrf } });
+    if (endpoint.endsWith("/admin")) {
+      const input = request.postDataJSON();
+      if (input.operation === "certificates.status")
+        return route.fulfill({ json: { schema: 1, data: initial } });
+      if (input.operation === "certificates.set") {
+        expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
+        expect(input).toEqual({ operation: "certificates.set", target: "webadmin", mode: "letsencrypt",
+          directory, proof: "Synthetic TLS settings password" });
+        return route.fulfill({ json: { schema: 1, data: { ...initial,
+          webadmin: { ...initial.webadmin, mode: "letsencrypt", directory } } } });
+      }
+    }
+    return route.fulfill({ status: 404, json: { error: "not_found" } });
+  });
+  await page.goto("/public-stage4/index.html");
+  await page.getByRole("button", { name: "Ustawienia", exact: true }).click();
+  const hub = page.locator("section").filter({ has: page.getByRole("heading", { name: "Hub ADCS", exact: true }) }).last();
+  const panel = page.locator("section").filter({ has: page.getByRole("heading", { name: "WebAdmin HTTPS", exact: true }) }).last();
+  await panel.getByLabel("Źródło certyfikatu").selectOption("letsencrypt");
+  const input = panel.getByLabel("Katalog Let’s Encrypt");
+  await expect(input).toHaveValue("/etc/letsencrypt/live/panel.example.test");
+  await input.fill(directory);
+  await panel.getByLabel("Twoje aktualne hasło").fill("Synthetic TLS settings password");
+  await panel.getByRole("button", { name: "Zapisz wybór certyfikatu" }).click();
+  await expect(panel.getByText(directory, { exact: true })).toBeVisible();
+  await expect(hub.getByText(initial.hub.directory, { exact: true })).toBeVisible();
+});

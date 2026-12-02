@@ -200,19 +200,25 @@ Wszystkie trasy wymagają uwierzytelnienia. Klucze JSON i błędy protokołu poz
 | `GET /api/v1/ready` | 200 `{"status":"ready"}` tylko gdy Core działa i wszystkie skonfigurowane nasłuchy ADC/ADCS są uruchomione; w przeciwnym razie 503 `{"error":"not_ready"}`. To **gotowość transportu**, a nie kontrola bieżącego SQL, zalogowanych użytkowników ani wydajności. |
 | `GET /api/v1/status` | 200: ograniczony zestaw danych poniżej |
 | `GET /api/v1/hub/name` | 200 z publiczną nazwą huba i polem `editable` |
-| `POST /api/v1/hub/name` | 200 z zapisaną nazwą, jeśli skonfigurowano `[hub] name_file` |
+| `POST /api/v1/hub/name` | 200 z zapisaną nazwą, jeśli skonfigurowano `[hub] profile_file` lub `name_file` |
+| `GET /api/v1/hub/profile` | 200 z polami `name`, `description`, `topic` i `editable` |
+| `POST /api/v1/hub/profile` | 200 z zapisanym profilem, jeśli skonfigurowano `[hub] profile_file` |
 
 ```json
 {
   "api_version": "v1",
-  "server": {"product_id": "dc24h", "name": "dc24h.eu", "version": "0.9.20-rc.1+build.29", "hub_name": "Polska", "hub_name_editable": true, "core_running": true, "uptime_seconds": 3},
+  "server": {"product_id": "dc24h", "name": "dc24h.eu", "version": "0.9.20-rc.1+build.29", "hub_name": "Polska", "hub_name_editable": true, "hub_description": "Direct Connect", "hub_topic": "Rozmowy", "hub_profile_editable": true, "core_running": true, "uptime_seconds": 3},
   "network": {"active_connections": 0, "accepted_connections": 1, "adc_frames": 1, "adcs_handshakes": 0, "security_rejected": 0, "security_closed": 0, "rejected_connections": 0, "closed_connections": 1, "received_bytes": 20, "sent_bytes": 32, "peak_connections": 1},
   "users": {"online": 0, "peak_online": 0, "successful_logins": 0},
   "database": {"enabled": false}
 }
 ```
 
-Do zmiany nazwy lokalne API Unix przyjmuje jedno pole `name` o długości do 64 bajtów UTF-8 w formacie `application/x-www-form-urlencoded`. Hub zapisuje zmianę w osobnym pliku i rozsyła nową nazwę połączonym klientom ADC i ADCS. WebAdmin etapu IV wysyła `POST /stage4/v1/admin` z polami `operation: "hub.name.set"`, `name` i `proof` zawierającym aktualne hasło. Operacja wymaga sesji WebAdmina, jej tokena CSRF i uprawnienia do konfiguracji.
+Lokalne API Unix przyjmuje `application/x-www-form-urlencoded` z polem `name` przy zmianie nazwy lub ze wszystkimi trzema polami przy zmianie profilu. Nazwa może mieć do 64 bajtów UTF-8. Pola `description` i `topic` przyjmują po 256 bajtów UTF-8 w jednym wierszu i mogą zostać puste. Hub zapisuje i rozsyła zmianę połączonym klientom ADC i ADCS.
+
+WebAdmin etapu IV wysyła `POST /stage4/v1/admin` z operacją `hub.profile.set`, trzema polami profilu i aktualnym hasłem w polu `proof`. Operacja `hub.name.set` przyjmuje `name` i `proof`. Obie wymagają sesji WebAdmina, tokena CSRF i uprawnienia do konfiguracji.
+
+Operacja `certificates.status` zwraca domenę, źródło i katalog certyfikatu osobno dla `hub` i `webadmin`. Owner zapisuje wybór przez `certificates.set` z polami `target`, `mode`, `directory` i `proof`. W trybie `letsencrypt` podaj katalog Certbota. W trybie `custom` pozostaw pole `directory` puste, aby użyć plików z katalogu przygotowania danej usługi. Zmiana działa po restarcie lub przeładowaniu odpowiedniej usługi.
 
 alpha-0.8.11 dodaje obiekt `dashboard` w tej samej odpowiedzi. Stałe pola i strona WebAdmin są opisane w [Panelu WebAdmin](WEBADMIN_DASHBOARD.md). Powyższy przykład JSON ma kształt alpha-0.4.4 i nie wymienia późniejszych obiektów.
 

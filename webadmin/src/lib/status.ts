@@ -11,7 +11,7 @@ import { parseSearch } from "./search-status.ts";
 import type { SearchSnapshot } from "./search-status.ts";
 import { parseConfiguration } from "./configuration.ts";
 import type { StartupConfiguration } from "./configuration.ts";
-import { isHubName } from "./hub-name.ts";
+import { isHubName, isHubProfileField } from "./hub-name.ts";
 const PRODUCT_ID = "dc24h";
 const STATUS_API_VERSION = "v1";
 export const WEBADMIN_VERSION = "0.9.20-rc.1+build.29";
@@ -24,6 +24,9 @@ export interface HubSnapshot {
     version: string;
     hub_name?: string;
     hub_name_editable?: boolean;
+    hub_description?: string;
+    hub_topic?: string;
+    hub_profile_editable?: boolean;
     core_running: boolean;
     uptime_seconds: number;
   };
@@ -222,6 +225,11 @@ export function parseSnapshot(value: unknown): HubSnapshot {
     (server.hub_name !== undefined && !isHubName(server.hub_name)) ||
     (server.hub_name_editable !== undefined &&
       (typeof server.hub_name_editable !== "boolean" || server.hub_name === undefined)) ||
+    (server.hub_description !== undefined && !isHubProfileField(server.hub_description)) ||
+    (server.hub_topic !== undefined && !isHubProfileField(server.hub_topic)) ||
+    (server.hub_profile_editable !== undefined &&
+      (typeof server.hub_profile_editable !== "boolean" || server.hub_name === undefined ||
+        server.hub_description === undefined || server.hub_topic === undefined)) ||
     typeof database.enabled !== "boolean"
   ) {
     throw new Error("Invalid API schema");
@@ -328,6 +336,9 @@ export function parseSnapshot(value: unknown): HubSnapshot {
       version: server.version,
       ...(server.hub_name === undefined ? {} : { hub_name: server.hub_name }),
       ...(server.hub_name_editable === undefined ? {} : { hub_name_editable: server.hub_name_editable }),
+      ...(server.hub_description === undefined ? {} : { hub_description: server.hub_description }),
+      ...(server.hub_topic === undefined ? {} : { hub_topic: server.hub_topic }),
+      ...(server.hub_profile_editable === undefined ? {} : { hub_profile_editable: server.hub_profile_editable }),
       core_running: server.core_running,
       uptime_seconds: uptime,
     },

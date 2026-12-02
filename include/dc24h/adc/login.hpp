@@ -42,7 +42,7 @@ struct LoginLimits {
     chat::Policy chat{};
     std::optional<std::string> welcome_text{std::string(chat::default_welcome_message)};
     std::optional<std::string> motd_text;
-    std::string hub_name{text::default_hub_name};
+    hub::Profile hub_profile;
     search::SecuritySettings search{};
     transfers::SecuritySettings transfers{};
     std::shared_ptr<const AuthenticationSource> authentication{};
@@ -66,8 +66,7 @@ public:
     void connect(Id id, std::string_view numeric_peer, users::Transport transport = users::Transport::adc,
                  users::TimePoint accepted = users::Clock::now());
     void transport_ready(Id id, users::TimePoint now = users::Clock::now());
-    // Called on the reactor thread after the new public name is published.
-    void rename_hub(std::string_view name);
+    void update_hub_profile(const hub::Profile& profile);
     void receive(Id id, const Message& message, chat::FloodClock::time_point chat_now = chat::FloodClock::now());
     // Trusted owner-thread capability update for a ready lifetime ID only.
     // Client INF/SUP never grants permissions. Revoking queries cancels that
@@ -187,6 +186,7 @@ private:
     HubMessages hub_messages_;
     SharedHubMessageFrame welcome_message_;
     SharedHubMessageFrame motd_message_;
+    SharedHubMessageFrame topic_message_;
     UserLogin user_login_;
     UserList user_list_;
     InfUpdates inf_updates_;

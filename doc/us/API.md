@@ -201,19 +201,25 @@ All routes require authentication. JSON keys/protocol errors remain EN/US regard
 | `GET /api/v1/ready` | 200 `{"status":"ready"}` only when Core is running and every configured ADC/ADCS listener is bound; otherwise 503 `{"error":"not_ready"}`. This is **transport readiness**, not a live SQL health, authenticated-user, or capacity guarantee. |
 | `GET /api/v1/status` | 200: bounded snapshot below |
 | `GET /api/v1/hub/name` | 200 with the public hub name and an `editable` flag |
-| `POST /api/v1/hub/name` | 200 with the saved name when `[hub] name_file` is configured |
+| `POST /api/v1/hub/name` | 200 with the saved name when `[hub] profile_file` or `name_file` is configured |
+| `GET /api/v1/hub/profile` | 200 with `name`, `description`, `topic` and `editable` |
+| `POST /api/v1/hub/profile` | 200 with the saved profile when `[hub] profile_file` is configured |
 
 ```json
 {
   "api_version": "v1",
-  "server": {"product_id": "dc24h", "name": "dc24h.eu", "version": "0.9.20-rc.1+build.29", "hub_name": "Polska", "hub_name_editable": true, "core_running": true, "uptime_seconds": 3},
+  "server": {"product_id": "dc24h", "name": "dc24h.eu", "version": "0.9.20-rc.1+build.29", "hub_name": "Polska", "hub_name_editable": true, "hub_description": "Direct Connect", "hub_topic": "Discussion", "hub_profile_editable": true, "core_running": true, "uptime_seconds": 3},
   "network": {"active_connections": 0, "accepted_connections": 1, "adc_frames": 1, "adcs_handshakes": 0, "security_rejected": 0, "security_closed": 0, "rejected_connections": 0, "closed_connections": 1, "received_bytes": 20, "sent_bytes": 32, "peak_connections": 1},
   "users": {"online": 0, "peak_online": 0, "successful_logins": 0},
   "database": {"enabled": false}
 }
 ```
 
-The Unix API accepts one `name` field of up to 64 UTF-8 bytes as `application/x-www-form-urlencoded`. The hub saves the name in its dedicated file and sends the update to connected ADC and ADCS clients. The Stage IV WebAdmin uses `POST /stage4/v1/admin` with `operation: "hub.name.set"`, `name` and `proof` containing the current password. This operation requires a WebAdmin session, its CSRF token and the configuration permission.
+The Unix API accepts `application/x-www-form-urlencoded` with `name` for a rename or all three fields for a profile update. The name can contain up to 64 UTF-8 bytes. The single-line `description` and `topic` can contain up to 256 UTF-8 bytes each and can be empty. The hub saves the change and sends it to connected ADC and ADCS clients.
+
+The Stage IV WebAdmin uses `POST /stage4/v1/admin` with operation `hub.profile.set`, the three fields and `proof` containing the current password. Operation `hub.name.set` accepts only `name` and `proof`. Both require a WebAdmin session, its CSRF token and the configuration permission.
+
+Operation `certificates.status` returns the domain, source and directory for the `hub` and `webadmin` listeners. The Owner can save a certificate source with `certificates.set`, `target`, `mode`, `directory` and current-password `proof`. Use mode `letsencrypt` with a Certbot directory or `custom` with an empty `directory` to use the listener's staged files. Changes take effect after the relevant service restart or reload.
 
 alpha-0.8.11 adds a `dashboard` object on this same response. Its fixed fields and the WebAdmin page are specified in [WebAdmin Dashboard](WEBADMIN_DASHBOARD.md). The JSON example above is the alpha-0.4.4 shape and does not list later objects.
 

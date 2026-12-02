@@ -597,7 +597,8 @@ async function main() {
         await account(db, name, authUser, authPassword, [
           ...readOnlyTables.map(tableName => table(tableName, "SELECT")),
           table("dc24h_accounts", "SELECT, INSERT, UPDATE"), table("dc24h_account_credentials", "SELECT, INSERT, UPDATE"),
-          table("dc24h_account_adc_credentials", "SELECT, DELETE"), table("dc24h_audit_events", "SELECT, INSERT"),
+          table("dc24h_account_adc_credentials", "SELECT, DELETE"),
+          table("dc24h_audit_events", "SELECT, INSERT, UPDATE (`outcome`)"),
           table("dc24h_bans", "SELECT, INSERT, UPDATE"),
           table("dc24h_emails", "SELECT"), table("dc24h_sessions", "SELECT"),
         ], endpoint);

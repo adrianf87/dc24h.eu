@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Optional
 
 import dc24h_upgrade as recovery
+from dc24h_certificates import LIVE as CERTBOT_LIVE, CertificateError, lineage_path
 from dc24h_home import (
     DEFAULT_HUB_NAME, HOME_BASE, MAX_HUB_NAME_BYTES, default_hub_home,
     default_hub_name, install_paths, valid_hub_home, valid_hub_name,
@@ -66,6 +67,8 @@ class SetupForm:
     hub_domain: str
     hub_name: str
     hub_home: Optional[str]
+    web_certificate_mode: str
+    hub_certificate_mode: str
     web_certificate_directory: str
     hub_certificate_directory: str
     web_owner: str
@@ -177,6 +180,9 @@ def form_settings(i, web, installed, releases, values):
         recovery.require(valid_hub_home(hub_home), "Podaj bezwzględną ścieżkę do katalogu domowego huba")
     web_certificate_directory = values.get("web_cert_dir", "").strip()
     hub_certificate_directory = values.get("hub_cert_dir", "").strip()
+    modes = tuple(values.get(key, "auto") for key in ("web_cert_mode", "hub_cert_mode"))
+    recovery.require(all(mode in {"auto", "custom", "letsencrypt"} for mode in modes),
+                     "Wybierz prawidłowe źródło certyfikatu")
     for path in (web_certificate_directory, hub_certificate_directory):
         recovery.require(not path or FILE_PATH.fullmatch(path) and ".." not in Path(path).parts,
                          "Katalog certyfikatu musi mieć ścieżkę bezwzględną")
@@ -194,7 +200,7 @@ def form_settings(i, web, installed, releases, values):
             smtp_password, smtp = smtp_settings()
             recovery.require(smtp_password != target.password and smtp_password != source.password,
                              "Użyj różnych haseł SMTP i MariaDB")
-        return SetupForm(action, database_mode, release, target, source, web_domain, hub_domain, hub_name, hub_home,
+        return SetupForm(action, database_mode, release, target, source, web_domain, hub_domain, hub_name, hub_home, *modes,
                          web_certificate_directory, hub_certificate_directory, web_owner, hub_owner, "", "", smtp_password, smtp)
 
     recovery.require(not any(key in values for key in ("shared_owner", "hub_owner", "hub_password", "owner_cid")),
@@ -206,7 +212,7 @@ def form_settings(i, web, installed, releases, values):
     smtp_password, smtp = smtp_settings()
     distinct = [owner_password, smtp_password, target.password]
     recovery.require(len(set(distinct)) == len(distinct), "Użyj różnych haseł dla Ownera, SMTP i MariaDB")
-    return SetupForm(action, database_mode, release, target, source, web_domain, hub_domain, hub_name, hub_home,
+    return SetupForm(action, database_mode, release, target, source, web_domain, hub_domain, hub_name, hub_home, *modes,
                      web_certificate_directory, hub_certificate_directory, web_owner, None,
                      owner_email, owner_password, smtp_password, smtp)
 
@@ -244,6 +250,11 @@ def certificate_from(i, directory, domain, mode):
     recovery.require(FILE_PATH.fullmatch(directory) and ".." not in Path(directory).parts,
                      "Podaj katalog certyfikatu jako ścieżkę bezwzględną")
     path = Path(directory)
+    if mode == "letsencrypt":
+        try:
+            path = lineage_path(directory)
+        except CertificateError:
+            raise i.InstallationError("Wybierz katalog Certbota w /etc/letsencrypt/live") from None
     chain = path / "fullchain.pem"
     if mode == "custom" and not chain.is_file():
         chain = path / "cert.pem"
@@ -282,46 +293,66 @@ def origin(scheme, domain, port):
     return f"{scheme}://{domain}{suffix}"
 
 
-def endpoint_settings(i, web, form, installed):
+def endpoint_settings(i, web, form, installed, source=None):
     old_plan = installed["plan"] if form.action == "upgrade" else {}
-    old_web = old_plan.get("webadmin", {})
-    web_certificate = web.certificate
-    if web.scheme == "https" and (form.web_domain != web.domain or form.web_certificate_directory):
-        directory = form.web_certificate_directory
+    paths = install_paths(form.hub_home)
+
+    def requested(directory, domain, mode):
+        if mode == "letsencrypt":
+            return certificate_from(i, directory or str(CERTBOT_LIVE / domain), domain, mode)
+        if mode == "custom":
+            recovery.require(directory, "Podaj katalog własnego certyfikatu i klucza TLS")
+            return certificate_from(i, directory, domain, mode)
         if directory:
-            web_certificate = certificate_from(i, directory, form.web_domain, web.certificate_mode)
-        elif old_web.get("domain") == form.web_domain and old_web.get("fullchain") and old_web.get("private_key"):
-            cert = Certificate(old_web["fullchain"], old_web["private_key"], web.certificate_mode == "letsencrypt")
-            web_certificate = check_certificate(i, cert, form.web_domain)
-        elif web.certificate_mode == "letsencrypt":
-            web_certificate = certificate_from(i, f"/etc/letsencrypt/live/{form.web_domain}",
-                                               form.web_domain, "letsencrypt")
-        else:
-            web_certificate = check_certificate(i, web.certificate, form.web_domain)
+            inferred = "letsencrypt" if Path(directory).parent == CERTBOT_LIVE else "custom"
+            return certificate_from(i, directory, domain, inferred)
+        return None
+
+    def current(target, domain):
+        stored = i.current_certificate(paths, target, domain) if old_plan else None
+        return check_certificate(i, Certificate(*stored), domain) if stored else None
+
+    old_web = old_plan.get("webadmin", {})
+    web_certificate = None
+    if web.scheme == "https":
+        web_certificate = requested(form.web_certificate_directory, form.web_domain, form.web_certificate_mode)
+        if web_certificate is None:
+            web_certificate = current("webadmin", form.web_domain)
+        if web_certificate is None:
+            if form.web_domain == web.domain:
+                web_certificate = web.certificate
+            elif old_web.get("domain") == form.web_domain and old_web.get("fullchain") and old_web.get("private_key"):
+                chain, key = old_web["fullchain"], old_web["private_key"]
+                web_certificate = check_certificate(i, Certificate(chain, key, Path(chain).parent.parent == CERTBOT_LIVE),
+                                                    form.web_domain)
+            elif web.certificate_mode == "letsencrypt":
+                web_certificate = certificate_from(i, str(CERTBOT_LIVE / form.web_domain), form.web_domain, "letsencrypt")
+            else:
+                web_certificate = check_certificate(i, web.certificate, form.web_domain)
     web_endpoint = i.Endpoint(form.web_domain, web.bind, web.bind, web.port,
                               web_certificate.chain if web_certificate else "",
                               web_certificate.key if web_certificate else "")
     old_hub = old_plan.get("hub", {})
     adcs_port = old_hub.get("port", "1512")
     adc_port = old_hub.get("adc_port", i.default_adc_port(web.port, adcs_port))
-    hub_certificate = None
-    if form.hub_certificate_directory:
-        hub_certificate = certificate_from(i, form.hub_certificate_directory, form.hub_domain,
-                                           web.certificate_mode or "custom")
-    elif form.hub_domain == form.web_domain and web_certificate:
-        hub_certificate = web_certificate
-    elif old_hub.get("domain") == form.hub_domain:
-        old_certificate = Certificate(old_hub["fullchain"], old_hub["private_key"],
-                                      old_hub.get("public_trust", True))
-        hub_certificate = check_certificate(i, old_certificate, form.hub_domain)
-    elif Path(f"/etc/letsencrypt/live/{form.hub_domain}/fullchain.pem").is_file():
-        hub_certificate = certificate_from(i, f"/etc/letsencrypt/live/{form.hub_domain}",
-                                           form.hub_domain, "letsencrypt")
+    hub_certificate = requested(form.hub_certificate_directory, form.hub_domain, form.hub_certificate_mode)
+    if hub_certificate is None:
+        hub_certificate = current("hub", form.hub_domain)
+    if hub_certificate is None:
+        if form.hub_domain == form.web_domain and web_certificate:
+            hub_certificate = web_certificate
+        elif old_hub.get("domain") == form.hub_domain:
+            old_certificate = Certificate(old_hub["fullchain"], old_hub["private_key"],
+                                          old_hub.get("public_trust", True))
+            hub_certificate = check_certificate(i, old_certificate, form.hub_domain)
+        elif (CERTBOT_LIVE / form.hub_domain / "fullchain.pem").is_file():
+            hub_certificate = certificate_from(i, str(CERTBOT_LIVE / form.hub_domain), form.hub_domain, "letsencrypt")
 
     # ADCS uses its own TLS material even when WebAdmin is served over HTTP.
     generated = hub_certificate is None
     if generated:
-        tls = install_paths(form.hub_home).hub / "tls"
+        store = i.certificate_store(paths, source)
+        tls = paths.ssl / "hub/staged" if store else paths.hub / "tls"
         hub_certificate = Certificate(str(tls / "fullchain.pem"), str(tls / "privkey.pem"), False)
     hub = i.HubEndpoint(form.hub_domain, web.bind, web.bind, adcs_port, hub_certificate.chain,
                         hub_certificate.key, adc_port, i.resolve_bind_ipv6("auto"))
@@ -530,7 +561,6 @@ def build_release(i, release, web, build):
 
 def publish_release(i, release, web, endpoint, build, paths):
     manifest_path = build / "installed-files.json"
-    i.create_hub_user(paths)
     i.run(sys.executable, str(release.source / "scripts/stage4_install.py"),
           "--manifest-out", str(manifest_path), "--scheme", web.scheme,
           *(("--hub-home", str(paths.home)) if paths.home else ()),
@@ -586,7 +616,7 @@ def get_result(i, web, hub, certificate, scheme):
 def deploy(i, server, web, form, release, installed, temporary):
     paths = install_paths(form.hub_home)
     paths.check_home()
-    web_endpoint, hub, certificate, generate = endpoint_settings(i, web, form, installed)
+    web_endpoint, hub, certificate, generate = endpoint_settings(i, web, form, installed, release.source)
     plan = plan_for(web_endpoint, hub, certificate, web.scheme, form)
     if any(database and (database.socket or database.host in {"localhost", "127.0.0.1"})
            for database in (form.target, form.source)):
@@ -658,13 +688,26 @@ def deploy(i, server, web, form, release, installed, temporary):
             retire = []
 
         server.update("Instalowanie huba i WebAdmin")
+        i.create_hub_user(paths)
+        i.prepare_hub_state(record, form.target.password, replace=True)
+        if generate:
+            if paths.ssl and Path(certificate.chain).is_relative_to(paths.ssl):
+                i.directory(paths.ssl, 0o700)
+                i.directory(paths.ssl / "hub", 0o700)
+            generate_hub_certificate(i, hub, certificate)
+        requested = {
+            "hub": (form.hub_certificate_mode, form.hub_certificate_directory),
+            "webadmin": (form.web_certificate_mode, form.web_certificate_directory),
+        }
+        web_endpoint, hub = i.configure_certificates(
+            web_endpoint, hub, paths, source=release.source,
+            replace_targets={target for target, (mode, directory) in requested.items() if mode != "auto" or directory},
+            modes={target: mode for target, (mode, _) in requested.items() if mode != "auto"},
+        )
         manifest = publish_release(i, release, web, web_endpoint, build, paths)
         for entry in retire:
             if os.path.lexists(entry["installed_path"]):
                 recovery.verify_managed_file(entry).unlink()
-        i.prepare_hub_state(record, form.target.password, replace=True)
-        if generate:
-            generate_hub_certificate(i, hub, certificate)
         generated_chain = paths.hub / "tls/fullchain.pem"
         if Path(certificate.chain) == generated_chain:
             manifest.extend([
@@ -695,7 +738,7 @@ def deploy(i, server, web, form, release, installed, temporary):
         server.update("Uruchamianie usług")
         services_changed = True
         activate(i, units)
-        result = get_result(i, web_endpoint, hub, certificate, web.scheme)
+        result = get_result(i, web_endpoint, hub, Certificate(hub.fullchain, hub.private_key, certificate.public_trust), web.scheme)
         if backup_folder:
             recovery.journal(backup_folder, "installed", version=release.version)
         return result

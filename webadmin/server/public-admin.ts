@@ -2,7 +2,8 @@ import { parseAccount, parseAccounts, parseStaff } from "../src/lib/accounts.ts"
 import { parseAdmin } from "../src/lib/admin.ts";
 import { parseAudit } from "../src/lib/audit.ts";
 import { BAN_FILTERS, parseBanResult, parseBans } from "../src/lib/bans.ts";
-import { isHubName, parseHubName } from "../src/lib/hub-name.ts";
+import { CERTIFICATE_TARGETS, isCertbotDirectory, parseCertificateSettings } from "../src/lib/certificates.ts";
+import { isHubName, isHubProfileField, parseHubName, parseHubProfile } from "../src/lib/hub-name.ts";
 import { parseManagement } from "../src/lib/management.ts";
 import { ACCOUNT_ROLES } from "../src/lib/roles.ts";
 
@@ -32,6 +33,12 @@ const accountResult = (value: unknown) => {
 const operations = {
   "management": { fields: {}, parse: parseManagement },
   "hub.name.set": { fields: { name: isHubName, proof }, parse: parseHubName },
+  "hub.profile.set": { fields: { name: isHubName, description: isHubProfileField, topic: isHubProfileField, proof },
+    parse: parseHubProfile },
+  "certificates.status": { fields: {}, parse: parseCertificateSettings },
+  "certificates.set": { fields: { target: value => (CERTIFICATE_TARGETS as readonly string[]).includes(value),
+    mode: value => value === "custom" || value === "letsencrypt",
+    directory: value => value === "" || isCertbotDirectory(value), proof }, parse: parseCertificateSettings },
   "admin": { fields: {}, parse: parseAdmin },
   "accounts.list": { fields: cursor, parse: parseAccounts },
   "accounts.staff": { fields: cursor, parse: parseStaff },

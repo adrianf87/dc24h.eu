@@ -9,16 +9,16 @@ bool verified(const ClientInfo& info) noexcept {
     return identity && cid && TigerCid::parse(*cid) == identity->cid() && info.field("NI");
 }
 }
-Message hub_information(std::string_view name) {
+Message hub_information(const hub::Profile& profile) {
     Message info{MessageType::info, "INF", Command::inf, {}, {}, {}, {}, {}};
     info.parameters.reserve(3);
     info.parameters.emplace_back("CT32");
-    info.parameters.emplace_back("NI").append(name);
-    info.parameters.emplace_back("DEDirect Connect hub");
+    info.parameters.emplace_back("NI").append(profile.name);
+    info.parameters.emplace_back("DE").append(profile.description);
     return info;
 }
 UserListResult UserList::prepare(users::SessionId joining, const ClientSession& client,
-        const InfoLookup& lookup, std::size_t budget, std::string_view hub_name) const {
+        const InfoLookup& lookup, std::size_t budget, const hub::Profile& profile) const {
     const auto* model = sessions_.find(joining);
     if (!model || model->phase() != users::Phase::negotiating || client.state() != ConnectionState::normal) {
         return UserListError::invalid_state;
@@ -42,7 +42,7 @@ UserListResult UserList::prepare(users::SessionId joining, const ClientSession& 
     // Construct each parameter in an owned vector. A temporary initializer_list
     // of heap-backed strings can leak during injected allocation failure on
     // GCC 11 (Ubuntu 22.04), before the aggregate Message is fully created.
-    if (!append(hub_information(hub_name))) { return UserListError::output_limit; }
+    if (!append(hub_information(profile))) { return UserListError::output_limit; }
     std::uint64_t after = 0;
     for (;;) {
         const auto page = sessions_.public_users(after, users::SessionManager::max_page_size);

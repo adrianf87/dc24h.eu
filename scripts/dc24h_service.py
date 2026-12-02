@@ -92,7 +92,7 @@ def prepare_programs():
                "DC24H_STAGE4_REQUIRE_HUB": "1",
                "DC24H_STAGE4_ORIGIN": os.environ["DC24H_STAGE4_ORIGIN"],
                "DC24H_STAGE4_STARTUP_ACK": os.environ["DC24H_STAGE4_STARTUP_ACK"]}
-    return (
+    programs = (
         Program("hub", unprivileged(hub.pw_uid, hub.pw_gid, [str(INSTALL / "bin/dc24h"), "--config",
             str(hub_directory / "dc24h.ini")], os.environ.get("DC24H_HUB_BIND_LOW_PORT") == "yes"),
             hub_directory if home else INSTALL, hub_env),
@@ -105,6 +105,14 @@ def prepare_programs():
             *unprivileged(web.pw_uid, web.pw_gid, [str(INSTALL / "node24/bin/node"),
                           str(INSTALL / "webadmin/dist/public-main.mjs")])], INSTALL / "webadmin", web_env),
     )
+    if os.environ.get("DC24H_MANAGED_CERTIFICATES") != "yes":
+        return programs
+    if not home:
+        raise RuntimeError("Managed certificates require a hub home")
+    private_runtime(AUTH_PID.parent, 0, hub.pw_gid, 0o710)
+    certificates = Program("certificates", ["/usr/bin/python3", "-I", str(INSTALL / "scripts/dc24h_certificates.py"),
+                           str(Path(home) / "ssl"), str(hub.pw_uid), str(hub.pw_gid)], INSTALL, BASE_ENV)
+    return (*programs[:-1], certificates, programs[-1])
 
 
 def notify(message):

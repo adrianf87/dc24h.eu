@@ -3,7 +3,7 @@
 #include "dc24h/logging/logger.hpp"
 #include "dc24h/database/database.hpp"
 #include "dc24h/api/server.hpp"
-#include "dc24h/configuration/hub_name.hpp"
+#include "dc24h/configuration/hub_profile.hpp"
 #include "dc24h/network/tcp_server.hpp"
 #include "dc24h/text/public_text.hpp"
 
@@ -28,8 +28,9 @@ struct Settings {
     database::Options database;
     api::Options api;
     AuthenticationSettings authentication;
-    std::string hub_name{text::default_hub_name};
+    hub::Profile hub_profile;
     std::string hub_name_file;
+    std::string hub_profile_file;
     // Parsing provenance, used to preserve TLS-only CLI defaults and protect the INI.
     bool implicit_plain_listener{true};
     std::string source_file;

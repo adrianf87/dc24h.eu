@@ -63,6 +63,9 @@ struct Snapshot {
     bans::RefreshStatistics ban_refresh{};
     std::string hub_name;
     bool hub_name_editable{};
+    std::string hub_description;
+    std::string hub_topic;
+    bool hub_profile_editable{};
 };
 // Fixed read-only summary of counters already stored on Snapshot. Decimal
 // strings keep the full uint64 range. No SQL, secrets, names or derived rates.
@@ -75,6 +78,8 @@ using AccountHandler = std::function<std::string(const Request&)>;
 using UsersProvider = std::function<users::PresenceDirectory()>;
 inline constexpr std::string_view hub_name_path = "/api/v1/hub/name";
 inline constexpr std::string_view stage4_hub_name_path = "/api/v1/stage4/hub/name";
+inline constexpr std::string_view hub_profile_path = "/api/v1/hub/profile";
+inline constexpr std::string_view stage4_hub_profile_path = "/api/v1/stage4/hub/profile";
 
 struct TlsReload {
     std::string hostname;
@@ -90,7 +95,7 @@ class Server final {
 public:
     Server(logging::Logger& logger, Options options, StatusProvider status, FailureHandler failure,
         AccountHandler accounts = {}, UsersProvider users = {}, TlsReload tls_reload = {},
-        AccountHandler live_kick = {}, std::string moderation_instance = {}, AccountHandler hub_name = {});
+        AccountHandler live_kick = {}, std::string moderation_instance = {}, AccountHandler hub_profile = {});
     ~Server();
     Server(const Server&) = delete;
     Server& operator=(const Server&) = delete;

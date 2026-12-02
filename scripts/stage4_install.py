@@ -182,6 +182,9 @@ def planned_manifest(source: Path, node: Path) -> list[dict[str, object]]:
     if units == (UNIT,):
         manifest.append({"component": "script", "installed_path": str(TARGET / "scripts/dc24h_service.py"),
                          "source_path": "scripts/dc24h_service.py", "is_secret": False})
+        if (source / "scripts/dc24h_certificates.py").is_file():
+            manifest.append({"component": "script", "installed_path": str(TARGET / "scripts/dc24h_certificates.py"),
+                             "source_path": "scripts/dc24h_certificates.py", "is_secret": False})
     else:
         manifest.extend({"component": "systemd", "installed_path": str(UNIT_DIRECTORY / unit),
                          "source_path": f"config/{unit}.example", "is_secret": False} for unit in units[1:])
@@ -289,6 +292,7 @@ def main(argv: list[str] | None = None) -> int:
         "0644",
         str(source / "scripts" / "stage4_webadmin_bridge.py"),
         str(source / "scripts" / "dc24h_service.py"),
+        str(source / "scripts" / "dc24h_certificates.py"),
         f"{TARGET / 'scripts'}/",
     ])
     sql_files = sorted(str(p) for p in (source / "database" / "stage4").glob("*.sql"))

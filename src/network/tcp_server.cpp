@@ -415,8 +415,8 @@ void TcpServer::run() {
     auto current_bans=std::atomic_load(&pending_bans_);
     login_limits.roles=options_.roles;login_limits.bans=current_bans;
     login_limits.moderation=options_.moderation;
-    auto active_hub_name = options_.current_hub_name ? options_.current_hub_name() : nullptr;
-    if (active_hub_name) { login_limits.hub_name = *active_hub_name; }
+    auto active_profile = options_.current_hub_profile ? options_.current_hub_profile() : nullptr;
+    if (active_profile) { login_limits.hub_profile = *active_profile; }
     adc::LoginHub login(login_limits);
     auto publish_users = [&]() noexcept {
         const auto value = login.sessions().statistics();
@@ -567,11 +567,11 @@ void TcpServer::run() {
         listeners_ready_.store(true);
     }
     while (!stop_.load()) {
-        if (options_.current_hub_name) {
-            auto name = options_.current_hub_name();
-            if (name && name != active_hub_name) {
-                login.rename_hub(*name);
-                active_hub_name = std::move(name);
+        if (options_.current_hub_profile) {
+            auto profile = options_.current_hub_profile();
+            if (profile && profile != active_profile) {
+                login.update_hub_profile(*profile);
+                active_profile = std::move(profile);
             }
         }
         login.poll_moderation();

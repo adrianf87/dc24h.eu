@@ -21,7 +21,8 @@ IMAGES = ("ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 ACTIVE_DISPLAY = {
     "src/main.cpp": (BRAND,),
-    "src/adc/user_list.cpp": ('emplace_back("NI").append(name)', '"DEDirect Connect hub"'),
+    "src/adc/user_list.cpp": ('emplace_back("NI").append(profile.name)', 'emplace_back("DE").append(profile.description)'),
+    "include/dc24h/hub/profile.hpp": ('default_description = "Direct Connect hub"',),
     "include/dc24h/text/public_text.hpp": ('default_hub_name = "dc24h.eu"',),
     "languages/pl/messages.hpp": (BRAND,),
     "languages/us/messages.hpp": (BRAND,),

@@ -13,7 +13,9 @@ import { StartupConfiguration } from "../components/StartupConfiguration.tsx";
 import { ACCOUNT_ROLES } from "../lib/roles.ts";
 import { ADMIN_COUNTERS } from "../lib/admin.ts";
 import { BAN_FILTERS, banState } from "../lib/bans.ts";
-import { isHubName, MAX_HUB_NAME_BYTES } from "../lib/hub-name.ts";
+import { CERTIFICATE_TARGETS, isCertbotDirectory } from "../lib/certificates.ts";
+import type { CertificateMode, CertificateSelection, CertificateTarget } from "../lib/certificates.ts";
+import { isHubName, isHubProfileField, MAX_HUB_NAME_BYTES, MAX_HUB_PROFILE_FIELD_BYTES } from "../lib/hub-name.ts";
 import { pl } from "../languages/pl/index.ts";
 import { us } from "../languages/us/index.ts";
 import type { HubSnapshot } from "../lib/status.ts";
@@ -68,6 +70,11 @@ function errorMessage(error: unknown, writes: boolean) {
       return local("The current password was refused.", "Aktualne hasło zostało odrzucone.");
     if (error.code === "tls_unavailable")
       return local("The host TLS renewal service is unavailable.", "Usługa odnawiania certyfikatów na serwerze jest niedostępna.");
+    if (error.code === "certificates_unavailable")
+      return local("Certificate settings are unavailable.", "Ustawienia certyfikatów są niedostępne.");
+    if (error.code === "invalid_certificate")
+      return local("Select a valid certificate and matching key for this domain.",
+        "Wybierz ważny certyfikat dla tej domeny i pasujący klucz.");
     if (error.status === 401) return labels.expired;
     if (error.status === 409) return labels.stale;
     if (error.status === 429) return labels.limit;
@@ -371,7 +378,7 @@ function HubPanel({csrf, role}: {csrf: string; role: "owner" | "administrator"})
     void activity.run(signal => request("kick.live", { target_session, instance, proof: String(data.get("proof")),
       reason: String(data.get("reason")), confirm: "KICK" }, signal), () => setPresence(null), true);
   }
-  function rename(event: FormEvent<HTMLFormElement>) {
+  function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     const input = form.elements.namedItem("hub_name") as HTMLInputElement;
@@ -382,7 +389,24 @@ function HubPanel({csrf, role}: {csrf: string; role: "owner" | "administrator"})
       return;
     }
     const data = { name: input.value, proof: proof.value };
+    const description = form.elements.namedItem("description") as HTMLInputElement | null;
+    const topic = form.elements.namedItem("topic") as HTMLInputElement | null;
+    for (const field of [description, topic]) {
+      if (field && !isHubProfileField(field.value)) {
+        field.setCustomValidity(local("Enter at most 256 UTF-8 bytes on one line.", "Wpisz do 256 bajtów UTF-8 w jednym wierszu."));
+        field.reportValidity();
+        return;
+      }
+    }
     proof.value = "";
+    if (description && topic) {
+      const profile = { ...data, description: description.value, topic: topic.value };
+      void activity.run(signal => request("hub.profile.set", profile, signal), saved =>
+        setStatus(current => current && {...current, server: {...current.server,
+          hub_name: saved.name, hub_description: saved.description, hub_topic: saved.topic,
+          hub_profile_editable: saved.editable}}), true);
+      return;
+    }
     void activity.run(signal => request("hub.name.set", data, signal), ({name, editable}) =>
       setStatus(current => current && {...current, server: {...current.server, hub_name: name, hub_name_editable: editable}}), true);
   }
@@ -427,14 +451,28 @@ function HubPanel({csrf, role}: {csrf: string; role: "owner" | "administrator"})
       </div>
       {status?.server.hub_name && <dl className="data-list">
         <dt>{local("Hub name", "Nazwa huba")}</dt><dd>{status.server.hub_name}</dd>
+        {status.server.hub_description !== undefined && <><dt>{local("Hub description", "Opis huba")}</dt>
+          <dd>{status.server.hub_description || "—"}</dd></>}
+        {status.server.hub_topic !== undefined && <><dt>{local("Hub topic", "Temat huba")}</dt>
+          <dd>{status.server.hub_topic || "—"}</dd></>}
       </dl>}
-      {status?.server.hub_name_editable && <form onSubmit={rename} key={status.server.hub_name}>
+      {status?.server.hub_name_editable && <form onSubmit={saveProfile}
+        key={JSON.stringify([status.server.hub_name, status.server.hub_description, status.server.hub_topic])}>
         <label>{local("New hub name", "Nowa nazwa huba")}
           <input name="hub_name" required defaultValue={status.server.hub_name} maxLength={MAX_HUB_NAME_BYTES}
             onInput={event => event.currentTarget.setCustomValidity("")}/>
         </label>
+        {status.server.hub_profile_editable && <>
+          <label>{local("Edit hub description", "Edytuj opis huba")}<input name="description"
+            defaultValue={status.server.hub_description} maxLength={MAX_HUB_PROFILE_FIELD_BYTES}
+            onInput={event => event.currentTarget.setCustomValidity("")}/></label>
+          <label>{local("Edit hub topic", "Edytuj temat huba")}<input name="topic"
+            defaultValue={status.server.hub_topic} maxLength={MAX_HUB_PROFILE_FIELD_BYTES}
+            onInput={event => event.currentTarget.setCustomValidity("")}/></label>
+        </>}
         <Proof/>
-        <button type="submit" disabled={activity.busy}>{local("Save hub name", "Zapisz nazwę huba")}</button>
+        <button type="submit" disabled={activity.busy}>{status.server.hub_profile_editable ?
+          local("Save hub profile", "Zapisz profil huba") : local("Save hub name", "Zapisz nazwę huba")}</button>
       </form>}
       {checked && !status && !activity.busy && <p className="api-note">{local("Live hub telemetry is unavailable.", "Dane bieżące huba są niedostępne.")}</p>}
       <Notice {...activity}/>
@@ -540,6 +578,88 @@ const applicationLabels = {
   applied: local("Verified", "Zweryfikowano"), mismatch: local("Certificate differs", "Inny certyfikat"),
   unavailable: local("Unverified", "Nie zweryfikowano"),
 };
+
+function CertificateForm({ target, certificate, busy, save }: {
+  target: CertificateTarget;
+  certificate: CertificateSelection;
+  busy: boolean;
+  save: (data: PublicAdminInput<"certificates.set">) => void;
+}) {
+  const [mode, setMode] = useState<CertificateMode>(certificate.mode);
+  const [directory, setDirectory] = useState(certificate.mode === "letsencrypt"
+    ? certificate.directory : "/etc/letsencrypt/live/" + certificate.domain);
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (mode === "letsencrypt" && !isCertbotDirectory(directory)) {
+      const input = form.elements.namedItem("directory") as HTMLInputElement;
+      input.setCustomValidity(local("Enter a directory in /etc/letsencrypt/live.",
+        "Wpisz katalog w /etc/letsencrypt/live."));
+      input.reportValidity();
+      return;
+    }
+    const proof = form.elements.namedItem("proof") as HTMLInputElement;
+    save({ target, mode, directory: mode === "letsencrypt" ? directory : "", proof: proof.value });
+    proof.value = "";
+  }
+  return <form onSubmit={submit}><fieldset disabled={busy}>
+    <label>{local("Certificate source", "Źródło certyfikatu")}
+      <select value={mode} onChange={event => setMode(event.target.value === "letsencrypt" ? "letsencrypt" : "custom")}>
+        <option value="custom">{local("Custom", "Własny")}</option>
+        <option value="letsencrypt">Let’s Encrypt</option>
+      </select>
+    </label>
+    {mode === "letsencrypt" ? <label>{local("Let’s Encrypt directory", "Katalog Let’s Encrypt")}
+      <input name="directory" required value={directory} maxLength={277}
+        onChange={event => { event.currentTarget.setCustomValidity(""); setDirectory(event.currentTarget.value); }}/>
+    </label> : <p>{local("Place fullchain.pem and privkey.pem in", "Umieść fullchain.pem i privkey.pem w katalogu")}{" "}
+      <code>{certificate.staged_directory}</code></p>}
+    <Proof/>
+    <button type="submit">{local("Save certificate selection", "Zapisz wybór certyfikatu")}</button>
+  </fieldset></form>;
+}
+
+const certificateTargetLabels = { hub: local("ADCS hub", "Hub ADCS"), webadmin: "WebAdmin HTTPS" };
+
+function CertificateSettings({ csrf, owner }: { csrf: string; owner: boolean }) {
+  const request = useAdmin(csrf);
+  const work = useOperation();
+  const [settings, setSettings] = useState<PublicAdminResult<"certificates.status"> | null>(null);
+  const refresh = () => work.run(signal => request("certificates.status", {}, signal), setSettings);
+  useEffect(() => { void refresh(); }, []);
+  const save = (data: PublicAdminInput<"certificates.set">) =>
+    void work.run(signal => request("certificates.set", data, signal), setSettings, true);
+  return <section className="surface operation-card">
+    <div className="api-heading">
+      <h2>{local("Certificate settings", "Ustawienia certyfikatów")}</h2>
+      <button type="button" disabled={work.busy} onClick={() => void refresh()}>
+        {local("Refresh certificates", "Odśwież certyfikaty")}
+      </button>
+    </div>
+    <Notice {...work}/>
+    {settings && CERTIFICATE_TARGETS.map(target => {
+      const certificate = settings[target];
+      return <section className="operation-card" key={target}>
+        <h3>{certificateTargetLabels[target]}</h3>
+        {certificate ? <>
+          <dl className="tls-details">
+            <dt>{local("Domain", "Domena")}</dt><dd>{certificate.domain}</dd>
+            <dt>{local("Selected source", "Wybrane źródło")}</dt>
+            <dd>{certificate.mode === "letsencrypt" ? "Let’s Encrypt" : local("Custom", "Własny")}</dd>
+            <dt>{local("Certificate directory", "Katalog certyfikatu")}</dt><dd><code>{certificate.directory}</code></dd>
+          </dl>
+          {owner && <>
+            <CertificateForm target={target} certificate={certificate} busy={work.busy} save={save}
+              key={certificate.directory}/>
+            <p className="api-note">{target === "hub"
+              ? local("Applies after restarting dc24h.eu.service.", "Zmiana zacznie działać po restarcie dc24h.eu.service.")
+              : local("Applies after reloading Apache.", "Zmiana zacznie działać po przeładowaniu Apache.")}</p>
+          </>}
+        </> : <p>{local("Managed TLS is unavailable for this listener.", "Ten punkt końcowy nie ma zarządzanego TLS.")}</p>}
+      </section>;
+    })}
+  </section>;
+}
 
 function TlsPanel({ csrf, owner }: { csrf: string; owner: boolean }) {
   const work = useOperation();
@@ -659,7 +779,10 @@ export function Operations({ csrf, role, overview }: { csrf: string; role: "owne
         {section === "bans" && <BansPanel csrf={csrf}/>}
         {section === "audit" && <AuditPanel csrf={csrf}/>}
         {section === "permissions" && <PermissionsPanel csrf={csrf}/>}
-        {section === "settings" && <TlsPanel csrf={csrf} owner={role === "owner"}/>}
+        {section === "settings" && <div className="view-stack">
+          <CertificateSettings csrf={csrf} owner={role === "owner"}/>
+          <TlsPanel csrf={csrf} owner={role === "owner"}/>
+        </div>}
       </div>
     </div>
   </div>;
