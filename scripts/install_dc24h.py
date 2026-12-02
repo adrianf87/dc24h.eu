@@ -359,11 +359,17 @@ def verify_tcp_listener(protocol, address, tcp_port):
     family = socket.AF_INET6 if ":" in address else socket.AF_INET
     try:
         with socket.socket(family, socket.SOCK_STREAM) as probe:
+            # Match the serving hub so closing TCP connections do not block a rebind.
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             if family == socket.AF_INET6:
                 probe.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
             probe.bind((address, int(tcp_port)))
-    except OSError:
-        raise InstallationError(f"{protocol} listener {listener_address(address, tcp_port)} is unavailable.") from None
+            probe.listen(1)
+    except OSError as error:
+        raise InstallationError(
+            f"{protocol} listener {listener_address(address, tcp_port)} is unavailable "
+            f"[errno {error.errno}]: {error.strerror}"
+        ) from error
 
 
 def verify_endpoints(web, hub, *, custom_certificates=()):
