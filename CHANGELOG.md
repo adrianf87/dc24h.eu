@@ -1,5 +1,10 @@
 # Changelog
 
+## dc24h.eu RC.1 Build 32
+
+- Match the hub's TCP listener options when checking ports during installation and upgrade. The installer can reuse a port with closed connections in `TIME_WAIT` and reports the OS error when a listener is unavailable.
+- The browser upgrade manifest accepts Builds 20–32 with native migration 12 and WebAdmin migration 7.
+
 ## dc24h.eu RC.1 Build 31
 
 - Add the Owner-only `!webadmin` hub command for editing the hub profile, hublist settings, certificate sources and TLS renewal. The command uses the same settings storage and host controls as WebAdmin.

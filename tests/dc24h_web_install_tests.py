@@ -1,5 +1,6 @@
 """Browser installer regressions using private temporary paths and no system services."""
 
+import errno
 import http.client
 import json
 import os
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -35,6 +37,59 @@ class UnixHttp(http.client.HTTPConnection):
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.settimeout(self.timeout)
         self.sock.connect(self.path)
+
+
+class ListenerProbeTests(unittest.TestCase):
+    loopbacks = ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1"))
+
+    @staticmethod
+    @contextmanager
+    def listener(family, address):
+        with socket.socket(family, socket.SOCK_STREAM) as listener:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if family == socket.AF_INET6:
+                listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            listener.bind((address, 0))
+            listener.listen(1)
+            yield listener
+
+    def test_listener_probe_allows_reuse_after_time_wait(self):
+        for family, address in self.loopbacks:
+            with self.subTest(address=address):
+                with self.listener(family, address) as listener:
+                    port = listener.getsockname()[1]
+                    with socket.create_connection((address, port), timeout=3) as client:
+                        server, _ = listener.accept()
+                        with server:
+                            server.settimeout(3)
+                            # The server sends the first FIN and enters TIME_WAIT.
+                            server.shutdown(socket.SHUT_WR)
+                            self.assertEqual(client.recv(1), b"")
+                            client.shutdown(socket.SHUT_WR)
+                            self.assertEqual(server.recv(1), b"")
+
+                with socket.socket(family, socket.SOCK_STREAM) as old_probe:
+                    with self.assertRaises(OSError) as caught:
+                        old_probe.bind((address, port))
+                    self.assertEqual(caught.exception.errno, errno.EADDRINUSE)
+                installer.verify_tcp_listener("ADCS", address, port)
+
+    def test_listener_probe_reports_occupied_ports_and_accepts_released_ports(self):
+        for family, address in self.loopbacks:
+            with self.subTest(address=address):
+                with self.listener(family, address) as active:
+                    port = active.getsockname()[1]
+                    with self.assertRaises(installer.InstallationError) as caught:
+                        installer.verify_tcp_listener("ADCS", address, port)
+                    message = str(caught.exception)
+                    self.assertIn(f"ADCS listener {installer.listener_address(address, port)} is unavailable", message)
+                    self.assertIn(f"[errno {errno.EADDRINUSE}]", message)
+                    self.assertIn(os.strerror(errno.EADDRINUSE), message)
+                installer.verify_tcp_listener("ADCS", address, port)
+
+    def test_ipv6_wildcard_probe_keeps_ipv4_separate(self):
+        with self.listener(socket.AF_INET, "127.0.0.1") as active:
+            installer.verify_tcp_listener("ADCS", "::", active.getsockname()[1])
 
 
 class WebInstallerTests(unittest.TestCase):
@@ -330,24 +385,24 @@ class WebInstallerTests(unittest.TestCase):
         with self.assertRaisesRegex(UpgradeError, "release"):
             form_settings(installer, self.web, old, self.releases, {**separate, "release": "/etc", "database_mode": "copy"})
 
-    def test_build31_upgrade_manifest_and_inventory_metadata(self):
+    def test_build32_upgrade_manifest_and_inventory_metadata(self):
         meta = installer.release_metadata(ROOT)
-        self.assertEqual(self.release.version, "0.9.20-rc.1+build.31")
+        self.assertEqual(self.release.version, "0.9.20-rc.1+build.32")
         self.assertEqual(meta["hub_version"], self.release.version)
         self.assertEqual(meta["webadmin_version"], self.release.version)
-        self.assertEqual(meta["db_schema_version"], "dc24h.eu RC.1 Build 31")
+        self.assertEqual(meta["db_schema_version"], "dc24h.eu RC.1 Build 32")
         self.assertEqual(meta["release_name"], meta["db_schema_version"])
         self.assertEqual((self.release.hub_migration, self.release.webadmin_migration), (12, 7))
-        expected = tuple(f"0.9.20-rc.1+build.{build}" for build in range(20, 32))
+        expected = tuple(f"0.9.20-rc.1+build.{build}" for build in range(20, 33))
         self.assertEqual(self.release.from_versions, expected)
         for version in expected:
             self.release.accepts({"version": version, "native": 12, "webadmin": 7})
-        for current in ({"version": "0.9.20-rc.1+build.32", "native": 12, "webadmin": 7},
+        for current in ({"version": "0.9.20-rc.1+build.33", "native": 12, "webadmin": 7},
                         {"version": expected[-2], "native": 13, "webadmin": 6},
                         {"version": expected[-2], "native": 12, "webadmin": 8}):
             with self.assertRaises(UpgradeError):
                 self.release.accepts(current)
-        legacy = json.loads((ROOT / "config/upgrades/0.9.20-rc.1+build.30.json").read_text())
+        legacy = json.loads((ROOT / "config/upgrades/0.9.20-rc.1+build.31.json").read_text())
         self.assertEqual(legacy["version"], expected[-2])
         self.assertNotIn(expected[-1], legacy["from"])
         self.assertEqual((legacy["hub_migration"], legacy["webadmin_migration"]), (12, 7))

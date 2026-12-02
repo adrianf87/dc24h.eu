@@ -1,4 +1,5 @@
 """ADCS integration using actual TLS sockets and disposable credentials."""
+import errno
 import pathlib
 import signal
 import socket
@@ -9,10 +10,16 @@ import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 
 from network_process_tests import BINARY, Hub, drain_until_eof
+from adc_login_process_tests import Peer
 from adc_process_tests import counters
 from tls_support import credentials, connect_tls, tls_endpoint, finish_tls, TLS_READY
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'scripts'))
+import install_dc24h as installer
+from dc24h_web_install import check_bindings
 
 
 class AdcsProcessTests(unittest.TestCase):
@@ -31,6 +38,42 @@ class AdcsProcessTests(unittest.TestCase):
 
     def connect_tls(self, hub, version=None):
         return connect_tls(self, hub, self.cert, version)
+
+    def test_browser_upgrade_can_rebind_after_stopping_live_adcs_sessions(self):
+        address = '127.0.0.1'
+
+        def start(port):
+            return Hub(self, '--listen', 'none', '--adcs-listen', f'{address}:{port}',
+                       '--tls-cert', self.cert, '--tls-key', self.key, ready_pattern=TLS_READY)
+
+        running = start(0)
+        port = self.tls_endpoint(running)[1]
+        first, second = [Peer(self, self.connect_tls(running)) for _ in range(2)]
+        first.login(b'UpgradeFirst', 48)
+        second.login(b'UpgradeSecond', 49)
+        self.assertTrue(first.line().startswith(b'BINF ' + second.sid + b' '))
+
+        web = installer.Endpoint('localhost', address, address, '443', self.cert, self.key)
+        hub = installer.HubEndpoint('localhost', address, address, str(port), self.cert, self.key, 'none')
+        with patch.object(installer, 'assigned_ipv4_addresses', return_value=[address]):
+            with self.assertRaises(installer.InstallationError):
+                check_bindings(installer, web, hub, 'https')
+            running.stop()
+            for client in (first, second):
+                # Complete the server-initiated TCP close directly. Reading
+                # through TLS could send an alert after the hub closed its fd.
+                client.peer.shutdown(socket.SHUT_WR)
+                self.assertEqual(client.peer.recv(1), b'')
+                client.peer.close()
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as old_probe:
+                with self.assertRaises(OSError) as caught:
+                    old_probe.bind((address, port))
+                self.assertEqual(caught.exception.errno, errno.EADDRINUSE)
+            check_bindings(installer, web, hub, 'https')
+
+        upgraded = start(port)
+        Peer(self, self.connect_tls(upgraded)).login(b'UpgradeReconnected', 50)
+        upgraded.stop()
 
     def test_tls12_or_later_and_adc_parser(self):
         hub = self.hub()
