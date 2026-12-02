@@ -246,6 +246,12 @@ TcpServer::TcpServer(logging::Logger& logger, Options options)
 
 TcpServer::~TcpServer() { ::close(wake_fd_); }
 
+std::optional<hublist::Statistics> TcpServer::hublist_statistics(
+    const std::shared_ptr<const hublist::Settings>& settings) const {
+    const std::lock_guard lock(hublist_mu_);
+    return sampled_hublist_ == settings ? std::optional(hublist_statistics_) : std::nullopt;
+}
+
 void TcpServer::request_stop() noexcept {
     stop_.store(true);
     const std::uint64_t value = 1;
@@ -407,6 +413,7 @@ void TcpServer::run() {
     login_limits.search = options_.search;
     login_limits.transfers = options_.transfers;
     login_limits.welcome_text = options_.chat.welcome_enabled ? std::optional<std::string>(options_.chat.welcome_message) : std::nullopt;
+    if (!options_.chat.motd.empty()) { login_limits.motd_text = options_.chat.motd; }
     login_limits.connections=options_.max_connections;
     login_limits.users=options_.users;
     login_limits.authentication=options_.authentication;
@@ -414,7 +421,12 @@ void TcpServer::run() {
     auto current_bans=std::atomic_load(&pending_bans_);
     login_limits.roles=options_.roles;login_limits.bans=current_bans;
     login_limits.moderation=options_.moderation;
+    auto active_profile = options_.current_hub_profile ? options_.current_hub_profile() : nullptr;
+    if (active_profile) { login_limits.hub_profile = *active_profile; }
+    auto active_hublist = options_.current_hublist ? options_.current_hublist() : nullptr;
+    login_limits.hublist = active_hublist;
     adc::LoginHub login(login_limits);
+    auto next_hublist_sample = Clock::time_point{};
     auto publish_users = [&]() noexcept {
         const auto value = login.sessions().statistics();
         online_users_.store(value.online());
@@ -564,6 +576,13 @@ void TcpServer::run() {
         listeners_ready_.store(true);
     }
     while (!stop_.load()) {
+        if (options_.current_hub_profile) {
+            auto profile = options_.current_hub_profile();
+            if (profile && profile != active_profile) {
+                login.update_hub_profile(*profile);
+                active_profile = std::move(profile);
+            }
+        }
         login.poll_moderation();
         std::shared_ptr<KickJob> job;
         {
@@ -644,6 +663,21 @@ void TcpServer::run() {
             system_failure("epoll_wait");
         }
         busy_from = Clock::now();
+        if (options_.current_hublist) {
+            auto settings = options_.current_hublist();
+            if (settings != active_hublist) {
+                active_hublist = std::move(settings);
+                login.update_hublist(active_hublist);
+                next_hublist_sample = {};
+            }
+            if (active_hublist && active_hublist->registers() && *busy_from >= next_hublist_sample) {
+                const auto snapshot = login.hublist_statistics(*busy_from);
+                const std::lock_guard lock(hublist_mu_);
+                hublist_statistics_ = snapshot;
+                sampled_hublist_ = active_hublist;
+                next_hublist_sample = *busy_from + std::chrono::seconds(1);
+            }
+        }
         std::vector<epoll_event> ready(events.begin(), events.begin() + count);
         for (const auto& pending : buffered) {
             if (std::none_of(ready.begin(), ready.begin() + count, [&](const auto& event) {

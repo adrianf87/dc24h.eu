@@ -23,7 +23,7 @@ const variable = [
 const installerFields = ["WEBADMIN_BIND_IPV4", "MARIADB_HUB_USERNAME", "MARIADB_HUB_PASSWORD",
   "MARIADB_HUB_UPDATE_PASSWORD", "INSTALLATION_ID",
   "HUB_OWNER_USERNAME", "HUB_OWNER_PASSWORD", "OWNER_ADC_CID", "MARIADB_EXISTING_USER",
-  "HUB_OWNER_SHARED", "KEEP_OWNERS", "SMTP_REPLACE"] as const;
+  "HUB_OWNER_SHARED", "KEEP_OWNERS", "SMTP_REPLACE", "HUB_HOME"] as const;
 type Key = keyof typeof fixed | typeof variable[number] | typeof installerFields[number];
 const keys = new Set<string>([...Object.keys(fixed), ...variable]);
 const installerKeys = new Set<string>([...keys, ...installerFields]);
@@ -88,6 +88,10 @@ export function loadBootstrap(path: string | undefined) {
   for (const [key, expected] of Object.entries(fixed))
     requireField(key as Key, values[key as Key] === expected);
   const externalDatabase = values.MARIADB_EXISTING_USER === "true";
+  if (values.HUB_HOME !== undefined &&
+      (!/^(?:\/[a-zA-Z0-9._-]{1,255}){2,}$/.test(values.HUB_HOME) || values.HUB_HOME.length > 448 ||
+       values.HUB_HOME.split("/").some(part => part === "." || part === "..")))
+    throw Error("Invalid bootstrap field HUB_HOME");
   const keepOwners = values.KEEP_OWNERS === "true";
   const replaceSmtp = values.SMTP_REPLACE === "true";
   if (values.SMTP_REPLACE !== undefined && (!externalDatabase || !keepOwners || !replaceSmtp))

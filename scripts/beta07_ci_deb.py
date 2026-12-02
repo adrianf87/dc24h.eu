@@ -77,7 +77,7 @@ def build(binary: Path, destination: Path, version: str, sha: str, *,
         f"Package: {package_name}\nVersion: {version}\nArchitecture: amd64\n"
         "Section: admin\nPriority: optional\n"
         "Maintainer: Isolated CI Fixture <ci@example.invalid>\n"
-        "Depends: libc6, libstdc++6\n"
+        "Depends: libc6, libstdc++6, libcurl4t64 | libcurl4\n"
         f"Conflicts: {opposite_name}\n"
         "Description: Ephemeral dc24h package-manager regression fixture\n" +
         (" Injected pre-unpack failure; never deploy or start.\n" if fail_preinst else

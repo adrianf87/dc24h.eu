@@ -51,7 +51,7 @@ jobs:
         run: |
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake python3 libutf8proc-dev libgcrypt20-dev \
-            libssl-dev libmariadb-dev
+            libssl-dev libcurl4-openssl-dev libmariadb-dev
 
       - name: Build traced C++20 translation units
         run: |

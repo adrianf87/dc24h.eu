@@ -2,6 +2,12 @@ import { parseAccount, parseAccounts, parseStaff } from "../src/lib/accounts.ts"
 import { parseAdmin } from "../src/lib/admin.ts";
 import { parseAudit } from "../src/lib/audit.ts";
 import { BAN_FILTERS, parseBanResult, parseBans } from "../src/lib/bans.ts";
+import { CERTIFICATE_TARGETS, isCertbotDirectory, parseCertificateSettings } from "../src/lib/certificates.ts";
+import { isHubName, isHubProfileField, parseHubName, parseHubProfile } from "../src/lib/hub-name.ts";
+import {
+  HUBLIST_INTERVAL_MAX, isHublistAddress, isHublistMetadata, isHublistPublished,
+  isHublistTargets, isHublistWebsite, parseHublistSettings,
+} from "../src/lib/hublist.ts";
 import { parseManagement } from "../src/lib/management.ts";
 import { ACCOUNT_ROLES } from "../src/lib/roles.ts";
 
@@ -11,6 +17,7 @@ const id: Validator = value => decimal(value) && value !== "0";
 const text = (bytes: number, min = 1): Validator => value =>
   value.length >= min && Buffer.byteLength(value) <= bytes && !/[\u0000-\u001f\u007f]/u.test(value);
 const proof = text(1024);
+const switchValue: Validator = value => value === "on" || value === "off";
 const password = text(1024, 15);
 const cursor = { after: decimal };
 const target = { proof, id, revision: id };
@@ -30,6 +37,21 @@ const accountResult = (value: unknown) => {
 
 const operations = {
   "management": { fields: {}, parse: parseManagement },
+  "hub.name.set": { fields: { name: isHubName, proof }, parse: parseHubName },
+  "hub.profile.set": { fields: { name: isHubName, description: isHubProfileField, topic: isHubProfileField, proof },
+    parse: parseHubProfile },
+  "hublist.status": { fields: {}, parse: parseHublistSettings },
+  "hublist.set": {
+    fields: { enabled: switchValue, ping_enabled: switchValue, register_on_startup: switchValue,
+      registration_interval: value => decimal(value) && Number(value) <= HUBLIST_INTERVAL_MAX,
+      address: isHublistAddress, website: isHublistWebsite, network: isHublistMetadata, owner: isHublistMetadata,
+      targets: isHublistTargets, published: isHublistPublished, proof },
+    parse: parseHublistSettings,
+  },
+  "certificates.status": { fields: {}, parse: parseCertificateSettings },
+  "certificates.set": { fields: { target: value => (CERTIFICATE_TARGETS as readonly string[]).includes(value),
+    mode: value => value === "custom" || value === "letsencrypt",
+    directory: value => value === "" || isCertbotDirectory(value), proof }, parse: parseCertificateSettings },
   "admin": { fields: {}, parse: parseAdmin },
   "accounts.list": { fields: cursor, parse: parseAccounts },
   "accounts.staff": { fields: cursor, parse: parseStaff },

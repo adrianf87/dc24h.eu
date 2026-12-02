@@ -498,6 +498,13 @@ export function databasePublicGateway({ db, backend, sendCode, now = Date.now, o
           if (error instanceof PublicUpstreamError) {
             if (error.status === 401) return reply(res, 401, { error: "unauthorized" }, [clear(sessionCookie)]);
             if (error.status === 429) return rateLimited();
+            if (input && ["hub.name.set", "hub.profile.set", "hublist.set", "certificates.set"].includes(input.operation) &&
+                error.status === 403 && error.code === "proof_refused")
+              return reply(res, 403, { error: "proof_refused" });
+            if (input?.operation === "certificates.set" && error.status === 400 && error.code === "invalid_certificate")
+              return reply(res, 400, { error: "invalid_certificate" });
+            if (input?.operation.startsWith("certificates.") && error.code === "certificates_unavailable")
+              return reply(res, 503, { error: "certificates_unavailable" });
             if ([400, 403, 404, 409].includes(error.status)) return reply(res, error.status, { error: "operation_refused" });
             if (hubRead === "ready" && error.status === 503) return reply(res, 503, { error: "not_ready_or_unavailable" });
           }

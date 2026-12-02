@@ -16,14 +16,14 @@ Otwórz wypisany adres tymczasowego kreatora Apache i wprowadź kod z terminala.
 
 - Przy nowej instalacji podaj host, port, nazwę pustej bazy, login i hasło konta SQL. Dane logowania WebAdmin obejmują adres e-mail i konto SMTP do wysyłania jednorazowych kodów.
 - Kreator WWW tworzy jedno wspólne konto Ownera dla huba i WebAdmina. Wybierz jeden login, jedno hasło i adres e-mail do kodów logowania. Klient przesyła PID i CID podczas logowania. Hub weryfikuje parę i hasło, a CID przechowuje w bieżącej sesji. Wybrany login i hasło działają przez ADCS od razu po uruchomieniu huba przez instalator. WebAdmin wymaga kodu z e-maila przy każdym logowaniu, również pierwszym. Tryb terminalowy i plik konfiguracyjny obsługują osobne konta Ownera.
-- Możesz zachować domeny, ustawić nową wspólną domenę albo podać oddzielne domeny WebAdmin i huba. Dla nowej domeny TLS możesz wskazać katalog jej certyfikatu. Jeśli hub nie ma odpowiedniego certyfikatu, instalator tworzy self-signed dla ADCS i podaje odcisk certyfikatu w adresie połączenia.
+- Możesz zachować domeny, ustawić nową wspólną domenę albo podać oddzielne domeny WebAdmin i huba. Wybierz źródło i katalog certyfikatu dla każdej usługi. Jeśli w trybie automatycznym hub nie ma odpowiedniego certyfikatu, instalator tworzy certyfikat self-signed dla ADCS i podaje jego odcisk w adresie połączenia.
 - Przy aktualizacji wybierz wydanie docelowe i sposób użycia bazy. Możesz zaktualizować obecną bazę, skopiować dane do pustej bazy albo użyć pustej bazy bez danych. W dwóch ostatnich trybach podaj również dane starej bazy do kopii zapasowej. Przy zachowaniu danych pozostają konta i konfiguracja poczty, także wcześniej utworzone osobne konta Ownera (nie są automatycznie scalane). Wariant z pustą bazą prosi o jedno nowe wspólne konto.
 
 Przed aktualizacją instalator sprawdza istniejący rekord i inwentarz oraz zapisuje kopię bazy i zarządzanych plików pod `/var/backups/dc24h/`. Aktualizacja obsługuje dedykowany schemat dc24h z tabelami InnoDB i dostarczonymi procedurami. Menu korzysta z manifestów wydania. Dodatkowe zaufane checkouty możesz przekazać przez `--release-source KATALOG`.
 
 Dla nowej wersji dołącz migracje do `database/migrations/` lub `database/stage4/` oraz zaktualizuj inwentarz w `scripts/stage4_install.py`, jeśli zmienia się lista instalowanych plików. Wygeneruj manifest poleceniem `python3 scripts/dc24h_web_upgrade.py --from-version WERSJA`. Parametr `--from-version` można powtórzyć dla każdej obsługiwanej wersji źródłowej.
 
-## Instalacja huba ADC/ADCS i WebAdmin (RC.1 Build 28)
+## Instalacja huba ADC/ADCS i WebAdmin (RC.1 Build 29)
 
 Instalator przygotowuje instalację testową na świeżym Debianie lub Ubuntu z systemd. Wymaga uprawnień root, sprawdzonego checkoutu, Node.js 24 LTS z npm (domyślnie /opt/node24-release), certyfikatów TLS z kluczami, dostępu do MariaDB i działającego konta SMTP. Dla istniejącej instalacji stosuj [procedurę migracji i wycofania](REBRAND_MIGRATION.md).
 
@@ -57,12 +57,46 @@ Domyślnie HTTPS oraz oba protokoły huba korzystają z interfejsu WAN IPv4. War
 
 Jeśli pominiesz `HUB_ADC_PORT`, instalator wybierze pierwszy z portów `1511`, `1512` i `1513` spoza ustawionych portów HTTPS i ADCS. Ustaw `HUB_ADC_PORT=none`, aby udostępnić wyłącznie ADCS. Przy wznowieniu lub aktualizacji instalacji ze starszym rekordem instalator może dodać port ADC i adres IPv6 do zapisanych ustawień.
 
+### Profil i katalog domowy huba
+
+Nazwę widoczną dla użytkowników ADC i ADCS podaj w kreatorze WWW, w terminalu lub w pliku konfiguracji jako `HUB_NAME=Polska`. Nazwa może mieć do 64 bajtów UTF-8. Przy pustej nazwie instalator używa domeny huba. Domyślną ścieżkę wyprowadza z nazwy. Dla `Polska` będzie to `/var/lib/dc24h.eu/polska`, a dla `Polska Północ` — `/var/lib/dc24h.eu/polska-polnoc`. Własną ścieżkę podaj w instalatorze lub przez `HUB_HOME=/srv/dc24h/moj-hub`. Użyj bezwzględnej ścieżki bez spacji. Istniejące katalogi w tej ścieżce muszą należeć do roota i być dostępne dla obu usług.
+
+Aby zmienić nazwę, opis lub temat w WebAdminie, wybierz **Hub na żywo**, kliknij **Odśwież** i zapisz profil z aktualnym hasłem. Klienci ADC i ADCS otrzymują nazwę i opis w informacji o hubie, a temat jako wiadomość huba. Instalacja nadal używa dotychczasowego katalogu domowego.
+
+Instalator zapisuje profil w `hub/state/hub-profile.ini`. Przy ręcznej edycji zatrzymaj usługę i zachowaj kolejność wierszy `name=`, `description=` i `topic=`. Opis i temat mogą mieć po 256 bajtów UTF-8 w jednym wierszu. Pusta wartość czyści pole. W samodzielnej konfiguracji ustaw `name`, `description` i `topic` bezpośrednio w sekcji `[hub]` pliku `dc24h.ini`.
+
+| Ścieżka względem katalogu domowego huba | Zawartość |
+| --- | --- |
+| `hub/dc24h.ini` | Konfiguracja ADC i ADCS |
+| `hub/motd` | Opcjonalna publiczna wiadomość wyświetlana klientom po powitaniu |
+| `hub/state/` | Publiczny profil huba, hasło bazy, token API i klucz ADC |
+| `ssl/hub/`, `ssl/webadmin/` | Osobne ustawienia certyfikatów ADCS i WebAdmin HTTPS |
+| `webadmin/private/`, `webadmin/auth/`, `webadmin/mail/` | Konfiguracja WebAdmina, usługi kont i SMTP |
+
+Edytuj `hub/motd` jako root i zrestartuj `dc24h.eu.service`, aby wczytać plik. Użyj tekstu UTF-8/NFC do 4096 bajtów. Jeśli chcesz wyświetlić nagłówek `MOTD:`, wpisz go w pliku. Hub zachowuje wcięcia, puste wiersze i końcowy znak nowego wiersza. Żeby ukryć komunikat, opróżnij plik lub go usuń. Podczas aktualizacji instalator korzysta z zapisanych ścieżek, także dla instalacji sprzed Build 29. Kopiuje dotychczasowe `hub/motd.txt`, jeśli brakuje `hub/motd`.
+
+### Certyfikaty TLS
+
+W kreatorze WWW można wybrać źródło i katalog certyfikatu osobno dla huba ADCS i WebAdmina HTTPS. Po instalacji wybierz **Ustawienia → Ustawienia certyfikatów**, aby zobaczyć domenę, źródło i wybrany katalog każdej usługi. Owner może zapisać inny wybór po podaniu aktualnego hasła.
+
+Dla własnego certyfikatu umieść jako root pliki `fullchain.pem` i `privkey.pem` w `ssl/hub/staged/` lub `ssl/webadmin/staged/`. Nadaj kluczowi uprawnienia `0600`. Dla Let's Encrypt podaj katalog Certbota `/etc/letsencrypt/live/<nazwa-certyfikatu>`, na przykład `/etc/letsencrypt/live/panel.example.org-0001`. Hub i Apache czytają certyfikaty ze swoich katalogów `current/`. Pliki Let's Encrypt pozostają w katalogach Certbota.
+
+Po zapisaniu wyboru lub odnowieniu go przez Certbota zrestartuj `dc24h.eu.service` dla ADCS lub przeładuj `apache2` dla WebAdmina HTTPS. W pliku konfiguracji instalatora możesz podać odrębne `HUB_TLS_FULLCHAIN` i `HUB_TLS_PRIVATE_KEY` także przy wspólnej domenie.
+
+### Katalogi hubów
+
+W WebAdminie otwórz **Ustawienia → Katalogi hubów**. Owner może zapisać ustawienia z aktualnym hasłem. Włącz obsługę katalogów, podaj publiczny adres huba i wpisz do czterech adresów rejestracji. Port każdego katalogu podaj w jego adresie. Domyślny interwał wynosi 21600 sekund. Wartość `0` wyłącza automatyczną rejestrację. Odpowiedzi ADC PING mają osobny przełącznik.
+
+Zgłoszenia pod adresy `adc://` i `adcs://` uzgadniają ADPING i wysyłają `HINF`. Dla `http://` i `https://` hub wysyła `IINF` w żądaniu POST. Użyj publicznego adresu rejestracji dostawcy. Jeśli pominięto ścieżkę HTTP, domyślna to `/register`. Domyślne porty to 1511 dla ADC i ADCS, 80 dla HTTP i 443 dla HTTPS. Połączenia ADCS i HTTPS weryfikują certyfikat serwera. WebAdmin pokazuje wynik ostatniej próby dla każdego adresu. [Specyfikacja ADC PING](https://adc.sourceforge.io/ADC-EXT.html#_ping_pinger_extension), [Format rejestracji HTTP w dokumentacji uhub](https://www.uhub.org/doc/config.html)
+
+Instalator zapisuje ustawienia w `hub/state/hublist.ini` i ustawia publiczny adres ADCS wybrany podczas instalacji. W konfiguracji samodzielnej użyj sekcji `[hublist]`, `[hublist.identity]` i `[hublist.publish]` z przykładowego INI. Nazwa i opis pochodzą z profilu huba, liczby użytkowników i udziałów z aktywnych sesji, a limit użytkowników z obowiązującej konfiguracji. Pola limitów udziałów, slotów i podłączonych hubów są pomijane, gdy hub nie egzekwuje takiego limitu. Dostępność, ocenę i geolokalizację ustala katalog.
+
 ### Dwa niezależne konta Owner
 
 - WebAdmin Owner: WEBADMIN_OWNER_LOGIN, WEBADMIN_OWNER_EMAIL (domyślnie admin@dc24h.eu, zapisywany małymi literami), WEBADMIN_OWNER_PASSWORD. Konto aktywuje się po pierwszym logowaniu z kodem e-mail; nie może zostać zarejestrowane do logowania ADC.
 - Hub Owner: HUB_OWNER_LOGIN, HUB_OWNER_PASSWORD i opcjonalne HUB_OWNER_CID (39 znaków, końcówka A/I/Q/Y). Login musi różnić się od WebAdmin Owner także bez uwzględniania wielkości liter. Konto huba jest aktywne bez skrzynki WebAdmin i nie może logować się do WebAdmin. Pusty CID oznacza późniejszą rejestrację przez dc24h-owner --hub-enroll-owner. Instalator włącza uwierzytelnianie huba dla siedmiu ról: guest, registered, VIP, moderator, operator, administrator, owner.
 - Hasła ustaw jawnie: oba Owner — minimum 15 znaków, MARIADB_HUB_PASSWORD — minimum 20, istniejące SMTP_PASSWORD — minimum 12. Te cztery hasła muszą być różne, jednowierszowe, z co najmniej ośmioma różnymi znakami, bez otaczających spacji i wartości zastępczych. Nie ma automatycznego generowania haseł tych kont: pusta wartość lub auto nie są akceptowane jako nowe hasło Owner/Hub SQL.
-- Opcjonalne podsumowanie root:root 0600 zawiera jawne hasła obu Owner i SQL huba; nie zawiera hasła administratora MariaDB ani SMTP. Traktuj je jak sekret. Klucz ADC /var/lib/dc24h-stage3/adc.key i kopię SQL przechowuj osobno. Po zmianie hasła Hub Owner odtwórz poświadczenie ADC i zrestartuj hub, ponieważ uwierzytelnianie korzysta z migawki startowej.
+- Opcjonalne podsumowanie root:root 0600 zawiera jawne hasła obu Owner i SQL huba; nie zawiera hasła administratora MariaDB ani SMTP. Traktuj je jak sekret. Klucz ADC `hub/state/adc.key` i kopię SQL przechowuj osobno. Po zmianie hasła Hub Owner odtwórz poświadczenie ADC i zrestartuj hub, ponieważ uwierzytelnianie korzysta z migawki startowej.
 
 ### Wznowienie i reset
 
@@ -89,7 +123,7 @@ Użyj wypisanego adresu `adc://` dla gości, `adcs://` dla połączeń TLS i kon
 
 ## Budowanie do lokalnych testów
 
-Zbuduj 0.9.20-rc.1+build.28 do lokalnych testów i uruchom hub na adresie loopback. Przy aktualizacji z Twilight lub zastanej instalacji systemd skorzystaj z [instrukcji migracji i wycofania](REBRAND_MIGRATION.md).
+Zbuduj 0.9.20-rc.1+build.29 do lokalnych testów i uruchom hub na adresie loopback. Przy aktualizacji z Twilight lub zastanej instalacji systemd skorzystaj z [instrukcji migracji i wycofania](REBRAND_MIGRATION.md).
 
 **alpha-0.8.5 Ban Core:** [Trwałe blokady wejścia kont/CID/IP](BAN_CORE.md) dodają jawny schemat v8, dodawanie/cofanie z hasłem, egzekwowanie ze startu i wygaśnięcie. Admin Core ma dziesięć poleceń; users.ban/blocks.manage działają. Zastępuje wcześniejsze opisy v7/planowanych banów.
 
@@ -113,7 +147,7 @@ Systemy docelowe: Debian 12/13 oraz Ubuntu 22.04/24.04/26.04 LTS. Zakres rzeczyw
 
 ```sh
 sudo apt-get update
-sudo apt-get install build-essential cmake git python3 libutf8proc-dev libgcrypt20-dev libssl-dev openssl ncdc libmariadb-dev
+sudo apt-get install build-essential cmake git python3 libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev openssl ncdc libmariadb-dev
 git clone --branch main https://github.com/adrianf87/dc24h.eu.git
 cd dc24h.eu
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release

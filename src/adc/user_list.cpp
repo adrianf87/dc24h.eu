@@ -9,8 +9,16 @@ bool verified(const ClientInfo& info) noexcept {
     return identity && cid && TigerCid::parse(*cid) == identity->cid() && info.field("NI");
 }
 }
+Message hub_information(const hub::Profile& profile) {
+    Message info{MessageType::info, "INF", Command::inf, {}, {}, {}, {}, {}};
+    info.parameters.reserve(3);
+    info.parameters.emplace_back("CT32");
+    info.parameters.emplace_back("NI").append(profile.name);
+    info.parameters.emplace_back("DE").append(profile.description);
+    return info;
+}
 UserListResult UserList::prepare(users::SessionId joining, const ClientSession& client,
-        const InfoLookup& lookup, std::size_t budget) const {
+        const InfoLookup& lookup, std::size_t budget, const hub::Profile& profile, bool include_hub_info) const {
     const auto* model = sessions_.find(joining);
     if (!model || model->phase() != users::Phase::negotiating || client.state() != ConnectionState::normal) {
         return UserListError::invalid_state;
@@ -23,6 +31,9 @@ UserListResult UserList::prepare(users::SessionId joining, const ClientSession& 
         sessions_.by_nickname(*client.info()->field("NI"))) { return UserListError::invalid_identity; }
     std::vector<PreparedWelcomeFrame> frames;
     std::size_t bytes = 0;
+    // Include the recipient, who will be ready when these messages reach it.
+    std::size_t online_users = 1;
+    long double shared_bytes = static_cast<long double>(client.info()->integer("SS").value_or(0));
     const auto append = [&](Message message) {
         auto encoded = serialize(message);
         auto* wire = std::get_if<std::string>(&encoded);
@@ -34,12 +45,7 @@ UserListResult UserList::prepare(users::SessionId joining, const ClientSession& 
     // Construct each parameter in an owned vector. A temporary initializer_list
     // of heap-backed strings can leak during injected allocation failure on
     // GCC 11 (Ubuntu 22.04), before the aggregate Message is fully created.
-    Message welcome{MessageType::info, "INF", Command::inf, {}, {}, {}, {}, {}};
-    welcome.parameters.reserve(3);
-    welcome.parameters.emplace_back("CT32");
-    welcome.parameters.emplace_back("NIdc24h.eu");
-    welcome.parameters.emplace_back("DEDirect Connect hub");
-    if (!append(std::move(welcome))) { return UserListError::output_limit; }
+    if (include_hub_info && !append(hub_information(profile))) { return UserListError::output_limit; }
     std::uint64_t after = 0;
     for (;;) {
         const auto page = sessions_.public_users(after, users::SessionManager::max_page_size);
@@ -52,11 +58,15 @@ UserListResult UserList::prepare(users::SessionId joining, const ClientSession& 
                 info->field("NI") != existing->identity()->nickname()) { return UserListError::inconsistent_source; }
             const auto sid = Sid::parse(existing->identity()->sid());
             if (!sid || sid->value() == 0) { return UserListError::inconsistent_source; }
+            if (existing->ready()) {
+                ++online_users;
+                shared_bytes += static_cast<long double>(info->integer("SS").value_or(0));
+            }
             if (!append(info->public_message(*sid))) { return UserListError::output_limit; }
         }
         after = page.back().value();
     }
     if (!append(client.info()->public_message(*own_sid))) { return UserListError::output_limit; }
-    return InitialUserList(std::move(frames), bytes);
+    return InitialUserList(std::move(frames), bytes, online_users, shared_bytes);
 }
 } // namespace dc24h::adc

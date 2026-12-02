@@ -660,6 +660,7 @@ export const us = {
   hubDetails: "Hub details",
   hubDetailsSub: "A snapshot of the essentials",
   project: "Project",
+  hubDisplayName: "Hub name",
   serverVersion: "Server version",
   coreState: "Core state",
   uptime: "Uptime",

@@ -21,6 +21,7 @@ struct Settings {
     Policy policy{};
     bool welcome_enabled{true};
     std::string welcome_message{default_welcome_message};
+    std::string motd;
 };
 // Startup-only checked values; invalid configuration throws before listeners.
 void validate_policy(const Policy& policy);

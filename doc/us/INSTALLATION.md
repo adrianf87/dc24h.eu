@@ -16,7 +16,8 @@ Open the printed Apache URL and enter the setup code from the terminal. The temp
 
 - For a new installation, enter the database host, port, name, username and password. WebAdmin requires an email address and SMTP settings for its sign-in codes.
 - The browser installer creates one shared Owner account for the hub and WebAdmin. Choose one username, one password and an email address for login codes. The client supplies PID and CID at login. The hub verifies the pair and password, and keeps the CID in the live session. You can use the chosen username and password over ADCS as soon as the installer starts the hub. WebAdmin requires an email code for each login, including the first one. Terminal and configuration-file modes support separate Owner accounts.
-- Keep the domains, set one domain for both services or enter separate domains. Supply a certificate directory for a new TLS domain as needed. When no suitable hub certificate is available, the installer creates a self-signed ADCS certificate and prints the connection URL with its pin.
+- Keep the domains, set one domain for both services or enter separate domains. Choose the certificate source and directory independently for ADCS and WebAdmin HTTPS. In automatic mode, when no suitable hub certificate is available, the installer creates a self-signed ADCS certificate and prints the connection URL with its pin.
+- For a new installation, enter the name that ADC and ADCS clients should display. Leave the home field blank to derive the directory from that name or enter an absolute path.
 - For an upgrade, choose a target release and whether to upgrade the current database, copy data to a different empty database, or use an empty database without old data. Enter the old database details for the backup when using a different database. Data-preserving upgrades retain accounts and mail settings, including previously separate Owner accounts (no automatic merging). An empty deployment prompts for one new shared Owner account.
 
 Upgrades check the existing installation record and inventory, then save the old database and managed files under `/var/backups/dc24h/`. The browser upgrade supports the dedicated dc24h InnoDB schema with shipped procedures. To offer another trusted checkout with a release manifest, pass `--release-source DIRECTORY`.
@@ -53,8 +54,40 @@ Copy the [configuration template](../../config/install-dc24h.conf.example) only 
 - When resuming or upgrading an installation with an older record, the installer can add the selected ADC port and IPv6 address alongside the existing endpoints.
 - Supply the MariaDB connection parameters: host (`127.0.0.1` for local or a hostname/IPv4 for an existing server), TCP port (`3306` by default), Unix socket (`/run/mysqld/mysqld.sock` for local socket auth, or `none` to use TCP `host:port`), database name and dedicated hub login (up to 27 lowercase letters, digits, and underscores, beginning with a letter; may be a new or already pre-created database/account), plus the MariaDB administrator login and password (press Enter for local root socket authentication). The hub, WebAdmin and the WebAdmin account service use distinct SQL accounts in the same database.
 - If the selected database already exists and contains tables or routines from another installation, the installer can (after interactive confirmation or explicit MARIADB_RESET_EXISTING=true in config mode) create a root-only SQL backup under `/var/backups/dc24h/` via `mariadb-dump`, optionally export (MARIADB_IMPORT_EXISTING_USERS=true) existing non-owner `dc24h` users (accounts, password verifiers, verified emails, hub identities and bans), completely wipe all old tables/views/routines/events from that database, recreate the fresh schema, and import the exported users into the new tables (skipping conflicts with the newly created WebAdmin Owner and Hub Owner; imported hub identities must re-enroll ADC passwords under the new hub key).
-- During installation, the installer records the installed software release (`dc24h.eu RC.1 Build 28`), hub and WebAdmin versions, the versioned database schema label (`dc24h_schema_versions`), and every file copied or generated on the host (`dc24h_installed_files` linked to `dc24h_installed_releases`, with SHA-256 digests for non-secret files and redacted hashes for secrets) in MariaDB so future upgrades can inspect installed versions, schema history and file locations.
-- Choose a separate **WebAdmin Owner** login and password (minimum 15 characters) together with the email address that should receive WebAdmin enrollment and login codes, and choose a separate **Hub Owner** login and password (minimum 15 characters, distinct from WebAdmin Owner) for the first hub account. Optionally enter the 39-character ADC CID (ending in `A`, `I`, `Q`, or `Y`) of your client so that the installer binds the Hub Owner nickname to it, seals the Hub Owner password with a dedicated hub-owned key (`/var/lib/dc24h-stage3/adc.key`) and enables hub account authentication with every role (guest, registered, VIP, moderator, operator, administrator, owner). Press Enter to enroll the CID later. The installer stores the WebAdmin Owner email in lowercase and offers `admin@dc24h.eu` as the default. Use an authenticated SMTP account authorized to send as `admin@dc24h.eu`. The installer uses hidden password prompts, requires distinct WebAdmin Owner, Hub Owner, hub database and SMTP passwords, and asks for confirmation before installing approved missing packages and building with the detected or selected number of logical CPUs.
+- During installation, the installer records the installed software release (`dc24h.eu RC.1 Build 29`), hub and WebAdmin versions, the versioned database schema label (`dc24h_schema_versions`), and every file copied or generated on the host (`dc24h_installed_files` linked to `dc24h_installed_releases`, with SHA-256 digests for non-secret files and redacted hashes for secrets) in MariaDB so future upgrades can inspect installed versions, schema history and file locations.
+- Choose a separate **WebAdmin Owner** login and password (minimum 15 characters) together with the email address that should receive WebAdmin enrollment and login codes, and choose a separate **Hub Owner** login and password (minimum 15 characters, distinct from WebAdmin Owner) for the first hub account. Optionally enter the 39-character ADC CID (ending in `A`, `I`, `Q`, or `Y`) of your client so that the installer binds the Hub Owner nickname to it, seals the Hub Owner password with a dedicated hub-owned key (`hub/state/adc.key`) and enables hub account authentication with every role (guest, registered, VIP, moderator, operator, administrator, owner). Press Enter to enroll the CID later. The installer stores the WebAdmin Owner email in lowercase and offers `admin@dc24h.eu` as the default. Use an authenticated SMTP account authorized to send as `admin@dc24h.eu`. The installer uses hidden password prompts, requires distinct WebAdmin Owner, Hub Owner, hub database and SMTP passwords, and asks for confirmation before installing approved missing packages and building with the detected or selected number of logical CPUs.
+
+### Public hub profile and home directory
+
+Set the public name in the installer or use `HUB_NAME=Polska` in the configuration file. Use up to 64 UTF-8 bytes. The installer uses the domain if you leave the name blank. It derives the default directory from the public name, so `Polska` uses `/var/lib/dc24h.eu/polska` and `Europe North` uses `/var/lib/dc24h.eu/europe-north`. You can choose a different location or set `HUB_HOME=/srv/dc24h/my-hub`. Use an absolute path without spaces. Existing directories in the path must be real, root-owned, and searchable by both services.
+
+To change the public name, description or topic in WebAdmin, open **Live hub**, click **Refresh**, and save the hub profile with your current password. ADC and ADCS clients receive the name and description in hub information and the topic as a hub message. The installation continues to use its original home.
+
+The installer stores these settings in `hub/state/hub-profile.ini`. To edit the file directly while the service is stopped, retain the lines `name=`, `description=` and `topic=` in that order. Each description and topic can contain up to 256 UTF-8 bytes on one line. An empty value clears that field. Standalone configurations can set `name`, `description` and `topic` directly in the `[hub]` section of `dc24h.ini`.
+
+| Path relative to the hub home | Contents |
+| --- | --- |
+| `hub/dc24h.ini` | ADC and ADCS configuration |
+| `hub/motd` | Optional public message shown to clients after the welcome |
+| `hub/state/` | Public hub profile, hub database credential, API token and ADC key |
+| `ssl/hub/`, `ssl/webadmin/` | Separate certificate settings for ADCS and WebAdmin HTTPS |
+| `webadmin/private/`, `webadmin/auth/`, `webadmin/mail/` | WebAdmin runtime configuration, account service configuration and SMTP settings |
+
+Edit `hub/motd` as root and restart `dc24h.eu.service` to load it. Use UTF-8/NFC text up to 4096 bytes. Include any heading in the file. The hub preserves indentation, blank lines and the final line break. Remove or empty the file to hide the MOTD. Upgrades use the installation's recorded paths, including layouts from before Build 29. The installer copies an existing `hub/motd.txt` into `hub/motd` if needed.
+
+### TLS certificates
+
+Open **Settings → Certificate settings** to see each domain, selected source and directory. The Owner can change each source with the current password. For a custom certificate, place `fullchain.pem` and `privkey.pem` in `ssl/hub/staged/` or `ssl/webadmin/staged/` as root. Set the private key to mode `0600`. For Let's Encrypt, use the Certbot directory `/etc/letsencrypt/live/<lineage>`, for example `/etc/letsencrypt/live/panel.example.org-0001`. The hub and Apache read their respective `current/` directories. The selected Certbot files stay in the Certbot tree.
+
+After saving a selection or renewing it with Certbot, restart `dc24h.eu.service` for ADCS and reload `apache2` for WebAdmin HTTPS as applicable. In terminal config mode the `HUB_TLS_FULLCHAIN` and `HUB_TLS_PRIVATE_KEY` settings can select a separate certificate even if both services use the same domain.
+
+### Hub directories
+
+Open **Settings → Hub directories** in WebAdmin. The Owner can enable the feature, set the public hub address and enter up to four registration URLs. Each URL can include its own port. The default interval is 21600 seconds. Set it to `0` to disable automatic registration. ADC PING replies have their own switch.
+
+An `adc://` or `adcs://` target negotiates ADPING and receives `HINF`. An `http://` or `https://` target receives `IINF` in a POST request. Use the provider's public registration URL. The default HTTP path is `/register`. The default ports are 1511 for ADC and ADCS, 80 for HTTP and 443 for HTTPS. ADCS and HTTPS registration verify the server certificate. WebAdmin shows the last outcome for each target. [ADC PING specification](https://adc.sourceforge.io/ADC-EXT.html#_ping_pinger_extension), [uhub HTTP registration format](https://www.uhub.org/doc/config.html)
+
+The installer stores these settings in `hub/state/hublist.ini` and sets the public ADCS address chosen during installation. Standalone setups can use the `[hublist]`, `[hublist.identity]` and `[hublist.publish]` sections in the example INI. Name and description come from the hub profile. User counts and shared totals come from online sessions. Advertised capacity uses the effective configuration. Share, slot and hub-count limits are omitted when the hub has no corresponding limit. Availability, ratings and geolocation come from the directory.
 
 ### Resume or reset an interrupted installation
 
@@ -68,7 +101,7 @@ matched private state and database backup. The record contains installation secr
 **Destructive reset, not an upgrade or rollback:** only for an aborted inactive installation, after verified backups of SQL and private state, use --reset-install or RESET_EXISTING_INSTALL=true. The installer refuses an enabled Stage IV Apache site, active checked units or unit drop-ins. Reset removes configuration, service state (including hub/WebAdmin private state), program files, units and the installation record; it is not just deletion of a JSON file. SQL reset is separate: MARIADB_RESET_EXISTING=false is the default and prevents clearing a foreign nonempty database in config mode. Either reset option can cause bootstrap to rotate an existing hub SQL password. Never use reset on a live installation or shared database.
 Both existing Owner accounts keep their established passwords on retry; re-enter the Hub Owner password so the hub credential can be proven if not yet enrolled. Hub account changes are startup snapshots, so restart the hub after enrolling or changing Hub Owner credentials (a password change removes the hub credential; re-enroll it with `dc24h-owner --hub-enroll-owner`).
 
-The Hub Owner account is active immediately on the hub (it has no WebAdmin mailbox and cannot sign in to WebAdmin), while the WebAdmin Owner account activates after the first email-code login in WebAdmin (and cannot be enrolled for hub ADC login). The Hub Owner credential is stored reversibly (AES-256-GCM, external key) so ADC GPA/PAS can verify it. Protect `/var/lib/dc24h-stage3/adc.key` and the database backup separately.
+The Hub Owner account is active immediately on the hub (it has no WebAdmin mailbox and cannot sign in to WebAdmin), while the WebAdmin Owner account activates after the first email-code login in WebAdmin (and cannot be enrolled for hub ADC login). The Hub Owner credential is stored reversibly (AES-256-GCM, external key) so ADC GPA/PAS can verify it. Protect `hub/state/adc.key` and the database backup separately.
 
 After preparation, check DNS, port ownership, TLS and SMTP delivery. The
 [Stage IV operations guide](STAGE_IV_DEDICATED_SERVICE.md#start-smtp-qualification-and-https)
@@ -89,7 +122,7 @@ through the host's deployment procedures.
 
 ## Build for local evaluation
 
-Build 0.9.20-rc.1+build.28 for local evaluation and start it on a loopback listener.
+Build 0.9.20-rc.1+build.29 for local evaluation and start it on a loopback listener.
 
 **alpha-0.8.5 Ban Core:** [Persistent account/CID/IP admission blocks](BAN_CORE.md) add explicit schema v8, proven create/revoke, startup enforcement and expiry. Admin Core now has ten maintenance actions; users.ban/blocks.manage are implemented. This supersedes earlier schema-v7/ban-pending statements.
 
@@ -113,7 +146,7 @@ Targets: Debian 12/13 and Ubuntu 22.04/24.04/26.04 LTS. Only the locally tested 
 
 ```sh
 sudo apt-get update
-sudo apt-get install build-essential cmake git python3 libutf8proc-dev libgcrypt20-dev libssl-dev openssl ncdc libmariadb-dev
+sudo apt-get install build-essential cmake git python3 libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev openssl ncdc libmariadb-dev
 git clone --branch main https://github.com/adrianf87/dc24h.eu.git
 cd dc24h.eu
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release

@@ -79,27 +79,40 @@ def prepare_programs():
     private_runtime(RUNTIME / "dc24h-stage4-auth", hub.pw_uid, hub.pw_gid, 0o700)
     private_runtime(RUNTIME / "dc24h-stage4-bridge", hub.pw_uid, web.pw_gid, 0o750)
     private_runtime(web_runtime, web.pw_uid, web.pw_gid, 0o700, ("stage4-runtime.json",))
-    hub_env = {**BASE_ENV, "HOME": hub.pw_dir}
+    home = os.environ.get("DC24H_HUB_HOME")
+    data_env = {**BASE_ENV, "DC24H_HUB_HOME": home} if home else BASE_ENV
+    hub_directory = Path(home) / "hub" if home else Path("/etc/dc24h-stage3")
+    auth_directory = Path(home) / "webadmin/auth" if home else Path("/var/lib/dc24h-stage4-auth")
+    hub_env = {**BASE_ENV, "HOME": home or hub.pw_dir}
     hub_env.update({name: os.environ[name] for name in (
         "DC24H_TLS_RELOAD_HOSTNAME", "DC24H_STAGE4_PRIVATE_AUTH_ACK") if name in os.environ})
-    web_env = {**BASE_ENV, "HOME": web.pw_dir, "CREDENTIALS_DIRECTORY": str(web_runtime),
+    web_env = {**data_env, "HOME": str(Path(home) / "webadmin") if home else web.pw_dir,
+               "CREDENTIALS_DIRECTORY": str(web_runtime),
                "DC24H_STAGE4_BRIDGE_SOCKET": str(RUNTIME / "dc24h-stage4-bridge/bridge.sock"),
                "DC24H_STAGE4_REQUIRE_HUB": "1",
                "DC24H_STAGE4_ORIGIN": os.environ["DC24H_STAGE4_ORIGIN"],
                "DC24H_STAGE4_STARTUP_ACK": os.environ["DC24H_STAGE4_STARTUP_ACK"]}
-    return (
+    programs = (
         Program("hub", unprivileged(hub.pw_uid, hub.pw_gid, [str(INSTALL / "bin/dc24h"), "--config",
-            "/etc/dc24h-stage3/dc24h.ini"], os.environ.get("DC24H_HUB_BIND_LOW_PORT") == "yes"),
-            INSTALL, hub_env),
+            str(hub_directory / "dc24h.ini")], os.environ.get("DC24H_HUB_BIND_LOW_PORT") == "yes"),
+            hub_directory if home else INSTALL, hub_env),
         Program("account-admin", unprivileged(hub.pw_uid, hub.pw_gid,
-            [str(INSTALL / "bin/dc24h-account-admin"), "--config", "/var/lib/dc24h-stage4-auth/auth.ini",
+            [str(INSTALL / "bin/dc24h-account-admin"), "--config", str(auth_directory / "auth.ini"),
              "--stage4-serving"]), INSTALL, BASE_ENV),
         Program("bridge", unprivileged(hub.pw_uid, web.pw_gid,
-            ["/usr/bin/python3", "-I", str(INSTALL / "scripts/stage4_webadmin_bridge.py")]), INSTALL, BASE_ENV),
+            ["/usr/bin/python3", "-I", str(INSTALL / "scripts/stage4_webadmin_bridge.py")]), INSTALL, data_env),
         Program("WebAdmin", ["/usr/bin/prlimit", "--nofile=4096:4096", "--nproc=96:96", "--",
             *unprivileged(web.pw_uid, web.pw_gid, [str(INSTALL / "node24/bin/node"),
                           str(INSTALL / "webadmin/dist/public-main.mjs")])], INSTALL / "webadmin", web_env),
     )
+    if os.environ.get("DC24H_MANAGED_CERTIFICATES") != "yes":
+        return programs
+    if not home:
+        raise RuntimeError("Managed certificates require a hub home")
+    private_runtime(AUTH_PID.parent, 0, hub.pw_gid, 0o710)
+    certificates = Program("certificates", ["/usr/bin/python3", "-I", str(INSTALL / "scripts/dc24h_certificates.py"),
+                           str(Path(home) / "ssl"), str(hub.pw_uid), str(hub.pw_gid)], INSTALL, BASE_ENV)
+    return (*programs[:-1], certificates, programs[-1])
 
 
 def notify(message):

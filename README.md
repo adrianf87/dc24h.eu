@@ -2,7 +2,7 @@
 
 Direct Connect hub for the ADC and ADCS network protocols. ADCS runs ADC over TLS.
 
-**Current code version: 0.9.20-rc.1+build.28 (dc24h.eu RC.1 Build 28).** This is a test release label, not a production approval. The project traces back to the [High Starter v0.9.20-rc.1 pre-release](https://github.com/adrianf87/dc24h.eu-high-starter/releases/tag/v0.9.20-rc.1) and the subsequent Twilight development work. Each acceptance record applies to its original source revision. Release and production activation require Owner approval.
+**Current code version: 0.9.20-rc.1+build.29 (dc24h.eu RC.1 Build 29).** This is a test release label, not a production approval. The project traces back to the [High Starter v0.9.20-rc.1 pre-release](https://github.com/adrianf87/dc24h.eu-high-starter/releases/tag/v0.9.20-rc.1) and the subsequent Twilight development work. Each acceptance record applies to its original source revision. Release and production activation require Owner approval.
 
 - **Hub** — C++20, OpenSSL, and MariaDB for persistent account data.
 - **WebAdmin** — React and TypeScript with Vite tooling, backed by a loopback Node.js/TypeScript gateway and Apache2 HTTPS.
@@ -30,6 +30,8 @@ sudo python3 scripts/install_dc24h.py
 Choose HTTP or HTTPS in the terminal. For HTTPS select a custom or Let's Encrypt certificate, then enter the WebAdmin domain and certificate directory. Open the temporary Apache URL printed by the script and enter the setup code to install or upgrade. Existing installations can keep their database, copy its data to another empty database, or start with an empty database. [Browser installer guide](doc/us/INSTALLATION.md#browser-installer)
 
 The terminal and configuration-file modes prepare the ADC/ADCS hub and WebAdmin for explicit activation.
+
+Choose a public hub name in the browser or terminal installer, or set `HUB_NAME` in the configuration file. A hub named `Polska` uses `/var/lib/dc24h.eu/polska/` by default, with configuration and MOTD under `hub/` and WebAdmin data under `webadmin/`. Set `HUB_HOME` to choose another location.
 
 ### 1. Prerequisites
 
@@ -65,6 +67,7 @@ sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf --check-
 | Build | `NODE_DIR=/opt/node24-release`, `BUILD_JOBS=auto`, `INSTALL_MISSING_PACKAGES=true` |
 | WebAdmin | `WEBADMIN_DOMAIN`, `WEBADMIN_PUBLIC_IPV4`, `WEBADMIN_BIND_IPV4=auto`, `WEBADMIN_PORT=7178`, TLS fullchain and private key paths |
 | ADC/ADCS | `HUB_REUSE_WEBADMIN=true`, `HUB_BIND_IPV4=auto`, `HUB_BIND_IPV6=auto`, `HUB_ADC_PORT=1511` for ADC guests, `HUB_PORT=1512` for ADCS |
+| Hub name and home | `HUB_NAME` is the public name. `HUB_HOME` defaults to a directory derived from that name under `/var/lib/dc24h.eu/` |
 | MariaDB | `MARIADB_DATABASE=dc24h`, `MARIADB_HUB_USER=dc24h_hub`, `MARIADB_SOCKET=/run/mysqld/mysqld.sock`, administrator access |
 | WebAdmin Owner | `WEBADMIN_OWNER_LOGIN`, `WEBADMIN_OWNER_EMAIL`, `WEBADMIN_OWNER_PASSWORD` |
 | Hub Owner | `HUB_OWNER_LOGIN`, `HUB_OWNER_PASSWORD`, optional canonical 39-character `HUB_OWNER_CID` |
@@ -120,7 +123,7 @@ Resume with the same settings and original secrets. Do not remove the private in
 
 ## Hub features and ranks
 
-RC.1 Build 28 contains the seven-role RBAC policy (Guest → Registered → VIP → Moderator → Operator → Administrator → Owner), registered authentication, chat, search/result and transfer coordination, moderation, persistent bans, maintenance account/role management and audit. All 17 catalog permissions report implemented services; `configuration.manage` covers the restricted local editor and `hub.manage` fixed Owner-only service operations. Build 22 added CIDR IP bans and background refresh of committed ban snapshots, including closing matching live sessions. See [live bans EN](doc/us/LIVE_BANS.md) / [PL](doc/pl/LIVE_BANS.md) for limitations; maintenance responses still conservatively require restart confirmation. Build 23 introduced the personalized default welcome. Build 24 verifies PID/CID for every connection, authenticates accounts by nickname and password without stored CID, and creates a single shared Owner in the browser installer. Global limits still apply to Owner. Account/role writes and ADC credential changes require the documented maintenance/restart workflow. The public WebAdmin boundary is separate from the local maintenance API. See [permissions EN](doc/us/PERMISSIONS.md) · [PL](doc/pl/PERMISSIONS.md) and [configuration write](doc/us/CONFIGURATION_WRITE.md).
+RC.1 Build 29 contains the seven-role RBAC policy (Guest → Registered → VIP → Moderator → Operator → Administrator → Owner), registered authentication, chat, search/result and transfer coordination, moderation, persistent bans, maintenance account/role management and audit. All 17 catalog permissions report implemented services; `configuration.manage` covers the restricted local editor and `hub.manage` fixed Owner-only service operations. Build 22 added CIDR IP bans and background refresh of committed ban snapshots, including closing matching live sessions. See [live bans EN](doc/us/LIVE_BANS.md) / [PL](doc/pl/LIVE_BANS.md) for limitations; maintenance responses still conservatively require restart confirmation. Build 23 introduced the personalized default welcome. Build 24 verifies PID/CID for every connection, authenticates accounts by nickname and password without stored CID, and creates a single shared Owner in the browser installer. Global limits still apply to Owner. Account/role writes and ADC credential changes require the documented maintenance/restart workflow. The public WebAdmin boundary is separate from the local maintenance API. See [permissions EN](doc/us/PERMISSIONS.md) · [PL](doc/pl/PERMISSIONS.md) and [configuration write](doc/us/CONFIGURATION_WRITE.md).
 
 ## Development history
 
@@ -506,7 +509,7 @@ Use `--language pl` for Polish help and operator messages; `us` is the default.
 Add explicit `--listen` options to enable mixed plaintext/TLS service.
 
 Stop with Ctrl+C or SIGTERM. The key must not be committed to Git.
-CMake 3.22+, C++20, OpenSSL and utf8proc development packages are required.
+CMake 3.22+, C++20, OpenSSL, libcurl and utf8proc development packages are required.
 
 Documentation: [English (US)](doc/us/README.md) | [Polski](doc/pl/README.md) | [Module documentation index](doc/README.md) | [CHANGELOG.md](CHANGELOG.md).
 

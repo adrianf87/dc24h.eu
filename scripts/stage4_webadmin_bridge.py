@@ -24,14 +24,22 @@ from http.server import BaseHTTPRequestHandler
 
 BRIDGE_SOCKET = Path("/run/dc24h-stage4-bridge/bridge.sock")
 AUTH_SOCKET = Path("/run/dc24h-stage4-auth/api.sock")
-AUTH_TOKEN = Path("/var/lib/dc24h-stage4-auth/api.token")
 LIVE_SOCKET = Path("/run/dc24h-stage3-api/hub.sock")
-LIVE_TOKEN = Path("/var/lib/dc24h-stage3/api.token")
+HUB_HOME = os.environ.get("DC24H_HUB_HOME")
+AUTH_TOKEN = Path(HUB_HOME) / "webadmin/auth/api.token" if HUB_HOME else Path("/var/lib/dc24h-stage4-auth/api.token")
+LIVE_TOKEN = Path(HUB_HOME) / "hub/state/api.token" if HUB_HOME else Path("/var/lib/dc24h-stage3/api.token")
 LIVE_ROUTES = {
     "/api/v1/stage4/hub/health": "/api/v1/health",
     "/api/v1/stage4/hub/ready": "/api/v1/ready",
     "/api/v1/stage4/hub/status": "/api/v1/status",
     "/api/v1/stage4/hub/users": "/api/v1/users",
+}
+LIVE_POST_ROUTES = {
+    "/api/v1/stage4/hub/kick": "/api/v1/stage4/kick",
+    "/api/v1/stage4/hub/name": "/api/v1/stage4/hub/name",
+    "/api/v1/stage4/hub/profile": "/api/v1/stage4/hub/profile",
+    "/api/v1/stage4/hublist": "/api/v1/stage4/hublist",
+    "/api/v1/stage4/hublist/status": "/api/v1/stage4/hublist/status",
 }
 ROUTES = {("POST", "/api/v1/admin/access"),
           ("POST", "/api/v1/stage4/admin"),
@@ -135,8 +143,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
         self.forward()
 
     def forward(self):
-        live_path = LIVE_ROUTES.get(self.path) if self.command == "GET" else (
-            "/api/v1/stage4/kick" if self.command == "POST" and self.path == "/api/v1/stage4/hub/kick" else None)
+        live_path = (LIVE_ROUTES if self.command == "GET" else LIVE_POST_ROUTES).get(self.path)
         if not live_path and (self.command, self.path) not in ROUTES:
             self.reply(404, b'{"error":"not_found"}')
             return

@@ -81,6 +81,13 @@ test("real Unix-socket bridge rechecks a scoped C++ grant and projects only publ
         });
         res.end(JSON.stringify({ accounts: [], maintenance: true, next_after: null })); return;
       }
+      if (req.url === "/api/v1/stage4/hub/name") {
+        assert.equal(req.method, "POST");
+        assert.deepEqual(Object.fromEntries(new URLSearchParams(form)), {
+          name: "Polska Północ", proof: "synthetic-correct", session_digest: "e".repeat(64),
+        });
+        res.end(JSON.stringify({ name: "Polska Północ", editable: true })); return;
+      }
       res.writeHead(404); res.end('{"error":"not_found"}');
     });
   });
@@ -122,12 +129,14 @@ test("real Unix-socket bridge rechecks a scoped C++ grant and projects only publ
       transport: "adcs", role: "guest", public_muted: false, private_muted: false }] });
     assert.deepEqual(await adapter.adminOperation("accounts.list", { after: "0" }, "e".repeat(64)),
       { accounts: [], maintenance: true, next_after: null });
+    assert.deepEqual(await adapter.adminOperation("hub.name.set", { name: "Polska Północ", proof: "synthetic-correct" }, "e".repeat(64)),
+      { name: "Polska Północ", editable: true });
     roleRevoked = true;
     assert.equal(await adapter.reauthorize(account), false);
     assert.equal(await adapter.verifyPassword("7", "synthetic-correct"), null);
     assert.deepEqual(new Set(seen), new Set([
       "POST /api/v1/admin/access", "GET /api/v1/management", "GET /api/v1/status", "GET /api/v1/stage4/identity-summary",
-      "GET /api/v1/stage4/hub/users", "POST /api/v1/stage4/admin",
+      "GET /api/v1/stage4/hub/users", "POST /api/v1/stage4/admin", "POST /api/v1/stage4/hub/name",
     ]));
   } finally {
     if (api.listening)

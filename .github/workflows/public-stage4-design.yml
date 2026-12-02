@@ -225,12 +225,15 @@ jobs:
       - name: Install Ubuntu build and database packages
         run: |
           bash .github/scripts/install-ci-deps.sh \
-            cmake g++ libssl-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev mariadb-server apache2 msmtp
+            cmake g++ libssl-dev libcurl4-openssl-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev mariadb-server apache2 msmtp
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
           cache: npm
           cache-dependency-path: webadmin/package-lock.json
+      - name: Populate the npm cache for the Stage IV installer
+        working-directory: webadmin
+        run: npm ci --no-audit --no-fund --prefer-offline --fetch-retries=4
       - name: Compile the native account executables
         run: |
           cmake -S . -B "$RUNNER_TEMP/stage4-build" -DCMAKE_BUILD_TYPE=Release
@@ -241,8 +244,12 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           node_dir=$(dirname "$(dirname "$(command -v node)")")
+          installer_cache=$(mktemp -d "$RUNNER_TEMP/stage4-npm.XXXXXX")
+          # Keep npm writes made by sudo separate from the runner's restored cache.
+          cp -a -- "$(npm config get cache)/_cacache" "$installer_cache/"
           sudo -n env "PATH=$node_dir/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/bin" \
             "GITHUB_ACTIONS=$GITHUB_ACTIONS" "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT" \
+            "npm_config_cache=$installer_cache" "npm_config_offline=true" \
             python3 ./scripts/stage4_test_install.py "$node_dir" "$RUNNER_TEMP/stage4-build"
       - name: Exercise disposable MariaDB and account tests without replacing live WebAdmin
         run: |

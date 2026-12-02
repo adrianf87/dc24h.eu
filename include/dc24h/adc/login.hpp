@@ -1,5 +1,7 @@
 #pragma once
 
+#include "dc24h/hublist/settings.hpp"
+
 #include "dc24h/adc/inf.hpp"
 #include "dc24h/admin/kick.hpp"
 #include "dc24h/admin/live_moderation.hpp"
@@ -41,6 +43,8 @@ struct LoginLimits {
     std::optional<chat::FloodLimits> anti_flood{};
     chat::Policy chat{};
     std::optional<std::string> welcome_text{std::string(chat::default_welcome_message)};
+    std::optional<std::string> motd_text;
+    hub::Profile hub_profile;
     search::SecuritySettings search{};
     transfers::SecuritySettings transfers{};
     std::shared_ptr<const AuthenticationSource> authentication{};
@@ -48,6 +52,7 @@ struct LoginLimits {
     security::RolePolicy roles{};
     std::shared_ptr<const bans::Directory> bans{};
     std::shared_ptr<admin::LiveModeration> moderation{};
+    std::shared_ptr<const hublist::Settings> hublist{};
 };
 enum class CloseReason { login_timeout, idle_timeout, partial_frame_timeout, security_quota, negotiation_limit, identity_limit };
 
@@ -64,6 +69,9 @@ public:
     void connect(Id id, std::string_view numeric_peer, users::Transport transport = users::Transport::adc,
                  users::TimePoint accepted = users::Clock::now());
     void transport_ready(Id id, users::TimePoint now = users::Clock::now());
+    void update_hub_profile(const hub::Profile& profile);
+    void update_hublist(std::shared_ptr<const hublist::Settings> settings) noexcept;
+    [[nodiscard]] hublist::Statistics hublist_statistics(users::TimePoint now = users::Clock::now()) noexcept;
     void receive(Id id, const Message& message, chat::FloodClock::time_point chat_now = chat::FloodClock::now());
     // Trusted owner-thread capability update for a ready lifetime ID only.
     // Client INF/SUP never grants permissions. Revoking queries cancels that
@@ -182,6 +190,11 @@ private:
     MessageRouter message_router_;
     HubMessages hub_messages_;
     SharedHubMessageFrame welcome_message_;
+    SharedHubMessageFrame motd_message_;
+    SharedHubMessageFrame topic_message_;
+    const users::TimePoint started_at_{users::Clock::now()};
+    users::TimePoint next_hublist_sample_{};
+    hublist::Statistics hublist_sample_{};
     UserLogin user_login_;
     UserList user_list_;
     InfUpdates inf_updates_;

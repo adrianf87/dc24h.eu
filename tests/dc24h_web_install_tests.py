@@ -2,6 +2,7 @@
 
 import http.client
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -15,8 +16,12 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import install_dc24h as installer
+from dc24h_certificates import CertificateError, CertificateStore, FILES, certbot_files, verify_files
 from dc24h_upgrade import UpgradeError, digest
-from dc24h_web_install import WebSettings, check_packages, certificate_from, form_settings, setup_apache_config, terminal_settings, verify_smtp_delivery
+from dc24h_web_install import (
+    Certificate, WebSettings, certificate_from, check_packages, endpoint_settings, form_settings,
+    setup_apache_config, terminal_settings, verify_smtp_delivery,
+)
 from dc24h_web_setup import SetupServer
 from dc24h_web_upgrade import release_for, shipped_procedures
 
@@ -88,6 +93,68 @@ class WebInstallerTests(unittest.TestCase):
             self.assertIn("Listen 127.0.0.1:17178 https", tls)
             self.assertIn('SSLCertificateFile "' + str(path / "cert.pem") + '"', tls)
             self.assertNotIn("SSLEngine", setup_apache_config(self.web, "/run/setup.sock", "17178"))
+            (path / "cert.pem").rename(path / "fullchain.pem")
+            verify_files(path, "panel.example.test", public_trust=False)
+            with self.assertRaises(CertificateError):
+                verify_files(path, "wrong.example.test", public_trust=False)
+
+    @patch("dc24h_certificates._TRUSTED_OWNER_UID", os.geteuid())
+    def test_independent_certificate_sources_and_invalid_update_preserves_selection(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            store = CertificateStore(path / "ssl")
+            domains = {"hub": "hub.example.test", "webadmin": "panel.example.test"}
+            inputs = {}
+            for target, domain in domains.items():
+                source = path / target
+                source.mkdir(mode=0o700)
+                chain, key = [source / name for name in FILES]
+                subprocess.run(
+                    ["openssl", "req", "-x509", "-nodes", "-newkey", "ec",
+                     "-pkeyopt", "ec_paramgen_curve:prime256v1", "-days", "1",
+                     "-subj", "/CN=" + domain, "-addext", "subjectAltName=DNS:" + domain,
+                     "-out", str(chain), "-keyout", str(key)], check=True, capture_output=True,
+                )
+                inputs[target] = (chain, key)
+                store.import_files(target, domain, str(chain), str(key), "custom")
+            store.save_domains(domains)
+            settings = store.status()
+            self.assertEqual({name: entry["domain"] for name, entry in settings.items()}, domains)
+            with patch("dc24h_certificates._TRUSTED_OWNER_UID", os.geteuid() + 1):
+                with self.assertRaisesRegex(CertificateError, "Unsafe certificate directory"):
+                    store.status()
+            hub, panel = store.current("hub"), store.current("webadmin")
+            self.assertEqual((hub / "fullchain.pem").read_bytes(), inputs["hub"][0].read_bytes())
+            self.assertEqual((panel / "fullchain.pem").read_bytes(), inputs["webadmin"][0].read_bytes())
+            self.assertEqual((hub / "privkey.pem").stat().st_mode & 0o777, 0o600)
+
+            staged = Path(settings["hub"]["staged_directory"])
+            (staged / "privkey.pem").write_bytes(inputs["webadmin"][1].read_bytes())
+            previous = hub.readlink()
+            with self.assertRaises(CertificateError):
+                store.select("hub", domains["hub"], "custom")
+            self.assertEqual(hub.readlink(), previous)
+
+            live = path / "letsencrypt/live"
+            archive = live.with_name("archive")
+            lineage = live / "panel.example.test-0001"
+            archived = archive / lineage.name
+            lineage.mkdir(parents=True)
+            archived.mkdir(parents=True)
+            for name, original in zip(FILES, inputs["webadmin"]):
+                destination = archived / name.replace(".pem", "1.pem")
+                destination.write_bytes(original.read_bytes())
+                (lineage / name).symlink_to(Path("../../archive") / lineage.name / destination.name)
+            with patch("dc24h_certificates.LIVE", live), patch("dc24h_certificates.ARCHIVE", archive):
+                self.assertEqual(certbot_files(lineage), [file.read_bytes() for file in inputs["webadmin"]])
+                with patch("dc24h_certificates.verify_files", wraps=lambda directory, domain, **_:
+                           verify_files(directory, domain, public_trust=False)) as check:
+                    store.select("webadmin", domains["webadmin"], "letsencrypt", str(lineage))
+                    self.assertTrue(check.call_args.kwargs["public_trust"])
+                self.assertEqual(store.status()["webadmin"]["directory"], str(lineage))
+                self.assertEqual(hub.readlink(), previous)
+                with self.assertRaises(CertificateError):
+                    store.select("webadmin", domains["webadmin"], "letsencrypt", str(live / "../archive"))
 
     def test_fresh_install_has_one_owner_for_both_interfaces(self):
         form = form_settings(installer, self.web, None, self.releases, self.values)
@@ -95,12 +162,47 @@ class WebInstallerTests(unittest.TestCase):
         self.assertIsNone(form.previous_hub_owner)
         self.assertEqual(form.owner_password, self.values["web_password"])
         self.assertEqual(form.hub_domain, form.web_domain)
+        self.assertEqual(form.hub_home, "/var/lib/dc24h.eu/panel.example.test")
         self.assertNotIn(form.owner_password, repr(form))
         values = {**self.values, "domain_mode": "split", "web_domain": "new-panel.example.test",
                   "hub_domain": "hub.example.test"}
         form = form_settings(installer, self.web, None, self.releases, values)
         self.assertEqual(form.web_domain, "new-panel.example.test")
         self.assertEqual(form.hub_domain, "hub.example.test")
+        self.assertEqual(form.hub_home, "/var/lib/dc24h.eu/hub.example.test")
+        named = form_settings(installer, self.web, None, self.releases, {**values, "hub_name": "Polska"})
+        self.assertEqual(named.hub_name, "Polska")
+        self.assertEqual(named.hub_home, "/var/lib/dc24h.eu/polska")
+        custom = {**values, "hub_name": "Europe", "hub_home": "/srv/dc24h/hub-one"}
+        configured = form_settings(installer, self.web, None, self.releases, custom)
+        self.assertEqual((configured.hub_name, configured.hub_home), ("Europe", custom["hub_home"]))
+        for invalid in ("Polska\nEurope", "ą" * 33, "..\u200b"):
+            with self.subTest(name=invalid), self.assertRaisesRegex(UpgradeError, "nazwę huba"):
+                form_settings(installer, self.web, None, self.releases, {**custom, "hub_name": invalid})
+        for path in ("relative/hub", "/srv/../etc/hub", "/var/lib/dc24h-stage3/other", "/srv/hub%d"):
+            with self.subTest(path=path), self.assertRaisesRegex(UpgradeError, "katalogu domowego"):
+                form_settings(installer, self.web, None, self.releases, {**custom, "hub_home": path})
+
+    def test_browser_install_selects_certificate_sources_independently(self):
+        web_certificate = Certificate("/etc/letsencrypt/live/panel.example.test/fullchain.pem",
+                                      "/etc/letsencrypt/live/panel.example.test/privkey.pem", True)
+        hub_certificate = Certificate("/srv/input/hub/fullchain.pem", "/srv/input/hub/privkey.pem", False)
+        web = WebSettings("https", self.web.domain, "443", self.web.bind, "letsencrypt", web_certificate, "/usr", "1")
+        form = form_settings(installer, web, None, self.releases, {
+            **self.values, "domain_mode": "split", "web_domain": self.web.domain, "hub_domain": "hub.example.test",
+            "web_cert_mode": "letsencrypt", "hub_cert_mode": "custom", "hub_cert_dir": "/srv/input/hub",
+        })
+        with patch("dc24h_web_install.certificate_from", side_effect=[web_certificate, hub_certificate]) as load, \
+             patch.object(installer, "resolve_bind_ipv6", return_value=None):
+            https, hub, certificate, generated = endpoint_settings(installer, web, form, None)
+        self.assertEqual(https.fullchain, web_certificate.chain)
+        self.assertEqual(hub.fullchain, hub_certificate.chain)
+        self.assertEqual(certificate, hub_certificate)
+        self.assertFalse(generated)
+        self.assertEqual([call.args[1:] for call in load.call_args_list], [
+            ("/etc/letsencrypt/live/panel.example.test", "panel.example.test", "letsencrypt"),
+            ("/srv/input/hub", "hub.example.test", "custom"),
+        ])
 
     def test_smtp_sender_is_independent_of_owner(self):
         form = form_settings(installer, self.web, None, self.releases, self.values)
@@ -119,7 +221,14 @@ class WebInstallerTests(unittest.TestCase):
                         "webadmin": {"domain": "panel.example.test"},
                         "webadmin_owner": "PreviousPanel", "hub_owner": "PreviousOwner"}}
         values = {**self.values, "action": "upgrade", "release": self.release.version, "database_mode": "same"}
-        self.assertFalse(form_settings(installer, self.web, old, self.releases, values).smtp)
+        original = form_settings(installer, self.web, old, self.releases, values)
+        self.assertFalse(original.smtp)
+        self.assertIsNone(original.hub_home)
+        old["plan"]["hub_home"] = "/srv/dc24h/recorded"
+        self.assertEqual(form_settings(installer, self.web, old, self.releases, values).hub_home,
+                         old["plan"]["hub_home"])
+        with self.assertRaisesRegex(UpgradeError, "katalogu zapisanego"):
+            form_settings(installer, self.web, old, self.releases, {**values, "hub_home": "/srv/dc24h/other"})
         form = form_settings(installer, self.web, old, self.releases, {**values, "smtp_mode": "replace"})
         self.assertTrue(form.preserve_accounts)
         self.assertEqual(form.web_owner, "PreviousPanel")
@@ -144,6 +253,9 @@ class WebInstallerTests(unittest.TestCase):
             verify_smtp_delivery(installer, smtp)
         self.assertEqual(run.call_args.args[:4], ("runuser", "-u", "dc24h-webadmin", "--"))
         self.assertIn(b"From: mail@example.test\nTo: mail@example.test", run.call_args.kwargs["input"])
+        with patch.object(installer, "run") as run:
+            verify_smtp_delivery(installer, smtp, "/srv/dc24h/hub-one")
+        self.assertIn("--file=/srv/dc24h/hub-one/webadmin/mail/.msmtprc", run.call_args.args)
         with patch.object(installer, "run", side_effect=subprocess.CalledProcessError(65, "msmtp")):
             with self.assertRaisesRegex(UpgradeError, "Test SMTP"):
                 verify_smtp_delivery(installer, smtp)
@@ -151,7 +263,7 @@ class WebInstallerTests(unittest.TestCase):
     def test_fresh_bootstrap_provisions_the_same_owner_for_hub_and_webadmin(self):
         form = form_settings(installer, self.web, None, self.releases, self.values)
         db = form.target
-        record = {"id": "a" * 64, "web_password": "b" * 64}
+        record = {"id": "a" * 64, "web_password": "b" * 64, "plan": {"hub_home": form.hub_home}}
         web = installer.Endpoint(self.web.domain, self.web.bind, self.web.bind, self.web.port, "", "")
         credentials = {"webadmin_owner": form.owner_password, "hub_db": db.password,
                        "smtp": form.smtp_password, "root": db.password}
@@ -168,6 +280,7 @@ class WebInstallerTests(unittest.TestCase):
         self.assertEqual(fields["HUB_OWNER_USERNAME"], fields["ADMIN_USERNAME"])
         self.assertEqual(fields["HUB_OWNER_PASSWORD"], fields["ADMIN_INITIAL_PASSWORD"])
         self.assertEqual(fields["OWNER_ADC_CID"], "")
+        self.assertEqual(fields["HUB_HOME"], form.hub_home)
 
     def test_second_owner_fields_cannot_bypass_shared_account(self):
         for fields in ({"shared_owner": "no"}, {"hub_owner": "OtherOwner"},
@@ -217,24 +330,24 @@ class WebInstallerTests(unittest.TestCase):
         with self.assertRaisesRegex(UpgradeError, "release"):
             form_settings(installer, self.web, old, self.releases, {**separate, "release": "/etc", "database_mode": "copy"})
 
-    def test_build28_upgrade_manifest_and_inventory_metadata(self):
+    def test_build29_upgrade_manifest_and_inventory_metadata(self):
         meta = installer.release_metadata(ROOT)
-        self.assertEqual(self.release.version, "0.9.20-rc.1+build.28")
+        self.assertEqual(self.release.version, "0.9.20-rc.1+build.29")
         self.assertEqual(meta["hub_version"], self.release.version)
         self.assertEqual(meta["webadmin_version"], self.release.version)
-        self.assertEqual(meta["db_schema_version"], "dc24h.eu RC.1 Build 28")
+        self.assertEqual(meta["db_schema_version"], "dc24h.eu RC.1 Build 29")
         self.assertEqual(meta["release_name"], meta["db_schema_version"])
         self.assertEqual((self.release.hub_migration, self.release.webadmin_migration), (12, 7))
-        expected = tuple(f"0.9.20-rc.1+build.{build}" for build in range(20, 29))
+        expected = tuple(f"0.9.20-rc.1+build.{build}" for build in range(20, 30))
         self.assertEqual(self.release.from_versions, expected)
         for version in expected:
             self.release.accepts({"version": version, "native": 12, "webadmin": 7})
-        for current in ({"version": "0.9.20-rc.1+build.29", "native": 12, "webadmin": 7},
+        for current in ({"version": "0.9.20-rc.1+build.30", "native": 12, "webadmin": 7},
                         {"version": expected[-2], "native": 13, "webadmin": 6},
                         {"version": expected[-2], "native": 12, "webadmin": 8}):
             with self.assertRaises(UpgradeError):
                 self.release.accepts(current)
-        legacy = json.loads((ROOT / "config/upgrades/0.9.20-rc.1+build.27.json").read_text())
+        legacy = json.loads((ROOT / "config/upgrades/0.9.20-rc.1+build.28.json").read_text())
         self.assertEqual(legacy["version"], expected[-2])
         self.assertNotIn(expected[-1], legacy["from"])
         self.assertEqual((legacy["hub_migration"], legacy["webadmin_migration"]), (12, 7))

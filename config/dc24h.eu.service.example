@@ -3,6 +3,7 @@ Description=dc24h.eu hub and WebAdmin
 After=network-online.target mariadb.service
 Wants=network-online.target
 Requires=mariadb.service
+RequiresMountsFor=@HUB_HOME@
 Conflicts=dc24h.service dc24h-twilight.service dc24h-stage3-adcs.service dc24h-stage4-auth.service dc24h-stage4-bridge.service dc24h-stage4-webadmin.service
 Conflicts=dc24h-twilight-stage3-adcs.service dc24h-twilight-stage4-auth.service dc24h-twilight-stage4-bridge.service dc24h-twilight-stage4-webadmin.service
 StartLimitIntervalSec=60
@@ -13,12 +14,14 @@ Type=notify
 NotifyAccess=main
 SupplementaryGroups=dc24h-webadmin
 ExecStart=/usr/bin/python3 -I /opt/dc24h/scripts/dc24h_service.py
-EnvironmentFile=/etc/dc24h/stage4-activation.env
+EnvironmentFile=@WEBADMIN_CONFIG@/stage4-activation.env
 Environment=DC24H_TLS_RELOAD_HOSTNAME=@HUB_HOSTNAME@
 Environment=DC24H_HUB_BIND_LOW_PORT=@HUB_BIND_LOW_PORT@
+Environment=DC24H_HUB_HOME=@HUB_HOME@
+Environment=DC24H_MANAGED_CERTIFICATES=@MANAGED_CERTIFICATES@
 LoadCredential=adcs-chain.pem:@HUB_FULLCHAIN@
 LoadCredential=adcs-key.pem:@HUB_KEY@
-LoadCredential=stage4-runtime.json:/etc/dc24h/stage4-runtime.json
+LoadCredential=stage4-runtime.json:@WEBADMIN_CONFIG@/stage4-runtime.json
 RuntimeDirectory=dc24h-service dc24h-stage3-api dc24h-stage4-auth dc24h-stage4-bridge dc24h-webadmin-runtime
 RuntimeDirectoryMode=0700
 UMask=0077
@@ -31,7 +34,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
-ReadWritePaths=/var/lib/dc24h-stage3 /var/lib/dc24h-stage4-auth /var/lib/dc24h-stage4
+ReadWritePaths=@DATA_WRITE_PATHS@
 ProtectHome=true
 ProtectKernelTunables=true
 ProtectKernelModules=true

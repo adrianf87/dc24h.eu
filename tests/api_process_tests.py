@@ -13,10 +13,12 @@ import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlencode
 
 from network_process_tests import Hub, BINARY, drain_until_eof
 from api_support import enable_api, fetch_status
 from adc_login_process_tests import Peer, pair
+from tls_support import connect_tls, credentials
 
 
 class Fixture:
@@ -63,7 +65,7 @@ class Fixture:
                 if not part:
                     break
                 response.extend(part)
-                self.case.assertLess(len(response), 8448)
+                self.case.assertLess(len(response), 12 * 1024)
         return bytes(response)
 
     def decode(self, raw, expected=200, head=False):
@@ -80,6 +82,184 @@ class Fixture:
 
 
 class ApiProcessTests(unittest.TestCase):
+    def test_hub_name_is_public_live_and_persistent(self):
+        fx = Fixture(self, '\n[hub]\nname_file=hub-name.txt\n[network]\nadcs_listen=127.0.0.1:0\n'
+                           '[tls]\ncertificate=certificate.pem\nprivate_key=private.pem\n')
+        certificate, _ = credentials(fx.folder)
+        name_file = fx.folder / 'hub-name.txt'
+        name_file.write_text('Polska\n', encoding='utf-8')
+        name_file.chmod(0o600)
+        hub = fx.start()
+        peer = Peer(self, hub.connect())
+        frames = peer.login(b'HubNameTester', 42, hub_name=b'Polska')
+        self.assertIn(b' NIPolska ', frames[0])
+        secure_peer = Peer(self, connect_tls(self, hub, certificate))
+        self.assertIn(b' NIPolska ', secure_peer.login(b'SecureNameTester', 43, hub_name=b'Polska')[0])
+        self.assertTrue(peer.line().startswith(b'BINF ' + secure_peer.sid + b' '))
+
+        route = '/api/v1/hub/name'
+        _, initial = fx.decode(fx.request(target=route))
+        self.assertEqual(initial, {'name': 'Polska', 'editable': True})
+
+        def update(name, *, auth=True, status=200):
+            body = urlencode({'name': name})
+            headers = f'Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {len(body)}\r\n'
+            return fx.decode(fx.request('POST', route, auth=auth, headers=headers, body=body), status)[1]
+
+        update('Europe', auth=False, status=401)
+        update('Europe\nNowa linia', status=400)
+        self.assertEqual(name_file.read_text(), 'Polska\n')
+        updated = 'Europe Północ'
+        expected_inf = ' NIEurope\\sPółnoc '.encode()
+        self.assertEqual(update(updated), {'name': updated, 'editable': True})
+        self.assertIn(expected_inf, peer.line())
+        self.assertIn(expected_inf, secure_peer.line())
+        snapshot = fetch_status(fx.endpoint, fx.token)['server']
+        self.assertEqual(snapshot['hub_name'], updated)
+        self.assertEqual(snapshot['name'], 'dc24h.eu')
+        self.assertEqual(snapshot['version'], '0.9.20-rc.1+build.29')
+        self.assertEqual(name_file.read_text(), updated + '\n')
+        hub.stop()
+
+        restarted = Peer(self, fx.start().connect())
+        self.assertIn(expected_inf, restarted.login(b'NewNameTester', 44, hub_name=updated.encode())[0])
+
+    def test_hub_description_and_topic_are_published_and_persisted(self):
+        fx = Fixture(self, '\n[hub]\nprofile_file=hub-profile.ini\n')
+        profile_file = fx.folder / 'hub-profile.ini'
+        profile_file.write_text('name=Polska\ndescription=Direct Connect Polska\ntopic=Rozmowy\n', encoding='utf-8')
+        profile_file.chmod(0o600)
+        hub = fx.start()
+        peer = Peer(self, hub.connect())
+        info, *_ = peer.login(b'ProfileTester', 45, hub_name=b'Polska')
+        self.assertIn(rb'DEDirect\sConnect\sPolska', info)
+        self.assertEqual(peer.line(), rb'IMSG Topic:\sRozmowy')
+
+        route = '/api/v1/hub/profile'
+        initial = {'name': 'Polska', 'description': 'Direct Connect Polska', 'topic': 'Rozmowy', 'editable': True}
+        self.assertEqual(fx.decode(fx.request(target=route))[1], initial)
+
+        def update(target=route, expected=200, **values):
+            body = urlencode(values)
+            headers = f'Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {len(body)}\r\n'
+            return fx.decode(fx.request('POST', target, headers=headers, body=body), expected)[1]
+
+        update(expected=400, name='Polska', description='Zażółć\ntest', topic='Środa')
+        update(expected=400, name='Polska', description='Opis', topic='ę' * 129)
+        self.assertEqual(fx.decode(fx.request(target=route))[1], initial)
+        saved = {'name': 'Polska', 'description': 'Polska Północ', 'topic': 'Środowe rozmowy'}
+        self.assertEqual(update(**saved), {**saved, 'editable': True})
+        self.assertIn(' DEPolska\\sPółnoc'.encode(), peer.line())
+        self.assertEqual(peer.line(), 'IMSG Topic:\\sŚrodowe\\srozmowy'.encode())
+        snapshot = fetch_status(fx.endpoint, fx.token)['server']
+        self.assertEqual(snapshot['hub_description'], saved['description'])
+        self.assertEqual(snapshot['hub_topic'], saved['topic'])
+        self.assertTrue(snapshot['hub_profile_editable'])
+
+        self.assertEqual(update('/api/v1/hub/name', name='Europe'), {'name': 'Europe', 'editable': True})
+        self.assertIn(b' NIEurope ', peer.line())
+        hub.stop()
+        restarted = Peer(self, fx.start().connect())
+        self.assertIn(' DEPolska\\sPółnoc'.encode(), restarted.login(b'ProfileReload', 46, hub_name=b'Europe')[0])
+        self.assertEqual(restarted.line(), 'IMSG Topic:\\sŚrodowe\\srozmowy'.encode())
+        self.assertEqual(update(**{**saved, 'name': 'Europe', 'topic': ''})['topic'], '')
+        self.assertEqual(restarted.line(), rb'IMSG Topic\scleared.')
+        self.assertTrue(profile_file.read_text(encoding='utf-8').endswith('\ntopic=\n'))
+
+    def test_static_hub_profile_is_available_through_api(self):
+        fx = Fixture(self, '\n[hub]\nname=Europe\ndescription=European hub\ntopic=Music\n')
+        fx.start()
+        self.assertEqual(fx.decode(fx.request(target='/api/v1/hub/profile'))[1],
+                         {'name': 'Europe', 'description': 'European hub', 'topic': 'Music', 'editable': False})
+
+    def test_hublist_settings_pinger_and_local_registration_destination(self):
+        fx = Fixture(self, '\n[hub]\nname=Europe\ndescription=Direct Connect Europa\n'
+                           '[hublist]\nsettings_file=hublist.ini\n[users]\nmax_users=32\n'
+                           '[network]\nadcs_listen=127.0.0.1:0\n'
+                           '[tls]\ncertificate=certificate.pem\nprivate_key=private.pem\n')
+        cert, _ = credentials(fx.folder)
+        settings = fx.folder / 'hublist.ini'
+        settings.write_text('[hublist]\nenabled=off\n', encoding='utf-8')
+        settings.chmod(0o600)
+        hub = fx.start()
+        peer = Peer(self, hub.connect())
+        peer.login(b'PublicShare', 54, hub_name=b'Europe', share=1024)
+        peer.send(b'BINF ' + peer.sid + b' SF27')
+        self.assertEqual(peer.line(), b'BINF ' + peer.sid + b' SF27')
+        path = '/api/v1/hublist'
+        initial = fx.decode(fx.request(target=path))[1]
+        self.assertFalse(initial['enabled'])
+        self.assertTrue(initial['editable'])
+        fx.decode(fx.request(target=path, auth=False), 401)
+
+        with socket.socket() as destination:
+            destination.bind(('127.0.0.1', 0))
+            destination.listen()
+            destination.settimeout(.2)
+            target = f'http://127.0.0.1:{destination.getsockname()[1]}/register'
+            values = {'enabled': 'on', 'ping_enabled': 'on', 'register_on_startup': 'on',
+                      'registration_interval': '0', 'targets': target, 'address': 'adcs://hub.example.test:1512',
+                      'website': 'https://hub.example.test', 'network': 'Europe Network', 'owner': 'Public Owner',
+                      'published': 'website network software users total_share total_files maximum_users uptime minimum_slots'}
+
+            def save(expected=200, **changes):
+                body = urlencode({**values, **changes})
+                head = f'Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {len(body)}\r\n'
+                return fx.decode(fx.request('POST', path, body=body, headers=head), expected)[1]
+
+            save(400, targets='https://owner:secret@hub.example.test/register')
+            self.assertEqual(settings.read_text(), '[hublist]\nenabled=off\n')
+            self.assertIsNone(save()['registration'])
+            with self.assertRaises(TimeoutError):
+                destination.accept()
+
+            for encrypted in (False, True):
+                probe = Peer(self, connect_tls(self, hub, cert) if encrypted else hub.connect())
+                probe.send(b'HSUP ADBASE ADTIGR ADPING')
+                self.assertEqual(probe.line(), b'ISUP ADBASE ADTIGR ADPING')
+                sid = probe.line()
+                self.assertRegex(sid, rb'^ISID [A-Z2-7]{4}$')
+                probe.sid = sid[5:]
+                info = probe.line()
+                self.assertTrue(info.startswith(b'IINF '))
+                fields = {part[:2]: part[2:] for part in info.split()[1:]}
+                for key, value in {
+                    b'NI': b'Europe', b'DE': rb'Direct\sConnect\sEuropa', b'AP': b'dc24h.eu',
+                    b'HH': b'adcs://hub.example.test:1512', b'WS': b'https://hub.example.test',
+                    b'NE': rb'Europe\sNetwork', b'UC': b'1', b'SS': b'1024', b'SF': b'27', b'MC': b'32',
+                }.items():
+                    self.assertEqual(fields[key], value)
+                self.assertTrue(fields[b'UP'].isdigit())
+                self.assertTrue({b'VE', b'OW', b'ML'}.isdisjoint(fields))
+                self.assertEqual(fetch_status(fx.endpoint, fx.token)['users']['online'], 1)
+                if encrypted:
+                    # The normal login continues directly with the roster.
+                    probe.send(probe.identity(b'ListingGuest', 55))
+                    self.assertTrue(probe.line().startswith(b'BINF ' + peer.sid + b' '))
+                    self.assertTrue(probe.line().startswith(b'BINF ' + probe.sid + b' '))
+                    probe.read_welcome(b'ListingGuest', b'Europe')
+                    self.assertTrue(peer.line().startswith(b'BINF ' + probe.sid + b' '))
+                probe.peer.close()
+
+            save(registration_interval='60')
+            for _ in range(40):
+                current = fx.decode(fx.request(target=path))[1]['registration']
+                if current is not None:
+                    break
+                time.sleep(.05)
+            self.assertIsNotNone(current)
+            self.assertEqual(current['attempts'], [{'target': target, 'outcome': 'unavailable'}])
+            with self.assertRaises(TimeoutError):
+                destination.accept()
+            save(registration_interval='0', ping_enabled='off')
+            hub.stop()
+
+        fx.start()
+        persisted = fx.decode(fx.request(target=path))[1]
+        self.assertEqual((persisted['registration_interval'], persisted['ping_enabled']), (0, False))
+        normal = Peer(self, fx.hub.connect())
+        normal.login(b'NormalGuest', 56, hub_name=b'Europe')
+
     def test_authentication_routes_and_real_counters(self):
         fx = Fixture(self); hub = fx.start('--log-connections', 'on')
         self.assertEqual(stat.S_IMODE(fx.endpoint.stat().st_mode), 0o600)
@@ -117,7 +297,7 @@ class ApiProcessTests(unittest.TestCase):
         self.assertLess(abs(snapshot['observation']['observed_unix_ms'] - int(time.time() * 1000)), 10_000)
         self.assertEqual(snapshot['server']['name'], 'dc24h.eu')
         self.assertEqual(snapshot['server']['product_id'], 'dc24h')
-        self.assertEqual(snapshot['server']['version'], '0.9.20-rc.1+build.28')
+        self.assertEqual(snapshot['server']['version'], '0.9.20-rc.1+build.29')
         self.assertTrue(snapshot['server']['core_running'])
         board = snapshot['dashboard']
         self.assertEqual(board['schema'], 1)

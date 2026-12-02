@@ -39,7 +39,7 @@ jobs:
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           bash .github/scripts/install-ci-deps.sh \
-            build-essential cmake python3 libutf8proc-dev libgcrypt20-dev libssl-dev libmariadb-dev \
+            build-essential cmake python3 libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev libmariadb-dev \
             openssl ncdc mariadb-server apache2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:

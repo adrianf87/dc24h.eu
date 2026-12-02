@@ -130,6 +130,18 @@ class InstallConfigTests(unittest.TestCase):
 
             config = conf.read_text(encoding="utf-8")
             adc_conf = base / "adc.conf"
+            self.assertIsNone(settings["hub_home"])
+            self.assertIsNone(settings["hub_name"])
+            adc_conf.write_text(config + "HUB_NAME=Polska Północ\n", encoding="utf-8")
+            named = self.mod.load_install_settings_from_config(str(adc_conf), "8")
+            self.assertEqual(named["hub_name"], "Polska Północ")
+            self.assertEqual(self.mod.default_hub_home(named["hub_name"]), "/var/lib/dc24h.eu/polska-polnoc")
+            adc_conf.write_text(config + "HUB_HOME=/srv/dc24h/hub-one\n", encoding="utf-8")
+            self.assertEqual(self.mod.load_install_settings_from_config(str(adc_conf), "8")["hub_home"],
+                             "/srv/dc24h/hub-one")
+            adc_conf.write_text(config + "HUB_HOME=/srv/../hub-one\n", encoding="utf-8")
+            with self.assertRaisesRegex(self.mod.InstallationError, "HUB_HOME"):
+                self.mod.load_install_settings_from_config(str(adc_conf), "8")
             for port in ("8616", "none"):
                 with self.subTest(port=port):
                     adc_conf.write_text(config + f"HUB_ADC_PORT={port}\n", encoding="utf-8")
@@ -286,6 +298,7 @@ class InstallConfigTests(unittest.TestCase):
             with self.subTest(adc_port=adc_port, adcs_port=adcs_port, ipv6=ipv6), \
                  patch.object(self.mod, "hub_identity", return_value=(1000, 1000)), \
                  patch.object(self.mod, "run", return_value=SimpleNamespace(stdout="")), \
+                 patch.object(self.mod, "read_owned", return_value=b"Existing hub\n"), \
                  patch.object(self.mod, "publish") as publish:
                 hub = self.mod.HubEndpoint("hub.example", "198.51.100.10", "192.0.2.10", adcs_port,
                                            "/tls/chain.pem", "/tls/key.pem", adc_port, ipv6)
@@ -306,6 +319,54 @@ class InstallConfigTests(unittest.TestCase):
                 self.assertIn(f"Environment=DC24H_HUB_BIND_LOW_PORT={enabled}\n", unit)
                 limits = next(line for line in unit.splitlines() if line.startswith("CapabilityBoundingSet="))
                 self.assertEqual("CAP_NET_BIND_SERVICE" in limits, bool(capability))
+
+    def test_selected_home_uses_the_same_paths_in_hub_config_and_unit(self):
+        home = "/home/services/dc24h"
+        hub = self.mod.HubEndpoint("hub.example", "198.51.100.10", "192.0.2.10", "1512",
+                                   "/tls/chain.pem", "/tls/key.pem", "1511")
+        with patch.object(self.mod, "hub_identity", return_value=(1000, 1000)), \
+             patch.object(self.mod, "run", return_value=SimpleNamespace(stdout="")) as run, \
+             patch.object(self.mod, "read_owned", return_value=None), \
+             patch.object(self.mod, "publish") as publish:
+            self.mod.install_hub(hub, "dc24h", "dc24h_hub", "localhost", "3306",
+                                 "/run/mysqld/mysqld.sock", hub_home=home, hub_name="Polska")
+        motd, profile_file, hublist_file, config, unit = publish.call_args_list
+        self.assertEqual(motd.args, (Path(home) / "hub/motd", b"", 0o644))
+        self.assertEqual(profile_file.args,
+                         (Path(home) / "hub/state/hub-profile.ini", b"name=Polska\ndescription=Direct Connect hub\ntopic=\n"))
+        self.assertEqual(hublist_file.args[0], Path(home) / "hub/state/hublist.ini")
+        self.assertIn(b"enabled = off", hublist_file.args[1])
+        self.assertIn(b"address = adcs://hub.example:1512", hublist_file.args[1])
+        self.assertEqual(config.args[0], Path(home) / "hub/dc24h.ini")
+        self.assertIn(b"motd_file = motd", config.args[1])
+        self.assertIn(f"profile_file = {home}/hub/state/hub-profile.ini".encode(), config.args[1])
+        self.assertIn(f"settings_file = {home}/hub/state/hublist.ini".encode(), config.args[1])
+        self.assertIn(f"token_file = {home}/hub/state/api.token".encode(), config.args[1])
+        rendered = unit.args[1].decode()
+        self.assertIn(f"Environment=DC24H_HUB_HOME={home}\n", rendered)
+        self.assertIn(f"EnvironmentFile={home}/webadmin/private/stage4-activation.env\n", rendered)
+        self.assertIn(f"ReadWritePaths={home}/hub/state {home}/webadmin/auth {home}/webadmin/mail\n", rendered)
+        self.assertIn(f"ProtectHome=tmpfs\nBindPaths={home}\n", rendered)
+        self.assertIn(str(config.args[0]), run.call_args_list[-2].args)
+
+    def test_existing_hub_name_is_migrated_to_the_profile(self):
+        home = "/var/lib/dc24h.eu/test"
+        hub = self.mod.HubEndpoint("hub.example", "198.51.100.10", "192.0.2.10", "1512",
+                                   f"{home}/ssl/hub/current/fullchain.pem", f"{home}/ssl/hub/current/privkey.pem", "1511")
+        with patch.object(self.mod, "hub_identity", return_value=(1000, 1000)), \
+             patch.object(self.mod, "run", return_value=SimpleNamespace(stdout="")), \
+             patch.object(self.mod, "read_owned", side_effect=[b"MOTD:\n   Welcome\n", None, "Europa Północ\n".encode(), None]), \
+             patch.object(self.mod, "publish") as publish:
+            self.mod.install_hub(hub, "dc24h", "dc24h_hub", "localhost", "3306",
+                                 "/run/mysqld/mysqld.sock", hub_home=home, hub_name="Polska")
+        profile = next(call.args[1] for call in publish.call_args_list if call.args[0].name == "hub-profile.ini")
+        self.assertTrue(profile.startswith("name=Europa Północ\n".encode()))
+        motd = next(call.args[1] for call in publish.call_args_list if call.args[0].name == "motd")
+        self.assertEqual(motd, b"MOTD:\n   Welcome\n")
+        unit = publish.call_args_list[-1].args[1].decode()
+        self.assertIn("Environment=DC24H_MANAGED_CERTIFICATES=yes\n", unit)
+        self.assertIn(f"LoadCredential=adcs-key.pem:{hub.private_key}\n", unit)
+        self.assertIn(f" {home}/ssl\n", unit)
 
     def test_preflight_probes_both_ports_on_ipv4_and_ipv6(self):
         web = self.mod.Endpoint("web.example", "198.51.100.10", "192.0.2.10", "7178", "/chain", "/key")

@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 
+from dc24h_home import install_paths
 from dc24h_service import MANAGED_UNITS, UNIT, units_for_release
 
 UNIT_DIRECTORY = Path("/etc/systemd/system")
@@ -95,11 +96,11 @@ def check_units() -> None:
             refuse(f"Stop {unit} before installing replacement programs")
 
 
-def configure_msmtp_apparmor() -> None:
+def configure_msmtp_apparmor(configuration: Path) -> None:
     # Debian's optional msmtp AppArmor profile needs this single service-owned path.
     profile = Path("/etc/apparmor.d/usr.bin.msmtp")
     local_policy = Path("/etc/apparmor.d/local/usr.bin.msmtp")
-    rule = "owner /var/lib/dc24h-stage4/.msmtprc r,"
+    rule = f"owner {configuration} r,"
     print("Stage IV: reviewing optional msmtp AppArmor profile")
     # The disposable GitHub-hosted matrix validates the packaged installation,
     # not the GitHub image's host-wide AppArmor policy. Leave that host policy
@@ -181,6 +182,9 @@ def planned_manifest(source: Path, node: Path) -> list[dict[str, object]]:
     if units == (UNIT,):
         manifest.append({"component": "script", "installed_path": str(TARGET / "scripts/dc24h_service.py"),
                          "source_path": "scripts/dc24h_service.py", "is_secret": False})
+        if (source / "scripts/dc24h_certificates.py").is_file():
+            manifest.append({"component": "script", "installed_path": str(TARGET / "scripts/dc24h_certificates.py"),
+                             "source_path": "scripts/dc24h_certificates.py", "is_secret": False})
     else:
         manifest.extend({"component": "systemd", "installed_path": str(UNIT_DIRECTORY / unit),
                          "source_path": f"config/{unit}.example", "is_secret": False} for unit in units[1:])
@@ -190,6 +194,7 @@ def planned_manifest(source: Path, node: Path) -> list[dict[str, object]]:
 def main(argv: list[str] | None = None) -> int:
     raw_args = list(sys.argv[1:] if argv is None else argv)
     manifest_out: Path | None = None
+    hub_home: str | None = None
     scheme = "https"
     args: list[str] = []
     idx = 0
@@ -206,16 +211,28 @@ def main(argv: list[str] | None = None) -> int:
             scheme = raw_args[idx + 1]
             idx += 2
             continue
+        if raw_args[idx] == "--hub-home":
+            if idx + 1 >= len(raw_args) or hub_home is not None:
+                refuse("Invalid --hub-home option")
+            hub_home = raw_args[idx + 1]
+            idx += 2
+            continue
         args.append(raw_args[idx])
         idx += 1
     if os.geteuid() != 0 or len(args) not in (3, 7) or (scheme == "http" and len(args) != 7):
         print(
-            "Usage: stage4_install.py [--manifest-out PATH] [--scheme http|https] NODE24_DIRECTORY CMAKE_BUILD_DIRECTORY PUBLIC_PORT "
+            "Usage: stage4_install.py [--manifest-out PATH] [--scheme http|https] [--hub-home PATH] NODE24_DIRECTORY CMAKE_BUILD_DIRECTORY PUBLIC_PORT "
             "[HOSTNAME BIND_IPV4 FULLCHAIN PRIVATE_KEY]",
             file=sys.stderr,
         )
         return 2
 
+    try:
+        paths = install_paths(hub_home)
+        paths.check_home()
+    except ValueError as error:
+        refuse(str(error))
+    mail_config = paths.web_mail / ".msmtprc"
     node_dir = Path(os.path.realpath(args[0]))
     build = Path(os.path.realpath(args[1]))
     public_port = args[2]
@@ -275,6 +292,7 @@ def main(argv: list[str] | None = None) -> int:
         "0644",
         str(source / "scripts" / "stage4_webadmin_bridge.py"),
         str(source / "scripts" / "dc24h_service.py"),
+        str(source / "scripts" / "dc24h_certificates.py"),
         f"{TARGET / 'scripts'}/",
     ])
     sql_files = sorted(str(p) for p in (source / "database" / "stage4").glob("*.sql"))
@@ -321,7 +339,7 @@ def main(argv: list[str] | None = None) -> int:
     ])
     run_checked(["systemd-sysusers", "/etc/sysusers.d/dc24h-stage4-webadmin.conf"])
 
-    configure_msmtp_apparmor()
+    configure_msmtp_apparmor(mail_config)
 
     # Leave an existing vhost untouched. Publish a fresh site only after the rest
     # of the installation succeeds, without enabling or reloading Apache.
@@ -341,7 +359,8 @@ def main(argv: list[str] | None = None) -> int:
                         "is_secret": False,
                     })
         policy = Path("/etc/apparmor.d/local/usr.bin.msmtp")
-        if policy.is_file() and not policy.is_symlink() and "owner /var/lib/dc24h-stage4/.msmtprc r," in policy.read_text(encoding="utf-8", errors="replace"):
+        if (policy.is_file() and not policy.is_symlink()
+                and f"owner {mail_config} r," in policy.read_text(encoding="utf-8", errors="replace").splitlines()):
             manifest.append({"component": "config", "installed_path": str(policy),
                              "source_path": "generated:msmtp-apparmor-policy", "is_secret": False})
         manifest_out.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")

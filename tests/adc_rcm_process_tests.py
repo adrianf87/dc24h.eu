@@ -26,10 +26,11 @@ class RcmProcessTests(unittest.TestCase):
 
                     def login(n):
                         peer=Peer(self,connect_tls(self,hub,cert) if encrypted else hub.connect());peer.handshake()
-                        peer.send(peer.identity(b'RcmUser'+str(n).encode(),n).replace(b'I40.0.0.0',b'I'+suffix+(b'::' if ipv6 else b'0.0.0.0')))
+                        nick = b'RcmUser' + str(n).encode()
+                        peer.send(peer.identity(nick,n).replace(b'I40.0.0.0',b'I'+suffix+(b'::' if ipv6 else b'0.0.0.0')))
                         line=peer.line()
                         while not line.startswith(b'BINF '+peer.sid+b' '):line=peer.line()
-                        self.assertTrue(peer.line().startswith(b'IMSG '))
+                        peer.read_welcome(nick)
                         for old in peers:self.assertTrue(old.line().startswith(b'BINF '+peer.sid+b' '))
                         peers.append(peer);return peer
 

@@ -2,7 +2,7 @@
 
 Library control and automatic security tests. The branch starts from main `6940992`. The branch name is `alpha-0.9.17`.
 
-Configuration requires OpenSSL 3. The hub binaries must directly link OpenSSL, libgcrypt, MariaDB and exactly one utf8proc SONAME, and no other product library. WebAdmin dependencies stay on exact versions from the npm registry. The existing security tests stay registered. There is no new route, INI key, schema migration, Apache setting, CLI flag, WebAdmin page or status field. This is not a vulnerability database and it does not run `npm audit`.
+Configuration requires OpenSSL 3 and libcurl 7.68 or later. All three native executables directly link OpenSSL, libgcrypt, MariaDB and one utf8proc SONAME. The serving `dc24h` executable also links libcurl for hublist registration. The audit checks exact npm versions, lockfile integrity and the required security test names.
 
 ## Hub binaries
 

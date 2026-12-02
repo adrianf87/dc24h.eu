@@ -18,5 +18,6 @@ void validate_settings(const Settings& settings) {
     validate(settings.flood);
     validate_policy(settings.policy);
     validate_welcome(settings.welcome_message, settings.welcome_enabled);
+    validate_welcome(settings.motd, false);
 }
 } // namespace dc24h::chat

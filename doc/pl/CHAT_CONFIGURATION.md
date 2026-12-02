@@ -13,13 +13,14 @@ Etap bazuje bezpośrednio na main `6d61edfdd2057a77f8c4722a1495cfa37bea7b19`, po
 | `private_enabled` | on | on/off; DMSG i EMSG klienta |
 | `actions_enabled` | on | on/off; rzeczywiste akcje ME1 w B/D/E |
 | `welcome_enabled` | on | on/off; początkowe powitanie IMSG klienta |
-| `welcome_message` | `Welcome <user-login> to dc24h.eu Version: <version>.` | Niepusty tekst UTF-8/NFC do 4096 bajtów przy włączonym powitaniu |
+| `welcome_message` | `Welcome <user-login> to <hub-name>` | Domyślne podsumowanie lub własny tekst UTF-8/NFC do 4096 bajtów |
+| `motd_file` | brak | Opcjonalny plik UTF-8/NFC do 4096 bajtów wczytywany przy starcie |
 | `max_messages_per_second` | 5 | 1–1000000 |
 | `message_burst` | 10 | 1–1000000 |
 | `max_bytes_per_second` | 32768 | 1–16777216 |
 | `byte_burst` | 131072 | 16384–16777216 |
 
-Wartości domyślne zachowują dotychczasowe działanie. Cztery nazwy/zakresy Anti-Flood pozostają takie same; zobacz [Anti-Flood](ANTI_FLOOD.md). W C++ opcje Network udostępniają teraz `chat::Settings`: wcześniejsze płaskie pola limitów są w `.chat.flood`, polityka klienta w `.chat.policy`, a powitanie ma osobne pola.
+W C++ opcje Network udostępniają `chat::Settings` z limitami w `.chat.flood`, polityką klienta w `.chat.policy` i osobnymi ustawieniami powitania. Opis czterech kluczy limitów jest w dokumentacji [Anti-Flood](ANTI_FLOOD.md).
 
 ```ini
 [chat]
@@ -28,7 +29,8 @@ public_enabled = on
 private_enabled = on
 actions_enabled = on
 welcome_enabled = on
-welcome_message = Welcome <user-login> to dc24h.eu Version: <version>.
+welcome_message = Welcome <user-login> to <hub-name>
+# motd_file = motd
 max_messages_per_second = 5
 message_burst = 10
 max_bytes_per_second = 32768
@@ -60,6 +62,10 @@ Kody 100 i 125 używają odwracalnej powagi oraz kategorii ogólnej/odmowy dost�
 Anti-Flood pozostaje włączony w rzeczywistych połączeniach Network i obciąża poprawne próby B/D/E przed polityką/odmową i routingiem. Ponawianie odmów nie omija więc budżetów liczby/bajtów ani ograniczeń wyjścia. Gotowość odbiorcy, własne plany życia/domeny, FIFO i ponowna walidacja dispatch pozostają obowiązkowe. Zaufane niskopoziomowe Core/systemowe API są oddzielone od polityki klienta.
 
 ## Powitanie i własność
+
+Domyślne powitanie wysyła pięć wiadomości huba po własnym INF klienta. Wyświetla nick i nazwę huba, wersję oprogramowania, czas działania, liczbę użytkowników i sumę zadeklarowanych udziałów. Liczba i suma uwzględniają logującego się klienta oraz użytkowników już online. Rozmiar udziałów jest wyświetlany w jednostkach binarnych.
+
+Treść opcjonalnego `motd_file` jest wysyłana po podsumowaniu jako jedna wiadomość huba. Ścieżki względne odnoszą się do katalogu konfiguracji. Hub zachowuje układ tekstu i zamienia końce wierszy CRLF na LF. Brak lub pusty plik pomija komunikat MOTD.
 
 Włączone własne powitanie jest sprawdzane przy konstrukcji i przechowywane w jednym współdzielonym niemutowalnym pakiecie IMSG. Następuje po własnym BINF, wlicza się do pełnego sprawdzonego budżetu powitania i zawiera jeden escapowany tekst bez SID źródła i flag PM/ME. Jest niezależne od `max_text_bytes` oraz przełączników klienta. Końcowe LF własnego BINF nadal oznacza gotowość dokładnie raz; wysłanie IMSG jej nie powtarza.
 

@@ -11,16 +11,22 @@ import { parseSearch } from "./search-status.ts";
 import type { SearchSnapshot } from "./search-status.ts";
 import { parseConfiguration } from "./configuration.ts";
 import type { StartupConfiguration } from "./configuration.ts";
+import { isHubName, isHubProfileField } from "./hub-name.ts";
 const PRODUCT_ID = "dc24h";
 const STATUS_API_VERSION = "v1";
-export const WEBADMIN_VERSION = "0.9.20-rc.1+build.28";
-export const WEBADMIN_RELEASE_NAME = "RC.1 Build 28";
+export const WEBADMIN_VERSION = "0.9.20-rc.1+build.29";
+export const WEBADMIN_RELEASE_NAME = "RC.1 Build 29";
 export interface HubSnapshot {
   api_version: typeof STATUS_API_VERSION;
   server: {
     product_id: typeof PRODUCT_ID;
     name: typeof PRODUCT_NAME;
     version: string;
+    hub_name?: string;
+    hub_name_editable?: boolean;
+    hub_description?: string;
+    hub_topic?: string;
+    hub_profile_editable?: boolean;
     core_running: boolean;
     uptime_seconds: number;
   };
@@ -216,6 +222,14 @@ export function parseSnapshot(value: unknown): HubSnapshot {
     typeof server.version !== "string" ||
     !/^(?:alpha-\d{1,3}\.\d{1,3}\.\d{1,3}|beta-\d{1,3}\.\d{1,3}(?:\.\d{1,3})?|\d{1,3}\.\d{1,3}\.\d{1,3}-rc\.[1-9]\d{0,2}\+build\.[1-9]\d{0,5})$/.test(server.version) ||
     typeof server.core_running !== "boolean" ||
+    (server.hub_name !== undefined && !isHubName(server.hub_name)) ||
+    (server.hub_name_editable !== undefined &&
+      (typeof server.hub_name_editable !== "boolean" || server.hub_name === undefined)) ||
+    (server.hub_description !== undefined && !isHubProfileField(server.hub_description)) ||
+    (server.hub_topic !== undefined && !isHubProfileField(server.hub_topic)) ||
+    (server.hub_profile_editable !== undefined &&
+      (typeof server.hub_profile_editable !== "boolean" || server.hub_name === undefined ||
+        server.hub_description === undefined || server.hub_topic === undefined)) ||
     typeof database.enabled !== "boolean"
   ) {
     throw new Error("Invalid API schema");
@@ -320,6 +334,11 @@ export function parseSnapshot(value: unknown): HubSnapshot {
       product_id: PRODUCT_ID,
       name: PRODUCT_NAME,
       version: server.version,
+      ...(server.hub_name === undefined ? {} : { hub_name: server.hub_name }),
+      ...(server.hub_name_editable === undefined ? {} : { hub_name_editable: server.hub_name_editable }),
+      ...(server.hub_description === undefined ? {} : { hub_description: server.hub_description }),
+      ...(server.hub_topic === undefined ? {} : { hub_topic: server.hub_topic }),
+      ...(server.hub_profile_editable === undefined ? {} : { hub_profile_editable: server.hub_profile_editable }),
       core_running: server.core_running,
       uptime_seconds: uptime,
     },

@@ -13,13 +13,14 @@ Based directly on main `6d61edfdd2057a77f8c4722a1495cfa37bea7b19`, after the Ant
 | `private_enabled` | on | on/off; client DMSG and EMSG |
 | `actions_enabled` | on | on/off; actual ME1 actions in B/D/E |
 | `welcome_enabled` | on | on/off; initial per-client IMSG greeting |
-| `welcome_message` | `Welcome <user-login> to dc24h.eu Version: <version>.` | Nonempty UTF-8/NFC text, at most 4096 bytes when enabled |
+| `welcome_message` | `Welcome <user-login> to <hub-name>` | Stock login summary or custom UTF-8/NFC text, at most 4096 bytes |
+| `motd_file` | unset | Optional text file of up to 4096 UTF-8/NFC bytes, loaded at startup |
 | `max_messages_per_second` | 5 | 1–1000000 |
 | `message_burst` | 10 | 1–1000000 |
 | `max_bytes_per_second` | 32768 | 1–16777216 |
 | `byte_burst` | 131072 | 16384–16777216 |
 
-Defaults preserve previous behavior. The four Anti-Flood key names/ranges remain unchanged; see [Anti-Flood](ANTI_FLOOD.md). In C++, Network options now expose `chat::Settings`, with the former flat flood fields under `.chat.flood`, client policy under `.chat.policy`, and explicit welcome fields.
+In C++, Network options expose `chat::Settings` with flood limits under `.chat.flood`, client policy under `.chat.policy`, and separate welcome settings. The four flood limit keys are documented in [Anti-Flood](ANTI_FLOOD.md).
 
 ```ini
 [chat]
@@ -28,7 +29,8 @@ public_enabled = on
 private_enabled = on
 actions_enabled = on
 welcome_enabled = on
-welcome_message = Welcome <user-login> to dc24h.eu Version: <version>.
+welcome_message = Welcome <user-login> to <hub-name>
+# motd_file = motd
 max_messages_per_second = 5
 message_burst = 10
 max_bytes_per_second = 32768
@@ -60,6 +62,10 @@ Codes 100 and 125 use recoverable severity with generic/access-denied categories
 Anti-Flood remains enabled on actual Network connections and charges eligible B/D/E attempts before policy/refusal and routing. Repeated policy failures therefore do not bypass the existing count/byte budget or output bounds. Recipient readiness, immutable lifetime/domain plans, FIFO and dispatch-time validation remain authoritative. Low-level trusted Core/system APIs remain separate from client policy.
 
 ## Welcome and ownership
+
+The stock welcome sends five hub messages after the client's own INF. They show the nickname and hub name, software and version, uptime, online users and combined share. The count and share include the joining client and users already online. Share comes from the sizes clients declare, displayed in binary units.
+
+An optional MOTD from `motd_file` follows the summary as one hub message. Relative paths resolve beside the hub configuration. The hub preserves the text layout and normalizes CRLF to LF. A missing or empty file suppresses the MOTD.
 
 An enabled custom greeting is validated once at construction and stored in one shared immutable IMSG packet. It follows own BINF, is included in the aggregate preflighted welcome budget, and contains one escaped text parameter without source SID or PM/ME flags. It is independent of `max_text_bytes` and client channel/action switches. Own-BINF final LF still marks readiness exactly once; consuming IMSG does not repeat it.
 

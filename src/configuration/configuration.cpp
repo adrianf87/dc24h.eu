@@ -164,12 +164,25 @@ std::string read_fd(int fd) {
     }
     return data;
 }
-std::string read_file(const std::string& filename) {
+std::string read_file(const std::string& filename, bool allow_missing = false) {
     path_text(filename);
     const int fd = ::open(filename.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY);
+    if (fd < 0 && errno == ENOENT && allow_missing) { return {}; }
     if (fd < 0) { throw std::invalid_argument("Cannot open configuration file (regular file required, no symlink)"); }
     struct Close { int fd; ~Close() { ::close(fd); } } close{fd};
     return read_fd(fd);
+}
+
+std::string read_motd(const std::string& filename) {
+    const auto data = read_file(filename, true);
+    std::string message;
+    message.reserve(data.size());
+    for (std::size_t i = data.starts_with("\xEF\xBB\xBF") ? 3 : 0; i < data.size(); ++i) {
+        if (data[i] == '\r' && i + 1 < data.size() && data[i + 1] == '\n') { continue; }
+        message.push_back(data[i]);
+    }
+    chat::validate_welcome(message, false);
+    return message;
 }
 } // namespace
 
@@ -177,6 +190,30 @@ void validate(const Settings& settings) {
     database::validate(settings.database);
     api::validate(settings.api);
     const auto& net = settings.network;
+    if (!hub::valid_profile(settings.hub_profile)) { throw std::invalid_argument("Invalid hub profile"); }
+    if (!settings.hub_name_file.empty() && !settings.hub_profile_file.empty()) {
+        throw std::invalid_argument("Configure only one hub profile file");
+    }
+    const auto& profile_file = settings.hub_profile_file.empty() ? settings.hub_name_file : settings.hub_profile_file;
+    if (!profile_file.empty()) {
+        for (const auto& other : {settings.source_file, net.tls_certificate, net.tls_private_key,
+                settings.database.password_file, settings.database.socket, settings.api.token_file,
+                settings.api.socket_path, settings.logging.file_path, settings.authentication.key_file}) {
+            if (!other.empty() && same_file(profile_file, other)) {
+                throw std::invalid_argument("Hub profile must use a separate file");
+            }
+        }
+    }
+    hublist::validate(settings.hublist);
+    if (!settings.hublist_file.empty()) {
+        for (const auto& other : {settings.source_file, profile_file, net.tls_certificate, net.tls_private_key,
+                settings.database.password_file, settings.database.socket, settings.api.token_file,
+                settings.api.socket_path, settings.logging.file_path, settings.authentication.key_file}) {
+            if (!other.empty() && same_file(settings.hublist_file, other)) {
+                throw std::invalid_argument("Hublist settings must use a separate file");
+            }
+        }
+    }
     if (settings.authentication.max_accounts == 0 || settings.authentication.max_accounts > 4096) {
         throw std::invalid_argument("Invalid ADC authentication configuration");
     }
@@ -254,7 +291,11 @@ api::ConfigurationSnapshot public_settings(const Settings& settings, bool mainte
 }
 
 namespace {
-Settings parse_file_data(const std::string& filename, const std::string& data) {
+bool hublist_section(std::string_view section) noexcept {
+    return section == "hublist" || section == "hublist.identity" || section == "hublist.publish";
+}
+
+Settings parse_file_data(const std::string& filename, const std::string& data, bool hublist_only = false) {
     std::error_code ec;
     const auto path = fs::canonical(filename, ec);
     if (ec) { throw std::invalid_argument("Cannot resolve configuration file path"); }
@@ -289,7 +330,9 @@ Settings parse_file_data(const std::string& filename, const std::string& data) {
                 throw std::invalid_argument("Invalid section at line " + std::to_string(line_number));
             }
             section = trim(std::string_view(text).substr(1, text.size() - 2));
-            if (section != "network" && section != "tls" && section != "logging" && section != "general" && section != "security" && section != "database" && section != "api" && section != "users" && section != "chat" && section != "search" && section != "transfers" && section != "authentication" && section != "roles") {
+            if (hublist_section(section)) { continue; }
+            if (hublist_only) { throw std::invalid_argument("Unexpected section in hublist settings"); }
+            if (section != "hub" && section != "network" && section != "tls" && section != "logging" && section != "general" && section != "security" && section != "database" && section != "api" && section != "users" && section != "chat" && section != "search" && section != "transfers" && section != "authentication" && section != "roles") {
                 throw std::invalid_argument("Unknown configuration section at line " + std::to_string(line_number));
             }
             continue;
@@ -305,7 +348,21 @@ Settings parse_file_data(const std::string& filename, const std::string& data) {
             throw std::invalid_argument("Duplicate configuration key at line " + std::to_string(line_number));
         }
         try {
-            if (section == "network" && key == "listen") {
+            if (section == "hublist" && key == "settings_file" && !hublist_only) {
+                settings.hublist_file = resolve_path(value, path.parent_path());
+            } else if (hublist_section(section)) {
+                hublist::apply_setting(settings.hublist, section, key, value);
+            } else if (section == "hub" && key == "name") {
+                settings.hub_profile.name = value;
+            } else if (section == "hub" && key == "description") {
+                settings.hub_profile.description = value;
+            } else if (section == "hub" && key == "topic") {
+                settings.hub_profile.topic = value;
+            } else if (section == "hub" && key == "name_file") {
+                settings.hub_name_file = resolve_path(value, path.parent_path());
+            } else if (section == "hub" && key == "profile_file") {
+                settings.hub_profile_file = resolve_path(value, path.parent_path());
+            } else if (section == "network" && key == "listen") {
                 plain.add(settings, settings.network.listeners, value);
             } else if (section == "network" && key == "adcs_listen") {
                 tls.add(settings, settings.network.tls_listeners, value);
@@ -342,8 +399,11 @@ Settings parse_file_data(const std::string& filename, const std::string& data) {
                      value == "Welcome to dc24h.eu. Version: <version>." ||
                      value == "Welcome <user-login> to <version>." ||
                      value == "Welcome <user-login> to dc24h.eu Version: <version>." ||
+                     value == "Welcome <user-login> to dc24h.eu Version: " + std::string(dc24h::version) + "." ||
                      value == "Welcome to dc24h.eu. Version: " + std::string(dc24h::version) + ".")
                     ? std::string(chat::default_welcome_message) : value;
+            } else if (section == "chat" && key == "motd_file") {
+                settings.network.chat.motd = read_motd(resolve_path(value, path.parent_path()));
             } else if (section == "transfers" && key == "allowed_protocols") {
                 settings.network.transfers.allowed_protocols = transfers::ProtocolPolicy::parse(value);
             } else if (section == "transfers" && key == "ctm_enabled") {
@@ -779,6 +839,84 @@ void authorize_idle_disable(IdleDisableAuthorization authorization) {
     if (authorization != IdleDisableAuthorization::confirmed) { throw IdleDisableRefused(authorization); }
 }
 } // namespace
+
+HubProfile::HubProfile(const Settings& settings)
+    : filename_(settings.hub_profile_file.empty() ? settings.hub_name_file : settings.hub_profile_file),
+      full_profile_(!settings.hub_profile_file.empty()) {
+    auto profile = settings.hub_profile;
+    if (full_profile_) {
+        const auto bytes = read_file(filename_);
+        std::string_view remaining(bytes);
+        const auto field = [&](std::string_view prefix, bool last = false) {
+            if (!remaining.starts_with(prefix)) { throw std::invalid_argument("Invalid saved hub profile"); }
+            const auto end = remaining.find('\n');
+            if (end == std::string_view::npos && !last) { throw std::invalid_argument("Incomplete saved hub profile"); }
+            auto value = remaining.substr(prefix.size(), end == std::string_view::npos ? end : end - prefix.size());
+            if (value.ends_with('\r')) { value.remove_suffix(1); }
+            remaining.remove_prefix(end == std::string_view::npos ? remaining.size() : end + 1);
+            return std::string(value);
+        };
+        profile.name = field("name=");
+        profile.description = field("description=");
+        profile.topic = field("topic=", true);
+        if (!remaining.empty()) { throw std::invalid_argument("Unexpected content in saved hub profile"); }
+    } else if (editable()) {
+        profile.name = read_file(filename_);
+        if (profile.name.ends_with('\n')) {
+            profile.name.pop_back();
+            if (profile.name.ends_with('\r')) { profile.name.pop_back(); }
+        }
+    }
+    if (!hub::valid_profile(profile)) { throw std::invalid_argument("Invalid saved hub profile"); }
+    current_ = std::make_shared<const hub::Profile>(std::move(profile));
+}
+
+std::shared_ptr<const hub::Profile> HubProfile::get() const noexcept { return std::atomic_load(&current_); }
+
+void HubProfile::update(hub::Profile profile) {
+    if (!editable() || !hub::valid_profile(profile)) { throw std::invalid_argument("Invalid hub profile update"); }
+    const auto previous = get();
+    if (!full_profile_ && (profile.description != previous->description || profile.topic != previous->topic)) {
+        throw std::invalid_argument("Only the hub name is editable");
+    }
+    auto updated = std::make_shared<const hub::Profile>(std::move(profile));
+    const auto bytes = full_profile_ ? "name=" + updated->name + "\ndescription=" + updated->description +
+        "\ntopic=" + updated->topic + '\n' : updated->name + '\n';
+    LockedConfig storage(filename_);
+    const auto current = storage.primary();
+    storage.check_primary(current.state);
+    try { storage.persist_primary(bytes, current.state.st_mode); }
+    catch (const WriteOutcomeUnknown&) {
+        std::atomic_store(&current_, std::move(updated));
+        throw;
+    }
+    std::atomic_store(&current_, std::move(updated));
+}
+
+Hublist::Hublist(const Settings& settings) : filename_(settings.hublist_file) {
+    auto current = editable() ? parse_file_data(filename_, read_file(filename_), true).hublist : settings.hublist;
+    hublist::validate(current);
+    current_ = std::make_shared<const hublist::Settings>(std::move(current));
+}
+
+std::shared_ptr<const hublist::Settings> Hublist::get() const noexcept { return std::atomic_load(&current_); }
+
+void Hublist::update(hublist::Settings settings) {
+    if (!editable()) { throw std::invalid_argument("Hublist settings are read-only"); }
+    hublist::validate(settings);
+    if (*get() == settings) { return; }
+    const auto bytes = hublist::ini(settings);
+    auto updated = std::make_shared<const hublist::Settings>(std::move(settings));
+    LockedConfig storage(filename_);
+    const auto current = storage.primary();
+    storage.check_primary(current.state);
+    try { storage.persist_primary(bytes, current.state.st_mode); }
+    catch (const WriteOutcomeUnknown&) {
+        std::atomic_store(&current_, std::move(updated));
+        throw;
+    }
+    std::atomic_store(&current_, std::move(updated));
+}
 
 std::string Review::write_candidate(std::string_view revision,
     const std::vector<std::pair<std::string, std::string>>& changes, IdleDisableAuthorization idle_disable) const {

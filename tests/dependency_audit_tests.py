@@ -63,7 +63,8 @@ def needed_entries(binary):
 def check_binary(binary, mode):
     name = binary.name
     needed = needed_entries(binary)
-    missing = PRODUCT_LIBRARIES - needed
+    product = PRODUCT_LIBRARIES | ({"libcurl.so.4"} if name == "dc24h" else set())
+    missing = product - needed
     if missing:
         return fail(f"{name} is missing a required library: {', '.join(sorted(missing))}")
     utf8 = needed & UTF8PROC_LIBRARIES
@@ -72,7 +73,7 @@ def check_binary(binary, mode):
         return fail(
             f"{name} must link exactly one of {', '.join(sorted(UTF8PROC_LIBRARIES))}; "
             f"found {', '.join(found) if found else 'none'}")
-    allowed = set(PRODUCT_LIBRARIES | RUNTIME_LIBRARIES | utf8)
+    allowed = set(product | RUNTIME_LIBRARIES | utf8)
     sanitizer = SANITIZER_LIBRARIES.get(mode)
     if mode and sanitizer is None:
         return fail("DC24H_SANITIZER must be address, undefined, thread, or empty")

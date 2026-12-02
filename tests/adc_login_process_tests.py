@@ -14,11 +14,14 @@ from tls_support import credentials, connect_tls, tls_endpoint
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'scripts'))
 from stage4_perf_probe import process_cpu_seconds, rss_kib
 
-HUB_WELCOME = b'IMSG Welcome\\s<user-login>\\sto\\sdc24h.eu\\sVersion:\\s0.9.20-rc.1+build.28.'
+HUB_WELCOME = b'IMSG Welcome\\s<user-login>\\sto\\s<hub-name>'
+HUB_SOFTWARE = b'IMSG Software:\\sdc24h.eu\\s0.9.20-rc.1+build.29'
 
 
-def hub_welcome(nick):
-    return HUB_WELCOME.replace(b'<user-login>', nick)
+def hub_welcome(nick, hub_name):
+    def escape(value):
+        return value.replace(b'\\', b'\\\\').replace(b' ', b'\\s')
+    return b'IMSG Welcome\\s' + escape(nick) + b'\\sto\\s' + escape(hub_name)
 
 
 def pair(seed):
@@ -64,9 +67,21 @@ class Peer:
         pid, cid = pair(seed)
         return b'BINF ' + self.sid + b' NI' + nick + b' ID' + cid + b' PD' + pid + b' I40.0.0.0 DEHello\\sworld XXPrivateUnknown'
 
-    def login(self, nick, seed, fragmented=False, welcome=HUB_WELCOME):
+    def read_welcome(self, nick, hub_name=b'dc24h.eu'):
+        frames = [self.line() for _ in range(5)]
+        self.case.assertEqual(frames[0], hub_welcome(nick, hub_name))
+        self.case.assertEqual(frames[1], HUB_SOFTWARE)
+        self.case.assertRegex(frames[2], rb'^IMSG Uptime:\\s[0-9]+\\s(?:year|week|day|hour|minute|second)s?')
+        self.case.assertRegex(frames[3], rb'^IMSG Users:\\s[1-9][0-9]*$')
+        self.case.assertRegex(frames[4], rb'^IMSG Share:\\s[0-9]+(?:\.[0-9]{2})?\\s(?:[KMGTPEZY]i)?B$')
+        return frames
+
+    def login(self, nick, seed, fragmented=False, welcome=HUB_WELCOME, hub_name=b'dc24h.eu', share=None):
         self.handshake(fragmented)
-        wire = self.identity(nick, seed) + b'\n'
+        info = self.identity(nick, seed)
+        if share is not None:
+            info += f' SS{share}'.encode()
+        wire = info + b'\n'
         if fragmented:
             for byte in wire:
                 self.peer.sendall(bytes([byte]))
@@ -77,9 +92,11 @@ class Peer:
         while not result[-1].startswith(b'BINF ' + self.sid + b' '):
             result.append(self.line())
             self.case.assertLess(len(result), 100)
-        if welcome is not None:
+        if welcome == HUB_WELCOME:
+            result.extend(self.read_welcome(nick, hub_name))
+        elif welcome is not None:
             result.append(self.line())
-            self.case.assertEqual(result[-1], hub_welcome(nick) if welcome == HUB_WELCOME else welcome)
+            self.case.assertEqual(result[-1], welcome)
         for line in result:
             self.case.assertNotIn(b' PD', line)
             self.case.assertNotIn(b' XX', line)
@@ -164,7 +181,7 @@ class LoginProcessTests(unittest.TestCase):
         second = self.peer(hub, cert, True)
         listing = second.login(b'Second', 2, True)
         self.assertNotEqual(first.sid, second.sid)
-        self.assertEqual(len(listing), 4)
+        self.assertEqual(len(listing), 8)
         self.assertTrue(listing[1].startswith(b'BINF ' + first.sid + b' '))
         self.assertTrue(first.line().startswith(b'BINF ' + second.sid + b' '))
         first.send(b'BINF ' + first.sid + b' NIrenamed DE XX')
@@ -205,7 +222,7 @@ class LoginProcessTests(unittest.TestCase):
                     self.assertIn(field, own)
                 self.assertNotIn(b' PD', own)
                 self.assertNotIn(b' XX', own)
-                self.assertEqual(client.line(), hub_welcome(b'DCPlusPlus'))
+                client.read_welcome(b'DCPlusPlus')
                 self.assertEqual(observer.line(), own)
                 # Client application, hub transport and SU are public metadata;
                 # none authorize an operator privilege bit in a later INF.

@@ -134,7 +134,7 @@ class PublicStageIVBoundaryTests(unittest.TestCase):
         unit = (ROOT / "config/dc24h.eu.service.example").read_text(
             encoding="utf-8")
         supervisor = (ROOT / "scripts/dc24h_service.py").read_text(encoding="utf-8")
-        for required in ("EnvironmentFile=/etc/dc24h/stage4-activation.env", "RuntimeDirectoryMode=0700",
+        for required in ("EnvironmentFile=@WEBADMIN_CONFIG@/stage4-activation.env", "RuntimeDirectoryMode=0700",
                          "LoadCredential=stage4-runtime.json:", "NoNewPrivileges=true", "ProtectSystem=strict"):
             self.assertIn(required, unit)
         self.assertNotIn("Environment=DC24H_API_TOKEN_FILE", unit)

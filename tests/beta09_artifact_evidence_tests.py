@@ -105,6 +105,7 @@ def fixture(mode="pr"):
 class IndependentArtifactTests(unittest.TestCase):
     def test_preflight_artifacts_require_their_own_checks_and_cannot_approve_release(self):
         current = stage6.evaluate(Path(__file__).resolve().parents[1], SHA, "ubuntu-22.04")
+        gate._report_semantics("dc24h-rebrand-preflight.json", {**current, "active_display_files_checked": 10})
         twilight = {**current, "stage": "twilight-stage-vi-static-preflight",
                     "active_display_files_checked": 12, "github_workflows_checked": 5}
         for name, report, other in (

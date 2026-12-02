@@ -32,6 +32,18 @@ bool valid_public_text(std::string_view value, bool nickname) {
     }
     return true;
 }
+bool valid_hub_name(std::string_view value) {
+    if (value.empty() || value.size() > max_hub_name_bytes || value.front() == ' ' || value.back() == ' ' ||
+        !valid_public_text(value)) { return false; }
+    for (std::size_t offset = 0; offset < value.size();) {
+        utf8proc_int32_t codepoint{};
+        offset += static_cast<std::size_t>(utf8proc_iterate(
+            reinterpret_cast<const utf8proc_uint8_t*>(value.data() + offset),
+            static_cast<utf8proc_ssize_t>(value.size() - offset), &codepoint));
+        if (codepoint != ' ' && utf8proc_category(codepoint) == UTF8PROC_CATEGORY_ZS) { return false; }
+    }
+    return true;
+}
 bool valid_chat_text(std::string_view value) {
     if (value.empty() || value.size()>max_chat_text_bytes) { return false; }
     for (const unsigned char c:value) {

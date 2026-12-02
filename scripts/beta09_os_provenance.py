@@ -22,7 +22,7 @@ VERSION = re.compile(r"v?[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[+._~-][A-Za-z0-9.+_~-]+)
 PACKAGE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9.+:_-]{0,100}\Z")
 APT_VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+:~_-]{0,120}\Z")
 IMAGES = ("ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04")
-REQUIRED_APT = ("g++", "cmake", "libssl-dev", "libmariadb-dev", "libgcrypt20-dev",
+REQUIRED_APT = ("g++", "cmake", "libssl-dev", "libcurl4-openssl-dev", "libmariadb-dev", "libgcrypt20-dev",
                 "libutf8proc-dev", "openssl", "ncdc")
 MAX_APT_BYTES = 1024 * 1024
 
