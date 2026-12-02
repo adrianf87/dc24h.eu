@@ -433,14 +433,17 @@ async function main() {
   const web = production ? uidGid("dc24h-webadmin") : { uid: 0, gid: 0 };
   const auth = production ? uidGid("dc24h-stage3") : { uid: 0, gid: 0 };
   if (production) {
+    const units = ["dc24h.eu.service"];
     for (const prefix of ["dc24h", "dc24h-twilight"]) {
-      for (const component of ["webadmin", "bridge", "auth"]) {
-        const unit = `${prefix}-stage4-${component}.service`;
-        const status = spawnSync("/usr/bin/systemctl", ["show", "-p", "ActiveState", "--value", unit],
-          { encoding: "utf8", timeout: 5000 });
-        if (status.status !== 0 || status.stdout.trim() !== "inactive")
-          throw Error(`Stop ${unit} and verify its state before provisioning`);
-      }
+      units.push(`${prefix}-stage3-adcs.service`);
+      for (const component of ["webadmin", "bridge", "auth"])
+        units.push(`${prefix}-stage4-${component}.service`);
+    }
+    for (const unit of units) {
+      const status = spawnSync("/usr/bin/systemctl", ["show", "-p", "ActiveState", "--value", unit],
+        { encoding: "utf8", timeout: 5000 });
+      if (status.status !== 0 || status.stdout.trim() !== "inactive")
+        throw Error("Stop Stage IV services before provisioning");
     }
     privateDirectory(webPath, web.uid, web.gid);
     privateDirectory(authPath, auth.uid, auth.gid);

@@ -29,7 +29,7 @@ Dispatch allocates no storage after sink construction. It reports queued, unavai
 Each LoginHub prepares one shared fixed greeting:
 
 ```text
-Welcome ExampleUser to 0.9.20-rc.1+build.26.
+Welcome ExampleUser to 0.9.20-rc.1+build.27.
 ```
 
 Since Build 23, the hub uses the approved ADC nickname and compiled runtime version for each session (guest or authenticated). Custom greetings remain literal.

@@ -32,9 +32,10 @@ from cryptography.hazmat.primitives import hashes, serialization
 
 APPROVAL = "OWNER_TLS_HTTP01_ACTIVATION_GO"
 TIMER = "dc24h-tls-renewal.timer"
-HUB = "dc24h-stage3-adcs.service"
+HUB = "dc24h.eu.service"
 APACHE = "apache2.service"
-AUTH_SERVICE = "/system.slice/dc24h-stage4-auth.service"
+AUTH_SERVICE = f"/system.slice/{HUB}"
+AUTH_PID = Path("/run/dc24h-service/account-admin.pid")
 HUB_USER = "dc24h-stage3"
 BRIDGE = "/opt/dc24h/scripts/stage4_webadmin_bridge.py"
 WEBADMIN_SITE = Path("/etc/apache2/sites-enabled/dc24h-stage4-webadmin.conf")
@@ -242,7 +243,9 @@ class Host:
 
     def check_hub(self, config):
         unit = self.show(HUB, "ActiveState", "CanReload", "ExecReload")
-        expected = f"argv[]=/usr/bin/python3 -I {BRIDGE} tls-reload ;"
+        expected = (f"argv[]=/usr/bin/setpriv --reuid={HUB_USER} --regid={HUB_USER} --clear-groups "
+                    "--no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all -- "
+                    f"/usr/bin/python3 -I {BRIDGE} tls-reload ;")
         script = unit.get("ExecReload", "")
         if (unit.get("ActiveState") != "active" or unit.get("CanReload") != "yes" or
                 script.count("argv[]=") != 1 or expected not in script or "ignore_errors=yes" in script):
@@ -769,10 +772,10 @@ def allowed_peer(peer, uid):
     if uid == 0 or user != uid or pid < 2:
         return False
     try:
-        # Match the service cgroup as well as the UID shared by hub processes.
-        # Ubuntu 22.04 and later default to the unified cgroup hierarchy.
-        return f"0::{AUTH_SERVICE}" in Path(f"/proc/{pid}/cgroup").read_text().splitlines()
-    except OSError:
+        # The root supervisor records the sole account-admin peer in this cgroup.
+        return (read_file(AUTH_PID, 32, private=True) == f"{pid}\n".encode("ascii") and
+                f"0::{AUTH_SERVICE}" in Path(f"/proc/{pid}/cgroup").read_text().splitlines())
+    except (OSError, Refused):
         return False
 
 

@@ -92,13 +92,15 @@ def main() -> int:
         checks["webadmin_node24"] = "PASS" if re.fullmatch(r"v24\.\d+\.\d+", service_version or "") else "FAIL"
     else:
         checks["webadmin_node24"] = "NOT_CONFIGURED"
+    unified = command("systemctl", "is-active", "dc24h.eu.service") == "active"
     checks["webadmin_bridge"] = (
-        "PASS" if command("systemctl", "is-active", "dc24h-stage4-bridge.service") == "active"
+        "PASS" if (unified and Path("/run/dc24h-stage4-bridge/bridge.sock").is_socket()) or
+        command("systemctl", "is-active", "dc24h-stage4-bridge.service") == "active"
         else "DISABLED"
     )
 
     if shutil.which("systemctl"):
-        state = command("systemctl", "is-active", "dc24h-stage3-adcs.service")
+        state = "active" if unified else command("systemctl", "is-active", "dc24h-stage3-adcs.service")
         if state is None:
             state = command("systemctl", "is-active", "dc24h.service")
         checks["hub_service"] = "PASS" if state == "active" else "UNVERIFIED"

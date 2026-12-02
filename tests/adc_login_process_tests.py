@@ -14,7 +14,7 @@ from tls_support import credentials, connect_tls, tls_endpoint
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'scripts'))
 from stage4_perf_probe import process_cpu_seconds, rss_kib
 
-HUB_WELCOME = b'IMSG Welcome\\s<user-login>\\sto\\s0.9.20-rc.1+build.26.'
+HUB_WELCOME = b'IMSG Welcome\\s<user-login>\\sto\\s0.9.20-rc.1+build.27.'
 
 
 def hub_welcome(nick):

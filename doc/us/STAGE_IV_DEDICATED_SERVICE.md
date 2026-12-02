@@ -1,5 +1,10 @@
 # Stage IV WebAdmin operations
 
+Build 27 runs the hub, account API, bridge and WebAdmin as `dc24h.eu.service`.
+Use the integrated installer and check startup with `systemctl status dc24h.eu.service`.
+The procedure below applies to the split units shipped through Build 26.
+[Installation](INSTALLATION.md) · [Upgrade](SERVER_UPGRADE.md)
+
 For a host running Twilight units or an existing installation under these names, follow the [migration and rollback guide](REBRAND_MIGRATION.md) first.
 
 The approved Ubuntu endpoint is `https://server-747585786.dc24h.eu:7178`.

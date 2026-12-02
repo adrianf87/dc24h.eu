@@ -1,14 +1,14 @@
-# Offline upgrade — RC.1 Build 26
+# Offline upgrade — RC.1 Build 27
 
-**Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). This is separate from fresh install and reset. The schema label is derived from CMake and WebAdmin (dc24h.eu RC.1 Build 26 for this build); numeric migration versions remain independent.
+**Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). This is separate from fresh install and reset. The schema label is derived from CMake and WebAdmin (dc24h.eu RC.1 Build 27 for this build); numeric migration versions remain independent.
 
-## Build 26 upgrade metadata and path
+## Build 27 upgrade metadata and path
 
-- The browser upgrade manifest `config/upgrades/0.9.20-rc.1+build.26.json` accepts Builds 20–26 with compatible installation inventory and migration history. The target hub and WebAdmin version is `0.9.20-rc.1+build.26`.
-- This build uses native migration 12 and WebAdmin migration 7. Migration 7 activates hub access for an initial shared Owner with an existing ADC credential whose account still has its original disabled status and whose email is pending verification. WebAdmin continues to require the email code.
+- The browser upgrade manifest `config/upgrades/0.9.20-rc.1+build.27.json` accepts Builds 20–27 with compatible installation inventory and migration history. The target hub and WebAdmin version is `0.9.20-rc.1+build.27`.
+- Build 27 uses native migration 12 and WebAdmin migration 7. The installer stops and retires the four inventoried units and installs `dc24h.eu.service`. The browser installer starts the new unit after provisioning and restores the former service files and enablement if it rolls back.
 - Select the same database or a copy into an empty database in the browser wizard to preserve accounts, roles, passwords, email, legacy mappings, ADC credentials and key, SMTP settings, history and bans. Accounts without ADC credentials require ADC password enrollment. The fresh-database option creates one new shared Owner.
 - Browser upgrade starts services after installation; offline mode below does not. Offline mode remains restricted to the legacy profile with separate Owners and three managed local SQL service accounts; it is not the path for browser deployments with a single external SQL account or one shared Owner.
-- Qualify Build 25 → 26 on a copy. Verify that the shared Owner can log in over ADCS before email confirmation, that the hub rejects an incorrect password or PID/CID mismatch, and that WebAdmin requires the first email code. Check retention of the ADC key and inventory. For rollback, restore the matching files, database and keys from the pre-upgrade backup.
+- Exercise the upgrade on a copy. Verify `systemctl status dc24h.eu.service`, Owner ADCS login, the WebAdmin email code and the saved inventory. Review local drop-ins before upgrading. For rollback, restore the matching files, database, keys and previous service enablement from the pre-upgrade state.
 
 ## Supported profile
 

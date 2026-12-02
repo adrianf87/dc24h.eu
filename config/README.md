@@ -1,13 +1,10 @@
 # Configuration
 
-Stage IV public WebAdmin uses a **separate `dc24h-webadmin` account** and
-restricted Unix auth bridge, never the serving hub UID for Node. Review
-`dc24h-stage4-webadmin.sysusers.example`,
-`dc24h-stage4-bridge.service.example` and
-`dc24h-stage4-webadmin.service.example` together. Nothing is
-installed/enabled by the repository. Deployment and rollback checklist:
-[US](../doc/us/STAGE_IV_DEDICATED_SERVICE.md) |
-[PL](../doc/pl/STAGE_IV_DEDICATED_SERVICE.md).
+The integrated installer renders `dc24h.eu.service.example` for the hub,
+private account API, Unix bridge and WebAdmin. The Node process uses the
+dedicated `dc24h-webadmin` account from `dc24h-stage4-webadmin.sysusers.example`.
+See the installation guides for service activation and upgrades.
+[US](../doc/us/INSTALLATION.md) | [PL](../doc/pl/INSTALLATION.md)
 
 Copy `dc24h.ini.example` to a local INI, edit settings, then run:
 

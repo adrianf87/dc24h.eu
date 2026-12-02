@@ -131,14 +131,15 @@ class PublicStageIVBoundaryTests(unittest.TestCase):
         self.assertIn("DC24H_STAGE4_PRIVATE_AUTH_ACK", main)
 
     def test_disabled_stage4_unit_has_no_baked_activation_or_public_node_listener(self):
-        unit = (ROOT / "config/dc24h-stage4-webadmin.service.example").read_text(
+        unit = (ROOT / "config/dc24h.eu.service.example").read_text(
             encoding="utf-8")
-        for required in ("User=dc24h-webadmin", "EnvironmentFile=/etc/dc24h/stage4-activation.env",
-                         "StateDirectoryMode=0700", "NoNewPrivileges=true", "ProtectSystem=strict"):
+        supervisor = (ROOT / "scripts/dc24h_service.py").read_text(encoding="utf-8")
+        for required in ("EnvironmentFile=/etc/dc24h/stage4-activation.env", "RuntimeDirectoryMode=0700",
+                         "LoadCredential=stage4-runtime.json:", "NoNewPrivileges=true", "ProtectSystem=strict"):
             self.assertIn(required, unit)
         self.assertNotIn("Environment=DC24H_API_TOKEN_FILE", unit)
-        self.assertIn("DC24H_STAGE4_BRIDGE_SOCKET=", unit)
-        self.assertIn("node24/bin/node", unit)
+        self.assertIn('"DC24H_STAGE4_BRIDGE_SOCKET"', supervisor)
+        self.assertIn('unprivileged(web.pw_uid, web.pw_gid, [str(INSTALL / "node24/bin/node")', supervisor)
         self.assertNotIn("Environment=DC24H_STAGE4_STARTUP_ACK=", unit)
         self.assertNotIn("ExecStart=/usr/bin/sudo", unit)
 
@@ -146,11 +147,10 @@ class PublicStageIVBoundaryTests(unittest.TestCase):
         bridge = (ROOT / "scripts/stage4_webadmin_bridge.py").read_text(encoding="utf-8")
         gateway = (ROOT / "webadmin/server/public-main.ts").read_text(encoding="utf-8")
         adapter = (ROOT / "webadmin/server/public-bridge-credentials.ts").read_text(encoding="utf-8")
-        unit = (ROOT / "config/dc24h-stage4-bridge.service.example").read_text(encoding="utf-8")
+        supervisor = (ROOT / "scripts/dc24h_service.py").read_text(encoding="utf-8")
         self.assertIn("socket.SO_PEERCRED", bridge)
         self.assertIn("ROUTES =", bridge)
-        self.assertIn("User=dc24h-stage3", unit)
-        self.assertIn("Group=dc24h-webadmin", unit)
+        self.assertIn('Program("bridge", unprivileged(hub.pw_uid, web.pw_gid,', supervisor)
         self.assertIn('publicBridgeCredentials(process.env)', gateway)
         self.assertIn('env.DC24H_API_TOKEN_FILE', adapter)
         self.assertNotIn('credentials(process.env)', gateway)

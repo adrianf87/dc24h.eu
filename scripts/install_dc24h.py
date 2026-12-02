@@ -25,6 +25,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+from dc24h_service import MANAGED_UNITS, SPLIT_UNITS, UNIT, units_for_release
+
 
 SOURCE = Path(__file__).resolve().parents[1]
 COMMAND_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
@@ -33,13 +35,13 @@ BACKUP_DIR = Path("/var/backups/dc24h")
 INSTALL_RECORD = CONFIG / "installer.json"
 HUB_CONFIG = Path("/etc/dc24h-stage3")
 HUB_STATE = Path("/var/lib/dc24h-stage3")
-HUB_UNIT = Path("/etc/systemd/system/dc24h-stage3-adcs.service")
+SYSTEMD_DIR = Path("/etc/systemd/system")
+HUB_UNIT = SYSTEMD_DIR / UNIT
 APACHE_SITE = Path("/etc/apache2/sites-available/dc24h-stage4-webadmin.conf")
 APACHE_ENABLED = Path("/etc/apache2/sites-enabled/dc24h-stage4-webadmin.conf")
-STAGE4_SERVICES = tuple(f"dc24h-stage4-{name}.service" for name in ("webadmin", "bridge", "auth"))
 LEGACY_SERVICES = (
-    "dc24h.service", "dc24h-twilight.service", "dc24h-twilight-stage3-adcs.service",
-    *(unit.replace("dc24h-", "dc24h-twilight-", 1) for unit in STAGE4_SERVICES),
+    "dc24h.service", "dc24h-twilight.service",
+    *(unit.replace("dc24h-", "dc24h-twilight-", 1) for unit in SPLIT_UNITS),
 )
 PACKAGE_GROUPS = {
     "Apache2": ("apache2",),
@@ -473,7 +475,7 @@ def reset_aborted_installation():
         raise InstallationError(
             "Cannot reset while the Stage IV Apache site is enabled. Disable it first (a2dissite dc24h-stage4-webadmin)."
         )
-    for unit in (HUB_UNIT.name, *STAGE4_SERVICES, *LEGACY_SERVICES):
+    for unit in (*MANAGED_UNITS, *LEGACY_SERVICES):
         properties = run("systemctl", "show", "--property=ActiveState,DropInPaths", unit,
                          capture_output=True, text=True).stdout.splitlines()
         if "ActiveState=inactive" not in properties or "DropInPaths=" not in properties:
@@ -490,8 +492,7 @@ def reset_aborted_installation():
         Path("/usr/local/sbin/dc24h-stage4-init"),
         APACHE_SITE,
         Path("/etc/sysusers.d/dc24h-stage4-webadmin.conf"),
-        HUB_UNIT,
-        *(Path("/etc/systemd/system") / unit for unit in STAGE4_SERVICES),
+        *(SYSTEMD_DIR / unit for unit in MANAGED_UNITS),
     )
     removed = []
     for target in targets:
@@ -539,12 +540,12 @@ def installation_record(plan, reset_install=False, *, persist=True):
                   "web_password": secrets.token_hex(32), "hub_token": secrets.token_hex(32)}
     if os.path.lexists(APACHE_ENABLED):
         raise InstallationError("The Stage IV Apache site is enabled. Review it before attempting an installation.")
-    for unit in (HUB_UNIT.name, *STAGE4_SERVICES, *LEGACY_SERVICES):
+    for unit in (*MANAGED_UNITS, *LEGACY_SERVICES):
         properties = run("systemctl", "show", "--property=LoadState,ActiveState,DropInPaths", unit,
                          capture_output=True, text=True).stdout.splitlines()
         if "ActiveState=inactive" not in properties or "DropInPaths=" not in properties:
             raise InstallationError(f"Review the state and drop-ins of {unit} before installation.")
-        if (saved is None or unit in LEGACY_SERVICES) and "LoadState=not-found" not in properties:
+        if (saved is None or unit in (*SPLIT_UNITS, *LEGACY_SERVICES)) and "LoadState=not-found" not in properties:
             raise InstallationError(f"An existing unit needs the documented upgrade procedure: {unit}")
     if persist:
         publish_installation_record(record, replace=saved is not None)
@@ -662,11 +663,12 @@ def describe_installed_file(component, path_str, source_path, is_secret):
 def record_inventory(record, db_host, db_port, db_socket, database, root_user, root_password, manifest_entries,
                      *, source=None):
     """Persist release/schema versions and every installed/copied file path in MariaDB for future upgrades."""
+    unit = units_for_release(SOURCE if source is None else source)[0]
     extra_entries = [
         {"component": "config", "installed_path": str(HUB_CONFIG / "dc24h.ini"),
          "source_path": "generated:dc24h.ini", "is_secret": False},
-        {"component": "systemd", "installed_path": str(HUB_UNIT),
-         "source_path": "config/dc24h-stage3-adcs.service.example", "is_secret": False},
+        {"component": "systemd", "installed_path": str(SYSTEMD_DIR / unit),
+         "source_path": f"config/{unit}.example", "is_secret": False},
         {"component": "config", "installed_path": str(HUB_STATE / "database.password"),
          "source_path": "generated:hub-db-password", "is_secret": True},
         {"component": "config", "installed_path": str(HUB_STATE / "api.token"),
@@ -870,6 +872,9 @@ def prepare_hub_state(record, hub_password, *, replace=False):
 def install_hub(hub, database, user, db_host, db_port, db_socket, *,
                 trusted_certificate=True, source=None, replace=False):
     uid, gid = hub_identity()
+    source = SOURCE if source is None else source
+    unit_file = SYSTEMD_DIR / units_for_release(source)[0]
+    tls_directory = "/run/dc24h-stage3-api" if unit_file == HUB_UNIT else f"/run/credentials/{unit_file.name}"
     db_location = f"socket = {db_socket}" if db_socket else f"socket =\nhost = {db_host}\nport = {db_port}"
     bind_addresses = hub.bind_addresses()
     adc_listeners = "listen = none"
@@ -881,8 +886,8 @@ def install_hub(hub, database, user, db_host, db_port, db_socket, *,
 {adcs_listeners}
 
 [tls]
-certificate = /run/credentials/{HUB_UNIT.name}/adcs-chain.pem
-private_key = /run/credentials/{HUB_UNIT.name}/adcs-key.pem
+certificate = {tls_directory}/adcs-chain.pem
+private_key = {tls_directory}/adcs-key.pem
 
 [database]
 enabled = on
@@ -903,20 +908,20 @@ max_accounts = 1024
 require_tls = on
 """
     publish(HUB_CONFIG / "dc24h.ini", config.encode(), 0o640, gid=gid, replace=replace)
-    source = SOURCE if source is None else source
-    unit = (source / "config/dc24h-stage3-adcs.service.example").read_text(encoding="utf-8")
+    unit = (source / "config" / f"{unit_file.name}.example").read_text(encoding="utf-8")
     needs_bind_capability = any(int(tcp_port) < 1024 for _, tcp_port in hub.listener_ports())
     replacements = {
         "@HUB_HOSTNAME@": hub.domain if trusted_certificate else "",
         "@HUB_FULLCHAIN@": hub.fullchain, "@HUB_KEY@": hub.private_key,
         "@HUB_CAPABILITY@": "CAP_NET_BIND_SERVICE" if needs_bind_capability else "",
+        "@HUB_BIND_LOW_PORT@": "yes" if needs_bind_capability else "no",
     }
     for field, value in replacements.items():
         unit = unit.replace(field, value)
-    publish(HUB_UNIT, unit.encode(), 0o644, replace=replace)
+    publish(unit_file, unit.encode(), 0o644, replace=replace)
     help_text = run("systemd-analyze", "--help", capture_output=True, text=True).stdout
     verify_args = ["--recursive-errors=no"] if "--recursive-errors=" in help_text else []
-    run("systemd-analyze", *verify_args, "verify", str(HUB_UNIT))
+    run("systemd-analyze", *verify_args, "verify", str(unit_file))
     run("runuser", "-u", "dc24h-stage3", "--", "/opt/dc24h/bin/dc24h",
         "--config", str(HUB_CONFIG / "dc24h.ini"), "--database-status")
     run("systemctl", "daemon-reload")

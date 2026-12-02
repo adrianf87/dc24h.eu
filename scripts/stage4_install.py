@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
-"""Install the dedicated Stage IV WebAdmin, bridge, auth units and Apache site."""
-import filecmp
+"""Install hub and WebAdmin programs, runtime assets and the Apache site."""
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
-import tempfile
 
+from dc24h_service import MANAGED_UNITS, UNIT, units_for_release
 
-UNITS = ("dc24h-stage4-webadmin", "dc24h-stage4-bridge", "dc24h-stage4-auth")
 UNIT_DIRECTORY = Path("/etc/systemd/system")
 TARGET = Path("/opt/dc24h")
 APACHE_SITE_JS = r"""
@@ -89,58 +87,12 @@ def apache_site(
         sys.exit(result.returncode)
 
 
-def check_units(source: Path) -> None:
-    for unit in UNITS:
-        old = f"dc24h-twilight-{unit.removeprefix('dc24h-')}.service"
-        active = systemctl_show("ActiveState", old, f"Cannot read the state of {old}")
-        if active != "inactive":
-            refuse(f"Stop {old} before installing replacement units")
-        enabled = systemctl_show("UnitFileState", old, f"Cannot read the enablement of {old}")
-        if enabled in ("disabled", "masked"):
-            pass
-        elif enabled == "":
-            load = systemctl_show("LoadState", old, f"Cannot read the load state of {old}")
-            if load != "not-found":
-                refuse(f"Disable or retire {old} before installation")
-        else:
-            refuse(f"Disable or retire {old} before installation")
-
-        name = f"{unit}.service"
-        destination = UNIT_DIRECTORY / name
-        active = systemctl_show("ActiveState", name, f"Cannot read the state of {name}")
-        if active != "inactive":
-            refuse(f"Stop {name} before installing replacement units")
-        fragment = systemctl_show("FragmentPath", name, f"Cannot read the installed path of {name}")
-        dropins = systemctl_show("DropInPaths", name, f"Cannot read drop-ins for {name}")
-        if dropins:
-            refuse(f"Review the existing drop-ins for {name}")
-        if fragment and fragment != str(destination):
-            refuse(f"Review the existing unit {fragment}")
-        example = source / "config" / f"{name}.example"
-        if destination.is_symlink() or (
-            destination.exists() and not filecmp.cmp(example, destination, shallow=False)
-        ):
-            refuse(f"Refusing to replace existing unit {destination}")
-
-
-def install_unit_files(source: Path) -> None:
-    for unit in UNITS:
-        example = source / "config" / f"{unit}.service.example"
-        destination = UNIT_DIRECTORY / f"{unit}.service"
-        if not destination.exists() and not destination.is_symlink():
-            # Publish only complete unit files, with no replacement if a unit
-            # appears between preflight and install.
-            fd, staging_name = tempfile.mkstemp(prefix=".dc24h-stage4.", dir=UNIT_DIRECTORY)
-            os.close(fd)
-            staging = Path(staging_name)
-            try:
-                run_checked(["install", "-m", "0644", str(example), str(staging)])
-                os.link(staging, destination)
-            finally:
-                if staging.exists() or staging.is_symlink():
-                    staging.unlink()
-        if destination.is_symlink() or not filecmp.cmp(example, destination, shallow=False):
-            refuse(f"Refusing to use unexpected unit {destination}")
+def check_units() -> None:
+    predecessors = ("dc24h.service", "dc24h-twilight.service",
+                    *(unit.replace("dc24h-", "dc24h-twilight-", 1) for unit in MANAGED_UNITS[1:]))
+    for unit in (*MANAGED_UNITS, *predecessors):
+        if systemctl_show("ActiveState", unit, f"Cannot read the state of {unit}") != "inactive":
+            refuse(f"Stop {unit} before installing replacement programs")
 
 
 def configure_msmtp_apparmor() -> None:
@@ -190,6 +142,7 @@ def configure_msmtp_apparmor() -> None:
 
 def planned_manifest(source: Path, node: Path) -> list[dict[str, object]]:
     sql_files = sorted(str(p) for p in (source / "database" / "stage4").glob("*.sql"))
+    units = units_for_release(source)
     manifest: list[dict[str, object]] = [
         {"component": "runtime", "installed_path": str(TARGET / "node24" / "bin" / "node"),
          "source_path": str(node), "is_secret": False},
@@ -222,14 +175,15 @@ def planned_manifest(source: Path, node: Path) -> list[dict[str, object]]:
         ),
         {"component": "config", "installed_path": "/etc/sysusers.d/dc24h-stage4-webadmin.conf",
          "source_path": "config/dc24h-stage4-webadmin.sysusers.example", "is_secret": False},
-        *(
-            {"component": "systemd", "installed_path": str(UNIT_DIRECTORY / f"{unit}.service"),
-             "source_path": f"config/{unit}.service.example", "is_secret": False}
-            for unit in UNITS
-        ),
         {"component": "apache", "installed_path": "/etc/apache2/sites-available/dc24h-stage4-webadmin.conf",
          "source_path": "config/apache2-webadmin-public.conf.example", "is_secret": False},
     ]
+    if units == (UNIT,):
+        manifest.append({"component": "script", "installed_path": str(TARGET / "scripts/dc24h_service.py"),
+                         "source_path": "scripts/dc24h_service.py", "is_secret": False})
+    else:
+        manifest.extend({"component": "systemd", "installed_path": str(UNIT_DIRECTORY / unit),
+                         "source_path": f"config/{unit}.example", "is_secret": False} for unit in units[1:])
     return manifest
 
 
@@ -278,7 +232,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     apache_site(node, source, public_port, "check", webadmin_host, webadmin_bind, certificate, private_key, scheme)
-    check_units(source)
+    check_units()
 
     build_env = os.environ.copy()
     build_env["PATH"] = f"{node_dir / 'bin'}:/usr/bin:/bin"
@@ -288,7 +242,7 @@ def main(argv: list[str] | None = None) -> int:
     run_checked(["npm", "run", "build:public:ci"], cwd=webadmin_dir, env=build_env)
     run_checked(["npm", "run", "build:stage4-init"], cwd=webadmin_dir, env=build_env)
 
-    check_units(source)
+    check_units()
     apache_site(node, source, public_port, "check", webadmin_host, webadmin_bind, certificate, private_key, scheme)
 
     run_checked([
@@ -320,6 +274,7 @@ def main(argv: list[str] | None = None) -> int:
         "-m",
         "0644",
         str(source / "scripts" / "stage4_webadmin_bridge.py"),
+        str(source / "scripts" / "dc24h_service.py"),
         f"{TARGET / 'scripts'}/",
     ])
     sql_files = sorted(str(p) for p in (source / "database" / "stage4").glob("*.sql"))
@@ -365,26 +320,6 @@ def main(argv: list[str] | None = None) -> int:
         "/etc/sysusers.d/dc24h-stage4-webadmin.conf",
     ])
     run_checked(["systemd-sysusers", "/etc/sysusers.d/dc24h-stage4-webadmin.conf"])
-
-    install_unit_files(source)
-
-    # Check the Stage IV units themselves; unrelated host units can emit warnings
-    # (for example obsolete CPUAccounting= on newer systemd releases).
-    # Ubuntu 22.04 ships systemd 249 and does not have --recursive-errors.
-    print("Stage IV: verifying installed systemd units")
-    help_proc = subprocess.run(["systemd-analyze", "--help"], text=True, capture_output=True, check=False)
-    unit_paths = [
-        str(UNIT_DIRECTORY / "dc24h-stage4-webadmin.service"),
-        str(UNIT_DIRECTORY / "dc24h-stage4-bridge.service"),
-        str(UNIT_DIRECTORY / "dc24h-stage4-auth.service"),
-    ]
-    if "--recursive-errors=" in (help_proc.stdout + help_proc.stderr):
-        run_checked(["systemd-analyze", "--recursive-errors=no", "verify", *unit_paths])
-    else:
-        run_checked(["systemd-analyze", "verify", *unit_paths])
-
-    print("Stage IV: reloading systemd manager")
-    run_checked(["systemctl", "daemon-reload"])
 
     configure_msmtp_apparmor()
 
