@@ -432,3 +432,27 @@ test("Owner configures hublist registration and selects the published data", asy
   await expect(settings.getByText(targets[1], { exact: true })).toBeVisible();
   await expect(settings.getByLabel("Twoje aktualne hasło")).toHaveValue("");
 });
+
+test("WebAdmin renews on real activity and hides the panel after thirty idle minutes", async ({ page }) => {
+  await page.clock.install();
+  let renewals = 0;
+  await page.route("**/stage4/v1/session", async route => {
+    renewals++;
+    await route.fulfill({ status: 200, contentType: "application/json",
+      body: JSON.stringify({ schema: 1, authenticated: true, role: "registered",
+        csrf: "a".repeat(64), expires_in: 1800 }) });
+  });
+  await page.goto("/public-stage4/index.html");
+  await expect(page.locator("#dashboard")).toBeVisible();
+  await page.clock.fastForward(29 * 60_000);
+  await expect(page.locator("#dashboard")).toBeVisible();
+  expect(renewals).toBe(1);
+  await page.keyboard.press("Shift");
+  await expect.poll(() => renewals).toBe(2);
+  await page.clock.fastForward(29 * 60_000);
+  await expect(page.locator("#dashboard")).toBeVisible();
+  expect(renewals).toBe(2);
+  await page.clock.fastForward(61_000);
+  await expect(page.locator("#login")).toBeVisible();
+  await expect(page.locator("#dashboard")).toBeHidden();
+});
