@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Unit regressions for upgrade safety gates; no root or MariaDB required."""
 import importlib.util
+import sys
 import tempfile
 from pathlib import Path
 import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
 spec = importlib.util.spec_from_file_location("dc24h_upgrade", ROOT / "scripts/dc24h_upgrade.py")
 upgrade = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(upgrade)
@@ -32,6 +34,28 @@ class UpgradeTests(unittest.TestCase):
         row = self.entry("/opt/dc24h/bin/old")
         with self.assertRaises(upgrade.UpgradeError):
             upgrade.plan_files([row, row], set())
+
+    def test_split_units_are_retired_before_the_new_unit_is_published(self):
+        from unittest.mock import Mock
+        old = [self.entry(path, component="systemd") for path in upgrade.UNITS[1:]]
+        self.assertEqual(upgrade.plan_files(old, {upgrade.UNITS[0]})["retire"],
+                         sorted(upgrade.UNITS[1:]))
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = tuple(Path(tmp) / Path(path).name for path in upgrade.UNITS)
+            for path in paths[1:]:
+                path.touch()
+            indexed = {str(path): self.entry(str(path), component="systemd") for path in paths[1:]}
+            runner = Mock()
+            with patch.object(upgrade, "UNITS", tuple(map(str, paths))), \
+                    patch.object(upgrade, "verify_managed_file", side_effect=lambda entry: Path(entry["installed_path"])):
+                with self.assertRaises(upgrade.UpgradeError):
+                    upgrade.remove_managed_units(runner, {str(paths[1]): indexed[str(paths[1])]}, (paths[0].name,))
+                runner.run.assert_not_called()
+                self.assertTrue(all(path.is_file() for path in paths[1:]))
+                runner.run.side_effect = lambda *_: self.assertTrue(all(path.is_file() for path in paths[1:]))
+                upgrade.remove_managed_units(runner, indexed, (paths[0].name,))
+            runner.run.assert_called_once_with("systemctl", "disable", *(path.name for path in paths[1:]))
+            self.assertTrue(all(not path.exists() for path in paths))
 
     def test_sql_identifiers(self):
         self.assertEqual(upgrade.identifier("dc24h_db"), chr(96) + "dc24h_db" + chr(96))

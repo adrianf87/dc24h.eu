@@ -39,8 +39,12 @@ async function main() {
   const db = openStage4Store(settings);
   try {
     await db.check();
-    for (let attempt = 0; !await backend.health(); attempt++) {
-      if (attempt === 9) throw Error("Stage IV account bridge unavailable");
+    const requireHub = process.env.DC24H_STAGE4_REQUIRE_HUB === "1";
+    for (let attempt = 0; ; attempt++) {
+      const authReady = await backend.health();
+      const hubReady = !requireHub || (authReady && await backend.hubRead("ready").then(() => true, () => false));
+      if (authReady && hubReady) break;
+      if (attempt === 9) throw Error("Stage IV account bridge or hub unavailable");
       await sleep(500);
     }
   } catch (error) {

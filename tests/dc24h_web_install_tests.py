@@ -171,27 +171,27 @@ class WebInstallerTests(unittest.TestCase):
         with self.assertRaisesRegex(UpgradeError, "release"):
             form_settings(installer, self.web, old, self.releases, {**separate, "release": "/etc", "database_mode": "copy"})
 
-    def test_build26_upgrade_manifest_and_inventory_metadata(self):
+    def test_build27_upgrade_manifest_and_inventory_metadata(self):
         meta = installer.release_metadata(ROOT)
-        self.assertEqual(self.release.version, "0.9.20-rc.1+build.26")
+        self.assertEqual(self.release.version, "0.9.20-rc.1+build.27")
         self.assertEqual(meta["hub_version"], self.release.version)
         self.assertEqual(meta["webadmin_version"], self.release.version)
-        self.assertEqual(meta["db_schema_version"], "dc24h.eu RC.1 Build 26")
+        self.assertEqual(meta["db_schema_version"], "dc24h.eu RC.1 Build 27")
         self.assertEqual(meta["release_name"], meta["db_schema_version"])
         self.assertEqual((self.release.hub_migration, self.release.webadmin_migration), (12, 7))
-        expected = tuple(f"0.9.20-rc.1+build.{build}" for build in range(20, 27))
+        expected = tuple(f"0.9.20-rc.1+build.{build}" for build in range(20, 28))
         self.assertEqual(self.release.from_versions, expected)
         for version in expected:
-            self.release.accepts({"version": version, "native": 12, "webadmin": 6})
-        for current in ({"version": "0.9.20-rc.1+build.27", "native": 12, "webadmin": 7},
+            self.release.accepts({"version": version, "native": 12, "webadmin": 7})
+        for current in ({"version": "0.9.20-rc.1+build.28", "native": 12, "webadmin": 7},
                         {"version": expected[-2], "native": 13, "webadmin": 6},
                         {"version": expected[-2], "native": 12, "webadmin": 8}):
             with self.assertRaises(UpgradeError):
                 self.release.accepts(current)
-        legacy = json.loads((ROOT / "config/upgrades/0.9.20-rc.1+build.25.json").read_text())
+        legacy = json.loads((ROOT / "config/upgrades/0.9.20-rc.1+build.26.json").read_text())
         self.assertEqual(legacy["version"], expected[-2])
         self.assertNotIn(expected[-1], legacy["from"])
-        self.assertEqual((legacy["hub_migration"], legacy["webadmin_migration"]), (12, 6))
+        self.assertEqual((legacy["hub_migration"], legacy["webadmin_migration"]), (12, 7))
 
     def test_catalog_versions_and_procedures_match_the_shipped_sql(self):
         self.release.accepts({"version": self.release.version, "native": self.release.hub_migration,

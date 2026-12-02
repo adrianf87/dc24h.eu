@@ -13,7 +13,7 @@ Etap bazuje bezpośrednio na main `6d61edfdd2057a77f8c4722a1495cfa37bea7b19`, po
 | `private_enabled` | on | on/off; DMSG i EMSG klienta |
 | `actions_enabled` | on | on/off; rzeczywiste akcje ME1 w B/D/E |
 | `welcome_enabled` | on | on/off; początkowe powitanie IMSG klienta |
-| `welcome_message` | `Welcome <user-login> to <version>.` | Niepusty tekst UTF-8/NFC do 4096 bajtów przy włączonym powitaniu |
+| `welcome_message` | `Welcome <user-login> to dc24h.eu Version: <version>.` | Niepusty tekst UTF-8/NFC do 4096 bajtów przy włączonym powitaniu |
 | `max_messages_per_second` | 5 | 1–1000000 |
 | `message_burst` | 10 | 1–1000000 |
 | `max_bytes_per_second` | 32768 | 1–16777216 |
@@ -28,7 +28,7 @@ public_enabled = on
 private_enabled = on
 actions_enabled = on
 welcome_enabled = on
-welcome_message = Welcome <user-login> to <version>.
+welcome_message = Welcome <user-login> to dc24h.eu Version: <version>.
 max_messages_per_second = 5
 message_burst = 10
 max_bytes_per_second = 32768

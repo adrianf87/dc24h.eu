@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dc24h/accounts/account.hpp"
 #include "dc24h/adc/sid_session.hpp"
 #include "dc24h/adc/tiger_identity.hpp"
 
@@ -29,14 +30,17 @@ public:
     [[nodiscard]] std::optional<std::string_view> field(std::string_view name) const noexcept;
     [[nodiscard]] std::optional<std::int64_t> integer(std::string_view name) const noexcept;
     [[nodiscard]] std::optional<VerifiedIdentity> identity() const noexcept { return identity_; }
+    [[nodiscard]] std::optional<std::string> public_parameter(std::string_view name) const;
     [[nodiscard]] Message public_message(Sid source) const;
     [[nodiscard]] std::size_t bytes() const noexcept;
     friend bool operator==(const ClientInfo&, const ClientInfo&) = default;
 private:
     friend class InfValidator;
+    friend class ClientSession;
     ClientInfo() = default;
     std::map<std::string, std::string, std::less<>> fields_;
     std::optional<VerifiedIdentity> identity_;
+    accounts::Role authenticated_role_{accounts::Role::guest};
 };
 
 // Trusted kernel peer address is numeric, without port/zone; constructor rejects
@@ -66,7 +70,8 @@ public:
     ClientSession& operator=(ClientSession&&) = delete;
     [[nodiscard]] ClientSessionResult observe(Direction direction, const Message& message);
     [[nodiscard]] ClientSessionResult approve_identity(IdentityMode mode) noexcept;
-    [[nodiscard]] StateResult approve_password() noexcept { return session_.approve_password(); }
+    // The caller verifies PAS and supplies the authorized account role.
+    [[nodiscard]] StateResult approve_password(accounts::Role role = accounts::Role::registered) noexcept;
     [[nodiscard]] std::optional<SidError> prepare_sid() noexcept { return session_.prepare_sid(); }
     [[nodiscard]] std::optional<Message> sid_reply() const { return session_.sid_reply(); }
     [[nodiscard]] std::optional<std::string> sid_reply_line() const { return session_.sid_reply_line(); }

@@ -124,7 +124,7 @@ def exercise(binary, config, folder, sql):
              '--adc-key-file', key, '--password-file', web_proof, '--share-webadmin-owner', '--confirm-stopped')
         assert sql(f"SELECT COUNT(*) FROM dc24h.dc24h_account_identities WHERE account_id={web_owner}") == '0'
 
-        # Run the migration on a Build 26 bootstrap row with its original credential.
+        # Run the migration on a Build 27 bootstrap row with its original credential.
         migration = Path(__file__).resolve().parents[1] / 'database/stage4/0007_shared_owner_hub_login.sql'
         procedure, backfill = migration.read_text(encoding='utf-8').strip().split('\n@@\n')
         sql('USE dc24h;\nDELIMITER //\n' + procedure + '//\nDELIMITER ;\n')

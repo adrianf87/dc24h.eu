@@ -1,5 +1,10 @@
 # Obsługa WebAdmin, etap IV
 
+Build 27 łączy hub, API kont, most i WebAdmin w `dc24h.eu.service`.
+Użyj wspólnego instalatora i sprawdź start poleceniem `systemctl status dc24h.eu.service`.
+Poniższa procedura dotyczy osobnych jednostek dostarczanych do builda 26.
+[Instalacja](INSTALLATION.md) · [Aktualizacja](SERVER_UPGRADE.md)
+
 Na hoście z jednostkami Twilight lub instalacją o nowych nazwach najpierw wykonaj [procedurę migracji i wycofania](REBRAND_MIGRATION.md).
 
 Zatwierdzony adres Ubuntu to `https://server-747585786.dc24h.eu:7178`.

@@ -17,6 +17,8 @@ import subprocess
 import sys
 import tempfile
 
+from dc24h_service import MANAGED_UNITS, units_for_release
+
 
 class UpgradeError(ValueError):
     pass
@@ -28,12 +30,7 @@ CODE_ROOTS = (
     "/opt/dc24h/webadmin/dist", "/usr/local/share/dc24h/stage4",
 )
 NPM_ROOT = "/opt/dc24h/webadmin/node_modules"
-UNITS = (
-    "/etc/systemd/system/dc24h-stage3-adcs.service",
-    "/etc/systemd/system/dc24h-stage4-webadmin.service",
-    "/etc/systemd/system/dc24h-stage4-bridge.service",
-    "/etc/systemd/system/dc24h-stage4-auth.service",
-)
+UNITS = tuple(f"/etc/systemd/system/{unit}" for unit in MANAGED_UNITS)
 SITE = "/etc/apache2/sites-available/dc24h-stage4-webadmin.conf"
 SNAPSHOT = (
     "/etc/dc24h", "/etc/dc24h-stage3", "/var/lib/dc24h-stage3",
@@ -155,16 +152,29 @@ def verify_managed_file(entry):
     return p
 
 
+def remove_managed_units(i, indexed, target_units):
+    paths = []
+    for value in UNITS:
+        if os.path.lexists(value):
+            require(value in indexed, "Unit is missing from the installed inventory: " + value)
+            paths.append(verify_managed_file(indexed[value]))
+    retired = [path.name for path in paths if path.name not in target_units]
+    if retired:
+        i.run("systemctl", "disable", *retired)
+    for path in paths:
+        path.unlink()
+
+
 def plan_files(old, new_paths):
     old_paths = {entry["installed_path"] for entry in old}
     require(len(old_paths) == len(old), "Duplicate paths in previous inventory")
+    retired = {entry["installed_path"] for entry in safe_retire_candidates(old, new_paths)}
+    retired.update((old_paths & set(UNITS)) - new_paths)
     return {
         "new": sorted(new_paths - old_paths),
         "existing": sorted(new_paths & old_paths),
-        "retire": sorted(entry["installed_path"] for entry in safe_retire_candidates(old, new_paths)),
-        "preserve": sorted(old_paths - new_paths - {
-            entry["installed_path"] for entry in safe_retire_candidates(old, new_paths)}
-            - {p for p in old_paths if inside(p, (NPM_ROOT,))}),
+        "retire": sorted(retired),
+        "preserve": sorted(old_paths - new_paths - retired - {p for p in old_paths if inside(p, (NPM_ROOT,))}),
         "npm_replace": sorted(p for p in old_paths if inside(p, (NPM_ROOT,))),
     }
 
@@ -454,7 +464,7 @@ def restore_files(folder, archive, expected):
 
 def check_stopped(i):
     require(not os.path.lexists(i.APACHE_ENABLED), "Disable the Stage IV Apache site first")
-    for unit in (i.HUB_UNIT.name, *i.STAGE4_SERVICES, *i.LEGACY_SERVICES):
+    for unit in (*MANAGED_UNITS, *i.LEGACY_SERVICES):
         state = i.run("systemctl", "show", "--property=ActiveState,DropInPaths", unit,
                       capture_output=True, text=True).stdout.splitlines()
         require("ActiveState=inactive" in state and "DropInPaths=" in state,
@@ -579,6 +589,7 @@ def run_upgrade(i, args):
     node = Path(cfg["node_dir"]) / "bin/node"
     planned = planned_manifest(i.SOURCE, node)
     planned_paths = {e["installed_path"] for e in planned} | {str(i.HUB_UNIT)}
+    target_units = units_for_release(i.SOURCE)
     changes = plan_files(old, planned_paths)
     if args.upgrade_plan:
         print(json.dumps({"mode": "plan", "database": name, "current": current,
@@ -690,6 +701,9 @@ def run_upgrade(i, args):
             subprocess.run(["tar", "--acls", "--xattrs", "--numeric-owner",
                             "-C", "/", "-df", str(archive)], check=True)
             db_changed = files_changed = False
+            enabled = [unit for unit in MANAGED_UNITS if i.run(
+                "systemctl", "show", "--property=UnitFileState", "--value", unit,
+                capture_output=True, text=True).stdout.strip() == "enabled"]
 
             def bootstrap():
                 i.bootstrap(record, cfg["web"], name, cfg["hub_user"], cfg["root_user"],
@@ -707,9 +721,9 @@ def run_upgrade(i, args):
                 files_changed = True
                 # These fixed service files may legitimately change between
                 # versions. They were verified and included in the snapshot.
-                for value in (*UNITS, SITE):
-                    if os.path.lexists(value):
-                        verify_managed_file(indexed[value]).unlink()
+                remove_managed_units(i, indexed, target_units)
+                if os.path.lexists(SITE):
+                    verify_managed_file(indexed[SITE]).unlink()
                 i.run("systemctl", "daemon-reload")
                 manifest_path = Path(build) / "installed-files.json"
                 i.run(sys.executable, str(i.SOURCE / "scripts/stage4_install.py"),
@@ -773,6 +787,8 @@ def run_upgrade(i, args):
                     try:
                         restore_files(folder, archive, archive_hash)
                         i.run("systemctl", "daemon-reload")
+                        if enabled:
+                            i.run("systemctl", "enable", *enabled)
                         profile = Path("/etc/apparmor.d/usr.bin.msmtp")
                         if profile.is_file() and shutil.which("apparmor_parser") and Path(
                                 "/sys/kernel/security/apparmor").is_dir():

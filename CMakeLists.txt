@@ -38,8 +38,8 @@ else()
 endif()
 
 # The VERSION tuple above is the package number; operators see the RC build identity.
-set(DC24H_VERSION "0.9.20-rc.1+build.26")
-set(DC24H_RELEASE_NAME "RC.1 Build 26")
+set(DC24H_VERSION "0.9.20-rc.1+build.27")
+set(DC24H_RELEASE_NAME "RC.1 Build 27")
 configure_file(cmake/version.hpp.in generated/dc24h/version.hpp @ONLY)
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
@@ -392,6 +392,9 @@ if(BUILD_TESTING)
     add_test(NAME installer.browser COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc24h_web_install_tests.py")
     set_tests_properties(installer.browser PROPERTIES TIMEOUT 20)
+    add_test(NAME systemd.unified_service COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc24h_service_tests.py")
+    set_tests_properties(systemd.unified_service PROPERTIES TIMEOUT 25)
     add_test(NAME project.metadata COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/project_checks.py")
     set_tests_properties(project.metadata PROPERTIES TIMEOUT 15)

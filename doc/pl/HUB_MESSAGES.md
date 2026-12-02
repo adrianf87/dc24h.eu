@@ -26,19 +26,19 @@ Dispatch nie alokuje po utworzeniu callbacka. Zwraca liczniki queued, unavailabl
 
 ## Powitanie w działającym serwerze
 
-Każdy LoginHub przygotowuje jeden współdzielony stały komunikat:
+Build 27 wysyła następujące domyślne powitanie użytkownikowi `ExampleUser`.
 
 ```text
-Welcome ExampleUser to 0.9.20-rc.1+build.26.
+Welcome ExampleUser to dc24h.eu Version: 0.9.20-rc.1+build.27.
 ```
 
-Od Build 23 hub używa zatwierdzonego nicku ADC oraz wersji skompilowanego huba dla każdej sesji (gościa lub uwierzytelnionej). Własne powitania pozostają literalne.
+Hub wstawia zatwierdzony nick ADC i skompilowaną wersję dla każdej sesji gościa lub zalogowanego użytkownika. Własne powitania wysyła zgodnie z konfiguracją.
 
 Po zatwierdzeniu poprawnej tożsamości gościa kolejność wyjścia to IINF huba, BINF obecnych publicznych użytkowników, własne BINF, następnie powitalne IMSG. Kolejne zdarzenia obecności/czatu trafiają dalej w tym samym FIFO. Powitanie jest kolejkowane przed zatwierdzeniem rejestru i publikacją; pełna długość ramki jest rezerwowana w łącznym budżecie powitania. Błąd lub przekroczenie budżetu nie publikuje użytkownika ani komunikatu.
 
 Końcowe LF własnego BINF nadal oznacza gotowość i zwalnia limit oczekujących logowań dokładnie raz. Następujące IMSG nie opóźnia ani nie powtarza tego przejścia. Klient widzi więc własną tożsamość przed czatem systemowym. Zamknięcie przed ukończeniem anuluje niewysłany ogon według dotychczasowych reguł. Reconnect dostaje jedno nowe powitanie; dotychczasowi użytkownicy nie otrzymują powitania innej osoby.
 
-Stały komunikat nie zawiera nicka, adresu, CID/PID, danych uwierzytelnienia ani wejścia klienta. Pozostaje angielskim tekstem protokołu niezależnie od języka operatora `--language`; nie dodano negocjacji języka klienta. Pomoc US/PL wyjaśnia IMSG. Usługa nie loguje, nie zapisuje w bazie ani nie eksportuje dowolnego tekstu systemowego. Zaufany wywołujący odpowiada za dobór treści bez sekretów; usługa nie jest mechanizmem usuwania poufnych danych.
+Domyślne powitanie jest angielskim tekstem protokołu dla każdego języka operatora. Pomoc US/PL wyjaśnia IMSG. Zaufany wywołujący odpowiada za dobór treści bez sekretów. Usługa pomija dowolny tekst systemowy w logach, bazie i eksporcie.
 
 ## Zaufanie i ograniczenia
 

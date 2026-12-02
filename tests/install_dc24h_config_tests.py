@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import sys
 import tempfile
 import unittest
 from unittest.mock import call, patch
@@ -14,6 +15,7 @@ from types import SimpleNamespace
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
 
 
 def load_installer():
@@ -298,8 +300,12 @@ class InstallConfigTests(unittest.TestCase):
                 ini = ConfigParser(strict=False)
                 ini.read_string(config)
                 self.assertEqual(ini["authentication"]["require_tls"], "on")
-                self.assertIn(f"AmbientCapabilities={capability}\n", unit)
-                self.assertIn(f"CapabilityBoundingSet={capability}\n", unit)
+                self.assertEqual(publish.call_args_list[1].args[0].name, "dc24h.eu.service")
+                self.assertEqual(ini["tls"]["certificate"], "/run/dc24h-stage3-api/adcs-chain.pem")
+                enabled = "yes" if capability else "no"
+                self.assertIn(f"Environment=DC24H_HUB_BIND_LOW_PORT={enabled}\n", unit)
+                limits = next(line for line in unit.splitlines() if line.startswith("CapabilityBoundingSet="))
+                self.assertEqual("CAP_NET_BIND_SERVICE" in limits, bool(capability))
 
     def test_preflight_probes_both_ports_on_ipv4_and_ipv6(self):
         web = self.mod.Endpoint("web.example", "198.51.100.10", "192.0.2.10", "7178", "/chain", "/key")

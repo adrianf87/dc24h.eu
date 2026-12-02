@@ -1,5 +1,12 @@
 # Changelog
 
+## dc24h.eu RC.1 Build 27 — 2026-12-02
+
+- Manage the hub, account service, Unix bridge and WebAdmin together under `dc24h.eu.service`. The unit reports ready when the hub and WebAdmin are available.
+- Replace the four previous units through the existing backup and rollback workflow. The installer records the single unit in the release inventory.
+- Set the hub and WebAdmin version to `0.9.20-rc.1+build.27`. The upgrade manifest accepts Builds 20–27 with native migration 12 and WebAdmin migration 7.
+- Format the default greeting as `Welcome <nick> to dc24h.eu Version: <version>.` Publish ADC registration and operator flags from the authenticated role and show a lock in the description of Registered and VIP accounts.
+
 ## dc24h.eu RC.1 Build 26 — 2026-12-02
 
 - Activate the shared Owner's hub access when the installer enrolls the ADC password. WebAdmin still verifies the mailbox and requires an email code to sign in.

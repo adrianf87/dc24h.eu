@@ -13,6 +13,20 @@
 
 namespace dc24h::adc {
 namespace {
+constexpr std::int64_t bot_type = 1, registered_type = 2, operator_type = 4, super_user_type = 8, owner_type = 16;
+
+std::int64_t admitted_client_type(accounts::Role role) noexcept {
+    using accounts::Role;
+    switch (role) {
+    case Role::guest: return 0;
+    case Role::registered: case Role::vip: return registered_type;
+    case Role::moderator: case Role::operator_: return registered_type | operator_type;
+    case Role::administrator: return registered_type | operator_type | super_user_type;
+    case Role::owner: return registered_type | operator_type | owner_type;
+    }
+    return 0;
+}
+
 bool numeric_field(std::string_view name) noexcept {
     constexpr std::string_view names[]{"U4", "U6", "SS", "SF", "US", "DS", "SL", "AS", "AM", "HN", "HR", "HO", "CT", "AW", "FS"};
     return std::find(std::begin(names), std::end(names), name) != std::end(names);
@@ -77,9 +91,42 @@ std::size_t ClientInfo::bytes() const noexcept {
     for (const auto& [name, value] : fields_) { count += name.size()+value.size(); }
     return count;
 }
+std::optional<std::string> ClientInfo::public_parameter(std::string_view name) const {
+    const auto value = field(name);
+    if (name == "CT") {
+        const auto type = admitted_client_type(authenticated_role_);
+        if (type != 0) {
+            const auto client_type = value ? parse_integer(*value).value_or(0) : 0;
+            return "CT" + std::to_string(type | (client_type & bot_type));
+        }
+    }
+    if (name == "DE" && admitted_client_type(authenticated_role_) == registered_type) {
+        std::string parameter("DE🔒");
+        if (value) {
+            parameter.push_back(' ');
+            parameter.append(*value);
+        }
+        return parameter;
+    }
+    if (!value) { return std::nullopt; }
+    std::string parameter(name);
+    parameter.append(*value);
+    return parameter;
+}
 Message ClientInfo::public_message(Sid source) const {
     Message result{MessageType::broadcast, "INF", Command::inf, source.str(), {}, {}, {}, 0};
-    for (const auto& [name, value] : fields_) { result.parameters.push_back(name+value); }
+    for (const auto& [name, value] : fields_) {
+        if (name == "CT" || name == "DE") {
+            result.parameters.push_back(std::move(*public_parameter(name)));
+        } else {
+            result.parameters.push_back(name + value);
+        }
+    }
+    for (const auto* name : {"CT", "DE"}) {
+        if (!field(name)) {
+            if (auto added = public_parameter(name)) { result.parameters.push_back(std::move(*added)); }
+        }
+    }
     return result;
 }
 InfValidator::InfValidator(std::string_view peer_address) : family_(AF_INET) {
@@ -132,7 +179,7 @@ std::variant<ClientInfo, InfError> InfValidator::validate(const Message& message
                 const auto number = parse_integer(value);
                 if (!number || *number < 0 || ((name == "U4" || name == "U6") && *number > 65535) ||
                     (name == "AW" && *number > 2)) { return InfError::invalid_integer; }
-                if (name == "CT" && *number > 1) { return InfError::privilege_claim; }
+                if (name == "CT" && *number > bot_type) { return InfError::privilege_claim; }
             }
         } else if (name == "I4" || name == "I6") {
             if (!value.empty()) {
@@ -230,6 +277,12 @@ ClientSessionResult ClientSession::approve_identity(IdentityMode mode) noexcept 
     if (session_.state() == ConnectionState::disconnected) { return ClientSessionError{StateError::disconnected}; }
     if (!info_) { return ClientSessionError{InfError::missing_identity}; }
     if (const auto error = session_.approve_identity(mode)) { return ClientSessionError{*error}; }
+    return std::nullopt;
+}
+StateResult ClientSession::approve_password(accounts::Role role) noexcept {
+    if (!accounts::account_role(role)) { return StateError::invalid_sequence; }
+    if (const auto error = session_.approve_password()) { return error; }
+    info_->authenticated_role_ = role;
     return std::nullopt;
 }
 void ClientSession::disconnect() noexcept { session_.disconnect(); info_.reset(); }

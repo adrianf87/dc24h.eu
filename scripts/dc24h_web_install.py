@@ -4,7 +4,6 @@ import base64
 import fcntl
 import grp
 import hashlib
-import http.client
 import json
 import os
 import re
@@ -21,6 +20,7 @@ from pathlib import Path
 from typing import Optional
 
 import dc24h_upgrade as recovery
+from dc24h_service import MANAGED_UNITS, units_for_release, webadmin_ready
 from dc24h_web_setup import SetupServer
 from dc24h_web_upgrade import DatabaseSettings, SchemaDatabase, approved_checkout, backup_database, release_for
 from stage4_install import planned_manifest
@@ -462,14 +462,17 @@ def restart_previous(i, previous):
     active = [unit for unit, (running, _enabled) in previous[1].items() if running]
     if active:
         i.run("systemctl", "start", *active)
+    enabled = [unit for unit, (_running, enabled) in previous[1].items() if enabled]
+    if enabled:
+        i.run("systemctl", "enable", *enabled)
 
 
 def checked_upgrade_files(i, release, node, inventory):
     indexed = {entry["installed_path"]: entry for entry in inventory}
     recovery.require(len(indexed) == len(inventory), "Powtórzona ścieżka w inwentarzu")
     planned = planned_manifest(release.source, Path(node) / "bin/node")
-    paths = {entry["installed_path"] for entry in planned} | {str(i.HUB_UNIT)}
-    for path in paths:
+    paths = {entry["installed_path"] for entry in planned} | {str(i.SYSTEMD_DIR / units_for_release(release.source)[0])}
+    for path in paths | set(recovery.UNITS):
         recovery.check_publish_path(path)
         if os.path.lexists(path):
             recovery.require(path in indexed, "Plik spoza inwentarza instalacji: " + path)
@@ -501,16 +504,8 @@ def publish_release(i, release, web, endpoint, build):
 def wait_for_webadmin():
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
-        connection = http.client.HTTPConnection("127.0.0.1", 4278, timeout=1)
-        try:
-            connection.request("GET", "/stage4/v1/challenge", headers={"X-DC24H-Stage4-IP": "127.0.0.1"})
-            reply = connection.getresponse()
-            if reply.status == 200 and json.loads(reply.read(8192)).get("schema") == 1:
-                return
-        except (OSError, http.client.HTTPException, ValueError):
-            pass
-        finally:
-            connection.close()
+        if webadmin_ready():
+            return
         time.sleep(0.5)
     raise recovery.UpgradeError("WebAdmin nie zgłosił gotowości na porcie lokalnym")
 
@@ -555,8 +550,8 @@ def deploy(i, server, web, form, release, installed, temporary):
     server.update("Kompilacja huba " + release.version)
     build_release(i, release, web, build)
 
-    units = (i.HUB_UNIT.name, *i.STAGE4_SERVICES)
-    previous = previous_services(i, units)
+    units = units_for_release(release.source)
+    previous = previous_services(i, MANAGED_UNITS)
     backup_folder = None
     archive = None
     sql_backup = None
@@ -568,7 +563,7 @@ def deploy(i, server, web, form, release, installed, temporary):
             indexed, retire = checked_upgrade_files(i, release, web.node_dir, source_inventory)
             services_changed = True
             disable_site(i)
-            stop_services(i, units, previous[1])
+            stop_services(i, MANAGED_UNITS, previous[1])
             recovery.check_stopped(i)
             check_bindings(i, web_endpoint, hub, web.scheme)
 
@@ -587,9 +582,9 @@ def deploy(i, server, web, form, release, installed, temporary):
                 record = {"plan": plan, "id": secrets.token_hex(32),
                           "web_password": secrets.token_hex(32), "hub_token": secrets.token_hex(32)}
             files_changed = True
-            for value in (recovery.SITE, *recovery.UNITS):
-                if os.path.lexists(value):
-                    recovery.verify_managed_file(indexed[value]).unlink()
+            recovery.remove_managed_units(i, indexed, units)
+            if os.path.lexists(recovery.SITE):
+                recovery.verify_managed_file(indexed[recovery.SITE]).unlink()
             i.run("systemctl", "daemon-reload")
             i.publish_installation_record(record, replace=True)
             if form.database_mode == "copy":
@@ -651,7 +646,7 @@ def deploy(i, server, web, form, release, installed, temporary):
         try:
             if services_changed:
                 disable_site(i)
-                stop_services(i, units, previous_services(i, units)[1])
+                stop_services(i, MANAGED_UNITS, previous_services(i, MANAGED_UNITS)[1])
                 for unit, (_active, enabled) in previous[1].items():
                     if not enabled and Path("/etc/systemd/system", unit).is_file():
                         i.run("systemctl", "disable", unit)
