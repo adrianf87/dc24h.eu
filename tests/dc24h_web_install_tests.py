@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,7 +18,7 @@ import install_dc24h as installer
 from dc24h_upgrade import UpgradeError, digest
 from dc24h_web_install import WebSettings, check_packages, certificate_from, form_settings, setup_apache_config, terminal_settings
 from dc24h_web_setup import SetupServer
-from dc24h_web_upgrade import release_for, shipped_procedures
+from dc24h_web_upgrade import SchemaDatabase, release_for, shipped_procedures
 
 
 class UnixHttp(http.client.HTTPConnection):
@@ -144,7 +144,7 @@ class WebInstallerTests(unittest.TestCase):
             self.assertNotIn(key, markup)
             self.assertNotIn(key, script)
 
-    def test_upgrade_selects_a_release_and_one_of_three_database_modes(self):
+    def test_upgrade_selects_a_release_and_one_of_four_database_modes(self):
         old = {"plan": {"database": "previous_hub", "hub": {"domain": "old-hub.example.test"},
                         "webadmin": {"domain": "old-panel.example.test"},
                         "webadmin_owner": "PreviousPanel", "hub_owner": "PreviousOwner"}}
@@ -157,10 +157,25 @@ class WebInstallerTests(unittest.TestCase):
         self.assertFalse(same.owner_password)
         self.assertEqual(same.web_domain, "old-panel.example.test")
         self.assertEqual(same.hub_domain, "old-hub.example.test")
+        self.assertTrue(same.uses_current_database)
+        rebuild_values = {**shared, "database_mode": "rebuild", "db_name": "previous_hub"}
+        for confirmation in ("", "another_database"):
+            with self.assertRaisesRegex(UpgradeError, "Potwierdź wyczyszczenie"):
+                form_settings(installer, self.web, old, self.releases,
+                              {**rebuild_values, "rebuild_confirm": confirmation})
+        rebuilt = form_settings(installer, self.web, old, self.releases,
+                                {**rebuild_values, "rebuild_confirm": "previous_hub"})
+        self.assertIs(rebuilt.target, rebuilt.source)
+        self.assertTrue(rebuilt.uses_current_database)
+        self.assertTrue(rebuilt.preserve_accounts)
+        self.assertEqual(rebuilt.previous_hub_owner, "PreviousOwner")
+        self.assertFalse(rebuilt.owner_password)
         separate = {**shared, "old_db_name": "previous_hub", "old_db_host": "old-db.example.test",
                     "old_db_port": "4406", "old_db_user": "old_hub", "old_db_password": "Existing.OldSecret42"}
         copied = form_settings(installer, self.web, old, self.releases, {**separate, "database_mode": "copy"})
         fresh = form_settings(installer, self.web, old, self.releases, {**separate, "database_mode": "fresh"})
+        self.assertFalse(copied.uses_current_database)
+        self.assertFalse(fresh.uses_current_database)
         self.assertTrue(copied.preserve_accounts)
         self.assertEqual(copied.previous_hub_owner, "PreviousOwner")
         self.assertFalse(fresh.preserve_accounts)
@@ -171,27 +186,58 @@ class WebInstallerTests(unittest.TestCase):
         with self.assertRaisesRegex(UpgradeError, "release"):
             form_settings(installer, self.web, old, self.releases, {**separate, "release": "/etc", "database_mode": "copy"})
 
-    def test_build26_upgrade_manifest_and_inventory_metadata(self):
+    def test_rebuild_validates_backup_before_removing_objects(self):
+        with tempfile.TemporaryDirectory() as temp:
+            backup = Path(temp) / "database.sql"
+            backup.write_text("fixture", encoding="utf-8")
+            database = Mock()
+            with self.assertRaisesRegex(UpgradeError, "checksum"):
+                SchemaDatabase.rebuild_tables(database, backup, "wrong")
+            self.assertEqual(database.mock_calls, [])
+            checksum = digest(backup)
+            SchemaDatabase.rebuild_tables(database, backup, checksum)
+            self.assertEqual(database.mock_calls, [
+                call.remove_new_objects(set(), set()), call.require_empty(),
+                call.restore_tables(backup, checksum),
+            ])
+
+    def test_four_database_mode_labels_and_descriptions(self):
+        markup = (ROOT / "scripts/web-installer/index.html").read_text(encoding="utf-8")
+        for value, label in (
+            ("same", "Aktualizuj obecną bazę danych MySQL"),
+            ("rebuild", "Wyczyść bazę MySQL i przywróć dane"),
+            ("copy", "Przenieś dane do nowej bazy MySQL"),
+            ("fresh", "Nowa baza danych MySQL"),
+        ):
+            self.assertIn(f'<option value="{value}" data-description="', markup)
+            self.assertIn(f'>{label}</option>', markup)
+        self.assertIn('name="rebuild_confirm"', markup)
+
+    def test_build27_upgrade_manifest_and_inventory_metadata(self):
         meta = installer.release_metadata(ROOT)
-        self.assertEqual(self.release.version, "0.9.20-rc.1+build.26")
+        self.assertEqual(self.release.version, "0.9.20-rc.1+build.27")
         self.assertEqual(meta["hub_version"], self.release.version)
         self.assertEqual(meta["webadmin_version"], self.release.version)
-        self.assertEqual(meta["db_schema_version"], "dc24h.eu RC.1 Build 26")
+        self.assertEqual(meta["db_schema_version"], "dc24h.eu RC.1 Build 27")
         self.assertEqual(meta["release_name"], meta["db_schema_version"])
         self.assertEqual((self.release.hub_migration, self.release.webadmin_migration), (12, 7))
-        expected = tuple(f"0.9.20-rc.1+build.{build}" for build in range(20, 27))
+        expected = tuple(f"0.9.20-rc.1+build.{build}" for build in range(20, 28))
         self.assertEqual(self.release.from_versions, expected)
         for version in expected:
             self.release.accepts({"version": version, "native": 12, "webadmin": 6})
-        for current in ({"version": "0.9.20-rc.1+build.27", "native": 12, "webadmin": 7},
+        for current in ({"version": "0.9.20-rc.1+build.28", "native": 12, "webadmin": 7},
                         {"version": expected[-2], "native": 13, "webadmin": 6},
                         {"version": expected[-2], "native": 12, "webadmin": 8}):
             with self.assertRaises(UpgradeError):
                 self.release.accepts(current)
         legacy = json.loads((ROOT / "config/upgrades/0.9.20-rc.1+build.25.json").read_text())
-        self.assertEqual(legacy["version"], expected[-2])
+        self.assertEqual(legacy["version"], "0.9.20-rc.1+build.25")
         self.assertNotIn(expected[-1], legacy["from"])
         self.assertEqual((legacy["hub_migration"], legacy["webadmin_migration"]), (12, 6))
+        previous = json.loads((ROOT / "config/upgrades/0.9.20-rc.1+build.26.json").read_text())
+        self.assertEqual(previous["version"], expected[-2])
+        self.assertNotIn(expected[-1], previous["from"])
+        self.assertEqual((previous["hub_migration"], previous["webadmin_migration"]), (12, 7))
 
     def test_catalog_versions_and_procedures_match_the_shipped_sql(self):
         self.release.accepts({"version": self.release.version, "native": self.release.hub_migration,

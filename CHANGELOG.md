@@ -1,5 +1,12 @@
 # Changelog
 
+## dc24h.eu RC.1 Build 27 — 2026-12-02
+
+- Expand the browser upgrade menu to four MySQL-labelled modes with contextual descriptions; MariaDB remains the supported database engine.
+- Add a dedicated rebuild-current-database mode: confirm the database name, verify the backup, clear and recreate tables and procedures, compare the restored data, then migrate. Reuse the existing rollback backup if any step fails.
+- Report `0.9.20-rc.1+build.27` in the hub and WebAdmin. The new browser manifest accepts Builds 20–27; native migration 12 and WebAdmin migration 7 are unchanged.
+- Production qualification and live MariaDB rebuild testing remain pending.
+
 ## dc24h.eu RC.1 Build 26 — 2026-12-02
 
 - Activate the shared Owner's hub access when the installer enrolls the ADC password. WebAdmin still verifies the mailbox and requires an email code to sign in.

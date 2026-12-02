@@ -148,6 +148,13 @@ class SchemaDatabase(Client):
     def restore_tables(self, target, checksum):
         self.restore(target, checksum, self.settings.name)
 
+    def rebuild_tables(self, backup, checksum):
+        """Recreate this installation's tables from a verified backup before migrations."""
+        require(digest(backup) == checksum, "SQL backup checksum mismatch")
+        self.remove_new_objects(set(), set())
+        self.require_empty()
+        self.restore_tables(backup, checksum)
+
     def remove_new_objects(self, old_tables, old_procedures):
         self.check_application_schema()
         tables = self.objects() - old_tables

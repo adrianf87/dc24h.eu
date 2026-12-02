@@ -13,19 +13,23 @@ function show(id, visible) {
 function update() {
   const action = field("action").value;
   const upgrade = action === "upgrade";
-  const same = field("database_mode").value === "same";
-  const fresh = !upgrade || field("database_mode").value === "fresh";
+  const mode = field("database_mode").value;
+  const current = mode === "same" || mode === "rebuild";
+  const fresh = !upgrade || mode === "fresh";
+  document.querySelector("#database-mode-description").textContent =
+    field("database_mode").selectedOptions[0].dataset.description || "";
   const changed = field("domain_mode").value !== "keep";
   show("upgrade", upgrade);
   show("database", Boolean(action));
-  show("old-database", upgrade && !same);
+  show("old-database", upgrade && !current);
+  show("rebuild-confirmation", upgrade && mode === "rebuild");
   show("domains", Boolean(action));
   show("web-domain", changed);
   show("hub-domain", field("domain_mode").value === "split");
   show("accounts", Boolean(action) && fresh);
   show("smtp", Boolean(action) && fresh);
   show("confirmation", Boolean(action));
-  document.querySelector("#database-title").textContent = upgrade && same ? "Obecna baza danych" : "Docelowa baza danych";
+  document.querySelector("#database-title").textContent = upgrade && current ? "Obecna baza danych MySQL" : "Docelowa baza danych MySQL";
   submit.textContent = upgrade ? "Aktualizuj" : "Zainstaluj";
   if (options) {
     const webDomain = upgrade ? options.previous_web_domain : options.web_domain;

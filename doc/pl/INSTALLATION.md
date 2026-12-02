@@ -17,13 +17,13 @@ Otwórz wypisany adres tymczasowego kreatora Apache i wprowadź kod z terminala.
 - Przy nowej instalacji podaj host, port, nazwę pustej bazy, login i hasło konta SQL. Dane logowania WebAdmin obejmują adres e-mail i konto SMTP do wysyłania jednorazowych kodów.
 - Kreator WWW tworzy jedno wspólne konto Ownera dla huba i WebAdmina. Wybierz jeden login, jedno hasło i adres e-mail do kodów logowania. Klient przesyła PID i CID podczas logowania. Hub weryfikuje parę i hasło, a CID przechowuje w bieżącej sesji. Wybrany login i hasło działają przez ADCS od razu po uruchomieniu huba przez instalator. WebAdmin wymaga kodu z e-maila przy każdym logowaniu, również pierwszym. Tryb terminalowy i plik konfiguracyjny obsługują osobne konta Ownera.
 - Możesz zachować domeny, ustawić nową wspólną domenę albo podać oddzielne domeny WebAdmin i huba. Dla nowej domeny TLS możesz wskazać katalog jej certyfikatu. Jeśli hub nie ma odpowiedniego certyfikatu, instalator tworzy self-signed dla ADCS i podaje odcisk certyfikatu w adresie połączenia.
-- Przy aktualizacji wybierz wydanie docelowe i sposób użycia bazy. Możesz zaktualizować obecną bazę, skopiować dane do pustej bazy albo użyć pustej bazy bez danych. W dwóch ostatnich trybach podaj również dane starej bazy do kopii zapasowej. Przy zachowaniu danych pozostają konta i konfiguracja poczty, także wcześniej utworzone osobne konta Ownera (nie są automatycznie scalane). Wariant z pustą bazą prosi o jedno nowe wspólne konto.
+- Przy aktualizacji wybierz wydanie docelowe i jeden z czterech trybów bazy MySQL (silnik MariaDB): **Aktualizuj obecną bazę danych MySQL** — migracje bez czyszczenia; **Wyczyść bazę MySQL i przywróć dane** — kopia zapasowa, usunięcie tabel i procedur, odtworzenie ich z kopii, porównanie danych i migracje do nowej wersji; **Przenieś dane do nowej bazy MySQL** — odtworzenie danych w innej pustej bazie; **Nowa baza danych MySQL** — nowy schemat bez starych danych. Wyczyszczenie wymaga wpisania dokładnej nazwy obecnej bazy. W dwóch ostatnich trybach podaj również dane starej bazy do kopii zapasowej; bazę docelową należy wcześniej utworzyć. Przy zachowaniu danych pozostają konta i konfiguracja poczty, także wcześniej utworzone osobne konta Ownera (nie są automatycznie scalane). Wariant z pustą bazą prosi o jedno nowe wspólne konto. Przed użyciem trybu czyszczenia zatrzymaj także wszystkie zewnętrzne aplikacje zapisujące do bazy; odtworzenie wykorzystuje dodatkowe miejsce na dwa eksporty danych.
 
 Przed aktualizacją instalator sprawdza istniejący rekord i inwentarz oraz zapisuje kopię bazy i zarządzanych plików pod `/var/backups/dc24h/`. Aktualizacja obsługuje dedykowany schemat dc24h z tabelami InnoDB i dostarczonymi procedurami. Menu korzysta z manifestów wydania. Dodatkowe zaufane checkouty możesz przekazać przez `--release-source KATALOG`.
 
 Dla nowej wersji dołącz migracje do `database/migrations/` lub `database/stage4/` oraz zaktualizuj inwentarz w `scripts/stage4_install.py`, jeśli zmienia się lista instalowanych plików. Wygeneruj manifest poleceniem `python3 scripts/dc24h_web_upgrade.py --from-version WERSJA`. Parametr `--from-version` można powtórzyć dla każdej obsługiwanej wersji źródłowej.
 
-## Instalacja huba ADC/ADCS i WebAdmin (RC.1 Build 26)
+## Instalacja huba ADC/ADCS i WebAdmin (RC.1 Build 27)
 
 Instalator przygotowuje instalację testową na świeżym Debianie lub Ubuntu z systemd. Wymaga uprawnień root, sprawdzonego checkoutu, Node.js 24 LTS z npm (domyślnie /opt/node24-release), certyfikatów TLS z kluczami, dostępu do MariaDB i działającego konta SMTP. Dla istniejącej instalacji stosuj [procedurę migracji i wycofania](REBRAND_MIGRATION.md).
 
@@ -89,7 +89,7 @@ Użyj wypisanego adresu `adc://` dla gości, `adcs://` dla połączeń TLS i kon
 
 ## Budowanie do lokalnych testów
 
-Zbuduj 0.9.20-rc.1+build.26 do lokalnych testów i uruchom hub na adresie loopback. Przy aktualizacji z Twilight lub zastanej instalacji systemd skorzystaj z [instrukcji migracji i wycofania](REBRAND_MIGRATION.md).
+Zbuduj 0.9.20-rc.1+build.27 do lokalnych testów i uruchom hub na adresie loopback. Przy aktualizacji z Twilight lub zastanej instalacji systemd skorzystaj z [instrukcji migracji i wycofania](REBRAND_MIGRATION.md).
 
 **alpha-0.8.5 Ban Core:** [Trwałe blokady wejścia kont/CID/IP](BAN_CORE.md) dodają jawny schemat v8, dodawanie/cofanie z hasłem, egzekwowanie ze startu i wygaśnięcie. Admin Core ma dziesięć poleceń; users.ban/blocks.manage działają. Zastępuje wcześniejsze opisy v7/planowanych banów.
 

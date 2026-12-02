@@ -71,6 +71,10 @@ class SetupForm:
     smtp: dict
 
     @property
+    def uses_current_database(self):
+        return self.action == "upgrade" and self.database_mode in {"same", "rebuild"}
+
+    @property
     def preserve_accounts(self):
         return self.action == "upgrade" and self.database_mode != "fresh"
 
@@ -123,9 +127,12 @@ def form_settings(i, web, installed, releases, values):
     if action == "upgrade":
         recovery.require(installed, "Aktualizacja wymaga instalacji zapisanej na tym serwerze")
         release = pick("release", releases)
-        database_mode = pick("database_mode", {"same", "copy", "fresh"})
-        source = target if database_mode == "same" else existing_database(i, values, "old_")
+        database_mode = pick("database_mode", {"same", "rebuild", "copy", "fresh"})
+        source = target if database_mode in {"same", "rebuild"} else existing_database(i, values, "old_")
         recovery.require(source.name == installed["plan"]["database"], "Wskaż bazę starej instalacji")
+        if database_mode == "rebuild":
+            recovery.require(values.get("rebuild_confirm") == source.name,
+                             "Potwierdź wyczyszczenie, wpisując dokładną nazwę obecnej bazy MySQL")
     else:
         release = next(iter(releases))
 
@@ -545,11 +552,11 @@ def deploy(i, server, web, form, release, installed, temporary):
     old = None
     source_inventory = None
     if form.action == "upgrade":
-        old = target if form.database_mode == "same" else SchemaDatabase(i, form.source, temporary, "source.cnf")
+        old = target if form.uses_current_database else SchemaDatabase(i, form.source, temporary, "source.cnf")
         previous_release = old.installed_release(installed["id"])
         release.accepts(previous_release)
         source_inventory = old.inventory(previous_release)
-    if form.database_mode != "same":
+    if not form.uses_current_database:
         target.require_empty()
     build = temporary / "build"
     server.update("Kompilacja huba " + release.version)
@@ -592,7 +599,17 @@ def deploy(i, server, web, form, release, installed, temporary):
                     recovery.verify_managed_file(indexed[value]).unlink()
             i.run("systemctl", "daemon-reload")
             i.publish_installation_record(record, replace=True)
-            if form.database_mode == "copy":
+            if form.database_mode == "rebuild":
+                server.update("Sprawdzanie kopii i odtwarzanie obecnej bazy MySQL")
+                recovery.require(recovery.digest(sql_backup[0]) == sql_backup[1], "SQL backup checksum mismatch")
+                original_data = target.dump(form.target.name, temporary / "original-rebuild-data.sql", "data")
+                db_changed = True
+                target.rebuild_tables(*sql_backup[:2])
+                recovery.require(target.dump(form.target.name, temporary / "restored-rebuild-data.sql", "data") == original_data,
+                                 "Dane odtworzonej bazy różnią się od danych źródłowych")
+                recovery.require(target.installed_release(installed["id"]) == previous_release,
+                                 "Odtworzona baza ma inny stan instalacji")
+            elif form.database_mode == "copy":
                 target.require_empty()
                 db_changed = True
                 target.restore_tables(*sql_backup[:2])
@@ -625,7 +642,7 @@ def deploy(i, server, web, form, release, installed, temporary):
             ])
 
         server.update("Migracje MariaDB i przygotowanie kont")
-        if not db_changed and form.database_mode != "same":
+        if not db_changed and not form.uses_current_database:
             target.require_empty()
         db_changed = True
         credentials = {"webadmin_owner": form.owner_password,
@@ -656,10 +673,14 @@ def deploy(i, server, web, form, release, installed, temporary):
                     if not enabled and Path("/etc/systemd/system", unit).is_file():
                         i.run("systemctl", "disable", unit)
             if db_changed:
-                if form.database_mode == "same":
+                if form.uses_current_database:
                     backup, checksum, tables, procedures = sql_backup
-                    target.remove_new_objects(tables, procedures)
-                    target.restore_tables(backup, checksum)
+                    recovery.require(recovery.digest(backup) == checksum, "SQL backup checksum mismatch")
+                    if form.database_mode == "rebuild":
+                        target.rebuild_tables(backup, checksum)
+                    else:
+                        target.remove_new_objects(tables, procedures)
+                        target.restore_tables(backup, checksum)
                 else:
                     target.remove_new_objects(set(), set())
             if files_changed and archive:

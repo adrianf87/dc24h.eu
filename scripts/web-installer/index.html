@@ -23,18 +23,20 @@
       <fieldset id="upgrade" hidden disabled>
         <label>Wersja docelowa <select name="release" required></select></label>
         <label>Czy przenieść dane?
-          <select name="database_mode">
-            <option value="same">Aktualizuj obecną bazę</option>
-            <option value="copy">Przenieś dane do nowej bazy</option>
-            <option value="fresh">Użyj pustej bazy bez przenoszenia danych</option>
+          <select name="database_mode" aria-describedby="database-mode-description">
+            <option value="same" data-description="Zaktualizowana zostanie struktura obecnej bazy MySQL, bez czyszczenia danych. Migracje mogą dostosować istniejące rekordy do nowej wersji.">Aktualizuj obecną bazę danych MySQL</option>
+            <option value="rebuild" data-description="Instalator wykona kopię zapasową, wyczyści obecną bazę MySQL ze wszystkich tabel i danych, odtworzy tabele wraz ze starymi danymi z kopii, a następnie zaktualizuje ich strukturę.">Wyczyść bazę MySQL i przywróć dane</option>
+            <option value="copy" data-description="Stare dane zostaną przeniesione do tabel w nowej, wcześniej utworzonej pustej bazie MySQL. Dotychczasowa baza pozostanie bez zmian.">Przenieś dane do nowej bazy MySQL</option>
+            <option value="fresh" data-description="Instalator przygotuje czyste tabele w nowej, wcześniej utworzonej pustej bazie MySQL, bez przenoszenia starych danych. Stara baza zostanie zachowana i zarchiwizowana.">Nowa baza danych MySQL</option>
           </select>
         </label>
+        <p id="database-mode-description" aria-live="polite"></p>
       </fieldset>
     </fieldset>
 
     <fieldset id="database" hidden disabled>
       <legend id="database-title">Baza danych</legend>
-      <p>Podaj konto z uprawnieniami do wybranej, utworzonej wcześniej bazy MariaDB.</p>
+      <p>Podaj konto z uprawnieniami do wybranej, utworzonej wcześniej bazy MySQL (obsługiwany silnik: MariaDB).</p>
       <div class="grid">
         <label>Host <input name="db_host" value="127.0.0.1" required></label>
         <label>Port <input name="db_port" value="3306" inputmode="numeric" required></label>
@@ -43,6 +45,14 @@
         <label>Hasło SQL <input name="db_password" type="password" autocomplete="off" required></label>
         <label>Gniazdo Unix (opcjonalnie) <input name="db_socket" placeholder="/run/mysqld/mysqld.sock"></label>
       </div>
+    </fieldset>
+
+    <fieldset id="rebuild-confirmation" hidden disabled>
+      <legend>Potwierdzenie wyczyszczenia obecnej bazy</legend>
+      <p>Ta operacja usuwa wszystkie tabele i dane z obecnej bazy po wykonaniu kopii zapasowej. Upewnij się, że nie korzysta z niej żadna inna aplikacja.</p>
+      <label>Wpisz dokładną nazwę obecnej bazy MySQL
+        <input name="rebuild_confirm" autocomplete="off" required>
+      </label>
     </fieldset>
 
     <fieldset id="old-database" hidden disabled>
