@@ -6,7 +6,7 @@ Use the integrated installer and check startup with `systemctl status dc24h.eu.s
 
 ## Edit WebAdmin settings from the hub
 
-Starting with Build 31, sign in to the hub as Owner and enter `!webadmin` in the main chat to see the editable settings on that installation. The hub delivers the reply only to your session. Use `!webadmin get <key>` to read a single value and `!webadmin set <key> <value>` to save it.
+Sign in to the hub as Owner and enter `!webadmin get config` in the main chat. The hub replies only to your session with the current values of the WebAdmin settings you can edit on that installation, starting with the hub name, description and topic. Each line uses `key=value`. The `!webadmin` shortcut has listed the same values since Build 31. Use `!webadmin get <key>` to read one value and `!webadmin set <key> <value>` to save it.
 
 | Setting | Value |
 | --- | --- |

@@ -1,6 +1,6 @@
 # dc24h.eu documentation
 
-**Current code:** 0.9.20-rc.1+build.32 (dc24h.eu RC.1 Build 32; testing only). See the [installation guide](INSTALLATION.md), [rebranding migration and rollback guide](REBRAND_MIGRATION.md), and [historical Twilight records](DC24H_STAGE_V.md).
+**Current code:** 0.9.20-rc.1+build.33 (dc24h.eu RC.1 Build 33; testing only). See the [installation guide](INSTALLATION.md), [rebranding migration and rollback guide](REBRAND_MIGRATION.md), and [historical Twilight records](DC24H_STAGE_V.md).
 
 ## Current documentation
 

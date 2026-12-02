@@ -1,5 +1,10 @@
 # Changelog
 
+## dc24h.eu RC.1 Build 33
+
+- Add `!webadmin get config` for the hub Owner. It lists current editable WebAdmin settings as `key=value`, starting with the hub name, description and topic.
+- The browser upgrade manifest accepts Builds 20–33 with native migration 12 and WebAdmin migration 7.
+
 ## dc24h.eu RC.1 Build 32
 
 - Match the hub's TCP listener options when checking ports during installation and upgrade. The installer can reuse a port with closed connections in `TIME_WAIT` and reports the OS error when a listener is unavailable.

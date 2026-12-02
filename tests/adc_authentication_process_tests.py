@@ -4,6 +4,7 @@ import configparser
 import json
 import ctypes
 import fcntl
+from http.client import parse_headers
 import os
 from pathlib import Path
 import pty
@@ -18,6 +19,8 @@ import tempfile
 import termios
 import time
 import unittest
+from unittest.mock import patch
+from urllib.parse import parse_qs
 
 from network_process_tests import Hub, BINARY
 from adc_login_process_tests import Peer, pair
@@ -350,7 +353,10 @@ class AuthenticationTests(unittest.TestCase):
         with ini.open('a', encoding='utf-8') as config:
             config.write('\n[hub]\nprofile_file=profile.ini\n[hublist]\nsettings_file=hublist.ini\n')
         endpoint, token = enable_api(ini, root)
-        hub = Hub(self, '--config', str(ini))
+        account_socket = root / 'account.sock'
+        with patch.dict(os.environ, DC24H_WEBADMIN_AUTH_SOCKET=str(account_socket),
+                        DC24H_WEBADMIN_AUTH_TOKEN_FILE=str(root / 'admin.token')):
+            hub = Hub(self, '--config', str(ini))
         guest = self.peer(hub, cert)
         guest.login(b'WebAdminGuest', 81, welcome=WELCOME)
         administrator = self.peer(hub, cert)
@@ -368,16 +374,21 @@ class AuthenticationTests(unittest.TestCase):
             peer.send(b'BMSG ' + peer.sid + b' ' + command.encode().replace(b' ', rb'\s'))
 
         for peer in (guest, administrator):
-            send(peer, '!webadmin set hublist.registration_interval 42')
-            self.assertIn(rb'ISTA 125 WebAdmin\srequires\san\sauthenticated\sOwner', peer.line())
+            for command in ('!webadmin get config', '!webadmin set hublist.registration_interval 42'):
+                send(peer, command)
+                self.assertIn(rb'ISTA 125 WebAdmin\srequires\san\sauthenticated\sOwner', peer.line())
 
-        send(owner, '!webadmin')
+        send(owner, '!webadmin get config')
         listed = owner.line()
         self.assertTrue(listed.startswith(b'IMSG '), listed)
-        keys = {line.split(b'=', 1)[0] for line in listed[5:].split(rb'\n')}
+        fields = listed[5:].split(rb'\n')
+        self.assertEqual(fields[:3], [b'hub.name=Polska', rb'hub.description=Direct\sConnect\sPolska', b'hub.topic='])
+        keys = {line.split(b'=', 1)[0] for line in fields}
         self.assertEqual(keys, {b'hub.name', b'hub.description', b'hub.topic', b'hublist.enabled', b'hublist.ping_enabled',
                                 b'hublist.register_on_startup', b'hublist.registration_interval', b'hublist.address',
                                 b'hublist.website', b'hublist.network', b'hublist.owner', b'hublist.targets', b'hublist.published'})
+        self.assertEqual(self.command(owner, '!webadmin'), listed)
+        self.assertIn(rb'IMSG Use\s!webadmin', self.command(owner, '!webadmin get config extra'))
 
         path = '/api/v1/hublist'
         self.assertEqual(fetch_status(endpoint, token, path)['registration_interval'], 21600)
@@ -394,6 +405,27 @@ class AuthenticationTests(unittest.TestCase):
         self.assertEqual(saved['registration_interval'], 3600)
         self.assertEqual(saved['published'], [])
         self.assertFalse(saved['enabled'])
+        host_values = ['certificates.hub=custom', 'certificates.webadmin=letsencrypt /etc/letsencrypt/live/hub.example.test',
+                       'tls.renewal=off']
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as upstream:
+            upstream.bind(str(account_socket))
+            upstream.listen(1)
+            upstream.settimeout(3)
+            send(owner, '!webadmin get config')
+            with upstream.accept()[0] as peer, peer.makefile('rb') as request:
+                peer.settimeout(3)
+                self.assertEqual(request.readline(), b'POST /api/v1/internal/webadmin HTTP/1.1\r\n')
+                headers = parse_headers(request)
+                self.assertTrue(headers.get('Authorization') == f'Bearer {token}')
+                form = parse_qs(request.read(int(headers['Content-Length'])).decode('ascii'), keep_blank_values=True)
+                self.assertEqual(form.get('operation'), ['get'])
+                self.assertEqual(form.get('key'), [''])
+                body = json.dumps({'settings': host_values}, separators=(',', ':')).encode('ascii')
+                peer.sendall(f'HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n\r\n'.encode() + body)
+        updated = owner.line().split(rb'\n')
+        self.assertIn(b'hublist.registration_interval=3600', updated)
+        self.assertIn(b'hublist.published=', updated)
+        self.assertEqual(updated[-3:], [value.encode('ascii').replace(b' ', rb'\s') for value in host_values])
 
         chat = b'BMSG ' + owner.sid + b' !webadministrator'
         owner.send(chat)
@@ -461,6 +493,7 @@ class AuthenticationTests(unittest.TestCase):
             self.assertIn(command, owner_help)
         details = self.command(owner, '!help webadmin')
         self.assertIn(rb"hub's\smain\schat", details)
+        self.assertIn(rb'!webadmin\sget\sconfig', details)
         self.assertIn(rb'!webadmin\sset\shublist.registration_interval\s3600', details)
         host = self.command(owner, '!sysinfo')
         self.assertIn(rb'System:\sLinux', host)
