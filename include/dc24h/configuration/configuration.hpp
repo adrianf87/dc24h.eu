@@ -58,6 +58,9 @@ struct CommandLine {
 // Load --config first, then apply CLI overrides in argument order.
 [[nodiscard]] CommandLine parse_arguments(int argc, char* const argv[]);
 void validate(const Settings& settings);
+// Re-read both profile and hublist and publish only after both validate.
+// The files selected at startup remain the write destinations for WebAdmin.
+void reload_hub_files(const Settings& settings, HubProfile& profile, Hublist& hublist);
 // Validates settings but never reads credentials, connects SQL, binds or logs.
 [[nodiscard]] api::ConfigurationSnapshot public_settings(const Settings& settings, bool maintenance = false);
 
@@ -79,6 +82,10 @@ public:
 class WriteOutcomeUnknown : public std::runtime_error {
 public:
     WriteOutcomeUnknown() : std::runtime_error("Configuration file outcome requires operator inspection") {}
+};
+class ReloadRequiresRestart : public std::runtime_error {
+public:
+    ReloadRequiresRestart() : std::runtime_error("Hub configuration file paths changed") {}
 };
 enum class IdleDisableAuthorization { forbidden, confirmation_required, confirmed };
 class IdleDisableRefused : public std::runtime_error {

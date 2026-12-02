@@ -145,6 +145,10 @@ class AuthenticationTests(unittest.TestCase):
         self.assertEqual(peer.line(), WELCOME)
         return line
 
+    def command(self, peer, text):
+        peer.send(b'BMSG ' + peer.sid + b' ' + text.encode().replace(b' ', rb'\s'))
+        return peer.line()
+
     def test_raw_challenges_failures_and_guest_separation(self):
         hub, _, cert = self.hub()
         observer = self.peer(hub, cert, False)
@@ -410,6 +414,118 @@ class AuthenticationTests(unittest.TestCase):
         self.assertEqual(fetch_status(endpoint, token, '/api/v1/hub/profile'),
                          {'name': 'Polska Północ', 'description': 'Direct Connect Polska', 'topic': '', 'editable': True})
         restarted.stop()
+
+    def test_hub_help_information_and_owner_configuration_reload(self):
+        root, ini, cert = self.config()
+        profile = root / 'profile.ini'
+        hublist = root / 'hublist.ini'
+        motd = root / 'motd.txt'
+        profile.write_text('name=Original\ndescription=Direct Connect\ntopic=\n', encoding='utf-8')
+        hublist.write_text('[hublist]\nenabled=off\n', encoding='utf-8')
+        for path in (profile, hublist):
+            path.chmod(0o600)
+        with ini.open('a', encoding='utf-8') as config:
+            config.write('\n[hub]\nprofile_file=profile.ini\n[hublist]\nsettings_file=hublist.ini\n')
+        endpoint, token = enable_api(ini, root)
+        hub = Hub(self, '--config', str(ini))
+        guest = self.peer(hub, cert)
+        guest.login(b'CommandsGuest', 81, welcome=WELCOME)
+        hello = self.command(guest, '!help')
+        self.assertIn(rb'!help\s[command]', hello)
+        self.assertIn(b'!hubinfo', hello)
+        for hidden in (b'!webadmin', b'!restart', b'!reload', b'!sysinfo', b'+kick'):
+            self.assertNotIn(hidden, hello)
+        self.assertIn(rb'Hub:\sOriginal', self.command(guest, '!hubinfo'))
+        denied = rb'ISTA 125 This\scommand\srequires\san\sauthenticated\sOwner'
+        for command in ('!restart', '!reload', '!sysinfo'):
+            self.assertIn(denied, self.command(guest, command))
+
+        administrator = self.peer(hub, cert)
+        challenge = self.identify(administrator, b'AdministratorADC', 13)
+        self.assertTrue(challenge.startswith(b'IGPA '))
+        administrator.send(b'HPAS ' + response(challenge[5:]))
+        self.assertEqual(guest.line(), self.finish(administrator))
+        self.assertIn(denied, self.command(administrator, '!restart'))
+        self.assertNotIn(b'!webadmin', self.command(administrator, '!help'))
+
+        owner = self.peer(hub, cert)
+        challenge = self.identify(owner, b'OwnerADC', 16)
+        self.assertTrue(challenge.startswith(b'IGPA '))
+        owner.send(b'HPAS ' + response(challenge[5:]))
+        own_info = self.finish(owner)
+        for observer in (guest, administrator):
+            self.assertEqual(observer.line(), own_info)
+        owner_help = self.command(owner, '!help')
+        for command in (b'!hubinfo', b'!restart', b'!reload', b'!sysinfo', b'!webadmin',
+                        b'+kick', b'+mute', b'+unmute', b'+ban', b'+tempban', b'+unban'):
+            self.assertIn(command, owner_help)
+        details = self.command(owner, '!help webadmin')
+        self.assertIn(rb"hub's\smain\schat", details)
+        self.assertIn(rb'!webadmin\sset\shublist.registration_interval\s3600', details)
+        host = self.command(owner, '!sysinfo')
+        self.assertIn(rb'System:\sLinux', host)
+        self.assertIn(rb'Architecture:\s', host)
+
+        profile.write_text('name=Reloaded\ndescription=Direct Connect\ntopic=\n', encoding='utf-8')
+        hublist.write_text('[hublist]\nregistration_interval=31536001\n', encoding='utf-8')
+        refused = self.command(owner, '!reload')
+        self.assertIn(rb'Configuration\sreload\srefused', refused)
+        self.assertEqual(fetch_status(endpoint, token)['server']['hub_name'], 'Original')
+
+        hublist.write_text('[hublist]\nregistration_interval=3600\n', encoding='utf-8')
+        motd.write_text('Reloaded MOTD\n', encoding='utf-8')
+        ini.write_text(ini.read_text().replace('welcome_message=Authentication ready.',
+            'welcome_message=New welcome.\nmotd_file=motd.txt\npublic_enabled=off'), encoding='utf-8')
+        reply = [self.command(owner, '!reload'), owner.line()]
+        self.assertIn(rb'IMSG Hub\sconfiguration\sreloaded', reply)
+        self.assertTrue(any(line.startswith(b'IINF ') and b'NIReloaded' in line for line in reply), reply)
+        for observer in (guest, administrator):
+            self.assertIn(b'NIReloaded', observer.line())
+        self.assertEqual(fetch_status(endpoint, token, '/api/v1/hublist')['registration_interval'], 3600)
+        self.assertIn(rb'ISTA 125 Chat\soperation\sis\sdisabled', self.command(guest, 'Regular chat'))
+        self.assertIn(rb'Hub:\sReloaded', self.command(guest, '!hubinfo'))
+        newcomer = self.peer(hub, cert)
+        newcomer.login(b'ReloadNewcomer', 82, welcome=rb'IMSG New\swelcome.')
+        self.assertTrue(newcomer.line().startswith(rb'IMSG Reloaded\sMOTD'))
+        hub.stop()
+
+    def test_owner_restarts_hub_and_recovers_from_a_listener_conflict(self):
+        _, ini, cert = self.config()
+        original = ini.read_text()
+        hub = Hub(self, '--config', str(ini))
+        pid = hub.process.pid
+
+        def sign_in(seed):
+            peer = self.peer(hub, cert)
+            challenge = self.identify(peer, b'OwnerADC', seed)
+            self.assertTrue(challenge.startswith(b'IGPA '))
+            peer.send(b'HPAS ' + response(challenge[5:]))
+            self.finish(peer)
+            return peer
+
+        def restart(peer):
+            hub.log.clear()
+            self.assertEqual(self.command(peer, '!restart'), rb'IMSG Hub\srestarting.\sReconnect\sin\sa\smoment.')
+            self.assertEqual(peer.peer.recv(1), b'')
+            tls_endpoint(hub)
+            self.assertEqual(hub.process.pid, pid)
+
+        owner = sign_in(16)
+        with socket.socket() as occupied:
+            occupied.bind(('127.0.0.1', 0))
+            occupied.listen()
+            ini.write_text(original.replace('adcs_listen=127.0.0.1:0',
+                f'adcs_listen=127.0.0.1:{occupied.getsockname()[1]}'), encoding='utf-8')
+            restart(owner)
+            self.assertIn(b'Hub restart failed. Restoring previous startup settings.', hub.log)
+
+        owner = sign_in(168)
+        ini.write_text(original + '\n[users]\nmax_users=23\n', encoding='utf-8')
+        restart(owner)
+        owner = sign_in(169)
+        self.assertIn(rb'Users:\s1\s/\s23', self.command(owner, '!hubinfo'))
+        hub.log.clear()
+        hub.stop()
 
     def test_live_mute_public_private_scope_and_restore(self):
         for secure in (False, True):

@@ -934,6 +934,19 @@ void Hublist::edit(const std::function<void(hublist::Settings&)>& change) {
     std::atomic_store(&current_, std::move(updated));
 }
 
+void reload_hub_files(const Settings& settings, HubProfile& profile, Hublist& hublist) {
+    const auto& profile_file = settings.hub_profile_file.empty() ? settings.hub_name_file : settings.hub_profile_file;
+    if (profile_file != profile.filename_ || settings.hublist_file != hublist.filename_ ||
+        profile.full_profile_ != !settings.hub_profile_file.empty()) {
+        throw ReloadRequiresRestart();
+    }
+    std::scoped_lock lock(profile.write_mutex_, hublist.write_mutex_);
+    const HubProfile proposed_profile(settings);
+    const Hublist proposed_hublist(settings);
+    if (*profile.get() != *proposed_profile.get()) { std::atomic_store(&profile.current_, proposed_profile.get()); }
+    if (*hublist.get() != *proposed_hublist.get()) { std::atomic_store(&hublist.current_, proposed_hublist.get()); }
+}
+
 std::string Review::write_candidate(std::string_view revision,
     const std::vector<std::pair<std::string, std::string>>& changes, IdleDisableAuthorization idle_disable) const {
     if (changes.empty() || changes.size() > 4) { throw std::invalid_argument("Invalid change set"); }

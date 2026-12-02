@@ -1,5 +1,5 @@
 #include "dc24h/api/webadmin.hpp"
-#include "dc24h/admin/live_webadmin.hpp"
+#include "dc24h/admin/live_hub_commands.hpp"
 #include "dc24h/api/http.hpp"
 #include "dc24h/audit/repository.hpp"
 #include "dc24h/configuration/configuration.hpp"
@@ -16,7 +16,7 @@
 #include <unistd.h>
 
 namespace dc24h::api {
-bool active_webadmin_owner(database::Connection& connection, accounts::AccountId account) {
+bool active_hub_owner(database::Connection& connection, accounts::AccountId account) {
     return connection.scalar(
         "SELECT COUNT(*) FROM dc24h_accounts a JOIN dc24h_account_adc_credentials c ON c.account_id=a.id "
         "WHERE a.id=? AND a.role='owner' AND a.status='active'", {std::to_string(account.value())}) == "1";
@@ -204,9 +204,10 @@ std::string host_values(std::string_view reply) {
     return result;
 }
 
-std::string webadmin_command(const admin::WebAdminJob& job, configuration::HubProfile& profile,
-    configuration::Hublist& hublist, const database::Options& database, const Options& account_api,
-    std::stop_token stop) {
+} // namespace
+
+std::string webadmin_reply(const admin::HubCommandJob& job, database::Connection& connection,
+    configuration::HubProfile& profile, configuration::Hublist& hublist, const Options& account_api, std::stop_token stop) {
     auto input = std::string_view(job.input);
     const auto operation = word(input);
     const auto key = word(input);
@@ -215,8 +216,6 @@ std::string webadmin_command(const admin::WebAdminJob& job, configuration::HubPr
     if (!listing && (key.empty() || (!writing && (operation != "get" || input.find_first_not_of(' ') != std::string_view::npos)))) {
         return std::string(admin::webadmin_usage);
     }
-    database::Connection connection(database);
-    if (!active_webadmin_owner(connection, job.actor.account_id)) { return "WebAdmin requires an active Owner"; }
     const bool host = host_setting(key);
     std::string local = host ? std::string{} : webadmin_values(profile, hublist, key);
     if (host || listing) {
@@ -256,19 +255,5 @@ std::string webadmin_command(const admin::WebAdminJob& job, configuration::HubPr
     try { audit.finish_configuration(event, actor, true); }
     catch (...) { throw configuration::WriteOutcomeUnknown(); }
     return "Saved " + std::string(key);
-}
-}
-
-void serve_webadmin_commands(std::stop_token stop, admin::LiveWebAdmin& queue,
-    configuration::HubProfile& profile, configuration::Hublist& hublist,
-    const database::Options& database, const Options& account_api) {
-    while (auto job = queue.wait(stop)) {
-        try { job->reply = webadmin_command(*job, profile, hublist, database, account_api, stop); }
-        catch (const configuration::WriteOutcomeUnknown&) { job->error = "WebAdmin save result unknown. Read the setting before retrying."; }
-        catch (const configuration::StaleReview&) { job->error = "WebAdmin setting changed during save. Read the setting before retrying."; }
-        catch (const std::invalid_argument&) { job->error = "Invalid WebAdmin value"; }
-        catch (...) { job->error = "WebAdmin settings unavailable"; }
-        job->complete.store(true);
-    }
 }
 }

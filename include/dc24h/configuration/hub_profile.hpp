@@ -9,6 +9,7 @@
 
 namespace dc24h::configuration {
 struct Settings;
+class Hublist;
 
 // The API worker and the reactor share an immutable profile.
 class HubProfile final {
@@ -20,6 +21,7 @@ public:
     void update(hub::Profile profile);
     void edit(const std::function<void(hub::Profile&)>& change);
 private:
+    friend void reload_hub_files(const Settings&, HubProfile&, Hublist&);
     std::string filename_;
     bool full_profile_{};
     std::mutex write_mutex_;

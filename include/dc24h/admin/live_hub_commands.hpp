@@ -14,29 +14,36 @@
 namespace dc24h::admin {
 inline constexpr std::string_view webadmin_usage = "Use !webadmin, !webadmin get <key>, or !webadmin set <key> [value]";
 
-struct WebAdminJob {
-    WebAdminJob(users::AuthSession session, std::string_view command) : actor(session), input(command) {}
+enum class HubCommand {
+    help, hubinfo, sysinfo, webadmin, reload, restart, kick, mute, unmute, ban, tempban, unban,
+};
+
+struct HubCommandJob {
+    HubCommandJob(users::AuthSession session, HubCommand action, std::string_view arguments)
+        : actor(session), command(action), input(arguments) {}
 
     const users::AuthSession actor;
+    const HubCommand command;
     const std::string input;
     std::string reply;
     std::string_view error;
-    // Publishes reply to the reactor once the worker has finished.
+    bool restart{};
+    // Publishes the result to the reactor once the worker has finished.
     std::atomic<bool> complete{};
 };
 
-// One pending request for the Owner. Storage and host API calls run off the reactor.
-class LiveWebAdmin final {
+// One pending Owner request. Storage, host API and OS calls run off the reactor.
+class LiveHubCommands final {
 public:
-    bool submit(std::shared_ptr<WebAdminJob> job) {
+    bool submit(std::shared_ptr<HubCommandJob> job) {
         std::lock_guard lock(mutex_);
-        if (job_) { return false; }
+        if (job_ || restarting_) { return false; }
         job_ = std::move(job);
         pending_.notify_one();
         return true;
     }
 
-    [[nodiscard]] std::shared_ptr<WebAdminJob> wait(std::stop_token stop) {
+    [[nodiscard]] std::shared_ptr<HubCommandJob> wait(std::stop_token stop) {
         std::unique_lock lock(mutex_);
         if (!pending_.wait(lock, stop, [&] { return job_ && !job_->complete.load(); }) || stop.stop_requested()) {
             return {};
@@ -44,14 +51,17 @@ public:
         return job_;
     }
 
-    [[nodiscard]] std::shared_ptr<WebAdminJob> take_reply() {
+    [[nodiscard]] std::shared_ptr<HubCommandJob> take_reply() {
         std::lock_guard lock(mutex_);
-        return job_ && job_->complete.load() ? std::move(job_) : nullptr;
+        if (!job_ || !job_->complete.load()) { return {}; }
+        restarting_ = job_->restart;
+        return std::move(job_);
     }
 
 private:
     std::mutex mutex_;
     std::condition_variable_any pending_;
-    std::shared_ptr<WebAdminJob> job_;
+    std::shared_ptr<HubCommandJob> job_;
+    bool restarting_{};
 };
 }

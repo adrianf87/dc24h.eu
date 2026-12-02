@@ -45,12 +45,13 @@ public:
     explicit PublicChat(const chat::Core& core, chat::Policy policy = {}) : core_(core), policy_(policy) { chat::validate_policy(policy_); }
     PublicChat(const PublicChat&) = delete;
     PublicChat& operator=(const PublicChat&) = delete;
+    void update_policy(chat::Policy policy) { chat::validate_policy(policy); policy_ = policy; }
     [[nodiscard]] std::variant<PublicBroadcast, PublicChatError> prepare(users::SessionId sender, const Message& message) const;
     // Dispatch is one attempt, not an acknowledgment or retry service. An empty
     // sink returns missing_sink. Other sink exceptions propagate, as in Core.
     [[nodiscard]] std::variant<chat::DispatchReport, chat::Error> dispatch(const PublicBroadcast& message, const Sink& sink) const;
 private:
     const chat::Core& core_;
-    const chat::Policy policy_;
+    chat::Policy policy_;
 };
 } // namespace dc24h::adc

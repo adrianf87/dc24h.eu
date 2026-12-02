@@ -678,7 +678,7 @@ std::string webadmin_host(const Request& request, const database::Options& optio
     if (!certificate && key != tls_renewal_setting && (writing || !key.empty())) { bad(); }
     const auto actor = number(fields.get("actor_id"));
     database::Connection connection(options);
-    if (!active_webadmin_owner(connection, *AccountId::from_value(actor))) { throw HttpError{403,"forbidden"}; }
+    if (!active_hub_owner(connection, *AccountId::from_value(actor))) { throw HttpError{403,"forbidden"}; }
     if (!writing) { return response(200, webadmin_host_settings(actor, key)); }
 
     const auto value = fields.get("value");

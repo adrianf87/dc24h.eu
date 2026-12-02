@@ -20,6 +20,7 @@ public:
     explicit MessageRouter(const chat::Core& core, chat::Policy policy = {}) : public_(core,policy), private_(core,policy) {}
     MessageRouter(const MessageRouter&) = delete;
     MessageRouter& operator=(const MessageRouter&) = delete;
+    void update_policy(chat::Policy policy) { public_.update_policy(policy); private_.update_policy(policy); }
     [[nodiscard]] std::variant<RoutedMessage, RoutingError> prepare(users::SessionId sender, const Message& message) const;
     // One attempt. Acceptance means queued, not delivered/read. Sinks must not
     // throw or retry partially dispatched plans. No allocation after sink setup.
