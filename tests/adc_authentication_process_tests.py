@@ -143,6 +143,7 @@ class AuthenticationTests(unittest.TestCase):
         while not line.startswith(b'BINF ' + peer.sid + b' '):
             line = peer.line()
         self.assertEqual(peer.line(), WELCOME)
+        return line
 
     def test_raw_challenges_failures_and_guest_separation(self):
         hub, _, cert = self.hub()
@@ -259,6 +260,52 @@ class AuthenticationTests(unittest.TestCase):
             pid, cid = pair(seed)
             self.assertNotIn(pid, hub.log)
             self.assertNotIn(cid, hub.log)
+
+    def test_roster_roles_come_from_password_verified_accounts(self):
+        hub, _, cert = self.hub()
+        guest = self.peer(hub, cert)
+        guest_frames = guest.login(b'RosterGuest', 81, welcome=WELCOME)
+        guest_inf = guest_frames[-2].split(b' ')[2:]
+        self.assertFalse(any(field.startswith(b'CT') for field in guest_inf))
+        self.assertIn(b'DEHello\\sworld', guest_inf)
+
+        lock = '🔒'.encode()
+        peers = [guest]
+        roster_types = {}
+        for nick, seed, flags in ((b'RegisteredADC', 7, b'2'), (b'VipADC', 14, b'2'),
+                                  (b'ModeratorADC', 12, b'6'), (b'OperatorADC', 15, b'6'),
+                                  (b'AdministratorADC', 13, b'14'), (b'OwnerADC', 16, b'22')):
+            peer = self.peer(hub, cert)
+            challenge = self.identify(peer, nick, seed)
+            self.assertTrue(challenge.startswith(b'IGPA '))
+            peer.send(b'HPAS ' + response(challenge[5:]))
+            own = self.finish(peer)
+            fields = own.split(b' ')[2:]
+            self.assertIn(b'NI' + nick, fields)
+            self.assertEqual([field for field in fields if field.startswith(b'CT')], [b'CT' + flags])
+            description = (lock + b'\\s' if flags == b'2' else b'') + b'Hello\\sworld'
+            self.assertIn(b'DE' + description, fields)
+            for existing in peers:
+                self.assertEqual(existing.line(), own)
+            peers.append(peer)
+            roster_types[peer.sid] = b'CT' + flags
+
+        registered = peers[1]
+        for update, published in ((b'CT1 DENew\\sdescription', b'CT3 DE' + lock + b'\\sNew\\sdescription'),
+                                  (b'CT DE', b'CT2 DE' + lock)):
+            prefix = b'BINF ' + registered.sid + b' '
+            registered.send(prefix + update)
+            for peer in peers:
+                self.assertEqual(peer.line(), prefix + published)
+
+        newcomer = self.peer(hub, cert)
+        frames = newcomer.login(b'RosterNewcomer', 82, welcome=WELCOME)
+        profiles = [frame.split(b' ') for frame in frames if frame.startswith(b'BINF ')]
+        by_sid = {fields[1]: fields[2:] for fields in profiles}
+        for sid, client_type in roster_types.items():
+            self.assertIn(client_type, by_sid[sid])
+        self.assertIn(b'DE' + lock, by_sid[registered.sid])
+        hub.stop()
 
     def test_vip_operator_owner_logins_and_public_policy(self):
         root, ini, cert = self.config(False, policy='[roles]\nvip_permissions=users.kick,audit.read\n')

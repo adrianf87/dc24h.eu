@@ -392,7 +392,7 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
         (void)enqueue(peer, *peer.session.support().initial_reply(), Completion::support);
     } else if (before == ConnectionState::verify && message.kind == Command::pas) {
         if (!peer.pending_account || peer.authentication.verify(message)) { reject(peer,"223"); return; }
-        if (peer.session.approve_password()) { reject(peer,"244"); return; }
+        if (peer.session.approve_password(peer.authentication_role)) { reject(peer,"244"); return; }
         peer.verified_account = accounts::AccountId::from_value(*peer.pending_account);
         peer.pending_account.reset();
         complete_login(peer);
@@ -529,11 +529,11 @@ void LoginHub::complete_login(Peer& peer) {
                 check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
                 return;
             }
-            std::string greeting("Welcome ");
-            greeting.append(*nick);
-            greeting.append(" to ");
-            greeting.append(dc24h::version);
-            greeting.push_back('.');
+            constexpr std::string_view placeholder = "<user-login>";
+            constexpr auto position = chat::default_welcome_message.find(placeholder);
+            static_assert(position != std::string_view::npos);
+            std::string greeting(chat::default_welcome_message);
+            greeting.replace(position, placeholder.size(), *nick);
             notice = welcome_packet(std::optional<std::string>{std::move(greeting)});
         }
         const auto notice_bytes = notice ? notice->wire().size() : 0;

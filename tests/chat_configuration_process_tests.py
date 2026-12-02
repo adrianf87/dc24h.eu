@@ -71,7 +71,8 @@ class ChatConfigurationProcessTests(unittest.TestCase):
         from adc_login_process_tests import HUB_WELCOME
         for text in ('Welcome to dc24h.eu. Guest access is enabled.',
                      'Welcome to dc24h.eu. Version: <version>.',
-                     'Welcome <user-login> to <version>.'):
+                     'Welcome <user-login> to <version>.',
+                     'Welcome <user-login> to dc24h.eu Version: <version>.'):
             with self.subTest(text=text):
                 hub,cert,endpoint,token=self.hub('welcome_message='+text+'\n')
                 peers=self.peers(hub,cert,True,HUB_WELCOME)

@@ -77,8 +77,10 @@ class TwilightStageSixPreflightTests(unittest.TestCase):
                 ("src/adc/user_list.cpp", "DEDirect Connect hub", "DEGuest login alpha"),
                 ("include/dc24h/chat/settings.hpp", "default_welcome_message = dc24h::welcome_message;",
                  'default_welcome_message = "Welcome to dc24h.eu.";'),
-                ("cmake/version.hpp.in", "Welcome <user-login> to @DC24H_VERSION@.", "Welcome to @DC24H_VERSION@."),
-                ("config/dc24h.ini.example", "Welcome <user-login> to <version>.", "Welcome to dc24h.eu."),
+                ("cmake/version.hpp.in", "Welcome <user-login> to dc24h.eu Version: @DC24H_VERSION@.",
+                 "Welcome to @DC24H_VERSION@."),
+                ("config/dc24h.ini.example", "Welcome <user-login> to dc24h.eu Version: <version>.",
+                 "Welcome to dc24h.eu."),
                 ("webadmin/src/languages/pl/index.ts", "Dla ${PRODUCT_NAME}", "Dla starej nazwy"),
                 ("webadmin/src/languages/us/index.ts", "Built for ${PRODUCT_NAME}",
                  "Built for the old name")):

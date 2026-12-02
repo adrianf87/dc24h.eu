@@ -45,10 +45,9 @@ InfUpdateResult InfUpdates::apply(users::SessionId id, ClientSession& client,
     Message delta{MessageType::broadcast,"INF",Command::inf,sid->str(),{},{},{},0};
     for (const auto& token : input.parameters) {
         const auto field = *parse_named_parameter(token); // Validated by prepare_update.
-        if (const auto value = candidate.field(field.name)) {
-            // Take normalized/validated data, never the untrusted input value.
-            delta.parameters.emplace_back(std::string(field.name) + std::string(*value));
-        } else if (client.info()->field(field.name)) {
+        if (auto parameter = candidate.public_parameter(field.name)) {
+            delta.parameters.push_back(std::move(*parameter));
+        } else if (client.info()->public_parameter(field.name)) {
             delta.parameters.emplace_back(field.name); // Explicit cancellation.
         }
     }

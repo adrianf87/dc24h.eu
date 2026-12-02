@@ -4,6 +4,6 @@
 
 namespace dc24h {
 inline constexpr std::string_view version = "@DC24H_VERSION@";
-inline constexpr std::string_view welcome_message = "Welcome <user-login> to @DC24H_VERSION@.";
+inline constexpr std::string_view welcome_message = "Welcome <user-login> to dc24h.eu Version: @DC24H_VERSION@.";
 inline constexpr std::string_view release_name = "@DC24H_RELEASE_NAME@";
 }

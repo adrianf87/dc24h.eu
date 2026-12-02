@@ -28,7 +28,7 @@ ACTIVE_DISPLAY = {
         '#include "dc24h/version.hpp"',
         "default_welcome_message = dc24h::welcome_message;",
     ),
-    "config/dc24h.ini.example": (BRAND, "welcome_message = Welcome <user-login> to <version>."),
+    "config/dc24h.ini.example": (BRAND, "welcome_message = Welcome <user-login> to dc24h.eu Version: <version>."),
     "webadmin/index.html": (BRAND,),
     "webadmin/remote.html": (BRAND,),
     "webadmin/src/lib/branding.ts": (BRAND,),
@@ -77,7 +77,7 @@ def evaluate(root, sha, os_image):
             raise ValueError("Unreviewed legacy user-facing branding: " + name)
         require(content, phrases, name)
     require(read(root, "cmake/version.hpp.in"),
-            ('std::string_view welcome_message = "Welcome <user-login> to @DC24H_VERSION@.";',),
+            ('std::string_view welcome_message = "Welcome <user-login> to dc24h.eu Version: @DC24H_VERSION@.";',),
             "ADC versioned welcome")
     # The visible version/banner and HTML metadata/title must *both* retain
     # the reviewed identity; a single remaining mention is not sufficient.
