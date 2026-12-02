@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dc24h/adc/inf.hpp"
+#include "dc24h/text/public_text.hpp"
 #include "dc24h/users/session_manager.hpp"
 
 #include <functional>
@@ -33,6 +34,7 @@ private:
     std::size_t bytes_;
 };
 using UserListResult = std::variant<InitialUserList, UserListError>;
+[[nodiscard]] Message hub_information(std::string_view name);
 
 // Single owner/thread, read-only during prepare. The trusted lookup borrows
 // the matching peer's validated public ClientInfo and must not mutate state.
@@ -46,7 +48,8 @@ public:
     UserList(UserList&&) = delete;
     UserList& operator=(UserList&&) = delete;
     [[nodiscard]] UserListResult prepare(users::SessionId joining, const ClientSession& client,
-        const InfoLookup& lookup, std::size_t available_wire_bytes) const;
+        const InfoLookup& lookup, std::size_t available_wire_bytes,
+        std::string_view hub_name = text::default_hub_name) const;
 private:
     const users::SessionManager& sessions_;
 };

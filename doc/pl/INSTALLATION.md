@@ -57,15 +57,17 @@ Domyślnie HTTPS oraz oba protokoły huba korzystają z interfejsu WAN IPv4. War
 
 Jeśli pominiesz `HUB_ADC_PORT`, instalator wybierze pierwszy z portów `1511`, `1512` i `1513` spoza ustawionych portów HTTPS i ADCS. Ustaw `HUB_ADC_PORT=none`, aby udostępnić wyłącznie ADCS. Przy wznowieniu lub aktualizacji instalacji ze starszym rekordem instalator może dodać port ADC i adres IPv6 do zapisanych ustawień.
 
-### Katalog domowy huba
+### Nazwa i katalog domowy huba
 
-Domyślna ścieżka dla nowej instalacji to `/var/lib/dc24h.eu/<domena-huba>`. Własną ścieżkę podaj w kreatorze WWW, w terminalu albo w pliku konfiguracji, np. `HUB_HOME=/srv/dc24h/moj-hub`. Użyj bezwzględnej ścieżki bez spacji. Istniejące katalogi w tej ścieżce muszą należeć do roota, być dostępne dla obu usług i mieć prawo zapisu tylko dla roota. Instalator odrzuca dowiązania symboliczne.
+Nazwę widoczną dla użytkowników ADC i ADCS podaj w kreatorze WWW, w terminalu lub w pliku konfiguracji jako `HUB_NAME=Polska`. Nazwa może mieć do 64 bajtów UTF-8. Przy pustej nazwie instalator używa domeny huba. Domyślną ścieżkę wyprowadza z nazwy. Dla `Polska` będzie to `/var/lib/dc24h.eu/polska`, a dla `Polska Północ` — `/var/lib/dc24h.eu/polska-polnoc`. Własną ścieżkę podaj w instalatorze lub przez `HUB_HOME=/srv/dc24h/moj-hub`. Użyj bezwzględnej ścieżki bez spacji. Istniejące katalogi w tej ścieżce muszą należeć do roota i być dostępne dla obu usług.
+
+Aby zmienić nazwę działającego huba w WebAdminie, wybierz **Hub na żywo**, kliknij **Odśwież** i zapisz nową nazwę z aktualnym hasłem. Hub wysyła nową nazwę połączonym klientom ADC i ADCS. Instalacja nadal używa dotychczasowego katalogu domowego.
 
 | Ścieżka względem katalogu domowego huba | Zawartość |
 | --- | --- |
 | `hub/dc24h.ini` | Konfiguracja ADC i ADCS |
 | `hub/motd.txt` | Opcjonalna publiczna wiadomość wyświetlana klientom po powitaniu |
-| `hub/state/` | Hasło bazy huba, token API i klucz ADC |
+| `hub/state/` | Plik nazwy huba, hasło bazy, token API i klucz ADC |
 | `hub/tls/` | Certyfikat i klucz ADCS wygenerowane przez kreator WWW |
 | `webadmin/private/`, `webadmin/auth/`, `webadmin/mail/` | Konfiguracja WebAdmina, usługi kont i SMTP |
 

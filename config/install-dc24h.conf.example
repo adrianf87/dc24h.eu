@@ -27,7 +27,9 @@ WEBADMIN_TLS_PRIVATE_KEY=/etc/letsencrypt/live/hub.dc24h.eu/privkey.pem
 # ADC and ADCS hub listeners (reuse WebAdmin domain, public IPv4 and TLS files if desired)
 HUB_REUSE_WEBADMIN=true
 HUB_DOMAIN=
-# Optional absolute home path. Leave empty for /var/lib/dc24h.eu/<hub-domain> on new installations.
+# Public name shown in ADC/ADCS clients, e.g. Polska or Europe (up to 64 UTF-8 bytes).
+HUB_NAME=
+# Optional absolute home path. Leave empty to derive a directory from HUB_NAME.
 HUB_HOME=
 HUB_PUBLIC_IPV4=
 HUB_BIND_IPV4=auto

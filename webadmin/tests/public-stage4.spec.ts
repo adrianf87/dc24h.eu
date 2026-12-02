@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { snapshot } from "./fixtures.ts";
 import { tlsStatus } from "./tls-renewal-fixture.ts";
 
 test("OTP-authenticated Owner sees actual read-only C++ account statistics in React", async ({ page }) => {
@@ -231,6 +232,39 @@ test("registration requires mailbox proof and a separate fresh login", async ({ 
   await page.getByRole("button", { name: "Potwierdź kod" }).click();
   await expect(page.locator("#role")).toHaveText("Zarejestrowany");
   await expect(page.locator("#refresh")).toBeHidden();
+});
+
+test("WebAdmin renames the live hub with the current password and CSRF token", async ({ page }) => {
+  const csrf = "a".repeat(64);
+  let name = "Polska";
+  await page.route("**/stage4/v1/**", async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith("/session"))
+      return route.fulfill({ json: { schema: 1, authenticated: true, role: "owner", csrf } });
+    if (path.endsWith("/hub/status"))
+      return route.fulfill({ json: { schema: 1, data: { ...snapshot,
+        server: { ...snapshot.server, hub_name: name, hub_name_editable: true } } } });
+    if (path.endsWith("/admin")) {
+      expect(request.method()).toBe("POST");
+      expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
+      expect(request.postDataJSON()).toEqual({ operation: "hub.name.set", name: "Europe", proof: "Synthetic hub rename password" });
+      name = "Europe";
+      return route.fulfill({ json: { schema: 1, data: { name, editable: true } } });
+    }
+    return route.fulfill({ status: 404, json: { error: "not_found" } });
+  });
+  await page.goto("/public-stage4/index.html");
+  await page.getByRole("button", { name: "Hub na żywo", exact: true }).click();
+  await page.getByRole("button", { name: "Odśwież", exact: true }).click();
+  const input = page.getByLabel("Nowa nazwa huba");
+  await expect(input).toHaveValue("Polska");
+  await input.fill("Europe");
+  const password = page.getByLabel("Twoje aktualne hasło");
+  await password.fill("Synthetic hub rename password");
+  await page.getByRole("button", { name: "Zapisz nazwę huba" }).click();
+  await expect(page.getByText("Europe", { exact: true })).toBeVisible();
+  await expect(password).toHaveValue("");
 });
 
 test("the TLS panel displays the timer result and only Owners can change it", async ({ page }) => {

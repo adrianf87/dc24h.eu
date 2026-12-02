@@ -171,6 +171,10 @@ function Details({ snapshot, t }: { snapshot: HubSnapshot | null; t: Copy }) {
             {PRODUCT_NAME}
           </dd>
         </div>
+        {snapshot?.server.hub_name && <div>
+          <dt>{t.hubDisplayName}</dt>
+          <dd>{snapshot.server.hub_name}</dd>
+        </div>}
         <div>
           <dt>{t.serverVersion}</dt>
           <dd>{snapshot ? <code>{snapshot.server.version}</code> : "—"}</dd>

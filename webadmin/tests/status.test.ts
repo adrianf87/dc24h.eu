@@ -48,6 +48,13 @@ test("accepts the RC build version and legacy beta statuses without weakening va
     assert.throws(() => parseRemoteSummary(candidate));
   }
 });
+test("the public hub name is independent of the software identity", () => {
+  const server = { ...snapshot.server, hub_name: "Polska Północ", hub_name_editable: true };
+  assert.deepEqual(parseSnapshot({ ...snapshot, server }).server, server);
+  for (const hub_name of ["", "Polska\nEurope", "Po\u200blska", "ą".repeat(33)]) {
+    assert.throws(() => parseSnapshot({ ...snapshot, server: { ...server, hub_name } }));
+  }
+});
 test("local and remote WebAdmin reject the pre-rebrand hub at the same software version", () => {
   const { version, core_running, uptime_seconds } = snapshot.server;
   const twilight = {

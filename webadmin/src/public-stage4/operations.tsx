@@ -13,6 +13,7 @@ import { StartupConfiguration } from "../components/StartupConfiguration.tsx";
 import { ACCOUNT_ROLES } from "../lib/roles.ts";
 import { ADMIN_COUNTERS } from "../lib/admin.ts";
 import { BAN_FILTERS, banState } from "../lib/bans.ts";
+import { isHubName, MAX_HUB_NAME_BYTES } from "../lib/hub-name.ts";
 import { pl } from "../languages/pl/index.ts";
 import { us } from "../languages/us/index.ts";
 import type { HubSnapshot } from "../lib/status.ts";
@@ -370,6 +371,21 @@ function HubPanel({csrf, role}: {csrf: string; role: "owner" | "administrator"})
     void activity.run(signal => request("kick.live", { target_session, instance, proof: String(data.get("proof")),
       reason: String(data.get("reason")), confirm: "KICK" }, signal), () => setPresence(null), true);
   }
+  function rename(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const input = form.elements.namedItem("hub_name") as HTMLInputElement;
+    const proof = form.elements.namedItem("proof") as HTMLInputElement;
+    if (!isHubName(input.value)) {
+      input.setCustomValidity(local("Enter a name of at most 64 UTF-8 bytes.", "Podaj nazwę o długości do 64 bajtów UTF-8."));
+      input.reportValidity();
+      return;
+    }
+    const data = { name: input.value, proof: proof.value };
+    proof.value = "";
+    void activity.run(signal => request("hub.name.set", data, signal), ({name, editable}) =>
+      setStatus(current => current && {...current, server: {...current.server, hub_name: name, hub_name_editable: editable}}), true);
+  }
   const sections: [string, ReactNode][] = status ? [
     [local("Overview and diagnostics", "Przegląd i diagnostyka"), <Dashboard snapshot={status} t={t} locale={locale}/>],
     [local("Chat", "Czat"), <ChatStatistics snapshot={status} t={t} number={number}/>],
@@ -409,6 +425,17 @@ function HubPanel({csrf, role}: {csrf: string; role: "owner" | "administrator"})
           </RecordStatus>
         </div>)}
       </div>
+      {status?.server.hub_name && <dl className="data-list">
+        <dt>{local("Hub name", "Nazwa huba")}</dt><dd>{status.server.hub_name}</dd>
+      </dl>}
+      {status?.server.hub_name_editable && <form onSubmit={rename} key={status.server.hub_name}>
+        <label>{local("New hub name", "Nowa nazwa huba")}
+          <input name="hub_name" required defaultValue={status.server.hub_name} maxLength={MAX_HUB_NAME_BYTES}
+            onInput={event => event.currentTarget.setCustomValidity("")}/>
+        </label>
+        <Proof/>
+        <button type="submit" disabled={activity.busy}>{local("Save hub name", "Zapisz nazwę huba")}</button>
+      </form>}
       {checked && !status && !activity.busy && <p className="api-note">{local("Live hub telemetry is unavailable.", "Dane bieżące huba są niedostępne.")}</p>}
       <Notice {...activity}/>
     </section>

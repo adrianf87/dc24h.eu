@@ -21,7 +21,8 @@ IMAGES = ("ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 ACTIVE_DISPLAY = {
     "src/main.cpp": (BRAND,),
-    "src/adc/user_list.cpp": (BRAND,),
+    "src/adc/user_list.cpp": ('emplace_back("NI").append(name)', '"DEDirect Connect hub"'),
+    "include/dc24h/text/public_text.hpp": ('default_hub_name = "dc24h.eu"',),
     "languages/pl/messages.hpp": (BRAND,),
     "languages/us/messages.hpp": (BRAND,),
     "include/dc24h/chat/settings.hpp": (
@@ -84,9 +85,6 @@ def evaluate(root, sha, os_image):
     if (read(root, "src/main.cpp").count(BRAND) != 2 or
             read(root, "webadmin/index.html").count(BRAND) != 2):
         raise ValueError("Incomplete C++ operator or WebAdmin page rebranding")
-    require(read(root, "src/adc/user_list.cpp"),
-            ('"NIdc24h.eu"', '"DEDirect Connect hub"'),
-            "ADC wire-visible hub identity")
     for path in ("webadmin/src/App.tsx", "webadmin/src/remote/RemoteApp.tsx"):
         page = read(root, path)
         require(page, ("{PRODUCT_NAME}",), "WebAdmin brand")

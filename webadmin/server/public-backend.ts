@@ -22,7 +22,7 @@ export type PublicBackendCredentials = { socket: string; token: string };
 export type HubRead = "health" | "ready" | "status" | "users";
 type APIPath = "/api/v1/admin/access" | "/api/v1/management" | "/api/v1/status" |
   "/api/v1/stage4/identity-summary" | "/api/v1/stage4/admin" |
-  "/api/v1/stage4/hub/kick" | "/api/v1/stage4/tls/renewal" | `/api/v1/stage4/hub/${HubRead}`;
+  "/api/v1/stage4/hub/kick" | "/api/v1/stage4/hub/name" | "/api/v1/stage4/tls/renewal" | `/api/v1/stage4/hub/${HubRead}`;
 
 export class PublicUpstreamError extends Error {
   constructor(readonly status: number, readonly code?: unknown) { super("upstream_denied"); }
@@ -176,6 +176,8 @@ export function publicBackend(config: PublicBackendCredentials) {
     },
     async adminOperation(operation: PublicAdminOperation, values: Record<string, string>, sessionDigest: string) {
       if (operation === "kick.live") return call("/api/v1/stage4/hub/kick", "POST",
+        new URLSearchParams({ ...values, session_digest: sessionDigest }).toString());
+      if (operation === "hub.name.set") return call("/api/v1/stage4/hub/name", "POST",
         new URLSearchParams({ ...values, session_digest: sessionDigest }).toString());
       return call("/api/v1/stage4/admin", "POST",
         new URLSearchParams({ ...values, operation, session_digest: sessionDigest }).toString());

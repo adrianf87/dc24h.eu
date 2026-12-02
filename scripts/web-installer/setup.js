@@ -35,7 +35,14 @@ function update() {
     document.querySelector("#default-domains").textContent = "WebAdmin " + webDomain + " · Hub " + hubDomain;
     const newHubDomain = field("domain_mode").value === "split"
       ? field("hub_domain").value : changed ? field("web_domain").value : hubDomain;
-    field("hub_home").placeholder = options.hub_home_base + "/" + (newHubDomain.trim().toLowerCase() || hubDomain);
+    const domain = newHubDomain.trim().toLowerCase() || hubDomain;
+    const fallbackName = domain.length <= options.max_hub_name_bytes ? domain : options.default_hub_name;
+    field("hub_name").placeholder = fallbackName;
+    const name = field("hub_name").value || fallbackName;
+    const directory = name.replaceAll("Ł", "L").replaceAll("ł", "l").normalize("NFKD")
+      .replace(/[^\x00-\x7f]/g, "").toLowerCase().replace(/[^a-z0-9._-]+/g, "-")
+      .replace(/^[._-]+|[._-]+$/g, "");
+    field("hub_home").placeholder = options.hub_home_base + "/" + (directory || "nazwa-huba");
   }
 }
 
@@ -81,6 +88,7 @@ async function monitor(headers) {
 }
 
 form.addEventListener("change", update);
+field("hub_name").addEventListener("input", update);
 form.addEventListener("submit", async event => {
   event.preventDefault();
   submit.disabled = true;

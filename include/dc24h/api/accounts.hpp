@@ -2,7 +2,7 @@
 #include "dc24h/api/server.hpp"
 #include "dc24h/database/database.hpp"
 #include <memory>
-namespace dc24h::configuration { class Review; }
+namespace dc24h::configuration { class HubName; class Review; }
 namespace dc24h::api {
 // Only for the separate, non-serving maintenance executable. Each call owns
 // its SQL connection on the API worker; no password/SQL is logged or replayed.
@@ -14,6 +14,7 @@ namespace dc24h::api {
 [[nodiscard]] AccountHandler public_account_access_handler(database::Options options);
 using LiveKick = std::function<std::optional<admin::KickError>(admin::VerifiedKickActor,std::uint64_t,std::string_view)>;
 [[nodiscard]] AccountHandler stage4_kick_handler(database::Options options,std::string instance,LiveKick kick);
+[[nodiscard]] AccountHandler hub_name_handler(std::shared_ptr<configuration::HubName> name, database::Options options);
 // Scoped password operations for the dedicated Stage IV process.
 [[nodiscard]] AccountHandler stage4_account_handler(database::Options options);
 }

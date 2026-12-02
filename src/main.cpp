@@ -74,6 +74,7 @@ int main(int argc, char* argv[]) {
     }
     if (parsed.check_only) {
         try {
+            (void)dc24h::configuration::HubName(parsed.settings);
             if (parsed.settings.authentication.enabled) {
                 (void)dc24h::accounts::AdcSecretKey::load(parsed.settings.authentication.key_file);
             }
@@ -175,6 +176,8 @@ int main(int argc, char* argv[]) {
                 tls_reload.private_key = parsed.settings.network.tls_private_key;
             }
             const auto moderation_roles=parsed.settings.network.roles;
+            const auto hub_name = std::make_shared<dc24h::configuration::HubName>(parsed.settings);
+            parsed.settings.network.current_hub_name = [hub_name] { return hub_name->get(); };
             auto initial_bans=parsed.settings.network.bans;
             auto moderation=database?std::make_shared<dc24h::admin::LiveModeration>():nullptr;
             parsed.settings.network.moderation=moderation;
@@ -249,13 +252,14 @@ int main(int argc, char* argv[]) {
                         stats.sessions_created, stats.sessions_completed,
                         stats.login_samples, stats.login_last_ms, stats.login_max_ms,
                         stats.reactor_samples, stats.reactor_last_ms, stats.reactor_max_ms,
-                        network.listeners_ready(),stats.ban_refresh};
+                        network.listeners_ready(),stats.ban_refresh,*hub_name->get(),hub_name->editable()};
                 }, [&] { signal_error.store(true); server.request_stop(); },
                 database && stage4_private_auth
                     ? dc24h::api::public_account_access_handler(parsed.settings.database)
                     : dc24h::api::AccountHandler{},
                 [&] { return network.presence(); }, std::move(tls_reload),
-                std::move(live_kick),std::move(moderation_instance));
+                std::move(live_kick),std::move(moderation_instance),
+                dc24h::api::hub_name_handler(hub_name,parsed.settings.database));
                 api->start();
             }
 

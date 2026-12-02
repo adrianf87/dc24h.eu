@@ -13,10 +13,12 @@ import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlencode
 
 from network_process_tests import Hub, BINARY, drain_until_eof
 from api_support import enable_api, fetch_status
-from adc_login_process_tests import Peer, pair
+from adc_login_process_tests import Peer, hub_welcome, pair
+from tls_support import connect_tls, credentials
 
 
 class Fixture:
@@ -80,6 +82,51 @@ class Fixture:
 
 
 class ApiProcessTests(unittest.TestCase):
+    def test_hub_name_is_public_live_and_persistent(self):
+        fx = Fixture(self, '\n[hub]\nname_file=hub-name.txt\n[network]\nadcs_listen=127.0.0.1:0\n'
+                           '[tls]\ncertificate=certificate.pem\nprivate_key=private.pem\n')
+        certificate, _ = credentials(fx.folder)
+        name_file = fx.folder / 'hub-name.txt'
+        name_file.write_text('Polska\n', encoding='utf-8')
+        name_file.chmod(0o600)
+        hub = fx.start()
+        peer = Peer(self, hub.connect())
+        welcome = hub_welcome(b'HubNameTester').replace(b'dc24h.eu', b'Polska')
+        frames = peer.login(b'HubNameTester', 42, welcome=welcome)
+        self.assertIn(b' NIPolska ', frames[0])
+        secure_peer = Peer(self, connect_tls(self, hub, certificate))
+        welcome = hub_welcome(b'SecureNameTester').replace(b'dc24h.eu', b'Polska')
+        self.assertIn(b' NIPolska ', secure_peer.login(b'SecureNameTester', 43, welcome=welcome)[0])
+        self.assertTrue(peer.line().startswith(b'BINF ' + secure_peer.sid + b' '))
+
+        route = '/api/v1/hub/name'
+        _, initial = fx.decode(fx.request(target=route))
+        self.assertEqual(initial, {'name': 'Polska', 'editable': True})
+
+        def update(name, *, auth=True, status=200):
+            body = urlencode({'name': name})
+            headers = f'Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {len(body)}\r\n'
+            return fx.decode(fx.request('POST', route, auth=auth, headers=headers, body=body), status)[1]
+
+        update('Europe', auth=False, status=401)
+        update('Europe\nNowa linia', status=400)
+        self.assertEqual(name_file.read_text(), 'Polska\n')
+        updated = 'Europe Północ'
+        expected_inf = ' NIEurope\\sPółnoc '.encode()
+        self.assertEqual(update(updated), {'name': updated, 'editable': True})
+        self.assertIn(expected_inf, peer.line())
+        self.assertIn(expected_inf, secure_peer.line())
+        snapshot = fetch_status(fx.endpoint, fx.token)['server']
+        self.assertEqual(snapshot['hub_name'], updated)
+        self.assertEqual(snapshot['name'], 'dc24h.eu')
+        self.assertEqual(snapshot['version'], '0.9.20-rc.1+build.29')
+        self.assertEqual(name_file.read_text(), updated + '\n')
+        hub.stop()
+
+        restarted = Peer(self, fx.start().connect())
+        welcome = hub_welcome(b'NewNameTester').replace(b'dc24h.eu', 'Europe\\sPółnoc'.encode())
+        self.assertIn(expected_inf, restarted.login(b'NewNameTester', 44, welcome=welcome)[0])
+
     def test_authentication_routes_and_real_counters(self):
         fx = Fixture(self); hub = fx.start('--log-connections', 'on')
         self.assertEqual(stat.S_IMODE(fx.endpoint.stat().st_mode), 0o600)

@@ -752,6 +752,64 @@ AccountHandler public_account_access_handler(database::Options options) {
     };
 }
 
+AccountHandler hub_name_handler(std::shared_ptr<configuration::HubName> name, database::Options options) {
+    return [name=std::move(name), options=std::move(options)](const Request& request) {
+        const auto result = [&] {
+            return response(200, "{\"name\":" + json_string(*name->get()) +
+                ",\"editable\":" + (name->editable() ? "true}" : "false}"));
+        };
+        try {
+            const bool web = request.target == stage4_hub_name_path;
+            if (!web && request.method == "GET") { return result(); }
+            if (request.method != "POST") { throw HttpError{405,"method_not_allowed"}; }
+            if (!name->editable()) { throw HttpError{403,"forbidden"}; }
+            if (web && !options.enabled) { throw HttpError{404,"not_found"}; }
+            Fields fields;
+            form(request.body, fields);
+            if (web) { fields.exact({"session_digest","proof","name"}); }
+            else { fields.exact({"name"}); }
+            const auto proposed = fields.get("name");
+            if (!text::valid_hub_name(proposed)) { bad(); }
+            if (!web) {
+                name->rename(proposed);
+                return result();
+            }
+
+            const auto digest = fields.get("session_digest");
+            const auto actor = stage4_actor(options, digest, stage4_now());
+            if (!security::allows(actor.role, security::Permission::manage_configuration)) {
+                throw HttpError{403,"forbidden"};
+            }
+            database::Connection connection(options);
+            const auto proof = PasswordSecurityService(connection).verify(*AccountId::from_value(actor.account.id),
+                fields.get("proof"));
+            if (proof == PasswordVerification::unavailable) { throw HttpError{503,"unavailable"}; }
+            if (proof != PasswordVerification::matched) { throw HttpError{403,"proof_refused"}; }
+            const auto at = stage4_now();
+            const auto verified = stage4_actor(options, digest, at);
+            if (verified.account.id != actor.account.id || verified.account.revision != actor.account.revision ||
+                verified.role != actor.role) { throw HttpError{401,"unauthorized"}; }
+            audit::Repository audit(connection);
+            const auto event = audit.begin_configuration("configuration.write", actor.account.id, at / 1000);
+            try { name->rename(proposed); }
+            catch (const configuration::WriteOutcomeUnknown&) { throw; }
+            catch (...) {
+                audit.finish_configuration(event, actor.account.id, false);
+                throw;
+            }
+            try { audit.finish_configuration(event, actor.account.id, true); }
+            catch (...) { throw configuration::WriteOutcomeUnknown(); }
+            return result();
+        } catch (const HttpError& error) { return response(error.status, "{\"error\":" + json_string(error.key) + "}"); }
+          catch (const PasswordSecurityError& error) {
+            if (error.kind() == PasswordSecurityErrorKind::invalid_password) { return response(403, "{\"error\":\"proof_refused\"}"); }
+          } catch (const configuration::StaleReview&) { return response(409, "{\"error\":\"stale\"}"); }
+          catch (const configuration::WriteOutcomeUnknown&) { return response(503, "{\"error\":\"outcome_unknown\"}"); }
+          catch (...) {}
+        return response(503, "{\"error\":\"unavailable\"}");
+    };
+}
+
 AccountHandler stage4_kick_handler(database::Options options,std::string instance,LiveKick kick) {
     return [options=std::move(options),instance=std::move(instance),kick=std::move(kick),
             last=std::chrono::steady_clock::time_point{}](const Request& request) mutable {

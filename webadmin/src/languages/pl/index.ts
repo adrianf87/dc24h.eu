@@ -660,6 +660,7 @@ export const pl = {
   hubDetails: "Informacje o hubie",
   hubDetailsSub: "Najważniejsze dane w skrócie",
   project: "Projekt",
+  hubDisplayName: "Nazwa huba",
   serverVersion: "Wersja serwera",
   coreState: "Stan silnika",
   uptime: "Czas działania",

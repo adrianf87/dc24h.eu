@@ -191,6 +191,20 @@ void LoginHub::transport_ready(Id id, users::TimePoint now) {
     check_model(sessions_.start_negotiation(peers_.at(id)->lifecycle.id(),now));
 }
 
+void LoginHub::rename_hub(std::string_view name) {
+    if (name == limits_.hub_name) { return; }
+    const auto info = hub_information(name);
+    limits_.hub_name = name;
+    for (const auto& [id, peer] : peers_) {
+        (void)id;
+        if (!public_member(peer->lifecycle)) { continue; }
+        try { (void)enqueue(*peer, info); }
+        catch (const std::bad_alloc&) {
+            check_model(sessions_.force_close(peer->lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));
+        }
+    }
+}
+
 bool LoginHub::enqueue_prepared(Peer& peer, const Message& message, std::string wire, Completion completion) {
     if (peer.lifecycle.immediate() || peer.quit_queued) { return false; }
     if (wire.size() > limits_.output_per_client - peer.queued || wire.size() > limits_.output_total - queued_) {
@@ -529,11 +543,9 @@ void LoginHub::complete_login(Peer& peer) {
                 check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
                 return;
             }
-            constexpr std::string_view placeholder = "<user-login>";
-            constexpr auto position = chat::default_welcome_message.find(placeholder);
-            static_assert(position != std::string_view::npos);
-            std::string greeting(chat::default_welcome_message);
-            greeting.replace(position, placeholder.size(), *nick);
+            std::string greeting = "Welcome ";
+            greeting.append(*nick).append(" to ").append(limits_.hub_name)
+                .append(" Version: ").append(dc24h::version).append(".");
             notice = welcome_packet(std::optional<std::string>{std::move(greeting)});
         }
         const auto notice_bytes = (notice ? notice->wire().size() : 0) +
@@ -546,7 +558,7 @@ void LoginHub::complete_login(Peer& peer) {
             [this](users::SessionId owner) -> const ClientInfo* {
                 const auto found = peers_.find(owner.value());
                 return found != peers_.end() && found->second->session.info() ? &*found->second->session.info() : nullptr;
-            }, available - notice_bytes);
+            }, available - notice_bytes, limits_.hub_name);
         if (const auto* error = std::get_if<UserListError>(&result)) {
             const auto cause = *error == UserListError::output_limit ? users::CloseCause::output_limit : users::CloseCause::internal_error;
             check_model(sessions_.force_close(peer.lifecycle.id(),cause,users::Clock::now()));

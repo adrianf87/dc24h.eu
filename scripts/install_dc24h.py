@@ -25,7 +25,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from dc24h_home import HOME_BASE, install_paths, valid_hub_home
+from dc24h_home import (
+    DEFAULT_HUB_NAME, default_hub_home, default_hub_name, install_paths,
+    supports_hub_name, valid_hub_home, valid_hub_name,
+)
 from dc24h_service import MANAGED_UNITS, SPLIT_UNITS, UNIT, units_for_release
 
 
@@ -117,7 +120,7 @@ CONFIG_KEYS = {
     "WEBADMIN_DOMAIN", "WEBADMIN_PUBLIC_IPV4", "WEBADMIN_BIND_IPV4", "WEBADMIN_PORT",
     "WEBADMIN_TLS_FULLCHAIN", "WEBADMIN_TLS_PRIVATE_KEY",
     "HUB_REUSE_WEBADMIN", "HUB_DOMAIN", "HUB_PUBLIC_IPV4", "HUB_BIND_IPV4", "HUB_PORT", "HUB_ADC_PORT",
-    "HUB_BIND_IPV6", "HUB_TLS_FULLCHAIN", "HUB_TLS_PRIVATE_KEY", "HUB_HOME",
+    "HUB_BIND_IPV6", "HUB_TLS_FULLCHAIN", "HUB_TLS_PRIVATE_KEY", "HUB_HOME", "HUB_NAME",
     "MARIADB_HOST", "MARIADB_PORT", "MARIADB_SOCKET", "MARIADB_DATABASE",
     "MARIADB_RESET_EXISTING", "MARIADB_IMPORT_EXISTING_USERS",
     "MARIADB_HUB_USER", "MARIADB_HUB_PASSWORD", "MARIADB_ROOT_USER", "MARIADB_ROOT_PASSWORD",
@@ -671,7 +674,8 @@ def record_inventory(record, db_host, db_port, db_socket, database, root_user, r
                      *, source=None):
     """Persist release/schema versions and every installed/copied file path in MariaDB for future upgrades."""
     paths = install_paths(record["plan"].get("hub_home"))
-    unit = units_for_release(SOURCE if source is None else source)[0]
+    selected_source = SOURCE if source is None else source
+    unit = units_for_release(selected_source)[0]
     extra_entries = [
         {"component": "config", "installed_path": str(paths.hub / "dc24h.ini"),
          "source_path": "generated:dc24h.ini", "is_secret": False},
@@ -703,6 +707,9 @@ def record_inventory(record, db_host, db_port, db_socket, database, root_user, r
     if paths.home:
         extra_entries.append({"component": "config", "installed_path": str(paths.hub / "motd.txt"),
                               "source_path": "generated:motd", "is_secret": False})
+    if supports_hub_name(selected_source):
+        extra_entries.append({"component": "config", "installed_path": str(paths.hub_name_file),
+                              "source_path": "generated:hub-name", "is_secret": False})
     seen = set()
     files = []
     for entry in (*manifest_entries, *extra_entries):
@@ -892,7 +899,7 @@ def prepare_hub_state(record, hub_password, *, replace=False):
 
 
 def install_hub(hub, database, user, db_host, db_port, db_socket, *,
-                trusted_certificate=True, source=None, replace=False, hub_home=None):
+                trusted_certificate=True, source=None, replace=False, hub_home=None, hub_name=DEFAULT_HUB_NAME):
     uid, gid = hub_identity()
     paths = install_paths(hub_home)
     source = SOURCE if source is None else source
@@ -935,6 +942,12 @@ require_tls = on
         motd = paths.hub / "motd.txt"
         if not os.path.lexists(motd):
             publish(motd, b"", 0o644)
+    if supports_hub_name(source):
+        if not valid_hub_name(hub_name):
+            raise InstallationError("Invalid HUB_NAME")
+        if read_owned(paths.hub_name_file, uid=uid, gid=gid) is None:
+            publish(paths.hub_name_file, (hub_name + "\n").encode("utf-8"), uid=uid, gid=gid)
+        config += f"\n[hub]\nname_file = {paths.hub_name_file}\n"
     publish(paths.hub / "dc24h.ini", config.encode(), 0o640, gid=gid, replace=replace)
     unit = (source / "config" / f"{unit_file.name}.example").read_text(encoding="utf-8")
     needs_bind_capability = any(int(tcp_port) < 1024 for _, tcp_port in hub.listener_ports())
@@ -1096,6 +1109,7 @@ def load_install_settings_from_config(config_path, detected_cpus):
     hub = HubEndpoint(hub_domain, hub_pub, hub_bind, hub_port, hub_chain, hub_key, adc_port, hub_bind_ipv6)
     validate_listener_conflicts(web, hub)
     hub_home = req("HUB_HOME", lambda value: not value or valid_hub_home(value)) or None
+    hub_name = req("HUB_NAME", lambda value: not value or valid_hub_name(value)) or None
 
     db_host = req("MARIADB_HOST", lambda v: re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", v) is not None, "127.0.0.1")
     db_port = req("MARIADB_PORT", port, "3306")
@@ -1162,6 +1176,7 @@ def load_install_settings_from_config(config_path, detected_cpus):
         "web": web,
         "hub": hub,
         "hub_home": hub_home,
+        "hub_name": hub_name,
         "db_host": db_host,
         "db_port": db_port,
         "local_db": local_db,
@@ -1298,6 +1313,7 @@ def install(config_path=None, reset_install=False):
         web = settings["web"]
         hub = settings["hub"]
         hub_home = settings["hub_home"]
+        hub_name = settings["hub_name"] or default_hub_name(hub.domain)
         db_host = settings["db_host"]
         db_port = settings["db_port"]
         local_db = settings["local_db"]
@@ -1333,8 +1349,9 @@ def install(config_path=None, reset_install=False):
                        default_adc_port(web.port, adcs.port)).lower()
         hub = HubEndpoint(**asdict(adcs), adc_port=adc_port, bind_ipv6=resolve_bind_ipv6(hub_bind_ipv6))
         validate_listener_conflicts(web, hub)
+        hub_name = ask("Public hub name", valid_hub_name, default_hub_name(hub.domain))
         hub_home = ask(
-            f"Hub home directory (Enter for the recorded home or {HOME_BASE / hub.domain})",
+            f"Hub home directory (Enter for the recorded home or {default_hub_home(hub_name)})",
             lambda value: not value or valid_hub_home(value),
             "",
         ) or None
@@ -1416,7 +1433,8 @@ def install(config_path=None, reset_install=False):
           + (" (ADC CID enrolled)" if hub_owner_cid else " (no hub CID enrolled yet)"))
     if hub.adc_port != "none":
         print(f"ADC hub adc://{hub.domain}:{hub.adc_port} ({hub_bind_summary}), guest access")
-    print(f"Hub home directory: {hub_home or f'recorded location or {HOME_BASE / hub.domain}'}")
+    print(f"Hub name: {hub_name}")
+    print(f"Hub home directory: {hub_home or f'recorded location or {default_hub_home(hub_name)}'}")
     db_target = f"socket {db_socket}" if db_socket else f"{db_host}:{db_port}"
     print(f"Hub database {database} ({db_target}), login {hub_user}, build jobs {jobs}.")
     print(f"SMTP {smtp['SMTP_HOST']}:{smtp['SMTP_PORT']} ({smtp_mode})"
@@ -1437,7 +1455,7 @@ def install(config_path=None, reset_install=False):
             if os.path.lexists(CONFIG):
                 directory(CONFIG, 0o700)
             saved = None if reset_install else read_owned(INSTALL_RECORD)
-            hub_home = json.loads(saved)["plan"].get("hub_home") if saved else str(HOME_BASE / hub.domain)
+            hub_home = json.loads(saved)["plan"].get("hub_home") if saved else default_hub_home(hub_name)
         paths = install_paths(hub_home)
         paths.check_home()
         if hub_home:
@@ -1482,7 +1500,7 @@ def install(config_path=None, reset_install=False):
                   f"{imported['imported_bans']} bans.")
             if imported["imported_identities"] > 0:
                 print("Note: imported hub identities keep their nick/CID bindings; re-enroll their ADC passwords under the new hub key.")
-        install_hub(hub, database, hub_user, db_host, db_port, db_socket, hub_home=hub_home)
+        install_hub(hub, database, hub_user, db_host, db_port, db_socket, hub_home=hub_home, hub_name=hub_name)
         saved_creds = write_credentials_file(
             credentials_output, meta, web, hub, db_host, db_port, db_socket, database, hub_user,
             webadmin_owner, admin_email, hub_owner, hub_owner_cid, credentials, smtp,

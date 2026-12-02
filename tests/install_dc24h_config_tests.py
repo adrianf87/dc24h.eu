@@ -131,6 +131,11 @@ class InstallConfigTests(unittest.TestCase):
             config = conf.read_text(encoding="utf-8")
             adc_conf = base / "adc.conf"
             self.assertIsNone(settings["hub_home"])
+            self.assertIsNone(settings["hub_name"])
+            adc_conf.write_text(config + "HUB_NAME=Polska Północ\n", encoding="utf-8")
+            named = self.mod.load_install_settings_from_config(str(adc_conf), "8")
+            self.assertEqual(named["hub_name"], "Polska Północ")
+            self.assertEqual(self.mod.default_hub_home(named["hub_name"]), "/var/lib/dc24h.eu/polska-polnoc")
             adc_conf.write_text(config + "HUB_HOME=/srv/dc24h/hub-one\n", encoding="utf-8")
             self.assertEqual(self.mod.load_install_settings_from_config(str(adc_conf), "8")["hub_home"],
                              "/srv/dc24h/hub-one")
@@ -293,6 +298,7 @@ class InstallConfigTests(unittest.TestCase):
             with self.subTest(adc_port=adc_port, adcs_port=adcs_port, ipv6=ipv6), \
                  patch.object(self.mod, "hub_identity", return_value=(1000, 1000)), \
                  patch.object(self.mod, "run", return_value=SimpleNamespace(stdout="")), \
+                 patch.object(self.mod, "read_owned", return_value=b"Existing hub\n"), \
                  patch.object(self.mod, "publish") as publish:
                 hub = self.mod.HubEndpoint("hub.example", "198.51.100.10", "192.0.2.10", adcs_port,
                                            "/tls/chain.pem", "/tls/key.pem", adc_port, ipv6)
@@ -320,13 +326,16 @@ class InstallConfigTests(unittest.TestCase):
                                    "/tls/chain.pem", "/tls/key.pem", "1511")
         with patch.object(self.mod, "hub_identity", return_value=(1000, 1000)), \
              patch.object(self.mod, "run", return_value=SimpleNamespace(stdout="")) as run, \
+             patch.object(self.mod, "read_owned", return_value=None), \
              patch.object(self.mod, "publish") as publish:
             self.mod.install_hub(hub, "dc24h", "dc24h_hub", "localhost", "3306",
-                                 "/run/mysqld/mysqld.sock", hub_home=home)
-        motd, config, unit = publish.call_args_list
+                                 "/run/mysqld/mysqld.sock", hub_home=home, hub_name="Polska")
+        motd, name_file, config, unit = publish.call_args_list
         self.assertEqual(motd.args, (Path(home) / "hub/motd.txt", b"", 0o644))
+        self.assertEqual(name_file.args, (Path(home) / "hub/state/hub-name.txt", b"Polska\n"))
         self.assertEqual(config.args[0], Path(home) / "hub/dc24h.ini")
         self.assertIn(b"motd_file = motd.txt", config.args[1])
+        self.assertIn(f"name_file = {home}/hub/state/hub-name.txt".encode(), config.args[1])
         self.assertIn(f"token_file = {home}/hub/state/api.token".encode(), config.args[1])
         rendered = unit.args[1].decode()
         self.assertIn(f"Environment=DC24H_HUB_HOME={home}\n", rendered)

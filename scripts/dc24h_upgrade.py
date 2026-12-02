@@ -17,7 +17,7 @@ import subprocess
 import sys
 import tempfile
 
-from dc24h_home import install_paths
+from dc24h_home import DEFAULT_HUB_NAME, install_paths
 from dc24h_service import MANAGED_UNITS, units_for_release
 
 
@@ -766,7 +766,8 @@ def run_upgrade(i, args):
                         "Restored production data differs from qualified scratch data")
                 bootstrap()  # reconcile grants; do not re-enroll or rotate Owner credentials
                 i.install_hub(cfg["hub"], name, cfg["hub_user"], cfg["db_host"],
-                              cfg["db_port"], cfg["db_socket"], replace=True, hub_home=hub_home)
+                              cfg["db_port"], cfg["db_socket"], replace=True, hub_home=hub_home,
+                              hub_name=cfg["hub_name"] or DEFAULT_HUB_NAME)
                 if record["plan"] != plan:
                     record["plan"] = plan
                     i.publish_installation_record(record, replace=True)

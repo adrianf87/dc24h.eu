@@ -3,6 +3,12 @@
 [general]
 language = us
 
+[hub]
+name = dc24h.eu
+# Optional file containing the public hub name. With an enabled API, use a
+# dedicated file owned by the hub user for persistent changes through WebAdmin.
+# name_file = state/hub-name.txt
+
 [network]
 listen = 127.0.0.1:1511
 # Uncomment to also accept ADC on IPv6 loopback.

@@ -2,6 +2,7 @@ import { parseAccount, parseAccounts, parseStaff } from "../src/lib/accounts.ts"
 import { parseAdmin } from "../src/lib/admin.ts";
 import { parseAudit } from "../src/lib/audit.ts";
 import { BAN_FILTERS, parseBanResult, parseBans } from "../src/lib/bans.ts";
+import { isHubName, parseHubName } from "../src/lib/hub-name.ts";
 import { parseManagement } from "../src/lib/management.ts";
 import { ACCOUNT_ROLES } from "../src/lib/roles.ts";
 
@@ -30,6 +31,7 @@ const accountResult = (value: unknown) => {
 
 const operations = {
   "management": { fields: {}, parse: parseManagement },
+  "hub.name.set": { fields: { name: isHubName, proof }, parse: parseHubName },
   "admin": { fields: {}, parse: parseAdmin },
   "accounts.list": { fields: cursor, parse: parseAccounts },
   "accounts.staff": { fields: cursor, parse: parseStaff },

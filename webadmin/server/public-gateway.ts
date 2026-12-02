@@ -498,6 +498,8 @@ export function databasePublicGateway({ db, backend, sendCode, now = Date.now, o
           if (error instanceof PublicUpstreamError) {
             if (error.status === 401) return reply(res, 401, { error: "unauthorized" }, [clear(sessionCookie)]);
             if (error.status === 429) return rateLimited();
+            if (input?.operation === "hub.name.set" && error.status === 403 && error.code === "proof_refused")
+              return reply(res, 403, { error: "proof_refused" });
             if ([400, 403, 404, 409].includes(error.status)) return reply(res, error.status, { error: "operation_refused" });
             if (hubRead === "ready" && error.status === 503) return reply(res, 503, { error: "not_ready_or_unavailable" });
           }

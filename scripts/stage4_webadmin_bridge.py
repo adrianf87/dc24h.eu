@@ -34,6 +34,10 @@ LIVE_ROUTES = {
     "/api/v1/stage4/hub/status": "/api/v1/status",
     "/api/v1/stage4/hub/users": "/api/v1/users",
 }
+LIVE_POST_ROUTES = {
+    "/api/v1/stage4/hub/kick": "/api/v1/stage4/kick",
+    "/api/v1/stage4/hub/name": "/api/v1/stage4/hub/name",
+}
 ROUTES = {("POST", "/api/v1/admin/access"),
           ("POST", "/api/v1/stage4/admin"),
           ("POST", "/api/v1/stage4/tls/renewal"),
@@ -136,8 +140,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
         self.forward()
 
     def forward(self):
-        live_path = LIVE_ROUTES.get(self.path) if self.command == "GET" else (
-            "/api/v1/stage4/kick" if self.command == "POST" and self.path == "/api/v1/stage4/hub/kick" else None)
+        live_path = (LIVE_ROUTES if self.command == "GET" else LIVE_POST_ROUTES).get(self.path)
         if not live_path and (self.command, self.path) not in ROUTES:
             self.reply(404, b'{"error":"not_found"}')
             return

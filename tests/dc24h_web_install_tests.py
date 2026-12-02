@@ -103,9 +103,15 @@ class WebInstallerTests(unittest.TestCase):
         self.assertEqual(form.web_domain, "new-panel.example.test")
         self.assertEqual(form.hub_domain, "hub.example.test")
         self.assertEqual(form.hub_home, "/var/lib/dc24h.eu/hub.example.test")
-        custom = {**values, "hub_home": "/srv/dc24h/hub-one"}
-        self.assertEqual(form_settings(installer, self.web, None, self.releases, custom).hub_home,
-                         custom["hub_home"])
+        named = form_settings(installer, self.web, None, self.releases, {**values, "hub_name": "Polska"})
+        self.assertEqual(named.hub_name, "Polska")
+        self.assertEqual(named.hub_home, "/var/lib/dc24h.eu/polska")
+        custom = {**values, "hub_name": "Europe", "hub_home": "/srv/dc24h/hub-one"}
+        configured = form_settings(installer, self.web, None, self.releases, custom)
+        self.assertEqual((configured.hub_name, configured.hub_home), ("Europe", custom["hub_home"]))
+        for invalid in ("Polska\nEurope", "ą" * 33, "..\u200b"):
+            with self.subTest(name=invalid), self.assertRaisesRegex(UpgradeError, "nazwę huba"):
+                form_settings(installer, self.web, None, self.releases, {**custom, "hub_name": invalid})
         for path in ("relative/hub", "/srv/../etc/hub", "/var/lib/dc24h-stage3/other", "/srv/hub%d"):
             with self.subTest(path=path), self.assertRaisesRegex(UpgradeError, "katalogu domowego"):
                 form_settings(installer, self.web, None, self.releases, {**custom, "hub_home": path})

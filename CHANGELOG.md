@@ -2,7 +2,8 @@
 
 ## dc24h.eu RC.1 Build 29
 
-- Default new installations to `/var/lib/dc24h.eu/<hub-domain>`. Choose an absolute hub home in the browser or terminal installer, or set `HUB_HOME` in the installer config.
+- Set a public hub name in the installer, the hub API or WebAdmin. ADC and ADCS clients receive the name during login and when it changes. Status reports the hub name alongside the software identity.
+- Derive the home for a new installation from its hub name, such as `/var/lib/dc24h.eu/polska`. Choose an absolute path in the browser or terminal installer, or set `HUB_HOME` in the installer config.
 - Store the hub configuration, editable MOTD, and private state under `hub/`. Store WebAdmin runtime configuration, account service state, and SMTP configuration under `webadmin/`.
 - Include the recorded home in upgrade backups and keep the data paths of earlier installations. The Build 29 manifest accepts Builds 20–29 with native migration 12 and WebAdmin migration 7.
 

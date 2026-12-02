@@ -80,8 +80,12 @@
         <input name="hub_cert_dir" placeholder="/etc/letsencrypt/live/hub.example.org">
       </label>
       <fieldset id="hub-home" hidden disabled>
+        <label>Nazwa huba
+          <input name="hub_name" maxlength="64" aria-describedby="hub-name-help">
+        </label>
+        <p id="hub-name-help">Nazwa widoczna dla użytkowników ADC i ADCS.</p>
         <label>Katalog domowy huba (opcjonalnie)
-          <input name="hub_home" maxlength="448" placeholder="/var/lib/dc24h.eu/hub.example.org">
+          <input name="hub_home" maxlength="448" placeholder="/var/lib/dc24h.eu/polska">
         </label>
       </fieldset>
     </fieldset>

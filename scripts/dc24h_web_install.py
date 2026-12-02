@@ -20,7 +20,10 @@ from pathlib import Path
 from typing import Optional
 
 import dc24h_upgrade as recovery
-from dc24h_home import HOME_BASE, install_paths, valid_hub_home
+from dc24h_home import (
+    DEFAULT_HUB_NAME, HOME_BASE, MAX_HUB_NAME_BYTES, default_hub_home,
+    default_hub_name, install_paths, valid_hub_home, valid_hub_name,
+)
 from dc24h_service import MANAGED_UNITS, units_for_release, webadmin_ready
 from dc24h_web_setup import SetupServer
 from dc24h_web_upgrade import DatabaseSettings, SchemaDatabase, approved_checkout, backup_database, release_for
@@ -61,6 +64,7 @@ class SetupForm:
     source: Optional[DatabaseSettings]
     web_domain: str
     hub_domain: str
+    hub_name: str
     hub_home: Optional[str]
     web_certificate_directory: str
     hub_certificate_directory: str
@@ -158,6 +162,7 @@ def form_settings(i, web, installed, releases, values):
         web_domain = domain("web_domain")
         hub_domain = web_domain if domain_mode == "shared" else domain("hub_domain")
     requested_home = values.get("hub_home", "").strip()
+    hub_name = DEFAULT_HUB_NAME
     if action == "upgrade":
         hub_home = installed["plan"].get("hub_home")
         recovery.require(not requested_home or requested_home == hub_home,
@@ -165,7 +170,10 @@ def form_settings(i, web, installed, releases, values):
         recovery.require(not hub_home or (releases[release].source / "scripts/dc24h_home.py").is_file(),
                          "Wybrana wersja nie obsługuje zapisanego katalogu domowego huba")
     else:
-        hub_home = requested_home or str(HOME_BASE / hub_domain)
+        hub_name = values.get("hub_name", "") or default_hub_name(hub_domain)
+        recovery.require(valid_hub_name(hub_name),
+                         f"Podaj nazwę huba w UTF-8 o długości do {MAX_HUB_NAME_BYTES} bajtów")
+        hub_home = requested_home or default_hub_home(hub_name)
         recovery.require(valid_hub_home(hub_home), "Podaj bezwzględną ścieżkę do katalogu domowego huba")
     web_certificate_directory = values.get("web_cert_dir", "").strip()
     hub_certificate_directory = values.get("hub_cert_dir", "").strip()
@@ -186,7 +194,7 @@ def form_settings(i, web, installed, releases, values):
             smtp_password, smtp = smtp_settings()
             recovery.require(smtp_password != target.password and smtp_password != source.password,
                              "Użyj różnych haseł SMTP i MariaDB")
-        return SetupForm(action, database_mode, release, target, source, web_domain, hub_domain, hub_home,
+        return SetupForm(action, database_mode, release, target, source, web_domain, hub_domain, hub_name, hub_home,
                          web_certificate_directory, hub_certificate_directory, web_owner, hub_owner, "", "", smtp_password, smtp)
 
     recovery.require(not any(key in values for key in ("shared_owner", "hub_owner", "hub_password", "owner_cid")),
@@ -198,7 +206,7 @@ def form_settings(i, web, installed, releases, values):
     smtp_password, smtp = smtp_settings()
     distinct = [owner_password, smtp_password, target.password]
     recovery.require(len(set(distinct)) == len(distinct), "Użyj różnych haseł dla Ownera, SMTP i MariaDB")
-    return SetupForm(action, database_mode, release, target, source, web_domain, hub_domain, hub_home,
+    return SetupForm(action, database_mode, release, target, source, web_domain, hub_domain, hub_name, hub_home,
                      web_certificate_directory, hub_certificate_directory, web_owner, None,
                      owner_email, owner_password, smtp_password, smtp)
 
@@ -681,7 +689,7 @@ def deploy(i, server, web, form, release, installed, temporary):
             verify_smtp_delivery(i, form.smtp, form.hub_home)
         i.install_hub(hub, db.name, db.user, db.host, db.port, db.socket or "",
                       trusted_certificate=certificate.public_trust, source=release.source, replace=True,
-                      hub_home=form.hub_home)
+                      hub_home=form.hub_home, hub_name=form.hub_name)
         i.record_inventory(record, db.host, db.port, db.socket or "", db.name, db.user, db.password,
                            manifest, source=release.source)
         server.update("Uruchamianie usług")
@@ -749,6 +757,8 @@ def run_web_install(i, additional_sources, setup_port=None):
             "previous_web_domain": installed["plan"]["webadmin"]["domain"] if installed else None,
             "scheme": web.scheme, "can_upgrade": installed is not None, "versions": list(releases),
             "hub_home_base": str(HOME_BASE),
+            "default_hub_name": DEFAULT_HUB_NAME,
+            "max_hub_name_bytes": MAX_HUB_NAME_BYTES,
         }
         workspace = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="dc24h-setup-", dir="/run")))
         group = grp.getgrnam("www-data").gr_gid

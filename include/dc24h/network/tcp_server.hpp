@@ -19,6 +19,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -74,6 +75,7 @@ struct Options {
     transfers::SecuritySettings transfers{};
     std::shared_ptr<const adc::AuthenticationSource> authentication{};
     std::shared_ptr<admin::LiveModeration> moderation{};
+    std::function<std::shared_ptr<const std::string>()> current_hub_name;
 };
 
 struct Statistics {

@@ -190,6 +190,16 @@ void validate(const Settings& settings) {
     database::validate(settings.database);
     api::validate(settings.api);
     const auto& net = settings.network;
+    if (!text::valid_hub_name(settings.hub_name)) { throw std::invalid_argument("Invalid hub name"); }
+    if (!settings.hub_name_file.empty()) {
+        for (const auto& other : {settings.source_file, net.tls_certificate, net.tls_private_key,
+                settings.database.password_file, settings.database.socket, settings.api.token_file,
+                settings.api.socket_path, settings.logging.file_path, settings.authentication.key_file}) {
+            if (!other.empty() && same_file(settings.hub_name_file, other)) {
+                throw std::invalid_argument("Hub name must use a separate file");
+            }
+        }
+    }
     if (settings.authentication.max_accounts == 0 || settings.authentication.max_accounts > 4096) {
         throw std::invalid_argument("Invalid ADC authentication configuration");
     }
@@ -302,7 +312,7 @@ Settings parse_file_data(const std::string& filename, const std::string& data) {
                 throw std::invalid_argument("Invalid section at line " + std::to_string(line_number));
             }
             section = trim(std::string_view(text).substr(1, text.size() - 2));
-            if (section != "network" && section != "tls" && section != "logging" && section != "general" && section != "security" && section != "database" && section != "api" && section != "users" && section != "chat" && section != "search" && section != "transfers" && section != "authentication" && section != "roles") {
+            if (section != "hub" && section != "network" && section != "tls" && section != "logging" && section != "general" && section != "security" && section != "database" && section != "api" && section != "users" && section != "chat" && section != "search" && section != "transfers" && section != "authentication" && section != "roles") {
                 throw std::invalid_argument("Unknown configuration section at line " + std::to_string(line_number));
             }
             continue;
@@ -318,7 +328,11 @@ Settings parse_file_data(const std::string& filename, const std::string& data) {
             throw std::invalid_argument("Duplicate configuration key at line " + std::to_string(line_number));
         }
         try {
-            if (section == "network" && key == "listen") {
+            if (section == "hub" && key == "name") {
+                settings.hub_name = value;
+            } else if (section == "hub" && key == "name_file") {
+                settings.hub_name_file = resolve_path(value, path.parent_path());
+            } else if (section == "network" && key == "listen") {
                 plain.add(settings, settings.network.listeners, value);
             } else if (section == "network" && key == "adcs_listen") {
                 tls.add(settings, settings.network.tls_listeners, value);
@@ -794,6 +808,36 @@ void authorize_idle_disable(IdleDisableAuthorization authorization) {
     if (authorization != IdleDisableAuthorization::confirmed) { throw IdleDisableRefused(authorization); }
 }
 } // namespace
+
+HubName::HubName(const Settings& settings) : filename_(settings.hub_name_file) {
+    auto name = settings.hub_name;
+    if (editable()) {
+        name = read_file(filename_);
+        if (name.ends_with('\n')) {
+            name.pop_back();
+            if (name.ends_with('\r')) { name.pop_back(); }
+        }
+    }
+    if (!text::valid_hub_name(name)) { throw std::invalid_argument("Invalid saved hub name"); }
+    current_ = std::make_shared<const std::string>(std::move(name));
+}
+
+std::shared_ptr<const std::string> HubName::get() const noexcept { return std::atomic_load(&current_); }
+
+void HubName::rename(std::string_view name) {
+    if (!editable() || !text::valid_hub_name(name)) { throw std::invalid_argument("Invalid hub name update"); }
+    auto updated = std::make_shared<const std::string>(name);
+    const auto bytes = *updated + '\n';
+    LockedConfig storage(filename_);
+    const auto current = storage.primary();
+    storage.check_primary(current.state);
+    try { storage.persist_primary(bytes, current.state.st_mode); }
+    catch (const WriteOutcomeUnknown&) {
+        std::atomic_store(&current_, std::move(updated));
+        throw;
+    }
+    std::atomic_store(&current_, std::move(updated));
+}
 
 std::string Review::write_candidate(std::string_view revision,
     const std::vector<std::pair<std::string, std::string>>& changes, IdleDisableAuthorization idle_disable) const {

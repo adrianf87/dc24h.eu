@@ -31,7 +31,7 @@ Choose HTTP or HTTPS in the terminal. For HTTPS select a custom or Let's Encrypt
 
 The terminal and configuration-file modes prepare the ADC/ADCS hub and WebAdmin for explicit activation.
 
-New installations store hub configuration, MOTD, and WebAdmin data in `/var/lib/dc24h.eu/<hub-domain>/`. Choose a home directory in the browser or terminal installer, or set `HUB_HOME` in the configuration file.
+Choose a public hub name in the browser or terminal installer, or set `HUB_NAME` in the configuration file. A hub named `Polska` uses `/var/lib/dc24h.eu/polska/` by default, with configuration and MOTD under `hub/` and WebAdmin data under `webadmin/`. Set `HUB_HOME` to choose another location.
 
 ### 1. Prerequisites
 
@@ -67,7 +67,7 @@ sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf --check-
 | Build | `NODE_DIR=/opt/node24-release`, `BUILD_JOBS=auto`, `INSTALL_MISSING_PACKAGES=true` |
 | WebAdmin | `WEBADMIN_DOMAIN`, `WEBADMIN_PUBLIC_IPV4`, `WEBADMIN_BIND_IPV4=auto`, `WEBADMIN_PORT=7178`, TLS fullchain and private key paths |
 | ADC/ADCS | `HUB_REUSE_WEBADMIN=true`, `HUB_BIND_IPV4=auto`, `HUB_BIND_IPV6=auto`, `HUB_ADC_PORT=1511` for ADC guests, `HUB_PORT=1512` for ADCS |
-| Hub home | `HUB_HOME` defaults to `/var/lib/dc24h.eu/<hub-domain>` on new installations |
+| Hub name and home | `HUB_NAME` is the public name. `HUB_HOME` defaults to a directory derived from that name under `/var/lib/dc24h.eu/` |
 | MariaDB | `MARIADB_DATABASE=dc24h`, `MARIADB_HUB_USER=dc24h_hub`, `MARIADB_SOCKET=/run/mysqld/mysqld.sock`, administrator access |
 | WebAdmin Owner | `WEBADMIN_OWNER_LOGIN`, `WEBADMIN_OWNER_EMAIL`, `WEBADMIN_OWNER_PASSWORD` |
 | Hub Owner | `HUB_OWNER_LOGIN`, `HUB_OWNER_PASSWORD`, optional canonical 39-character `HUB_OWNER_CID` |

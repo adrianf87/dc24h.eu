@@ -17,7 +17,7 @@ Open the printed Apache URL and enter the setup code from the terminal. The temp
 - For a new installation, enter the database host, port, name, username and password. WebAdmin requires an email address and SMTP settings for its sign-in codes.
 - The browser installer creates one shared Owner account for the hub and WebAdmin. Choose one username, one password and an email address for login codes. The client supplies PID and CID at login. The hub verifies the pair and password, and keeps the CID in the live session. You can use the chosen username and password over ADCS as soon as the installer starts the hub. WebAdmin requires an email code for each login, including the first one. Terminal and configuration-file modes support separate Owner accounts.
 - Keep the domains, set one domain for both services or enter separate domains. Supply a certificate directory for a new TLS domain as needed. When no suitable hub certificate is available, the installer creates a self-signed ADCS certificate and prints the connection URL with its pin.
-- For a new installation, leave the hub home field blank to use `/var/lib/dc24h.eu/<hub-domain>` or enter an absolute path.
+- For a new installation, enter the name that ADC and ADCS clients should display. Leave the home field blank to derive the directory from that name or enter an absolute path.
 - For an upgrade, choose a target release and whether to upgrade the current database, copy data to a different empty database, or use an empty database without old data. Enter the old database details for the backup when using a different database. Data-preserving upgrades retain accounts and mail settings, including previously separate Owner accounts (no automatic merging). An empty deployment prompts for one new shared Owner account.
 
 Upgrades check the existing installation record and inventory, then save the old database and managed files under `/var/backups/dc24h/`. The browser upgrade supports the dedicated dc24h InnoDB schema with shipped procedures. To offer another trusted checkout with a release manifest, pass `--release-source DIRECTORY`.
@@ -57,15 +57,17 @@ Copy the [configuration template](../../config/install-dc24h.conf.example) only 
 - During installation, the installer records the installed software release (`dc24h.eu RC.1 Build 29`), hub and WebAdmin versions, the versioned database schema label (`dc24h_schema_versions`), and every file copied or generated on the host (`dc24h_installed_files` linked to `dc24h_installed_releases`, with SHA-256 digests for non-secret files and redacted hashes for secrets) in MariaDB so future upgrades can inspect installed versions, schema history and file locations.
 - Choose a separate **WebAdmin Owner** login and password (minimum 15 characters) together with the email address that should receive WebAdmin enrollment and login codes, and choose a separate **Hub Owner** login and password (minimum 15 characters, distinct from WebAdmin Owner) for the first hub account. Optionally enter the 39-character ADC CID (ending in `A`, `I`, `Q`, or `Y`) of your client so that the installer binds the Hub Owner nickname to it, seals the Hub Owner password with a dedicated hub-owned key (`hub/state/adc.key`) and enables hub account authentication with every role (guest, registered, VIP, moderator, operator, administrator, owner). Press Enter to enroll the CID later. The installer stores the WebAdmin Owner email in lowercase and offers `admin@dc24h.eu` as the default. Use an authenticated SMTP account authorized to send as `admin@dc24h.eu`. The installer uses hidden password prompts, requires distinct WebAdmin Owner, Hub Owner, hub database and SMTP passwords, and asks for confirmation before installing approved missing packages and building with the detected or selected number of logical CPUs.
 
-### Hub home directory
+### Public hub name and home directory
 
-The default for a fresh installation is `/var/lib/dc24h.eu/<hub-domain>`. Enter a different directory in the terminal prompt or set `HUB_HOME=/srv/dc24h/my-hub` in the configuration file. Use an absolute path without spaces. Existing path components must be real, root-owned directories that both services can traverse and only root can modify.
+Set the public name in the installer or use `HUB_NAME=Polska` in the configuration file. Use up to 64 UTF-8 bytes. The installer uses the domain if you leave the name blank. It derives the default directory from the public name, so `Polska` uses `/var/lib/dc24h.eu/polska` and `Europe North` uses `/var/lib/dc24h.eu/europe-north`. You can choose a different location or set `HUB_HOME=/srv/dc24h/my-hub`. Use an absolute path without spaces. Existing directories in the path must be real, root-owned, and searchable by both services.
+
+To rename a running hub in WebAdmin, open **Live hub**, click **Refresh**, and save the new name with your current password. The hub sends the updated name to connected ADC and ADCS clients. The installation continues to use its original home.
 
 | Path relative to the hub home | Contents |
 | --- | --- |
 | `hub/dc24h.ini` | ADC and ADCS configuration |
 | `hub/motd.txt` | Optional public message shown to clients after the welcome |
-| `hub/state/` | Hub database credential, API token and ADC key |
+| `hub/state/` | Public name file, hub database credential, API token and ADC key |
 | `hub/tls/` | ADCS certificate and key if the browser installer generates them |
 | `webadmin/private/`, `webadmin/auth/`, `webadmin/mail/` | WebAdmin runtime configuration, account service configuration and SMTP settings |
 

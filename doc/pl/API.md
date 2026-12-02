@@ -199,16 +199,20 @@ Wszystkie trasy wymagają uwierzytelnienia. Klucze JSON i błędy protokołu poz
 | `GET /api/v1/health` | 200 `{"status":"ok"}`: wątek API obsługuje żądanie; nie jest to test bazy ani pełnej gotowości ADC |
 | `GET /api/v1/ready` | 200 `{"status":"ready"}` tylko gdy Core działa i wszystkie skonfigurowane nasłuchy ADC/ADCS są uruchomione; w przeciwnym razie 503 `{"error":"not_ready"}`. To **gotowość transportu**, a nie kontrola bieżącego SQL, zalogowanych użytkowników ani wydajności. |
 | `GET /api/v1/status` | 200: ograniczony zestaw danych poniżej |
+| `GET /api/v1/hub/name` | 200 z publiczną nazwą huba i polem `editable` |
+| `POST /api/v1/hub/name` | 200 z zapisaną nazwą, jeśli skonfigurowano `[hub] name_file` |
 
 ```json
 {
   "api_version": "v1",
-  "server": {"product_id": "dc24h", "name": "dc24h.eu", "version": "0.9.20-rc.1+build.29", "core_running": true, "uptime_seconds": 3},
+  "server": {"product_id": "dc24h", "name": "dc24h.eu", "version": "0.9.20-rc.1+build.29", "hub_name": "Polska", "hub_name_editable": true, "core_running": true, "uptime_seconds": 3},
   "network": {"active_connections": 0, "accepted_connections": 1, "adc_frames": 1, "adcs_handshakes": 0, "security_rejected": 0, "security_closed": 0, "rejected_connections": 0, "closed_connections": 1, "received_bytes": 20, "sent_bytes": 32, "peak_connections": 1},
   "users": {"online": 0, "peak_online": 0, "successful_logins": 0},
   "database": {"enabled": false}
 }
 ```
+
+Do zmiany nazwy lokalne API Unix przyjmuje jedno pole `name` o długości do 64 bajtów UTF-8 w formacie `application/x-www-form-urlencoded`. Hub zapisuje zmianę w osobnym pliku i rozsyła nową nazwę połączonym klientom ADC i ADCS. WebAdmin etapu IV wysyła `POST /stage4/v1/admin` z polami `operation: "hub.name.set"`, `name` i `proof` zawierającym aktualne hasło. Operacja wymaga sesji WebAdmina, jej tokena CSRF i uprawnienia do konfiguracji.
 
 alpha-0.8.11 dodaje obiekt `dashboard` w tej samej odpowiedzi. Stałe pola i strona WebAdmin są opisane w [Panelu WebAdmin](WEBADMIN_DASHBOARD.md). Powyższy przykład JSON ma kształt alpha-0.4.4 i nie wymienia późniejszych obiektów.
 

@@ -1,18 +1,46 @@
 """Paths for installer-managed dc24h.eu homes and earlier installations."""
 
+import hashlib
 import re
 import stat
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
 
 HOME_BASE = Path("/var/lib/dc24h.eu")
+DEFAULT_HUB_NAME = "dc24h.eu"
+MAX_HUB_NAME_BYTES = 64
 LEGACY_HUB = Path("/etc/dc24h-stage3")
 LEGACY_HUB_STATE = Path("/var/lib/dc24h-stage3")
 LEGACY_WEB_CONFIG = Path("/etc/dc24h")
 LEGACY_WEB_AUTH = Path("/var/lib/dc24h-stage4-auth")
 LEGACY_WEB_MAIL = Path("/var/lib/dc24h-stage4")
+
+
+def valid_hub_name(value):
+    disallowed = {"Cc", "Cf", "Cs", "Zs", "Zl", "Zp"}
+    return (bool(value) and value == value.strip(" ") and value == unicodedata.normalize("NFC", value)
+            and all(char == " " or unicodedata.category(char) not in disallowed for char in value)
+            and len(value.encode("utf-8")) <= MAX_HUB_NAME_BYTES)
+
+
+def default_hub_name(domain):
+    return domain if valid_hub_name(domain) else DEFAULT_HUB_NAME
+
+
+def default_hub_home(name):
+    latin = unicodedata.normalize("NFKD", name.replace("Ł", "L").replace("ł", "l"))
+    ascii_name = latin.encode("ascii", "ignore").decode("ascii").lower()
+    directory = re.sub(r"[^a-z0-9._-]+", "-", ascii_name).strip("._-")
+    if not directory:
+        directory = "hub-" + hashlib.sha256(name.encode("utf-8")).hexdigest()[:12]
+    return str(HOME_BASE / directory)
+
+
+def supports_hub_name(source):
+    return (source / "include/dc24h/configuration/hub_name.hpp").is_file()
 
 
 def valid_hub_home(value):
@@ -41,6 +69,10 @@ class InstallPaths:
     @property
     def managed_trees(self):
         return (self.hub, self.home / "webadmin") if self.home else ()
+
+    @property
+    def hub_name_file(self):
+        return self.hub_state / "hub-name.txt"
 
     def check_home(self, *, create=False):
         if self.home is None:
