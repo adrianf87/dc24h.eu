@@ -16,11 +16,13 @@ import { ModerationRules } from "../components/ModerationRules.tsx";
 import { Roles } from "../components/Roles.tsx";
 import { StartupConfiguration } from "../components/StartupConfiguration.tsx";
 import { ACCOUNT_ROLES } from "../lib/roles.ts";
+import { isLimitScope, isShareBytes, isUserLimitCount, LIMIT_SCOPES } from "../lib/user-limits.ts";
+import type { LimitScope, ShareLimits, UserLimits } from "../lib/user-limits.ts";
 import { ADMIN_COUNTERS } from "../lib/admin.ts";
 import { BAN_FILTERS, banState } from "../lib/bans.ts";
 import { CERTIFICATE_TARGETS, isCertbotDirectory } from "../lib/certificates.ts";
 import type { CertificateMode, CertificateSelection, CertificateTarget } from "../lib/certificates.ts";
-import { isHubName, isHubProfileField, MAX_HUB_NAME_BYTES, MAX_HUB_PROFILE_FIELD_BYTES } from "../lib/hub-name.ts";
+import { isBotNickname, isHubName, isHubProfileField, MAX_HUB_NAME_BYTES, MAX_HUB_PROFILE_FIELD_BYTES } from "../lib/hub-name.ts";
 import {
   HUBLIST_FIELDS, HUBLIST_INTERVAL_MAX, MAX_HUBLIST_ENTRY_COUNT, isHublistEntryAddress, isHublistPort, isHublistTargets,
 } from "../lib/hublist.ts";
@@ -84,6 +86,9 @@ function errorMessage(error: unknown, writes: boolean) {
       return local("Certificate settings are unavailable.", "Ustawienia certyfikatów są niedostępne.");
     if (error.code === "hublist_limit_in_use")
       return local("Remove entries above the new limit first.", "Najpierw usuń pozycje o numerach powyżej nowego limitu.");
+    if (error.code === "invalid_share_limits")
+      return local("The share limits must leave a valid range for every role.",
+        "Limity udziału muszą zostawić prawidłowy zakres dla każdej rangi.");
     if (error.code === "invalid_certificate")
       return local("Select a valid certificate and matching key for this domain.",
         "Wybierz ważny certyfikat dla tej domeny i pasujący klucz.");
@@ -489,6 +494,107 @@ function useHubSnapshot() {
   return { ...activity, snapshot, setSnapshot, refresh };
 }
 
+function LimitScopeSelect({ scope, change, disabled }: { scope: LimitScope; change: (scope: LimitScope) => void; disabled: boolean }) {
+  return <label>{local("Scope", "Zakres")}<select value={scope} disabled={disabled} onChange={event => {
+    const selected = event.currentTarget.value;
+    if (isLimitScope(selected)) change(selected);
+  }}>
+    {LIMIT_SCOPES.map(key => <option key={key} value={key}>{key === "global" ?
+      local("Global", "Globalny") : t[`role_${key}`]}</option>)}
+  </select></label>;
+}
+
+function ShareLimitsPanel({ csrf, limits, editable, onSaved }: {
+  csrf: string; limits: ShareLimits; editable: boolean; onSaved: (limits: ShareLimits) => void;
+}) {
+  const request = useAdmin(csrf);
+  const work = useOperation();
+  const [scope, setScope] = useState<LimitScope>("global");
+  const range = limits[scope];
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const minimum = form.elements.namedItem("min_share") as HTMLInputElement;
+    const maximum = form.elements.namedItem("max_share") as HTMLInputElement;
+    for (const field of [minimum, maximum]) {
+      if (!isShareBytes(field.value)) {
+        field.setCustomValidity(local("Enter a whole number from 0 to 9223372036854775807.",
+          "Podaj liczbę całkowitą od 0 do 9223372036854775807."));
+        field.reportValidity();
+        return;
+      }
+    }
+    const proof = form.elements.namedItem("proof") as HTMLInputElement;
+    const data = { scope, min_share: minimum.value, max_share: maximum.value, proof: proof.value };
+    proof.value = "";
+    void work.run(signal => request("hub.share.set", data, signal), saved => onSaved(saved.limits), true);
+  }
+
+  return <section aria-label={local("Share limits", "Limity udziału")}>
+    <h3>{local("Share limits", "Limity udziału")}</h3>
+    <p>{local("Global limits apply to all roles. Enter 0 to disable a bound.",
+      "Limity globalne obowiązują wszystkie rangi. Wpisz 0, aby wyłączyć daną granicę.")}</p>
+    <Notice {...work}/>
+    <LimitScopeSelect scope={scope} change={setScope} disabled={work.busy}/>
+    <form key={JSON.stringify([scope, range.min_share, range.max_share])} onSubmit={save}>
+      <fieldset disabled={work.busy || !editable}>
+        {([ ["min_share", local("Minimum share (bytes)", "Minimalny udział (bajty)")],
+            ["max_share", local("Maximum share (bytes)", "Maksymalny udział (bajty)")] ] as const).map(([field, label]) =>
+          <label key={field}>{label}<input name={field} required inputMode="numeric" maxLength={19}
+            defaultValue={range[field]} onInput={event => event.currentTarget.setCustomValidity("")}/></label>)}
+        {editable && <>
+          <Proof/>
+          <button type="submit">{local("Save share limits", "Zapisz limity udziału")}</button>
+        </>}
+      </fieldset>
+    </form>
+  </section>;
+}
+
+function UserLimitsPanel({ csrf, limits, editable, onSaved }: {
+  csrf: string; limits: UserLimits; editable: boolean; onSaved: (limits: UserLimits) => void;
+}) {
+  const request = useAdmin(csrf);
+  const work = useOperation();
+  const [scope, setScope] = useState<LimitScope>("global");
+  const title = local("User count limits", "Limity liczby użytkowników");
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const maximum = form.elements.namedItem("max_users") as HTMLInputElement;
+    if (!isUserLimitCount(maximum.value) || (scope === "global" && Number(maximum.value) === 0)) {
+      maximum.setCustomValidity(local("Enter 1 to 65535 globally or 0 to 65535 for a role.",
+        "Podaj od 1 do 65535 dla limitu globalnego lub od 0 do 65535 dla rangi."));
+      maximum.reportValidity();
+      return;
+    }
+    const proof = form.elements.namedItem("proof") as HTMLInputElement;
+    const data = { scope, max_users: maximum.value, proof: proof.value };
+    proof.value = "";
+    void work.run(signal => request("hub.users.set", data, signal), saved => onSaved(saved.limits), true);
+  }
+
+  return <section aria-label={title}>
+    <h3>{title}</h3>
+    <p>{local("The global limit applies to all roles. Enter 0 to disable the additional cap for a role.",
+      "Limit globalny obowiązuje wszystkie rangi. Wpisz 0, aby wyłączyć dodatkowy limit danej rangi.")}</p>
+    <Notice {...work}/>
+    <LimitScopeSelect scope={scope} change={setScope} disabled={work.busy}/>
+    <form key={JSON.stringify([scope, limits[scope]])} onSubmit={save}>
+      <fieldset disabled={work.busy || !editable}>
+        <label>{local("Maximum users", "Maksymalna liczba użytkowników")}<input name="max_users" required inputMode="numeric"
+          maxLength={5} defaultValue={limits[scope]} onInput={event => event.currentTarget.setCustomValidity("")}/></label>
+        {editable && <>
+          <Proof/>
+          <button type="submit">{local("Save user limits", "Zapisz limity użytkowników")}</button>
+        </>}
+      </fieldset>
+    </form>
+  </section>;
+}
+
 function HubProfilePanel({ csrf }: { csrf: string }) {
   const request = useAdmin(csrf);
   const work = useHubSnapshot();
@@ -507,7 +613,15 @@ function HubProfilePanel({ csrf }: { csrf: string }) {
     const data = { name: input.value, proof: proof.value };
     const description = form.elements.namedItem("description") as HTMLInputElement | null;
     const topic = form.elements.namedItem("topic") as HTMLInputElement | null;
-    for (const field of [description, topic]) {
+    const botNickname = form.elements.namedItem("bot_nickname") as HTMLInputElement | null;
+    const botDescription = form.elements.namedItem("bot_description") as HTMLInputElement | null;
+    if (botNickname && !isBotNickname(botNickname.value)) {
+      botNickname.setCustomValidity(local("Enter a nickname of at most 64 UTF-8 bytes without spaces.",
+        "Podaj nick bez spacji o długości do 64 bajtów UTF-8."));
+      botNickname.reportValidity();
+      return;
+    }
+    for (const field of [description, topic, botDescription]) {
       if (field && !isHubProfileField(field.value)) {
         field.setCustomValidity(local("Enter at most 256 UTF-8 bytes on one line.", "Wpisz do 256 bajtów UTF-8 w jednym wierszu."));
         field.reportValidity();
@@ -516,10 +630,12 @@ function HubProfilePanel({ csrf }: { csrf: string }) {
     }
     proof.value = "";
     if (description && topic) {
-      const profile = { ...data, description: description.value, topic: topic.value };
+      const profile = { ...data, description: description.value, topic: topic.value,
+        ...(botNickname && botDescription ? { bot_nickname: botNickname.value, bot_description: botDescription.value } : {}) };
       void work.run(signal => request("hub.profile.set", profile, signal), saved =>
         work.setSnapshot(current => current && { ...current, server: { ...current.server,
           hub_name: saved.name, hub_description: saved.description, hub_topic: saved.topic,
+          ...(saved.bot_nickname === undefined ? {} : { bot_nickname: saved.bot_nickname, bot_description: saved.bot_description }),
           hub_name_editable: saved.editable, hub_profile_editable: saved.editable } }), true);
       return;
     }
@@ -541,9 +657,13 @@ function HubProfilePanel({ csrf }: { csrf: string }) {
           <dd>{server.hub_description || "—"}</dd></>}
         {server.hub_topic !== undefined && <><dt>{local("Hub topic", "Temat huba")}</dt>
           <dd>{server.hub_topic || "—"}</dd></>}
+        {server.bot_nickname !== undefined && <>
+          <dt>{local("Bot nickname", "Nick bota")}</dt><dd>{server.bot_nickname}</dd>
+          <dt>{local("Bot description", "Opis bota")}</dt><dd>{server.bot_description || "—"}</dd>
+        </>}
       </dl>}
     {server?.hub_name_editable && <form onSubmit={saveProfile}
-      key={JSON.stringify([server.hub_name, server.hub_description, server.hub_topic])}>
+      key={JSON.stringify([server.hub_name, server.hub_description, server.hub_topic, server.bot_nickname, server.bot_description])}>
       <fieldset disabled={work.busy}>
         <label>{local("New hub name", "Nowa nazwa huba")}
           <input name="hub_name" required defaultValue={server.hub_name} maxLength={MAX_HUB_NAME_BYTES}
@@ -556,6 +676,14 @@ function HubProfilePanel({ csrf }: { csrf: string }) {
           <label>{local("Edit hub topic", "Edytuj temat huba")}<input name="topic"
             defaultValue={server.hub_topic} maxLength={MAX_HUB_PROFILE_FIELD_BYTES}
             onInput={event => event.currentTarget.setCustomValidity("")}/></label>
+          {server.bot_nickname !== undefined && <>
+            <label>{local("Bot nickname", "Nick bota")}<input name="bot_nickname" required
+              defaultValue={server.bot_nickname} maxLength={MAX_HUB_NAME_BYTES}
+              onInput={event => event.currentTarget.setCustomValidity("")}/></label>
+            <label>{local("Bot description", "Opis bota")}<input name="bot_description"
+              defaultValue={server.bot_description} maxLength={MAX_HUB_PROFILE_FIELD_BYTES}
+              onInput={event => event.currentTarget.setCustomValidity("")}/></label>
+          </>}
         </>}
         <Proof/>
         <button type="submit">{server.hub_profile_editable ?
@@ -563,6 +691,10 @@ function HubProfilePanel({ csrf }: { csrf: string }) {
       </fieldset>
     </form>}
     {server && !server.hub_name_editable && <RecordStatus tone="neutral">{t.readOnly}</RecordStatus>}
+    {server?.share_limits && <ShareLimitsPanel csrf={csrf} limits={server.share_limits} editable={!!server.hub_profile_editable}
+      onSaved={limits => work.setSnapshot(current => current && { ...current, server: { ...current.server, share_limits: limits } })}/>}
+    {server?.user_limits && <UserLimitsPanel csrf={csrf} limits={server.user_limits} editable={!!server.hub_profile_editable}
+      onSaved={limits => work.setSnapshot(current => current && { ...current, server: { ...current.server, user_limits: limits } })}/>}
   </section>;
 }
 

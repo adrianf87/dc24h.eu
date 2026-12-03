@@ -10,7 +10,7 @@ namespace dc24h::admin {
 // Reactor and dedicated SQL worker exchange bounded requests. No SQL or
 // credential plaintext on the reactor, no session references on the worker.
 // Release/acquire state transitions publish the non-atomic payload fields.
-enum class LiveAction { ban, unban, kick };
+enum class LiveAction { ban, unban, kick, banlist };
 enum class LiveState { queued, working, prepared, finish, complete, failed };
 struct LiveJob {
     LiveAction action{};
@@ -19,6 +19,9 @@ struct LiveJob {
     bans::Kind kind{bans::Kind::cid};
     std::string subject,reason;
     std::uint64_t record_id{};
+    // Ban lists move one repository page at a time through the same job.
+    std::uint64_t ban_cursor{};
+    std::string reply;
     bool succeeded{};
     std::atomic<LiveState> state{LiveState::queued};
 };

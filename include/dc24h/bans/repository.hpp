@@ -4,6 +4,7 @@
 namespace dc24h::bans {
 class Repository final {
 public:
+    static constexpr std::size_t page_size = 16;
     explicit Repository(database::Connection& connection) noexcept:connection_(connection){}
     void require_schema();
     [[nodiscard]] std::optional<Record> find(std::uint64_t id);

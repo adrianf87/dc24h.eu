@@ -24,10 +24,13 @@ bool active_hub_owner(database::Connection& connection, accounts::AccountId acco
 
 namespace {
 constexpr std::string_view hublist_prefix = "hublist.";
+constexpr std::string_view users_prefix = "users.";
 constexpr std::array profile_fields{
     std::pair{"hub.name", &hub::Profile::name},
     std::pair{"hub.description", &hub::Profile::description},
     std::pair{"hub.topic", &hub::Profile::topic},
+    std::pair{"bot.nickname", &hub::Profile::bot_nickname},
+    std::pair{"bot.description", &hub::Profile::bot_description},
 };
 
 bool host_setting(std::string_view key) {
@@ -55,10 +58,19 @@ std::string webadmin_values(const configuration::HubProfile& profile, const conf
     const auto add = [&](std::string_view name, std::string_view value) {
         if (key.empty() || key == name) { append_line(result, std::string(name) + '=' + std::string(value)); }
     };
-    if (profile.editable()) {
-        const auto current = profile.get();
-        for (const auto& [name, field] : profile_fields) {
-            if (field == &hub::Profile::name || profile.profile_editable()) { add(name, current.get()->*field); }
+    const auto current = profile.get();
+    for (const auto& [name, field] : profile_fields) {
+        if (profile.profile_editable() || std::string_view(name).starts_with("bot.") ||
+            (profile.editable() && field == &hub::Profile::name)) {
+            add(name, current.get()->*field);
+        }
+    }
+    for (const auto& setting : users::share_settings()) {
+        add(std::string(users_prefix) + setting.key(), std::to_string(setting.value(current->share_limits)));
+    }
+    if (current->user_capacity) {
+        for (const auto& setting : users::user_capacity_keys()) {
+            add(std::string(users_prefix) + setting.name(), std::to_string(setting.limit(*current->user_capacity).value()));
         }
     }
     if (hublist.editable()) {
@@ -89,6 +101,19 @@ std::string webadmin_values(const configuration::HubProfile& profile, const conf
 
 void edit_hub_settings(configuration::HubProfile& profile, configuration::Hublist& hublist,
     std::string_view key, std::string_view value) {
+    if (key.starts_with(users_prefix)) {
+        const auto name = key.substr(users_prefix.size());
+        if (const auto share = users::share_setting(name)) {
+            const auto bytes = users::parse_share_size(value);
+            profile.edit([&](auto& current) { share->set(current.share_limits, bytes); });
+        } else if (const auto capacity = users::user_capacity_key(name)) {
+            const auto maximum = capacity->parse(value);
+            profile.edit([&](auto& current) { capacity->set(current.user_capacity.value(), maximum); });
+        } else {
+            throw std::invalid_argument("Invalid user limit key");
+        }
+        return;
+    }
     for (const auto& [name, field] : profile_fields) {
         if (key == name) {
             profile.edit([&](auto& current) { current.*field = value; });
@@ -259,6 +284,8 @@ std::string webadmin_reply(const admin::HubCommandJob& job, database::Connection
     }
     if (local.empty()) { return listing ? "No editable WebAdmin settings" : "WebAdmin setting unavailable"; }
     if (!writing) { return local; }
+    if (key.starts_with("bot.") && !profile.profile_editable()) { return "Bot settings are read-only"; }
+    if (key.starts_with(users_prefix) && !profile.profile_editable()) { return "User settings are read-only"; }
 
     write_hub_setting(connection, job.actor.account_id.value(), [&] {
         edit_hub_settings(profile, hublist, key, input);

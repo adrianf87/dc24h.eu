@@ -55,6 +55,7 @@ struct LoginLimits {
     std::shared_ptr<admin::LiveModeration> moderation{};
     std::shared_ptr<const hublist::Settings> hublist{};
     std::shared_ptr<admin::LiveHubCommands> hub_commands{};
+    bool command_bot{};
 };
 enum class CloseReason { login_timeout, idle_timeout, partial_frame_timeout, security_quota, negotiation_limit, identity_limit };
 
@@ -72,6 +73,7 @@ public:
                  users::TimePoint accepted = users::Clock::now());
     void transport_ready(Id id, users::TimePoint now = users::Clock::now());
     void update_hub_profile(const hub::Profile& profile);
+    void poll_command_bot();
     void update_hublist(std::shared_ptr<const hublist::Settings> settings) noexcept;
     void update_chat(chat::Policy policy, std::optional<std::string> welcome, const std::optional<std::string>& motd);
     [[nodiscard]] hublist::Statistics hublist_statistics(users::TimePoint now = users::Clock::now()) noexcept;
@@ -176,12 +178,16 @@ private:
         Id target,std::string_view reason,users::TimePoint now);
     void route_kick(Id id,const Message& message,users::TimePoint now);
     void route_hub_command(Id id, const Message& message, admin::HubCommand command, users::TimePoint now);
+    bool reply_to_command(Peer& peer, std::string_view text);
+    [[nodiscard]] bool bot_nickname_reserved(std::string_view nickname) const noexcept;
     void route_chat(Id id, const Message& message, chat::Attempt& attempt);
     void relay(Id except, const Message& message);
     void announce_departure(const Departure& departure);
     LoginLimits limits_;
     security::AuthenticationLimiter authentication_limiter_;
     std::shared_ptr<SidPool> pool_;
+    struct CommandBot;
+    std::unique_ptr<CommandBot> bot_;
     users::SessionManager sessions_; // Outlives the peers that borrow models.
     admin::KickCore kick_core_;
     admin::MuteCore mute_core_;

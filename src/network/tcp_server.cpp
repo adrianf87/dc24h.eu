@@ -428,6 +428,7 @@ void TcpServer::run() {
     auto active_hublist = options_.current_hublist ? options_.current_hublist() : nullptr;
     login_limits.hublist = active_hublist;
     login_limits.hub_commands = options_.hub_commands;
+    login_limits.command_bot = true;
     adc::LoginHub login(login_limits);
     auto next_hublist_sample = Clock::time_point{};
     auto publish_users = [&]() noexcept {
@@ -603,6 +604,7 @@ void TcpServer::run() {
                 active_profile = std::move(profile);
             }
         }
+        login.poll_command_bot();
         login.poll_moderation();
         std::shared_ptr<KickJob> job;
         {

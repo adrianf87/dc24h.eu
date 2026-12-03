@@ -54,7 +54,7 @@ public:
     UserList& operator=(UserList&&) = delete;
     [[nodiscard]] UserListResult prepare(users::SessionId joining, const ClientSession& client,
         const InfoLookup& lookup, std::size_t available_wire_bytes,
-        const hub::Profile& profile = {}, bool include_hub_info = true) const;
+        const hub::Profile& profile = {}, bool include_hub_info = true, std::optional<Message> bot = {}) const;
 private:
     const users::SessionManager& sessions_;
 };

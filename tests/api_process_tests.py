@@ -118,7 +118,7 @@ class ApiProcessTests(unittest.TestCase):
         snapshot = fetch_status(fx.endpoint, fx.token)['server']
         self.assertEqual(snapshot['hub_name'], updated)
         self.assertEqual(snapshot['name'], 'dc24h.eu')
-        self.assertEqual(snapshot['version'], '0.9.20-rc.1+build.35')
+        self.assertEqual(snapshot['version'], '0.9.20-rc.1+build.36')
         self.assertEqual(name_file.read_text(), updated + '\n')
         hub.stop()
 
@@ -132,12 +132,14 @@ class ApiProcessTests(unittest.TestCase):
         profile_file.chmod(0o600)
         hub = fx.start()
         peer = Peer(self, hub.connect())
-        info, *_ = peer.login(b'ProfileTester', 45, hub_name=b'Polska')
+        info, bot, *_ = peer.login(b'ProfileTester', 45, hub_name=b'Polska')
         self.assertIn(rb'DEDirect\sConnect\sPolska', info)
+        self.assertIn(b'NIdc24h.eu', bot)
         self.assertEqual(peer.line(), rb'IMSG Topic:\sRozmowy')
 
         route = '/api/v1/hub/profile'
-        initial = {'name': 'Polska', 'description': 'Direct Connect Polska', 'topic': 'Rozmowy', 'editable': True}
+        defaults = {'bot_nickname': 'dc24h.eu', 'bot_description': 'Hub command bot'}
+        initial = {'name': 'Polska', 'description': 'Direct Connect Polska', 'topic': 'Rozmowy', **defaults, 'editable': True}
         self.assertEqual(fx.decode(fx.request(target=route))[1], initial)
 
         def update(target=route, expected=200, **values):
@@ -149,33 +151,116 @@ class ApiProcessTests(unittest.TestCase):
         update(expected=400, name='Polska', description='Opis', topic='ę' * 129)
         self.assertEqual(fx.decode(fx.request(target=route))[1], initial)
         saved = {'name': 'Polska', 'description': 'Polska Północ', 'topic': 'Środowe rozmowy'}
-        self.assertEqual(update(**saved), {**saved, 'editable': True})
+        self.assertEqual(update(**saved), {**saved, **defaults, 'editable': True})
         self.assertIn(' DEPolska\\sPółnoc'.encode(), peer.line())
         self.assertEqual(peer.line(), 'IMSG Topic:\\sŚrodowe\\srozmowy'.encode())
+        update(expected=400, **saved, bot_nickname='ProfileTester')
+        update(expected=400, **saved, bot_nickname='Invalid Bot', bot_description='Help')
+        bot_profile = {'bot_nickname': 'ProfileTester', 'bot_description': 'Pomoc huba'}
+        self.assertEqual(update(**saved, **bot_profile), {**saved, **bot_profile, 'editable': True})
+        bot_prefix = b'BINF ' + peer.bot_sid + b' '
+        self.assertEqual(peer.line(), bot_prefix + rb'DEPomoc\shuba')
+        # A live user's nickname is reserved for the bot after the user releases it.
+        peer.send(b'BINF ' + peer.sid + b' NIProfileRenamed')
+        self.assertEqual(peer.line(), b'BINF ' + peer.sid + b' NIProfileRenamed')
+        self.assertEqual(peer.line(), bot_prefix + b'NIProfileTester')
+        peer.send(b'BMSG ' + peer.sid + b' !help')
+        self.assertIn(rb'!help\s[command]', peer.bot_reply())
+
         snapshot = fetch_status(fx.endpoint, fx.token)['server']
         self.assertEqual(snapshot['hub_description'], saved['description'])
         self.assertEqual(snapshot['hub_topic'], saved['topic'])
+        self.assertEqual(snapshot['bot_nickname'], bot_profile['bot_nickname'])
+        self.assertEqual(snapshot['bot_description'], bot_profile['bot_description'])
         self.assertTrue(snapshot['hub_profile_editable'])
 
         self.assertEqual(update('/api/v1/hub/name', name='Europe'), {'name': 'Europe', 'editable': True})
         self.assertIn(b' NIEurope ', peer.line())
         hub.stop()
         restarted = Peer(self, fx.start().connect())
-        self.assertIn(' DEPolska\\sPółnoc'.encode(), restarted.login(b'ProfileReload', 46, hub_name=b'Europe')[0])
+        restart_info, restart_bot, *_ = restarted.login(b'ProfileReload', 46, hub_name=b'Europe')
+        self.assertIn(' DEPolska\\sPółnoc'.encode(), restart_info)
+        self.assertIn(b'NIProfileTester', restart_bot)
         self.assertEqual(restarted.line(), 'IMSG Topic:\\sŚrodowe\\srozmowy'.encode())
         self.assertEqual(update(**{**saved, 'name': 'Europe', 'topic': ''})['topic'], '')
         self.assertEqual(restarted.line(), rb'IMSG Topic\scleared.')
-        self.assertTrue(profile_file.read_text(encoding='utf-8').endswith('\ntopic=\n'))
+        self.assertIn('\ntopic=\nbot_nickname=ProfileTester\nbot_description=Pomoc huba\n', profile_file.read_text(encoding='utf-8'))
 
     def test_static_hub_profile_is_available_through_api(self):
         fx = Fixture(self, '\n[hub]\nname=Europe\ndescription=European hub\ntopic=Music\n')
         fx.start()
         self.assertEqual(fx.decode(fx.request(target='/api/v1/hub/profile'))[1],
-                         {'name': 'Europe', 'description': 'European hub', 'topic': 'Music', 'editable': False})
+                         {'name': 'Europe', 'description': 'European hub', 'topic': 'Music',
+                          'bot_nickname': 'dc24h.eu', 'bot_description': 'Hub command bot', 'editable': False})
+
+    def test_share_limits_api_persists_global_and_role_settings(self):
+        fx = Fixture(self, '\n[hub]\nprofile_file=hub-profile.ini\n[users]\nmin_share=512MiB\n')
+        profile = fx.folder / 'hub-profile.ini'
+        profile.write_text('name=Share Hub\ndescription=Direct Connect\ntopic=\n', encoding='utf-8')
+        profile.chmod(0o600)
+        hub = fx.start()
+        route = '/api/v1/hub/share-limits'
+
+        def save(path=route, auth=True, status=200, **values):
+            body = urlencode(values)
+            headers = f'Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {len(body)}\r\n'
+            return fx.decode(fx.request('POST', path, headers=headers, body=body, auth=auth), status)[1]
+
+        initial = fx.decode(fx.request(target=route))[1]
+        self.assertTrue(initial['editable'])
+        self.assertEqual(initial['limits']['global'], {'min_share': str(512 << 20), 'max_share': '0'})
+        save(auth=False, status=401, scope='global', min_share='0', max_share='1GiB')
+        save(scope='global', min_share='0', max_share='64GiB')
+        roles = save(scope='administrator', min_share='2 GiB', max_share='128GiB')['limits']
+        self.assertEqual(roles['global'], {'min_share': '0', 'max_share': str(64 << 30)})
+        self.assertEqual(roles['administrator'], {'min_share': str(2 << 30), 'max_share': str(128 << 30)})
+        self.assertEqual(roles['guest'], {'min_share': '0', 'max_share': '0'})
+        self.assertEqual(save(status=400, scope='guest', min_share='65GiB', max_share='0')['error'], 'invalid_share_limits')
+        save(status=400, scope='unknown', min_share='0', max_share='0')
+        save('/api/v1/hub/profile', name='Saved Hub', description='', topic='',
+             bot_nickname='ShareBot', bot_description='Help')
+        self.assertEqual(fetch_status(fx.endpoint, fx.token)['server']['share_limits'], roles)
+        hub.stop()
+        fx.start()
+        self.assertEqual(fx.decode(fx.request(target=route))[1], {'limits': roles, 'editable': True})
+
+    def test_user_limits_api_keeps_unedited_ini_defaults_and_persists_overrides(self):
+        fx = Fixture(self, '\n[hub]\nprofile_file=hub-profile.ini\n[users]\nmax_users=4\nmax_users_0=1\n')
+        profile = fx.folder / 'hub-profile.ini'
+        profile.write_text('name=Limits Hub\ndescription=Direct Connect\ntopic=\n', encoding='utf-8')
+        profile.chmod(0o600)
+        hub = fx.start()
+        route = '/api/v1/hub/user-limits'
+
+        def limits():
+            return fx.decode(fx.request(target=route))[1]['limits']
+
+        def save(scope, max_users, *, auth=True, status=200):
+            body = urlencode(dict(scope=scope, max_users=max_users))
+            headers = f'Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {len(body)}\r\n'
+            return fx.decode(fx.request('POST', route, headers=headers, body=body, auth=auth), status)[1]
+
+        self.assertEqual((limits()['global'], limits()['guest']), (4, 1))
+        save('global', '5', auth=False, status=401)
+        save('global', '0', status=400)
+        save('owner', '65536', status=400)
+        saved = save('guest', '3')['limits']
+        self.assertEqual((saved['global'], saved['guest']), (4, 3))
+        self.assertEqual(fetch_status(fx.endpoint, fx.token)['server']['user_limits'], saved)
+        hub.stop()
+
+        fx.ini.write_text(fx.ini.read_text().replace('max_users=4', 'max_users=6'))
+        hub = fx.start()
+        self.assertEqual((limits()['global'], limits()['guest']), (6, 3))
+        save('global', '7')
+        save('guest', '0')
+        hub.stop()
+        fx.start()
+        self.assertEqual((limits()['global'], limits()['guest']), (7, 0))
 
     def test_hublist_settings_pinger_and_local_registration_destination(self):
         fx = Fixture(self, '\n[hub]\nname=Europe\ndescription=Direct Connect Europa\n'
-                           '[hublist]\nsettings_file=hublist.ini\n[users]\nmax_users=32\n'
+                           '[hublist]\nsettings_file=hublist.ini\n[users]\nmax_users=32\nmin_share=1024\nmax_share=2048\n'
                            '[network]\nadcs_listen=127.0.0.1:0\n'
                            '[tls]\ncertificate=certificate.pem\nprivate_key=private.pem\n')
         cert, _ = credentials(fx.folder)
@@ -201,7 +286,7 @@ class ApiProcessTests(unittest.TestCase):
             values = {'enabled': 'on', 'ping_enabled': 'on', 'register_on_startup': 'on',
                       'registration_interval': '0', 'targets': target, 'address': 'adcs://hub.example.test:1512',
                       'website': 'https://hub.example.test', 'network': 'Europe Network', 'owner': 'Public Owner',
-                      'published': 'website network software users total_share total_files maximum_users uptime minimum_slots'}
+                      'published': 'website network software users total_share total_files minimum_share maximum_share maximum_users uptime minimum_slots'}
 
             def save(expected=200, **changes):
                 body = urlencode({**values, **changes})
@@ -228,6 +313,7 @@ class ApiProcessTests(unittest.TestCase):
                     b'NI': b'Europe', b'DE': rb'Direct\sConnect\sEuropa', b'AP': b'dc24h.eu',
                     b'HH': b'adcs://hub.example.test:1512', b'WS': b'https://hub.example.test',
                     b'NE': rb'Europe\sNetwork', b'UC': b'1', b'SS': b'1024', b'SF': b'27', b'MC': b'32',
+                    b'MS': b'1024', b'XS': b'2048',
                 }.items():
                     self.assertEqual(fields[key], value)
                 self.assertTrue(fields[b'UP'].isdigit())
@@ -235,8 +321,9 @@ class ApiProcessTests(unittest.TestCase):
                 self.assertEqual(fetch_status(fx.endpoint, fx.token)['users']['online'], 1)
                 if encrypted:
                     # The normal login continues directly with the roster.
-                    probe.send(probe.identity(b'ListingGuest', 55))
+                    probe.send(probe.identity(b'ListingGuest', 55) + b' SS1024')
                     self.assertTrue(probe.line().startswith(b'BINF ' + peer.sid + b' '))
+                    self.assertTrue(probe.line().startswith(b'BINF ' + peer.bot_sid + b' '))
                     self.assertTrue(probe.line().startswith(b'BINF ' + probe.sid + b' '))
                     probe.read_welcome(b'ListingGuest', b'Europe')
                     self.assertTrue(peer.line().startswith(b'BINF ' + probe.sid + b' '))
@@ -259,7 +346,7 @@ class ApiProcessTests(unittest.TestCase):
         persisted = fx.decode(fx.request(target=path))[1]
         self.assertEqual((persisted['registration_interval'], persisted['ping_enabled']), (0, False))
         normal = Peer(self, fx.hub.connect())
-        normal.login(b'NormalGuest', 56, hub_name=b'Europe')
+        normal.login(b'NormalGuest', 56, hub_name=b'Europe', share=1024)
 
     def test_numbered_hublist_entries_preserve_indices_across_restart(self):
         fx = Fixture(self, '\n[hublist]\nsettings_file=hublist.ini\n')
@@ -395,7 +482,7 @@ class ApiProcessTests(unittest.TestCase):
         self.assertLess(abs(snapshot['observation']['observed_unix_ms'] - int(time.time() * 1000)), 10_000)
         self.assertEqual(snapshot['server']['name'], 'dc24h.eu')
         self.assertEqual(snapshot['server']['product_id'], 'dc24h')
-        self.assertEqual(snapshot['server']['version'], '0.9.20-rc.1+build.35')
+        self.assertEqual(snapshot['server']['version'], '0.9.20-rc.1+build.36')
         self.assertTrue(snapshot['server']['core_running'])
         board = snapshot['dashboard']
         self.assertEqual(board['schema'], 1)

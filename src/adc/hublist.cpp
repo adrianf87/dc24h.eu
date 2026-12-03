@@ -23,6 +23,9 @@ Message hublist_information(const hub::Profile& profile, const hublist::Settings
     number(Field::users, "UC", statistics.users);
     number(Field::total_share, "SS", statistics.shared_bytes);
     number(Field::total_files, "SF", statistics.shared_files);
+    const auto& share = profile.share_limits.global;
+    if (share.minimum != 0) { number(Field::minimum_share, "MS", static_cast<std::uint64_t>(share.minimum)); }
+    if (share.maximum != 0) { number(Field::maximum_share, "XS", static_cast<std::uint64_t>(share.maximum)); }
     number(Field::maximum_users, "MC", statistics.maximum_users);
     number(Field::uptime, "UP", statistics.uptime);
     return info;

@@ -152,7 +152,7 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.call("GET", "/api/v1/status", {"Content-Length": "2"})[0], 400)
         self.assertEqual(Upstream.seen, [])
 
-    def test_live_hub_routes_use_separate_read_only_socket(self):
+    def test_live_hub_routes_use_separate_socket(self):
         from scripts import stage4_webadmin_bridge as bridge
 
         live = self.root / "live"
@@ -172,9 +172,11 @@ class BridgeTests(unittest.TestCase):
                         self.assertEqual(Upstream.seen[-1][0:2], ("GET", "/api/v1/" + probe))
                         self.assertEqual(Upstream.seen[-1][2]["Authorization"], "Bearer " + "e" * 64)
                     form = {"Content-Type": "application/x-www-form-urlencoded"}
-                    for endpoint, body in (("entry", b"action=add&slot=12&field=entry&value="),
-                                           ("limit", b"max_entries=12")):
-                        path = "/api/v1/stage4/hublist/" + endpoint
+                    for endpoint, body in (("hublist/entry", b"action=add&slot=12&field=entry&value="),
+                                           ("hublist/limit", b"max_entries=12"),
+                                           ("hub/share-limits", b"scope=global&min_share=0&max_share=4096"),
+                                           ("hub/user-limits", b"scope=guest&max_users=10")):
+                        path = "/api/v1/stage4/" + endpoint
                         self.assertEqual(self.call("POST", path, form, body)[0], 200)
                         self.assertEqual(Upstream.seen[-1][0:2], ("POST", path))
                         self.assertEqual(Upstream.seen[-1][2]["Authorization"], "Bearer " + "e" * 64)

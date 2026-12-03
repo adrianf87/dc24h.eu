@@ -202,8 +202,12 @@ All routes require authentication. JSON keys/protocol errors remain EN/US regard
 | `GET /api/v1/status` | 200: bounded snapshot below |
 | `GET /api/v1/hub/name` | 200 with the public hub name and an `editable` flag |
 | `POST /api/v1/hub/name` | 200 with the saved name when `[hub] profile_file` or `name_file` is configured |
-| `GET /api/v1/hub/profile` | 200 with `name`, `description`, `topic` and `editable` |
+| `GET /api/v1/hub/profile` | 200 with `name`, `description`, `topic`, `bot_nickname`, `bot_description` and `editable` |
 | `POST /api/v1/hub/profile` | 200 with the saved profile when `[hub] profile_file` is configured |
+| `GET /api/v1/hub/share-limits` | 200 with global and per-role share limits |
+| `POST /api/v1/hub/share-limits` | 200 with the saved limits when `[hub] profile_file` is configured |
+| `GET /api/v1/hub/user-limits` | 200 with global and per-role user count limits |
+| `POST /api/v1/hub/user-limits` | 200 with the saved limits when `[hub] profile_file` is configured |
 | `GET /api/v1/hublist` | 200 with directory settings and the latest registration results |
 | `POST /api/v1/hublist` | 200 with saved settings when `[hublist] settings_file` is configured |
 | `POST /api/v1/hublist/entry` | 200 with hublist settings after editing one numbered entry |
@@ -222,6 +226,12 @@ All routes require authentication. JSON keys/protocol errors remain EN/US regard
 The Unix API accepts `application/x-www-form-urlencoded` with `name` for a rename or all three fields for a profile update. The name can contain up to 64 UTF-8 bytes. The single-line `description` and `topic` can contain up to 256 UTF-8 bytes each and can be empty. The hub saves the change and sends it to connected ADC and ADCS clients.
 
 The Stage IV WebAdmin uses `POST /stage4/v1/admin` with operation `hub.profile.set`, the three fields and `proof` containing the current password. Operation `hub.name.set` accepts only `name` and `proof`. Both require a WebAdmin session, its CSRF token and the configuration permission.
+
+Both profile APIs accept `bot_nickname` and `bot_description` together with the hub fields. These settings are stored in `[hub] profile_file` and appear in the `server` object of the status response.
+
+The share limits endpoint accepts form fields `scope`, `min_share` and `max_share`. Use `global` or a role key as the scope. It returns byte counts as decimal strings in `limits` and the edit capability in `editable`. The status response includes the same bounds under `server.share_limits`. The panel sends `hub.share.set` to `POST /stage4/v1/admin` with byte counts, `proof` and a CSRF token. Writes require `configuration.manage`. HTTP 400 `invalid_share_limits` indicates an invalid value or conflicting bounds.
+
+The user limits endpoint accepts form fields `scope` and `max_users`. Use `global` or a role key as the scope. It returns integer counts in `limits` and the edit capability in `editable`. The status response includes the same values under `server.user_limits`. The panel sends `hub.users.set` with `max_users` as a decimal string, the current password in `proof` and a CSRF token. Writes require `configuration.manage`.
 
 Operation `certificates.status` returns the domain, source and directory for the `hub` and `webadmin` listeners. The Owner can save a certificate source with `certificates.set`, `target`, `mode`, `directory` and current-password `proof`. Use mode `letsencrypt` with a Certbot directory or `custom` with an empty `directory` to use the listener's staged files. Changes take effect after the relevant service restart or reload.
 

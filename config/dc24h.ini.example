@@ -7,8 +7,12 @@ language = us
 name = dc24h.eu
 description = Direct Connect hub
 topic =
-# The installer uses a hub-owned file containing name=, description= and topic=
-# on separate lines, in that order. This enables API and WebAdmin edits.
+bot_nickname = dc24h.eu
+bot_description = Hub command bot
+# The installer uses a hub-owned profile file for API and WebAdmin edits.
+# It stores name=, description=, topic= and optional bot_nickname= and bot_description=.
+# It also stores live users.min_share and users.max_share settings for each scope.
+# User count limits explicitly saved through WebAdmin override their [users] defaults.
 # profile_file = state/hub-profile.ini
 # Select just one profile file option. Older installations may use name_file.
 # name_file = state/hub-name.txt
@@ -67,6 +71,14 @@ max_users_3 = 0
 max_users_4 = 0
 max_users_5 = 0
 max_users_6 = 0
+# Share bounds apply to the size advertised by ADC and ADCS clients.
+# Use bytes or an IEC suffix such as 10GiB. Zero disables a bound.
+min_share = 0
+max_share = 0
+# A role can narrow the global range. Use guest, registered, vip, moderator,
+# operator, administrator or owner as the suffix.
+# min_share.registered = 1GiB
+# max_share.guest = 100GiB
 
 [chat]
 # Decoded UTF-8 text bytes; the complete encoded ADC frame is still bounded.

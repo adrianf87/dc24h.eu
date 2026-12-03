@@ -15,7 +15,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'scripts'))
 from stage4_perf_probe import process_cpu_seconds, rss_kib
 
 HUB_WELCOME = b'IMSG Welcome\\s<user-login>\\sto\\s<hub-name>'
-HUB_SOFTWARE = b'IMSG Software:\\sdc24h.eu\\s0.9.20-rc.1+build.35'
+HUB_SOFTWARE = b'IMSG Software:\\sdc24h.eu\\s0.9.20-rc.1+build.36'
 
 
 def hub_welcome(nick, hub_name):
@@ -76,6 +76,27 @@ class Peer:
         self.case.assertRegex(frames[4], rb'^IMSG Share:\\s[0-9]+(?:\.[0-9]{2})?\\s(?:[KMGTPEZY]i)?B$')
         return frames
 
+    def read_roster(self):
+        frames = [self.line()]
+        self.case.assertTrue(frames[0].startswith(b'IINF '), frames)
+        while not frames[-1].startswith(b'BINF ' + self.sid + b' '):
+            frames.append(self.line())
+            self.case.assertLess(len(frames), 100)
+        bot = frames[-2].split()
+        self.case.assertEqual(bot[0], b'BINF')
+        self.case.assertIn(b'CT23', bot)
+        self.bot_sid = bot[1]
+        self.case.assertNotEqual(self.bot_sid, self.sid)
+        return frames
+
+    def bot_reply(self, line=None):
+        if line is None:
+            line = self.line()
+        prefix = b'DMSG ' + self.bot_sid + b' ' + self.sid + b' '
+        suffix = b' PM' + self.bot_sid
+        self.case.assertTrue(line.startswith(prefix) and line.endswith(suffix), line)
+        return line[len(prefix):-len(suffix)]
+
     def login(self, nick, seed, fragmented=False, welcome=HUB_WELCOME, hub_name=b'dc24h.eu', share=None):
         self.handshake(fragmented)
         info = self.identity(nick, seed)
@@ -87,11 +108,7 @@ class Peer:
                 self.peer.sendall(bytes([byte]))
         else:
             self.peer.sendall(wire)
-        result = [self.line()]
-        self.case.assertTrue(result[0].startswith(b'IINF '), result)
-        while not result[-1].startswith(b'BINF ' + self.sid + b' '):
-            result.append(self.line())
-            self.case.assertLess(len(result), 100)
+        result = self.read_roster()
         if welcome == HUB_WELCOME:
             result.extend(self.read_welcome(nick, hub_name))
         elif welcome is not None:
@@ -181,7 +198,7 @@ class LoginProcessTests(unittest.TestCase):
         second = self.peer(hub, cert, True)
         listing = second.login(b'Second', 2, True)
         self.assertNotEqual(first.sid, second.sid)
-        self.assertEqual(len(listing), 8)
+        self.assertEqual(len(listing), 9)
         self.assertTrue(listing[1].startswith(b'BINF ' + first.sid + b' '))
         self.assertTrue(first.line().startswith(b'BINF ' + second.sid + b' '))
         first.send(b'BINF ' + first.sid + b' NIrenamed DE XX')
@@ -216,6 +233,7 @@ class LoginProcessTests(unittest.TestCase):
                     b' XXPrivateUnknown', b' APDC++ VE0.9.20 LOpl_PL CT1 SUADCS,TCP4 XXPrivateUnknown'))
                 self.assertTrue(client.line().startswith(b'IINF CT32'))
                 self.assertTrue(client.line().startswith(b'BINF ' + observer.sid))
+                self.assertIn(b' CT23', client.line())
                 own = client.line()
                 self.assertTrue(own.startswith(b'BINF ' + client.sid + b' '), own)
                 for field in (b' APDC++', b' VE0.9.20', b' LOpl_PL', b' CT1', b' SUADCS,TCP4'):
@@ -237,7 +255,7 @@ class LoginProcessTests(unittest.TestCase):
         owner = self.peer(hub, cert)
         owner.login(b'Owner', 1)
         for encrypted in (False, True):
-            for nick, seed, status in ((b'Owner', 2, b'222'), (b'Other', 1, b'224')):
+            for nick, seed, status in ((b'Owner', 2, b'222'), (b'Other', 1, b'224'), (b'dc24h.eu', 3, b'222')):
                 peer = self.peer(hub, cert, encrypted)
                 peer.handshake()
                 peer.send(peer.identity(nick, seed))

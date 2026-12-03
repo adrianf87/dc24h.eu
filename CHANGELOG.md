@@ -1,5 +1,12 @@
 # Changelog
 
+## dc24h.eu RC.1 Build 36
+
+- Add an Owner bot that sends hub command replies as private ADC messages.
+- Add a private ban list for staff and editable bot nickname and description fields in hub chat, Web API and Stage IV WebAdmin.
+- Apply global and per-role share size limits to ADC and ADCS logins and share updates. Configure them in hub chat, Web API or Stage IV WebAdmin.
+- Read and change the global and per-role user counts through hub chat, Web API and Stage IV WebAdmin. New limits apply at admission.
+
 ## dc24h.eu RC.1 Build 35
 
 - Add numbered hublist registration positions with an adjustable limit, editable through hub chat, the API and Stage IV WebAdmin.

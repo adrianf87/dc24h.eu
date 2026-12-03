@@ -71,7 +71,8 @@ class UserListProcessTests(unittest.TestCase):
                     self.assertEqual(views[1], views[2])
 
                 fence(b'FirstFence')
-                self.assertEqual(set(views[0]), {client.sid for client in peers})
+                self.assertEqual(set(views[0]), {client.sid for client in peers} | {watcher.bot_sid})
+                self.assertEqual(views[0][watcher.bot_sid][b'NI'], b'dc24h.eu')
                 first.send(b'BINF ' + first.sid + b' NI' + 'Łoś'.encode() + b' DE')
                 for client, view in zip(peers, views):
                     update = client.line(); apply(view, update)

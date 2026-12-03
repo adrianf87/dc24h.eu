@@ -99,7 +99,7 @@ std::string serve_bans(const Request& request,admin::Engine& engine,bool& writte
         const auto now=bans::Directory::now();const auto rows=engine.bans_list(after,filter,now);
         std::string output="{\"maintenance\":true,\"restart_required\":true,\"observed_at\":"+std::to_string(now)+",\"bans\":[";
         for(const auto& r:rows){if(output.back()!='['){output+=',';}output+=ban_json(r);}
-        return response(200,output+"],\"next_after\":"+(rows.size()==16?json_string(std::to_string(rows.back().id)):"null")+"}");
+        return response(200,output+"],\"next_after\":"+(rows.size()==bans::Repository::page_size?json_string(std::to_string(rows.back().id)):"null")+"}");
     }
     if(request.method!="POST"){throw HttpError{405,"method_not_allowed"};}
     Fields fields;form(request.body,fields);admin::Command command;command.time=bans::Directory::now();command.proof=fields.get("proof");command.actor.id=number(fields.get("actor_id"));
@@ -1059,13 +1059,25 @@ AccountHandler hublist_handler(std::shared_ptr<configuration::Hublist> config,
 AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> profile, database::Options options) {
     return [profile=std::move(profile), options=std::move(options)](const Request& request) {
         const bool full = request.target == hub_profile_path || request.target == stage4_hub_profile_path;
-        const bool web = request.target == stage4_hub_name_path || request.target == stage4_hub_profile_path;
-        const bool editable = full ? profile->profile_editable() : profile->editable();
+        const bool share = request.target == hub_share_limits_path || request.target == stage4_hub_share_limits_path;
+        const bool capacity = request.target == hub_user_limits_path || request.target == stage4_hub_user_limits_path;
+        const bool web = request.target == stage4_hub_name_path || request.target == stage4_hub_profile_path ||
+            request.target == stage4_hub_share_limits_path || request.target == stage4_hub_user_limits_path;
+        const bool editable = (full || share || capacity) ? profile->profile_editable() : profile->editable();
         const auto result = [&] {
             const auto current = profile->get();
+            if (share) {
+                return response(200, "{\"limits\":" + share_limits_json(current->share_limits) +
+                    ",\"editable\":" + (editable ? "true}" : "false}"));
+            }
+            if (capacity) {
+                return response(200, "{\"limits\":" + user_capacity_json(current->user_capacity.value()) +
+                    ",\"editable\":" + (editable ? "true}" : "false}"));
+            }
             return response(200, "{\"name\":" + json_string(current->name) +
                 (full ? ",\"description\":" + json_string(current->description) + ",\"topic\":" +
-                    json_string(current->topic) : std::string{}) +
+                    json_string(current->topic) + ",\"bot_nickname\":" + json_string(current->bot_nickname) +
+                    ",\"bot_description\":" + json_string(current->bot_description) : std::string{}) +
                 ",\"editable\":" + (editable ? "true}" : "false}"));
         };
         try {
@@ -1075,20 +1087,65 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
             if (web && !options.enabled) { throw HttpError{404,"not_found"}; }
             Fields fields;
             form(request.body, fields);
-            if (web && full) { fields.exact({"session_digest","proof","name","description","topic"}); }
+            const bool update_bot = full && (fields.values.contains("bot_nickname") || fields.values.contains("bot_description"));
+            if (web && share) { fields.exact({"session_digest","proof","scope","min_share","max_share"}); }
+            else if (share) { fields.exact({"scope","min_share","max_share"}); }
+            else if (web && capacity) { fields.exact({"session_digest","proof","scope","max_users"}); }
+            else if (capacity) { fields.exact({"scope","max_users"}); }
+            else if (web && update_bot) { fields.exact({"session_digest","proof","name","description","topic","bot_nickname","bot_description"}); }
+            else if (web && full) { fields.exact({"session_digest","proof","name","description","topic"}); }
             else if (web) { fields.exact({"session_digest","proof","name"}); }
+            else if (update_bot) { fields.exact({"name","description","topic","bot_nickname","bot_description"}); }
             else if (full) { fields.exact({"name","description","topic"}); }
             else { fields.exact({"name"}); }
             auto proposed = *profile->get();
-            proposed.name = fields.get("name");
+            std::optional<std::size_t> rank;
+            if (share || capacity) {
+                const auto scope = fields.get("scope");
+                if (scope != "global") {
+                    const auto role = accounts::parse_role(scope);
+                    if (!role) { bad(); }
+                    rank = security::role_rank(*role);
+                }
+            }
+            const users::UserCapacityKey capacity_key{rank};
+            const auto select_range = [&](users::ShareLimits& limits) -> users::ShareRange& {
+                return rank ? limits.by_rank[*rank] : limits.global;
+            };
+            std::size_t maximum_users{};
+            users::ShareRange share_range;
+            if (share) {
+                share_range = {users::parse_share_size(fields.get("min_share")), users::parse_share_size(fields.get("max_share"))};
+                select_range(proposed.share_limits) = share_range;
+                if (!proposed.share_limits.valid()) { throw std::invalid_argument("Invalid share limit range"); }
+            } else if (capacity) {
+                maximum_users = capacity_key.parse(fields.get("max_users"));
+            } else {
+                proposed.name = fields.get("name");
+            }
             if (full) {
                 proposed.description = fields.get("description");
                 proposed.topic = fields.get("topic");
             }
+            if (update_bot) {
+                proposed.bot_nickname = fields.get("bot_nickname");
+                proposed.bot_description = fields.get("bot_description");
+            }
             if (!hub::valid_profile(proposed)) { bad(); }
             const auto update = [&] {
-                if (full) { profile->update(std::move(proposed)); }
-                else { profile->edit([&](auto& current) { current.name = std::move(proposed.name); }); }
+                profile->edit([&](auto& current) {
+                    if (share) { select_range(current.share_limits) = share_range; return; }
+                    if (capacity) { capacity_key.set(current.user_capacity.value(), maximum_users); return; }
+                    current.name = std::move(proposed.name);
+                    if (full) {
+                        current.description = std::move(proposed.description);
+                        current.topic = std::move(proposed.topic);
+                    }
+                    if (update_bot) {
+                        current.bot_nickname = std::move(proposed.bot_nickname);
+                        current.bot_description = std::move(proposed.bot_description);
+                    }
+                });
             };
             if (!web) {
                 update();
@@ -1122,6 +1179,10 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
             if (error.kind() == PasswordSecurityErrorKind::invalid_password) { return response(403, "{\"error\":\"proof_refused\"}"); }
           } catch (const configuration::StaleReview&) { return response(409, "{\"error\":\"stale\"}"); }
           catch (const configuration::WriteOutcomeUnknown&) { return response(503, "{\"error\":\"outcome_unknown\"}"); }
+          catch (const std::invalid_argument&) {
+            if (share) { return response(400, "{\"error\":\"invalid_share_limits\"}"); }
+            if (capacity) { return response(400, "{\"error\":\"invalid_user_limits\"}"); }
+          }
           catch (...) {}
         return response(503, "{\"error\":\"unavailable\"}");
     };

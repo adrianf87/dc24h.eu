@@ -1,6 +1,6 @@
 # Hub commands and Web API
 
-Enter commands in the main chat of an ADC or ADCS client. The hub replies only to your session. `!help` lists commands available to your role. `!help webadmin` shows the syntax for editing settings, and `!help +ban` describes a moderation command.
+Enter commands in the main chat of an ADC or ADCS client. The Owner bot, named `dc24h.eu` by default, sends replies to `!` commands in a private message to the person who entered them. `!help` lists commands available to your role. `!help webadmin` shows the syntax for editing settings, and `!help +ban` describes a moderation command.
 
 ## Commands
 
@@ -14,6 +14,7 @@ Enter commands in the main chat of an ADC or ADCS client. The hub replies only t
 | `!webadmin set <key> [value]` | Save a setting. Omit the value to clear an optional field. Owner only. | `hub.name.set`, `hub.profile.set`, `hublist.set` and `certificates.set`, plus `POST /stage4/v1/tls/renewal`. |
 | `!reload` | Reapply live settings from saved configuration. Owner only. | The hub command reloads files. WebAdmin saves profile and hublist settings directly through the API. |
 | `!restart` | Stop and start the hub instance with saved configuration. Disconnects ADC and ADCS sessions. Owner only. | For the legacy `dc24h.service` unit, maintenance API `POST /api/v1/management/hub/restart`. The integrated installation exposes the hub command. |
+| `!banlist` | Show every stored ban, including expired and revoked records. Requires `users.ban`. Long lists arrive in successive private messages. | `bans.list` with `state=all`. |
 | `+kick <nick> [reason]` | Disconnect a user. Requires `users.kick` and a lower-role target. | `kick.live` takes the session and instance from `GET /stage4/v1/hub/users`. |
 | `+mute <nick> [public\|private\|all]` | Mute chat for the target session. Requires `users.mute` and a lower-role target. Defaults to `all`. | `GET /stage4/v1/hub/users` reads the state. Apply the mute in hub chat. |
 | `+unmute <nick> [public\|private\|all]` | Lift a mute. The rules for `+mute` apply. | `GET /stage4/v1/hub/users` reads the state. Lift the mute in hub chat. |
@@ -22,6 +23,34 @@ Enter commands in the main chat of an ADC or ADCS client. The hub replies only t
 | `+unban <ban-id>` | Revoke a ban by ID. Requires ban moderation permissions. | `bans.revoke` takes the `id` and `revision` from `bans.list`. |
 
 Targets for `+ban` and `+tempban` can be a nickname, `account:<id>`, `cid:<CID>` or `ip:<address>`. Web API takes a `kind` of `account`, `cid` or `ip` and the value in `subject`. Moderation role and target rules apply. [Live bans](LIVE_BANS.md)
+
+The Owner can edit `bot.nickname` and `bot.description` with `!webadmin set` or in **Settings → Hub profile**. The nickname accepts 1 to 64 UTF-8 bytes without spaces. The description accepts up to 256 bytes and can be empty. If a connected user holds the new nickname, the bot adopts it when the user releases it.
+
+## Share limits
+
+`users.min_share` and `users.max_share` set the global bounds. Set a role's bounds by adding `.guest`, `.registered`, `.vip`, `.moderator`, `.operator`, `.administrator` or `.owner`. The hub applies the higher minimum and the lower enabled maximum. Zero disables a bound. Enter a byte count or a whole number with an IEC unit such as `10GiB`.
+
+```text
+!webadmin get config
+!webadmin set users.min_share 1GiB
+!webadmin set users.max_share 250GiB
+!webadmin set users.max_share.guest 20GiB
+!webadmin set users.max_share.administrator 200GiB
+```
+
+The hub checks the advertised share on login and on share updates. The limits are also editable in **WebAdmin → Settings → Hub profile → Share limits**. [Web API](API.md)
+
+## User count limits
+
+`users.max_users` sets the shared hub ceiling from 1 to 65535. Keys `users.max_users_0` through `users.max_users_6` apply to Guest, Registered, VIP, Moderator, Operator, Administrator and Owner in that order. Zero disables a role's additional cap. The global user, session and connection limits apply to all roles.
+
+```text
+!webadmin set users.max_users 100
+!webadmin set users.max_users_0 25
+!webadmin set users.max_users_5 10
+```
+
+Changes apply to subsequent logins. Read the values with `!webadmin get config` or edit them in **WebAdmin → Settings → Hub profile → User count limits**. [Web API](API.md)
 
 ## Numbered hublist entries
 
@@ -51,9 +80,9 @@ The `hublist.targets` key lists complete registration URLs. A bulk write to that
 
 ## Reload and restart
 
-`!reload` reads the hub profile, hublist settings, welcome and MOTD, chat policy (`max_text_bytes`, `public_enabled`, `private_enabled`, `actions_enabled`) and `network.idle_timeout`. New logins see the updated welcome and MOTD. The hub validates the files before applying changes and retains active settings if validation fails.
+`!reload` reads the hub profile, share and user count limits, hublist settings, welcome and MOTD, chat policy (`max_text_bytes`, `public_enabled`, `private_enabled`, `actions_enabled`) and `network.idle_timeout`. New logins see the updated welcome and MOTD. The hub validates the files before applying changes and retains active settings if validation fails.
 
-`!restart` also applies startup settings such as listen ports, user limits and profile and hublist file paths. The hub checks the saved configuration before disconnecting users. If the new instance fails to start, the hub attempts to resume with the previous settings. WebAdmin and the account service keep running. The restart has a `hub.restart` audit entry.
+`!restart` also applies startup settings such as listen ports, session limits and profile and hublist file paths. The hub checks the saved configuration before disconnecting users. If the new instance fails to start, the hub attempts to resume with the previous settings. WebAdmin and the account service keep running. The restart has a `hub.restart` audit entry.
 
 Applying the ADCS certificate source selected in WebAdmin requires restarting `dc24h.eu.service`, which reads the files managed by systemd.
 

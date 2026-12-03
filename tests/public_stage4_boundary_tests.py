@@ -1,6 +1,10 @@
 """Offline Stage IV design boundary regressions; no network, root or host changes."""
 
+import json
+import os
 from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 
 
@@ -220,6 +224,44 @@ class PublicStageIVBoundaryTests(unittest.TestCase):
         self.assertIn('apt-get "${apt_network_options[@]}" update', installer)
         self.assertNotIn("--allow-unauthenticated", workflow)
         self.assertNotIn("--allow-unauthenticated", installer)
+
+    def test_hosted_apt_uses_https_for_update_and_install(self):
+        installer = (ROOT / ".github/scripts/install-ci-deps.sh").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            (work / "os-release").write_text("ID=ubuntu\n", encoding="utf-8")
+            source = work / "sources.list.d/ubuntu.sources"
+            source.parent.mkdir()
+            original = ("Types: deb\nURIs: mirror+file:/etc/apt/apt-mirrors.txt http://us-east-1.ec2.archive.ubuntu.com/ubuntu/\n"
+                        "Suites: noble noble-updates\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n"
+                        "\nTypes: deb\nURIs: http://security.ubuntu.com/ubuntu\nSuites: noble-security\n"
+                        "Components: main\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n")
+            source.write_text(original, encoding="utf-8")
+            script = work / "install.sh"
+            script.write_text(installer.replace("/etc/os-release", str(work / "os-release"))
+                              .replace("/etc/apt/sources.list", str(work / "sources.list")), encoding="utf-8")
+            sudo = work / "sudo"
+            sudo.write_text('#!/bin/sh\nshift\nexec "$@"\n', encoding="utf-8")
+            sudo.chmod(0o700)
+            apt = work / "apt-get"
+            apt.write_text("#!/usr/bin/env python3\nimport json, sys\nfrom pathlib import Path\n"
+                           "source = Path(next(arg.split('=', 1)[1] for arg in sys.argv if arg.startswith('Dir::Etc::sourcelist=')))\n"
+                           "print(json.dumps([str(source), source.read_text(), sys.argv[1:]]))\n", encoding="utf-8")
+            apt.chmod(0o700)
+            result = subprocess.run(["bash", str(script), "test-package"], check=True, capture_output=True, text=True, timeout=10,
+                                    env={**os.environ, "PATH": str(work) + os.pathsep + os.environ["PATH"],
+                                         "GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted"})
+            update, install = map(json.loads, result.stdout.splitlines())
+            self.assertEqual(update[:2], install[:2])
+            self.assertEqual(update[2][-1], "update")
+            self.assertEqual(install[2][-4:], ["install", "-y", "--no-install-recommends", "test-package"])
+            self.assertIn("Dir::Etc::sourceparts=-", update[2])
+            self.assertIn("Dir::Etc::sourceparts=-", install[2])
+            self.assertEqual(update[1], original.replace("mirror+file:/etc/apt/apt-mirrors.txt", "https://archive.ubuntu.com/ubuntu/")
+                             .replace("http://us-east-1.ec2.archive.ubuntu.com/ubuntu/", "https://archive.ubuntu.com/ubuntu/")
+                             .replace("http://security.ubuntu.com/ubuntu", "https://security.ubuntu.com/ubuntu/"))
+            self.assertEqual(source.read_text(encoding="utf-8"), original)
+            self.assertFalse(Path(update[0]).exists())
 
 
 if __name__ == "__main__":

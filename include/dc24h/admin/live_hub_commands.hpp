@@ -18,7 +18,7 @@ inline constexpr std::string_view hublist_usage =
     "!hublist [list | add <number> [address|port <value>] | del <number> [address|port <value>] | set max_entries <limit>]";
 
 enum class HubCommand {
-    help, hubinfo, sysinfo, webadmin, hublist, reload, restart, kick, mute, unmute, ban, tempban, unban,
+    help, hubinfo, sysinfo, webadmin, hublist, reload, restart, banlist, kick, mute, unmute, ban, tempban, unban,
 };
 
 struct HubCommandJob {

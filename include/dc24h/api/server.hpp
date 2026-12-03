@@ -9,6 +9,7 @@
 #include "dc24h/search/statistics.hpp"
 #include "dc24h/search/security.hpp"
 #include "dc24h/api/configuration.hpp"
+#include "dc24h/users/limits.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -68,12 +69,18 @@ struct Snapshot {
     std::string hub_description;
     std::string hub_topic;
     bool hub_profile_editable{};
+    std::string bot_nickname;
+    std::string bot_description;
+    std::optional<users::ShareLimits> share_limits{};
+    std::optional<users::UserCapacity> user_capacity{};
 };
 // Fixed read-only summary of counters already stored on Snapshot. Decimal
 // strings keep the full uint64 range. No SQL, secrets, names or derived rates.
 [[nodiscard]] std::string dashboard_json(const Snapshot& value);
 // Ready-session directory. Decimal session ids. No CID, address, account or profile.
 [[nodiscard]] std::string users_json(const users::PresenceDirectory& directory);
+[[nodiscard]] std::string share_limits_json(const users::ShareLimits& limits);
+[[nodiscard]] std::string user_capacity_json(const users::UserCapacity& capacity);
 using StatusProvider = std::function<Snapshot()>;
 using FailureHandler = std::function<void()>;
 using AccountHandler = std::function<std::string(const Request&)>;
@@ -82,6 +89,10 @@ inline constexpr std::string_view hub_name_path = "/api/v1/hub/name";
 inline constexpr std::string_view stage4_hub_name_path = "/api/v1/stage4/hub/name";
 inline constexpr std::string_view hub_profile_path = "/api/v1/hub/profile";
 inline constexpr std::string_view stage4_hub_profile_path = "/api/v1/stage4/hub/profile";
+inline constexpr std::string_view hub_share_limits_path = "/api/v1/hub/share-limits";
+inline constexpr std::string_view stage4_hub_share_limits_path = "/api/v1/stage4/hub/share-limits";
+inline constexpr std::string_view hub_user_limits_path = "/api/v1/hub/user-limits";
+inline constexpr std::string_view stage4_hub_user_limits_path = "/api/v1/stage4/hub/user-limits";
 inline constexpr std::string_view hublist_path = "/api/v1/hublist";
 inline constexpr std::string_view hublist_entry_path = "/api/v1/hublist/entry";
 inline constexpr std::string_view hublist_limit_path = "/api/v1/hublist/limit";

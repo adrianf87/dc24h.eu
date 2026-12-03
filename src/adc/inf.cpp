@@ -66,6 +66,16 @@ InfError inf_identity_error(IdentityError error) noexcept {
 }
 } // namespace
 
+Message command_bot_information(Sid source, std::string_view cid, std::string_view nickname,
+                                std::string_view description) {
+    Message result{MessageType::broadcast, "INF", Command::inf, source.str(), {}, {}, {}, 0};
+    result.parameters.emplace_back("ID").append(cid);
+    result.parameters.emplace_back("NI").append(nickname);
+    if (!description.empty()) { result.parameters.emplace_back("DE").append(description); }
+    result.parameters.emplace_back("CT" + std::to_string(bot_type | admitted_client_type(accounts::Role::owner)));
+    return result;
+}
+
 std::string_view inf_status_code(InfError error) noexcept {
     switch (error) {
     case InfError::invalid_pid: case InfError::cid_mismatch: return "227";

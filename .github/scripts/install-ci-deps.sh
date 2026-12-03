@@ -14,16 +14,6 @@ else
   as_root=(sudo -n)
 fi
 
-# Hosted runners can expose an unreachable regional EC2 mirror via apt-mirrors.txt.
-# Keep the normal Ubuntu suites and signing policy, but use the canonical mirror.
-for sources in /etc/apt/apt-mirrors.txt /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do
-  if [[ -f "$sources" ]]; then
-    "${as_root[@]}" sed -i -E \
-      's#https?://[[:alnum:].-]+\.ec2\.archive\.ubuntu\.com/ubuntu/?#http://archive.ubuntu.com/ubuntu/#g' \
-      "$sources"
-  fi
-done
-
 apt_network_options=(
   -o Acquire::Retries=1
   -o Acquire::http::Timeout=15
@@ -33,21 +23,28 @@ apt_network_options=(
 # GitHub-hosted Ubuntu images sometimes include unrelated third-party APT feeds.
 # A failure of one of those feeds (for example, Microsoft returning HTTP 403)
 # must not block installation of packages that come from Ubuntu itself.
-# Restrict BOTH update and install to the image's signed Ubuntu source file.
-# This does not disable signature checks, ignore apt failures, or change
-# repository configuration on the runner. Other environments retain their
-# existing APT sources.
+# Use a temporary copy of the runner's signed Ubuntu sources for both commands.
+# Some images try an unreachable HTTP mirror before HTTPS for every index.
+# Use HTTPS directly while preserving suites, components and signing keys.
 if [[ "${GITHUB_ACTIONS:-}" == "true" && "${RUNNER_ENVIRONMENT:-}" == "github-hosted" ]]; then
   . /etc/os-release
   if [[ "${ID:-}" == "ubuntu" ]]; then
     if [[ -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
-      ubuntu_apt_source=/etc/apt/sources.list.d/ubuntu.sources
+      runner_apt_source=/etc/apt/sources.list.d/ubuntu.sources
     elif [[ -s /etc/apt/sources.list ]]; then
-      ubuntu_apt_source=/etc/apt/sources.list
+      runner_apt_source=/etc/apt/sources.list
     else
       echo "No canonical Ubuntu APT source found on hosted runner" >&2
       exit 1
     fi
+    ubuntu_apt_source=$(mktemp --suffix=".${runner_apt_source##*.}")
+    trap 'rm -f -- "$ubuntu_apt_source"' EXIT
+    sed -E \
+      -e 's#mirror\+file:/+etc/apt/apt-mirrors\.txt([[:space:]]|$)#https://archive.ubuntu.com/ubuntu/\1#g' \
+      -e 's#https?://([[:alnum:].-]+\.)?archive\.ubuntu\.com/ubuntu/?([[:space:]]|$)#https://archive.ubuntu.com/ubuntu/\2#g' \
+      -e 's#http://security\.ubuntu\.com/ubuntu/?([[:space:]]|$)#https://security.ubuntu.com/ubuntu/\1#g' \
+      "$runner_apt_source" > "$ubuntu_apt_source"
+    chmod 0644 "$ubuntu_apt_source"
     apt_network_options+=(
       -o "Dir::Etc::sourcelist=${ubuntu_apt_source}"
       -o "Dir::Etc::sourceparts=-"

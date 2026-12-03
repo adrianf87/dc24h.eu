@@ -384,10 +384,11 @@ test("the TLS panel displays the timer result and only Owners can change it", as
   await expect(setting).toHaveCount(0);
 });
 
-test("WebAdmin saves the hub description and topic", async ({ page }) => {
+test("WebAdmin saves the hub and command bot profiles", async ({ page }) => {
   const csrf = "a".repeat(64);
   const server = { ...snapshot.server, hub_name: "Polska", hub_description: "Direct Connect",
-    hub_topic: "", hub_name_editable: true, hub_profile_editable: true };
+    hub_topic: "", hub_name_editable: true, hub_profile_editable: true,
+    bot_nickname: "dc24h.eu", bot_description: "Hub command bot" };
   await page.route("**/stage4/v1/**", async route => {
     const request = route.request();
     const endpoint = new URL(request.url()).pathname;
@@ -398,9 +399,10 @@ test("WebAdmin saves the hub description and topic", async ({ page }) => {
     if (endpoint.endsWith("/admin") && request.postDataJSON().operation === "hub.profile.set") {
       expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
       expect(request.postDataJSON()).toEqual({ operation: "hub.profile.set", name: "Polska",
-        description: "Polska Północ", topic: "Środowe rozmowy", proof: "Synthetic hub profile password" });
+        description: "Polska Północ", topic: "Środowe rozmowy", bot_nickname: "PanelBot",
+        bot_description: "Odpowiedzi huba", proof: "Synthetic hub profile password" });
       return route.fulfill({ json: { schema: 1, data: { name: "Polska", description: "Polska Północ",
-        topic: "Środowe rozmowy", editable: true } } });
+        topic: "Środowe rozmowy", bot_nickname: "PanelBot", bot_description: "Odpowiedzi huba", editable: true } } });
     }
     return route.fulfill({ status: 404, json: { error: "not_found" } });
   });
@@ -408,10 +410,97 @@ test("WebAdmin saves the hub description and topic", async ({ page }) => {
   await page.getByRole("link", { name: "Profil huba", exact: true }).click();
   await page.getByLabel("Edytuj opis huba").fill("Polska Północ");
   await page.getByLabel("Edytuj temat huba").fill("Środowe rozmowy");
+  await expect(page.getByLabel("Nick bota")).toHaveValue("dc24h.eu");
+  await page.getByLabel("Nick bota").fill("PanelBot");
+  await page.getByLabel("Opis bota").fill("Odpowiedzi huba");
   await page.getByLabel("Twoje aktualne hasło").fill("Synthetic hub profile password");
   await page.getByRole("button", { name: "Zapisz profil huba" }).click();
   await expect(page.getByLabel("Edytuj temat huba")).toHaveValue("Środowe rozmowy");
+  await expect(page.getByLabel("Nick bota")).toHaveValue("PanelBot");
   await expect(page.getByLabel("Twoje aktualne hasło")).toHaveValue("");
+});
+
+test("WebAdmin saves global and per-role share limits", async ({ page }) => {
+  const csrf = "a".repeat(64);
+  const scopes = ["global", "guest", "registered", "vip", "moderator", "operator", "administrator", "owner"];
+  const limits = Object.fromEntries(scopes.map(scope => [scope, { min_share: "0", max_share: "0" }]));
+  const writes: string[] = [];
+  const server = { ...snapshot.server, hub_name: "Polska", hub_description: "Direct Connect", hub_topic: "",
+    hub_name_editable: true, hub_profile_editable: true, share_limits: limits };
+  await page.route("**/stage4/v1/**", async route => {
+    const request = route.request();
+    const endpoint = new URL(request.url()).pathname;
+    if (endpoint.endsWith("/session"))
+      return route.fulfill({ json: { schema: 1, authenticated: true, role: "owner", csrf } });
+    if (endpoint.endsWith("/hub/status"))
+      return route.fulfill({ json: { schema: 1, data: { ...snapshot, server } } });
+    if (endpoint.endsWith("/admin") && request.postDataJSON().operation === "hub.share.set") {
+      const { scope } = request.postDataJSON();
+      const expected = scope === "global" ? { min_share: "1024", max_share: "8192" } :
+        { min_share: "2048", max_share: "6144" };
+      expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
+      expect(request.postDataJSON()).toEqual({ operation: "hub.share.set", scope, ...expected, proof: "Synthetic proof" });
+      limits[scope] = expected;
+      writes.push(scope);
+      return route.fulfill({ json: { schema: 1, data: { limits, editable: true } } });
+    }
+    return route.fulfill({ status: 404, json: { error: "not_found" } });
+  });
+  await page.goto("/public-stage4/index.html");
+  await page.getByRole("link", { name: "Profil huba", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Limity udziału" });
+  const scope = panel.getByLabel("Zakres");
+  const minimum = panel.getByLabel("Minimalny udział (bajty)");
+  const maximum = panel.getByLabel("Maksymalny udział (bajty)");
+  for (const [rank, min, max] of [["global", "1024", "8192"], ["administrator", "2048", "6144"]]) {
+    await scope.selectOption(rank!);
+    await minimum.fill(min!);
+    await maximum.fill(max!);
+    await panel.getByLabel("Twoje aktualne hasło").fill("Synthetic proof");
+    await panel.getByRole("button", { name: "Zapisz limity udziału" }).click();
+    await expect(panel.getByRole("status")).toHaveText("Zapisano zmianę.");
+  }
+  await scope.selectOption("global");
+  await expect(minimum).toHaveValue("1024");
+  await expect(maximum).toHaveValue("8192");
+  expect(writes).toEqual(["global", "administrator"]);
+});
+
+test("WebAdmin saves user count limits for a role", async ({ page }) => {
+  const csrf = "a".repeat(64);
+  const limits = { global: 100, guest: 10, registered: 0, vip: 0, moderator: 0, operator: 0, administrator: 0, owner: 0 };
+  const server = { ...snapshot.server, hub_name: "Polska", hub_description: "Direct Connect", hub_topic: "",
+    hub_name_editable: true, hub_profile_editable: true, user_limits: limits };
+  await page.route("**/stage4/v1/**", async route => {
+    const request = route.request();
+    const endpoint = new URL(request.url()).pathname;
+    if (endpoint.endsWith("/session"))
+      return route.fulfill({ json: { schema: 1, authenticated: true, role: "owner", csrf } });
+    if (endpoint.endsWith("/hub/status"))
+      return route.fulfill({ json: { schema: 1, data: { ...snapshot, server } } });
+    if (endpoint.endsWith("/admin") && request.postDataJSON().operation === "hub.users.set") {
+      expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
+      expect(request.postDataJSON()).toEqual({ operation: "hub.users.set", scope: "guest", max_users: "20", proof: "Synthetic proof" });
+      return route.fulfill({ json: { schema: 1, data: { limits: { ...limits, guest: 20 }, editable: true } } });
+    }
+    return route.fulfill({ status: 404, json: { error: "not_found" } });
+  });
+  await page.goto("/public-stage4/index.html");
+  await page.getByRole("link", { name: "Profil huba", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Limity liczby użytkowników" });
+  const scope = panel.getByLabel("Zakres");
+  const maximum = panel.getByLabel("Maksymalna liczba użytkowników");
+  await expect(maximum).toHaveValue("100");
+  await scope.selectOption("guest");
+  await expect(maximum).toHaveValue("10");
+  await maximum.fill("20");
+  await panel.getByLabel("Twoje aktualne hasło").fill("Synthetic proof");
+  await panel.getByRole("button", { name: "Zapisz limity użytkowników" }).click();
+  await expect(panel.getByRole("status")).toHaveText("Zapisano zmianę.");
+  await scope.selectOption("global");
+  await expect(maximum).toHaveValue("100");
+  await scope.selectOption("guest");
+  await expect(maximum).toHaveValue("20");
 });
 
 test("certificate settings save the selected Certbot directory for WebAdmin only", async ({ page }) => {

@@ -18,7 +18,8 @@ Message hub_information(const hub::Profile& profile) {
     return info;
 }
 UserListResult UserList::prepare(users::SessionId joining, const ClientSession& client,
-        const InfoLookup& lookup, std::size_t budget, const hub::Profile& profile, bool include_hub_info) const {
+        const InfoLookup& lookup, std::size_t budget, const hub::Profile& profile, bool include_hub_info,
+        std::optional<Message> bot) const {
     const auto* model = sessions_.find(joining);
     if (!model || model->phase() != users::Phase::negotiating || client.state() != ConnectionState::normal) {
         return UserListError::invalid_state;
@@ -66,6 +67,7 @@ UserListResult UserList::prepare(users::SessionId joining, const ClientSession& 
         }
         after = page.back().value();
     }
+    if (bot && !append(std::move(*bot))) { return UserListError::output_limit; }
     if (!append(client.info()->public_message(*own_sid))) { return UserListError::output_limit; }
     return InitialUserList(std::move(frames), bytes, online_users, shared_bytes);
 }

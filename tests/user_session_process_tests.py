@@ -25,8 +25,7 @@ class UserSessionProcessTests(unittest.TestCase):
             with socket.create_connection(tls_endpoint(hub),timeout=3) as excess:
                 self.assertEqual(drain_until_eof(excess),b'')
             first.send(first.identity(b'SameIdentity',1))
-            self.assertTrue(first.line().startswith(b'IINF '))
-            self.assertTrue(first.line().startswith(b'BINF '+first.sid+b' '))
+            first.read_roster()
             first.read_welcome(b'SameIdentity')
             second=Peer(self,connect_tls(self,hub,cert));second.login(b'TLSUser',2)
             self.assertTrue(first.line().startswith(b'BINF '+second.sid+b' '))

@@ -89,7 +89,8 @@ class UserLimitsProcessTests(unittest.TestCase):
                 self.wait_active(endpoint, token, 1)
                 replacement = self.peer(hub, cert, encrypted)
                 frames = replacement.login(b'Owner', 2)
-                self.assertEqual(sum(line.startswith(b'BINF ') for line in frames), 2)
+                self.assertEqual({line.split()[1] for line in frames if line.startswith(b'BINF ')},
+                                 {watcher.sid, replacement.sid, replacement.bot_sid})
                 self.assertTrue(watcher.line().startswith(b'BINF '+replacement.sid+b' '))
                 self.assertNotEqual(replacement.sid, owner.sid)
                 hub.stop()

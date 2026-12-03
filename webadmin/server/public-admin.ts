@@ -3,13 +3,14 @@ import { parseAdmin } from "../src/lib/admin.ts";
 import { parseAudit } from "../src/lib/audit.ts";
 import { BAN_FILTERS, parseBanResult, parseBans } from "../src/lib/bans.ts";
 import { CERTIFICATE_TARGETS, isCertbotDirectory, parseCertificateSettings } from "../src/lib/certificates.ts";
-import { isHubName, isHubProfileField, parseHubName, parseHubProfile } from "../src/lib/hub-name.ts";
+import { isBotNickname, isHubName, isHubProfileField, parseHubName, parseHubProfile } from "../src/lib/hub-name.ts";
 import {
   HUBLIST_INTERVAL_MAX, isHublistAddress, isHublistEntryAddress, isHublistEntryNumber, isHublistMetadata,
   isHublistPort, isHublistPublished, isHublistTargets, isHublistWebsite, parseHublistSettings,
 } from "../src/lib/hublist.ts";
 import { parseManagement } from "../src/lib/management.ts";
 import { ACCOUNT_ROLES } from "../src/lib/roles.ts";
+import { isLimitScope, isShareBytes, isUserLimitCount, parseShareLimitsResult, parseUserLimitsResult } from "../src/lib/user-limits.ts";
 
 type Validator = (value: string) => boolean;
 const decimal: Validator = value => /^(0|[1-9][0-9]{0,18})$/.test(value) && BigInt(value) <= 9223372036854775807n;
@@ -42,12 +43,16 @@ const hublistSettingsFields = {
   published: isHublistPublished, proof,
 };
 const hublistEntryValue = { entry: (value: string) => value === "", address: isHublistEntryAddress, port: isHublistPort };
+const botFields = { bot_nickname: isBotNickname, bot_description: isHubProfileField };
 
 const operations = {
   "management": { fields: {}, parse: parseManagement },
   "hub.name.set": { fields: { name: isHubName, proof }, parse: parseHubName },
   "hub.profile.set": { fields: { name: isHubName, description: isHubProfileField, topic: isHubProfileField, proof },
     parse: parseHubProfile },
+  "hub.share.set": { fields: { scope: isLimitScope, min_share: isShareBytes, max_share: isShareBytes, proof },
+    parse: parseShareLimitsResult },
+  "hub.users.set": { fields: { scope: isLimitScope, max_users: isUserLimitCount, proof }, parse: parseUserLimitsResult },
   "hublist.status": { fields: {}, parse: parseHublistSettings },
   "hublist.set": { fields: { ...hublistSettingsFields, targets: isHublistTargets }, parse: parseHublistSettings },
   "hublist.settings.set": { fields: hublistSettingsFields, parse: parseHublistSettings },
@@ -88,7 +93,8 @@ const operations = {
 
 export type PublicAdminOperation = keyof typeof operations;
 export type PublicAdminInput<K extends PublicAdminOperation> =
-  Record<keyof typeof operations[K]["fields"], string>;
+  Record<keyof typeof operations[K]["fields"], string> &
+  (K extends "hub.profile.set" ? Partial<Record<keyof typeof botFields, string>> : unknown);
 export type PublicAdminResult<K extends PublicAdminOperation> = ReturnType<typeof operations[K]["parse"]>;
 
 export function readAdminInput(input: Record<string, unknown>) {
@@ -96,10 +102,12 @@ export function readAdminInput(input: Record<string, unknown>) {
   if (typeof operation !== "string" || !Object.hasOwn(operations, operation)) return null;
   const name = operation as PublicAdminOperation;
   const { fields, parse } = operations[name];
-  const entries = Object.entries<Validator>(fields);
+  const hasBot = name === "hub.profile.set" && (Object.hasOwn(values, "bot_nickname") || Object.hasOwn(values, "bot_description"));
+  const entries = Object.entries<Validator>(hasBot ? { ...fields, ...botFields } : fields);
   if (Object.keys(values).length !== entries.length || !entries.every(([field, valid]) =>
     Object.hasOwn(values, field) && typeof values[field] === "string" && valid(values[field]))) return null;
   const validated = values as Record<string, string>;
+  if (name === "hub.users.set" && validated.scope === "global" && Number(validated.max_users) === 0) return null;
   if (name === "hublist.entry" && !hublistEntryValue[validated.field as keyof typeof hublistEntryValue](validated.value)) return null;
   return { operation: name, values: validated, parse };
 }

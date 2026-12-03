@@ -1,6 +1,6 @@
 # Polecenia huba i Web API
 
-Wpisuj polecenia w głównym czacie klienta ADC lub ADCS. Hub odpowiada w Twojej sesji. `!help` pokazuje polecenia dostępne dla Twojej roli. `!help webadmin` pokazuje składnię, a `!help +ban` opisuje polecenie moderacji.
+Wpisuj polecenia w głównym czacie klienta ADC lub ADCS. Bot z rangą Owner i domyślnym nickiem `dc24h.eu` wysyła odpowiedzi na polecenia `!` w prywatnej wiadomości do osoby, która je wpisała. `!help` pokazuje polecenia dostępne dla Twojej roli. `!help webadmin` pokazuje składnię, a `!help +ban` opisuje polecenie moderacji.
 
 ## Polecenia
 
@@ -14,6 +14,7 @@ Wpisuj polecenia w głównym czacie klienta ADC lub ADCS. Hub odpowiada w Twojej
 | `!webadmin set <klucz> [wartość]` | Zapis ustawienia. Pominięcie wartości czyści opcjonalne pole. Tylko Owner. | Operacje `hub.name.set`, `hub.profile.set`, `hublist.set` i `certificates.set` oraz `POST /stage4/v1/tls/renewal`. |
 | `!reload` | Wczytanie ustawień działających na żywo z zapisanej konfiguracji. Tylko Owner. | Przeładowanie z pliku wykonuje się z czatu huba. WebAdmin zapisuje ustawienia profilu i hublisty bezpośrednio przez API. |
 | `!restart` | Zatrzymanie i ponowne uruchomienie instancji huba z zapisanej konfiguracji. Rozłącza sesje ADC i ADCS. Tylko Owner. | Starsza instalacja z jednostką `dc24h.service` ma `POST /api/v1/management/hub/restart` w API obsługowym. W zintegrowanej instalacji polecenie działa na czacie huba. |
+| `!banlist` | Wszystkie zapisane bany, także wygasłe i cofnięte. Wymaga uprawnienia `users.ban`. Długa lista przychodzi w kolejnych prywatnych wiadomościach. | Operacja `bans.list` z `state=all`. |
 | `+kick <nick> [powód]` | Rozłączenie użytkownika. Wymaga uprawnienia `users.kick` i niższej roli celu. | Operacja `kick.live` wskazuje sesję i instancję z `GET /stage4/v1/hub/users`. |
 | `+mute <nick> [public\|private\|all]` | Wyciszenie na czas sesji. Wymaga `users.mute` i niższej roli celu. Domyślnie `all`. | `GET /stage4/v1/hub/users` odczytuje stan. Wyciszenie zmienia się na czacie. |
 | `+unmute <nick> [public\|private\|all]` | Cofnięcie wyciszenia. Obowiązują zasady `+mute`. | `GET /stage4/v1/hub/users` odczytuje stan. Cofnięcie wykonuje się na czacie. |
@@ -22,6 +23,34 @@ Wpisuj polecenia w głównym czacie klienta ADC lub ADCS. Hub odpowiada w Twojej
 | `+unban <id-bana>` | Cofnięcie bana po ID. Wymaga uprawnień moderacji banów. | Operacja `bans.revoke` przyjmuje `id` i `revision` z `bans.list`. |
 
 Cel `+ban` i `+tempban` może być nickiem, `account:<id>`, `cid:<CID>` lub `ip:<adres>`. Web API przyjmuje typ celu `account`, `cid` albo `ip` i jego wartość w `subject`. Obowiązują reguły hierarchii i uprawnień moderatorów. [Bany na żywo](LIVE_BANS.md)
+
+Owner ustawia `bot.nickname` i `bot.description` przez `!webadmin set` lub w **Ustawienia → Profil huba**. Nick musi mieć od 1 do 64 bajtów UTF-8 i nie może zawierać spacji. Opis może mieć do 256 bajtów i może zostać pusty. Jeśli nowy nick jest zajęty, bot przejmuje go po zwolnieniu przez bieżącego użytkownika.
+
+## Limity udziału
+
+`users.min_share` i `users.max_share` określają globalne granice. Dla każdej rangi można ustawić dodatkowe granice z sufiksem `.guest`, `.registered`, `.vip`, `.moderator`, `.operator`, `.administrator` lub `.owner`. Hub stosuje wyższe minimum i niższe aktywne maksimum. Wartość `0` wyłącza daną granicę. Wolno podać liczbę bajtów lub liczbę z jednostką IEC, np. `10GiB`.
+
+```text
+!webadmin get config
+!webadmin set users.min_share 1GiB
+!webadmin set users.max_share 250GiB
+!webadmin set users.max_share.guest 20GiB
+!webadmin set users.max_share.administrator 200GiB
+```
+
+Hub sprawdza deklarowany udział przy logowaniu i przy zmianie udziału przez klienta. Limity można też ustawić w **WebAdmin → Ustawienia → Profil huba → Limity udziału**. [Web API](API.md)
+
+## Limity liczby użytkowników
+
+`users.max_users` ustawia wspólny limit huba od 1 do 65535. Klucze `users.max_users_0`–`users.max_users_6` dotyczą kolejno rang Guest, Registered, VIP, Moderator, Operator, Administrator i Owner. Wartość `0` wyłącza dodatkowy limit danej rangi. Każda ranga nadal podlega wspólnemu limitowi użytkowników oraz limitom sesji i połączeń.
+
+```text
+!webadmin set users.max_users 100
+!webadmin set users.max_users_0 25
+!webadmin set users.max_users_5 10
+```
+
+Zmiany obowiązują przy kolejnych logowaniach. Zapisane wartości można odczytać przez `!webadmin get config` albo zmienić w **WebAdmin → Ustawienia → Profil huba → Limity liczby użytkowników**. [Web API](API.md)
 
 ## Numerowane pozycje rejestracji
 
@@ -51,9 +80,9 @@ Klucz `hublist.targets` zwraca kompletne adresy rejestracji. Zapis całej listy 
 
 ## Przeładowanie i restart
 
-`!reload` wczytuje profil huba, ustawienia hublisty, powitanie i MOTD, politykę czatu (`max_text_bytes`, `public_enabled`, `private_enabled`, `actions_enabled`) oraz `network.idle_timeout`. Zmiany powitania i MOTD zobaczą nowo logujący się użytkownicy. Hub waliduje pliki przed zastosowaniem zmian, a przy błędzie zachowuje działające ustawienia.
+`!reload` wczytuje profil huba, limity udziału i liczby użytkowników, ustawienia hublisty, powitanie i MOTD, politykę czatu (`max_text_bytes`, `public_enabled`, `private_enabled`, `actions_enabled`) oraz `network.idle_timeout`. Zmiany powitania i MOTD zobaczą nowo logujący się użytkownicy. Hub waliduje pliki przed zastosowaniem zmian, a przy błędzie zachowuje działające ustawienia.
 
-`!restart` stosuje również ustawienia startowe, takie jak porty nasłuchu, limity użytkowników i ścieżki plików profilu oraz hublisty. Hub sprawdza zapisaną konfigurację przed rozłączeniem sesji. Jeśli nowa instancja nie może wystartować, hub podejmuje próbę uruchomienia z poprzednimi ustawieniami. Panel i usługa kont pozostają uruchomione. Restart ma wpis `hub.restart` w audycie.
+`!restart` stosuje również ustawienia startowe, takie jak porty nasłuchu, limity sesji oraz ścieżki plików profilu i hublisty. Hub sprawdza zapisaną konfigurację przed rozłączeniem sesji. Jeśli nowa instancja nie może wystartować, hub podejmuje próbę uruchomienia z poprzednimi ustawieniami. Panel i usługa kont pozostają uruchomione. Restart ma wpis `hub.restart` w audycie.
 
 Zastosowanie źródła certyfikatu ADCS wybranego w WebAdmin wymaga restartu jednostki `dc24h.eu.service`, która wczytuje pliki zarządzane przez systemd.
 

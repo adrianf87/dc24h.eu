@@ -19,11 +19,13 @@ std::string_view inf_update_status(const InfUpdateFailure& error) noexcept {
             },value);
         } else if constexpr (std::is_same_v<T,users::RegistryError> || std::is_same_v<T,users::SessionError>) {
             return user_login_status(value);
+        } else if constexpr (std::is_same_v<T, users::ShareViolation>) {
+            return "225";
         } else { return value == InfUpdateError::invalid_public_user ? "243" : "210"; }
     },error);
 }
 InfUpdateResult InfUpdates::apply(users::SessionId id, ClientSession& client,
-        const Message& input, users::TimePoint now) {
+        const Message& input, users::TimePoint now, const users::ShareLimits& share_limits) {
     static_assert(std::is_nothrow_move_constructible_v<InfUpdateResult>);
     const auto* model = sessions_.find(id);
     if (!model) { return InfUpdateFailure{users::RegistryError::missing}; }
@@ -45,6 +47,12 @@ InfUpdateResult InfUpdates::apply(users::SessionId id, ClientSession& client,
     Message delta{MessageType::broadcast,"INF",Command::inf,sid->str(),{},{},{},0};
     for (const auto& token : input.parameters) {
         const auto field = *parse_named_parameter(token); // Validated by prepare_update.
+        if (field.name == "SS") {
+            const auto allowed = share_limits.effective(candidate.authenticated_role());
+            if (const auto violation = allowed.violation(candidate.integer("SS").value_or(0))) {
+                return InfUpdateFailure{*violation};
+            }
+        }
         if (auto parameter = candidate.public_parameter(field.name)) {
             delta.parameters.push_back(std::move(*parameter));
         } else if (client.info()->public_parameter(field.name)) {

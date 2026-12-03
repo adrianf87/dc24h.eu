@@ -14,6 +14,16 @@ export function isHubProfileField(value: unknown): value is string {
   return typeof value === "string" && publicText(value, MAX_HUB_PROFILE_FIELD_BYTES);
 }
 
+export function isBotNickname(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && !value.includes(" ") && publicText(value, MAX_HUB_NAME_BYTES);
+}
+
+export function parseBotProfile(nickname: unknown, description: unknown) {
+  if (nickname === undefined && description === undefined) return {};
+  if (!isBotNickname(nickname) || !isHubProfileField(description)) throw Error("Invalid bot profile response");
+  return { bot_nickname: nickname, bot_description: description };
+}
+
 export function parseHubName(value: unknown): { name: string; editable: boolean } {
   if (!value || typeof value !== "object" || !("name" in value) || !isHubName(value.name) ||
       !("editable" in value) || typeof value.editable !== "boolean") {
@@ -24,9 +34,10 @@ export function parseHubName(value: unknown): { name: string; editable: boolean 
 
 export function parseHubProfile(value: unknown) {
   const identity = parseHubName(value);
-  const profile = value as { description?: unknown; topic?: unknown };
+  const profile = value as { description?: unknown; topic?: unknown; bot_nickname?: unknown; bot_description?: unknown };
   if (!isHubProfileField(profile.description) || !isHubProfileField(profile.topic)) {
     throw Error("Invalid hub profile response");
   }
-  return { ...identity, description: profile.description, topic: profile.topic };
+  return { ...identity, description: profile.description, topic: profile.topic,
+    ...parseBotProfile(profile.bot_nickname, profile.bot_description) };
 }

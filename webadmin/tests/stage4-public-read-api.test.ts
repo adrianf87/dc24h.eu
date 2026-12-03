@@ -129,6 +129,40 @@ test("hublist API validates numbered mutations and the target projection", () =>
   assert.throws(() => parseHublistSettings({ ...data, max_entries: 7, entries: manyEntries, targets: manyTargets }));
 });
 
+test("the hub profile API accepts a complete bot profile and preserves legacy writes", () => {
+  const command = { operation: "hub.profile.set", name: "Polska", description: "Direct Connect", topic: "",
+    proof: "Synthetic proof" };
+  const bot = { bot_nickname: "PanelBot", bot_description: "Help with hub commands" };
+  assert.ok(readAdminInput(command));
+  const input = readAdminInput({ ...command, ...bot });
+  assert.equal(input?.values.bot_nickname, bot.bot_nickname);
+  assert.equal(input?.values.bot_description, bot.bot_description);
+  const result = { name: command.name, description: command.description, topic: command.topic, ...bot, editable: true };
+  assert.deepEqual(input?.parse(result), result);
+  assert.equal(readAdminInput({ ...command, bot_nickname: bot.bot_nickname }), null);
+  assert.equal(readAdminInput({ ...command, ...bot, bot_nickname: "Panel Bot" }), null);
+  assert.throws(() => input?.parse({ ...result, bot_description: undefined }));
+});
+
+test("the share limits API validates role keys and exact byte counts", () => {
+  const command = { operation: "hub.share.set", scope: "administrator", min_share: "10737418240",
+    max_share: "9223372036854775807", proof: "Synthetic proof" };
+  assert.equal(readAdminInput(command)?.values.max_share, command.max_share);
+  assert.ok(readAdminInput({ ...command, scope: "global", min_share: "0", max_share: "0" }));
+  assert.equal(readAdminInput({ ...command, scope: "unknown" }), null);
+  assert.equal(readAdminInput({ ...command, max_share: "9223372036854775808" }), null);
+  assert.equal(readAdminInput({ ...command, min_share: "-1" }), null);
+});
+
+test("the user limits API requires a positive global limit and accepts a disabled role cap", () => {
+  const command = { operation: "hub.users.set", scope: "global", max_users: "100", proof: "Synthetic proof" };
+  assert.equal(readAdminInput(command)?.values.max_users, "100");
+  assert.equal(readAdminInput({ ...command, max_users: "0" }), null);
+  assert.ok(readAdminInput({ ...command, scope: "guest", max_users: "0" }));
+  assert.equal(readAdminInput({ ...command, scope: "unknown" }), null);
+  assert.equal(readAdminInput({ ...command, max_users: "65536" }), null);
+});
+
 test("the explicitly configured HTTP gateway keeps its cookies scoped to the HTTP flow", async () => {
   const httpOrigin = "http://stage4.example.test";
   const db = {
