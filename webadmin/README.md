@@ -22,9 +22,9 @@ The panel displays an explicit unavailable state when an API cannot supply data.
 | Remote read-only | Hub summary, incident signals, password + TOTP or passkey sign-in and trusted-device management | `/remote/v1/challenge`, `login`, `session`, `summary`, `logout` and the passkey routes |
 
 Stage IV views support direct links such as `#profile`, `#hublist` and `#renewal`.
-The hublist view shows five numbered registration positions and separate
-publication settings. Owners can create a position, edit or clear its address
-and port, or delete the entire position. [Hublist API and commands](../doc/us/HUB_COMMANDS.md#numbered-hublist-entries)
+The hublist view shows numbered registration positions and separate publication
+settings. Owners can change how many positions are available, create a position,
+edit or clear its address and port, or delete the entire position. [Hublist API and commands](../doc/us/HUB_COMMANDS.md#numbered-hublist-entries)
 The hublist editor displays the six reserved publication flags separately.
 The API persists those flags for future hub publication support.
 The Unix API handles internal bridge and TLS reload traffic.

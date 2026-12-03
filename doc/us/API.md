@@ -207,6 +207,7 @@ All routes require authentication. JSON keys/protocol errors remain EN/US regard
 | `GET /api/v1/hublist` | 200 with directory settings and the latest registration results |
 | `POST /api/v1/hublist` | 200 with saved settings when `[hublist] settings_file` is configured |
 | `POST /api/v1/hublist/entry` | 200 with hublist settings after editing one numbered entry |
+| `POST /api/v1/hublist/limit` | 200 with hublist settings after changing the number of positions |
 
 ```json
 {
@@ -226,9 +227,11 @@ Operation `certificates.status` returns the domain, source and directory for the
 
 The local hublist API accepts form fields `enabled`, `ping_enabled`, `register_on_startup`, `registration_interval`, `address`, `website`, `network`, `owner`, `targets` and `published`. Switches use `on` or `off`. Separate targets and published fields with spaces. WebAdmin uses `hublist.status` to read and `hublist.set` to write the same fields with current-password `proof`. Writes require an Owner session and CSRF token. Changes apply live.
 
-Build 35 returns an `entries` array with five positions. An empty position is `null`. An occupied position has `address`, numeric `port` or `null`, and the complete `target` URL or `null`. The `targets` list contains complete URLs in position order.
+Build 35 returns `max_entries` and an `entries` array of that length. An empty position is `null`. An occupied position has `address`, numeric `port` or `null`, and the complete `target` URL or `null`. The `targets` list contains complete URLs in position order. The legacy bulk write to `targets` accepts up to 1024 bytes.
 
-Send form fields `action` (`add` or `del`), `slot` (`1`–`5`), `field` (`entry`, `address` or `port`) and `value` to `POST /api/v1/hublist/entry`. For `field=entry`, send an empty value. Deleting an address or port requires the saved value and returns 409 if that field has changed. Stage IV uses the same fields as strings with `operation=hublist.entry` and current-password `proof` at `POST /stage4/v1/admin`. Use `hublist.settings.set` with the general hublist fields and `proof` to save publication settings independently of registration entries. [Hub commands](HUB_COMMANDS.md#numbered-hublist-entries)
+Send form fields `action` (`add` or `del`), `slot` (`1` through the configured limit), `field` (`entry`, `address` or `port`) and `value` to `POST /api/v1/hublist/entry`. For `field=entry`, send an empty value. Deleting an address or port requires the saved value and returns 409 if that field has changed. Stage IV uses the same fields as strings with `operation=hublist.entry` and current-password `proof` at `POST /stage4/v1/admin`.
+
+Send the form field `max_entries` with a value between 1 and 50 to `POST /api/v1/hublist/limit`. Stage IV uses `operation=hublist.limit.set`, `max_entries` as a string and current-password `proof`. Lowering the limit returns 409 `hublist_limit_in_use` when a higher position is still occupied. Use `hublist.settings.set` to save publication settings independently. [Hub commands](HUB_COMMANDS.md#numbered-hublist-entries)
 
 alpha-0.8.11 adds a `dashboard` object on this same response. Its fixed fields and the WebAdmin page are specified in [WebAdmin Dashboard](WEBADMIN_DASHBOARD.md). The JSON example above is the alpha-0.4.4 shape and does not list later objects.
 

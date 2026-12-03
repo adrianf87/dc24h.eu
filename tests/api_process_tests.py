@@ -46,7 +46,8 @@ class Fixture:
         self.case.addCleanup(peer.close)
         return peer
 
-    def request(self, method='GET', target='/api/v1/status', auth=True, headers='', body='', fragments=False, raw=None):
+    def request(self, method='GET', target='/api/v1/status', auth=True, headers='', body='', fragments=False, raw=None,
+                response_limit=12 * 1024):
         data = raw if raw is not None else (method + ' ' + target + ' HTTP/1.1\r\nHost: local\r\n' +
             ('Authorization: Bearer ' + self.token + '\r\n' if auth else '') + headers + '\r\n' + body).encode()
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
@@ -65,7 +66,7 @@ class Fixture:
                 if not part:
                     break
                 response.extend(part)
-                self.case.assertLess(len(response), 12 * 1024)
+                self.case.assertLess(len(response), response_limit)
         return bytes(response)
 
     def decode(self, raw, expected=200, head=False):
@@ -274,7 +275,13 @@ class ApiProcessTests(unittest.TestCase):
             headers = f'Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {len(body)}\r\n'
             return fx.decode(fx.request('POST', path + '/entry', body=body, headers=headers, auth=auth), expected)[1]
 
+        def resize(limit, expected=200, auth=True):
+            body = urlencode(dict(max_entries=limit))
+            headers = f'Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {len(body)}\r\n'
+            return fx.decode(fx.request('POST', path + '/limit', body=body, headers=headers, auth=auth), expected)[1]
+
         initial = fx.decode(fx.request(target=path))[1]
+        self.assertEqual(initial['max_entries'], 5)
         self.assertEqual(initial['entries'], [{'address': original, 'port': 443, 'target': original}] + [None] * 4)
         self.assertEqual(initial['targets'], [original])
         edit(1, auth=False, expected=401)
@@ -303,6 +310,53 @@ class ApiProcessTests(unittest.TestCase):
         restarted = fx.decode(fx.request(target=path))[1]
         self.assertEqual(restarted['entries'], incomplete['entries'])
         self.assertEqual(restarted['targets'], incomplete['targets'])
+
+        resize(12, expected=401, auth=False)
+        resize(0, expected=400)
+        resize(51, expected=400)
+        expanded = resize(15)
+        self.assertEqual(expanded['max_entries'], 15)
+        self.assertEqual(expanded['entries'], incomplete['entries'] + [None] * 10)
+        for slot in range(10, 16):
+            edit(slot, field='port', value='2501')
+            long_address = f'https://registry{slot}.example.test/' + 'a' * 180
+            expanded = edit(slot, field='address', value=long_address)
+            self.assertEqual(expanded['entries'][slot - 1]['port'], 2501)
+        self.assertGreater(len(' '.join(expanded['targets'])), 1024)
+        self.assertEqual(resize(7, expected=409), {'error': 'hublist_limit_in_use'})
+        self.assertEqual(fx.decode(fx.request(target=path))[1]['entries'], expanded['entries'])
+
+        fx.hub.stop()
+        fx.start()
+        self.assertEqual(fx.decode(fx.request(target=path))[1]['entries'], expanded['entries'])
+        for slot in range(10, 16):
+            edit(slot, 'del')
+        reduced = resize(7)
+        self.assertEqual(reduced['max_entries'], 7)
+        self.assertEqual(reduced['entries'], incomplete['entries'] + [None] * 2)
+        edit(8, expected=400)
+        self.assertEqual(edit(7)['entries'][6], {'address': '', 'port': None, 'target': None})
+
+    def test_full_hublist_fits_the_webadmin_response_limit(self):
+        fx = Fixture(self, '\n[hublist]\nsettings_file=hublist.ini\n')
+        settings = fx.folder / 'hublist.ini'
+        lines = ['[hublist]', 'enabled=off', 'max_entries=50', '[hublist.entries]']
+        for slot in range(1, 51):
+            prefix = f'https://registry{slot}.example.test/'
+            suffix = 'x' * (256 - len(prefix) - len(':2501'))
+            lines.append(f'{slot} = {prefix}{suffix} 2501')
+        settings.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+        settings.chmod(0o600)
+        fx.start()
+
+        snapshot = fx.decode(fx.request(target='/api/v1/hublist', response_limit=65536))[1]
+        self.assertEqual(len(snapshot['entries']), 50)
+        self.assertEqual(len(snapshot['targets']), 50)
+        self.assertTrue(all(len(target) == 256 for target in snapshot['targets']))
+        snapshot['registration'] = {'attempted_at': 1, 'attempts': [
+            {'target': target, 'outcome': 'protocol_error'} for target in snapshot['targets']
+        ]}
+        self.assertLess(len(json.dumps(snapshot, separators=(',', ':')).encode('utf-8')), 65536)
 
     def test_authentication_routes_and_real_counters(self):
         fx = Fixture(self); hub = fx.start('--log-connections', 'on')

@@ -5,7 +5,8 @@ export const HUBLIST_FIELDS = [
 ] as const;
 export type HublistField = typeof HUBLIST_FIELDS[number];
 export const HUBLIST_INTERVAL_MAX = 31_536_000;
-export const HUBLIST_ENTRY_COUNT = 5;
+const DEFAULT_HUBLIST_ENTRY_COUNT = 5;
+export const MAX_HUBLIST_ENTRY_COUNT = 50;
 
 const outcomes = ["accepted", "sent", "rejected", "unavailable", "protocol_error"] as const;
 type Outcome = typeof outcomes[number];
@@ -21,6 +22,7 @@ export type HublistSettings = {
   network: string;
   owner: string;
   targets: string[];
+  max_entries?: number;
   entries?: (HublistEntry | null)[];
   published: HublistField[];
   registration: { attempted_at: number; attempts: { target: string; outcome: Outcome }[] } | null;
@@ -34,6 +36,8 @@ function url(value: string, scheme: RegExp): boolean {
   } catch { return false; }
 }
 const isTarget = (value: string) => url(value, /^(?:adc|adcs|http|https):\/\//) && !value.includes("?");
+export const isHublistEntryNumber = (value: string) =>
+  /^[1-9]\d?$/.test(value) && Number(value) <= MAX_HUBLIST_ENTRY_COUNT;
 export const isHublistPort = (value: string) => /^\d{1,5}$/.test(value) && Number(value) >= 1 && Number(value) <= 65535;
 export function isHublistEntryAddress(value: string): boolean {
   const base = value.includes("://") ? value : "adc://" + value;
@@ -49,14 +53,14 @@ export const isHublistMetadata = (value: string) => new TextEncoder().encode(val
 
 function distinct<T>(values: T[]): boolean { return new Set(values).size === values.length; }
 function targetList(values: unknown): values is string[] {
-  return Array.isArray(values) && values.length <= HUBLIST_ENTRY_COUNT && distinct(values) &&
-    values.every(value => typeof value === "string" && isTarget(value)) && values.join(" ").length <= 1024;
+  return Array.isArray(values) && values.length <= MAX_HUBLIST_ENTRY_COUNT && distinct(values) &&
+    values.every(value => typeof value === "string" && isTarget(value));
 }
 function fieldList(values: unknown): values is HublistField[] {
   return Array.isArray(values) && values.length <= HUBLIST_FIELDS.length && distinct(values) &&
     values.every(value => (HUBLIST_FIELDS as readonly unknown[]).includes(value));
 }
-export const isHublistTargets = (value: string) => targetList(value === "" ? [] : value.split(" "));
+export const isHublistTargets = (value: string) => value.length <= 1024 && targetList(value === "" ? [] : value.split(" "));
 export const isHublistPublished = (value: string) => fieldList(value === "" ? [] : value.split(" "));
 
 const record = (value: unknown) => {
@@ -64,8 +68,8 @@ const record = (value: unknown) => {
   return value as Record<string, unknown>;
 };
 
-function parseEntries(value: unknown, targets: string[]): (HublistEntry | null)[] {
-  if (!Array.isArray(value) || value.length !== HUBLIST_ENTRY_COUNT) throw Error("Invalid hublist entries");
+function parseEntries(value: unknown, targets: string[], limit: number): (HublistEntry | null)[] {
+  if (!Array.isArray(value) || value.length !== limit) throw Error("Invalid hublist entries");
   const entries = Array.from(value, (entry): HublistEntry | null => {
     if (entry === null) return null;
     const { address, port, target } = record(entry);
@@ -83,13 +87,15 @@ function parseEntries(value: unknown, targets: string[]): (HublistEntry | null)[
 
 export function parseHublistSettings(value: unknown): HublistSettings {
   const { editable, enabled, ping_enabled, register_on_startup, registration_interval,
-    address, website, network, owner, targets, entries, published, registration } = record(value);
+    address, website, network, owner, targets, entries, max_entries, published, registration } = record(value);
+  const limit = max_entries === undefined ? DEFAULT_HUBLIST_ENTRY_COUNT : max_entries;
+  if (typeof limit !== "number" || !isHublistEntryNumber(String(limit))) throw Error("Invalid hublist entry limit");
   if (typeof editable !== "boolean" || typeof enabled !== "boolean" || typeof ping_enabled !== "boolean" ||
       typeof register_on_startup !== "boolean" || typeof registration_interval !== "number" ||
       !Number.isInteger(registration_interval) || registration_interval < 0 || registration_interval > HUBLIST_INTERVAL_MAX ||
       typeof address !== "string" || !isHublistAddress(address) || typeof website !== "string" || !isHublistWebsite(website) ||
       typeof network !== "string" || !isHublistMetadata(network) || typeof owner !== "string" || !isHublistMetadata(owner) ||
-      !targetList(targets) || !fieldList(published)) throw Error("Invalid hublist settings");
+      !targetList(targets) || targets.length > limit || !fieldList(published)) throw Error("Invalid hublist settings");
   let latest: HublistSettings["registration"] = null;
   if (registration !== null) {
     const { attempted_at, attempts } = record(registration);
@@ -104,5 +110,6 @@ export function parseHublistSettings(value: unknown): HublistSettings {
   }
   return { editable, enabled, ping_enabled, register_on_startup, registration_interval,
     address, website, network, owner, targets, published, registration: latest,
-    ...(entries === undefined ? {} : { entries: parseEntries(entries, targets) }) };
+    ...(max_entries === undefined ? {} : { max_entries: limit }),
+    ...(entries === undefined ? {} : { entries: parseEntries(entries, targets, limit) }) };
 }

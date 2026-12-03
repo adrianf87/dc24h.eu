@@ -437,7 +437,7 @@ class AuthenticationTests(unittest.TestCase):
         self.assertEqual(fields[:3], [b'hub.name=Polska', rb'hub.description=Direct\sConnect\sPolska', b'hub.topic='])
         keys = {line.split(b'=', 1)[0] for line in fields}
         self.assertEqual(keys, {b'hub.name', b'hub.description', b'hub.topic', b'hublist.enabled', b'hublist.ping_enabled',
-                                b'hublist.register_on_startup', b'hublist.registration_interval', b'hublist.address',
+                                b'hublist.register_on_startup', b'hublist.registration_interval', b'hublist.max_entries', b'hublist.address',
                                 b'hublist.website', b'hublist.network', b'hublist.owner', b'hublist.targets', b'hublist.published'})
         self.assertEqual(self.command(owner, '!webadmin'), listed)
         self.assertIn(rb'IMSG Use\s!webadmin', self.command(owner, '!webadmin get config extra'))
@@ -499,6 +499,15 @@ class AuthenticationTests(unittest.TestCase):
         self.assertEqual(self.command(owner, '!hublist add 5 address adcs://registry.example.test'),
                          rb'IMSG Saved\shublist\sentry\s5')
         self.assertIn(rb'Invalid\shublist\sentry', self.command(owner, '!hublist add 6'))
+        self.assertIn(rb'hublist.max_entries=\sMaximum', self.command(owner, '!help api hublist.max_entries='))
+        self.assertEqual(self.command(owner, '!hublist set max_entries 12'), rb'IMSG Saved\shublist.max_entries=12')
+        self.assertIn(rb'12:\sempty', self.command(owner, '!hublist list'))
+        self.assertEqual(self.command(owner, '!hublist add 12'), rb'IMSG Saved\shublist\sentry\s12')
+        self.assertIn(rb'Remove\shublist\sentries', self.command(owner, '!hublist set max_entries 7'))
+        self.assertEqual(fetch_status(endpoint, token, path)['max_entries'], 12)
+        self.assertEqual(self.command(owner, '!hublist del 12'), rb'IMSG Deleted\shublist\sentry\s12')
+        self.assertEqual(self.command(owner, '!hublist set max_entries 7'), rb'IMSG Saved\shublist.max_entries=7')
+        self.assertEqual(self.command(owner, '!webadmin get hublist.max_entries'), b'IMSG hublist.max_entries=7')
 
         chat = b'BMSG ' + owner.sid + b' !webadministrator'
         owner.send(chat)
@@ -517,7 +526,8 @@ class AuthenticationTests(unittest.TestCase):
         restarted = Hub(self, '--config', str(ini))
         self.assertEqual(fetch_status(endpoint, token, path)['registration_interval'], 3600)
         self.assertEqual(fetch_status(endpoint, token, path)['entries'],
-                         [None] * 4 + [{'address': 'adcs://registry.example.test', 'port': None, 'target': None}])
+                         [None] * 4 + [{'address': 'adcs://registry.example.test', 'port': None, 'target': None}] + [None] * 2)
+        self.assertEqual(fetch_status(endpoint, token, path)['max_entries'], 7)
         self.assertEqual(fetch_status(endpoint, token, '/api/v1/hub/profile'),
                          {'name': 'Polska Północ', 'description': 'Direct Connect Polska', 'topic': '', 'editable': True})
         restarted.stop()

@@ -475,6 +475,8 @@ int main(int argc, char* argv[]) {
                             }
                         } catch (const configuration::ReloadRequiresRestart&) {
                             job->error = "Configuration file paths changed. Use !restart to apply them.";
+                        } catch (const hublist::EntryLimitInUse&) {
+                            job->error = "Remove hublist entries above the new limit first.";
                         } catch (const configuration::WriteOutcomeUnknown&) {
                             job->error = job->command == HubCommand::hublist ?
                                 "Hublist save result unknown. Run !hublist before retrying." :

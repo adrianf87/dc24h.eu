@@ -84,9 +84,11 @@ inline constexpr std::string_view hub_profile_path = "/api/v1/hub/profile";
 inline constexpr std::string_view stage4_hub_profile_path = "/api/v1/stage4/hub/profile";
 inline constexpr std::string_view hublist_path = "/api/v1/hublist";
 inline constexpr std::string_view hublist_entry_path = "/api/v1/hublist/entry";
+inline constexpr std::string_view hublist_limit_path = "/api/v1/hublist/limit";
 inline constexpr std::string_view stage4_hublist_path = "/api/v1/stage4/hublist";
 inline constexpr std::string_view stage4_hublist_status_path = "/api/v1/stage4/hublist/status";
 inline constexpr std::string_view stage4_hublist_entry_path = "/api/v1/stage4/hublist/entry";
+inline constexpr std::string_view stage4_hublist_limit_path = "/api/v1/stage4/hublist/limit";
 
 struct TlsReload {
     std::string hostname;

@@ -500,7 +500,7 @@ test("Owner configures hublist registration and selects the published data", asy
   await expect(settings.getByLabel("Twoje aktualne hasło")).toHaveValue("");
 });
 
-test("numbered hublist entries use separate Owner mutations for slots, address, port and metadata", async ({ page }) => {
+test("Owners can resize hublist entries and manage positions above five separately from publication settings", async ({ page }) => {
   const csrf = "a".repeat(64);
   let role = "owner";
   const address = "registry.example.test";
@@ -514,9 +514,13 @@ test("numbered hublist entries use separate Owner mutations for slots, address, 
     { action: "del", field: "entry", value: "", result: null },
   ];
   let entry: HublistEntry | null = null;
+  let maxEntries = 5;
+  const editedSlot = 12;
   const response = () => ({ schema: 1, data: { editable: true, enabled: false, ping_enabled: true, register_on_startup: true,
     registration_interval: 21600, address: "", website: "", network: "", owner: "", published: [], registration: null,
-    entries: [null, null, null, null, entry], targets: entry?.target ? [entry.target] : [],
+    max_entries: maxEntries,
+    entries: Array.from({ length: maxEntries }, (_, index) => index === editedSlot - 1 ? entry : null),
+    targets: entry?.target ? [entry.target] : [],
   } });
   let mutations = 0;
   let settingsSaved = false;
@@ -529,6 +533,14 @@ test("numbered hublist entries use separate Owner mutations for slots, address, 
       const input = request.postDataJSON();
       if (input.operation === "hublist.status") return route.fulfill({ json: response() });
       expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
+      if (input.operation === "hublist.limit.set") {
+        expect(input.proof).toBe("Synthetic proof");
+        const proposed = Number(input.max_entries);
+        if (proposed < editedSlot && entry)
+          return route.fulfill({ status: 409, json: { error: "hublist_limit_in_use" } });
+        maxEntries = proposed;
+        return route.fulfill({ json: response() });
+      }
       if (input.operation === "hublist.settings.set") {
         expect(input).not.toHaveProperty("targets");
         expect(input.network).toBe("Public fixture network");
@@ -536,7 +548,7 @@ test("numbered hublist entries use separate Owner mutations for slots, address, 
         return route.fulfill({ json: response() });
       }
       const { action, field, value, result } = expected[mutations++];
-      expect(input).toEqual({ operation: "hublist.entry", action, slot: "5", field, value, proof: "Synthetic proof" });
+      expect(input).toEqual({ operation: "hublist.entry", action, slot: String(editedSlot), field, value, proof: "Synthetic proof" });
       entry = result;
       return route.fulfill({ json: response() });
     }
@@ -546,8 +558,17 @@ test("numbered hublist entries use separate Owner mutations for slots, address, 
   await page.goto("/public-stage4/index.html#hublist");
   const registrations = page.getByRole("region", { name: "Pozycje rejestracji" });
   await expect(registrations.getByRole("row")).toHaveCount(6);
+  const limit = page.getByRole("form", { name: "Limit pozycji" });
+  const saveLimit = async (value: string) => {
+    await limit.getByLabel("Maksymalna liczba pozycji").fill(value);
+    await limit.getByLabel("Twoje aktualne hasło").fill("Synthetic proof");
+    await limit.getByRole("button", { name: "Zapisz limit pozycji" }).click();
+  };
+  await saveLimit(String(editedSlot));
+  await expect(registrations.getByRole("row")).toHaveCount(editedSlot + 1);
   const slot = registrations.getByRole("row").last();
-  await registrations.getByLabel("Numer pozycji").selectOption("5");
+  const number = registrations.getByLabel("Numer pozycji");
+  await number.selectOption(String(editedSlot));
   const submit = async (label: string) => {
     await registrations.getByLabel("Twoje aktualne hasło").fill("Synthetic proof");
     await registrations.getByRole("button", { name: label, exact: true }).click();
@@ -562,6 +583,9 @@ test("numbered hublist entries use separate Owner mutations for slots, address, 
   await registrations.getByLabel("Port katalogu").fill("2501");
   await submit("Ustaw port");
   await expect(slot).toContainText("Skonfigurowana");
+  await saveLimit("7");
+  await expect(page.getByText("Najpierw usuń pozycje o numerach powyżej nowego limitu.")).toBeVisible();
+  await expect(registrations.getByRole("row")).toHaveCount(editedSlot + 1);
 
   const settings = page.locator("form").filter({ has: page.getByRole("button", { name: "Zapisz ustawienia katalogów" }) });
   await settings.getByRole("textbox", { name: "Sieć", exact: true }).fill("Public fixture network");
@@ -581,10 +605,14 @@ test("numbered hublist entries use separate Owner mutations for slots, address, 
   await submit("Usuń pozycję");
   await expect(slot).toContainText("Wolna");
   expect(mutations).toBe(expected.length);
+  await saveLimit("7");
+  await expect(registrations.getByRole("row")).toHaveCount(8);
+  await expect(number).toHaveValue("7");
 
   role = "administrator";
   await page.reload();
-  await expect(registrations.getByRole("row")).toHaveCount(6);
+  await expect(registrations.getByRole("row")).toHaveCount(8);
+  await expect(limit).toHaveCount(0);
   await expect(registrations.getByLabel("Operacja na pozycji")).toHaveCount(0);
 });
 

@@ -75,10 +75,12 @@ test("Stage IV public read adapters enforce OTP session, role, method and revoca
     assert.equal((await query("admin", {method:"POST", origin, body})).code, 400);
     const entry = JSON.stringify({ operation: "hublist.entry", action: "add", slot: "5",
       field: "port", value: "2501", proof: "Synthetic proof" });
+    const limit = JSON.stringify({ operation: "hublist.limit.set", max_entries: "12", proof: "Synthetic proof" });
     user.identity.role = "administrator";
     assert.equal((await query("admin", { method: "POST", origin, body: entry })).code, 403);
+    assert.equal((await query("admin", { method: "POST", origin, body: limit })).code, 403);
     user.identity.role = "owner";
-    assert.equal((await query("admin", { method: "POST", origin, body: entry.replace('"5"', '"6"') })).code, 400);
+    assert.equal((await query("admin", { method: "POST", origin, body: entry.replace('"5"', '"51"') })).code, 400);
     assert.equal(writes, 0);
     assert.equal(reads, 0);
     const summary = await query("identity-summary");
@@ -97,14 +99,19 @@ test("Stage IV public read adapters enforce OTP session, role, method and revoca
 });
 
 test("hublist API validates numbered mutations and the target projection", () => {
-  const command = { operation: "hublist.entry", action: "add", slot: "5", field: "address",
+  const command = { operation: "hublist.entry", action: "add", slot: "12", field: "address",
     value: "registry.example.test", proof: "Synthetic proof" };
   assert.equal(readAdminInput(command)?.operation, "hublist.entry");
   assert.equal(readAdminInput({ ...command, slot: "0" }), null);
+  assert.equal(readAdminInput({ ...command, slot: "51" }), null);
   assert.equal(readAdminInput({ ...command, field: "port", value: "65536" }), null);
   assert.equal(readAdminInput({ ...command, field: "address", value: "https://registry.example.test:443" }), null);
   assert.equal(readAdminInput({ ...command, action: "del", field: "entry", value: "extra" }), null);
   assert.ok(readAdminInput({ ...command, action: "del", field: "entry", value: "" }));
+  const limit = { operation: "hublist.limit.set", max_entries: "15", proof: "Synthetic proof" };
+  assert.equal(readAdminInput(limit)?.values.max_entries, "15");
+  assert.equal(readAdminInput({ ...limit, max_entries: "0" }), null);
+  assert.equal(readAdminInput({ ...limit, max_entries: "51" }), null);
 
   const target = "adc://registry.example.test:2501";
   const data = { editable: true, enabled: false, ping_enabled: true, register_on_startup: true,
@@ -116,6 +123,10 @@ test("hublist API validates numbered mutations and the target projection", () =>
   assert.deepEqual(parseHublistSettings({ ...data, entries }).entries, entries);
   assert.throws(() => parseHublistSettings({ ...data, entries: entries.slice(0, 4) }));
   assert.throws(() => parseHublistSettings({ ...data, entries, targets: [] }));
+  const manyTargets = Array.from({ length: 12 }, (_, i) => `https://registry${i}.example.test/${"a".repeat(180)}`);
+  const manyEntries = manyTargets.map(target => ({ address: target, port: 443, target }));
+  assert.deepEqual(parseHublistSettings({ ...data, max_entries: 12, entries: manyEntries, targets: manyTargets }).entries, manyEntries);
+  assert.throws(() => parseHublistSettings({ ...data, max_entries: 7, entries: manyEntries, targets: manyTargets }));
 });
 
 test("the explicitly configured HTTP gateway keeps its cookies scoped to the HTTP flow", async () => {

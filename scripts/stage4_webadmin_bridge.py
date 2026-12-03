@@ -41,6 +41,7 @@ LIVE_POST_ROUTES = {
     "/api/v1/stage4/hublist": "/api/v1/stage4/hublist",
     "/api/v1/stage4/hublist/status": "/api/v1/stage4/hublist/status",
     "/api/v1/stage4/hublist/entry": "/api/v1/stage4/hublist/entry",
+    "/api/v1/stage4/hublist/limit": "/api/v1/stage4/hublist/limit",
 }
 ROUTES = {("POST", "/api/v1/admin/access"),
           ("POST", "/api/v1/stage4/admin"),

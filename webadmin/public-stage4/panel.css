@@ -637,7 +637,12 @@ input[type="checkbox"] {
 .api-panel summary { cursor: pointer; font-size: .9rem; font-weight: 660; }
 .hublist-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: .65rem; }
 .hublist-registrations { display: grid; gap: .75rem; min-width: 0; }
+.hublist-registrations .api-table { max-height: 22rem; }
 .hublist-entry-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: .75rem; }
+.api-panel .hublist-limit fieldset { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; }
+@media (max-width: 650px) {
+  .api-panel .hublist-limit fieldset { grid-template-columns: minmax(0, 1fr); }
+}
 .hub-profile form { max-width: 48rem; }
 .data-list { display: grid; gap: .15rem; margin: 0; padding: 0; list-style: none; }
 .data-list > :is(li, div) {

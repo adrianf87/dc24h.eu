@@ -77,7 +77,7 @@ std::string_view on_off(bool value) noexcept { return value ? "on" : "off"; }
 
 std::size_t entry_index(std::string_view slot) {
     const auto index = number(slot, static_cast<std::uint32_t>(max_targets));
-    if (slot.size() != 1 || index == 0) { throw std::invalid_argument("Invalid hublist entry number"); }
+    if (index == 0 || slot.front() == '0') { throw std::invalid_argument("Invalid hublist entry number"); }
     return index - 1;
 }
 
@@ -214,8 +214,11 @@ void apply_setting(Settings& s, std::string_view section, std::string_view key, 
     else if (key == "ping_enabled") { s.ping_enabled = boolean(value); }
     else if (key == "register_on_startup") { s.register_on_startup = boolean(value); }
     else if (key == "registration_interval") { s.registration_interval = number(value, max_interval); }
+    else if (key == "max_entries") {
+        s.max_entries = entry_index(value) + 1;
+    }
     else if (key == "targets") {
-        if (value.size() > max_target_bytes) { throw std::invalid_argument("Hublist targets exceed size limit"); }
+        if (value.size() > max_bulk_target_bytes) { throw std::invalid_argument("Hublist targets exceed size limit"); }
         s.entries = {};
         std::size_t index = 0;
         for (auto url = next(value); !url.empty(); url = next(value)) {
@@ -227,7 +230,9 @@ void apply_setting(Settings& s, std::string_view section, std::string_view key, 
 
 bool edit_entry(Settings& s, std::string_view action, std::string_view slot,
                 std::string_view field, std::string_view value) {
-    auto& entry = s.entries[entry_index(slot)];
+    const auto index = entry_index(slot);
+    if (index >= s.max_entries) { throw std::invalid_argument("Hublist entry number exceeds the current limit"); }
+    auto& entry = s.entries[index];
     if (action != "add" && action != "del") { throw std::invalid_argument("Invalid hublist entry action"); }
     const bool adding = action == "add";
     if (field == "entry" && value.empty()) {
@@ -264,7 +269,7 @@ void set_published(Settings& s, std::string_view fields) {
 }
 
 void validate(const Settings& s) {
-    if (s.registration_interval > max_interval ||
+    if (s.max_entries == 0 || s.max_entries > max_targets || s.registration_interval > max_interval ||
         (!s.address.empty() && !parse_url(s.address, true)) || (s.registers() && s.address.empty())) {
         throw std::invalid_argument("Invalid hublist schedule or public address");
     }
@@ -278,14 +283,14 @@ void validate(const Settings& s) {
             throw std::invalid_argument("Invalid hublist public metadata");
         }
     }
-    for (const auto& entry : s.entries) {
-        if (entry) { validate_entry(*entry); }
+    for (std::size_t i = 0; i < s.entries.size(); ++i) {
+        if (!s.entries[i]) { continue; }
+        if (i >= s.max_entries) { throw EntryLimitInUse(); }
+        validate_entry(*s.entries[i]);
     }
     const auto targets = s.targets();
-    std::size_t size = 0;
     for (auto it = targets.begin(); it != targets.end(); ++it) {
-        size += it->size() + (it != targets.begin() ? 1U : 0U);
-        if (!parse_url(*it) || std::find(targets.begin(), it, *it) != it || size > max_target_bytes) {
+        if (!parse_url(*it) || std::find(targets.begin(), it, *it) != it) {
             throw std::invalid_argument("Invalid or duplicate hublist target");
         }
     }
@@ -294,12 +299,19 @@ void validate(const Settings& s) {
 std::string ini(const Settings& s) {
     const auto targets = s.targets();
     decltype(Settings::entries) ordered_entries;
-    for (std::size_t i = 0; i < targets.size(); ++i) { ordered_entries[i] = legacy_entry(targets[i]); }
-    const bool numbered = ordered_entries != s.entries;
+    std::size_t bulk_bytes = 0;
+    for (std::size_t i = 0; i < targets.size(); ++i) {
+        ordered_entries[i] = legacy_entry(targets[i]);
+        bulk_bytes += targets[i].size() + (i == 0 ? 0U : 1U);
+    }
+    const bool numbered = bulk_bytes > max_bulk_target_bytes || ordered_entries != s.entries;
     std::string result("[hublist]\nenabled = ");
     result.append(on_off(s.enabled)).append("\nping_enabled = ").append(on_off(s.ping_enabled))
           .append("\nregister_on_startup = ").append(on_off(s.register_on_startup))
           .append("\nregistration_interval = ").append(std::to_string(s.registration_interval));
+    if (s.max_entries != default_max_entries) {
+        result.append("\nmax_entries = ").append(std::to_string(s.max_entries));
+    }
     if (!numbered) {
         result.append("\ntargets =");
         for (const auto& target : targets) { result.append(" ").append(target); }

@@ -459,9 +459,9 @@ struct Server::Impl {
                             request.target == hub_profile_path || request.target == stage4_hub_profile_path)) {
             return hub_profile(request);
         }
-        if (hublist && (request.target == hublist_path || request.target == hublist_entry_path ||
+        if (hublist && (request.target == hublist_path || request.target == hublist_entry_path || request.target == hublist_limit_path ||
                         request.target == stage4_hublist_path || request.target == stage4_hublist_status_path ||
-                        request.target == stage4_hublist_entry_path)) {
+                        request.target == stage4_hublist_entry_path || request.target == stage4_hublist_limit_path)) {
             return hublist(request);
         }
         if (tls_reload.apply && request.target == "/api/v1/tls/reload") {
@@ -535,9 +535,11 @@ struct Server::Impl {
                     peer.input.starts_with("POST /api/v1/stage4/hub/profile HTTP/1.1\r\n"))) ||
                 (hublist && (peer.input.starts_with("POST /api/v1/hublist HTTP/1.1\r\n") ||
                     peer.input.starts_with("POST /api/v1/hublist/entry HTTP/1.1\r\n") ||
+                    peer.input.starts_with("POST /api/v1/hublist/limit HTTP/1.1\r\n") ||
                     peer.input.starts_with("POST /api/v1/stage4/hublist HTTP/1.1\r\n") ||
                     peer.input.starts_with("POST /api/v1/stage4/hublist/status HTTP/1.1\r\n") ||
-                    peer.input.starts_with("POST /api/v1/stage4/hublist/entry HTTP/1.1\r\n"))));
+                    peer.input.starts_with("POST /api/v1/stage4/hublist/entry HTTP/1.1\r\n") ||
+                    peer.input.starts_with("POST /api/v1/stage4/hublist/limit HTTP/1.1\r\n"))));
             struct Erase {
                 Request& request;
                 ~Erase() {

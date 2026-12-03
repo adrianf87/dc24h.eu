@@ -83,7 +83,7 @@ After saving a selection or renewing it with Certbot, restart `dc24h.eu.service`
 
 ### Hub directories
 
-Open **Settings → Hub directories** in WebAdmin. The Owner can enable the feature, set the public hub address and manage five numbered registration entries with separate address and port fields. The default interval is 21600 seconds. Set it to `0` to disable automatic registration. ADC PING replies have their own switch. [Hub commands](HUB_COMMANDS.md#numbered-hublist-entries)
+Open **Settings → Hub directories** in WebAdmin. The Owner can enable the feature, set the public hub address and manage numbered registration entries with separate address and port fields. The entry limit starts at 5 and can be set from 1 through 50. The default interval is 21600 seconds. Set it to `0` to disable automatic registration. ADC PING replies have their own switch. [Hub commands](HUB_COMMANDS.md#numbered-hublist-entries)
 
 An `adc://` or `adcs://` target negotiates ADPING and receives `HINF`. An `http://` or `https://` target receives `IINF` in a POST request. Use the provider's public registration URL. The default HTTP path is `/register`. The default ports are 1511 for ADC and ADCS, 80 for HTTP and 443 for HTTPS. ADCS and HTTPS registration verify the server certificate. WebAdmin shows the last outcome for each target. [ADC PING specification](https://adc.sourceforge.io/ADC-EXT.html#_ping_pinger_extension), [uhub HTTP registration format](https://www.uhub.org/doc/config.html)
 

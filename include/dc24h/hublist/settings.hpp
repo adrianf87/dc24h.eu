@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -18,8 +19,10 @@ inline constexpr std::array<std::string_view, 16> publish_fields{
     "minimum_share", "maximum_share", "minimum_slots", "maximum_slots", "minimum_hubs",
     "maximum_hubs", "maximum_users", "uptime",
 };
-inline constexpr std::size_t max_targets = 5;
-inline constexpr std::size_t max_target_bytes = 1024;
+inline constexpr std::size_t default_max_entries = 5;
+// Full address lists must fit the ADC frame and the gateway's JSON response limit.
+inline constexpr std::size_t max_targets = 50;
+inline constexpr std::size_t max_bulk_target_bytes = 1024;
 inline constexpr std::uint32_t max_interval = 31'536'000;
 
 struct Entry {
@@ -37,6 +40,7 @@ struct Settings {
     bool ping_enabled{true};
     bool register_on_startup{true};
     std::uint32_t registration_interval{21600};
+    std::size_t max_entries{default_max_entries};
     std::string address, website, network, owner;
     std::array<std::optional<Entry>, max_targets> entries;
     std::uint32_t published{(1U << publish_fields.size()) - 1U};
@@ -48,6 +52,11 @@ struct Settings {
     [[nodiscard]] std::vector<std::string> targets() const;
     [[nodiscard]] bool pings() const noexcept { return enabled && ping_enabled; }
     friend bool operator==(const Settings&, const Settings&) = default;
+};
+
+class EntryLimitInUse : public std::invalid_argument {
+public:
+    EntryLimitInUse() : std::invalid_argument("Remove hublist entries above the new limit first") {}
 };
 
 struct Statistics {

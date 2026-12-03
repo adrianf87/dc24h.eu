@@ -2,7 +2,7 @@
 
 ## dc24h.eu RC.1 Build 35
 
-- Add five numbered hublist registration positions editable through hub chat, the API and Stage IV WebAdmin.
+- Add numbered hublist registration positions with an adjustable limit, editable through hub chat, the API and Stage IV WebAdmin.
 - Add `!help api` and individual WebAdmin key descriptions to hub chat.
 
 ## dc24h.eu RC.1 Build 34

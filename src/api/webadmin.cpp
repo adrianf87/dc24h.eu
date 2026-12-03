@@ -67,6 +67,7 @@ std::string webadmin_values(const configuration::HubProfile& profile, const conf
         add("hublist.ping_enabled", s->ping_enabled ? "on" : "off");
         add("hublist.register_on_startup", s->register_on_startup ? "on" : "off");
         add("hublist.registration_interval", std::to_string(s->registration_interval));
+        add("hublist.max_entries", std::to_string(s->max_entries));
         add("hublist.address", s->address);
         add("hublist.website", s->website);
         add("hublist.network", s->network);
@@ -271,8 +272,8 @@ std::string hublist_reply(const admin::HubCommandJob& job, database::Connection&
     const auto action = word(input);
     if (action.empty() || (action == "list" && word(input).empty())) {
         const auto settings = hublist.get();
-        std::string reply = "Hublist registration entries";
-        for (std::size_t i = 0; i < settings->entries.size(); ++i) {
+        std::string reply = "Hublist registration entries (max_entries=" + std::to_string(settings->max_entries) + ")";
+        for (std::size_t i = 0; i < settings->max_entries; ++i) {
             const auto& entry = settings->entries[i];
             reply += "\n" + std::to_string(i + 1) + ": ";
             if (!entry) {
@@ -283,6 +284,16 @@ std::string hublist_reply(const admin::HubCommandJob& job, database::Connection&
                 " port=" + (entry->port.empty() ? "-" : std::to_string(entry->port_number()));
         }
         return reply;
+    }
+    if (action == "set") {
+        const auto key = word(input);
+        const auto limit = word(input);
+        if (key != "max_entries" || limit.empty() || !word(input).empty()) { return std::string(admin::hublist_usage); }
+        if (!hublist.editable()) { return "Hublist entries are read-only. Configure the hublist settings file for edits."; }
+        write_hub_setting(connection, job.actor.account_id.value(), [&] {
+            hublist.edit([&](auto& settings) { hublist::apply_setting(settings, "hublist", key, limit); });
+        });
+        return "Saved hublist.max_entries=" + std::string(limit);
     }
     const auto slot = word(input);
     const auto field = word(input);

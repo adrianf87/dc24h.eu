@@ -5,7 +5,7 @@ import { BAN_FILTERS, parseBanResult, parseBans } from "../src/lib/bans.ts";
 import { CERTIFICATE_TARGETS, isCertbotDirectory, parseCertificateSettings } from "../src/lib/certificates.ts";
 import { isHubName, isHubProfileField, parseHubName, parseHubProfile } from "../src/lib/hub-name.ts";
 import {
-  HUBLIST_ENTRY_COUNT, HUBLIST_INTERVAL_MAX, isHublistAddress, isHublistEntryAddress, isHublistMetadata,
+  HUBLIST_INTERVAL_MAX, isHublistAddress, isHublistEntryAddress, isHublistEntryNumber, isHublistMetadata,
   isHublistPort, isHublistPublished, isHublistTargets, isHublistWebsite, parseHublistSettings,
 } from "../src/lib/hublist.ts";
 import { parseManagement } from "../src/lib/management.ts";
@@ -53,10 +53,11 @@ const operations = {
   "hublist.settings.set": { fields: hublistSettingsFields, parse: parseHublistSettings },
   "hublist.entry": {
     fields: { action: value => value === "add" || value === "del",
-      slot: value => /^[1-9]$/.test(value) && Number(value) <= HUBLIST_ENTRY_COUNT,
+      slot: isHublistEntryNumber,
       field: value => Object.hasOwn(hublistEntryValue, value), value: value => value.length <= 256, proof },
     parse: parseHublistSettings,
   },
+  "hublist.limit.set": { fields: { max_entries: isHublistEntryNumber, proof }, parse: parseHublistSettings },
   "certificates.status": { fields: {}, parse: parseCertificateSettings },
   "certificates.set": { fields: { target: value => (CERTIFICATE_TARGETS as readonly string[]).includes(value),
     mode: value => value === "custom" || value === "letsencrypt",

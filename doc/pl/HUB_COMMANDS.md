@@ -25,17 +25,22 @@ Cel `+ban` i `+tempban` może być nickiem, `account:<id>`, `cid:<CID>` lub `ip:
 
 ## Numerowane pozycje rejestracji
 
-Owner może użyć `!hublist` lub `!hublist list`, żeby zobaczyć pozycje od 1 do 5. Dodaj pozycję po numerze albo podaj `address` lub `port`, żeby ustawić jedno pole. Usuń całą pozycję po numerze albo podaj pole i jego zapisaną wartość, żeby wyczyścić tylko to pole.
+Owner może użyć `!hublist` lub `!hublist list`, żeby zobaczyć pozycje do ustawionego limitu. Limit zmienia się przez `!hublist set max_entries <liczba>` lub w **Ustawienia → Katalogi hubów**. Domyślna wartość to 5, a zakres to od 1 do 50. Przed obniżeniem limitu usuń zajęte pozycje o wyższych numerach.
+
+Dodaj pozycję po numerze albo podaj `address` lub `port`, żeby ustawić jedno pole. Usuń całą pozycję po numerze albo podaj pole i jego zapisaną wartość, żeby wyczyścić tylko to pole.
 
 ```text
+!hublist set max_entries 12
 !hublist add 1
 !hublist add 1 address hublist.dc24h.eu
 !hublist add 1 port 2501
 !hublist del 1 address hublist.dc24h.eu
 !hublist del 1 port 2501
 !hublist del 1
+!hublist set max_entries 7
 !help hublist.network=
 !help api hublist.website=
+!help api hublist.max_entries=
 ```
 
 Hub korzysta z pozycji, gdy ma ona adres i port, a rejestracja jest włączona. Sama nazwa hosta oznacza ADC. Jeśli katalog wymaga innego protokołu, podaj w adresie `adcs://`, `http://` albo `https://`, a port ustaw osobno. Po usunięciu pozycji pozostałe wpisy zachowują swoje numery.

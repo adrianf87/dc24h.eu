@@ -18,6 +18,7 @@ enabled = off
 ping_enabled = on
 register_on_startup = on
 registration_interval = 21600
+max_entries = 5
 # Legacy list of complete URLs. For fixed numbers, replace this key with
 # a [hublist.entries] section and lines such as 1 = registry.example.org 2501.
 targets =

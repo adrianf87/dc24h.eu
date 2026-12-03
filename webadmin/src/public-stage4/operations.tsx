@@ -22,7 +22,7 @@ import { CERTIFICATE_TARGETS, isCertbotDirectory } from "../lib/certificates.ts"
 import type { CertificateMode, CertificateSelection, CertificateTarget } from "../lib/certificates.ts";
 import { isHubName, isHubProfileField, MAX_HUB_NAME_BYTES, MAX_HUB_PROFILE_FIELD_BYTES } from "../lib/hub-name.ts";
 import {
-  HUBLIST_FIELDS, HUBLIST_INTERVAL_MAX, isHublistEntryAddress, isHublistPort, isHublistTargets,
+  HUBLIST_FIELDS, HUBLIST_INTERVAL_MAX, MAX_HUBLIST_ENTRY_COUNT, isHublistEntryAddress, isHublistPort, isHublistTargets,
 } from "../lib/hublist.ts";
 import type { HublistField, HublistSettings } from "../lib/hublist.ts";
 import { pl } from "../languages/pl/index.ts";
@@ -82,6 +82,8 @@ function errorMessage(error: unknown, writes: boolean) {
       return local("The host TLS renewal service is unavailable.", "Usługa odnawiania certyfikatów na serwerze jest niedostępna.");
     if (error.code === "certificates_unavailable")
       return local("Certificate settings are unavailable.", "Ustawienia certyfikatów są niedostępne.");
+    if (error.code === "hublist_limit_in_use")
+      return local("Remove entries above the new limit first.", "Najpierw usuń pozycje o numerach powyżej nowego limitu.");
     if (error.code === "invalid_certificate")
       return local("Select a valid certificate and matching key for this domain.",
         "Wybierz ważny certyfikat dla tej domeny i pasujący klucz.");
@@ -810,13 +812,39 @@ const hublistEntryActions = {
 } as const;
 type HublistEntryAction = keyof typeof hublistEntryActions;
 
+function HublistLimitForm({ limit, busy, save }: {
+  limit: number;
+  busy: boolean;
+  save: (input: PublicAdminInput<"hublist.limit.set">) => void;
+}) {
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const input = form.elements.namedItem("max_entries") as HTMLInputElement;
+    const proof = form.elements.namedItem("proof") as HTMLInputElement;
+    save({ max_entries: String(input.valueAsNumber), proof: proof.value });
+    proof.value = "";
+  }
+  return <form className="hublist-limit" aria-label={local("Entry limit", "Limit pozycji")} onSubmit={submit}>
+    <fieldset disabled={busy}>
+      <label>{local("Maximum entries", "Maksymalna liczba pozycji")}
+        <input key={limit} name="max_entries" type="number" min={1} max={MAX_HUBLIST_ENTRY_COUNT}
+          step={1} required defaultValue={limit}/>
+      </label>
+      <Proof/>
+      <button type="submit">{local("Save entry limit", "Zapisz limit pozycji")}</button>
+    </fieldset>
+  </form>;
+}
+
 function HublistEntries({ entries, registration, busy, save }: {
   entries: NonNullable<HublistSettings["entries"]>;
   registration: HublistSettings["registration"];
   busy: boolean;
   save?: (input: PublicAdminInput<"hublist.entry">) => void;
 }) {
-  const [slot, setSlot] = useState(1);
+  const [selectedSlot, setSlot] = useState(1);
+  const slot = Math.min(selectedSlot, entries.length);
   const [choice, setChoice] = useState<HublistEntryAction>("create");
   const entry = entries[slot - 1];
   const choices: HublistEntryAction[] = entry ? ["address", "port"] : ["create", "address", "port"];
@@ -973,6 +1001,8 @@ function HublistPanel({ csrf, owner }: { csrf: string; owner: boolean }) {
       request("hublist.set", { ...data, targets }, signal), setSettings, true);
   const saveEntry = (input: PublicAdminInput<"hublist.entry">) =>
     void work.run(signal => request("hublist.entry", input, signal), setSettings, true);
+  const saveLimit = (input: PublicAdminInput<"hublist.limit.set">) =>
+    void work.run(signal => request("hublist.limit.set", input, signal), setSettings, true);
   return <section className="surface operation-card">
     <div className="api-heading">
       <h2>{local("Hub directories", "Katalogi hubów")}</h2>
@@ -990,16 +1020,21 @@ function HublistPanel({ csrf, owner }: { csrf: string; owner: boolean }) {
           ? local("Enabled", "Włączona") : local("Disabled", "Wyłączona")}</dd>
         <dt>{local("Last registration attempt", "Ostatnia próba rejestracji")}</dt>
         <dd>{settings.registration ? new Date(settings.registration.attempted_at * 1000).toLocaleString(locale) : "—"}</dd>
+        {settings.max_entries !== undefined && (!owner || !settings.editable) && <>
+          <dt>{local("Maximum entries", "Maksymalna liczba pozycji")}</dt><dd>{settings.max_entries}</dd>
+        </>}
         {!settings.entries && settings.targets.map(target => {
           const attempt = settings.registration?.attempts.find(item => item.target === target);
           return <Fragment key={target}><dt><code>{target}</code></dt>
             <dd>{attempt ? hublistOutcomes[attempt.outcome] : "—"}</dd></Fragment>;
         })}
       </dl>
+      {settings.max_entries !== undefined && owner && settings.editable &&
+        <HublistLimitForm limit={settings.max_entries} busy={work.busy} save={saveLimit}/>}
       {settings.entries && <HublistEntries entries={settings.entries} registration={settings.registration}
         busy={work.busy} save={owner && settings.editable ? saveEntry : undefined}/>}
       {owner && settings.editable && <HublistForm settings={settings} busy={work.busy} save={save}
-        key={JSON.stringify({ ...settings, registration: undefined, entries: undefined,
+        key={JSON.stringify({ ...settings, registration: undefined, entries: undefined, max_entries: undefined,
           targets: settings.entries ? undefined : settings.targets })}/>}
       {(!owner || !settings.editable) && <details>
         <summary>{t.configuration}</summary>

@@ -83,7 +83,7 @@ constexpr HubCommandInfo hub_commands[]{
     {HubCommand::hubinfo, "!hubinfo", "!hubinfo", "Show the hub profile, software, uptime and user totals."},
     {HubCommand::sysinfo, "!sysinfo", "!sysinfo", "Show the operating system, CPU count, memory and uptime."},
     {HubCommand::webadmin, "!webadmin", "!webadmin [get config | get <key> | set <key> [value]]", "List or edit WebAdmin settings."},
-    {HubCommand::hublist, "!hublist", admin::hublist_usage, "List or edit five numbered directory registration entries."},
+    {HubCommand::hublist, "!hublist", admin::hublist_usage, "List or edit numbered directory registration entries and their limit."},
     {HubCommand::reload, "!reload", "!reload", "Reload the hub profile, hublist, welcome, MOTD, chat policy and idle timeout."},
     {HubCommand::restart, "!restart", "!restart", "Restart the hub with the saved configuration and disconnect all hub sessions."},
     {HubCommand::kick, "+kick", "+kick <nickname> [reason]", "Disconnect a user."},
@@ -147,7 +147,8 @@ constexpr WebAdminHelp webadmin_help[]{
     {"hublist.owner", "Public owner name included in directory information."},
     {"hublist.targets", "Complete directory URLs. A bulk write assigns them to positions in order."},
     {"hublist.published", "Optional fields the hub can include in directory information."},
-    {"hublist.entries", "Five numbered directory destinations. Edit them with !hublist or WebAdmin."},
+    {"hublist.max_entries", "Maximum numbered registration entries. Change it with !hublist set max_entries <limit> or WebAdmin."},
+    {"hublist.entries", "Numbered directory destinations. Edit them with !hublist or WebAdmin."},
     {"hublist.entries.address", "Directory host or a supported URL without a port. A bare host uses ADC."},
     {"hublist.entries.port", "The directory destination port from 1 to 65535."},
     {"certificates.hub", "Certificate source for the hub's ADCS listener."},
@@ -195,7 +196,8 @@ std::string hub_help(std::string_view name, accounts::Role role, const LoginLimi
                 "\nUse !help api to read descriptions of the settings.";
         } else if (entry.command == HubCommand::hublist) {
             reply += "\nEach entry keeps its number. Add an address and port before registration. "
-                "Delete a field by giving its saved value, or delete the entire entry by number.";
+                "Delete a field by giving its saved value, or delete the entire entry by number. "
+                "Use !hublist set max_entries <limit> to change how many positions are available.";
         }
         return reply;
     }
@@ -1274,7 +1276,7 @@ void LoginHub::route_hub_command(Id id, const Message& message, HubCommand comma
         const auto name = take_word(input);
         const bool has_arguments = input.find_first_not_of(' ') != std::string_view::npos;
         if (message.parameters.size() != 1 || input.find('\n') != std::string_view::npos ||
-            ((command == HubCommand::webadmin || command == HubCommand::hublist) && input.size() > hublist::max_target_bytes + 64) ||
+            ((command == HubCommand::webadmin || command == HubCommand::hublist) && input.size() > hublist::max_bulk_target_bytes + 64) ||
             (command != HubCommand::help && command != HubCommand::webadmin && command != HubCommand::hublist && has_arguments)) {
             notify("100", command == HubCommand::webadmin ? admin::webadmin_usage : "Use !help " + std::string(name));
             return;

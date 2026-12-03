@@ -85,7 +85,7 @@ Po zapisaniu wyboru lub odnowieniu go przez Certbota zrestartuj `dc24h.eu.servic
 
 ### Katalogi hubów
 
-W WebAdminie otwórz **Ustawienia → Katalogi hubów**. Owner może włączyć obsługę katalogów, podać publiczny adres huba i zarządzać pięcioma numerowanymi pozycjami rejestracji. Każda pozycja ma osobne pola adresu i portu. Domyślny interwał wynosi 21600 sekund. Wartość `0` wyłącza automatyczną rejestrację. Odpowiedzi ADC PING mają osobny przełącznik. [Polecenia huba](HUB_COMMANDS.md#numerowane-pozycje-rejestracji)
+W WebAdminie otwórz **Ustawienia → Katalogi hubów**. Owner może włączyć obsługę katalogów, podać publiczny adres huba i zarządzać numerowanymi pozycjami rejestracji. Każda pozycja ma osobne pola adresu i portu. Domyślny limit to 5 pozycji i można ustawić go od 1 do 50. Domyślny interwał wynosi 21600 sekund. Wartość `0` wyłącza automatyczną rejestrację. Odpowiedzi ADC PING mają osobny przełącznik. [Polecenia huba](HUB_COMMANDS.md#numerowane-pozycje-rejestracji)
 
 Zgłoszenia pod adresy `adc://` i `adcs://` uzgadniają ADPING i wysyłają `HINF`. Dla `http://` i `https://` hub wysyła `IINF` w żądaniu POST. Użyj publicznego adresu rejestracji dostawcy. Jeśli pominięto ścieżkę HTTP, domyślna to `/register`. Domyślne porty to 1511 dla ADC i ADCS, 80 dla HTTP i 443 dla HTTPS. Połączenia ADCS i HTTPS weryfikują certyfikat serwera. WebAdmin pokazuje wynik ostatniej próby dla każdego adresu. [Specyfikacja ADC PING](https://adc.sourceforge.io/ADC-EXT.html#_ping_pinger_extension), [Format rejestracji HTTP w dokumentacji uhub](https://www.uhub.org/doc/config.html)
 

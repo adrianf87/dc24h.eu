@@ -25,17 +25,22 @@ Targets for `+ban` and `+tempban` can be a nickname, `account:<id>`, `cid:<CID>`
 
 ## Numbered hublist entries
 
-The Owner can use `!hublist` or `!hublist list` to see registration positions 1–5. Add a position by number, or supply `address` or `port` to set that field. Delete an entire position by number, or supply a field and its saved value to clear only that field.
+The Owner can use `!hublist` or `!hublist list` to see positions up to the configured limit. Change the limit with `!hublist set max_entries <limit>` or in **Settings → Hub directories**. It starts at 5 and accepts values from 1 through 50. Remove any occupied positions above the proposed limit before lowering it.
+
+Add a position by number, or supply `address` or `port` to set that field. Delete an entire position by number, or supply a field and its saved value to clear only that field.
 
 ```text
+!hublist set max_entries 12
 !hublist add 1
 !hublist add 1 address hublist.dc24h.eu
 !hublist add 1 port 2501
 !hublist del 1 address hublist.dc24h.eu
 !hublist del 1 port 2501
 !hublist del 1
+!hublist set max_entries 7
 !help hublist.network=
 !help api hublist.website=
+!help api hublist.max_entries=
 ```
 
 An entry becomes a registration destination when it has an address and port and registration is enabled. A bare host uses ADC. To select a different protocol, use `adcs://`, `http://` or `https://` in the address and supply the port separately. Deleting a position leaves the other positions at their existing numbers.

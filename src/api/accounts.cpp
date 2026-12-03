@@ -937,11 +937,13 @@ AccountHandler hublist_handler(std::shared_ptr<configuration::Hublist> config,
                 ",\"enabled\":" + boolean(s->enabled) + ",\"ping_enabled\":" + boolean(s->ping_enabled) +
                 ",\"register_on_startup\":" + boolean(s->register_on_startup) +
                 ",\"registration_interval\":" + std::to_string(s->registration_interval) +
+                ",\"max_entries\":" + std::to_string(s->max_entries) +
                 ",\"address\":" + json_string(s->address) + ",\"website\":" + json_string(s->website) +
                 ",\"network\":" + json_string(s->network) + ",\"owner\":" + json_string(s->owner) + ",\"targets\":[";
             for (const auto& target : s->targets()) { append_array(json, target); }
             json += "],\"entries\":[";
-            for (const auto& entry : s->entries) {
+            for (std::size_t i = 0; i < s->max_entries; ++i) {
+                const auto& entry = s->entries[i];
                 if (!json.ends_with('[')) { json += ','; }
                 if (!entry) {
                     json += "null";
@@ -968,8 +970,10 @@ AccountHandler hublist_handler(std::shared_ptr<configuration::Hublist> config,
             return response(200, json + '}');
         };
         try {
-            const bool local = request.target == hublist_path || request.target == hublist_entry_path;
+            const bool local = request.target == hublist_path || request.target == hublist_entry_path ||
+                request.target == hublist_limit_path;
             const bool entry = request.target == hublist_entry_path || request.target == stage4_hublist_entry_path;
+            const bool limit = request.target == hublist_limit_path || request.target == stage4_hublist_limit_path;
             if (request.target == hublist_path && request.method == "GET") { return result(); }
             if (request.method != "POST") { throw HttpError{405,"method_not_allowed"}; }
             if (!local && !options.enabled) { throw HttpError{404,"not_found"}; }
@@ -985,6 +989,9 @@ AccountHandler hublist_handler(std::shared_ptr<configuration::Hublist> config,
             if (entry) {
                 if (local) { fields.exact({"action","slot","field","value"}); }
                 else { fields.exact({"action","slot","field","value","session_digest","proof"}); }
+            } else if (limit) {
+                if (local) { fields.exact({"max_entries"}); }
+                else { fields.exact({"max_entries","session_digest","proof"}); }
             } else if (local) {
                 fields.exact({"enabled","ping_enabled","register_on_startup","registration_interval","targets",
                     "address","website","network","owner","published"});
@@ -1001,6 +1008,10 @@ AccountHandler hublist_handler(std::shared_ptr<configuration::Hublist> config,
                                              fields.get("field"), fields.get("value"))) {
                         throw HttpError{409,"stale"};
                     }
+                    return;
+                }
+                if (limit) {
+                    hublist::apply_setting(proposed, "hublist", "max_entries", fields.get("max_entries"));
                     return;
                 }
                 for (const auto* key : {"enabled","ping_enabled","register_on_startup","registration_interval"}) {
@@ -1037,6 +1048,7 @@ AccountHandler hublist_handler(std::shared_ptr<configuration::Hublist> config,
             catch (...) { throw configuration::WriteOutcomeUnknown(); }
             return result();
         } catch (const HttpError& error) { return response(error.status, "{\"error\":" + json_string(error.key) + "}"); }
+          catch (const hublist::EntryLimitInUse&) { return response(409, "{\"error\":\"hublist_limit_in_use\"}"); }
           catch (const std::invalid_argument&) { return response(400, "{\"error\":\"invalid_input\"}"); }
           catch (const configuration::StaleReview&) { return response(409, "{\"error\":\"stale\"}"); }
           catch (const configuration::WriteOutcomeUnknown&) { return response(503, "{\"error\":\"outcome_unknown\"}"); }

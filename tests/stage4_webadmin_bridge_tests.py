@@ -172,11 +172,13 @@ class BridgeTests(unittest.TestCase):
                         self.assertEqual(Upstream.seen[-1][0:2], ("GET", "/api/v1/" + probe))
                         self.assertEqual(Upstream.seen[-1][2]["Authorization"], "Bearer " + "e" * 64)
                     form = {"Content-Type": "application/x-www-form-urlencoded"}
-                    entry_path = "/api/v1/stage4/hublist/entry"
-                    self.assertEqual(self.call("POST", entry_path, form, b"action=add&slot=5&field=entry&value=")[0], 200)
-                    self.assertEqual(Upstream.seen[-1][0:2], ("POST", entry_path))
-                    self.assertEqual(Upstream.seen[-1][2]["Authorization"], "Bearer " + "e" * 64)
-                    self.assertEqual(self.call("GET", entry_path)[0], 404)
+                    for endpoint, body in (("entry", b"action=add&slot=12&field=entry&value="),
+                                           ("limit", b"max_entries=12")):
+                        path = "/api/v1/stage4/hublist/" + endpoint
+                        self.assertEqual(self.call("POST", path, form, body)[0], 200)
+                        self.assertEqual(Upstream.seen[-1][0:2], ("POST", path))
+                        self.assertEqual(Upstream.seen[-1][2]["Authorization"], "Bearer " + "e" * 64)
+                        self.assertEqual(self.call("GET", path)[0], 404)
                     self.assertEqual(self.call("POST", "/api/v1/stage4/hub/status")[0], 404)
                     self.assertEqual(self.call("GET", "/api/v1/stage4/hub/restart")[0], 404)
                     live_token.chmod(0o644)
