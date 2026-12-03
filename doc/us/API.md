@@ -206,6 +206,8 @@ All routes require authentication. JSON keys/protocol errors remain EN/US regard
 | `POST /api/v1/hub/profile` | 200 with the saved profile when `[hub] profile_file` is configured |
 | `GET /api/v1/hub/share-limits` | 200 with global and per-role share limits |
 | `POST /api/v1/hub/share-limits` | 200 with the saved limits when `[hub] profile_file` is configured |
+| `GET /api/v1/hub/user-limits` | 200 with global and per-role user count limits |
+| `POST /api/v1/hub/user-limits` | 200 with the saved limits when `[hub] profile_file` is configured |
 | `GET /api/v1/hublist` | 200 with directory settings and the latest registration results |
 | `POST /api/v1/hublist` | 200 with saved settings when `[hublist] settings_file` is configured |
 | `POST /api/v1/hublist/entry` | 200 with hublist settings after editing one numbered entry |
@@ -228,6 +230,8 @@ The Stage IV WebAdmin uses `POST /stage4/v1/admin` with operation `hub.profile.s
 Both profile APIs accept `bot_nickname` and `bot_description` together with the hub fields. These settings are stored in `[hub] profile_file` and appear in the `server` object of the status response.
 
 The share limits endpoint accepts form fields `scope`, `min_share` and `max_share`. Use `global` or a role key as the scope. It returns byte counts as decimal strings in `limits` and the edit capability in `editable`. The status response includes the same bounds under `server.share_limits`. The panel sends `hub.share.set` to `POST /stage4/v1/admin` with byte counts, `proof` and a CSRF token. Writes require `configuration.manage`. HTTP 400 `invalid_share_limits` indicates an invalid value or conflicting bounds.
+
+The user limits endpoint accepts form fields `scope` and `max_users`. Use `global` or a role key as the scope. It returns integer counts in `limits` and the edit capability in `editable`. The status response includes the same values under `server.user_limits`. The panel sends `hub.users.set` with `max_users` as a decimal string, the current password in `proof` and a CSRF token. Writes require `configuration.manage`.
 
 Operation `certificates.status` returns the domain, source and directory for the `hub` and `webadmin` listeners. The Owner can save a certificate source with `certificates.set`, `target`, `mode`, `directory` and current-password `proof`. Use mode `letsencrypt` with a Certbot directory or `custom` with an empty `directory` to use the listener's staged files. Changes take effect after the relevant service restart or reload.
 

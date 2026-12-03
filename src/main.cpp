@@ -16,6 +16,7 @@
 #include "dc24h/security/moderation.hpp"
 #include "dc24h/hublist/registration.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -190,11 +191,14 @@ int main(int argc, char* argv[]) {
         try {
             logger.info(std::string("Starting dc24h.eu ") + std::string(dc24h::release_name) +
                         " (" + std::string(dc24h::version) + ")");
+            const auto hub_profile = std::make_shared<dc24h::configuration::HubProfile>(settings);
+            const auto session_capacity = settings.network.users.bounded_by(settings.network.max_connections).max_sessions;
+            const auto user_capacity = std::min(session_capacity, hub_profile->get()->user_capacity->global.value());
             logger.info("Startup settings: adc_listeners=" + std::to_string(settings.network.listeners.size()) +
                     " adcs_listeners=" + std::to_string(settings.network.tls_listeners.size()) +
                     " max_connections=" + std::to_string(settings.network.max_connections) +
-                    " max_sessions=" + std::to_string(settings.network.users.bounded_by(settings.network.max_connections).max_sessions) +
-                    " max_users=" + std::to_string(settings.network.users.bounded_by(settings.network.max_connections).max_users) +
+                    " max_sessions=" + std::to_string(session_capacity) +
+                    " max_users=" + std::to_string(user_capacity) +
                     " idle_timeout_seconds=" + std::to_string(settings.network.idle_timeout.count()) +
                     " connection_logging=" + (settings.logging.connections ? "on" : "off") +
                     " max_per_ip=" + std::to_string(settings.network.security.max_connections_per_ip) +
@@ -236,7 +240,6 @@ int main(int argc, char* argv[]) {
                 tls_reload.private_key = settings.network.tls_private_key;
             }
             const auto moderation_roles=settings.network.roles;
-            const auto hub_profile = std::make_shared<dc24h::configuration::HubProfile>(settings);
             const auto hublist = std::make_shared<dc24h::configuration::Hublist>(settings);
             settings.network.current_hub_profile = [hub_profile] { return hub_profile->get(); };
             settings.network.current_hublist = [hublist] { return hublist->get(); };
@@ -331,7 +334,7 @@ int main(int argc, char* argv[]) {
                         stats.reactor_samples, stats.reactor_last_ms, stats.reactor_max_ms,
                         network.listeners_ready(),stats.ban_refresh,profile->name,hub_profile->editable(),
                         profile->description,profile->topic,hub_profile->profile_editable(),
-                        profile->bot_nickname,profile->bot_description,profile->share_limits};
+                        profile->bot_nickname,profile->bot_description,profile->share_limits,profile->user_capacity};
                 }, [&] { signal_error.store(true); server.request_stop(); },
                 database && stage4_private_auth
                     ? dc24h::api::public_account_access_handler(settings.database)
@@ -481,6 +484,8 @@ int main(int argc, char* argv[]) {
                                 // Keep the live settings if a later restart needs to fall back.
                                 current.hub_profile = std::move(candidate.hub_profile);
                                 current.hublist = std::move(candidate.hublist);
+                                current.network.users.max_users = candidate.network.users.max_users;
+                                current.network.users.max_users_by_rank = candidate.network.users.max_users_by_rank;
                                 current.network.idle_timeout = candidate.network.idle_timeout;
                                 current.network.chat.policy = candidate.network.chat.policy;
                                 current.network.chat.welcome_enabled = candidate.network.chat.welcome_enabled;

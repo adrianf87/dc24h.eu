@@ -466,6 +466,43 @@ test("WebAdmin saves global and per-role share limits", async ({ page }) => {
   expect(writes).toEqual(["global", "administrator"]);
 });
 
+test("WebAdmin saves user count limits for a role", async ({ page }) => {
+  const csrf = "a".repeat(64);
+  const limits = { global: 100, guest: 10, registered: 0, vip: 0, moderator: 0, operator: 0, administrator: 0, owner: 0 };
+  const server = { ...snapshot.server, hub_name: "Polska", hub_description: "Direct Connect", hub_topic: "",
+    hub_name_editable: true, hub_profile_editable: true, user_limits: limits };
+  await page.route("**/stage4/v1/**", async route => {
+    const request = route.request();
+    const endpoint = new URL(request.url()).pathname;
+    if (endpoint.endsWith("/session"))
+      return route.fulfill({ json: { schema: 1, authenticated: true, role: "owner", csrf } });
+    if (endpoint.endsWith("/hub/status"))
+      return route.fulfill({ json: { schema: 1, data: { ...snapshot, server } } });
+    if (endpoint.endsWith("/admin") && request.postDataJSON().operation === "hub.users.set") {
+      expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
+      expect(request.postDataJSON()).toEqual({ operation: "hub.users.set", scope: "guest", max_users: "20", proof: "Synthetic proof" });
+      return route.fulfill({ json: { schema: 1, data: { limits: { ...limits, guest: 20 }, editable: true } } });
+    }
+    return route.fulfill({ status: 404, json: { error: "not_found" } });
+  });
+  await page.goto("/public-stage4/index.html");
+  await page.getByRole("link", { name: "Profil huba", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Limity liczby użytkowników" });
+  const scope = panel.getByLabel("Zakres");
+  const maximum = panel.getByLabel("Maksymalna liczba użytkowników");
+  await expect(maximum).toHaveValue("100");
+  await scope.selectOption("guest");
+  await expect(maximum).toHaveValue("10");
+  await maximum.fill("20");
+  await panel.getByLabel("Twoje aktualne hasło").fill("Synthetic proof");
+  await panel.getByRole("button", { name: "Zapisz limity użytkowników" }).click();
+  await expect(panel.getByRole("status")).toHaveText("Zapisano zmianę.");
+  await scope.selectOption("global");
+  await expect(maximum).toHaveValue("100");
+  await scope.selectOption("guest");
+  await expect(maximum).toHaveValue("20");
+});
+
 test("certificate settings save the selected Certbot directory for WebAdmin only", async ({ page }) => {
   const csrf = "a".repeat(64);
   const custom = (target: string, domain: string) => ({

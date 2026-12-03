@@ -10,7 +10,7 @@ import {
 } from "../src/lib/hublist.ts";
 import { parseManagement } from "../src/lib/management.ts";
 import { ACCOUNT_ROLES } from "../src/lib/roles.ts";
-import { isShareBytes, isShareScope, parseShareLimitsResult } from "../src/lib/share-limits.ts";
+import { isLimitScope, isShareBytes, isUserLimitCount, parseShareLimitsResult, parseUserLimitsResult } from "../src/lib/user-limits.ts";
 
 type Validator = (value: string) => boolean;
 const decimal: Validator = value => /^(0|[1-9][0-9]{0,18})$/.test(value) && BigInt(value) <= 9223372036854775807n;
@@ -50,8 +50,9 @@ const operations = {
   "hub.name.set": { fields: { name: isHubName, proof }, parse: parseHubName },
   "hub.profile.set": { fields: { name: isHubName, description: isHubProfileField, topic: isHubProfileField, proof },
     parse: parseHubProfile },
-  "hub.share.set": { fields: { scope: isShareScope, min_share: isShareBytes, max_share: isShareBytes, proof },
+  "hub.share.set": { fields: { scope: isLimitScope, min_share: isShareBytes, max_share: isShareBytes, proof },
     parse: parseShareLimitsResult },
+  "hub.users.set": { fields: { scope: isLimitScope, max_users: isUserLimitCount, proof }, parse: parseUserLimitsResult },
   "hublist.status": { fields: {}, parse: parseHublistSettings },
   "hublist.set": { fields: { ...hublistSettingsFields, targets: isHublistTargets }, parse: parseHublistSettings },
   "hublist.settings.set": { fields: hublistSettingsFields, parse: parseHublistSettings },
@@ -106,6 +107,7 @@ export function readAdminInput(input: Record<string, unknown>) {
   if (Object.keys(values).length !== entries.length || !entries.every(([field, valid]) =>
     Object.hasOwn(values, field) && typeof values[field] === "string" && valid(values[field]))) return null;
   const validated = values as Record<string, string>;
+  if (name === "hub.users.set" && validated.scope === "global" && Number(validated.max_users) === 0) return null;
   if (name === "hublist.entry" && !hublistEntryValue[validated.field as keyof typeof hublistEntryValue](validated.value)) return null;
   return { operation: name, values: validated, parse };
 }

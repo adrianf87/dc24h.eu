@@ -40,6 +40,18 @@ The Owner can edit `bot.nickname` and `bot.description` with `!webadmin set` or 
 
 The hub checks the advertised share on login and on share updates. The limits are also editable in **WebAdmin → Settings → Hub profile → Share limits**. [Web API](API.md)
 
+## User count limits
+
+`users.max_users` sets the shared hub ceiling from 1 to 65535. Keys `users.max_users_0` through `users.max_users_6` apply to Guest, Registered, VIP, Moderator, Operator, Administrator and Owner in that order. Zero disables a role's additional cap. The global user, session and connection limits apply to all roles.
+
+```text
+!webadmin set users.max_users 100
+!webadmin set users.max_users_0 25
+!webadmin set users.max_users_5 10
+```
+
+Changes apply to subsequent logins. Read the values with `!webadmin get config` or edit them in **WebAdmin → Settings → Hub profile → User count limits**. [Web API](API.md)
+
 ## Numbered hublist entries
 
 The Owner can use `!hublist` or `!hublist list` to see positions up to the configured limit. Change the limit with `!hublist set max_entries <limit>` or in **Settings → Hub directories**. It starts at 5 and accepts values from 1 through 50. Remove any occupied positions above the proposed limit before lowering it.
@@ -68,9 +80,9 @@ The `hublist.targets` key lists complete registration URLs. A bulk write to that
 
 ## Reload and restart
 
-`!reload` reads the hub profile, hublist settings, welcome and MOTD, chat policy (`max_text_bytes`, `public_enabled`, `private_enabled`, `actions_enabled`) and `network.idle_timeout`. New logins see the updated welcome and MOTD. The hub validates the files before applying changes and retains active settings if validation fails.
+`!reload` reads the hub profile, share and user count limits, hublist settings, welcome and MOTD, chat policy (`max_text_bytes`, `public_enabled`, `private_enabled`, `actions_enabled`) and `network.idle_timeout`. New logins see the updated welcome and MOTD. The hub validates the files before applying changes and retains active settings if validation fails.
 
-`!restart` also applies startup settings such as listen ports, user limits and profile and hublist file paths. The hub checks the saved configuration before disconnecting users. If the new instance fails to start, the hub attempts to resume with the previous settings. WebAdmin and the account service keep running. The restart has a `hub.restart` audit entry.
+`!restart` also applies startup settings such as listen ports, session limits and profile and hublist file paths. The hub checks the saved configuration before disconnecting users. If the new instance fails to start, the hub attempts to resume with the previous settings. WebAdmin and the account service keep running. The restart has a `hub.restart` audit entry.
 
 Applying the ADCS certificate source selected in WebAdmin requires restarting `dc24h.eu.service`, which reads the files managed by systemd.
 

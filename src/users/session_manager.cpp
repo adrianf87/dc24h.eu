@@ -27,7 +27,16 @@ std::size_t& phase_count(SessionCounts& counts, Phase phase) noexcept {
 } // namespace
 SessionManager::SessionManager(std::size_t capacity) : SessionManager(Limits{capacity,capacity}) {}
 SessionManager::SessionManager(Limits limits) : limits_(limits.bounded_by(limits.max_sessions)),
-    users_(limits_.max_users), nicknames_(limits_.max_users) {}
+    users_(limits_.max_sessions), nicknames_(limits_.max_sessions) {}
+
+void SessionManager::set_user_capacity(const UserCapacity& capacity) {
+    if (!capacity.valid()) { throw std::invalid_argument("Invalid user limits"); }
+    limits_.max_users = std::min(capacity.global.value(), limits_.max_sessions);
+    for (std::size_t rank = 0; rank < capacity.by_rank.size(); ++rank) {
+        limits_.max_users_by_rank[rank] = capacity.by_rank[rank].value();
+    }
+}
+
 Registration SessionManager::add(SessionId id, Transport transport, TimePoint accepted) {
     if (id.value() <= greatest_id_) { return RegistryError::stale_id; }
     if (size() >= capacity()) { return RegistryError::capacity_reached; }

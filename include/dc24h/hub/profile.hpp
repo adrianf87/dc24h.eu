@@ -20,6 +20,7 @@ struct Profile {
     std::string bot_nickname{text::default_hub_name};
     std::string bot_description{default_bot_description};
     users::ShareLimits share_limits{};
+    std::optional<users::UserCapacity> user_capacity{};
 
     [[nodiscard]] bool operator==(const Profile&) const = default;
 };
@@ -31,6 +32,6 @@ inline bool valid_profile(const Profile& profile) {
         !profile.bot_nickname.empty() && profile.bot_nickname.size() <= users::max_nickname_bytes &&
         text::valid_public_text(profile.bot_nickname, true) &&
         profile.bot_description.size() <= max_field_bytes && text::valid_public_text(profile.bot_description) &&
-        profile.share_limits.valid();
+        profile.share_limits.valid() && (!profile.user_capacity || profile.user_capacity->valid());
 }
 }

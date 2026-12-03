@@ -23,6 +23,31 @@ struct Limits {
 };
 void validate(const Limits& limits);
 
+struct UserCapacityLimit {
+    std::size_t configured{};
+    std::optional<std::size_t> saved;
+    [[nodiscard]] std::size_t value() const noexcept { return saved.value_or(configured); }
+    friend bool operator==(const UserCapacityLimit&, const UserCapacityLimit&) = default;
+};
+
+struct UserCapacity {
+    explicit UserCapacity(const Limits& limits) noexcept;
+    UserCapacityLimit global;
+    std::array<UserCapacityLimit, accounts::role_catalog.size()> by_rank{};
+    [[nodiscard]] bool valid() const noexcept;
+    friend bool operator==(const UserCapacity&, const UserCapacity&) = default;
+};
+
+struct UserCapacityKey {
+    std::optional<std::size_t> rank;
+    [[nodiscard]] std::string name() const;
+    [[nodiscard]] const UserCapacityLimit& limit(const UserCapacity& capacity) const noexcept;
+    void set(UserCapacity& capacity, std::size_t value) const noexcept;
+    [[nodiscard]] std::size_t parse(std::string_view value) const;
+};
+[[nodiscard]] std::optional<UserCapacityKey> user_capacity_key(std::string_view name) noexcept;
+[[nodiscard]] std::array<UserCapacityKey, 1 + accounts::role_catalog.size()> user_capacity_keys() noexcept;
+
 enum class ShareViolation { below_minimum, above_maximum };
 
 struct ShareRange {

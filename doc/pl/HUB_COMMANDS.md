@@ -40,6 +40,18 @@ Owner ustawia `bot.nickname` i `bot.description` przez `!webadmin set` lub w **U
 
 Hub sprawdza deklarowany udział przy logowaniu i przy zmianie udziału przez klienta. Limity można też ustawić w **WebAdmin → Ustawienia → Profil huba → Limity udziału**. [Web API](API.md)
 
+## Limity liczby użytkowników
+
+`users.max_users` ustawia wspólny limit huba od 1 do 65535. Klucze `users.max_users_0`–`users.max_users_6` dotyczą kolejno rang Guest, Registered, VIP, Moderator, Operator, Administrator i Owner. Wartość `0` wyłącza dodatkowy limit danej rangi. Każda ranga nadal podlega wspólnemu limitowi użytkowników oraz limitom sesji i połączeń.
+
+```text
+!webadmin set users.max_users 100
+!webadmin set users.max_users_0 25
+!webadmin set users.max_users_5 10
+```
+
+Zmiany obowiązują przy kolejnych logowaniach. Zapisane wartości można odczytać przez `!webadmin get config` albo zmienić w **WebAdmin → Ustawienia → Profil huba → Limity liczby użytkowników**. [Web API](API.md)
+
 ## Numerowane pozycje rejestracji
 
 Owner może użyć `!hublist` lub `!hublist list`, żeby zobaczyć pozycje do ustawionego limitu. Limit zmienia się przez `!hublist set max_entries <liczba>` lub w **Ustawienia → Katalogi hubów**. Domyślna wartość to 5, a zakres to od 1 do 50. Przed obniżeniem limitu usuń zajęte pozycje o wyższych numerach.
@@ -68,9 +80,9 @@ Klucz `hublist.targets` zwraca kompletne adresy rejestracji. Zapis całej listy 
 
 ## Przeładowanie i restart
 
-`!reload` wczytuje profil huba, ustawienia hublisty, powitanie i MOTD, politykę czatu (`max_text_bytes`, `public_enabled`, `private_enabled`, `actions_enabled`) oraz `network.idle_timeout`. Zmiany powitania i MOTD zobaczą nowo logujący się użytkownicy. Hub waliduje pliki przed zastosowaniem zmian, a przy błędzie zachowuje działające ustawienia.
+`!reload` wczytuje profil huba, limity udziału i liczby użytkowników, ustawienia hublisty, powitanie i MOTD, politykę czatu (`max_text_bytes`, `public_enabled`, `private_enabled`, `actions_enabled`) oraz `network.idle_timeout`. Zmiany powitania i MOTD zobaczą nowo logujący się użytkownicy. Hub waliduje pliki przed zastosowaniem zmian, a przy błędzie zachowuje działające ustawienia.
 
-`!restart` stosuje również ustawienia startowe, takie jak porty nasłuchu, limity użytkowników i ścieżki plików profilu oraz hublisty. Hub sprawdza zapisaną konfigurację przed rozłączeniem sesji. Jeśli nowa instancja nie może wystartować, hub podejmuje próbę uruchomienia z poprzednimi ustawieniami. Panel i usługa kont pozostają uruchomione. Restart ma wpis `hub.restart` w audycie.
+`!restart` stosuje również ustawienia startowe, takie jak porty nasłuchu, limity sesji oraz ścieżki plików profilu i hublisty. Hub sprawdza zapisaną konfigurację przed rozłączeniem sesji. Jeśli nowa instancja nie może wystartować, hub podejmuje próbę uruchomienia z poprzednimi ustawieniami. Panel i usługa kont pozostają uruchomione. Restart ma wpis `hub.restart` w audycie.
 
 Zastosowanie źródła certyfikatu ADCS wybranego w WebAdmin wymaga restartu jednostki `dc24h.eu.service`, która wczytuje pliki zarządzane przez systemd.
 

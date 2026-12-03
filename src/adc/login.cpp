@@ -112,7 +112,7 @@ constexpr HubCommandInfo hub_commands[]{
     {HubCommand::sysinfo, "!sysinfo", "!sysinfo", "Show the operating system, CPU count, memory and uptime."},
     {HubCommand::webadmin, "!webadmin", "!webadmin [get config | get <key> | set <key> [value]]", "List or edit WebAdmin settings."},
     {HubCommand::hublist, "!hublist", admin::hublist_usage, "List or edit numbered directory registration entries and their limit."},
-    {HubCommand::reload, "!reload", "!reload", "Reload the hub profile, hublist, welcome, MOTD, chat policy and idle timeout."},
+    {HubCommand::reload, "!reload", "!reload", "Reload the hub profile, user limits, hublist, welcome, MOTD, chat policy and idle timeout."},
     {HubCommand::restart, "!restart", "!restart", "Restart the hub with the saved configuration and disconnect all hub sessions."},
     {HubCommand::banlist, "!banlist", "!banlist", "List ban records in all states."},
     {HubCommand::kick, "+kick", "+kick <nickname> [reason]", "Disconnect a user."},
@@ -196,6 +196,12 @@ std::string share_help(const users::ShareSetting& setting) {
     return help + ". Enter bytes or a unit such as GiB. Zero disables this bound.";
 }
 
+std::string user_capacity_help(const users::UserCapacityKey& setting) {
+    if (!setting.rank) { return "Maximum users across all roles. Session and connection limits also apply."; }
+    return "Maximum users with role " + std::string(accounts::role_key(accounts::role_catalog[*setting.rank])) +
+        ". Zero disables this role's additional cap.";
+}
+
 std::string hub_help(std::string_view name, accounts::Role role, const LoginLimits& limits) {
     std::string reply = "Enter commands in the hub's main chat. The command bot replies in a private message.";
     const bool owner_help = command_visible(HubCommand::webadmin, role, limits);
@@ -215,6 +221,9 @@ std::string hub_help(std::string_view name, accounts::Role role, const LoginLimi
             for (const auto& setting : users::share_settings()) {
                 descriptions.append("\nusers.").append(setting.key()).append("= ").append(share_help(setting));
             }
+            for (const auto& setting : users::user_capacity_keys()) {
+                descriptions.append("\nusers.").append(setting.name()).append("= ").append(user_capacity_help(setting));
+            }
             return descriptions;
         }
         auto key = name;
@@ -230,6 +239,9 @@ std::string hub_help(std::string_view name, accounts::Role role, const LoginLimi
         if (key.starts_with("users.")) {
             if (const auto setting = users::share_setting(key.substr(6))) {
                 return std::string(key) + "= " + share_help(*setting);
+            }
+            if (const auto setting = users::user_capacity_key(key.substr(6))) {
+                return std::string(key) + "= " + user_capacity_help(*setting);
             }
         }
     }
@@ -396,6 +408,7 @@ LoginHub::LoginHub(LoginLimits limits) : limits_(limits), authentication_limiter
         limits.output_total < limits.output_per_client || limits.output_total > 256 * 1024 * 1024) {
         throw std::invalid_argument("Invalid login/output limits");
     }
+    if (limits.hub_profile.user_capacity) { sessions_.set_user_capacity(*limits.hub_profile.user_capacity); }
 }
 LoginHub::~LoginHub() = default;
 
@@ -430,7 +443,11 @@ void LoginHub::update_hub_profile(const hub::Profile& profile) {
     const auto info = changed_info ? std::optional(hub_information(profile)) : std::nullopt;
     auto next_topic = changed_topic ? topic_packet(profile.topic) : topic_message_;
     const auto announcement = changed_topic && !next_topic ? welcome_packet(std::string("Topic cleared.")) : next_topic;
-    limits_.hub_profile = profile;
+    auto updated = profile;
+    if (profile.user_capacity != previous.user_capacity) {
+        sessions_.set_user_capacity(profile.user_capacity.value_or(users::UserCapacity(limits_.users)));
+    }
+    limits_.hub_profile = std::move(updated);
     topic_message_ = std::move(next_topic);
     if (!changed_info && !changed_topic) { return; }
     for (const auto& [id, peer] : peers_) {
@@ -499,7 +516,6 @@ hublist::Statistics LoginHub::hublist_statistics(users::TimePoint now) noexcept 
         hublist_sample_.users = sessions_.statistics().online();
         hublist_sample_.shared_bytes = 0;
         hublist_sample_.shared_files = 0;
-        hublist_sample_.maximum_users = limits_.users.bounded_by(limits_.connections).max_users;
         for (const auto& [id, peer] : peers_) {
             (void)id;
             if (!peer->lifecycle.ready() || !peer->session.info()) { continue; }
@@ -509,6 +525,7 @@ hublist::Statistics LoginHub::hublist_statistics(users::TimePoint now) noexcept 
         next_hublist_sample_ = now + std::chrono::seconds(1);
     }
     auto result = hublist_sample_;
+    result.maximum_users = sessions_.user_capacity();
     result.uptime = static_cast<std::uint64_t>(std::max<std::int64_t>(0,
         std::chrono::duration_cast<std::chrono::seconds>(now - started_at_).count()));
     return result;

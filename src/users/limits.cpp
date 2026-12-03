@@ -23,6 +23,57 @@ Limits Limits::bounded_by(std::size_t max_connections) const {
     return {sessions,std::min(max_users,sessions),max_users_by_rank};
 }
 
+UserCapacity::UserCapacity(const Limits& limits) noexcept : global{limits.max_users, {}} {
+    for (std::size_t rank = 0; rank < by_rank.size(); ++rank) {
+        by_rank[rank].configured = limits.max_users_by_rank[rank];
+    }
+}
+
+bool UserCapacity::valid() const noexcept {
+    return global.value() > 0 && global.value() <= Limits::max_capacity &&
+        std::ranges::all_of(by_rank, [](const auto& limit) { return limit.value() <= Limits::max_capacity; });
+}
+
+std::string UserCapacityKey::name() const {
+    return rank ? "max_users_" + std::to_string(*rank) : "max_users";
+}
+
+const UserCapacityLimit& UserCapacityKey::limit(const UserCapacity& capacity) const noexcept {
+    return rank ? capacity.by_rank[*rank] : capacity.global;
+}
+
+void UserCapacityKey::set(UserCapacity& capacity, std::size_t value) const noexcept {
+    auto& limit = rank ? capacity.by_rank[*rank] : capacity.global;
+    limit.saved = value;
+}
+
+std::size_t UserCapacityKey::parse(std::string_view value) const {
+    const auto first = value.find_first_not_of(' ');
+    if (first == std::string_view::npos) { throw std::invalid_argument("Missing user limit"); }
+    value = value.substr(first, value.find_last_not_of(' ') - first + 1);
+    std::size_t count{};
+    const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), count);
+    if (error != std::errc{} || end != value.data() + value.size() || count > Limits::max_capacity || (count == 0 && !rank)) {
+        throw std::invalid_argument("Invalid user limit");
+    }
+    return count;
+}
+
+std::optional<UserCapacityKey> user_capacity_key(std::string_view name) noexcept {
+    if (name == "max_users") { return UserCapacityKey{}; }
+    constexpr std::string_view prefix = "max_users_";
+    if (!name.starts_with(prefix) || name.size() != prefix.size() + 1 || name.back() < '0') { return {}; }
+    const auto rank = static_cast<std::size_t>(name.back() - '0');
+    if (rank >= accounts::role_catalog.size()) { return {}; }
+    return UserCapacityKey{rank};
+}
+
+std::array<UserCapacityKey, 1 + accounts::role_catalog.size()> user_capacity_keys() noexcept {
+    std::array<UserCapacityKey, 1 + accounts::role_catalog.size()> keys{};
+    for (std::size_t rank = 0; rank < accounts::role_catalog.size(); ++rank) { keys[rank + 1] = {rank}; }
+    return keys;
+}
+
 bool ShareRange::valid() const noexcept {
     return minimum >= 0 && maximum >= 0 && (maximum == 0 || minimum <= maximum);
 }

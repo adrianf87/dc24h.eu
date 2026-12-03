@@ -16,8 +16,8 @@ import { ModerationRules } from "../components/ModerationRules.tsx";
 import { Roles } from "../components/Roles.tsx";
 import { StartupConfiguration } from "../components/StartupConfiguration.tsx";
 import { ACCOUNT_ROLES } from "../lib/roles.ts";
-import { isShareBytes, isShareScope, SHARE_SCOPES } from "../lib/share-limits.ts";
-import type { ShareLimits, ShareScope } from "../lib/share-limits.ts";
+import { isLimitScope, isShareBytes, isUserLimitCount, LIMIT_SCOPES } from "../lib/user-limits.ts";
+import type { LimitScope, ShareLimits, UserLimits } from "../lib/user-limits.ts";
 import { ADMIN_COUNTERS } from "../lib/admin.ts";
 import { BAN_FILTERS, banState } from "../lib/bans.ts";
 import { CERTIFICATE_TARGETS, isCertbotDirectory } from "../lib/certificates.ts";
@@ -494,12 +494,22 @@ function useHubSnapshot() {
   return { ...activity, snapshot, setSnapshot, refresh };
 }
 
+function LimitScopeSelect({ scope, change, disabled }: { scope: LimitScope; change: (scope: LimitScope) => void; disabled: boolean }) {
+  return <label>{local("Scope", "Zakres")}<select value={scope} disabled={disabled} onChange={event => {
+    const selected = event.currentTarget.value;
+    if (isLimitScope(selected)) change(selected);
+  }}>
+    {LIMIT_SCOPES.map(key => <option key={key} value={key}>{key === "global" ?
+      local("Global", "Globalny") : t[`role_${key}`]}</option>)}
+  </select></label>;
+}
+
 function ShareLimitsPanel({ csrf, limits, editable, onSaved }: {
   csrf: string; limits: ShareLimits; editable: boolean; onSaved: (limits: ShareLimits) => void;
 }) {
   const request = useAdmin(csrf);
   const work = useOperation();
-  const [scope, setScope] = useState<ShareScope>("global");
+  const [scope, setScope] = useState<LimitScope>("global");
   const range = limits[scope];
 
   function save(event: FormEvent<HTMLFormElement>) {
@@ -526,13 +536,7 @@ function ShareLimitsPanel({ csrf, limits, editable, onSaved }: {
     <p>{local("Global limits apply to all roles. Enter 0 to disable a bound.",
       "Limity globalne obowiązują wszystkie rangi. Wpisz 0, aby wyłączyć daną granicę.")}</p>
     <Notice {...work}/>
-    <label>{local("Scope", "Zakres")}<select value={scope} disabled={work.busy} onChange={event => {
-      const selected = event.currentTarget.value;
-      if (isShareScope(selected)) setScope(selected);
-    }}>
-      {SHARE_SCOPES.map(key => <option key={key} value={key}>{key === "global" ?
-        local("Global", "Globalny") : t[`role_${key}`]}</option>)}
-    </select></label>
+    <LimitScopeSelect scope={scope} change={setScope} disabled={work.busy}/>
     <form key={JSON.stringify([scope, range.min_share, range.max_share])} onSubmit={save}>
       <fieldset disabled={work.busy || !editable}>
         {([ ["min_share", local("Minimum share (bytes)", "Minimalny udział (bajty)")],
@@ -542,6 +546,49 @@ function ShareLimitsPanel({ csrf, limits, editable, onSaved }: {
         {editable && <>
           <Proof/>
           <button type="submit">{local("Save share limits", "Zapisz limity udziału")}</button>
+        </>}
+      </fieldset>
+    </form>
+  </section>;
+}
+
+function UserLimitsPanel({ csrf, limits, editable, onSaved }: {
+  csrf: string; limits: UserLimits; editable: boolean; onSaved: (limits: UserLimits) => void;
+}) {
+  const request = useAdmin(csrf);
+  const work = useOperation();
+  const [scope, setScope] = useState<LimitScope>("global");
+  const title = local("User count limits", "Limity liczby użytkowników");
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const maximum = form.elements.namedItem("max_users") as HTMLInputElement;
+    if (!isUserLimitCount(maximum.value) || (scope === "global" && Number(maximum.value) === 0)) {
+      maximum.setCustomValidity(local("Enter 1 to 65535 globally or 0 to 65535 for a role.",
+        "Podaj od 1 do 65535 dla limitu globalnego lub od 0 do 65535 dla rangi."));
+      maximum.reportValidity();
+      return;
+    }
+    const proof = form.elements.namedItem("proof") as HTMLInputElement;
+    const data = { scope, max_users: maximum.value, proof: proof.value };
+    proof.value = "";
+    void work.run(signal => request("hub.users.set", data, signal), saved => onSaved(saved.limits), true);
+  }
+
+  return <section aria-label={title}>
+    <h3>{title}</h3>
+    <p>{local("The global limit applies to all roles. Enter 0 to disable the additional cap for a role.",
+      "Limit globalny obowiązuje wszystkie rangi. Wpisz 0, aby wyłączyć dodatkowy limit danej rangi.")}</p>
+    <Notice {...work}/>
+    <LimitScopeSelect scope={scope} change={setScope} disabled={work.busy}/>
+    <form key={JSON.stringify([scope, limits[scope]])} onSubmit={save}>
+      <fieldset disabled={work.busy || !editable}>
+        <label>{local("Maximum users", "Maksymalna liczba użytkowników")}<input name="max_users" required inputMode="numeric"
+          maxLength={5} defaultValue={limits[scope]} onInput={event => event.currentTarget.setCustomValidity("")}/></label>
+        {editable && <>
+          <Proof/>
+          <button type="submit">{local("Save user limits", "Zapisz limity użytkowników")}</button>
         </>}
       </fieldset>
     </form>
@@ -646,6 +693,8 @@ function HubProfilePanel({ csrf }: { csrf: string }) {
     {server && !server.hub_name_editable && <RecordStatus tone="neutral">{t.readOnly}</RecordStatus>}
     {server?.share_limits && <ShareLimitsPanel csrf={csrf} limits={server.share_limits} editable={!!server.hub_profile_editable}
       onSaved={limits => work.setSnapshot(current => current && { ...current, server: { ...current.server, share_limits: limits } })}/>}
+    {server?.user_limits && <UserLimitsPanel csrf={csrf} limits={server.user_limits} editable={!!server.hub_profile_editable}
+      onSaved={limits => work.setSnapshot(current => current && { ...current, server: { ...current.server, user_limits: limits } })}/>}
   </section>;
 }
 

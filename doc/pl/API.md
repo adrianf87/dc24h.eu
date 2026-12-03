@@ -205,6 +205,8 @@ Wszystkie trasy wymagają uwierzytelnienia. Klucze JSON i błędy protokołu poz
 | `POST /api/v1/hub/profile` | 200 z zapisanym profilem, jeśli skonfigurowano `[hub] profile_file` |
 | `GET /api/v1/hub/share-limits` | 200 z globalnymi limitami udziału i limitami każdej rangi |
 | `POST /api/v1/hub/share-limits` | 200 z zapisanymi limitami, jeśli skonfigurowano `[hub] profile_file` |
+| `GET /api/v1/hub/user-limits` | 200 z globalnym limitem użytkowników i limitami każdej rangi |
+| `POST /api/v1/hub/user-limits` | 200 z zapisanymi limitami, jeśli skonfigurowano `[hub] profile_file` |
 | `GET /api/v1/hublist` | 200 z ustawieniami katalogów i wynikiem ostatniej próby rejestracji |
 | `POST /api/v1/hublist` | 200 z zapisanymi ustawieniami, jeśli skonfigurowano `[hublist] settings_file` |
 | `POST /api/v1/hublist/entry` | 200 z ustawieniami po zapisie jednej numerowanej pozycji |
@@ -227,6 +229,8 @@ WebAdmin etapu IV wysyła `POST /stage4/v1/admin` z operacją `hub.profile.set`,
 Do zapisu profilu można dołączyć jednocześnie `bot_nickname` i `bot_description` w obu interfejsach API. Pola zapisują się w `[hub] profile_file` i są dostępne w obiekcie `server` odpowiedzi statusu.
 
 Limit udziału zapisuje się formularzem z polami `scope`, `min_share` i `max_share`. Zakres to `global` lub klucz rangi. Odczyt zwraca bajty jako ciągi dziesiętne w `limits` i dostępność zapisu w `editable`. Te same granice udostępnia `server.share_limits` w statusie. Panel wysyła `hub.share.set` do `POST /stage4/v1/admin` z granicami w bajtach, polem `proof` i tokenem CSRF. Zapis wymaga `configuration.manage`. Odpowiedź 400 `invalid_share_limits` oznacza nieprawidłową wartość lub sprzeczne granice.
+
+Limit liczby użytkowników zapisuje się formularzem z polami `scope` i `max_users`. Zakres to `global` lub klucz rangi. Odczyt zwraca limity jako liczby całkowite w `limits` i dostępność zapisu w `editable`. Te same wartości udostępnia `server.user_limits` w statusie. Panel używa operacji `hub.users.set` z `max_users` jako ciągiem dziesiętnym, bieżącym hasłem `proof` i tokenem CSRF. Zapis wymaga `configuration.manage`.
 
 Operacja `certificates.status` zwraca domenę, źródło i katalog certyfikatu osobno dla `hub` i `webadmin`. Owner zapisuje wybór przez `certificates.set` z polami `target`, `mode`, `directory` i `proof`. W trybie `letsencrypt` podaj katalog Certbota. W trybie `custom` pozostaw pole `directory` puste, aby użyć plików z katalogu przygotowania danej usługi. Zmiana działa po restarcie lub przeładowaniu odpowiedniej usługi.
 

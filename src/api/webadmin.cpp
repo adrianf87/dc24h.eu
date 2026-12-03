@@ -68,6 +68,11 @@ std::string webadmin_values(const configuration::HubProfile& profile, const conf
     for (const auto& setting : users::share_settings()) {
         add(std::string(users_prefix) + setting.key(), std::to_string(setting.value(current->share_limits)));
     }
+    if (current->user_capacity) {
+        for (const auto& setting : users::user_capacity_keys()) {
+            add(std::string(users_prefix) + setting.name(), std::to_string(setting.limit(*current->user_capacity).value()));
+        }
+    }
     if (hublist.editable()) {
         const auto s = hublist.get();
         add("hublist.enabled", s->enabled ? "on" : "off");
@@ -97,10 +102,16 @@ std::string webadmin_values(const configuration::HubProfile& profile, const conf
 void edit_hub_settings(configuration::HubProfile& profile, configuration::Hublist& hublist,
     std::string_view key, std::string_view value) {
     if (key.starts_with(users_prefix)) {
-        const auto setting = users::share_setting(key.substr(users_prefix.size()));
-        if (!setting) { throw std::invalid_argument("Invalid share limit key"); }
-        const auto bytes = users::parse_share_size(value);
-        profile.edit([&](auto& current) { setting->set(current.share_limits, bytes); });
+        const auto name = key.substr(users_prefix.size());
+        if (const auto share = users::share_setting(name)) {
+            const auto bytes = users::parse_share_size(value);
+            profile.edit([&](auto& current) { share->set(current.share_limits, bytes); });
+        } else if (const auto capacity = users::user_capacity_key(name)) {
+            const auto maximum = capacity->parse(value);
+            profile.edit([&](auto& current) { capacity->set(current.user_capacity.value(), maximum); });
+        } else {
+            throw std::invalid_argument("Invalid user limit key");
+        }
         return;
     }
     for (const auto& [name, field] : profile_fields) {
@@ -274,7 +285,7 @@ std::string webadmin_reply(const admin::HubCommandJob& job, database::Connection
     if (local.empty()) { return listing ? "No editable WebAdmin settings" : "WebAdmin setting unavailable"; }
     if (!writing) { return local; }
     if (key.starts_with("bot.") && !profile.profile_editable()) { return "Bot settings are read-only"; }
-    if (key.starts_with(users_prefix) && !profile.profile_editable()) { return "Share limits are read-only"; }
+    if (key.starts_with(users_prefix) && !profile.profile_editable()) { return "User settings are read-only"; }
 
     write_hub_setting(connection, job.actor.account_id.value(), [&] {
         edit_hub_settings(profile, hublist, key, input);

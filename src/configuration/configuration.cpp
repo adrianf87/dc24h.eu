@@ -384,18 +384,16 @@ Settings parse_file_data(const std::string& filename, const std::string& data, b
                 settings.network.idle_timeout = idle_timeout(value);
             } else if (section == "users" && key == "max_sessions") {
                 settings.network.users.max_sessions = positive_number(value, 65535);
-            } else if (section == "users" && key == "max_users") {
-                settings.network.users.max_users = positive_number(value, 65535);
+            } else if (section == "users" && (key == "max_users" || key.starts_with(role_limit_prefix))) {
+                const auto setting = users::user_capacity_key(key);
+                if (!setting) { throw std::invalid_argument("Invalid user limit key"); }
+                const auto maximum = setting->parse(value);
+                if (setting->rank) { settings.network.users.max_users_by_rank[*setting->rank] = maximum; }
+                else { settings.network.users.max_users = maximum; }
             } else if (section == "users" && (key.starts_with("min_share") || key.starts_with("max_share"))) {
                 const auto setting = users::share_setting(key);
                 if (!setting) { throw std::invalid_argument("Invalid share limit key"); }
                 setting->set(settings.hub_profile.share_limits, users::parse_share_size(value));
-            } else if (section == "users" && key.starts_with(role_limit_prefix)) {
-                const auto rank_text = std::string_view(key).substr(role_limit_prefix.size());
-                auto& maxima = settings.network.users.max_users_by_rank;
-                if (rank_text.size() != 1) { throw std::invalid_argument("Invalid user limit rank"); }
-                const auto rank = bounded_number(rank_text, 0, static_cast<unsigned int>(maxima.size() - 1));
-                maxima[rank] = bounded_number(value, 0, users::Limits::max_capacity);
             } else if (section == "chat" && key == "max_messages_per_second") {
                 settings.network.chat.flood.messages_per_second = positive_number(value, chat::max_message_rate);
             } else if (section == "chat" && key == "message_burst") {
@@ -869,6 +867,7 @@ HubProfile::HubProfile(const Settings& settings)
     : filename_(settings.hub_profile_file.empty() ? settings.hub_name_file : settings.hub_profile_file),
       full_profile_(!settings.hub_profile_file.empty()) {
     auto profile = settings.hub_profile;
+    profile.user_capacity.emplace(settings.network.users);
     if (full_profile_) {
         const auto bytes = read_file(filename_);
         std::string_view remaining(bytes);
@@ -888,7 +887,7 @@ HubProfile::HubProfile(const Settings& settings)
             profile.bot_nickname = field("bot_nickname=");
             profile.bot_description = field("bot_description=", true);
         }
-        std::unordered_set<std::string_view> share_keys;
+        std::unordered_set<std::string_view> user_keys;
         while (!remaining.empty()) {
             const auto end = remaining.find('\n');
             const auto line = remaining.substr(0, end);
@@ -898,11 +897,16 @@ HubProfile::HubProfile(const Settings& settings)
                 throw std::invalid_argument("Unexpected content in saved hub profile");
             }
             const auto key = line.substr(6, equal - 6);
-            const auto setting = users::share_setting(key);
-            if (!setting || !share_keys.insert(key).second) { throw std::invalid_argument("Invalid saved share limit key"); }
+            if (!user_keys.insert(key).second) { throw std::invalid_argument("Duplicate saved user limit key"); }
             auto value = line.substr(equal + 1);
             if (value.ends_with('\r')) { value.remove_suffix(1); }
-            setting->set(profile.share_limits, users::parse_share_size(value));
+            if (const auto share = users::share_setting(key)) {
+                share->set(profile.share_limits, users::parse_share_size(value));
+            } else if (const auto capacity = users::user_capacity_key(key)) {
+                capacity->set(*profile.user_capacity, capacity->parse(value));
+            } else {
+                throw std::invalid_argument("Invalid saved user limit key");
+            }
         }
     } else if (editable()) {
         profile.name = read_file(filename_);
@@ -930,7 +934,7 @@ void HubProfile::edit(const std::function<void(hub::Profile&)>& change) {
     if (!hub::valid_profile(profile)) { throw std::invalid_argument("Invalid hub profile update"); }
     if (!full_profile_ && (profile.description != previous->description || profile.topic != previous->topic ||
         profile.bot_nickname != previous->bot_nickname || profile.bot_description != previous->bot_description ||
-        profile.share_limits != previous->share_limits)) {
+        profile.share_limits != previous->share_limits || profile.user_capacity != previous->user_capacity)) {
         throw std::invalid_argument("Only the hub name is editable");
     }
     auto updated = std::make_shared<const hub::Profile>(std::move(profile));
@@ -940,6 +944,13 @@ void HubProfile::edit(const std::function<void(hub::Profile&)>& change) {
     if (full_profile_) {
         for (const auto& setting : users::share_settings()) {
             bytes.append("users.").append(setting.key()).append("=").append(std::to_string(setting.value(updated->share_limits))).append("\n");
+        }
+        if (updated->user_capacity) {
+            for (const auto& key : users::user_capacity_keys()) {
+                if (const auto saved = key.limit(*updated->user_capacity).saved) {
+                    bytes.append("users.").append(key.name()).append("=").append(std::to_string(*saved)).append("\n");
+                }
+            }
         }
     }
     LockedConfig storage(filename_);

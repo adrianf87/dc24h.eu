@@ -224,6 +224,40 @@ class ApiProcessTests(unittest.TestCase):
         fx.start()
         self.assertEqual(fx.decode(fx.request(target=route))[1], {'limits': roles, 'editable': True})
 
+    def test_user_limits_api_keeps_unedited_ini_defaults_and_persists_overrides(self):
+        fx = Fixture(self, '\n[hub]\nprofile_file=hub-profile.ini\n[users]\nmax_users=4\nmax_users_0=1\n')
+        profile = fx.folder / 'hub-profile.ini'
+        profile.write_text('name=Limits Hub\ndescription=Direct Connect\ntopic=\n', encoding='utf-8')
+        profile.chmod(0o600)
+        hub = fx.start()
+        route = '/api/v1/hub/user-limits'
+
+        def limits():
+            return fx.decode(fx.request(target=route))[1]['limits']
+
+        def save(scope, max_users, *, auth=True, status=200):
+            body = urlencode(dict(scope=scope, max_users=max_users))
+            headers = f'Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {len(body)}\r\n'
+            return fx.decode(fx.request('POST', route, headers=headers, body=body, auth=auth), status)[1]
+
+        self.assertEqual((limits()['global'], limits()['guest']), (4, 1))
+        save('global', '5', auth=False, status=401)
+        save('global', '0', status=400)
+        save('owner', '65536', status=400)
+        saved = save('guest', '3')['limits']
+        self.assertEqual((saved['global'], saved['guest']), (4, 3))
+        self.assertEqual(fetch_status(fx.endpoint, fx.token)['server']['user_limits'], saved)
+        hub.stop()
+
+        fx.ini.write_text(fx.ini.read_text().replace('max_users=4', 'max_users=6'))
+        hub = fx.start()
+        self.assertEqual((limits()['global'], limits()['guest']), (6, 3))
+        save('global', '7')
+        save('guest', '0')
+        hub.stop()
+        fx.start()
+        self.assertEqual((limits()['global'], limits()['guest']), (7, 0))
+
     def test_hublist_settings_pinger_and_local_registration_destination(self):
         fx = Fixture(self, '\n[hub]\nname=Europe\ndescription=Direct Connect Europa\n'
                            '[hublist]\nsettings_file=hublist.ini\n[users]\nmax_users=32\nmin_share=1024\nmax_share=2048\n'

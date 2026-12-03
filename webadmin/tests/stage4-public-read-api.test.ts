@@ -154,6 +154,15 @@ test("the share limits API validates role keys and exact byte counts", () => {
   assert.equal(readAdminInput({ ...command, min_share: "-1" }), null);
 });
 
+test("the user limits API requires a positive global limit and accepts a disabled role cap", () => {
+  const command = { operation: "hub.users.set", scope: "global", max_users: "100", proof: "Synthetic proof" };
+  assert.equal(readAdminInput(command)?.values.max_users, "100");
+  assert.equal(readAdminInput({ ...command, max_users: "0" }), null);
+  assert.ok(readAdminInput({ ...command, scope: "guest", max_users: "0" }));
+  assert.equal(readAdminInput({ ...command, scope: "unknown" }), null);
+  assert.equal(readAdminInput({ ...command, max_users: "65536" }), null);
+});
+
 test("the explicitly configured HTTP gateway keeps its cookies scoped to the HTTP flow", async () => {
   const httpOrigin = "http://stage4.example.test";
   const db = {

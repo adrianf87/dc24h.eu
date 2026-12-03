@@ -12,6 +12,7 @@ bot_description = Hub command bot
 # The installer uses a hub-owned profile file for API and WebAdmin edits.
 # It stores name=, description=, topic= and optional bot_nickname= and bot_description=.
 # It also stores live users.min_share and users.max_share settings for each scope.
+# User count limits explicitly saved through WebAdmin override their [users] defaults.
 # profile_file = state/hub-profile.ini
 # Select just one profile file option. Older installations may use name_file.
 # name_file = state/hub-name.txt

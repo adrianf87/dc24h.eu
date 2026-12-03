@@ -1060,13 +1060,18 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
     return [profile=std::move(profile), options=std::move(options)](const Request& request) {
         const bool full = request.target == hub_profile_path || request.target == stage4_hub_profile_path;
         const bool share = request.target == hub_share_limits_path || request.target == stage4_hub_share_limits_path;
+        const bool capacity = request.target == hub_user_limits_path || request.target == stage4_hub_user_limits_path;
         const bool web = request.target == stage4_hub_name_path || request.target == stage4_hub_profile_path ||
-            request.target == stage4_hub_share_limits_path;
-        const bool editable = full || share ? profile->profile_editable() : profile->editable();
+            request.target == stage4_hub_share_limits_path || request.target == stage4_hub_user_limits_path;
+        const bool editable = (full || share || capacity) ? profile->profile_editable() : profile->editable();
         const auto result = [&] {
             const auto current = profile->get();
             if (share) {
                 return response(200, "{\"limits\":" + share_limits_json(current->share_limits) +
+                    ",\"editable\":" + (editable ? "true}" : "false}"));
+            }
+            if (capacity) {
+                return response(200, "{\"limits\":" + user_capacity_json(current->user_capacity.value()) +
                     ",\"editable\":" + (editable ? "true}" : "false}"));
             }
             return response(200, "{\"name\":" + json_string(current->name) +
@@ -1085,6 +1090,8 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
             const bool update_bot = full && (fields.values.contains("bot_nickname") || fields.values.contains("bot_description"));
             if (web && share) { fields.exact({"session_digest","proof","scope","min_share","max_share"}); }
             else if (share) { fields.exact({"scope","min_share","max_share"}); }
+            else if (web && capacity) { fields.exact({"session_digest","proof","scope","max_users"}); }
+            else if (capacity) { fields.exact({"scope","max_users"}); }
             else if (web && update_bot) { fields.exact({"session_digest","proof","name","description","topic","bot_nickname","bot_description"}); }
             else if (web && full) { fields.exact({"session_digest","proof","name","description","topic"}); }
             else if (web) { fields.exact({"session_digest","proof","name"}); }
@@ -1092,21 +1099,27 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
             else if (full) { fields.exact({"name","description","topic"}); }
             else { fields.exact({"name"}); }
             auto proposed = *profile->get();
-            std::optional<std::size_t> share_rank;
-            users::ShareRange share_range;
-            const auto select_range = [&](users::ShareLimits& limits) -> users::ShareRange& {
-                return share_rank ? limits.by_rank[*share_rank] : limits.global;
-            };
-            if (share) {
+            std::optional<std::size_t> rank;
+            if (share || capacity) {
                 const auto scope = fields.get("scope");
                 if (scope != "global") {
                     const auto role = accounts::parse_role(scope);
                     if (!role) { bad(); }
-                    share_rank = security::role_rank(*role);
+                    rank = security::role_rank(*role);
                 }
+            }
+            const users::UserCapacityKey capacity_key{rank};
+            const auto select_range = [&](users::ShareLimits& limits) -> users::ShareRange& {
+                return rank ? limits.by_rank[*rank] : limits.global;
+            };
+            std::size_t maximum_users{};
+            users::ShareRange share_range;
+            if (share) {
                 share_range = {users::parse_share_size(fields.get("min_share")), users::parse_share_size(fields.get("max_share"))};
                 select_range(proposed.share_limits) = share_range;
                 if (!proposed.share_limits.valid()) { throw std::invalid_argument("Invalid share limit range"); }
+            } else if (capacity) {
+                maximum_users = capacity_key.parse(fields.get("max_users"));
             } else {
                 proposed.name = fields.get("name");
             }
@@ -1122,6 +1135,7 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
             const auto update = [&] {
                 profile->edit([&](auto& current) {
                     if (share) { select_range(current.share_limits) = share_range; return; }
+                    if (capacity) { capacity_key.set(current.user_capacity.value(), maximum_users); return; }
                     current.name = std::move(proposed.name);
                     if (full) {
                         current.description = std::move(proposed.description);
@@ -1167,6 +1181,7 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
           catch (const configuration::WriteOutcomeUnknown&) { return response(503, "{\"error\":\"outcome_unknown\"}"); }
           catch (const std::invalid_argument&) {
             if (share) { return response(400, "{\"error\":\"invalid_share_limits\"}"); }
+            if (capacity) { return response(400, "{\"error\":\"invalid_user_limits\"}"); }
           }
           catch (...) {}
         return response(503, "{\"error\":\"unavailable\"}");

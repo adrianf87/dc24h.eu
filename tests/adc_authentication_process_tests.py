@@ -267,7 +267,13 @@ class AuthenticationTests(unittest.TestCase):
 
     def test_role_limits_apply_to_verified_roles_and_share_the_hub_ceiling(self):
         policy = '[users]\nmax_users=3\nmax_users_0=1\nmax_users_6=1\n'
-        hub, _, cert = self.hub(policy=policy)
+        root, ini, cert = self.config(policy=policy)
+        profile = root / 'profile.ini'
+        profile.write_text('name=Limits Hub\ndescription=Direct Connect\ntopic=\n', encoding='utf-8')
+        profile.chmod(0o600)
+        with ini.open('a', encoding='utf-8') as config:
+            config.write('\n[hub]\nprofile_file=profile.ini\n')
+        hub = Hub(self, '--config', str(ini))
         guest = self.peer(hub, cert, False)
         guest.login(b'LimitGuest', 81, welcome=WELCOME)
 
@@ -313,6 +319,22 @@ class AuthenticationTests(unittest.TestCase):
         replacement_info = self.finish(replacement)
         for observer in (guest, vip):
             self.assertEqual(observer.line(), replacement_info)
+
+        self.assertEqual(self.command(replacement, '!webadmin get users.max_users'), b'users.max_users=3')
+        self.assertEqual(self.command(replacement, '!webadmin get users.max_users_0'), b'users.max_users_0=1')
+        self.assertEqual(self.command(replacement, '!webadmin set users.max_users 0'), rb'Invalid\sWebAdmin\svalue')
+        self.assertEqual(self.command(replacement, '!webadmin set users.max_users 4'), rb'Saved\susers.max_users')
+        blocked = self.peer(hub, cert)
+        refused(blocked, self.identify(blocked, b'AnotherGuest', 82), role_limit)
+        self.assertEqual(self.command(replacement, '!webadmin set users.max_users_0 2'), rb'Saved\susers.max_users_0')
+        newcomer = self.peer(hub, cert)
+        newcomer.login(b'AnotherGuest', 82, welcome=WELCOME)
+        for observer in (guest, vip, replacement):
+            self.assertTrue(observer.line().startswith(b'BINF ' + newcomer.sid + b' '))
+        self.assertEqual(self.command(replacement, '!webadmin set users.max_users 2'), rb'Saved\susers.max_users')
+        self.assertIn(rb'Users:\s4\s/\s2', self.command(newcomer, '!hubinfo'))
+        blocked = self.peer(hub, cert, False)
+        refused(blocked, self.identify(blocked, b'GlobalLimit', 83), global_limit)
         hub.stop()
 
     def test_roster_roles_come_from_password_verified_accounts(self):
@@ -437,10 +459,12 @@ class AuthenticationTests(unittest.TestCase):
         share_keys = {bound + suffix for bound in (b'users.min_share', b'users.max_share')
                       for suffix in (b'', b'.guest', b'.registered', b'.vip', b'.moderator', b'.operator',
                                      b'.administrator', b'.owner')}
+        user_limit_keys = {b'users.max_users', *(f'users.max_users_{rank}'.encode() for rank in range(7))}
         self.assertEqual(keys, {b'hub.name', b'hub.description', b'hub.topic', b'bot.nickname', b'bot.description',
                                 b'hublist.enabled', b'hublist.ping_enabled',
                                 b'hublist.register_on_startup', b'hublist.registration_interval', b'hublist.max_entries', b'hublist.address',
-                                b'hublist.website', b'hublist.network', b'hublist.owner', b'hublist.targets', b'hublist.published'} | share_keys)
+                                b'hublist.website', b'hublist.network', b'hublist.owner', b'hublist.targets', b'hublist.published'} |
+                         share_keys | user_limit_keys)
         self.assertEqual(self.command(owner, '!webadmin'), listed)
         self.assertIn(rb'Use\s!webadmin', self.command(owner, '!webadmin get config extra'))
 

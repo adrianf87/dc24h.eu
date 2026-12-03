@@ -502,7 +502,7 @@ export function databasePublicGateway({ db, backend, sendCode, now = Date.now, o
           if (error instanceof PublicUpstreamError) {
             if (error.status === 401) return reply(res, 401, { error: "unauthorized" }, [clear(sessionCookie)]);
             if (error.status === 429) return rateLimited();
-            if (input && ["hub.name.set", "hub.profile.set", "hub.share.set", "hublist.set", "hublist.settings.set", "hublist.entry", "hublist.limit.set",
+            if (input && ["hub.name.set", "hub.profile.set", "hub.share.set", "hub.users.set", "hublist.set", "hublist.settings.set", "hublist.entry", "hublist.limit.set",
                 "certificates.set"].includes(input.operation) &&
                 error.status === 403 && error.code === "proof_refused")
               return reply(res, 403, { error: "proof_refused" });
