@@ -6,7 +6,7 @@ Użyj wspólnego instalatora i sprawdź start poleceniem `systemctl status dc24h
 
 ## Zmiana ustawień WebAdmin z huba
 
-Od builda 31 zaloguj się do huba jako Owner i wpisz `!webadmin` na głównym czacie, aby zobaczyć ustawienia dostępne do edycji w tej instalacji. Odpowiedź trafia tylko do Twojej sesji. Użyj `!webadmin get <klucz>`, aby odczytać jedną wartość, i `!webadmin set <klucz> <wartość>`, aby ją zapisać.
+Zaloguj się do huba jako Owner i wpisz `!webadmin get config` na głównym czacie. Hub wyświetla bieżące wartości ustawień WebAdmin dostępnych do edycji w tej instalacji w formacie `klucz=wartość`, zaczynając od nazwy, opisu i tematu huba. Odpowiedź trafia tylko do Twojej sesji. Od builda 31 tę samą listę zwraca `!webadmin`. Użyj `!webadmin get <klucz>`, aby odczytać jedną wartość, i `!webadmin set <klucz> <wartość>`, aby ją zapisać.
 
 | Ustawienie | Wartość |
 | --- | --- |

@@ -210,12 +210,14 @@ std::string webadmin_reply(const admin::HubCommandJob& job, database::Connection
     configuration::HubProfile& profile, configuration::Hublist& hublist, const Options& account_api, std::stop_token stop) {
     auto input = std::string_view(job.input);
     const auto operation = word(input);
-    const auto key = word(input);
-    const bool listing = operation.empty();
+    auto key = word(input);
+    const bool reading = operation == "get" && input.find_first_not_of(' ') == std::string_view::npos;
     const bool writing = operation == "set";
-    if (!listing && (key.empty() || (!writing && (operation != "get" || input.find_first_not_of(' ') != std::string_view::npos)))) {
+    if (!operation.empty() && (key.empty() || (!reading && !writing))) {
         return std::string(admin::webadmin_usage);
     }
+    if (reading && key == "config") { key = {}; }
+    const bool listing = key.empty();
     const bool host = host_setting(key);
     std::string local = host ? std::string{} : webadmin_values(profile, hublist, key);
     if (host || listing) {

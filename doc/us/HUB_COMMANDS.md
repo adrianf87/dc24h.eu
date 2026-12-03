@@ -9,8 +9,8 @@ Enter commands in the main chat of an ADC or ADCS client. The hub replies only t
 | `!help [command]` | List commands or read help for one command. Available to everyone. | Help is available in hub chat. |
 | `!hubinfo` | Hub name, description, topic, version, uptime, users and declared share. Available to everyone. | `GET /stage4/v1/hub/status` exposes the hub profile and metrics. |
 | `!sysinfo` | Operating system, kernel, architecture, logical CPUs, RAM, system uptime and process memory. Owner only. | `GET /stage4/v1/hub/status` exposes hub process metrics. Host information is available in hub chat. |
-| `!webadmin` | List settings available to edit. Owner only. | `GET /stage4/v1/hub/status`, the `hublist.status` and `certificates.status` operations, and `GET /stage4/v1/tls/renewal`. |
-| `!webadmin get <key>` | Read one setting. Owner only. | Same reads as `!webadmin`. |
+| `!webadmin get config` or `!webadmin` | Show the current values of editable WebAdmin settings. Owner only. | `GET /stage4/v1/hub/status`, the `hublist.status` and `certificates.status` operations, and `GET /stage4/v1/tls/renewal`. |
+| `!webadmin get <key>` | Read one setting. Owner only. | Same reads as `!webadmin get config`. |
 | `!webadmin set <key> [value]` | Save a setting. Omit the value to clear an optional field. Owner only. | `hub.name.set`, `hub.profile.set`, `hublist.set` and `certificates.set`, plus `POST /stage4/v1/tls/renewal`. |
 | `!reload` | Reapply live settings from saved configuration. Owner only. | The hub command reloads files. WebAdmin saves profile and hublist settings directly through the API. |
 | `!restart` | Stop and start the hub instance with saved configuration. Disconnects ADC and ADCS sessions. Owner only. | For the legacy `dc24h.service` unit, maintenance API `POST /api/v1/management/hub/restart`. The integrated installation exposes the hub command. |

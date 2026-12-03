@@ -82,7 +82,7 @@ constexpr HubCommandInfo hub_commands[]{
     {HubCommand::help, "!help", "!help [command]", "Show the commands you can use or help for one command."},
     {HubCommand::hubinfo, "!hubinfo", "!hubinfo", "Show the hub profile, software, uptime and user totals."},
     {HubCommand::sysinfo, "!sysinfo", "!sysinfo", "Show the operating system, CPU count, memory and uptime."},
-    {HubCommand::webadmin, "!webadmin", "!webadmin [get <key> | set <key> [value]]", "List or edit WebAdmin settings."},
+    {HubCommand::webadmin, "!webadmin", "!webadmin [get config | get <key> | set <key> [value]]", "List or edit WebAdmin settings."},
     {HubCommand::reload, "!reload", "!reload", "Reload the hub profile, hublist, welcome, MOTD, chat policy and idle timeout."},
     {HubCommand::restart, "!restart", "!restart", "Restart the hub with the saved configuration and disconnect all hub sessions."},
     {HubCommand::kick, "+kick", "+kick <nickname> [reason]", "Disconnect a user."},
@@ -141,7 +141,8 @@ std::string hub_help(std::string_view name, accounts::Role role, const LoginLimi
         if ((name != entry.name && name != entry.name.substr(1)) || !command_visible(entry.command, role, limits)) { continue; }
         reply.append("\n").append(entry.usage).append("\n").append(entry.summary);
         if (entry.command == HubCommand::webadmin) {
-            reply += "\n!webadmin lists editable keys. Use !webadmin get <key> to read one value. "
+            reply += "\n!webadmin get config lists editable settings and their current values. "
+                "Use !webadmin get <key> to read one value. "
                 "Use !webadmin set <key> <value> to save it. Omit the value to clear an optional setting."
                 "\nSet a one-hour interval with !webadmin set hublist.registration_interval 3600";
         }
