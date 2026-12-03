@@ -18,6 +18,14 @@ import type { HubSnapshot } from "../lib/status";
 import type { Copy } from "../languages/us";
 
 const safeInteger = BigInt(Number.MAX_SAFE_INTEGER);
+const localDetailLinks = {
+  users: "#overview",
+  network: "#connections",
+  chat: "#chat",
+  search: "#search",
+  transfers: "#connections",
+  moderation: "#kick",
+};
 
 function formatCounter(value: string, locale: string): string {
   return new Intl.NumberFormat(locale).format(BigInt(value));
@@ -47,10 +55,12 @@ export function Dashboard({
   snapshot,
   t,
   locale,
+  detailLinks = localDetailLinks,
 }: {
   snapshot: HubSnapshot | null;
   t: Copy;
   locale: string;
+  detailLinks?: Partial<typeof localDetailLinks>;
 }) {
   const board = snapshot?.dashboard;
   if (!board) {
@@ -66,6 +76,10 @@ export function Dashboard({
     BigInt(board.uptime_seconds) <= safeInteger
       ? duration(Number(board.uptime_seconds))
       : number(board.uptime_seconds);
+  const details = (section: keyof typeof localDetailLinks) => {
+    const href = detailLinks[section];
+    return href && <a href={href}>{t.dashboardOpen}<ArrowRight size={14} aria-hidden="true" /></a>;
+  };
   return (
     <div data-testid="hub-dashboard">
       <div className="section-note dashboard-note">
@@ -102,10 +116,7 @@ export function Dashboard({
       <section aria-label={t.dashboardUsers}>
         <div className="section-heading">
           <h2>{t.dashboardUsers}</h2>
-          <a href="#overview">
-            {t.dashboardOpen}
-            <ArrowRight size={14} />
-          </a>
+          {details("users")}
         </div>
         <div className="metrics-grid" data-testid="dashboard-users">
           <Metric icon={Users} label={t.dashboardOnline} value={number(board.users_online)} hint={t.dashboardHintCounter} />
@@ -116,10 +127,7 @@ export function Dashboard({
       <section aria-label={t.dashboardNetwork}>
         <div className="section-heading">
           <h2>{t.dashboardNetwork}</h2>
-          <a href="#connections">
-            {t.dashboardOpen}
-            <ArrowRight size={14} />
-          </a>
+          {details("network")}
         </div>
         <div className="metrics-grid" data-testid="dashboard-network">
           <Metric icon={Network} label={t.dashboardActive} value={number(board.connections_active)} hint={t.dashboardHintCounter} />
@@ -138,10 +146,7 @@ export function Dashboard({
       <section aria-label={t.dashboardChat}>
         <div className="section-heading">
           <h2>{t.dashboardChat}</h2>
-          <a href="#chat">
-            {t.dashboardOpen}
-            <ArrowRight size={14} />
-          </a>
+          {details("chat")}
         </div>
         <div className="metrics-grid" data-testid="dashboard-chat">
           <Metric icon={MessageSquare} label={t.dashboardChatReceived} value={number(board.chat_received)} hint={t.dashboardHintCounter} />
@@ -154,10 +159,7 @@ export function Dashboard({
       <section aria-label={t.dashboardSearch}>
         <div className="section-heading">
           <h2>{t.dashboardSearch}</h2>
-          <a href="#search">
-            {t.dashboardOpen}
-            <ArrowRight size={14} />
-          </a>
+          {details("search")}
         </div>
         <div className="metrics-grid" data-testid="dashboard-search">
           <Metric icon={Search} label={t.dashboardSearchQueries} value={number(board.search_queries)} hint={t.dashboardHintCounter} />
@@ -170,10 +172,7 @@ export function Dashboard({
       <section aria-label={t.dashboardTransfers}>
         <div className="section-heading">
           <h2>{t.dashboardTransfers}</h2>
-          <a href="#connections">
-            {t.dashboardOpen}
-            <ArrowRight size={14} />
-          </a>
+          {details("transfers")}
         </div>
         <div className="metrics-grid" data-testid="dashboard-transfers">
           <Metric icon={Cable} label={t.dashboardCtm} value={number(board.transfers_ctm)} hint={t.dashboardHintCounter} />
@@ -185,10 +184,7 @@ export function Dashboard({
       <section aria-label={t.dashboardModeration}>
         <div className="section-heading">
           <h2>{t.dashboardModeration}</h2>
-          <a href="#kick">
-            {t.dashboardOpen}
-            <ArrowRight size={14} />
-          </a>
+          {details("moderation")}
         </div>
         <div className="metrics-grid" data-testid="dashboard-moderation">
           <Metric icon={Users} label={t.dashboardKicks} value={number(board.kicks_succeeded)} hint={t.dashboardHintCounter} />

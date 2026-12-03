@@ -23,6 +23,35 @@ export function Accounts({t,staff=false}:{t:Copy;staff?:boolean}) {
     finally{clearTimeout(timer);if(alive.current&&pending.current===controller)setBusy(false);}
   }
   useEffect(()=>{alive.current=true;void load();return()=>{alive.current=false;pending.current?.abort();};},[]);
+  async function refreshSelected(id: string) {
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    setBusy(true);
+    setMessage("");
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const response = await fetch(`./admin-api/v1/accounts/${id}`, {
+        signal: controller.signal, cache: "no-store", credentials: "same-origin", redirect: "error", headers: adminHeaders(),
+      });
+      if (!response.ok) throw new Error("Account unavailable");
+      const value = await readAccountResponse(response);
+      if (value === null || typeof value !== "object" || !("maintenance" in value) ||
+          value.maintenance !== true || !("account" in value)) throw new Error("Invalid account detail");
+      const account = parseAccount(value.account);
+      if (account.id !== id) throw new Error("Mismatched account detail");
+      if (alive.current && pending.current === controller && !controller.signal.aborted) {
+        setItems(current => current.map(item => item.id === id ? account : item).filter(item => !staff || isStaff(item)));
+        setSelected(staff && !isStaff(account) ? null : account);
+        form.current?.reset();
+      }
+    } catch {
+      if (alive.current && pending.current === controller) setMessage(t.accountsDetailsUnavailable);
+    } finally {
+      clearTimeout(timer);
+      if (alive.current && pending.current === controller) setBusy(false);
+    }
+  }
   async function submit(event:React.FormEvent<HTMLFormElement>) {
     event.preventDefault();if(busy||!available||(!selected&&action!=="create"))return;
     const element=event.currentTarget,data=new FormData(element);const body=new URLSearchParams();
@@ -63,7 +92,11 @@ export function Accounts({t,staff=false}:{t:Copy;staff?:boolean}) {
     {available&&!items.length&&<p>{t.accountsEmpty}</p>}
     <div className="accounts-buttons"><button disabled={busy||cursor==="0"} onClick={()=>void load()}>{t.accountsFirst}</button>
       <button disabled={busy||!next} onClick={()=>void load(next!)}>{t.accountsNext}</button></div>
-    {selected&&<p>{t.accountsSelected}: <strong>{selected.name}</strong> · ID {selected.id} · {t.accountsUpdated}: {new Date(selected.updated_at*1000).toISOString()}</p>}
+    {selected && <div className="account-selection">
+      <p>{t.accountsSelected} <strong>{selected.name}</strong> · ID {selected.id} · {t.accountsUpdated} {new Date(selected.updated_at * 1000).toISOString()}</p>
+      <button className="button secondary" type="button" disabled={busy}
+        onClick={() => void refreshSelected(selected.id)}>{t.accountsRefreshDetails}</button>
+    </div>}
     <form ref={form} onSubmit={event=>void submit(event)}>
       <fieldset disabled={busy||!available}><legend>{t.accountsAction}</legend>
         <label>{t.accountsAction}<select aria-label={t.accountsAction} value={action} onChange={e=>{setAction(e.target.value);form.current?.reset();setMessage("");}}>

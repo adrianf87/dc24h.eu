@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { snapshot } from "./fixtures.ts";
+import { snapshot, transferConfiguration } from "./fixtures.ts";
+import { TRANSFER_COUNTERS } from "../src/lib/transfer-status.ts";
 import { tlsStatus } from "./tls-renewal-fixture.ts";
 
 test("OTP-authenticated Owner sees actual read-only C++ account statistics in React", async ({ page }) => {
@@ -44,17 +45,82 @@ test("OTP-authenticated Owner sees actual read-only C++ account statistics in Re
   await expect(page.getByRole("img", { name: /87,5.*kont ze zweryfikowanym/ })).toBeVisible();
   expect(paths).toContain("/stage4/v1/identity-summary");
   expect(paths).not.toContain("/stage4/v1/telemetry");
-  await page.getByRole("button", { name: "Konta", exact: true }).click();
+  const nav = page.getByRole("navigation", { name: "Administracja" });
+  const accounts = nav.getByRole("region", { name: "Konta i dostęp" }).getByRole("link", { name: "Konta", exact: true });
+  await accounts.click();
+  await expect(accounts).toHaveAttribute("aria-current", "page");
   await page.locator(".api-panel button").filter({ hasText: /Pierwsza strona/ }).click();
   await expect(page.getByRole("button", { name: "BrowserFixture" })).toBeVisible();
   expect(paths).toContain("/stage4/v1/admin");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByLabel("Widok", { exact: true }).selectOption("overview");
   await expect(page.getByRole("heading", { name: "Przegląd", exact: true })).toBeVisible();
+  await expect(page.locator("#workspace-view optgroup")).toHaveCount(4);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.getByRole("button", { name: "Wyloguj" }).click();
   await expect(page.locator("#login")).toBeVisible();
   await expect(page.locator(".api-stats")).toHaveCount(0);
+});
+
+test("Stage IV links open live probes, session moderation and transfer policy directly", async ({ page }) => {
+  const csrf = "a".repeat(64);
+  const calls: string[] = [];
+  const instance = "b".repeat(32);
+  await page.route("**/stage4/v1/**", async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.slice("/stage4/v1/".length);
+    calls.push(path);
+    const envelope = (data: unknown) => route.fulfill({ json: { schema: 1, data } });
+    if (path === "session")
+      return route.fulfill({ json: { schema: 1, authenticated: true, role: "administrator", csrf } });
+    if (path === "hub/health") return envelope({ status: "ok" });
+    if (path === "hub/ready") return envelope({ status: "ready" });
+    if (path === "hub/status") return envelope({ ...snapshot, transfers: {
+      statistics: Object.fromEntries(TRANSFER_COUNTERS.map(key => [key, 0])), configuration: transferConfiguration,
+    } });
+    if (path === "hub/users") return envelope({ moderation_instance: instance, truncated: false, users: [
+      { session: "1", nickname: "GuestFixture", role: "guest", transport: "adcs", public_muted: false, private_muted: false },
+      { session: "2", nickname: "AdminFixture", role: "administrator", transport: "adcs", public_muted: false, private_muted: false },
+    ] });
+    if (path === "admin") {
+      expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
+      expect(request.postDataJSON()).toEqual({
+        operation: "kick.live", target_session: "1", instance, reason: "Synthetic test", proof: "Synthetic proof", confirm: "KICK",
+      });
+      return envelope({ kicked: true });
+    }
+    return route.fulfill({ status: 404, json: { error: "not_found" } });
+  });
+  await page.goto("/public-stage4/index.html#hub");
+  await expect(page.getByText("Gotowy", { exact: true })).toBeVisible();
+  await expect(page.getByText("Działa", { exact: true })).toBeVisible();
+  expect(calls).not.toContain("hub/users");
+
+  const nav = page.getByRole("navigation", { name: "Administracja" });
+  await nav.getByRole("link", { name: "Użytkownicy online", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Użytkownicy online", level: 1 })).toBeVisible();
+  const kick = page.getByRole("button", { name: "Wyrzuć", exact: true });
+  await expect(kick).toHaveCount(1);
+  await kick.click();
+  await page.getByLabel("Powód").fill("Synthetic test");
+  await page.getByLabel("Twoje aktualne hasło").fill("Synthetic proof");
+  await page.getByLabel("Potwierdzam tę zmianę.").check();
+  await page.getByRole("button", { name: "Rozłącz użytkownika" }).click();
+  await expect(page.getByText("Zapisano zmianę.")).toBeVisible();
+  await expect(page.getByText("GuestFixture")).toHaveCount(0);
+  await expect(page.getByText("AdminFixture")).toBeVisible();
+
+  await nav.getByRole("link", { name: "Transfery", exact: true }).click();
+  const settings = page.getByTestId("transfer-configuration");
+  await expect(settings.locator("[data-transfer-setting=request_rate]")).toHaveText("32");
+  await page.reload();
+  await expect(settings.locator("[data-transfer-setting=request_rate]")).toHaveText("32");
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.getByLabel("Widok", { exact: true }).selectOption("hub");
+  await expect(page.getByRole("heading", { name: "Hub na żywo", level: 1 })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "Transfery", level: 1 })).toBeVisible();
 });
 
 test("Registered role never gets read-only admin API UI", async ({ page }) => {
@@ -255,15 +321,14 @@ test("WebAdmin renames the live hub with the current password and CSRF token", a
     return route.fulfill({ status: 404, json: { error: "not_found" } });
   });
   await page.goto("/public-stage4/index.html");
-  await page.getByRole("button", { name: "Hub na żywo", exact: true }).click();
-  await page.getByRole("button", { name: "Odśwież", exact: true }).click();
+  await page.getByRole("link", { name: "Profil huba", exact: true }).click();
   const input = page.getByLabel("Nowa nazwa huba");
   await expect(input).toHaveValue("Polska");
   await input.fill("Europe");
   const password = page.getByLabel("Twoje aktualne hasło");
   await password.fill("Synthetic hub rename password");
   await page.getByRole("button", { name: "Zapisz nazwę huba" }).click();
-  await expect(page.getByText("Europe", { exact: true })).toBeVisible();
+  await expect(input).toHaveValue("Europe");
   await expect(password).toHaveValue("");
 });
 
@@ -294,7 +359,7 @@ test("the TLS panel displays the timer result and only Owners can change it", as
     await route.fulfill({ status, json: payload });
   });
   await page.goto("/public-stage4/index.html");
-  await page.getByRole("button", { name: "Ustawienia", exact: true }).click();
+  await page.getByRole("link", { name: "Odnawianie TLS", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Certyfikaty TLS" })).toBeVisible();
   await expect(page.getByText("tls.test", { exact: true })).toBeVisible();
   const setting = page.getByLabel("Automatyczne odnawianie certyfikatu");
@@ -314,7 +379,6 @@ test("the TLS panel displays the timer result and only Owners can change it", as
   await expect(page.getByText("Zatwierdzony adres HTTP-01 lub port 80 jest niedostępny.")).toHaveCount(0);
   role = "administrator";
   await page.reload();
-  await page.getByRole("button", { name: "Ustawienia", exact: true }).click();
   await expect(page.getByText("tls.test", { exact: true })).toBeVisible();
   await expect(setting).toHaveCount(0);
 });
@@ -340,13 +404,12 @@ test("WebAdmin saves the hub description and topic", async ({ page }) => {
     return route.fulfill({ status: 404, json: { error: "not_found" } });
   });
   await page.goto("/public-stage4/index.html");
-  await page.getByRole("button", { name: "Hub na żywo", exact: true }).click();
-  await page.getByRole("button", { name: "Odśwież", exact: true }).click();
+  await page.getByRole("link", { name: "Profil huba", exact: true }).click();
   await page.getByLabel("Edytuj opis huba").fill("Polska Północ");
   await page.getByLabel("Edytuj temat huba").fill("Środowe rozmowy");
   await page.getByLabel("Twoje aktualne hasło").fill("Synthetic hub profile password");
   await page.getByRole("button", { name: "Zapisz profil huba" }).click();
-  await expect(page.getByText("Środowe rozmowy", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Edytuj temat huba")).toHaveValue("Środowe rozmowy");
   await expect(page.getByLabel("Twoje aktualne hasło")).toHaveValue("");
 });
 
@@ -378,7 +441,7 @@ test("certificate settings save the selected Certbot directory for WebAdmin only
     return route.fulfill({ status: 404, json: { error: "not_found" } });
   });
   await page.goto("/public-stage4/index.html");
-  await page.getByRole("button", { name: "Ustawienia", exact: true }).click();
+  await page.getByRole("link", { name: "Źródła certyfikatów", exact: true }).click();
   const hub = page.locator("section").filter({ has: page.getByRole("heading", { name: "Hub ADCS", exact: true }) }).last();
   const panel = page.locator("section").filter({ has: page.getByRole("heading", { name: "WebAdmin HTTPS", exact: true }) }).last();
   await panel.getByLabel("Źródło certyfikatu").selectOption("letsencrypt");
@@ -396,7 +459,7 @@ test("Owner configures hublist registration and selects the published data", asy
   const targets = ["https://list.example.org:8443/register", "adcs://registry.example.org:1512"];
   const initial = { editable: true, enabled: false, ping_enabled: true, register_on_startup: true,
     registration_interval: 21600, address: "adcs://hub.example.org:1512", website: "", network: "", owner: "",
-    targets: [], published: ["software", "users", "total_share"], registration: null };
+    targets: [], published: ["software", "users", "total_share", "minimum_share"], registration: null };
   await page.route("**/stage4/v1/**", async route => {
     const request = route.request();
     const endpoint = new URL(request.url()).pathname;
@@ -410,9 +473,9 @@ test("Owner configures hublist registration and selects the published data", asy
         expect(input).toEqual({ operation: "hublist.set", enabled: "on", ping_enabled: "on",
           register_on_startup: "on", registration_interval: "1800", address: initial.address,
           website: "", network: "", owner: "", targets: targets.join(" "),
-          published: "software users", proof: "Synthetic hublist password" });
+          published: "software users minimum_share maximum_slots", proof: "Synthetic hublist password" });
         return route.fulfill({ json: { schema: 1, data: { ...initial, enabled: true, targets,
-          registration_interval: 1800, published: ["software", "users"], registration: {
+          registration_interval: 1800, published: ["software", "users", "minimum_share", "maximum_slots"], registration: {
             attempted_at: 1795500100, attempts: [{ target: targets[0], outcome: "accepted" }],
           } } } });
       }
@@ -420,12 +483,15 @@ test("Owner configures hublist registration and selects the published data", asy
     return route.fulfill({ status: 404, json: { error: "not_found" } });
   });
   await page.goto("/public-stage4/index.html");
-  await page.getByRole("button", { name: "Ustawienia", exact: true }).click();
+  await page.getByRole("link", { name: "Katalogi hubów", exact: true }).click();
   const settings = page.locator("section").filter({ has: page.getByRole("heading", { name: "Katalogi hubów" }) }).last();
   await settings.getByLabel("Włącz obsługę katalogów").check();
   await settings.getByLabel("Interwał rejestracji w sekundach").fill("1800");
   await settings.getByLabel("Adresy rejestracji").fill(targets.join("\n"));
   await settings.getByLabel("Łączny rozmiar udziałów").uncheck();
+  await settings.getByText("Zarezerwowane pola API", { exact: true }).click();
+  await expect(settings.getByLabel("Minimalny rozmiar udziału")).toBeChecked();
+  await settings.getByLabel("Maksymalna liczba slotów").check();
   await settings.getByLabel("Twoje aktualne hasło").fill("Synthetic hublist password");
   await settings.getByRole("button", { name: "Zapisz ustawienia katalogów" }).click();
   await expect(settings.getByText("Przyjęte", { exact: true })).toBeVisible();

@@ -1,21 +1,25 @@
 import { PRODUCT_NAME } from "./lib/branding.ts";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   ArrowDownToLine,
   ArrowRight,
   ArrowUpRight,
+  Ban,
   Cable,
+  ChartNoAxesCombined,
   ChevronDown,
   ChevronRight,
   Clock3,
   Database,
   FileText,
+  Gavel,
   Globe2,
   LayoutDashboard,
   LockKeyhole,
   Menu,
   MessageSquare,
+  MicOff,
   Network,
   Radio,
   RefreshCw,
@@ -24,8 +28,10 @@ import {
   Search,
   Settings2,
   ShieldCheck,
-  X,
+  UserRoundCog,
+  UserRoundMinus,
   Users,
+  X,
 } from "lucide-react";
 import { us } from "./languages/us";
 import type { Copy } from "./languages/us";
@@ -52,11 +58,44 @@ import { ChatStatistics } from "./components/ChatStatistics";
 import { Dashboard } from "./components/Dashboard";
 import { HubUsers } from "./components/HubUsers";
 import { Management } from "./components/Management";
+import { ApiHealth } from "./components/ApiHealth";
 import { useHub } from "./lib/useHub";
 import type { Sample } from "./lib/useHub";
 
-type Page = "overview" | "dashboard" | "users" | "connections" | "chat" | "search" | "security" | "database" | "management" | "accounts" | "configuration" | "roles" | "moderation" | "operators" | "adminCore" | "kick" | "bans" | "mute" | "audit";
-const pages: Page[] = ["overview", "dashboard", "users", "connections", "chat", "search", "security", "database", "management", "accounts", "configuration", "roles", "moderation", "operators", "adminCore", "kick", "bans", "mute", "audit"];
+const navigation = [
+  { label: "monitoring", items: [
+    { page: "overview", icon: LayoutDashboard },
+    { page: "dashboard", icon: ChartNoAxesCombined },
+    { page: "users", icon: Users },
+    { page: "connections", icon: Network },
+    { page: "chat", icon: MessageSquare },
+    { page: "search", icon: Search },
+  ] },
+  { label: "navSettings", items: [
+    { page: "configuration", icon: Settings2 },
+    { page: "management", icon: Server },
+  ] },
+  { label: "navAccess", items: [
+    { page: "accounts", icon: Users },
+    { page: "operators", icon: UserRoundCog },
+    { page: "roles", icon: ShieldCheck },
+  ] },
+  { label: "navModeration", items: [
+    { page: "moderation", icon: Gavel },
+    { page: "bans", icon: Ban },
+    { page: "kick", icon: UserRoundMinus },
+    { page: "mute", icon: MicOff },
+  ] },
+  { label: "navSystem", items: [
+    { page: "api", icon: Activity },
+    { page: "security", icon: LockKeyhole },
+    { page: "database", icon: Database },
+    { page: "adminCore", icon: ShieldCheck },
+    { page: "audit", icon: ScrollText },
+  ] },
+] as const;
+type Page = typeof navigation[number]["items"][number]["page"];
+const pages = navigation.flatMap<Page>(group => group.items.map(item => item.page));
 const currentPage = (): Page =>
   pages.includes(location.hash.slice(1) as Page)
     ? (location.hash.slice(1) as Page)
@@ -305,6 +344,12 @@ export default function App() {
   });
   const [page, setPage] = useState<Page>(currentPage);
   const [menu, setMenu] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const sidebar = useRef<HTMLElement>(null);
+  const closeMenu = useCallback(() => {
+    setMenu(false);
+    menuButton.current?.focus();
+  }, []);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const t: Copy = language === "pl" ? pl : us;
   const hub = useHub(autoRefresh),
@@ -333,32 +378,14 @@ export default function App() {
   }, []);
   useEffect(() => {
     if (!menu) return;
+    sidebar.current?.querySelector<HTMLElement>('[aria-current="page"]')?.focus();
     const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMenu(false);
+      if (event.key === "Escape") closeMenu();
     };
     addEventListener("keydown", escape);
     return () => removeEventListener("keydown", escape);
-  }, [menu]);
-  const navigation = [
-    { page: "dashboard", icon: LayoutDashboard },
-    { page: "users", icon: Users },
-    { page: "overview", icon: Activity },
-    { page: "connections", icon: Network },
-    { page: "chat", icon: MessageSquare },
-    { page: "search", icon: Search },
-    { page: "security", icon: ShieldCheck },
-    { page: "database", icon: Database },
-    { page: "management", icon: ShieldCheck },
-    { page: "accounts", icon: Users },
-    { page: "roles", icon: ShieldCheck },
-    { page: "moderation", icon: ShieldCheck },
-    { page: "operators", icon: Users },
-    { page: "adminCore", icon: ShieldCheck },
-    { page: "kick", icon: Users },
-    { page: "mute", icon: Users },
-    { page: "bans", icon: ShieldCheck },
-    { page: "audit", icon: ScrollText },
-  ] as const;
+  }, [menu, closeMenu]);
+  const activeGroup = navigation.find(group => group.items.some(item => item.page === page));
   const titles = {
     overview: [t.overviewTitle, t.overviewSub],
     dashboard: [t.dashboardTitle, t.dashboardSub],
@@ -368,6 +395,7 @@ export default function App() {
     search: [t.searchTitle, t.searchSub],
     security: [t.securityTitle, t.securitySub],
     database: [t.databaseTitle, t.databaseSub],
+    api: [t.api, t.apiHealthDescription],
     management: [t.managementTitle, t.managementSub],
     accounts: [t.accountsTitle, t.accountsSub],
     roles: [t.rolesTitle, t.rolesSub],
@@ -413,17 +441,21 @@ export default function App() {
       </a>
       {menu && (
         <button
+          type="button"
           className="sidebar-overlay"
-          aria-label={t.closeMenu}
-          onClick={() => setMenu(false)}
+          aria-hidden="true"
+          tabIndex={-1}
+          onClick={closeMenu}
         />
       )}
       <aside
+        id="webadmin-sidebar"
+        ref={sidebar}
         className={`sidebar ${menu ? "is-open" : ""}`}
         aria-label="WebAdmin"
       >
-        <a href="#overview" className="brand">
-          <span className="brand-logo">
+        <a href="#overview" className="brand" onClick={() => { if (menu) closeMenu(); }}>
+          <span className="brand-logo" aria-hidden="true">
             <Cable size={25} />
           </span>
           <span>
@@ -433,48 +465,29 @@ export default function App() {
             <small>{t.brandCaption}</small>
           </span>
         </a>
-        <div className="workspace">
-          <span className="workspace-icon">
-            <Server size={17} />
-          </span>
-          <span>
-            <small>{t.workspace}</small>
-            <strong>{PRODUCT_NAME}</strong>
-          </span>
-          <span className="workspace-lock">
-            <LockKeyhole size={14} />
-          </span>
-        </div>
-        <nav aria-label={t.monitoring}>
-          <p className="nav-label">{t.monitoring}</p>
-          {navigation.map((item) => (
-            <a
-              key={item.page}
-              href={`#${item.page}`}
-              onClick={() => setMenu(false)}
-              className={`nav-item ${page === item.page ? "active" : ""}`}
-              aria-current={page === item.page ? "page" : undefined}
-            >
-              <item.icon size={18} />
-              {t[item.page]}
-              {page === item.page && <span className="nav-active-dot" />}
-            </a>
-          ))}
-          <p className="nav-label admin-label">{t.administration}</p>
-          <a href="#configuration" onClick={()=>setMenu(false)} className={`nav-item ${page === "configuration" ? "active" : ""}`} aria-current={page === "configuration" ? "page" : undefined}><Settings2 size={18}/>{t.configuration}</a>
-          {[
-            { icon: ScrollText, label: t.logs },
-          ].map((item) => (
-            <button
-              key={item.label}
-              className="nav-item future"
-              disabled
-              title={t.noEdits}
-            >
-              <item.icon size={18} />
-              {item.label}
-              <small>{t.soon}</small>
-            </button>
+        <button className="sidebar-close icon-button" type="button" aria-label={t.closeMenu} onClick={closeMenu}>
+          <X size={19} aria-hidden="true" />
+        </button>
+        <nav className="sidebar-nav" aria-label={t.navigation}>
+          {navigation.map(group => (
+            <section className="nav-group" key={group.label} aria-labelledby={`nav-${group.label}`}>
+              <h2 className="nav-label" id={`nav-${group.label}`}>{t[group.label]}</h2>
+              <ul>
+                {group.items.map(item => (
+                  <li key={item.page}>
+                    <a
+                      href={`#${item.page}`}
+                      onClick={() => { if (menu) closeMenu(); }}
+                      className="nav-item"
+                      aria-current={page === item.page ? "page" : undefined}
+                    >
+                      <item.icon size={17} aria-hidden="true" />
+                      {t[item.page]}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </section>
           ))}
         </nav>
         <div className="sidebar-bottom">
@@ -489,28 +502,27 @@ export default function App() {
             <ArrowUpRight size={15} />
           </a>
           <div className="release-note">
-            <span className="release-dot" />
-            <div>
-              <strong>{WEBADMIN_RELEASE_NAME}</strong>
-              <small>{t.release}</small>
-            </div>
-            <span className="release-letter">RC</span>
+            <span className="release-dot" aria-hidden="true" />
+            <span>{WEBADMIN_RELEASE_NAME}</span>
           </div>
         </div>
       </aside>
       <div className="main-shell">
         <header className="topbar">
           <button
+            ref={menuButton}
+            type="button"
             className="mobile-menu icon-button"
-            onClick={() => setMenu(!menu)}
-            aria-label={menu ? t.closeMenu : t.openMenu}
+            onClick={() => setMenu(true)}
+            aria-label={t.openMenu}
             aria-expanded={menu}
+            aria-controls="webadmin-sidebar"
           >
-            {menu ? <X size={20} /> : <Menu size={20} />}
+            <Menu size={20} aria-hidden="true" />
           </button>
           <div className="breadcrumb">
-            <span>WebAdmin</span>
-            <ChevronRight size={14} />
+            <span>{activeGroup ? t[activeGroup.label] : "WebAdmin"}</span>
+            <ChevronRight size={14} aria-hidden="true" />
             <strong>{t[page]}</strong>
           </div>
           <div className="topbar-right">
@@ -538,9 +550,6 @@ export default function App() {
         <main id="main-content" tabIndex={-1}>
           <div className="page-heading">
             <div>
-              <div className="eyebrow">
-                {PRODUCT_NAME} <span>/</span> {t.monitoring}
-              </div>
               <h1>{titles[page][0]}</h1>
               <p>{titles[page][1]}</p>
             </div>
@@ -662,6 +671,7 @@ export default function App() {
               locale={language === "pl" ? "pl-PL" : "en-US"}
             />
           )}
+          {page === "api" && <ApiHealth t={t} version={snapshot?.api_version} />}
           {page === "users" && <HubUsers snapshot={snapshot} t={t} />}
           {page === "management" && <Management t={t} snapshot={snapshot} checked={hub.checked} refreshHub={hub.refresh} />}
           {(page === "overview" || page === "connections" || page === "security") && (

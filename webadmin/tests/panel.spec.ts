@@ -49,6 +49,9 @@ test("unconfigured panel stays honest, readable and bilingual with working navig
     page.getByRole("button", { name: "Export snapshot" }),
   ).toBeDisabled();
   await expect(page.getByRole("link", {name:"Configuration",exact:true})).toHaveAttribute("href", "#configuration");
+  const nav = page.getByRole("navigation", { name: "WebAdmin navigation" });
+  await expect(nav.getByRole("region", { name: "Settings" }).getByRole("link", { name: "Configuration" })).toBeVisible();
+  await expect(nav.getByRole("region", { name: "Moderation" }).getByRole("link", { name: "Bans", exact: true })).toBeVisible();
   await page.getByRole("switch").click();
   await expect(page.getByRole("switch")).not.toBeChecked();
   await page.getByRole("combobox").selectOption("pl");
@@ -75,6 +78,19 @@ test("unconfigured panel stays honest, readable and bilingual with working navig
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBe(true);
+});
+
+test("the API status page refreshes the health probe without treating invalid data as live", async ({ page }) => {
+  let health = "ok";
+  await page.route("**/admin-api/v1/health", route => route.fulfill({ json: { status: health } }));
+  await page.route("**/admin-api/v1/status", route => route.fulfill({ json: data }));
+  await page.goto("/#api");
+  await expect(page.getByRole("link", { name: "API status", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByText("API is responding", { exact: true })).toBeVisible();
+  await expect(page.getByText("v1", { exact: true })).toBeVisible();
+  health = "unknown";
+  await page.getByRole("button", { name: "Check API health" }).click();
+  await expect(page.getByText("API health is unavailable", { exact: true })).toBeVisible();
 });
 test("renders real API-shaped values, exports a safe snapshot and clears unavailable data", async ({
   page,
@@ -131,7 +147,13 @@ test("rejects malformed snapshots and supports mobile navigation without overflo
   await expect(
     page.getByRole("heading", { name: "We couldn’t reach your hub." }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Open navigation" }).click();
+  const menu = page.getByRole("button", { name: "Open navigation" });
+  await menu.click();
+  await expect(page.getByRole("link", { name: "Overview", exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeFocused();
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+  await menu.click();
   await page.getByRole("link", { name: "Database", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Database status" }),

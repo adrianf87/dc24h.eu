@@ -1,10 +1,15 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { Activity, ArrowLeft, ArrowRight, Ban, ClipboardList, LayoutDashboard, RefreshCw, Server, Settings, ShieldCheck, UsersRound } from "lucide-react";
+import {
+  Activity, ArrowLeft, ArrowRight, ArrowRightLeft, Ban, ClipboardList, Gavel, Globe2,
+  LayoutDashboard, LockKeyhole, MessageSquare, RefreshCw, Search, Server, Settings2, ShieldCheck,
+  UserRound, UsersRound,
+} from "lucide-react";
 import { Dashboard } from "../components/Dashboard.tsx";
 import { ChatStatistics } from "../components/ChatStatistics.tsx";
 import { SearchStatistics } from "../components/SearchStatistics.tsx";
 import { TransferStatistics } from "../components/TransferStatistics.tsx";
+import { TransferConfiguration } from "../components/TransferConfiguration.tsx";
 import { KickStatistics } from "../components/KickStatistics.tsx";
 import { MuteStatistics } from "../components/MuteStatistics.tsx";
 import { ModerationRules } from "../components/ModerationRules.tsx";
@@ -16,7 +21,7 @@ import { BAN_FILTERS, banState } from "../lib/bans.ts";
 import { CERTIFICATE_TARGETS, isCertbotDirectory } from "../lib/certificates.ts";
 import type { CertificateMode, CertificateSelection, CertificateTarget } from "../lib/certificates.ts";
 import { isHubName, isHubProfileField, MAX_HUB_NAME_BYTES, MAX_HUB_PROFILE_FIELD_BYTES } from "../lib/hub-name.ts";
-import { HUBLIST_INTERVAL_MAX, isHublistTargets } from "../lib/hublist.ts";
+import { HUBLIST_FIELDS, HUBLIST_INTERVAL_MAX, isHublistTargets } from "../lib/hublist.ts";
 import type { HublistField, HublistSettings } from "../lib/hublist.ts";
 import { pl } from "../languages/pl/index.ts";
 import { us } from "../languages/us/index.ts";
@@ -29,7 +34,8 @@ const polish = document.documentElement.lang.toLowerCase().startsWith("pl");
 const local = (english: string, translated: string) => polish ? translated : english;
 const t = polish ? pl : us;
 const locale = polish ? "pl-PL" : "en-US";
-const number = (value: number | undefined) => value === undefined ? "—" : new Intl.NumberFormat(locale).format(value);
+const formatter = new Intl.NumberFormat(locale);
+const number = (value: number | undefined) => value === undefined ? "—" : formatter.format(value);
 const roleLabel = (role: keyof typeof roleRank) => t[`role_${role}`];
 const roleRank = { registered: 1, vip: 2, moderator: 3, operator: 4, administrator: 5, owner: 6 };
 
@@ -341,34 +347,95 @@ function AuditPanel({ csrf }: { csrf: string }) {
   </section>;
 }
 
-type Presence = { truncated: boolean; moderation_instance?: string; users: { session?: string; nickname: string; role: keyof typeof roleRank | "guest";
-  transport: "adc" | "adcs"; public_muted: boolean; private_muted: boolean }[] };
+type Presence = {
+  truncated: boolean;
+  moderation_instance?: string;
+  users: {
+    session?: string;
+    nickname: string;
+    role: keyof typeof roleRank | "guest";
+    transport: "adc" | "adcs";
+    public_muted: boolean;
+    private_muted: boolean;
+  }[];
+};
 
-function HubPanel({csrf, role}: {csrf: string; role: "owner" | "administrator"}) {
-  const request = useAdmin(csrf);
+const hubUnavailable = local("Live hub telemetry is unavailable.", "Dane bieżące huba są niedostępne.");
+const publicDetailLinks = {
+  users: "#users", chat: "#chat", search: "#search", transfers: "#transfers", moderation: "#moderation",
+};
+
+function HubPanel() {
   const activity = useOperation();
-  const [selected, setSelected] = useState<Presence["users"][number] | null>(null);
-  const [status, setStatus] = useState<HubSnapshot | null>(null);
-  const [presence, setPresence] = useState<Presence | null>(null);
-  const [health, setHealth] = useState<"ok" | "unavailable">("unavailable");
-  const [ready, setReady] = useState<"ready" | "unavailable">("unavailable");
-  const [checked, setChecked] = useState(false);
+  const [snapshot, setSnapshot] = useState<HubSnapshot | null>(null);
+  const [probes, setProbes] = useState<{ live: boolean; ready: boolean } | null>(null);
+
   function load() {
-    setSelected(null);
     void activity.run(async signal => {
-      const [snapshot, users, liveness, readiness] = await Promise.allSettled([
-        api<HubSnapshot>("hub/status", signal), api<Presence>("hub/users", signal),
-        api<{ status: "ok" }>("hub/health", signal), api<{ status: "ready" }>("hub/ready", signal),
+      const [status, liveness, readiness] = await Promise.allSettled([
+        api<HubSnapshot>("hub/status", signal),
+        api<{ status: "ok" }>("hub/health", signal),
+        api<{ status: "ready" }>("hub/ready", signal),
       ]);
-      return { snapshot, users, liveness, readiness };
-    }, ({ snapshot, users, liveness, readiness }) => {
-      setStatus(snapshot.status === "fulfilled" ? snapshot.value : null);
-      setPresence(users.status === "fulfilled" ? users.value : null);
-      setHealth(liveness.status === "fulfilled" ? liveness.value.status : "unavailable");
-      setReady(readiness.status === "fulfilled" ? readiness.value.status : "unavailable");
-      setChecked(true);
+      return {
+        snapshot: status.status === "fulfilled" ? status.value : null,
+        live: liveness.status === "fulfilled" && liveness.value.status === "ok",
+        ready: readiness.status === "fulfilled" && readiness.value.status === "ready",
+      };
+    }, ({ snapshot, live, ready }) => {
+      setSnapshot(snapshot);
+      setProbes({ live, ready });
     });
   }
+  useEffect(() => { load(); }, []);
+
+  const checks = [
+    { label: local("Process health", "Stan procesu"), success: probes?.live, value: local("Running", "Działa") },
+    { label: local("Readiness", "Gotowość"), success: probes?.ready, value: local("Ready", "Gotowy") },
+  ];
+
+  return <div className="view-stack">
+    <section className="surface operation-card" aria-labelledby="hub-probes-heading">
+      <div className="api-heading">
+        <div className="section-title"><span className="stat-icon tone-sky"><Server size={18} aria-hidden="true"/></span>
+          <h2 id="hub-probes-heading">{local("ADCS hub status", "Stan huba ADCS")}</h2></div>
+        <button type="button" disabled={activity.busy} onClick={load}><RefreshCw size={16} aria-hidden="true"/>{labels.refresh}</button>
+      </div>
+      <div className="probe-grid">
+        {checks.map(({ label, success, value }) => <div className="probe-card" key={label}>
+          <span>{label}</span>
+          <RecordStatus tone={success ? "positive" : probes ? "warning" : "neutral"}>
+            {success ? value : probes ? local("Unconfirmed", "Niepotwierdzony") : "—"}
+          </RecordStatus>
+        </div>)}
+      </div>
+      {snapshot && <dl className="tls-details">
+        <dt>{t.hubDisplayName}</dt><dd>{snapshot.server.hub_name ?? "—"}</dd>
+        <dt>{t.serverVersion}</dt><dd>{snapshot.server.version}</dd>
+        <dt>{t.apiVersion}</dt><dd>{snapshot.api_version}</dd>
+      </dl>}
+      {probes && !snapshot && !activity.busy && <p className="api-note">{hubUnavailable}</p>}
+      <Notice {...activity}/>
+    </section>
+    {snapshot && <div className="hub-metrics">
+      <Dashboard snapshot={snapshot} t={t} locale={locale} detailLinks={publicDetailLinks}/>
+    </div>}
+  </div>;
+}
+
+function OnlineUsersPanel({ csrf, role }: { csrf: string; role: "owner" | "administrator" }) {
+  const request = useAdmin(csrf);
+  const activity = useOperation();
+  const [presence, setPresence] = useState<Presence | null>(null);
+  const [selected, setSelected] = useState<Presence["users"][number] | null>(null);
+
+  function load() {
+    setSelected(null);
+    setPresence(null);
+    void activity.run(signal => api<Presence>("hub/users", signal), setPresence);
+  }
+  useEffect(() => { load(); }, []);
+
   function kick(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selected?.session || !presence?.moderation_instance) return;
@@ -377,9 +444,52 @@ function HubPanel({csrf, role}: {csrf: string; role: "owner" | "administrator"})
     const instance = presence.moderation_instance;
     event.currentTarget.reset();
     setSelected(null);
-    void activity.run(signal => request("kick.live", { target_session, instance, proof: String(data.get("proof")),
-      reason: String(data.get("reason")), confirm: "KICK" }, signal), () => setPresence(null), true);
+    void activity.run(signal => request("kick.live", {
+      target_session, instance, proof: String(data.get("proof")), reason: String(data.get("reason")), confirm: "KICK",
+    }, signal), () => setPresence(current => current && {
+      ...current, users: current.users.filter(user => user.session !== target_session),
+    }), true);
   }
+
+  return <section className="surface operation-card">
+    <div className="api-heading">
+      <h2>{local("Active sessions", "Aktywne sesje")}</h2>
+      <button type="button" disabled={activity.busy} onClick={load}><RefreshCw size={16} aria-hidden="true"/>{labels.refresh}</button>
+    </div>
+    <Notice {...activity}/>
+    {presence?.truncated && <p className="api-note">{t.usersTruncated}</p>}
+    {presence && (presence.users.length ? <ul className="data-list">{presence.users.map((user, index) =>
+      <li key={user.session ?? index}><strong>{user.nickname}</strong><span>{user.transport.toUpperCase()} · {t[`role_${user.role}`]}
+        {user.public_muted || user.private_muted ? " · " + t.mute : ""}</span>
+        {presence.moderation_instance && user.session && (user.role === "guest" || roleRank[user.role] < roleRank[role]) &&
+          <button type="button" disabled={activity.busy} onClick={() => setSelected(user)}>{local("Kick", "Wyrzuć")}</button>}
+      </li>)}</ul> : <p className="empty-panel">{local("No users online.", "Brak użytkowników online.")}</p>)}
+    {selected && <form onSubmit={kick}>
+      <h3>{t.kick} · {selected.nickname}</h3>
+      <label>{local("Reason", "Powód")}<input name="reason" required maxLength={256}/></label>
+      <Proof/><Confirm/>
+      <button type="submit" disabled={activity.busy}>{local("Disconnect user", "Rozłącz użytkownika")}</button>
+      <button type="button" onClick={() => setSelected(null)}>{local("Cancel", "Anuluj")}</button>
+    </form>}
+  </section>;
+}
+
+function useHubSnapshot() {
+  const activity = useOperation();
+  const [snapshot, setSnapshot] = useState<HubSnapshot | null>(null);
+  function refresh() {
+    setSnapshot(null);
+    void activity.run(signal => api<HubSnapshot>("hub/status", signal), setSnapshot);
+  }
+  useEffect(() => { refresh(); }, []);
+  return { ...activity, snapshot, setSnapshot, refresh };
+}
+
+function HubProfilePanel({ csrf }: { csrf: string }) {
+  const request = useAdmin(csrf);
+  const work = useHubSnapshot();
+  const server = work.snapshot?.server;
+
   function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -403,102 +513,98 @@ function HubPanel({csrf, role}: {csrf: string; role: "owner" | "administrator"})
     proof.value = "";
     if (description && topic) {
       const profile = { ...data, description: description.value, topic: topic.value };
-      void activity.run(signal => request("hub.profile.set", profile, signal), saved =>
-        setStatus(current => current && {...current, server: {...current.server,
+      void work.run(signal => request("hub.profile.set", profile, signal), saved =>
+        work.setSnapshot(current => current && { ...current, server: { ...current.server,
           hub_name: saved.name, hub_description: saved.description, hub_topic: saved.topic,
-          hub_profile_editable: saved.editable}}), true);
+          hub_name_editable: saved.editable, hub_profile_editable: saved.editable } }), true);
       return;
     }
-    void activity.run(signal => request("hub.name.set", data, signal), ({name, editable}) =>
-      setStatus(current => current && {...current, server: {...current.server, hub_name: name, hub_name_editable: editable}}), true);
+    void work.run(signal => request("hub.name.set", data, signal), ({ name, editable }) =>
+      work.setSnapshot(current => current && { ...current, server: { ...current.server, hub_name: name, hub_name_editable: editable } }), true);
   }
-  const sections: [string, ReactNode][] = status ? [
-    [local("Overview and diagnostics", "Przegląd i diagnostyka"), <Dashboard snapshot={status} t={t} locale={locale}/>],
-    [local("Chat", "Czat"), <ChatStatistics snapshot={status} t={t} number={number}/>],
-    [local("Search", "Wyszukiwanie"), <SearchStatistics snapshot={status} t={t} number={number}/>],
-    [local("Transfers", "Transfery"), <TransferStatistics snapshot={status} t={t} number={number}/>],
-    [local("Moderation", "Moderacja"), <><KickStatistics snapshot={status} t={t}/><MuteStatistics snapshot={status} t={t}/>
-      <ModerationRules snapshot={status} t={t}/>{status.ban_refresh && <section className="surface operation-card">
-      <h3>{local("Live ban refresh", "Odświeżanie banów na żywo")}</h3>
-      <p>{!status.ban_refresh.enabled ? local("Disabled", "Wyłączone") : status.ban_refresh.degraded ?
-        local("SQL unavailable; last complete policy retained", "SQL niedostępny; zachowano ostatnią kompletną politykę") :
-        local("Enabled", "Włączone")}</p>
-      <dl className="data-list"><dt>{local("Successful reads", "Udane odczyty")}</dt><dd>{status.ban_refresh.reads}</dd>
-      <dt>{local("Failed reads", "Błędy odczytu")}</dt><dd>{status.ban_refresh.failures}</dd>
-      <dt>{local("Applied snapshots", "Wczytane migawki")}</dt><dd>{status.ban_refresh.applied}</dd>
-      <dt>{local("Sessions blocked by refresh", "Sesje zamknięte przez odświeżenie")}</dt><dd>{status.ban_refresh.sessions_closed}</dd>
-      <dt>{local("Last successful read", "Ostatni poprawny odczyt")}</dt><dd>{status.ban_refresh.last_success_at ? new Date(status.ban_refresh.last_success_at*1000).toLocaleString(locale) : "—"}</dd></dl>
-      </section>}</>],
-    [local("Effective configuration and roles", "Efektywna konfiguracja i role"),
-      <><StartupConfiguration snapshot={status} t={t} number={number}/><Roles snapshot={status} t={t}/></>],
-  ] : [];
-  const probes = [
-    { label: local("Process health", "Stan procesu"), success: health === "ok", value: local("Running", "Działa") },
-    { label: local("Readiness", "Gotowość"), success: ready === "ready", value: local("Ready", "Gotowy") },
-  ];
-  return <div className="view-stack">
-    <section className="surface operation-card" aria-labelledby="hub-probes-heading">
-      <div className="api-heading">
-        <div className="section-title"><span className="stat-icon tone-sky"><Server size={18} aria-hidden="true"/></span>
-          <h2 id="hub-probes-heading">{local("ADCS hub status", "Stan huba ADCS")}</h2></div>
-        <button type="button" disabled={activity.busy} onClick={load}><RefreshCw size={16} aria-hidden="true"/>{labels.refresh}</button>
-      </div>
-      <div className="probe-grid">
-        {probes.map(({label, success, value}) => <div className="probe-card" key={label}>
-          <span>{label}</span>
-          <RecordStatus tone={success ? "positive" : checked ? "warning" : "neutral"}>
-            {success ? value : checked ? local("Unavailable", "Niedostępny") : local("Not checked", "Nie sprawdzono")}
-          </RecordStatus>
-        </div>)}
-      </div>
-      {status?.server.hub_name && <dl className="data-list">
-        <dt>{local("Hub name", "Nazwa huba")}</dt><dd>{status.server.hub_name}</dd>
-        {status.server.hub_description !== undefined && <><dt>{local("Hub description", "Opis huba")}</dt>
-          <dd>{status.server.hub_description || "—"}</dd></>}
-        {status.server.hub_topic !== undefined && <><dt>{local("Hub topic", "Temat huba")}</dt>
-          <dd>{status.server.hub_topic || "—"}</dd></>}
+
+  return <section className="surface operation-card hub-profile">
+    <div className="api-heading">
+      <h2>{local("Public hub information", "Publiczne dane huba")}</h2>
+      <button type="button" disabled={work.busy} onClick={work.refresh}><RefreshCw size={16} aria-hidden="true"/>{labels.refresh}</button>
+    </div>
+    <Notice {...work}/>
+    {server && !server.hub_profile_editable &&
+      (!server.hub_name_editable || server.hub_description !== undefined || server.hub_topic !== undefined) &&
+      <dl className="tls-details">
+        {!server.hub_name_editable && <><dt>{t.hubDisplayName}</dt><dd>{server.hub_name ?? "—"}</dd></>}
+        {server.hub_description !== undefined && <><dt>{local("Hub description", "Opis huba")}</dt>
+          <dd>{server.hub_description || "—"}</dd></>}
+        {server.hub_topic !== undefined && <><dt>{local("Hub topic", "Temat huba")}</dt>
+          <dd>{server.hub_topic || "—"}</dd></>}
       </dl>}
-      {status?.server.hub_name_editable && <form onSubmit={saveProfile}
-        key={JSON.stringify([status.server.hub_name, status.server.hub_description, status.server.hub_topic])}>
+    {server?.hub_name_editable && <form onSubmit={saveProfile}
+      key={JSON.stringify([server.hub_name, server.hub_description, server.hub_topic])}>
+      <fieldset disabled={work.busy}>
         <label>{local("New hub name", "Nowa nazwa huba")}
-          <input name="hub_name" required defaultValue={status.server.hub_name} maxLength={MAX_HUB_NAME_BYTES}
+          <input name="hub_name" required defaultValue={server.hub_name} maxLength={MAX_HUB_NAME_BYTES}
             onInput={event => event.currentTarget.setCustomValidity("")}/>
         </label>
-        {status.server.hub_profile_editable && <>
+        {server.hub_profile_editable && <>
           <label>{local("Edit hub description", "Edytuj opis huba")}<input name="description"
-            defaultValue={status.server.hub_description} maxLength={MAX_HUB_PROFILE_FIELD_BYTES}
+            defaultValue={server.hub_description} maxLength={MAX_HUB_PROFILE_FIELD_BYTES}
             onInput={event => event.currentTarget.setCustomValidity("")}/></label>
           <label>{local("Edit hub topic", "Edytuj temat huba")}<input name="topic"
-            defaultValue={status.server.hub_topic} maxLength={MAX_HUB_PROFILE_FIELD_BYTES}
+            defaultValue={server.hub_topic} maxLength={MAX_HUB_PROFILE_FIELD_BYTES}
             onInput={event => event.currentTarget.setCustomValidity("")}/></label>
         </>}
         <Proof/>
-        <button type="submit" disabled={activity.busy}>{status.server.hub_profile_editable ?
+        <button type="submit">{server.hub_profile_editable ?
           local("Save hub profile", "Zapisz profil huba") : local("Save hub name", "Zapisz nazwę huba")}</button>
-      </form>}
-      {checked && !status && !activity.busy && <p className="api-note">{local("Live hub telemetry is unavailable.", "Dane bieżące huba są niedostępne.")}</p>}
-      <Notice {...activity}/>
-    </section>
-    {(status || presence) && <section className="surface operation-card hub-details" aria-label={local("Hub metrics", "Metryki huba")}>
-      {sections.map(([title, contents]) => <details key={title}><summary>{title}</summary>{contents}</details>)}
-      <details><summary>{local("Online users", "Użytkownicy online")}</summary>
-        {!presence && <p className="api-note">{labels.down}</p>}
-        {presence?.truncated && <p className="api-note">{local("The server returned a limited user list.", "Serwer zwrócił ograniczoną listę użytkowników.")}</p>}
-        {presence && (presence.users.length ? <ul className="data-list">{presence.users.map((user, index) =>
-          <li key={index}><strong>{user.nickname}</strong><span>{user.transport.toUpperCase()} · {t[`role_${user.role}`]}
-            {user.public_muted || user.private_muted ? " · " + t.mute : ""}</span>
-            {presence.moderation_instance && user.session && (user.role === "guest" || roleRank[user.role] < roleRank[role]) &&
-              <button type="button" disabled={activity.busy} onClick={() => setSelected(user)}>Kick</button>}</li>)}</ul> :
-          <p className="empty-panel">{local("No users online.", "Brak użytkowników online.")}</p>)}
-        {selected && <form onSubmit={kick}>
-          <h3>Kick: {selected.nickname}</h3>
-          <label>{local("Reason", "Powód")}<input name="reason" required maxLength={256}/></label>
-          <Proof/><Confirm/>
-          <button type="submit" disabled={activity.busy}>{local("Disconnect user", "Rozłącz użytkownika")}</button>
-          <button type="button" onClick={() => setSelected(null)}>{local("Cancel", "Anuluj")}</button>
-        </form>}
-      </details>
-    </section>}
+      </fieldset>
+    </form>}
+    {server && !server.hub_name_editable && <RecordStatus tone="neutral">{t.readOnly}</RecordStatus>}
+  </section>;
+}
+
+function BanRefresh({ stats }: { stats: NonNullable<HubSnapshot["ban_refresh"]> }) {
+  return <section className="surface operation-card">
+    <h2>{local("Live ban refresh", "Odświeżanie banów na żywo")}</h2>
+    <p>{!stats.enabled ? t.disabled : stats.degraded ?
+      local("SQL unavailable; last complete policy retained", "SQL niedostępny; zachowano ostatnią kompletną politykę") : t.enabled}</p>
+    <dl className="tls-details">
+      <dt>{local("Successful reads", "Udane odczyty")}</dt><dd>{formatter.format(BigInt(stats.reads))}</dd>
+      <dt>{local("Failed reads", "Błędy odczytu")}</dt><dd>{formatter.format(BigInt(stats.failures))}</dd>
+      <dt>{local("Applied snapshots", "Wczytane migawki")}</dt><dd>{formatter.format(BigInt(stats.applied))}</dd>
+      <dt>{local("Sessions blocked by refresh", "Sesje zamknięte przez odświeżenie")}</dt><dd>{formatter.format(BigInt(stats.sessions_closed))}</dd>
+      <dt>{local("Last successful read", "Ostatni poprawny odczyt")}</dt>
+      <dd>{stats.last_success_at ? new Date(stats.last_success_at * 1000).toLocaleString(locale) : "—"}</dd>
+    </dl>
+  </section>;
+}
+
+type HubMetricsView = "chat" | "search" | "transfers" | "moderation" | "configuration";
+
+function HubMetricsPanel({ view }: { view: HubMetricsView }) {
+  const { snapshot, refresh, busy, message } = useHubSnapshot();
+  return <div className="view-stack hub-metrics">
+    <div className="view-toolbar">
+      <Notice busy={busy} message={message}/>
+      <button type="button" disabled={busy} onClick={refresh}><RefreshCw size={16} aria-hidden="true"/>{labels.refresh}</button>
+    </div>
+    {snapshot && <>
+      {view === "chat" && <ChatStatistics snapshot={snapshot} t={t} number={number}/>}
+      {view === "search" && <SearchStatistics snapshot={snapshot} t={t} number={number}/>}
+      {view === "transfers" && <>
+        <TransferStatistics snapshot={snapshot} t={t} number={number}/>
+        <TransferConfiguration snapshot={snapshot} t={t} number={number}/>
+      </>}
+      {view === "moderation" && <>
+        <ModerationRules snapshot={snapshot} t={t}/>
+        <KickStatistics snapshot={snapshot} t={t}/>
+        <MuteStatistics snapshot={snapshot} t={t}/>
+        {snapshot.ban_refresh && <BanRefresh stats={snapshot.ban_refresh}/>}
+      </>}
+      {view === "configuration" && <>
+        <StartupConfiguration snapshot={snapshot} t={t} number={number}/>
+        <Roles snapshot={snapshot} t={t}/>
+      </>}
+    </>}
   </div>;
 }
 
@@ -663,7 +769,7 @@ function CertificateSettings({ csrf, owner }: { csrf: string; owner: boolean }) 
   </section>;
 }
 
-const hublistFields: Partial<Record<HublistField, string>> = {
+const hublistFields: Record<HublistField, string> = {
   website: local("Website", "Witryna"),
   network: local("Network", "Sieć"),
   owner: local("Public owner name", "Publiczna nazwa właściciela"),
@@ -672,9 +778,18 @@ const hublistFields: Partial<Record<HublistField, string>> = {
   users: local("Online users", "Użytkownicy online"),
   total_share: local("Total share", "Łączny rozmiar udziałów"),
   total_files: local("Total files", "Liczba udostępnionych plików"),
+  minimum_share: local("Minimum share", "Minimalny rozmiar udziału"),
+  maximum_share: local("Maximum share", "Maksymalny rozmiar udziału"),
+  minimum_slots: local("Minimum slots", "Minimalna liczba slotów"),
+  maximum_slots: local("Maximum slots", "Maksymalna liczba slotów"),
+  minimum_hubs: local("Minimum hubs", "Minimalna liczba hubów"),
+  maximum_hubs: local("Maximum hubs", "Maksymalna liczba hubów"),
   maximum_users: local("Maximum users", "Limit użytkowników"),
   uptime: local("Uptime", "Czas działania"),
 };
+const reservedHublistFields = new Set<HublistField>([
+  "minimum_share", "maximum_share", "minimum_slots", "maximum_slots", "minimum_hubs", "maximum_hubs",
+]);
 const hublistOutcomes = {
   accepted: local("Accepted", "Przyjęte"),
   sent: local("Sent", "Wysłane"),
@@ -702,18 +817,19 @@ function HublistForm({ settings, busy, save }: {
       input.reportValidity();
       return;
     }
-    const published = [
-      ...settings.published.filter(field => !Object.hasOwn(hublistFields, field)),
-      ...data.getAll("published").map(String),
-    ].join(" ");
     save({
       enabled: selected("enabled"), ping_enabled: selected("ping_enabled"),
       register_on_startup: selected("register_on_startup"),
       registration_interval: text("registration_interval"), address: text("address"), website: text("website"),
-      network: text("network"), owner: text("owner"), targets, published, proof: String(data.get("proof") ?? ""),
+      network: text("network"), owner: text("owner"), targets,
+      published: data.getAll("published").join(" "), proof: String(data.get("proof") ?? ""),
     });
     (form.elements.namedItem("proof") as HTMLInputElement).value = "";
   }
+  const fieldChoice = (field: HublistField) => <label className="api-confirm" key={field}>
+    <input type="checkbox" name="published" value={field} defaultChecked={settings.published.includes(field)}/>
+    {hublistFields[field]}
+  </label>;
   return <form onSubmit={submit}><fieldset disabled={busy}>
     <label className="api-confirm"><input name="enabled" type="checkbox" defaultChecked={settings.enabled}/>
       {local("Enable hublist support", "Włącz obsługę katalogów")}</label>
@@ -742,10 +858,13 @@ function HublistForm({ settings, busy, save }: {
     </label>
     <fieldset>
       <legend>{local("Optional data to publish", "Opcjonalne dane do publikacji")}</legend>
-      {Object.entries(hublistFields).map(([field, label]) => <label className="api-confirm" key={field}>
-        <input type="checkbox" name="published" value={field}
-          defaultChecked={settings.published.includes(field as HublistField)}/>{label}
-      </label>)}
+      <div className="hublist-fields">{HUBLIST_FIELDS.filter(field => !reservedHublistFields.has(field)).map(fieldChoice)}</div>
+      <details>
+        <summary>{local("Reserved API fields", "Zarezerwowane pola API")}</summary>
+        <p className="api-note">{local("The API saves these choices for future publication support.",
+          "API zapisuje ten wybór na potrzeby przyszłej obsługi publikacji.")}</p>
+        <div className="hublist-fields">{Array.from(reservedHublistFields, fieldChoice)}</div>
+      </details>
     </fieldset>
     <Proof/>
     <button type="submit">{local("Save hublist settings", "Zapisz ustawienia katalogów")}</button>
@@ -785,6 +904,23 @@ function HublistPanel({ csrf, owner }: { csrf: string; owner: boolean }) {
       </dl>
       {owner && settings.editable && <HublistForm settings={settings} busy={work.busy} save={save}
         key={JSON.stringify({ ...settings, registration: null })}/>}
+      {(!owner || !settings.editable) && <details>
+        <summary>{t.configuration}</summary>
+        <dl className="tls-details">
+          <dt>{local("Hub directories", "Katalogi hubów")}</dt><dd>{settings.enabled ? t.enabled : t.disabled}</dd>
+          <dt>{local("Register at startup", "Rejestruj przy starcie")}</dt><dd>{settings.register_on_startup ? t.enabled : t.disabled}</dd>
+          <dt>{local("Registration interval in seconds", "Interwał rejestracji w sekundach")}</dt>
+          <dd>{number(settings.registration_interval)}</dd>
+          <dt>{local("Public ADC or ADCS address", "Publiczny adres ADC lub ADCS")}</dt><dd>{settings.address || "—"}</dd>
+          <dt>{hublistFields.website}</dt><dd>{settings.website || "—"}</dd>
+          <dt>{hublistFields.network}</dt><dd>{settings.network || "—"}</dd>
+          <dt>{hublistFields.owner}</dt><dd>{settings.owner || "—"}</dd>
+          <dt>{local("Optional data to publish", "Opcjonalne dane do publikacji")}</dt>
+          <dd>{settings.published.filter(field => !reservedHublistFields.has(field)).map(field => hublistFields[field]).join(", ") || "—"}</dd>
+          <dt>{local("Reserved API fields", "Zarezerwowane pola API")}</dt>
+          <dd>{settings.published.filter(field => reservedHublistFields.has(field)).map(field => hublistFields[field]).join(", ") || "—"}</dd>
+        </dl>
+      </details>}
     </>}
   </section>;
 }
@@ -813,8 +949,7 @@ function TlsPanel({ csrf, owner }: { csrf: string; owner: boolean }) {
   };
   const errors = new Set([status?.request_error, status?.readiness_error, status?.renewal_error]);
   return <section className="surface operation-card">
-    <h2>{local("Security", "Bezpieczeństwo")}</h2>
-    <h3>{local("TLS certificates", "Certyfikaty TLS")}</h3>
+    <h2>{local("TLS certificates", "Certyfikaty TLS")}</h2>
     <div className="api-actions">
       <button type="button" disabled={work.busy} onClick={() => void refresh()}>{labels.refresh}</button>
       <button type="button" disabled={work.busy} onClick={() => void work.run(
@@ -862,56 +997,101 @@ function TlsPanel({ csrf, owner }: { csrf: string; owner: boolean }) {
 }
 
 const views = {
-  overview: { title: local("Overview", "Przegląd"), icon: LayoutDashboard },
+  overview: { title: t.overview, icon: LayoutDashboard },
   hub: { title: local("Live hub", "Hub na żywo"), icon: Activity },
-  accounts: { title: t.accountsTitle, label: local("Accounts", "Konta"), icon: UsersRound },
-  bans: { title: t.bansTitle, label: local("Bans", "Blokady"), icon: Ban },
-  audit: { title: t.auditTitle, label: local("Audit", "Audyt"), icon: ClipboardList },
+  users: { title: t.onlineUsers, icon: UsersRound },
+  chat: { title: t.chatTitle, label: t.chat, icon: MessageSquare },
+  search: { title: t.searchTitle, label: t.search, icon: Search },
+  transfers: { title: t.dashboardTransfers, icon: ArrowRightLeft },
+  accounts: { title: t.accountsTitle, label: t.accounts, icon: UserRound },
   permissions: { title: local("Permissions", "Uprawnienia"), icon: ShieldCheck },
-  settings: { title: local("Settings", "Ustawienia"), icon: Settings },
+  moderation: { title: local("Moderation rules and counters", "Reguły i statystyki moderacji"),
+    label: local("Rules and counters", "Reguły i statystyki"), icon: Gavel },
+  bans: { title: t.bansTitle, label: t.bans, icon: Ban },
+  audit: { title: t.auditTitle, label: t.audit, icon: ClipboardList },
+  profile: { title: local("Hub profile", "Profil huba"), icon: Server },
+  configuration: { title: local("Startup configuration", "Konfiguracja startowa"),
+    label: local("Startup settings", "Parametry startowe"), icon: Settings2 },
+  hublist: { title: local("Hub directory registration", "Rejestracja w katalogach"), label: local("Hub directories", "Katalogi hubów"), icon: Globe2 },
+  certificates: { title: local("Certificate sources", "Źródła certyfikatów"), icon: LockKeyhole },
+  renewal: { title: local("TLS renewal", "Odnawianie TLS"), icon: RefreshCw },
 };
 type View = keyof typeof views;
-const viewKeys = Object.keys(views) as View[];
+const navigation: { label: string; items: View[] }[] = [
+  { label: t.monitoring, items: ["overview", "hub", "users", "chat", "search", "transfers"] },
+  { label: t.navAccess, items: ["accounts", "permissions"] },
+  { label: t.navModeration, items: ["moderation", "bans", "audit"] },
+  { label: t.navSettings, items: ["profile", "configuration", "hublist", "certificates", "renewal"] },
+];
 const viewLabel = (view: typeof views[View]) => "label" in view ? view.label : view.title;
+const currentView = (): View => {
+  const hash = window.location.hash.slice(1);
+  return Object.hasOwn(views, hash) ? hash as View : "overview";
+};
 
 export function Operations({ csrf, role, overview }: { csrf: string; role: "owner" | "administrator"; overview: ReactNode }) {
-  const [section, setSection] = useState<View>("overview");
-  function switchView(view: View) {
-    setSection(view);
-    window.scrollTo(0, 0);
-  }
+  const [section, setSection] = useState(currentView);
+  const content = useRef<HTMLDivElement>(null);
+  const activeGroup = navigation.find(group => group.items.includes(section));
+  const owner = role === "owner";
+
+  useEffect(() => {
+    function updateView() {
+      setSection(currentView());
+      window.scrollTo(0, 0);
+    }
+    window.addEventListener("hashchange", updateView);
+    return () => window.removeEventListener("hashchange", updateView);
+  }, []);
+
   return <div className="workspace-grid">
-    <a className="skip-link" href="#workspace-content">{local("Skip to content", "Przejdź do treści")}</a>
+    <a className="skip-link" href="#workspace-content" onClick={event => {
+      event.preventDefault();
+      content.current?.focus();
+    }}>{t.skip}</a>
     <aside className="workspace-sidebar">
       <div className="mobile-view-picker">
         <label htmlFor="workspace-view">{local("View", "Widok")}</label>
-        <select id="workspace-view" value={section} onChange={event => switchView(event.target.value as View)}>
-          {viewKeys.map(key => <option key={key} value={key}>{viewLabel(views[key])}</option>)}
+        <select id="workspace-view" value={section} onChange={event => {
+          window.location.hash = event.currentTarget.value;
+        }}>
+          {navigation.map(group => <optgroup key={group.label} label={group.label}>
+            {group.items.map(key => <option key={key} value={key}>{viewLabel(views[key])}</option>)}
+          </optgroup>)}
         </select>
       </div>
       <nav className="workspace-nav" aria-label={local("Administration", "Administracja")}>
-        {viewKeys.map(key => {
-          const { icon: Icon } = views[key];
-          return <button type="button" key={key} aria-pressed={section === key} onClick={() => switchView(key)}>
-            <Icon size={18} aria-hidden="true"/><span>{viewLabel(views[key])}</span>
-          </button>;
-        })}
+        {navigation.map((group, index) => <section className="workspace-nav-group" key={group.label}
+          aria-labelledby={`workspace-nav-${index}`}>
+          <h2 id={`workspace-nav-${index}`}>{group.label}</h2>
+          <ul>{group.items.map(key => {
+            const { icon: Icon } = views[key];
+            return <li key={key}><a href={`#${key}`} aria-current={section === key ? "page" : undefined}>
+              <Icon size={17} aria-hidden="true"/><span>{viewLabel(views[key])}</span>
+            </a></li>;
+          })}</ul>
+        </section>)}
       </nav>
     </aside>
-    <div className="workspace-content" id="workspace-content" tabIndex={-1}>
-      <header className="workspace-heading"><h1>{views[section].title}</h1></header>
+    <div className="workspace-content" id="workspace-content" tabIndex={-1} ref={content}>
+      <header className="workspace-heading">
+        <p className="workspace-section">{activeGroup?.label}</p>
+        <h1>{views[section].title}</h1>
+      </header>
       <div className="api-panel">
         {section === "overview" && overview}
-        {section === "hub" && <HubPanel csrf={csrf} role={role}/>}
+        {section === "hub" && <HubPanel/>}
+        {section === "users" && <OnlineUsersPanel csrf={csrf} role={role}/>}
+        {(section === "chat" || section === "search" || section === "transfers" ||
+          section === "moderation" || section === "configuration") && <HubMetricsPanel view={section}/>}
         {section === "accounts" && <AccountsPanel csrf={csrf} role={role}/>}
         {section === "bans" && <BansPanel csrf={csrf}/>}
         {section === "audit" && <AuditPanel csrf={csrf}/>}
         {section === "permissions" && <PermissionsPanel csrf={csrf}/>}
-        {section === "settings" && <div className="view-stack">
-          <CertificateSettings csrf={csrf} owner={role === "owner"}/>
-          <HublistPanel csrf={csrf} owner={role === "owner"}/>
-          <TlsPanel csrf={csrf} owner={role === "owner"}/>
-        </div>}
+        {section === "profile" && <HubProfilePanel csrf={csrf}/>}
+        {section === "hublist" && <HublistPanel csrf={csrf} owner={owner}/>}
+        {section === "certificates" && <CertificateSettings csrf={csrf} owner={owner}/>}
+        {section === "renewal" && <TlsPanel csrf={csrf} owner={owner}/>}
       </div>
     </div>
   </div>;
