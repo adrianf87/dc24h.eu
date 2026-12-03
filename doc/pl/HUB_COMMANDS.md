@@ -1,6 +1,6 @@
 # Polecenia huba i Web API
 
-Wpisuj polecenia w głównym czacie klienta ADC lub ADCS. Bot z rangą Administrator i domyślnym nickiem `dc24h.eu` wysyła odpowiedzi na polecenia `!` w prywatnej wiadomości do osoby, która je wpisała. `!help` pokazuje polecenia dostępne dla Twojej roli. `!help webadmin` pokazuje składnię, a `!help +ban` opisuje polecenie moderacji.
+Wpisuj polecenia w głównym czacie klienta ADC lub ADCS. Bot z rangą Owner i domyślnym nickiem `dc24h.eu` wysyła odpowiedzi na polecenia `!` w prywatnej wiadomości do osoby, która je wpisała. `!help` pokazuje polecenia dostępne dla Twojej roli. `!help webadmin` pokazuje składnię, a `!help +ban` opisuje polecenie moderacji.
 
 ## Polecenia
 
@@ -25,6 +25,20 @@ Wpisuj polecenia w głównym czacie klienta ADC lub ADCS. Bot z rangą Administr
 Cel `+ban` i `+tempban` może być nickiem, `account:<id>`, `cid:<CID>` lub `ip:<adres>`. Web API przyjmuje typ celu `account`, `cid` albo `ip` i jego wartość w `subject`. Obowiązują reguły hierarchii i uprawnień moderatorów. [Bany na żywo](LIVE_BANS.md)
 
 Owner ustawia `bot.nickname` i `bot.description` przez `!webadmin set` lub w **Ustawienia → Profil huba**. Nick musi mieć od 1 do 64 bajtów UTF-8 i nie może zawierać spacji. Opis może mieć do 256 bajtów i może zostać pusty. Jeśli nowy nick jest zajęty, bot przejmuje go po zwolnieniu przez bieżącego użytkownika.
+
+## Limity udziału
+
+`users.min_share` i `users.max_share` określają globalne granice. Dla każdej rangi można ustawić dodatkowe granice z sufiksem `.guest`, `.registered`, `.vip`, `.moderator`, `.operator`, `.administrator` lub `.owner`. Hub stosuje wyższe minimum i niższe aktywne maksimum. Wartość `0` wyłącza daną granicę. Wolno podać liczbę bajtów lub liczbę z jednostką IEC, np. `10GiB`.
+
+```text
+!webadmin get config
+!webadmin set users.min_share 1GiB
+!webadmin set users.max_share 250GiB
+!webadmin set users.max_share.guest 20GiB
+!webadmin set users.max_share.administrator 200GiB
+```
+
+Hub sprawdza deklarowany udział przy logowaniu i przy zmianie udziału przez klienta. Limity można też ustawić w **WebAdmin → Ustawienia → Profil huba → Limity udziału**. [Web API](API.md)
 
 ## Numerowane pozycje rejestracji
 

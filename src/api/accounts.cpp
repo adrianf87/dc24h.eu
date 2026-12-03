@@ -1059,10 +1059,16 @@ AccountHandler hublist_handler(std::shared_ptr<configuration::Hublist> config,
 AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> profile, database::Options options) {
     return [profile=std::move(profile), options=std::move(options)](const Request& request) {
         const bool full = request.target == hub_profile_path || request.target == stage4_hub_profile_path;
-        const bool web = request.target == stage4_hub_name_path || request.target == stage4_hub_profile_path;
-        const bool editable = full ? profile->profile_editable() : profile->editable();
+        const bool share = request.target == hub_share_limits_path || request.target == stage4_hub_share_limits_path;
+        const bool web = request.target == stage4_hub_name_path || request.target == stage4_hub_profile_path ||
+            request.target == stage4_hub_share_limits_path;
+        const bool editable = full || share ? profile->profile_editable() : profile->editable();
         const auto result = [&] {
             const auto current = profile->get();
+            if (share) {
+                return response(200, "{\"limits\":" + share_limits_json(current->share_limits) +
+                    ",\"editable\":" + (editable ? "true}" : "false}"));
+            }
             return response(200, "{\"name\":" + json_string(current->name) +
                 (full ? ",\"description\":" + json_string(current->description) + ",\"topic\":" +
                     json_string(current->topic) + ",\"bot_nickname\":" + json_string(current->bot_nickname) +
@@ -1077,14 +1083,33 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
             Fields fields;
             form(request.body, fields);
             const bool update_bot = full && (fields.values.contains("bot_nickname") || fields.values.contains("bot_description"));
-            if (web && update_bot) { fields.exact({"session_digest","proof","name","description","topic","bot_nickname","bot_description"}); }
+            if (web && share) { fields.exact({"session_digest","proof","scope","min_share","max_share"}); }
+            else if (share) { fields.exact({"scope","min_share","max_share"}); }
+            else if (web && update_bot) { fields.exact({"session_digest","proof","name","description","topic","bot_nickname","bot_description"}); }
             else if (web && full) { fields.exact({"session_digest","proof","name","description","topic"}); }
             else if (web) { fields.exact({"session_digest","proof","name"}); }
             else if (update_bot) { fields.exact({"name","description","topic","bot_nickname","bot_description"}); }
             else if (full) { fields.exact({"name","description","topic"}); }
             else { fields.exact({"name"}); }
             auto proposed = *profile->get();
-            proposed.name = fields.get("name");
+            std::optional<std::size_t> share_rank;
+            users::ShareRange share_range;
+            const auto select_range = [&](users::ShareLimits& limits) -> users::ShareRange& {
+                return share_rank ? limits.by_rank[*share_rank] : limits.global;
+            };
+            if (share) {
+                const auto scope = fields.get("scope");
+                if (scope != "global") {
+                    const auto role = accounts::parse_role(scope);
+                    if (!role) { bad(); }
+                    share_rank = security::role_rank(*role);
+                }
+                share_range = {users::parse_share_size(fields.get("min_share")), users::parse_share_size(fields.get("max_share"))};
+                select_range(proposed.share_limits) = share_range;
+                if (!proposed.share_limits.valid()) { throw std::invalid_argument("Invalid share limit range"); }
+            } else {
+                proposed.name = fields.get("name");
+            }
             if (full) {
                 proposed.description = fields.get("description");
                 proposed.topic = fields.get("topic");
@@ -1095,12 +1120,16 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
             }
             if (!hub::valid_profile(proposed)) { bad(); }
             const auto update = [&] {
-                if (update_bot) { profile->update(std::move(proposed)); return; }
                 profile->edit([&](auto& current) {
+                    if (share) { select_range(current.share_limits) = share_range; return; }
                     current.name = std::move(proposed.name);
                     if (full) {
                         current.description = std::move(proposed.description);
                         current.topic = std::move(proposed.topic);
+                    }
+                    if (update_bot) {
+                        current.bot_nickname = std::move(proposed.bot_nickname);
+                        current.bot_description = std::move(proposed.bot_description);
                     }
                 });
             };
@@ -1136,6 +1165,9 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
             if (error.kind() == PasswordSecurityErrorKind::invalid_password) { return response(403, "{\"error\":\"proof_refused\"}"); }
           } catch (const configuration::StaleReview&) { return response(409, "{\"error\":\"stale\"}"); }
           catch (const configuration::WriteOutcomeUnknown&) { return response(503, "{\"error\":\"outcome_unknown\"}"); }
+          catch (const std::invalid_argument&) {
+            if (share) { return response(400, "{\"error\":\"invalid_share_limits\"}"); }
+          }
           catch (...) {}
         return response(503, "{\"error\":\"unavailable\"}");
     };

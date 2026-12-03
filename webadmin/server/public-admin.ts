@@ -10,6 +10,7 @@ import {
 } from "../src/lib/hublist.ts";
 import { parseManagement } from "../src/lib/management.ts";
 import { ACCOUNT_ROLES } from "../src/lib/roles.ts";
+import { isShareBytes, isShareScope, parseShareLimitsResult } from "../src/lib/share-limits.ts";
 
 type Validator = (value: string) => boolean;
 const decimal: Validator = value => /^(0|[1-9][0-9]{0,18})$/.test(value) && BigInt(value) <= 9223372036854775807n;
@@ -49,6 +50,8 @@ const operations = {
   "hub.name.set": { fields: { name: isHubName, proof }, parse: parseHubName },
   "hub.profile.set": { fields: { name: isHubName, description: isHubProfileField, topic: isHubProfileField, proof },
     parse: parseHubProfile },
+  "hub.share.set": { fields: { scope: isShareScope, min_share: isShareBytes, max_share: isShareBytes, proof },
+    parse: parseShareLimitsResult },
   "hublist.status": { fields: {}, parse: parseHublistSettings },
   "hublist.set": { fields: { ...hublistSettingsFields, targets: isHublistTargets }, parse: parseHublistSettings },
   "hublist.settings.set": { fields: hublistSettingsFields, parse: parseHublistSettings },

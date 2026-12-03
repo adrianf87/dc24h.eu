@@ -2,8 +2,9 @@
 
 ## dc24h.eu RC.1 Build 36
 
-- Add an Administrator bot that sends hub command replies as private ADC messages.
+- Add an Owner bot that sends hub command replies as private ADC messages.
 - Add a private ban list for staff and editable bot nickname and description fields in hub chat, Web API and Stage IV WebAdmin.
+- Apply global and per-role share size limits to ADC and ADCS logins and share updates. Configure them in hub chat, Web API or Stage IV WebAdmin.
 
 ## dc24h.eu RC.1 Build 35
 

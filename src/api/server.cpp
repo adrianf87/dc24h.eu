@@ -139,6 +139,17 @@ std::string dashboard_json(const Snapshot& value) {
     return json;
 }
 
+std::string share_limits_json(const users::ShareLimits& limits) {
+    const auto range_json = [](const users::ShareRange& range) {
+        return "{\"min_share\":\"" + std::to_string(range.minimum) + "\",\"max_share\":\"" + std::to_string(range.maximum) + "\"}";
+    };
+    std::string json = "{\"global\":" + range_json(limits.global);
+    for (std::size_t rank = 0; rank < accounts::role_catalog.size(); ++rank) {
+        json += "," + json_text(accounts::role_key(accounts::role_catalog[rank])) + ":" + range_json(limits.by_rank[rank]);
+    }
+    return json + '}';
+}
+
 std::string users_json(const users::PresenceDirectory& directory) {
     std::string rows = "[";
     bool truncated = directory.truncated;
@@ -330,6 +341,7 @@ std::string status_json(const Snapshot& value) {
             ",\"hub_profile_editable\":" + (value.hub_profile_editable ? "true" : "false")) +
         (value.bot_nickname.empty() ? std::string{} : ",\"bot_nickname\":" + json_text(value.bot_nickname) +
             ",\"bot_description\":" + json_text(value.bot_description)) +
+        (value.share_limits ? ",\"share_limits\":" + share_limits_json(*value.share_limits) : std::string{}) +
         ",\"core_running\":" + (value.core_running ? "true" : "false") +
         ",\"uptime_seconds\":" + std::to_string(value.uptime_seconds) + "},\"network\":{\"active_connections\":" +
         std::to_string(value.active_connections) + ",\"accepted_connections\":" + std::to_string(value.accepted_connections) +
@@ -458,7 +470,8 @@ struct Server::Impl {
         }
         if (live_kick && request.target == "/api/v1/stage4/kick") { return live_kick(request); }
         if (hub_profile && (request.target == hub_name_path || request.target == stage4_hub_name_path ||
-                            request.target == hub_profile_path || request.target == stage4_hub_profile_path)) {
+                            request.target == hub_profile_path || request.target == stage4_hub_profile_path ||
+                            request.target == hub_share_limits_path || request.target == stage4_hub_share_limits_path)) {
             return hub_profile(request);
         }
         if (hublist && (request.target == hublist_path || request.target == hublist_entry_path || request.target == hublist_limit_path ||
@@ -534,7 +547,9 @@ struct Server::Impl {
                 (hub_profile && (peer.input.starts_with("POST /api/v1/hub/name HTTP/1.1\r\n") ||
                     peer.input.starts_with("POST /api/v1/stage4/hub/name HTTP/1.1\r\n") ||
                     peer.input.starts_with("POST /api/v1/hub/profile HTTP/1.1\r\n") ||
-                    peer.input.starts_with("POST /api/v1/stage4/hub/profile HTTP/1.1\r\n"))) ||
+                    peer.input.starts_with("POST /api/v1/stage4/hub/profile HTTP/1.1\r\n") ||
+                    peer.input.starts_with("POST /api/v1/hub/share-limits HTTP/1.1\r\n") ||
+                    peer.input.starts_with("POST /api/v1/stage4/hub/share-limits HTTP/1.1\r\n"))) ||
                 (hublist && (peer.input.starts_with("POST /api/v1/hublist HTTP/1.1\r\n") ||
                     peer.input.starts_with("POST /api/v1/hublist/entry HTTP/1.1\r\n") ||
                     peer.input.starts_with("POST /api/v1/hublist/limit HTTP/1.1\r\n") ||

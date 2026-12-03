@@ -12,6 +12,8 @@ import type { SearchSnapshot } from "./search-status.ts";
 import { parseConfiguration } from "./configuration.ts";
 import type { StartupConfiguration } from "./configuration.ts";
 import { isHubName, isHubProfileField, parseBotProfile } from "./hub-name.ts";
+import { parseShareLimits } from "./share-limits.ts";
+import type { ShareLimits } from "./share-limits.ts";
 const PRODUCT_ID = "dc24h";
 const STATUS_API_VERSION = "v1";
 export const WEBADMIN_VERSION = "0.9.20-rc.1+build.36";
@@ -29,6 +31,7 @@ export interface HubSnapshot {
     hub_profile_editable?: boolean;
     bot_nickname?: string;
     bot_description?: string;
+    share_limits?: ShareLimits;
     core_running: boolean;
     uptime_seconds: number;
   };
@@ -342,6 +345,7 @@ export function parseSnapshot(value: unknown): HubSnapshot {
       ...(server.hub_topic === undefined ? {} : { hub_topic: server.hub_topic }),
       ...(server.hub_profile_editable === undefined ? {} : { hub_profile_editable: server.hub_profile_editable }),
       ...parseBotProfile(server.bot_nickname, server.bot_description),
+      ...(server.share_limits === undefined ? {} : { share_limits: parseShareLimits(server.share_limits) }),
       core_running: server.core_running,
       uptime_seconds: uptime,
     },

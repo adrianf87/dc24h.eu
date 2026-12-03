@@ -24,6 +24,7 @@ bool active_hub_owner(database::Connection& connection, accounts::AccountId acco
 
 namespace {
 constexpr std::string_view hublist_prefix = "hublist.";
+constexpr std::string_view users_prefix = "users.";
 constexpr std::array profile_fields{
     std::pair{"hub.name", &hub::Profile::name},
     std::pair{"hub.description", &hub::Profile::description},
@@ -64,6 +65,9 @@ std::string webadmin_values(const configuration::HubProfile& profile, const conf
             add(name, current.get()->*field);
         }
     }
+    for (const auto& setting : users::share_settings()) {
+        add(std::string(users_prefix) + setting.key(), std::to_string(setting.value(current->share_limits)));
+    }
     if (hublist.editable()) {
         const auto s = hublist.get();
         add("hublist.enabled", s->enabled ? "on" : "off");
@@ -92,6 +96,13 @@ std::string webadmin_values(const configuration::HubProfile& profile, const conf
 
 void edit_hub_settings(configuration::HubProfile& profile, configuration::Hublist& hublist,
     std::string_view key, std::string_view value) {
+    if (key.starts_with(users_prefix)) {
+        const auto setting = users::share_setting(key.substr(users_prefix.size()));
+        if (!setting) { throw std::invalid_argument("Invalid share limit key"); }
+        const auto bytes = users::parse_share_size(value);
+        profile.edit([&](auto& current) { setting->set(current.share_limits, bytes); });
+        return;
+    }
     for (const auto& [name, field] : profile_fields) {
         if (key == name) {
             profile.edit([&](auto& current) { current.*field = value; });
@@ -263,6 +274,7 @@ std::string webadmin_reply(const admin::HubCommandJob& job, database::Connection
     if (local.empty()) { return listing ? "No editable WebAdmin settings" : "WebAdmin setting unavailable"; }
     if (!writing) { return local; }
     if (key.starts_with("bot.") && !profile.profile_editable()) { return "Bot settings are read-only"; }
+    if (key.starts_with(users_prefix) && !profile.profile_editable()) { return "Share limits are read-only"; }
 
     write_hub_setting(connection, job.actor.account_id.value(), [&] {
         edit_hub_settings(profile, hublist, key, input);

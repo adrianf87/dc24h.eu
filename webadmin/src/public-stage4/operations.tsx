@@ -16,6 +16,8 @@ import { ModerationRules } from "../components/ModerationRules.tsx";
 import { Roles } from "../components/Roles.tsx";
 import { StartupConfiguration } from "../components/StartupConfiguration.tsx";
 import { ACCOUNT_ROLES } from "../lib/roles.ts";
+import { isShareBytes, isShareScope, SHARE_SCOPES } from "../lib/share-limits.ts";
+import type { ShareLimits, ShareScope } from "../lib/share-limits.ts";
 import { ADMIN_COUNTERS } from "../lib/admin.ts";
 import { BAN_FILTERS, banState } from "../lib/bans.ts";
 import { CERTIFICATE_TARGETS, isCertbotDirectory } from "../lib/certificates.ts";
@@ -84,6 +86,9 @@ function errorMessage(error: unknown, writes: boolean) {
       return local("Certificate settings are unavailable.", "Ustawienia certyfikatów są niedostępne.");
     if (error.code === "hublist_limit_in_use")
       return local("Remove entries above the new limit first.", "Najpierw usuń pozycje o numerach powyżej nowego limitu.");
+    if (error.code === "invalid_share_limits")
+      return local("The share limits must leave a valid range for every role.",
+        "Limity udziału muszą zostawić prawidłowy zakres dla każdej rangi.");
     if (error.code === "invalid_certificate")
       return local("Select a valid certificate and matching key for this domain.",
         "Wybierz ważny certyfikat dla tej domeny i pasujący klucz.");
@@ -489,6 +494,60 @@ function useHubSnapshot() {
   return { ...activity, snapshot, setSnapshot, refresh };
 }
 
+function ShareLimitsPanel({ csrf, limits, editable, onSaved }: {
+  csrf: string; limits: ShareLimits; editable: boolean; onSaved: (limits: ShareLimits) => void;
+}) {
+  const request = useAdmin(csrf);
+  const work = useOperation();
+  const [scope, setScope] = useState<ShareScope>("global");
+  const range = limits[scope];
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const minimum = form.elements.namedItem("min_share") as HTMLInputElement;
+    const maximum = form.elements.namedItem("max_share") as HTMLInputElement;
+    for (const field of [minimum, maximum]) {
+      if (!isShareBytes(field.value)) {
+        field.setCustomValidity(local("Enter a whole number from 0 to 9223372036854775807.",
+          "Podaj liczbę całkowitą od 0 do 9223372036854775807."));
+        field.reportValidity();
+        return;
+      }
+    }
+    const proof = form.elements.namedItem("proof") as HTMLInputElement;
+    const data = { scope, min_share: minimum.value, max_share: maximum.value, proof: proof.value };
+    proof.value = "";
+    void work.run(signal => request("hub.share.set", data, signal), saved => onSaved(saved.limits), true);
+  }
+
+  return <section aria-label={local("Share limits", "Limity udziału")}>
+    <h3>{local("Share limits", "Limity udziału")}</h3>
+    <p>{local("Global limits apply to all roles. Enter 0 to disable a bound.",
+      "Limity globalne obowiązują wszystkie rangi. Wpisz 0, aby wyłączyć daną granicę.")}</p>
+    <Notice {...work}/>
+    <label>{local("Scope", "Zakres")}<select value={scope} disabled={work.busy} onChange={event => {
+      const selected = event.currentTarget.value;
+      if (isShareScope(selected)) setScope(selected);
+    }}>
+      {SHARE_SCOPES.map(key => <option key={key} value={key}>{key === "global" ?
+        local("Global", "Globalny") : t[`role_${key}`]}</option>)}
+    </select></label>
+    <form key={JSON.stringify([scope, range.min_share, range.max_share])} onSubmit={save}>
+      <fieldset disabled={work.busy || !editable}>
+        {([ ["min_share", local("Minimum share (bytes)", "Minimalny udział (bajty)")],
+            ["max_share", local("Maximum share (bytes)", "Maksymalny udział (bajty)")] ] as const).map(([field, label]) =>
+          <label key={field}>{label}<input name={field} required inputMode="numeric" maxLength={19}
+            defaultValue={range[field]} onInput={event => event.currentTarget.setCustomValidity("")}/></label>)}
+        {editable && <>
+          <Proof/>
+          <button type="submit">{local("Save share limits", "Zapisz limity udziału")}</button>
+        </>}
+      </fieldset>
+    </form>
+  </section>;
+}
+
 function HubProfilePanel({ csrf }: { csrf: string }) {
   const request = useAdmin(csrf);
   const work = useHubSnapshot();
@@ -585,6 +644,8 @@ function HubProfilePanel({ csrf }: { csrf: string }) {
       </fieldset>
     </form>}
     {server && !server.hub_name_editable && <RecordStatus tone="neutral">{t.readOnly}</RecordStatus>}
+    {server?.share_limits && <ShareLimitsPanel csrf={csrf} limits={server.share_limits} editable={!!server.hub_profile_editable}
+      onSaved={limits => work.setSnapshot(current => current && { ...current, server: { ...current.server, share_limits: limits } })}/>}
   </section>;
 }
 

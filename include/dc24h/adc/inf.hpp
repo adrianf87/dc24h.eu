@@ -18,7 +18,7 @@ enum class InfError {
     immutable_identity, unexpected_pid, unsupported_hash, crypto_unavailable
 };
 [[nodiscard]] std::string_view inf_status_code(InfError error) noexcept;
-// The hub's local command bot uses the same public role flags as an Administrator.
+// The hub's local command bot uses the same public role flags as an Owner.
 [[nodiscard]] Message command_bot_information(Sid source, std::string_view cid, std::string_view nickname,
                                               std::string_view description);
 

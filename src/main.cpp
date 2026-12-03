@@ -331,7 +331,7 @@ int main(int argc, char* argv[]) {
                         stats.reactor_samples, stats.reactor_last_ms, stats.reactor_max_ms,
                         network.listeners_ready(),stats.ban_refresh,profile->name,hub_profile->editable(),
                         profile->description,profile->topic,hub_profile->profile_editable(),
-                        profile->bot_nickname,profile->bot_description};
+                        profile->bot_nickname,profile->bot_description,profile->share_limits};
                 }, [&] { signal_error.store(true); server.request_stop(); },
                 database && stage4_private_auth
                     ? dc24h::api::public_account_access_handler(settings.database)

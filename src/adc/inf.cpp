@@ -72,7 +72,7 @@ Message command_bot_information(Sid source, std::string_view cid, std::string_vi
     result.parameters.emplace_back("ID").append(cid);
     result.parameters.emplace_back("NI").append(nickname);
     if (!description.empty()) { result.parameters.emplace_back("DE").append(description); }
-    result.parameters.emplace_back("CT" + std::to_string(bot_type | admitted_client_type(accounts::Role::administrator)));
+    result.parameters.emplace_back("CT" + std::to_string(bot_type | admitted_client_type(accounts::Role::owner)));
     return result;
 }
 

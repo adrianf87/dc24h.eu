@@ -168,7 +168,7 @@ constexpr WebAdminHelp webadmin_help[]{
     {"hub.name", "Display name sent to clients and hub directories."},
     {"hub.description", "Public description of the hub."},
     {"hub.topic", "Public topic shown to connected clients."},
-    {"bot.nickname", "Nickname of the Administrator bot that sends command replies. The default is dc24h.eu."},
+    {"bot.nickname", "Nickname of the Owner bot that sends command replies. The default is dc24h.eu."},
     {"bot.description", "Public description of the command bot."},
     {"hublist.enabled", "Enable the hub directory features."},
     {"hublist.ping_enabled", "Reply to directory ADC PING requests when hublist support is enabled."},
@@ -189,6 +189,13 @@ constexpr WebAdminHelp webadmin_help[]{
     {"tls.renewal", "Enable or disable the automatic TLS certificate renewal schedule."},
 };
 
+std::string share_help(const users::ShareSetting& setting) {
+    std::string help = setting.field == &users::ShareRange::minimum ? "Minimum share " : "Maximum share ";
+    if (setting.rank) { help.append("for ").append(accounts::role_key(accounts::role_catalog[*setting.rank])); }
+    else { help += "for all roles"; }
+    return help + ". Enter bytes or a unit such as GiB. Zero disables this bound.";
+}
+
 std::string hub_help(std::string_view name, accounts::Role role, const LoginLimits& limits) {
     std::string reply = "Enter commands in the hub's main chat. The command bot replies in a private message.";
     const bool owner_help = command_visible(HubCommand::webadmin, role, limits);
@@ -205,6 +212,9 @@ std::string hub_help(std::string_view name, accounts::Role role, const LoginLimi
             for (const auto& entry : webadmin_help) {
                 descriptions.append("\n").append(entry.key).append("= ").append(entry.purpose);
             }
+            for (const auto& setting : users::share_settings()) {
+                descriptions.append("\nusers.").append(setting.key()).append("= ").append(share_help(setting));
+            }
             return descriptions;
         }
         auto key = name;
@@ -216,6 +226,11 @@ std::string hub_help(std::string_view name, accounts::Role role, const LoginLimi
         if (key.ends_with('=')) { key.remove_suffix(1); }
         for (const auto& entry : webadmin_help) {
             if (key == entry.key) { return std::string(entry.key) + "= " + std::string(entry.purpose); }
+        }
+        if (key.starts_with("users.")) {
+            if (const auto setting = users::share_setting(key.substr(6))) {
+                return std::string(key) + "= " + share_help(*setting);
+            }
         }
     }
     for (const auto& entry : hub_commands) {
@@ -236,6 +251,14 @@ std::string hub_help(std::string_view name, accounts::Role role, const LoginLimi
     }
     return "No help for that command. Use !help for available commands.";
 }
+
+std::string share_denial(users::ShareRange range, users::ShareViolation violation) {
+    const bool below = violation == users::ShareViolation::below_minimum;
+    const auto bound = below ? range.minimum : range.maximum;
+    return (below ? "Share size is below the minimum of " : "Share size exceeds the maximum of ") +
+        std::to_string(bound) + " bytes";
+}
+
 std::optional<std::uint64_t> moderation_number(std::string_view text) noexcept {
     std::uint64_t value{};
     if(text.empty()||text.front()=='0'){return {};}
@@ -409,6 +432,7 @@ void LoginHub::update_hub_profile(const hub::Profile& profile) {
     const auto announcement = changed_topic && !next_topic ? welcome_packet(std::string("Topic cleared.")) : next_topic;
     limits_.hub_profile = profile;
     topic_message_ = std::move(next_topic);
+    if (!changed_info && !changed_topic) { return; }
     for (const auto& [id, peer] : peers_) {
         (void)id;
         if (!public_member(peer->lifecycle)) { continue; }
@@ -648,13 +672,20 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
         }
         std::optional<InfUpdateResult> update;
         try {
-            update.emplace(inf_updates_.apply(peer.lifecycle.id(),peer.session,message,users::Clock::now()));
+            update.emplace(inf_updates_.apply(peer.lifecycle.id(), peer.session, message, users::Clock::now(),
+                limits_.hub_profile.share_limits));
+            if (const auto* error = std::get_if<InfUpdateFailure>(&*update)) {
+                if (const auto* violation = std::get_if<users::ShareViolation>(error)) {
+                    const auto range = limits_.hub_profile.share_limits.effective(peer.session.info()->authenticated_role());
+                    reject(peer, inf_update_status(*error), offending, share_denial(range, *violation));
+                } else {
+                    reject(peer, inf_update_status(*error), offending);
+                }
+                return;
+            }
         } catch (const std::bad_alloc&) {
             check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
             return;
-        }
-        if (const auto* error = std::get_if<InfUpdateFailure>(&*update)) {
-            reject(peer,inf_update_status(*error),offending); return;
         }
         if (const auto& delta = std::get<AppliedInfUpdate>(*update).message) { relay(0,*delta); }
         return;
@@ -833,6 +864,12 @@ void LoginHub::complete_login(Peer& peer) {
         if (sessions_.users_full()) { reject(peer, "211", {}, "Hub user limit reached"); return; }
         if (sessions_.role_full(peer.session.info()->authenticated_role())) {
             reject(peer, "211", {}, "Hub user limit for this role reached");
+            return;
+        }
+        const auto& info = *peer.session.info();
+        const auto share = limits_.hub_profile.share_limits.effective(info.authenticated_role());
+        if (const auto violation = share.violation(info.integer("SS").value_or(0))) {
+            reject(peer, "225", "BINF", share_denial(share, *violation));
             return;
         }
         const auto available = std::min(limits_.output_per_client - peer.queued, limits_.output_total - queued_);

@@ -420,6 +420,52 @@ test("WebAdmin saves the hub and command bot profiles", async ({ page }) => {
   await expect(page.getByLabel("Twoje aktualne hasło")).toHaveValue("");
 });
 
+test("WebAdmin saves global and per-role share limits", async ({ page }) => {
+  const csrf = "a".repeat(64);
+  const scopes = ["global", "guest", "registered", "vip", "moderator", "operator", "administrator", "owner"];
+  const limits = Object.fromEntries(scopes.map(scope => [scope, { min_share: "0", max_share: "0" }]));
+  const writes: string[] = [];
+  const server = { ...snapshot.server, hub_name: "Polska", hub_description: "Direct Connect", hub_topic: "",
+    hub_name_editable: true, hub_profile_editable: true, share_limits: limits };
+  await page.route("**/stage4/v1/**", async route => {
+    const request = route.request();
+    const endpoint = new URL(request.url()).pathname;
+    if (endpoint.endsWith("/session"))
+      return route.fulfill({ json: { schema: 1, authenticated: true, role: "owner", csrf } });
+    if (endpoint.endsWith("/hub/status"))
+      return route.fulfill({ json: { schema: 1, data: { ...snapshot, server } } });
+    if (endpoint.endsWith("/admin") && request.postDataJSON().operation === "hub.share.set") {
+      const { scope } = request.postDataJSON();
+      const expected = scope === "global" ? { min_share: "1024", max_share: "8192" } :
+        { min_share: "2048", max_share: "6144" };
+      expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
+      expect(request.postDataJSON()).toEqual({ operation: "hub.share.set", scope, ...expected, proof: "Synthetic proof" });
+      limits[scope] = expected;
+      writes.push(scope);
+      return route.fulfill({ json: { schema: 1, data: { limits, editable: true } } });
+    }
+    return route.fulfill({ status: 404, json: { error: "not_found" } });
+  });
+  await page.goto("/public-stage4/index.html");
+  await page.getByRole("link", { name: "Profil huba", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Limity udziału" });
+  const scope = panel.getByLabel("Zakres");
+  const minimum = panel.getByLabel("Minimalny udział (bajty)");
+  const maximum = panel.getByLabel("Maksymalny udział (bajty)");
+  for (const [rank, min, max] of [["global", "1024", "8192"], ["administrator", "2048", "6144"]]) {
+    await scope.selectOption(rank!);
+    await minimum.fill(min!);
+    await maximum.fill(max!);
+    await panel.getByLabel("Twoje aktualne hasło").fill("Synthetic proof");
+    await panel.getByRole("button", { name: "Zapisz limity udziału" }).click();
+    await expect(panel.getByRole("status")).toHaveText("Zapisano zmianę.");
+  }
+  await scope.selectOption("global");
+  await expect(minimum).toHaveValue("1024");
+  await expect(maximum).toHaveValue("8192");
+  expect(writes).toEqual(["global", "administrator"]);
+});
+
 test("certificate settings save the selected Certbot directory for WebAdmin only", async ({ page }) => {
   const csrf = "a".repeat(64);
   const custom = (target: string, domain: string) => ({

@@ -144,6 +144,16 @@ test("the hub profile API accepts a complete bot profile and preserves legacy wr
   assert.throws(() => input?.parse({ ...result, bot_description: undefined }));
 });
 
+test("the share limits API validates role keys and exact byte counts", () => {
+  const command = { operation: "hub.share.set", scope: "administrator", min_share: "10737418240",
+    max_share: "9223372036854775807", proof: "Synthetic proof" };
+  assert.equal(readAdminInput(command)?.values.max_share, command.max_share);
+  assert.ok(readAdminInput({ ...command, scope: "global", min_share: "0", max_share: "0" }));
+  assert.equal(readAdminInput({ ...command, scope: "unknown" }), null);
+  assert.equal(readAdminInput({ ...command, max_share: "9223372036854775808" }), null);
+  assert.equal(readAdminInput({ ...command, min_share: "-1" }), null);
+});
+
 test("the explicitly configured HTTP gateway keeps its cookies scoped to the HTTP flow", async () => {
   const httpOrigin = "http://stage4.example.test";
   const db = {

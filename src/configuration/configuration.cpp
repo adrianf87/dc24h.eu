@@ -386,6 +386,10 @@ Settings parse_file_data(const std::string& filename, const std::string& data, b
                 settings.network.users.max_sessions = positive_number(value, 65535);
             } else if (section == "users" && key == "max_users") {
                 settings.network.users.max_users = positive_number(value, 65535);
+            } else if (section == "users" && (key.starts_with("min_share") || key.starts_with("max_share"))) {
+                const auto setting = users::share_setting(key);
+                if (!setting) { throw std::invalid_argument("Invalid share limit key"); }
+                setting->set(settings.hub_profile.share_limits, users::parse_share_size(value));
             } else if (section == "users" && key.starts_with(role_limit_prefix)) {
                 const auto rank_text = std::string_view(key).substr(role_limit_prefix.size());
                 auto& maxima = settings.network.users.max_users_by_rank;
@@ -880,11 +884,26 @@ HubProfile::HubProfile(const Settings& settings)
         profile.name = field("name=");
         profile.description = field("description=");
         profile.topic = field("topic=", true);
-        if (!remaining.empty()) {
+        if (remaining.starts_with("bot_nickname=")) {
             profile.bot_nickname = field("bot_nickname=");
             profile.bot_description = field("bot_description=", true);
         }
-        if (!remaining.empty()) { throw std::invalid_argument("Unexpected content in saved hub profile"); }
+        std::unordered_set<std::string_view> share_keys;
+        while (!remaining.empty()) {
+            const auto end = remaining.find('\n');
+            const auto line = remaining.substr(0, end);
+            remaining.remove_prefix(end == std::string_view::npos ? remaining.size() : end + 1);
+            const auto equal = line.find('=');
+            if (equal == std::string_view::npos || !line.starts_with("users.")) {
+                throw std::invalid_argument("Unexpected content in saved hub profile");
+            }
+            const auto key = line.substr(6, equal - 6);
+            const auto setting = users::share_setting(key);
+            if (!setting || !share_keys.insert(key).second) { throw std::invalid_argument("Invalid saved share limit key"); }
+            auto value = line.substr(equal + 1);
+            if (value.ends_with('\r')) { value.remove_suffix(1); }
+            setting->set(profile.share_limits, users::parse_share_size(value));
+        }
     } else if (editable()) {
         profile.name = read_file(filename_);
         if (profile.name.ends_with('\n')) {
@@ -910,13 +929,19 @@ void HubProfile::edit(const std::function<void(hub::Profile&)>& change) {
     change(profile);
     if (!hub::valid_profile(profile)) { throw std::invalid_argument("Invalid hub profile update"); }
     if (!full_profile_ && (profile.description != previous->description || profile.topic != previous->topic ||
-        profile.bot_nickname != previous->bot_nickname || profile.bot_description != previous->bot_description)) {
+        profile.bot_nickname != previous->bot_nickname || profile.bot_description != previous->bot_description ||
+        profile.share_limits != previous->share_limits)) {
         throw std::invalid_argument("Only the hub name is editable");
     }
     auto updated = std::make_shared<const hub::Profile>(std::move(profile));
-    const auto bytes = full_profile_ ? "name=" + updated->name + "\ndescription=" + updated->description +
+    auto bytes = full_profile_ ? "name=" + updated->name + "\ndescription=" + updated->description +
         "\ntopic=" + updated->topic + "\nbot_nickname=" + updated->bot_nickname +
         "\nbot_description=" + updated->bot_description + '\n' : updated->name + '\n';
+    if (full_profile_) {
+        for (const auto& setting : users::share_settings()) {
+            bytes.append("users.").append(setting.key()).append("=").append(std::to_string(setting.value(updated->share_limits))).append("\n");
+        }
+    }
     LockedConfig storage(filename_);
     const auto current = storage.primary();
     storage.check_primary(current.state);

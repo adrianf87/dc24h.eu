@@ -502,10 +502,12 @@ export function databasePublicGateway({ db, backend, sendCode, now = Date.now, o
           if (error instanceof PublicUpstreamError) {
             if (error.status === 401) return reply(res, 401, { error: "unauthorized" }, [clear(sessionCookie)]);
             if (error.status === 429) return rateLimited();
-            if (input && ["hub.name.set", "hub.profile.set", "hublist.set", "hublist.settings.set", "hublist.entry", "hublist.limit.set",
+            if (input && ["hub.name.set", "hub.profile.set", "hub.share.set", "hublist.set", "hublist.settings.set", "hublist.entry", "hublist.limit.set",
                 "certificates.set"].includes(input.operation) &&
                 error.status === 403 && error.code === "proof_refused")
               return reply(res, 403, { error: "proof_refused" });
+            if (input?.operation === "hub.share.set" && error.status === 400 && error.code === "invalid_share_limits")
+              return reply(res, 400, { error: "invalid_share_limits" });
             if (input?.operation === "hublist.limit.set" && error.status === 409 && error.code === "hublist_limit_in_use")
               return reply(res, 409, { error: "hublist_limit_in_use" });
             if (input?.operation === "certificates.set" && error.status === 400 && error.code === "invalid_certificate")

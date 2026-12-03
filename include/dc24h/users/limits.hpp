@@ -4,6 +4,10 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
 
 namespace dc24h::users {
 // Positive ceilings, shared by ADC and ADCS. Defaults preserve the existing
@@ -18,4 +22,33 @@ struct Limits {
     friend bool operator==(const Limits&, const Limits&) = default;
 };
 void validate(const Limits& limits);
+
+enum class ShareViolation { below_minimum, above_maximum };
+
+struct ShareRange {
+    std::int64_t minimum{}, maximum{};
+    [[nodiscard]] bool valid() const noexcept;
+    [[nodiscard]] std::optional<ShareViolation> violation(std::int64_t bytes) const noexcept;
+    friend bool operator==(const ShareRange&, const ShareRange&) = default;
+};
+
+struct ShareLimits {
+    ShareRange global;
+    std::array<ShareRange, accounts::role_catalog.size()> by_rank{};
+    [[nodiscard]] ShareRange effective(accounts::Role role) const noexcept;
+    [[nodiscard]] bool valid() const noexcept;
+    friend bool operator==(const ShareLimits&, const ShareLimits&) = default;
+};
+
+// Keys are relative to the users section, optionally followed by .<role>.
+struct ShareSetting {
+    std::int64_t ShareRange::* field{};
+    std::optional<std::size_t> rank;
+    [[nodiscard]] std::string key() const;
+    [[nodiscard]] std::int64_t value(const ShareLimits& limits) const noexcept;
+    void set(ShareLimits& limits, std::int64_t bytes) const noexcept;
+};
+[[nodiscard]] std::optional<ShareSetting> share_setting(std::string_view key) noexcept;
+[[nodiscard]] std::array<ShareSetting, 2 * (1 + accounts::role_catalog.size())> share_settings() noexcept;
+[[nodiscard]] std::int64_t parse_share_size(std::string_view value);
 } // namespace dc24h::users

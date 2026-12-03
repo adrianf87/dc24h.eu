@@ -84,7 +84,7 @@ class Peer:
             self.case.assertLess(len(frames), 100)
         bot = frames[-2].split()
         self.case.assertEqual(bot[0], b'BINF')
-        self.case.assertIn(b'CT15', bot)
+        self.case.assertIn(b'CT23', bot)
         self.bot_sid = bot[1]
         self.case.assertNotEqual(self.bot_sid, self.sid)
         return frames
@@ -233,7 +233,7 @@ class LoginProcessTests(unittest.TestCase):
                     b' XXPrivateUnknown', b' APDC++ VE0.9.20 LOpl_PL CT1 SUADCS,TCP4 XXPrivateUnknown'))
                 self.assertTrue(client.line().startswith(b'IINF CT32'))
                 self.assertTrue(client.line().startswith(b'BINF ' + observer.sid))
-                self.assertIn(b' CT15', client.line())
+                self.assertIn(b' CT23', client.line())
                 own = client.line()
                 self.assertTrue(own.startswith(b'BINF ' + client.sid + b' '), own)
                 for field in (b' APDC++', b' VE0.9.20', b' LOpl_PL', b' CT1', b' SUADCS,TCP4'):

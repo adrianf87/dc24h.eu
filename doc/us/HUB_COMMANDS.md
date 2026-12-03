@@ -1,6 +1,6 @@
 # Hub commands and Web API
 
-Enter commands in the main chat of an ADC or ADCS client. The Administrator bot, named `dc24h.eu` by default, sends replies to `!` commands in a private message to the person who entered them. `!help` lists commands available to your role. `!help webadmin` shows the syntax for editing settings, and `!help +ban` describes a moderation command.
+Enter commands in the main chat of an ADC or ADCS client. The Owner bot, named `dc24h.eu` by default, sends replies to `!` commands in a private message to the person who entered them. `!help` lists commands available to your role. `!help webadmin` shows the syntax for editing settings, and `!help +ban` describes a moderation command.
 
 ## Commands
 
@@ -25,6 +25,20 @@ Enter commands in the main chat of an ADC or ADCS client. The Administrator bot,
 Targets for `+ban` and `+tempban` can be a nickname, `account:<id>`, `cid:<CID>` or `ip:<address>`. Web API takes a `kind` of `account`, `cid` or `ip` and the value in `subject`. Moderation role and target rules apply. [Live bans](LIVE_BANS.md)
 
 The Owner can edit `bot.nickname` and `bot.description` with `!webadmin set` or in **Settings → Hub profile**. The nickname accepts 1 to 64 UTF-8 bytes without spaces. The description accepts up to 256 bytes and can be empty. If a connected user holds the new nickname, the bot adopts it when the user releases it.
+
+## Share limits
+
+`users.min_share` and `users.max_share` set the global bounds. Set a role's bounds by adding `.guest`, `.registered`, `.vip`, `.moderator`, `.operator`, `.administrator` or `.owner`. The hub applies the higher minimum and the lower enabled maximum. Zero disables a bound. Enter a byte count or a whole number with an IEC unit such as `10GiB`.
+
+```text
+!webadmin get config
+!webadmin set users.min_share 1GiB
+!webadmin set users.max_share 250GiB
+!webadmin set users.max_share.guest 20GiB
+!webadmin set users.max_share.administrator 200GiB
+```
+
+The hub checks the advertised share on login and on share updates. The limits are also editable in **WebAdmin → Settings → Hub profile → Share limits**. [Web API](API.md)
 
 ## Numbered hublist entries
 

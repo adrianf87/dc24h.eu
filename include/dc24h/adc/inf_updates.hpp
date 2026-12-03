@@ -5,7 +5,8 @@
 
 namespace dc24h::adc {
 enum class InfUpdateError { identity_mismatch, invalid_public_user, invalid_output };
-using InfUpdateFailure = std::variant<ClientSessionError, users::RegistryError, users::SessionError, InfUpdateError>;
+using InfUpdateFailure = std::variant<ClientSessionError, users::RegistryError, users::SessionError, InfUpdateError,
+    users::ShareViolation>;
 struct AppliedInfUpdate {
     // Unknown-only/empty input has no public message. Explicit unchanged public
     // values are still echoed; cancellations are bare known field names.
@@ -25,7 +26,7 @@ public:
     InfUpdates(InfUpdates&&) = delete;
     InfUpdates& operator=(InfUpdates&&) = delete;
     [[nodiscard]] InfUpdateResult apply(users::SessionId id, ClientSession& client,
-        const Message& input, users::TimePoint now);
+        const Message& input, users::TimePoint now, const users::ShareLimits& share_limits = {});
 private:
     users::SessionManager& sessions_;
 };

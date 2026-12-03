@@ -434,10 +434,13 @@ class AuthenticationTests(unittest.TestCase):
         keys = {line.split(b'=', 1)[0] for line in fields}
         self.assertIn(b'bot.nickname=dc24h.eu', fields)
         self.assertIn(rb'bot.description=Hub\scommand\sbot', fields)
+        share_keys = {bound + suffix for bound in (b'users.min_share', b'users.max_share')
+                      for suffix in (b'', b'.guest', b'.registered', b'.vip', b'.moderator', b'.operator',
+                                     b'.administrator', b'.owner')}
         self.assertEqual(keys, {b'hub.name', b'hub.description', b'hub.topic', b'bot.nickname', b'bot.description',
                                 b'hublist.enabled', b'hublist.ping_enabled',
                                 b'hublist.register_on_startup', b'hublist.registration_interval', b'hublist.max_entries', b'hublist.address',
-                                b'hublist.website', b'hublist.network', b'hublist.owner', b'hublist.targets', b'hublist.published'})
+                                b'hublist.website', b'hublist.network', b'hublist.owner', b'hublist.targets', b'hublist.published'} | share_keys)
         self.assertEqual(self.command(owner, '!webadmin'), listed)
         self.assertIn(rb'Use\s!webadmin', self.command(owner, '!webadmin get config extra'))
 
@@ -542,6 +545,64 @@ class AuthenticationTests(unittest.TestCase):
                          {'name': 'Polska Północ', 'description': 'Direct Connect Polska', 'topic': '',
                           'bot_nickname': 'PanelBot', 'bot_description': 'Pomoc huba', 'editable': True})
         restarted.stop()
+
+    def test_share_limits_apply_global_and_role_limits_to_login_and_inf_updates(self):
+        root, ini, cert = self.config()
+        profile = root / 'profile.ini'
+        profile.write_text('name=Share Hub\ndescription=Direct Connect\ntopic=\n', encoding='utf-8')
+        profile.chmod(0o600)
+        with ini.open('a', encoding='utf-8') as config:
+            config.write('\n[hub]\nprofile_file=profile.ini\n')
+        hub = Hub(self, '--config', str(ini))
+
+        def connect(nick, seed, share, account=False):
+            peer = self.peer(hub, cert, secure=account)
+            peer.handshake()
+            reported = b'' if share is None else b' SS' + str(share).encode()
+            peer.send(peer.identity(nick, seed) + reported)
+            if account:
+                challenge = peer.line()
+                self.assertTrue(challenge.startswith(b'IGPA '))
+                peer.send(b'HPAS ' + response(challenge[5:]))
+            return peer
+
+        def refused(peer, reason):
+            self.assertEqual(peer.line(), b'ISTA 225 Share\\ssize\\s' + reason + b'\\sbytes FCBINF')
+            self.assertTrue(peer.line().startswith(b'IQUI ' + peer.sid + b' '))
+
+        owner = connect(b'OwnerADC', 16, 0, account=True)
+        self.finish(owner)
+        for key, value in (
+            ('users.min_share', '1 KiB'), ('users.max_share', '8KiB'),
+            ('users.min_share.guest', '512'), ('users.max_share.guest', '4KiB'),
+            ('users.min_share.administrator', '3KiB'), ('users.max_share.administrator', '16KiB'),
+            ('users.max_share.owner', '6KiB'),
+        ):
+            self.assertEqual(self.command(owner, f'!webadmin set {key} {value}'), rb'Saved\s' + key.encode())
+        self.assertEqual(self.command(owner, '!webadmin set users.min_share 10KiB'), rb'Invalid\sWebAdmin\svalue')
+        self.assertEqual(self.command(owner, '!webadmin set users.max_share 8EiB'), rb'Invalid\sWebAdmin\svalue')
+        self.assertEqual(self.command(owner, '!webadmin get users.min_share'), b'users.min_share=1024')
+
+        refused(connect(b'NoShare', 81, None), rb'is\sbelow\sthe\sminimum\sof\s1024')
+        refused(connect(b'LowShare', 82, 1023), rb'is\sbelow\sthe\sminimum\sof\s1024')
+        refused(connect(b'HighShare', 83, 4097), rb'exceeds\sthe\smaximum\sof\s4096')
+        refused(connect(b'AdministratorADC', 13, 3071, account=True), rb'is\sbelow\sthe\sminimum\sof\s3072')
+        refused(connect(b'AdministratorADC', 13, 8193, account=True), rb'exceeds\sthe\smaximum\sof\s8192')
+        guest = connect(b'AllowedShare', 84, 4096)
+        self.assertEqual(owner.line(), self.finish(guest))
+        guest.send(b'BINF ' + guest.sid + b' SS')
+        refused(guest, rb'is\sbelow\sthe\sminimum\sof\s1024')
+        self.assertEqual(owner.line(), b'IQUI ' + guest.sid)
+
+        administrator = connect(b'AdministratorADC', 13, 8192, account=True)
+        self.assertEqual(owner.line(), self.finish(administrator))
+        owner.send(b'BINF ' + owner.sid + b' SS6144')
+        for peer in (owner, administrator):
+            self.assertEqual(peer.line(), b'BINF ' + owner.sid + b' SS6144')
+        owner.send(b'BINF ' + owner.sid + b' SS6145')
+        refused(owner, rb'exceeds\sthe\smaximum\sof\s6144')
+        self.assertEqual(administrator.line(), b'IQUI ' + owner.sid)
+        hub.stop()
 
     def test_hub_help_information_and_owner_configuration_reload(self):
         root, ini, cert = self.config()
