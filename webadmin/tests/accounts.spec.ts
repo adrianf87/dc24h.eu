@@ -6,6 +6,8 @@ test("accounts selection, confirmed writes, stale errors and Polish mobile",asyn
   if(route.request().method()==="POST"){
    saved=route.request().postData()??"";
    await route.fulfill({status:refuse?409:200,contentType:"application/json",body:JSON.stringify(refuse?{error:"stale"}:{account:{...account,status:"disabled",revision:"3"},maintenance:true})});revision="3";
+  }else if (new URL(route.request().url()).pathname.endsWith("/1")) {
+   await route.fulfill({json:{account:{...account,revision},maintenance:true}});
   }else await route.fulfill({contentType:"application/json",body:JSON.stringify({accounts:[{...account,revision}],maintenance:true,next_after:null})});
  });
  await page.goto("/#accounts");
@@ -18,6 +20,9 @@ test("accounts selection, confirmed writes, stale errors and Polish mobile",asyn
  expect(await page.evaluate(()=>JSON.stringify({...localStorage,...sessionStorage}))).not.toContain("Private account proof");
  refuse=true;await page.getByLabel("Active administrator account ID").fill("4");await page.getByLabel("Administrator account password").fill("Private account proof!");await page.getByRole("checkbox").check();
  await page.getByRole("button",{name:"Apply operation"}).click();await expect(page.locator(".accounts-message")).toContainText("account changed");
+ revision="4";
+ await page.getByRole("button",{name:"Refresh account details"}).click();
+ await expect(page.getByRole("cell",{name:"4",exact:true})).toBeVisible();
  await page.setViewportSize({width:390,height:844});await page.getByLabel("Interface language").selectOption("pl");
  await expect(page.getByRole("heading",{name:"Zarządzanie kontami",level:1})).toBeVisible();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
