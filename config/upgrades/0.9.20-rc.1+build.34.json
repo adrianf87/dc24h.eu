@@ -1,0 +1,23 @@
+{
+  "version": "0.9.20-rc.1+build.34",
+  "from": [
+    "0.9.20-rc.1+build.20",
+    "0.9.20-rc.1+build.21",
+    "0.9.20-rc.1+build.22",
+    "0.9.20-rc.1+build.23",
+    "0.9.20-rc.1+build.24",
+    "0.9.20-rc.1+build.25",
+    "0.9.20-rc.1+build.26",
+    "0.9.20-rc.1+build.27",
+    "0.9.20-rc.1+build.28",
+    "0.9.20-rc.1+build.29",
+    "0.9.20-rc.1+build.30",
+    "0.9.20-rc.1+build.31",
+    "0.9.20-rc.1+build.32",
+    "0.9.20-rc.1+build.33",
+    "0.9.20-rc.1+build.34"
+  ],
+  "hub_migration": 12,
+  "webadmin_migration": 7,
+  "files": "stage4-install-inventory"
+}

@@ -50,11 +50,20 @@ max_connections = 1024
 idle_timeout = 600
 
 [users]
-# Positive ceilings, shared by ADC/ADCS; effective limits also obey max_connections.
+# Positive global ceilings shared by ADC and ADCS. They also obey max_connections.
 # All sessions count, including anonymous TLS and closing sessions until cleanup.
 max_sessions = 65535
 # Identified/welcome-pending, ready and closing users count until cleanup.
 max_users = 65535
+# Each role shares the global max_users. Zero disables its additional limit.
+# Ranks 0 through 6 are Guest, Registered, VIP, Moderator, Operator, Administrator and Owner.
+max_users_0 = 0
+max_users_1 = 0
+max_users_2 = 0
+max_users_3 = 0
+max_users_4 = 0
+max_users_5 = 0
+max_users_6 = 0
 
 [chat]
 # Decoded UTF-8 text bytes; the complete encoded ADC frame is still bounded.

@@ -4,15 +4,27 @@ Etap powstał bezpośrednio z main `4e54b2e0c18f39542cb550d07d4a527ca11a1e10` po
 
 ## Ustawienia i efektywna pojemność
 
-Serwer ma jedno życie połączenia, jeden model Session na przyjęty transport i najwyżej jednego publicznego gościa User na Session. Limity są wspólne dla wszystkich nasłuchów ADC i ADCS, bez osobnych pul transportów i wyjątków dla kont.
+Każde przyjęte połączenie ma jedną sesję i może zająć najwyżej jedno miejsce użytkownika. Limity obowiązują wspólnie na wszystkich nasłuchach ADC i ADCS.
 
 | Ustawienie | Domyślnie | Zakres | Własność/rozliczanie |
 | --- | --- | --- | --- |
 | `[network] max_connections`, `--max-connections N` | 1024 | 1..65535 | Istniejące obiekty połączeń Network, także oczekujące TLS |
 | `[users] max_sessions`, `--max-sessions N` | 65535 | 1..65535 | Wszystkie modele SessionManager aż do usunięcia |
 | `[users] max_users`, `--max-users N` | 65535 | 1..65535 | Publiczne rejestracje od identyfikacji do usunięcia |
+| `[users] max_users_0` do `max_users_6` | 0 | 0..65535 | Dodatkowy limit użytkowników danej rangi od identyfikacji do usunięcia |
 
-Efektywne sesje = min(max_connections, max_sessions). Efektywni użytkownicy = min(efektywne sesje, max_users). Wyższe pułapy są poprawne, ale nie podnoszą niższych. Istniejące konfiguracje zachowują działanie: domyślne efektywne limity sesji i użytkowników wynoszą 1024. Zero jest błędem, nie oznacza braku ograniczenia. Pojemność nie jest z góry alokowana do wysokości pułapu.
+Limit sesji to mniejsza z wartości `max_connections` i `max_sessions`. Limit użytkowników to mniejsza z wartości `max_users` i limitu sesji. Każdy z trzech limitów ogólnych wymaga dodatniej wartości. Domyślne efektywne limity sesji i użytkowników wynoszą 1024.
+
+Od Build 34 klucze `max_users_0` do `max_users_6` odpowiadają kolejno rangom Guest, Registered, VIP, Moderator, Operator, Administrator i Owner. Wartość `0` lub pominięcie klucza wyłącza dodatkowy limit danej rangi. Każda ranga, w tym Owner, podlega limitowi ogólnemu i swojemu limitowi, jeśli jest ustawiony. Ustawienia wczytują się po restarcie huba, który można wykonać poleceniem `!restart` jako Owner.
+
+Poniższa konfiguracja pozwala na maksymalnie 200 użytkowników łącznie, w tym do 150 gości i jednego Ownera, przy odpowiednich limitach połączeń i sesji.
+
+```ini
+[users]
+max_users = 200
+max_users_0 = 150
+max_users_6 = 1
+```
 
 Przykład: max_connections=100, max_sessions=60 i max_users=40 pozwalają utrzymywać najwyżej 60 połączeń/modeli i 40 publicznych rejestracji. Pozostałe miejsca sesji pozwalają negocjować, ale poprawna tożsamość nie omija limitu użytkowników. max_connections=2 z nowymi limitami 65535 nadal oznacza najwyżej dwie sesje/osoby.
 
@@ -22,11 +34,11 @@ Zachowano kolejność domyślne → jawny INI → CLI. Zakresy sprawdzane są pr
 
 Po accept Network sprawdza limit połączeń i efektywny limit sesji SessionManager przed przyjęciem per-IP oraz alokacją tokena transportu, TLS, obserwacji, Peer protokołu i modelu Session. Nadmiarowe gniazdo jest od razu zamykane bez danych aplikacji i zdarzenia cyklu życia. Dotyczy to TCP i niedokończonego TLS. Połączenie TCP w jądrze mogło już się udać. Odrzucenia zwiększają istniejący ogólny licznik rejected i używają ograniczanych ostrzeżeń; nie są odrzuceniami limitów security ani udanymi przyjęciami per-IP.
 
-`users::Limits::bounded_by` oblicza sprawdzone efektywne pułapy. Autorytatywne są size/capacity i identified_users/user_capacity SessionManager. Nie dodano osobnego licznika rezerwacji, który mógłby rozjechać się z właścicielami. `SessionManager::add` zwraca dotychczasowe capacity_reached przed alokacją modelu i przesunięciem granicy ID. Konstruktor SessionManager(capacity) zachowuje równe limity sesji/użytkowników.
+`users::Limits::bounded_by` oblicza efektywne limity sesji i użytkowników. `SessionManager` rozlicza wspólną pojemność i miejsca przypisane poszczególnym rangom. `SessionManager::add` zwraca `capacity_reached` przed alokacją modelu i przesunięciem granicy ID. Konstruktor `SessionManager(capacity)` ustawia równe limity sesji i użytkowników.
 
 `SessionManager::identify` sprawdza stan/czas/tożsamość i dotychczasowe kolizje SID/CID/nicka, po czym przy pełnym rejestrze zwraca nowe typowane RegistryError::user_capacity_reached przed alokacją indeksów i mutacją modelu. UserRegistry i NickManager mają efektywną pojemność użytkowników. Wstawianie indeksów pozostaje transakcyjne; błąd alokacji wycofuje rezerwacje, umożliwiając ponowienie na dostępnym miejscu. Zarejestrowany użytkownik może aktualizować dane/nick przy pełnym rejestrze bez zajmowania drugiego miejsca.
 
-LoginHub sprawdza users_full po początkowym zweryfikowanym INF i kontroli duplikatu CID, przed zatwierdzeniem gościa i przygotowaniem powitania/listy. Wysyła stałe `ISTA 211 Hub\suser\slimit\sreached`, własne IQUI i ograniczone opróżnienie/zamknięcie. [ADC STA](https://adc.sourceforge.io/ADC.html#_sta) przypisuje 11 do Hub full i severity 2 do fatalnego rozłączenia. Odrzucony użytkownik nie otrzymuje powitania/listy, nie jest rejestrowany ani ready i nie daje publicznego join/quit. Manager powtarza bramkę przy rejestracji, chroniąc bezpośrednich wywołujących. Pojedynczy wątek reaktora zapewnia sekwencyjność sprawdzenia i zatwierdzenia bez wyścigu przyjęć. Weryfikacja tożsamości/parsowanie mogą wcześniej alokować; nie jest to nowy limiter przed Tiger.
+`LoginHub` sprawdza limit ogólny po weryfikacji początkowego INF. Przed przygotowaniem powitania oraz listy użytkowników sprawdza ponownie limit ogólny i limit ustalonej rangi. Dla konta ranga pochodzi z poprawnie uwierzytelnionej sesji. `SessionManager` rezerwuje miejsce tej rangi podczas rejestracji i zwalnia je podczas usuwania modelu. Po osiągnięciu limitu hub wysyła status `ISTA 211`, własne `IQUI` i zamyka połączenie. [ADC STA](https://adc.sourceforge.io/ADC.html#_sta)
 
 Miejsca sesji obejmują accepted, negotiating, identified, ready, closing i zakończone modele aż do remove. Miejsca użytkowników obejmują identified oczekujących na powitanie, ready i rejestracje closing/closed aż do remove. Utrata gotowości, rozpoczęcie końcowego opróżnienia i samo zakończenie cyklu życia nie zwalniają pojemności. Historyczna gotowość i pending per-IP pozostają niezależne. UserDisconnect zwalnia protokół/SID, kolejkę i publiczne indeksy w dotychczasowej kolejności; usunięcie modelu oddaje odpowiadające miejsce. Błąd anonimowego połączenia zwalnia tylko miejsce sesji. Odrzucone przyjęcie nie zajmuje miejsca użytkownika.
 
