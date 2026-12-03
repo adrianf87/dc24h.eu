@@ -118,7 +118,7 @@ class ApiProcessTests(unittest.TestCase):
         snapshot = fetch_status(fx.endpoint, fx.token)['server']
         self.assertEqual(snapshot['hub_name'], updated)
         self.assertEqual(snapshot['name'], 'dc24h.eu')
-        self.assertEqual(snapshot['version'], '0.9.20-rc.1+build.35')
+        self.assertEqual(snapshot['version'], '0.9.20-rc.1+build.36')
         self.assertEqual(name_file.read_text(), updated + '\n')
         hub.stop()
 
@@ -132,12 +132,14 @@ class ApiProcessTests(unittest.TestCase):
         profile_file.chmod(0o600)
         hub = fx.start()
         peer = Peer(self, hub.connect())
-        info, *_ = peer.login(b'ProfileTester', 45, hub_name=b'Polska')
+        info, bot, *_ = peer.login(b'ProfileTester', 45, hub_name=b'Polska')
         self.assertIn(rb'DEDirect\sConnect\sPolska', info)
+        self.assertIn(b'NIdc24h.eu', bot)
         self.assertEqual(peer.line(), rb'IMSG Topic:\sRozmowy')
 
         route = '/api/v1/hub/profile'
-        initial = {'name': 'Polska', 'description': 'Direct Connect Polska', 'topic': 'Rozmowy', 'editable': True}
+        defaults = {'bot_nickname': 'dc24h.eu', 'bot_description': 'Hub command bot'}
+        initial = {'name': 'Polska', 'description': 'Direct Connect Polska', 'topic': 'Rozmowy', **defaults, 'editable': True}
         self.assertEqual(fx.decode(fx.request(target=route))[1], initial)
 
         def update(target=route, expected=200, **values):
@@ -149,29 +151,47 @@ class ApiProcessTests(unittest.TestCase):
         update(expected=400, name='Polska', description='Opis', topic='ę' * 129)
         self.assertEqual(fx.decode(fx.request(target=route))[1], initial)
         saved = {'name': 'Polska', 'description': 'Polska Północ', 'topic': 'Środowe rozmowy'}
-        self.assertEqual(update(**saved), {**saved, 'editable': True})
+        self.assertEqual(update(**saved), {**saved, **defaults, 'editable': True})
         self.assertIn(' DEPolska\\sPółnoc'.encode(), peer.line())
         self.assertEqual(peer.line(), 'IMSG Topic:\\sŚrodowe\\srozmowy'.encode())
+        update(expected=400, **saved, bot_nickname='ProfileTester')
+        update(expected=400, **saved, bot_nickname='Invalid Bot', bot_description='Help')
+        bot_profile = {'bot_nickname': 'ProfileTester', 'bot_description': 'Pomoc huba'}
+        self.assertEqual(update(**saved, **bot_profile), {**saved, **bot_profile, 'editable': True})
+        bot_prefix = b'BINF ' + peer.bot_sid + b' '
+        self.assertEqual(peer.line(), bot_prefix + rb'DEPomoc\shuba')
+        # A live user's nickname is reserved for the bot after the user releases it.
+        peer.send(b'BINF ' + peer.sid + b' NIProfileRenamed')
+        self.assertEqual(peer.line(), b'BINF ' + peer.sid + b' NIProfileRenamed')
+        self.assertEqual(peer.line(), bot_prefix + b'NIProfileTester')
+        peer.send(b'BMSG ' + peer.sid + b' !help')
+        self.assertIn(rb'!help\s[command]', peer.bot_reply())
+
         snapshot = fetch_status(fx.endpoint, fx.token)['server']
         self.assertEqual(snapshot['hub_description'], saved['description'])
         self.assertEqual(snapshot['hub_topic'], saved['topic'])
+        self.assertEqual(snapshot['bot_nickname'], bot_profile['bot_nickname'])
+        self.assertEqual(snapshot['bot_description'], bot_profile['bot_description'])
         self.assertTrue(snapshot['hub_profile_editable'])
 
         self.assertEqual(update('/api/v1/hub/name', name='Europe'), {'name': 'Europe', 'editable': True})
         self.assertIn(b' NIEurope ', peer.line())
         hub.stop()
         restarted = Peer(self, fx.start().connect())
-        self.assertIn(' DEPolska\\sPółnoc'.encode(), restarted.login(b'ProfileReload', 46, hub_name=b'Europe')[0])
+        restart_info, restart_bot, *_ = restarted.login(b'ProfileReload', 46, hub_name=b'Europe')
+        self.assertIn(' DEPolska\\sPółnoc'.encode(), restart_info)
+        self.assertIn(b'NIProfileTester', restart_bot)
         self.assertEqual(restarted.line(), 'IMSG Topic:\\sŚrodowe\\srozmowy'.encode())
         self.assertEqual(update(**{**saved, 'name': 'Europe', 'topic': ''})['topic'], '')
         self.assertEqual(restarted.line(), rb'IMSG Topic\scleared.')
-        self.assertTrue(profile_file.read_text(encoding='utf-8').endswith('\ntopic=\n'))
+        self.assertTrue(profile_file.read_text(encoding='utf-8').endswith('\ntopic=\nbot_nickname=ProfileTester\nbot_description=Pomoc huba\n'))
 
     def test_static_hub_profile_is_available_through_api(self):
         fx = Fixture(self, '\n[hub]\nname=Europe\ndescription=European hub\ntopic=Music\n')
         fx.start()
         self.assertEqual(fx.decode(fx.request(target='/api/v1/hub/profile'))[1],
-                         {'name': 'Europe', 'description': 'European hub', 'topic': 'Music', 'editable': False})
+                         {'name': 'Europe', 'description': 'European hub', 'topic': 'Music',
+                          'bot_nickname': 'dc24h.eu', 'bot_description': 'Hub command bot', 'editable': False})
 
     def test_hublist_settings_pinger_and_local_registration_destination(self):
         fx = Fixture(self, '\n[hub]\nname=Europe\ndescription=Direct Connect Europa\n'
@@ -237,6 +257,7 @@ class ApiProcessTests(unittest.TestCase):
                     # The normal login continues directly with the roster.
                     probe.send(probe.identity(b'ListingGuest', 55))
                     self.assertTrue(probe.line().startswith(b'BINF ' + peer.sid + b' '))
+                    self.assertTrue(probe.line().startswith(b'BINF ' + peer.bot_sid + b' '))
                     self.assertTrue(probe.line().startswith(b'BINF ' + probe.sid + b' '))
                     probe.read_welcome(b'ListingGuest', b'Europe')
                     self.assertTrue(peer.line().startswith(b'BINF ' + probe.sid + b' '))
@@ -395,7 +416,7 @@ class ApiProcessTests(unittest.TestCase):
         self.assertLess(abs(snapshot['observation']['observed_unix_ms'] - int(time.time() * 1000)), 10_000)
         self.assertEqual(snapshot['server']['name'], 'dc24h.eu')
         self.assertEqual(snapshot['server']['product_id'], 'dc24h')
-        self.assertEqual(snapshot['server']['version'], '0.9.20-rc.1+build.35')
+        self.assertEqual(snapshot['server']['version'], '0.9.20-rc.1+build.36')
         self.assertTrue(snapshot['server']['core_running'])
         board = snapshot['dashboard']
         self.assertEqual(board['schema'], 1)

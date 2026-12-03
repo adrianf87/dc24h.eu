@@ -292,9 +292,12 @@ class NcdcLoginTest(unittest.TestCase):
                 # ncdc refuses chat until its own INF completed the initial user
                 # list. The observer and own echo now prove client-side NORMAL
                 # and public delivery.
-                wait_screen(b'2 users')
+                wait_screen(b'3 users')
                 wait_screen(b'Welcome to dc24h.eu.')
                 wait_screen(b'Configured ncdc chat.')
+                os.write(master, b'!help\r/msg dc24h.eu\r')
+                wait_screen(b'!help [command]')
+                os.write(master, b'/open dc24h_login\r')
                 observer.send(b'BMSG '+observer.sid+b' dc24hIncomingChat')
                 self.assertEqual(observer_line(), b'BMSG '+observer.sid+b' dc24hIncomingChat')
                 wait_screen(b'dc24hIncomingChat')
@@ -339,7 +342,7 @@ class NcdcLoginTest(unittest.TestCase):
                 os.write(master, b'/me dc24hPrivateAction\r')
                 self.assertEqual(observer_line(), b'EMSG '+initial_sid+b' '+observer.sid+b' dc24hPrivateAction PM'+initial_sid+b' ME1')
                 os.write(master, b'/open dc24h_login\r')
-                wait_screen(b'2 users')
+                wait_screen(b'3 users')
                 status = fetch_status(api_path, token)
                 self.assertGreaterEqual(status['network']['adc_frames'], 3)
                 self.assertEqual(status['users'], {'online': 2, 'peak_online': 2, 'successful_logins': 2})

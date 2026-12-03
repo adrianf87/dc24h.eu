@@ -1,6 +1,6 @@
 # Polecenia huba i Web API
 
-Wpisuj polecenia w głównym czacie klienta ADC lub ADCS. Hub odpowiada w Twojej sesji. `!help` pokazuje polecenia dostępne dla Twojej roli. `!help webadmin` pokazuje składnię, a `!help +ban` opisuje polecenie moderacji.
+Wpisuj polecenia w głównym czacie klienta ADC lub ADCS. Bot z rangą Administrator i domyślnym nickiem `dc24h.eu` wysyła odpowiedzi na polecenia `!` w prywatnej wiadomości do osoby, która je wpisała. `!help` pokazuje polecenia dostępne dla Twojej roli. `!help webadmin` pokazuje składnię, a `!help +ban` opisuje polecenie moderacji.
 
 ## Polecenia
 
@@ -14,6 +14,7 @@ Wpisuj polecenia w głównym czacie klienta ADC lub ADCS. Hub odpowiada w Twojej
 | `!webadmin set <klucz> [wartość]` | Zapis ustawienia. Pominięcie wartości czyści opcjonalne pole. Tylko Owner. | Operacje `hub.name.set`, `hub.profile.set`, `hublist.set` i `certificates.set` oraz `POST /stage4/v1/tls/renewal`. |
 | `!reload` | Wczytanie ustawień działających na żywo z zapisanej konfiguracji. Tylko Owner. | Przeładowanie z pliku wykonuje się z czatu huba. WebAdmin zapisuje ustawienia profilu i hublisty bezpośrednio przez API. |
 | `!restart` | Zatrzymanie i ponowne uruchomienie instancji huba z zapisanej konfiguracji. Rozłącza sesje ADC i ADCS. Tylko Owner. | Starsza instalacja z jednostką `dc24h.service` ma `POST /api/v1/management/hub/restart` w API obsługowym. W zintegrowanej instalacji polecenie działa na czacie huba. |
+| `!banlist` | Wszystkie zapisane bany, także wygasłe i cofnięte. Wymaga uprawnienia `users.ban`. Długa lista przychodzi w kolejnych prywatnych wiadomościach. | Operacja `bans.list` z `state=all`. |
 | `+kick <nick> [powód]` | Rozłączenie użytkownika. Wymaga uprawnienia `users.kick` i niższej roli celu. | Operacja `kick.live` wskazuje sesję i instancję z `GET /stage4/v1/hub/users`. |
 | `+mute <nick> [public\|private\|all]` | Wyciszenie na czas sesji. Wymaga `users.mute` i niższej roli celu. Domyślnie `all`. | `GET /stage4/v1/hub/users` odczytuje stan. Wyciszenie zmienia się na czacie. |
 | `+unmute <nick> [public\|private\|all]` | Cofnięcie wyciszenia. Obowiązują zasady `+mute`. | `GET /stage4/v1/hub/users` odczytuje stan. Cofnięcie wykonuje się na czacie. |
@@ -22,6 +23,8 @@ Wpisuj polecenia w głównym czacie klienta ADC lub ADCS. Hub odpowiada w Twojej
 | `+unban <id-bana>` | Cofnięcie bana po ID. Wymaga uprawnień moderacji banów. | Operacja `bans.revoke` przyjmuje `id` i `revision` z `bans.list`. |
 
 Cel `+ban` i `+tempban` może być nickiem, `account:<id>`, `cid:<CID>` lub `ip:<adres>`. Web API przyjmuje typ celu `account`, `cid` albo `ip` i jego wartość w `subject`. Obowiązują reguły hierarchii i uprawnień moderatorów. [Bany na żywo](LIVE_BANS.md)
+
+Owner ustawia `bot.nickname` i `bot.description` przez `!webadmin set` lub w **Ustawienia → Profil huba**. Nick musi mieć od 1 do 64 bajtów UTF-8 i nie może zawierać spacji. Opis może mieć do 256 bajtów i może zostać pusty. Jeśli nowy nick jest zajęty, bot przejmuje go po zwolnieniu przez bieżącego użytkownika.
 
 ## Numerowane pozycje rejestracji
 

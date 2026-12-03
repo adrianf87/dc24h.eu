@@ -68,6 +68,8 @@ struct Snapshot {
     std::string hub_description;
     std::string hub_topic;
     bool hub_profile_editable{};
+    std::string bot_nickname;
+    std::string bot_description;
 };
 // Fixed read-only summary of counters already stored on Snapshot. Decimal
 // strings keep the full uint64 range. No SQL, secrets, names or derived rates.

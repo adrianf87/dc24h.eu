@@ -3,7 +3,7 @@ import { parseAdmin } from "../src/lib/admin.ts";
 import { parseAudit } from "../src/lib/audit.ts";
 import { BAN_FILTERS, parseBanResult, parseBans } from "../src/lib/bans.ts";
 import { CERTIFICATE_TARGETS, isCertbotDirectory, parseCertificateSettings } from "../src/lib/certificates.ts";
-import { isHubName, isHubProfileField, parseHubName, parseHubProfile } from "../src/lib/hub-name.ts";
+import { isBotNickname, isHubName, isHubProfileField, parseHubName, parseHubProfile } from "../src/lib/hub-name.ts";
 import {
   HUBLIST_INTERVAL_MAX, isHublistAddress, isHublistEntryAddress, isHublistEntryNumber, isHublistMetadata,
   isHublistPort, isHublistPublished, isHublistTargets, isHublistWebsite, parseHublistSettings,
@@ -42,6 +42,7 @@ const hublistSettingsFields = {
   published: isHublistPublished, proof,
 };
 const hublistEntryValue = { entry: (value: string) => value === "", address: isHublistEntryAddress, port: isHublistPort };
+const botFields = { bot_nickname: isBotNickname, bot_description: isHubProfileField };
 
 const operations = {
   "management": { fields: {}, parse: parseManagement },
@@ -88,7 +89,8 @@ const operations = {
 
 export type PublicAdminOperation = keyof typeof operations;
 export type PublicAdminInput<K extends PublicAdminOperation> =
-  Record<keyof typeof operations[K]["fields"], string>;
+  Record<keyof typeof operations[K]["fields"], string> &
+  (K extends "hub.profile.set" ? Partial<Record<keyof typeof botFields, string>> : unknown);
 export type PublicAdminResult<K extends PublicAdminOperation> = ReturnType<typeof operations[K]["parse"]>;
 
 export function readAdminInput(input: Record<string, unknown>) {
@@ -96,7 +98,8 @@ export function readAdminInput(input: Record<string, unknown>) {
   if (typeof operation !== "string" || !Object.hasOwn(operations, operation)) return null;
   const name = operation as PublicAdminOperation;
   const { fields, parse } = operations[name];
-  const entries = Object.entries<Validator>(fields);
+  const hasBot = name === "hub.profile.set" && (Object.hasOwn(values, "bot_nickname") || Object.hasOwn(values, "bot_description"));
+  const entries = Object.entries<Validator>(hasBot ? { ...fields, ...botFields } : fields);
   if (Object.keys(values).length !== entries.length || !entries.every(([field, valid]) =>
     Object.hasOwn(values, field) && typeof values[field] === "string" && valid(values[field]))) return null;
   const validated = values as Record<string, string>;

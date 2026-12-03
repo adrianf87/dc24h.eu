@@ -32,6 +32,28 @@
 #include <utility>
 
 namespace {
+void read_ban_list_page(dc24h::database::Connection& connection, dc24h::admin::LiveJob& job, dc24h::bans::Timestamp now) {
+    using namespace dc24h;
+    const auto rows = bans::Repository(connection).list(job.ban_cursor, bans::Filter::all, now);
+    std::string reply = job.ban_cursor == 0 ? "Ban list (all states)" : "Ban list (continued)";
+    for (const auto& ban : rows) {
+        reply.append("\n#").append(std::to_string(ban.id)).append(" ").append(bans::kind_key(ban.kind))
+            .append(":").append(ban.subject).append(" (").append(bans::state_key(bans::state_at(ban, now)));
+        if (const auto remaining = bans::seconds_left(ban, now); remaining && *remaining > 0) {
+            reply.append(", ").append(std::to_string(*remaining)).append(" s left");
+        }
+        reply.append(") ").append(ban.reason);
+    }
+    if (rows.size() == bans::Repository::page_size) {
+        job.ban_cursor = rows.back().id;
+    } else {
+        if (rows.empty() && job.ban_cursor == 0) { reply = "Ban list is empty."; }
+        else { reply += "\nEnd of ban list."; }
+        job.ban_cursor = 0;
+    }
+    job.reply = std::move(reply);
+}
+
 void apply_hub_environment(dc24h::configuration::Settings& settings) {
     if (const auto* hostname = std::getenv("DC24H_TLS_RELOAD_HOSTNAME")) {
         settings.network.tls_reload_hostname = hostname;
@@ -308,7 +330,8 @@ int main(int argc, char* argv[]) {
                         stats.login_samples, stats.login_last_ms, stats.login_max_ms,
                         stats.reactor_samples, stats.reactor_last_ms, stats.reactor_max_ms,
                         network.listeners_ready(),stats.ban_refresh,profile->name,hub_profile->editable(),
-                        profile->description,profile->topic,hub_profile->profile_editable()};
+                        profile->description,profile->topic,hub_profile->profile_editable(),
+                        profile->bot_nickname,profile->bot_description};
                 }, [&] { signal_error.store(true); server.request_stop(); },
                 database && stage4_private_auth
                     ? dc24h::api::public_account_access_handler(settings.database)
@@ -375,6 +398,12 @@ int main(int argc, char* argv[]) {
                                     job->succeeded=false;job->state.store(LiveState::complete);continue;
                                 }
                                 const auto now=bans::Directory::now();
+                                if (job->action == LiveAction::banlist) {
+                                    job->succeeded = security::allows(job->actor_role, security::Permission::ban_users, moderation_roles);
+                                    if (job->succeeded) { read_ban_list_page(connection, *job, now); }
+                                    job->state.store(LiveState::complete);
+                                    continue;
+                                }
                                 if(job->action==LiveAction::kick){
                                     if(!security::actor_may(security::ModerationOperation::kick,job->actor_role,moderation_roles)){
                                         job->succeeded=false;job->state.store(LiveState::complete);continue;

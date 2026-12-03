@@ -328,6 +328,8 @@ std::string status_json(const Snapshot& value) {
             ",\"hub_name_editable\":" + (value.hub_name_editable ? "true" : "false") +
             ",\"hub_description\":" + json_text(value.hub_description) + ",\"hub_topic\":" + json_text(value.hub_topic) +
             ",\"hub_profile_editable\":" + (value.hub_profile_editable ? "true" : "false")) +
+        (value.bot_nickname.empty() ? std::string{} : ",\"bot_nickname\":" + json_text(value.bot_nickname) +
+            ",\"bot_description\":" + json_text(value.bot_description)) +
         ",\"core_running\":" + (value.core_running ? "true" : "false") +
         ",\"uptime_seconds\":" + std::to_string(value.uptime_seconds) + "},\"network\":{\"active_connections\":" +
         std::to_string(value.active_connections) + ",\"accepted_connections\":" + std::to_string(value.accepted_connections) +

@@ -384,10 +384,11 @@ test("the TLS panel displays the timer result and only Owners can change it", as
   await expect(setting).toHaveCount(0);
 });
 
-test("WebAdmin saves the hub description and topic", async ({ page }) => {
+test("WebAdmin saves the hub and command bot profiles", async ({ page }) => {
   const csrf = "a".repeat(64);
   const server = { ...snapshot.server, hub_name: "Polska", hub_description: "Direct Connect",
-    hub_topic: "", hub_name_editable: true, hub_profile_editable: true };
+    hub_topic: "", hub_name_editable: true, hub_profile_editable: true,
+    bot_nickname: "dc24h.eu", bot_description: "Hub command bot" };
   await page.route("**/stage4/v1/**", async route => {
     const request = route.request();
     const endpoint = new URL(request.url()).pathname;
@@ -398,9 +399,10 @@ test("WebAdmin saves the hub description and topic", async ({ page }) => {
     if (endpoint.endsWith("/admin") && request.postDataJSON().operation === "hub.profile.set") {
       expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
       expect(request.postDataJSON()).toEqual({ operation: "hub.profile.set", name: "Polska",
-        description: "Polska Północ", topic: "Środowe rozmowy", proof: "Synthetic hub profile password" });
+        description: "Polska Północ", topic: "Środowe rozmowy", bot_nickname: "PanelBot",
+        bot_description: "Odpowiedzi huba", proof: "Synthetic hub profile password" });
       return route.fulfill({ json: { schema: 1, data: { name: "Polska", description: "Polska Północ",
-        topic: "Środowe rozmowy", editable: true } } });
+        topic: "Środowe rozmowy", bot_nickname: "PanelBot", bot_description: "Odpowiedzi huba", editable: true } } });
     }
     return route.fulfill({ status: 404, json: { error: "not_found" } });
   });
@@ -408,9 +410,13 @@ test("WebAdmin saves the hub description and topic", async ({ page }) => {
   await page.getByRole("link", { name: "Profil huba", exact: true }).click();
   await page.getByLabel("Edytuj opis huba").fill("Polska Północ");
   await page.getByLabel("Edytuj temat huba").fill("Środowe rozmowy");
+  await expect(page.getByLabel("Nick bota")).toHaveValue("dc24h.eu");
+  await page.getByLabel("Nick bota").fill("PanelBot");
+  await page.getByLabel("Opis bota").fill("Odpowiedzi huba");
   await page.getByLabel("Twoje aktualne hasło").fill("Synthetic hub profile password");
   await page.getByRole("button", { name: "Zapisz profil huba" }).click();
   await expect(page.getByLabel("Edytuj temat huba")).toHaveValue("Środowe rozmowy");
+  await expect(page.getByLabel("Nick bota")).toHaveValue("PanelBot");
   await expect(page.getByLabel("Twoje aktualne hasło")).toHaveValue("");
 });
 

@@ -20,7 +20,7 @@ import { ADMIN_COUNTERS } from "../lib/admin.ts";
 import { BAN_FILTERS, banState } from "../lib/bans.ts";
 import { CERTIFICATE_TARGETS, isCertbotDirectory } from "../lib/certificates.ts";
 import type { CertificateMode, CertificateSelection, CertificateTarget } from "../lib/certificates.ts";
-import { isHubName, isHubProfileField, MAX_HUB_NAME_BYTES, MAX_HUB_PROFILE_FIELD_BYTES } from "../lib/hub-name.ts";
+import { isBotNickname, isHubName, isHubProfileField, MAX_HUB_NAME_BYTES, MAX_HUB_PROFILE_FIELD_BYTES } from "../lib/hub-name.ts";
 import {
   HUBLIST_FIELDS, HUBLIST_INTERVAL_MAX, MAX_HUBLIST_ENTRY_COUNT, isHublistEntryAddress, isHublistPort, isHublistTargets,
 } from "../lib/hublist.ts";
@@ -507,7 +507,15 @@ function HubProfilePanel({ csrf }: { csrf: string }) {
     const data = { name: input.value, proof: proof.value };
     const description = form.elements.namedItem("description") as HTMLInputElement | null;
     const topic = form.elements.namedItem("topic") as HTMLInputElement | null;
-    for (const field of [description, topic]) {
+    const botNickname = form.elements.namedItem("bot_nickname") as HTMLInputElement | null;
+    const botDescription = form.elements.namedItem("bot_description") as HTMLInputElement | null;
+    if (botNickname && !isBotNickname(botNickname.value)) {
+      botNickname.setCustomValidity(local("Enter a nickname of at most 64 UTF-8 bytes without spaces.",
+        "Podaj nick bez spacji o długości do 64 bajtów UTF-8."));
+      botNickname.reportValidity();
+      return;
+    }
+    for (const field of [description, topic, botDescription]) {
       if (field && !isHubProfileField(field.value)) {
         field.setCustomValidity(local("Enter at most 256 UTF-8 bytes on one line.", "Wpisz do 256 bajtów UTF-8 w jednym wierszu."));
         field.reportValidity();
@@ -516,10 +524,12 @@ function HubProfilePanel({ csrf }: { csrf: string }) {
     }
     proof.value = "";
     if (description && topic) {
-      const profile = { ...data, description: description.value, topic: topic.value };
+      const profile = { ...data, description: description.value, topic: topic.value,
+        ...(botNickname && botDescription ? { bot_nickname: botNickname.value, bot_description: botDescription.value } : {}) };
       void work.run(signal => request("hub.profile.set", profile, signal), saved =>
         work.setSnapshot(current => current && { ...current, server: { ...current.server,
           hub_name: saved.name, hub_description: saved.description, hub_topic: saved.topic,
+          ...(saved.bot_nickname === undefined ? {} : { bot_nickname: saved.bot_nickname, bot_description: saved.bot_description }),
           hub_name_editable: saved.editable, hub_profile_editable: saved.editable } }), true);
       return;
     }
@@ -541,9 +551,13 @@ function HubProfilePanel({ csrf }: { csrf: string }) {
           <dd>{server.hub_description || "—"}</dd></>}
         {server.hub_topic !== undefined && <><dt>{local("Hub topic", "Temat huba")}</dt>
           <dd>{server.hub_topic || "—"}</dd></>}
+        {server.bot_nickname !== undefined && <>
+          <dt>{local("Bot nickname", "Nick bota")}</dt><dd>{server.bot_nickname}</dd>
+          <dt>{local("Bot description", "Opis bota")}</dt><dd>{server.bot_description || "—"}</dd>
+        </>}
       </dl>}
     {server?.hub_name_editable && <form onSubmit={saveProfile}
-      key={JSON.stringify([server.hub_name, server.hub_description, server.hub_topic])}>
+      key={JSON.stringify([server.hub_name, server.hub_description, server.hub_topic, server.bot_nickname, server.bot_description])}>
       <fieldset disabled={work.busy}>
         <label>{local("New hub name", "Nowa nazwa huba")}
           <input name="hub_name" required defaultValue={server.hub_name} maxLength={MAX_HUB_NAME_BYTES}
@@ -556,6 +570,14 @@ function HubProfilePanel({ csrf }: { csrf: string }) {
           <label>{local("Edit hub topic", "Edytuj temat huba")}<input name="topic"
             defaultValue={server.hub_topic} maxLength={MAX_HUB_PROFILE_FIELD_BYTES}
             onInput={event => event.currentTarget.setCustomValidity("")}/></label>
+          {server.bot_nickname !== undefined && <>
+            <label>{local("Bot nickname", "Nick bota")}<input name="bot_nickname" required
+              defaultValue={server.bot_nickname} maxLength={MAX_HUB_NAME_BYTES}
+              onInput={event => event.currentTarget.setCustomValidity("")}/></label>
+            <label>{local("Bot description", "Opis bota")}<input name="bot_description"
+              defaultValue={server.bot_description} maxLength={MAX_HUB_PROFILE_FIELD_BYTES}
+              onInput={event => event.currentTarget.setCustomValidity("")}/></label>
+          </>}
         </>}
         <Proof/>
         <button type="submit">{server.hub_profile_editable ?

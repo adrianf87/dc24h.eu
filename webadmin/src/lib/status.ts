@@ -11,11 +11,11 @@ import { parseSearch } from "./search-status.ts";
 import type { SearchSnapshot } from "./search-status.ts";
 import { parseConfiguration } from "./configuration.ts";
 import type { StartupConfiguration } from "./configuration.ts";
-import { isHubName, isHubProfileField } from "./hub-name.ts";
+import { isHubName, isHubProfileField, parseBotProfile } from "./hub-name.ts";
 const PRODUCT_ID = "dc24h";
 const STATUS_API_VERSION = "v1";
-export const WEBADMIN_VERSION = "0.9.20-rc.1+build.35";
-export const WEBADMIN_RELEASE_NAME = "RC.1 Build 35";
+export const WEBADMIN_VERSION = "0.9.20-rc.1+build.36";
+export const WEBADMIN_RELEASE_NAME = "RC.1 Build 36";
 export interface HubSnapshot {
   api_version: typeof STATUS_API_VERSION;
   server: {
@@ -27,6 +27,8 @@ export interface HubSnapshot {
     hub_description?: string;
     hub_topic?: string;
     hub_profile_editable?: boolean;
+    bot_nickname?: string;
+    bot_description?: string;
     core_running: boolean;
     uptime_seconds: number;
   };
@@ -339,6 +341,7 @@ export function parseSnapshot(value: unknown): HubSnapshot {
       ...(server.hub_description === undefined ? {} : { hub_description: server.hub_description }),
       ...(server.hub_topic === undefined ? {} : { hub_topic: server.hub_topic }),
       ...(server.hub_profile_editable === undefined ? {} : { hub_profile_editable: server.hub_profile_editable }),
+      ...parseBotProfile(server.bot_nickname, server.bot_description),
       core_running: server.core_running,
       uptime_seconds: uptime,
     },

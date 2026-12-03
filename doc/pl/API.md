@@ -201,7 +201,7 @@ Wszystkie trasy wymagają uwierzytelnienia. Klucze JSON i błędy protokołu poz
 | `GET /api/v1/status` | 200: ograniczony zestaw danych poniżej |
 | `GET /api/v1/hub/name` | 200 z publiczną nazwą huba i polem `editable` |
 | `POST /api/v1/hub/name` | 200 z zapisaną nazwą, jeśli skonfigurowano `[hub] profile_file` lub `name_file` |
-| `GET /api/v1/hub/profile` | 200 z polami `name`, `description`, `topic` i `editable` |
+| `GET /api/v1/hub/profile` | 200 z polami `name`, `description`, `topic`, `bot_nickname`, `bot_description` i `editable` |
 | `POST /api/v1/hub/profile` | 200 z zapisanym profilem, jeśli skonfigurowano `[hub] profile_file` |
 | `GET /api/v1/hublist` | 200 z ustawieniami katalogów i wynikiem ostatniej próby rejestracji |
 | `POST /api/v1/hublist` | 200 z zapisanymi ustawieniami, jeśli skonfigurowano `[hublist] settings_file` |
@@ -221,6 +221,8 @@ Wszystkie trasy wymagają uwierzytelnienia. Klucze JSON i błędy protokołu poz
 Lokalne API Unix przyjmuje `application/x-www-form-urlencoded` z polem `name` przy zmianie nazwy lub ze wszystkimi trzema polami przy zmianie profilu. Nazwa może mieć do 64 bajtów UTF-8. Pola `description` i `topic` przyjmują po 256 bajtów UTF-8 w jednym wierszu i mogą zostać puste. Hub zapisuje i rozsyła zmianę połączonym klientom ADC i ADCS.
 
 WebAdmin etapu IV wysyła `POST /stage4/v1/admin` z operacją `hub.profile.set`, trzema polami profilu i aktualnym hasłem w polu `proof`. Operacja `hub.name.set` przyjmuje `name` i `proof`. Obie wymagają sesji WebAdmina, tokena CSRF i uprawnienia do konfiguracji.
+
+Do zapisu profilu można dołączyć jednocześnie `bot_nickname` i `bot_description` w obu interfejsach API. Pola zapisują się w `[hub] profile_file` i są dostępne w obiekcie `server` odpowiedzi statusu.
 
 Operacja `certificates.status` zwraca domenę, źródło i katalog certyfikatu osobno dla `hub` i `webadmin`. Owner zapisuje wybór przez `certificates.set` z polami `target`, `mode`, `directory` i `proof`. W trybie `letsencrypt` podaj katalog Certbota. W trybie `custom` pozostaw pole `directory` puste, aby użyć plików z katalogu przygotowania danej usługi. Zmiana działa po restarcie lub przeładowaniu odpowiedniej usługi.
 

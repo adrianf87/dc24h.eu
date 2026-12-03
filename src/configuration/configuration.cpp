@@ -366,6 +366,10 @@ Settings parse_file_data(const std::string& filename, const std::string& data, b
                 settings.hub_profile.description = value;
             } else if (section == "hub" && key == "topic") {
                 settings.hub_profile.topic = value;
+            } else if (section == "hub" && key == "bot_nickname") {
+                settings.hub_profile.bot_nickname = value;
+            } else if (section == "hub" && key == "bot_description") {
+                settings.hub_profile.bot_description = value;
             } else if (section == "hub" && key == "name_file") {
                 settings.hub_name_file = resolve_path(value, path.parent_path());
             } else if (section == "hub" && key == "profile_file") {
@@ -876,6 +880,10 @@ HubProfile::HubProfile(const Settings& settings)
         profile.name = field("name=");
         profile.description = field("description=");
         profile.topic = field("topic=", true);
+        if (!remaining.empty()) {
+            profile.bot_nickname = field("bot_nickname=");
+            profile.bot_description = field("bot_description=", true);
+        }
         if (!remaining.empty()) { throw std::invalid_argument("Unexpected content in saved hub profile"); }
     } else if (editable()) {
         profile.name = read_file(filename_);
@@ -901,12 +909,14 @@ void HubProfile::edit(const std::function<void(hub::Profile&)>& change) {
     auto profile = *previous;
     change(profile);
     if (!hub::valid_profile(profile)) { throw std::invalid_argument("Invalid hub profile update"); }
-    if (!full_profile_ && (profile.description != previous->description || profile.topic != previous->topic)) {
+    if (!full_profile_ && (profile.description != previous->description || profile.topic != previous->topic ||
+        profile.bot_nickname != previous->bot_nickname || profile.bot_description != previous->bot_description)) {
         throw std::invalid_argument("Only the hub name is editable");
     }
     auto updated = std::make_shared<const hub::Profile>(std::move(profile));
     const auto bytes = full_profile_ ? "name=" + updated->name + "\ndescription=" + updated->description +
-        "\ntopic=" + updated->topic + '\n' : updated->name + '\n';
+        "\ntopic=" + updated->topic + "\nbot_nickname=" + updated->bot_nickname +
+        "\nbot_description=" + updated->bot_description + '\n' : updated->name + '\n';
     LockedConfig storage(filename_);
     const auto current = storage.primary();
     storage.check_primary(current.state);

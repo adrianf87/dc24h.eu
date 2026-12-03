@@ -28,6 +28,8 @@ constexpr std::array profile_fields{
     std::pair{"hub.name", &hub::Profile::name},
     std::pair{"hub.description", &hub::Profile::description},
     std::pair{"hub.topic", &hub::Profile::topic},
+    std::pair{"bot.nickname", &hub::Profile::bot_nickname},
+    std::pair{"bot.description", &hub::Profile::bot_description},
 };
 
 bool host_setting(std::string_view key) {
@@ -55,10 +57,11 @@ std::string webadmin_values(const configuration::HubProfile& profile, const conf
     const auto add = [&](std::string_view name, std::string_view value) {
         if (key.empty() || key == name) { append_line(result, std::string(name) + '=' + std::string(value)); }
     };
-    if (profile.editable()) {
-        const auto current = profile.get();
-        for (const auto& [name, field] : profile_fields) {
-            if (field == &hub::Profile::name || profile.profile_editable()) { add(name, current.get()->*field); }
+    const auto current = profile.get();
+    for (const auto& [name, field] : profile_fields) {
+        if (profile.profile_editable() || std::string_view(name).starts_with("bot.") ||
+            (profile.editable() && field == &hub::Profile::name)) {
+            add(name, current.get()->*field);
         }
     }
     if (hublist.editable()) {
@@ -259,6 +262,7 @@ std::string webadmin_reply(const admin::HubCommandJob& job, database::Connection
     }
     if (local.empty()) { return listing ? "No editable WebAdmin settings" : "WebAdmin setting unavailable"; }
     if (!writing) { return local; }
+    if (key.starts_with("bot.") && !profile.profile_editable()) { return "Bot settings are read-only"; }
 
     write_hub_setting(connection, job.actor.account_id.value(), [&] {
         edit_hub_settings(profile, hublist, key, input);

@@ -1,6 +1,6 @@
 # Hub commands and Web API
 
-Enter commands in the main chat of an ADC or ADCS client. The hub replies only to your session. `!help` lists commands available to your role. `!help webadmin` shows the syntax for editing settings, and `!help +ban` describes a moderation command.
+Enter commands in the main chat of an ADC or ADCS client. The Administrator bot, named `dc24h.eu` by default, sends replies to `!` commands in a private message to the person who entered them. `!help` lists commands available to your role. `!help webadmin` shows the syntax for editing settings, and `!help +ban` describes a moderation command.
 
 ## Commands
 
@@ -14,6 +14,7 @@ Enter commands in the main chat of an ADC or ADCS client. The hub replies only t
 | `!webadmin set <key> [value]` | Save a setting. Omit the value to clear an optional field. Owner only. | `hub.name.set`, `hub.profile.set`, `hublist.set` and `certificates.set`, plus `POST /stage4/v1/tls/renewal`. |
 | `!reload` | Reapply live settings from saved configuration. Owner only. | The hub command reloads files. WebAdmin saves profile and hublist settings directly through the API. |
 | `!restart` | Stop and start the hub instance with saved configuration. Disconnects ADC and ADCS sessions. Owner only. | For the legacy `dc24h.service` unit, maintenance API `POST /api/v1/management/hub/restart`. The integrated installation exposes the hub command. |
+| `!banlist` | Show every stored ban, including expired and revoked records. Requires `users.ban`. Long lists arrive in successive private messages. | `bans.list` with `state=all`. |
 | `+kick <nick> [reason]` | Disconnect a user. Requires `users.kick` and a lower-role target. | `kick.live` takes the session and instance from `GET /stage4/v1/hub/users`. |
 | `+mute <nick> [public\|private\|all]` | Mute chat for the target session. Requires `users.mute` and a lower-role target. Defaults to `all`. | `GET /stage4/v1/hub/users` reads the state. Apply the mute in hub chat. |
 | `+unmute <nick> [public\|private\|all]` | Lift a mute. The rules for `+mute` apply. | `GET /stage4/v1/hub/users` reads the state. Lift the mute in hub chat. |
@@ -22,6 +23,8 @@ Enter commands in the main chat of an ADC or ADCS client. The hub replies only t
 | `+unban <ban-id>` | Revoke a ban by ID. Requires ban moderation permissions. | `bans.revoke` takes the `id` and `revision` from `bans.list`. |
 
 Targets for `+ban` and `+tempban` can be a nickname, `account:<id>`, `cid:<CID>` or `ip:<address>`. Web API takes a `kind` of `account`, `cid` or `ip` and the value in `subject`. Moderation role and target rules apply. [Live bans](LIVE_BANS.md)
+
+The Owner can edit `bot.nickname` and `bot.description` with `!webadmin set` or in **Settings → Hub profile**. The nickname accepts 1 to 64 UTF-8 bytes without spaces. The description accepts up to 256 bytes and can be empty. If a connected user holds the new nickname, the bot adopts it when the user releases it.
 
 ## Numbered hublist entries
 

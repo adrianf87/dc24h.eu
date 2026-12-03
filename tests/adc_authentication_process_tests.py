@@ -141,16 +141,13 @@ class AuthenticationTests(unittest.TestCase):
         self.assertEqual(peer.peer.recv(1), b'')
 
     def finish(self, peer):
-        line = peer.line()
-        self.assertTrue(line.startswith(b'IINF '))
-        while not line.startswith(b'BINF ' + peer.sid + b' '):
-            line = peer.line()
+        frames = peer.read_roster()
         self.assertEqual(peer.line(), WELCOME)
-        return line
+        return frames[-1]
 
     def command(self, peer, text):
         peer.send(b'BMSG ' + peer.sid + b' ' + text.encode().replace(b' ', rb'\s'))
-        return peer.line()
+        return peer.bot_reply() if text.startswith('!') else peer.line()
 
     def test_raw_challenges_failures_and_guest_separation(self):
         hub, _, cert = self.hub()
@@ -426,33 +423,35 @@ class AuthenticationTests(unittest.TestCase):
         for peer in (guest, administrator):
             for command in ('!webadmin get config', '!webadmin set hublist.registration_interval 42'):
                 send(peer, command)
-                self.assertIn(rb'ISTA 125 WebAdmin\srequires\san\sauthenticated\sOwner', peer.line())
+                self.assertEqual(rb'WebAdmin\srequires\san\sauthenticated\sOwner', peer.bot_reply())
             send(peer, '!hublist add 1')
-            self.assertIn(rb'ISTA 125 This\scommand\srequires\san\sauthenticated\sOwner', peer.line())
+            self.assertEqual(rb'This\scommand\srequires\san\sauthenticated\sOwner', peer.bot_reply())
 
         send(owner, '!webadmin get config')
-        listed = owner.line()
-        self.assertTrue(listed.startswith(b'IMSG '), listed)
-        fields = listed[5:].split(rb'\n')
+        listed = owner.bot_reply()
+        fields = listed.split(rb'\n')
         self.assertEqual(fields[:3], [b'hub.name=Polska', rb'hub.description=Direct\sConnect\sPolska', b'hub.topic='])
         keys = {line.split(b'=', 1)[0] for line in fields}
-        self.assertEqual(keys, {b'hub.name', b'hub.description', b'hub.topic', b'hublist.enabled', b'hublist.ping_enabled',
+        self.assertIn(b'bot.nickname=dc24h.eu', fields)
+        self.assertIn(rb'bot.description=Hub\scommand\sbot', fields)
+        self.assertEqual(keys, {b'hub.name', b'hub.description', b'hub.topic', b'bot.nickname', b'bot.description',
+                                b'hublist.enabled', b'hublist.ping_enabled',
                                 b'hublist.register_on_startup', b'hublist.registration_interval', b'hublist.max_entries', b'hublist.address',
                                 b'hublist.website', b'hublist.network', b'hublist.owner', b'hublist.targets', b'hublist.published'})
         self.assertEqual(self.command(owner, '!webadmin'), listed)
-        self.assertIn(rb'IMSG Use\s!webadmin', self.command(owner, '!webadmin get config extra'))
+        self.assertIn(rb'Use\s!webadmin', self.command(owner, '!webadmin get config extra'))
 
         path = '/api/v1/hublist'
         self.assertEqual(fetch_status(endpoint, token, path)['registration_interval'], 21600)
         for command, expected in (
-            ('set hublist.registration_interval 31536001', rb'IMSG Invalid\sWebAdmin\svalue'),
-            ('set hublist.registration_interval 3600', rb'IMSG Saved\shublist.registration_interval'),
-            ('get hublist.registration_interval', b'IMSG hublist.registration_interval=3600'),
-            ('set hublist.published website network', rb'IMSG Saved\shublist.published'),
-            ('set hublist.published', rb'IMSG Saved\shublist.published'),
+            ('set hublist.registration_interval 31536001', rb'Invalid\sWebAdmin\svalue'),
+            ('set hublist.registration_interval 3600', rb'Saved\shublist.registration_interval'),
+            ('get hublist.registration_interval', b'hublist.registration_interval=3600'),
+            ('set hublist.published website network', rb'Saved\shublist.published'),
+            ('set hublist.published', rb'Saved\shublist.published'),
         ):
             send(owner, '!webadmin ' + command)
-            self.assertEqual(owner.line(), expected)
+            self.assertEqual(owner.bot_reply(), expected)
         saved = fetch_status(endpoint, token, path)
         self.assertEqual(saved['registration_interval'], 3600)
         self.assertEqual(saved['published'], [])
@@ -474,7 +473,7 @@ class AuthenticationTests(unittest.TestCase):
                 self.assertEqual(form.get('key'), [''])
                 body = json.dumps({'settings': host_values}, separators=(',', ':')).encode('ascii')
                 peer.sendall(f'HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n\r\n'.encode() + body)
-        updated = owner.line().split(rb'\n')
+        updated = owner.bot_reply().split(rb'\n')
         self.assertIn(b'hublist.registration_interval=3600', updated)
         self.assertIn(b'hublist.published=', updated)
         self.assertEqual(updated[-3:], [value.encode('ascii').replace(b' ', rb'\s') for value in host_values])
@@ -487,37 +486,48 @@ class AuthenticationTests(unittest.TestCase):
         self.assertIn(rb'!hublist\s[list', self.command(owner, '!help hublist'))
 
         for command in ('!hublist add 1', '!hublist add 1 address hublist.example.test', '!hublist add 1 port 2501'):
-            self.assertEqual(self.command(owner, command), rb'IMSG Saved\shublist\sentry\s1')
+            self.assertEqual(self.command(owner, command), rb'Saved\shublist\sentry\s1')
         self.assertIn(rb'1:\saddress=hublist.example.test\sport=2501', self.command(owner, '!hublist'))
         self.assertEqual(fetch_status(endpoint, token, path)['targets'], ['adc://hublist.example.test:2501'])
         self.assertIn(rb'entry\sdiffers', self.command(owner, '!hublist del 1 port 2502'))
-        self.assertEqual(self.command(owner, '!hublist del 1 address hublist.example.test'), rb'IMSG Saved\shublist\sentry\s1')
+        self.assertEqual(self.command(owner, '!hublist del 1 address hublist.example.test'), rb'Saved\shublist\sentry\s1')
         self.assertEqual(fetch_status(endpoint, token, path)['entries'][0],
                          {'address': '', 'port': 2501, 'target': None})
-        self.assertEqual(self.command(owner, '!hublist del 1 port 2501'), rb'IMSG Saved\shublist\sentry\s1')
-        self.assertEqual(self.command(owner, '!hublist del 1'), rb'IMSG Deleted\shublist\sentry\s1')
+        self.assertEqual(self.command(owner, '!hublist del 1 port 2501'), rb'Saved\shublist\sentry\s1')
+        self.assertEqual(self.command(owner, '!hublist del 1'), rb'Deleted\shublist\sentry\s1')
         self.assertEqual(self.command(owner, '!hublist add 5 address adcs://registry.example.test'),
-                         rb'IMSG Saved\shublist\sentry\s5')
+                         rb'Saved\shublist\sentry\s5')
         self.assertIn(rb'Invalid\shublist\sentry', self.command(owner, '!hublist add 6'))
         self.assertIn(rb'hublist.max_entries=\sMaximum', self.command(owner, '!help api hublist.max_entries='))
-        self.assertEqual(self.command(owner, '!hublist set max_entries 12'), rb'IMSG Saved\shublist.max_entries=12')
+        self.assertEqual(self.command(owner, '!hublist set max_entries 12'), rb'Saved\shublist.max_entries=12')
         self.assertIn(rb'12:\sempty', self.command(owner, '!hublist list'))
-        self.assertEqual(self.command(owner, '!hublist add 12'), rb'IMSG Saved\shublist\sentry\s12')
+        self.assertEqual(self.command(owner, '!hublist add 12'), rb'Saved\shublist\sentry\s12')
         self.assertIn(rb'Remove\shublist\sentries', self.command(owner, '!hublist set max_entries 7'))
         self.assertEqual(fetch_status(endpoint, token, path)['max_entries'], 12)
-        self.assertEqual(self.command(owner, '!hublist del 12'), rb'IMSG Deleted\shublist\sentry\s12')
-        self.assertEqual(self.command(owner, '!hublist set max_entries 7'), rb'IMSG Saved\shublist.max_entries=7')
-        self.assertEqual(self.command(owner, '!webadmin get hublist.max_entries'), b'IMSG hublist.max_entries=7')
+        self.assertEqual(self.command(owner, '!hublist del 12'), rb'Deleted\shublist\sentry\s12')
+        self.assertEqual(self.command(owner, '!hublist set max_entries 7'), rb'Saved\shublist.max_entries=7')
+        self.assertEqual(self.command(owner, '!webadmin get hublist.max_entries'), b'hublist.max_entries=7')
 
         chat = b'BMSG ' + owner.sid + b' !webadministrator'
         owner.send(chat)
         for peer in (guest, administrator, owner):
             self.assertEqual(peer.line(), chat)
 
+        for key, value, inf in (('bot.nickname', 'PanelBot', b'NIPanelBot'),
+                                ('bot.description', 'Pomoc huba', rb'DEPomoc\shuba')):
+            send(owner, f'!webadmin set {key} {value}')
+            update = b'BINF ' + owner.bot_sid + b' ' + inf
+            reply = [owner.line(), owner.line()]
+            self.assertIn(update, reply)
+            self.assertEqual(owner.bot_reply(next(line for line in reply if line != update)), rb'Saved\s' + key.encode())
+            self.assertEqual(guest.line(), update)
+            self.assertEqual(administrator.line(), update)
+        self.assertEqual(self.command(owner, '!webadmin get bot.nickname'), b'bot.nickname=PanelBot')
+
         send(owner, '!webadmin set hub.name Polska Północ')
         profile_update = ' NIPolska\\sPółnoc '.encode()
         replies = [owner.line(), owner.line()]
-        self.assertIn(rb'IMSG Saved\shub.name', replies)
+        self.assertEqual(owner.bot_reply(next(line for line in replies if line.startswith(b'DMSG '))), rb'Saved\shub.name')
         self.assertTrue(any(line.startswith(b'IINF ') and profile_update in line for line in replies), replies)
         for peer in (guest, administrator):
             self.assertIn(profile_update, peer.line())
@@ -529,7 +539,8 @@ class AuthenticationTests(unittest.TestCase):
                          [None] * 4 + [{'address': 'adcs://registry.example.test', 'port': None, 'target': None}] + [None] * 2)
         self.assertEqual(fetch_status(endpoint, token, path)['max_entries'], 7)
         self.assertEqual(fetch_status(endpoint, token, '/api/v1/hub/profile'),
-                         {'name': 'Polska Północ', 'description': 'Direct Connect Polska', 'topic': '', 'editable': True})
+                         {'name': 'Polska Północ', 'description': 'Direct Connect Polska', 'topic': '',
+                          'bot_nickname': 'PanelBot', 'bot_description': 'Pomoc huba', 'editable': True})
         restarted.stop()
 
     def test_hub_help_information_and_owner_configuration_reload(self):
@@ -553,7 +564,7 @@ class AuthenticationTests(unittest.TestCase):
         for hidden in (b'!webadmin', b'!restart', b'!reload', b'!sysinfo', b'+kick'):
             self.assertNotIn(hidden, hello)
         self.assertIn(rb'Hub:\sOriginal', self.command(guest, '!hubinfo'))
-        denied = rb'ISTA 125 This\scommand\srequires\san\sauthenticated\sOwner'
+        denied = rb'This\scommand\srequires\san\sauthenticated\sOwner'
         for command in ('!restart', '!reload', '!sysinfo'):
             self.assertIn(denied, self.command(guest, command))
 
@@ -573,7 +584,7 @@ class AuthenticationTests(unittest.TestCase):
         for observer in (guest, administrator):
             self.assertEqual(observer.line(), own_info)
         owner_help = self.command(owner, '!help')
-        for command in (b'!hubinfo', b'!restart', b'!reload', b'!sysinfo', b'!webadmin',
+        for command in (b'!hubinfo', b'!restart', b'!reload', b'!sysinfo', b'!webadmin', b'!banlist',
                         b'+kick', b'+mute', b'+unmute', b'+ban', b'+tempban', b'+unban'):
             self.assertIn(command, owner_help)
         details = self.command(owner, '!help webadmin')
@@ -594,8 +605,9 @@ class AuthenticationTests(unittest.TestCase):
         motd.write_text('Reloaded MOTD\n', encoding='utf-8')
         ini.write_text(ini.read_text().replace('welcome_message=Authentication ready.',
             'welcome_message=New welcome.\nmotd_file=motd.txt\npublic_enabled=off'), encoding='utf-8')
-        reply = [self.command(owner, '!reload'), owner.line()]
-        self.assertIn(rb'IMSG Hub\sconfiguration\sreloaded', reply)
+        owner.send(b'BMSG ' + owner.sid + b' !reload')
+        reply = [owner.line(), owner.line()]
+        self.assertEqual(owner.bot_reply(next(line for line in reply if line.startswith(b'DMSG '))), rb'Hub\sconfiguration\sreloaded')
         self.assertTrue(any(line.startswith(b'IINF ') and b'NIReloaded' in line for line in reply), reply)
         for observer in (guest, administrator):
             self.assertIn(b'NIReloaded', observer.line())
@@ -623,7 +635,7 @@ class AuthenticationTests(unittest.TestCase):
 
         def restart(peer):
             hub.log.clear()
-            self.assertEqual(self.command(peer, '!restart'), rb'IMSG Hub\srestarting.\sReconnect\sin\sa\smoment.')
+            self.assertEqual(self.command(peer, '!restart'), rb'Hub\srestarting.\sReconnect\sin\sa\smoment.')
             self.assertEqual(peer.peer.recv(1), b'')
             tls_endpoint(hub)
             self.assertEqual(hub.process.pid, pid)
@@ -765,6 +777,58 @@ class AuthenticationTests(unittest.TestCase):
                     time.sleep(2.5)
                 hub.stop()
                 self.assertNotIn(b'CommandBanTest', hub.log)
+
+    def test_banlist_returns_all_pages_only_to_authorized_session(self):
+        source = configparser.ConfigParser(interpolation=None)
+        self.assertTrue(source.read(BASE))
+        db_socket = source['database']['socket']
+        self.assertTrue(Path(db_socket).is_socket())
+
+        def sql(statement):
+            result = subprocess.run(
+                ['mariadb', '--no-defaults', '--skip-ssl', '--protocol=socket',
+                 '--socket=' + db_socket, '--user=root', '--batch', 'dc24h'],
+                input=statement, text=True, capture_output=True, timeout=8)
+            self.assertEqual(result.returncode, 0, 'Disposable ban fixture update failed')
+
+        reason = 'PagedBanListTest'
+        self.addCleanup(sql, f"DELETE FROM dc24h_bans WHERE reason='{reason}';")
+        owner = "(SELECT account_id FROM dc24h_account_identities WHERE nickname='OwnerADC')"
+        subjects = [f'198.51.100.{number}' for number in range(1, 21)]
+        records = []
+        for i, subject in enumerate(subjects):
+            expiry = ('NULL', 'UNIX_TIMESTAMP()+3600', '2', 'NULL')[i % 4]
+            revoked_at, revoked_by, revision = ('3', owner, '2') if i % 4 == 3 else ('NULL', 'NULL', '1')
+            records.append(f"('ip','{subject}','{reason}',1,{expiry},{owner},{revoked_at},{revoked_by},{revision})")
+        sql('INSERT INTO dc24h_bans(kind,subject,reason,created_at,expires_at,created_by,revoked_at,revoked_by,revision) VALUES ' +
+            ','.join(records))
+
+        hub, _, cert = self.hub()
+        guest = self.peer(hub, cert)
+        guest.login(b'BanListGuest', 171, welcome=WELCOME)
+        actor = self.peer(hub, cert)
+        challenge = self.identify(actor, b'OperatorADC', 15)
+        actor.send(b'HPAS ' + response(challenge[5:]))
+        self.assertEqual(guest.line(), self.finish(actor))
+        self.assertEqual(self.command(guest, '!banlist'), rb'Ban\slist\srequires\sthe\susers.ban\spermission')
+        page = self.command(actor, '!banlist')
+        pages = [page]
+        while rb'End\sof\sban\slist.' not in page:
+            self.assertLess(len(pages), 10)
+            page = actor.bot_reply()
+            pages.append(page)
+        self.assertGreater(len(pages), 1)
+        listing = rb'\n'.join(pages).split(rb'\n')
+        states = ('permanent', 'temporary', 'expired', 'revoked')
+        for i, subject in enumerate(subjects):
+            fields = f'ip:{subject}\\s({states[i % 4]}'.encode()
+            self.assertEqual(sum(fields in row and reason.encode() in row for row in listing), 1, subject)
+        self.assertEqual(guest.pending, b'')
+        guest.peer.settimeout(0.2)
+        with self.assertRaises(TimeoutError):
+            guest.peer.recv(1)
+        hub.stop()
+        self.assertNotIn(reason.encode(), hub.log)
 
     def test_role_grants_guest_policy_and_global_switches(self):
         for secure in (False, True):

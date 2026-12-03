@@ -77,7 +77,8 @@ std::vector<Record> Repository::list(std::uint64_t after,Filter filter,Timestamp
     case Filter::expired:predicate=" AND revoked_at IS NULL AND expires_at<=?";parameters.emplace_back(now);break;
     case Filter::revoked:predicate=" AND revoked_at IS NOT NULL";break;
     }
-    const auto result=connection_.query("SELECT "+std::string(columns)+" FROM dc24h_bans WHERE id>?"+predicate+" ORDER BY id LIMIT 16",parameters,{16,10,256,16384});
+    const auto result=connection_.query("SELECT "+std::string(columns)+" FROM dc24h_bans WHERE id>?"+predicate+
+        " ORDER BY id LIMIT "+std::to_string(page_size),parameters,{page_size,10,256,16384});
     std::vector<Record> records;records.reserve(result.rows.size());for(const auto& row:result.rows){records.push_back(decode(row));}return records;
 }
 std::shared_ptr<const Directory> Repository::load(Timestamp now){

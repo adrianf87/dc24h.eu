@@ -99,7 +99,7 @@ std::string serve_bans(const Request& request,admin::Engine& engine,bool& writte
         const auto now=bans::Directory::now();const auto rows=engine.bans_list(after,filter,now);
         std::string output="{\"maintenance\":true,\"restart_required\":true,\"observed_at\":"+std::to_string(now)+",\"bans\":[";
         for(const auto& r:rows){if(output.back()!='['){output+=',';}output+=ban_json(r);}
-        return response(200,output+"],\"next_after\":"+(rows.size()==16?json_string(std::to_string(rows.back().id)):"null")+"}");
+        return response(200,output+"],\"next_after\":"+(rows.size()==bans::Repository::page_size?json_string(std::to_string(rows.back().id)):"null")+"}");
     }
     if(request.method!="POST"){throw HttpError{405,"method_not_allowed"};}
     Fields fields;form(request.body,fields);admin::Command command;command.time=bans::Directory::now();command.proof=fields.get("proof");command.actor.id=number(fields.get("actor_id"));
@@ -1065,7 +1065,8 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
             const auto current = profile->get();
             return response(200, "{\"name\":" + json_string(current->name) +
                 (full ? ",\"description\":" + json_string(current->description) + ",\"topic\":" +
-                    json_string(current->topic) : std::string{}) +
+                    json_string(current->topic) + ",\"bot_nickname\":" + json_string(current->bot_nickname) +
+                    ",\"bot_description\":" + json_string(current->bot_description) : std::string{}) +
                 ",\"editable\":" + (editable ? "true}" : "false}"));
         };
         try {
@@ -1075,8 +1076,11 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
             if (web && !options.enabled) { throw HttpError{404,"not_found"}; }
             Fields fields;
             form(request.body, fields);
-            if (web && full) { fields.exact({"session_digest","proof","name","description","topic"}); }
+            const bool update_bot = full && (fields.values.contains("bot_nickname") || fields.values.contains("bot_description"));
+            if (web && update_bot) { fields.exact({"session_digest","proof","name","description","topic","bot_nickname","bot_description"}); }
+            else if (web && full) { fields.exact({"session_digest","proof","name","description","topic"}); }
             else if (web) { fields.exact({"session_digest","proof","name"}); }
+            else if (update_bot) { fields.exact({"name","description","topic","bot_nickname","bot_description"}); }
             else if (full) { fields.exact({"name","description","topic"}); }
             else { fields.exact({"name"}); }
             auto proposed = *profile->get();
@@ -1085,10 +1089,20 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
                 proposed.description = fields.get("description");
                 proposed.topic = fields.get("topic");
             }
+            if (update_bot) {
+                proposed.bot_nickname = fields.get("bot_nickname");
+                proposed.bot_description = fields.get("bot_description");
+            }
             if (!hub::valid_profile(proposed)) { bad(); }
             const auto update = [&] {
-                if (full) { profile->update(std::move(proposed)); }
-                else { profile->edit([&](auto& current) { current.name = std::move(proposed.name); }); }
+                if (update_bot) { profile->update(std::move(proposed)); return; }
+                profile->edit([&](auto& current) {
+                    current.name = std::move(proposed.name);
+                    if (full) {
+                        current.description = std::move(proposed.description);
+                        current.topic = std::move(proposed.topic);
+                    }
+                });
             };
             if (!web) {
                 update();

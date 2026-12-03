@@ -1,5 +1,10 @@
 # Changelog
 
+## dc24h.eu RC.1 Build 36
+
+- Add an Administrator bot that sends hub command replies as private ADC messages.
+- Add a private ban list for staff and editable bot nickname and description fields in hub chat, Web API and Stage IV WebAdmin.
+
 ## dc24h.eu RC.1 Build 35
 
 - Add numbered hublist registration positions with an adjustable limit, editable through hub chat, the API and Stage IV WebAdmin.
