@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -48,6 +49,8 @@ public:
     [[nodiscard]] std::string_view handshake_state() const noexcept;
     [[nodiscard]] std::string_view negotiated_version() const noexcept;
     [[nodiscard]] std::string_view negotiated_cipher() const noexcept;
+    [[nodiscard]] std::uint64_t transport_received() const noexcept;
+    [[nodiscard]] std::uint64_t transport_sent() const noexcept;
     [[nodiscard]] IoResult receive(char* buffer, std::size_t capacity) noexcept;
     // On WANT_READ/WANT_WRITE retry the identical pointer and length; do not
     // interleave another SSL operation before that write completes or fails.

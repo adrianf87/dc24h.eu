@@ -179,3 +179,5 @@ sudo tail -f /var/lib/dc24h.eu/dc24h.eu/logs/connections.jsonl
 ```
 
 Aby aktywować zapis w istniejącej instalacji, wykonaj standardową aktualizację instalatorem, który przygotuje katalog i uprawnienia `ReadWritePaths` usługi systemd. W uruchomieniach ręcznych można wskazać prywatny plik przez zmienną `DC24H_CONNECTION_LOG`.
+
+Pola `transport_received_bytes`, `transport_sent_bytes` i `tls_handshake_calls` odróżniają połączenie bez ClientHello od nieukończonej negocjacji TLS; `adc_state` wskazuje fazę protokołu. Liczniki transportu ADCS są mierzone przez OpenSSL i obejmują rekordy TLS, a `received_bytes`/`sent_bytes` oznaczają dane aplikacji. Błąd otwarcia lub zapisu dziennika jest zgłaszany w zwykłym logu bez zatrzymywania huba.

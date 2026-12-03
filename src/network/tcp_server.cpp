@@ -180,6 +180,7 @@ struct Connection {
     std::uint64_t received{}, sent{};
     int tls_error{};
     unsigned long openssl_error{};
+    std::uint64_t handshake_calls{};
 };
 unsigned peer_port(const sockaddr_storage& remote) noexcept {
     return remote.ss_family == AF_INET
@@ -521,13 +522,26 @@ void TcpServer::run() {
             d.sid = diagnostic.sid; d.nickname = diagnostic.nickname; d.role = diagnostic.role;
             d.client = diagnostic.client; d.client_version = diagnostic.client_version;
             d.adc_status = diagnostic.status;
+            switch (login.state(id)) {
+            case adc::ConnectionState::protocol: d.adc_state = "protocol"; break;
+            case adc::ConnectionState::identify: d.adc_state = "identify"; break;
+            case adc::ConnectionState::verify: d.adc_state = "verify"; break;
+            case adc::ConnectionState::normal: d.adc_state = "normal"; break;
+            case adc::ConnectionState::disconnected: d.adc_state = "disconnected"; break;
+            }
             d.tls_ready = d.secure && connection.tls_ready;
             d.login_ready = session.was_ready();
             if (connection.tls) {
                 d.tls_state = connection.tls->handshake_state();
                 d.tls_version = connection.tls->negotiated_version();
                 d.tls_cipher = connection.tls->negotiated_cipher();
+                d.transport_received_bytes = connection.tls->transport_received();
+                d.transport_sent_bytes = connection.tls->transport_sent();
+            } else {
+                d.transport_received_bytes = connection.received;
+                d.transport_sent_bytes = connection.sent;
             }
+            d.tls_handshake_calls = connection.handshake_calls;
             d.tls_error = connection.tls_error; d.tls_reason = connection.openssl_error;
             d.duration_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                 Clock::now() - session.timeline().accepted).count());
@@ -929,7 +943,10 @@ void TcpServer::run() {
                 found->second.want_write = write;
             };
             if (found->second.tls && !found->second.tls_ready) {
+                ++found->second.handshake_calls;
                 const auto result = found->second.tls->handshake();
+                found->second.tls_error = result.ssl_error;
+                found->second.openssl_error = result.openssl_error;
                 if (expire(found, Clock::now())) { continue; }
                 if (result.status == adcs::IoStatus::complete) {
                     found->second.tls_ready = true;

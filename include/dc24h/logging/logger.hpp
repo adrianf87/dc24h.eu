@@ -48,6 +48,8 @@ struct ConnectionDetails {
     int tls_error{};
     unsigned long tls_reason{};
     std::uint64_t duration_ms{}, received_bytes{}, sent_bytes{}, invalid_frames{};
+    std::uint64_t transport_received_bytes{}, transport_sent_bytes{}, tls_handshake_calls{};
+    std::string_view adc_state{};
 };
 
 class Logger final {

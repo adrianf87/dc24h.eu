@@ -27,8 +27,8 @@ class LoggingProcessTests(unittest.TestCase):
             peer = hub.connect()
             port = peer.getsockname()[1]
             peer.sendall(b"HSUP ADBASE ADTIGR\n")
-            response = peer.recv(4096)
-            self.assertIn(b"ISUP", response)
+            with peer.makefile("rb") as wire:
+                self.assertTrue(wire.readline().startswith(b"ISUP "))
             hub.stop()
             rows = [json.loads(line) for line in logfile.read_text().splitlines()]
             accepted = next(row for row in rows if row["event"] == "accepted")
@@ -114,9 +114,11 @@ class LoggingProcessTests(unittest.TestCase):
     def test_tls_events_bad_handshake_and_timeout(self):
         with tempfile.TemporaryDirectory(prefix='dc24h-log-tls-') as directory:
             cert, key = credentials(directory)
-            hub = Hub(self, '--listen', '127.0.0.1:0', '--adcs-listen', '127.0.0.1:0',
-                      '--tls-cert', cert, '--tls-key', key, '--idle-timeout', '1',
-                      '--log-connections', 'on')
+            logfile = pathlib.Path(directory) / 'connections.jsonl'
+            with patch.dict(os.environ, {'DC24H_CONNECTION_LOG': str(logfile)}):
+                hub = Hub(self, '--listen', '127.0.0.1:0', '--adcs-listen', '127.0.0.1:0',
+                          '--tls-cert', cert, '--tls-key', key, '--idle-timeout', '1',
+                          '--log-connections', 'on')
             with socket.create_connection(tls_endpoint(hub), timeout=3) as bad:
                 bad.sendall(b'NOT_TLS_SECRET_MARKER\n')
                 assert_fatal_tls_alert_or_eof(self, drain_until_eof(bad))
@@ -135,6 +137,22 @@ class LoggingProcessTests(unittest.TestCase):
             self.assertIn(b'[WARN] ADCS handshake failed', hub.log)
             self.assertNotIn(b'NOT_TLS_SECRET_MARKER', hub.log)
             self.assertNotIn(b'PRIVATE_HASH_DO_NOT_LOG', hub.log)
+            text = logfile.read_text()
+            rows = [json.loads(line) for line in text.splitlines()]
+            timeout = next(row for row in rows if row['event'] == 'handshake_timeout')
+            failed = next(row for row in rows if row['event'] == 'tls_handshake_failed')
+            ready = next(row for row in rows if row['event'] == 'tls_ready')
+            rejected = next(row for row in rows if row['event'] == 'login_rejected')
+            self.assertEqual(timeout['transport_received_bytes'], 0)
+            self.assertFalse(timeout['tls_ready'])
+            self.assertGreater(failed['transport_received_bytes'], 0)
+            self.assertGreater(failed['tls_error'], 0)
+            self.assertTrue(ready['tls_ready'])
+            self.assertGreater(ready['transport_received_bytes'], 0)
+            self.assertTrue(ready['tls_version'].startswith('TLS'))
+            self.assertGreater(rejected['adc_status'], 0)
+            self.assertNotIn('NOT_TLS_SECRET_MARKER', text)
+            self.assertNotIn('PRIVATE_HASH_DO_NOT_LOG', text)
             peer_records = [line for line in hub.log.splitlines() if b'Connection id=' in line]
             for line in peer_records:
                 self.assertRegex(line, rb'Connection id=\d+ transport=(ADC|ADCS) event=[a-z_]+$')

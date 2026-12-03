@@ -124,6 +124,10 @@ std::string json_record(std::string_view event, const ConnectionDetails& d) {
     num("tls_error", d.tls_error); num("openssl_error", d.tls_reason);
     num("duration_ms", d.duration_ms); num("received_bytes", d.received_bytes);
     num("sent_bytes", d.sent_bytes); num("invalid_frames", d.invalid_frames);
+    num("transport_received_bytes", d.transport_received_bytes);
+    num("transport_sent_bytes", d.transport_sent_bytes);
+    num("tls_handshake_calls", d.tls_handshake_calls);
+    str("adc_state", d.adc_state);
     line += "}\n";
     return line;
 }
@@ -234,7 +238,10 @@ Logger::Logger(Options options)
         owned_ = true;
     }
     try {
-        if (!json_path_.empty()) { json_fd_ = open_log_file(json_path_); }
+        if (!json_path_.empty()) {
+            try { json_fd_ = open_log_file(json_path_); }
+            catch (...) { output_line(fd_, "Connection JSON sink unavailable at startup; inspect path and permissions\n"); }
+        }
         writer_ = std::jthread([this] { writer_loop(); });
     }
     catch (...) {
