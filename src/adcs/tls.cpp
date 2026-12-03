@@ -14,11 +14,13 @@
 namespace dc24h::adcs {
 namespace {
 [[nodiscard]] IoResult classify(SSL* ssl, int result) noexcept {
-    switch (SSL_get_error(ssl, result)) {
+    const int error = SSL_get_error(ssl, result);
+    const auto reason = ERR_peek_last_error();
+    switch (error) {
     case SSL_ERROR_WANT_READ: return {IoStatus::want_read};
     case SSL_ERROR_WANT_WRITE: return {IoStatus::want_write};
     case SSL_ERROR_ZERO_RETURN: return {IoStatus::closed};
-    default: return {IoStatus::error};
+    default: return {IoStatus::error, 0, error, reason};
     }
 }
 
@@ -191,6 +193,15 @@ IoResult Connection::receive(char* buffer, std::size_t capacity) noexcept {
     ERR_clear_error();
     const int result = SSL_read_ex(ssl_, buffer, capacity, &bytes);
     return result == 1 ? IoResult{IoStatus::complete, bytes} : classify(ssl_, result);
+}
+
+std::string_view Connection::handshake_state() const noexcept { return SSL_state_string_long(ssl_); }
+std::string_view Connection::negotiated_version() const noexcept {
+    return SSL_is_init_finished(ssl_) ? SSL_get_version(ssl_) : "";
+}
+std::string_view Connection::negotiated_cipher() const noexcept {
+    const auto* cipher = SSL_get_current_cipher(ssl_);
+    return cipher ? SSL_CIPHER_get_name(cipher) : "";
 }
 
 bool Connection::pending() const noexcept { return SSL_pending(ssl_) > 0; }

@@ -86,6 +86,8 @@ def prepare_programs():
     hub_env = {**BASE_ENV, "HOME": home or hub.pw_dir,
                "DC24H_WEBADMIN_AUTH_SOCKET": str(RUNTIME / "dc24h-stage4-auth/api.sock"),
                "DC24H_WEBADMIN_AUTH_TOKEN_FILE": str(auth_directory / "api.token")}
+    if home:
+        hub_env["DC24H_CONNECTION_LOG"] = str(Path(home) / "logs/connections.jsonl")
     hub_env.update({name: os.environ[name] for name in (
         "DC24H_TLS_RELOAD_HOSTNAME", "DC24H_STAGE4_PRIVATE_AUTH_ACK") if name in os.environ})
     web_env = {**data_env, "HOME": str(Path(home) / "webadmin") if home else web.pw_dir,

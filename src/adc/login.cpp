@@ -67,6 +67,7 @@ struct LoginHub::Peer {
     std::size_t queued{0};
     bool quit_queued{false};
     bool hub_info_sent{};
+    unsigned rejection_status{};
     std::optional<chat::FloodGuard> anti_flood;
     search::SearchGuard search_guard;
     search::Permissions search_permissions;
@@ -570,6 +571,9 @@ void LoginHub::reject(Peer& peer, std::string_view status, std::optional<std::st
                       std::string_view description, users::CloseCause cause, users::TimePoint now, std::optional<std::int64_t> reconnect_after) {
     peer.authentication.cancel();
     if (peer.lifecycle.closing() || peer.lifecycle.immediate()) { return; }
+    if (status.size() == 3 && std::ranges::all_of(status, [](char c) { return c >= '0' && c <= '9'; })) {
+        peer.rejection_status = static_cast<unsigned>((status[0]-'0')*100 + (status[1]-'0')*10 + status[2]-'0');
+    }
     check_model(sessions_.begin_close(peer.lifecycle.id(),cause,now));
     // Keep a possibly partially sent/TLS-pinned front, cancel all later ordinary
     // frames. Never mutate the immutable front pointer or its remaining length.
@@ -1720,6 +1724,19 @@ const users::Session& LoginHub::session_model(Id id) const {
 std::optional<users::Snapshot> LoginHub::snapshot(Id id) const {
     const auto key=users::SessionId::from_value(id);
     return key ? sessions_.snapshot(*key) : std::nullopt;
+}
+LoginHub::ConnectionDiagnostic LoginHub::connection_diagnostic(Id id) const noexcept {
+    const auto found = peers_.find(id);
+    if (found == peers_.end()) { return {}; }
+    const auto& peer = *found->second;
+    ConnectionDiagnostic result{peer.session.sid(), {}, {}, {}, {}, peer.rejection_status};
+    if (const auto& info = peer.session.info()) {
+        result.nickname = info->field("NI").value_or("");
+        result.client = info->field("AP").value_or("");
+        result.client_version = info->field("VE").value_or("");
+        if (peer.lifecycle.was_ready()) { result.role = accounts::role_key(info->authenticated_role()); }
+    }
+    return result;
 }
 ConnectionState LoginHub::state(Id id) const { return peers_.at(id)->session.state(); }
 } // namespace dc24h::adc

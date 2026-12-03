@@ -14,6 +14,8 @@ enum class IoStatus { complete, want_read, want_write, closed, error };
 struct IoResult {
     IoStatus status;
     std::size_t bytes{0};
+    int ssl_error{};
+    unsigned long openssl_error{};
 };
 
 class Context final {
@@ -43,6 +45,9 @@ public:
     [[nodiscard]] IoResult handshake() noexcept;
     // Decrypted data can remain buffered after the socket stops being readable.
     [[nodiscard]] bool pending() const noexcept;
+    [[nodiscard]] std::string_view handshake_state() const noexcept;
+    [[nodiscard]] std::string_view negotiated_version() const noexcept;
+    [[nodiscard]] std::string_view negotiated_cipher() const noexcept;
     [[nodiscard]] IoResult receive(char* buffer, std::size_t capacity) noexcept;
     // On WANT_READ/WANT_WRITE retry the identical pointer and length; do not
     // interleave another SSL operation before that write completes or fails.

@@ -81,6 +81,53 @@ void output_line(int fd, const std::string& line) noexcept {
     }
 }
 
+// JSON strings are sanitized to valid UTF-8 before JSON escaping. No raw ADC frames.
+std::string json_string(std::string_view value) {
+    std::string result = "\"";
+    for (const char c : sanitize(value, false)) {
+        if (c == '"' || c == '\\') { result += '\\'; }
+        result += c;
+    }
+    result += '"';
+    return result;
+}
+
+std::string json_record(std::string_view event, const ConnectionDetails& d) {
+    const auto now = std::chrono::system_clock::now();
+    const auto seconds = std::chrono::system_clock::to_time_t(now);
+    std::tm utc{};
+    char timestamp[32] = "unknown-time";
+    if (::gmtime_r(&seconds, &utc)) {
+        std::strftime(timestamp, sizeof(timestamp), "%Y-%m-%dT%H:%M:%SZ", &utc);
+    }
+    std::string line = "{\"timestamp\":" + json_string(timestamp);
+    const auto str = [&](std::string_view key, std::string_view value) {
+        line += ",\"" + std::string(key) + "\":" + json_string(value);
+    };
+    const auto num = [&](std::string_view key, auto value) {
+        line += ",\"" + std::string(key) + "\":" + std::to_string(value);
+    };
+    const auto flag = [&](std::string_view key, bool value) {
+        line += ",\"" + std::string(key) + "\":" + (value ? "true" : "false");
+    };
+    str("event", event);
+    num("pid", ::getpid());
+    num("connection_id", d.id);
+    str("transport", d.secure ? "ADCS" : "ADC");
+    str("peer_ip", d.peer_ip); num("peer_port", d.peer_port);
+    str("local_endpoint", d.local_endpoint);
+    str("sid", d.sid); str("nickname", d.nickname); str("role", d.role);
+    str("client", d.client); str("client_version", d.client_version);
+    num("adc_status", d.adc_status);
+    flag("tls_ready", d.tls_ready); flag("login_ready", d.login_ready);
+    str("tls_state", d.tls_state); str("tls_version", d.tls_version); str("tls_cipher", d.tls_cipher);
+    num("tls_error", d.tls_error); num("openssl_error", d.tls_reason);
+    num("duration_ms", d.duration_ms); num("received_bytes", d.received_bytes);
+    num("sent_bytes", d.sent_bytes); num("invalid_frames", d.invalid_frames);
+    line += "}\n";
+    return line;
+}
+
 bool security_outcome(ConnectionEvent event) noexcept {
     switch (event) {
     case ConnectionEvent::tls_handshake_failed:
@@ -173,10 +220,12 @@ std::string_view event_name(ConnectionEvent event) noexcept {
 }
 } // namespace
 
+std::string_view connection_event_name(ConnectionEvent event) noexcept { return event_name(event); }
+
 Logger::Logger(i18n::Language language) : Logger(Options{Level::info, {}, language}) {}
 
 Logger::Logger(Options options)
-    : level_(options.level), language_(options.language), connections_(options.connections), chat_(options.chat) {
+    : json_path_(std::move(options.connection_json_path)), level_(options.level), language_(options.language), connections_(options.connections), chat_(options.chat) {
     if (level_ != Level::info && level_ != Level::warning && level_ != Level::error && level_ != Level::off) {
         throw std::invalid_argument("Invalid log level");
     }
@@ -184,8 +233,12 @@ Logger::Logger(Options options)
         fd_ = open_log_file(options.file_path);
         owned_ = true;
     }
-    try { writer_ = std::jthread([this] { writer_loop(); }); }
+    try {
+        if (!json_path_.empty()) { json_fd_ = open_log_file(json_path_); }
+        writer_ = std::jthread([this] { writer_loop(); });
+    }
     catch (...) {
+        if (json_fd_ >= 0) { ::close(json_fd_); }
         if (owned_) { ::close(fd_); owned_ = false; }
         throw;
     }
@@ -202,23 +255,35 @@ Logger::~Logger() {
     { const std::lock_guard lock(mutex_); stopping_ = true; }
     wake_.notify_one();
     if (writer_.joinable()) { writer_.join(); }
+    if (json_fd_ >= 0) { ::close(json_fd_); }
     if (owned_) { ::close(fd_); }
 }
 
 void Logger::flush() {
     std::unique_lock lock(mutex_);
-    drained_.wait(lock, [this] { return pending_.empty() && !writing_ && queue_dropped_ == 0; });
+    drained_.wait(lock, [this] { return pending_.empty() && json_pending_.empty() && !writing_ && queue_dropped_ == 0 && json_dropped_ == 0; });
 }
 
 void Logger::writer_loop() noexcept {
     for (;;) {
         std::string line;
+        bool json = false;
         try {
             std::unique_lock lock(mutex_);
-            wake_.wait(lock, [this] { return stopping_ || !pending_.empty() || queue_dropped_ != 0; });
+            wake_.wait(lock, [this] { return stopping_ || !pending_.empty() || !json_pending_.empty() || queue_dropped_ != 0 || json_dropped_ != 0; });
             if (!pending_.empty()) {
                 line = std::move(pending_.front());
                 pending_.pop_front();
+            } else if (!json_pending_.empty()) {
+                json = true;
+                line = std::move(json_pending_.front());
+                json_pending_.pop_front();
+            } else if (json_dropped_ != 0) {
+                json = true;
+                const auto count = std::exchange(json_dropped_, 0);
+                line = json_record("records_dropped", ConnectionDetails{});
+                line.resize(line.size() - 2);
+                line += ",\"count\":" + std::to_string(count) + "}\n";
             } else if (queue_dropped_ != 0) {
                 const auto count = std::exchange(queue_dropped_, 0);
                 line = log_line("WARN", "Log queue records dropped=" + std::to_string(count), language_);
@@ -232,18 +297,63 @@ void Logger::writer_loop() noexcept {
             // the process. The next wakeup or shutdown can retry the drain.
             std::lock_guard lock(mutex_);
             queue_dropped_ = 0;
+            json_dropped_ = 0;
             writing_ = false;
             drained_.notify_all();
-            if (stopping_ && pending_.empty()) return;
+            if (stopping_ && pending_.empty() && json_pending_.empty()) return;
             continue;
         }
-        output_line(fd_, line); // Only the worker performs potentially blocking I/O.
+        if (json) { write_json_line(line); }
+        else { output_line(fd_, line); } // Only the worker performs potentially blocking I/O.
         {
             const std::lock_guard lock(mutex_);
             writing_ = false;
-            if (pending_.empty() && queue_dropped_ == 0) { drained_.notify_all(); }
+            if (pending_.empty() && json_pending_.empty() && queue_dropped_ == 0 && json_dropped_ == 0) { drained_.notify_all(); }
         }
     }
+}
+
+void Logger::write_json_line(const std::string& line) noexcept {
+    if (json_fd_ < 0) { return; }
+    // One bounded private backup; the installer ensures the directory is trusted.
+    constexpr auto max_bytes = 16 * 1024 * 1024;
+    try {
+        struct stat state{};
+        if (::fstat(json_fd_, &state) != 0) { throw std::runtime_error("stat"); }
+        if (state.st_size >= max_bytes) {
+            const auto backup = json_path_ + ".1";
+            if (::rename(json_path_.c_str(), backup.c_str()) != 0) { throw std::runtime_error("rotate"); }
+            const auto next = open_log_file(json_path_);
+            ::close(json_fd_);
+            json_fd_ = next;
+        }
+        // Handle disk errors without blocking or terminating the reactor.
+        std::size_t done = 0;
+        while (done < line.size()) {
+            const auto count = ::write(json_fd_, line.data() + done, line.size() - done);
+            if (count < 0 && errno == EINTR) { continue; }
+            if (count <= 0) { throw std::runtime_error("write"); }
+            done += static_cast<std::size_t>(count);
+        }
+    } catch (...) {
+        ::close(json_fd_);
+        json_fd_ = -1;
+        output_line(fd_, "Connection JSON sink disabled after I/O error; inspect disk and permissions\n");
+    }
+}
+
+void Logger::connection_json(std::string_view event, const ConnectionDetails& details) noexcept {
+    if (!connection_json_enabled()) { return; }
+    try {
+        const std::lock_guard lock(mutex_);
+        constexpr std::size_t max_json_pending = 2048;
+        if (json_pending_.size() >= max_json_pending) {
+            if (json_dropped_ != std::numeric_limits<std::uint64_t>::max()) { ++json_dropped_; }
+        } else {
+            json_pending_.push_back(json_record(event, details));
+        }
+        wake_.notify_one();
+    } catch (...) { /* Diagnostics must never stop the reactor. */ }
 }
 
 void Logger::info(std::string_view message) noexcept {

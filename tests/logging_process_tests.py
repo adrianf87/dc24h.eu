@@ -1,5 +1,8 @@
 """Real network/logging integration without disclosing client ADC contents."""
 import re
+import json
+import os
+from unittest.mock import patch
 import signal
 import socket
 import ssl
@@ -16,6 +19,29 @@ from tls_support import credentials, connect_tls, finish_tls, tls_endpoint, asse
 
 
 class LoggingProcessTests(unittest.TestCase):
+    def test_private_json_connection_lifecycle(self):
+        with tempfile.TemporaryDirectory(prefix="dc24h-json-log-") as directory:
+            logfile = pathlib.Path(directory) / "connections.jsonl"
+            with patch.dict(os.environ, {"DC24H_CONNECTION_LOG": str(logfile)}):
+                hub = Hub(self, "--listen", "127.0.0.1:0")
+            peer = hub.connect()
+            port = peer.getsockname()[1]
+            peer.sendall(b"HSUP ADBASE ADTIGR\n")
+            response = peer.recv(4096)
+            self.assertIn(b"ISUP", response)
+            hub.stop()
+            rows = [json.loads(line) for line in logfile.read_text().splitlines()]
+            accepted = next(row for row in rows if row["event"] == "accepted")
+            closed = next(row for row in rows if row["event"] == "shutdown")
+            self.assertEqual(accepted["connection_id"], closed["connection_id"])
+            self.assertEqual(accepted["peer_ip"], "127.0.0.1")
+            self.assertEqual(accepted["peer_port"], port)
+            self.assertEqual(accepted["transport"], "ADC")
+            self.assertGreater(closed["received_bytes"], 0)
+            self.assertEqual(logfile.stat().st_mode & 0o777, 0o600)
+            self.assertNotIn("HSUP", logfile.read_text())
+            self.assertNotIn(b"Connection id=", hub.log)
+
     def test_accept_close_warnings_and_no_payload(self):
         hub = Hub(self, "--listen", "127.0.0.1:0", "--log-connections", "on")
         peer = hub.connect()

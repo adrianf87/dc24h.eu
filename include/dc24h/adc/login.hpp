@@ -145,6 +145,12 @@ public:
     [[nodiscard]] admin::MuteError mute(Id actor,Id target,admin::MuteScope scope,bool enabled,
         users::TimePoint now=users::Clock::now());
     [[nodiscard]] std::optional<users::ChatMute> chat_mute(Id id) const noexcept;
+    struct ConnectionDiagnostic {
+        std::string_view sid, nickname, role, client, client_version;
+        unsigned status{};
+    };
+    // Valid only until the next mutation of this peer; excludes private INF fields.
+    [[nodiscard]] ConnectionDiagnostic connection_diagnostic(Id id) const noexcept;
     [[nodiscard]] ConnectionState state(Id id) const;
     [[nodiscard]] std::size_t queued_bytes() const noexcept { return queued_; }
     [[nodiscard]] std::size_t users() const noexcept { return sessions_.identified_users(); }

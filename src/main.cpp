@@ -187,6 +187,9 @@ int main(int argc, char* argv[]) {
     const auto serve_hub = [&](dc24h::configuration::Settings& current, const dc24h::core::TerminationSignals& signals,
                                std::optional<HubRestart>& restart, const std::optional<RestartAudit>& starting, bool& startup_reached) {
         auto settings = current;
+        if (const auto* path = std::getenv("DC24H_CONNECTION_LOG")) {
+            settings.logging.connection_json_path = path;
+        }
         dc24h::logging::Logger logger(settings.logging);
         try {
             logger.info(std::string("Starting dc24h.eu ") + std::string(dc24h::release_name) +

@@ -23,6 +23,7 @@ enum class ConnectionEvent {
     login_ready, login_rejected, login_timeout, output_timeout, output_limit, write_error,
     peer_status, close_timeout, negotiation_limit, identity_limit, authentication_revoked, authentication_limit, kicked, banned
 };
+[[nodiscard]] std::string_view connection_event_name(ConnectionEvent event) noexcept;
 struct Options {
     Level level{Level::info};
     // Empty means stderr. Otherwise append to a local regular file.
@@ -30,11 +31,25 @@ struct Options {
     i18n::Language language{i18n::Language::us};
     bool connections{false};
     bool chat{false};
+    // Managed private JSON Lines sink; independent of journal severity.
+    std::string connection_json_path{};
 };
 
 // Bounded, asynchronous best-effort UTC logger. A new file is mode 0600.
 // An existing file must already be mode 0600, owned by this user, with one link.
 // The caller must keep the log directory trusted and join users before destruction.
+struct ConnectionDetails {
+    std::uint64_t id{};
+    bool secure{};
+    std::string_view peer_ip{}, local_endpoint{}, sid{}, nickname{}, role{}, client{}, client_version{};
+    unsigned peer_port{}, adc_status{};
+    bool tls_ready{}, login_ready{};
+    std::string_view tls_state{}, tls_version{}, tls_cipher{};
+    int tls_error{};
+    unsigned long tls_reason{};
+    std::uint64_t duration_ms{}, received_bytes{}, sent_bytes{}, invalid_frames{};
+};
+
 class Logger final {
 public:
     explicit Logger(Options options = {});
@@ -53,6 +68,9 @@ public:
     void connection(ConnectionEvent event, std::uint64_t id, bool secure) noexcept;
     // Independent budget: at most 32 fixed chat outcome records per second.
     void chat_event(chat::Event event) noexcept;
+    // Fixed event/reason keys only; never protocol payloads or credentials.
+    void connection_json(std::string_view event, const ConnectionDetails& details) noexcept;
+    [[nodiscard]] bool connection_json_enabled() const noexcept { return !json_path_.empty(); }
     [[nodiscard]] bool connection_enabled() const noexcept {
         return connections_ && level_ == Level::info;
     }
@@ -69,6 +87,11 @@ private:
     std::condition_variable wake_;
     std::condition_variable drained_;
     std::deque<std::string> pending_;
+    std::deque<std::string> json_pending_;
+    std::uint64_t json_dropped_{};
+    const std::string json_path_;
+    int json_fd_{-1};
+    void write_json_line(const std::string& line) noexcept;
     std::jthread writer_;
     std::uint64_t queue_dropped_{};
     bool stopping_{};
