@@ -6,8 +6,27 @@ alpha-0.8.1: see [Permissions](../doc/us/PERMISSIONS.md) for the seven-role cata
 
 Account maintenance in alpha-0.7.14: see [WebAdmin Accounts](../doc/us/WEBADMIN_ACCOUNTS.md). Use the separate non-serving maintenance executable; the ordinary hub API remains read-only.
 
-React + TypeScript + Vite, with a responsive EN/US and PL read-only panel.
-Unavailable data is shown explicitly; no fake live metrics or browser token storage.
+React + TypeScript + Vite, with responsive layouts and EN/US and PL translations.
+The panel displays an explicit unavailable state when an API cannot supply data.
+
+## Navigation and API coverage
+
+| Interface | Browser controls | API |
+| --- | --- | --- |
+| Local monitoring | Dashboard, connections, chat, search, security, database, users and API status | `/admin-api/v1/status`, `users` and `health` |
+| Local maintenance | Accounts and staff, roles, bans, audit, access proof, configuration review/validate/write/restore and hub service status/start/stop/restart | `/admin-api/v1/accounts`, `bans`, `audit`, `admin`, `admin/access`, `management` and its configuration and hub routes |
+| Stage IV monitoring | Account overview, hub probes and metrics, active sessions, chat, search, transfers and moderation counters | `/stage4/v1/identity-summary` and `hub/{status,health,ready,users}` |
+| Stage IV administration | Account and staff management, bans, audit, permissions and session kicks | `/stage4/v1/admin` with the corresponding account, ban, audit, management and live moderation operations |
+| Stage IV settings | Hub profile, effective startup configuration, directory registration, certificate sources and TLS renewal | `/stage4/v1/hub/status`, `admin` with profile, hublist and certificate operations, and `tls/renewal` plus `tls/renewal/check` |
+| Stage IV account | Email-code sign-in, registration, account service status, password change, session renewal/revocation and logout | `/stage4/v1/challenge`, `login/{send,verify}`, `register/{send,verify}`, `summary`, `password/change`, `session`, `sessions/revoke` and `logout` |
+| Remote read-only | Hub summary, incident signals, password + TOTP or passkey sign-in and trusted-device management | `/remote/v1/challenge`, `login`, `session`, `summary`, `logout` and the passkey routes |
+
+Stage IV views support direct links such as `#profile`, `#hublist` and `#renewal`.
+The hublist editor displays the six reserved publication flags separately.
+The API persists those flags for future hub publication support.
+The Unix API handles internal bridge and TLS reload traffic.
+Ownership bootstrap and transfer use `dc24h-owner`. The legacy
+`management/authorize` route reports authorization without executing a command.
 
 The Chat navigation item (`#chat`) shows all nine aggregate chat counters from the
 existing authenticated API, with US/PL labels and separate message/recipient queue
