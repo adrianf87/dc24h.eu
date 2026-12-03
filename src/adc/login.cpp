@@ -702,6 +702,12 @@ void LoginHub::limit_authentication(Peer& peer) {
 void LoginHub::complete_login(Peer& peer) {
     std::optional<Message> published;
     try {
+        // Another client can take the last hub slot while PAS is pending.
+        if (sessions_.users_full()) { reject(peer, "211", {}, "Hub user limit reached"); return; }
+        if (sessions_.role_full(peer.session.info()->authenticated_role())) {
+            reject(peer, "211", {}, "Hub user limit for this role reached");
+            return;
+        }
         const auto available = std::min(limits_.output_per_client - peer.queued, limits_.output_total - queued_);
         const auto fixed_bytes = (welcome_message_ ? welcome_message_->wire().size() : 0) +
             (motd_message_ ? motd_message_->wire().size() : 0) +

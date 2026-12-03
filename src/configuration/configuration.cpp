@@ -27,6 +27,7 @@ namespace fs = std::filesystem;
 constexpr std::size_t max_file_bytes = 65536;
 constexpr std::size_t max_line_bytes = 4096;
 constexpr std::size_t max_welcome_line_bytes = 8192;
+constexpr std::string_view role_limit_prefix = "max_users_";
 
 std::string trim(std::string_view value) {
     // INI whitespace is deliberately ASCII and independent of the process locale.
@@ -35,13 +36,17 @@ std::string trim(std::string_view value) {
     return std::string(value);
 }
 
-unsigned int positive_number(std::string_view value, unsigned int maximum) {
+unsigned int bounded_number(std::string_view value, unsigned int minimum, unsigned int maximum) {
     unsigned int parsed{};
     const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), parsed);
-    if (error != std::errc{} || end != value.data() + value.size() || parsed == 0 || parsed > maximum) {
+    if (error != std::errc{} || end != value.data() + value.size() || parsed < minimum || parsed > maximum) {
         throw std::invalid_argument("Invalid numeric configuration value");
     }
     return parsed;
+}
+
+unsigned int positive_number(std::string_view value, unsigned int maximum) {
+    return bounded_number(value, 1, maximum);
 }
 
 std::chrono::seconds idle_timeout(std::string_view value) {
@@ -374,6 +379,12 @@ Settings parse_file_data(const std::string& filename, const std::string& data, b
                 settings.network.users.max_sessions = positive_number(value, 65535);
             } else if (section == "users" && key == "max_users") {
                 settings.network.users.max_users = positive_number(value, 65535);
+            } else if (section == "users" && key.starts_with(role_limit_prefix)) {
+                const auto rank_text = std::string_view(key).substr(role_limit_prefix.size());
+                auto& maxima = settings.network.users.max_users_by_rank;
+                if (rank_text.size() != 1) { throw std::invalid_argument("Invalid user limit rank"); }
+                const auto rank = bounded_number(rank_text, 0, static_cast<unsigned int>(maxima.size() - 1));
+                maxima[rank] = bounded_number(value, 0, users::Limits::max_capacity);
             } else if (section == "chat" && key == "max_messages_per_second") {
                 settings.network.chat.flood.messages_per_second = positive_number(value, chat::max_message_rate);
             } else if (section == "chat" && key == "message_burst") {

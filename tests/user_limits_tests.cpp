@@ -81,23 +81,69 @@ void lifetime_capacity() {
     require(!sessions.rename(id(2),"Renamed",{}) && sessions.users_full(),"Rename at capacity changed slot ownership");
     require(has_error(sessions.identify(id(3),user("2"),{}),users::RegistryError::duplicate_sid),"Collision precedence changed at capacity");
 }
+void rank_capacity() {
+    const auto account = *accounts::AccountId::from_value(1);
+    for (std::size_t rank = 0; rank < accounts::role_catalog.size(); ++rank) {
+        const auto limited = accounts::role_catalog[rank];
+        const auto unlimited = rank == 0 ? accounts::Role::registered : accounts::Role::guest;
+        users::Limits limits{5,3};
+        limits.max_users_by_rank[rank] = 1;
+        users::SessionManager sessions(limits);
+        for (std::uint64_t owner = 1; owner <= 5; ++owner) { add(sessions, owner); }
+
+        require(!sessions.identify(id(1), user("1"), {}, limited), "First role admission failed");
+        require(has_error(sessions.identify(id(2), user("2"), {}, limited), users::RegistryError::role_capacity_reached) &&
+            !sessions.by_nickname("N2") && sessions.identified_users() == 1, "Role exceeded its pending welcome cap");
+        require(!sessions.identify(id(3), user("3"), {}, unlimited) && !sessions.identify(id(4), user("4"), {}, unlimited),
+            "Zero cap or a full different role prevented admission");
+        require(has_error(sessions.identify(id(5), user("5"), {}, unlimited), users::RegistryError::user_capacity_reached),
+            "An unlimited role exceeded the hub cap");
+        const auto ready = limited == accounts::Role::guest ? sessions.mark_ready(id(1), {}) :
+            sessions.mark_authenticated_ready(id(1), account, {}, limited);
+        require(!ready && sessions.role_full(limited), "Readiness changed the occupied role slot");
+        require(!sessions.finish_close(id(1), users::CloseCause::peer_closed, {}) && sessions.role_full(limited),
+            "Closing released a role slot before cleanup");
+        require(!sessions.remove(id(1)) && !sessions.role_full(limited) &&
+            !sessions.identify(id(2), user("2"), {}, limited), "Cleanup did not return the role slot");
+    }
+}
+void authenticated_slot_transfer() {
+    users::Limits limits{2,2};
+    limits.max_users_by_rank.front() = limits.max_users_by_rank.back() = 1;
+    users::SessionManager sessions(limits);
+    add(sessions, 1);
+    add(sessions, 2);
+    const auto owner = accounts::Role::owner;
+    const auto account = *accounts::AccountId::from_value(1);
+    require(!sessions.identify(id(1), user("1"), {}, owner) && !sessions.identify(id(2), user("2"), {}),
+        "Guest and Owner slots should be independent");
+    require(has_error(sessions.mark_authenticated_ready(id(2), account, {}, owner), users::RegistryError::role_capacity_reached) &&
+        !sessions.authenticated(id(2)) && sessions.role_full(accounts::Role::guest), "Role change exceeded quota or lost the guest slot");
+    require(!sessions.finish_close(id(1), users::CloseCause::peer_closed, {}) && !sessions.remove(id(1)) &&
+        !sessions.mark_authenticated_ready(id(2), account, {}, owner) &&
+        !sessions.role_full(accounts::Role::guest) && sessions.role_full(owner), "Role change did not transfer the slot");
+}
 void allocation_rollback() {
     bool failed=false,succeeded=false;
     for (long budget=0;budget<40 && !succeeded;++budget) {
-        users::SessionManager sessions(users::Limits{3,2});add(sessions,1);add(sessions,2);add(sessions,3);
+        users::Limits limits{3,2};
+        limits.max_users_by_rank.back() = 1;
+        const auto owner = accounts::Role::owner;
+        users::SessionManager sessions(limits);add(sessions,1);add(sessions,2);add(sessions,3);
         require(!sessions.identify(id(1),user("1"),{}),"Sentinel registration failed");
         const auto before=*sessions.snapshot(id(2));auto candidate=user("2");
         allocation_budget=budget;
-        try { const auto result=sessions.identify(id(2),std::move(candidate),{});allocation_budget=-1;
+        try { const auto result=sessions.identify(id(2),std::move(candidate),{},owner);allocation_budget=-1;
             require(!result,"Unexpected typed registration error");succeeded=true;
         } catch (const std::bad_alloc&) {
             allocation_budget=-1;failed=true;
-            require(!sessions.users_full() && sessions.identified_users()==1 && sessions.snapshot(id(2))==before &&
+            require(!sessions.users_full() && !sessions.role_full(owner) && sessions.identified_users()==1 && sessions.snapshot(id(2))==before &&
                 sessions.by_sid("S1") && !sessions.by_sid("S2") && !sessions.by_cid("C2") && !sessions.by_nickname("N2"),
                 "Allocation failure leaked a user slot or mutated another owner");
-            require(!sessions.identify(id(2),user("2"),{}),"Retry could not reuse uncommitted slot");
+            require(!sessions.identify(id(2),user("2"),{},owner),"Retry could not reuse uncommitted slot");
         }
-        require(sessions.users_full() && has_error(sessions.identify(id(3),user("3"),{}),users::RegistryError::user_capacity_reached),
+        require(sessions.users_full() && sessions.role_full(owner) &&
+            has_error(sessions.identify(id(3),user("3"),{}),users::RegistryError::user_capacity_reached),
             "Post-registration capacity is inconsistent");
     }
     require(failed && succeeded,"Registration allocation campaign missed failure or success");
@@ -138,7 +184,7 @@ void login_preflight() {
 }
 }
 int main() {
-    try { bounds();lifetime_capacity();allocation_rollback();login_preflight();
+    try { bounds();lifetime_capacity();rank_capacity();authenticated_slot_transfer();allocation_rollback();login_preflight();
         std::cout<<"PASS: bounded session/user ceilings, lifetime accounting, transactional slots and pre-welcome rejection\n";
     } catch (const std::exception& error) { allocation_budget=-1;std::cerr<<"FAIL: "<<error.what()<<'\n';return 1; }
 }

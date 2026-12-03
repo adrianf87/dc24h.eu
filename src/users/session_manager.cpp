@@ -1,5 +1,5 @@
 #include "dc24h/users/session_manager.hpp"
-#include "dc24h/accounts/account.hpp"
+#include "dc24h/security/roles.hpp"
 
 #include <cstring>
 
@@ -77,7 +77,10 @@ MutationResult SessionManager::start_negotiation(SessionId id, TimePoint now) no
     return mutate(id,[now](Session& model) { return model.start_negotiation(now); });
 }
 MutationResult SessionManager::mark_ready(SessionId id, TimePoint now) noexcept {
-    return mutate(id,[now](Session& model) { return model.mark_ready(now); });
+    return mutate(id, [now](Session& model) -> Result {
+        if (model.phase() == Phase::identified && model.admission_rank_ != 0) { return SessionError::invalid_role; }
+        return model.mark_ready(now);
+    });
 }
 MutationResult SessionManager::set_chat_mute(SessionId id,ChatMute state,TimePoint now) noexcept {
     return mutate(id,[=](Session& model){return model.set_chat_mute(state,now);});
@@ -95,17 +98,28 @@ void SessionManager::erase_identity(SessionId id) noexcept {
     (void)users_.remove(id);
     (void)nicknames_.release(id);
 }
-MutationResult SessionManager::identify(SessionId id, User user, TimePoint now) {
+bool SessionManager::rank_full(unsigned rank) const noexcept {
+    const auto maximum = limits_.max_users_by_rank[rank];
+    return maximum != 0 && users_by_rank_[rank] >= maximum;
+}
+bool SessionManager::role_full(accounts::Role role) const noexcept {
+    const auto rank = security::role_rank(role);
+    return rank && rank_full(*rank);
+}
+MutationResult SessionManager::identify(SessionId id, User user, TimePoint now, accounts::Role role) {
     auto* model=mutable_find(id);
     if (!model) { return RegistryError::missing; }
     if (model->phase()!=Phase::negotiating) { return SessionError::invalid_state; }
     if (!model->valid_time(now)) { return SessionError::backwards_time; }
     if (!user.valid()) { return SessionError::invalid_identity; }
+    const auto rank = security::role_rank(role);
+    if (!rank) { return SessionError::invalid_role; }
     const auto& identity=user.identity();
     if (by_sid(identity.sid())) { return RegistryError::duplicate_sid; }
     if (by_cid(identity.cid())) { return RegistryError::duplicate_cid; }
     if (by_nickname(identity.nickname())) { return RegistryError::duplicate_nickname; }
     if (users_full()) { return RegistryError::user_capacity_reached; }
+    if (rank_full(*rank)) { return RegistryError::role_capacity_reached; }
     // Stage allocating indexes before the no-throw model commit. Roll back all
     // successful insertions if any allocation fails; no partial reservations.
     try {
@@ -119,7 +133,13 @@ MutationResult SessionManager::identify(SessionId id, User user, TimePoint now) 
         erase_identity(id);
         throw;
     }
-    return mutate(id,[&](Session& session) { return session.identify(std::move(user),now); });
+    if (const auto error = mutate(id, [&](Session& session) { return session.identify(std::move(user),now); })) {
+        erase_identity(id);
+        return error;
+    }
+    model->admission_rank_ = *rank;
+    ++users_by_rank_[*rank];
+    return {};
 }
 MutationResult SessionManager::update_user(SessionId id, User user, TimePoint now) {
     auto* model=mutable_find(id);
@@ -154,6 +174,7 @@ std::optional<RegistryError> SessionManager::remove(SessionId id) noexcept {
     const auto found = sessions_.find(id.value());
     if (found == sessions_.end()) { return RegistryError::missing; }
     if (found->second->phase() != Phase::closed) { return RegistryError::not_closed; }
+    if (found->second->user()) { --users_by_rank_[found->second->admission_rank_]; }
     erase_identity(id);
     --statistics_.sessions.total;
     --statistics_.sessions.closed;
