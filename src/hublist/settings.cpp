@@ -74,6 +74,83 @@ std::uint32_t field_bit(std::string_view name) {
     return 1U << static_cast<unsigned>(found - publish_fields.begin());
 }
 std::string_view on_off(bool value) noexcept { return value ? "on" : "off"; }
+
+std::size_t entry_index(std::string_view slot) {
+    const auto index = number(slot, static_cast<std::uint32_t>(max_targets));
+    if (slot.size() != 1 || index == 0) { throw std::invalid_argument("Invalid hublist entry number"); }
+    return index - 1;
+}
+
+std::uint32_t port_number(std::string_view port) {
+    const auto value = number(port, 65535);
+    if (value == 0) { throw std::invalid_argument("Invalid hublist port"); }
+    return value;
+}
+
+std::string base_url(std::string_view address) {
+    return address.find("://") == std::string_view::npos ? "adc://" + std::string(address) : std::string(address);
+}
+
+std::size_t port_separator(std::string_view authority) noexcept {
+    return authority.starts_with('[') ? authority.find(':', authority.find(']') + 1) : authority.find(':');
+}
+
+std::string_view default_port(const Url& url) noexcept {
+    if (url.native()) { return "1511"; }
+    return url.secure() ? "443" : "80";
+}
+
+Entry legacy_entry(std::string_view target) {
+    const auto url = parse_url(target);
+    if (!url) { throw std::invalid_argument("Invalid hublist target"); }
+    const auto separator = port_separator(url->authority);
+    if (separator == std::string_view::npos) { return {std::string(target), std::string(default_port(*url)), true}; }
+    const auto port_offset = target.find("://") + 3 + separator;
+    return {std::string(target.substr(0, port_offset)) + std::string(url->path),
+        std::string(url->authority.substr(separator + 1)), false};
+}
+
+void validate_entry(const Entry& entry) {
+    if (!entry.port.empty()) { (void)entry.port_number(); }
+    if (entry.address.empty()) {
+        if (entry.implicit_port) { throw std::invalid_argument("Missing hublist address"); }
+        return;
+    }
+    const auto base = base_url(entry.address);
+    const auto url = parse_url(base);
+    if (!url || port_separator(url->authority) != std::string_view::npos ||
+        (entry.implicit_port && entry.port != default_port(*url))) {
+        throw std::invalid_argument("Invalid hublist entry address");
+    }
+}
+}
+
+std::string Entry::target() const {
+    if (!complete()) { return {}; }
+    auto url = base_url(address);
+    if (!implicit_port) {
+        const auto slash = url.find('/', url.find("://") + 3);
+        url.insert(slash == std::string::npos ? url.size() : slash, ":" + port);
+    }
+    return url;
+}
+
+std::uint32_t Entry::port_number() const {
+    return port.empty() ? 0 : hublist::port_number(port);
+}
+
+bool Settings::registers() const noexcept {
+    return enabled && registration_interval != 0 && std::ranges::any_of(entries, [](const auto& entry) {
+        return entry && entry->complete();
+    });
+}
+
+std::vector<std::string> Settings::targets() const {
+    std::vector<std::string> urls;
+    for (const auto& entry : entries) {
+        if (entry && entry->complete()) { urls.push_back(entry->target()); }
+    }
+    return urls;
 }
 
 std::optional<Url> parse_url(std::string_view text, bool hub_address) {
@@ -107,6 +184,18 @@ std::optional<Url> parse_url(std::string_view text, bool hub_address) {
 }
 
 void apply_setting(Settings& s, std::string_view section, std::string_view key, std::string_view value) {
+    if (section == "hublist.entries") {
+        auto& entry = s.entries[entry_index(key)];
+        const auto address = next(value);
+        const auto port = next(value);
+        const auto mode = next(value);
+        if (address.empty() || port.empty() || (!mode.empty() && mode != "default") || !next(value).empty()) {
+            throw std::invalid_argument("Invalid hublist entry");
+        }
+        entry = Entry{address == "-" ? std::string{} : std::string(address),
+            port == "-" ? std::string{} : std::string(port), mode == "default"};
+        return;
+    }
     if (section == "hublist.publish") {
         const auto bit = field_bit(key);
         if (boolean(value)) { s.published |= bit; }
@@ -127,12 +216,42 @@ void apply_setting(Settings& s, std::string_view section, std::string_view key, 
     else if (key == "registration_interval") { s.registration_interval = number(value, max_interval); }
     else if (key == "targets") {
         if (value.size() > max_target_bytes) { throw std::invalid_argument("Hublist targets exceed size limit"); }
-        s.targets.clear();
+        s.entries = {};
+        std::size_t index = 0;
         for (auto url = next(value); !url.empty(); url = next(value)) {
-            if (s.targets.size() == max_targets) { throw std::invalid_argument("Too many hublist targets"); }
-            s.targets.emplace_back(url);
+            if (index == max_targets) { throw std::invalid_argument("Too many hublist targets"); }
+            s.entries[index++] = legacy_entry(url);
         }
     } else { throw std::invalid_argument("Unknown hublist setting"); }
+}
+
+bool edit_entry(Settings& s, std::string_view action, std::string_view slot,
+                std::string_view field, std::string_view value) {
+    auto& entry = s.entries[entry_index(slot)];
+    if (action != "add" && action != "del") { throw std::invalid_argument("Invalid hublist entry action"); }
+    const bool adding = action == "add";
+    if (field == "entry" && value.empty()) {
+        if (adding) {
+            if (!entry) { entry.emplace(); }
+        } else { entry.reset(); }
+        return true;
+    }
+    if ((field != "address" && field != "port") || value.empty()) {
+        throw std::invalid_argument("Invalid hublist entry field");
+    }
+    const auto port = field == "port" ? port_number(value) : 0;
+    if (!adding && !entry) { return false; }
+    if (!entry) { entry.emplace(); }
+    if (field == "address") {
+        if (!adding && entry->address != value) { return false; }
+        if (adding && entry->address == value) { return true; }
+        entry->address = adding ? value : std::string_view{};
+    } else {
+        if (!adding && entry->port_number() != port) { return false; }
+        entry->port = adding ? std::to_string(port) : std::string{};
+    }
+    entry->implicit_port = false;
+    return true;
 }
 
 void set_published(Settings& s, std::string_view fields) {
@@ -145,7 +264,7 @@ void set_published(Settings& s, std::string_view fields) {
 }
 
 void validate(const Settings& s) {
-    if (s.registration_interval > max_interval || s.targets.size() > max_targets ||
+    if (s.registration_interval > max_interval ||
         (!s.address.empty() && !parse_url(s.address, true)) || (s.registers() && s.address.empty())) {
         throw std::invalid_argument("Invalid hublist schedule or public address");
     }
@@ -159,26 +278,49 @@ void validate(const Settings& s) {
             throw std::invalid_argument("Invalid hublist public metadata");
         }
     }
+    for (const auto& entry : s.entries) {
+        if (entry) { validate_entry(*entry); }
+    }
+    const auto targets = s.targets();
     std::size_t size = 0;
-    for (auto it = s.targets.begin(); it != s.targets.end(); ++it) {
-        size += it->size() + (it != s.targets.begin() ? 1U : 0U);
-        if (!parse_url(*it) || std::find(s.targets.begin(), it, *it) != it || size > max_target_bytes) {
+    for (auto it = targets.begin(); it != targets.end(); ++it) {
+        size += it->size() + (it != targets.begin() ? 1U : 0U);
+        if (!parse_url(*it) || std::find(targets.begin(), it, *it) != it || size > max_target_bytes) {
             throw std::invalid_argument("Invalid or duplicate hublist target");
         }
     }
 }
 
 std::string ini(const Settings& s) {
+    const auto targets = s.targets();
+    decltype(Settings::entries) ordered_entries;
+    for (std::size_t i = 0; i < targets.size(); ++i) { ordered_entries[i] = legacy_entry(targets[i]); }
+    const bool numbered = ordered_entries != s.entries;
     std::string result("[hublist]\nenabled = ");
     result.append(on_off(s.enabled)).append("\nping_enabled = ").append(on_off(s.ping_enabled))
           .append("\nregister_on_startup = ").append(on_off(s.register_on_startup))
-          .append("\nregistration_interval = ").append(std::to_string(s.registration_interval)).append("\ntargets =");
-    for (const auto& target : s.targets) { result.append(" ").append(target); }
+          .append("\nregistration_interval = ").append(std::to_string(s.registration_interval));
+    if (!numbered) {
+        result.append("\ntargets =");
+        for (const auto& target : targets) { result.append(" ").append(target); }
+    }
     result.append("\n\n[hublist.identity]\naddress = ").append(s.address)
           .append("\nwebsite = ").append(s.website).append("\nnetwork = ").append(s.network)
           .append("\nowner = ").append(s.owner).append("\n\n[hublist.publish]\n");
     for (std::size_t i = 0; i < publish_fields.size(); ++i) {
         result.append(publish_fields[i]).append(" = ").append(on_off(s.sends(static_cast<Field>(i)))).append("\n");
+    }
+    if (numbered) {
+        result.append("\n[hublist.entries]\n");
+        for (std::size_t i = 0; i < s.entries.size(); ++i) {
+            const auto& entry = s.entries[i];
+            if (!entry) { continue; }
+            result.append(std::to_string(i + 1)).append(" = ")
+                .append(entry->address.empty() ? "-" : entry->address).append(" ")
+                .append(entry->port.empty() ? "-" : entry->port);
+            if (entry->implicit_port) { result.append(" default"); }
+            result.append("\n");
+        }
     }
     return result;
 }

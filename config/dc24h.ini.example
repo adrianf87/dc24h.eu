@@ -18,6 +18,8 @@ enabled = off
 ping_enabled = on
 register_on_startup = on
 registration_interval = 21600
+# Legacy list of complete URLs. For fixed numbers, replace this key with
+# a [hublist.entries] section and lines such as 1 = registry.example.org 2501.
 targets =
 # The installer enables editing through this separate, hub-owned file.
 # settings_file = state/hublist.ini

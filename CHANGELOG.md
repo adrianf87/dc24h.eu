@@ -1,5 +1,10 @@
 # Changelog
 
+## dc24h.eu RC.1 Build 35
+
+- Add five numbered hublist registration positions editable through hub chat, the API and Stage IV WebAdmin.
+- Add `!help api` and individual WebAdmin key descriptions to hub chat.
+
 ## dc24h.eu RC.1 Build 34
 
 - Add `[users] max_users_0` through `max_users_6` for Guest, Registered, VIP, Moderator, Operator, Administrator and Owner. A zero value disables the additional role cap. All roles share the positive `[users] max_users` ceiling on ADC and ADCS.

@@ -1,6 +1,6 @@
 # dc24h.eu WebAdmin
 
-WebAdmin 0.9.20-rc.1+build.34 (dc24h.eu RC.1 Build 34, testing only) provides local, remote read-only, and public Stage IV interfaces for dc24h.eu. The private local and remote administration flows use password plus passkey or TOTP. The public interface uses password plus an eight-digit email code and a MariaDB-backed session. C++ determines account grants. Use a matched hub and WebAdmin build when upgrading or rolling back the v1 status identity. See the [migration and rollback guide](../doc/us/REBRAND_MIGRATION.md).
+WebAdmin 0.9.20-rc.1+build.35 (dc24h.eu RC.1 Build 35, testing only) provides local, remote read-only, and public Stage IV interfaces for dc24h.eu. The private local and remote administration flows use password plus passkey or TOTP. The public interface uses password plus an eight-digit email code and a MariaDB-backed session. C++ determines account grants. Use a matched hub and WebAdmin build when upgrading or rolling back the v1 status identity. See the [migration and rollback guide](../doc/us/REBRAND_MIGRATION.md).
 
 alpha-0.8.1: see [Permissions](../doc/us/PERMISSIONS.md) for the seven-role catalog, pending-action flags, safe VIP delegation and stopped-hub role changes.
 
@@ -22,6 +22,9 @@ The panel displays an explicit unavailable state when an API cannot supply data.
 | Remote read-only | Hub summary, incident signals, password + TOTP or passkey sign-in and trusted-device management | `/remote/v1/challenge`, `login`, `session`, `summary`, `logout` and the passkey routes |
 
 Stage IV views support direct links such as `#profile`, `#hublist` and `#renewal`.
+The hublist view shows five numbered registration positions and separate
+publication settings. Owners can create a position, edit or clear its address
+and port, or delete the entire position. [Hublist API and commands](../doc/us/HUB_COMMANDS.md#numbered-hublist-entries)
 The hublist editor displays the six reserved publication flags separately.
 The API persists those flags for future hub publication support.
 The Unix API handles internal bridge and TLS reload traffic.

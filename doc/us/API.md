@@ -206,6 +206,7 @@ All routes require authentication. JSON keys/protocol errors remain EN/US regard
 | `POST /api/v1/hub/profile` | 200 with the saved profile when `[hub] profile_file` is configured |
 | `GET /api/v1/hublist` | 200 with directory settings and the latest registration results |
 | `POST /api/v1/hublist` | 200 with saved settings when `[hublist] settings_file` is configured |
+| `POST /api/v1/hublist/entry` | 200 with hublist settings after editing one numbered entry |
 
 ```json
 {
@@ -224,6 +225,10 @@ The Stage IV WebAdmin uses `POST /stage4/v1/admin` with operation `hub.profile.s
 Operation `certificates.status` returns the domain, source and directory for the `hub` and `webadmin` listeners. The Owner can save a certificate source with `certificates.set`, `target`, `mode`, `directory` and current-password `proof`. Use mode `letsencrypt` with a Certbot directory or `custom` with an empty `directory` to use the listener's staged files. Changes take effect after the relevant service restart or reload.
 
 The local hublist API accepts form fields `enabled`, `ping_enabled`, `register_on_startup`, `registration_interval`, `address`, `website`, `network`, `owner`, `targets` and `published`. Switches use `on` or `off`. Separate targets and published fields with spaces. WebAdmin uses `hublist.status` to read and `hublist.set` to write the same fields with current-password `proof`. Writes require an Owner session and CSRF token. Changes apply live.
+
+Build 35 returns an `entries` array with five positions. An empty position is `null`. An occupied position has `address`, numeric `port` or `null`, and the complete `target` URL or `null`. The `targets` list contains complete URLs in position order.
+
+Send form fields `action` (`add` or `del`), `slot` (`1`–`5`), `field` (`entry`, `address` or `port`) and `value` to `POST /api/v1/hublist/entry`. For `field=entry`, send an empty value. Deleting an address or port requires the saved value and returns 409 if that field has changed. Stage IV uses the same fields as strings with `operation=hublist.entry` and current-password `proof` at `POST /stage4/v1/admin`. Use `hublist.settings.set` with the general hublist fields and `proof` to save publication settings independently of registration entries. [Hub commands](HUB_COMMANDS.md#numbered-hublist-entries)
 
 alpha-0.8.11 adds a `dashboard` object on this same response. Its fixed fields and the WebAdmin page are specified in [WebAdmin Dashboard](WEBADMIN_DASHBOARD.md). The JSON example above is the alpha-0.4.4 shape and does not list later objects.
 

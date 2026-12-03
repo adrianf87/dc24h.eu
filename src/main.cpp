@@ -438,6 +438,8 @@ int main(int argc, char* argv[]) {
                                 job->error = "This command requires an active Owner";
                             } else if (job->command == HubCommand::webadmin) {
                                 job->reply = api::webadmin_reply(*job, connection, *hub_profile, *hublist, account_api, stop);
+                            } else if (job->command == HubCommand::hublist) {
+                                job->reply = api::hublist_reply(*job, connection, *hublist);
                             } else if (job->command == HubCommand::sysinfo) {
                                 job->reply = monitoring::system_information();
                             } else if (job->command == HubCommand::reload) {
@@ -474,13 +476,21 @@ int main(int argc, char* argv[]) {
                         } catch (const configuration::ReloadRequiresRestart&) {
                             job->error = "Configuration file paths changed. Use !restart to apply them.";
                         } catch (const configuration::WriteOutcomeUnknown&) {
-                            job->error = "WebAdmin save result unknown. Read the setting before retrying.";
+                            job->error = job->command == HubCommand::hublist ?
+                                "Hublist save result unknown. Run !hublist before retrying." :
+                                "WebAdmin save result unknown. Read the setting before retrying.";
                         } catch (const configuration::StaleReview&) {
-                            job->error = "WebAdmin setting changed during save. Read the setting before retrying.";
+                            job->error = job->command == HubCommand::hublist ?
+                                "Hublist entry differs from the requested value. Run !hublist to check it." :
+                                "WebAdmin setting changed during save. Read the setting before retrying.";
                         } catch (const std::exception& error) {
                             switch (job->command) {
                             case HubCommand::webadmin:
                                 job->error = dynamic_cast<const std::invalid_argument*>(&error) ? "Invalid WebAdmin value" : "WebAdmin settings unavailable";
+                                break;
+                            case HubCommand::hublist:
+                                job->error = dynamic_cast<const std::invalid_argument*>(&error) ?
+                                    "Invalid hublist entry. Use !help hublist." : "Hublist entries unavailable";
                                 break;
                             case HubCommand::reload: job->error = "Configuration reload refused. Current settings retained."; break;
                             case HubCommand::restart: job->error = "Hub restart refused. Check the saved configuration and audit."; break;

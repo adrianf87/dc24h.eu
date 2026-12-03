@@ -18,9 +18,19 @@ inline constexpr std::array<std::string_view, 16> publish_fields{
     "minimum_share", "maximum_share", "minimum_slots", "maximum_slots", "minimum_hubs",
     "maximum_hubs", "maximum_users", "uptime",
 };
-inline constexpr std::size_t max_targets = 4;
+inline constexpr std::size_t max_targets = 5;
 inline constexpr std::size_t max_target_bytes = 1024;
 inline constexpr std::uint32_t max_interval = 31'536'000;
+
+struct Entry {
+    std::string address, port;
+    bool implicit_port{};
+
+    [[nodiscard]] bool complete() const noexcept { return !address.empty() && !port.empty(); }
+    [[nodiscard]] std::string target() const;
+    [[nodiscard]] std::uint32_t port_number() const;
+    friend bool operator==(const Entry&, const Entry&) = default;
+};
 
 struct Settings {
     bool enabled{};
@@ -28,15 +38,14 @@ struct Settings {
     bool register_on_startup{true};
     std::uint32_t registration_interval{21600};
     std::string address, website, network, owner;
-    std::vector<std::string> targets;
+    std::array<std::optional<Entry>, max_targets> entries;
     std::uint32_t published{(1U << publish_fields.size()) - 1U};
 
     [[nodiscard]] bool sends(Field field) const noexcept {
         return (published & (1U << static_cast<unsigned>(field))) != 0;
     }
-    [[nodiscard]] bool registers() const noexcept {
-        return enabled && registration_interval != 0 && !targets.empty();
-    }
+    [[nodiscard]] bool registers() const noexcept;
+    [[nodiscard]] std::vector<std::string> targets() const;
     [[nodiscard]] bool pings() const noexcept { return enabled && ping_enabled; }
     friend bool operator==(const Settings&, const Settings&) = default;
 };
@@ -57,6 +66,9 @@ struct Url {
 // carry an ADC TLS keyprint. No credentials, fragments or registration queries.
 [[nodiscard]] std::optional<Url> parse_url(std::string_view text, bool hub_address = false);
 void apply_setting(Settings& settings, std::string_view section, std::string_view key, std::string_view value);
+// A field deletion returns false when the saved value differs from the request.
+bool edit_entry(Settings& settings, std::string_view action, std::string_view slot,
+                std::string_view field, std::string_view value);
 void set_published(Settings& settings, std::string_view fields);
 void validate(const Settings& settings);
 [[nodiscard]] std::string ini(const Settings& settings);

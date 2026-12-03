@@ -53,10 +53,10 @@ function samplePayload() {
   };
 }
 
-test("release metadata matches dc24h.eu RC.1 Build 34 and validates inventory payloads", () => {
-  assert.equal(CURRENT_RELEASE_NAME, "dc24h.eu RC.1 Build 34");
-  assert.equal(CURRENT_HUB_VERSION, "0.9.20-rc.1+build.34");
-  assert.equal(CURRENT_WEBADMIN_VERSION, "0.9.20-rc.1+build.34");
+test("release metadata matches dc24h.eu RC.1 Build 35 and validates inventory payloads", () => {
+  assert.equal(CURRENT_RELEASE_NAME, "dc24h.eu RC.1 Build 35");
+  assert.equal(CURRENT_HUB_VERSION, "0.9.20-rc.1+build.35");
+  assert.equal(CURRENT_WEBADMIN_VERSION, "0.9.20-rc.1+build.35");
 
   const parsed = validateInventoryPayload(samplePayload());
   assert.equal(parsed.files.length, 2);
@@ -203,7 +203,7 @@ test("recordInstallationInventory and syncSchemaVersion track initial install, r
   const first = await recordInstallationInventory(mockDb, initial, 1700000000);
   assert.equal(first.action, "install");
   assert.equal(first.release_id, 1);
-  assert.equal(first.db_schema_version, "dc24h.eu RC.1 Build 34");
+  assert.equal(first.db_schema_version, "dc24h.eu RC.1 Build 35");
   assert.equal(first.files_recorded, 2);
   assert.equal(releases.length, 1);
   assert.equal(schemas.length, 1);
@@ -257,7 +257,7 @@ test("recordInstallationInventory and syncSchemaVersion track initial install, r
   assert.equal(schemas[0]!.is_current, false);
   assert.equal(schemas[1]!.is_current, true);
   assert.equal(schemas[1]!.schema_version, "dc24h.eu RC.1 Build 35");
-  assert.equal(schemas[1]!.previous_schema_version, "dc24h.eu RC.1 Build 34");
+  assert.equal(schemas[1]!.previous_schema_version, "dc24h.eu RC.1 Build 35");
   assert.equal(schemas[1]!.native_migration_version, 12);
   assert.equal(schemas[1]!.webadmin_migration_version, 7);
 });

@@ -23,6 +23,27 @@ Enter commands in the main chat of an ADC or ADCS client. The hub replies only t
 
 Targets for `+ban` and `+tempban` can be a nickname, `account:<id>`, `cid:<CID>` or `ip:<address>`. Web API takes a `kind` of `account`, `cid` or `ip` and the value in `subject`. Moderation role and target rules apply. [Live bans](LIVE_BANS.md)
 
+## Numbered hublist entries
+
+The Owner can use `!hublist` or `!hublist list` to see registration positions 1–5. Add a position by number, or supply `address` or `port` to set that field. Delete an entire position by number, or supply a field and its saved value to clear only that field.
+
+```text
+!hublist add 1
+!hublist add 1 address hublist.dc24h.eu
+!hublist add 1 port 2501
+!hublist del 1 address hublist.dc24h.eu
+!hublist del 1 port 2501
+!hublist del 1
+!help hublist.network=
+!help api hublist.website=
+```
+
+An entry becomes a registration destination when it has an address and port and registration is enabled. A bare host uses ADC. To select a different protocol, use `adcs://`, `http://` or `https://` in the address and supply the port separately. Deleting a position leaves the other positions at their existing numbers.
+
+`!help api` lists the purpose of each WebAdmin setting. Look up one key with `!help api <key>` or `!help <key>`. The trailing `=` from `!webadmin get config` is optional.
+
+The `hublist.targets` key lists complete registration URLs. A bulk write to that key assigns the supplied URLs to positions starting at 1. `hublist.address` is the public address of your own hub, and `hublist.published` chooses the optional fields sent to directories.
+
 ## Reload and restart
 
 `!reload` reads the hub profile, hublist settings, welcome and MOTD, chat policy (`max_text_bytes`, `public_enabled`, `private_enabled`, `actions_enabled`) and `network.idle_timeout`. New logins see the updated welcome and MOTD. The hub validates the files before applying changes and retains active settings if validation fails.

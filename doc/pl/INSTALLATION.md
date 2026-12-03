@@ -23,7 +23,7 @@ Przed aktualizacją instalator sprawdza istniejący rekord i inwentarz oraz zapi
 
 Dla nowej wersji dołącz migracje do `database/migrations/` lub `database/stage4/` oraz zaktualizuj inwentarz w `scripts/stage4_install.py`, jeśli zmienia się lista instalowanych plików. Wygeneruj manifest poleceniem `python3 scripts/dc24h_web_upgrade.py --from-version WERSJA`. Parametr `--from-version` można powtórzyć dla każdej obsługiwanej wersji źródłowej.
 
-## Instalacja huba ADC/ADCS i WebAdmin (RC.1 Build 34)
+## Instalacja huba ADC/ADCS i WebAdmin (RC.1 Build 35)
 
 Instalator przygotowuje instalację testową na świeżym Debianie lub Ubuntu z systemd. Wymaga uprawnień root, sprawdzonego checkoutu, Node.js 24 LTS z npm (domyślnie /opt/node24-release), certyfikatów TLS z kluczami, dostępu do MariaDB i działającego konta SMTP. Dla istniejącej instalacji stosuj [procedurę migracji i wycofania](REBRAND_MIGRATION.md).
 
@@ -85,11 +85,11 @@ Po zapisaniu wyboru lub odnowieniu go przez Certbota zrestartuj `dc24h.eu.servic
 
 ### Katalogi hubów
 
-W WebAdminie otwórz **Ustawienia → Katalogi hubów**. Owner może zapisać ustawienia z aktualnym hasłem. Włącz obsługę katalogów, podaj publiczny adres huba i wpisz do czterech adresów rejestracji. Port każdego katalogu podaj w jego adresie. Domyślny interwał wynosi 21600 sekund. Wartość `0` wyłącza automatyczną rejestrację. Odpowiedzi ADC PING mają osobny przełącznik.
+W WebAdminie otwórz **Ustawienia → Katalogi hubów**. Owner może włączyć obsługę katalogów, podać publiczny adres huba i zarządzać pięcioma numerowanymi pozycjami rejestracji. Każda pozycja ma osobne pola adresu i portu. Domyślny interwał wynosi 21600 sekund. Wartość `0` wyłącza automatyczną rejestrację. Odpowiedzi ADC PING mają osobny przełącznik. [Polecenia huba](HUB_COMMANDS.md#numerowane-pozycje-rejestracji)
 
 Zgłoszenia pod adresy `adc://` i `adcs://` uzgadniają ADPING i wysyłają `HINF`. Dla `http://` i `https://` hub wysyła `IINF` w żądaniu POST. Użyj publicznego adresu rejestracji dostawcy. Jeśli pominięto ścieżkę HTTP, domyślna to `/register`. Domyślne porty to 1511 dla ADC i ADCS, 80 dla HTTP i 443 dla HTTPS. Połączenia ADCS i HTTPS weryfikują certyfikat serwera. WebAdmin pokazuje wynik ostatniej próby dla każdego adresu. [Specyfikacja ADC PING](https://adc.sourceforge.io/ADC-EXT.html#_ping_pinger_extension), [Format rejestracji HTTP w dokumentacji uhub](https://www.uhub.org/doc/config.html)
 
-Instalator zapisuje ustawienia w `hub/state/hublist.ini` i ustawia publiczny adres ADCS wybrany podczas instalacji. W konfiguracji samodzielnej użyj sekcji `[hublist]`, `[hublist.identity]` i `[hublist.publish]` z przykładowego INI. Nazwa i opis pochodzą z profilu huba, liczby użytkowników i udziałów z aktywnych sesji, a limit użytkowników z obowiązującej konfiguracji. Pola limitów udziałów, slotów i podłączonych hubów są pomijane, gdy hub nie egzekwuje takiego limitu. Dostępność, ocenę i geolokalizację ustala katalog.
+Instalator zapisuje ustawienia w `hub/state/hublist.ini` i ustawia publiczny adres ADCS wybrany podczas instalacji. W konfiguracji samodzielnej użyj sekcji z przykładowego INI. Podaj listę `targets` rozdzieloną spacjami w `[hublist]` albo osobne pozycje w `[hublist.entries]`, np. `1 = adcs://registry.example.org 2501`. Znak `-` oznacza brak adresu lub portu w numerowanej pozycji. Nazwa i opis pochodzą z profilu huba, liczby użytkowników i udziałów z aktywnych sesji, a limit użytkowników z obowiązującej konfiguracji. Pola limitów udziałów, slotów i podłączonych hubów są pomijane, gdy hub nie egzekwuje takiego limitu. Dostępność, ocenę i geolokalizację ustala katalog.
 
 ### Dwa niezależne konta Owner
 
@@ -123,7 +123,7 @@ Użyj wypisanego adresu `adc://` dla gości, `adcs://` dla połączeń TLS i kon
 
 ## Budowanie do lokalnych testów
 
-Zbuduj 0.9.20-rc.1+build.34 do lokalnych testów i uruchom hub na adresie loopback. Przy aktualizacji z Twilight lub zastanej instalacji systemd skorzystaj z [instrukcji migracji i wycofania](REBRAND_MIGRATION.md).
+Zbuduj 0.9.20-rc.1+build.35 do lokalnych testów i uruchom hub na adresie loopback. Przy aktualizacji z Twilight lub zastanej instalacji systemd skorzystaj z [instrukcji migracji i wycofania](REBRAND_MIGRATION.md).
 
 **alpha-0.8.5 Ban Core:** [Trwałe blokady wejścia kont/CID/IP](BAN_CORE.md) dodają jawny schemat v8, dodawanie/cofanie z hasłem, egzekwowanie ze startu i wygaśnięcie. Admin Core ma dziesięć poleceń; users.ban/blocks.manage działają. Zastępuje wcześniejsze opisy v7/planowanych banów.
 

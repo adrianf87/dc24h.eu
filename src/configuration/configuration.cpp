@@ -297,7 +297,8 @@ api::ConfigurationSnapshot public_settings(const Settings& settings, bool mainte
 
 namespace {
 bool hublist_section(std::string_view section) noexcept {
-    return section == "hublist" || section == "hublist.identity" || section == "hublist.publish";
+    return section == "hublist" || section == "hublist.identity" || section == "hublist.publish" ||
+        section == "hublist.entries";
 }
 
 Settings parse_file_data(const std::string& filename, const std::string& data, bool hublist_only = false) {
@@ -309,6 +310,7 @@ Settings parse_file_data(const std::string& filename, const std::string& data, b
     std::istringstream input(data);
     std::string section;
     std::unordered_set<std::string> singletons;
+    bool numbered_hublist_entries = false;
     ListenerList plain, tls;
     std::string line;
     std::size_t line_number = 0;
@@ -356,6 +358,7 @@ Settings parse_file_data(const std::string& filename, const std::string& data, b
             if (section == "hublist" && key == "settings_file" && !hublist_only) {
                 settings.hublist_file = resolve_path(value, path.parent_path());
             } else if (hublist_section(section)) {
+                numbered_hublist_entries |= section == "hublist.entries";
                 hublist::apply_setting(settings.hublist, section, key, value);
             } else if (section == "hub" && key == "name") {
                 settings.hub_profile.name = value;
@@ -575,6 +578,9 @@ Settings parse_file_data(const std::string& filename, const std::string& data, b
         } catch (const std::invalid_argument&) {
             throw std::invalid_argument("Invalid or unknown configuration key/value at line " + std::to_string(line_number));
         }
+    }
+    if (numbered_hublist_entries && singletons.contains("hublist.targets")) {
+        throw std::invalid_argument("Choose one hublist registration format");
     }
     return settings; // Cross-field validation follows CLI overrides.
 }

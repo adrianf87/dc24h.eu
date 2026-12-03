@@ -199,7 +199,7 @@ Registrar::Registrar(ReadSettings settings, ReadProfile profile, ReadStatistics 
                     result->attempted_at = std::chrono::duration_cast<std::chrono::seconds>(
                         std::chrono::system_clock::now().time_since_epoch()).count();
                     const auto identity = profile();
-                    for (const auto& target : active->targets) {
+                    for (const auto& target : active->targets()) {
                         if (stop.stop_requested() || settings() != active || !ready()) { break; }
                         result->attempts.push_back({target, announce(target, *active, *identity, *snapshot, stop)});
                     }

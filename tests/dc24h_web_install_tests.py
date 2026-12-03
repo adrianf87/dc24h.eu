@@ -387,10 +387,10 @@ class WebInstallerTests(unittest.TestCase):
 
     def test_build34_upgrade_manifest_and_inventory_metadata(self):
         meta = installer.release_metadata(ROOT)
-        self.assertEqual(self.release.version, "0.9.20-rc.1+build.34")
+        self.assertEqual(self.release.version, "0.9.20-rc.1+build.35")
         self.assertEqual(meta["hub_version"], self.release.version)
         self.assertEqual(meta["webadmin_version"], self.release.version)
-        self.assertEqual(meta["db_schema_version"], "dc24h.eu RC.1 Build 34")
+        self.assertEqual(meta["db_schema_version"], "dc24h.eu RC.1 Build 35")
         self.assertEqual(meta["release_name"], meta["db_schema_version"])
         self.assertEqual((self.release.hub_migration, self.release.webadmin_migration), (12, 7))
         expected = tuple(f"0.9.20-rc.1+build.{build}" for build in range(20, 35))

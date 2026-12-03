@@ -20,4 +20,6 @@ inline constexpr std::array<std::string_view, 2> certificate_settings{"certifica
 [[nodiscard]] std::string webadmin_reply(const admin::HubCommandJob& job, database::Connection& connection,
     configuration::HubProfile& profile, configuration::Hublist& hublist,
     const Options& account_api, std::stop_token stop);
+[[nodiscard]] std::string hublist_reply(const admin::HubCommandJob& job, database::Connection& connection,
+    configuration::Hublist& hublist);
 }

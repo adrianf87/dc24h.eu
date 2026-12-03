@@ -117,7 +117,7 @@ class ApiProcessTests(unittest.TestCase):
         snapshot = fetch_status(fx.endpoint, fx.token)['server']
         self.assertEqual(snapshot['hub_name'], updated)
         self.assertEqual(snapshot['name'], 'dc24h.eu')
-        self.assertEqual(snapshot['version'], '0.9.20-rc.1+build.34')
+        self.assertEqual(snapshot['version'], '0.9.20-rc.1+build.35')
         self.assertEqual(name_file.read_text(), updated + '\n')
         hub.stop()
 
@@ -260,6 +260,50 @@ class ApiProcessTests(unittest.TestCase):
         normal = Peer(self, fx.hub.connect())
         normal.login(b'NormalGuest', 56, hub_name=b'Europe')
 
+    def test_numbered_hublist_entries_preserve_indices_across_restart(self):
+        fx = Fixture(self, '\n[hublist]\nsettings_file=hublist.ini\n')
+        settings = fx.folder / 'hublist.ini'
+        original = 'https://registry.example.test/register'
+        settings.write_text(f'[hublist]\nenabled=off\ntargets={original}\n', encoding='utf-8')
+        settings.chmod(0o600)
+        hub = fx.start()
+        path = '/api/v1/hublist'
+
+        def edit(slot, action='add', field='entry', value='', expected=200, auth=True):
+            body = urlencode(dict(action=action, slot=slot, field=field, value=value))
+            headers = f'Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {len(body)}\r\n'
+            return fx.decode(fx.request('POST', path + '/entry', body=body, headers=headers, auth=auth), expected)[1]
+
+        initial = fx.decode(fx.request(target=path))[1]
+        self.assertEqual(initial['entries'], [{'address': original, 'port': 443, 'target': original}] + [None] * 4)
+        self.assertEqual(initial['targets'], [original])
+        edit(1, auth=False, expected=401)
+        edit(6, expected=400)
+        edit(2, field='port', value='65536', expected=400)
+        edit(2, field='address', value='https://registry.example.test:443', expected=400)
+
+        for slot in range(2, 6):
+            created = edit(slot)
+            self.assertEqual(created['entries'][slot - 1], {'address': '', 'port': None, 'target': None})
+            edit(slot, field='port', value=str(2500 + slot))
+            saved = edit(slot, field='address', value=f'list{slot}.example.test')
+            self.assertEqual(len(saved['targets']), slot)
+        self.assertEqual(saved['targets'][-1], 'adc://list5.example.test:2505')
+
+        edit(5, 'del', 'address', 'other.example.test', expected=409)
+        self.assertEqual(fx.decode(fx.request(target=path))[1]['entries'], saved['entries'])
+        edit(1, 'del')
+        incomplete = edit(5, 'del', 'port', '2505')
+        self.assertIsNone(incomplete['entries'][0])
+        self.assertEqual(incomplete['entries'][4], {'address': 'list5.example.test', 'port': None, 'target': None})
+        self.assertEqual(incomplete['targets'], saved['targets'][1:4])
+
+        hub.stop()
+        fx.start()
+        restarted = fx.decode(fx.request(target=path))[1]
+        self.assertEqual(restarted['entries'], incomplete['entries'])
+        self.assertEqual(restarted['targets'], incomplete['targets'])
+
     def test_authentication_routes_and_real_counters(self):
         fx = Fixture(self); hub = fx.start('--log-connections', 'on')
         self.assertEqual(stat.S_IMODE(fx.endpoint.stat().st_mode), 0o600)
@@ -297,7 +341,7 @@ class ApiProcessTests(unittest.TestCase):
         self.assertLess(abs(snapshot['observation']['observed_unix_ms'] - int(time.time() * 1000)), 10_000)
         self.assertEqual(snapshot['server']['name'], 'dc24h.eu')
         self.assertEqual(snapshot['server']['product_id'], 'dc24h')
-        self.assertEqual(snapshot['server']['version'], '0.9.20-rc.1+build.34')
+        self.assertEqual(snapshot['server']['version'], '0.9.20-rc.1+build.35')
         self.assertTrue(snapshot['server']['core_running'])
         board = snapshot['dashboard']
         self.assertEqual(board['schema'], 1)

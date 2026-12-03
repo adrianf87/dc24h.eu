@@ -14,8 +14,8 @@ import type { StartupConfiguration } from "./configuration.ts";
 import { isHubName, isHubProfileField } from "./hub-name.ts";
 const PRODUCT_ID = "dc24h";
 const STATUS_API_VERSION = "v1";
-export const WEBADMIN_VERSION = "0.9.20-rc.1+build.34";
-export const WEBADMIN_RELEASE_NAME = "RC.1 Build 34";
+export const WEBADMIN_VERSION = "0.9.20-rc.1+build.35";
+export const WEBADMIN_RELEASE_NAME = "RC.1 Build 35";
 export interface HubSnapshot {
   api_version: typeof STATUS_API_VERSION;
   server: {

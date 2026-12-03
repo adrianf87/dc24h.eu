@@ -21,7 +21,9 @@ import { BAN_FILTERS, banState } from "../lib/bans.ts";
 import { CERTIFICATE_TARGETS, isCertbotDirectory } from "../lib/certificates.ts";
 import type { CertificateMode, CertificateSelection, CertificateTarget } from "../lib/certificates.ts";
 import { isHubName, isHubProfileField, MAX_HUB_NAME_BYTES, MAX_HUB_PROFILE_FIELD_BYTES } from "../lib/hub-name.ts";
-import { HUBLIST_FIELDS, HUBLIST_INTERVAL_MAX, isHublistTargets } from "../lib/hublist.ts";
+import {
+  HUBLIST_FIELDS, HUBLIST_INTERVAL_MAX, isHublistEntryAddress, isHublistPort, isHublistTargets,
+} from "../lib/hublist.ts";
 import type { HublistField, HublistSettings } from "../lib/hublist.ts";
 import { pl } from "../languages/pl/index.ts";
 import { us } from "../languages/us/index.ts";
@@ -798,10 +800,99 @@ const hublistOutcomes = {
   protocol_error: local("Registry did not negotiate ADC PING", "Katalog nie uzgodnił ADC PING"),
 };
 
+const hublistEntryActions = {
+  create: { label: local("Add entry", "Dodaj pozycję"), action: "add", field: "entry" },
+  address: { label: local("Set address", "Ustaw adres"), action: "add", field: "address" },
+  port: { label: local("Set port", "Ustaw port"), action: "add", field: "port" },
+  clearAddress: { label: local("Remove address", "Usuń adres"), action: "del", field: "address" },
+  clearPort: { label: local("Remove port", "Usuń port"), action: "del", field: "port" },
+  remove: { label: local("Delete entry", "Usuń pozycję"), action: "del", field: "entry" },
+} as const;
+type HublistEntryAction = keyof typeof hublistEntryActions;
+
+function HublistEntries({ entries, registration, busy, save }: {
+  entries: NonNullable<HublistSettings["entries"]>;
+  registration: HublistSettings["registration"];
+  busy: boolean;
+  save?: (input: PublicAdminInput<"hublist.entry">) => void;
+}) {
+  const [slot, setSlot] = useState(1);
+  const [choice, setChoice] = useState<HublistEntryAction>("create");
+  const entry = entries[slot - 1];
+  const choices: HublistEntryAction[] = entry ? ["address", "port"] : ["create", "address", "port"];
+  if (entry?.address) choices.push("clearAddress");
+  if (entry?.port != null) choices.push("clearPort");
+  if (entry) choices.push("remove");
+  const selected = choices.includes(choice) ? choice : choices[0];
+  const { action, field } = hublistEntryActions[selected];
+  const editValue = action === "add" && field !== "entry";
+  const currentValue = field === "address" ? entry?.address : field === "port" ? entry?.port : "";
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const value = editValue ? String(data.get("entry-value") ?? "").trim() : String(currentValue ?? "");
+    if (editValue && !(field === "address" ? isHublistEntryAddress(value) : isHublistPort(value))) {
+      const input = form.elements.namedItem("entry-value") as HTMLInputElement;
+      input.setCustomValidity(field === "address" ?
+        local("Enter a host or a supported URL without a port.", "Podaj host lub obsługiwany adres URL bez portu.") :
+        local("Enter a port from 1 to 65535.", "Podaj port od 1 do 65535."));
+      input.reportValidity();
+      return;
+    }
+    const proof = form.elements.namedItem("proof") as HTMLInputElement;
+    save?.({ slot: String(slot), action, field, value, proof: proof.value });
+    proof.value = "";
+  }
+
+  return <section className="hublist-registrations" aria-labelledby="hublist-entries-heading">
+    <h3 id="hublist-entries-heading">{local("Registration entries", "Pozycje rejestracji")}</h3>
+    <div className="api-table"><table>
+      <thead><tr>
+        <th scope="col">{local("Entry", "Pozycja")}</th>
+        <th scope="col">{local("Directory address", "Adres katalogu")}</th>
+        <th scope="col">{local("Port", "Port")}</th>
+        <th scope="col">{t.accountsStatus}</th>
+      </tr></thead>
+      <tbody>{entries.map((item, index) => {
+        const outcome = registration?.attempts.find(attempt => attempt.target === item?.target)?.outcome;
+        const status = outcome ? hublistOutcomes[outcome] : item?.target ?
+          local("Configured", "Skonfigurowana") : item ? local("Incomplete", "Do uzupełnienia") : local("Empty", "Wolna");
+        return <tr key={index} className={save && index + 1 === slot ? "selected-row" : undefined}>
+          <th scope="row">{index + 1}</th><td>{item?.address || "—"}</td><td>{item?.port ?? "—"}</td><td>{status}</td>
+        </tr>;
+      })}</tbody>
+    </table></div>
+    {save && <form onSubmit={submit}><fieldset disabled={busy}>
+      <div className="hublist-entry-fields">
+        <label>{local("Entry number", "Numer pozycji")}
+          <select value={slot} onChange={event => setSlot(Number(event.currentTarget.value))}>
+            {entries.map((_, index) => <option key={index} value={index + 1}>{index + 1}</option>)}
+          </select>
+        </label>
+        <label>{local("Entry action", "Operacja na pozycji")}
+          <select value={selected} onChange={event => setChoice(event.currentTarget.value as HublistEntryAction)}>
+            {choices.map(key => <option key={key} value={key}>{hublistEntryActions[key].label}</option>)}
+          </select>
+        </label>
+      </div>
+      {editValue && <label>{field === "address" ? local("Directory address", "Adres katalogu") : local("Directory port", "Port katalogu")}
+        <input key={JSON.stringify([slot, selected, currentValue])} name="entry-value"
+          defaultValue={currentValue ?? ""} required maxLength={field === "port" ? 5 : 256}
+          inputMode={field === "port" ? "numeric" : "text"}
+          onInput={event => event.currentTarget.setCustomValidity("")}/>
+      </label>}
+      <Proof key={`${slot}-${selected}`}/>
+      <button type="submit">{hublistEntryActions[selected].label}</button>
+    </fieldset></form>}
+  </section>;
+}
+
 function HublistForm({ settings, busy, save }: {
   settings: HublistSettings;
   busy: boolean;
-  save: (data: PublicAdminInput<"hublist.set">) => void;
+  save: (data: PublicAdminInput<"hublist.settings.set">, targets?: string) => void;
 }) {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -809,8 +900,8 @@ function HublistForm({ settings, busy, save }: {
     const data = new FormData(form);
     const text = (name: string) => String(data.get(name) ?? "").trim();
     const selected = (name: string) => data.has(name) ? "on" : "off";
-    const targets = text("targets").split(/\s+/).join(" ");
-    if (!isHublistTargets(targets)) {
+    const targets = settings.entries ? undefined : text("targets").split(/\s+/).join(" ");
+    if (targets !== undefined && (!isHublistTargets(targets) || targets.split(" ").length > 4)) {
       const input = form.elements.namedItem("targets") as HTMLTextAreaElement;
       input.setCustomValidity(local("Enter up to four distinct registration addresses.",
         "Wpisz do czterech różnych adresów rejestracji."));
@@ -821,9 +912,9 @@ function HublistForm({ settings, busy, save }: {
       enabled: selected("enabled"), ping_enabled: selected("ping_enabled"),
       register_on_startup: selected("register_on_startup"),
       registration_interval: text("registration_interval"), address: text("address"), website: text("website"),
-      network: text("network"), owner: text("owner"), targets,
+      network: text("network"), owner: text("owner"),
       published: data.getAll("published").join(" "), proof: String(data.get("proof") ?? ""),
-    });
+    }, targets);
     (form.elements.namedItem("proof") as HTMLInputElement).value = "";
   }
   const fieldChoice = (field: HublistField) => <label className="api-confirm" key={field}>
@@ -843,11 +934,11 @@ function HublistForm({ settings, busy, save }: {
     </label>
     <p className="api-note">{local("Set the interval to 0 to disable automatic registration.",
       "Ustaw interwał na 0, aby wyłączyć automatyczną rejestrację.")}</p>
-    <label>{local("Registration addresses", "Adresy rejestracji")}
+    {!settings.entries && <label>{local("Registration addresses", "Adresy rejestracji")}
       <textarea name="targets" rows={3} maxLength={1024} defaultValue={settings.targets.join("\n")}
         placeholder="https://registry.example.org:8443/register"
         onInput={event => event.currentTarget.setCustomValidity("")}/>
-    </label>
+    </label>}
     <label>{local("Public ADC or ADCS address", "Publiczny adres ADC lub ADCS")}
       <input name="address" maxLength={256} defaultValue={settings.address} placeholder="adcs://hub.example.org:1512"/>
     </label>
@@ -877,8 +968,11 @@ function HublistPanel({ csrf, owner }: { csrf: string; owner: boolean }) {
   const [settings, setSettings] = useState<HublistSettings | null>(null);
   const refresh = () => work.run(signal => request("hublist.status", {}, signal), setSettings);
   useEffect(() => { void refresh(); }, []);
-  const save = (data: PublicAdminInput<"hublist.set">) =>
-    void work.run(signal => request("hublist.set", data, signal), setSettings, true);
+  const save = (data: PublicAdminInput<"hublist.settings.set">, targets?: string) =>
+    void work.run(signal => targets === undefined ? request("hublist.settings.set", data, signal) :
+      request("hublist.set", { ...data, targets }, signal), setSettings, true);
+  const saveEntry = (input: PublicAdminInput<"hublist.entry">) =>
+    void work.run(signal => request("hublist.entry", input, signal), setSettings, true);
   return <section className="surface operation-card">
     <div className="api-heading">
       <h2>{local("Hub directories", "Katalogi hubów")}</h2>
@@ -896,14 +990,17 @@ function HublistPanel({ csrf, owner }: { csrf: string; owner: boolean }) {
           ? local("Enabled", "Włączona") : local("Disabled", "Wyłączona")}</dd>
         <dt>{local("Last registration attempt", "Ostatnia próba rejestracji")}</dt>
         <dd>{settings.registration ? new Date(settings.registration.attempted_at * 1000).toLocaleString(locale) : "—"}</dd>
-        {settings.targets.map(target => {
+        {!settings.entries && settings.targets.map(target => {
           const attempt = settings.registration?.attempts.find(item => item.target === target);
           return <Fragment key={target}><dt><code>{target}</code></dt>
             <dd>{attempt ? hublistOutcomes[attempt.outcome] : "—"}</dd></Fragment>;
         })}
       </dl>
+      {settings.entries && <HublistEntries entries={settings.entries} registration={settings.registration}
+        busy={work.busy} save={owner && settings.editable ? saveEntry : undefined}/>}
       {owner && settings.editable && <HublistForm settings={settings} busy={work.busy} save={save}
-        key={JSON.stringify({ ...settings, registration: null })}/>}
+        key={JSON.stringify({ ...settings, registration: undefined, entries: undefined,
+          targets: settings.entries ? undefined : settings.targets })}/>}
       {(!owner || !settings.editable) && <details>
         <summary>{t.configuration}</summary>
         <dl className="tls-details">

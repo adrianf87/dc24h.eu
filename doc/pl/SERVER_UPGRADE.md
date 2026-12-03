@@ -1,10 +1,10 @@
-# Aktualizacja offline — RC.1 Build 34
+# Aktualizacja offline — RC.1 Build 35
 
-**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Ten tryb jest odrębny od resetu i świeżej instalacji. Wersja pochodzi z CMake i WebAdmin; dla Build 34 jest to dc24h.eu RC.1 Build 34, a numery migracji pozostają odrębne.
+**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Ten tryb jest odrębny od resetu i świeżej instalacji. Wersja pochodzi z CMake i WebAdmin; dla Build 35 jest to dc24h.eu RC.1 Build 35, a numery migracji pozostają odrębne.
 
 ## Metadane i ścieżka upgrade do Build 34
 
-- Manifest kreatora WWW `config/upgrades/0.9.20-rc.1+build.34.json` akceptuje buildy 20–34 ze zgodnym inwentarzem instalacji i historią migracji. Wersja docelowa huba i WebAdmina to `0.9.20-rc.1+build.34`.
+- Manifest kreatora WWW `config/upgrades/0.9.20-rc.1+build.35.json` akceptuje buildy 20–35 ze zgodnym inwentarzem instalacji i historią migracji. Wersja docelowa huba i WebAdmina to `0.9.20-rc.1+build.35`.
 - Build 34 korzysta z migracji natywnej 12 i migracji WebAdmina 7. Instalator zatrzymuje i usuwa cztery jednostki zapisane w inwentarzu oraz instaluje `dc24h.eu.service`. Kreator WWW uruchamia nową jednostkę po konfiguracji, a w razie wycofania aktualizacji odtwarza poprzednie pliki usług i stan ich włączenia.
 - Aktualizacja korzysta z katalogu domowego zapisanego w `/etc/dc24h/installer.json`. Starsze instalacje zachowują dotychczasowe ścieżki. Kopia plików obejmuje `hub/` i `webadmin/` w instalacjach z zapisanym katalogiem domowym.
 - W kreatorze WWW wybierz tę samą bazę albo kopię do pustej bazy, aby zachować konta, role, hasła, e-maile, istniejące mapowania, poświadczenia i klucz ADC, konfigurację SMTP, historię i bany. Konta bez poświadczenia ADC wymagają ustawienia hasła ADC. Wariant świeżej bazy tworzy jedno nowe wspólne konto Ownera.

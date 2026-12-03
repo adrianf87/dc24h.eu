@@ -205,6 +205,7 @@ Wszystkie trasy wymagają uwierzytelnienia. Klucze JSON i błędy protokołu poz
 | `POST /api/v1/hub/profile` | 200 z zapisanym profilem, jeśli skonfigurowano `[hub] profile_file` |
 | `GET /api/v1/hublist` | 200 z ustawieniami katalogów i wynikiem ostatniej próby rejestracji |
 | `POST /api/v1/hublist` | 200 z zapisanymi ustawieniami, jeśli skonfigurowano `[hublist] settings_file` |
+| `POST /api/v1/hublist/entry` | 200 z ustawieniami po zapisie jednej numerowanej pozycji |
 
 ```json
 {
@@ -223,6 +224,10 @@ WebAdmin etapu IV wysyła `POST /stage4/v1/admin` z operacją `hub.profile.set`,
 Operacja `certificates.status` zwraca domenę, źródło i katalog certyfikatu osobno dla `hub` i `webadmin`. Owner zapisuje wybór przez `certificates.set` z polami `target`, `mode`, `directory` i `proof`. W trybie `letsencrypt` podaj katalog Certbota. W trybie `custom` pozostaw pole `directory` puste, aby użyć plików z katalogu przygotowania danej usługi. Zmiana działa po restarcie lub przeładowaniu odpowiedniej usługi.
 
 Zapis przez lokalne API katalogów przyjmuje formularz z polami `enabled`, `ping_enabled`, `register_on_startup`, `registration_interval`, `address`, `website`, `network`, `owner`, `targets` i `published`. Przełączniki używają `on` lub `off`, a listy adresów i pól są oddzielane spacjami. WebAdmin używa operacji `hublist.status` do odczytu i `hublist.set` do zapisu z tymi polami oraz aktualnym hasłem `proof`. Zapis wymaga konta Ownera i tokena CSRF. Zmiany są stosowane na żywo.
+
+Build 35 zwraca pięć elementów w tablicy `entries`. Wolna pozycja ma wartość `null`. Zapisana pozycja zawiera `address`, liczbowy `port` lub `null` oraz kompletny URL `target` lub `null`. Lista `targets` zawiera kompletne URL w kolejności pozycji.
+
+`POST /api/v1/hublist/entry` przyjmuje w formularzu `action` (`add` lub `del`), `slot` (`1`–`5`), `field` (`entry`, `address` lub `port`) i `value`. Dla `field=entry` podaj pustą wartość. Usunięcie adresu lub portu wymaga podania zapisanej wartości i zwraca 409, gdy pole ma już inną wartość. Stage IV wysyła te same pola jako ciągi znaków wraz z `operation=hublist.entry` i aktualnym hasłem w `proof` do `POST /stage4/v1/admin`. Operacja `hublist.settings.set` zapisuje dane ogólne niezależnie od pozycji rejestracji. [Polecenia huba](HUB_COMMANDS.md#numerowane-pozycje-rejestracji)
 
 alpha-0.8.11 dodaje obiekt `dashboard` w tej samej odpowiedzi. Stałe pola i strona WebAdmin są opisane w [Panelu WebAdmin](WEBADMIN_DASHBOARD.md). Powyższy przykład JSON ma kształt alpha-0.4.4 i nie wymienia późniejszych obiektów.
 

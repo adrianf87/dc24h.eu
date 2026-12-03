@@ -489,6 +489,8 @@ export function databasePublicGateway({ db, backend, sendCode, now = Date.now, o
         if (admin && !db.isCsrf("session", token, supplied)) return reply(res, 403, { error: "csrf_required" });
         const input = admin ? readAdminInput(await body(req).catch(() => ({}))) : null;
         if (admin && !input) return reply(res, 400, { error: "bad_request" });
+        if (input?.operation.startsWith("hublist.") && input.operation !== "hublist.status" && active.identity.role !== "owner")
+          return reply(res, 403, { error: "forbidden" });
         if (!await limited(endpoint, ip, admin ? 120 : 300, admin ? 20 : 30,
           [[endpoint + ":actor:" + active.identity.id, admin ? 20 : 30, minutes]])) return rateLimited();
         let result: unknown;
@@ -500,7 +502,8 @@ export function databasePublicGateway({ db, backend, sendCode, now = Date.now, o
           if (error instanceof PublicUpstreamError) {
             if (error.status === 401) return reply(res, 401, { error: "unauthorized" }, [clear(sessionCookie)]);
             if (error.status === 429) return rateLimited();
-            if (input && ["hub.name.set", "hub.profile.set", "hublist.set", "certificates.set"].includes(input.operation) &&
+            if (input && ["hub.name.set", "hub.profile.set", "hublist.set", "hublist.settings.set", "hublist.entry",
+                "certificates.set"].includes(input.operation) &&
                 error.status === 403 && error.code === "proof_refused")
               return reply(res, 403, { error: "proof_refused" });
             if (input?.operation === "certificates.set" && error.status === 400 && error.code === "invalid_certificate")

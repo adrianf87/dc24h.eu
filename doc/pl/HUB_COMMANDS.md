@@ -23,6 +23,27 @@ Wpisuj polecenia w głównym czacie klienta ADC lub ADCS. Hub odpowiada w Twojej
 
 Cel `+ban` i `+tempban` może być nickiem, `account:<id>`, `cid:<CID>` lub `ip:<adres>`. Web API przyjmuje typ celu `account`, `cid` albo `ip` i jego wartość w `subject`. Obowiązują reguły hierarchii i uprawnień moderatorów. [Bany na żywo](LIVE_BANS.md)
 
+## Numerowane pozycje rejestracji
+
+Owner może użyć `!hublist` lub `!hublist list`, żeby zobaczyć pozycje od 1 do 5. Dodaj pozycję po numerze albo podaj `address` lub `port`, żeby ustawić jedno pole. Usuń całą pozycję po numerze albo podaj pole i jego zapisaną wartość, żeby wyczyścić tylko to pole.
+
+```text
+!hublist add 1
+!hublist add 1 address hublist.dc24h.eu
+!hublist add 1 port 2501
+!hublist del 1 address hublist.dc24h.eu
+!hublist del 1 port 2501
+!hublist del 1
+!help hublist.network=
+!help api hublist.website=
+```
+
+Hub korzysta z pozycji, gdy ma ona adres i port, a rejestracja jest włączona. Sama nazwa hosta oznacza ADC. Jeśli katalog wymaga innego protokołu, podaj w adresie `adcs://`, `http://` albo `https://`, a port ustaw osobno. Po usunięciu pozycji pozostałe wpisy zachowują swoje numery.
+
+`!help api` wyświetla przeznaczenie każdego ustawienia WebAdmin. Opis pojedynczego klucza otwiera `!help api <klucz>` lub `!help <klucz>`. Można skopiować klucz z końcowym znakiem `=` z `!webadmin get config`.
+
+Klucz `hublist.targets` zwraca kompletne adresy rejestracji. Zapis całej listy przez ten klucz przypisuje adresy do kolejnych pozycji od 1. `hublist.address` to publiczny adres własnego huba, a `hublist.published` wybiera pola opcjonalne wysyłane do katalogów.
+
 ## Przeładowanie i restart
 
 `!reload` wczytuje profil huba, ustawienia hublisty, powitanie i MOTD, politykę czatu (`max_text_bytes`, `public_enabled`, `private_enabled`, `actions_enabled`) oraz `network.idle_timeout`. Zmiany powitania i MOTD zobaczą nowo logujący się użytkownicy. Hub waliduje pliki przed zastosowaniem zmian, a przy błędzie zachowuje działające ustawienia.

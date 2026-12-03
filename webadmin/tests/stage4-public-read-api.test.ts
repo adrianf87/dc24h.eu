@@ -3,6 +3,8 @@ import { createServer, request } from "node:http";
 import { once } from "node:events";
 import test from "node:test";
 import { databasePublicGateway } from "../server/public-gateway.ts";
+import { readAdminInput } from "../server/public-admin.ts";
+import { parseHublistSettings } from "../src/lib/hublist.ts";
 import type { PublicBackend } from "../server/public-backend.ts";
 import type { Stage4Store } from "../server/stage4-store.ts";
 
@@ -71,6 +73,12 @@ test("Stage IV public read adapters enforce OTP session, role, method and revoca
       }
     }
     assert.equal((await query("admin", {method:"POST", origin, body})).code, 400);
+    const entry = JSON.stringify({ operation: "hublist.entry", action: "add", slot: "5",
+      field: "port", value: "2501", proof: "Synthetic proof" });
+    user.identity.role = "administrator";
+    assert.equal((await query("admin", { method: "POST", origin, body: entry })).code, 403);
+    user.identity.role = "owner";
+    assert.equal((await query("admin", { method: "POST", origin, body: entry.replace('"5"', '"6"') })).code, 400);
     assert.equal(writes, 0);
     assert.equal(reads, 0);
     const summary = await query("identity-summary");
@@ -86,6 +94,28 @@ test("Stage IV public read adapters enforce OTP session, role, method and revoca
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }
+});
+
+test("hublist API validates numbered mutations and the target projection", () => {
+  const command = { operation: "hublist.entry", action: "add", slot: "5", field: "address",
+    value: "registry.example.test", proof: "Synthetic proof" };
+  assert.equal(readAdminInput(command)?.operation, "hublist.entry");
+  assert.equal(readAdminInput({ ...command, slot: "0" }), null);
+  assert.equal(readAdminInput({ ...command, field: "port", value: "65536" }), null);
+  assert.equal(readAdminInput({ ...command, field: "address", value: "https://registry.example.test:443" }), null);
+  assert.equal(readAdminInput({ ...command, action: "del", field: "entry", value: "extra" }), null);
+  assert.ok(readAdminInput({ ...command, action: "del", field: "entry", value: "" }));
+
+  const target = "adc://registry.example.test:2501";
+  const data = { editable: true, enabled: false, ping_enabled: true, register_on_startup: true,
+    registration_interval: 21600, address: "", website: "", network: "", owner: "",
+    published: [], registration: null, targets: [target] };
+  assert.equal(parseHublistSettings(data).entries, undefined);
+  const entries = [null, { address: "", port: null, target: null }, null, null,
+    { address: "registry.example.test", port: 2501, target }];
+  assert.deepEqual(parseHublistSettings({ ...data, entries }).entries, entries);
+  assert.throws(() => parseHublistSettings({ ...data, entries: entries.slice(0, 4) }));
+  assert.throws(() => parseHublistSettings({ ...data, entries, targets: [] }));
 });
 
 test("the explicitly configured HTTP gateway keeps its cookies scoped to the HTTP flow", async () => {

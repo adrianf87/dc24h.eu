@@ -427,6 +427,8 @@ class AuthenticationTests(unittest.TestCase):
             for command in ('!webadmin get config', '!webadmin set hublist.registration_interval 42'):
                 send(peer, command)
                 self.assertIn(rb'ISTA 125 WebAdmin\srequires\san\sauthenticated\sOwner', peer.line())
+            send(peer, '!hublist add 1')
+            self.assertIn(rb'ISTA 125 This\scommand\srequires\san\sauthenticated\sOwner', peer.line())
 
         send(owner, '!webadmin get config')
         listed = owner.line()
@@ -477,6 +479,27 @@ class AuthenticationTests(unittest.TestCase):
         self.assertIn(b'hublist.published=', updated)
         self.assertEqual(updated[-3:], [value.encode('ascii').replace(b' ', rb'\s') for value in host_values])
 
+        help_listing = self.command(owner, '!help api')
+        for key in (*keys, b'certificates.hub', b'certificates.webadmin', b'tls.renewal', b'hublist.entries'):
+            self.assertIn(key + b'=', help_listing)
+        self.assertIn(rb'hublist.network=\sPublic\snetwork\sname', self.command(owner, '!help hublist.network='))
+        self.assertIn(rb'hublist.website=\sPublic\swebsite\sURL', self.command(owner, '!help api hublist.website='))
+        self.assertIn(rb'!hublist\s[list', self.command(owner, '!help hublist'))
+
+        for command in ('!hublist add 1', '!hublist add 1 address hublist.example.test', '!hublist add 1 port 2501'):
+            self.assertEqual(self.command(owner, command), rb'IMSG Saved\shublist\sentry\s1')
+        self.assertIn(rb'1:\saddress=hublist.example.test\sport=2501', self.command(owner, '!hublist'))
+        self.assertEqual(fetch_status(endpoint, token, path)['targets'], ['adc://hublist.example.test:2501'])
+        self.assertIn(rb'entry\sdiffers', self.command(owner, '!hublist del 1 port 2502'))
+        self.assertEqual(self.command(owner, '!hublist del 1 address hublist.example.test'), rb'IMSG Saved\shublist\sentry\s1')
+        self.assertEqual(fetch_status(endpoint, token, path)['entries'][0],
+                         {'address': '', 'port': 2501, 'target': None})
+        self.assertEqual(self.command(owner, '!hublist del 1 port 2501'), rb'IMSG Saved\shublist\sentry\s1')
+        self.assertEqual(self.command(owner, '!hublist del 1'), rb'IMSG Deleted\shublist\sentry\s1')
+        self.assertEqual(self.command(owner, '!hublist add 5 address adcs://registry.example.test'),
+                         rb'IMSG Saved\shublist\sentry\s5')
+        self.assertIn(rb'Invalid\shublist\sentry', self.command(owner, '!hublist add 6'))
+
         chat = b'BMSG ' + owner.sid + b' !webadministrator'
         owner.send(chat)
         for peer in (guest, administrator, owner):
@@ -493,6 +516,8 @@ class AuthenticationTests(unittest.TestCase):
 
         restarted = Hub(self, '--config', str(ini))
         self.assertEqual(fetch_status(endpoint, token, path)['registration_interval'], 3600)
+        self.assertEqual(fetch_status(endpoint, token, path)['entries'],
+                         [None] * 4 + [{'address': 'adcs://registry.example.test', 'port': None, 'target': None}])
         self.assertEqual(fetch_status(endpoint, token, '/api/v1/hub/profile'),
                          {'name': 'Polska Północ', 'description': 'Direct Connect Polska', 'topic': '', 'editable': True})
         restarted.stop()

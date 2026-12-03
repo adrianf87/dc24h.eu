@@ -14,9 +14,11 @@
 namespace dc24h::admin {
 inline constexpr std::string_view webadmin_usage =
     "Use !webadmin, !webadmin get config, !webadmin get <key>, or !webadmin set <key> [value]";
+inline constexpr std::string_view hublist_usage =
+    "!hublist [list | add <1-5> [address|port <value>] | del <1-5> [address|port <value>]]";
 
 enum class HubCommand {
-    help, hubinfo, sysinfo, webadmin, reload, restart, kick, mute, unmute, ban, tempban, unban,
+    help, hubinfo, sysinfo, webadmin, hublist, reload, restart, kick, mute, unmute, ban, tempban, unban,
 };
 
 struct HubCommandJob {

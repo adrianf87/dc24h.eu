@@ -76,7 +76,7 @@ std::string webadmin_values(const configuration::HubProfile& profile, const conf
             if (!list.empty()) { list += ' '; }
             list += item;
         };
-        for (const auto& target : s->targets) { add_word(targets, target); }
+        for (const auto& target : s->targets()) { add_word(targets, target); }
         for (std::size_t i = 0; i < hublist::publish_fields.size(); ++i) {
             if (s->sends(static_cast<hublist::Field>(i))) { add_word(published, hublist::publish_fields[i]); }
         }
@@ -204,6 +204,20 @@ std::string host_values(std::string_view reply) {
     return result;
 }
 
+template<class Change>
+void write_hub_setting(database::Connection& connection, std::uint64_t actor, Change change) {
+    audit::Repository audit(connection);
+    const auto event = audit.begin_configuration("configuration.write", actor, bans::Directory::now());
+    try { change(); }
+    catch (const configuration::WriteOutcomeUnknown&) { throw; }
+    catch (...) {
+        audit.finish_configuration(event, actor, false);
+        throw;
+    }
+    try { audit.finish_configuration(event, actor, true); }
+    catch (...) { throw configuration::WriteOutcomeUnknown(); }
+}
+
 } // namespace
 
 std::string webadmin_reply(const admin::HubCommandJob& job, database::Connection& connection,
@@ -245,17 +259,47 @@ std::string webadmin_reply(const admin::HubCommandJob& job, database::Connection
     if (local.empty()) { return listing ? "No editable WebAdmin settings" : "WebAdmin setting unavailable"; }
     if (!writing) { return local; }
 
-    const auto actor = job.actor.account_id.value();
-    audit::Repository audit(connection);
-    const auto event = audit.begin_configuration("configuration.write", actor, bans::Directory::now());
-    try { edit_hub_settings(profile, hublist, key, input); }
-    catch (const configuration::WriteOutcomeUnknown&) { throw; }
-    catch (...) {
-        audit.finish_configuration(event, actor, false);
-        throw;
-    }
-    try { audit.finish_configuration(event, actor, true); }
-    catch (...) { throw configuration::WriteOutcomeUnknown(); }
+    write_hub_setting(connection, job.actor.account_id.value(), [&] {
+        edit_hub_settings(profile, hublist, key, input);
+    });
     return "Saved " + std::string(key);
+}
+
+std::string hublist_reply(const admin::HubCommandJob& job, database::Connection& connection,
+    configuration::Hublist& hublist) {
+    auto input = std::string_view(job.input);
+    const auto action = word(input);
+    if (action.empty() || (action == "list" && word(input).empty())) {
+        const auto settings = hublist.get();
+        std::string reply = "Hublist registration entries";
+        for (std::size_t i = 0; i < settings->entries.size(); ++i) {
+            const auto& entry = settings->entries[i];
+            reply += "\n" + std::to_string(i + 1) + ": ";
+            if (!entry) {
+                reply += "empty";
+                continue;
+            }
+            reply += "address=" + (entry->address.empty() ? "-" : entry->address) +
+                " port=" + (entry->port.empty() ? "-" : std::to_string(entry->port_number()));
+        }
+        return reply;
+    }
+    const auto slot = word(input);
+    const auto field = word(input);
+    const auto value = word(input);
+    if ((action != "add" && action != "del") || slot.empty() ||
+        (!field.empty() && (value.empty() || (field != "address" && field != "port"))) || !word(input).empty()) {
+        return std::string(admin::hublist_usage);
+    }
+    if (!hublist.editable()) { return "Hublist entries are read-only. Configure the hublist settings file for edits."; }
+    write_hub_setting(connection, job.actor.account_id.value(), [&] {
+        hublist.edit([&](auto& settings) {
+            if (!hublist::edit_entry(settings, action, slot, field.empty() ? "entry" : field, value)) {
+                throw configuration::StaleReview();
+            }
+        });
+    });
+    if (action == "del" && field.empty()) { return "Deleted hublist entry " + std::string(slot); }
+    return "Saved hublist entry " + std::string(slot);
 }
 }

@@ -5,8 +5,8 @@ import { BAN_FILTERS, parseBanResult, parseBans } from "../src/lib/bans.ts";
 import { CERTIFICATE_TARGETS, isCertbotDirectory, parseCertificateSettings } from "../src/lib/certificates.ts";
 import { isHubName, isHubProfileField, parseHubName, parseHubProfile } from "../src/lib/hub-name.ts";
 import {
-  HUBLIST_INTERVAL_MAX, isHublistAddress, isHublistMetadata, isHublistPublished,
-  isHublistTargets, isHublistWebsite, parseHublistSettings,
+  HUBLIST_ENTRY_COUNT, HUBLIST_INTERVAL_MAX, isHublistAddress, isHublistEntryAddress, isHublistMetadata,
+  isHublistPort, isHublistPublished, isHublistTargets, isHublistWebsite, parseHublistSettings,
 } from "../src/lib/hublist.ts";
 import { parseManagement } from "../src/lib/management.ts";
 import { ACCOUNT_ROLES } from "../src/lib/roles.ts";
@@ -35,17 +35,26 @@ const accountResult = (value: unknown) => {
   return { account: parseAccount(data.account) };
 };
 
+const hublistSettingsFields = {
+  enabled: switchValue, ping_enabled: switchValue, register_on_startup: switchValue,
+  registration_interval: (value: string) => decimal(value) && Number(value) <= HUBLIST_INTERVAL_MAX,
+  address: isHublistAddress, website: isHublistWebsite, network: isHublistMetadata, owner: isHublistMetadata,
+  published: isHublistPublished, proof,
+};
+const hublistEntryValue = { entry: (value: string) => value === "", address: isHublistEntryAddress, port: isHublistPort };
+
 const operations = {
   "management": { fields: {}, parse: parseManagement },
   "hub.name.set": { fields: { name: isHubName, proof }, parse: parseHubName },
   "hub.profile.set": { fields: { name: isHubName, description: isHubProfileField, topic: isHubProfileField, proof },
     parse: parseHubProfile },
   "hublist.status": { fields: {}, parse: parseHublistSettings },
-  "hublist.set": {
-    fields: { enabled: switchValue, ping_enabled: switchValue, register_on_startup: switchValue,
-      registration_interval: value => decimal(value) && Number(value) <= HUBLIST_INTERVAL_MAX,
-      address: isHublistAddress, website: isHublistWebsite, network: isHublistMetadata, owner: isHublistMetadata,
-      targets: isHublistTargets, published: isHublistPublished, proof },
+  "hublist.set": { fields: { ...hublistSettingsFields, targets: isHublistTargets }, parse: parseHublistSettings },
+  "hublist.settings.set": { fields: hublistSettingsFields, parse: parseHublistSettings },
+  "hublist.entry": {
+    fields: { action: value => value === "add" || value === "del",
+      slot: value => /^[1-9]$/.test(value) && Number(value) <= HUBLIST_ENTRY_COUNT,
+      field: value => Object.hasOwn(hublistEntryValue, value), value: value => value.length <= 256, proof },
     parse: parseHublistSettings,
   },
   "certificates.status": { fields: {}, parse: parseCertificateSettings },
@@ -89,5 +98,7 @@ export function readAdminInput(input: Record<string, unknown>) {
   const entries = Object.entries<Validator>(fields);
   if (Object.keys(values).length !== entries.length || !entries.every(([field, valid]) =>
     Object.hasOwn(values, field) && typeof values[field] === "string" && valid(values[field]))) return null;
-  return { operation: name, values: values as Record<string, string>, parse };
+  const validated = values as Record<string, string>;
+  if (name === "hublist.entry" && !hublistEntryValue[validated.field as keyof typeof hublistEntryValue](validated.value)) return null;
+  return { operation: name, values: validated, parse };
 }

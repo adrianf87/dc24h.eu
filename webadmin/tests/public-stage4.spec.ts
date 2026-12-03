@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { snapshot, transferConfiguration } from "./fixtures.ts";
 import { TRANSFER_COUNTERS } from "../src/lib/transfer-status.ts";
+import type { HublistEntry } from "../src/lib/hublist.ts";
 import { tlsStatus } from "./tls-renewal-fixture.ts";
 
 test("OTP-authenticated Owner sees actual read-only C++ account statistics in React", async ({ page }) => {
@@ -497,6 +498,94 @@ test("Owner configures hublist registration and selects the published data", asy
   await expect(settings.getByText("Przyjęte", { exact: true })).toBeVisible();
   await expect(settings.getByText(targets[1], { exact: true })).toBeVisible();
   await expect(settings.getByLabel("Twoje aktualne hasło")).toHaveValue("");
+});
+
+test("numbered hublist entries use separate Owner mutations for slots, address, port and metadata", async ({ page }) => {
+  const csrf = "a".repeat(64);
+  let role = "owner";
+  const address = "registry.example.test";
+  const target = `adc://${address}:2501`;
+  const expected: { action: string; field: string; value: string; result: HublistEntry | null }[] = [
+    { action: "add", field: "entry", value: "", result: { address: "", port: null, target: null } },
+    { action: "add", field: "address", value: address, result: { address, port: null, target: null } },
+    { action: "add", field: "port", value: "2501", result: { address, port: 2501, target } },
+    { action: "del", field: "address", value: address, result: { address: "", port: 2501, target: null } },
+    { action: "del", field: "port", value: "2501", result: { address: "", port: null, target: null } },
+    { action: "del", field: "entry", value: "", result: null },
+  ];
+  let entry: HublistEntry | null = null;
+  const response = () => ({ schema: 1, data: { editable: true, enabled: false, ping_enabled: true, register_on_startup: true,
+    registration_interval: 21600, address: "", website: "", network: "", owner: "", published: [], registration: null,
+    entries: [null, null, null, null, entry], targets: entry?.target ? [entry.target] : [],
+  } });
+  let mutations = 0;
+  let settingsSaved = false;
+  await page.route("**/stage4/v1/**", async route => {
+    const request = route.request();
+    const endpoint = new URL(request.url()).pathname;
+    if (endpoint.endsWith("/session"))
+      return route.fulfill({ json: { schema: 1, authenticated: true, role, csrf } });
+    if (endpoint.endsWith("/admin")) {
+      const input = request.postDataJSON();
+      if (input.operation === "hublist.status") return route.fulfill({ json: response() });
+      expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
+      if (input.operation === "hublist.settings.set") {
+        expect(input).not.toHaveProperty("targets");
+        expect(input.network).toBe("Public fixture network");
+        settingsSaved = true;
+        return route.fulfill({ json: response() });
+      }
+      const { action, field, value, result } = expected[mutations++];
+      expect(input).toEqual({ operation: "hublist.entry", action, slot: "5", field, value, proof: "Synthetic proof" });
+      entry = result;
+      return route.fulfill({ json: response() });
+    }
+    return route.fulfill({ status: 404, json: { error: "not_found" } });
+  });
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/public-stage4/index.html#hublist");
+  const registrations = page.getByRole("region", { name: "Pozycje rejestracji" });
+  await expect(registrations.getByRole("row")).toHaveCount(6);
+  const slot = registrations.getByRole("row").last();
+  await registrations.getByLabel("Numer pozycji").selectOption("5");
+  const submit = async (label: string) => {
+    await registrations.getByLabel("Twoje aktualne hasło").fill("Synthetic proof");
+    await registrations.getByRole("button", { name: label, exact: true }).click();
+  };
+  await submit("Dodaj pozycję");
+  await expect(slot).toContainText("Do uzupełnienia");
+  await registrations.getByLabel("Adres katalogu").fill(address);
+  await submit("Ustaw adres");
+  await expect(slot).toContainText(address);
+  const action = registrations.getByLabel("Operacja na pozycji");
+  await action.selectOption("port");
+  await registrations.getByLabel("Port katalogu").fill("2501");
+  await submit("Ustaw port");
+  await expect(slot).toContainText("Skonfigurowana");
+
+  const settings = page.locator("form").filter({ has: page.getByRole("button", { name: "Zapisz ustawienia katalogów" }) });
+  await settings.getByRole("textbox", { name: "Sieć", exact: true }).fill("Public fixture network");
+  await settings.getByLabel("Twoje aktualne hasło").fill("Synthetic proof");
+  await settings.getByRole("button", { name: "Zapisz ustawienia katalogów" }).click();
+  await expect.poll(() => settingsSaved).toBe(true);
+  await expect(slot).toContainText(address);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+
+  await action.selectOption("clearAddress");
+  await submit("Usuń adres");
+  await expect(slot).not.toContainText(address);
+  await action.selectOption("clearPort");
+  await submit("Usuń port");
+  await expect(slot).not.toContainText("2501");
+  await action.selectOption("remove");
+  await submit("Usuń pozycję");
+  await expect(slot).toContainText("Wolna");
+  expect(mutations).toBe(expected.length);
+
+  role = "administrator";
+  await page.reload();
+  await expect(registrations.getByRole("row")).toHaveCount(6);
+  await expect(registrations.getByLabel("Operacja na pozycji")).toHaveCount(0);
 });
 
 test("WebAdmin renews on real activity and hides the panel after thirty idle minutes", async ({ page }) => {

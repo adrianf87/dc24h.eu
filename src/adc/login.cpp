@@ -83,6 +83,7 @@ constexpr HubCommandInfo hub_commands[]{
     {HubCommand::hubinfo, "!hubinfo", "!hubinfo", "Show the hub profile, software, uptime and user totals."},
     {HubCommand::sysinfo, "!sysinfo", "!sysinfo", "Show the operating system, CPU count, memory and uptime."},
     {HubCommand::webadmin, "!webadmin", "!webadmin [get config | get <key> | set <key> [value]]", "List or edit WebAdmin settings."},
+    {HubCommand::hublist, "!hublist", admin::hublist_usage, "List or edit five numbered directory registration entries."},
     {HubCommand::reload, "!reload", "!reload", "Reload the hub profile, hublist, welcome, MOTD, chat policy and idle timeout."},
     {HubCommand::restart, "!restart", "!restart", "Restart the hub with the saved configuration and disconnect all hub sessions."},
     {HubCommand::kick, "+kick", "+kick <nickname> [reason]", "Disconnect a user."},
@@ -115,7 +116,7 @@ bool command_visible(HubCommand command, accounts::Role role, const LoginLimits&
     using security::ModerationOperation;
     switch (command) {
     case HubCommand::help: case HubCommand::hubinfo: return true;
-    case HubCommand::sysinfo: case HubCommand::webadmin: case HubCommand::reload: case HubCommand::restart:
+    case HubCommand::sysinfo: case HubCommand::webadmin: case HubCommand::hublist: case HubCommand::reload: case HubCommand::restart:
         return role == accounts::Role::owner && limits.hub_commands != nullptr;
     case HubCommand::kick: return security::actor_may(ModerationOperation::kick, role, limits.roles);
     case HubCommand::mute: return security::actor_may(ModerationOperation::mute, role, limits.roles);
@@ -129,13 +130,59 @@ bool command_visible(HubCommand command, accounts::Role role, const LoginLimits&
     return false;
 }
 
+struct WebAdminHelp {
+    std::string_view key, purpose;
+};
+constexpr WebAdminHelp webadmin_help[]{
+    {"hub.name", "Display name sent to clients and hub directories."},
+    {"hub.description", "Public description of the hub."},
+    {"hub.topic", "Public topic shown to connected clients."},
+    {"hublist.enabled", "Enable the hub directory features."},
+    {"hublist.ping_enabled", "Reply to directory ADC PING requests when hublist support is enabled."},
+    {"hublist.register_on_startup", "Announce to configured directories as soon as the hub is ready."},
+    {"hublist.registration_interval", "Seconds between registration attempts. Use 0 to turn off timed registration."},
+    {"hublist.address", "Public ADC or ADCS address of this hub sent to directories."},
+    {"hublist.website", "Public website URL included in directory information."},
+    {"hublist.network", "Public network name used to group affiliated hubs in directory information."},
+    {"hublist.owner", "Public owner name included in directory information."},
+    {"hublist.targets", "Complete directory URLs. A bulk write assigns them to positions in order."},
+    {"hublist.published", "Optional fields the hub can include in directory information."},
+    {"hublist.entries", "Five numbered directory destinations. Edit them with !hublist or WebAdmin."},
+    {"hublist.entries.address", "Directory host or a supported URL without a port. A bare host uses ADC."},
+    {"hublist.entries.port", "The directory destination port from 1 to 65535."},
+    {"certificates.hub", "Certificate source for the hub's ADCS listener."},
+    {"certificates.webadmin", "Certificate source for the WebAdmin HTTPS listener."},
+    {"tls.renewal", "Enable or disable the automatic TLS certificate renewal schedule."},
+};
+
 std::string hub_help(std::string_view name, accounts::Role role, const LoginLimits& limits) {
     std::string reply = "Enter commands in the hub's main chat. The hub replies only to you.";
+    const bool owner_help = command_visible(HubCommand::webadmin, role, limits);
     if (name.empty()) {
         for (const auto& entry : hub_commands) {
             if (command_visible(entry.command, role, limits)) { reply.append("\n").append(entry.usage).append("  ").append(entry.summary); }
         }
+        if (owner_help) { reply += "\n!help api [key]  Explain WebAdmin settings."; }
         return reply;
+    }
+    if (owner_help) {
+        if (name == "api") {
+            std::string descriptions = "WebAdmin API settings";
+            for (const auto& entry : webadmin_help) {
+                descriptions.append("\n").append(entry.key).append("= ").append(entry.purpose);
+            }
+            return descriptions;
+        }
+        auto key = name;
+        if (key.starts_with("api ")) {
+            key.remove_prefix(4);
+            const auto first = key.find_first_not_of(' ');
+            key = first == std::string_view::npos ? std::string_view{} : key.substr(first);
+        }
+        if (key.ends_with('=')) { key.remove_suffix(1); }
+        for (const auto& entry : webadmin_help) {
+            if (key == entry.key) { return std::string(entry.key) + "= " + std::string(entry.purpose); }
+        }
     }
     for (const auto& entry : hub_commands) {
         if ((name != entry.name && name != entry.name.substr(1)) || !command_visible(entry.command, role, limits)) { continue; }
@@ -144,7 +191,11 @@ std::string hub_help(std::string_view name, accounts::Role role, const LoginLimi
             reply += "\n!webadmin get config lists editable settings and their current values. "
                 "Use !webadmin get <key> to read one value. "
                 "Use !webadmin set <key> <value> to save it. Omit the value to clear an optional setting."
-                "\nSet a one-hour interval with !webadmin set hublist.registration_interval 3600";
+                "\nSet a one-hour interval with !webadmin set hublist.registration_interval 3600"
+                "\nUse !help api to read descriptions of the settings.";
+        } else if (entry.command == HubCommand::hublist) {
+            reply += "\nEach entry keeps its number. Add an address and port before registration. "
+                "Delete a field by giving its saved value, or delete the entire entry by number.";
         }
         return reply;
     }
@@ -1223,8 +1274,8 @@ void LoginHub::route_hub_command(Id id, const Message& message, HubCommand comma
         const auto name = take_word(input);
         const bool has_arguments = input.find_first_not_of(' ') != std::string_view::npos;
         if (message.parameters.size() != 1 || input.find('\n') != std::string_view::npos ||
-            (command == HubCommand::webadmin && input.size() > hublist::max_target_bytes + 64) ||
-            (command != HubCommand::help && command != HubCommand::webadmin && has_arguments)) {
+            ((command == HubCommand::webadmin || command == HubCommand::hublist) && input.size() > hublist::max_target_bytes + 64) ||
+            (command != HubCommand::help && command != HubCommand::webadmin && command != HubCommand::hublist && has_arguments)) {
             notify("100", command == HubCommand::webadmin ? admin::webadmin_usage : "Use !help " + std::string(name));
             return;
         }
