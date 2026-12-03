@@ -1,4 +1,5 @@
 #include "dc24h/users/session_manager.hpp"
+#include "dc24h/security/roles.hpp"
 
 #include <algorithm>
 #include <stdexcept>
@@ -11,7 +12,24 @@ Result Session::mark_authenticated_ready(accounts::AccountId account, TimePoint 
     return {};
 }
 MutationResult SessionManager::mark_authenticated_ready(SessionId id, accounts::AccountId account, TimePoint now, accounts::Role role) noexcept {
-    return mutate(id,[=](Session& model) { return model.mark_authenticated_ready(account,now,role); });
+    return mutate(id, [=, this](Session& model) -> MutationResult {
+        const auto rank = security::role_rank(role);
+        if (!rank || role == accounts::Role::guest) { return SessionError::invalid_role; }
+        const auto previous = model.admission_rank_;
+        // Callers that supply the role at identification already hold its slot.
+        // Older callers first identify as Guest and bind the role here.
+        if (previous != *rank && model.phase() == Phase::identified && model.valid_time(now)) {
+            if (previous != 0) { return SessionError::invalid_role; }
+            if (rank_full(*rank)) { return RegistryError::role_capacity_reached; }
+        }
+        if (const auto error = model.mark_authenticated_ready(account, now, role)) { return *error; }
+        if (previous != *rank) {
+            --users_by_rank_[previous];
+            ++users_by_rank_[*rank];
+            model.admission_rank_ = *rank;
+        }
+        return {};
+    });
 }
 std::optional<AuthSession> SessionManager::authenticated(SessionId id) const noexcept {
     const auto* model = find(id);

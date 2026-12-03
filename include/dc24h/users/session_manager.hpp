@@ -17,7 +17,7 @@
 namespace dc24h::users {
 enum class RegistryError {
     stale_id, capacity_reached, missing, not_closed,
-    duplicate_sid, duplicate_cid, duplicate_nickname, user_capacity_reached
+    duplicate_sid, duplicate_cid, duplicate_nickname, user_capacity_reached, role_capacity_reached
 };
 using Registration = std::variant<const Session*, RegistryError>;
 using MutationResult = std::optional<std::variant<RegistryError, SessionError>>;
@@ -64,7 +64,9 @@ public:
     [[nodiscard]] const User* user_by_sid(std::string_view sid) const noexcept;
     [[nodiscard]] const User* user_by_cid(std::string_view cid) const noexcept;
     [[nodiscard]] MutationResult start_negotiation(SessionId id, TimePoint now) noexcept;
-    [[nodiscard]] MutationResult identify(SessionId id, User user, TimePoint now);
+    // The authentication adapter supplies the verified role before welcome.
+    [[nodiscard]] MutationResult identify(SessionId id, User user, TimePoint now,
+        accounts::Role role = accounts::Role::guest);
     [[nodiscard]] MutationResult update_user(SessionId id, User user, TimePoint now);
     [[nodiscard]] MutationResult rename(SessionId id, std::string_view nickname, TimePoint now);
     [[nodiscard]] MutationResult mark_ready(SessionId id, TimePoint now) noexcept;
@@ -106,9 +108,11 @@ public:
     [[nodiscard]] std::size_t user_capacity() const noexcept { return limits_.max_users; }
     // Includes identified, ready and closing/closed registrations until remove.
     [[nodiscard]] bool users_full() const noexcept { return identified_users() >= user_capacity(); }
+    [[nodiscard]] bool role_full(accounts::Role role) const noexcept;
     [[nodiscard]] std::size_t identified_users() const noexcept { return users_.size(); }
 private:
     [[nodiscard]] Session* mutable_find(SessionId id) noexcept;
+    [[nodiscard]] bool rank_full(unsigned rank) const noexcept;
     void erase_identity(SessionId id) noexcept;
     void record_transition(Phase before, Phase after, std::optional<std::uint64_t> login_ms) noexcept;
     template<class Operation>
@@ -131,6 +135,7 @@ private:
     }
     Statistics statistics_{};
     Limits limits_;
+    std::array<std::size_t, accounts::role_catalog.size()> users_by_rank_{};
     std::uint64_t greatest_id_{};
     std::map<std::uint64_t, std::unique_ptr<Session>> sessions_;
     UserRegistry users_;

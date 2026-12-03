@@ -130,7 +130,7 @@ class ControllerProcessTests(unittest.TestCase):
     def test_version_and_invalid_arguments(self):
         version = subprocess.run([str(CONTROLLER), "--version"],
                                  capture_output=True, text=True, timeout=5)
-        self.assertEqual(version.stdout.strip(), "dc24h-service-controller 0.9.20-rc.1+build.33")
+        self.assertEqual(version.stdout.strip(), "dc24h-service-controller 0.9.20-rc.1+build.34")
         self.assertEqual(version.returncode, 0)
         self.assertNotEqual(subprocess.run([str(CONTROLLER), "--unit", "sshd.service"],
                                            capture_output=True, timeout=5).returncode, 0)

@@ -1,5 +1,10 @@
 # Changelog
 
+## dc24h.eu RC.1 Build 34
+
+- Add `[users] max_users_0` through `max_users_6` for Guest, Registered, VIP, Moderator, Operator, Administrator and Owner. A zero value disables the additional role cap. All roles share the positive `[users] max_users` ceiling on ADC and ADCS.
+- The browser upgrade manifest accepts Builds 20–34 with native migration 12 and WebAdmin migration 7.
+
 ## dc24h.eu RC.1 Build 33
 
 - Add `!webadmin get config` for the hub Owner. It lists current editable WebAdmin settings as `key=value`, starting with the hub name, description and topic.

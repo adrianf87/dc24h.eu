@@ -268,6 +268,56 @@ class AuthenticationTests(unittest.TestCase):
             self.assertNotIn(pid, hub.log)
             self.assertNotIn(cid, hub.log)
 
+    def test_role_limits_apply_to_verified_roles_and_share_the_hub_ceiling(self):
+        policy = '[users]\nmax_users=3\nmax_users_0=1\nmax_users_6=1\n'
+        hub, _, cert = self.hub(policy=policy)
+        guest = self.peer(hub, cert, False)
+        guest.login(b'LimitGuest', 81, welcome=WELCOME)
+
+        role_limit = rb'ISTA 211 Hub\suser\slimit\sfor\sthis\srole\sreached'
+        global_limit = rb'ISTA 211 Hub\suser\slimit\sreached'
+
+        def refused(peer, reply, expected):
+            self.assertEqual(reply, expected)
+            self.assertEqual(peer.line().split()[:2], [b'IQUI', peer.sid])
+            self.assertEqual(peer.peer.recv(1), b'')
+
+        def challenge(peer, nick, seed):
+            reply = self.identify(peer, nick, seed)
+            self.assertTrue(reply.startswith(b'IGPA '), reply)
+            return reply[5:]
+
+        another_guest = self.peer(hub, cert)
+        refused(another_guest, self.identify(another_guest, b'AnotherGuest', 82), role_limit)
+
+        owner = self.peer(hub, cert)
+        owner.send(b'HPAS ' + response(challenge(owner, b'OwnerADC', 16)))
+        self.assertEqual(self.finish(owner), guest.line())
+        shared_password = b'Account ownership password 42!'
+        another_owner = self.peer(hub, cert)
+        another_owner.send(b'HPAS ' + response(challenge(another_owner, b'SessionOwner', 101), shared_password))
+        refused(another_owner, another_owner.line(), role_limit)
+
+        administrator = self.peer(hub, cert)
+        pending = challenge(administrator, b'AdministratorADC', 13)
+        vip = self.peer(hub, cert)
+        vip.send(b'HPAS ' + response(challenge(vip, b'VipADC', 14)))
+        vip_info = self.finish(vip)
+        for observer in (guest, owner):
+            self.assertEqual(observer.line(), vip_info)
+        administrator.send(b'HPAS ' + response(pending))
+        refused(administrator, administrator.line(), global_limit)
+
+        owner.peer.close()
+        for observer in (guest, vip):
+            self.assertEqual(observer.line(), b'IQUI ' + owner.sid)
+        replacement = self.peer(hub, cert)
+        replacement.send(b'HPAS ' + response(challenge(replacement, b'SessionOwner', 101), shared_password))
+        replacement_info = self.finish(replacement)
+        for observer in (guest, vip):
+            self.assertEqual(observer.line(), replacement_info)
+        hub.stop()
+
     def test_roster_roles_come_from_password_verified_accounts(self):
         hub, _, cert = self.hub()
         guest = self.peer(hub, cert)

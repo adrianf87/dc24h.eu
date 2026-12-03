@@ -26,6 +26,7 @@ std::string_view user_login_status(const UserLoginFailure& error) noexcept {
             case users::RegistryError::duplicate_nickname: return "222";
             case users::RegistryError::capacity_reached: return "211";
             case users::RegistryError::user_capacity_reached: return "211";
+            case users::RegistryError::role_capacity_reached: return "211";
             default: return "210";
             }
         } else if constexpr (std::is_same_v<T, users::SessionError>) {
@@ -61,7 +62,7 @@ UserLoginResult UserLogin::register_approved(users::SessionId id, const ClientSe
     if (!user) { return UserLoginError::unverified_identity; }
     // Projection allocates before mutation. SessionManager stages all public
     // indexes transactionally; failure leaves the model and registry unchanged.
-    return promote(sessions_.identify(id, std::move(*user), now));
+    return promote(sessions_.identify(id, std::move(*user), now, client.info()->authenticated_role()));
 }
 UserLoginResult UserLogin::complete_welcome(users::SessionId id, const ClientSession& client, users::TimePoint now, std::optional<accounts::AccountId> account, accounts::Role role) noexcept {
     const auto* model = sessions_.find(id);

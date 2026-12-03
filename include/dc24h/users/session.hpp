@@ -129,6 +129,8 @@ private:
     TimePoint last_;
     std::optional<User> user_;
     std::optional<AuthSession> authentication_;
+    // SessionManager retains the admission rank until it releases the user slot.
+    unsigned admission_rank_{};
     ChatMute chat_mute_{};
     std::optional<CloseCause> close_cause_, forced_cause_, final_cause_;
     CloseMode close_mode_{CloseMode::drain};

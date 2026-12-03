@@ -157,11 +157,14 @@ void user_limits() {
         "User limit CLI help missing");
     require(dc24h::i18n::translate("User session limit reached; excess peer rejected",dc24h::i18n::Language::pl)==
         "Osiągnięto limit sesji użytkowników; nadmiarowy klient odrzucony","Session limit warning lacks Polish translation");
-    const auto path=fx.write("[network]\nmax_connections=8\n[users]\nmax_sessions=4\nmax_users=2\n");
+    const auto path=fx.write("[network]\nmax_connections=8\n[users]\nmax_sessions=4\nmax_users=2\n"
+        "max_users_0=1\nmax_users_1=0\nmax_users_2=3\nmax_users_3=4\nmax_users_4=5\nmax_users_5=6\nmax_users_6=65535\n");
+    const std::array<std::size_t, dc24h::accounts::role_catalog.size()> by_rank{1, 0, 3, 4, 5, 6, 65535};
     auto parsed=parse({"dc24h","--config",path.string(),"--check-config"});
-    require(parsed.settings.network.users==dc24h::users::Limits{4,2},"INI user limits missing");
+    require(parsed.settings.network.users==dc24h::users::Limits{4,2,by_rank},"INI user limits missing");
     parsed=parse({"dc24h","--max-users","1","--config",path.string(),"--max-sessions","3"});
-    require(parsed.settings.network.users==dc24h::users::Limits{3,1},"CLI user limits did not override INI");
+    require(parsed.settings.network.users==dc24h::users::Limits{3,1,by_rank},"CLI user limits did not override INI");
+    require(parsed.settings.network.users.bounded_by(2)==dc24h::users::Limits{2,1,by_rank},"Bounding discarded role limits");
     parsed=parse({"dc24h","--max-connections","1","--max-sessions","65535","--max-users","65535"});
     require(parsed.settings.network.users.bounded_by(parsed.settings.network.max_connections)==dc24h::users::Limits{1,1},
         "Effective limits raised lower network ceiling");
@@ -179,10 +182,18 @@ void user_limits() {
             invalid([&] { (void)parse({"dc24h",option,value}); });
         }
     }
+    for (const auto* entry : {"max_users_7=1", "max_users_00=1", "max_users_owner=1", "max_users_6=65536",
+                             "max_users_0=-1", "max_users_1=", "max_users_2=1x", "max_users_6=0\nmax_users_6=1"}) {
+        const auto bad = fx.write("[users]\n" + std::string(entry) + '\n');
+        invalid([&] { (void)parse({"dc24h", "--config", bad.string()}); });
+    }
     dc24h::configuration::Settings settings;
     settings.network.users.max_users=0;
     invalid([&] { dc24h::configuration::validate(settings); });
     settings.network.users={65536,1};
+    invalid([&] { dc24h::configuration::validate(settings); });
+    settings.network.users={4,2};
+    settings.network.users.max_users_by_rank.back()=65536;
     invalid([&] { dc24h::configuration::validate(settings); });
 }
 

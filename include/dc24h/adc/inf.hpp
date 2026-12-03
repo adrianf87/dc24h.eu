@@ -30,6 +30,7 @@ public:
     [[nodiscard]] std::optional<std::string_view> field(std::string_view name) const noexcept;
     [[nodiscard]] std::optional<std::int64_t> integer(std::string_view name) const noexcept;
     [[nodiscard]] std::optional<VerifiedIdentity> identity() const noexcept { return identity_; }
+    [[nodiscard]] accounts::Role authenticated_role() const noexcept { return authenticated_role_; }
     [[nodiscard]] std::optional<std::string> public_parameter(std::string_view name) const;
     [[nodiscard]] Message public_message(Sid source) const;
     [[nodiscard]] std::size_t bytes() const noexcept;
