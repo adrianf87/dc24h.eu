@@ -412,7 +412,8 @@ class AuthenticationTests(unittest.TestCase):
 
 
     def test_webadmin_owner_edits_live_settings_privately_and_persists_them(self):
-        root, ini, cert = self.config()
+        # Give the full command sequence enough burst credit at any runner speed.
+        root, ini, cert = self.config(policy='message_burst=64\n')
         profile = root / 'profile.ini'
         hublist = root / 'hublist.ini'
         profile.write_text('name=Polska\ndescription=Direct Connect Polska\ntopic=\n', encoding='utf-8')
@@ -438,6 +439,9 @@ class AuthenticationTests(unittest.TestCase):
             own_info = self.finish(peer)
             for observer in observers:
                 self.assertEqual(observer.line(), own_info)
+
+        # Audited settings changes perform SQL and durable file writes off the reactor.
+        owner.peer.settimeout(8)
 
         def send(peer, command):
             peer.send(b'BMSG ' + peer.sid + b' ' + command.encode().replace(b' ', rb'\s'))
