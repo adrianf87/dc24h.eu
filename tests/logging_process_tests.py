@@ -15,10 +15,104 @@ import unittest
 
 from network_process_tests import BINARY, Hub, drain_until_eof
 from adc_process_tests import counters
+from adc_login_process_tests import Peer, pair
+from api_support import enable_api, fetch_status
 from tls_support import credentials, connect_tls, finish_tls, tls_endpoint, assert_fatal_tls_alert_or_eof
 
 
 class LoggingProcessTests(unittest.TestCase):
+    def test_json_hub_activity_and_payload_privacy(self):
+        with tempfile.TemporaryDirectory(prefix="dc24h-json-activity-") as directory:
+            ini = pathlib.Path(directory) / "hub.ini"
+            ini.write_text("[network]\nlisten=127.0.0.1:0\n")
+            endpoint, token = enable_api(ini, directory)
+            logfile = pathlib.Path(directory) / "connections.jsonl"
+            with patch.dict(os.environ, {"DC24H_CONNECTION_LOG": str(logfile)}):
+                hub = Hub(self, "--config", str(ini))
+            source, target = Peer(self, hub.connect()), Peer(self, hub.connect())
+            source.login(b"LogSource", 1, fragmented=True)
+            target.login(b"LogTarget", 2)
+            self.assertTrue(source.line().startswith(b"BINF " + target.sid + b" "))
+
+            update = b"BINF " + source.sid + ' NIGość" SUTCP4'.encode()
+            source.send(update)
+            for peer in (source, target):
+                self.assertIn('NIGość"'.encode(), peer.line())
+
+            private_message = b"DMSG " + source.sid + b" " + target.sid + b" PRIVATE_CHAT_MARKER"
+            source.peer.sendall(private_message[:8])
+            source.peer.sendall(private_message[8:] + b"\n")
+            self.assertEqual(target.line(), private_message)
+            search = b"BSCH " + source.sid + b" ANPRIVATE_SEARCH_MARKER TOPRIVATE_SEARCH_TOKEN"
+            source.send(search)
+            for peer in (source, target):
+                self.assertEqual(peer.line(), search)
+            transfer = b"DCTM " + source.sid + b" " + target.sid + b" ADC/1.0 1515 PRIVATE_TRANSFER_TOKEN"
+            source.send(transfer)
+            self.assertEqual(target.line(), transfer)
+
+            source.peer.sendall(b"\nHMSG PRIVATE_INVALID_MARKER\\q\n")
+            source.send(b"BMSG " + source.sid + b" !hubinfo")
+            self.assertTrue(source.bot_reply().startswith(b"Hub:"))
+            source.send(b"BMSG " + source.sid + b" +kick\\sLogTarget\\sPRIVATE_KICK_REASON")
+            self.assertTrue(source.line().startswith(b"ISTA 125 "))
+            source.send(b"HSTA 299 PRIVATE_STATUS_MARKER")
+            drain_until_eof(source.peer)
+            self.assertEqual(target.line(), b"IQUI " + source.sid)
+
+            partial = hub.connect()
+            partial.sendall(b"HMSG PRIVATE_TRUNCATED_MARKER")
+            partial.shutdown(socket.SHUT_WR)
+            drain_until_eof(partial)
+            fetch_status(endpoint, token)
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as api:
+                api.settimeout(3)
+                api.connect(str(endpoint))
+                api.sendall((f"GET /missing?secret=PRIVATE_HTTP_VALUE HTTP/1.1\r\nHost: local\r\n"
+                             f"Authorization: Bearer {token}\r\n\r\n").encode())
+                self.assertTrue(drain_until_eof(api).startswith(b"HTTP/1.1 404 "))
+            hub.stop()
+
+            data = logfile.read_text(encoding="utf-8")
+            rows = [json.loads(line) for line in data.splitlines()]
+
+            def row(event, **fields):
+                matches = [item for item in rows if item["event"] == event and
+                           all(item.get(key) == value for key, value in fields.items())]
+                self.assertEqual(len(matches), 1, (event, fields, matches))
+                return matches[0]
+
+            self.assertEqual(len({(item["pid"], item["run_id"]) for item in rows}), 1)
+            row("hub_starting", category="hub")
+            row("listener_ready", transport="ADC")
+            row("hub_ready")
+            row("network_stopped", successful_logins=2, peak_online_users=2, invalid_frames=2)
+            row("hub_stopped", outcome="completed")
+            source_id = row("login_ready", nickname="LogSource", role="guest")["connection_id"]
+            target_id = row("login_ready", nickname="LogTarget", role="guest")["connection_id"]
+            row("user_updated", connection_id=source_id, nickname='Gość"')
+            row("adc_received", command="MSG", message_type="D", connection_id=source_id, queued=1,
+                frame_bytes=len(private_message) + 1, source_sid=source.sid.decode(), target_sid=target.sid.decode(),
+                outcome="private_dispatch")
+            row("adc_sent", command="MSG", message_type="D", source_sid=source.sid.decode(),
+                connection_id=target_id, frame_bytes=len(private_message) + 1)
+            row("adc_received", command="SCH", outcome="routed", queued=2)
+            row("adc_received", command="CTM", outcome="routed", queued=1)
+            row("adc_keepalive", connection_id=source_id, frame_bytes=1)
+            row("adc_invalid_frame", connection_id=source_id, reason="invalid_escape")
+            row("adc_invalid_frame", reason="truncated_frame", frame_bytes=len(b"HMSG PRIVATE_TRUNCATED_MARKER"))
+            row("adc_received", hub_command="!hubinfo", outcome="hub_command")
+            row("kick", category="admin", actor_connection_id=source_id, target_connection_id=target_id, outcome="forbidden")
+            row("adc_received", command="STA", connection_id=source_id, adc_status_code="299")
+            row("peer_status", connection_id=source_id, invalid_frames=1, keepalives=1)
+            row("api_request", category="api", operation="status", method="GET", status=200)
+            row("api_request", operation="unmatched", status=404)
+            self.assertNotIn("PRIVATE_", data)
+            self.assertNotIn("PrivateUnknown", data)
+            self.assertNotIn(token, data)
+            for credential in (*pair(1), *pair(2)):
+                self.assertNotIn(credential.decode(), data)
+
     def test_private_json_connection_lifecycle(self):
         with tempfile.TemporaryDirectory(prefix="dc24h-json-log-") as directory:
             logfile = pathlib.Path(directory) / "connections.jsonl"
@@ -151,6 +245,11 @@ class LoggingProcessTests(unittest.TestCase):
             self.assertGreater(ready['transport_received_bytes'], 0)
             self.assertTrue(ready['tls_version'].startswith('TLS'))
             self.assertGreater(rejected['adc_status'], 0)
+            self.assertEqual(rejected['terminal_cause'], 'protocol_rejected')
+            self.assertTrue(any(row['event'] == 'adc_received' and row.get('command') == 'PAS' and
+                                row['transport'] == 'ADCS' for row in rows))
+            self.assertTrue(any(row['event'] == 'adc_sent' and row.get('adc_status_code') == f"{rejected['adc_status']:03}" and
+                                row['connection_id'] == rejected['connection_id'] for row in rows))
             self.assertNotIn('NOT_TLS_SECRET_MARKER', text)
             self.assertNotIn('PRIVATE_HASH_DO_NOT_LOG', text)
             peer_records = [line for line in hub.log.splitlines() if b'Connection id=' in line]

@@ -136,6 +136,31 @@ Command recognize_command(std::string_view name) noexcept {
     return Command::unknown;
 }
 
+std::string_view parse_error_name(ParseError error) noexcept {
+    switch (error) {
+    case ParseError::frame_too_long: return "frame_too_long";
+    case ParseError::too_many_parameters: return "too_many_parameters";
+    case ParseError::invalid_utf8: return "invalid_utf8";
+    case ParseError::non_normalized_text: return "non_normalized_text";
+    case ParseError::control_character: return "control_character";
+    case ParseError::invalid_header: return "invalid_header";
+    case ParseError::invalid_separator: return "invalid_separator";
+    case ParseError::invalid_escape: return "invalid_escape";
+    case ParseError::invalid_sid: return "invalid_sid";
+    case ParseError::invalid_cid: return "invalid_cid";
+    case ParseError::invalid_features: return "invalid_features";
+    case ParseError::truncated_frame: return "truncated_frame";
+    case ParseError::missing_parameters: return "missing_parameters";
+    case ParseError::invalid_named_parameter: return "invalid_named_parameter";
+    case ParseError::invalid_support: return "invalid_support";
+    case ParseError::invalid_status_code: return "invalid_status_code";
+    case ParseError::invalid_integer: return "invalid_integer";
+    case ParseError::invalid_transfer_type: return "invalid_transfer_type";
+    case ParseError::too_many_features: return "too_many_features";
+    }
+    return {};
+}
+
 ParseResult parse_line(std::string_view body) {
     if (body.size() > max_frame_bytes) { return ParseError::frame_too_long; }
     if (body.empty()) { return KeepAlive{}; }

@@ -22,6 +22,8 @@ inline void add_saturating(std::uint64_t& value,std::uint64_t delta=1) noexcept 
 }
 enum class Operation { ctm, rcm };
 enum class Outcome { routed, rejected, rate_limited, recipient_limited, error };
+inline constexpr std::array<std::string_view,5> outcome_names{
+    "routed", "rejected", "rate_limited", "recipient_limited", "error"};
 // One decoded client CTM/RCM after the closing gate, including early rejection
 // and allocation failure. One outcome per request; delivery counters count queue
 // copies (E may queue twice), not established peer connections or file bytes.
@@ -39,6 +41,8 @@ public:
     Attempt(const Attempt&)=delete;
     Attempt& operator=(const Attempt&)=delete;
     void outcome(Outcome value) noexcept {outcome_=value;}
+    [[nodiscard]] Outcome outcome() const noexcept { return outcome_; }
+    [[nodiscard]] const auto& deliveries() const noexcept { return delivery_; }
     void delivery(std::uint64_t queued,std::uint64_t refused,std::uint64_t canceled) noexcept {
         delivery_[0]=queued;delivery_[1]=refused;delivery_[2]=canceled;
     }

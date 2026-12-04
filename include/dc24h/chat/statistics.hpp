@@ -36,6 +36,8 @@ public:
     Attempt(const Attempt&) = delete;
     Attempt& operator=(const Attempt&) = delete;
     void outcome(Event event) noexcept { event_ = event; }
+    [[nodiscard]] Event event() const noexcept { return event_; }
+    [[nodiscard]] const auto& deliveries() const noexcept { return delivery_; }
     void dispatched(bool public_message, std::uint64_t queued, std::uint64_t unavailable, std::uint64_t refused) noexcept {
         event_ = public_message ? Event::public_dispatch : Event::private_dispatch;
         delivery_ = {queued, unavailable, refused};

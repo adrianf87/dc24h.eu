@@ -65,3 +65,15 @@ Admission quotas, frame quotas and partial-frame expiry each have their own five
 ## alpha-0.2.8
 
 `login_ready`, `login_rejected`, `login_timeout`, `output_timeout`, `output_limit`, `write_error`: new fixed opt-in INFO events, without nicknames, addresses or payloads. Login/output timeout warnings have US/PL translations and separate five-second budgets. Wire status descriptions remain English. See [ADC_LOGIN.md](ADC_LOGIN.md).
+
+## Private hub diagnostics (JSONL)
+
+The installer sets `DC24H_CONNECTION_LOG` to `<HUB_HOME>/logs/connections.jsonl`. For manual starts, set it to a file in a private directory. The file uses mode `0600`. JSONL output runs independently of `--log-level` and `--log-connections`.
+
+Every line contains a JSON object with a millisecond UTC `timestamp`, `category` and `event`. Group connection records by `pid`, `run_id` and `connection_id`. The `pid` field is the operating system process ID, and `run_id` distinguishes hub runs within that process.
+
+- `connection` records admission, refusal, login, TLS and disconnect events, including endpoints, declared user and client metadata, login role, error codes, frame counts and byte counts. ADCS `transport_*` counters include TLS records measured by OpenSSL. `received_bytes` and `sent_bytes` count application data.
+- `adc` records received frames and complete frames handed to the transport, parser errors, keepalives, quota rejections and applied user updates. Frame records contain protocol metadata such as command, byte length, SIDs and status code. Chat, searches and connection requests also report routing outcomes and counts of queued copies. Direct client-to-client traffic bypasses the hub.
+- `admin` records moderation outcomes, owner command results and TLS reloads. `api` records a fixed local API operation label, method and HTTP status. `hub` records startup, listener state, shutdown totals and hublist registration outcomes.
+
+The sink records metadata and omits payloads, credentials, tokens and ADC CID/PID values. The queue holds 2,048 records and reserves 256 places for events outside ADC and API traffic. `records_dropped` reports overflow through its `count` field. The log rotates at 16 MiB and retains one `.1` file. File errors are reported in the text log while the hub continues. Retention and overflow make this a best-effort diagnostic log.

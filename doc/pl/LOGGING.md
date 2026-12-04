@@ -65,3 +65,15 @@ Limity przyjęć, ramek i termin częściowej ramki mają własne kategorie ostr
 ## alpha-0.2.8
 
 `login_ready`, `login_rejected`, `login_timeout`, `output_timeout`, `output_limit`, `write_error`: nowe stałe opcjonalne zdarzenia INFO, bez nicków, adresów i treści. Ostrzeżenia login/output timeout mają tłumaczenia US/PL i osobne budżety pięciosekundowe. Opisy statusów sieciowych pozostają angielskie. Zobacz [ADC_LOGIN.md](ADC_LOGIN.md).
+
+## Prywatny dziennik huba (JSONL)
+
+Instalator ustawia `DC24H_CONNECTION_LOG` na `<HUB_HOME>/logs/connections.jsonl`. Przy ręcznym uruchomieniu ustaw tę zmienną na ścieżkę pliku w katalogu dostępnym tylko właścicielowi. Plik ma tryb `0600`. Zapis JSONL działa niezależnie od `--log-level` i `--log-connections`.
+
+Każdy rekord ma czas UTC z dokładnością do milisekund w polu `timestamp`, nazwę `event` i `category`. Grupuj wpisy po `pid`, `run_id` i `connection_id`. Pole `pid` oznacza identyfikator procesu systemowego, a `run_id` rozróżnia uruchomienia huba wewnątrz tego procesu.
+
+- `connection` rejestruje przyjęcie, odrzucenie i zamknięcie połączenia, negocjację TLS, logowanie i błędy. Zawiera adres i port, SID, deklarowany nick i klienta, rolę po zalogowaniu, kody błędów oraz liczniki ramek i bajtów. Liczniki `transport_*` dla ADCS obejmują rekordy TLS mierzone przez OpenSSL, a `received_bytes` i `sent_bytes` obejmują dane aplikacji.
+- `adc` rejestruje odebrane ramki oraz pełne ramki przekazane do transportu, błędy parsera, keepalive, odrzucenia przez limity i zastosowane aktualizacje użytkowników. Zapis ramek obejmuje metadane komendy, długość, protokołowe SID i kod statusu. Dla czatu, wyszukiwania i negocjacji połączeń pole `outcome` podaje wynik obsługi. Pole `queued` zlicza kopie umieszczone w kolejce odbiorców. Dane przesyłane bezpośrednio między klientami omijają hub.
+- `admin` obejmuje wyniki kick, mute, unmute, zadań moderacji i poleceń administracyjnych oraz przeładowania TLS. `api` zapisuje nazwę operacji lokalnego API, metodę i kod HTTP. `hub` rejestruje start, nasłuch, zamknięcie, zbiorcze liczniki i wyniki rejestracji w hubliście.
+
+Zapis ogranicza się do metadanych. Treści czatu, zapytań i wyników wyszukiwania, surowe ramki, hasła, tokeny, CID i protokołowy PID są pomijane. Kolejka rezerwuje 256 z 2048 miejsc dla zdarzeń spoza ruchu ADC i API. Rekord `records_dropped` z polem `count` podaje liczbę pominiętych wpisów. Rotacja przy 16 MiB zachowuje jeden poprzedni plik `connections.jsonl.1`. Błąd pliku zgłaszany jest w zwykłym logu, a hub kontynuuje działanie. Dziennik ma charakter diagnostyczny, a retencję ogranicza rotacja.

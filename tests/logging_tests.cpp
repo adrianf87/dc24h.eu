@@ -297,6 +297,41 @@ void stalled_sink_does_not_block_producers_or_exhaust_the_log_queue() {
     require(occurrences(data, "BACKPRESSURE_BURST") <= 256, "queue grew without a bound");
 }
 
+void json_queue_reserves_capacity_for_lifecycle_records() {
+    using namespace dc24h::logging;
+    Fixture f;
+    {
+        Options options;
+        options.level = Level::off;
+        options.connection_json_path = (f.dir / "connections.jsonl").string();
+        Logger logger(options);
+        struct ResumeWriter {
+            ~ResumeWriter() { stall_log_writes.store(false); }
+        } resume;
+        stalled_writer_seen.store(false);
+        stall_log_writes.store(true);
+        logger.event_json(JsonCategory::hub, "hub_ready");
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (!stalled_writer_seen.load() && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        require(stalled_writer_seen.load(), "JSON writer did not reach the blocked sink");
+
+        for (int i = 0; i < 2048; ++i) { logger.event_json(JsonCategory::adc, "adc_received"); }
+        logger.connection_json("peer_closed", ConnectionDetails{.id = 42});
+        logger.event_json(JsonCategory::admin, "hub_command_result", {{"outcome", "completed"}});
+        stall_log_writes.store(false);
+        logger.flush();
+    }
+    const auto data = f.contents("connections.jsonl");
+    require(data.find("\"event\":\"hub_ready\"") != std::string::npos, "JSON sink was disabled by text log level");
+    require(occurrences(data, "\"event\":\"adc_received\"") == 1792, "traffic consumed reserved JSON capacity");
+    require(data.find("\"event\":\"peer_closed\"") != std::string::npos, "JSON queue lost a close event under traffic load");
+    require(data.find("\"event\":\"hub_command_result\"") != std::string::npos, "JSON queue lost an administrative event under traffic load");
+    require(occurrences(data, "\"event\":\"records_dropped\"") == 1 && data.find("\"count\":256") != std::string::npos,
+            "JSON dropped-record count differs");
+}
+
 void private_file_and_security_records() {
     Fixture f;
     {
@@ -450,6 +485,7 @@ int main() {
         window_rollover_and_polish();
         concurrent_peer_budget();
         stalled_sink_does_not_block_producers_or_exhaust_the_log_queue();
+        json_queue_reserves_capacity_for_lifecycle_records();
         chat_budget_levels_and_localization();
         private_file_and_security_records();
         std::cout << "Logging levels, sanitization, connection events and rate budget OK\n";

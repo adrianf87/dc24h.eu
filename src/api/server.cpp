@@ -17,6 +17,7 @@
 #include <array>
 #include <atomic>
 #include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -28,6 +29,22 @@
 
 namespace dc24h::api {
 namespace {
+using logging::JsonCategory;
+
+unsigned http_status(std::string_view reply) noexcept {
+    constexpr std::string_view prefix = "HTTP/1.1 ";
+    if (!reply.starts_with(prefix) || reply.size() < prefix.size() + 3) { return 0; }
+    const auto code = reply.substr(prefix.size(), 3);
+    unsigned status{};
+    const auto [end, error] = std::from_chars(code.data(), code.data() + code.size(), status);
+    return error == std::errc{} && end == code.data() + code.size() ? status : 0;
+}
+
+std::string_view logged_method(std::string_view method) noexcept {
+    constexpr std::array<std::string_view, 7> methods{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"};
+    return std::ranges::find(methods, method) == methods.end() ? std::string_view("other") : method;
+}
+
 template <std::size_t N>
 constexpr std::size_t named_index(const std::array<std::string_view, N>& names, std::string_view key) noexcept {
     for (std::size_t i = 0; i < N; ++i) {
@@ -469,27 +486,34 @@ struct Server::Impl {
             throw std::runtime_error("Cannot listen on local API socket");
         }
     }
-    std::string dispatch(const Request& request, int peer_pid) {
+    std::string dispatch(const Request& request, int peer_pid, std::string_view& operation) {
         const bool head = request.method == "HEAD";
-        if (!authenticate(request.authorization, token)) { return response(401, "{\"error\":\"unauthorized\"}\n", head); }
+        if (!authenticate(request.authorization, token)) {
+            operation = "authentication";
+            return response(401, "{\"error\":\"unauthorized\"}\n", head);
+        }
         if (request.target == webadmin_host_path) {
+            operation = "webadmin_host";
             if (!accounts || options.webadmin_hub_pid < 2) { return response(404, "{\"error\":\"not_found\"}", head); }
             if (peer_pid != options.webadmin_hub_pid) { return response(403, "{\"error\":\"forbidden\"}", head); }
             return accounts(request);
         }
-        if (live_kick && request.target == "/api/v1/stage4/kick") { return live_kick(request); }
+        if (live_kick && request.target == "/api/v1/stage4/kick") { operation = "kick"; return live_kick(request); }
         if (hub_profile && (request.target == hub_name_path || request.target == stage4_hub_name_path ||
                             request.target == hub_profile_path || request.target == stage4_hub_profile_path ||
                             request.target == hub_share_limits_path || request.target == stage4_hub_share_limits_path ||
                             request.target == hub_user_limits_path || request.target == stage4_hub_user_limits_path)) {
+            operation = "hub_profile";
             return hub_profile(request);
         }
         if (hublist && (request.target == hublist_path || request.target == hublist_entry_path || request.target == hublist_limit_path ||
                         request.target == stage4_hublist_path || request.target == stage4_hublist_status_path ||
                         request.target == stage4_hublist_entry_path || request.target == stage4_hublist_limit_path)) {
+            operation = "hublist";
             return hublist(request);
         }
         if (tls_reload.apply && request.target == "/api/v1/tls/reload") {
+            operation = "tls_reload";
             if (!request.body.empty()) { return response(400, "{\"error\":\"bad_request\"}\n"); }
             if (request.method == "GET") {
                 if (!status().listeners_ready) { return response(503, "{\"error\":\"not_ready\"}\n"); }
@@ -514,21 +538,28 @@ struct Server::Impl {
             request.target == "/api/v1/management/configuration" ||
             request.target == "/api/v1/management/configuration/write" ||
             request.target == "/api/v1/management/configuration/restore" || hub_action)) {
+            operation = "administration";
+            if (hub_action) { operation = "hub_service"; }
+            else if (request.target.starts_with("/api/v1/accounts")) { operation = "accounts"; }
+            else if (request.target.starts_with("/api/v1/bans")) { operation = "bans"; }
+            else if (request.target.starts_with("/api/v1/management/configuration")) { operation = "configuration"; }
             return accounts(request);
         }
         if (request.method != "GET") { return response(405, "{\"error\":\"method_not_allowed\"}\n", head); }
-        if (request.target == "/api/v1/health") { return response(200, "{\"status\":\"ok\"}\n"); }
+        if (request.target == "/api/v1/health") { operation = "health"; return response(200, "{\"status\":\"ok\"}\n"); }
         // Do not overload the historical API-worker liveness check with a
         // readiness promise. This separate probe requires bound ADC/ADCS
         // listeners and an active Core, not an arbitrary API response.
         if (request.target == "/api/v1/ready") {
+            operation = "readiness";
             const auto snapshot = status();
             return snapshot.core_running && snapshot.listeners_ready
                 ? response(200, "{\"status\":\"ready\"}\n")
                 : response(503, "{\"error\":\"not_ready\"}\n");
         }
-        if (request.target == "/api/v1/status") { return response(200, status_json(status())); }
+        if (request.target == "/api/v1/status") { operation = "status"; return response(200, status_json(status())); }
         if (request.target == "/api/v1/users" && users) {
+            operation = "users";
             auto json=users_json(users());
             if(live_kick&&!moderation_instance.empty()){
                 json.resize(json.size()-2);
@@ -580,12 +611,25 @@ struct Server::Impl {
                 }
             } erase{parsed.request};
             if (parsed.state == ParseState::complete) {
-                peer.output = dispatch(parsed.request, peer.pid);
+                std::string_view operation = "unmatched";
+                peer.output = dispatch(parsed.request, peer.pid, operation);
+                if (logger.connection_json_enabled()) {
+                    logger.event_json(JsonCategory::api, "api_request", {
+                        {"operation", operation}, {"method", logged_method(parsed.request.method)},
+                        {"status", http_status(peer.output)},
+                    });
+                }
                 peer.output_ready = Clock::now();
                 OPENSSL_cleanse(peer.input.data(), peer.input.size()); peer.input.clear();
             }
-            if (parsed.state == ParseState::invalid) { peer.output = response(400, "{\"error\":\"bad_request\"}\n"); }
-            if (parsed.state == ParseState::too_large) { peer.output = response(431, "{\"error\":\"headers_too_large\"}\n"); }
+            if (parsed.state == ParseState::invalid) {
+                peer.output = response(400, "{\"error\":\"bad_request\"}\n");
+                logger.event_json(JsonCategory::api, "api_request", {{"operation", "invalid"}, {"status", 400}});
+            }
+            if (parsed.state == ParseState::too_large) {
+                peer.output = response(431, "{\"error\":\"headers_too_large\"}\n");
+                logger.event_json(JsonCategory::api, "api_request", {{"operation", "too_large"}, {"status", 431}});
+            }
         }
         if (!peer.output.empty() && (events & (POLLOUT | POLLHUP)) != 0) {
             const auto count = ::send(peer.fd.value, peer.output.data() + peer.sent, peer.output.size() - peer.sent, MSG_NOSIGNAL);
@@ -649,10 +693,12 @@ void Server::start() {
             catch (...) {
                 impl_->failed.store(true);
                 impl_->logger.error("Local API worker failed");
+                impl_->logger.event_json(JsonCategory::hub, "api_failed");
                 try { impl_->failure(); } catch (...) {}
             }
         });
         impl_->logger.info("Local API listening");
+        impl_->logger.event_json(JsonCategory::hub, "api_listening");
     } catch (...) { impl_->cleanup(); throw; }
 }
 bool Server::failed() const noexcept { return impl_->failed.load(); }

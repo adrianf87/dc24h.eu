@@ -170,14 +170,12 @@ Instalowany szablon HTTPS, ścieżki certyfikatów, dostęp lokalny i jawna akty
 
 Adres e-mail Ownera służy wyłącznie do odbioru kodów. Jeżeli pole nadawcy jest puste, instalator WWW używa loginu SMTP (musi być adresem e-mail). Dla loginu niebędącego adresem e-mail podaj osobny, autoryzowany adres nadawcy. Instalator wysyła wiadomość testową do nadawcy przed aktywacją nowej lub zmienionej konfiguracji; odrzucenie SMTP przerywa operację. Podczas aktualizacji zachowującej konta wybierz zachowanie SMTP albo zmianę i test konfiguracji, bez zmiany hasła i e-maila Ownera. Starsze wersje mogą nie obsługiwać tej opcji. Błędy wysyłki WebAdmina są raportowane w `journalctl -u dc24h.eu.service` jako bezpieczny status procesu (bez hasła i treści odpowiedzi SMTP).
 
-### Prywatna diagnostyka połączeń
+### Prywatny dziennik huba w JSONL
 
-Instalacje z katalogiem domowym huba zapisują zdarzenia TCP, ADC i ADCS w `<HUB_HOME>/logs/connections.jsonl` (np. `/var/lib/dc24h.eu/dc24h.eu/logs/connections.jsonl`). Każdy wiersz jest osobnym obiektem JSON. Katalog ma tryb 0700, plik 0600; dostęp tylko dla procesu huba i administratora. Dziennik jest niezależny od journald i nie zawiera haseł, PID/CID, surowych ramek ani treści czatu. Zawiera adres i port klienta, metadane połączenia, stan TLS, numery błędów, kod odrzucenia ADC, czas i liczniki danych aplikacji. Nick i wersja klienta są danymi deklarowanymi; ranga jest zapisywana po zalogowaniu. Rekord `records_dropped` informuje o przepełnieniu ograniczonej kolejki. Rotacja przy 16 MiB zachowuje jeden plik `connections.jsonl.1`. Dane są diagnostyczne (best effort), nie są audytem bezstratnym; administrator powinien chronić i usuwać je zgodnie z polityką retencji.
+Instalator zapisuje diagnostykę TCP, TLS, ADC i aktywności huba do `<HUB_HOME>/logs/connections.jsonl` (np. `/var/lib/dc24h.eu/dc24h.eu/logs/connections.jsonl`). Każdy wiersz to osobny obiekt JSON. Katalog ma tryb `0700`, a plik `0600`. Zapis działa niezależnie od poziomu zwykłego logu. [Pola, zdarzenia i limity dziennika](LOGGING.md#prywatny-dziennik-huba-jsonl)
 
 ```sh
-sudo tail -f /var/lib/dc24h.eu/dc24h.eu/logs/connections.jsonl
+sudo tail -F /var/lib/dc24h.eu/dc24h.eu/logs/connections.jsonl
 ```
 
 Aby aktywować zapis w istniejącej instalacji, wykonaj standardową aktualizację instalatorem, który przygotuje katalog i uprawnienia `ReadWritePaths` usługi systemd. W uruchomieniach ręcznych można wskazać prywatny plik przez zmienną `DC24H_CONNECTION_LOG`.
-
-Pola `transport_received_bytes`, `transport_sent_bytes` i `tls_handshake_calls` odróżniają połączenie bez ClientHello od nieukończonej negocjacji TLS; `adc_state` wskazuje fazę protokołu. Liczniki transportu ADCS są mierzone przez OpenSSL i obejmują rekordy TLS, a `received_bytes`/`sent_bytes` oznaczają dane aplikacji. Błąd otwarcia lub zapisu dziennika jest zgłaszany w zwykłym logu bez zatrzymywania huba.

@@ -19,6 +19,8 @@ struct Statistics {
 };
 enum class Kind { query, result };
 enum class Outcome { routed, rejected, rate_limited, ignored, recipient_limited, error };
+inline constexpr std::array<std::string_view,6> outcome_names{
+    "routed", "rejected", "rate_limited", "ignored", "recipient_limited", "error"};
 inline void add_saturating(std::uint64_t& value,std::uint64_t delta=1) noexcept {
     const auto room=std::numeric_limits<std::uint64_t>::max()-value;
     value+=delta>room?room:delta;
@@ -49,6 +51,8 @@ public:
     Attempt(const Attempt&)=delete;
     Attempt& operator=(const Attempt&)=delete;
     void outcome(Outcome value) noexcept {outcome_=value;}
+    [[nodiscard]] Outcome outcome() const noexcept { return outcome_; }
+    [[nodiscard]] const auto& deliveries() const noexcept { return delivery_; }
     void delivery(std::uint64_t queued,std::uint64_t unavailable,std::uint64_t refused,std::uint64_t canceled=0) noexcept {
         delivery_={queued,unavailable,refused,canceled};
     }
