@@ -76,7 +76,7 @@ UTF-8, opcjonalny BOM, LF lub CRLF. Faktyczny odczyt ograniczono do 65536 bajtó
 | `network` | `max_connections` | 1024 | Wspólny limit 1..65535 |
 | `users` | `max_sessions` | 65535 | Limit sesji 1..65535; obowiązuje też max_connections |
 | `users` | `max_users` | 65535 | Limit zarejestrowanych użytkowników 1..65535; obowiązują też limity sesji/połączeń |
-| `network` | `idle_timeout` | 600 | 1..86400 sekund od odebrania danych. `0` wyłącza rozłączanie zalogowanych klientów po bezczynności. |
+| `network` | `idle_timeout` | 600 | 1..86400 sekund od ostatniego odczytu, a po zalogowaniu od ostatniego odczytu lub zapisu. `0` wyłącza rozłączanie zalogowanych klientów po bezczynności. |
 | `tls` | `certificate` | Brak | Pełny łańcuch PEM |
 | `tls` | `private_key` | Brak | Zgodny nieszyfrowany klucz PEM |
 | `logging` | `level` | `info` | `info`, `warning`, `error`, `off` |
@@ -126,7 +126,7 @@ Domyślne wartości obowiązują także bez sekcji security. Każda jest dodatni
 
 Porty współdzielą stan przyjęć IP. Limit ramek dla połączenia obejmuje keepalive i błędy dekodera. Próg błędów dotyczy całego życia połączenia. Termin częściowej ramki jest bezwzględny i liczony od nowa dla kolejnej ramki po LF.
 
-Każdy udany odczyt danych wejściowych, w tym keepalive ADC, odświeża licznik bezczynności. Przy `idle_timeout = 0` bezczynne zalogowane sesje mogą bezterminowo zajmować miejsca połączeń i sesji. Przed zalogowaniem obowiązuje limit 120 sekund bezczynności oraz bezwzględne terminy TLS i logowania. Nadal działają terminy niedokończonej ramki, wysyłania i zamykania. Opcja Linuksa `TCP_USER_TIMEOUT` ma niezależną wartość 120 sekund. [Bezpieczeństwo sieci](NETWORK_SECURITY.md) · [Procedura lokalna](CONFIGURATION_EDITOR.md)
+Udany odczyt, w tym keepalive ADC, odświeża licznik bezczynności. Po zalogowaniu odświeża go również udany zapis danych. Przy `idle_timeout = 0` zalogowane sesje mogą bezterminowo zajmować miejsca, a połączenia przed zalogowaniem korzystają z domyślnego limitu 600 sekund. Terminy negocjacji TLS, logowania, niedokończonej ramki, wysyłania i zamykania obowiązują niezależnie. Opcja Linuksa `TCP_USER_TIMEOUT` ma wartość 120 sekund. [Bezpieczeństwo sieci](NETWORK_SECURITY.md) · [Procedura lokalna](CONFIGURATION_EDITOR.md)
 
 ## Database — alpha-0.1.8
 

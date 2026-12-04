@@ -17,7 +17,7 @@ Wywołanie ustawia:
 - `SO_RCVBUF` i `SO_SNDBUF` na `socket_buffer_bytes` (65536). Linux zgłasza wartość od żądania do dwukrotności żądania, bo dolicza narzut księgowania. Test jednostkowy przyjmuje ten domknięty zakres.
 - `TCP_USER_TIMEOUT` na stałe `120000` milisekund. Termin jądra działa niezależnie od skonfigurowanego limitu bezczynności.
 
-`TCP_USER_TIMEOUT` ogranicza czas oczekiwania przy zatrzymanej transmisji TCP. Po włączeniu limitu bezczynności hub rozłącza klientów, od których przez zadany czas nie otrzymał danych. Po wyłączeniu limitu zalogowany klient może bezterminowo zajmować miejsce połączenia i sesji przy braku danych oczekujących na wysłanie lub potwierdzenie. [Ustawienia limitu bezczynności](CONFIGURATION.md)
+`TCP_USER_TIMEOUT` ogranicza czas oczekiwania przy zatrzymanej transmisji TCP. Licznik bezczynności uwzględnia odczyty przed zalogowaniem oraz odczyty i zapisy po zalogowaniu. Po wyłączeniu limitu zalogowany klient może bezterminowo zajmować miejsce połączenia i sesji przy braku danych oczekujących na wysłanie lub potwierdzenie. [Ustawienia limitu bezczynności](CONFIGURATION.md)
 
 Zły deskryptor, timeout poza 1–86400000 ms albo nieudane `setsockopt` zwraca fałsz. Wcześniejsza opcja w tym samym wywołaniu może już być ustawiona. Wywołujący wtedy zwalnia przyjęcie klienta, liczy jedno zwykłe odrzucenie, zapisuje ograniczone ostrzeżenie `TCP socket protection failed; peer rejected` i zamyka gniazdo. Ostrzeżenie korzysta z istniejącego budżetu pięciu sekund. Reaktor pracuje dalej. Identyfikator sesji zwalnia uchwyt pętli accept. Nie dodano nowej przyczyny zamknięcia.
 

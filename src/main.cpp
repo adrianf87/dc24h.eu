@@ -187,13 +187,22 @@ int main(int argc, char* argv[]) {
     const auto serve_hub = [&](dc24h::configuration::Settings& current, const dc24h::core::TerminationSignals& signals,
                                std::optional<HubRestart>& restart, const std::optional<RestartAudit>& starting, bool& startup_reached) {
         auto settings = current;
+        if (const auto* path = std::getenv("DC24H_CONNECTION_LOG")) {
+            settings.logging.connection_json_path = path;
+        }
         dc24h::logging::Logger logger(settings.logging);
+        using dc24h::logging::JsonCategory;
         try {
             logger.info(std::string("Starting dc24h.eu ") + std::string(dc24h::release_name) +
                         " (" + std::string(dc24h::version) + ")");
             const auto hub_profile = std::make_shared<dc24h::configuration::HubProfile>(settings);
             const auto session_capacity = settings.network.users.bounded_by(settings.network.max_connections).max_sessions;
             const auto user_capacity = std::min(session_capacity, hub_profile->get()->user_capacity->global.value());
+            logger.event_json(JsonCategory::hub, "hub_starting", {
+                {"version", dc24h::version}, {"adc_listeners", settings.network.listeners.size()},
+                {"adcs_listeners", settings.network.tls_listeners.size()}, {"max_connections", settings.network.max_connections},
+                {"max_sessions", session_capacity}, {"max_users", user_capacity},
+            });
             logger.info("Startup settings: adc_listeners=" + std::to_string(settings.network.listeners.size()) +
                     " adcs_listeners=" + std::to_string(settings.network.tls_listeners.size()) +
                     " max_connections=" + std::to_string(settings.network.max_connections) +
@@ -221,6 +230,7 @@ int main(int argc, char* argv[]) {
                 database = std::make_unique<dc24h::database::Connection>(settings.database);
                 database->ping();
                 logger.info("Database connected");
+                logger.event_json(JsonCategory::hub, "database_connected");
                 settings.network.bans=dc24h::bans::Repository(*database).load(dc24h::bans::Directory::now());
                 logger.info("Ban policy loaded");
             }
@@ -229,6 +239,7 @@ int main(int argc, char* argv[]) {
                 settings.network.authentication = dc24h::accounts::AdcAuthenticationDirectory::load(*database,key,
                     settings.authentication.max_accounts,settings.authentication.require_tls);
                 logger.info("ADC account authentication enabled");
+                logger.event_json(JsonCategory::hub, "account_authentication_enabled");
             }
             // Capture owning startup policy before Options moves its strings.
             const auto public_settings = dc24h::configuration::public_settings(settings);
@@ -258,7 +269,7 @@ int main(int argc, char* argv[]) {
                 registrar = std::make_unique<dc24h::hublist::Registrar>([hublist] { return hublist->get(); },
                     [hub_profile] { return hub_profile->get(); },
                     [&](const auto& registration) { return network.hublist_statistics(registration); },
-                    [&] { return network.listeners_ready(); });
+                    [&] { return network.listeners_ready(); }, &logger);
             }
             if (!tls_reload.hostname.empty()) { tls_reload.apply = [&network] { return network.reload_tls(); }; }
             dc24h::core::Server server(logger, &network);
@@ -360,10 +371,18 @@ int main(int argc, char* argv[]) {
                             if(stop.stop_requested()){break;}
                             if(!previous||*next!=*previous){network.publish_bans(next);previous=std::move(next);}
                             network.note_ban_refresh(true);
-                            if(degraded){logger.info("Ban policy refresh recovered");degraded=false;}
+                            if (degraded) {
+                                logger.info("Ban policy refresh recovered");
+                                logger.event_json(JsonCategory::hub, "ban_refresh_recovered");
+                                degraded = false;
+                            }
                         }catch(...){
                             network.note_ban_refresh(false);
-                            if(!degraded){logger.warning("Ban policy refresh unavailable; retaining last complete policy");degraded=true;}
+                            if (!degraded) {
+                                logger.warning("Ban policy refresh unavailable; retaining last complete policy");
+                                logger.event_json(JsonCategory::hub, "ban_refresh_unavailable");
+                                degraded = true;
+                            }
                         }
                         for(unsigned i=0;i<20&&!stop.stop_requested();++i){std::this_thread::sleep_for(std::chrono::milliseconds(100));}
                     }
@@ -543,6 +562,7 @@ int main(int argc, char* argv[]) {
                         terminating.store(true);
                         logger.info(*signal == SIGINT ? "Received SIGINT; requesting stop"
                                                      : "Received SIGTERM; requesting stop");
+                        logger.event_json(JsonCategory::hub, "shutdown_requested", {{"signal", *signal == SIGINT ? "SIGINT" : "SIGTERM"}});
                         server.request_stop();
                     }
                 } catch (const std::exception& error) {
@@ -563,15 +583,20 @@ int main(int argc, char* argv[]) {
             signal_thread.join();
             api.reset(); // Stop/join callbacks before Core, Network and database destruction.
             if (restart) {
-                if (network.restart_requested() && !terminating.load() && !signal_error.load()) { logger.info("Restarting hub"); }
+                if (network.restart_requested() && !terminating.load() && !signal_error.load()) {
+                    logger.info("Restarting hub");
+                    logger.event_json(JsonCategory::hub, "hub_restarting", {{"audit_id", restart->audit.event}});
+                }
                 else {
                     finish_restart(restart->audit, false, &logger);
                     restart.reset();
                 }
             }
+            logger.event_json(JsonCategory::hub, "hub_stopped", {{"outcome", signal_error.load() ? "failed" : "completed"}});
             return signal_error.load() ? EXIT_FAILURE : EXIT_SUCCESS;
         } catch (const std::exception& error) {
             logger.error(error.what());
+            logger.event_json(JsonCategory::hub, "hub_failed");
             if (restart) {
                 finish_restart(restart->audit, false, &logger);
                 restart.reset();

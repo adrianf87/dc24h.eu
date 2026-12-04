@@ -7,6 +7,7 @@
 #include "dc24h/adc/presence_flood.hpp"
 #include "dc24h/adc/connection_errors.hpp"
 #include "dc24h/adc/msg.hpp"
+#include "dc24h/logging/logger.hpp"
 #include "dc24h/security/moderation.hpp"
 #include "dc24h/text/public_text.hpp"
 
@@ -26,6 +27,13 @@
 #include <utility>
 
 namespace dc24h::adc {
+struct LoginHub::ReceiveAttempts {
+    chat::Attempt chat;
+    search::Attempt search;
+    transfers::Attempt transfer;
+    std::string_view outcome{};
+};
+
 struct LoginHub::Peer {
     struct Frame {
         struct Owned { Message message; std::string wire; };
@@ -67,6 +75,7 @@ struct LoginHub::Peer {
     std::size_t queued{0};
     bool quit_queued{false};
     bool hub_info_sent{};
+    unsigned rejection_status{};
     std::optional<chat::FloodGuard> anti_flood;
     search::SearchGuard search_guard;
     search::Permissions search_permissions;
@@ -102,6 +111,32 @@ private:
 
 namespace {
 using admin::HubCommand;
+using logging::JsonCategory;
+
+struct FrameReport {
+    std::string_view outcome{};
+    std::uint64_t queued{}, unavailable{}, refused{}, canceled{}, queue_errors{};
+};
+
+void log_frame(logging::Logger& logger, std::string_view event, std::uint64_t id, users::Transport transport,
+               const Message& message, std::size_t bytes, const FrameReport& report = {},
+               std::string_view hub_command = {}) noexcept {
+    const char type = static_cast<char>(message.type);
+    const auto source = message.type != MessageType::udp && message.source
+        ? std::string_view(*message.source) : std::string_view{};
+    const auto status = message.kind == Command::sta && !message.parameters.empty() &&
+        StatusCode::parse(message.parameters.front()) ? std::string_view(message.parameters.front()) : std::string_view{};
+    logger.event_json(JsonCategory::adc, event, {
+        {"connection_id", id}, {"transport", transport == users::Transport::adcs ? "ADCS" : "ADC"},
+        {"command", message.kind == Command::unknown ? std::string_view("unknown") : std::string_view(message.command)},
+        {"message_type", std::string_view(&type, 1)}, {"frame_bytes", bytes},
+        {"source_sid", source}, {"target_sid", message.target ? std::string_view(*message.target) : std::string_view{}},
+        {"adc_status_code", status}, {"hub_command", hub_command}, {"outcome", report.outcome},
+        {"queued", report.queued}, {"unavailable", report.unavailable}, {"refused", report.refused},
+        {"canceled", report.canceled}, {"queue_errors", report.queue_errors},
+    });
+}
+
 struct HubCommandInfo {
     HubCommand command;
     std::string_view name, usage, summary;
@@ -122,6 +157,11 @@ constexpr HubCommandInfo hub_commands[]{
     {HubCommand::tempban, "+tempban", "+tempban <nick|account:id|cid:CID|ip:address> <seconds> [reason]", "Create a temporary ban."},
     {HubCommand::unban, "+unban", "+unban <ban-id>", "Revoke a ban by its record ID."},
 };
+
+std::string_view hub_command_name(HubCommand command) noexcept {
+    const auto found = std::ranges::find(hub_commands, command, &HubCommandInfo::command);
+    return found == std::end(hub_commands) ? std::string_view{} : found->name;
+}
 
 std::string_view take_word(std::string_view& text) noexcept {
     const auto space=text.find(' ');
@@ -393,7 +433,8 @@ std::string_view status_description(std::string_view code) noexcept {
 }
 } // namespace
 
-LoginHub::LoginHub(LoginLimits limits) : limits_(limits), authentication_limiter_(limits.authentication_limits),
+LoginHub::LoginHub(LoginLimits limits, logging::Logger* logger)
+    : limits_(limits), logger_(logger), authentication_limiter_(limits.authentication_limits),
     pool_(std::make_shared<SidPool>(limits.command_bot ? CommandBot::sid_value - 1 : max_sid_value)),
     bot_(limits.command_bot ? std::make_unique<CommandBot>(limits.hub_profile) : nullptr),
     sessions_(limits.users.bounded_by(limits.connections)), kick_core_(sessions_,limits.roles), mute_core_(sessions_,limits.roles), search_(sessions_,limits.search.tokens), search_router_(search_), result_router_(search_), transfers_(sessions_,limits.transfers,this), connection_router_(transfers_), status_router_(sessions_), chat_(sessions_), message_router_(chat_,limits.chat), hub_messages_(sessions_),
@@ -570,6 +611,9 @@ void LoginHub::reject(Peer& peer, std::string_view status, std::optional<std::st
                       std::string_view description, users::CloseCause cause, users::TimePoint now, std::optional<std::int64_t> reconnect_after) {
     peer.authentication.cancel();
     if (peer.lifecycle.closing() || peer.lifecycle.immediate()) { return; }
+    if (status.size() == 3 && std::ranges::all_of(status, [](char c) { return c >= '0' && c <= '9'; })) {
+        peer.rejection_status = static_cast<unsigned>((status[0]-'0')*100 + (status[1]-'0')*10 + status[2]-'0');
+    }
     check_model(sessions_.begin_close(peer.lifecycle.id(),cause,now));
     // Keep a possibly partially sent/TLS-pinned front, cancel all later ordinary
     // frames. Never mutate the immutable front pointer or its remaining length.
@@ -623,33 +667,58 @@ void LoginHub::relay(Id except, const Message& message) {
     }
 }
 
-void LoginHub::receive(Id id, const Message& message, chat::FloodClock::time_point chat_now) {
+void LoginHub::receive(Id id, const Message& message, chat::FloodClock::time_point chat_now, std::size_t frame_bytes) {
     const auto found = peers_.find(id);
-    const bool connection_request = message.kind == Command::ctm || message.kind == Command::rcm;
     const bool eligible = found != peers_.end() && !found->second->lifecycle.closing() && !found->second->lifecycle.immediate();
-    transfers::Attempt transfer_attempt(connection_request && eligible ? &transfer_statistics_ : nullptr,
-        message.kind == Command::ctm ? transfers::Operation::ctm : transfers::Operation::rcm);
-    if (message.kind != Command::sta && message.kind != Command::ctm && message.kind != Command::rcm) {
-        receive_impl(id, message, chat_now, transfer_attempt); return;
-    }
-    try { receive_impl(id, message, chat_now, transfer_attempt); }
+    const auto* command = eligible ? find_hub_command(message) : nullptr;
+    const auto hub_command = command ? std::optional(command->command) : std::nullopt;
+    const bool chat_message = !command && message.kind == Command::msg &&
+        (message.type == MessageType::broadcast || message.type == MessageType::direct || message.type == MessageType::echo);
+    const bool search_message = message.kind == Command::sch || message.kind == Command::res;
+    const bool connection_request = message.kind == Command::ctm || message.kind == Command::rcm;
+    ReceiveAttempts attempts{
+        chat::Attempt(eligible && chat_message ? &chat_statistics_ : nullptr),
+        search::Attempt(eligible && search_message ? &search_statistics_ : nullptr,
+            message.kind == Command::res ? search::Kind::result : search::Kind::query),
+        transfers::Attempt(eligible && connection_request ? &transfer_statistics_ : nullptr,
+            message.kind == Command::ctm ? transfers::Operation::ctm : transfers::Operation::rcm),
+    };
+    try { receive_impl(id, message, chat_now, hub_command, attempts); }
     catch (const std::bad_alloc&) {
+        if (message.kind != Command::sta && !connection_request) { throw; }
         // Include validation and terminal diagnostics in source fault isolation.
-        transfer_attempt.outcome(transfers::Outcome::error);
+        attempts.transfer.outcome(transfers::Outcome::error);
+        attempts.outcome = "error";
         if (found != peers_.end()) {
             check_model(sessions_.force_close(found->second->lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
         }
     }
+
+    if (!logger_ || !logger_->connection_json_enabled() || found == peers_.end()) { return; }
+    const auto& session = found->second->lifecycle;
+    FrameReport report{attempts.outcome};
+    if (!eligible) {
+        report.outcome = "closing";
+    } else if (chat_message) {
+        const auto& [queued, unavailable, refused] = attempts.chat.deliveries();
+        report = {chat::event_names[static_cast<std::size_t>(attempts.chat.event())], queued, unavailable, refused};
+    } else if (search_message) {
+        const auto& [queued, unavailable, refused, canceled] = attempts.search.deliveries();
+        report = {search::outcome_names[static_cast<std::size_t>(attempts.search.outcome())], queued, unavailable, refused, canceled};
+    } else if (connection_request) {
+        const auto& [queued, refused, canceled, errors] = attempts.transfer.deliveries();
+        report = {transfers::outcome_names[static_cast<std::size_t>(attempts.transfer.outcome())], queued, 0, refused, canceled, errors};
+    } else if (report.outcome.empty() && (session.closing() || session.immediate())) {
+        report.outcome = "closing";
+    }
+    log_frame(*logger_, "adc_received", id, session.transport(), message, frame_bytes, report,
+              command ? command->name : std::string_view{});
 }
-void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::time_point chat_now, transfers::Attempt& transfer_attempt) {
+void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::time_point chat_now,
+                            std::optional<HubCommand> command, ReceiveAttempts& attempts) {
     auto& peer = *peers_.at(id);
     if (peer.lifecycle.closing() || peer.lifecycle.immediate()) { return; }
-    search::Attempt search_attempt(message.kind==Command::sch || message.kind==Command::res ? &search_statistics_ : nullptr,
-        message.kind==Command::res ? search::Kind::result : search::Kind::query);
-    const auto* command = find_hub_command(message);
-    chat::Attempt attempt(!command && message.kind == Command::msg &&
-        (message.type == MessageType::broadcast || message.type == MessageType::direct || message.type == MessageType::echo)
-        ? &chat_statistics_ : nullptr);
+    auto& [attempt, search_attempt, transfer_attempt, outcome] = attempts;
     if (peer.lifecycle.phase() == users::Phase::accepted) {
         throw std::logic_error("Application input before transport readiness");
     }
@@ -679,6 +748,7 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
         // Denial does not apply, relay or disconnect. STA stays outside this block.
         const auto decision = peer.presence.admit(chat_now);
         if (!decision.allowed) {
+            outcome = "rate_limited";
             if (decision.notify) {
                 try { (void)enqueue(peer, make_status(*StatusCode::parse("100"), "Presence update rate limit exceeded", offending)); }
                 catch (const std::bad_alloc&) {
@@ -704,7 +774,18 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
             return;
         }
-        if (const auto& delta = std::get<AppliedInfUpdate>(*update).message) { relay(0,*delta); }
+        if (const auto& delta = std::get<AppliedInfUpdate>(*update).message) {
+            outcome = "user_updated";
+            if (logger_ && logger_->connection_json_enabled()) {
+                const auto user = connection_diagnostic(id);
+                logger_->event_json(JsonCategory::adc, "user_updated", {
+                    {"connection_id", id}, {"sid", user.sid}, {"nickname", user.nickname},
+                    {"client", user.client}, {"client_version", user.client_version},
+                    {"changed_fields", delta->parameters.size()},
+                });
+            }
+            relay(0, *delta);
+        } else { outcome = "unchanged"; }
         return;
     }
     ClientSessionResult observation;
@@ -726,6 +807,7 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
     if (const auto error = observation) {
         const auto* state_error = std::get_if<StateError>(&*error);
         if (before == ConnectionState::normal && state_error && *state_error == StateError::unsupported_command) {
+            outcome = "unsupported";
             (void)enqueue(peer, make_status(*StatusCode::parse("125"), "Command not implemented", offending));
             return;
         }
@@ -806,11 +888,12 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             // Denied traffic never constructs a fanout plan or private echo.
             const auto decision = peer.anti_flood->admit(message.parameters[0].size(), chat_now);
             if (!decision.allowed) {
+                outcome = "rate_limited";
                 attempt.outcome(chat::Event::flood_limited);
                 if (decision.notify) {
                     try {
                         constexpr std::string_view reason = "Chat message rate limit exceeded";
-                        if (command && command->name.starts_with('!')) { (void)reply_to_command(peer, reason); }
+                        if (command && hub_command_name(*command).starts_with('!')) { (void)reply_to_command(peer, reason); }
                         else { (void)enqueue(peer, make_status(*StatusCode::parse("100"), reason, offending)); }
                     }
                     catch (const std::bad_alloc&) {
@@ -820,7 +903,7 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
                 return;
             }
         }
-        if (command) { route_hub_command(id, message, command->command, chat_now); return; }
+        if (command) { outcome = "hub_command"; route_hub_command(id, message, *command, chat_now); return; }
         route_chat(id,message,attempt);
     } else if (message.kind == Command::sch) {
         receive_search(id, message, chat_now, search_attempt);
@@ -832,6 +915,7 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
         if (message.type != MessageType::hub) { route_status(id, message); }
     } else if (before == ConnectionState::normal && message.kind != Command::sup) {
         // Transfer handlers remain separate.
+        outcome = "unsupported";
         (void)enqueue(peer, make_status(*StatusCode::parse("125"), "Command not implemented", offending));
     }
 }
@@ -1174,12 +1258,30 @@ void LoginHub::receive_search(Id id, const Message& message, users::TimePoint no
 
 namespace {
 void kick_increment(std::uint64_t& value) noexcept { if(value!=std::numeric_limits<std::uint64_t>::max()){++value;} }
+constexpr std::array<std::string_view, 6> kick_outcomes{
+    "applied", "forbidden", "unavailable", "invalid_time", "invalid_reason", "resources"};
+constexpr std::array<std::string_view, 6> mute_outcomes{
+    "applied", "forbidden", "unavailable", "invalid_time", "invalid_scope", "resources"};
 }
 admin::KickError LoginHub::kick(Id actor,Id target,std::string_view reason,users::TimePoint now) {
-    return kick_impl(actor,{},target,reason,now);
+    const auto result = kick_impl(actor, {}, target, reason, now);
+    if (logger_) {
+        logger_->event_json(JsonCategory::admin, "kick", {
+            {"actor_connection_id", actor}, {"target_connection_id", target},
+            {"outcome", kick_outcomes[static_cast<std::size_t>(result)]},
+        });
+    }
+    return result;
 }
 admin::KickError LoginHub::kick_verified(admin::VerifiedKickActor actor,Id target,std::string_view reason,users::TimePoint now) {
-    return kick_impl({},actor,target,reason,now);
+    const auto result = kick_impl({}, actor, target, reason, now);
+    if (logger_) {
+        logger_->event_json(JsonCategory::admin, "kick", {
+            {"actor_account_id", actor.account.value()}, {"target_connection_id", target},
+            {"outcome", kick_outcomes[static_cast<std::size_t>(result)]},
+        });
+    }
+    return result;
 }
 admin::KickError LoginHub::kick_impl(std::optional<Id> actor,std::optional<admin::VerifiedKickActor> verified,
                                     Id target,std::string_view reason,users::TimePoint now) {
@@ -1259,6 +1361,15 @@ void LoginHub::poll_moderation() {
                         (void)enqueue(peer,make_status(*StatusCode::parse(success?"000":"100"),description,"BMSG"));
                     }
                 }catch(const std::bad_alloc&){(void)sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now());}
+            }
+            if (logger_) {
+                constexpr std::array<std::string_view, 4> action_names{"ban", "unban", "kick", "banlist"};
+                const auto outcome = state == LiveState::failed ? "unconfirmed" : (job->succeeded ? "completed" : "refused");
+                logger_->event_json(JsonCategory::admin, "moderation_result", {
+                    {"action", action_names[static_cast<std::size_t>(job->action)]}, {"outcome", outcome},
+                    {"actor_connection_id", job->actor_session}, {"actor_account_id", job->actor_account},
+                    {"record_id", job->record_id},
+                });
             }
             limits_.moderation->release(job);
         }
@@ -1363,6 +1474,16 @@ std::optional<users::ChatMute> LoginHub::chat_mute(Id id) const noexcept {
     return model&&model->ready()?std::optional<users::ChatMute>{model->chat_mute()}:std::nullopt;
 }
 admin::MuteError LoginHub::mute(Id actor,Id target,admin::MuteScope scope,bool enabled,users::TimePoint now) {
+    const auto result = mute_impl(actor, target, scope, enabled, now);
+    if (logger_) {
+        logger_->event_json(JsonCategory::admin, enabled ? "mute" : "unmute", {
+            {"actor_connection_id", actor}, {"target_connection_id", target}, {"scope", admin::mute_scope_key(scope)},
+            {"outcome", mute_outcomes[static_cast<std::size_t>(result)]},
+        });
+    }
+    return result;
+}
+admin::MuteError LoginHub::mute_impl(Id actor, Id target, admin::MuteScope scope, bool enabled, users::TimePoint now) {
     using admin::MuteError;auto& stats=mute_statistics_.values;kick_increment(stats[0]);
     const auto source=users::SessionId::from_value(actor),destination=users::SessionId::from_value(target);
     const auto refused=[&](MuteError error){kick_increment(stats[3]);return error;};
@@ -1495,6 +1616,12 @@ std::optional<users::SessionId> LoginHub::poll_hub_commands() {
     if (!limits_.hub_commands) { return {}; }
     const auto job = limits_.hub_commands->take_reply();
     if (!job) { return {}; }
+    if (logger_) {
+        logger_->event_json(JsonCategory::admin, "hub_command_result", {
+            {"actor_connection_id", job->actor.session_id.value()}, {"actor_account_id", job->actor.account_id.value()},
+            {"command", hub_command_name(job->command)}, {"outcome", job->error.empty() ? "completed" : "failed"},
+        });
+    }
     if (authenticated_session(job->actor.session_id.value()) == job->actor) {
         const auto reply = job->error.empty() ? std::string_view(job->reply) : job->error;
         try { (void)reply_to_command(*peers_.at(job->actor.session_id.value()), reply); }
@@ -1623,6 +1750,9 @@ bool LoginHub::consume(Id id, std::size_t bytes) {
     peer.offset = 0;
     peer.queued -= frame.wire().size();
     queued_ -= frame.wire().size();
+    if (logger_ && logger_->connection_json_enabled()) {
+        log_frame(*logger_, "adc_sent", id, peer.lifecycle.transport(), frame.message(), frame.wire().size());
+    }
     if (peer.lifecycle.closing()) { return false; }
     ClientSessionResult observed;
     try { observed = peer.session.observe(Direction::to_client, frame.message()); }
@@ -1720,6 +1850,19 @@ const users::Session& LoginHub::session_model(Id id) const {
 std::optional<users::Snapshot> LoginHub::snapshot(Id id) const {
     const auto key=users::SessionId::from_value(id);
     return key ? sessions_.snapshot(*key) : std::nullopt;
+}
+LoginHub::ConnectionDiagnostic LoginHub::connection_diagnostic(Id id) const noexcept {
+    const auto found = peers_.find(id);
+    if (found == peers_.end()) { return {}; }
+    const auto& peer = *found->second;
+    ConnectionDiagnostic result{peer.session.sid(), {}, {}, {}, {}, peer.rejection_status};
+    if (const auto& info = peer.session.info()) {
+        result.nickname = info->field("NI").value_or("");
+        result.client = info->field("AP").value_or("");
+        result.client_version = info->field("VE").value_or("");
+        if (peer.lifecycle.was_ready()) { result.role = accounts::role_key(info->authenticated_role()); }
+    }
+    return result;
 }
 ConnectionState LoginHub::state(Id id) const { return peers_.at(id)->session.state(); }
 } // namespace dc24h::adc

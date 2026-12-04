@@ -41,7 +41,7 @@ Wpisy INFO dla klientów wymagają `connections=on` lub `--log-connections on` o
 2026-11-09T00:00:00Z [INFO] Połączenie id=2 transport=ADCS event=tls_ready
 ```
 
-Enum `ConnectionEvent` dopuszcza accepted, peer_closed, tls_ready, tls_handshake_failed, tls_closed, tls_read_error, tcp_read_error, socket_error, idle_timeout, handshake_timeout, shutdown, security_quota i partial_frame_timeout. API przyjmuje enum, liczbowe ID i flagę TLS, bez dowolnego tekstu zdarzenia. ID jest tymczasowe i lokalne dla procesu, nie oznacza uwierzytelnionego konta. Negocjacja TLS nie oznacza logowania ADC. Odebrany close_notify ma inne zdarzenie niż błąd odczytu; wysyłanie close_notify serwera pozostaje planem.
+Enum `ConnectionEvent` dopuszcza accepted, peer_closed, tls_ready, tls_handshake_failed, tls_closed, tls_read_error, tcp_read_error, socket_error, idle_timeout, handshake_timeout, shutdown, security_quota i partial_frame_timeout. API przyjmuje enum, liczbowe ID i flagę TLS, bez dowolnego tekstu zdarzenia. ID jest tymczasowe i lokalne dla procesu, nie oznacza uwierzytelnionego konta. Negocjacja TLS nie oznacza logowania ADC. Zdarzenie `tls_closed` oznacza odebranie powiadomienia o zamknięciu TLS od klienta.
 
 Rekordy nie otrzymują adresów/portów klientów, nicków, CID/PID, hashy PAS ani treści ramek. Gotowość nasłuchu nadal podaje jawny lokalny adres bind. Podsumowanie startu zawiera liczby nasłuchów, limity, timeout i stan logowania połączeń, bez ścieżek INI/logu/klucza. Wywołujący ogólne info/warning/error także musi pomijać sekrety: oczyszczanie nie usuwa dowolnych poufnych tekstów.
 
@@ -65,3 +65,17 @@ Limity przyjęć, ramek i termin częściowej ramki mają własne kategorie ostr
 ## alpha-0.2.8
 
 `login_ready`, `login_rejected`, `login_timeout`, `output_timeout`, `output_limit`, `write_error`: nowe stałe opcjonalne zdarzenia INFO, bez nicków, adresów i treści. Ostrzeżenia login/output timeout mają tłumaczenia US/PL i osobne budżety pięciosekundowe. Opisy statusów sieciowych pozostają angielskie. Zobacz [ADC_LOGIN.md](ADC_LOGIN.md).
+
+## Prywatny dziennik huba (JSONL)
+
+Instalator ustawia `DC24H_CONNECTION_LOG` na `<HUB_HOME>/logs/connections.jsonl`. Przy ręcznym uruchomieniu ustaw tę zmienną na ścieżkę pliku w katalogu dostępnym tylko właścicielowi. Plik ma tryb `0600`. Zapis JSONL działa niezależnie od `--log-level` i `--log-connections`.
+
+Każdy rekord ma czas UTC z dokładnością do milisekund w polu `timestamp`, nazwę `event` i `category`. Grupuj wpisy po `pid`, `run_id` i `connection_id`. Pole `pid` oznacza identyfikator procesu systemowego, a `run_id` rozróżnia uruchomienia huba wewnątrz tego procesu.
+
+- `connection` rejestruje przyjęcie, odrzucenie i zamknięcie połączenia, negocjację TLS, logowanie i błędy. Zawiera adres i port, SID, deklarowany nick i klienta, rolę po zalogowaniu, kody błędów oraz liczniki ramek i bajtów. Liczniki `transport_*` dla ADCS obejmują rekordy TLS mierzone przez OpenSSL, a `received_bytes` i `sent_bytes` obejmują dane aplikacji.
+- `adc` rejestruje odebrane ramki oraz pełne ramki przekazane do transportu, błędy parsera, keepalive, odrzucenia przez limity i zastosowane aktualizacje użytkowników. Zapis ramek obejmuje metadane komendy, długość, protokołowe SID i kod statusu. Dla czatu, wyszukiwania i negocjacji połączeń pole `outcome` podaje wynik obsługi. Pole `queued` zlicza kopie umieszczone w kolejce odbiorców. Dane przesyłane bezpośrednio między klientami omijają hub.
+- `admin` obejmuje wyniki kick, mute, unmute, zadań moderacji i poleceń administracyjnych oraz przeładowania TLS. `api` zapisuje nazwę operacji lokalnego API, metodę i kod HTTP. `hub` rejestruje start, nasłuch, zamknięcie, zbiorcze liczniki i wyniki rejestracji w hubliście.
+
+Przy `handshake_timeout` pole `tls_timeout_stage` przyjmuje wartość `no_tls_bytes_read` lub `handshake_incomplete`. Przy końcowym rozłączeniu pole `tls_close_notify_sent` informuje, czy hub wysłał alert TLS po ostatniej ramce ADC.
+
+Zapis ogranicza się do metadanych. Treści czatu, zapytań i wyników wyszukiwania, surowe ramki, hasła, tokeny, CID i protokołowy PID są pomijane. Kolejka rezerwuje 256 z 2048 miejsc dla zdarzeń spoza ruchu ADC i API. Rekord `records_dropped` z polem `count` podaje liczbę pominiętych wpisów. Rotacja przy 16 MiB zachowuje jeden poprzedni plik `connections.jsonl.1`. Błąd pliku zgłaszany jest w zwykłym logu, a hub kontynuuje działanie. Dziennik ma charakter diagnostyczny, a retencję ogranicza rotacja.

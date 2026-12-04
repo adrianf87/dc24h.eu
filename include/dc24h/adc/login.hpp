@@ -33,6 +33,8 @@
 #include <memory>
 #include <unordered_map>
 
+namespace dc24h::logging { class Logger; }
+
 namespace dc24h::adc {
 struct LoginLimits {
     std::size_t connections{1024};
@@ -60,12 +62,12 @@ struct LoginLimits {
 enum class CloseReason { login_timeout, idle_timeout, partial_frame_timeout, security_quota, negotiation_limit, identity_limit };
 
 // Single reactor-thread owner of guest admission, public presence and ordered
-// output. IDs are transport tokens, never fd numbers. No socket/SQL/logger I/O.
+// output. IDs are transport tokens, never fd numbers. No socket or SQL I/O.
 // Chat, Search and Transfers delegate to their typed adapters and cores.
 class LoginHub final : private transfers::PermissionSource {
 public:
     using Id = std::uint64_t;
-    explicit LoginHub(LoginLimits limits = {});
+    explicit LoginHub(LoginLimits limits = {}, logging::Logger* logger = nullptr);
     ~LoginHub();
     LoginHub(const LoginHub&) = delete;
     LoginHub& operator=(const LoginHub&) = delete;
@@ -77,7 +79,8 @@ public:
     void update_hublist(std::shared_ptr<const hublist::Settings> settings) noexcept;
     void update_chat(chat::Policy policy, std::optional<std::string> welcome, const std::optional<std::string>& motd);
     [[nodiscard]] hublist::Statistics hublist_statistics(users::TimePoint now = users::Clock::now()) noexcept;
-    void receive(Id id, const Message& message, chat::FloodClock::time_point chat_now = chat::FloodClock::now());
+    void receive(Id id, const Message& message, chat::FloodClock::time_point chat_now = chat::FloodClock::now(),
+                 std::size_t frame_bytes = 0);
     // Trusted owner-thread capability update for a ready lifetime ID only.
     // Client INF/SUP never grants permissions. Revoking queries cancels that
     // owner's token windows; rate credits are preserved across permission changes.
@@ -145,6 +148,12 @@ public:
     [[nodiscard]] admin::MuteError mute(Id actor,Id target,admin::MuteScope scope,bool enabled,
         users::TimePoint now=users::Clock::now());
     [[nodiscard]] std::optional<users::ChatMute> chat_mute(Id id) const noexcept;
+    struct ConnectionDiagnostic {
+        std::string_view sid, nickname, role, client, client_version;
+        unsigned status{};
+    };
+    // Valid only until the next mutation of this peer; excludes private INF fields.
+    [[nodiscard]] ConnectionDiagnostic connection_diagnostic(Id id) const noexcept;
     [[nodiscard]] ConnectionState state(Id id) const;
     [[nodiscard]] std::size_t queued_bytes() const noexcept { return queued_; }
     [[nodiscard]] std::size_t users() const noexcept { return sessions_.identified_users(); }
@@ -157,6 +166,7 @@ public:
 private:
     [[nodiscard]] std::optional<transfers::Permissions> connection_permissions(users::SessionId id) const noexcept override;
     struct Peer;
+    struct ReceiveAttempts;
     enum class Completion { observe, support, authentication, welcome };
     void complete_login(Peer& peer);
     void limit_authentication(Peer& peer);
@@ -170,7 +180,8 @@ private:
     void receive_result(Id id, const Message& message, users::TimePoint now, search::Attempt& attempt);
     void receive_search(Id id, const Message& message, users::TimePoint now, search::Attempt& attempt);
     void receive_connection(Id id, const Message& message, users::TimePoint now, transfers::Attempt& attempt);
-    void receive_impl(Id id, const Message& message, chat::FloodClock::time_point chat_now, transfers::Attempt& transfer_attempt);
+    void receive_impl(Id id, const Message& message, chat::FloodClock::time_point chat_now,
+                      std::optional<admin::HubCommand> command, ReceiveAttempts& attempts);
     void route_status(Id id, const Message& message);
     void route_ban(Id id,const Message& message,users::TimePoint now);
     void route_mute(Id id,const Message& message,users::TimePoint now);
@@ -179,11 +190,13 @@ private:
     void route_kick(Id id,const Message& message,users::TimePoint now);
     void route_hub_command(Id id, const Message& message, admin::HubCommand command, users::TimePoint now);
     bool reply_to_command(Peer& peer, std::string_view text);
+    admin::MuteError mute_impl(Id actor, Id target, admin::MuteScope scope, bool enabled, users::TimePoint now);
     [[nodiscard]] bool bot_nickname_reserved(std::string_view nickname) const noexcept;
     void route_chat(Id id, const Message& message, chat::Attempt& attempt);
     void relay(Id except, const Message& message);
     void announce_departure(const Departure& departure);
     LoginLimits limits_;
+    logging::Logger* const logger_;
     security::AuthenticationLimiter authentication_limiter_;
     std::shared_ptr<SidPool> pool_;
     struct CommandBot;

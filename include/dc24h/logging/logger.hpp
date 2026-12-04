@@ -3,19 +3,32 @@
 #include "dc24h/i18n/messages.hpp"
 #include "dc24h/chat/statistics.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <initializer_list>
 #include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <variant>
 
 namespace dc24h::logging {
 
 enum class Level { info, warning, error, off };
+enum class JsonCategory { hub, adc, admin, api };
+
+struct JsonField {
+    std::string_view name;
+    std::variant<std::string_view, std::uint64_t> value;
+
+    JsonField(std::string_view key, std::string_view text) noexcept : name(key), value(text) {}
+    JsonField(std::string_view key, std::uint64_t number) noexcept : name(key), value(number) {}
+};
+
 // Fixed internal lifecycle values only: no payloads, nicknames or peer addresses.
 enum class ConnectionEvent {
     accepted, peer_closed, tls_ready, tls_handshake_failed, tls_closed,
@@ -23,6 +36,7 @@ enum class ConnectionEvent {
     login_ready, login_rejected, login_timeout, output_timeout, output_limit, write_error,
     peer_status, close_timeout, negotiation_limit, identity_limit, authentication_revoked, authentication_limit, kicked, banned
 };
+[[nodiscard]] std::string_view connection_event_name(ConnectionEvent event) noexcept;
 struct Options {
     Level level{Level::info};
     // Empty means stderr. Otherwise append to a local regular file.
@@ -30,6 +44,24 @@ struct Options {
     i18n::Language language{i18n::Language::us};
     bool connections{false};
     bool chat{false};
+    // Managed private JSON Lines sink for hub diagnostics, independent of journal severity.
+    std::string connection_json_path{};
+};
+
+struct ConnectionDetails {
+    std::uint64_t id{};
+    bool secure{};
+    std::string_view peer_ip{}, local_endpoint{}, sid{}, nickname{}, role{}, client{}, client_version{};
+    unsigned peer_port{}, adc_status{};
+    bool tls_ready{}, login_ready{}, tls_close_notify_sent{};
+    std::string_view tls_state{}, tls_version{}, tls_cipher{}, tls_timeout_stage{};
+    int tls_error{};
+    unsigned long tls_reason{};
+    std::uint64_t duration_ms{}, received_bytes{}, sent_bytes{}, invalid_frames{};
+    std::uint64_t transport_received_bytes{}, transport_sent_bytes{}, tls_handshake_calls{};
+    std::string_view adc_state{}, terminal_cause{};
+    std::uint64_t account_id{}, received_frames{}, sent_frames{}, keepalives{};
+    int socket_error{};
 };
 
 // Bounded, asynchronous best-effort UTC logger. A new file is mode 0600.
@@ -53,6 +85,11 @@ public:
     void connection(ConnectionEvent event, std::uint64_t id, bool secure) noexcept;
     // Independent budget: at most 32 fixed chat outcome records per second.
     void chat_event(chat::Event event) noexcept;
+    // Fixed event/reason keys only; never protocol payloads or credentials.
+    void connection_json(std::string_view event, const ConnectionDetails& details) noexcept;
+    // Event and field names come from the program. Copy bounded metadata before returning.
+    void event_json(JsonCategory category, std::string_view event, std::initializer_list<JsonField> fields = {}) noexcept;
+    [[nodiscard]] bool connection_json_enabled() const noexcept { return json_available_.load(std::memory_order_relaxed); }
     [[nodiscard]] bool connection_enabled() const noexcept {
         return connections_ && level_ == Level::info;
     }
@@ -65,10 +102,19 @@ private:
     void report_security_suppressed_unlocked();
     void record_security_unlocked(std::string_view action);
     void writer_loop() noexcept;
+    void enqueue_json(std::string_view category, std::string_view event, std::initializer_list<JsonField> fields,
+                      const ConnectionDetails* connection, bool traffic) noexcept;
     std::mutex mutex_;
     std::condition_variable wake_;
     std::condition_variable drained_;
     std::deque<std::string> pending_;
+    std::deque<std::string> json_pending_;
+    std::uint64_t json_dropped_{};
+    const std::string json_path_;
+    const std::uint64_t run_id_;
+    std::atomic<bool> json_available_{false};
+    int json_fd_{-1};
+    void write_json_line(const std::string& line) noexcept;
     std::jthread writer_;
     std::uint64_t queue_dropped_{};
     bool stopping_{};

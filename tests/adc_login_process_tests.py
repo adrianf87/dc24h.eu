@@ -4,6 +4,7 @@ import ctypes
 import pathlib
 import sys
 import socket
+import ssl
 import tempfile
 import time
 import unittest
@@ -139,7 +140,7 @@ class LoginProcessTests(unittest.TestCase):
 
     def test_adcs_idle_deadline_tracks_inbound_keepalive_chat_and_search(self):
         hub, cert = self.hub(idle_timeout=2)
-        quiet = self.peer(hub, cert, encrypted=True)
+        quiet = Peer(self, connect_tls(self, hub, cert, ssl.TLSVersion.TLSv1_2, suppress_ragged_eofs=False))
         quiet.login(b'IdleQuiet', 40)
         active = self.peer(hub, cert, encrypted=True)
         active.login(b'IdleActive', 41)
@@ -163,6 +164,34 @@ class LoginProcessTests(unittest.TestCase):
         hub.stop()
         self.assertIn(b'keepalives=6', hub.log)
         self.assertEqual(hub.log.count(b'event=idle_timeout'), 1)
+
+    def test_outbound_activity_keeps_logged_in_readers_connected(self):
+        hub, cert = self.hub(idle_timeout=2)
+        peers = []
+        for index, encrypted in enumerate((False, True, False)):
+            peer = self.peer(hub, cert, encrypted)
+            peer.login(f'IdleReader{index}'.encode(), 50 + index)
+            for earlier in peers:
+                self.assertTrue(earlier.line().startswith(b'BINF ' + peer.sid + b' '))
+            peers.append(peer)
+        sender = peers[-1]
+
+        # A client can receive chat without sending keepalives while the
+        # connection is active. Continue past the original idle deadline.
+        for index in range(8):
+            time.sleep(0.35)
+            frame = b'BMSG ' + sender.sid + f' Message{index}'.encode()
+            sender.send(frame)
+            for peer in peers:
+                self.assertEqual(peer.line(), frame)
+
+        secure = peers[1]
+        frame = b'BMSG ' + secure.sid + b' StillConnected'
+        secure.send(frame)
+        for peer in peers:
+            self.assertEqual(peer.line(), frame)
+        hub.stop()
+        self.assertNotIn(b'event=idle_timeout', hub.log)
 
     def test_idle_off_preserves_adcs_handshake_login_partial_frame_and_capacity(self):
         hub, cert = self.hub(idle_timeout=0, max_connections=3,

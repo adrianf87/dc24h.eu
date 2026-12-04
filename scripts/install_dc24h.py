@@ -1049,6 +1049,10 @@ require_tls = on
     store = certificate_store(paths, source)
     managed_tls = store and Path(hub.fullchain).parent == store.current("hub")
     write_paths = (paths.hub_state, paths.web_auth, paths.web_mail, *((paths.ssl,) if managed_tls else ()))
+    if paths.home and unit_file == HUB_UNIT:
+        logs = paths.home / "logs"
+        directory(logs, 0o700, uid, gid)
+        write_paths += (logs,)
     replacements = {
         "@HUB_HOSTNAME@": hub.domain if trusted_certificate else "",
         "@HUB_FULLCHAIN@": hub.fullchain, "@HUB_KEY@": hub.private_key,

@@ -60,6 +60,7 @@ enum class ParseError {
     missing_parameters, invalid_named_parameter, invalid_support,
     invalid_status_code, invalid_integer, invalid_transfer_type, too_many_features
 };
+[[nodiscard]] std::string_view parse_error_name(ParseError error) noexcept;
 using ParseResult = std::variant<KeepAlive, Message, ParseError>;
 
 // Exactly one frame body WITHOUT the terminating LF. Empty body is a keepalive.

@@ -169,3 +169,13 @@ Instalowany szablon HTTPS, ścieżki certyfikatów, dostęp lokalny i jawna akty
 ### Nadawca SMTP i aktualizacje WWW
 
 Adres e-mail Ownera służy wyłącznie do odbioru kodów. Jeżeli pole nadawcy jest puste, instalator WWW używa loginu SMTP (musi być adresem e-mail). Dla loginu niebędącego adresem e-mail podaj osobny, autoryzowany adres nadawcy. Instalator wysyła wiadomość testową do nadawcy przed aktywacją nowej lub zmienionej konfiguracji; odrzucenie SMTP przerywa operację. Podczas aktualizacji zachowującej konta wybierz zachowanie SMTP albo zmianę i test konfiguracji, bez zmiany hasła i e-maila Ownera. Starsze wersje mogą nie obsługiwać tej opcji. Błędy wysyłki WebAdmina są raportowane w `journalctl -u dc24h.eu.service` jako bezpieczny status procesu (bez hasła i treści odpowiedzi SMTP).
+
+### Prywatny dziennik huba w JSONL
+
+Instalator zapisuje diagnostykę TCP, TLS, ADC i aktywności huba do `<HUB_HOME>/logs/connections.jsonl` (np. `/var/lib/dc24h.eu/dc24h.eu/logs/connections.jsonl`). Każdy wiersz to osobny obiekt JSON. Katalog ma tryb `0700`, a plik `0600`. Zapis działa niezależnie od poziomu zwykłego logu. [Pola, zdarzenia i limity dziennika](LOGGING.md#prywatny-dziennik-huba-jsonl)
+
+```sh
+sudo tail -F /var/lib/dc24h.eu/dc24h.eu/logs/connections.jsonl
+```
+
+Aby aktywować zapis w istniejącej instalacji, wykonaj standardową aktualizację instalatorem, który przygotuje katalog i uprawnienia `ReadWritePaths` usługi systemd. W uruchomieniach ręcznych można wskazać prywatny plik przez zmienną `DC24H_CONNECTION_LOG`.

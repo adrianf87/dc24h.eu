@@ -78,7 +78,7 @@ struct Options {
     std::string tls_private_key;
     std::string tls_reload_hostname;
     std::size_t max_connections{1024};
-    // Zero disables application idle expiry for ready sessions.
+    // Ready sessions count reads and writes as activity. Zero disables their idle expiry.
     std::chrono::seconds idle_timeout{default_idle_timeout};
     security::Limits security{};
     security::AuthenticationLimits authentication_limits{};

@@ -1,4 +1,5 @@
 #include "dc24h/hublist/registration.hpp"
+#include "dc24h/logging/logger.hpp"
 #include "dc24h/adc/hublist.hpp"
 #include "dc24h/adc/serializer.hpp"
 
@@ -172,9 +173,9 @@ std::string_view announce(const std::string& address, const Settings& settings, 
 }
 
 Registrar::Registrar(ReadSettings settings, ReadProfile profile, ReadStatistics statistics,
-    std::function<bool()> ready)
+    std::function<bool()> ready, logging::Logger* logger)
     : worker_([this, settings = std::move(settings), profile = std::move(profile),
-                  statistics = std::move(statistics), ready = std::move(ready)](std::stop_token stop) {
+                  statistics = std::move(statistics), ready = std::move(ready), logger](std::stop_token stop) {
         std::shared_ptr<const Settings> active;
         auto due = Clock::time_point::max();
         while (!stop.stop_requested()) {
@@ -201,7 +202,13 @@ Registrar::Registrar(ReadSettings settings, ReadProfile profile, ReadStatistics 
                     const auto identity = profile();
                     for (const auto& target : active->targets()) {
                         if (stop.stop_requested() || settings() != active || !ready()) { break; }
-                        result->attempts.push_back({target, announce(target, *active, *identity, *snapshot, stop)});
+                        const auto outcome = announce(target, *active, *identity, *snapshot, stop);
+                        result->attempts.push_back({target, outcome});
+                        if (logger) {
+                            logger->event_json(logging::JsonCategory::hub, "hublist_registration", {
+                                {"attempt", result->attempts.size()}, {"outcome", outcome},
+                            });
+                        }
                     }
                     std::shared_ptr<const RegistrationStatus> published = std::move(result);
                     std::atomic_store(&status_, std::move(published));

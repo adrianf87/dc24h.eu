@@ -14,11 +14,13 @@
 namespace dc24h::adcs {
 namespace {
 [[nodiscard]] IoResult classify(SSL* ssl, int result) noexcept {
-    switch (SSL_get_error(ssl, result)) {
-    case SSL_ERROR_WANT_READ: return {IoStatus::want_read};
-    case SSL_ERROR_WANT_WRITE: return {IoStatus::want_write};
-    case SSL_ERROR_ZERO_RETURN: return {IoStatus::closed};
-    default: return {IoStatus::error};
+    const int error = SSL_get_error(ssl, result);
+    const auto reason = ERR_peek_last_error();
+    switch (error) {
+    case SSL_ERROR_WANT_READ: return {IoStatus::want_read, 0, error, reason};
+    case SSL_ERROR_WANT_WRITE: return {IoStatus::want_write, 0, error, reason};
+    case SSL_ERROR_ZERO_RETURN: return {IoStatus::closed, 0, error, reason};
+    default: return {IoStatus::error, 0, error, reason};
     }
 }
 
@@ -193,6 +195,23 @@ IoResult Connection::receive(char* buffer, std::size_t capacity) noexcept {
     return result == 1 ? IoResult{IoStatus::complete, bytes} : classify(ssl_, result);
 }
 
+std::string_view Connection::handshake_state() const noexcept { return SSL_state_string_long(ssl_); }
+std::string_view Connection::negotiated_version() const noexcept {
+    return SSL_is_init_finished(ssl_) ? SSL_get_version(ssl_) : "";
+}
+std::string_view Connection::negotiated_cipher() const noexcept {
+    const auto* cipher = SSL_get_current_cipher(ssl_);
+    return cipher ? SSL_CIPHER_get_name(cipher) : "";
+}
+
+std::uint64_t Connection::transport_received() const noexcept {
+    const auto* bio = SSL_get_rbio(ssl_);
+    return bio ? BIO_number_read(const_cast<BIO*>(bio)) : 0;
+}
+std::uint64_t Connection::transport_sent() const noexcept {
+    const auto* bio = SSL_get_wbio(ssl_);
+    return bio ? BIO_number_written(const_cast<BIO*>(bio)) : 0;
+}
 bool Connection::pending() const noexcept { return SSL_pending(ssl_) > 0; }
 
 IoResult Connection::send(const char* buffer, std::size_t size) noexcept {
@@ -201,6 +220,13 @@ IoResult Connection::send(const char* buffer, std::size_t size) noexcept {
     ERR_clear_error();
     const int result = SSL_write_ex(ssl_, buffer, size, &bytes);
     return result == 1 ? IoResult{IoStatus::complete, bytes} : classify(ssl_, result);
+}
+
+IoResult Connection::send_close_notify() noexcept {
+    ERR_clear_error();
+    const int result = SSL_shutdown(ssl_);
+    // Zero confirms our alert was sent. One also confirms the peer's alert.
+    return result >= 0 ? IoResult{IoStatus::complete} : classify(ssl_, result);
 }
 
 } // namespace dc24h::adcs

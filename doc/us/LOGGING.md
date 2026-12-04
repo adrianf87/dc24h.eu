@@ -41,7 +41,7 @@ Per-peer INFO records require `connections=on` or `--log-connections on`, and `l
 2026-11-09T00:00:00Z [INFO] Connection id=2 transport=ADCS event=tls_ready
 ```
 
-Public `ConnectionEvent` values are accepted, peer_closed, tls_ready, tls_handshake_failed, tls_closed, tls_read_error, tcp_read_error, socket_error, idle_timeout, handshake_timeout, shutdown, security_quota and partial_frame_timeout. The API takes the enum, numeric ID and secure flag, not an arbitrary event string. IDs are temporary and process-local, not authenticated user identities. A successful TLS negotiation is not an ADC login. A TLS close_notify received from the peer is distinguished from TLS read failure; sending server close_notify remains future work.
+Public `ConnectionEvent` values are accepted, peer_closed, tls_ready, tls_handshake_failed, tls_closed, tls_read_error, tcp_read_error, socket_error, idle_timeout, handshake_timeout, shutdown, security_quota and partial_frame_timeout. The API takes the enum, numeric ID and secure flag, not an arbitrary event string. IDs are temporary and process-local, not authenticated user identities. A successful TLS negotiation is not an ADC login. The `tls_closed` event records a peer's TLS close notification.
 
 No remote addresses, ports, nicknames, CID/PID, PAS hashes or ADC frame bodies are passed to these records. Listener readiness still reports the explicitly configured local bind address. Startup settings report listener counts, connection/timeout limits and whether connection logging is enabled, without configuration/log/key paths. Generic info/warning/error callers must also avoid secrets: sanitization does not redact arbitrary sensitive text.
 
@@ -65,3 +65,17 @@ Admission quotas, frame quotas and partial-frame expiry each have their own five
 ## alpha-0.2.8
 
 `login_ready`, `login_rejected`, `login_timeout`, `output_timeout`, `output_limit`, `write_error`: new fixed opt-in INFO events, without nicknames, addresses or payloads. Login/output timeout warnings have US/PL translations and separate five-second budgets. Wire status descriptions remain English. See [ADC_LOGIN.md](ADC_LOGIN.md).
+
+## Private hub diagnostics (JSONL)
+
+The installer sets `DC24H_CONNECTION_LOG` to `<HUB_HOME>/logs/connections.jsonl`. For manual starts, set it to a file in a private directory. The file uses mode `0600`. JSONL output runs independently of `--log-level` and `--log-connections`.
+
+Every line contains a JSON object with a millisecond UTC `timestamp`, `category` and `event`. Group connection records by `pid`, `run_id` and `connection_id`. The `pid` field is the operating system process ID, and `run_id` distinguishes hub runs within that process.
+
+- `connection` records admission, refusal, login, TLS and disconnect events, including endpoints, declared user and client metadata, login role, error codes, frame counts and byte counts. ADCS `transport_*` counters include TLS records measured by OpenSSL. `received_bytes` and `sent_bytes` count application data.
+- `adc` records received frames and complete frames handed to the transport, parser errors, keepalives, quota rejections and applied user updates. Frame records contain protocol metadata such as command, byte length, SIDs and status code. Chat, searches and connection requests also report routing outcomes and counts of queued copies. Direct client-to-client traffic bypasses the hub.
+- `admin` records moderation outcomes, owner command results and TLS reloads. `api` records a fixed local API operation label, method and HTTP status. `hub` records startup, listener state, shutdown totals and hublist registration outcomes.
+
+On `handshake_timeout`, `tls_timeout_stage` reports `no_tls_bytes_read` or `handshake_incomplete`. On terminal closure, `tls_close_notify_sent` records whether the hub sent the TLS close alert after its final ADC output.
+
+The sink records metadata and omits payloads, credentials, tokens and ADC CID/PID values. The queue holds 2,048 records and reserves 256 places for events outside ADC and API traffic. `records_dropped` reports overflow through its `count` field. The log rotates at 16 MiB and retains one `.1` file. File errors are reported in the text log while the hub continues. Retention and overflow make this a best-effort diagnostic log.
