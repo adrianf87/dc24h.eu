@@ -218,9 +218,12 @@ class LoggingProcessTests(unittest.TestCase):
                 assert_fatal_tls_alert_or_eof(self, drain_until_eof(bad))
             with socket.create_connection(tls_endpoint(hub), timeout=3) as stalled:
                 self.assertEqual(stalled.recv(1), b'')
-            peer = connect_tls(self, hub, cert)
+            with socket.create_connection(tls_endpoint(hub), timeout=3) as incomplete:
+                incomplete.sendall(b'\x16\x03')
+                self.assertEqual(incomplete.recv(1), b'')
+            peer = connect_tls(self, hub, cert, ssl.TLSVersion.TLSv1_3, suppress_ragged_eofs=False)
             peer.sendall(b'HPAS PRIVATE_HASH_DO_NOT_LOG\n')
-            finish_tls(self, peer)
+            self.assertTrue(drain_until_eof(peer).startswith(b'ISTA '))
             healthy = connect_tls(self, hub, cert)
             healthy.sendall(b'\n')
             finish_tls(self, healthy)
@@ -233,12 +236,17 @@ class LoggingProcessTests(unittest.TestCase):
             self.assertNotIn(b'PRIVATE_HASH_DO_NOT_LOG', hub.log)
             text = logfile.read_text()
             rows = [json.loads(line) for line in text.splitlines()]
-            timeout = next(row for row in rows if row['event'] == 'handshake_timeout')
+            timeouts = {row['tls_timeout_stage']: row for row in rows if row['event'] == 'handshake_timeout'}
+            timeout = timeouts['no_tls_bytes_read']
+            incomplete = timeouts['handshake_incomplete']
             failed = next(row for row in rows if row['event'] == 'tls_handshake_failed')
             ready = next(row for row in rows if row['event'] == 'tls_ready')
             rejected = next(row for row in rows if row['event'] == 'login_rejected')
             self.assertEqual(timeout['transport_received_bytes'], 0)
             self.assertFalse(timeout['tls_ready'])
+            self.assertFalse(timeout['tls_close_notify_sent'])
+            self.assertGreater(incomplete['transport_received_bytes'], 0)
+            self.assertFalse(incomplete['tls_ready'])
             self.assertGreater(failed['transport_received_bytes'], 0)
             self.assertGreater(failed['tls_error'], 0)
             self.assertTrue(ready['tls_ready'])
@@ -246,6 +254,7 @@ class LoggingProcessTests(unittest.TestCase):
             self.assertTrue(ready['tls_version'].startswith('TLS'))
             self.assertGreater(rejected['adc_status'], 0)
             self.assertEqual(rejected['terminal_cause'], 'protocol_rejected')
+            self.assertTrue(rejected['tls_close_notify_sent'])
             self.assertTrue(any(row['event'] == 'adc_received' and row.get('command') == 'PAS' and
                                 row['transport'] == 'ADCS' for row in rows))
             self.assertTrue(any(row['event'] == 'adc_sent' and row.get('adc_status_code') == f"{rejected['adc_status']:03}" and

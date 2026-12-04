@@ -76,7 +76,7 @@ UTF-8, optional BOM, LF or CRLF, maximum 65536 bytes in the actual bounded read 
 | `network` | `max_connections` | 1024 | Shared limit 1..65535 |
 | `users` | `max_sessions` | 65535 | Session ceiling 1..65535; effective cap also obeys max_connections |
 | `users` | `max_users` | 65535 | Registered-user ceiling 1..65535; effective cap also obeys sessions/connections |
-| `network` | `idle_timeout` | 600 | 1..86400 seconds since inbound activity. `0` disables idle expiry for logged-in clients. |
+| `network` | `idle_timeout` | 600 | 1..86400 seconds since the last read or, after login, the last read or write. `0` disables idle expiry for logged-in clients. |
 | `tls` | `certificate` | None | Full PEM chain |
 | `tls` | `private_key` | None | Matching unencrypted PEM key |
 | `logging` | `level` | `info` | `info`, `warning`, `error`, `off` |
@@ -132,7 +132,7 @@ Defaults apply even when the security section is omitted. All values are positiv
 
 All listeners share IP admission state. The frame rate is per connection, including keepalives and invalid decoder results. The invalid threshold counts invalid results over the lifetime of the connection. Partial-frame deadlines are absolute and restart for a new frame after LF.
 
-The application idle timer starts over when the reactor successfully reads inbound data, including ADC keepalives. With `idle_timeout = 0`, ready sessions can stay connected while quiet and occupy a connection and session slot indefinitely. Pre-login connections still have the 120-second idle limit and the absolute TLS and login deadlines. Partial-frame, output and close deadlines still apply. Linux `TCP_USER_TIMEOUT` is independently fixed at 120 seconds. [Network security](NETWORK_SECURITY.md) · [Local operator procedure](CONFIGURATION_EDITOR.md)
+Successful reads, including ADC keepalives, restart the idle timer. Once the client completes login, successful writes restart it too. With `idle_timeout = 0`, quiet logged-in sessions can occupy slots indefinitely and pending logins use the default 600-second idle limit. The TLS handshake, login, partial-frame, output and close deadlines apply independently. Linux `TCP_USER_TIMEOUT` is fixed at 120 seconds. [Network security](NETWORK_SECURITY.md) · [Local operator procedure](CONFIGURATION_EDITOR.md)
 
 ## Database — alpha-0.1.8
 

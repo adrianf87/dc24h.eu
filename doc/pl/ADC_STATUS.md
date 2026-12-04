@@ -42,7 +42,7 @@ Przy lokalnym odrzuceniu lub upływie terminu logowania/bezczynności/ramki/limi
 4. Pełne własne QUI jest ostatnią ramką aplikacyjną. Żadne dokończenie powitania, odpowiedź ani relay nie dopisze za nim danych. Rezerwacja sesji trwa podczas opróżniania; ramki końcowe celowo nie uruchamiają zwykłego obserwatora fatalnego STA, który zbyt wcześnie zwolniłby SID.
 5. Faktyczne sprzątanie transportu ogłasza jedno samo IQUI pozostałym przyjętym osobom, usuwa należące do sesji indeksy nick/CID/SID, anuluje resztę wyjścia i zwalnia dzierżawę SID. Powtórne sprzątanie jest bezpieczne; FIFO zachowuje stare INF, usunięcie i późniejszą nową obecność.
 
-Limity 256 KiB/klient i 16 MiB/hub obejmują także powiadomienia końcowe. Jeżeli nawet one się nie mieszczą, przypięty początek nie jest przepisywany, a połączenie zamyka się natychmiast. EOF/reset, błędy zapisu, zatrzymane wyjście, nieukończony/błędny TLS i zatrzymanie procesu także mogą anulować powiadomienia: dostarczenie na niesprawnym transporcie nie jest gwarantowane. Shutdown nadal pomija rozsyłanie obecności i nie czeka na klientów. TLS close_notify/reload nie jest dodawany.
+Limity 256 KiB/klient i 16 MiB/hub obejmują także powiadomienia końcowe. Jeżeli nawet one się nie mieszczą, przypięty początek nie jest przepisywany, a połączenie zamyka się natychmiast. EOF/reset, błędy zapisu, zatrzymane wyjście, nieukończony/błędny TLS i zatrzymanie procesu także mogą anulować powiadomienia: dostarczenie na niesprawnym transporcie nie jest gwarantowane. Shutdown nadal pomija rozsyłanie obecności i nie czeka na klientów. Hub wysyła alert `close_notify` na sprawnym gnieździe ADCS po opróżnieniu kolejki w terminie zamknięcia. [Transport ADCS](ADCS_TLS.md)
 
 ## Terminy, logi i administracja
 

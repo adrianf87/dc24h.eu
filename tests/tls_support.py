@@ -35,7 +35,7 @@ def secure_client_context(cafile):
     return context
 
 
-def connect_tls(case, hub, cert, version=None):
+def connect_tls(case, hub, cert, version=None, *, suppress_ragged_eofs=True):
     context = secure_client_context(cert)
     if version is not None:
         if version < ssl.TLSVersion.TLSv1_2:
@@ -44,7 +44,7 @@ def connect_tls(case, hub, cert, version=None):
         context.maximum_version = version
     raw = socket.create_connection(tls_endpoint(hub), timeout=3)
     case.addCleanup(raw.close)
-    peer = context.wrap_socket(raw, server_hostname='localhost')
+    peer = context.wrap_socket(raw, server_hostname='localhost', suppress_ragged_eofs=suppress_ragged_eofs)
     case.addCleanup(peer.close)
     return peer
 
@@ -62,10 +62,8 @@ def finish_tls(case, peer):
         pass
     finally:
         peer.settimeout(old_timeout)
-    # The transport closes the socket without an explicit SSL_shutdown().
-    # OpenSSL/Python versions can expose that as an EOF or allow unwrap() to
-    # complete normally. Neither result is a protocol failure in this helper.
-    # The individual process tests still verify replies, counters and logs.
+    # This helper also covers forced transport failures. Tests for orderly
+    # server shutdown use suppress_ragged_eofs=False and check TLS EOF directly.
     try:
         peer.unwrap()
     except ssl.SSLEOFError:

@@ -55,6 +55,9 @@ public:
     // On WANT_READ/WANT_WRITE retry the identical pointer and length; do not
     // interleave another SSL operation before that write completes or fails.
     [[nodiscard]] IoResult send(const char* buffer, std::size_t size) noexcept;
+    // Finish closing the write side after application output has drained.
+    // Complete means the alert was sent, without waiting for a peer alert.
+    [[nodiscard]] IoResult send_close_notify() noexcept;
 
 private:
     ssl_st* ssl_{nullptr};

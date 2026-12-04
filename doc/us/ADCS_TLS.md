@@ -29,7 +29,9 @@ The transport requires TLS 1.2 or newer, disables compression and renegotiation,
 
 Add explicit `--listen` options for mixed ADC/ADCS service. All listeners share the connection limit. Each session advances `SSL_accept`/`SSL_read_ex` on epoll readiness, including WANT_WRITE from a read. The OpenSSL error queue is cleared before operations. Buffered decrypted bytes are scheduled even without new kernel readiness; per-client read budgets remain bounded. Failed peers close independently and SIGPIPE cannot terminate the executable.
 
-A handshake deadline is `min(idle_timeout, tls_handshake_timeout)` (TLS setting defaults to 10 seconds) from acceptance; partial handshakes do not refresh it. Successful handshake/data reads refresh the normal idle timer. Decrypted ADC bytes alone contribute to `received_bytes`. `handshakes` counts successful negotiations; `incomplete` counts accepted TLS sessions closed before negotiation, including timeout and stop. Neither counter proves ADC login.
+Use the full `adcs://host:port` URL in DC++ or AirDC++. On an ADCS listener the client must send a TLS ClientHello after opening TCP. The handshake timer starts at acceptance and defaults to 10 seconds. An earlier login or idle deadline can end the attempt. The private JSONL field `tls_timeout_stage` distinguishes a deadline with zero TLS bytes read from one with input already read. [DC++ connection help](https://dcplusplus.sourceforge.io/webhelp/get_started.html) · [AirDC++](https://github.com/airdcpp-web/airdcpp-webclient)
+
+`received_bytes` counts decrypted ADC bytes. The `handshakes` and `incomplete` counters track completed and interrupted TLS negotiations. After ADC login, successful reads and writes renew the idle timer. When the hub drains its final ADC output on a usable TLS socket, it sends `close_notify` within the same close deadline and closes the socket after sending the alert. [OpenSSL shutdown](https://docs.openssl.org/3.0/man3/SSL_shutdown/)
 
 For a disposable local test certificate (never use the generated key as a production credential):
 

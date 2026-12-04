@@ -42,7 +42,7 @@ For a local rejection or live login/idle/partial-frame/quota expiry:
 4. A fully sent own QUI is the final application frame. No welcome completion, extra response or relay can enqueue data behind it. The original session stays reserved while terminal bytes drain; closing frames intentionally do not run the ordinary fatal-STA observer, which would release SID too early.
 5. Actual transport cleanup announces one bare IQUI to other admitted peers, removes owned nickname/CID/SID indexes, cancels remaining output and releases the SID lease. Repeated cleanup is harmless; per-recipient FIFO orders old INF, removal and a later replacement.
 
-The existing 256 KiB/client and 16 MiB/hub wire-byte caps apply to terminal output too. If even the notification cannot fit, a pinned front is not rewritten and the affected connection closes immediately. EOF/reset, failed writes, stalled output, incomplete/failed TLS and process shutdown may also cancel notices; delivery cannot be promised on an unusable transport. Shutdown continues to skip presence fan-out and does not wait for peers. TLS close_notify/reload is not added.
+The existing 256 KiB/client and 16 MiB/hub wire-byte caps apply to terminal output too. If even the notification cannot fit, a pinned front is not rewritten and the affected connection closes immediately. EOF/reset, failed writes, stalled output, incomplete/failed TLS and process shutdown may also cancel notices; delivery cannot be promised on an unusable transport. Shutdown continues to skip presence fan-out and does not wait for peers. A drained ADCS session sends `close_notify` within the terminal deadline. [ADCS transport](ADCS_TLS.md)
 
 ## Deadlines, logs and administration
 

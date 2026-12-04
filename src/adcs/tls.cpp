@@ -222,4 +222,11 @@ IoResult Connection::send(const char* buffer, std::size_t size) noexcept {
     return result == 1 ? IoResult{IoStatus::complete, bytes} : classify(ssl_, result);
 }
 
+IoResult Connection::send_close_notify() noexcept {
+    ERR_clear_error();
+    const int result = SSL_shutdown(ssl_);
+    // Zero confirms our alert was sent. One also confirms the peer's alert.
+    return result >= 0 ? IoResult{IoStatus::complete} : classify(ssl_, result);
+}
+
 } // namespace dc24h::adcs

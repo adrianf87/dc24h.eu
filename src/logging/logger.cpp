@@ -140,7 +140,9 @@ void connection_fields(JsonRecord& record, const ConnectionDetails& d) {
     record.text("client", d.client); record.text("client_version", d.client_version);
     record.number("adc_status", d.adc_status);
     record.flag("tls_ready", d.tls_ready); record.flag("login_ready", d.login_ready);
+    record.flag("tls_close_notify_sent", d.tls_close_notify_sent);
     record.text("tls_state", d.tls_state); record.text("tls_version", d.tls_version); record.text("tls_cipher", d.tls_cipher);
+    record.text("tls_timeout_stage", d.tls_timeout_stage);
     record.number("tls_error", d.tls_error); record.number("openssl_error", d.tls_reason);
     record.number("socket_error", d.socket_error);
     record.number("duration_ms", d.duration_ms); record.number("received_bytes", d.received_bytes);
