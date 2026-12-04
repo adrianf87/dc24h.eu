@@ -298,7 +298,8 @@ def main(argv: list[str] | None = None) -> int:
                 dc24h_audit TO stage4_audit,
                 dc24h_recovery TO stage4_recovery,
                 dc24h_webadmin_schema_migrations TO stage4_schema_migrations;
-            DROP TABLE IF EXISTS dc24h_installed_files, dc24h_installed_releases, dc24h_schema_versions;
+            DROP TABLE IF EXISTS dc24h_installed_files, dc24h_installed_releases, dc24h_schema_versions,
+                dc24h_webadmin_settings;
             DELETE FROM stage4_schema_migrations WHERE version>=4;
             """,
         )
@@ -306,10 +307,10 @@ def main(argv: list[str] | None = None) -> int:
         sql("dc24h_stage4_test", "-e", "GRANT SELECT ON dc24h_stage4_test.stage4_sessions TO 'dc24h_stage4_auth'@'localhost'")
         assert sql("-N", "dc24h_stage4_test", "-e", "SELECT COUNT(*) FROM stage4_emails WHERE initial_owner=1") == "1"
         subprocess.run(["dc24h-stage4-init", "--config", str(BOOTSTRAP)], check=True)
-        assert sql("-N", "dc24h_stage4_test", "-e", "SELECT COUNT(*) FROM dc24h_webadmin_schema_migrations") == "7"
+        assert sql("-N", "dc24h_stage4_test", "-e", "SELECT COUNT(*) FROM dc24h_webadmin_schema_migrations") == "8"
         assert (
             sql("-N", "dc24h_stage4_test", "-e", "SELECT schema_version FROM dc24h_schema_versions WHERE is_current=TRUE")
-            == "dc24h.eu RC.1 Build 37"
+            == "dc24h.eu RC.1 Build 38"
         )
         assert (
             sql(
@@ -335,7 +336,7 @@ def main(argv: list[str] | None = None) -> int:
         # Exercise the safe retry of a committed rename with a missing catalog row.
         sql("dc24h_stage4_test", "-e", "DELETE FROM dc24h_webadmin_schema_migrations WHERE version>=4")
         subprocess.run(["dc24h-stage4-init", "--config", str(BOOTSTRAP)], check=True)
-        assert sql("-N", "dc24h_stage4_test", "-e", "SELECT COUNT(*) FROM dc24h_webadmin_schema_migrations") == "7"
+        assert sql("-N", "dc24h_stage4_test", "-e", "SELECT COUNT(*) FROM dc24h_webadmin_schema_migrations") == "8"
         print("PASS legacy Stage IV table upgrade, grants and interrupted migration retry (disposable)")
 
         changed_admin = re.sub(
@@ -451,7 +452,7 @@ def main(argv: list[str] | None = None) -> int:
         subprocess.run(["cp", "-a", "--", str(state_backup), str(STATE)], check=True)
         assert dirs_identical(state_backup, STATE)
         assert sql("-N", "dc24h_stage4_test", "-e", "SELECT COUNT(*) FROM dc24h_emails WHERE verified_at IS NOT NULL") == "2"
-        assert sql("-N", "dc24h_stage4_test", "-e", "SELECT COUNT(*) FROM dc24h_webadmin_schema_migrations") == "7"
+        assert sql("-N", "dc24h_stage4_test", "-e", "SELECT COUNT(*) FROM dc24h_webadmin_schema_migrations") == "8"
         subprocess.run(["dc24h-stage4-init", "--config", str(BOOTSTRAP)], check=True)
         sql("dc24h_stage4_test", "-e", "DELETE FROM dc24h_sessions; DELETE FROM dc24h_challenges")
         assert (

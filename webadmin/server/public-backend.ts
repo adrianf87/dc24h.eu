@@ -131,10 +131,11 @@ export function publicBackend(config: PublicBackendCredentials) {
           /^\$dc24h-scrypt\$v=1,ln=17,r=8,p=1\$[0-9a-f]{64}\$[0-9a-f]{64}$/.test(verifier) ? verifier : null;
       } catch { return null; }
     },
-    async change(identity: Identity, current: string, password: string): Promise<boolean> {
+    async change(sessionDigest: string, password: string): Promise<boolean> {
       try {
-        const { changed } = await accountOperation({ action: "change", actor_id: identity.id,
-          revision: identity.revision, proof: current, password }) as { changed: boolean };
+        const { changed } = await call("/api/v1/stage4/admin", "POST",
+          new URLSearchParams({ operation: "accounts.password", session_digest: sessionDigest, password }).toString()) as
+          { changed: boolean };
         return changed === true;
       } catch { return false; }
     },
@@ -198,9 +199,9 @@ export function publicBackend(config: PublicBackendCredentials) {
       return call("/api/v1/stage4/admin", "POST",
         new URLSearchParams({ ...values, operation, session_digest: sessionDigest }).toString());
     },
-    async tlsRenewal(operation: TlsRenewalOperation, sessionDigest: string, proof?: string) {
+    async tlsRenewal(operation: TlsRenewalOperation, sessionDigest: string) {
       return parseTlsRenewal(await call("/api/v1/stage4/tls/renewal", "POST",
-        new URLSearchParams({ operation, session_digest: sessionDigest, ...(proof === undefined ? {} : { proof }) }).toString()));
+        new URLSearchParams({ operation, session_digest: sessionDigest }).toString()));
     },
     async hubRead(endpoint: HubRead) {
       const data = await call(`/api/v1/stage4/hub/${endpoint}`, "GET");

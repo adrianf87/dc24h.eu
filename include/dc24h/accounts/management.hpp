@@ -24,25 +24,25 @@ private:
 class AccountManagementService final {
 public:
     explicit AccountManagementService(database::Connection& connection) noexcept : connection_(connection) {}
-    // Administrator-proven disabled registration, with authority and exact
-    // credential rechecked under the account lock before inserting either row.
+    // A missing password is reserved for an actor authenticated by WebAdmin.
+    // Recheck authority and the credential under the account lock.
     [[nodiscard]] StoredAccount create_account(const StoredAccount& actor,
-        std::string_view actor_password, std::string_view name, std::string_view password, Timestamp created_at);
+        std::optional<std::string_view> actor_password, std::string_view name, std::string_view password, Timestamp created_at);
     [[nodiscard]] StoredAccount change_password(const StoredAccount& expected,
-        std::string_view current_password, std::string_view new_password, Timestamp changed_at);
-    // Fresh active administrative authority + password proof; strictly lower
-    // targets only, never self/equal/higher. Reset leaves the target disabled.
+        std::optional<std::string_view> current_password, std::string_view new_password, Timestamp changed_at);
+    // Active administrative authority can manage strictly lower targets.
+    // Reset leaves the target disabled.
     [[nodiscard]] StoredAccount disable_account(const StoredAccount& actor,
-        std::string_view actor_password, const StoredAccount& expected, Timestamp changed_at);
+        std::optional<std::string_view> actor_password, const StoredAccount& expected, Timestamp changed_at);
     [[nodiscard]] StoredAccount reset_password(const StoredAccount& actor,
-        std::string_view actor_password, const StoredAccount& expected,
+        std::optional<std::string_view> actor_password, const StoredAccount& expected,
         std::string_view new_password, Timestamp changed_at);
     [[nodiscard]] StoredAccount activate_account(const StoredAccount& actor,
-        std::string_view actor_password, const StoredAccount& expected, Timestamp changed_at);
+        std::optional<std::string_view> actor_password, const StoredAccount& expected, Timestamp changed_at);
     // Stronger actor and strictly lower proposed rank. Disables the target and
     // removes ADC credentials; ownership bootstrap/transfer is not this operation.
     [[nodiscard]] StoredAccount change_role(const StoredAccount& actor,
-        std::string_view actor_password, const StoredAccount& expected, Role role, Timestamp changed_at);
+        std::optional<std::string_view> actor_password, const StoredAccount& expected, Role role, Timestamp changed_at);
     // Local trusted provisioning only, never exposed through HTTP. First Owner
     // is active with a separate account password and no ADC identity/credential.
     // Stage IV supplies the mailbox for a disabled Owner pending verification.
@@ -58,7 +58,7 @@ public:
 private:
     enum class Action { change, disable, reset, activate, role };
     [[nodiscard]] StoredAccount perform(Action action, const StoredAccount& actor,
-        std::string_view proof, const StoredAccount& target, std::string_view replacement, Timestamp changed_at,
+        std::optional<std::string_view> proof, const StoredAccount& target, std::string_view replacement, Timestamp changed_at,
         Role role = Role::registered);
     database::Connection& connection_;
 };

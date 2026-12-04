@@ -24,7 +24,8 @@ const readOnlyTables = ["dc24h_schema_migrations"];
 const webTables = ["dc24h_challenges", "dc24h_registrations", "dc24h_attempts", "dc24h_sessions"];
 const renamedTables = [...webTables, "dc24h_emails", "dc24h_audit", "dc24h_recovery"];
 const inventoryTables = ["dc24h_installed_releases", "dc24h_schema_versions", "dc24h_installed_files"];
-const schemaTables = [...renamedTables, ...inventoryTables];
+const sessionSettingsTable = "dc24h_webadmin_settings";
+const schemaTables = [...renamedTables, ...inventoryTables, sessionSettingsTable];
 // The native hub already owns dc24h_schema_migrations: keep the WebAdmin catalog separate.
 const legacyLedger = "stage4_schema_migrations";
 const webLedger = "dc24h_webadmin_schema_migrations";
@@ -37,6 +38,7 @@ const columns = {
   dc24h_registrations: "ticket,username,email,verifier",
   dc24h_attempts: "bucket,expires_at,hits",
   dc24h_sessions: "token,account_id,revision,issued_at,seen_at,expires_at",
+  dc24h_webadmin_settings: "id,session_idle_seconds",
   dc24h_audit: "id,at_time,account_id,event",
   dc24h_recovery: "id,account_id,opened_at,closed_at,result",
   dc24h_installed_releases: "id,installation_id,release_name,hub_version,webadmin_version,db_schema_version,native_migration_version,webadmin_migration_version,git_commit,action,installed_at,is_current",
@@ -590,6 +592,7 @@ async function main() {
         await account(db, name, config.MARIADB_APP_USERNAME, config.MARIADB_APP_PASSWORD, [
           ...webTables.map(tableName => table(tableName, "SELECT, INSERT, UPDATE, DELETE")),
           table("dc24h_accounts", "SELECT"), table("dc24h_emails", "SELECT"),
+          table(sessionSettingsTable, "SELECT"),
           table("dc24h_audit", "INSERT"), table("dc24h_webadmin_schema_migrations", "SELECT"),
           ...inventoryTables.map(tableName => table(tableName, "SELECT")),
           ...routines.map(routine),
@@ -600,7 +603,8 @@ async function main() {
           table("dc24h_account_adc_credentials", "SELECT, DELETE"),
           table("dc24h_audit_events", "SELECT, INSERT, UPDATE (`outcome`)"),
           table("dc24h_bans", "SELECT, INSERT, UPDATE"),
-          table("dc24h_emails", "SELECT"), table("dc24h_sessions", "SELECT"),
+          table("dc24h_emails", "SELECT"), table("dc24h_sessions", "SELECT, UPDATE (`expires_at`)"),
+          table(sessionSettingsTable, "SELECT, UPDATE (`session_idle_seconds`)"),
         ], endpoint);
         if (config.fromInstaller) {
           await account(db, name, config.MARIADB_HUB_USERNAME, config.MARIADB_HUB_PASSWORD,

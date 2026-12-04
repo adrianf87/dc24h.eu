@@ -1,6 +1,6 @@
 # Hub commands and Web API
 
-Enter commands in the main chat of an ADC or ADCS client. The Owner bot, named `dc24h.eu` by default, sends replies to `!` commands in a private message to the person who entered them. `!help` lists commands available to your role. `!help webadmin` shows the syntax for editing settings, and `!help +ban` describes a moderation command.
+Enter commands in the main chat of an ADC or ADCS client. Send any `!` command directly to the bot in a private message as well. The bot rejects other messages addressed to it. The Owner bot, named `dc24h.eu` by default, sends replies to `!` commands in a private message to the person who entered them. `!help` lists commands available to your role. `!help webadmin` shows the syntax for editing settings, and `!help +ban` describes a moderation command.
 
 ## Commands
 
@@ -9,9 +9,9 @@ Enter commands in the main chat of an ADC or ADCS client. The Owner bot, named `
 | `!help [command]` | List commands or read help for one command. Available to everyone. | Help is available in hub chat. |
 | `!hubinfo` | Hub name, description, topic, version, uptime, users and declared share. Available to everyone. | `GET /stage4/v1/hub/status` exposes the hub profile and metrics. |
 | `!sysinfo` | Operating system, kernel, architecture, logical CPUs, RAM, system uptime and process memory. Owner only. | `GET /stage4/v1/hub/status` exposes hub process metrics. Host information is available in hub chat. |
-| `!webadmin get config` or `!webadmin` | Show the current values of editable WebAdmin settings. Owner only. | `GET /stage4/v1/hub/status`, the `hublist.status` and `certificates.status` operations, and `GET /stage4/v1/tls/renewal`. |
+| `!webadmin get config` or `!webadmin` | Show the current values of editable WebAdmin settings. Owner only. | `GET /stage4/v1/hub/status`, the `hublist.status` and `certificates.status` operations, `session.idle.get` and `GET /stage4/v1/tls/renewal`. |
 | `!webadmin get <key>` | Read one setting. Owner only. | Same reads as `!webadmin get config`. |
-| `!webadmin set <key> [value]` | Save a setting. Omit the value to clear an optional field. Owner only. | `hub.name.set`, `hub.profile.set`, `hublist.set` and `certificates.set`, plus `POST /stage4/v1/tls/renewal`. |
+| `!webadmin set <key> [value]` | Save a setting. Omit the value to clear an optional field. Owner only. | `hub.name.set`, `hub.profile.set`, `hublist.set`, `certificates.set` and `session.idle.set`, plus `POST /stage4/v1/tls/renewal`. |
 | `!reload` | Reapply live settings from saved configuration. Owner only. | The hub command reloads files. WebAdmin saves profile and hublist settings directly through the API. |
 | `!restart` | Stop and start the hub instance with saved configuration. Disconnects ADC and ADCS sessions. Owner only. | For the legacy `dc24h.service` unit, maintenance API `POST /api/v1/management/hub/restart`. The integrated installation exposes the hub command. |
 | `!banlist` | Show every stored ban, including expired and revoked records. Requires `users.ban`. Long lists arrive in successive private messages. | `bans.list` with `state=all`. |
@@ -88,4 +88,4 @@ Applying the ADCS certificate source selected in WebAdmin requires restarting `d
 
 ## Web API calls
 
-The named operations are JSON `operation` values for `POST /stage4/v1/admin`. Mutations require a WebAdmin session, CSRF, the appropriate role, and password proof in `proof`. For `POST /stage4/v1/tls/renewal`, send `enabled` and `password` from a fresh Owner session. [Editable `!webadmin` settings](STAGE_IV_DEDICATED_SERVICE.md#edit-webadmin-settings-from-the-hub) · [Legacy maintenance API](SERVICE_OPERATIONS.md)
+The named operations are JSON `operation` values for `POST /stage4/v1/admin`. Mutations require a WebAdmin session, CSRF and the appropriate role. For `POST /stage4/v1/tls/renewal`, send the boolean `enabled` from an active Owner session. [Editable `!webadmin` settings](STAGE_IV_DEDICATED_SERVICE.md#edit-webadmin-settings-from-the-hub) · [Legacy maintenance API](SERVICE_OPERATIONS.md)

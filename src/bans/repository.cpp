@@ -94,19 +94,22 @@ std::shared_ptr<const Directory> Repository::load(Timestamp now){
 Record Service::create(const accounts::StoredAccount& actor,std::string_view proof,Kind kind,std::string_view subject,std::string_view reason,std::optional<Timestamp> expires,Timestamp now){
     return create_impl(actor,proof,kind,subject,reason,expires,now);
 }
-Record Service::create_authenticated(const accounts::StoredAccount& actor,Kind kind,std::string_view subject,std::string_view reason,std::optional<Timestamp> expires,Timestamp now){
-    return create_impl(actor,std::nullopt,kind,subject,reason,expires,now);
+Record Service::create_authenticated(const accounts::StoredAccount& actor,Kind kind,std::string_view subject,
+    std::string_view reason,std::optional<Timestamp> expires,Timestamp now,Session session){
+    return create_impl(actor,std::nullopt,kind,subject,reason,expires,now,session);
 }
-Record Service::create_impl(const accounts::StoredAccount& actor,std::optional<std::string_view> proof,Kind kind,std::string_view subject,std::string_view reason,std::optional<Timestamp> expires,Timestamp now){
+Record Service::create_impl(const accounts::StoredAccount& actor,std::optional<std::string_view> proof,Kind kind,
+    std::string_view subject,std::string_view reason,std::optional<Timestamp> expires,Timestamp now,Session session){
     const auto canonical=canonical_subject(kind,subject);if(!canonical){fail(ErrorKind::invalid_input);}
     Record candidate{1,kind,*canonical,std::string(reason),now,expires,actor.account.id().value(),{},{},1};
-    try{validate(candidate);}catch(const Error&){fail(ErrorKind::invalid_input);}return perform(actor,proof,std::move(candidate),false,now);
+    try{validate(candidate);}catch(const Error&){fail(ErrorKind::invalid_input);}return perform(actor,proof,std::move(candidate),false,now,session);
 }
 Record Service::revoke(const accounts::StoredAccount& actor,std::string_view proof,const Record& expected,Timestamp now){validate(expected);return perform(actor,proof,expected,true,now);}
-Record Service::revoke_authenticated(const accounts::StoredAccount& actor,const Record& expected,Timestamp now){
-    validate(expected);return perform(actor,std::nullopt,expected,true,now);
+Record Service::revoke_authenticated(const accounts::StoredAccount& actor,const Record& expected,Timestamp now,Session session){
+    validate(expected);return perform(actor,std::nullopt,expected,true,now,session);
 }
-Record Service::perform(const accounts::StoredAccount& actor,std::optional<std::string_view> proof,Record candidate,bool revoke,Timestamp now){
+Record Service::perform(const accounts::StoredAccount& actor,std::optional<std::string_view> proof,Record candidate,
+    bool revoke,Timestamp now,Session session){
     using namespace accounts;
     if(!actor.account.valid()||!actor.revision||actor.revision>=std::uint64_t(std::numeric_limits<std::int64_t>::max())||now<actor.account.times().updated_at||now<0||now>max_timestamp){fail(ErrorKind::invalid_input);}
     const auto record_operation=ban_operation(candidate.kind,false);
@@ -115,7 +118,8 @@ Record Service::perform(const accounts::StoredAccount& actor,std::optional<std::
     if(revoke&&(candidate.revoked_at||now<candidate.created_at||candidate.revision>=std::uint64_t(std::numeric_limits<std::int64_t>::max()))){fail(ErrorKind::stale);}
     if(proof){detail::validate_password(*proof);}Repository(connection_).require_schema();
     try { audit::Repository(connection_).require_schema(); } catch (const audit::Error&) { fail(ErrorKind::schema); }
-    AccountRepository accounts(connection_);accounts.require_schema();if(proof){RegistrationService(connection_).require_credentials_schema();}
+    const bool account_credential = proof.has_value() || session == Session::webadmin;
+    AccountRepository accounts(connection_);accounts.require_schema();if(account_credential){RegistrationService(connection_).require_credentials_schema();}
     if(accounts.find_by_id(actor.account.id())!=actor){fail(ErrorKind::stale);}
     std::optional<StoredAccount> target,creator;
     const auto mapped=[&]()->std::optional<std::uint64_t>{
@@ -131,12 +135,13 @@ Record Service::perform(const accounts::StoredAccount& actor,std::optional<std::
         if(!view.actor_is_creator){creator=accounts.find_by_id(*AccountId::from_value(candidate.created_by));if(!creator){fail(ErrorKind::invalid_record);}view.role=creator->account.role();view.account_bound=true;}
         else{view.role=actor.account.role();}
         if(security::moderate(security::ModerationOperation::revoke_ban,{actor.account.role()},view).refusal!=security::ModerationRefusal::none){fail(ErrorKind::forbidden);}}
-    const std::string credential_query=proof?"SELECT verifier,created_at FROM dc24h_account_credentials WHERE account_id=?":
+    const std::string credential_query=account_credential?"SELECT verifier,created_at FROM dc24h_account_credentials WHERE account_id=?":
         "SELECT created_at FROM dc24h_account_adc_credentials WHERE account_id=?";
     auto captured=connection_.query(credential_query,params(actor.account.id().value()),{1,2,192,256});Erase erase{captured};
-    if(captured.rows.size()!=1||captured.rows[0].size()!=(proof?2U:1U)||!captured.rows[0].back()){fail(ErrorKind::forbidden);}
+    if(captured.rows.size()!=1||captured.rows[0].size()!=(account_credential?2U:1U)||!captured.rows[0].back()){fail(ErrorKind::forbidden);}
     const auto credential_time=number(captured.rows[0].back(),true);
-    if(credential_time<std::uint64_t(actor.account.times().created_at)||(proof?credential_time>std::uint64_t(actor.account.times().updated_at):credential_time>std::uint64_t(now))){fail(ErrorKind::invalid_record);}
+    const auto latest_credential_time = account_credential ? actor.account.times().updated_at : now;
+    if(credential_time<std::uint64_t(actor.account.times().created_at)||credential_time>std::uint64_t(latest_credential_time)){fail(ErrorKind::invalid_record);}
     if(proof&&(!captured.rows[0][0]||!detail::verify_password(*proof,*captured.rows[0][0]))){fail(ErrorKind::forbidden);}
     const auto name=lock_name(connection_);if(connection_.scalar("SELECT IS_USED_LOCK(?)=CONNECTION_ID()",{name})=="1"){fail(ErrorKind::stale);}Unlock unlock{connection_,name};if(connection_.scalar("SELECT GET_LOCK(?,0)",{name})!="1"){fail(ErrorKind::stale);}
     auto transaction=connection_.transaction();

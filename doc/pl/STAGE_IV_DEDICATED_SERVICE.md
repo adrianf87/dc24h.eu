@@ -6,7 +6,7 @@ Użyj wspólnego instalatora i sprawdź start poleceniem `systemctl status dc24h
 
 ## Zmiana ustawień WebAdmin z huba
 
-Zaloguj się do huba jako Owner i wpisz `!webadmin get config` na głównym czacie. Hub wyświetla bieżące wartości ustawień WebAdmin dostępnych do edycji w tej instalacji w formacie `klucz=wartość`, zaczynając od nazwy, opisu i tematu huba. Odpowiedź trafia tylko do Twojej sesji. Od builda 31 tę samą listę zwraca `!webadmin`. Użyj `!webadmin get <klucz>`, aby odczytać jedną wartość, i `!webadmin set <klucz> <wartość>`, aby ją zapisać.
+Zaloguj się do huba jako Owner i wpisz `!webadmin get config` na głównym czacie lub wyślij polecenie prywatnie do bota. Hub wyświetla bieżące wartości ustawień WebAdmin dostępnych do edycji w tej instalacji w formacie `klucz=wartość`, zaczynając od nazwy, opisu i tematu huba. Odpowiedź trafia tylko do Twojej sesji. Od builda 31 tę samą listę zwraca `!webadmin`. Użyj `!webadmin get <klucz>`, aby odczytać jedną wartość, i `!webadmin set <klucz> <wartość>`, aby ją zapisać.
 
 | Ustawienie | Wartość |
 | --- | --- |
@@ -16,9 +16,10 @@ Zaloguj się do huba jako Owner i wpisz `!webadmin get config` na głównym czac
 | `hublist.address`, `hublist.website`, `hublist.network`, `hublist.owner` | Publiczne dane huba wysyłane do katalogów |
 | `hublist.targets`, `hublist.published` | Adresy katalogów lub nazwy publikowanych pól rozdzielone spacjami. Pomiń wartość, aby wyczyścić listę. |
 | `certificates.hub`, `certificates.webadmin` | `custom` dla przygotowanych plików lub `letsencrypt /etc/letsencrypt/live/<nazwa>` |
-| `tls.renewal` | `on` lub `off`. Wyślij polecenie w ciągu pięciu minut od zalogowania do huba. |
+| `tls.renewal` | `on` lub `off` |
+| `webadmin.session_idle_timeout` | Czas bezczynności do wylogowania z WebAdmin i jego API. Zakres od 1 do 86400 sekund, domyślnie 1800. |
 
-API huba i polecenie korzystają z tych samych zapisanych ustawień profilu i hublisty. Do wyboru certyfikatów i zmiany odnawiania TLS polecenie używa prywatnego API usługi kont. Zmiana źródła certyfikatu ADCS zaczyna działać po restarcie `dc24h.eu.service`, a zmiana źródła certyfikatu HTTPS WebAdmin po przeładowaniu Apache.
+API huba i polecenie korzystają z tych samych zapisanych ustawień profilu i hublisty. Do wyboru certyfikatów, zmiany odnawiania TLS i ustawienia limitu sesji polecenie używa prywatnego API usługi kont. Zmiana źródła certyfikatu ADCS zaczyna działać po restarcie `dc24h.eu.service`, a zmiana źródła certyfikatu HTTPS WebAdmin po przeładowaniu Apache.
 
 ## Starsza instalacja z osobnymi usługami
 
@@ -239,4 +240,4 @@ nowy SHA wymagający osobnej weryfikacji CI. Zielone CI i potwierdzenie
 operatora nie są `OWNER STAGE IV ACCEPTANCE` ani `OWNER MERGE GO`.
 
 
-W Build 30 publiczny WebAdmin stosuje 30-minutowy odnawialny limit bezczynności. Aktywność w przeglądarce odnawia sesję, a bezczynny panel wraca do logowania. MariaDB oraz prywatne API C++ niezależnie weryfikują ważność sesji. Terminy ważności kodów i wymóg świeżego logowania dla operacji wrażliwych pozostają bez zmian.
+Sesja publicznego WebAdmin wygasa domyślnie po 30 minutach bezczynności. Owner i Administrator mogą zmienić limit w **Moje konto i sesje**. Aktywność w przeglądarce odnawia sesję, a brama WebAdmin i API C++ sprawdzają termin zapisany w MariaDB. Po zalogowaniu hasłem i kodem e-mail uprawnione operacje korzystają z aktywnej sesji.

@@ -54,6 +54,7 @@ async function api<T>(endpoint: string, signal: AbortSignal, csrf?: string, inpu
     ...(input ? { headers: { "Content-Type": "application/json", "X-DC24H-Stage4-Csrf": csrf ?? "" },
       body: JSON.stringify(input) } : {}),
   });
+  if (reply.status === 401 && !signal.aborted) document.dispatchEvent(new Event("stage4:expired"));
   if (!reply.headers.get("content-type")?.startsWith("application/json")) throw new ApiError(reply.status, !!input);
   const payload = await reply.json() as { schema?: number; data?: T; error?: string };
   if (!reply.ok || payload.schema !== 1 || payload.data === undefined)
@@ -69,17 +70,12 @@ const labels = {
   unknown: local("Could not confirm the outcome. Reload the record before retrying.", "Nie można potwierdzić wyniku. Wczytaj rekord przed ponowną próbą."),
   down: local("API unavailable.", "API niedostępne."),
   loading: local("Loading…", "Wczytywanie…"),
-  proof: local("Your current password", "Twoje aktualne hasło"),
   confirm: local("I confirm this change.", "Potwierdzam tę zmianę."),
   saved: local("Change saved.", "Zapisano zmianę."),
   refresh: local("Refresh", "Odśwież"),
 };
 function errorMessage(error: unknown, writes: boolean) {
   if (error instanceof ApiError) {
-    if (error.code === "fresh_login_required")
-      return local("Sign in again with your email code before changing TLS renewal.", "Zaloguj się ponownie z kodem e-mail przed zmianą odnawiania TLS.");
-    if (error.code === "proof_refused")
-      return local("The current password was refused.", "Aktualne hasło zostało odrzucone.");
     if (error.code === "tls_unavailable")
       return local("The host TLS renewal service is unavailable.", "Usługa odnawiania certyfikatów na serwerze jest niedostępna.");
     if (error.code === "certificates_unavailable")
@@ -129,9 +125,6 @@ function Notice({ busy, message }: { busy: boolean; message: string }) {
   return <p className="operation-notice" role="status">{busy ? labels.loading : message}</p>;
 }
 
-function Proof() {
-  return <label>{labels.proof}<input name="proof" type="password" required maxLength={1024} autoComplete="current-password"/></label>;
-}
 function Confirm() {
   return <label className="api-confirm"><input type="checkbox" required/>{labels.confirm}</label>;
 }
@@ -172,16 +165,16 @@ function AccountsPanel({ csrf, role }: { csrf: string; role: "owner" | "administ
     const form = event.currentTarget;
     const data = new FormData(form);
     form.reset();
-    const proof = String(data.get("proof")), password = String(data.get("password") ?? "");
+    const password = String(data.get("password") ?? "");
     const apply = ({ account }: PublicAdminResult<"accounts.detail">) => {
       setSelected(account);
       setAction("activate");
       setAccounts(null);
     };
     if (action === "create") {
-      void activity.run(signal => request("accounts.create", { name: String(data.get("name")), proof, password }, signal), apply, true);
+      void activity.run(signal => request("accounts.create", { name: String(data.get("name")), password }, signal), apply, true);
     } else if (selected) {
-      const target = { id: selected.id, revision: selected.revision, proof };
+      const target = { id: selected.id, revision: selected.revision };
       if (action === "reset") void activity.run(signal => request("accounts.reset", { ...target, password }, signal), apply, true);
       else if (action === "role") void activity.run(signal => request("accounts.role", { ...target, role: String(data.get("role")) }, signal), apply, true);
       else void activity.run(signal => request(action === "activate" ? "accounts.activate" : "accounts.disable", target, signal), apply, true);
@@ -234,7 +227,7 @@ function AccountsPanel({ csrf, role }: { csrf: string; role: "owner" | "administ
             {ACCOUNT_ROLES.filter(candidate => roleRank[candidate] < roleRank[role]).map(candidate =>
               <option key={candidate} value={candidate}>{roleLabel(candidate)}</option>)}
           </select></label>}
-          <Proof/><Confirm/><button className="button-primary" type="submit">{local("Save", "Zapisz")}</button>
+          <Confirm/><button className="button-primary" type="submit">{local("Save", "Zapisz")}</button>
         </fieldset>
       </form>
     </section>
@@ -261,10 +254,10 @@ function BansPanel({ csrf }: { csrf: string }) {
     form.reset();
     const apply = ({ ban }: PublicAdminResult<"bans.create">) => { setSelected(ban); setRows(null); };
     if (selected) void activity.run(signal => request("bans.revoke", {
-      proof: get("proof"), id: selected.id, revision: selected.revision,
+      id: selected.id, revision: selected.revision,
     }, signal), apply, true);
     else void activity.run(signal => request("bans.create", {
-      proof: get("proof"), kind: get("kind"), subject: get("subject"),
+      kind: get("kind"), subject: get("subject"),
       reason: get("reason"), expiry: expiry === "permanent" ? "permanent" : expiry === "duration" ?
         "duration:" + get("duration_seconds") : "until:" + Math.floor(new Date(get("expires_at")).getTime() / 1000),
     }, signal), apply, true);
@@ -313,7 +306,7 @@ function BansPanel({ csrf }: { csrf: string }) {
               <input name="duration_seconds" type="number" min="1" max="31536000" required/></label>}
             {expiry === "until" && <label>{t.bansExpiry}<input name="expires_at" type="datetime-local" required/></label>}
           </>}
-          <Proof/><Confirm/><button className={selected ? "" : "button-primary"} type="submit">{selected ? t.bansRevoke : t.bansCreate}</button>
+          <Confirm/><button className={selected ? "" : "button-primary"} type="submit">{selected ? t.bansRevoke : t.bansCreate}</button>
         </fieldset>
       </form>
     </section>
@@ -331,11 +324,10 @@ function AuditPanel({ csrf }: { csrf: string }) {
     form.reset();
     setPage(null);
     void activity.run(signal => request("audit.list",
-      { after: String(data.get("after") ?? "0"), proof: String(data.get("proof")) }, signal), setPage);
+      { after: String(data.get("after") ?? "0") }, signal), setPage);
   }
   return <section className="surface operation-card" aria-label={t.auditTitle}>
     <form onSubmit={submit} className="audit-form"><fieldset disabled={activity.busy}>
-      <Proof/>
       <div className="api-actions">
         <button className="button-primary" type="submit" name="after" value="0">{t.auditShow}</button>
         {page?.next_after && <button type="submit" name="after" value={page.next_after}>{t.accountsNext}</button>}
@@ -351,7 +343,7 @@ function AuditPanel({ csrf }: { csrf: string }) {
         {event.outcome === "succeeded" ? t.auditSucceeded : event.outcome === "failed" ? t.auditFailed : t.auditStarted}
       </RecordStatus></td>
     </tr>)}</tbody></table>{!page.events.length && <p className="empty-panel">{t.auditEmpty}</p>}</div> :
-      !activity.busy && <p className="empty-panel">{local("Confirm your password to load the audit history.", "Potwierdź hasło, aby wczytać historię działań.")}</p>}
+      !activity.busy && <p className="empty-panel">{local("Load the audit history to see past actions.", "Wczytaj historię działań.")}</p>}
     <Notice {...activity}/>
   </section>;
 }
@@ -454,7 +446,7 @@ function OnlineUsersPanel({ csrf, role }: { csrf: string; role: "owner" | "admin
     event.currentTarget.reset();
     setSelected(null);
     void activity.run(signal => request("kick.live", {
-      target_session, instance, proof: String(data.get("proof")), reason: String(data.get("reason")), confirm: "KICK",
+      target_session, instance, reason: String(data.get("reason")), confirm: "KICK",
     }, signal), () => setPresence(current => current && {
       ...current, users: current.users.filter(user => user.session !== target_session),
     }), true);
@@ -476,7 +468,7 @@ function OnlineUsersPanel({ csrf, role }: { csrf: string; role: "owner" | "admin
     {selected && <form onSubmit={kick}>
       <h3>{t.kick} · {selected.nickname}</h3>
       <label>{local("Reason", "Powód")}<input name="reason" required maxLength={256}/></label>
-      <Proof/><Confirm/>
+      <Confirm/>
       <button type="submit" disabled={activity.busy}>{local("Disconnect user", "Rozłącz użytkownika")}</button>
       <button type="button" onClick={() => setSelected(null)}>{local("Cancel", "Anuluj")}</button>
     </form>}
@@ -525,9 +517,7 @@ function ShareLimitsPanel({ csrf, limits, editable, onSaved }: {
         return;
       }
     }
-    const proof = form.elements.namedItem("proof") as HTMLInputElement;
-    const data = { scope, min_share: minimum.value, max_share: maximum.value, proof: proof.value };
-    proof.value = "";
+    const data = { scope, min_share: minimum.value, max_share: maximum.value };
     void work.run(signal => request("hub.share.set", data, signal), saved => onSaved(saved.limits), true);
   }
 
@@ -543,10 +533,7 @@ function ShareLimitsPanel({ csrf, limits, editable, onSaved }: {
             ["max_share", local("Maximum share (bytes)", "Maksymalny udział (bajty)")] ] as const).map(([field, label]) =>
           <label key={field}>{label}<input name={field} required inputMode="numeric" maxLength={19}
             defaultValue={range[field]} onInput={event => event.currentTarget.setCustomValidity("")}/></label>)}
-        {editable && <>
-          <Proof/>
-          <button type="submit">{local("Save share limits", "Zapisz limity udziału")}</button>
-        </>}
+        {editable && <button type="submit">{local("Save share limits", "Zapisz limity udziału")}</button>}
       </fieldset>
     </form>
   </section>;
@@ -570,9 +557,7 @@ function UserLimitsPanel({ csrf, limits, editable, onSaved }: {
       maximum.reportValidity();
       return;
     }
-    const proof = form.elements.namedItem("proof") as HTMLInputElement;
-    const data = { scope, max_users: maximum.value, proof: proof.value };
-    proof.value = "";
+    const data = { scope, max_users: maximum.value };
     void work.run(signal => request("hub.users.set", data, signal), saved => onSaved(saved.limits), true);
   }
 
@@ -586,10 +571,7 @@ function UserLimitsPanel({ csrf, limits, editable, onSaved }: {
       <fieldset disabled={work.busy || !editable}>
         <label>{local("Maximum users", "Maksymalna liczba użytkowników")}<input name="max_users" required inputMode="numeric"
           maxLength={5} defaultValue={limits[scope]} onInput={event => event.currentTarget.setCustomValidity("")}/></label>
-        {editable && <>
-          <Proof/>
-          <button type="submit">{local("Save user limits", "Zapisz limity użytkowników")}</button>
-        </>}
+        {editable && <button type="submit">{local("Save user limits", "Zapisz limity użytkowników")}</button>}
       </fieldset>
     </form>
   </section>;
@@ -604,13 +586,12 @@ function HubProfilePanel({ csrf }: { csrf: string }) {
     event.preventDefault();
     const form = event.currentTarget;
     const input = form.elements.namedItem("hub_name") as HTMLInputElement;
-    const proof = form.elements.namedItem("proof") as HTMLInputElement;
     if (!isHubName(input.value)) {
       input.setCustomValidity(local("Enter a name of at most 64 UTF-8 bytes.", "Podaj nazwę o długości do 64 bajtów UTF-8."));
       input.reportValidity();
       return;
     }
-    const data = { name: input.value, proof: proof.value };
+    const data = { name: input.value };
     const description = form.elements.namedItem("description") as HTMLInputElement | null;
     const topic = form.elements.namedItem("topic") as HTMLInputElement | null;
     const botNickname = form.elements.namedItem("bot_nickname") as HTMLInputElement | null;
@@ -628,7 +609,6 @@ function HubProfilePanel({ csrf }: { csrf: string }) {
         return;
       }
     }
-    proof.value = "";
     if (description && topic) {
       const profile = { ...data, description: description.value, topic: topic.value,
         ...(botNickname && botDescription ? { bot_nickname: botNickname.value, bot_description: botDescription.value } : {}) };
@@ -685,7 +665,6 @@ function HubProfilePanel({ csrf }: { csrf: string }) {
               onInput={event => event.currentTarget.setCustomValidity("")}/></label>
           </>}
         </>}
-        <Proof/>
         <button type="submit">{server.hub_profile_editable ?
           local("Save hub profile", "Zapisz profil huba") : local("Save hub name", "Zapisz nazwę huba")}</button>
       </fieldset>
@@ -842,9 +821,7 @@ function CertificateForm({ target, certificate, busy, save }: {
       input.reportValidity();
       return;
     }
-    const proof = form.elements.namedItem("proof") as HTMLInputElement;
-    save({ target, mode, directory: mode === "letsencrypt" ? directory : "", proof: proof.value });
-    proof.value = "";
+    save({ target, mode, directory: mode === "letsencrypt" ? directory : "" });
   }
   return <form onSubmit={submit}><fieldset disabled={busy}>
     <label>{local("Certificate source", "Źródło certyfikatu")}
@@ -858,7 +835,6 @@ function CertificateForm({ target, certificate, busy, save }: {
         onChange={event => { event.currentTarget.setCustomValidity(""); setDirectory(event.currentTarget.value); }}/>
     </label> : <p>{local("Place fullchain.pem and privkey.pem in", "Umieść fullchain.pem i privkey.pem w katalogu")}{" "}
       <code>{certificate.staged_directory}</code></p>}
-    <Proof/>
     <button type="submit">{local("Save certificate selection", "Zapisz wybór certyfikatu")}</button>
   </fieldset></form>;
 }
@@ -953,9 +929,7 @@ function HublistLimitForm({ limit, busy, save }: {
     event.preventDefault();
     const form = event.currentTarget;
     const input = form.elements.namedItem("max_entries") as HTMLInputElement;
-    const proof = form.elements.namedItem("proof") as HTMLInputElement;
-    save({ max_entries: String(input.valueAsNumber), proof: proof.value });
-    proof.value = "";
+    save({ max_entries: String(input.valueAsNumber) });
   }
   return <form className="hublist-limit" aria-label={local("Entry limit", "Limit pozycji")} onSubmit={submit}>
     <fieldset disabled={busy}>
@@ -963,7 +937,6 @@ function HublistLimitForm({ limit, busy, save }: {
         <input key={limit} name="max_entries" type="number" min={1} max={MAX_HUBLIST_ENTRY_COUNT}
           step={1} required defaultValue={limit}/>
       </label>
-      <Proof/>
       <button type="submit">{local("Save entry limit", "Zapisz limit pozycji")}</button>
     </fieldset>
   </form>;
@@ -1001,9 +974,7 @@ function HublistEntries({ entries, registration, busy, save }: {
       input.reportValidity();
       return;
     }
-    const proof = form.elements.namedItem("proof") as HTMLInputElement;
-    save?.({ slot: String(slot), action, field, value, proof: proof.value });
-    proof.value = "";
+    save?.({ slot: String(slot), action, field, value });
   }
 
   return <section className="hublist-registrations" aria-labelledby="hublist-entries-heading">
@@ -1043,7 +1014,6 @@ function HublistEntries({ entries, registration, busy, save }: {
           inputMode={field === "port" ? "numeric" : "text"}
           onInput={event => event.currentTarget.setCustomValidity("")}/>
       </label>}
-      <Proof key={`${slot}-${selected}`}/>
       <button type="submit">{hublistEntryActions[selected].label}</button>
     </fieldset></form>}
   </section>;
@@ -1073,9 +1043,8 @@ function HublistForm({ settings, busy, save }: {
       register_on_startup: selected("register_on_startup"),
       registration_interval: text("registration_interval"), address: text("address"), website: text("website"),
       network: text("network"), owner: text("owner"),
-      published: data.getAll("published").join(" "), proof: String(data.get("proof") ?? ""),
+      published: data.getAll("published").join(" "),
     }, targets);
-    (form.elements.namedItem("proof") as HTMLInputElement).value = "";
   }
   const fieldChoice = (field: HublistField) => <label className="api-confirm" key={field}>
     <input type="checkbox" name="published" value={field} defaultChecked={settings.published.includes(field)}/>
@@ -1117,7 +1086,6 @@ function HublistForm({ settings, busy, save }: {
         <div className="hublist-fields">{Array.from(reservedHublistFields, fieldChoice)}</div>
       </details>
     </fieldset>
-    <Proof/>
     <button type="submit">{local("Save hublist settings", "Zapisz ustawienia katalogów")}</button>
   </fieldset></form>;
 }
@@ -1193,7 +1161,6 @@ function TlsPanel({ csrf, owner }: { csrf: string; owner: boolean }) {
   const work = useOperation();
   const [status, setStatus] = useState<TlsRenewalStatus | null>(null);
   const [selection, setSelection] = useState<boolean | null>(null);
-  const [password, setPassword] = useState("");
   const request = async (endpoint: string, signal: AbortSignal, input?: object) =>
     parseTlsRenewal(await api<unknown>(endpoint, signal, csrf, input));
   const refresh = () => work.run(signal => request("tls/renewal", signal), setStatus);
@@ -1201,10 +1168,8 @@ function TlsPanel({ csrf, owner }: { csrf: string; owner: boolean }) {
   const desired = selection ?? status?.enabled ?? false;
   const change = (event: FormEvent) => {
     event.preventDefault();
-    const input = { enabled: desired, password };
-    setPassword("");
     void work.run(async signal => {
-      try { return await request("tls/renewal", signal, input); }
+      try { return await request("tls/renewal", signal, { enabled: desired }); }
       catch (error) {
         if (error instanceof ApiError) throw error;
         throw new ApiError(503, true);
@@ -1249,10 +1214,6 @@ function TlsPanel({ csrf, owner }: { csrf: string; owner: boolean }) {
             <option value="on">{scheduleLabels.active}</option>
             <option value="off">{scheduleLabels.disabled}</option>
           </select>
-        </label>
-        <label>{labels.proof}
-          <input type="password" required maxLength={1024} autoComplete="current-password" value={password}
-            onChange={event => setPassword(event.target.value)}/>
         </label>
         <button type="submit">{local("Apply renewal setting", "Zastosuj ustawienie odnawiania")}</button>
       </fieldset></form>}

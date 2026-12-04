@@ -21,7 +21,7 @@ test("accepts the C++ status contract and strips unrecognized fields", () => {
 test("status requires the dc24h product ID, brand and API version on both paths", () => {
   assert.equal(parseSnapshot(snapshot).server.name, "dc24h.eu");
   assert.equal(parseSnapshot(snapshot).server.product_id, "dc24h");
-  assert.equal(parseRemoteSummary(snapshot).server.version, "0.9.20-rc.1+build.37");
+  assert.equal(parseRemoteSummary(snapshot).server.version, "0.9.20-rc.1+build.38");
 
   for (const name of ["dc24h.eu-twilight", "dc24h.eu-high-starter", "foreign.example", "", null, undefined]) {
     const candidate = { ...snapshot, server: { ...snapshot.server, name } };
@@ -42,7 +42,7 @@ test("accepts the RC build version and legacy beta statuses without weakening va
     assert.equal(parseSnapshot(candidate).server.version, version);
     assert.equal(parseRemoteSummary(candidate).server.version, version);
   }
-  for (const version of ["0.9.20-rc.1+build.37<script>", "0.9.20-rc.0+build.3", "0.9.20-rc.1+build.0", "0.9.20-rc.1+build.37.4"]) {
+  for (const version of ["0.9.20-rc.1+build.38<script>", "0.9.20-rc.0+build.3", "0.9.20-rc.1+build.0", "0.9.20-rc.1+build.38.4"]) {
     const candidate = { ...snapshot, server: { ...snapshot.server, version } };
     assert.throws(() => parseSnapshot(candidate));
     assert.throws(() => parseRemoteSummary(candidate));
@@ -166,7 +166,7 @@ test("remote status projection includes only reviewed aggregate counters", () =>
     chat: { received: 12, rejected: 2 },
   };
   const expected = {
-    server: { version: "0.9.20-rc.1+build.37", running: true, uptime_seconds: 3661 },
+    server: { version: "0.9.20-rc.1+build.38", running: true, uptime_seconds: 3661 },
     network: { active_connections: 7, accepted_connections: 48 },
     users: { online: 4, peak_online: 6 },
     chat: { received: 12, rejected: 2 },
@@ -210,7 +210,7 @@ test("C++ observation schema verifies bounded source age and degrades old v1 to 
 });
 
 test("remote status rejects malformed mandatory aggregates and optional public counters", () => {
-  const good = { ...snapshot, server: { ...snapshot.server, version: "0.9.20-rc.1+build.37" } };
+  const good = { ...snapshot, server: { ...snapshot.server, version: "0.9.20-rc.1+build.38" } };
   for (const corrupt of [
     null, [], {}, { ...good, api_version: "v2" }, { ...good, server: undefined },
     { ...good, server: { ...good.server, version: "<script>" } },

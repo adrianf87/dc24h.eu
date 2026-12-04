@@ -124,6 +124,7 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
     const enrollment = await owner.request("login/verify", { code: initialCode });
     assert.equal(enrollment.status, 200);
     assert.equal(enrollment.json.role, "owner");
+    assert.equal(enrollment.json.expires_in, 1800);
     const sessionCookie = owner.cookies.get("__Host-dc24h_stage4_session");
     assert(pendingCookie && sessionCookie && pendingCookie !== sessionCookie);
     assert(!owner.cookies.has("__Host-dc24h_stage4_email_pending"));
@@ -132,17 +133,13 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
     assert.equal((await owner.request("login/verify", { code: initialCode })).status, 403);
     const upstream = (status: number, code: string) => (error: unknown) =>
       error instanceof PublicUpstreamError && error.status === status && error.code === code;
-    const tlsChange = { enabled: true, password: adminPassword };
+    const tlsChange = { enabled: true };
     assert.equal((await owner.request("tls/renewal", tlsChange, false)).status, 403);
     assert.equal((await owner.request("tls/renewal", { ...tlsChange, unit: "apache2.service" })).status, 400);
     await assert.rejects(backend.tlsRenewal("status", "0".repeat(64)), upstream(401, "unauthorized"));
-    await assert.rejects(backend.tlsRenewal("enable", stage4SessionDigest(sessionCookie),
-      "An incorrect fixture password"), upstream(403, "proof_refused"));
 
     const accountSession = stage4SessionDigest(sessionCookie);
-    await root.execute("UPDATE dc24h_sessions SET issued_at=? WHERE token=UNHEX(?)", [Date.now() - 301000, accountSession]);
-    await assert.rejects(backend.tlsRenewal("enable", accountSession, adminPassword), upstream(403, "fresh_login_required"));
-    await root.execute("UPDATE dc24h_sessions SET issued_at=? WHERE token=UNHEX(?)", [time, accountSession]);
+    await root.execute("UPDATE dc24h_sessions SET issued_at=? WHERE token=UNHEX(?)", [time - 301_000, accountSession]);
 
     const administrative = (operation: string, values: object = {}, useCsrf = true) =>
       owner.request("admin", { operation, ...values }, useCsrf);
@@ -153,22 +150,21 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
     assert.equal((await administrative("admin")).status, 200);
     assert.equal((await administrative("accounts.staff", { after: "0" })).status, 200);
     assert.equal((await administrative("accounts.list", { after: "0" })).status, 200);
-    const invalidProof = "Incorrect fixture password";
     const auditCount = "SELECT COUNT(*) n FROM dc24h_audit_events";
     const auditBefore = await count(auditCount);
     assert.equal((await administrative("accounts.create", {
-      proof: invalidProof, name: "RefusedFixture", password: "A disposable fixture password 52!",
-    })).status, 403);
-    assert.equal((await administrative("audit.list", { proof: invalidProof, after: "0" })).status, 403);
+      name: "RefusedFixture", password: "A disposable fixture password 52!",
+    }, false)).status, 403);
+    assert.equal((await administrative("audit.list", { after: "0" }, false)).status, 403);
     assert.equal(await count("SELECT COUNT(*) n FROM dc24h_accounts WHERE name='RefusedFixture'"), 0);
     assert.equal(await count(auditCount), auditBefore);
     const created = await administrative("accounts.create", {
-      proof: adminPassword, name: "ManagedFixture", password: "Managed fixture password 42!",
+      name: "ManagedFixture", password: "Managed fixture password 42!",
     });
     assert.equal(created.status, 200);
     const createdAccount = (created.json.data as { account: { id: string; revision: string; status: string } }).account;
     assert.equal(createdAccount.status, "disabled");
-    const target = { id: createdAccount.id, revision: createdAccount.revision, proof: adminPassword };
+    const target = { id: createdAccount.id, revision: createdAccount.revision };
     assert.equal((await administrative("accounts.detail", { id: target.id })).status, 200);
     const activated = await administrative("accounts.activate", target);
     assert.equal(activated.status, 200);
@@ -183,16 +179,32 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
       password: "Reset fixture password 37!" })).status, 200);
 
     assert.equal((await administrative("bans.list", { after: "0", state: "all" })).status, 200);
-    const ban = await administrative("bans.create", { proof: adminPassword, kind: "ip",
+    const ban = await administrative("bans.create", { kind: "ip",
       subject: "192.0.2.100", reason: "A disposable fixture ban", expiry: "permanent" });
     assert.equal(ban.status, 200);
     const banTarget = (ban.json.data as { ban: { id: string; revision: string } }).ban;
-    assert.equal((await administrative("bans.revoke", { id: banTarget.id, revision: banTarget.revision, proof: adminPassword })).status, 200);
-    const audit = await administrative("audit.list", { proof: adminPassword, after: "0" });
+    assert.equal((await administrative("bans.revoke", { id: banTarget.id, revision: banTarget.revision })).status, 200);
+    const audit = await administrative("audit.list", { after: "0" });
     assert.equal(audit.status, 200);
     const events = (audit.json.data as { events: { action: string }[] }).events;
     for (const action of ["accounts.create", "accounts.activate", "accounts.role", "accounts.reset", "bans.create", "bans.revoke"])
       assert(events.some(event => event.action === action));
+
+    assert.equal((await administrative("session.idle.set", { seconds: "60" }, false)).status, 403);
+    assert.equal((await administrative("session.idle.set", { seconds: "0" })).status, 400);
+    assert.deepEqual((await administrative("session.idle.get")).json.data, { seconds: 1800 });
+    const dormantToken = "f".repeat(64);
+    await root.execute("INSERT INTO dc24h_sessions (token,account_id,revision,issued_at,seen_at,expires_at) " +
+      "SELECT UNHEX(?),account_id,revision,issued_at-61000,seen_at-61000,expires_at-61000 FROM dc24h_sessions WHERE token=UNHEX(?)",
+      [stage4SessionDigest(dormantToken), accountSession]);
+    assert.deepEqual((await administrative("session.idle.set", { seconds: "60" })).json.data, { seconds: 60 });
+    assert.equal((await owner.request("session")).json.expires_in, 60);
+    assert.deepEqual(await backend.adminOperation("session.idle.get", {}, accountSession), { seconds: 60 });
+    assert.equal(await db.session(dormantToken), null);
+    assert.deepEqual(await backend.adminOperation("session.idle.set", { seconds: "1800" }, accountSession), { seconds: 1800 });
+    assert.equal(await db.session(dormantToken), null);
+    await assert.rejects(backend.adminOperation("session.idle.get", {}, stage4SessionDigest(dormantToken)),
+      upstream(401, "unauthorized"));
 
     const second = browser("192.0.2.11");
     assert.equal((await second.send("login/send", login)).status, 200);
@@ -212,13 +224,19 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
     assert.equal((await ownerBegin()).status, 200);
     assert.equal((await owner.request("login/verify", { code: messages.at(-1)!.code })).status, 200);
     assert.equal((await owner.request("session")).status, 200);
-    assert.equal((await second.request("password/change", { current: adminPassword, password: nextPassword }, false)).status, 403);
-    assert.equal((await second.request("password/change", { current: invalidProof, password: nextPassword })).status, 403);
+    const secondDigest = stage4SessionDigest(second.cookies.get("__Host-dc24h_stage4_session")!);
+    // The test gateway's clock is ahead after the OTP expiry simulation.
+    await root.execute("UPDATE dc24h_sessions SET seen_at=? WHERE token=UNHEX(?)",
+      [Date.now(), secondDigest]);
+    assert.equal((await second.request("password/change", { password: nextPassword }, false)).status, 403);
+    assert.equal((await second.request("password/change", { password: adminPassword })).status, 403);
     assert.equal((await owner.request("session")).status, 200);
-    assert.equal((await second.request("password/change", { current: adminPassword, password: nextPassword })).status, 200);
+    assert.equal((await second.request("password/change", { password: nextPassword })).status, 200);
     assert.equal((await second.request("session")).status, 401);
     assert.equal((await owner.request("session")).status, 401);
 
+    const simulatedTime = time;
+    time = Date.now();
     const user = browser("192.0.2.12");
     const signup = { username: "SignupFixture", email: "signup@example.test", password: "A new fixture password 73!" };
     assert.equal((await user.send("register/send", { ...signup, role: "owner" })).status, 400);
@@ -244,17 +262,17 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
     assert.equal((await user.request("summary")).status, 403);
     assert.equal((await user.request("admin", { operation: "accounts.list", after: "0" })).status, 403);
     assert.equal((await user.request("admin", { operation: "bans.list", after: "0", state: "all" })).status, 403);
-    assert.equal((await user.request("admin", { operation: "audit.list", proof: signup.password, after: "0" })).status, 403);
+    assert.equal((await user.request("admin", { operation: "audit.list", after: "0" })).status, 403);
+    assert.equal((await user.request("admin", { operation: "session.idle.set", seconds: "1" })).status, 403);
     assert.equal((await user.request("hub/status")).status, 403);
     assert.equal((await user.request("tls/renewal")).status, 403);
-    assert.equal((await user.request("tls/renewal", { enabled: true, password: signup.password })).status, 403);
+    assert.equal((await user.request("tls/renewal", { enabled: true })).status, 403);
     const registeredSession = stage4SessionDigest(user.cookies.get("__Host-dc24h_stage4_session")!);
-    await root.execute("UPDATE dc24h_sessions SET seen_at=? WHERE token=UNHEX(?)", [Date.now(), registeredSession]);
-    await assert.rejects(backend.tlsRenewal("enable", registeredSession, signup.password), upstream(403, "forbidden"));
-    await root.execute("UPDATE dc24h_accounts SET revision=revision+1,status='disabled' WHERE name=?", [signup.username]);
+    await assert.rejects(backend.tlsRenewal("enable", registeredSession), upstream(403, "forbidden"));
+    assert.equal((await user.request("password/change", { password: "Replacement member passphrase 82!" })).status, 200);
     assert.equal((await user.request("session")).status, 401);
 
-    time += 300_001;
+    time = simulatedTime + 300_001;
     const replacement = { ...login, password: nextPassword };
     assert.equal((await owner.send("login/send", replacement)).status, 200);
     assert.equal((await owner.request("login/verify", { code: messages.at(-1)!.code })).status, 200);

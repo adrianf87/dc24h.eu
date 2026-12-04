@@ -6,7 +6,7 @@ Use the integrated installer and check startup with `systemctl status dc24h.eu.s
 
 ## Edit WebAdmin settings from the hub
 
-Sign in to the hub as Owner and enter `!webadmin get config` in the main chat. The hub replies only to your session with the current values of the WebAdmin settings you can edit on that installation, starting with the hub name, description and topic. Each line uses `key=value`. The `!webadmin` shortcut has listed the same values since Build 31. Use `!webadmin get <key>` to read one value and `!webadmin set <key> <value>` to save it.
+Sign in to the hub as Owner and enter `!webadmin get config` in the main chat or in a private message to the bot. The hub replies only to your session with the current values of the WebAdmin settings you can edit on that installation, starting with the hub name, description and topic. Each line uses `key=value`. The `!webadmin` shortcut has listed the same values since Build 31. Use `!webadmin get <key>` to read one value and `!webadmin set <key> <value>` to save it.
 
 | Setting | Value |
 | --- | --- |
@@ -16,9 +16,10 @@ Sign in to the hub as Owner and enter `!webadmin get config` in the main chat. T
 | `hublist.address`, `hublist.website`, `hublist.network`, `hublist.owner` | Public hublist metadata |
 | `hublist.targets`, `hublist.published` | Space-separated registration URLs or publication field names. Omit the value to clear the list. |
 | `certificates.hub`, `certificates.webadmin` | `custom` for staged certificate files or `letsencrypt /etc/letsencrypt/live/<name>` |
-| `tls.renewal` | `on` or `off`. Send the command within five minutes of signing in to the hub. |
+| `tls.renewal` | `on` or `off` |
+| `webadmin.session_idle_timeout` | Seconds of inactivity before WebAdmin and its API expire the session. Set a value from 1 to 86400. The default is 1800. |
 
-The serving hub API and the command share the saved profile and hublist settings. The command uses the private account API for managed certificate selection and TLS renewal. ADCS certificate source changes take effect after restarting `dc24h.eu.service`. WebAdmin HTTPS source changes take effect after reloading Apache.
+The serving hub API and the command share the saved profile and hublist settings. The command uses the private account API for managed certificate selection, TLS renewal and the session timeout. ADCS certificate source changes take effect after restarting `dc24h.eu.service`. WebAdmin HTTPS source changes take effect after reloading Apache.
 
 ## Legacy split services
 
@@ -264,4 +265,4 @@ require their own exact-head CI verification; green CI or operator evidence
 alone is not `OWNER STAGE IV ACCEPTANCE` or `OWNER MERGE GO`.
 
 
-Build 30 uses a rolling 30-minute inactivity deadline for public WebAdmin. Real browser activity renews the session; an idle panel returns to login. MariaDB and the private C++ API independently enforce session validity. Login challenge expiry and fresh-login requirements for sensitive operations are unchanged.
+The public WebAdmin session expires after 30 minutes of inactivity by default. The Owner and Administrator can change the limit in **My account and sessions**. The browser renews the session on user activity, and the WebAdmin gateway and C++ API enforce the deadline stored in MariaDB. Authorized operations use the active session after password and email-code login.

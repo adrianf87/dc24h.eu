@@ -70,8 +70,11 @@ void Repository::require_schema() {
 void Repository::append_in_transaction(std::string_view action, std::uint64_t actor, std::string_view target_kind,
     std::uint64_t target, std::int64_t occurred_at) {
     if (!connection_.in_transaction()) { throw database::Error(database::ErrorKind::transaction, database::Operation::begin); }
+    const bool configuration = action == "configuration.write" || action == "configuration.restore";
+    const bool valid_target = configuration ? target_kind == "configuration" && target == 1 :
+        target_kind == "account" || target_kind == "ban";
     if (!known_action(action) || action=="hub.start" || action=="hub.stop" || action=="hub.restart" || action=="users.kick" ||
-        (target_kind != "account" && target_kind != "ban") || !identifier(actor) || !identifier(target) ||
+        !valid_target || !identifier(actor) || !identifier(target) ||
         occurred_at < 0 || occurred_at > 253402300799) { fail(ErrorKind::invalid_input); }
     database::Parameters values;
     values.reserve(5);

@@ -14,7 +14,7 @@ export type RuntimeConfiguration = {
   externalDatabase?: boolean;
   mailFrom?: string;
 };
-export const stage4SessionIdleMs = 30 * 60_000;
+export const maxStage4SessionIdleSeconds = 86400;
 export const stage4Identifier = /^[a-z][a-z0-9_]{0,26}$/;
 export const installerDatabase = (name: unknown): name is string =>
   typeof name === "string" && stage4Identifier.test(name) &&
@@ -23,12 +23,13 @@ export const stage4Migrations = [
   "0001_tables.sql", "0002_activation.sql", "0003_configurable_owner_email.sql",
   "0004_dc24h_table_names.sql", "0005_webadmin_owner_login.sql",
   "0006_installation_inventory.sql", "0007_shared_owner_hub_login.sql",
+  "0008_webadmin_session_idle_timeout.sql",
 ] as const;
 type AccountRow = {
   id: bigint; revision: bigint; role: Buffer; status: Buffer; email: string; initial_owner: number | null;
   verified_at: bigint | null;
 };
-type SessionRow = AccountRow & { issued_at: bigint; seen_at: bigint; expires_at: bigint; session_revision: bigint };
+type SessionRow = AccountRow & { seen_at: bigint; expires_at: bigint; session_revision: bigint };
 type ChallengeRow = {
   kind: Kind; account_id: bigint | null; revision: bigint | null; created_at: bigint;
   expires_at: bigint; code_mac: Buffer; attempts: number; delivered: number | boolean;
@@ -46,6 +47,14 @@ type Query = Pick<Connection, "execute">;
 const selectAccount = "SELECT a.id,a.revision,a.role,a.status,e.email,e.initial_owner,e.verified_at " +
   "FROM dc24h_accounts a JOIN dc24h_emails e ON e.account_id=a.id WHERE a.id=?";
 const invalidCode = (error: unknown) => [1062, 1644].includes(Number((error as { errno?: number }).errno));
+
+async function lockSessionIdleSeconds(db: Query) {
+  const rows = await db.execute("SELECT session_idle_seconds FROM dc24h_webadmin_settings WHERE id=1 LOCK IN SHARE MODE") as
+    { session_idle_seconds: number }[];
+  const seconds = rows[0]?.session_idle_seconds;
+  if (!Number.isInteger(seconds) || seconds < 1 || seconds > maxStage4SessionIdleSeconds) throw Error("Invalid WebAdmin session policy");
+  return seconds;
+}
 
 export function openStage4Store(config: RuntimeConfiguration, now = Date.now) {
   const endpoint = config.socketPath
@@ -174,6 +183,7 @@ export function openStage4Store(config: RuntimeConfiguration, now = Date.now) {
           await db.execute("DELETE FROM dc24h_challenges WHERE ticket=?", [id]);
           return { registered: true } as const;
         }
+        const idleSeconds = await lockSessionIdleSeconds(db);
         const accountId = String(challenge.account_id);
         let account = await readAccount(db, accountId, true);
         if (!account || account.revision !== challenge.revision) return null;
@@ -184,11 +194,12 @@ export function openStage4Store(config: RuntimeConfiguration, now = Date.now) {
         }
         if (!account || account.verified_at === null || account.status.toString() !== "active") return null;
         await db.execute("DELETE FROM dc24h_challenges WHERE ticket=?", [id]);
+        const issued = now();
         const token = opaque();
         await db.execute("INSERT INTO dc24h_sessions(token,account_id,revision,issued_at,seen_at,expires_at) " +
-          "VALUES(?,?,?,?,?,?)", [digest(token), accountId, account.revision, at, at, at + stage4SessionIdleMs]);
+          "VALUES(?,?,?,?,?,?)", [digest(token), accountId, account.revision, issued, issued, issued + idleSeconds * 1000]);
         await audit(db, "login", accountId);
-        return { token, identity: decode(account), issued: at };
+        return { token, identity: decode(account), idleSeconds };
       });
     } catch (error) {
       if (invalidCode(error)) return null;
@@ -198,21 +209,24 @@ export function openStage4Store(config: RuntimeConfiguration, now = Date.now) {
   async function session(token: string) {
     const id = digest(token);
     const rows = await pool.execute("SELECT a.id,a.revision,a.role,a.status,e.email,e.verified_at," +
-      "s.issued_at,s.seen_at,s.expires_at,s.revision session_revision " +
+      "s.seen_at,s.expires_at,s.revision session_revision " +
       "FROM dc24h_sessions s JOIN dc24h_accounts a ON a.id=s.account_id " +
       "JOIN dc24h_emails e ON e.account_id=a.id WHERE s.token=?", [id]) as SessionRow[];
     const entry = rows[0], at = now();
     if (!entry || entry.status.toString() !== "active" || entry.verified_at === null ||
         entry.revision !== entry.session_revision || at < Number(entry.seen_at) ||
-        at >= Number(entry.expires_at) || at - Number(entry.seen_at) >= stage4SessionIdleMs) return null;
-    return { token, identity: decode(entry), issued: Number(entry.issued_at) };
+        at >= Number(entry.expires_at)) return null;
+    return { token, identity: decode(entry) };
   }
   async function touch(token: string) {
-    const at = now();
-    // Never revive an expired session or move its clock backwards.
-    await pool.execute("UPDATE dc24h_sessions SET seen_at=?,expires_at=? " +
-      "WHERE token=? AND seen_at<=? AND seen_at>? AND expires_at>?",
-      [at, at + stage4SessionIdleMs, digest(token), at, at - stage4SessionIdleMs, at]);
+    return transaction(async db => {
+      const idleSeconds = await lockSessionIdleSeconds(db);
+      const at = now();
+      const updated = await db.execute("UPDATE dc24h_sessions SET seen_at=?,expires_at=? " +
+        "WHERE token=? AND seen_at<=? AND expires_at>?",
+        [at, at + idleSeconds * 1000, digest(token), at, at]) as { affectedRows: number };
+      return updated.affectedRows === 1 ? idleSeconds : null;
+    });
   }
   async function revoke(token: string, accountId: string, event: "logout" | "revoke_sessions" | "password_change") {
     await transaction(async db => {

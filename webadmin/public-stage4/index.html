@@ -126,11 +126,14 @@
               <button id="revoke-sessions" type="button">Unieważnij moje sesje</button>
             </div>
             <p id="result" class="service-result" aria-live="polite"></p>
+            <form id="session-timeout-form" hidden>
+              <label for="session-idle-seconds">Czas bezczynności do wylogowania (sekundy)</label>
+              <input id="session-idle-seconds" type="number" min="1" max="86400" step="1" required>
+              <button type="submit">Zapisz czas bezczynności</button>
+            </form>
           </div>
           <form id="password-form">
             <h3>Zmień hasło</h3>
-            <label for="current-password">Dotychczasowe hasło</label>
-            <input id="current-password" type="password" autocomplete="current-password" required>
             <label for="replacement-password">Nowe hasło <span class="field-hint">(co najmniej 15 znaków)</span></label>
             <input id="replacement-password" type="password" autocomplete="new-password" required minlength="15">
             <button class="button-primary" type="submit">Zmień hasło</button>

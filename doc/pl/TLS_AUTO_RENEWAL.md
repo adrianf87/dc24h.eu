@@ -1,6 +1,6 @@
 # Automatyczne odnawianie certyfikatów TLS
 
-Panel **Ustawienia → Bezpieczeństwo → Certyfikaty TLS** pokazuje certyfikat, harmonogram i wynik weryfikacji usług. Właściciel i administrator mogą czytać status i sprawdzić gotowość. Zmiana harmonogramu wymaga aktualnego hasła właściciela i sesji założonej w ciągu ostatnich pięciu minut po potwierdzeniu ośmiocyfrowego kodu e-mail.
+Panel **Ustawienia → Bezpieczeństwo → Certyfikaty TLS** pokazuje certyfikat, harmonogram i wynik weryfikacji usług. Właściciel i administrator mogą czytać status i sprawdzić gotowość. Harmonogram może zmienić właściciel w aktywnej sesji WebAdmin.
 
 ## Zakres wdrożenia Ubuntu
 
@@ -27,7 +27,7 @@ Mechanizm obsługuje jeden publiczny DNS SAN, istniejącą linię Certbota z pak
 
 ## Obsługa i awaria
 
-Wybierz **Sprawdź gotowość**. Po pozytywnym wyniku wybierz **Włączone**, wpisz aktualne hasło i zastosuj ustawienie. Systemd planuje kontrole na 03:00 i 15:00 UTC z losowym przesunięciem do 30 minut oraz odtwarza pominiętą kontrolę po restarcie. Certbot decyduje, kiedy certyfikat trzeba odnowić. Panel pokazuje faktyczny stan timera i ostatni odczyt obu usług.
+Wybierz **Sprawdź gotowość**. Po pozytywnym wyniku wybierz **Włączone** i zastosuj ustawienie. Systemd planuje kontrole na 03:00 i 15:00 UTC z losowym przesunięciem do 30 minut oraz odtwarza pominiętą kontrolę po restarcie. Certbot decyduje, kiedy certyfikat trzeba odnowić. Panel pokazuje faktyczny stan timera i ostatni odczyt obu usług.
 
 Zadanie sprawdza łańcuch CA, dokładny SAN, ważność i zgodność klucza. Zastępuje zestaw jednym atomowym przełączeniem dowiązania, sprawdza konfigurację Apache i weryfikuje certyfikat obu usług po przeładowaniu. Istniejące sesje huba zachowują swoje konteksty TLS. Daty w panelu pochodzą z pól ważności certyfikatu. Zmiana na **Wyłączone** usuwa harmonogram i zachowuje działający zestaw. Jeśli trwa odnowienie, ponów zmianę po zwolnieniu blokady.
 

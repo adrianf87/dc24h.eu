@@ -16,19 +16,22 @@ private:
 // Trusted synchronous stopped-hub maintenance; no replay or credential retention.
 class Service final {
 public:
+    enum class Session { adc, webadmin };
     explicit Service(database::Connection& connection) noexcept:connection_(connection){}
     [[nodiscard]] Record create(const accounts::StoredAccount& actor,std::string_view proof,Kind kind,
         std::string_view subject,std::string_view reason,std::optional<Timestamp> expires,Timestamp now);
     [[nodiscard]] Record revoke(const accounts::StoredAccount& actor,std::string_view proof,const Record& expected,Timestamp now);
-    // Only the trusted ADC worker may call these after a successful PAS on a
-    // real session. Recheck the active account and ADC credential under lock.
+    // Called after authenticating the actor in ADC or WebAdmin. Recheck the
+    // active account and its corresponding credential under lock.
     [[nodiscard]] Record create_authenticated(const accounts::StoredAccount& actor,Kind kind,
-        std::string_view subject,std::string_view reason,std::optional<Timestamp> expires,Timestamp now);
-    [[nodiscard]] Record revoke_authenticated(const accounts::StoredAccount& actor,const Record& expected,Timestamp now);
+        std::string_view subject,std::string_view reason,std::optional<Timestamp> expires,Timestamp now,Session session = Session::adc);
+    [[nodiscard]] Record revoke_authenticated(const accounts::StoredAccount& actor,const Record& expected,Timestamp now,
+        Session session = Session::adc);
 private:
     [[nodiscard]] Record create_impl(const accounts::StoredAccount& actor,std::optional<std::string_view> proof,Kind kind,
-        std::string_view subject,std::string_view reason,std::optional<Timestamp> expires,Timestamp now);
-    [[nodiscard]] Record perform(const accounts::StoredAccount& actor,std::optional<std::string_view> proof,Record candidate,bool revoke,Timestamp now);
+        std::string_view subject,std::string_view reason,std::optional<Timestamp> expires,Timestamp now,Session session = Session::adc);
+    [[nodiscard]] Record perform(const accounts::StoredAccount& actor,std::optional<std::string_view> proof,Record candidate,
+        bool revoke,Timestamp now,Session session = Session::adc);
     database::Connection& connection_;
 };
 }

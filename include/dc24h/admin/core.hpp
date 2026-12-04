@@ -9,7 +9,8 @@
 #include <variant>
 
 namespace dc24h::admin {
-enum class Origin { maintenance_api, owner_cli };
+// stage4_session callers must first validate the WebAdmin session and pass its actor revision.
+enum class Origin { maintenance_api, owner_cli, stage4_session };
 enum class Action { create, activate, disable, password, reset, role, bootstrap_owner, transfer_owner, ban_create, ban_revoke };
 inline constexpr std::array<Action,10> action_catalog{Action::create,Action::activate,Action::disable,
     Action::password,Action::reset,Action::role,Action::bootstrap_owner,Action::transfer_owner,Action::ban_create,Action::ban_revoke};

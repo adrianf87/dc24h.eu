@@ -1,6 +1,6 @@
 # Automatic TLS certificate renewal
 
-WebAdmin exposes the certificate and schedule under **Settings → Security → TLS certificates**. Owners and Administrators can view the status and run the readiness check. An Owner must enter the current password and use a session issued within five minutes of the existing eight-digit email OTP verification to change the schedule.
+WebAdmin exposes the certificate and schedule under **Settings → Security → TLS certificates**. Owners and Administrators can view the status and run the readiness check. An Owner can change the schedule from an active WebAdmin session.
 
 ## Ubuntu deployment scope
 
@@ -27,7 +27,7 @@ This implementation supports one public DNS SAN, one pre-existing apt Certbot li
 
 ## Enable, observe, and disable
 
-Choose **Check readiness**. Address any reported prerequisite before enabling. Choose **Enabled**, provide the current password, then apply the setting. The response reports the actual persisted timer state and next check. The timer runs at 03:00 and 15:00 UTC with up to 30 minutes of jitter, and catches a missed calendar run after boot. Certbot decides when the lineage is due. A run accepts only the fixed successful deploy-hook receipt for a changed lineage and reuses an eligible newer lineage on a later check when deployment must be retried.
+Choose **Check readiness**. Address any reported prerequisite before enabling. Choose **Enabled** and apply the setting. The response reports the actual persisted timer state and next check. The timer runs at 03:00 and 15:00 UTC with up to 30 minutes of jitter, and catches a missed calendar run after boot. Certbot decides when the lineage is due. A run accepts only the fixed successful deploy-hook receipt for a changed lineage and reuses an eligible newer lineage on a later check when deployment must be retried.
 
 The worker verifies the system CA chain, exact SAN, validity and private-key match. It publishes the pair through one atomic symlink change, validates Apache's configuration, and verifies the expected leaf independently at both TLS listeners. The hub retains the native contexts for existing connections. Certificate dates come from the leaf's validity fields. Application status reflects the last recorded probe.
 

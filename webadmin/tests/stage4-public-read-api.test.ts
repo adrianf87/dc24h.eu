@@ -23,7 +23,7 @@ test("Stage IV public read adapters enforce OTP session, role, method and revoca
   const db = {
     session: async () => actor,
     allowed: async () => true,
-    touch: async () => { touched++; },
+    touch: async () => { touched++; return 1800; },
     isCsrf: (scope: string, token: string, value: string) => scope === "session" && token === sessionToken && value === csrf,
   } as unknown as Stage4Store;
   const backend = {
@@ -74,8 +74,8 @@ test("Stage IV public read adapters enforce OTP session, role, method and revoca
     }
     assert.equal((await query("admin", {method:"POST", origin, body})).code, 400);
     const entry = JSON.stringify({ operation: "hublist.entry", action: "add", slot: "5",
-      field: "port", value: "2501", proof: "Synthetic proof" });
-    const limit = JSON.stringify({ operation: "hublist.limit.set", max_entries: "12", proof: "Synthetic proof" });
+      field: "port", value: "2501" });
+    const limit = JSON.stringify({ operation: "hublist.limit.set", max_entries: "12" });
     user.identity.role = "administrator";
     assert.equal((await query("admin", { method: "POST", origin, body: entry })).code, 403);
     assert.equal((await query("admin", { method: "POST", origin, body: limit })).code, 403);
@@ -100,7 +100,7 @@ test("Stage IV public read adapters enforce OTP session, role, method and revoca
 
 test("hublist API validates numbered mutations and the target projection", () => {
   const command = { operation: "hublist.entry", action: "add", slot: "12", field: "address",
-    value: "registry.example.test", proof: "Synthetic proof" };
+    value: "registry.example.test" };
   assert.equal(readAdminInput(command)?.operation, "hublist.entry");
   assert.equal(readAdminInput({ ...command, slot: "0" }), null);
   assert.equal(readAdminInput({ ...command, slot: "51" }), null);
@@ -108,7 +108,7 @@ test("hublist API validates numbered mutations and the target projection", () =>
   assert.equal(readAdminInput({ ...command, field: "address", value: "https://registry.example.test:443" }), null);
   assert.equal(readAdminInput({ ...command, action: "del", field: "entry", value: "extra" }), null);
   assert.ok(readAdminInput({ ...command, action: "del", field: "entry", value: "" }));
-  const limit = { operation: "hublist.limit.set", max_entries: "15", proof: "Synthetic proof" };
+  const limit = { operation: "hublist.limit.set", max_entries: "15" };
   assert.equal(readAdminInput(limit)?.values.max_entries, "15");
   assert.equal(readAdminInput({ ...limit, max_entries: "0" }), null);
   assert.equal(readAdminInput({ ...limit, max_entries: "51" }), null);
@@ -130,8 +130,7 @@ test("hublist API validates numbered mutations and the target projection", () =>
 });
 
 test("the hub profile API accepts a complete bot profile and preserves legacy writes", () => {
-  const command = { operation: "hub.profile.set", name: "Polska", description: "Direct Connect", topic: "",
-    proof: "Synthetic proof" };
+  const command = { operation: "hub.profile.set", name: "Polska", description: "Direct Connect", topic: "", };
   const bot = { bot_nickname: "PanelBot", bot_description: "Help with hub commands" };
   assert.ok(readAdminInput(command));
   const input = readAdminInput({ ...command, ...bot });
@@ -146,7 +145,7 @@ test("the hub profile API accepts a complete bot profile and preserves legacy wr
 
 test("the share limits API validates role keys and exact byte counts", () => {
   const command = { operation: "hub.share.set", scope: "administrator", min_share: "10737418240",
-    max_share: "9223372036854775807", proof: "Synthetic proof" };
+    max_share: "9223372036854775807" };
   assert.equal(readAdminInput(command)?.values.max_share, command.max_share);
   assert.ok(readAdminInput({ ...command, scope: "global", min_share: "0", max_share: "0" }));
   assert.equal(readAdminInput({ ...command, scope: "unknown" }), null);
@@ -155,7 +154,7 @@ test("the share limits API validates role keys and exact byte counts", () => {
 });
 
 test("the user limits API requires a positive global limit and accepts a disabled role cap", () => {
-  const command = { operation: "hub.users.set", scope: "global", max_users: "100", proof: "Synthetic proof" };
+  const command = { operation: "hub.users.set", scope: "global", max_users: "100" };
   assert.equal(readAdminInput(command)?.values.max_users, "100");
   assert.equal(readAdminInput({ ...command, max_users: "0" }), null);
   assert.ok(readAdminInput({ ...command, scope: "guest", max_users: "0" }));
@@ -169,7 +168,7 @@ test("the explicitly configured HTTP gateway keeps its cookies scoped to the HTT
     allowed: async () => true,
     csrf: () => csrf,
     session: async (token: string) => token === sessionToken ? user : null,
-    touch: async () => {},
+    touch: async () => 1800,
   } as unknown as Stage4Store;
   const server = createServer(databasePublicGateway({
     db, backend: {} as PublicBackend, sendCode: async () => false, origin: httpOrigin,

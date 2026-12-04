@@ -34,7 +34,8 @@ constexpr std::array profile_fields{
 };
 
 bool host_setting(std::string_view key) {
-    return key == certificate_settings[0] || key == certificate_settings[1] || key == tls_renewal_setting;
+    return key == certificate_settings[0] || key == certificate_settings[1] || key == tls_renewal_setting ||
+        key == session_idle_setting;
 }
 
 std::string_view word(std::string_view& input) {
@@ -60,17 +61,19 @@ std::string webadmin_values(const configuration::HubProfile& profile, const conf
     };
     const auto current = profile.get();
     for (const auto& [name, field] : profile_fields) {
-        if (profile.profile_editable() || std::string_view(name).starts_with("bot.") ||
+        if (profile.profile_editable() || (!key.empty() && std::string_view(name).starts_with("bot.")) ||
             (profile.editable() && field == &hub::Profile::name)) {
             add(name, current.get()->*field);
         }
     }
-    for (const auto& setting : users::share_settings()) {
-        add(std::string(users_prefix) + setting.key(), std::to_string(setting.value(current->share_limits)));
-    }
-    if (current->user_capacity) {
-        for (const auto& setting : users::user_capacity_keys()) {
-            add(std::string(users_prefix) + setting.name(), std::to_string(setting.limit(*current->user_capacity).value()));
+    if (profile.profile_editable() || !key.empty()) {
+        for (const auto& setting : users::share_settings()) {
+            add(std::string(users_prefix) + setting.key(), std::to_string(setting.value(current->share_limits)));
+        }
+        if (current->user_capacity) {
+            for (const auto& setting : users::user_capacity_keys()) {
+                add(std::string(users_prefix) + setting.name(), std::to_string(setting.limit(*current->user_capacity).value()));
+            }
         }
     }
     if (hublist.editable()) {
@@ -261,9 +264,6 @@ std::string webadmin_reply(const admin::HubCommandJob& job, database::Connection
     const bool host = host_setting(key);
     std::string local = host ? std::string{} : webadmin_values(profile, hublist, key);
     if (host || listing) {
-        if (writing && key == tls_renewal_setting && users::Clock::now() - job.actor.established_at >= std::chrono::minutes(5)) {
-            return "Sign in to the hub again before changing TLS renewal";
-        }
         const auto reply = request_host_settings(account_api, job.actor.account_id, key,
             writing ? std::optional<std::string_view>{input} : std::nullopt, stop);
         const auto delimiter = reply.find("\r\n\r\n");
@@ -283,6 +283,7 @@ std::string webadmin_reply(const admin::HubCommandJob& job, database::Connection
         }
     }
     if (local.empty()) { return listing ? "No editable WebAdmin settings" : "WebAdmin setting unavailable"; }
+    if (listing) { return "\n" + local + "\n\nUse !webadmin set <key> <value> to save a setting."; }
     if (!writing) { return local; }
     if (key.starts_with("bot.") && !profile.profile_editable()) { return "Bot settings are read-only"; }
     if (key.starts_with(users_prefix) && !profile.profile_editable()) { return "User settings are read-only"; }

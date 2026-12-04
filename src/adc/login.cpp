@@ -170,10 +170,11 @@ std::string_view take_word(std::string_view& text) noexcept {
     return word;
 }
 
-const HubCommandInfo* find_hub_command(const Message& message) noexcept {
-    if (message.kind != Command::msg || message.type != MessageType::broadcast || message.parameters.empty()) { return nullptr; }
+const HubCommandInfo* find_hub_command(const Message& message, bool to_bot) noexcept {
+    if (message.kind != Command::msg || (!to_bot && message.type != MessageType::broadcast) ||
+        message.parameters.empty()) { return nullptr; }
     auto text = std::string_view(message.parameters.front());
-    if (text.empty() || (text.front() != '!' && text.front() != '+')) { return nullptr; }
+    if (text.empty() || (text.front() != '!' && (to_bot || text.front() != '+'))) { return nullptr; }
     const auto name = take_word(text);
     for (const auto& entry : hub_commands) {
         if (entry.name == name) { return &entry; }
@@ -227,6 +228,7 @@ constexpr WebAdminHelp webadmin_help[]{
     {"certificates.hub", "Certificate source for the hub's ADCS listener."},
     {"certificates.webadmin", "Certificate source for the WebAdmin HTTPS listener."},
     {"tls.renewal", "Enable or disable the automatic TLS certificate renewal schedule."},
+    {"webadmin.session_idle_timeout", "Seconds of inactivity before WebAdmin and its API expire the session (1-86400)."},
 };
 
 std::string share_help(const users::ShareSetting& setting) {
@@ -243,7 +245,7 @@ std::string user_capacity_help(const users::UserCapacityKey& setting) {
 }
 
 std::string hub_help(std::string_view name, accounts::Role role, const LoginLimits& limits) {
-    std::string reply = "Enter commands in the hub's main chat. The command bot replies in a private message.";
+    std::string reply = "Enter commands in the hub's main chat or send ! commands to the bot in a private message.";
     const bool owner_help = command_visible(HubCommand::webadmin, role, limits);
     if (name.empty()) {
         for (const auto& entry : hub_commands) {
@@ -678,9 +680,10 @@ void LoginHub::relay(Id except, const Message& message) {
 void LoginHub::receive(Id id, const Message& message, chat::FloodClock::time_point chat_now, std::size_t frame_bytes) {
     const auto found = peers_.find(id);
     const bool eligible = found != peers_.end() && !found->second->lifecycle.closing() && !found->second->lifecycle.immediate();
-    const auto* command = eligible ? find_hub_command(message) : nullptr;
+    const bool to_bot = addressed_to_bot(message);
+    const auto* command = eligible ? find_hub_command(message, to_bot) : nullptr;
     const auto hub_command = command ? std::optional(command->command) : std::nullopt;
-    const bool chat_message = !command && message.kind == Command::msg &&
+    const bool chat_message = !command && !to_bot && message.kind == Command::msg &&
         (message.type == MessageType::broadcast || message.type == MessageType::direct || message.type == MessageType::echo);
     const bool search_message = message.kind == Command::sch || message.kind == Command::res;
     const bool connection_request = message.kind == Command::ctm || message.kind == Command::rcm;
@@ -912,6 +915,11 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             }
         }
         if (command) { outcome = "hub_command"; route_hub_command(id, message, *command, chat_now); return; }
+        if (addressed_to_bot(message)) {
+            outcome = "bot_message_refused";
+            (void)reply_to_command(peer, "The bot accepts only hub commands. Use !help.");
+            return;
+        }
         route_chat(id,message,attempt);
     } else if (message.kind == Command::sch) {
         receive_search(id, message, chat_now, search_attempt);
@@ -1530,6 +1538,12 @@ void LoginHub::route_mute(Id id,const Message& message,users::TimePoint now) {
         (void)enqueue(sender,make_status(*StatusCode::parse(code),description,"BMSG"));
     }catch(const std::bad_alloc&){(void)sessions_.force_close(sender.lifecycle.id(),users::CloseCause::internal_error,now);}
 }
+bool LoginHub::addressed_to_bot(const Message& message) const noexcept {
+    return bot_ && message.kind == Command::msg &&
+        (message.type == MessageType::direct || message.type == MessageType::echo) &&
+        message.target && Sid::parse(*message.target) == bot_->sid;
+}
+
 void LoginHub::route_hub_command(Id id, const Message& message, HubCommand command, users::TimePoint now) {
     switch (command) {
     case HubCommand::kick: route_kick(id, message, now); return;
@@ -1545,7 +1559,16 @@ void LoginHub::route_hub_command(Id id, const Message& message, HubCommand comma
         auto input = std::string_view(message.parameters.front());
         const auto name = take_word(input);
         const bool has_arguments = input.find_first_not_of(' ') != std::string_view::npos;
-        if (message.parameters.size() != 1 || input.find('\n') != std::string_view::npos ||
+        bool valid_flags = message.parameters.size() == 1;
+        if (!valid_flags && addressed_to_bot(message) && message.source) {
+            const auto checked = parse_msg_flags(std::span<const std::string>(message.parameters).subspan(1));
+            if (const auto* flags = std::get_if<MsgFlags>(&checked)) {
+                valid_flags = !flags->third_person.value_or(false) &&
+                    (!flags->private_group || flags->private_group == Sid::parse(*message.source) ||
+                     flags->private_group == bot_->sid);
+            }
+        }
+        if (!valid_flags || input.find('\n') != std::string_view::npos ||
             ((command == HubCommand::webadmin || command == HubCommand::hublist) && input.size() > hublist::max_bulk_target_bytes + 64) ||
             (command != HubCommand::help && command != HubCommand::webadmin && command != HubCommand::hublist && has_arguments)) {
             notify(command == HubCommand::webadmin ? admin::webadmin_usage : "Use !help " + std::string(name));

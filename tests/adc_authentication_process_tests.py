@@ -442,6 +442,18 @@ class AuthenticationTests(unittest.TestCase):
         def send(peer, command):
             peer.send(b'BMSG ' + peer.sid + b' ' + command.encode().replace(b' ', rb'\s'))
 
+        def direct(peer, command, wire=b'EMSG', flags=None):
+            peer.send(wire + b' ' + peer.sid + b' ' + peer.bot_sid + b' ' +
+                      command.encode().replace(b' ', rb'\s') + (flags or b' PM' + peer.sid))
+
+        direct(guest, '!hubinfo')
+        self.assertIn(rb'Hub:\sPolska', guest.bot_reply())
+        for message in ('Plain chat', '+kick WebAdminGuest', '!unknown'):
+            direct(owner, message)
+            self.assertIn(rb'The\sbot\saccepts\sonly\shub\scommands', owner.bot_reply())
+        direct(administrator, '!webadmin get config', wire=b'DMSG')
+        self.assertEqual(rb'WebAdmin\srequires\san\sauthenticated\sOwner', administrator.bot_reply())
+
         for peer in (guest, administrator):
             for command in ('!webadmin get config', '!webadmin set hublist.registration_interval 42'):
                 send(peer, command)
@@ -449,9 +461,11 @@ class AuthenticationTests(unittest.TestCase):
             send(peer, '!hublist add 1')
             self.assertEqual(rb'This\scommand\srequires\san\sauthenticated\sOwner', peer.bot_reply())
 
-        send(owner, '!webadmin get config')
+        direct(owner, '!webadmin get config', flags=b' PM' + owner.bot_sid + b' ME0')
         listed = owner.bot_reply()
-        fields = listed.split(rb'\n')
+        self.assertTrue(listed.startswith(rb'\nhub.name='))
+        self.assertIn(rb'!webadmin\sset\s<key>\s<value>', listed)
+        fields = listed.split(rb'\n')[1:-2]
         self.assertEqual(fields[:3], [b'hub.name=Polska', rb'hub.description=Direct\sConnect\sPolska', b'hub.topic='])
         keys = {line.split(b'=', 1)[0] for line in fields}
         self.assertIn(b'bot.nickname=dc24h.eu', fields)
@@ -484,7 +498,7 @@ class AuthenticationTests(unittest.TestCase):
         self.assertEqual(saved['published'], [])
         self.assertFalse(saved['enabled'])
         host_values = ['certificates.hub=custom', 'certificates.webadmin=letsencrypt /etc/letsencrypt/live/hub.example.test',
-                       'tls.renewal=off']
+                       'tls.renewal=off', 'webadmin.session_idle_timeout=1800']
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as upstream:
             upstream.bind(str(account_socket))
             upstream.listen(1)
@@ -500,13 +514,25 @@ class AuthenticationTests(unittest.TestCase):
                 self.assertEqual(form.get('key'), [''])
                 body = json.dumps({'settings': host_values}, separators=(',', ':')).encode('ascii')
                 peer.sendall(f'HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n\r\n'.encode() + body)
-        updated = owner.bot_reply().split(rb'\n')
+            updated = owner.bot_reply().split(rb'\n')[1:-2]
+            direct(owner, '!webadmin set webadmin.session_idle_timeout 900')
+            with upstream.accept()[0] as peer, peer.makefile('rb') as request:
+                peer.settimeout(3)
+                self.assertEqual(request.readline(), b'POST /api/v1/internal/webadmin HTTP/1.1\r\n')
+                headers = parse_headers(request)
+                form = parse_qs(request.read(int(headers['Content-Length'])).decode('ascii'), keep_blank_values=True)
+                self.assertEqual(form['operation'], ['set'])
+                self.assertEqual(form['key'], ['webadmin.session_idle_timeout'])
+                self.assertEqual(form['value'], ['900'])
+                peer.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 14\r\n\r\n{"saved":true}')
+            self.assertEqual(owner.bot_reply(), rb'Saved\swebadmin.session_idle_timeout')
         self.assertIn(b'hublist.registration_interval=3600', updated)
         self.assertIn(b'hublist.published=', updated)
-        self.assertEqual(updated[-3:], [value.encode('ascii').replace(b' ', rb'\s') for value in host_values])
+        self.assertEqual(updated[-len(host_values):], [value.encode('ascii').replace(b' ', rb'\s') for value in host_values])
 
         help_listing = self.command(owner, '!help api')
-        for key in (*keys, b'certificates.hub', b'certificates.webadmin', b'tls.renewal', b'hublist.entries'):
+        for key in (*keys, b'certificates.hub', b'certificates.webadmin', b'tls.renewal', b'hublist.entries',
+                    b'webadmin.session_idle_timeout'):
             self.assertIn(key + b'=', help_listing)
         self.assertIn(rb'hublist.network=\sPublic\snetwork\sname', self.command(owner, '!help hublist.network='))
         self.assertIn(rb'hublist.website=\sPublic\swebsite\sURL', self.command(owner, '!help api hublist.website='))

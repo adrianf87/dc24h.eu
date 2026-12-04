@@ -430,7 +430,6 @@ std::string serve(const Request& request,admin::Engine& engine,bool& written) {
 struct Stage4Actor {
     admin::AccountRef account;
     accounts::Role role;
-    std::uint64_t issued_at;
 };
 
 std::int64_t stage4_now() {
@@ -438,20 +437,51 @@ std::int64_t stage4_now() {
         std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
-Stage4Actor stage4_actor(const database::Options& options, std::string_view digest, std::int64_t now) {
+Stage4Actor stage4_actor(database::Connection& connection, std::string_view digest, std::int64_t now, bool staff_only = true) {
     if (digest.size() != 64 || digest.find_first_not_of("0123456789abcdef") != std::string_view::npos) { bad(); }
-    database::Connection connection(options);
     const auto result = connection.query(
-        "SELECT a.id,a.revision,a.role,s.issued_at FROM dc24h_sessions s JOIN dc24h_accounts a ON a.id=s.account_id "
+        "SELECT a.id,a.revision,a.role FROM dc24h_sessions s JOIN dc24h_accounts a ON a.id=s.account_id "
         "JOIN dc24h_emails e ON e.account_id=a.id WHERE s.token=UNHEX(?) AND a.status='active' "
-        "AND a.revision=s.revision AND e.verified_at IS NOT NULL AND s.seen_at<=? AND s.seen_at>? AND s.expires_at>?",
-        {std::string(digest), now, now - 30 * 60 * 1000, now}, {1,4,32,160});
+        "AND a.revision=s.revision AND e.verified_at IS NOT NULL AND s.seen_at<=? AND s.expires_at>?",
+        {std::string(digest), now, now}, {1,3,32,128});
     if (result.rows.empty()) { throw HttpError{401,"unauthorized"}; }
     const auto& row = result.rows.front();
-    if (!row[0] || !row[1] || !row[2] || !row[3]) { throw HttpError{503,"unavailable"}; }
+    if (!row[0] || !row[1] || !row[2]) { throw HttpError{503,"unavailable"}; }
     const auto role = parse_role(*row[2]);
-    if (!role || (*role != Role::owner && *role != Role::administrator)) { throw HttpError{403,"forbidden"}; }
-    return {{number(*row[0]), number(*row[1])}, *role, number(*row[3], true)};
+    if (!role || !account_role(*role) || (staff_only && *role != Role::owner && *role != Role::administrator)) {
+        throw HttpError{403,"forbidden"};
+    }
+    return {{number(*row[0]), number(*row[1])}, *role};
+}
+
+constexpr std::uint64_t max_session_idle_seconds = 86400;
+
+std::string session_idle_seconds(database::Connection& connection) {
+    const auto value = connection.scalar("SELECT session_idle_seconds FROM dc24h_webadmin_settings WHERE id=1");
+    if (!value || number(*value) > max_session_idle_seconds) { throw HttpError{503,"unavailable"}; }
+    return *value;
+}
+
+void set_session_idle_seconds(database::Connection& connection, std::uint64_t actor, std::string_view value) {
+    const auto seconds = number(value);
+    if (seconds > max_session_idle_seconds) { bad(); }
+    audit::Repository audit(connection);
+    audit.require_schema();
+    auto transaction = connection.transaction();
+    const auto previous = connection.scalar(
+        "SELECT session_idle_seconds FROM dc24h_webadmin_settings WHERE id=1 FOR UPDATE");
+    if (!previous) { throw HttpError{503,"unavailable"}; }
+    if (number(*previous) != seconds) {
+        const auto now = stage4_now();
+        (void)connection.execute_prepared("UPDATE dc24h_webadmin_settings SET session_idle_seconds=? WHERE id=1", {seconds});
+        // Expire existing sessions according to their last activity. Sessions
+        // that already expired keep their deadline even when the limit rises.
+        (void)connection.execute_prepared(
+            "UPDATE dc24h_sessions SET expires_at=seen_at+? WHERE seen_at<=? AND expires_at>?",
+            {seconds * 1000, now, now});
+        audit.append_in_transaction("configuration.write", actor, "configuration", 1, now / 1000);
+    }
+    transaction.commit();
 }
 
 std::string root_control(std::string_view path, std::string_view message, long seconds,
@@ -504,17 +534,6 @@ std::string tls_controller(std::string_view operation, std::uint64_t actor) {
     return result;
 }
 
-void verify_stage4_proof(database::Connection& connection, const Stage4Actor& actor, std::string_view proof) {
-    try {
-        const auto verdict = PasswordSecurityService(connection).verify(*AccountId::from_value(actor.account.id), proof);
-        if (verdict == PasswordVerification::unavailable) { throw HttpError{503,"unavailable"}; }
-        if (verdict != PasswordVerification::matched) { throw HttpError{403,"proof_refused"}; }
-    } catch (const PasswordSecurityError& error) {
-        if (error.kind() == PasswordSecurityErrorKind::invalid_password) { throw HttpError{403,"proof_refused"}; }
-        throw;
-    }
-}
-
 std::string stage4_tls_renewal(const Request& request, const database::Options& options) {
     if (request.method != "POST") { throw HttpError{405,"method_not_allowed"}; }
     Fields fields;
@@ -522,29 +541,10 @@ std::string stage4_tls_renewal(const Request& request, const database::Options& 
     const auto operation = fields.get("operation");
     const bool mutation = operation == "enable" || operation == "disable";
     if (!mutation && operation != "status" && operation != "check") { bad(); }
-    if (mutation) { fields.exact({"operation","session_digest","proof"}); }
-    else { fields.exact({"operation","session_digest"}); }
-
-    const auto digest = fields.get("session_digest");
-    const auto now = stage4_now();
-    const auto actor = stage4_actor(options, digest, now);
-    if (mutation) {
-        const auto require_fresh_owner = [](const Stage4Actor& current, std::int64_t at) {
-            if (current.role != Role::owner) { throw HttpError{403,"forbidden"}; }
-            constexpr std::int64_t freshness_ms = 300000;
-            const auto issued = static_cast<std::int64_t>(current.issued_at);
-            if (issued > at || at - issued >= freshness_ms) { throw HttpError{403,"fresh_login_required"}; }
-        };
-        require_fresh_owner(actor, now);
-        database::Connection connection(options);
-        verify_stage4_proof(connection, actor, fields.get("proof"));
-        const auto verified_at = stage4_now();
-        const auto verified = stage4_actor(options, digest, verified_at);
-        require_fresh_owner(verified, verified_at);
-        if (verified.account.id != actor.account.id || verified.account.revision != actor.account.revision) {
-            throw HttpError{401,"unauthorized"};
-        }
-    }
+    fields.exact({"operation","session_digest"});
+    database::Connection connection(options);
+    const auto actor = stage4_actor(connection, fields.get("session_digest"), stage4_now());
+    if (mutation && actor.role != Role::owner) { throw HttpError{403,"forbidden"}; }
     return response(200, tls_controller(operation, actor.account.id));
 }
 
@@ -592,22 +592,16 @@ std::string select_certificate(database::Connection& connection, std::uint64_t a
     return result;
 }
 
-std::string stage4_certificate_selection(const Fields& fields, const database::Options& options,
+std::string stage4_certificate_selection(const Fields& fields, database::Connection& connection,
     const Stage4Actor& actor) {
-    fields.exact({"operation","session_digest","target","mode","directory","proof"});
+    fields.exact({"operation","session_digest","target","mode","directory"});
     if (actor.role != Role::owner) { throw HttpError{403,"forbidden"}; }
     const auto target = fields.get("target");
     const auto mode = fields.get("mode");
     const auto directory = fields.get("directory");
     validate_certificate_selection(target, mode, directory);
 
-    database::Connection connection(options);
-    verify_stage4_proof(connection, actor, fields.get("proof"));
-    const auto at = stage4_now();
-    const auto verified = stage4_actor(options, fields.get("session_digest"), at);
-    if (verified.role != actor.role || verified.account.id != actor.account.id ||
-        verified.account.revision != actor.account.revision) { throw HttpError{401,"unauthorized"}; }
-    return response(200, select_certificate(connection, actor.account.id, at, target, mode, directory));
+    return response(200, select_certificate(connection, actor.account.id, stage4_now(), target, mode, directory));
 }
 
 std::string_view host_string(std::string_view json, std::string_view prefix) {
@@ -618,13 +612,17 @@ std::string_view host_string(std::string_view json, std::string_view prefix) {
     return end == std::string_view::npos ? std::string_view{} : json.substr(0, end);
 }
 
-std::string webadmin_host_settings(std::uint64_t actor, std::string_view key) {
+std::string webadmin_host_settings(database::Connection& connection, std::uint64_t actor, std::string_view key) {
     std::string result = "{\"settings\":[";
     const auto append = [&](std::string_view name, std::string_view value) {
         if (!result.ends_with('[')) { result += ','; }
         result += json_string(std::string(name) + '=' + std::string(value));
     };
-    if (key != tls_renewal_setting) {
+    if (key.empty() || key == session_idle_setting) {
+        try { append(session_idle_setting, session_idle_seconds(connection)); }
+        catch (...) { if (!key.empty()) { throw; } }
+    }
+    if (key.empty() || key == certificate_settings[0] || key == certificate_settings[1]) {
         try {
             const auto certificates = certificate_control("status\n", false);
             for (const auto name : certificate_settings) {
@@ -675,14 +673,16 @@ std::string webadmin_host(const Request& request, const database::Options& optio
         if (operation != "get") { bad(); }
     }
     const bool certificate = key == certificate_settings[0] || key == certificate_settings[1];
-    if (!certificate && key != tls_renewal_setting && (writing || !key.empty())) { bad(); }
+    if (!certificate && key != tls_renewal_setting && key != session_idle_setting && (writing || !key.empty())) { bad(); }
     const auto actor = number(fields.get("actor_id"));
     database::Connection connection(options);
     if (!active_hub_owner(connection, *AccountId::from_value(actor))) { throw HttpError{403,"forbidden"}; }
-    if (!writing) { return response(200, webadmin_host_settings(actor, key)); }
+    if (!writing) { return response(200, webadmin_host_settings(connection, actor, key)); }
 
     const auto value = fields.get("value");
-    if (certificate) {
+    if (key == session_idle_setting) {
+        set_session_idle_seconds(connection, actor, value);
+    } else if (certificate) {
         const auto target = key.substr(std::string_view("certificates.").size());
         const auto separator = value.find(' ');
         const auto mode = value.substr(0, separator);
@@ -705,24 +705,46 @@ std::string stage4_admin(const Request& request, const database::Options& option
     Fields fields;
     form(request.body, fields);
     const auto operation = fields.get("operation");
+    database::Connection connection(options);
     const auto now = stage4_now();
-    const auto actor = stage4_actor(options, fields.get("session_digest"), now);
+    const auto actor = stage4_actor(connection, fields.get("session_digest"), now, operation != "accounts.password");
     if (operation == "certificates.status") {
         fields.exact({"operation","session_digest"});
         return response(200, certificate_control("status\n", false));
     }
-    if (operation == "certificates.set") { return stage4_certificate_selection(fields, options, actor); }
+    if (operation == "certificates.set") { return stage4_certificate_selection(fields, connection, actor); }
     const auto require = [&](security::Permission permission) {
         if (!security::allows(actor.role, permission)) { throw HttpError{403,"forbidden"}; }
     };
+    if (operation == "session.idle.get" || operation == "session.idle.set") {
+        require(security::Permission::manage_configuration);
+        if (operation == "session.idle.set") {
+            fields.exact({"operation","session_digest","seconds"});
+            set_session_idle_seconds(connection, actor.account.id, fields.get("seconds"));
+        } else {
+            fields.exact({"operation","session_digest"});
+        }
+        return response(200, "{\"seconds\":" + session_idle_seconds(connection) + "}");
+    }
+    if (operation == "accounts.password") {
+        require(security::Permission::change_own_password);
+        fields.exact({"operation","session_digest","password"});
+        admin::Command command;
+        command.action = admin::Action::password;
+        command.target = actor.account;
+        command.password = fields.get("password");
+        command.time = now / 1000;
+        (void)engine.execute(command);
+        return response(200, "{\"changed\":true}");
+    }
     if (operation == "management" || operation == "admin") {
         fields.exact({"operation","session_digest"});
         return operation == "management" ? management_json(actor.role) : administration(engine);
     }
     if (operation == "audit.list") {
         require(security::Permission::read_audit);
-        fields.exact({"operation","session_digest","after","proof"});
-        return audit_page(engine.audit_list(actor.account.id, fields.get("proof"),
+        fields.exact({"operation","session_digest","after"});
+        return audit_page(engine.audit_list(actor.account.id, {},
             number(fields.get("after"),true), actor.account.revision));
     }
     if (operation == "accounts.list" || operation == "accounts.staff" || operation == "accounts.detail" || operation == "bans.list") {
@@ -757,12 +779,11 @@ std::string stage4_admin(const Request& request, const database::Options& option
     command.action = *action;
     command.actor = actor.account;
     command.time = now / 1000;
-    command.proof = fields.get("proof");
     if (*action == admin::Action::ban_create || *action == admin::Action::ban_revoke) {
         require(security::Permission::ban_users);
         require(security::Permission::manage_blocks);
         if (*action == admin::Action::ban_create) {
-            fields.exact({"operation","session_digest","proof","kind","subject","reason","expiry"});
+            fields.exact({"operation","session_digest","kind","subject","reason","expiry"});
             const auto kind = bans::parse_kind(fields.get("kind"));
             if (!kind) { bad(); }
             command.ban_kind = *kind;
@@ -773,7 +794,7 @@ std::string stage4_admin(const Request& request, const database::Options& option
             else if (expiry.starts_with("until:")) { command.expires_at = static_cast<bans::Timestamp>(number(expiry.substr(6))); }
             else if (expiry != "permanent") { bad(); }
         } else {
-            fields.exact({"operation","session_digest","proof","id","revision"});
+            fields.exact({"operation","session_digest","id","revision"});
             command.target = {number(fields.get("id")),number(fields.get("revision"))};
         }
         const auto result = engine.execute(command);
@@ -781,22 +802,22 @@ std::string stage4_admin(const Request& request, const database::Options& option
     }
     require(security::Permission::manage_accounts);
     if (*action == admin::Action::create) {
-        fields.exact({"operation","session_digest","proof","name","password"});
+        fields.exact({"operation","session_digest","name","password"});
         command.name = fields.get("name");
         command.password = fields.get("password");
     } else {
         command.target = {number(fields.get("id")), number(fields.get("revision"))};
         if (*action == admin::Action::reset) {
-            fields.exact({"operation","session_digest","proof","id","revision","password"});
+            fields.exact({"operation","session_digest","id","revision","password"});
             command.password = fields.get("password");
         } else if (*action == admin::Action::role) {
             require(security::Permission::manage_roles);
-            fields.exact({"operation","session_digest","proof","id","revision","role"});
+            fields.exact({"operation","session_digest","id","revision","role"});
             const auto role = parse_role(fields.get("role"));
             if (!role || *role == Role::owner || !account_role(*role)) { bad(); }
             command.role = *role;
         } else {
-            fields.exact({"operation","session_digest","proof","id","revision"});
+            fields.exact({"operation","session_digest","id","revision"});
         }
     }
     const auto result = engine.execute(command);
@@ -981,26 +1002,27 @@ AccountHandler hublist_handler(std::shared_ptr<configuration::Hublist> config,
             form(request.body, fields, 12);
             if (request.target == stage4_hublist_status_path) {
                 fields.exact({"session_digest"});
-                (void)stage4_actor(options, fields.get("session_digest"), stage4_now());
+                database::Connection connection(options);
+                (void)stage4_actor(connection, fields.get("session_digest"), stage4_now());
                 return result();
             }
             if (!config->editable()) { throw HttpError{403,"forbidden"}; }
             const bool replace_targets = fields.values.contains("targets");
             if (entry) {
                 if (local) { fields.exact({"action","slot","field","value"}); }
-                else { fields.exact({"action","slot","field","value","session_digest","proof"}); }
+                else { fields.exact({"action","slot","field","value","session_digest"}); }
             } else if (limit) {
                 if (local) { fields.exact({"max_entries"}); }
-                else { fields.exact({"max_entries","session_digest","proof"}); }
+                else { fields.exact({"max_entries","session_digest"}); }
             } else if (local) {
                 fields.exact({"enabled","ping_enabled","register_on_startup","registration_interval","targets",
                     "address","website","network","owner","published"});
             } else if (replace_targets) {
                 fields.exact({"enabled","ping_enabled","register_on_startup","registration_interval","targets",
-                    "address","website","network","owner","published","session_digest","proof"});
+                    "address","website","network","owner","published","session_digest"});
             } else {
                 fields.exact({"enabled","ping_enabled","register_on_startup","registration_interval",
-                    "address","website","network","owner","published","session_digest","proof"});
+                    "address","website","network","owner","published","session_digest"});
             }
             const auto change = [&](hublist::Settings& proposed) {
                 if (entry) {
@@ -1027,15 +1049,10 @@ AccountHandler hublist_handler(std::shared_ptr<configuration::Hublist> config,
                 config->edit(change);
                 return result();
             }
-            const auto digest = fields.get("session_digest");
-            const auto actor = stage4_actor(options, digest, stage4_now());
-            if (actor.role != Role::owner) { throw HttpError{403,"forbidden"}; }
             database::Connection connection(options);
-            verify_stage4_proof(connection, actor, fields.get("proof"));
             const auto at = stage4_now();
-            const auto verified = stage4_actor(options, digest, at);
-            if (verified.role != actor.role || verified.account.id != actor.account.id ||
-                verified.account.revision != actor.account.revision) { throw HttpError{401,"unauthorized"}; }
+            const auto actor = stage4_actor(connection, fields.get("session_digest"), at);
+            if (actor.role != Role::owner) { throw HttpError{403,"forbidden"}; }
             audit::Repository audit(connection);
             const auto event = audit.begin_configuration("configuration.write", actor.account.id, at / 1000);
             try { config->edit(change); }
@@ -1088,13 +1105,13 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
             Fields fields;
             form(request.body, fields);
             const bool update_bot = full && (fields.values.contains("bot_nickname") || fields.values.contains("bot_description"));
-            if (web && share) { fields.exact({"session_digest","proof","scope","min_share","max_share"}); }
+            if (web && share) { fields.exact({"session_digest","scope","min_share","max_share"}); }
             else if (share) { fields.exact({"scope","min_share","max_share"}); }
-            else if (web && capacity) { fields.exact({"session_digest","proof","scope","max_users"}); }
+            else if (web && capacity) { fields.exact({"session_digest","scope","max_users"}); }
             else if (capacity) { fields.exact({"scope","max_users"}); }
-            else if (web && update_bot) { fields.exact({"session_digest","proof","name","description","topic","bot_nickname","bot_description"}); }
-            else if (web && full) { fields.exact({"session_digest","proof","name","description","topic"}); }
-            else if (web) { fields.exact({"session_digest","proof","name"}); }
+            else if (web && update_bot) { fields.exact({"session_digest","name","description","topic","bot_nickname","bot_description"}); }
+            else if (web && full) { fields.exact({"session_digest","name","description","topic"}); }
+            else if (web) { fields.exact({"session_digest","name"}); }
             else if (update_bot) { fields.exact({"name","description","topic","bot_nickname","bot_description"}); }
             else if (full) { fields.exact({"name","description","topic"}); }
             else { fields.exact({"name"}); }
@@ -1152,17 +1169,12 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
                 return result();
             }
 
-            const auto digest = fields.get("session_digest");
-            const auto actor = stage4_actor(options, digest, stage4_now());
+            database::Connection connection(options);
+            const auto at = stage4_now();
+            const auto actor = stage4_actor(connection, fields.get("session_digest"), at);
             if (!security::allows(actor.role, security::Permission::manage_configuration)) {
                 throw HttpError{403,"forbidden"};
             }
-            database::Connection connection(options);
-            verify_stage4_proof(connection, actor, fields.get("proof"));
-            const auto at = stage4_now();
-            const auto verified = stage4_actor(options, digest, at);
-            if (verified.account.id != actor.account.id || verified.account.revision != actor.account.revision ||
-                verified.role != actor.role) { throw HttpError{401,"unauthorized"}; }
             audit::Repository audit(connection);
             const auto event = audit.begin_configuration("configuration.write", actor.account.id, at / 1000);
             try { update(); }
@@ -1175,9 +1187,7 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
             catch (...) { throw configuration::WriteOutcomeUnknown(); }
             return result();
         } catch (const HttpError& error) { return response(error.status, "{\"error\":" + json_string(error.key) + "}"); }
-          catch (const PasswordSecurityError& error) {
-            if (error.kind() == PasswordSecurityErrorKind::invalid_password) { return response(403, "{\"error\":\"proof_refused\"}"); }
-          } catch (const configuration::StaleReview&) { return response(409, "{\"error\":\"stale\"}"); }
+          catch (const configuration::StaleReview&) { return response(409, "{\"error\":\"stale\"}"); }
           catch (const configuration::WriteOutcomeUnknown&) { return response(503, "{\"error\":\"outcome_unknown\"}"); }
           catch (const std::invalid_argument&) {
             if (share) { return response(400, "{\"error\":\"invalid_share_limits\"}"); }
@@ -1194,7 +1204,7 @@ AccountHandler stage4_kick_handler(database::Options options,std::string instanc
         try {
             if(request.method!="POST"){throw HttpError{405,"method_not_allowed"};}
             Fields fields;form(request.body,fields);
-            fields.exact({"session_digest","target_session","instance","proof","reason","confirm"});
+            fields.exact({"session_digest","target_session","instance","reason","confirm"});
             if(fields.get("confirm")!="KICK"||fields.get("reason").size()>admin::max_kick_reason_bytes){bad();}
             if(fields.get("instance")!=instance){throw HttpError{409,"stale"};}
             const auto target=number(fields.get("target_session"));
@@ -1203,23 +1213,15 @@ AccountHandler stage4_kick_handler(database::Options options,std::string instanc
                 throw HttpError{429,"rate_limited"};
             }
             last=at;
-            const auto digest=fields.get("session_digest");
-            const auto actor=stage4_actor(options,digest,stage4_now());
+            database::Connection connection(options);
+            const auto actor=stage4_actor(connection,fields.get("session_digest"),stage4_now());
             const auto id=AccountId::from_value(actor.account.id);
             if(!id){throw HttpError{403,"forbidden"};}
-            database::Connection connection(options);
-            const auto proof=PasswordSecurityService(connection).verify(*id,fields.get("proof"));
-            if(proof==PasswordVerification::unavailable){throw HttpError{503,"unavailable"};}
-            if(proof!=PasswordVerification::matched){throw HttpError{403,"proof_refused"};}
-            const auto current=stage4_actor(options,digest,stage4_now());
-            if(current.account.id!=actor.account.id||current.account.revision!=actor.account.revision||current.role!=actor.role){
-                throw HttpError{401,"unauthorized"};
-            }
             audit::Repository audit(connection);
-            const auto event=audit.begin_kick(current.account.id,target,bans::Directory::now());
-            const auto result=kick({*id,current.role},target,fields.get("reason"));
+            const auto event=audit.begin_kick(actor.account.id,target,bans::Directory::now());
+            const auto result=kick({*id,actor.role},target,fields.get("reason"));
             if(!result){throw HttpError{503,"outcome_unknown"};}
-            try{audit.finish_kick(event,current.account.id,*result==admin::KickError::none);}
+            try{audit.finish_kick(event,actor.account.id,*result==admin::KickError::none);}
             catch(...){throw HttpError{503,"outcome_unknown"};}
             switch(*result){
                 case admin::KickError::none:return response(200,"{\"kicked\":true}");
@@ -1230,9 +1232,7 @@ AccountHandler stage4_kick_handler(database::Options options,std::string instanc
                 case admin::KickError::resources:throw HttpError{503,"unavailable"};
             }
         } catch(const HttpError& error){return response(error.status,"{\"error\":"+json_string(error.key)+"}");}
-          catch(const PasswordSecurityError& error){
-            if(error.kind()==PasswordSecurityErrorKind::invalid_password){return response(403,"{\"error\":\"proof_refused\"}");}
-          } catch(...){}
+          catch(...){}
         return response(503,"{\"error\":\"unavailable\"}");
     };
 }
@@ -1241,7 +1241,7 @@ AccountHandler stage4_account_handler(database::Options options) {
     // Equalize the expensive branch for unknown and ineligible identities.
     auto dummy = std::make_shared<accounts::detail::EncodedPassword>();
     accounts::detail::hash_password("stage4 dummy password proof", *dummy);
-    auto engine = admin::Engine(options,admin::Origin::maintenance_api);
+    auto engine = admin::Engine(options,admin::Origin::stage4_session);
     return [options=std::move(options),dummy=std::move(dummy),engine=std::move(engine)](const Request& request) mutable {
         if (request.target == webadmin_host_path) {
             try { return webadmin_host(request, options); }

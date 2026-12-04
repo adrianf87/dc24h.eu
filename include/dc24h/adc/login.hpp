@@ -189,6 +189,7 @@ private:
         Id target,std::string_view reason,users::TimePoint now);
     void route_kick(Id id,const Message& message,users::TimePoint now);
     void route_hub_command(Id id, const Message& message, admin::HubCommand command, users::TimePoint now);
+    [[nodiscard]] bool addressed_to_bot(const Message& message) const noexcept;
     bool reply_to_command(Peer& peer, std::string_view text);
     admin::MuteError mute_impl(Id actor, Id target, admin::MuteScope scope, bool enabled, users::TimePoint now);
     [[nodiscard]] bool bot_nickname_reserved(std::string_view nickname) const noexcept;

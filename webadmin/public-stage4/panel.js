@@ -13,10 +13,10 @@ const message = text => {
 };
 let csrf = "", pendingCsrf = "", registering = false;
 
-// Track interactive use, not background polling. The server independently
-// enforces the rolling 30-minute session deadline.
-const idleMs = 30 * 60_000;
-const activityIntervalMs = 15_000;
+// Renew the session following browser interaction. The server owns the deadline.
+const defaultIdleSeconds = 1800;
+const maxIdleSeconds = 86400;
+let idleMs = defaultIdleSeconds * 1000;
 let idleTimer, activityTimer, lastActivity = 0, lastRenewal = 0;
 let tracking = false;
 
@@ -32,10 +32,24 @@ function scheduleIdle() {
   idleTimer = setTimeout(() => {
     if (!tracking) return;
     if (Date.now() - lastActivity < idleMs) { scheduleIdle(); return; }
-    leave();
-    message("Sesja wygasła po 30 minutach bezczynności. Zaloguj się ponownie.");
+    expireSession();
   }, Math.max(0, idleMs - (Date.now() - lastActivity)));
 }
+
+function updateIdleTimeout(seconds) {
+  if (!Number.isInteger(seconds) || seconds < 1 || seconds > maxIdleSeconds || idleMs === seconds * 1000) return;
+  idleMs = seconds * 1000;
+  clearTimeout(activityTimer);
+  activityTimer = undefined;
+  if (tracking) scheduleIdle();
+}
+
+function expireSession() {
+  if (!tracking) return;
+  leave();
+  message("Sesja wygasła. Zaloguj się ponownie.");
+}
+document.addEventListener("stage4:expired", expireSession);
 
 function renewActivity() {
   activityTimer = undefined;
@@ -43,7 +57,10 @@ function renewActivity() {
   lastRenewal = Date.now();
   // Renew only following a real browser interaction. Network failures do not
   // themselves end a session; the independent server deadline still applies.
-  void call("session").catch(() => {});
+  const sessionCsrf = csrf;
+  void call("session").then(session => {
+    if (csrf === sessionCsrf) updateIdleTimeout(session.expires_in);
+  }).catch(() => {});
 }
 
 function noteActivity(event) {
@@ -53,6 +70,7 @@ function noteActivity(event) {
   lastActivity = now;
   scheduleIdle();
   if (activityTimer === undefined) {
+    const activityIntervalMs = Math.min(15_000, idleMs / 2);
     activityTimer = setTimeout(renewActivity, Math.max(0, activityIntervalMs - (now - lastRenewal)));
   }
 }
@@ -70,12 +88,17 @@ for (const name of ["pointerdown", "pointermove", "keydown", "wheel", "input"]) 
 
 async function call(path, data, token = "") {
   const post = data !== undefined;
+  const sessionCsrf = csrf;
   const response = await fetch(api + path, {
     method: post ? "POST" : "GET", credentials: "same-origin", cache: "no-store",
     headers: post ? { "Content-Type": "application/json", "X-DC24H-Stage4-Csrf": token } : {},
     ...(post ? { body: JSON.stringify(data) } : {}),
   });
   const result = await response.json();
+  if (response.status === 401 && sessionCsrf) {
+    if (csrf === sessionCsrf) expireSession();
+    throw Error("Sesja wygasła. Zaloguj się ponownie.");
+  }
   if (!response.ok) throw Error(result.error === "rate_limited" ?
     "Zbyt wiele prób. Spróbuj później." : "Operacja odrzucona.");
   return result;
@@ -133,6 +156,7 @@ function enter(session, showMessage = true) {
   $("#refresh").hidden = !["owner", "administrator"].includes(session.role);
   $("#role").textContent = roleLabels.get(session.role) ?? session.role;
   if (showMessage) message("Zalogowano: hasło i kod e-mail potwierdzone.");
+  updateIdleTimeout(session.expires_in ?? defaultIdleSeconds);
   startActivityTracking();
   announceSession();
 }
@@ -170,11 +194,34 @@ $("#restart-login").addEventListener("click", () => { leave(); message("Rozpoczn
 $("#show-settings").addEventListener("click", () => {
   message("");
   $("#session-settings").showModal();
+  if (!["owner", "administrator"].includes($("#dashboard").dataset.role)) return;
+  const sessionCsrf = csrf;
+  void action(async () => {
+    const { data } = await call("admin", { operation: "session.idle.get" }, sessionCsrf);
+    if (csrf !== sessionCsrf || !$("#session-settings").open) return;
+    $("#session-idle-seconds").value = String(data.seconds);
+    $("#session-timeout-form").hidden = false;
+  });
 });
 $("#close-settings").addEventListener("click", () => $("#session-settings").close());
 $("#session-settings").addEventListener("close", () => {
+  $("#session-timeout-form").hidden = true;
   $("#password-form").reset();
   $("#settings-message").textContent = "";
+});
+$("#session-timeout-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const submit = event.currentTarget.querySelector("button");
+  submit.disabled = true;
+  void action(async () => {
+    try {
+      const seconds = String($("#session-idle-seconds").valueAsNumber);
+      const { data } = await call("admin", { operation: "session.idle.set", seconds }, csrf);
+      $("#session-idle-seconds").value = String(data.seconds);
+      updateIdleTimeout(data.seconds);
+      message("Zapisano czas bezczynności.");
+    } finally { submit.disabled = false; }
+  });
 });
 $("#refresh").addEventListener("click", () => action(async () => {
   const { summary } = await call("summary");
@@ -219,11 +266,10 @@ $("#registration-form").addEventListener("submit", event => {
 });
 $("#password-form").addEventListener("submit", event => {
   event.preventDefault();
-  const current = $("#current-password").value, password = $("#replacement-password").value;
-  $("#current-password").value = "";
+  const password = $("#replacement-password").value;
   $("#replacement-password").value = "";
   void action(async () => {
-    await call("password/change", { current, password }, csrf);
+    await call("password/change", { password }, csrf);
     leave();
     message("Hasło zmienione. Zaloguj się ponownie.");
   });

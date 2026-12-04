@@ -23,7 +23,7 @@ Przed aktualizacją instalator sprawdza istniejący rekord i inwentarz oraz zapi
 
 Dla nowej wersji dołącz migracje do `database/migrations/` lub `database/stage4/` oraz zaktualizuj inwentarz w `scripts/stage4_install.py`, jeśli zmienia się lista instalowanych plików. Wygeneruj manifest poleceniem `python3 scripts/dc24h_web_upgrade.py --from-version WERSJA`. Parametr `--from-version` można powtórzyć dla każdej obsługiwanej wersji źródłowej.
 
-## Instalacja huba ADC/ADCS i WebAdmin (RC.1 Build 37)
+## Instalacja huba ADC/ADCS i WebAdmin (RC.1 Build 38)
 
 Instalator przygotowuje instalację testową na świeżym Debianie lub Ubuntu z systemd. Wymaga uprawnień root, sprawdzonego checkoutu, Node.js 24 LTS z npm (domyślnie /opt/node24-release), certyfikatów TLS z kluczami, dostępu do MariaDB i działającego konta SMTP. Dla istniejącej instalacji stosuj [procedurę migracji i wycofania](REBRAND_MIGRATION.md).
 
@@ -77,7 +77,7 @@ Edytuj `hub/motd` jako root i zrestartuj `dc24h.eu.service`, aby wczytać plik. 
 
 ### Certyfikaty TLS
 
-W kreatorze WWW można wybrać źródło i katalog certyfikatu osobno dla huba ADCS i WebAdmina HTTPS. Po instalacji wybierz **Ustawienia → Ustawienia certyfikatów**, aby zobaczyć domenę, źródło i wybrany katalog każdej usługi. Owner może zapisać inny wybór po podaniu aktualnego hasła.
+W kreatorze WWW można wybrać źródło i katalog certyfikatu osobno dla huba ADCS i WebAdmina HTTPS. Po instalacji wybierz **Ustawienia → Ustawienia certyfikatów**, aby zobaczyć domenę, źródło i wybrany katalog każdej usługi. Owner może zmienić wybór w aktywnej sesji WebAdmin.
 
 Dla własnego certyfikatu umieść jako root pliki `fullchain.pem` i `privkey.pem` w `ssl/hub/staged/` lub `ssl/webadmin/staged/`. Nadaj kluczowi uprawnienia `0600`. Dla Let's Encrypt podaj katalog Certbota `/etc/letsencrypt/live/<nazwa-certyfikatu>`, na przykład `/etc/letsencrypt/live/panel.example.org-0001`. Hub i Apache czytają certyfikaty ze swoich katalogów `current/`. Pliki Let's Encrypt pozostają w katalogach Certbota.
 
@@ -123,7 +123,7 @@ Użyj wypisanego adresu `adc://` dla gości, `adcs://` dla połączeń TLS i kon
 
 ## Budowanie do lokalnych testów
 
-Zbuduj 0.9.20-rc.1+build.37 do lokalnych testów i uruchom hub na adresie loopback. Przy aktualizacji z Twilight lub zastanej instalacji systemd skorzystaj z [instrukcji migracji i wycofania](REBRAND_MIGRATION.md).
+Zbuduj 0.9.20-rc.1+build.38 do lokalnych testów i uruchom hub na adresie loopback. Przy aktualizacji z Twilight lub zastanej instalacji systemd skorzystaj z [instrukcji migracji i wycofania](REBRAND_MIGRATION.md).
 
 **alpha-0.8.5 Ban Core:** [Trwałe blokady wejścia kont/CID/IP](BAN_CORE.md) dodają jawny schemat v8, dodawanie/cofanie z hasłem, egzekwowanie ze startu i wygaśnięcie. Admin Core ma dziesięć poleceń; users.ban/blocks.manage działają. Zastępuje wcześniejsze opisy v7/planowanych banów.
 

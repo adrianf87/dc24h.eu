@@ -1,5 +1,11 @@
 # Changelog
 
+## dc24h.eu RC.1 Build 38
+
+- Authorize public WebAdmin actions with the active session, role and CSRF token after password and email-code login.
+- Configure the rolling WebAdmin session timeout in the panel, Stage IV API or `!webadmin set webadmin.session_idle_timeout`. The default is 30 minutes. WebAdmin migration 8 stores the policy.
+- Accept private `!` commands addressed to the hub bot and reject other messages to the bot. Start the configuration listing on its own line and show how to save a setting.
+
 ## dc24h.eu RC.1 Build 37
 
 - Reply to a client's TLS `close_notify` before closing an ADCS socket and releasing its ADC session.

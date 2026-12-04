@@ -86,7 +86,7 @@ test("Stage IV links open live probes, session moderation and transfer policy di
     if (path === "admin") {
       expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
       expect(request.postDataJSON()).toEqual({
-        operation: "kick.live", target_session: "1", instance, reason: "Synthetic test", proof: "Synthetic proof", confirm: "KICK",
+        operation: "kick.live", target_session: "1", instance, reason: "Synthetic test", confirm: "KICK",
       });
       return envelope({ kicked: true });
     }
@@ -104,7 +104,6 @@ test("Stage IV links open live probes, session moderation and transfer policy di
   await expect(kick).toHaveCount(1);
   await kick.click();
   await page.getByLabel("Powód").fill("Synthetic test");
-  await page.getByLabel("Twoje aktualne hasło").fill("Synthetic proof");
   await page.getByLabel("Potwierdzam tę zmianę.").check();
   await page.getByRole("button", { name: "Rozłącz użytkownika" }).click();
   await expect(page.getByText("Zapisano zmianę.")).toBeVisible();
@@ -301,7 +300,7 @@ test("registration requires mailbox proof and a separate fresh login", async ({ 
   await expect(page.locator("#refresh")).toBeHidden();
 });
 
-test("WebAdmin renames the live hub with the current password and CSRF token", async ({ page }) => {
+test("WebAdmin renames the live hub with the active session and CSRF token", async ({ page }) => {
   const csrf = "a".repeat(64);
   let name = "Polska";
   await page.route("**/stage4/v1/**", async route => {
@@ -315,7 +314,7 @@ test("WebAdmin renames the live hub with the current password and CSRF token", a
     if (path.endsWith("/admin")) {
       expect(request.method()).toBe("POST");
       expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
-      expect(request.postDataJSON()).toEqual({ operation: "hub.name.set", name: "Europe", proof: "Synthetic hub rename password" });
+      expect(request.postDataJSON()).toEqual({ operation: "hub.name.set", name: "Europe" });
       name = "Europe";
       return route.fulfill({ json: { schema: 1, data: { name, editable: true } } });
     }
@@ -326,11 +325,9 @@ test("WebAdmin renames the live hub with the current password and CSRF token", a
   const input = page.getByLabel("Nowa nazwa huba");
   await expect(input).toHaveValue("Polska");
   await input.fill("Europe");
-  const password = page.getByLabel("Twoje aktualne hasło");
-  await password.fill("Synthetic hub rename password");
+  await expect(page.getByLabel("Twoje aktualne hasło")).toHaveCount(0);
   await page.getByRole("button", { name: "Zapisz nazwę huba" }).click();
   await expect(input).toHaveValue("Europe");
-  await expect(password).toHaveValue("");
 });
 
 test("the TLS panel displays the timer result and only Owners can change it", async ({ page }) => {
@@ -347,7 +344,7 @@ test("the TLS panel displays the timer result and only Owners can change it", as
     } else if (endpoint.endsWith("/tls/renewal") || endpoint.endsWith("/tls/renewal/check")) {
       if (endpoint.endsWith("/tls/renewal") && request.method() === "POST") {
         expect(request.headers()["x-dc24h-stage4-csrf"]).toBe("a".repeat(64));
-        expect(request.postDataJSON()).toEqual({ enabled: true, password: "Synthetic UI password" });
+        expect(request.postDataJSON()).toEqual({ enabled: true });
         requested++;
       }
       payload = { schema: 1, data: { ...tlsStatus,
@@ -364,17 +361,13 @@ test("the TLS panel displays the timer result and only Owners can change it", as
   await expect(page.getByRole("heading", { name: "Certyfikaty TLS" })).toBeVisible();
   await expect(page.getByText("tls.test", { exact: true })).toBeVisible();
   const setting = page.getByLabel("Automatyczne odnawianie certyfikatu");
-  const password = page.getByLabel("Twoje aktualne hasło");
   await expect(setting).toHaveValue("off");
   await setting.selectOption("on");
-  await password.fill("Synthetic UI password");
   await page.getByRole("button", { name: "Zastosuj ustawienie odnawiania" }).click();
   await expect(page.getByText("Zatwierdzony adres HTTP-01 lub port 80 jest niedostępny.")).toBeVisible();
   await expect(setting).toHaveValue("off");
-  await expect(password).toHaveValue("");
   confirmed = true;
   await setting.selectOption("on");
-  await password.fill("Synthetic UI password");
   await page.getByRole("button", { name: "Zastosuj ustawienie odnawiania" }).click();
   await expect(setting).toHaveValue("on");
   await expect(page.getByText("Zatwierdzony adres HTTP-01 lub port 80 jest niedostępny.")).toHaveCount(0);
@@ -400,7 +393,7 @@ test("WebAdmin saves the hub and command bot profiles", async ({ page }) => {
       expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
       expect(request.postDataJSON()).toEqual({ operation: "hub.profile.set", name: "Polska",
         description: "Polska Północ", topic: "Środowe rozmowy", bot_nickname: "PanelBot",
-        bot_description: "Odpowiedzi huba", proof: "Synthetic hub profile password" });
+        bot_description: "Odpowiedzi huba" });
       return route.fulfill({ json: { schema: 1, data: { name: "Polska", description: "Polska Północ",
         topic: "Środowe rozmowy", bot_nickname: "PanelBot", bot_description: "Odpowiedzi huba", editable: true } } });
     }
@@ -413,11 +406,9 @@ test("WebAdmin saves the hub and command bot profiles", async ({ page }) => {
   await expect(page.getByLabel("Nick bota")).toHaveValue("dc24h.eu");
   await page.getByLabel("Nick bota").fill("PanelBot");
   await page.getByLabel("Opis bota").fill("Odpowiedzi huba");
-  await page.getByLabel("Twoje aktualne hasło").fill("Synthetic hub profile password");
   await page.getByRole("button", { name: "Zapisz profil huba" }).click();
   await expect(page.getByLabel("Edytuj temat huba")).toHaveValue("Środowe rozmowy");
   await expect(page.getByLabel("Nick bota")).toHaveValue("PanelBot");
-  await expect(page.getByLabel("Twoje aktualne hasło")).toHaveValue("");
 });
 
 test("WebAdmin saves global and per-role share limits", async ({ page }) => {
@@ -439,7 +430,7 @@ test("WebAdmin saves global and per-role share limits", async ({ page }) => {
       const expected = scope === "global" ? { min_share: "1024", max_share: "8192" } :
         { min_share: "2048", max_share: "6144" };
       expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
-      expect(request.postDataJSON()).toEqual({ operation: "hub.share.set", scope, ...expected, proof: "Synthetic proof" });
+      expect(request.postDataJSON()).toEqual({ operation: "hub.share.set", scope, ...expected });
       limits[scope] = expected;
       writes.push(scope);
       return route.fulfill({ json: { schema: 1, data: { limits, editable: true } } });
@@ -456,7 +447,6 @@ test("WebAdmin saves global and per-role share limits", async ({ page }) => {
     await scope.selectOption(rank!);
     await minimum.fill(min!);
     await maximum.fill(max!);
-    await panel.getByLabel("Twoje aktualne hasło").fill("Synthetic proof");
     await panel.getByRole("button", { name: "Zapisz limity udziału" }).click();
     await expect(panel.getByRole("status")).toHaveText("Zapisano zmianę.");
   }
@@ -480,7 +470,7 @@ test("WebAdmin saves user count limits for a role", async ({ page }) => {
       return route.fulfill({ json: { schema: 1, data: { ...snapshot, server } } });
     if (endpoint.endsWith("/admin") && request.postDataJSON().operation === "hub.users.set") {
       expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
-      expect(request.postDataJSON()).toEqual({ operation: "hub.users.set", scope: "guest", max_users: "20", proof: "Synthetic proof" });
+      expect(request.postDataJSON()).toEqual({ operation: "hub.users.set", scope: "guest", max_users: "20" });
       return route.fulfill({ json: { schema: 1, data: { limits: { ...limits, guest: 20 }, editable: true } } });
     }
     return route.fulfill({ status: 404, json: { error: "not_found" } });
@@ -494,7 +484,6 @@ test("WebAdmin saves user count limits for a role", async ({ page }) => {
   await scope.selectOption("guest");
   await expect(maximum).toHaveValue("10");
   await maximum.fill("20");
-  await panel.getByLabel("Twoje aktualne hasło").fill("Synthetic proof");
   await panel.getByRole("button", { name: "Zapisz limity użytkowników" }).click();
   await expect(panel.getByRole("status")).toHaveText("Zapisano zmianę.");
   await scope.selectOption("global");
@@ -523,7 +512,7 @@ test("certificate settings save the selected Certbot directory for WebAdmin only
       if (input.operation === "certificates.set") {
         expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
         expect(input).toEqual({ operation: "certificates.set", target: "webadmin", mode: "letsencrypt",
-          directory, proof: "Synthetic TLS settings password" });
+          directory });
         return route.fulfill({ json: { schema: 1, data: { ...initial,
           webadmin: { ...initial.webadmin, mode: "letsencrypt", directory } } } });
       }
@@ -538,7 +527,6 @@ test("certificate settings save the selected Certbot directory for WebAdmin only
   const input = panel.getByLabel("Katalog Let’s Encrypt");
   await expect(input).toHaveValue("/etc/letsencrypt/live/panel.example.test");
   await input.fill(directory);
-  await panel.getByLabel("Twoje aktualne hasło").fill("Synthetic TLS settings password");
   await panel.getByRole("button", { name: "Zapisz wybór certyfikatu" }).click();
   await expect(panel.getByText(directory, { exact: true })).toBeVisible();
   await expect(hub.getByText(initial.hub.directory, { exact: true })).toBeVisible();
@@ -563,7 +551,7 @@ test("Owner configures hublist registration and selects the published data", asy
         expect(input).toEqual({ operation: "hublist.set", enabled: "on", ping_enabled: "on",
           register_on_startup: "on", registration_interval: "1800", address: initial.address,
           website: "", network: "", owner: "", targets: targets.join(" "),
-          published: "software users minimum_share maximum_slots", proof: "Synthetic hublist password" });
+          published: "software users minimum_share maximum_slots" });
         return route.fulfill({ json: { schema: 1, data: { ...initial, enabled: true, targets,
           registration_interval: 1800, published: ["software", "users", "minimum_share", "maximum_slots"], registration: {
             attempted_at: 1795500100, attempts: [{ target: targets[0], outcome: "accepted" }],
@@ -582,11 +570,9 @@ test("Owner configures hublist registration and selects the published data", asy
   await settings.getByText("Zarezerwowane pola API", { exact: true }).click();
   await expect(settings.getByLabel("Minimalny rozmiar udziału")).toBeChecked();
   await settings.getByLabel("Maksymalna liczba slotów").check();
-  await settings.getByLabel("Twoje aktualne hasło").fill("Synthetic hublist password");
   await settings.getByRole("button", { name: "Zapisz ustawienia katalogów" }).click();
   await expect(settings.getByText("Przyjęte", { exact: true })).toBeVisible();
   await expect(settings.getByText(targets[1], { exact: true })).toBeVisible();
-  await expect(settings.getByLabel("Twoje aktualne hasło")).toHaveValue("");
 });
 
 test("Owners can resize hublist entries and manage positions above five separately from publication settings", async ({ page }) => {
@@ -623,7 +609,6 @@ test("Owners can resize hublist entries and manage positions above five separate
       if (input.operation === "hublist.status") return route.fulfill({ json: response() });
       expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
       if (input.operation === "hublist.limit.set") {
-        expect(input.proof).toBe("Synthetic proof");
         const proposed = Number(input.max_entries);
         if (proposed < editedSlot && entry)
           return route.fulfill({ status: 409, json: { error: "hublist_limit_in_use" } });
@@ -637,7 +622,7 @@ test("Owners can resize hublist entries and manage positions above five separate
         return route.fulfill({ json: response() });
       }
       const { action, field, value, result } = expected[mutations++];
-      expect(input).toEqual({ operation: "hublist.entry", action, slot: String(editedSlot), field, value, proof: "Synthetic proof" });
+      expect(input).toEqual({ operation: "hublist.entry", action, slot: String(editedSlot), field, value });
       entry = result;
       return route.fulfill({ json: response() });
     }
@@ -650,7 +635,6 @@ test("Owners can resize hublist entries and manage positions above five separate
   const limit = page.getByRole("form", { name: "Limit pozycji" });
   const saveLimit = async (value: string) => {
     await limit.getByLabel("Maksymalna liczba pozycji").fill(value);
-    await limit.getByLabel("Twoje aktualne hasło").fill("Synthetic proof");
     await limit.getByRole("button", { name: "Zapisz limit pozycji" }).click();
   };
   await saveLimit(String(editedSlot));
@@ -659,7 +643,6 @@ test("Owners can resize hublist entries and manage positions above five separate
   const number = registrations.getByLabel("Numer pozycji");
   await number.selectOption(String(editedSlot));
   const submit = async (label: string) => {
-    await registrations.getByLabel("Twoje aktualne hasło").fill("Synthetic proof");
     await registrations.getByRole("button", { name: label, exact: true }).click();
   };
   await submit("Dodaj pozycję");
@@ -678,7 +661,6 @@ test("Owners can resize hublist entries and manage positions above five separate
 
   const settings = page.locator("form").filter({ has: page.getByRole("button", { name: "Zapisz ustawienia katalogów" }) });
   await settings.getByRole("textbox", { name: "Sieć", exact: true }).fill("Public fixture network");
-  await settings.getByLabel("Twoje aktualne hasło").fill("Synthetic proof");
   await settings.getByRole("button", { name: "Zapisz ustawienia katalogów" }).click();
   await expect.poll(() => settingsSaved).toBe(true);
   await expect(slot).toContainText(address);
@@ -727,4 +709,37 @@ test("WebAdmin renews on real activity and hides the panel after thirty idle min
   await page.clock.fastForward(61_000);
   await expect(page.locator("#login")).toBeVisible();
   await expect(page.locator("#dashboard")).toBeHidden();
+});
+
+test("the session settings form saves the timeout and applies it to the idle timer", async ({ page }) => {
+  await page.clock.install();
+  const csrf = "a".repeat(64);
+  let seconds = 1800;
+  await page.route("**/stage4/v1/**", async route => {
+    const request = route.request();
+    const endpoint = new URL(request.url()).pathname;
+    if (endpoint.endsWith("/session"))
+      return route.fulfill({ json: { schema: 1, authenticated: true, role: "administrator", csrf, expires_in: seconds } });
+    if (endpoint.endsWith("/admin")) {
+      expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
+      const input = request.postDataJSON();
+      if (input.operation === "session.idle.set") {
+        expect(input).toEqual({ operation: "session.idle.set", seconds: "60" });
+        seconds = Number(input.seconds);
+      } else {
+        expect(input).toEqual({ operation: "session.idle.get" });
+      }
+      return route.fulfill({ json: { schema: 1, data: { seconds } } });
+    }
+    return route.fulfill({ status: 404, json: { error: "not_found" } });
+  });
+  await page.goto("/public-stage4/index.html");
+  await page.locator("#show-settings").click();
+  const timeout = page.getByLabel("Czas bezczynności do wylogowania (sekundy)");
+  await expect(timeout).toHaveValue("1800");
+  await timeout.fill("60");
+  await page.getByRole("button", { name: "Zapisz czas bezczynności" }).click();
+  await expect(page.getByText("Zapisano czas bezczynności.")).toBeVisible();
+  await page.clock.fastForward(61_000);
+  await expect(page.locator("#login")).toBeVisible();
 });

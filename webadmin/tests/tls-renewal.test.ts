@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer, request } from "node:http";
 import test from "node:test";
-import { publicBackend, PublicUpstreamError } from "../server/public-backend.ts";
+import { publicBackend } from "../server/public-backend.ts";
 import { UBUNTU_WEBADMIN_ORIGIN } from "../server/public-email-code.ts";
 import { databasePublicGateway } from "../server/public-gateway.ts";
 import { stage4SessionDigest } from "../server/stage4-store.ts";
@@ -10,7 +10,7 @@ import type { Stage4Store } from "../server/stage4-store.ts";
 import { parseTlsRenewal } from "../src/lib/tls-renewal.ts";
 import { tlsStatus } from "./tls-renewal-fixture.ts";
 
-test("TLS activation requires the Owner's session, CSRF and recent OTP, with only fixed operations", async () => {
+test("TLS activation requires an active Owner session and CSRF, with only fixed operations", async () => {
   const token = "abc1".repeat(16), csrf = "xyz2".repeat(16);
   const current = 2000000;
   const good = { token, identity: { id: "7", role: "owner", status: "active", revision: "9" }, issued: current };
@@ -22,14 +22,12 @@ test("TLS activation requires the Owner's session, CSRF and recent OTP, with onl
     allowed: async () => allow,
     isCsrf: (purpose: string, value: string, supplied: string) =>
       purpose === "session" && value === token && supplied === csrf,
-    touch: async () => {},
+    touch: async () => 1800,
   } as unknown as Stage4Store;
-  const password = "Fixture password only!";
   const backend: ReturnType<typeof publicBackend> = {
     ...publicBackend({ socket: "/fixture/not-used.sock", token: "" }),
-    tlsRenewal: async (action, digest, proof) => {
-      calls.push([action, digest, proof]);
-      if (proof && proof !== password) throw new PublicUpstreamError(403, "proof_refused");
+    tlsRenewal: async (action, digest) => {
+      calls.push([action, digest]);
       if (revokedDuringRead) active = null;
       return parseTlsRenewal({ ...tlsStatus, enabled: action === "enable",
         schedule: action === "enable" ? "active" : "disabled", internal_path: "/not-returned" });
@@ -62,7 +60,7 @@ test("TLS activation requires the Owner's session, CSRF and recent OTP, with onl
       client.end(text);
     });
   try {
-    const input = { enabled: true, password };
+    const input = { enabled: true };
     assert.equal((await get("renewal", input, { Cookie: "" }))[0], 401);
     assert.equal((await get("renewal", input, { Origin: "https://foreign.test" }))[0], 403);
     assert.equal((await get("renewal", input, { "X-DC24H-Stage4-Csrf": "invalid" }))[0], 403);
@@ -75,26 +73,24 @@ test("TLS activation requires the Owner's session, CSRF and recent OTP, with onl
     active = { ...good, identity: { ...good.identity, role: "registered" } };
     assert.equal((await get("renewal"))[0], 403);
     assert.equal((await get("renewal", input))[0], 403);
-    active = { ...good, issued: current - 300000 };
-    assert.deepEqual(await get("renewal", input), [403, { error: "fresh_login_required" }]);
     assert.equal(calls.length, 0);
 
     active = { ...good, identity: { ...good.identity, role: "administrator" } };
     assert.deepEqual(await get("renewal"), [200, { schema: 1, data: tlsStatus }]);
     assert.equal((await get("renewal/check", {}))[0], 200);
     assert.equal((await get("renewal", input))[0], 403);
-    active = good;
+    active = { ...good, issued: current - 300000 };
     allow = false;
     assert.equal((await get("renewal", input))[0], 429);
     allow = true;
-    assert.deepEqual(await get("renewal", { enabled: true, password: "Incorrect fixture password" }),
-      [403, { error: "proof_refused" }]);
+    assert.deepEqual(await get("renewal", { enabled: true, password: "Unexpected field" }),
+      [400, { error: "bad_request" }]);
     const [code, body] = await get("renewal", input);
     assert.equal(code, 200);
     assert.equal(body.data?.enabled, true);
-    assert.deepEqual(calls.at(-1), ["enable", stage4SessionDigest(token), password]);
-    assert.deepEqual(await get("renewal", { enabled: false, password }), [200, { schema: 1, data: tlsStatus }]);
-    assert.deepEqual(calls.at(-1), ["disable", stage4SessionDigest(token), password]);
+    assert.deepEqual(calls.at(-1), ["enable", stage4SessionDigest(token)]);
+    assert.deepEqual(await get("renewal", { enabled: false }), [200, { schema: 1, data: tlsStatus }]);
+    assert.deepEqual(calls.at(-1), ["disable", stage4SessionDigest(token)]);
     revokedDuringRead = true;
     assert.equal((await get("renewal"))[0], 401);
   } finally {

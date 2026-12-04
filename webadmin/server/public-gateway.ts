@@ -3,8 +3,8 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import { isSafeMailbox } from "./public-msmtp.ts";
-import { opaque, stage4SessionDigest, stage4SessionIdleMs, validToken } from "./stage4-store.ts";
-import type { Stage4Store } from "./stage4-store.ts";
+import { opaque, stage4SessionDigest, validToken } from "./stage4-store.ts";
+import type { Identity, Stage4Store } from "./stage4-store.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { PublicUpstreamError } from "./public-backend.ts";
 import type { HubRead, PublicBackend, PublicBackendGrant } from "./public-backend.ts";
@@ -347,11 +347,21 @@ export function databasePublicGateway({ db, backend, sendCode, now = Date.now, o
     extra: [string, number, number][] = []) => db.allowed([
       [endpoint + ":all", global, minutes], [endpoint + ":ip:" + ip, perIp, minutes], ...extra,
     ]);
-  const sessionMaxAge = stage4SessionIdleMs / 1000;
-  const renewSessionCookie = (token: string) => cookie(sessionCookie, token, sessionMaxAge);
-  const outputSession = (session: { token: string; identity: { role: string } }) => ({
-    schema: 1, authenticated: true, role: session.identity.role, csrf: db.csrf("session", session.token), expires_in: sessionMaxAge,
+  const sessionOutput = (session: { token: string; identity: { role: string } }, idleSeconds: number) => ({
+    schema: 1, authenticated: true, role: session.identity.role, csrf: db.csrf("session", session.token), expires_in: idleSeconds,
   });
+  const sessionExpired = (res: ServerResponse) => reply(res, 401, { error: "unauthorized" }, [clear(sessionCookie)]);
+  const sessionRenewed = (res: ServerResponse, token: string, idleSeconds: number, data: object) =>
+    reply(res, 200, data, [cookie(sessionCookie, token, idleSeconds)]);
+  const renew = async (res: ServerResponse, active: { token: string; identity: Identity }, data: object) => {
+    const verified = await db.session(active.token);
+    if (!verified || verified.identity.id !== active.identity.id ||
+        verified.identity.revision !== active.identity.revision || verified.identity.role !== active.identity.role)
+      return sessionExpired(res);
+    const idleSeconds = await db.touch(active.token);
+    if (idleSeconds === null) return sessionExpired(res);
+    return sessionRenewed(res, active.token, idleSeconds, data);
+  };
   const deliver = async (ticket: string, email: string, code: string) => {
     const ok = await sendCode(email, code).catch(() => false);
     return db.delivery(ticket, ok);
@@ -431,12 +441,13 @@ export function databasePublicGateway({ db, backend, sendCode, now = Date.now, o
         if (!approved) return reply(res, 403, { error: "code_refused" });
         if ("registered" in approved)
           return reply(res, 200, { schema: 1, registered: true }, [clear(pendingCookie)]);
-        return reply(res, 200, outputSession(approved), [clear(pendingCookie), renewSessionCookie(approved.token)]);
+        return reply(res, 200, sessionOutput(approved, approved.idleSeconds),
+          [clear(pendingCookie), cookie(sessionCookie, approved.token, approved.idleSeconds)]);
       }
 
       const token = readSiteCookie(req, sessionCookie);
       const active = validToken(token) && await db.session(token);
-      if (!active) return reply(res, 401, { error: "unauthorized" }, [clear(sessionCookie)]);
+      if (!active) return sessionExpired(res);
       if (endpoint === "tls/renewal" || endpoint === "tls/renewal/check") {
         const mutation = endpoint === "tls/renewal" && method === "POST";
         if (!["owner", "administrator"].includes(active.identity.role) || (mutation && active.identity.role !== "owner"))
@@ -444,38 +455,27 @@ export function databasePublicGateway({ db, backend, sendCode, now = Date.now, o
         if (method === "POST" && !db.isCsrf("session", token, supplied))
           return reply(res, 403, { error: "csrf_required" });
         let operation: TlsRenewalOperation = "status";
-        let proof: string | undefined;
         if (method === "POST") {
           const data = await body(req).catch(() => null);
-          const fields = mutation ? ["enabled", "password"] : [];
+          const fields = mutation ? ["enabled"] : [];
           if (!data || !exactFields(data, fields)) return reply(res, 400, { error: "bad_request" });
           operation = "check";
           if (mutation) {
-            if (typeof data.enabled !== "boolean" || !passwordOK(data.password))
-              return reply(res, 400, { error: "bad_request" });
-            const age = now() - active.issued;
-            if (age < 0 || age >= 5 * minutes) return reply(res, 403, { error: "fresh_login_required" });
+            if (typeof data.enabled !== "boolean") return reply(res, 400, { error: "bad_request" });
             operation = data.enabled ? "enable" : "disable";
-            proof = data.password;
           }
         }
         const limit = mutation ? 4 : method === "POST" ? 8 : 30;
         if (!await limited(endpoint + ":" + method, ip, limit * 4, limit,
           [["tls:" + method + ":actor:" + active.identity.id, limit, minutes]])) return rateLimited();
         try {
-          const result = await backend.tlsRenewal(operation, stage4SessionDigest(token), proof);
-          const verified = await db.session(token);
-          if (!verified || verified.identity.id !== active.identity.id ||
-              verified.identity.revision !== active.identity.revision || verified.identity.role !== active.identity.role)
-            return reply(res, 401, { error: "unauthorized" }, [clear(sessionCookie)]);
-          await db.touch(token);
-          return reply(res, 200, { schema: 1, data: result }, [renewSessionCookie(token)]);
+          const result = await backend.tlsRenewal(operation, stage4SessionDigest(token));
+          return await renew(res, active, { schema: 1, data: result });
         } catch (error) {
           if (error instanceof PublicUpstreamError) {
-            if (error.status === 401) return reply(res, 401, { error: "unauthorized" }, [clear(sessionCookie)]);
+            if (error.status === 401) return sessionExpired(res);
             if (error.status === 429) return rateLimited();
-            if (error.status === 403) return reply(res, 403, { error:
-              error.code === "fresh_login_required" || error.code === "proof_refused" ? error.code : "forbidden" });
+            if (error.status === 403) return reply(res, 403, { error: "forbidden" });
             if (error.code === "tls_unavailable") return reply(res, 503, { error: "tls_unavailable" });
           }
           return reply(res, 503, { error: mutation ? "outcome_unknown" : "tls_unavailable" });
@@ -493,6 +493,7 @@ export function databasePublicGateway({ db, backend, sendCode, now = Date.now, o
           return reply(res, 403, { error: "forbidden" });
         if (!await limited(endpoint, ip, admin ? 120 : 300, admin ? 20 : 30,
           [[endpoint + ":actor:" + active.identity.id, admin ? 20 : 30, minutes]])) return rateLimited();
+        if (input?.operation === "session.idle.set" && await db.touch(token) === null) return sessionExpired(res);
         let result: unknown;
         try {
           if (input) {
@@ -500,12 +501,8 @@ export function databasePublicGateway({ db, backend, sendCode, now = Date.now, o
           } else result = hubRead ? await backend.hubRead(hubRead) : await backend.identitySummary();
         } catch (error) {
           if (error instanceof PublicUpstreamError) {
-            if (error.status === 401) return reply(res, 401, { error: "unauthorized" }, [clear(sessionCookie)]);
+            if (error.status === 401) return sessionExpired(res);
             if (error.status === 429) return rateLimited();
-            if (input && ["hub.name.set", "hub.profile.set", "hub.share.set", "hub.users.set", "hublist.set", "hublist.settings.set", "hublist.entry", "hublist.limit.set",
-                "certificates.set"].includes(input.operation) &&
-                error.status === 403 && error.code === "proof_refused")
-              return reply(res, 403, { error: "proof_refused" });
             if (input?.operation === "hub.share.set" && error.status === 400 && error.code === "invalid_share_limits")
               return reply(res, 400, { error: "invalid_share_limits" });
             if (input?.operation === "hublist.limit.set" && error.status === 409 && error.code === "hublist_limit_in_use")
@@ -517,18 +514,9 @@ export function databasePublicGateway({ db, backend, sendCode, now = Date.now, o
             if ([400, 403, 404, 409].includes(error.status)) return reply(res, error.status, { error: "operation_refused" });
             if (hubRead === "ready" && error.status === 503) return reply(res, 503, { error: "not_ready_or_unavailable" });
           }
-          return reply(res, 503, { error: input && "proof" in input.values && input.operation !== "audit.list" ?
-            "outcome_unknown" : "unavailable" });
+          return reply(res, 503, { error: input?.writes ? "outcome_unknown" : "unavailable" });
         }
-        // Recheck after the asynchronous C++ request: password/role changes or
-        // revocation during the read must invalidate the result.
-        const verified = await db.session(token);
-        if (!verified || verified.identity.id !== active.identity.id ||
-            verified.identity.revision !== active.identity.revision ||
-            verified.identity.role !== active.identity.role)
-          return reply(res, 401, { error: "unauthorized" }, [clear(sessionCookie)]);
-        await db.touch(token);
-        return reply(res, 200, { schema: 1, data: result }, [renewSessionCookie(token)]);
+        return await renew(res, active, { schema: 1, data: result });
       }
       if (method === "POST" && !db.isCsrf("session", token, supplied))
         return reply(res, 403, { error: "csrf_required" });
@@ -536,27 +524,24 @@ export function databasePublicGateway({ db, backend, sendCode, now = Date.now, o
         if (!["owner", "administrator"].includes(active.identity.role))
           return reply(res, 403, { error: "forbidden" });
         const available = await backend.health();
-        if (!await db.session(token)) return reply(res, 401, { error: "unauthorized" }, [clear(sessionCookie)]);
-        await db.touch(token);
-        return reply(res, 200, { schema: 1, summary: { account_service: available ? "available" : "unavailable" } }, [renewSessionCookie(token)]);
+        return await renew(res, active, { schema: 1, summary: { account_service: available ? "available" : "unavailable" } });
       }
       if (endpoint === "session") {
-        await db.touch(token);
-        return reply(res, 200, outputSession(active), [renewSessionCookie(token)]);
+        const idleSeconds = await db.touch(token);
+        if (idleSeconds === null) return sessionExpired(res);
+        return sessionRenewed(res, token, idleSeconds, sessionOutput(active, idleSeconds));
       }
       const data = await body(req).catch(() => null);
       if (endpoint === "password/change") {
-        if (!data || !exactFields(data, ["current", "password"]) || !passwordOK(data.current) ||
-            !strongPassword(data.password)) return reply(res, 400, { error: "bad_request" });
+        if (!data || !exactFields(data, ["password"]) || !strongPassword(data.password))
+          return reply(res, 400, { error: "bad_request" });
         if (!await limited(endpoint, ip, 8, 4, [["change:account:" + active.identity.id, 3, minutes]]))
           return rateLimited();
-        if (!await db.session(token) || !await backend.change(active.identity, data.current, data.password))
+        if (!await backend.change(stage4SessionDigest(token), data.password))
           return reply(res, 403, { error: "password_refused" });
         await db.revoke(token, active.identity.id, "password_change");
       } else {
         if (!data || !exactFields(data, [])) return reply(res, 400, { error: "bad_request" });
-        if (endpoint === "sessions/revoke" && now() - active.issued >= minutes)
-          return reply(res, 403, { error: "fresh_login_required" });
         await db.revoke(token, active.identity.id, endpoint === "logout" ? "logout" : "revoke_sessions");
       }
       return reply(res, 200, { schema: 1, authenticated: false }, [clear(sessionCookie), clear(pendingCookie)]);

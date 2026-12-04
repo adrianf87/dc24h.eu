@@ -11,17 +11,17 @@ import {
 import { parseManagement } from "../src/lib/management.ts";
 import { ACCOUNT_ROLES } from "../src/lib/roles.ts";
 import { isLimitScope, isShareBytes, isUserLimitCount, parseShareLimitsResult, parseUserLimitsResult } from "../src/lib/user-limits.ts";
+import { maxStage4SessionIdleSeconds } from "./stage4-store.ts";
 
 type Validator = (value: string) => boolean;
 const decimal: Validator = value => /^(0|[1-9][0-9]{0,18})$/.test(value) && BigInt(value) <= 9223372036854775807n;
 const id: Validator = value => decimal(value) && value !== "0";
 const text = (bytes: number, min = 1): Validator => value =>
   value.length >= min && Buffer.byteLength(value) <= bytes && !/[\u0000-\u001f\u007f]/u.test(value);
-const proof = text(1024);
 const switchValue: Validator = value => value === "on" || value === "off";
 const password = text(1024, 15);
 const cursor = { after: decimal };
-const target = { proof, id, revision: id };
+const target = { id, revision: id };
 const expiry: Validator = value => value === "permanent" ||
   (value.startsWith("duration:") && id(value.slice(9)) && Number(value.slice(9)) <= 31536000) ||
   (value.startsWith("until:") && id(value.slice(6)) && Number(value.slice(6)) <= 253402300799);
@@ -35,61 +35,71 @@ const accountResult = (value: unknown) => {
   if (data.maintenance !== true) throw Error("Invalid account response");
   return { account: parseAccount(data.account) };
 };
+function parseSessionIdle(value: unknown) {
+  const { seconds } = record(value);
+  if (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < 1 || seconds > maxStage4SessionIdleSeconds)
+    throw Error("Invalid WebAdmin session policy");
+  return { seconds };
+}
 
 const hublistSettingsFields = {
   enabled: switchValue, ping_enabled: switchValue, register_on_startup: switchValue,
   registration_interval: (value: string) => decimal(value) && Number(value) <= HUBLIST_INTERVAL_MAX,
   address: isHublistAddress, website: isHublistWebsite, network: isHublistMetadata, owner: isHublistMetadata,
-  published: isHublistPublished, proof,
+  published: isHublistPublished,
 };
 const hublistEntryValue = { entry: (value: string) => value === "", address: isHublistEntryAddress, port: isHublistPort };
 const botFields = { bot_nickname: isBotNickname, bot_description: isHubProfileField };
 
 const operations = {
   "management": { fields: {}, parse: parseManagement },
-  "hub.name.set": { fields: { name: isHubName, proof }, parse: parseHubName },
-  "hub.profile.set": { fields: { name: isHubName, description: isHubProfileField, topic: isHubProfileField, proof },
+  "session.idle.get": { fields: {}, parse: parseSessionIdle },
+  "session.idle.set": { writes: true, fields: { seconds: value => id(value) && Number(value) <= maxStage4SessionIdleSeconds },
+    parse: parseSessionIdle },
+  "hub.name.set": { writes: true, fields: { name: isHubName }, parse: parseHubName },
+  "hub.profile.set": { writes: true, fields: { name: isHubName, description: isHubProfileField, topic: isHubProfileField },
     parse: parseHubProfile },
-  "hub.share.set": { fields: { scope: isLimitScope, min_share: isShareBytes, max_share: isShareBytes, proof },
+  "hub.share.set": { writes: true, fields: { scope: isLimitScope, min_share: isShareBytes, max_share: isShareBytes },
     parse: parseShareLimitsResult },
-  "hub.users.set": { fields: { scope: isLimitScope, max_users: isUserLimitCount, proof }, parse: parseUserLimitsResult },
+  "hub.users.set": { writes: true, fields: { scope: isLimitScope, max_users: isUserLimitCount }, parse: parseUserLimitsResult },
   "hublist.status": { fields: {}, parse: parseHublistSettings },
-  "hublist.set": { fields: { ...hublistSettingsFields, targets: isHublistTargets }, parse: parseHublistSettings },
-  "hublist.settings.set": { fields: hublistSettingsFields, parse: parseHublistSettings },
+  "hublist.set": { writes: true, fields: { ...hublistSettingsFields, targets: isHublistTargets }, parse: parseHublistSettings },
+  "hublist.settings.set": { writes: true, fields: hublistSettingsFields, parse: parseHublistSettings },
   "hublist.entry": {
+    writes: true,
     fields: { action: value => value === "add" || value === "del",
       slot: isHublistEntryNumber,
-      field: value => Object.hasOwn(hublistEntryValue, value), value: value => value.length <= 256, proof },
+      field: value => Object.hasOwn(hublistEntryValue, value), value: value => value.length <= 256 },
     parse: parseHublistSettings,
   },
-  "hublist.limit.set": { fields: { max_entries: isHublistEntryNumber, proof }, parse: parseHublistSettings },
+  "hublist.limit.set": { writes: true, fields: { max_entries: isHublistEntryNumber }, parse: parseHublistSettings },
   "certificates.status": { fields: {}, parse: parseCertificateSettings },
-  "certificates.set": { fields: { target: value => (CERTIFICATE_TARGETS as readonly string[]).includes(value),
+  "certificates.set": { writes: true, fields: { target: value => (CERTIFICATE_TARGETS as readonly string[]).includes(value),
     mode: value => value === "custom" || value === "letsencrypt",
-    directory: value => value === "" || isCertbotDirectory(value), proof }, parse: parseCertificateSettings },
+    directory: value => value === "" || isCertbotDirectory(value) }, parse: parseCertificateSettings },
   "admin": { fields: {}, parse: parseAdmin },
   "accounts.list": { fields: cursor, parse: parseAccounts },
   "accounts.staff": { fields: cursor, parse: parseStaff },
   "accounts.detail": { fields: { id }, parse: accountResult },
-  "accounts.create": { fields: { proof, name: text(64), password }, parse: accountResult },
-  "accounts.activate": { fields: target, parse: accountResult },
-  "accounts.disable": { fields: target, parse: accountResult },
-  "accounts.reset": { fields: { ...target, password }, parse: accountResult },
-  "accounts.role": { fields: { ...target, role: value => value !== "owner" &&
+  "accounts.create": { writes: true, fields: { name: text(64), password }, parse: accountResult },
+  "accounts.activate": { writes: true, fields: target, parse: accountResult },
+  "accounts.disable": { writes: true, fields: target, parse: accountResult },
+  "accounts.reset": { writes: true, fields: { ...target, password }, parse: accountResult },
+  "accounts.role": { writes: true, fields: { ...target, role: value => value !== "owner" &&
     (ACCOUNT_ROLES as readonly string[]).includes(value) }, parse: accountResult },
-  "kick.live": { fields: { target_session: value => /^[1-9][0-9]{0,18}$/.test(value) && BigInt(value)<=9223372036854775807n,
-    instance: value => /^[a-f0-9]{32}$/.test(value), proof, reason: text(256), confirm: value => value === "KICK" },
+  "kick.live": { writes: true, fields: { target_session: value => /^[1-9][0-9]{0,18}$/.test(value) && BigInt(value)<=9223372036854775807n,
+    instance: value => /^[a-f0-9]{32}$/.test(value), reason: text(256), confirm: value => value === "KICK" },
     parse: (value: unknown) => {
       if (!value || typeof value !== "object" || !("kicked" in value) || value.kicked !== true) throw Error("invalid_kick_result");
       return { kicked: true as const };
     } },
   "bans.list": { fields: { ...cursor, state: value => (BAN_FILTERS as readonly string[]).includes(value) }, parse: parseBans },
-  "bans.create": { fields: { proof, kind: value => ["account", "cid", "ip"].includes(value),
+  "bans.create": { writes: true, fields: { kind: value => ["account", "cid", "ip"].includes(value),
     subject: text(64), reason: text(256), expiry },
   parse: parseBanResult },
-  "bans.revoke": { fields: target, parse: parseBanResult },
-  "audit.list": { fields: { ...cursor, proof }, parse: parseAudit },
-} satisfies Record<string, { fields: Record<string, Validator>; parse: (value: unknown) => unknown }>;
+  "bans.revoke": { writes: true, fields: target, parse: parseBanResult },
+  "audit.list": { fields: cursor, parse: parseAudit },
+} satisfies Record<string, { fields: Record<string, Validator>; parse: (value: unknown) => unknown; writes?: true }>;
 
 export type PublicAdminOperation = keyof typeof operations;
 export type PublicAdminInput<K extends PublicAdminOperation> =
@@ -109,5 +119,5 @@ export function readAdminInput(input: Record<string, unknown>) {
   const validated = values as Record<string, string>;
   if (name === "hub.users.set" && validated.scope === "global" && Number(validated.max_users) === 0) return null;
   if (name === "hublist.entry" && !hublistEntryValue[validated.field as keyof typeof hublistEntryValue](validated.value)) return null;
-  return { operation: name, values: validated, parse };
+  return { operation: name, values: validated, parse, writes: "writes" in operations[name] };
 }
