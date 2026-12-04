@@ -59,7 +59,7 @@ struct LoginLimits {
     std::shared_ptr<admin::LiveHubCommands> hub_commands{};
     bool command_bot{};
 };
-enum class CloseReason { login_timeout, idle_timeout, partial_frame_timeout, security_quota, negotiation_limit, identity_limit };
+enum class CloseReason { login_timeout, idle_timeout, partial_frame_timeout, security_quota, negotiation_limit, identity_limit, tls_closed };
 
 // Single reactor-thread owner of guest admission, public presence and ordered
 // output. IDs are transport tokens, never fd numbers. No socket or SQL I/O.
@@ -89,8 +89,8 @@ public:
     // Client metadata cannot grant or override transfer permissions.
     [[nodiscard]] bool set_transfer_permissions(Id id, transfers::Permissions permissions) noexcept;
     [[nodiscard]] bool needs_identity_check(Id id, const Message& message) const;
-    // Sanitized terminal notification; idempotent and bounded by existing output
-    // caps. Assigned clients receive ISTA then a final own IQUI. No clocks here.
+    // Hub-initiated notices are bounded by existing output caps. A peer TLS
+    // close discards pending ADC output so the transport can send its alert.
     void close(Id id, CloseReason reason, users::TimePoint now = users::Clock::now());
     // Borrowed immutable front until consume/disconnect, including across queue
     // appends. A TLS WANT retry must use the same address and remaining length.

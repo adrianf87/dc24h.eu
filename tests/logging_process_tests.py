@@ -131,7 +131,9 @@ class LoggingProcessTests(unittest.TestCase):
             self.assertEqual(accepted["peer_ip"], "127.0.0.1")
             self.assertEqual(accepted["peer_port"], port)
             self.assertEqual(accepted["transport"], "ADC")
+            self.assertEqual(accepted["terminal_cause"], "")
             self.assertGreater(closed["received_bytes"], 0)
+            self.assertEqual(closed["terminal_cause"], "shutdown")
             self.assertEqual(logfile.stat().st_mode & 0o777, 0o600)
             self.assertNotIn("HSUP", logfile.read_text())
             self.assertNotIn(b"Connection id=", hub.log)
@@ -144,7 +146,7 @@ class LoggingProcessTests(unittest.TestCase):
         hub.stop(signal.SIGINT)
         self.assertEqual(counters(self, hub), (2, 0, 1, 0))
         log = bytes(hub.log)
-        self.assertIn(b"[INFO] Starting dc24h.eu RC.1 Build 36 (0.9.20-rc.1+build.36)", log)
+        self.assertIn(b"[INFO] Starting dc24h.eu RC.1 Build 37 (0.9.20-rc.1+build.37)", log)
         self.assertIn(b"Startup settings: adc_listeners=", log)
         self.assertRegex(log, rb"Connection id=\d+ transport=ADC event=accepted")
         self.assertRegex(log, rb"Connection id=\d+ transport=ADC event=login_rejected")
@@ -213,8 +215,13 @@ class LoggingProcessTests(unittest.TestCase):
                 hub = Hub(self, '--listen', '127.0.0.1:0', '--adcs-listen', '127.0.0.1:0',
                           '--tls-cert', cert, '--tls-key', key, '--idle-timeout', '1',
                           '--log-connections', 'on')
+            with socket.create_connection(tls_endpoint(hub), timeout=3) as probe:
+                probe_port = probe.getsockname()[1]
+                probe.shutdown(socket.SHUT_WR)
+                self.assertEqual(drain_until_eof(probe), b'')
             with socket.create_connection(tls_endpoint(hub), timeout=3) as bad:
                 bad.sendall(b'NOT_TLS_SECRET_MARKER\n')
+                bad.shutdown(socket.SHUT_WR)
                 assert_fatal_tls_alert_or_eof(self, drain_until_eof(bad))
             with socket.create_connection(tls_endpoint(hub), timeout=3) as stalled:
                 self.assertEqual(stalled.recv(1), b'')
@@ -239,16 +246,22 @@ class LoggingProcessTests(unittest.TestCase):
             timeouts = {row['tls_timeout_stage']: row for row in rows if row['event'] == 'handshake_timeout'}
             timeout = timeouts['no_tls_bytes_read']
             incomplete = timeouts['handshake_incomplete']
+            peer_closed = next(row for row in rows if row['event'] == 'peer_closed' and row['peer_port'] == probe_port)
             failed = next(row for row in rows if row['event'] == 'tls_handshake_failed')
             ready = next(row for row in rows if row['event'] == 'tls_ready')
             rejected = next(row for row in rows if row['event'] == 'login_rejected')
             self.assertEqual(timeout['transport_received_bytes'], 0)
+            self.assertEqual(timeout['terminal_cause'], 'handshake_timeout')
             self.assertFalse(timeout['tls_ready'])
             self.assertFalse(timeout['tls_close_notify_sent'])
             self.assertGreater(incomplete['transport_received_bytes'], 0)
             self.assertFalse(incomplete['tls_ready'])
+            self.assertEqual(peer_closed['transport_received_bytes'], 0)
+            self.assertEqual(peer_closed['tls_handshake_calls'], 0)
+            self.assertEqual(peer_closed['terminal_cause'], 'peer_closed')
             self.assertGreater(failed['transport_received_bytes'], 0)
             self.assertGreater(failed['tls_error'], 0)
+            self.assertEqual(failed['terminal_cause'], 'tls_handshake_failed')
             self.assertTrue(ready['tls_ready'])
             self.assertGreater(ready['transport_received_bytes'], 0)
             self.assertTrue(ready['tls_version'].startswith('TLS'))
@@ -265,6 +278,32 @@ class LoggingProcessTests(unittest.TestCase):
             for line in peer_records:
                 self.assertRegex(line, rb'Connection id=\d+ transport=(ADC|ADCS) event=[a-z_]+$')
                 self.assertNotIn(b'127.0.0.1', line)
+
+    def test_adcs_replies_to_client_close_notify_and_releases_login(self):
+        with tempfile.TemporaryDirectory(prefix='dc24h-log-tls-close-') as directory:
+            cert, key = credentials(directory)
+            logfile = pathlib.Path(directory) / 'connections.jsonl'
+            with patch.dict(os.environ, {'DC24H_CONNECTION_LOG': str(logfile)}):
+                hub = Hub(self, '--listen', '127.0.0.1:0', '--adcs-listen', '127.0.0.1:0',
+                          '--tls-cert', cert, '--tls-key', key)
+            observer = Peer(self, hub.connect())
+            observer.login(b'CloseObserver', 3)
+            for version in (ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3):
+                with self.subTest(version=version):
+                    tls = connect_tls(self, hub, cert, version, suppress_ragged_eofs=False)
+                    peer = Peer(self, tls)
+                    peer.login(b'ClosePeer', 4)
+                    self.assertTrue(observer.line().startswith(b'BINF ' + peer.sid + b' '))
+                    tls.unwrap().close()
+                    self.assertEqual(observer.line(), b'IQUI ' + peer.sid)
+            hub.stop()
+            rows = [json.loads(line) for line in logfile.read_text().splitlines()]
+            closed = [row for row in rows if row['event'] == 'tls_closed']
+            self.assertEqual([row['tls_version'] for row in closed], ['TLSv1.2', 'TLSv1.3'])
+            for row in closed:
+                self.assertTrue(row['login_ready'])
+                self.assertTrue(row['tls_close_notify_sent'])
+                self.assertEqual(row['terminal_cause'], 'tls_closed')
 
     def test_error_level_reports_startup_failure(self):
         with tempfile.TemporaryDirectory(prefix='dc24h-log-error-') as directory, socket.socket() as occupied:
@@ -345,7 +384,7 @@ class LoggingProcessTests(unittest.TestCase):
             self.assertEqual((stdout, stderr), (b'', b''))
             data = logfile.read_bytes()
             self.assertTrue(data.startswith(b'kept\n'), data)
-            self.assertIn(b'[INFO] Starting dc24h.eu RC.1 Build 36 (0.9.20-rc.1+build.36)', data)
+            self.assertIn(b'[INFO] Starting dc24h.eu RC.1 Build 37 (0.9.20-rc.1+build.37)', data)
             self.assertIn(b'[WARN] Security record=partial_frame_timeout', data)
             self.assertNotIn(b'Connection id=', data)
             self.assertNotIn(b'PRIVATE_PARTIAL_DO_NOT_LOG', data)

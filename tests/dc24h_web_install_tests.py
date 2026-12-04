@@ -387,7 +387,7 @@ class WebInstallerTests(unittest.TestCase):
 
     def test_current_upgrade_manifest_and_inventory_metadata(self):
         release_prefix = "0.9.20-rc.1+build."
-        current_build = 36
+        current_build = 37
         meta = installer.release_metadata(ROOT)
         self.assertEqual(self.release.version, f"{release_prefix}{current_build}")
         self.assertEqual(meta["hub_version"], self.release.version)

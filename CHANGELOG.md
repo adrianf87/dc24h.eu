@@ -1,5 +1,11 @@
 # Changelog
 
+## dc24h.eu RC.1 Build 37
+
+- Reply to a client's TLS `close_notify` before closing an ADCS socket and releasing its ADC session.
+- Report TCP disconnects before the first TLS byte as `peer_closed` and record the cause of transport closures in the private connection log.
+- Extend the browser upgrade manifest to Builds 20–37 with native migration 12 and WebAdmin migration 7.
+
 ## dc24h.eu RC.1 Build 36
 
 - Add an Owner bot that sends hub command replies as private ADC messages.

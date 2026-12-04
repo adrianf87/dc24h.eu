@@ -178,6 +178,7 @@ struct Connection {
     bool identity_violation{false};
     unsigned peer_port{};
     std::string local_endpoint{};
+    std::uint64_t account_id{};
     std::uint64_t received{}, sent{};
     std::uint64_t received_frames{}, sent_frames{}, keepalives{};
     int socket_error{};
@@ -530,7 +531,8 @@ void TcpServer::run() {
         accepting = false;
         resume_accepting = Clock::now() + std::chrono::seconds(1);
     };
-    auto log_peer = [&](std::string_view event, std::uint64_t id, const Connection& connection) noexcept {
+    auto log_peer = [&](std::string_view event, std::uint64_t id, const Connection& connection,
+                        std::optional<Cause> transport_cause = {}) noexcept {
         if (!logger_.connection_json_enabled()) { return; }
         try {
             const auto& session = login.session_model(id);
@@ -544,8 +546,9 @@ void TcpServer::run() {
             d.sid = diagnostic.sid; d.nickname = diagnostic.nickname; d.role = diagnostic.role;
             d.client = diagnostic.client; d.client_version = diagnostic.client_version;
             d.adc_status = diagnostic.status;
-            d.account_id = login.authenticated_account(id).value_or(0);
-            if (const auto cause = session.terminal_cause()) {
+            d.account_id = connection.account_id;
+            const auto session_reason = session.terminal_cause();
+            if (const auto cause = session_reason ? session_reason : transport_cause) {
                 if (*cause == Cause::protocol_rejected) { d.terminal_cause = "protocol_rejected"; }
                 else if (*cause == Cause::internal_error) { d.terminal_cause = "internal_error"; }
                 else { d.terminal_cause = logging::connection_event_name(session_event(cause)); }
@@ -566,7 +569,7 @@ void TcpServer::run() {
                 d.tls_cipher = connection.tls->negotiated_cipher();
                 d.transport_received_bytes = connection.tls->transport_received();
                 d.transport_sent_bytes = connection.tls->transport_sent();
-                if (event == "handshake_timeout") {
+                if (transport_cause == Cause::handshake_timeout) {
                     d.tls_timeout_stage = d.transport_received_bytes == 0 ? "no_tls_bytes_read" : "handshake_incomplete";
                 }
             } else {
@@ -598,12 +601,13 @@ void TcpServer::run() {
             log_adc_input(logger_, "adc_invalid_frame", iterator->first, connection, remaining, adc::parse_error_name(*error));
             warn_once(Warning::invalid_frame, "ADC invalid frame rejected; payload omitted");
         }
-        log_peer(logging::connection_event_name(reason), iterator->first, connection);
+        const auto cause = session_cause(reason);
+        log_peer(logging::connection_event_name(reason), iterator->first, connection, cause);
         logger_.connection(reason, iterator->first, static_cast<bool>(connection.tls));
         // DEL before close; event tokens are never reused even when the OS reuses an fd.
         ::epoll_ctl(epoll.get(), EPOLL_CTL_DEL, iterator->second.fd.get(), nullptr);
         peer_limiter.release(iterator->second.peer_key, !login.session_model(iterator->first).was_ready());
-        login.disconnect(iterator->first, reason != Event::shutdown, session_cause(reason), Clock::now());
+        login.disconnect(iterator->first, reason != Event::shutdown, cause, Clock::now());
         connections.erase(iterator);
         active_.fetch_sub(1);
         closed_.fetch_add(1);
@@ -670,7 +674,7 @@ void TcpServer::run() {
         if (reason == Event::output_limit) { count_security_close(connection); }
         if (!transport_failed && !session.immediate() && connection.tls && connection.tls_ready &&
             !connection.write_wait && !connection.want_write) {
-            // The final ADC frame and the TLS alert share the terminal deadline.
+            // The TLS alert shares the deadline with any terminal ADC output.
             if (expire(iterator, Clock::now())) { return true; }
             if (const auto wait = connection.tls_close_wait) {
                 const auto required_events = *wait == adcs::IoStatus::want_read ? EPOLLIN | EPOLLRDHUP : EPOLLOUT;
@@ -1026,7 +1030,22 @@ void TcpServer::run() {
             auto change_interest = [&](bool write) {
                 found->second.want_write = write;
             };
+            const auto close_on_tls_notify = [&] {
+                change_interest(false);
+                begin_close(found, adc::CloseReason::tls_closed, Clock::now());
+            };
             if (found->second.tls && !found->second.tls_ready) {
+                auto& connection = found->second;
+                if ((event.events & (EPOLLRDHUP | EPOLLHUP)) != 0 && (event.events & EPOLLERR) == 0 &&
+                    connection.tls->transport_received() == 0) {
+                    // A TCP-only probe can disconnect without ever starting TLS.
+                    // Let OpenSSL handle any bytes still queued before the FIN.
+                    char byte;
+                    if (::recv(connection.fd.get(), &byte, sizeof(byte), MSG_PEEK) == 0) {
+                        disconnect(found, Event::peer_closed);
+                        continue;
+                    }
+                }
                 ++found->second.handshake_calls;
                 const auto result = found->second.tls->handshake();
                 found->second.tls_error = result.ssl_error;
@@ -1071,7 +1090,13 @@ void TcpServer::run() {
                             break;
                         }
                         connection.write_wait.reset();
-                        if (result.status != adcs::IoStatus::complete) { connection.tls_error = result.ssl_error; connection.openssl_error = result.openssl_error; closed = true; close_reason = Event::write_error; break; }
+                        if (result.status != adcs::IoStatus::complete) {
+                            connection.tls_error = result.ssl_error;
+                            connection.openssl_error = result.openssl_error;
+                            if (result.status == adcs::IoStatus::closed) { close_on_tls_notify(); }
+                            else { closed = true; close_reason = Event::write_error; }
+                            break;
+                        }
                         sent = result.bytes;
                     } else {
                         const auto result = ::send(connection.fd.get(), output.data(), output.size(), MSG_NOSIGNAL);
@@ -1094,7 +1119,11 @@ void TcpServer::run() {
                     if (became_ready) {
                         peer_limiter.complete_login(connection.peer_key);
                         logger_.connection(Event::login_ready, token, static_cast<bool>(connection.tls));
-                        log_peer("login_ready", token, connection);
+                        if (trace) {
+                            // Retain the diagnostic ID after the session revokes its grants on close.
+                            connection.account_id = login.authenticated_account(token).value_or(0);
+                            log_peer("login_ready", token, connection);
+                        }
                     }
                 }
                 if (login.output(token).empty()) { connection.output_progress.reset(); }
@@ -1117,12 +1146,13 @@ void TcpServer::run() {
                             change_interest(result.status == adcs::IoStatus::want_write);
                             break;
                         } else {
-                            closed = true;
                             found->second.tls_error = result.ssl_error;
                             found->second.openssl_error = result.openssl_error;
-                            close_reason = result.status == adcs::IoStatus::closed
-                                ? Event::tls_closed : Event::tls_read_error;
-                            if (result.status != adcs::IoStatus::closed) {
+                            if (result.status == adcs::IoStatus::closed) {
+                                close_on_tls_notify();
+                            } else {
+                                closed = true;
+                                close_reason = Event::tls_read_error;
                                 warn_once(Warning::peer_io, "Network peer I/O failed; connection closed");
                             }
                             break;
