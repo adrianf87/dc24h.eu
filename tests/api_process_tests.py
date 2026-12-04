@@ -118,7 +118,7 @@ class ApiProcessTests(unittest.TestCase):
         snapshot = fetch_status(fx.endpoint, fx.token)['server']
         self.assertEqual(snapshot['hub_name'], updated)
         self.assertEqual(snapshot['name'], 'dc24h.eu')
-        self.assertEqual(snapshot['version'], '0.9.20-rc.1+build.36')
+        self.assertEqual(snapshot['version'], '0.9.20-rc.1+build.37')
         self.assertEqual(name_file.read_text(), updated + '\n')
         hub.stop()
 
@@ -482,7 +482,7 @@ class ApiProcessTests(unittest.TestCase):
         self.assertLess(abs(snapshot['observation']['observed_unix_ms'] - int(time.time() * 1000)), 10_000)
         self.assertEqual(snapshot['server']['name'], 'dc24h.eu')
         self.assertEqual(snapshot['server']['product_id'], 'dc24h')
-        self.assertEqual(snapshot['server']['version'], '0.9.20-rc.1+build.36')
+        self.assertEqual(snapshot['server']['version'], '0.9.20-rc.1+build.37')
         self.assertTrue(snapshot['server']['core_running'])
         board = snapshot['dashboard']
         self.assertEqual(board['schema'], 1)
