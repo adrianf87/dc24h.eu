@@ -33,16 +33,34 @@ export function createLoginMessage(recipient: string, code: string, sender = "ad
     "\nThis code expires after 5 minutes. Do not share it.\n";
 }
 
+export function createPasswordResetMessage(recipient: string, link: string, sender = "admin@dc24h.eu"): string {
+  const url = new URL(link);
+  if (!isSafeMailbox(sender) || !isSafeMailbox(recipient) ||
+      !["http:", "https:"].includes(url.protocol) || url.href !== link || url.pathname !== "/" ||
+      url.username || url.password || url.search || !/^#password-reset=[0-9a-f]{64}$/.test(url.hash))
+    throw Error("Unsafe email message");
+  return "From: " + sender + "\nTo: " + recipient +
+    "\nSubject: dc24h.eu WebAdmin password reset\n" +
+    "MIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\n" +
+    "\nOpen this link to set a new WebAdmin password:\n\n" + url.href +
+    "\n\nThe link expires after 15 minutes and can be used once. " +
+    "If you did not request a reset, you can ignore this message.\n";
+}
+
 /** Matches `printf 'From: ...\nTo: ...\n...' | msmtp -t` without a shell.
- * The `To` address is supplied only from an operator-verified account roster.
+ * The gateway supplies the recipient from its verified account records.
  */
-export function createMsmtpSender(binary = "/usr/bin/msmtp", sender = "admin@dc24h.eu") {
+function createMailer(binary: string, sender: string,
+  message: (recipient: string, value: string, sender: string) => string) {
   if (binary !== "/usr/bin/msmtp" || !isSafeMailbox(sender)) throw Error("Invalid msmtp settings");
-  return (recipient: string, code: string): Promise<boolean> => {
-    if (!isSafeMailbox(recipient) || !/^[0-9]{8}$/.test(code) ||
-        !dedicatedMsmtpConfigReady()) {
+  return async (recipient: string, value: string): Promise<boolean> => {
+    let content: string;
+    try {
+      content = message(recipient, value, sender);
+      if (!dedicatedMsmtpConfigReady()) throw Error("SMTP configuration unavailable");
+    } catch {
       process.stderr.write("[stage4] SMTP refused: invalid input or private configuration\n");
-      return Promise.resolve(false);
+      return false;
     }
     return new Promise(resolve => {
       let finished = false, timedOut = false;
@@ -69,7 +87,15 @@ export function createMsmtpSender(binary = "/usr/bin/msmtp", sender = "admin@dc2
         if (!finished) process.stderr.write("[stage4] SMTP message input failed\n");
         complete(false);
       });
-      child.stdin.end(createLoginMessage(recipient, code, sender));
+      child.stdin.end(content);
     });
   };
+}
+
+export function createMsmtpSender(binary = "/usr/bin/msmtp", sender = "admin@dc24h.eu") {
+  return createMailer(binary, sender, createLoginMessage);
+}
+
+export function createMsmtpPasswordResetSender(binary = "/usr/bin/msmtp", sender = "admin@dc24h.eu") {
+  return createMailer(binary, sender, createPasswordResetMessage);
 }

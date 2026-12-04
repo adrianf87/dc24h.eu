@@ -51,7 +51,7 @@ Listen 7278
     # remote.html, /admin-api or the private development build.
     RewriteCond %{REQUEST_URI} !^/$
     RewriteCond %{REQUEST_URI} !^/(?:index\.html|panel\.(?:js|css)|panel-react\.js)$
-    RewriteCond %{REQUEST_URI} !^/stage4/v1/(?:challenge|(?:login|register)/(?:send|verify)|password/change|session|summary|identity-summary|hub/(?:health|ready|status|users)|admin|logout|sessions/revoke|tls/renewal(?:/check)?)$
+    RewriteCond %{REQUEST_URI} !^/stage4/v1/(?:challenge|(?:login|register)/(?:send|verify)|password/(?:change|reset/(?:send|confirm))|session|summary|identity-summary|hub/(?:health|ready|status|users)|admin|logout|sessions/revoke|tls/renewal(?:/check)?)$
     RewriteRule ^ - [F,END]
     RewriteCond %{REQUEST_URI} ^/(?:index\.html|panel\.(?:js|css)|panel-react\.js|)$
     RewriteCond %{REQUEST_METHOD} !^GET$
@@ -59,7 +59,7 @@ Listen 7278
     RewriteCond %{REQUEST_URI} ^/stage4/v1/(?:challenge|session|summary|identity-summary|hub/(?:health|ready|status|users))$
     RewriteCond %{REQUEST_METHOD} !^GET$
     RewriteRule ^ - [F,END]
-    RewriteCond %{REQUEST_URI} ^/stage4/v1/(?:(?:login|register)/(?:send|verify)|password/change|admin|logout|sessions/revoke|tls/renewal/check)$
+    RewriteCond %{REQUEST_URI} ^/stage4/v1/(?:(?:login|register)/(?:send|verify)|password/(?:change|reset/(?:send|confirm))|admin|logout|sessions/revoke|tls/renewal/check)$
     RewriteCond %{REQUEST_METHOD} !^POST$
     RewriteRule ^ - [F,END]
     RewriteCond %{REQUEST_URI} ^/stage4/v1/tls/renewal$
@@ -73,6 +73,11 @@ Listen 7278
     RewriteRule ^ - [F,END]
     RewriteCond %{HTTP:Sec-Fetch-Site} !^$
     RewriteCond %{HTTP:Sec-Fetch-Site} !^(?:same-origin|none)$
+    # Mail clients can open the static reset landing page as a navigation.
+    RewriteCond %{REQUEST_URI} !^/(?:index\.html)?$ [OR]
+    RewriteCond %{REQUEST_METHOD} !^GET$ [OR]
+    RewriteCond %{HTTP:Sec-Fetch-Mode} !^navigate$ [OR]
+    RewriteCond %{HTTP:Sec-Fetch-Dest} !^document$
     RewriteRule ^ - [F,END]
     RewriteCond %{REQUEST_METHOD} ^GET$
     RewriteCond %{REQUEST_URI} ^/stage4/v1/(?:challenge|session|summary|identity-summary|hub/(?:health|ready|status|users)|tls/renewal)$
@@ -113,7 +118,7 @@ Listen 7278
     RequestHeader unset X-Forwarded-Port
     RequestHeader unset X-Forwarded-Prefix
     RequestHeader unset X-Forwarded-User
-    ProxyPassMatch "^(/stage4/v1/(?:challenge|(?:login|register)/(?:send|verify)|password/change|session|summary|identity-summary|hub/(?:health|ready|status|users)|admin|logout|sessions/revoke|tls/renewal(?:/check)?))$" "http://127.0.0.1:4278$1"
+    ProxyPassMatch "^(/stage4/v1/(?:challenge|(?:login|register)/(?:send|verify)|password/(?:change|reset/(?:send|confirm))|session|summary|identity-summary|hub/(?:health|ready|status|users)|admin|logout|sessions/revoke|tls/renewal(?:/check)?))$" "http://127.0.0.1:4278$1"
 
     Header always set Cache-Control "no-store"
     Header always set X-Content-Type-Options "nosniff"

@@ -1,6 +1,6 @@
 # dc24h.eu WebAdmin
 
-WebAdmin 0.9.20-rc.1+build.38 (dc24h.eu RC.1 Build 38, testing only) provides local, remote read-only, and public Stage IV interfaces for dc24h.eu. The private local and remote administration flows use password plus passkey or TOTP. The public interface uses password plus an eight-digit email code and a MariaDB-backed session. C++ determines account grants. Use a matched hub and WebAdmin build when upgrading or rolling back the v1 status identity. See the [migration and rollback guide](../doc/us/REBRAND_MIGRATION.md).
+WebAdmin 0.9.20-rc.1+build.40 (dc24h.eu RC.1 Build 40, testing only) provides local, remote read-only, and public Stage IV interfaces for dc24h.eu. The private local and remote administration flows use password plus passkey or TOTP. The public interface uses password plus an eight-digit email code and a MariaDB-backed session. C++ determines account grants. Use a matched hub and WebAdmin build when upgrading or rolling back the v1 status identity. See the [migration and rollback guide](../doc/us/REBRAND_MIGRATION.md).
 
 alpha-0.8.1: see [Permissions](../doc/us/PERMISSIONS.md) for the seven-role catalog, pending-action flags, safe VIP delegation and stopped-hub role changes.
 
@@ -18,7 +18,7 @@ The panel displays an explicit unavailable state when an API cannot supply data.
 | Stage IV monitoring | Account overview, hub probes and metrics, active sessions, chat, search, transfers and moderation counters | `/stage4/v1/identity-summary` and `hub/{status,health,ready,users}` |
 | Stage IV administration | Account and staff management, bans, audit, permissions and session kicks | `/stage4/v1/admin` with the corresponding account, ban, audit, management and live moderation operations |
 | Stage IV settings | Hub profile, effective startup configuration, directory registration, certificate sources and TLS renewal | `/stage4/v1/hub/status`, `admin` with profile, hublist and certificate operations, and `tls/renewal` plus `tls/renewal/check` |
-| Stage IV account | Email-code sign-in, registration, account service status, password change, session renewal/revocation and logout | `/stage4/v1/challenge`, `login/{send,verify}`, `register/{send,verify}`, `summary`, `password/change`, `session`, `sessions/revoke` and `logout` |
+| Stage IV account | Email-code sign-in, registration, account service status, password change and recovery, session renewal/revocation and logout | `/stage4/v1/challenge`, `login/{send,verify}`, `register/{send,verify}`, `summary`, `password/change`, `password/reset/{send,confirm}`, `session`, `sessions/revoke` and `logout` |
 | Remote read-only | Hub summary, incident signals, password + TOTP or passkey sign-in and trusted-device management | `/remote/v1/challenge`, `login`, `session`, `summary`, `logout` and the passkey routes |
 
 Stage IV views support direct links such as `#profile`, `#hublist` and `#renewal`.

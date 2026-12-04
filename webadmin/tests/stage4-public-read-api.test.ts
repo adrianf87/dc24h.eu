@@ -33,7 +33,9 @@ test("Stage IV public read adapters enforce OTP session, role, method and revoca
         verified_emails: 3 }; },
     adminOperation: async () => { writes++; },
   } as unknown as PublicBackend;
-  const server = createServer(databasePublicGateway({ db, backend, sendCode: async () => false, origin }));
+  const server = createServer(databasePublicGateway({
+    db, backend, sendCode: async () => false, sendResetLink: async () => false, origin,
+  }));
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
@@ -171,7 +173,7 @@ test("the explicitly configured HTTP gateway keeps its cookies scoped to the HTT
     touch: async () => 1800,
   } as unknown as Stage4Store;
   const server = createServer(databasePublicGateway({
-    db, backend: {} as PublicBackend, sendCode: async () => false, origin: httpOrigin,
+    db, backend: {} as PublicBackend, sendCode: async () => false, sendResetLink: async () => false, origin: httpOrigin,
   }));
   server.listen(0, "127.0.0.1");
   await once(server, "listening");

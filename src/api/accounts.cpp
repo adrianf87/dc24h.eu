@@ -1302,6 +1302,22 @@ AccountHandler stage4_account_handler(database::Options options) {
             Fields fields;
             form(request.body, fields);
             const auto action = fields.get("action");
+            if (action == "recover") {
+                fields.exact({"action","token","password"});
+                try {
+                    database::Connection connection(options);
+                    AccountManagementService(connection).recover_password(fields.get("token"), fields.get("password"));
+                    return response(200, "{\"changed\":true}");
+                } catch (const ManagementError& error) {
+                    switch (error.kind()) {
+                    case ManagementErrorKind::invalid_input:
+                    case ManagementErrorKind::unauthorized:
+                    case ManagementErrorKind::stale: return response(403, "{\"error\":\"reset_refused\"}");
+                    case ManagementErrorKind::invalid_password: return response(400, "{\"error\":\"password_refused\"}");
+                    default: return response(503, "{\"error\":\"unavailable\"}");
+                    }
+                }
+            }
             const auto proof = fields.get("proof");
             if (action == "prepare") {
                 fields.exact({"action","account_name","proof"});

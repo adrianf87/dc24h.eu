@@ -1,6 +1,6 @@
 # Dokumentacja dc24h.eu
 
-**Aktualny kod:** 0.9.20-rc.1+build.38 (dc24h.eu RC.1 Build 38; tylko do testów). Zobacz [instrukcję instalacji](INSTALLATION.md), [migrację i powrót do poprzedniej wersji](REBRAND_MIGRATION.md) oraz [historyczny raport Twilight](DC24H_STAGE_V.md).
+**Aktualny kod:** 0.9.20-rc.1+build.40 (dc24h.eu RC.1 Build 40; tylko do testów). Zobacz [instrukcję instalacji](INSTALLATION.md), [migrację i powrót do poprzedniej wersji](REBRAND_MIGRATION.md) oraz [historyczny raport Twilight](DC24H_STAGE_V.md).
 
 ## Aktualna dokumentacja
 

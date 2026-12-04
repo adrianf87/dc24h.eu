@@ -178,6 +178,13 @@ z hasłem i nowym kodem. Kod wygasa po pięciu minutach lub pięciu próbach.
 Rejestrację można ponowić po wygaśnięciu oczekującego zgłoszenia,
 z uwzględnieniem limitu prób. Zmiana hasła unieważnia otwarte sesje.
 
+Na ekranie logowania wybierz **Nie pamiętasz hasła?** i podaj login.
+WebAdmin wysyła link przez skonfigurowane SMTP na zweryfikowany adres e-mail
+aktywnego konta. Link jest jednorazowy i wygasa po 15 minutach. Po ustawieniu
+nowego hasła zaloguj się nim i potwierdź logowanie świeżym kodem e-mail.
+Reset usuwa zapisane poświadczenie ADC tego konta. Aby ponownie logować się
+do huba z użyciem tego poświadczenia, zarejestruj je na nowo.
+
 ```sh
 systemctl restart dc24h-stage4-webadmin.service
 systemctl status dc24h-stage4-{auth,bridge,webadmin}.service --no-pager

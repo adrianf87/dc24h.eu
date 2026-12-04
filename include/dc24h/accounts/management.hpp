@@ -30,6 +30,9 @@ public:
         std::optional<std::string_view> actor_password, std::string_view name, std::string_view password, Timestamp created_at);
     [[nodiscard]] StoredAccount change_password(const StoredAccount& expected,
         std::optional<std::string_view> current_password, std::string_view new_password, Timestamp changed_at);
+    // Stage IV only. Consume a delivered, still valid email reset token in the
+    // same transaction as the password change.
+    void recover_password(std::string_view token, std::string_view new_password);
     // Active administrative authority can manage strictly lower targets.
     // Reset leaves the target disabled.
     [[nodiscard]] StoredAccount disable_account(const StoredAccount& actor,
@@ -59,7 +62,7 @@ private:
     enum class Action { change, disable, reset, activate, role };
     [[nodiscard]] StoredAccount perform(Action action, const StoredAccount& actor,
         std::optional<std::string_view> proof, const StoredAccount& target, std::string_view replacement, Timestamp changed_at,
-        Role role = Role::registered);
+        Role role = Role::registered, const database::Bytes& recovery_digest = {});
     database::Connection& connection_;
 };
 } // namespace dc24h::accounts

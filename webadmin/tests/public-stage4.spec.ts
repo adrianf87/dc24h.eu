@@ -4,6 +4,49 @@ import { TRANSFER_COUNTERS } from "../src/lib/transfer-status.ts";
 import type { HublistEntry } from "../src/lib/hublist.ts";
 import { tlsStatus } from "./tls-renewal-fixture.ts";
 
+test("Stage IV recovers a forgotten password by login and opens the emailed link", async ({ page }) => {
+  const csrf = "a".repeat(64), token = "b".repeat(64);
+  const password = "New WebAdmin fixture password 52!";
+  const confirmed: unknown[] = [];
+  await page.route("**/stage4/v1/**", async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.slice("/stage4/v1/".length);
+    if (path === "session") return route.fulfill({ status: 401, json: { error: "unauthorized" } });
+    if (path === "challenge") return route.fulfill({ json: { schema: 1, csrf, transport: "http" } });
+    expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
+    if (path === "password/reset/send") {
+      expect(request.postDataJSON()).toEqual({ username: "FixtureLogin" });
+      return route.fulfill({ status: 202, json: { schema: 1, accepted: true } });
+    }
+    expect(path).toBe("password/reset/confirm");
+    confirmed.push(request.postDataJSON());
+    return route.fulfill({ json: { schema: 1, changed: true } });
+  });
+  await page.goto("/public-stage4/index.html");
+  await page.getByRole("button", { name: "Nie pamiętasz hasła?" }).click();
+  await page.getByRole("textbox", { name: "Login", exact: true }).fill("FixtureLogin");
+  await page.getByRole("button", { name: "Wyślij link do resetowania hasła" }).click();
+  await expect(page.getByText("Jeśli konto ma zweryfikowany adres e-mail, otrzymasz link do ustawienia nowego hasła.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Zaloguj się" })).toBeVisible();
+
+  await page.goto("/public-stage4/index.html#password-reset=" + token);
+  await expect(page.getByRole("heading", { name: "Ustaw nowe hasło" })).toBeVisible();
+  await expect(page).toHaveURL(/\/public-stage4\/index\.html$/);
+  const reset = page.getByRole("region", { name: "Ustaw nowe hasło" });
+  await reset.getByLabel("Nowe hasło (co najmniej 15 znaków)", { exact: true }).fill(password);
+  const repeated = reset.getByLabel("Powtórz nowe hasło");
+  await repeated.fill("Different fixture password 52!");
+  const save = page.getByRole("button", { name: "Zapisz nowe hasło" });
+  await save.click();
+  await expect(page.getByText("Wpisane hasła się różnią.")).toBeVisible();
+  expect(confirmed).toEqual([]);
+  await repeated.fill(password);
+  await save.click();
+  await expect(page.getByText("Hasło zostało zmienione. Zaloguj się nowym hasłem.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Zaloguj się" })).toBeVisible();
+  expect(confirmed).toEqual([{ token, password }]);
+});
+
 test("OTP-authenticated Owner sees actual read-only C++ account statistics in React", async ({ page }) => {
   let authenticated = true;
   const paths: string[] = [];

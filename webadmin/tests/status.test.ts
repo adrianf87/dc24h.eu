@@ -21,7 +21,7 @@ test("accepts the C++ status contract and strips unrecognized fields", () => {
 test("status requires the dc24h product ID, brand and API version on both paths", () => {
   assert.equal(parseSnapshot(snapshot).server.name, "dc24h.eu");
   assert.equal(parseSnapshot(snapshot).server.product_id, "dc24h");
-  assert.equal(parseRemoteSummary(snapshot).server.version, "0.9.20-rc.1+build.38");
+  assert.equal(parseRemoteSummary(snapshot).server.version, "0.9.20-rc.1+build.40");
 
   for (const name of ["dc24h.eu-twilight", "dc24h.eu-high-starter", "foreign.example", "", null, undefined]) {
     const candidate = { ...snapshot, server: { ...snapshot.server, name } };
@@ -166,7 +166,7 @@ test("remote status projection includes only reviewed aggregate counters", () =>
     chat: { received: 12, rejected: 2 },
   };
   const expected = {
-    server: { version: "0.9.20-rc.1+build.38", running: true, uptime_seconds: 3661 },
+    server: { version: snapshot.server.version, running: true, uptime_seconds: 3661 },
     network: { active_connections: 7, accepted_connections: 48 },
     users: { online: 4, peak_online: 6 },
     chat: { received: 12, rejected: 2 },

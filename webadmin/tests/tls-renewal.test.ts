@@ -34,7 +34,7 @@ test("TLS activation requires an active Owner session and CSRF, with only fixed 
     },
   };
   const server = createServer(databasePublicGateway({ db, backend, origin: UBUNTU_WEBADMIN_ORIGIN,
-    now: () => current, sendCode: async () => false }));
+    now: () => current, sendCode: async () => false, sendResetLink: async () => false }));
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();

@@ -23,7 +23,7 @@ export const stage4Migrations = [
   "0001_tables.sql", "0002_activation.sql", "0003_configurable_owner_email.sql",
   "0004_dc24h_table_names.sql", "0005_webadmin_owner_login.sql",
   "0006_installation_inventory.sql", "0007_shared_owner_hub_login.sql",
-  "0008_webadmin_session_idle_timeout.sql",
+  "0008_webadmin_session_idle_timeout.sql", "0009_webadmin_password_resets.sql",
 ] as const;
 type AccountRow = {
   id: bigint; revision: bigint; role: Buffer; status: Buffer; email: string; initial_owner: number | null;
@@ -40,12 +40,13 @@ export const validToken = (ticket: unknown): ticket is string =>
   typeof ticket === "string" && /^[0-9a-f]{64}$/.test(ticket);
 const digest = (ticket: string) => createHash("sha256").update(ticket, "hex").digest();
 export const stage4SessionDigest = (token: string) => digest(token).toString("hex");
+const passwordResetDigest = (token: string) => createHash("sha256").update(token).digest();
 const decode = (a: AccountRow): Identity => ({
   id: String(a.id), role: a.role.toString(), status: a.status.toString(), revision: String(a.revision),
 });
 type Query = Pick<Connection, "execute">;
 const selectAccount = "SELECT a.id,a.revision,a.role,a.status,e.email,e.initial_owner,e.verified_at " +
-  "FROM dc24h_accounts a JOIN dc24h_emails e ON e.account_id=a.id WHERE a.id=?";
+  "FROM dc24h_accounts a JOIN dc24h_emails e ON e.account_id=a.id";
 const invalidCode = (error: unknown) => [1062, 1644].includes(Number((error as { errno?: number }).errno));
 
 async function lockSessionIdleSeconds(db: Query) {
@@ -90,6 +91,7 @@ export function openStage4Store(config: RuntimeConfiguration, now = Date.now) {
   async function cleanExpired(db: Query | Pool) {
     const at = now();
     await db.execute("DELETE FROM dc24h_challenges WHERE expires_at<=? LIMIT 500", [at]);
+    await db.execute("DELETE FROM dc24h_password_resets WHERE expires_at<=? LIMIT 500", [at]);
     await db.execute("DELETE FROM dc24h_attempts WHERE expires_at<=? LIMIT 500", [at]);
     await db.execute("DELETE FROM dc24h_sessions WHERE expires_at<=? LIMIT 500", [at]);
   }
@@ -122,7 +124,7 @@ export function openStage4Store(config: RuntimeConfiguration, now = Date.now) {
     return { ticket, code, expires };
   }
   const readAccount = async (db: Query | Pool, id: string, lock = false) => {
-    const rows = await db.execute(selectAccount + (lock ? " FOR UPDATE" : ""), [id]) as AccountRow[];
+    const rows = await db.execute(selectAccount + " WHERE a.id=?" + (lock ? " FOR UPDATE" : ""), [id]) as AccountRow[];
     return rows[0];
   };
   async function beginLogin(identity: Identity) {
@@ -135,6 +137,27 @@ export function openStage4Store(config: RuntimeConfiguration, now = Date.now) {
       if (!isSafeMailbox(account.email)) return null;
       return { ...await begin(db, pending ? "owner" : "login", identity), email: account.email };
     });
+  }
+  async function beginPasswordReset(username: string) {
+    return transaction(async db => {
+      const [account] = await db.execute(selectAccount +
+        " WHERE a.name=? AND a.status='active' AND e.verified_at IS NOT NULL FOR UPDATE", [Buffer.from(username)]) as AccountRow[];
+      if (!account || !isSafeMailbox(account.email)) return null;
+      const token = opaque(), created = now();
+      await db.execute("INSERT INTO dc24h_password_resets " +
+        "(token,account_id,revision,mailbox_digest,verified_at,created_at,expires_at) VALUES (?,?,?,?,?,?,?)",
+      [passwordResetDigest(token), account.id, account.revision, createHash("sha256").update(account.email).digest(),
+        account.verified_at, created, created + 900_000]);
+      return { token, email: account.email };
+    });
+  }
+  async function passwordResetDelivery(token: string, delivered: boolean) {
+    if (delivered) {
+      await pool.execute("UPDATE dc24h_password_resets SET delivered=TRUE WHERE token=? AND expires_at>?",
+        [passwordResetDigest(token), now()]);
+    } else {
+      await pool.execute("DELETE FROM dc24h_password_resets WHERE token=?", [passwordResetDigest(token)]);
+    }
   }
   async function beginRegistration(username: string, email: string, verifier: string) {
     try {
@@ -239,7 +262,8 @@ export function openStage4Store(config: RuntimeConfiguration, now = Date.now) {
     });
   }
   return {
-    csrf, isCsrf, allowed, beginLogin, beginRegistration, delivery, verify, session, touch, revoke,
+    csrf, isCsrf, allowed, beginLogin, beginRegistration, beginPasswordReset, passwordResetDelivery,
+    delivery, verify, session, touch, revoke,
     async check() {
       const rows = await pool.execute("SELECT COUNT(*) n FROM dc24h_webadmin_schema_migrations") as { n: bigint }[];
       const version = Number(rows[0]?.n);

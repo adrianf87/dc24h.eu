@@ -11,7 +11,7 @@ const message = text => {
   $("#message").textContent = settingsOpen ? "" : text;
   $("#settings-message").textContent = settingsOpen ? text : "";
 };
-let csrf = "", pendingCsrf = "", registering = false;
+let csrf = "", pendingCsrf = "", registering = false, resetToken = "";
 
 // Renew the session following browser interaction. The server owns the deadline.
 const defaultIdleSeconds = 1800;
@@ -99,9 +99,20 @@ async function call(path, data, token = "") {
     if (csrf === sessionCsrf) expireSession();
     throw Error("Sesja wygasła. Zaloguj się ponownie.");
   }
-  if (!response.ok) throw Error(result.error === "rate_limited" ?
-    "Zbyt wiele prób. Spróbuj później." : "Operacja odrzucona.");
+  if (!response.ok) {
+    if (result.error === "rate_limited") throw Error("Zbyt wiele prób. Spróbuj później.");
+    if (result.error === "reset_refused") throw Error("Link jest nieprawidłowy, wygasł lub został już użyty. Poproś o nowy link.");
+    if (path === "password/reset/confirm" && result.error === "password_refused")
+      throw Error("Wybierz inne, trudne do odgadnięcia hasło o długości co najmniej 15 znaków.");
+    throw Error("Operacja odrzucona.");
+  }
   return result;
+}
+
+async function initialChallenge() {
+  const initial = await call("challenge");
+  if (window.location.protocol !== "https:" && initial.transport !== "http") throw Error("Wymagane HTTPS.");
+  return initial.csrf;
 }
 
 async function send(event) {
@@ -110,12 +121,11 @@ async function send(event) {
   submit.disabled = true;
   message("Sprawdzanie hasła i wysyłanie kodu…");
   try {
-    const initial = await call("challenge");
-    if (window.location.protocol !== "https:" && initial.transport !== "http") throw Error("Wymagane HTTPS.");
+    const initialCsrf = await initialChallenge();
     const username = $("#actor").value;
     const password = $("#password").value;
     $("#password").value = "";
-    const result = await call("login/send", { username, password }, initial.csrf);
+    const result = await call("login/send", { username, password }, initialCsrf);
     registering = false;
     pendingCsrf = result.csrf;
     $("#login").hidden = true;
@@ -173,6 +183,11 @@ function leave() {
   csrf = "";
   pendingCsrf = "";
   registering = false;
+  resetToken = "";
+  $("#password-reset-request").hidden = true;
+  $("#password-reset").hidden = true;
+  $("#password-reset-request-form").reset();
+  $("#password-reset-form").reset();
   $("#registration").hidden = true;
   $("#dashboard").hidden = true;
   $("#session-settings").close();
@@ -191,6 +206,57 @@ async function action(fn) {
 $("#login-form").addEventListener("submit", send);
 $("#code-form").addEventListener("submit", verify);
 $("#restart-login").addEventListener("click", () => { leave(); message("Rozpocznij logowanie ponownie."); });
+$("#start-password-reset").addEventListener("click", () => {
+  $("#reset-login").value = $("#actor").value;
+  $("#password").value = "";
+  $("#login").hidden = true;
+  $("#password-reset-request").hidden = false;
+  $("#reset-login").focus();
+  message("");
+});
+for (const cancel of document.querySelectorAll("[data-cancel-password-reset]")) {
+  cancel.addEventListener("click", () => { leave(); message(""); $("#actor").focus(); });
+}
+$("#password-reset-request-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const username = $("#reset-login").value;
+  const submit = event.currentTarget.querySelector("button");
+  submit.disabled = true;
+  void action(async () => {
+    try {
+      const initialCsrf = await initialChallenge();
+      if ($("#password-reset-request").hidden) return;
+      await call("password/reset/send", { username }, initialCsrf);
+      if ($("#password-reset-request").hidden) return;
+      leave();
+      message("Jeśli konto ma zweryfikowany adres e-mail, otrzymasz link do ustawienia nowego hasła.");
+    } finally { submit.disabled = false; }
+  });
+});
+$("#password-reset-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const password = $("#reset-password").value;
+  if (password !== $("#reset-password-confirmation").value) {
+    message("Wpisane hasła się różnią.");
+    $("#reset-password-confirmation").focus();
+    return;
+  }
+  const token = resetToken;
+  const submit = event.currentTarget.querySelector("button");
+  submit.disabled = true;
+  $("#password-reset-form").reset();
+  void action(async () => {
+    try {
+      const initialCsrf = await initialChallenge();
+      if (resetToken !== token) return;
+      await call("password/reset/confirm", { token, password }, initialCsrf);
+      if (resetToken !== token) return;
+      leave();
+      message("Hasło zostało zmienione. Zaloguj się nowym hasłem.");
+      $("#actor").focus();
+    } finally { submit.disabled = false; }
+  });
+});
 $("#show-settings").addEventListener("click", () => {
   message("");
   $("#session-settings").showModal();
@@ -250,11 +316,10 @@ $("#registration-form").addEventListener("submit", event => {
   $("#new-password").value = "";
   void action(async () => {
     try {
-      const initial = await call("challenge");
-      if (window.location.protocol !== "https:" && initial.transport !== "http") throw Error("Wymagane HTTPS.");
+      const initialCsrf = await initialChallenge();
       const result = await call("register/send", {
         username: $("#new-username").value, password, email: $("#email").value,
-      }, initial.csrf);
+      }, initialCsrf);
       registering = true;
       pendingCsrf = result.csrf;
       $("#registration").hidden = true;
@@ -274,4 +339,25 @@ $("#password-form").addEventListener("submit", event => {
     message("Hasło zmienione. Zaloguj się ponownie.");
   });
 });
-call("session").then(session => enter(session, false)).catch(() => leave());
+function readPasswordResetLink() {
+  const hash = window.location.hash;
+  if (!hash.startsWith("#password-reset=")) return false;
+  const token = hash.match(/^#password-reset=([0-9a-f]{64})$/)?.[1];
+  // The fragment never goes to the server and is removed from browser history.
+  history.replaceState(history.state, "", window.location.pathname + window.location.search);
+  leave();
+  if (!token) {
+    message("Link do resetowania hasła jest nieprawidłowy.");
+    return true;
+  }
+  resetToken = token;
+  $("#login").hidden = true;
+  $("#password-reset").hidden = false;
+  $("#reset-password").focus();
+  message("");
+  return true;
+}
+window.addEventListener("hashchange", readPasswordResetLink);
+if (!readPasswordResetLink()) call("session").then(session => {
+  if (!$("#login").hidden) enter(session, false);
+}).catch(() => {});
