@@ -1,6 +1,6 @@
 # dc24h.eu
 
-Direct Connect hub for the ADC and ADCS network protocols. ADCS runs ADC over TLS.
+dc24h.eu is a Direct Connect hub with IPv4 and IPv6 support for both ADC (`adc://`) and ADCS (`adcs://`, ADC over TLS).
 
 **Current code version: 0.9.20-rc.1+build.38 (dc24h.eu RC.1 Build 38).** This is a test release label, not a production approval. The project traces back to the [High Starter v0.9.20-rc.1 pre-release](https://github.com/adrianf87/dc24h.eu-high-starter/releases/tag/v0.9.20-rc.1) and the subsequent Twilight development work. Each acceptance record applies to its original source revision. Release and production activation require Owner approval.
 
@@ -37,7 +37,7 @@ Choose a public hub name in the browser or terminal installer, or set `HUB_NAME`
 
 - Root access on a fresh Debian/Ubuntu systemd host. Git, Python 3 and iproute2 must be available before running the installer (automatic IPv4 detection uses `ip`).
 - A verified Node.js **24 LTS** installation with npm, normally `/opt/node24-release`. The installer can install missing apt packages if approved; it does not download Node.js or obtain TLS certificates.
-- DNS names, the local interface IPv4 and public IPv4, available HTTPS/ADCS ports, and trusted TLS certificates with matching keys. Behind NAT, configure the local bind and the actual public address separately.
+- DNS names, local and public IPv4 addresses, a hub IPv6 address if you enable IPv6, available ports for ADC, ADCS and WebAdmin HTTPS, and trusted TLS certificates with matching keys. Behind NAT, configure the local bind and the actual public address separately.
 - A dedicated MariaDB database and administrator access (local root socket authentication is recommended), and an existing SMTP account for WebAdmin email codes.
 
 ```sh
@@ -101,7 +101,7 @@ sudo a2ensite dc24h-stage4-webadmin
 sudo apache2ctl configtest && sudo systemctl reload apache2
 ```
 
-Use the printed `adc://` URL for guest access and the `adcs://` URL for TLS and registered logins. The hub hostname uses DNS A and AAAA records for its IPv4 and IPv6 addresses. Use the HTTPS URL for WebAdmin. Check the hub and WebAdmin with `systemctl status dc24h.eu.service` and `journalctl -u dc24h.eu.service`. Keep SQL, the backend and Unix API private. Never publish tokens or secret files.
+Use the printed `adc://` URL for guest access and the `adcs://` URL for TLS and registered logins. Publish DNS A records for the hub's IPv4 addresses and AAAA records for its IPv6 addresses. Use the HTTPS URL for WebAdmin. Check the hub and WebAdmin with `systemctl status dc24h.eu.service` and `journalctl -u dc24h.eu.service`. Keep SQL, the backend and Unix API private. Never publish tokens or secret files.
 
 ### Installer modes and recovery
 
