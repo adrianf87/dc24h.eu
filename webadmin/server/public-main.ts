@@ -7,7 +7,7 @@ import { publicBackend } from "./public-backend.ts";
 import { databasePublicGateway } from "./public-gateway.ts";
 import { isWebAdminOrigin } from "./stage4-apache-site.ts";
 import { PUBLIC_WEBADMIN_ORIGIN, UBUNTU_WEBADMIN_ORIGIN } from "./public-email-code.ts";
-import { createMsmtpSender, dedicatedMsmtpConfigReady, isSafeMailbox } from "./public-msmtp.ts";
+import { createMsmtpPasswordResetSender, createMsmtpSender, dedicatedMsmtpConfigReady, isSafeMailbox } from "./public-msmtp.ts";
 import { installerDatabase, openStage4Store, stage4Identifier } from "./stage4-store.ts";
 import type { RuntimeConfiguration } from "./stage4-store.ts";
 
@@ -52,7 +52,9 @@ async function main() {
     throw error;
   }
   const app = createServer(databasePublicGateway({ backend, db, origin,
-    sendCode: createMsmtpSender(undefined, settings.mailFrom) }));
+    sendCode: createMsmtpSender(undefined, settings.mailFrom),
+    sendResetLink: createMsmtpPasswordResetSender(undefined, settings.mailFrom),
+  }));
   const cleanup = setInterval(() => { void db.clean().catch(() => {}); }, 60_000);
   cleanup.unref();
   app.requestTimeout = 10_000;

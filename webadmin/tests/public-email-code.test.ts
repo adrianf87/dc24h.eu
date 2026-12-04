@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createPublicEmailCodeGate } from "../server/public-email-code.ts";
-import { isSafeMailbox, createLoginMessage } from "../server/public-msmtp.ts";
+import { isSafeMailbox, createLoginMessage, createPasswordResetMessage } from "../server/public-msmtp.ts";
 
 function fixture() {
   let at = 10_000, roleValid = true, mailbox: string | null = "verified@example.test", delivered = true;
@@ -99,4 +99,13 @@ test("mailer failure, unsafe mailbox and resource limits do not authorize", asyn
     sendCode: async () => false, reauthorize: async () => false,
     issueSession: async () => null, ttlMs: 600_000,
   }));
+});
+
+test("the password reset email carries the fragment link and configured sender", () => {
+  const link = "https://webadmin.example.test:7178/#password-reset=" + "a".repeat(64);
+  const message = createPasswordResetMessage("person@example.test", link, "sender@example.test");
+  assert.match(message, /^From: sender@example\.test\nTo: person@example\.test\nSubject: dc24h\.eu WebAdmin password reset\n/);
+  assert.ok(message.includes("\n" + link + "\n"));
+  assert.match(message, /expires after 15 minutes/);
+  assert.throws(() => createPasswordResetMessage("person@example.test", link.replace("#", "?")));
 });

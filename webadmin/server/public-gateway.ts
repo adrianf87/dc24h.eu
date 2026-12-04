@@ -286,6 +286,7 @@ export function publicGateway(deps: PublicGatewayDependencies) {
 
 const registrationRoutes = new Map([...routes,
   ["register/send", "POST"], ["register/verify", "POST"], ["password/change", "POST"],
+  ["password/reset/send", "POST"], ["password/reset/confirm", "POST"],
   ["identity-summary", "GET"], ["admin", "POST"], ["tls/renewal", "GET"], ["tls/renewal/check", "POST"]]);
 const hubReads = new Map<string, HubRead>([
   ["hub/health", "health"], ["hub/ready", "ready"],
@@ -303,20 +304,27 @@ const strongPassword = (value: unknown): value is string =>
 
 type DatabaseGateway = {
   db: Stage4Store;
-  backend: Pick<PublicBackend, "prove" | "prepare" | "change" | "health" |
+  backend: Pick<PublicBackend, "prove" | "prepare" | "change" | "resetPassword" | "health" |
     "identitySummary" | "hubRead" | "adminOperation" | "tlsRenewal">;
   sendCode(email: string, code: string): Promise<boolean>;
+  sendResetLink(email: string, link: string): Promise<boolean>;
   now?: () => number;
   origin?: string;
 };
 
-export function databasePublicGateway({ db, backend, sendCode, now = Date.now, origin = PUBLIC_WEBADMIN_ORIGIN }: DatabaseGateway) {
+export function databasePublicGateway({ db, backend, sendCode, sendResetLink, now = Date.now,
+  origin = PUBLIC_WEBADMIN_ORIGIN }: DatabaseGateway) {
   const secure = !origin.startsWith("http://");
   const cookieName = (name: string) => secure ? name : name.replace("__Host-", "") + "_http";
   const cookie = (name: string, value: string, age: number) => formatCookie(cookieName(name), value, age, secure);
   const clear = (name: string) => cookie(name, "", 0);
   const readSiteCookie = (req: IncomingMessage, name: string) => readCookie(req, cookieName(name));
   const initials = new Map<string, number>();
+  const takeInitial = (req: IncomingMessage, supplied: unknown) => {
+    const token = readSiteCookie(req, initialCookie);
+    if ((initials.get(token) ?? 0) <= now() || !db.isCsrf("init", token, supplied)) return false;
+    return initials.delete(token);
+  };
   let registrationSends = 0;
   const reply = (res: ServerResponse, status: number, data: object, cookies: string[] = []) => {
     if (res.writableEnded || res.destroyed) return;
@@ -366,6 +374,13 @@ export function databasePublicGateway({ db, backend, sendCode, now = Date.now, o
     const ok = await sendCode(email, code).catch(() => false);
     return db.delivery(ticket, ok);
   };
+  const deliverReset = async (username: string) => {
+    const attempt = await db.beginPasswordReset(username);
+    if (!attempt) return;
+    const link = new URL("/#password-reset=" + attempt.token, origin).href;
+    const delivered = await sendResetLink(attempt.email, link).catch(() => false);
+    await db.passwordResetDelivery(attempt.token, delivered);
+  };
 
   return async (req: IncomingMessage, res: ServerResponse) => {
     const endpoint = req.url?.startsWith(prefix) ? req.url.slice(prefix.length) : "";
@@ -389,11 +404,8 @@ export function databasePublicGateway({ db, backend, sendCode, now = Date.now, o
           [cookie(initialCookie, token, 60)]);
       }
       if (endpoint === "login/send" || endpoint === "register/send") {
-        const init = readSiteCookie(req, initialCookie);
-        const expiry = initials.get(init) ?? 0;
-        if (expiry <= now() || !db.isCsrf("init", init, supplied))
+        if (!takeInitial(req, supplied))
           return reply(res, 403, { error: "csrf_required" });
-        initials.delete(init);
         const registration = endpoint === "register/send";
         const data = await body(req).catch(() => null);
         const fields = registration ? ["username", "password", "email"] : ["username", "password"];
@@ -443,6 +455,35 @@ export function databasePublicGateway({ db, backend, sendCode, now = Date.now, o
           return reply(res, 200, { schema: 1, registered: true }, [clear(pendingCookie)]);
         return reply(res, 200, sessionOutput(approved, approved.idleSeconds),
           [clear(pendingCookie), cookie(sessionCookie, approved.token, approved.idleSeconds)]);
+      }
+      if (endpoint === "password/reset/send" || endpoint === "password/reset/confirm") {
+        if (!takeInitial(req, supplied)) return reply(res, 403, { error: "csrf_required" });
+        const data = await body(req).catch(() => null);
+        if (endpoint === "password/reset/send") {
+          if (!data || !exactFields(data, ["username"]) || !usernameOK(data.username))
+            return reply(res, 400, { error: "bad_request" });
+          if (!await limited(endpoint, ip, 16, 5,
+            [[endpoint + ":name:" + data.username.toLowerCase(), 3, 5 * minutes]])) return rateLimited();
+          // Account lookup and SMTP run after the same response for every login.
+          reply(res, 202, { schema: 1, accepted: true }, [clear(initialCookie)]);
+          void deliverReset(data.username).catch(() => process.stderr.write("[stage4] Password reset processing failed\n"));
+          return;
+        }
+        if (!data || !exactFields(data, ["token", "password"]) || !validToken(data.token))
+          return reply(res, 400, { error: "bad_request" });
+        if (!strongPassword(data.password)) return reply(res, 400, { error: "password_refused" });
+        if (!await limited(endpoint, ip, 100, 15)) return rateLimited();
+        try {
+          await backend.resetPassword(data.token, data.password);
+        } catch (error) {
+          if (error instanceof PublicUpstreamError && error.status === 403 && error.code === "reset_refused")
+            return reply(res, 403, { error: "reset_refused" });
+          if (error instanceof PublicUpstreamError && error.status === 400 && error.code === "password_refused")
+            return reply(res, 400, { error: "password_refused" });
+          throw error;
+        }
+        return reply(res, 200, { schema: 1, changed: true },
+          [clear(initialCookie), clear(sessionCookie), clear(pendingCookie)]);
       }
 
       const token = readSiteCookie(req, sessionCookie);

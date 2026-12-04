@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
@@ -29,6 +30,7 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
   let time = Date.now();
   const db = openStage4Store(settings, () => time);
   const messages: Array<{ email: string; code: string }> = [];
+  const resetLinks: Array<{ email: string; link: string }> = [];
   let smtpWorks = true;
   const server = createServer(databasePublicGateway({ db, backend, origin, now: () => time,
     sendCode: async (email, code) => {
@@ -36,6 +38,10 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
       assert.match(code, /^\d{8}$/);
       messages.push({ email, code });
       return true;
+    },
+    sendResetLink: async (email, link) => {
+      resetLinks.push({ email, link });
+      return smtpWorks;
     },
   }));
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -269,8 +275,70 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
     assert.equal((await user.request("tls/renewal", { enabled: true })).status, 403);
     const registeredSession = stage4SessionDigest(user.cookies.get("__Host-dc24h_stage4_session")!);
     await assert.rejects(backend.tlsRenewal("enable", registeredSession), upstream(403, "forbidden"));
-    assert.equal((await user.request("password/change", { password: "Replacement member passphrase 82!" })).status, 200);
+    const resetPath = "password/reset/send";
+    const confirmPath = "password/reset/confirm";
+    const requester = browser("192.0.2.19");
+    const otherBrowser = browser("192.0.2.20");
+    const recoveredPassword = "Replacement member passphrase 82!";
+    const resetAccount = { username: signup.username };
+    const resetCount = "SELECT COUNT(*) n FROM dc24h_password_resets";
+    const waitForResets = async (total: number, stored: number) => {
+      for (let attempt = 0; attempt < 100; attempt++) {
+        if (resetLinks.length === total && await count(resetCount + " WHERE delivered=TRUE") === stored &&
+            await count(resetCount) === stored) return;
+        await delay(20);
+      }
+      assert.fail("Password reset delivery state did not settle");
+    };
+    const receivedToken = (index: number) => {
+      const { email, link } = resetLinks[index]!;
+      const url = new URL(link);
+      assert.equal(email, signup.email);
+      assert.equal(url.origin, origin);
+      assert.equal(url.pathname, "/");
+      assert.equal(url.search, "");
+      assert.match(url.hash, /^#password-reset=[0-9a-f]{64}$/);
+      return url.hash.slice("#password-reset=".length);
+    };
+    assert.equal((await requester.request(resetPath, resetAccount, false)).status, 403);
+    assert.equal((await requester.send(resetPath, { ...resetAccount, email: "wrong@example.test" })).status, 400);
+    const unknownReset = await requester.send(resetPath, { username: "AbsentFixture" });
+    assert.deepEqual(unknownReset, { status: 202, json: { schema: 1, accepted: true } });
+    const unmanagedReset = await requester.send(resetPath, { username: "ManagedFixture" });
+    assert.deepEqual(unmanagedReset, unknownReset);
+
+    smtpWorks = false;
+    assert.deepEqual(await requester.send(resetPath, resetAccount), unknownReset);
+    await waitForResets(1, 0);
+    const failedToken = receivedToken(0);
+    assert.equal((await otherBrowser.send(confirmPath, { token: failedToken, password: recoveredPassword })).status, 403);
+    smtpWorks = true;
+
+    assert.deepEqual(await requester.send(resetPath, resetAccount), unknownReset);
+    await waitForResets(2, 1);
+    const expiredToken = receivedToken(1);
+    await root.execute("UPDATE dc24h_password_resets SET expires_at=created_at-1, created_at=created_at-900000");
+    assert.equal((await otherBrowser.send(confirmPath, { token: expiredToken, password: recoveredPassword })).status, 403);
+    await db.clean();
+
+    assert.equal((await requester.send(resetPath, resetAccount)).status, 202);
+    await waitForResets(3, 1);
+    const token = receivedToken(2);
+    const [storedReset] = await root.execute("SELECT token FROM dc24h_password_resets") as { token: Buffer }[];
+    assert.deepEqual(storedReset?.token, createHash("sha256").update(token).digest());
+    const resetProof = { token, password: recoveredPassword };
+    assert.equal((await otherBrowser.request(confirmPath, resetProof, false)).status, 403);
+    assert.equal((await otherBrowser.send(confirmPath, { ...resetProof, password: "short" })).status, 400);
+    assert.equal((await user.request("session")).status, 200);
+    const resets = await Promise.all([requester.send(confirmPath, resetProof), otherBrowser.send(confirmPath, resetProof)]);
+    assert.deepEqual(resets.map(result => result.status).sort(), [200, 403]);
+    assert.equal(await count(resetCount), 0);
+    assert.equal((await otherBrowser.send(confirmPath, resetProof)).status, 403);
+    assert.equal((await otherBrowser.request("session")).status, 401);
     assert.equal((await user.request("session")).status, 401);
+    assert.equal((await user.send("login/send", userLogin)).status, 403);
+    assert.equal((await user.send("login/send", { ...userLogin, password: recoveredPassword })).status, 200);
+    assert.equal((await user.request("login/verify", { code: messages.at(-1)!.code })).json.role, "registered");
 
     time = simulatedTime + 300_001;
     const replacement = { ...login, password: nextPassword };

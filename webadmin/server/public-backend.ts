@@ -139,6 +139,10 @@ export function publicBackend(config: PublicBackendCredentials) {
         return changed === true;
       } catch { return false; }
     },
+    async resetPassword(token: string, password: string): Promise<void> {
+      const { changed } = await accountOperation({ action: "recover", token, password }) as { changed: boolean };
+      if (changed !== true) throw Error("invalid_upstream");
+    },
     async health(): Promise<boolean> {
       try { await call("/api/v1/status", "GET"); return true; }
       catch { return false; }

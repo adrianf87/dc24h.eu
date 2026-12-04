@@ -1,5 +1,10 @@
 # Changelog
 
+## dc24h.eu RC.1 Build 40
+
+- Recover a forgotten WebAdmin password by login. WebAdmin emails a one-time link to the account's verified address. The link expires after 15 minutes. A successful reset ends existing sessions and requires a fresh email-code sign-in.
+- WebAdmin migration 9 adds storage for password reset token hashes. The browser upgrade manifest accepts Builds 20–40 and retains native migration 12.
+
 ## dc24h.eu RC.1 Build 38
 
 - Authorize public WebAdmin actions with the active session, role and CSRF token after password and email-code login.

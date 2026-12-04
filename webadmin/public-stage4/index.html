@@ -36,7 +36,41 @@
             </div>
             <button class="button-primary auth-submit" type="submit">Wyślij kod e-mail<span class="arrow-forward" aria-hidden="true"></span></button>
           </form>
+          <p class="auth-foot"><button class="button-link" id="start-password-reset" type="button">Nie pamiętasz hasła?</button></p>
           <p class="auth-foot">Nie masz konta? <button class="button-link" id="start-registration" type="button">Załóż konto</button></p>
+        </section>
+
+        <section id="password-reset-request" class="auth-view" hidden aria-labelledby="password-reset-request-label">
+          <div class="auth-heading">
+            <h1 id="password-reset-request-label">Zresetuj hasło</h1>
+            <p>Podaj login. Link do ustawienia nowego hasła wyślemy na zweryfikowany adres e-mail konta.</p>
+          </div>
+          <form id="password-reset-request-form" method="post">
+            <div class="auth-field">
+              <label for="reset-login">Login</label>
+              <input id="reset-login" name="username" autocomplete="username" required maxlength="64">
+            </div>
+            <button class="button-primary auth-submit" type="submit">Wyślij link do resetowania hasła<span class="arrow-forward" aria-hidden="true"></span></button>
+          </form>
+          <p class="auth-foot"><button class="button-link" type="button" data-cancel-password-reset>Wróć do logowania</button></p>
+        </section>
+
+        <section id="password-reset" class="auth-view" hidden aria-labelledby="password-reset-label">
+          <div class="auth-heading">
+            <h1 id="password-reset-label">Ustaw nowe hasło</h1>
+          </div>
+          <form id="password-reset-form" method="post">
+            <div class="auth-field">
+              <label for="reset-password">Nowe hasło <span class="field-hint">(co najmniej 15 znaków)</span></label>
+              <input id="reset-password" name="password" type="password" autocomplete="new-password" required minlength="15">
+            </div>
+            <div class="auth-field">
+              <label for="reset-password-confirmation">Powtórz nowe hasło</label>
+              <input id="reset-password-confirmation" name="password-confirmation" type="password" autocomplete="new-password" required minlength="15">
+            </div>
+            <button class="button-primary auth-submit" type="submit">Zapisz nowe hasło<span class="arrow-forward" aria-hidden="true"></span></button>
+          </form>
+          <p class="auth-foot"><button class="button-link" type="button" data-cancel-password-reset>Wróć do logowania</button></p>
         </section>
 
         <section id="registration" class="auth-view" hidden aria-labelledby="registration-label">

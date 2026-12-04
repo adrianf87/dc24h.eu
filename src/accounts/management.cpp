@@ -10,6 +10,7 @@
 #include <openssl/crypto.h>
 #include <openssl/sha.h>
 #include <charconv>
+#include <chrono>
 #include <limits>
 #include <type_traits>
 #include <utility>
@@ -91,6 +92,23 @@ bool stage4_mailbox(std::string_view email) {
         alphanumeric.find(domain.back()) != alphanumeric.npos;
 }
 
+std::int64_t now_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+std::optional<std::string> recoverable_account(database::Connection& connection, const database::Bytes& digest,
+    bool lock = false) {
+    const auto now = now_ms();
+    auto result = connection.query(
+        std::string("SELECT a.id FROM dc24h_password_resets r JOIN dc24h_accounts a ON a.id=r.account_id "
+            "JOIN dc24h_emails e ON e.account_id=a.id WHERE r.token=? AND r.delivered=TRUE "
+            "AND r.created_at<=? AND r.expires_at>? AND a.status='active' AND a.revision=r.revision "
+            "AND e.verified_at=r.verified_at AND UNHEX(SHA2(e.email,256))=r.mailbox_digest") +
+            (lock ? " FOR UPDATE" : ""), parameters(digest, now, now), {1, 1, 20, 32});
+    return result.rows.empty() ? std::nullopt : std::move(result.rows.front().front());
+}
+
 }
 ManagementError::ManagementError(ManagementErrorKind kind) : std::runtime_error([kind] {
     switch (kind) {
@@ -141,6 +159,24 @@ StoredAccount AccountManagementService::change_password(const StoredAccount& exp
     std::optional<std::string_view> current_password,std::string_view new_password,Timestamp time) {
     return perform(Action::change,expected,current_password,expected,new_password,time);
 }
+void AccountManagementService::recover_password(std::string_view token, std::string_view new_password) {
+    if (token.size() != 64 || token.find_first_not_of("0123456789abcdef") != token.npos) {
+        fail(ManagementErrorKind::invalid_input);
+    }
+    database::Bytes digest(SHA256_DIGEST_LENGTH);
+    SHA256(reinterpret_cast<const unsigned char*>(token.data()), token.size(), digest.data());
+    const auto account = recoverable_account(connection_, digest);
+    if (!account) { fail(ManagementErrorKind::unauthorized); }
+    std::uint64_t id{};
+    const auto [end, error] = std::from_chars(account->data(), account->data() + account->size(), id);
+    const auto key = AccountId::from_value(id);
+    if (!key || error != std::errc{} || end != account->data() + account->size()) {
+        fail(ManagementErrorKind::invalid_record);
+    }
+    const auto target = AccountRepository(connection_).find_by_id(*key);
+    if (!target) { fail(ManagementErrorKind::unauthorized); }
+    (void)perform(Action::change, *target, std::nullopt, *target, new_password, now_ms() / 1000, Role::registered, digest);
+}
 StoredAccount AccountManagementService::disable_account(const StoredAccount& actor,
     std::optional<std::string_view> actor_password,const StoredAccount& expected,Timestamp time) {
     return perform(Action::disable,actor,actor_password,expected,{},time);
@@ -158,7 +194,8 @@ StoredAccount AccountManagementService::change_role(const StoredAccount& actor,
     return perform(Action::role,actor,proof,target,{},time,role);
 }
 StoredAccount AccountManagementService::perform(Action action,const StoredAccount& actor,
-    std::optional<std::string_view> proof,const StoredAccount& target,std::string_view replacement,Timestamp time,Role role) {
+    std::optional<std::string_view> proof,const StoredAccount& target,std::string_view replacement,Timestamp time,Role role,
+    const database::Bytes& recovery_digest) {
     try {
         valid_snapshot(actor); valid_snapshot(target);
         if(action==Action::change&&!security::allows(actor.account.role(),security::Permission::change_own_password)){fail(ManagementErrorKind::unauthorized);}
@@ -203,6 +240,10 @@ StoredAccount AccountManagementService::perform(Action action,const StoredAccoun
         auto current = connection_.query("SELECT verifier,created_at FROM dc24h_account_credentials WHERE account_id=? FOR UPDATE",key,{1,2,192,256});
         EraseResult erase_current{current}; valid_credential(current,actor);
         if (current.rows != captured.rows) { fail(ManagementErrorKind::stale); }
+        if (!recovery_digest.empty() &&
+            recoverable_account(connection_, recovery_digest, true) != std::to_string(target.account.id().value())) {
+            fail(ManagementErrorKind::unauthorized);
+        }
         auto result = repository.update_in_transaction(target,next);
         if (changes_password) {
             database::Parameters bound; EraseParameters erase_bound{bound}; bound.reserve(3);
@@ -216,6 +257,10 @@ StoredAccount AccountManagementService::perform(Action action,const StoredAccoun
         }
         if (connection_.execute_prepared("DELETE FROM dc24h_account_adc_credentials WHERE account_id=?",
             parameters(target.account.id().value())).affected_rows > 1) { fail(ManagementErrorKind::invalid_record); }
+        if (!recovery_digest.empty()) {
+            // The new revision also invalidates existing sessions and login codes.
+            (void)connection_.execute_prepared("DELETE FROM dc24h_password_resets WHERE account_id=?", key);
+        }
         static_assert(std::is_nothrow_move_constructible_v<StoredAccount>);
         const auto audit_key = action == Action::change ? "accounts.password" : action == Action::disable ? "accounts.disable" :
             action == Action::reset ? "accounts.reset" : action == Action::activate ? "accounts.activate" : "accounts.role";

@@ -195,6 +195,13 @@ or five incorrect guesses. A failed or delayed registration can be started
 again after the pending reservation expires, subject to attempt limits.
 Password changes invalidate existing sessions.
 
+On the WebAdmin sign-in page, choose **Nie pamiętasz hasła?** and enter the
+login. WebAdmin sends a link to the verified email address of the active account
+using its configured SMTP account. The link expires after 15 minutes and can be
+used once. After setting a new password, sign in with it and a fresh email code.
+The reset removes any stored ADC credential for the account. Re-enroll the ADC
+credential to sign in to the hub with it again.
+
 ```sh
 systemctl restart dc24h-stage4-webadmin.service
 systemctl status dc24h-stage4-{auth,bridge,webadmin}.service --no-pager
