@@ -708,6 +708,11 @@ std::string stage4_admin(const Request& request, const database::Options& option
     database::Connection connection(options);
     const auto now = stage4_now();
     const auto actor = stage4_actor(connection, fields.get("session_digest"), now, operation != "accounts.password");
+    if (operation == "maxminddb.status" || operation == "maxminddb.install") {
+        fields.exact({"operation","session_digest"});
+        if (operation == "maxminddb.install" && actor.role != Role::owner) { throw HttpError{403,"forbidden"}; }
+        return response(200, "{\"authorized\":true}");
+    }
     if (operation == "certificates.status") {
         fields.exact({"operation","session_digest"});
         return response(200, certificate_control("status\n", false));

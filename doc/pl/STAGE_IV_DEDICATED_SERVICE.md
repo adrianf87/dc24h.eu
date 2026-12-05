@@ -21,6 +21,14 @@ Zaloguj się do huba jako Owner i wpisz `!webadmin get config` na głównym czac
 
 API huba i polecenie korzystają z tych samych zapisanych ustawień profilu i hublisty. Do wyboru certyfikatów, zmiany odnawiania TLS i ustawienia limitu sesji polecenie używa prywatnego API usługi kont. Zmiana źródła certyfikatu ADCS zaczyna działać po restarcie `dc24h.eu.service`, a zmiana źródła certyfikatu HTTPS WebAdmin po przeładowaniu Apache.
 
+## Instalacja baz GeoLite2
+
+1. Pobierz z konta MaxMind binarne archiwa GZIP baz GeoLite2 ASN, City i Country. Przykładowe pliki to `GeoLite2-ASN_20261205.tar.gz`, `GeoLite2-City_20261204.tar.gz` i `GeoLite2-Country_20261204.tar.gz`. [Pobieranie baz MaxMind](https://dev.maxmind.com/geoip/updating-databases/)
+2. Zaloguj się jako właściciel i otwórz **Ustawienia → MaxMindDB**. Wskaż po jednym archiwum dla każdej edycji i wybierz **Zainstaluj bazy**. Łączny limit przesyłania to 128 MiB.
+3. Sprawdź datę kompilacji i rozmiar każdej zainstalowanej bazy. Administrator może przeglądać zainstalowany komplet.
+
+WebAdmin sprawdza wszystkie trzy edycje MMDB przed wymianą bieżącego kompletu. Pliki dla obsługiwanego huba są dostępne w `<HUB_HOME>/hub/state/maxminddb/current/` lub w `/var/lib/dc24h-stage3/maxminddb/current/` przy starszej lokalizacji. Kreator WWW instaluje pakiet systemowy `python3-maxminddb`. Przy aktualizacji offline zainstaluj pakiet przed uruchomieniem aktualizacji.
+
 ## Starsza instalacja z osobnymi usługami
 
 Poniższa procedura dotyczy osobnych jednostek dostarczanych do builda 26.

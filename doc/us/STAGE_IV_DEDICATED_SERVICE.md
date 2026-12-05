@@ -21,6 +21,14 @@ Sign in to the hub as Owner and enter `!webadmin get config` in the main chat or
 
 The serving hub API and the command share the saved profile and hublist settings. The command uses the private account API for managed certificate selection, TLS renewal and the session timeout. ADCS certificate source changes take effect after restarting `dc24h.eu.service`. WebAdmin HTTPS source changes take effect after reloading Apache.
 
+## Install GeoLite2 databases
+
+1. Download the binary GZIP archives for GeoLite2 ASN, City and Country from your MaxMind account. Examples are `GeoLite2-ASN_20261205.tar.gz`, `GeoLite2-City_20261204.tar.gz` and `GeoLite2-Country_20261204.tar.gz`. [MaxMind database downloads](https://dev.maxmind.com/geoip/updating-databases/)
+2. Sign in as Owner and open **Settings → MaxMindDB**. Select one archive per edition and choose **Install databases**. The combined upload limit is 128 MiB.
+3. Check the build date and size of each installed database in the panel. Administrators can view the installed set.
+
+WebAdmin validates the three MMDB editions before replacing the current set. The files are available under `<HUB_HOME>/hub/state/maxminddb/current/` or `/var/lib/dc24h-stage3/maxminddb/current/` for a legacy hub home. They belong to the hub that WebAdmin manages. The browser installer provides the `python3-maxminddb` system package. Install this package before an offline upgrade.
+
 ## Legacy split services
 
 The procedure below applies to the split units shipped through Build 26.
