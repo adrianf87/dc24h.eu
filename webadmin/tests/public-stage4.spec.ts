@@ -1,8 +1,90 @@
 import { expect, test } from "@playwright/test";
 import { snapshot, transferConfiguration } from "./fixtures.ts";
 import { TRANSFER_COUNTERS } from "../src/lib/transfer-status.ts";
+import { MAXMINDDB_EDITIONS } from "../src/lib/maxminddb.ts";
 import type { HublistEntry } from "../src/lib/hublist.ts";
 import { tlsStatus } from "./tls-renewal-fixture.ts";
+
+test("Stage IV WebAdmin installs the three GeoLite2 archives from the MaxMindDB menu", async ({ page }) => {
+  const csrf = "a".repeat(64);
+  let role = "owner";
+  let installed = false;
+  const editions = MAXMINDDB_EDITIONS.map((edition, index) => ({
+    edition, build_epoch: index === 0 ? 1796428800 : 1796342400, size: 8192,
+  }));
+  const archives = MAXMINDDB_EDITIONS.map(edition => Buffer.from("archive for " + edition));
+  await page.route("**/stage4/v1/**", async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.slice("/stage4/v1/".length);
+    if (path === "session") return route.fulfill({ json: { schema: 1, authenticated: true, role, csrf } });
+    if (path !== "maxminddb") return route.fulfill({ status: 404, json: { error: "not_found" } });
+    if (request.method() === "POST") {
+      expect(request.headers()["content-type"]).toBe("application/octet-stream");
+      expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
+      const body = request.postDataBuffer()!;
+      expect(archives.map((_, index) => body.readUInt32BE(index * 4))).toEqual(archives.map(archive => archive.length));
+      expect(body.subarray(12)).toEqual(Buffer.concat(archives));
+      installed = true;
+    }
+    return route.fulfill({ json: { schema: 1, data: { databases: installed ? editions : [] } } });
+  });
+  await page.goto("/public-stage4/index.html");
+  await page.getByRole("navigation", { name: "Administracja" }).getByRole("link", { name: "MaxMindDB" }).click();
+  await expect(page.getByText("Hub nie ma zainstalowanych baz GeoLite2.")).toBeVisible();
+  await Promise.all(MAXMINDDB_EDITIONS.map((edition, index) => page.getByLabel(edition, { exact: true })
+    .setInputFiles({ name: edition + (index === 0 ? "_20261205" : "_20261204") + ".tar.gz",
+      mimeType: "application/gzip", buffer: archives[index]! })));
+  await page.getByRole("button", { name: "Zainstaluj bazy", exact: true }).click();
+  await expect(page.getByText("Zainstalowano komplet baz GeoLite2.")).toBeVisible();
+  await expect(page.getByRole("row")).toHaveCount(4);
+  role = "administrator";
+  await page.reload();
+  await expect(page.getByRole("row")).toHaveCount(4);
+  await expect(page.getByRole("button", { name: "Zainstaluj bazy", exact: true })).toHaveCount(0);
+});
+
+test("the MaxMindDB panel saves a write-only license and follows the automatic update result", async ({ page }) => {
+  const csrf = "a".repeat(64);
+  const licenseKey = "Fixture_Only_mmk";
+  const actions: unknown[] = [];
+  let state = "disabled";
+  await page.route("**/stage4/v1/**", async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.slice("/stage4/v1/".length);
+    if (path === "session")
+      return route.fulfill({ json: { schema: 1, authenticated: true, role: "owner", csrf } });
+    if (path === "maxminddb/automatic") {
+      expect(request.method()).toBe("POST");
+      expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
+      const input = request.postDataJSON();
+      actions.push(input);
+      state = input.action === "disable" ? "disabled" : "queued";
+    } else if (path === "maxminddb") {
+      if (state === "queued") state = "enabled";
+    } else return route.fulfill({ status: 404, json: { error: "not_found" } });
+    const automatic = { state, last_checked_at: state === "enabled" ? 1796342400 : null,
+      next_check_at: state === "disabled" ? null : 1796364000, result: state === "enabled" ? "updated" : null };
+    return route.fulfill({ json: { schema: 1, data: { databases: [], automatic } } });
+  });
+  await page.goto("/public-stage4/index.html#maxminddb");
+  const updates = page.getByRole("region", { name: "Automatyczne aktualizacje" });
+  await expect(updates.getByText("Wyłączone", { exact: true })).toBeVisible();
+  await updates.getByLabel("Identyfikator konta MaxMind").fill("42");
+  const secret = updates.getByLabel("Klucz licencyjny MaxMind");
+  await expect(secret).toHaveAttribute("type", "password");
+  await secret.fill(licenseKey);
+  await updates.getByRole("button", { name: "Zapisz i aktualizuj" }).click();
+  await expect(updates.getByText("Oczekuje na sprawdzenie")).toBeVisible();
+  await expect(secret).toHaveValue("");
+  await expect(updates.getByText("Zaktualizowano bazy.")).toBeVisible({ timeout: 8000 });
+  await updates.getByRole("button", { name: "Aktualizuj teraz" }).click();
+  await expect(updates.getByText("Oczekuje na sprawdzenie")).toBeVisible();
+  await updates.getByRole("button", { name: "Wyłącz i usuń klucz" }).click();
+  await expect(updates.getByText("Wyłączone", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Zainstaluj bazy", exact: true })).toBeVisible();
+  expect(actions).toEqual([{ action: "save", account_id: "42", license_key: licenseKey },
+    { action: "check" }, { action: "disable" }]);
+});
 
 test("Stage IV recovers a forgotten password by login and opens the emailed link", async ({ page }) => {
   const csrf = "a".repeat(64), token = "b".repeat(64);

@@ -1,16 +1,23 @@
 """Real AF_UNIX regression, no sudo/network/VPS required."""
 
+from email.utils import formatdate
 import http.client
 from http.server import BaseHTTPRequestHandler
+import io
+import json
 import os
 from pathlib import Path
 import socket
 import socketserver
+import tarfile
 import tempfile
 import threading
 import unittest
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlencode, urlsplit
 
+from scripts import stage4_maxminddb as maxmind
+from scripts import stage4_webadmin_bridge as bridge
 from scripts.stage4_webadmin_bridge import (BridgeServer, HubConnection,
                                             checked_hub_credentials)
 
@@ -30,12 +37,24 @@ class Upstream(BaseHTTPRequestHandler):
     def respond(self):
         # Consume the forwarded POST body before closing the upstream socket.
         # Otherwise Linux may RST a response that the bridge is still reading.
+        body = b""
         if self.command == "POST":
             length = int(self.headers.get("Content-Length", "0"))
-            self.rfile.read(length)
+            body = self.rfile.read(length)
         Upstream.seen.append((self.command, self.path, dict(self.headers)))
+        status = 200
         content = b'{"schema":2,"safe":true}'
-        self.send_response(200)
+        if self.path == "/api/v1/stage4/admin" and body.startswith(b"operation=maxminddb."):
+            fields = parse_qs(body.decode("ascii"))
+            operation = fields["operation"][0]
+            digest = fields["session_digest"][0]
+            if digest == "c" * 64:
+                status, content = 401, b'{"error":"unauthorized"}'
+            elif operation == "maxminddb.install" and digest != "a" * 64:
+                status, content = 403, b'{"error":"forbidden"}'
+            else:
+                content = b'{"authorized":true}'
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(content)))
         self.end_headers()
@@ -44,6 +63,27 @@ class Upstream(BaseHTTPRequestHandler):
 
 class LocalServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
+
+
+def maxmind_archive(edition, epoch, inner=None):
+    contents = str(epoch).encode("ascii")
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode="w:gz") as archive:
+        member = tarfile.TarInfo(f"{edition}_20261204/{inner or edition}.mmdb")
+        member.size = len(contents)
+        archive.addfile(member, io.BytesIO(contents))
+    return stream.getvalue()
+
+
+class FixtureMaxMindResponse(io.BytesIO):
+    def __init__(self, status, headers, body=b""):
+        super().__init__(body)
+        self.status = status
+        self.headers = headers
+        self.length = len(body)
+
+    def getheader(self, name):
+        return self.headers.get(name)
 
 
 class BridgeTests(unittest.TestCase):
@@ -69,8 +109,9 @@ class BridgeTests(unittest.TestCase):
         self.hub_worker = threading.Thread(target=self.hub.serve_forever, daemon=True)
         self.hub_worker.start()
         self.bridge_socket = self.root / "bridge.sock"
-        self.bridge = BridgeServer(self.bridge_socket, os.geteuid(), self.socket,
-                                   checked_hub_credentials(self.socket, self.token_file, os.geteuid()))
+        with patch.object(bridge, "LIVE_TOKEN", self.token_file):
+            self.bridge = BridgeServer(self.bridge_socket, os.geteuid(), self.socket,
+                                       checked_hub_credentials(self.socket, self.token_file, os.geteuid()))
         self.worker = threading.Thread(target=self.bridge.serve_forever, daemon=True)
         self.worker.start()
         Upstream.seen = []
@@ -152,9 +193,165 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.call("GET", "/api/v1/status", {"Content-Length": "2"})[0], 400)
         self.assertEqual(Upstream.seen, [])
 
-    def test_live_hub_routes_use_separate_socket(self):
-        from scripts import stage4_webadmin_bridge as bridge
+    def test_maxmind_installs_all_three_or_preserves_the_previous_set(self):
+        editions = ["GeoLite2-ASN", "GeoLite2-City", "GeoLite2-Country"]
+        owner = {"X-DC24H-Stage4-Session-Digest": "a" * 64}
+        staff = {"X-DC24H-Stage4-Session-Digest": "b" * 64}
+        upload = {"Content-Type": "application/octet-stream"}
 
+        def pack(epoch, *, wrong_city=False):
+            archives = [maxmind_archive(edition, epoch,
+                "GeoLite2-Country" if wrong_city and edition == "GeoLite2-City" else None) for edition in editions]
+            return maxmind.MAXMIND_LENGTHS.pack(*map(len, archives)) + b"".join(archives)
+
+        def status(headers):
+            code, reply = self.call("GET", bridge.MAXMIND_ROUTE, headers)
+            return code, json.loads(reply)
+
+        def install(epoch, *, wrong_city=False, who=owner):
+            code, reply = self.call("POST", bridge.MAXMIND_ROUTE, {**who, **upload},
+                                    pack(epoch, wrong_city=wrong_city))
+            return code, json.loads(reply)
+
+        with patch.object(maxmind, "maxmind_database_details", self.maxmind_details):
+            code, empty = status(staff)
+            self.assertEqual(code, 200)
+            self.assertEqual(empty["databases"], [])
+            self.assertEqual(empty["automatic"]["state"], "disabled")
+            self.assertEqual(status({"X-DC24H-Stage4-Session-Digest": "c" * 64})[0], 401)
+            self.assertEqual(install(1796342400, who=staff)[0], 403)
+            code, installed = install(1796342400)
+            self.assertEqual(code, 200)
+            self.assertEqual([db["edition"] for db in installed["databases"]], editions)
+            self.assertEqual([db["build_epoch"] for db in installed["databases"]], [1796342400] * 3)
+            root = self.private / "maxminddb"
+            previous = (root / "current").readlink()
+            self.assertEqual(install(1796428800, wrong_city=True), (400, {"error": "invalid_city_archive"}))
+            self.assertEqual((root / "current").readlink(), previous)
+            self.assertEqual(status(staff), (200, installed))
+            code, updated = install(1796428800)
+            self.assertEqual(code, 200)
+            self.assertEqual([db["build_epoch"] for db in updated["databases"]], [1796428800] * 3)
+            self.assertFalse((root / previous).exists())
+            self.assertEqual(status(staff), (200, updated))
+
+    def maxmind_details(self, path, edition, _limit):
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        contents = path.read_text(encoding="ascii")
+        return {"edition": edition, "build_epoch": int(contents), "size": len(contents)}
+
+    def test_maxmind_automatic_downloads_only_changed_editions_and_keeps_credentials_private(self):
+        root = self.bridge.maxmind.root
+        saved = root / "automatic.json"
+        owner = {"X-DC24H-Stage4-Session-Digest": "a" * 64}
+        staff = {"X-DC24H-Stage4-Session-Digest": "b" * 64}
+        epochs = dict.fromkeys(("GeoLite2-ASN", "GeoLite2-City", "GeoLite2-Country"), 1796428800)
+        calls = []
+        bad_archive = False
+        foreign_redirect = False
+        disable_during_download = False
+
+        def configure(fields, who=owner):
+            headers = {**who, "Content-Type": "application/x-www-form-urlencoded"}
+            code, result = self.call("POST", bridge.MAXMIND_AUTOMATIC_ROUTE, headers, urlencode(fields).encode("ascii"))
+            return code, json.loads(result)
+
+        class FakeHttps:
+            def __init__(self, host, timeout):
+                self.host = host
+
+            def request(self, method, path, headers):
+                calls.append((self.host, method, urlsplit(path).path, headers.get("Authorization")))
+                self.method, self.path = method, urlsplit(path).path
+
+            def getresponse(self):
+                if self.host == maxmind.DOWNLOAD_HOST:
+                    edition = self.path.split("/")[3]
+                    host = "foreign.example.test" if foreign_redirect else maxmind.DOWNLOAD_STORAGE_HOST
+                    return FixtureMaxMindResponse(302, {"Location": f"https://{host}/{edition}?fixture"})
+                edition = self.path.removeprefix("/")
+                epoch = epochs[edition]
+                contents = b""
+                if self.method == "GET":
+                    if disable_during_download:
+                        self_outer.assertEqual(configure({"action": "disable"})[0], 200)
+                    contents = b"invalid archive" if bad_archive else maxmind_archive(edition, epoch)
+                return FixtureMaxMindResponse(200, {"Last-Modified": formatdate(epoch, usegmt=True)}, contents)
+
+            def close(self):
+                pass
+
+        self_outer = self
+        command = {"action": "save", "account_id": "42", "license_key": "Fixture_Only_mmk"}
+        with (
+            patch.object(maxmind, "maxmind_database_details", self.maxmind_details),
+            patch.object(maxmind, "HTTPSConnection", FakeHttps),
+        ):
+            self.assertEqual(configure(command, staff)[0], 403)
+            self.assertEqual(configure({"action": "check"})[1]["error"], "maxminddb_not_configured")
+            self.assertEqual(configure({**command, "license_key": "invalid key"})[0], 400)
+            code, queued = configure(command)
+            self.assertEqual(code, 200)
+            self.assertEqual(queued["automatic"]["state"], "queued")
+            self.assertNotIn(command["license_key"], json.dumps(queued))
+            self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+
+            # A freshly started bridge resumes the saved schedule.
+            reopened = maxmind.MaxMindDatabases(root)
+            reopened.check_for_updates()
+            status = reopened.status()
+            self.assertEqual([db["edition"] for db in status["databases"]], list(epochs))
+            self.assertEqual(status["automatic"]["result"], "updated")
+            self.assertEqual(status["automatic"]["next_check_at"] - status["automatic"]["last_checked_at"],
+                             maxmind.UPDATE_INTERVAL)
+            self.assertEqual(len([method for _, method, _, _ in calls if method == "GET"]), 6)
+            self.assertTrue(all(auth and auth.startswith("Basic ") for host, _, _, auth in calls
+                                if host == maxmind.DOWNLOAD_HOST))
+            self.assertTrue(all(auth is None for host, _, _, auth in calls if host == maxmind.DOWNLOAD_STORAGE_HOST))
+
+            original = (root / "current").readlink()
+            calls.clear()
+            reopened.check_for_updates()
+            self.assertEqual(calls, [])
+            with patch.object(maxmind.time, "time", return_value=status["automatic"]["next_check_at"] + 1):
+                reopened.check_for_updates()
+            self.assertEqual({method for _, method, _, _ in calls}, {"HEAD"})
+            self.assertEqual(reopened.status()["automatic"]["result"], "up_to_date")
+            self.assertEqual((root / "current").readlink(), original)
+
+            calls.clear()
+            epochs["GeoLite2-City"] += 86400
+            self.assertEqual(configure({"action": "check"})[0], 200)
+            reopened.check_for_updates()
+            self.assertEqual([path for host, method, path, _ in calls
+                              if host == maxmind.DOWNLOAD_STORAGE_HOST and method == "GET"], ["/GeoLite2-City"])
+            updated = (root / "current").readlink()
+            self.assertNotEqual(updated, original)
+            self.assertEqual(reopened.status()["databases"][1]["build_epoch"], epochs["GeoLite2-City"])
+
+            bad_archive = True
+            epochs["GeoLite2-City"] += 86400
+            configure({"action": "check"})
+            reopened.check_for_updates()
+            self.assertEqual(reopened.status()["automatic"]["result"], "invalid_database")
+            self.assertEqual((root / "current").readlink(), updated)
+
+            calls.clear()
+            foreign_redirect = True
+            configure({"action": "check"})
+            reopened.check_for_updates()
+            self.assertEqual({host for host, _, _, _ in calls}, {maxmind.DOWNLOAD_HOST})
+            self.assertEqual(reopened.status()["automatic"]["result"], "download_failed")
+
+            foreign_redirect = bad_archive = False
+            disable_during_download = True
+            configure({"action": "check"})
+            reopened.check_for_updates()
+            self.assertEqual(reopened.status()["automatic"]["state"], "disabled")
+            self.assertEqual((root / "current").readlink(), updated)
+            self.assertFalse(saved.exists())
+
+    def test_live_hub_routes_use_separate_socket(self):
         live = self.root / "live"
         live.mkdir(mode=0o700)
         live_socket = live / "hub.sock"

@@ -1,10 +1,13 @@
 // Fixed-path bridge to the privileged C++ Unix-socket API. There is no
 // user-controlled forwarding, general-purpose proxy or browser service token.
 import { request } from "node:http";
+import type { IncomingMessage } from "node:http";
 import { parseAccess } from "../src/lib/access.ts";
 import { parseManagement } from "../src/lib/management.ts";
 import { parseRemoteSummary, parseSnapshot } from "../src/lib/status.ts";
 import { parseHubUsers } from "../src/lib/users.ts";
+import { MAXMINDDB_UPLOAD_TIMEOUT, parseMaxMindStatus } from "../src/lib/maxminddb.ts";
+import type { MaxMindCommand } from "../src/lib/maxminddb.ts";
 import { parseTlsRenewal } from "../src/lib/tls-renewal.ts";
 import type { TlsRenewalOperation } from "../src/lib/tls-renewal.ts";
 import { isJsonContentType } from "./json-content-type.ts";
@@ -25,7 +28,8 @@ type APIPath = "/api/v1/admin/access" | "/api/v1/management" | "/api/v1/status" 
   "/api/v1/stage4/hub/kick" | "/api/v1/stage4/hub/name" | "/api/v1/stage4/hub/profile" |
   "/api/v1/stage4/hub/share-limits" | "/api/v1/stage4/hub/user-limits" |
   "/api/v1/stage4/hublist" | "/api/v1/stage4/hublist/status" | "/api/v1/stage4/hublist/entry" | "/api/v1/stage4/hublist/limit" |
-  "/api/v1/stage4/tls/renewal" | `/api/v1/stage4/hub/${HubRead}`;
+  "/api/v1/stage4/tls/renewal" | "/api/v1/stage4/hub/maxminddb" | "/api/v1/stage4/hub/maxminddb/automatic" |
+  `/api/v1/stage4/hub/${HubRead}`;
 
 export class PublicUpstreamError extends Error {
   constructor(readonly status: number, readonly code?: unknown) { super("upstream_denied"); }
@@ -57,9 +61,11 @@ export function parseIdentitySummary(value: unknown): IdentitySummary {
 }
 
 export function publicBackend(config: PublicBackendCredentials) {
-  const call = (path: APIPath, method: "GET" | "POST", body = "", grant?: PublicBackendGrant): Promise<unknown> =>
+  const call = (path: APIPath, method: "GET" | "POST", body: string | IncomingMessage = "",
+    grant?: PublicBackendGrant, sessionDigest?: string): Promise<unknown> =>
     new Promise((resolve, reject) => {
-      const timeout = path === "/api/v1/stage4/tls/renewal" ? 22_000 : 4000;
+      const upload = typeof body !== "string";
+      const timeout = upload ? MAXMINDDB_UPLOAD_TIMEOUT : path === "/api/v1/stage4/tls/renewal" ? 22_000 : 4000;
       const headers: Record<string, string> = {
         Host: "localhost", Accept: "application/json", Connection: "close",
       };
@@ -69,9 +75,10 @@ export function publicBackend(config: PublicBackendCredentials) {
         headers["X-DC24H-Session"] = grant.session;
         headers["X-DC24H-Csrf"] = grant.csrf;
       }
+      if (sessionDigest) headers["X-DC24H-Stage4-Session-Digest"] = sessionDigest;
       if (method === "POST") {
-        headers["Content-Type"] = "application/x-www-form-urlencoded";
-        headers["Content-Length"] = String(Buffer.byteLength(body));
+        headers["Content-Type"] = upload ? "application/octet-stream" : "application/x-www-form-urlencoded";
+        headers["Content-Length"] = upload ? body.headers["content-length"]! : String(Buffer.byteLength(body));
       }
       const upstream = request({ socketPath: config.socket, path, method, headers,
         agent: false, signal: AbortSignal.timeout(timeout) }, res => {
@@ -79,6 +86,7 @@ export function publicBackend(config: PublicBackendCredentials) {
         let size = 0;
         const wipe = () => { for (const chunk of chunks) chunk.fill(0); chunks.length = 0; };
         res.once("close", wipe);
+        res.once("error", reject);
         res.on("data", (part: Buffer) => {
           size += part.length;
           if (size > 65536) { upstream.destroy(Error("invalid_upstream")); return; }
@@ -100,7 +108,12 @@ export function publicBackend(config: PublicBackendCredentials) {
       });
       upstream.setTimeout(timeout, () => upstream.destroy(Error("upstream_timeout")));
       upstream.on("error", reject);
-      upstream.end(body);
+      if (upload) {
+        const interrupted = () => { if (!body.complete) upstream.destroy(Error("upload_interrupted")); };
+        body.once("close", interrupted);
+        upstream.once("close", () => { body.off("close", interrupted); body.unpipe(upstream); });
+        body.pipe(upstream);
+      } else upstream.end(body);
     });
 
   const reauthorize = async (grant: PublicBackendGrant): Promise<boolean> => {
@@ -206,6 +219,13 @@ export function publicBackend(config: PublicBackendCredentials) {
     async tlsRenewal(operation: TlsRenewalOperation, sessionDigest: string) {
       return parseTlsRenewal(await call("/api/v1/stage4/tls/renewal", "POST",
         new URLSearchParams({ operation, session_digest: sessionDigest }).toString()));
+    },
+    async maxminddb(sessionDigest: string, input?: IncomingMessage | MaxMindCommand) {
+      if (input && "action" in input)
+        return parseMaxMindStatus(await call("/api/v1/stage4/hub/maxminddb/automatic", "POST",
+          new URLSearchParams(input).toString(), undefined, sessionDigest));
+      return parseMaxMindStatus(await call("/api/v1/stage4/hub/maxminddb",
+        input ? "POST" : "GET", input, undefined, sessionDigest));
     },
     async hubRead(endpoint: HubRead) {
       const data = await call(`/api/v1/stage4/hub/${endpoint}`, "GET");

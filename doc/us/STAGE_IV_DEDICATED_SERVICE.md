@@ -21,6 +21,24 @@ Sign in to the hub as Owner and enter `!webadmin get config` in the main chat or
 
 The serving hub API and the command share the saved profile and hublist settings. The command uses the private account API for managed certificate selection, TLS renewal and the session timeout. ADCS certificate source changes take effect after restarting `dc24h.eu.service`. WebAdmin HTTPS source changes take effect after reloading Apache.
 
+## Install GeoLite2 databases
+
+### Automatic updates
+
+1. Sign in as Owner and open **Settings → MaxMindDB**. Enter the MaxMind account ID and license key, then choose **Save and update**. [MaxMind database updates](https://dev.maxmind.com/geoip/updating-databases/)
+2. WebAdmin checks immediately and then every six hours. **Update now** starts a check on demand. The panel shows the last result and next scheduled check.
+3. **Disable and remove key** stops automatic updates and leaves the installed databases available for manual updates.
+
+The hub stores the license in the private `maxminddb/automatic.json` file with mode `0600`. Keep that file private when handling a hub backup. The updater connects over HTTPS to `download.maxmind.com` and the documented MaxMind storage endpoint. It checks release dates before downloading and publishes the files together after validation. [MaxMind download endpoints](https://dev.maxmind.com/geoip/updating-databases/#directly-downloading-databases)
+
+### Manual installation
+
+1. Download the binary GZIP archives for GeoLite2 ASN, City and Country from your MaxMind account. Examples are `GeoLite2-ASN_20261205.tar.gz`, `GeoLite2-City_20261204.tar.gz` and `GeoLite2-Country_20261204.tar.gz`. [MaxMind database downloads](https://dev.maxmind.com/geoip/updating-databases/)
+2. Sign in as Owner and open **Settings → MaxMindDB**. Select one archive per edition and choose **Install databases**. The combined upload limit is 128 MiB.
+3. Check the build date and size of each installed database in the panel. Administrators can view the installed set.
+
+WebAdmin validates the three MMDB editions before replacing the current set. The files are available under `<HUB_HOME>/hub/state/maxminddb/current/` or `/var/lib/dc24h-stage3/maxminddb/current/` for a legacy hub home. They belong to the hub that WebAdmin manages. The browser installer provides the `python3-maxminddb` system package. Install this package before an offline upgrade.
+
 ## Legacy split services
 
 The procedure below applies to the split units shipped through Build 26.

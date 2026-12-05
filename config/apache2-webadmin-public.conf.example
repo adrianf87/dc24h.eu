@@ -51,7 +51,7 @@ Listen 7278
     # remote.html, /admin-api or the private development build.
     RewriteCond %{REQUEST_URI} !^/$
     RewriteCond %{REQUEST_URI} !^/(?:index\.html|panel\.(?:js|css)|panel-react\.js)$
-    RewriteCond %{REQUEST_URI} !^/stage4/v1/(?:challenge|(?:login|register)/(?:send|verify)|password/(?:change|reset/(?:send|confirm))|session|summary|identity-summary|hub/(?:health|ready|status|users)|admin|logout|sessions/revoke|tls/renewal(?:/check)?)$
+    RewriteCond %{REQUEST_URI} !^/stage4/v1/(?:challenge|(?:login|register)/(?:send|verify)|password/(?:change|reset/(?:send|confirm))|session|summary|identity-summary|hub/(?:health|ready|status|users)|admin|logout|sessions/revoke|tls/renewal(?:/check)?|maxminddb(?:/automatic)?)$
     RewriteRule ^ - [F,END]
     RewriteCond %{REQUEST_URI} ^/(?:index\.html|panel\.(?:js|css)|panel-react\.js|)$
     RewriteCond %{REQUEST_METHOD} !^GET$
@@ -59,10 +59,10 @@ Listen 7278
     RewriteCond %{REQUEST_URI} ^/stage4/v1/(?:challenge|session|summary|identity-summary|hub/(?:health|ready|status|users))$
     RewriteCond %{REQUEST_METHOD} !^GET$
     RewriteRule ^ - [F,END]
-    RewriteCond %{REQUEST_URI} ^/stage4/v1/(?:(?:login|register)/(?:send|verify)|password/(?:change|reset/(?:send|confirm))|admin|logout|sessions/revoke|tls/renewal/check)$
+    RewriteCond %{REQUEST_URI} ^/stage4/v1/(?:(?:login|register)/(?:send|verify)|password/(?:change|reset/(?:send|confirm))|admin|logout|sessions/revoke|tls/renewal/check|maxminddb/automatic)$
     RewriteCond %{REQUEST_METHOD} !^POST$
     RewriteRule ^ - [F,END]
-    RewriteCond %{REQUEST_URI} ^/stage4/v1/tls/renewal$
+    RewriteCond %{REQUEST_URI} ^/stage4/v1/(?:tls/renewal|maxminddb)$
     RewriteCond %{REQUEST_METHOD} !^(?:GET|POST)$
     RewriteRule ^ - [F,END]
     RewriteCond %{HTTP:Origin} !^$
@@ -80,23 +80,36 @@ Listen 7278
     RewriteCond %{HTTP:Sec-Fetch-Dest} !^document$
     RewriteRule ^ - [F,END]
     RewriteCond %{REQUEST_METHOD} ^GET$
-    RewriteCond %{REQUEST_URI} ^/stage4/v1/(?:challenge|session|summary|identity-summary|hub/(?:health|ready|status|users)|tls/renewal)$
+    RewriteCond %{REQUEST_URI} ^/stage4/v1/(?:challenge|session|summary|identity-summary|hub/(?:health|ready|status|users)|tls/renewal|maxminddb)$
     RewriteCond %{HTTP:Transfer-Encoding} !^$
     RewriteRule ^ - [F,END]
     RewriteCond %{REQUEST_METHOD} ^GET$
-    RewriteCond %{REQUEST_URI} ^/stage4/v1/(?:challenge|session|summary|identity-summary|hub/(?:health|ready|status|users)|tls/renewal)$
+    RewriteCond %{REQUEST_URI} ^/stage4/v1/(?:challenge|session|summary|identity-summary|hub/(?:health|ready|status|users)|tls/renewal|maxminddb)$
     RewriteCond %{HTTP:Content-Length} !^(?:0)?$
     RewriteRule ^ - [F,END]
     RewriteCond %{REQUEST_METHOD} ^POST$
     RewriteCond %{HTTP:Transfer-Encoding} !^$
     RewriteRule ^ - [F,END]
     RewriteCond %{REQUEST_METHOD} ^POST$
+    RewriteCond %{REQUEST_URI} !^/stage4/v1/maxminddb$
     RewriteCond %{HTTP:Content-Length} !^[1-9][0-9]{0,4}$
     RewriteRule ^ - [F,END]
     RewriteCond %{REQUEST_METHOD} ^POST$
+    RewriteCond %{REQUEST_URI} !^/stage4/v1/maxminddb$
     RewriteCond %{HTTP:Content-Length} -gt32768
     RewriteRule ^ - [F,END]
+    RewriteCond %{REQUEST_METHOD} ^POST$
+    RewriteCond %{REQUEST_URI} ^/stage4/v1/maxminddb$
+    RewriteCond %{HTTP:Content-Length} !^[1-9][0-9]{0,8}$
+    RewriteRule ^ - [F,END]
+    RewriteCond %{REQUEST_METHOD} ^POST$
+    RewriteCond %{REQUEST_URI} ^/stage4/v1/maxminddb$
+    RewriteCond %{HTTP:Content-Length} -gt134217728
+    RewriteRule ^ - [R=413,END]
 
+    <LocationMatch "^/stage4/v1/maxminddb$">
+        LimitRequestBody 134217728
+    </LocationMatch>
     <Directory "/usr/local/share/dc24h/stage4">
         Options -Indexes -Includes -ExecCGI -FollowSymLinks
         AllowOverride None
@@ -107,6 +120,7 @@ Listen 7278
     RequestHeader unset X-DC24H-Admin-Grant
     RequestHeader unset X-DC24H-Session
     RequestHeader unset X-DC24H-Csrf
+    RequestHeader unset X-DC24H-Stage4-Session-Digest
     RequestHeader unset Forwarded
     RequestHeader unset X-Real-IP
     RequestHeader set X-DC24H-Stage4-IP "expr=%{REMOTE_ADDR}"
@@ -118,7 +132,7 @@ Listen 7278
     RequestHeader unset X-Forwarded-Port
     RequestHeader unset X-Forwarded-Prefix
     RequestHeader unset X-Forwarded-User
-    ProxyPassMatch "^(/stage4/v1/(?:challenge|(?:login|register)/(?:send|verify)|password/(?:change|reset/(?:send|confirm))|session|summary|identity-summary|hub/(?:health|ready|status|users)|admin|logout|sessions/revoke|tls/renewal(?:/check)?))$" "http://127.0.0.1:4278$1"
+    ProxyPassMatch "^(/stage4/v1/(?:challenge|(?:login|register)/(?:send|verify)|password/(?:change|reset/(?:send|confirm))|session|summary|identity-summary|hub/(?:health|ready|status|users)|admin|logout|sessions/revoke|tls/renewal(?:/check)?|maxminddb(?:/automatic)?))$" "http://127.0.0.1:4278$1"
 
     Header always set Cache-Control "no-store"
     Header always set X-Content-Type-Options "nosniff"

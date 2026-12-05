@@ -310,7 +310,7 @@ def main(argv: list[str] | None = None) -> int:
         assert sql("-N", "dc24h_stage4_test", "-e", "SELECT COUNT(*) FROM dc24h_webadmin_schema_migrations") == "9"
         assert (
             sql("-N", "dc24h_stage4_test", "-e", "SELECT schema_version FROM dc24h_schema_versions WHERE is_current=TRUE")
-            == "dc24h.eu RC.1 Build 40"
+            == "dc24h.eu RC.1 Build 41"
         )
         assert (
             sql(

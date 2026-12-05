@@ -52,6 +52,7 @@ on:
       - 'doc/pl/WEBADMIN_API_INTEGRATION_PLAN.md'
       - 'config/dc24h-stage4-webadmin.sysusers.example'
       - 'scripts/stage4_webadmin_bridge.py'
+      - 'scripts/stage4_maxminddb.py'
       - 'tests/stage4_webadmin_bridge_tests.py'
       - 'doc/us/STAGE_IV_EMAIL_ENROLLMENT.md'
       - 'doc/pl/STAGE_IV_EMAIL_ENROLLMENT.md'
@@ -190,7 +191,7 @@ jobs:
           fixture=$(mktemp -d /var/tmp/dc24h-stage4-ci.XXXXXXXX)
           trap 'rm -rf -- "$fixture"' EXIT
           install -d -m 0755 "$fixture/scripts" "$fixture/tests"
-          install -m 0644 scripts/stage4_webadmin_bridge.py "$fixture/scripts/"
+          install -m 0644 scripts/stage4_webadmin_bridge.py scripts/stage4_maxminddb.py "$fixture/scripts/"
           install -m 0644 tests/stage4_webadmin_bridge_tests.py "$fixture/tests/"
           chmod 0755 "$fixture"
           sudo -n -u nobody test -r "$fixture/tests/stage4_webadmin_bridge_tests.py"

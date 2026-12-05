@@ -51,7 +51,7 @@ PACKAGE_GROUPS = {
     "MariaDB": ("mariadb-server", "mariadb-client"),
     "Build and runtime dependencies": (
         "build-essential", "cmake", "libssl-dev", "libgcrypt20-dev", "libutf8proc-dev",
-        "libmariadb-dev", "libcurl4-openssl-dev", "msmtp", "ca-certificates", "openssl", "iproute2",
+        "libmariadb-dev", "libcurl4-openssl-dev", "python3-maxminddb", "msmtp", "ca-certificates", "openssl", "iproute2",
     ),
 }
 ACCOUNT_LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")

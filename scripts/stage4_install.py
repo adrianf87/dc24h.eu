@@ -156,6 +156,8 @@ def planned_manifest(source: Path, node: Path) -> list[dict[str, object]]:
          "source_path": "scripts/dc24h_stage4_init.py", "is_secret": False},
         {"component": "script", "installed_path": str(TARGET / "scripts" / "stage4_webadmin_bridge.py"),
          "source_path": "scripts/stage4_webadmin_bridge.py", "is_secret": False},
+        {"component": "script", "installed_path": str(TARGET / "scripts" / "stage4_maxminddb.py"),
+         "source_path": "scripts/stage4_maxminddb.py", "is_secret": False},
         *(
             {"component": "database", "installed_path": str(TARGET / "database" / "stage4" / Path(sql_file).name),
              "source_path": f"database/stage4/{Path(sql_file).name}", "is_secret": False}
@@ -291,6 +293,7 @@ def main(argv: list[str] | None = None) -> int:
         "-m",
         "0644",
         str(source / "scripts" / "stage4_webadmin_bridge.py"),
+        str(source / "scripts" / "stage4_maxminddb.py"),
         str(source / "scripts" / "dc24h_service.py"),
         str(source / "scripts" / "dc24h_certificates.py"),
         f"{TARGET / 'scripts'}/",

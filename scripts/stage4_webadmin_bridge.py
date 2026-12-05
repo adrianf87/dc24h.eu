@@ -20,6 +20,15 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler
+from urllib.parse import parse_qs, urlencode
+
+if __package__:
+    from . import stage4_maxminddb as maxmind
+else:
+    # -I drops the script directory. Load the companion installed with this
+    # root-owned script, without depending on the working directory.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import stage4_maxminddb as maxmind
 
 
 BRIDGE_SOCKET = Path("/run/dc24h-stage4-bridge/bridge.sock")
@@ -52,6 +61,8 @@ ROUTES = {("POST", "/api/v1/admin/access"),
           ("GET", "/api/v1/status"),
           ("GET", "/api/v1/stage4/identity-summary")}
 GRANT_HEADERS = ("X-DC24H-Admin-Grant", "X-DC24H-Session", "X-DC24H-Csrf")
+MAXMIND_ROUTE = "/api/v1/stage4/hub/maxminddb"
+MAXMIND_AUTOMATIC_ROUTE = MAXMIND_ROUTE + "/automatic"
 
 
 def checked_hub_credentials(socket_path: Path, token_path: Path, uid: int) -> str:
@@ -146,7 +157,78 @@ class BridgeHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         self.forward()
 
+    def authorize_maxmind(self, digest, operation):
+        body = urlencode({"operation": "maxminddb." + operation, "session_digest": digest})
+        upstream = HubConnection(str(self.server.hub_socket), timeout=4)
+        try:
+            upstream.request("POST", "/api/v1/stage4/admin", body=body, headers={
+                "Authorization": "Bearer " + self.server.hub_token,
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Connection": "close", "Host": "localhost",
+            })
+            response = upstream.getresponse()
+            if response.status == 401:
+                raise maxmind.MaxMindError(401, "unauthorized")
+            if response.status == 403:
+                raise maxmind.MaxMindError(403, "forbidden")
+            if response.status != 200 or json.loads(response.read(128)) != {"authorized": True}:
+                raise maxmind.MaxMindError(503, "maxminddb_unavailable")
+        finally:
+            upstream.close()
+
+    def forward_maxmind(self):
+        mutation = self.command == "POST"
+        automatic = self.path == MAXMIND_AUTOMATIC_ROUTE
+        length = self.headers.get("Content-Length")
+        content_types = self.headers.get_all("Content-Type")
+        digests = self.headers.get_all("X-DC24H-Stage4-Session-Digest", [])
+        try:
+            if automatic and not mutation:
+                raise maxmind.MaxMindError(404, "not_found")
+            if (self.headers.get_all("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) > 1 or
+                    len(digests) != 1 or not re.fullmatch(r"[a-f0-9]{64}", digests[0])):
+                raise maxmind.MaxMindError(400, "bad_request")
+            if automatic:
+                if (content_types != ["application/x-www-form-urlencoded"] or not length or
+                        not re.fullmatch(r"[1-9][0-9]{0,2}", length) or int(length) > 512):
+                    raise maxmind.MaxMindError(400, "invalid_maxminddb_settings")
+            elif mutation:
+                if (content_types != ["application/octet-stream"] or not length or
+                        not re.fullmatch(r"[1-9][0-9]{0,8}", length) or int(length) <= maxmind.MAXMIND_LENGTHS.size):
+                    raise maxmind.MaxMindError(400, "invalid_archives")
+                if int(length) > maxmind.MAXMIND_UPLOAD_BYTES:
+                    raise maxmind.MaxMindError(413, "upload_too_large")
+            elif length not in (None, "0"):
+                raise maxmind.MaxMindError(400, "bad_request")
+            self.authorize_maxmind(digests[0], "install" if mutation else "status")
+            if automatic:
+                body = self.rfile.read(int(length))
+                try:
+                    fields = parse_qs(body.decode("ascii"), strict_parsing=True, keep_blank_values=True, max_num_fields=3)
+                except ValueError:
+                    raise maxmind.MaxMindError(400, "invalid_maxminddb_settings") from None
+                if len(body) != int(length) or any(len(values) != 1 for values in fields.values()):
+                    raise maxmind.MaxMindError(400, "invalid_maxminddb_settings")
+                result = self.server.maxmind.configure({key: values[0] for key, values in fields.items()})
+            elif mutation:
+                result = self.server.maxmind.install_archives(self.rfile, int(length),
+                    lambda: self.authorize_maxmind(digests[0], "install"))
+            else:
+                result = self.server.maxmind.status()
+            status = 200
+        except maxmind.MaxMindError as error:
+            status, result = error.status, {"error": error.code}
+        except (OSError, ValueError, ImportError, http.client.HTTPException):
+            status, result = 503, {"error": "maxminddb_unavailable"}
+        try:
+            self.reply(status, json.dumps(result).encode("ascii"))
+        except OSError:
+            pass
+
     def forward(self):
+        if self.path in (MAXMIND_ROUTE, MAXMIND_AUTOMATIC_ROUTE):
+            self.forward_maxmind()
+            return
         live_path = (LIVE_ROUTES if self.command == "GET" else LIVE_POST_ROUTES).get(self.path)
         if not live_path and (self.command, self.path) not in ROUTES:
             self.reply(404, b'{"error":"not_found"}')
@@ -214,6 +296,7 @@ class BridgeServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         self.hub_socket = hub_socket
         self.hub_token = hub_token
         self.slots = threading.BoundedSemaphore(8)
+        self.maxmind = maxmind.MaxMindDatabases(LIVE_TOKEN.parent / "maxminddb")
         super().__init__(str(path), BridgeHandler)
         os.chmod(path, 0o660)
 
@@ -253,9 +336,11 @@ def main():
     if os.path.lexists(BRIDGE_SOCKET):
         raise SystemExit("Stage IV bridge: socket already exists")
     server = BridgeServer(BRIDGE_SOCKET, webadmin.pw_uid, AUTH_SOCKET, token)
+    threading.Thread(target=server.maxmind.run, name="maxminddb", daemon=True).start()
     try:
         server.serve_forever(poll_interval=0.2)
     finally:
+        server.maxmind.stop()
         server.server_close()
         BRIDGE_SOCKET.unlink(missing_ok=True)
 

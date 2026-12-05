@@ -21,6 +21,24 @@ Zaloguj się do huba jako Owner i wpisz `!webadmin get config` na głównym czac
 
 API huba i polecenie korzystają z tych samych zapisanych ustawień profilu i hublisty. Do wyboru certyfikatów, zmiany odnawiania TLS i ustawienia limitu sesji polecenie używa prywatnego API usługi kont. Zmiana źródła certyfikatu ADCS zaczyna działać po restarcie `dc24h.eu.service`, a zmiana źródła certyfikatu HTTPS WebAdmin po przeładowaniu Apache.
 
+## Instalacja baz GeoLite2
+
+### Automatyczne aktualizacje
+
+1. Zaloguj się jako właściciel i otwórz **Ustawienia → MaxMindDB**. Wpisz identyfikator konta i klucz licencyjny MaxMind, a potem wybierz **Zapisz i aktualizuj**. [Aktualizacje baz MaxMind](https://dev.maxmind.com/geoip/updating-databases/)
+2. WebAdmin sprawdza aktualizacje od razu, a później co 6 godzin. Przycisk **Aktualizuj teraz** uruchamia sprawdzenie na żądanie. Panel pokazuje ostatni wynik i termin kolejnego sprawdzenia.
+3. **Wyłącz i usuń klucz** wyłącza automatyczne aktualizacje. Zainstalowane bazy pozostają dostępne do ręcznej aktualizacji.
+
+Hub przechowuje klucz w prywatnym pliku `maxminddb/automatic.json` z uprawnieniami `0600`. Kopia huba z tym plikiem zawiera klucz. Aktualizator łączy się przez HTTPS z `download.maxmind.com` i udokumentowanym serwerem pobierania MaxMind. Przed pobraniem sprawdza daty wydań, a po walidacji podmienia cały komplet. [Serwery pobierania MaxMind](https://dev.maxmind.com/geoip/updating-databases/#directly-downloading-databases)
+
+### Ręczna instalacja
+
+1. Pobierz z konta MaxMind binarne archiwa GZIP baz GeoLite2 ASN, City i Country. Przykładowe pliki to `GeoLite2-ASN_20261205.tar.gz`, `GeoLite2-City_20261204.tar.gz` i `GeoLite2-Country_20261204.tar.gz`. [Pobieranie baz MaxMind](https://dev.maxmind.com/geoip/updating-databases/)
+2. Zaloguj się jako właściciel i otwórz **Ustawienia → MaxMindDB**. Wskaż po jednym archiwum dla każdej edycji i wybierz **Zainstaluj bazy**. Łączny limit przesyłania to 128 MiB.
+3. Sprawdź datę kompilacji i rozmiar każdej zainstalowanej bazy. Administrator może przeglądać zainstalowany komplet.
+
+WebAdmin sprawdza wszystkie trzy edycje MMDB przed wymianą bieżącego kompletu. Pliki dla obsługiwanego huba są dostępne w `<HUB_HOME>/hub/state/maxminddb/current/` lub w `/var/lib/dc24h-stage3/maxminddb/current/` przy starszej lokalizacji. Kreator WWW instaluje pakiet systemowy `python3-maxminddb`. Przy aktualizacji offline zainstaluj pakiet przed uruchomieniem aktualizacji.
+
 ## Starsza instalacja z osobnymi usługami
 
 Poniższa procedura dotyczy osobnych jednostek dostarczanych do builda 26.
