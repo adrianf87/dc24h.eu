@@ -1,6 +1,6 @@
 # dc24h.eu technical documentation
 
-**Current dc24h.eu code:** 0.9.20-rc.1+build.41 (dc24h.eu RC.1 Build 41), derived from the [High Starter RC1](https://github.com/adrianf87/dc24h.eu-high-starter/releases/tag/v0.9.20-rc.1) baseline and [Twilight development work](https://github.com/adrianf87/dc24h.eu-twilight/issues/1). This label denotes testing only. Release and production activation require Owner approval.
+**Current dc24h.eu code:** 0.9.20-rc.2+build.42 (dc24h.eu RC.2 Build 42), derived from the [High Starter RC1](https://github.com/adrianf87/dc24h.eu-high-starter/releases/tag/v0.9.20-rc.1) baseline and [Twilight development work](https://github.com/adrianf87/dc24h.eu-twilight/issues/1). This label denotes testing only. Release and production activation require Owner approval.
 
 ## Start here (current repository)
 

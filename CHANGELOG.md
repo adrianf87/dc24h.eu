@@ -1,5 +1,11 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 42
+
+- Advance the release candidate from RC.1 Build 41 to RC.2 Build 42 without functional changes.
+- Synchronize hub and WebAdmin release identities and add the browser upgrade manifest for RC.1 Builds 20–41 and RC.2 Build 42; native migration 12 and WebAdmin migration 9 are unchanged.
+- This candidate requires exact-head qualification; production activation remains a separate Owner decision.
+
 ## dc24h.eu RC.1 Build 41
 
 - Add MaxMindDB to public WebAdmin settings. Owners can install a complete GeoLite2 ASN, City and Country set from three binary archives. Staff can check the installed build dates and sizes.
