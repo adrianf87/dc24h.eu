@@ -16,8 +16,8 @@ import { parseShareLimits, parseUserLimits } from "./user-limits.ts";
 import type { ShareLimits, UserLimits } from "./user-limits.ts";
 const PRODUCT_ID = "dc24h";
 const STATUS_API_VERSION = "v1";
-export const WEBADMIN_VERSION = "0.9.20-rc.1+build.41";
-export const WEBADMIN_RELEASE_NAME = "RC.1 Build 41";
+export const WEBADMIN_VERSION = "0.9.20-rc.2+build.42";
+export const WEBADMIN_RELEASE_NAME = "RC.2 Build 42";
 export interface HubSnapshot {
   api_version: typeof STATUS_API_VERSION;
   server: {
