@@ -23,6 +23,16 @@ API huba i polecenie korzystają z tych samych zapisanych ustawień profilu i hu
 
 ## Instalacja baz GeoLite2
 
+### Automatyczne aktualizacje
+
+1. Zaloguj się jako właściciel i otwórz **Ustawienia → MaxMindDB**. Wpisz identyfikator konta i klucz licencyjny MaxMind, a potem wybierz **Zapisz i aktualizuj**. [Aktualizacje baz MaxMind](https://dev.maxmind.com/geoip/updating-databases/)
+2. WebAdmin sprawdza aktualizacje od razu, a później co 6 godzin. Przycisk **Aktualizuj teraz** uruchamia sprawdzenie na żądanie. Panel pokazuje ostatni wynik i termin kolejnego sprawdzenia.
+3. **Wyłącz i usuń klucz** wyłącza automatyczne aktualizacje. Zainstalowane bazy pozostają dostępne do ręcznej aktualizacji.
+
+Hub przechowuje klucz w prywatnym pliku `maxminddb/automatic.json` z uprawnieniami `0600`. Kopia huba z tym plikiem zawiera klucz. Aktualizator łączy się przez HTTPS z `download.maxmind.com` i udokumentowanym serwerem pobierania MaxMind. Przed pobraniem sprawdza daty wydań, a po walidacji podmienia cały komplet. [Serwery pobierania MaxMind](https://dev.maxmind.com/geoip/updating-databases/#directly-downloading-databases)
+
+### Ręczna instalacja
+
 1. Pobierz z konta MaxMind binarne archiwa GZIP baz GeoLite2 ASN, City i Country. Przykładowe pliki to `GeoLite2-ASN_20261205.tar.gz`, `GeoLite2-City_20261204.tar.gz` i `GeoLite2-Country_20261204.tar.gz`. [Pobieranie baz MaxMind](https://dev.maxmind.com/geoip/updating-databases/)
 2. Zaloguj się jako właściciel i otwórz **Ustawienia → MaxMindDB**. Wskaż po jednym archiwum dla każdej edycji i wybierz **Zainstaluj bazy**. Łączny limit przesyłania to 128 MiB.
 3. Sprawdź datę kompilacji i rozmiar każdej zainstalowanej bazy. Administrator może przeglądać zainstalowany komplet.

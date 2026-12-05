@@ -3,6 +3,7 @@
 ## dc24h.eu RC.1 Build 41
 
 - Add MaxMindDB to public WebAdmin settings. Owners can install a complete GeoLite2 ASN, City and Country set from three binary archives. Staff can check the installed build dates and sizes.
+- Let Owners configure automatic GeoLite2 updates with a MaxMind account ID and license key. WebAdmin checks for releases every six hours and can check immediately on request.
 - The browser upgrade manifest accepts Builds 20–41 with native migration 12 and WebAdmin migration 9.
 
 ## dc24h.eu RC.1 Build 40

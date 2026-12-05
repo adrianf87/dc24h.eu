@@ -17,12 +17,12 @@ The panel displays an explicit unavailable state when an API cannot supply data.
 | Local maintenance | Accounts and staff, roles, bans, audit, access proof, configuration review/validate/write/restore and hub service status/start/stop/restart | `/admin-api/v1/accounts`, `bans`, `audit`, `admin`, `admin/access`, `management` and its configuration and hub routes |
 | Stage IV monitoring | Account overview, hub probes and metrics, active sessions, chat, search, transfers and moderation counters | `/stage4/v1/identity-summary` and `hub/{status,health,ready,users}` |
 | Stage IV administration | Account and staff management, bans, audit, permissions and session kicks | `/stage4/v1/admin` with the corresponding account, ban, audit, management and live moderation operations |
-| Stage IV settings | Hub profile, effective startup configuration, directory registration, GeoLite2 databases, certificate sources and TLS renewal | `/stage4/v1/hub/status`, `admin` with profile, hublist and certificate operations, `maxminddb`, `tls/renewal` and `tls/renewal/check` |
+| Stage IV settings | Hub profile, effective startup configuration, directory registration, automatic and manual GeoLite2 updates, certificate sources and TLS renewal | `/stage4/v1/hub/status`, `admin` with profile, hublist and certificate operations, `maxminddb`, `maxminddb/automatic`, `tls/renewal` and `tls/renewal/check` |
 | Stage IV account | Email-code sign-in, registration, account service status, password change and recovery, session renewal/revocation and logout | `/stage4/v1/challenge`, `login/{send,verify}`, `register/{send,verify}`, `summary`, `password/change`, `password/reset/{send,confirm}`, `session`, `sessions/revoke` and `logout` |
 | Remote read-only | Hub summary, incident signals, password + TOTP or passkey sign-in and trusted-device management | `/remote/v1/challenge`, `login`, `session`, `summary`, `logout` and the passkey routes |
 
 Stage IV views support direct links such as `#profile`, `#hublist`, `#maxminddb` and `#renewal`.
-The MaxMindDB view shows the GeoLite2 versions installed on the hub and lets the Owner upload all three source archives. [Installation steps](../doc/us/STAGE_IV_DEDICATED_SERVICE.md#install-geolite2-databases)
+The MaxMindDB view shows the installed GeoLite2 versions. The Owner can save a MaxMind license for automatic updates or upload all three source archives. [Installation steps](../doc/us/STAGE_IV_DEDICATED_SERVICE.md#install-geolite2-databases)
 The hublist view shows numbered registration positions and separate publication
 settings. Owners can change how many positions are available, create a position,
 edit or clear its address and port, or delete the entire position. [Hublist API and commands](../doc/us/HUB_COMMANDS.md#numbered-hublist-entries)

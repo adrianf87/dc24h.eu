@@ -7,6 +7,7 @@ import { parseManagement } from "../src/lib/management.ts";
 import { parseRemoteSummary, parseSnapshot } from "../src/lib/status.ts";
 import { parseHubUsers } from "../src/lib/users.ts";
 import { MAXMINDDB_UPLOAD_TIMEOUT, parseMaxMindStatus } from "../src/lib/maxminddb.ts";
+import type { MaxMindCommand } from "../src/lib/maxminddb.ts";
 import { parseTlsRenewal } from "../src/lib/tls-renewal.ts";
 import type { TlsRenewalOperation } from "../src/lib/tls-renewal.ts";
 import { isJsonContentType } from "./json-content-type.ts";
@@ -27,7 +28,8 @@ type APIPath = "/api/v1/admin/access" | "/api/v1/management" | "/api/v1/status" 
   "/api/v1/stage4/hub/kick" | "/api/v1/stage4/hub/name" | "/api/v1/stage4/hub/profile" |
   "/api/v1/stage4/hub/share-limits" | "/api/v1/stage4/hub/user-limits" |
   "/api/v1/stage4/hublist" | "/api/v1/stage4/hublist/status" | "/api/v1/stage4/hublist/entry" | "/api/v1/stage4/hublist/limit" |
-  "/api/v1/stage4/tls/renewal" | "/api/v1/stage4/hub/maxminddb" | `/api/v1/stage4/hub/${HubRead}`;
+  "/api/v1/stage4/tls/renewal" | "/api/v1/stage4/hub/maxminddb" | "/api/v1/stage4/hub/maxminddb/automatic" |
+  `/api/v1/stage4/hub/${HubRead}`;
 
 export class PublicUpstreamError extends Error {
   constructor(readonly status: number, readonly code?: unknown) { super("upstream_denied"); }
@@ -218,9 +220,12 @@ export function publicBackend(config: PublicBackendCredentials) {
       return parseTlsRenewal(await call("/api/v1/stage4/tls/renewal", "POST",
         new URLSearchParams({ operation, session_digest: sessionDigest }).toString()));
     },
-    async maxminddb(sessionDigest: string, upload?: IncomingMessage) {
+    async maxminddb(sessionDigest: string, input?: IncomingMessage | MaxMindCommand) {
+      if (input && "action" in input)
+        return parseMaxMindStatus(await call("/api/v1/stage4/hub/maxminddb/automatic", "POST",
+          new URLSearchParams(input).toString(), undefined, sessionDigest));
       return parseMaxMindStatus(await call("/api/v1/stage4/hub/maxminddb",
-        upload ? "POST" : "GET", upload, undefined, sessionDigest));
+        input ? "POST" : "GET", input, undefined, sessionDigest));
     },
     async hubRead(endpoint: HubRead) {
       const data = await call(`/api/v1/stage4/hub/${endpoint}`, "GET");

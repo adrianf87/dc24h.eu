@@ -12,7 +12,7 @@ import { readAdminInput } from "./public-admin.ts";
 import { createPublicEmailCodeGate, PUBLIC_WEBADMIN_ORIGIN } from "./public-email-code.ts";
 import type { RemoteRateLimitStore } from "./remote-rate-limit-store.ts";
 import type { RemoteEvent } from "./remote-gateway.ts";
-import { MAXMINDDB_LENGTH_BYTES, MAXMINDDB_UPLOAD_BYTES } from "../src/lib/maxminddb.ts";
+import { MAXMINDDB_LENGTH_BYTES, MAXMINDDB_UPLOAD_BYTES, readMaxMindCommand } from "../src/lib/maxminddb.ts";
 import type { TlsRenewalOperation } from "../src/lib/tls-renewal.ts";
 
 const prefix = "/stage4/v1/";
@@ -294,7 +294,7 @@ const registrationRoutes = new Map([...routes,
   ["register/send", "POST"], ["register/verify", "POST"], ["password/change", "POST"],
   ["password/reset/send", "POST"], ["password/reset/confirm", "POST"],
   ["identity-summary", "GET"], ["admin", "POST"], ["tls/renewal", "GET"], ["tls/renewal/check", "POST"],
-  ["maxminddb", "GET"]]);
+  ["maxminddb", "GET"], ["maxminddb/automatic", "POST"]]);
 const hubReads = new Map<string, HubRead>([
   ["hub/health", "health"], ["hub/ready", "ready"],
   ["hub/status", "status"], ["hub/users", "users"],
@@ -498,13 +498,17 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
       const token = readSiteCookie(req, sessionCookie);
       const active = validToken(token) && await db.session(token);
       if (!active) return sessionExpired(res);
-      if (endpoint === "maxminddb") {
-        const upload = method === "POST";
+      if (endpoint === "maxminddb" || endpoint === "maxminddb/automatic") {
+        const writes = method === "POST";
+        const upload = writes && endpoint === "maxminddb";
         const role = active.identity.role;
-        if (role !== "owner" && (upload || role !== "administrator"))
+        if (role !== "owner" && (writes || role !== "administrator"))
           return reply(res, 403, { error: "forbidden" });
+        if (writes && !db.isCsrf("session", token, supplied)) return reply(res, 403, { error: "csrf_required" });
+        const command = endpoint === "maxminddb/automatic" ? readMaxMindCommand(await body(req).catch(() => null)) : null;
+        if (endpoint === "maxminddb/automatic" && !command)
+          return reply(res, 400, { error: "invalid_maxminddb_settings" });
         if (upload) {
-          if (!db.isCsrf("session", token, supplied)) return reply(res, 403, { error: "csrf_required" });
           const length = req.headers["content-length"];
           if (req.headers["transfer-encoding"] !== undefined || req.headers["content-encoding"] !== undefined ||
               req.headers["content-type"] !== "application/octet-stream" || typeof length !== "string" ||
@@ -512,26 +516,28 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
             return reply(res, 400, { error: "invalid_archives" });
           if (Number(length) > MAXMINDDB_UPLOAD_BYTES) return reply(res, 413, { error: "upload_too_large" });
         }
-        const limit = upload ? 4 : 30;
+        const limit = upload ? 4 : writes ? 8 : 30;
         if (!await limited(endpoint + ":" + method, ip, limit * 4, limit,
           [[endpoint + ":" + method + ":actor:" + active.identity.id, limit, minutes]])) return rateLimited();
         if (upload && maxmindUpload) return reply(res, 409, { error: "maxminddb_busy" });
         if (upload) maxmindUpload = true;
         try {
-          const data = await backend.maxminddb(stage4SessionDigest(token), upload ? req : undefined);
+          const data = await backend.maxminddb(stage4SessionDigest(token), command ?? (upload ? req : undefined));
           return await renew(res, active, { schema: 1, data });
         } catch (error) {
           if (error instanceof PublicUpstreamError) {
             if (error.status === 401) return sessionExpired(res);
             if (error.status === 403) return reply(res, 403, { error: "forbidden" });
-            if (error.status === 409) return reply(res, 409, { error: "maxminddb_busy" });
+            if (error.status === 409)
+              return reply(res, 409, { error: error.code === "maxminddb_not_configured" ? error.code : "maxminddb_busy" });
             if (error.status === 413) return reply(res, 413, { error: "upload_too_large" });
             if (error.status === 400 &&
-                ["invalid_archives", "invalid_asn_archive", "invalid_city_archive", "invalid_country_archive"].includes(String(error.code)))
+                ["invalid_archives", "invalid_asn_archive", "invalid_city_archive", "invalid_country_archive",
+                  "invalid_maxminddb_settings"].includes(String(error.code)))
               return reply(res, 400, { error: error.code });
             if (error.code === "maxminddb_unavailable") return reply(res, 503, { error: error.code });
           }
-          return reply(res, 503, { error: upload ? "outcome_unknown" : "maxminddb_unavailable" });
+          return reply(res, 503, { error: writes ? "outcome_unknown" : "maxminddb_unavailable" });
         } finally {
           if (upload) maxmindUpload = false;
         }

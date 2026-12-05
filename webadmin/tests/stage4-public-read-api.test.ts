@@ -21,7 +21,7 @@ const csrf = "b".repeat(64);
 const user = { token: sessionToken, issued: Date.now(),
   identity: { id: "7", role: "owner", status: "active", revision: "1" } };
 
-test("Stage IV streams MaxMindDB uploads to the Unix bridge for the active Owner", async () => {
+test("Stage IV protects MaxMindDB uploads and automatic-update settings with the active Owner session", async () => {
   const directory = await mkdtemp(join(tmpdir(), "dc24h-maxminddb-"));
   const socket = join(directory, "bridge.sock");
   const actor = { ...user, identity: { ...user.identity } };
@@ -33,11 +33,17 @@ test("Stage IV streams MaxMindDB uploads to the Unix bridge for the active Owner
   } as unknown as Stage4Store;
   const calls: { path?: string; digest: unknown; body: Buffer }[] = [];
   const databases = MAXMINDDB_EDITIONS.map(edition => ({ edition, build_epoch: 1796342400, size: 8192 }));
+  const command = { action: "save", account_id: "42", license_key: "Fixture_Only_mmk" };
+  const automatic = { state: "queued", last_checked_at: null, next_check_at: 1796342401, result: null };
   const bridge = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk as Buffer);
     calls.push({ path: req.url, digest: req.headers["x-dc24h-stage4-session-digest"], body: Buffer.concat(chunks) });
     res.writeHead(200, { "Content-Type": "application/json" });
+    if (req.url?.endsWith("/automatic")) {
+      res.end(JSON.stringify({ databases, automatic: { ...automatic, license_key: command.license_key } }));
+      return;
+    }
     res.end(JSON.stringify({ databases: req.method === "POST" ? databases : [] }));
   });
   const server = createServer(databasePublicGateway({
@@ -49,10 +55,10 @@ test("Stage IV streams MaxMindDB uploads to the Unix bridge for the active Owner
     const address = server.address();
     assert(address && typeof address !== "string");
     const payload = Buffer.alloc(65536, 0x5a);
-    const query = (headers: Record<string, string>, body?: Buffer) => new Promise<{
+    const query = (headers: Record<string, string>, body?: Buffer, endpoint = "maxminddb") => new Promise<{
       status?: number; data: unknown;
     }>((resolve, reject) => {
-      const req = request({ hostname: "127.0.0.1", port: address.port, path: "/stage4/v1/maxminddb",
+      const req = request({ hostname: "127.0.0.1", port: address.port, path: "/stage4/v1/" + endpoint,
         method: body ? "POST" : "GET",
         headers: { Host: host, Origin: origin, "X-DC24H-Stage4-IP": "192.0.2.10",
           ...(body ? { "Content-Type": "application/octet-stream", "Content-Length": body.length } : {}), ...headers },
@@ -67,18 +73,26 @@ test("Stage IV streams MaxMindDB uploads to the Unix bridge for the active Owner
     });
     const cookie = { Cookie: "__Host-dc24h_stage4_session=" + sessionToken };
     const authorized = { ...cookie, "X-DC24H-Stage4-Csrf": csrf };
+    const configure = (headers: Record<string, string>, data = command) =>
+      query({ ...headers, "Content-Type": "application/json" }, Buffer.from(JSON.stringify(data)), "maxminddb/automatic");
     assert.equal((await query({})).status, 401);
     assert.equal((await query(cookie, payload)).status, 403);
     assert.equal((await query({ ...authorized, Origin: "https://foreign.example.test" }, payload)).status, 403);
     actor.identity.role = "administrator";
     assert.equal((await query(authorized, payload)).status, 403);
+    assert.equal((await configure(authorized)).status, 403);
     assert.equal(calls.length, 0);
     assert.deepEqual(await query(cookie), { status: 200, data: { schema: 1, data: { databases: [] } } });
     actor.identity.role = "owner";
+    assert.equal((await configure(cookie)).status, 403);
+    assert.equal((await configure(authorized, { ...command, license_key: "invalid key" })).status, 400);
     assert.deepEqual(await query(authorized, payload), { status: 200, data: { schema: 1, data: { databases } } });
+    assert.deepEqual(await configure(authorized), { status: 200, data: { schema: 1, data: { databases, automatic } } });
     assert.deepEqual(calls, [
       { path: "/api/v1/stage4/hub/maxminddb", digest: stage4SessionDigest(sessionToken), body: Buffer.alloc(0) },
       { path: "/api/v1/stage4/hub/maxminddb", digest: stage4SessionDigest(sessionToken), body: payload },
+      { path: "/api/v1/stage4/hub/maxminddb/automatic", digest: stage4SessionDigest(sessionToken),
+        body: Buffer.from(new URLSearchParams(command).toString()) },
     ]);
   } finally {
     await Promise.all([new Promise<void>(resolve => server.close(() => resolve())),
