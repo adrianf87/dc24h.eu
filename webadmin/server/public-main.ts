@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { MAXMINDDB_UPLOAD_TIMEOUT } from "../src/lib/maxminddb.ts";
 import { publicBridgeCredentials } from "./public-bridge-credentials.ts";
 import { publicBackend } from "./public-backend.ts";
 import { databasePublicGateway } from "./public-gateway.ts";
@@ -57,7 +58,7 @@ async function main() {
   }));
   const cleanup = setInterval(() => { void db.clean().catch(() => {}); }, 60_000);
   cleanup.unref();
-  app.requestTimeout = 10_000;
+  app.requestTimeout = MAXMINDDB_UPLOAD_TIMEOUT;
   app.headersTimeout = 10_000;
   app.maxRequestsPerSocket = 50;
   app.once("error", () => {

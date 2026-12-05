@@ -12,6 +12,7 @@ import { readAdminInput } from "./public-admin.ts";
 import { createPublicEmailCodeGate, PUBLIC_WEBADMIN_ORIGIN } from "./public-email-code.ts";
 import type { RemoteRateLimitStore } from "./remote-rate-limit-store.ts";
 import type { RemoteEvent } from "./remote-gateway.ts";
+import { MAXMINDDB_LENGTH_BYTES, MAXMINDDB_UPLOAD_BYTES } from "../src/lib/maxminddb.ts";
 import type { TlsRenewalOperation } from "../src/lib/tls-renewal.ts";
 
 const prefix = "/stage4/v1/";
@@ -66,6 +67,8 @@ async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
       Number(length) > 2048 || req.headers["content-type"] !== "application/json") throw Error("bad_body");
   const chunks: Buffer[] = [];
   let bytes = 0;
+  const deadline = setTimeout(() => req.destroy(), 10_000);
+  deadline.unref();
   try {
     for await (const part of req) {
       const data = part as Buffer;
@@ -79,7 +82,10 @@ async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw Error("bad_body");
       return parsed as Record<string, unknown>;
     } finally { full.fill(0); }
-  } finally { for (const part of chunks) part.fill(0); }
+  } finally {
+    clearTimeout(deadline);
+    for (const part of chunks) part.fill(0);
+  }
 }
 
 export function publicGateway(deps: PublicGatewayDependencies) {
@@ -287,7 +293,8 @@ export function publicGateway(deps: PublicGatewayDependencies) {
 const registrationRoutes = new Map([...routes,
   ["register/send", "POST"], ["register/verify", "POST"], ["password/change", "POST"],
   ["password/reset/send", "POST"], ["password/reset/confirm", "POST"],
-  ["identity-summary", "GET"], ["admin", "POST"], ["tls/renewal", "GET"], ["tls/renewal/check", "POST"]]);
+  ["identity-summary", "GET"], ["admin", "POST"], ["tls/renewal", "GET"], ["tls/renewal/check", "POST"],
+  ["maxminddb", "GET"]]);
 const hubReads = new Map<string, HubRead>([
   ["hub/health", "health"], ["hub/ready", "ready"],
   ["hub/status", "status"], ["hub/users", "users"],
@@ -305,7 +312,7 @@ const strongPassword = (value: unknown): value is string =>
 type DatabaseGateway = {
   db: Stage4Store;
   backend: Pick<PublicBackend, "prove" | "prepare" | "change" | "resetPassword" | "health" |
-    "identitySummary" | "hubRead" | "adminOperation" | "tlsRenewal">;
+    "identitySummary" | "hubRead" | "adminOperation" | "tlsRenewal" | "maxminddb">;
   sendCode(email: string, code: string): Promise<boolean>;
   sendResetLink(email: string, link: string): Promise<boolean>;
   now?: () => number;
@@ -326,6 +333,7 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
     return initials.delete(token);
   };
   let registrationSends = 0;
+  let maxmindUpload = false;
   const reply = (res: ServerResponse, status: number, data: object, cookies: string[] = []) => {
     if (res.writableEnded || res.destroyed) return;
     res.writeHead(status, {
@@ -346,7 +354,7 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
           !["same-origin", "none"].includes(String(req.headers["sec-fetch-site"]))) ||
         Object.keys(req.headers).some(name => name.startsWith("x-forwarded-") ||
           ["forwarded", "x-real-ip", "authorization", "x-dc24h-admin-grant",
-           "x-dc24h-session", "x-dc24h-csrf"].includes(name))) return null;
+           "x-dc24h-session", "x-dc24h-csrf", "x-dc24h-stage4-session-digest"].includes(name))) return null;
     const ip = req.headers["x-dc24h-stage4-ip"];
     return typeof ip === "string" && isIP(ip) ? ip : null;
   };
@@ -384,7 +392,8 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
 
   return async (req: IncomingMessage, res: ServerResponse) => {
     const endpoint = req.url?.startsWith(prefix) ? req.url.slice(prefix.length) : "";
-    const method = endpoint === "tls/renewal" && req.method === "POST" ? "POST" : registrationRoutes.get(endpoint);
+    const method = req.method === "POST" && (endpoint === "tls/renewal" || endpoint === "maxminddb") ?
+      "POST" : registrationRoutes.get(endpoint);
     if (!method || req.method !== method) return reply(res, 404, { error: "not_found" });
     const ip = client(req, method);
     if (!ip) return reply(res, 403, { error: "forbidden" });
@@ -489,6 +498,44 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
       const token = readSiteCookie(req, sessionCookie);
       const active = validToken(token) && await db.session(token);
       if (!active) return sessionExpired(res);
+      if (endpoint === "maxminddb") {
+        const upload = method === "POST";
+        const role = active.identity.role;
+        if (role !== "owner" && (upload || role !== "administrator"))
+          return reply(res, 403, { error: "forbidden" });
+        if (upload) {
+          if (!db.isCsrf("session", token, supplied)) return reply(res, 403, { error: "csrf_required" });
+          const length = req.headers["content-length"];
+          if (req.headers["transfer-encoding"] !== undefined || req.headers["content-encoding"] !== undefined ||
+              req.headers["content-type"] !== "application/octet-stream" || typeof length !== "string" ||
+              !/^[1-9]\d{0,8}$/.test(length) || Number(length) <= MAXMINDDB_LENGTH_BYTES)
+            return reply(res, 400, { error: "invalid_archives" });
+          if (Number(length) > MAXMINDDB_UPLOAD_BYTES) return reply(res, 413, { error: "upload_too_large" });
+        }
+        const limit = upload ? 4 : 30;
+        if (!await limited(endpoint + ":" + method, ip, limit * 4, limit,
+          [[endpoint + ":" + method + ":actor:" + active.identity.id, limit, minutes]])) return rateLimited();
+        if (upload && maxmindUpload) return reply(res, 409, { error: "maxminddb_busy" });
+        if (upload) maxmindUpload = true;
+        try {
+          const data = await backend.maxminddb(stage4SessionDigest(token), upload ? req : undefined);
+          return await renew(res, active, { schema: 1, data });
+        } catch (error) {
+          if (error instanceof PublicUpstreamError) {
+            if (error.status === 401) return sessionExpired(res);
+            if (error.status === 403) return reply(res, 403, { error: "forbidden" });
+            if (error.status === 409) return reply(res, 409, { error: "maxminddb_busy" });
+            if (error.status === 413) return reply(res, 413, { error: "upload_too_large" });
+            if (error.status === 400 &&
+                ["invalid_archives", "invalid_asn_archive", "invalid_city_archive", "invalid_country_archive"].includes(String(error.code)))
+              return reply(res, 400, { error: error.code });
+            if (error.code === "maxminddb_unavailable") return reply(res, 503, { error: error.code });
+          }
+          return reply(res, 503, { error: upload ? "outcome_unknown" : "maxminddb_unavailable" });
+        } finally {
+          if (upload) maxmindUpload = false;
+        }
+      }
       if (endpoint === "tls/renewal" || endpoint === "tls/renewal/check") {
         const mutation = endpoint === "tls/renewal" && method === "POST";
         if (!["owner", "administrator"].includes(active.identity.role) || (mutation && active.identity.role !== "owner"))

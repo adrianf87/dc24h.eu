@@ -2,15 +2,20 @@
 
 import http.client
 from http.server import BaseHTTPRequestHandler
+import io
+import json
 import os
 from pathlib import Path
 import socket
 import socketserver
+import tarfile
 import tempfile
 import threading
 import unittest
 from unittest.mock import patch
+from urllib.parse import parse_qs
 
+from scripts import stage4_webadmin_bridge as bridge
 from scripts.stage4_webadmin_bridge import (BridgeServer, HubConnection,
                                             checked_hub_credentials)
 
@@ -30,12 +35,24 @@ class Upstream(BaseHTTPRequestHandler):
     def respond(self):
         # Consume the forwarded POST body before closing the upstream socket.
         # Otherwise Linux may RST a response that the bridge is still reading.
+        body = b""
         if self.command == "POST":
             length = int(self.headers.get("Content-Length", "0"))
-            self.rfile.read(length)
+            body = self.rfile.read(length)
         Upstream.seen.append((self.command, self.path, dict(self.headers)))
+        status = 200
         content = b'{"schema":2,"safe":true}'
-        self.send_response(200)
+        if self.path == "/api/v1/stage4/admin" and body.startswith(b"operation=maxminddb."):
+            fields = parse_qs(body.decode("ascii"))
+            operation = fields["operation"][0]
+            digest = fields["session_digest"][0]
+            if digest == "c" * 64:
+                status, content = 401, b'{"error":"unauthorized"}'
+            elif operation == "maxminddb.install" and digest != "a" * 64:
+                status, content = 403, b'{"error":"forbidden"}'
+            else:
+                content = b'{"authorized":true}'
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(content)))
         self.end_headers()
@@ -152,9 +169,59 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.call("GET", "/api/v1/status", {"Content-Length": "2"})[0], 400)
         self.assertEqual(Upstream.seen, [])
 
-    def test_live_hub_routes_use_separate_socket(self):
-        from scripts import stage4_webadmin_bridge as bridge
+    def test_maxmind_installs_all_three_or_preserves_the_previous_set(self):
+        editions = ["GeoLite2-ASN", "GeoLite2-City", "GeoLite2-Country"]
+        owner = {"X-DC24H-Stage4-Session-Digest": "a" * 64}
+        staff = {"X-DC24H-Stage4-Session-Digest": "b" * 64}
+        upload = {"Content-Type": "application/octet-stream"}
 
+        def pack(epoch, *, wrong_city=False):
+            archives = []
+            for edition in editions:
+                inner = "GeoLite2-Country" if wrong_city and edition == "GeoLite2-City" else edition
+                contents = str(epoch).encode("ascii")
+                stream = io.BytesIO()
+                with tarfile.open(fileobj=stream, mode="w:gz") as archive:
+                    member = tarfile.TarInfo(f"{edition}_20261204/{inner}.mmdb")
+                    member.size = len(contents)
+                    archive.addfile(member, io.BytesIO(contents))
+                archives.append(stream.getvalue())
+            return bridge.MAXMIND_LENGTHS.pack(*map(len, archives)) + b"".join(archives)
+
+        def details(path, edition, _limit):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            contents = path.read_text(encoding="ascii")
+            return {"edition": edition, "build_epoch": int(contents), "size": len(contents)}
+
+        def status(headers):
+            code, reply = self.call("GET", bridge.MAXMIND_ROUTE, headers)
+            return code, json.loads(reply)
+
+        def install(epoch, *, wrong_city=False, who=owner):
+            code, reply = self.call("POST", bridge.MAXMIND_ROUTE, {**who, **upload},
+                                    pack(epoch, wrong_city=wrong_city))
+            return code, json.loads(reply)
+
+        with patch.object(bridge, "LIVE_TOKEN", self.token_file), patch.object(bridge, "maxmind_database_details", details):
+            self.assertEqual(status(staff), (200, {"databases": []}))
+            self.assertEqual(status({"X-DC24H-Stage4-Session-Digest": "c" * 64})[0], 401)
+            self.assertEqual(install(1796342400, who=staff)[0], 403)
+            code, installed = install(1796342400)
+            self.assertEqual(code, 200)
+            self.assertEqual([db["edition"] for db in installed["databases"]], editions)
+            self.assertEqual([db["build_epoch"] for db in installed["databases"]], [1796342400] * 3)
+            root = self.private / "maxminddb"
+            previous = (root / "current").readlink()
+            self.assertEqual(install(1796428800, wrong_city=True), (400, {"error": "invalid_city_archive"}))
+            self.assertEqual((root / "current").readlink(), previous)
+            self.assertEqual(status(staff), (200, installed))
+            code, updated = install(1796428800)
+            self.assertEqual(code, 200)
+            self.assertEqual([db["build_epoch"] for db in updated["databases"]], [1796428800] * 3)
+            self.assertFalse((root / previous).exists())
+            self.assertEqual(status(staff), (200, updated))
+
+    def test_live_hub_routes_use_separate_socket(self):
         live = self.root / "live"
         live.mkdir(mode=0o700)
         live_socket = live / "hub.sock"

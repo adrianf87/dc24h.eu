@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import {
-  Activity, ArrowLeft, ArrowRight, ArrowRightLeft, Ban, ClipboardList, Gavel, Globe2,
+  Activity, ArrowLeft, ArrowRight, ArrowRightLeft, Ban, ClipboardList, Database, Gavel, Globe2,
   LayoutDashboard, LockKeyhole, MessageSquare, RefreshCw, Search, Server, Settings2, ShieldCheck,
   UserRound, UsersRound,
 } from "lucide-react";
@@ -27,6 +27,10 @@ import {
   HUBLIST_FIELDS, HUBLIST_INTERVAL_MAX, MAX_HUBLIST_ENTRY_COUNT, isHublistEntryAddress, isHublistPort, isHublistTargets,
 } from "../lib/hublist.ts";
 import type { HublistField, HublistSettings } from "../lib/hublist.ts";
+import {
+  MAXMINDDB_EDITIONS, MAXMINDDB_LENGTH_BYTES, MAXMINDDB_UPLOAD_BYTES, MAXMINDDB_UPLOAD_TIMEOUT, parseMaxMindStatus,
+} from "../lib/maxminddb.ts";
+import type { MaxMindStatus } from "../lib/maxminddb.ts";
 import { pl } from "../languages/pl/index.ts";
 import { us } from "../languages/us/index.ts";
 import type { HubSnapshot } from "../lib/status.ts";
@@ -48,11 +52,13 @@ class ApiError extends Error {
 }
 
 async function api<T>(endpoint: string, signal: AbortSignal, csrf?: string, input?: object): Promise<T> {
+  const upload = input instanceof Blob;
+  const timeout = upload ? MAXMINDDB_UPLOAD_TIMEOUT + 10_000 : (endpoint.startsWith("tls/") ? 26_000 : 18_000);
   const reply = await fetch("/stage4/v1/" + endpoint, {
     method: input ? "POST" : "GET", credentials: "same-origin", cache: "no-store", redirect: "error",
-    signal: AbortSignal.any([signal, AbortSignal.timeout(endpoint.startsWith("tls/") ? 26_000 : 18_000)]),
-    ...(input ? { headers: { "Content-Type": "application/json", "X-DC24H-Stage4-Csrf": csrf ?? "" },
-      body: JSON.stringify(input) } : {}),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
+    ...(input ? { headers: { "Content-Type": upload ? "application/octet-stream" : "application/json",
+      "X-DC24H-Stage4-Csrf": csrf ?? "" }, body: upload ? input : JSON.stringify(input) } : {}),
   });
   if (reply.status === 401 && !signal.aborted) document.dispatchEvent(new Event("stage4:expired"));
   if (!reply.headers.get("content-type")?.startsWith("application/json")) throw new ApiError(reply.status, !!input);
@@ -76,6 +82,20 @@ const labels = {
 };
 function errorMessage(error: unknown, writes: boolean) {
   if (error instanceof ApiError) {
+    if (error.code === "maxminddb_unavailable")
+      return local("MaxMindDB storage is unavailable.", "Magazyn MaxMindDB jest niedostępny.");
+    if (error.code === "maxminddb_busy")
+      return local("A GeoLite2 installation is already in progress.", "Instalacja baz GeoLite2 już trwa.");
+    if (error.code === "invalid_archives")
+      return local("Select all three GeoLite2 .tar.gz archives.", "Wybierz wszystkie trzy archiwa GeoLite2 .tar.gz.");
+    const invalidArchive = /^invalid_(asn|city|country)_archive$/.exec(error.code)?.[1];
+    if (invalidArchive) {
+      const suffix = invalidArchive === "asn" ? "ASN" : invalidArchive[0]!.toUpperCase() + invalidArchive.slice(1);
+      return local(`Select a valid GeoLite2-${suffix} .tar.gz archive.`,
+        `Wybierz poprawne archiwum GeoLite2-${suffix} .tar.gz.`);
+    }
+    if (error.status === 413)
+      return local("The three archives must fit within 128 MiB.", "Trzy archiwa muszą się zmieścić w limicie 128 MiB.");
     if (error.code === "tls_unavailable")
       return local("The host TLS renewal service is unavailable.", "Usługa odnawiania certyfikatów na serwerze jest niedostępna.");
     if (error.code === "certificates_unavailable")
@@ -97,7 +117,7 @@ function errorMessage(error: unknown, writes: boolean) {
   return writes ? labels.unknown : labels.down;
 }
 
-function useOperation() {
+function useOperation(successMessage = labels.saved) {
   const current = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -110,7 +130,7 @@ function useOperation() {
     setMessage("");
     try {
       const result = await task(request.signal);
-      if (!request.signal.aborted) { apply(result); if (writes) setMessage(labels.saved); }
+      if (!request.signal.aborted) { apply(result); if (writes) setMessage(successMessage); }
     } catch (error) {
       if (!request.signal.aborted) setMessage(errorMessage(error, writes));
     } finally {
@@ -121,8 +141,9 @@ function useOperation() {
   return { run, busy, message };
 }
 
-function Notice({ busy, message }: { busy: boolean; message: string }) {
-  return <p className="operation-notice" role="status">{busy ? labels.loading : message}</p>;
+function Notice({ busy, message, busyMessage = labels.loading }:
+  { busy: boolean; message: string; busyMessage?: string }) {
+  return <p className="operation-notice" role="status">{busy ? busyMessage : message}</p>;
 }
 
 function Confirm() {
@@ -1221,6 +1242,72 @@ function TlsPanel({ csrf, owner }: { csrf: string; owner: boolean }) {
   </section>;
 }
 
+function MaxMindPanel({ csrf, owner }: { csrf: string; owner: boolean }) {
+  const work = useOperation(local("The GeoLite2 databases are installed.", "Zainstalowano komplet baz GeoLite2."));
+  const [status, setStatus] = useState<MaxMindStatus | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const read = () => work.run(async signal => parseMaxMindStatus(await api("maxminddb", signal)), setStatus);
+  useEffect(() => { void read(); }, []);
+
+  function install(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const input = new FormData(form);
+    const files = MAXMINDDB_EDITIONS.map(edition => input.get(edition));
+    void work.run(async signal => {
+      if (!files.every((file): file is File => file instanceof File && file.size > 0 && /\.tar\.gz$/i.test(file.name)))
+        throw new ApiError(400, false, "invalid_archives");
+      if (files.reduce((bytes, file) => bytes + file.size, MAXMINDDB_LENGTH_BYTES) > MAXMINDDB_UPLOAD_BYTES)
+        throw new ApiError(413, false);
+      // Three big-endian size fields precede the ASN, City and Country archives.
+      const lengths = new DataView(new ArrayBuffer(MAXMINDDB_LENGTH_BYTES));
+      files.forEach((file, index) => lengths.setUint32(index * Uint32Array.BYTES_PER_ELEMENT, file.size));
+      setUploading(true);
+      try {
+        return parseMaxMindStatus(await api("maxminddb", signal, csrf, new Blob([lengths.buffer, ...files])));
+      } finally {
+        if (!signal.aborted) setUploading(false);
+      }
+    }, installed => { setStatus(installed); form.reset(); }, true);
+  }
+
+  const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" });
+  return <div className="operation-split">
+    <section className="surface operation-card" aria-labelledby="maxminddb-status">
+      <div className="section-title">
+        <h2 id="maxminddb-status">{local("Installed databases", "Zainstalowane bazy")}</h2>
+        <button type="button" disabled={work.busy} onClick={() => void read()}>{labels.refresh}</button>
+      </div>
+      {status?.databases.length === 0 && <p className="empty-panel">
+        {local("The hub has no GeoLite2 databases installed.", "Hub nie ma zainstalowanych baz GeoLite2.")}
+      </p>}
+      {!!status?.databases.length && <div className="api-table"><table aria-labelledby="maxminddb-status">
+        <thead><tr><th scope="col">{local("Edition", "Edycja")}</th>
+          <th scope="col">{local("Build date (UTC)", "Data kompilacji (UTC)")}</th>
+          <th scope="col">{local("Size (bytes)", "Rozmiar (bajty)")}</th></tr></thead>
+        <tbody>{status.databases.map(database => <tr key={database.edition}>
+          <td>{database.edition}</td>
+          <td>{date.format(new Date(database.build_epoch * 1000))}</td>
+          <td className="numeric">{number(database.size)}</td>
+        </tr>)}</tbody>
+      </table></div>}
+      <Notice {...work} busyMessage={uploading ?
+        local("Uploading and checking the archives…", "Przesyłanie i sprawdzanie archiwów…") : labels.loading}/>
+    </section>
+    {owner && <section className="surface operation-card" aria-labelledby="maxminddb-install">
+      <h2 id="maxminddb-install">{local("Install databases on the hub", "Instalacja baz na hubie")}</h2>
+      <p className="api-note">{local("Select the three binary .tar.gz archives from MaxMind, up to 128 MiB in total.",
+        "Wybierz trzy binarne archiwa .tar.gz z MaxMind. Łączny limit to 128 MiB.")}</p>
+      <form onSubmit={install}><fieldset disabled={work.busy}>
+        {MAXMINDDB_EDITIONS.map(edition => <label key={edition}>{edition}
+          <input type="file" name={edition} accept=".tar.gz,.gz,application/gzip" required/>
+        </label>)}
+        <button className="button-primary" type="submit">{local("Install databases", "Zainstaluj bazy")}</button>
+      </fieldset></form>
+    </section>}
+  </div>;
+}
+
 const views = {
   overview: { title: t.overview, icon: LayoutDashboard },
   hub: { title: local("Live hub", "Hub na żywo"), icon: Activity },
@@ -1238,6 +1325,7 @@ const views = {
   configuration: { title: local("Startup configuration", "Konfiguracja startowa"),
     label: local("Startup settings", "Parametry startowe"), icon: Settings2 },
   hublist: { title: local("Hub directory registration", "Rejestracja w katalogach"), label: local("Hub directories", "Katalogi hubów"), icon: Globe2 },
+  maxminddb: { title: "MaxMindDB", icon: Database },
   certificates: { title: local("Certificate sources", "Źródła certyfikatów"), icon: LockKeyhole },
   renewal: { title: local("TLS renewal", "Odnawianie TLS"), icon: RefreshCw },
 };
@@ -1246,7 +1334,7 @@ const navigation: { label: string; items: View[] }[] = [
   { label: t.monitoring, items: ["overview", "hub", "users", "chat", "search", "transfers"] },
   { label: t.navAccess, items: ["accounts", "permissions"] },
   { label: t.navModeration, items: ["moderation", "bans", "audit"] },
-  { label: t.navSettings, items: ["profile", "configuration", "hublist", "certificates", "renewal"] },
+  { label: t.navSettings, items: ["profile", "configuration", "hublist", "maxminddb", "certificates", "renewal"] },
 ];
 const viewLabel = (view: typeof views[View]) => "label" in view ? view.label : view.title;
 const currentView = (): View => {
@@ -1315,6 +1403,7 @@ export function Operations({ csrf, role, overview }: { csrf: string; role: "owne
         {section === "permissions" && <PermissionsPanel csrf={csrf}/>}
         {section === "profile" && <HubProfilePanel csrf={csrf}/>}
         {section === "hublist" && <HublistPanel csrf={csrf} owner={owner}/>}
+        {section === "maxminddb" && <MaxMindPanel csrf={csrf} owner={owner}/>}
         {section === "certificates" && <CertificateSettings csrf={csrf} owner={owner}/>}
         {section === "renewal" && <TlsPanel csrf={csrf} owner={owner}/>}
       </div>
