@@ -146,6 +146,10 @@ void AdcCredentialService::enroll(AccountId account,std::string_view account_pas
     (void)enroll_credential(account, account_password, adc_password, time,
         allow_same_password ? Enrollment::owner_password : Enrollment::separate_password, session_cid);
 }
+StoredAccount AdcCredentialService::enroll_pinger(AccountId account, std::string_view account_password,
+    std::string_view adc_password, Timestamp time) {
+    return enroll_credential(account, account_password, adc_password, time, Enrollment::pinger_password, false);
+}
 StoredAccount AdcCredentialService::enroll_shared_owner(AccountId account, std::string_view password,
     Timestamp time, bool session_cid) {
     return enroll_credential(account, password, password, time, Enrollment::shared_owner, session_cid);
@@ -156,8 +160,9 @@ StoredAccount AdcCredentialService::enroll_credential(AccountId account, std::st
     detail::validate_password(adc_password);
     AccountRepository repository(connection_);
     auto stored = repository.find_by_id(account);
-    const bool allow_same_password = mode != Enrollment::separate_password;
+    const bool allow_same_password = mode == Enrollment::owner_password || mode == Enrollment::shared_owner;
     if (!stored || time < stored->account.times().created_at ||
+        (mode == Enrollment::pinger_password && stored->account.role() != Role::pinger) ||
         (allow_same_password && stored->account.role() != Role::owner)) { fail(AdcCredentialErrorKind::input); }
     RegistrationService(connection_).require_credentials_schema();
     require_storage(connection_);
@@ -290,6 +295,12 @@ adc::AuthenticationPreparation AdcAuthenticationDirectory::prepare(std::string_v
     if (record.status != Status::active || !record.secret ||
         ((impl_->require_tls || record.session_cid) && transport != users::Transport::adcs)) { return adc::DeniedAuthentication{}; }
     return adc::PasswordAuthentication{record.id.value(),adc::Message{adc::MessageType::info,{},adc::Command::unknown,{},{},{},{},{}},record.role,true};
+}
+bool AdcAuthenticationDirectory::is_pinger(std::string_view nickname) const noexcept {
+    const auto nick = impl_->nicknames.find(nickname);
+    if (nick == impl_->nicknames.end()) { return false; }
+    const auto& record = impl_->records[nick->second];
+    return record.role == Role::pinger && record.status == Status::active && record.secret.has_value();
 }
 std::optional<adc::Message> AdcAuthenticationDirectory::open_challenge(std::uint64_t account,adc::PasswordChallenge& challenge) const {
     const Impl::Record* found = nullptr;

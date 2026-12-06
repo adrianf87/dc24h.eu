@@ -449,7 +449,8 @@ Stage4Actor stage4_actor(database::Connection& connection, std::string_view dige
     const auto& row = result.rows.front();
     if (!row[0] || !row[1] || !row[2]) { throw HttpError{503,"unavailable"}; }
     const auto role = parse_role(*row[2]);
-    if (!role || !account_role(*role) || (staff_only && *role != Role::owner && *role != Role::administrator)) {
+    if (!role || !account_role(*role) || *role == Role::pinger ||
+        (staff_only && *role != Role::owner && *role != Role::administrator)) {
         throw HttpError{403,"forbidden"};
     }
     return {{number(*row[0]), number(*row[1])}, *role};
@@ -1169,6 +1170,7 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
                     const auto role = accounts::parse_role(scope);
                     if (!role) { bad(); }
                     rank = security::role_rank(*role);
+                    if (!rank) { bad(); }
                 }
             }
             const users::UserCapacityKey capacity_key{rank};
@@ -1400,7 +1402,8 @@ AccountHandler stage4_account_handler(database::Options options) {
                 connection.scalar("SELECT COUNT(*) FROM dc24h_emails WHERE account_id=? "
                     "AND initial_owner=1 AND verified_at IS NULL",
                     {std::to_string(account->account.id().value())}) == "1";
-            if (!account || (account->account.status() != Status::active && !pending_owner)) {
+            if (!account || account->account.role() == Role::pinger ||
+                (account->account.status() != Status::active && !pending_owner)) {
                 const auto bytes = std::string_view(reinterpret_cast<const char*>(dummy->bytes.data()), dummy->bytes.size());
                 (void)accounts::detail::verify_password(proof, bytes);
                 return response(403, "{\"error\":\"proof_refused\"}");

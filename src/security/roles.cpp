@@ -30,6 +30,10 @@ std::optional<Permission> parse_permission(std::string_view key) noexcept {
 std::optional<unsigned> role_rank(accounts::Role role) noexcept {
     for(unsigned i=0;i<accounts::role_catalog.size();++i){if(accounts::role_catalog[i]==role)return i;}return std::nullopt;
 }
+bool outranks(accounts::Role actor, accounts::Role target) noexcept {
+    const auto left = role_rank(actor), right = role_rank(target);
+    return left && (target == accounts::Role::pinger || (right && *left > *right));
+}
 bool permission_implemented(Permission p) noexcept {
     // The local validated configuration editor and fixed Owner-only service
     // operations are implemented. Runtime availability and limits still apply.
@@ -82,11 +86,9 @@ bool can_revoke(accounts::Role actor,accounts::Role target,RolePolicy policy) no
     return moderate(ModerationOperation::kick,ModerationActor{actor},view,policy).refusal==ModerationRefusal::none;
 }
 bool can_manage(accounts::Role actor,accounts::Role target) noexcept {
-    const auto a=role_rank(actor),t=role_rank(target);
-    return accounts::account_role(target)&&a&&t&&*a>*t&&allows(actor,Permission::manage_accounts);
+    return accounts::account_role(target)&&outranks(actor,target)&&allows(actor,Permission::manage_accounts);
 }
 bool can_assign(accounts::Role actor,accounts::Role target,accounts::Role proposed) noexcept {
-    const auto a=role_rank(actor),p=role_rank(proposed);
-    return can_manage(actor,target)&&accounts::account_role(proposed)&&a&&p&&*a>*p&&allows(actor,Permission::manage_roles);
+    return can_manage(actor,target)&&accounts::account_role(proposed)&&outranks(actor,proposed)&&allows(actor,Permission::manage_roles);
 }
 }

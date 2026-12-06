@@ -30,8 +30,11 @@ MIGRATION_ROW = re.compile(
 )
 
 
+SUPPORTED_SCHEMA_VERSIONS = (11, 12, 13)
+
+
 def expected_migration_identities(version_limit=11):
-    """Rebuild CMake's embedded v11/v12 name/checksum identities from trusted SQL.
+    """Rebuild the supported embedded migration identities from trusted SQL.
 
     This is an offline *source-consistency* check, not verification that a
     restored MariaDB instance contains the required schema or constraints.
@@ -39,7 +42,8 @@ def expected_migration_identities(version_limit=11):
     root = Path(__file__).resolve().parents[1] / "database" / "migrations"
     catalog = json.loads((root / "manifest.json").read_text(encoding="utf8"))
     if not isinstance(catalog, dict) or set(catalog) != {"migrations"} or (
-            not isinstance(catalog["migrations"], list) or len(catalog["migrations"]) != 12 or version_limit not in (11, 12)):
+            not isinstance(catalog["migrations"], list) or len(catalog["migrations"]) != SUPPORTED_SCHEMA_VERSIONS[-1] or
+            version_limit not in SUPPORTED_SCHEMA_VERSIONS):
         raise ValueError("Invalid trusted migration catalog")
     expected = {}
     for version, item in enumerate(catalog["migrations"], start=1):
@@ -115,13 +119,13 @@ def _redacted_row_shape(values):
 
 
 def sql_migration_row_count(dump):
-    """Fail closed unless a standard offline export contains an exact v11 or v12 applied prefix.
+    """Require a standard offline export with an exact supported migration prefix.
 
     No SQL is executed, printed or parsed as trusted executable statements.
     Caller already verified this owner's SQL file and matched its paired hash.
     """
     table_count, versions = 0, {}
-    identities = expected_migration_identities(12)
+    identities = expected_migration_identities(SUPPORTED_SCHEMA_VERSIONS[-1])
     path = Path(dump)
     # Pin the parent directory and the opened file across the separate SQL
     # shape pass; no ancestor/path swap may redirect a later restore decision.
@@ -188,8 +192,8 @@ def sql_migration_row_count(dump):
             raise ValueError("SQL recovery source changed during preflight")
     if table_count != 1:
         raise ValueError(f"Migration table declaration count invalid ({min(table_count, 2)})")
-    if len(versions) not in (11, 12) or set(versions) != set(range(1, len(versions) + 1)):
-        raise ValueError(f"Applied migration row count invalid ({min(len(versions), 13)})")
+    if len(versions) not in SUPPORTED_SCHEMA_VERSIONS or set(versions) != set(range(1, len(versions) + 1)):
+        raise ValueError(f"Applied migration row count invalid ({len(versions)})")
     return len(versions)
 
 

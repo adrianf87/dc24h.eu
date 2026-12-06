@@ -53,7 +53,7 @@ def run(current, historical, checkout, *, current_admin=None, historical_admin=N
         raise AssertionError("Unexpected previous package source")
     if previous.execute(historical, "--version") != previous.PREVIOUS_VERSION:
         raise AssertionError("Previous binary version mismatch")
-    if previous.execute(current, "--version") != "dc24h.eu RC.2 Build 44 (0.9.20-rc.2+build.44)":
+    if previous.execute(current, "--version") != "dc24h.eu RC.2 Build 45 (0.9.20-rc.2+build.45)":
         raise AssertionError("Current test fixture version mismatch")
     if quiet(["dpkg-query", "-W", "-f=${Status}", deb.PACKAGE], success=False).returncode == 0:
         raise AssertionError("CI-only package name is already installed; refuse interference")
@@ -113,15 +113,15 @@ def run(current, historical, checkout, *, current_admin=None, historical_admin=N
             signed = root / "authenticated-pair"; signed.mkdir(mode=0o700)
             pinned_id = authenticity.sign(pair_dir, key, signed)
             previous.execute(current, "--config", str(config), "--migrate-database")
-            if "version=12 latest=12 pending=0 dirty=no" not in previous.execute(current, "--config", str(config), "--database-status"):
-                raise AssertionError("Forward migration to schema v12 failed")
+            if "version=13 latest=13 pending=0 dirty=no" not in previous.execute(current, "--config", str(config), "--database-status"):
+                raise AssertionError("Forward migration to schema v13 failed")
             original.stop()
 
             quiet(["sudo", "dpkg", "--install", str(old_pkg)]); installed = True
             if previous.execute(installed_binary, "--version") != previous.PREVIOUS_VERSION:
                 raise AssertionError("Installed previous binary failed to execute")
             quiet(["sudo", "dpkg", "--install", str(new_pkg)])
-            if previous.execute(installed_binary, "--version") != "dc24h.eu RC.2 Build 44 (0.9.20-rc.2+build.44)":
+            if previous.execute(installed_binary, "--version") != "dc24h.eu RC.2 Build 45 (0.9.20-rc.2+build.45)":
                 raise AssertionError("Installed current binary failed to execute")
             if exact_file_sha(installed_binary) != exact_file_sha(current):
                 raise AssertionError("Installed current executable hash mismatch")

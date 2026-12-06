@@ -41,12 +41,14 @@ public:
     // The verified CID belongs to the login session, never the account directory.
     void enroll(AccountId account,std::string_view account_password,std::string_view adc_password,Timestamp created_at,
                 bool allow_same_password = false, bool session_cid = false);
+    [[nodiscard]] StoredAccount enroll_pinger(AccountId account, std::string_view account_password, std::string_view adc_password,
+        Timestamp created_at);
     // Install the initial WebAdmin Owner's password for hub login. A pending
     // bootstrap account becomes active with the credential in one transaction.
     [[nodiscard]] StoredAccount enroll_shared_owner(AccountId account, std::string_view password,
         Timestamp created_at, bool session_cid);
 private:
-    enum class Enrollment { separate_password, owner_password, shared_owner };
+    enum class Enrollment { separate_password, owner_password, shared_owner, pinger_password };
     StoredAccount enroll_credential(AccountId account, std::string_view account_password,
         std::string_view adc_password, Timestamp time, Enrollment mode, bool require_unmapped);
     database::Connection& connection_;
@@ -63,6 +65,7 @@ public:
     ~AdcAuthenticationDirectory() override;
     [[nodiscard]] adc::AuthenticationPreparation prepare(std::string_view nickname,std::string_view cid,
         users::Transport transport,adc::PasswordChallenge& challenge) const override;
+    [[nodiscard]] bool is_pinger(std::string_view nickname) const noexcept override;
     [[nodiscard]] std::optional<adc::Message> open_challenge(std::uint64_t account,adc::PasswordChallenge& challenge) const override;
     [[nodiscard]] bool allows_identity(std::string_view nickname,std::string_view cid,
         std::optional<std::uint64_t> account) const noexcept override;

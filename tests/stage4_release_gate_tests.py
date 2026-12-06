@@ -1,11 +1,11 @@
-"""Offline, non-deploying 0.9.20-rc.2+build.44 release-candidate invariants."""
+"""Offline, non-deploying 0.9.20-rc.2+build.45 release-candidate invariants."""
 
 from pathlib import Path
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.9.20-rc.2+build.44"
+VERSION = "0.9.20-rc.2+build.45"
 BRANCH = "beta-0.4.13-0.4.16-stage4"
 
 
@@ -44,7 +44,7 @@ class StageFourReleaseGate(unittest.TestCase):
             self.assertIn(required, workflow)
 
     def test_private_read_only_boundary_and_schema_unchanged(self):
-        self.assertEqual(len(list((ROOT / "database/migrations").glob("*.sql"))), 12)
+        self.assertEqual(len(list((ROOT / "database/migrations").glob("*.sql"))), 13)
         gateway = source("webadmin/server/remote-main.ts")
         self.assertIn('app.listen(port, "127.0.0.1"', gateway)
         self.assertIn("Public remote gateway is disabled", gateway)

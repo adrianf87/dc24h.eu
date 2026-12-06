@@ -57,6 +57,7 @@ std::string_view role_key(Role role) noexcept {
         case Role::operator_: return "operator";
         case Role::owner: return "owner";
         case Role::guest: return "guest";
+        case Role::pinger: return "pinger";
     }
     return {};
 }
@@ -68,6 +69,7 @@ std::string_view status_key(Status status) noexcept {
     return {};
 }
 std::optional<Role> parse_role(std::string_view key) noexcept {
+    if (key == role_key(Role::pinger)) { return Role::pinger; }
     for (const auto role : role_catalog) {
         if (role_key(role) == key) { return role; }
     }

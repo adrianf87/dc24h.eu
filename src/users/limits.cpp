@@ -122,7 +122,9 @@ std::optional<ShareSetting> share_setting(std::string_view key) noexcept {
     if (dot == std::string_view::npos) { return ShareSetting{field, {}}; }
     const auto role = accounts::parse_role(key.substr(dot + 1));
     if (!role) { return {}; }
-    return ShareSetting{field, security::role_rank(*role)};
+    const auto rank = security::role_rank(*role);
+    if (!rank) { return {}; }
+    return ShareSetting{field, rank};
 }
 
 std::array<ShareSetting, 2 * (1 + accounts::role_catalog.size())> share_settings() noexcept {

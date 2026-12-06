@@ -42,6 +42,8 @@ public:
     virtual ~AuthenticationSource() = default;
     [[nodiscard]] virtual AuthenticationPreparation prepare(std::string_view nickname, std::string_view cid,
         users::Transport transport, PasswordChallenge& challenge) const = 0;
+    // Pingers may start password verification with a full public user list.
+    [[nodiscard]] virtual bool is_pinger(std::string_view) const noexcept { return false; }
     // Default: prepare already issued the challenge. A deferred directory
     // decrypts here and returns the IGPA message. Null means it cannot.
     [[nodiscard]] virtual std::optional<Message> open_challenge(std::uint64_t, PasswordChallenge&) const {

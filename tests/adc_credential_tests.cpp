@@ -59,10 +59,16 @@ void integration(const Options& options,const std::string& key_path) {
     const auto vip=create(c,"RoleVipAccount","VipADC",14,true,Role::vip);
     const auto oper=create(c,"RoleOperatorAccount","OperatorADC",15,true,Role::operator_);
     const auto owner=create(c,"RoleOwnerAccount","OwnerADC",16,true,Role::owner);
+    const auto pinger = create(c,"HublistMonitor","PingerADC",19,true,Role::pinger);
     for(const auto& account:{vip,oper,owner})service.enroll(account.account.id(),account_password,adc_password,42);
     service.enroll(moderator.account.id(),account_password,adc_password,42);
     service.enroll(administrator.account.id(),account_password,adc_password,42);
     service.enroll(one.account.id(),account_password,adc_password,42);
+    rejects(AdcCredentialErrorKind::input,[&] { (void)service.enroll_pinger(one.account.id(),account_password,adc_password,42); });
+    rejects(AdcCredentialErrorKind::same_password,[&] {
+        (void)service.enroll_pinger(pinger.account.id(),account_password,account_password,42);
+    });
+    require(service.enroll_pinger(pinger.account.id(),account_password,adc_password,42) == pinger);
     service.enroll(disabled.account.id(),account_password,adc_password,42);
     auto protected_value = c.scalar("SELECT secret FROM dc24h_account_adc_credentials WHERE account_id=?",{std::to_string(one.account.id().value())});
     require(protected_value && protected_value->find(adc_password) == std::string::npos && protected_value->find(account_password) == std::string::npos);

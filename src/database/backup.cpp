@@ -101,10 +101,11 @@ struct SessionLock {
 };
 
 void require_current(Connection& connection) {
-    if (migration_catalog().size() != 12) { throw MigrationError(MigrationErrorKind::history); }
+    constexpr unsigned int backup_schema_version = 13;
+    if (migration_catalog().size() != backup_schema_version) { throw MigrationError(MigrationErrorKind::history); }
     const auto status = inspect_migrations(connection);
     if (status.dirty) { throw MigrationError(MigrationErrorKind::dirty); }
-    if (status.current_version != 12 || status.latest_version != 12 || status.pending != 0) {
+    if (status.current_version != backup_schema_version || status.latest_version != backup_schema_version || status.pending != 0) {
         throw MigrationError(MigrationErrorKind::history);
     }
 }

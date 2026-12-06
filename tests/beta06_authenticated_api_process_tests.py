@@ -596,7 +596,7 @@ def run(binary, seeder, account_admin, historical_checkout=None):
                 before = {name: matched.bundle.private_hash(gateway_dir / name, maximum)
                           for name, maximum in matched.private.FILES.items()}
                 db.dump(dump)
-                expected_schema = 11 if historical_checkout is not None else 12
+                expected_schema = 11 if historical_checkout is not None else 13
                 if matched.offline_preflight.sql_migration_row_count(dump) != expected_schema:
                     raise AssertionError("Stopped-writer SQL export lacks matching migration proof")
                 matched.private.snapshot(gateway_dir, snapshot)

@@ -42,6 +42,7 @@ int main(int argc,char* argv[]) {
                 "dc24h-owner --config maintenance.ini --stage4-bootstrap NAME --password-file FILE [--email-file FILE] --confirm-stopped\n"
                 "dc24h-owner --config maintenance.ini --hub-enroll-owner NAME --nickname NICK --cid CID --adc-key-file FILE --password-file FILE [--share-webadmin-owner] --confirm-stopped\n"
                 "dc24h-owner --config maintenance.ini --hub-enroll-owner NAME --session-cid --share-webadmin-owner --adc-key-file FILE --password-file FILE --confirm-stopped\n"
+                "dc24h-owner --config maintenance.ini --hub-enroll-pinger NAME --adc-key-file FILE --password-file FILE --adc-password-file FILE --confirm-stopped\n"
                 "dc24h-owner --config maintenance.ini --transfer OWNER_ID --revision REV --to ADMIN_ID --to-revision REV --password-file FILE --target-password-file FILE --confirm-stopped\n"
                 "Passwords must be in private same-UID regular files (0600), never command arguments.\n"; return 0;
         }
@@ -61,12 +62,18 @@ int main(int argc,char* argv[]) {
             }
             if (key != "--config" && key != "--bootstrap" && key != "--stage4-bootstrap" && key != "--password-file" && key != "--email-file" && key != "--transfer" &&
                 key != "--revision" && key != "--to" && key != "--to-revision" && key != "--target-password-file" &&
-                key != "--hub-enroll-owner" && key != "--nickname" && key != "--cid" && key != "--adc-key-file") { throw std::runtime_error("Unknown option"); }
+                key != "--hub-enroll-owner" && key != "--nickname" && key != "--cid" && key != "--adc-key-file" &&
+                key != "--hub-enroll-pinger" && key != "--adc-password-file") { throw std::runtime_error("Unknown option"); }
             if (++i == argc || !options.emplace(key,argv[i]).second) { throw std::runtime_error("Invalid option"); }
         }
         const bool enroll = options.contains("--hub-enroll-owner");
-        if (!enroll && (shared_owner || session_cid || options.contains("--nickname") || options.contains("--cid") ||
-                        options.contains("--adc-key-file"))) {
+        const bool pinger = options.contains("--hub-enroll-pinger");
+        if (pinger && (!confirmed || options.size() != 5 || enroll || shared_owner || session_cid)) {
+            throw std::runtime_error("Invalid Pinger enrollment options");
+        }
+        if (!pinger && (options.contains("--adc-password-file") ||
+            (!enroll && (shared_owner || session_cid || options.contains("--nickname") || options.contains("--cid") ||
+                         options.contains("--adc-key-file"))))) {
             throw std::runtime_error("Invalid options");
         }
         if (enroll && (!confirmed || options.size() != (session_cid ? 4U : 6U) ||
@@ -78,13 +85,30 @@ int main(int argc,char* argv[]) {
         const bool stage4 = options.contains("--stage4-bootstrap");
         const bool bootstrap = stage4 || options.contains("--bootstrap");
         const bool email_file = options.contains("--email-file");
-        if (!enroll && (!confirmed || (email_file && !stage4) || options.size() != (bootstrap ? 3U : 7U) + email_file)) {
+        if (!enroll && !pinger && (!confirmed || (email_file && !stage4) || options.size() != (bootstrap ? 3U : 7U) + email_file)) {
             throw std::runtime_error("Invalid options");
         }
         char* config_argv[]{argv[0],const_cast<char*>("--config"),options.at("--config").data()};
         const auto settings = configuration::parse_arguments(3,config_argv).settings;
         language = settings.logging.language;
         if (!settings.database.enabled || settings.authentication.enabled) { throw std::runtime_error("Invalid maintenance configuration"); }
+        if (pinger) {
+            const auto name = accounts::AccountName::create(options.at("--hub-enroll-pinger"));
+            if (!name) { throw std::runtime_error("Invalid input"); }
+            const Secret proof{security::read_private_secret(options.at("--password-file"))};
+            const Secret password{security::read_private_secret(options.at("--adc-password-file"))};
+            const auto key = accounts::AdcSecretKey::load(options.at("--adc-key-file"));
+            database::Connection connection(settings.database);
+            const auto account = accounts::AccountRepository(connection).find_by_name(*name);
+            if (!account) { throw std::runtime_error("Invalid input"); }
+            const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count();
+            const auto enrolled = accounts::AdcCredentialService(connection, *key)
+                .enroll_pinger(account->account.id(), proof.text, password.text, now);
+            std::cout << i18n::translate("Pinger provisioning completed", language) << '\n';
+            metadata("pinger", enrolled);
+            return 0;
+        }
         if (enroll) {
             // Enrollment proves the existing Owner password. Legacy mode also binds a nickname and CID.
             const auto name = accounts::AccountName::create(options.at("--hub-enroll-owner"));
