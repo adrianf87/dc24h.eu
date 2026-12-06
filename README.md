@@ -2,7 +2,7 @@
 
 dc24h.eu is a Direct Connect hub with IPv4 and IPv6 support for both ADC (`adc://`) and ADCS (`adcs://`, ADC over TLS).
 
-**Current code version: 0.9.20-rc.2+build.45 (dc24h.eu RC.2 Build 45).** This is a test release label, not a production approval. The project traces back to the [High Starter v0.9.20-rc.1 pre-release](https://github.com/adrianf87/dc24h.eu-high-starter/releases/tag/v0.9.20-rc.1) and the subsequent Twilight development work. Each acceptance record applies to its original source revision. Release and production activation require Owner approval.
+**Current code version: 0.9.20-rc.2+build.46 (dc24h.eu RC.2 Build 46).** This is a test release label, not a production approval. The project traces back to the [High Starter v0.9.20-rc.1 pre-release](https://github.com/adrianf87/dc24h.eu-high-starter/releases/tag/v0.9.20-rc.1) and the subsequent Twilight development work. Each acceptance record applies to its original source revision. Release and production activation require Owner approval.
 
 - **Hub** — C++20, OpenSSL, and MariaDB for persistent account data.
 - **WebAdmin** — React and TypeScript with Vite tooling, backed by a loopback Node.js/TypeScript gateway and Apache2 HTTPS.
@@ -123,7 +123,7 @@ Resume with the same settings and original secrets. Do not remove the private in
 
 ## Hub features and ranks
 
-RC.2 Build 45 contains the seven-role RBAC policy (Guest → Registered → VIP → Moderator → Operator → Administrator → Owner), registered authentication, chat, search/result and transfer coordination, moderation, persistent bans, maintenance account/role management and audit. All 17 catalog permissions report implemented services; `configuration.manage` covers the restricted local editor and `hub.manage` fixed Owner-only service operations. Build 22 added CIDR IP bans and background refresh of committed ban snapshots, including closing matching live sessions. See [live bans EN](doc/us/LIVE_BANS.md) / [PL](doc/pl/LIVE_BANS.md) for limitations; maintenance responses still conservatively require restart confirmation. Build 23 introduced the personalized default welcome. Build 24 verifies PID/CID for every connection, authenticates accounts by nickname and password without stored CID, and creates a single shared Owner in the browser installer. Global limits still apply to Owner. Account/role writes and ADC credential changes require the documented maintenance/restart workflow. The public WebAdmin boundary is separate from the local maintenance API. See [permissions EN](doc/us/PERMISSIONS.md) · [PL](doc/pl/PERMISSIONS.md) and [configuration write](doc/us/CONFIGURATION_WRITE.md).
+RC.2 Build 46 contains the seven-role RBAC policy (Guest → Registered → VIP → Moderator → Operator → Administrator → Owner), registered authentication, chat, search/result and transfer coordination, moderation, persistent bans, maintenance account/role management and audit. All 17 catalog permissions report implemented services; `configuration.manage` covers the restricted local editor and `hub.manage` fixed Owner-only service operations. Build 22 added CIDR IP bans and background refresh of committed ban snapshots, including closing matching live sessions. See [live bans EN](doc/us/LIVE_BANS.md) / [PL](doc/pl/LIVE_BANS.md) for limitations; maintenance responses still conservatively require restart confirmation. Build 23 introduced the personalized default welcome. Build 24 verifies PID/CID for every connection, authenticates accounts by nickname and password without stored CID, and creates a single shared Owner in the browser installer. Global limits still apply to Owner. Account/role writes and ADC credential changes require the documented maintenance/restart workflow. The public WebAdmin boundary is separate from the local maintenance API. See [permissions EN](doc/us/PERMISSIONS.md) · [PL](doc/pl/PERMISSIONS.md) and [configuration write](doc/us/CONFIGURATION_WRITE.md).
 
 ## Development history
 
@@ -513,7 +513,7 @@ CMake 3.22+, C++20, OpenSSL, libcurl and utf8proc development packages are requi
 
 Documentation: [English (US)](doc/us/README.md) | [Polski](doc/pl/README.md) | [Module documentation index](doc/README.md) | [CHANGELOG.md](CHANGELOG.md).
 
-License: [GPL-3.0](LICENSE).
+The hub software is available without charge under [GNU GPL v3](LICENSE). Registration and use of the hub are free of charge.
 
 ## Configuration
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 46
+
+- Require acceptance of the current hub terms for public WebAdmin registration. WebAdmin migration 11 records the terms version and acceptance time on the account registration audit entry.
+- Link to the Polish hub terms, privacy notice, reporting and complaints procedure, and GNU GPL v3 license from the registration form. Account creation and use of the hub are free of charge.
+- Allow the MaxMind bridge fixture time for durable settings writes on hosted CI.
+
 ## dc24h.eu RC.2 Build 45
 
 - Add the `Pinger (-1)` account class in WebAdmin. Authenticated ADC and ADCS pingers receive the configured Hublist information even when the public user list is full.

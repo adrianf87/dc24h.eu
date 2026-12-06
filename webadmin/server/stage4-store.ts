@@ -19,12 +19,13 @@ export const stage4Identifier = /^[a-z][a-z0-9_]{0,26}$/;
 export const installerDatabase = (name: unknown): name is string =>
   typeof name === "string" && stage4Identifier.test(name) &&
   !["mysql", "sys", "information_schema", "performance_schema", "dc24h_stage4_test"].includes(name);
+export const registrationTermsVersion = "1";
 export const stage4Migrations = [
   "0001_tables.sql", "0002_activation.sql", "0003_configurable_owner_email.sql",
   "0004_dc24h_table_names.sql", "0005_webadmin_owner_login.sql",
   "0006_installation_inventory.sql", "0007_shared_owner_hub_login.sql",
   "0008_webadmin_session_idle_timeout.sql", "0009_webadmin_password_resets.sql",
-  "0010_webadmin_session_idle_limit.sql",
+  "0010_webadmin_session_idle_limit.sql", "0011_registration_terms.sql",
 ] as const;
 type AccountRow = {
   id: bigint; revision: bigint; role: Buffer; status: Buffer; email: string; initial_owner: number | null;
@@ -161,19 +162,20 @@ export function openStage4Store(config: RuntimeConfiguration, now = Date.now) {
       await pool.execute("DELETE FROM dc24h_password_resets WHERE token=?", [passwordResetDigest(token)]);
     }
   }
-  async function beginRegistration(username: string, email: string, verifier: string) {
+  async function beginRegistration(username: string, email: string, verifier: string, termsVersion: typeof registrationTermsVersion) {
     try {
       return await transaction(async db => {
-        // Expired pending reservations must be reclaimable even before the sweep.
+        // Let the user start over with the current terms even before the expiry sweep.
         await db.execute("DELETE c FROM dc24h_challenges c JOIN dc24h_registrations r ON r.ticket=c.ticket " +
-          "WHERE c.expires_at<=? AND (r.email=? OR r.username=?)", [now(), email, username]);
+          "WHERE (c.expires_at<=? OR r.terms_version IS NULL OR r.terms_version<>?) AND (r.email=? OR r.username=?)",
+          [now(), termsVersion, email, username]);
         const names = await db.execute("SELECT id FROM dc24h_accounts WHERE " +
           "LOWER(CONVERT(name USING utf8mb4))=LOWER(?) LIMIT 1", [username]) as unknown[];
         const emails = await db.execute("SELECT account_id FROM dc24h_emails WHERE email=?", [email]) as unknown[];
         if (names.length || emails.length) return null;
         const challenge = await begin(db, "register");
-        await db.execute("INSERT INTO dc24h_registrations(ticket,username,email,verifier) VALUES(?,?,?,?)",
-          [digest(challenge.ticket), username, email, verifier]);
+        await db.execute("INSERT INTO dc24h_registrations(ticket,username,email,verifier,terms_version) VALUES(?,?,?,?,?)",
+          [digest(challenge.ticket), username, email, verifier, termsVersion]);
         return challenge;
       });
     } catch (error) {
@@ -204,7 +206,7 @@ export function openStage4Store(config: RuntimeConfiguration, now = Date.now) {
           return null;
         }
         if (registration) {
-          await db.execute("CALL stage4_confirm_registration(?,?)", [id, at]);
+          await db.execute("CALL stage4_confirm_registration(?,?,?)", [id, at, registrationTermsVersion]);
           await db.execute("DELETE FROM dc24h_challenges WHERE ticket=?", [id]);
           return { registered: true } as const;
         }
