@@ -8,7 +8,7 @@
 - [Hub commands and Web API](HUB_COMMANDS.md)
 - [Architecture](ARCHITECTURE.md) · [Security](SECURITY.md) · [Testing](TESTING.md) · [GitHub Actions CI](GITHUB_CI.md)
 - [Current-source Stage VI preflight and NO-GO boundaries](DC24H_STAGE_VI.md) · [Historical High Starter RC1 evidence](BETA_0.9_STAGE_V.md)
-- English-only historical records: [Stage II Debian 13](PUBLIC_STAGE_II_DEBIAN13.md) · [Stage III ADCS](PUBLIC_STAGE_III_ADCS.md) · [qualification](PUBLIC_STAGE_III_QUALIFICATION.md) · [pre-merge](PUBLIC_STAGE_III_PREMERGE.md)
+- Historical qualification records: [Stage II Debian 13](PUBLIC_STAGE_II_DEBIAN13.md) · [Stage III ADCS](PUBLIC_STAGE_III_ADCS.md) · [qualification](PUBLIC_STAGE_III_QUALIFICATION.md) · [pre-merge](PUBLIC_STAGE_III_PREMERGE.md)
 - [Documentation index](../README.md) · [Polski](../pl/README.md)
 
 The notes below are **historical milestone snapshots**. Their draft-PR, pending-CI and Owner-decision statements describe those older development stages, not the present status of `main`.

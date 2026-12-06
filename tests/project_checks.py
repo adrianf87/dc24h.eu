@@ -8,18 +8,9 @@ import sys
 from urllib.parse import unquote, urlsplit
 
 
-# OWNER-reviewed public Stage II/III deployment guidance is US English only.
-# Keep every other existing localized document paired until explicitly reviewed.
-US_ONLY_DOCUMENTS = frozenset({
-    Path("PUBLIC_STAGE_II_DEBIAN13.md"),
-    Path("PUBLIC_STAGE_III_ADCS.md"),
-    Path("PUBLIC_STAGE_III_QUALIFICATION.md"),
-    Path("PUBLIC_STAGE_III_PREMERGE.md"),
-})
-
-
+# Every localized Markdown document must have a counterpart.
 def documentation_language_mismatches(us, pl):
-    return sorted((us - pl) - US_ONLY_DOCUMENTS), sorted(pl - us)
+    return sorted(us - pl), sorted(pl - us)
 
 
 def check_project(root):
@@ -99,4 +90,4 @@ if __name__ == "__main__":
     if problems:
         print("\n".join(problems), file=sys.stderr)
         sys.exit(1)
-    print("Release metadata, documentation UTF-8, reviewed US-only exception and local Markdown targets passed")
+    print("Release metadata, documentation UTF-8, PL/US file parity and local Markdown targets passed")

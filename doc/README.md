@@ -230,6 +230,6 @@ Default documentation language: EN/US UTF-8. The alpha-0.6.11 entry above is a h
 - [English (US)](us/README.md)
 - [Polski](pl/README.md)
 
-Most module guides have EN/US and PL counterparts. Four historical public-qualification records are EN/US-only: [Stage II Debian 13](us/PUBLIC_STAGE_II_DEBIAN13.md), [Stage III ADCS](us/PUBLIC_STAGE_III_ADCS.md), [Stage III qualification](us/PUBLIC_STAGE_III_QUALIFICATION.md) and [Stage III pre-merge](us/PUBLIC_STAGE_III_PREMERGE.md). Runtime operator catalogs are kept separately in `languages/us` and `languages/pl`.
+All Markdown documents in doc/us and doc/pl must have matching relative paths. Historical public-qualification records are available in both languages: [Stage II Debian 13](us/PUBLIC_STAGE_II_DEBIAN13.md), [Stage III ADCS](us/PUBLIC_STAGE_III_ADCS.md), [Stage III qualification](us/PUBLIC_STAGE_III_QUALIFICATION.md) and [Stage III pre-merge](us/PUBLIC_STAGE_III_PREMERGE.md). Runtime operator catalogs are kept separately in `languages/us` and `languages/pl`.
 
 [Project](../README.md) | [Changelog](../CHANGELOG.md)

@@ -8,7 +8,7 @@
 - [Polecenia huba i Web API](HUB_COMMANDS.md)
 - [Architektura](ARCHITECTURE.md) · [Bezpieczeństwo](SECURITY.md) · [Testowanie](TESTING.md) · [CI GitHub Actions](GITHUB_CI.md)
 - [Etap VI: kontrola bieżących źródeł i ograniczenia NO-GO](DC24H_STAGE_VI.md) · [Historyczne dowody RC1 High Starter](BETA_0.9_STAGE_V.md)
-- Historyczne raporty dostępne tylko po angielsku: [Debian 13, Etap II](../us/PUBLIC_STAGE_II_DEBIAN13.md) · [ADCS, Etap III](../us/PUBLIC_STAGE_III_ADCS.md) · [kwalifikacja](../us/PUBLIC_STAGE_III_QUALIFICATION.md) · [przed scaleniem](../us/PUBLIC_STAGE_III_PREMERGE.md)
+- Historyczne raporty kwalifikacji: [Debian 13, Etap II](PUBLIC_STAGE_II_DEBIAN13.md) · [ADCS, Etap III](PUBLIC_STAGE_III_ADCS.md) · [kwalifikacja](PUBLIC_STAGE_III_QUALIFICATION.md) · [przed scaleniem](PUBLIC_STAGE_III_PREMERGE.md)
 - [Indeks dokumentacji](../README.md) · [English (US)](../us/README.md)
 
 Poniższe opisy są **historycznymi zapisami etapów**. Wzmianki o roboczych PR, oczekującym CI i decyzjach Ownera dotyczą tamtych etapów, a nie bieżącego stanu gałęzi `main`.
