@@ -11,40 +11,10 @@
 
 ## Powtarzalne kontrole lokalne
 
-- `ctest --test-dir build -R '^beta\.07\.ubuntu\.perf\.matrix
-
-- Uruchamiać pełną macierz **wyłącznie na GitHub-hosted Ubuntu 22.04/24.04/26.04** z końcowego SHA, na odizolowanych sztucznych danych. Testy lokalne walidatorów nie dowodzą wyniku testów usługi, WebAuthn, ASan/UBSan, CodeQL, systemd, rollback `.deb` i odtworzenia SQL + pięciu plików.
-- Porównać rzeczywiste zadania, run ID, ich SHA, wyniki i pochodzenie artefaktów z GitHub Actions. Nie zatwierdzać wyniku `pending`, `skipped`, `failed`, innego SHA ani ręcznie sporządzonego zielonego manifestu.
-- Wyniki ADC/ADCS/HTTPS dotyczą różnych kosztów uwierzytelniania, nie są porównywalną przepustowością ani deklaracją SLA dla Debian/Xeon. Bramka 240 sekund nie dowodzi pełnej odporności na DoS.
-- Przy awarii któregokolwiek testu CI kolejna naprawa wymaga nowego polecenia Ownera. Nie wykonywać merge, publikacji pakietu ani wdrożenia.
-
-### Pozostałe granice dowodowe
-
-Próbki opóźnień i syntetyczne dowody wykrywają wewnętrzne sprzeczności, nie dowodzą, że autor rzeczywiście przeprowadził pomiar. Osobno uwierzytelnić pochodzenie jobów i artefaktów względem Actions oraz SHA. Trzy transporty mają odmienne koszty, w tym password+TOTP dla HTTPS. Zewnętrzny budżet 240 s to obwiednia CI; wewnętrzne kontrole socketów, pamięci i drain są w realnych process tests. Nie stanowi to kompletnej oceny sanitizerów.
-
-Podzbiór npm lock nie jest pełnym SBOM C++/pakietów OS ani zastępstwem dla CodeQL, przeglądu advisory i weryfikacji obrazu Ubuntu. Skrypty nie uwierzytelniają kryptograficznie manifestu offline wydania. Nadal obowiązują odbiór Ownera, dowody wszystkich etapów/Fix Passów, uwierzytelnienie końcowych runów i osobne polecenie merge. W tej jednostce nie ma środowisk Debian, prywatnego Xeona ani produkcji.
-
-**Zasada Ownera:** po commicie/push i uruchomieniu CI zakończyć pracę od razu; nie czekać na wyniki. Status pozostaje **NO-GO** do osobnej akceptacji.
- --output-on-failure`
+- `ctest --test-dir build -R '^beta\.07\.ubuntu\.perf\.matrix$' --output-on-failure`
 - `python3 -m unittest discover -s tests -p beta07_bounded_fault_gate_tests.py`
-- `ctest --test-dir build -R '^beta\.07\.supply\.chain
-
-- Uruchamiać pełną macierz **wyłącznie na GitHub-hosted Ubuntu 22.04/24.04/26.04** z końcowego SHA, na odizolowanych sztucznych danych. Testy lokalne walidatorów nie dowodzą wyniku testów usługi, WebAuthn, ASan/UBSan, CodeQL, systemd, rollback `.deb` i odtworzenia SQL + pięciu plików.
-- Porównać rzeczywiste zadania, run ID, ich SHA, wyniki i pochodzenie artefaktów z GitHub Actions. Nie zatwierdzać wyniku `pending`, `skipped`, `failed`, innego SHA ani ręcznie sporządzonego zielonego manifestu.
-- Wyniki ADC/ADCS/HTTPS dotyczą różnych kosztów uwierzytelniania, nie są porównywalną przepustowością ani deklaracją SLA dla Debian/Xeon. Bramka 240 sekund nie dowodzi pełnej odporności na DoS.
-- Przy awarii któregokolwiek testu CI kolejna naprawa wymaga nowego polecenia Ownera. Nie wykonywać merge, publikacji pakietu ani wdrożenia.
-
-**Zasada Ownera:** po commicie/push i uruchomieniu CI zakończyć pracę od razu; nie czekać na wyniki. Status pozostaje **NO-GO** do osobnej akceptacji.
- --output-on-failure`
-- `ctest --test-dir build -R '^beta\.07\.release\.candidate\.gate
-
-- Uruchamiać pełną macierz **wyłącznie na GitHub-hosted Ubuntu 22.04/24.04/26.04** z końcowego SHA, na odizolowanych sztucznych danych. Testy lokalne walidatorów nie dowodzą wyniku testów usługi, WebAuthn, ASan/UBSan, CodeQL, systemd, rollback `.deb` i odtworzenia SQL + pięciu plików.
-- Porównać rzeczywiste zadania, run ID, ich SHA, wyniki i pochodzenie artefaktów z GitHub Actions. Nie zatwierdzać wyniku `pending`, `skipped`, `failed`, innego SHA ani ręcznie sporządzonego zielonego manifestu.
-- Wyniki ADC/ADCS/HTTPS dotyczą różnych kosztów uwierzytelniania, nie są porównywalną przepustowością ani deklaracją SLA dla Debian/Xeon. Bramka 240 sekund nie dowodzi pełnej odporności na DoS.
-- Przy awarii któregokolwiek testu CI kolejna naprawa wymaga nowego polecenia Ownera. Nie wykonywać merge, publikacji pakietu ani wdrożenia.
-
-**Zasada Ownera:** po commicie/push i uruchomieniu CI zakończyć pracę od razu; nie czekać na wyniki. Status pozostaje **NO-GO** do osobnej akceptacji.
- --output-on-failure`
+- `ctest --test-dir build -R '^beta\.07\.supply\.chain$' --output-on-failure`
+- `ctest --test-dir build -R '^beta\.07\.release\.candidate\.gate$' --output-on-failure`
 - `python3 -m unittest discover -s tests -p stage4_perf_probe_tests.py`
 - `git diff --check`
 
@@ -56,6 +26,12 @@ W historycznym przekazaniu wszystkie wymienione kontrole syntetyczne/offline prz
 - Porównać rzeczywiste zadania, run ID, ich SHA, wyniki i pochodzenie artefaktów z GitHub Actions. Nie zatwierdzać wyniku `pending`, `skipped`, `failed`, innego SHA ani ręcznie sporządzonego zielonego manifestu.
 - Wyniki ADC/ADCS/HTTPS dotyczą różnych kosztów uwierzytelniania, nie są porównywalną przepustowością ani deklaracją SLA dla Debian/Xeon. Bramka 240 sekund nie dowodzi pełnej odporności na DoS.
 - Przy awarii któregokolwiek testu CI kolejna naprawa wymaga nowego polecenia Ownera. Nie wykonywać merge, publikacji pakietu ani wdrożenia.
+
+### Pozostałe granice dowodowe
+
+Próbki opóźnień i syntetyczne dowody wykrywają wewnętrzne sprzeczności, nie dowodzą, że autor rzeczywiście przeprowadził pomiar. Osobno uwierzytelnić pochodzenie jobów i artefaktów względem Actions oraz SHA. Trzy transporty mają odmienne koszty, w tym password+TOTP dla HTTPS. Zewnętrzny budżet 240 s to obwiednia CI; wewnętrzne kontrole socketów, pamięci i drain są w realnych process tests. Nie stanowi to kompletnej oceny sanitizerów.
+
+Podzbiór npm lock nie jest pełnym SBOM C++/pakietów OS ani zastępstwem dla CodeQL, przeglądu advisory i weryfikacji obrazu Ubuntu. Skrypty nie uwierzytelniają kryptograficznie manifestu offline wydania. Nadal obowiązują odbiór Ownera, dowody wszystkich etapów/Fix Passów, uwierzytelnienie końcowych runów i osobne polecenie merge. W tej jednostce nie ma środowisk Debian, prywatnego Xeona ani produkcji.
 
 **Zasada Ownera:** po commicie/push i uruchomieniu CI zakończyć pracę od razu; nie czekać na wyniki. Status pozostaje **NO-GO** do osobnej akceptacji.
 
