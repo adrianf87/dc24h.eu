@@ -52,14 +52,41 @@ projektu, kopii zapasowej i testu cofnięcia.
   12/13. Serwer odniesienia: Debian 13 Trixie, Xeon D-1521 (8 × 2.7 GHz),
   31 997 MiB RAM.
 
+## Szczegółowy kontrakt HTTP i magazynu
+
+Node działa w osobnym procesie na `127.0.0.1:4182`. Apache2 kończy HTTPS wyłącznie na loopback; ewentualny tunel SSH musi być jawnie przejrzany. Origin i RP ID ustalają wyłącznie zmienne konfiguracyjne, nigdy Host lub niezaufane nagłówki przekazywane. Nie zmieniaj po cichu RP ID ani nazwy certyfikatu po rejestracji. Prywatne API C++ pozostaje na gnieździe Unix ograniczonym do właściciela, z bearer token; nie jest przekazywane do publicznego /admin-api ani endpointów sterowania usługą.
+
+Istniejące trasy pozostają bez zmian. Wszystkie poniższe ścieżki mają prefiks `/remote/v1`.
+
+| Metoda | Ścieżki |
+| --- | --- |
+| GET | `/challenge`, `/session`, `/summary` |
+| POST | `/login`, `/logout` |
+| POST | `/passkey/login/options`, `/passkey/login/finish` |
+| POST | `/passkey/enroll/options`, `/passkey/enroll/finish` |
+| POST | `/passkey/device/rename`, `/passkey/device/revoke` |
+| GET | `/passkey/devices` |
+
+Każdy POST wymaga także same-site Fetch Metadata; cookies są ograniczone do `/remote/v1`. Opcje wyzwania logowania pojawiają się dopiero po dowodzie hasła i uprawnień C++; rejestracja wymaga już uwierzytelnionej, świeżo zweryfikowanej sesji. Obie ceremonie zużywają jednorazowe wyzwanie serwerowe przed weryfikacją. Biblioteka `@simplewebauthn/server` sprawdza dokładne challenge, Origin, RP ID, typ ceremonii, UP, UV, własność poświadczenia, podpis klucza publicznego oraz liczniki i flagi backupu. Aktualne konto i granty C++ należy ponownie sprawdzać przed chronionym odczytem i zmianą poświadczeń. Odwołanie klucza zwiększa zapisaną epokę sesji aktora (session epoch), unieważniając również nieaktualne odpowiedzi w toku. Utrata integralności katalogu lub audytu oznacza fail closed.
+
+Zbuduj WebAdmin przez `npm ci && npm run build` i przygotuj istniejące prywatne magazyny TOTP, replay i trwałego audytu zgodnie z [Etapem I](BETA_0.4_STAGE_I.md). Dodatkowe zmienne przykładowej jednostki systemd:
+
+```ini
+Environment=DC24H_REMOTE_ORIGIN=https://localhost:8443
+Environment=DC24H_REMOTE_RP_ID=localhost
+Environment=DC24H_REMOTE_PASSKEY_FILE=/var/lib/dc24h-remote/passkeys.json
+```
+
+Katalog poświadczeń ma wersjonowany format i zawiera klucze publiczne COSE oraz lokalne dla RP uchwyty użytkownika, nie klucze prywatne. Odrzucane są także pliki zbyt duże, uszkodzone i nieoczekiwane zmiany zewnętrzne; atomowa wymiana obejmuje fsync pliku i katalogu nadrzędnego. Przechowuj katalog, prywatne pliki TOTP i łańcuch audytu razem w zweryfikowanej, szyfrowanej kopii operatora. Nigdy nie umieszczaj ich w Git, statycznym katalogu WebAdmin ani publicznych ścieżkach Apache. Dostarczone przykłady systemd/Apache nie są instalowane ani aktywowane przez build. Ekran huba jest tylko do odczytu; uprawniony świeżo zalogowany użytkownik może zmieniać wyłącznie inwentarz poświadczeń.
+
 ## Dodawanie klucza i urządzenia
 
 1. Zaloguj się jako aktywny administrator/Owner za pomocą hasła i TOTP
    lub hasła i już zarejestrowanego passkey.
 2. W ciągu 60 sekund wybierz **Dodaj passkey**, potwierdź obecność oraz
-   weryfikację użytkownika na urządzeniu. Wyzwanie jest jednorazowe.
+   weryfikację użytkownika na urządzeniu. Wyzwanie jest jednorazowe i wygasa po 60 sekundach. Serwer odrzuca klucz związany z innym kontem lub dziewiąty aktywny klucz.
 3. **Odśwież urządzenia** pokazuje klucze tego konta. Nazwa jest tylko
-   etykietą, maksymalnie 64 bezpieczne znaki. Zmiana wymaga CSRF i świeżego
+   etykietą, maksymalnie 64 bezpieczne znaki. Zmiana nazwy i unieważnienie wymagają CSRF i świeżego
    logowania.
 4. **Unieważnij** wyłącza konkretny klucz, zapisuje zdarzenia audytu i
    kończy wszystkie sesje konta. Nie przywracaj starego katalogu danych
@@ -68,13 +95,13 @@ projektu, kopii zapasowej i testu cofnięcia.
 ## Awaryjne odzyskiwanie offline
 
 Jeżeli administrator wciąż ma TOTP albo inny klucz, powinien zalogować się
-i unieważnić utracony. Gdy stracił wszystkie składniki:
+i unieważnić utracony. Gdy stracił wszystkie składniki, nie wolno wprowadzać przeglądarkowego obejścia odzyskiwania samym hasłem:
 
 1. Zatrzymaj lokalną bramę i ewentualny tunel SSH. Potwierdź tożsamość
    niezależnym kanałem i uzyskaj zgodę **dwóch różnych operatorów**,
    zapisaną poza aplikacją. Program sam nie weryfikuje prawdziwości zgód.
 2. Wykonaj chronioną kopię katalogu passkeys, TOTP, rejestru replay i audytu.
-   Utwórz plik JSON z uprawnieniami 0600 w katalogu 0700:
+   Utwórz plik JSON z uprawnieniami 0600 w zaufanym katalogu 0700, bez tokenów, haseł, sekretów i identyfikatorów urządzeń:
 
    ```json
    {"schema":1,"actor":"7","approvers":["operator-one","operator-two"]}
@@ -93,7 +120,9 @@ i unieważnić utracony. Gdy stracił wszystkie składniki:
    unieważnia wszystkie aktywne klucze tego konta. W razie błędu zapisu
    zatrzymaj procedurę i zbadaj stan plików; nie zakładaj pełnego sukcesu.
    Jeśli trzeba, odzyskaj TOTP osobną procedurą Etapu I bez zerowania replay.
-   Dopiero potem uruchom bramę, sprawdź odrzucanie starych kluczy i dodaj nowe.
+   Dopiero po przeglądzie łańcucha audytu i uprawnień plików uruchom bramę, sprawdź odrzucanie starych kluczy i dodaj nowe w świeżo uwierzytelnionej sesji.
+
+Łańcuch audytu nie jest uwierzytelniony kluczem: wykrywa wiele przypadkowych strat, lecz nie chroni przed uprzywilejowanym napastnikiem hosta. Zachowuj niezależne checkpointy poza hostem. Odzyskiwanie może wymagać ręcznej reakcji na incydent i nie jest gwarancją dostępności.
 
 ## Testy i wydanie
 
@@ -109,3 +138,18 @@ odnośniki do CI i **poczekaj na zakończenie wszystkich wymaganych testów CI**
 **Nie scalaj ani nie wdrażaj**, dopóki testy, niezależny przegląd
 bezpieczeństwa i walidacja na Debianie 13 nie zakończą się pozytywnie.
 Wydanie beta-0.4.8 nie oznacza automatycznej zgody na publiczny WebAdmin.
+
+Przykład poleceń weryfikacji:
+
+```sh
+cd webadmin
+npm ci
+npm run typecheck
+npm test
+npm run build
+npm run test:e2e
+```
+
+Testy kryptograficzne obejmują rzeczywistą atestację i asercję ES256, błędne Origin i challenge, replay, poświadczenia innego konta i odwołane poświadczenia. Testy API obejmują jednorazowe cookies, CSRF, alternatywę TOTP i unieważnienie sesji całego aktora. Przejrzyj ostrzeżenia zależności i izoluj testy rejestracji na rzeczywistym sprzęcie. Lokalna kontrola składni nie zastępuje walidacji na odpowiednich systemach. Nie deklaruj logowania bezhasłowego ani ogólnego bezpieczeństwa internetowego.
+
+[Oryginał EN/US](../us/BETA_0.4_STAGE_II.md).
