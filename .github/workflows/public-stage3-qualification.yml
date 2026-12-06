@@ -132,7 +132,9 @@ jobs:
         os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04]
         group: [two-client, tls-fixtures, stability]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # Allow two bounded APT refresh attempts, installation, and actual tests.
+    # Per-command deadlines in install-ci-deps.sh still fail closed.
+    timeout-minutes: 40
     steps:
       - name: Verify GitHub-hosted Ubuntu runner
         env:

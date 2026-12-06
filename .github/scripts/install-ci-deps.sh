@@ -52,9 +52,29 @@ if [[ "${GITHUB_ACTIONS:-}" == "true" && "${RUNNER_ENVIRONMENT:-}" == "github-ho
   fi
 fi
 
-# Fail with an actionable timeout instead of consuming the whole CI job slot.
-"${as_root[@]}" timeout --signal=TERM --kill-after=10s 300s \
-  apt-get "${apt_network_options[@]}" update
+# Retry a failed index refresh once, with a separate bounded deadline.
+# APT can otherwise return success after using stale indexes for a failed
+# source. Require every selected signed source to refresh before installation.
+# Do not retry a partially completed package installation or weaken trust.
+update_status=0
+for attempt in 1 2; do
+  echo "APT index refresh: attempt ${attempt}/2 (300s deadline)"
+  if "${as_root[@]}" timeout --signal=TERM --kill-after=10s 300s \
+      apt-get "${apt_network_options[@]}" -o APT::Update::Error-Mode=any update; then
+    update_status=0
+    break
+  else
+    update_status=$?
+  fi
+  echo "APT index refresh attempt ${attempt}/2 failed (exit ${update_status})" >&2
+  if (( attempt == 1 )); then
+    sleep 5
+  fi
+done
+if (( update_status != 0 )); then
+  echo "APT index refresh exhausted both attempts; refusing package installation" >&2
+  exit "$update_status"
+fi
 
 "${as_root[@]}" env DEBIAN_FRONTEND=noninteractive \
   timeout --signal=TERM --kill-after=10s 1200s \
