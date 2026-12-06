@@ -58,7 +58,7 @@ fi
 # Do not retry a partially completed package installation or weaken trust.
 update_status=0
 for attempt in 1 2; do
-  echo "APT index refresh: attempt ${attempt}/2 (300s deadline)"
+  echo "APT index refresh: attempt ${attempt}/2 (300s deadline)" >&2
   if "${as_root[@]}" timeout --signal=TERM --kill-after=10s 300s \
       apt-get "${apt_network_options[@]}" -o APT::Update::Error-Mode=any update; then
     update_status=0

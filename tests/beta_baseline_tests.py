@@ -103,7 +103,9 @@ def check_ci_apt_source_policy(errors):
         '/etc/apt/sources.list',
         'Dir::Etc::sourcelist=',
         'Dir::Etc::sourceparts=-',
-        'apt-get "${apt_network_options[@]}" update',
+        'apt-get "${apt_network_options[@]}" -o APT::Update::Error-Mode=any update',
+        'for attempt in 1 2; do',
+        'exit "$update_status"',
         'apt-get "${apt_network_options[@]}" install -y --no-install-recommends',
     ), errors)
     for unsafe in ('--allow-unauthenticated', 'Acquire::AllowInsecureRepositories',
