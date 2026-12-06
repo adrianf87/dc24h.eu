@@ -11,12 +11,45 @@ Osobne poprawki na gałęzi `beta-0.9.x-stage-full-fix-pass`, w tym przegląd CI
 3. **0.9.19 — granice testowe:** TSAN rozszerzony do 8 zestawów, ASan/UBSan obejmuje więcej przypadków parsera/routingu/tokenów, dwa niezależne fuzzery Clang/ASan po minimum 1024 przebiegi każdy. Na trzech obrazach GitHub-hosted Ubuntu 22.04/24.04/26.04 powtarzane są trzy osobne okna ADC/ADCS/prywatnego HTTPS i testy powolnych odbiorców, TLS, drenażu/restartu. Odmowa przy brakujących, pominiętych, błędnych lub nieograniczonych wynikach. **Nie są to pomiary SLA ani wydajności produkcyjnego Debiana/Xeona.**
 4. **0.9.20 — kandydat:** wersje C++/Node/React/npm/aktywnych testów wskazują `beta-0.9.20`; nowa bramka sprawdza raporty każdego Ubuntu i TSAN/fuzz, ale zawsze pozostaje `NO-GO` bez osobnej zgody Ownera. Historyczne testy poprzednich wersji zachowują swoje oryginalne oczekiwania.
 
+## Szczegółowe wymagania dowodowe 0.9.17–0.9.20
+
+### 0.9.17 — weryfikacja bajtów artefaktów
+
+`scripts/beta09_artifact_evidence.py` wymaga aktualnego head PR #243 (lub head main dopiero po osobnej zgodzie), najnowszych udanych prób, pełnej niepominiętej matrycy GitHub-hosted z etykietami Ubuntu 22.04/24.04/26.04, odrębnych ID artefaktów, przedziałów czasowych zadań i poprawnej gałęzi/zdarzenia.
+
+Przekierowanie REST ZIP jest śledzone bez przekazywania bearer token do podpisanego URL object storage. Obowiązują limity pobierania, limity pojedynczego wpisu i sumy dekompresji, kontrola ścieżek, nazw, dowiązań, duplikatów, szyfrowania i współczynnika kompresji oraz UTF-8/JSON/schema/source-head. Pole `legacy_reports_without_embedded_sha` liczy starsze raporty powiązane tylko z uwierzytelnionym zadaniem. Nie są indywidualnie podpisane.
+
+Korzeniami zaufania nadal są API, posiadacz tokenu, środowisko CI i digest GitHub. Nie jest to dowód autentyczności prywatnego stanu produkcyjnego, urządzenia fizycznego ani decyzji Ownera. Spójność wewnętrzna nie dowodzi pomiaru rzeczywistego. Błąd digestu ZIP blokuje nawet przy success w metadanych. Wynik zawiera tylko liczby/ID/próby, bez surowych raportów.
+
+C++/WebAdmin, izolowane Ubuntu VM, CodeQL i TSAN/fuzz mają push: main; dopiero przyszły osobny ręczny przegląd po autoryzowanym merge daje wyniki dla finalnego main.
+
+### 0.9.18 — pochodzenie APT/build/npm
+
+`scripts/beta09_os_provenance.py` kanonizuje ograniczony pełny inwentarz `dpkg-query` i jego SHA-256, osiem krytycznych pakietów C++/TLS/ncdc, digest i liczność przypiętych referencji Actions, npm-lock SHA-256 i wersje GCC/CMake/Node/npm. Bramka porównuje zgodne SHA, lock, kompilator/Node i digest APT w pomiarach tego samego zadania. Audyt produkcyjny i dev/build-chain npm, high/critical i inwentarz przypiętych Actions pozostają obowiązkowe.
+
+Digest jednorazowego obrazu nie jest snapshotem mirror APT, inwentarzem hashy .deb, poświadczeniem podpisów, odtwarzalnym binarium kompilatora ani pełnym SBOM OS. Aktualizacje bezpieczeństwa i obrazy GitHub mogą zmieniać wersje; bramka odrzuca brakujące/niejednoznaczne wartości i rozbieżności, nie deklaruje pełnej reprodukowalności.
+
+### 0.9.19 — ograniczone i osobno interpretowane dowody bezpieczeństwa
+
+- TSAN na Ubuntu 24.04: z 3 do 8 zestawów C++ parser/network/ADC transfer/RCM/CTM/token/protocol; niekompatybilność runtime lub pominięcie/wyciszenie oznacza niezaliczoną bramkę.
+- Dwa niezależne cele Clang/ASan libFuzzer: parser ramki/strumienia ADC i precyzyjnie fragmentowane wejście. Każdy: stały seed, minimum 1024 przypadki, maks. 4096 bajtów wejścia, RSS 512 MiB, timeout 5 s/wejście, 180 s wall, diagnostyka do 1 MiB, jednorazowe katalogi seed/crash. Łącznie 2048 przebiegów, bez przesyłania surowych wejść i śladów awarii.
+- ASan/UBSan C++ Ubuntu 24.04 rozszerza parser, składnię, routing peer, tokeny, negocjację i network; CodeQL, C++ Debug/Release, WebAdmin/browser nadal obowiązkowe.
+- Każde izolowane Ubuntu 22.04/24.04/26.04 przelicza trzy stałe liczbowe okna dla każdego ADC, ADCS i prywatnego HTTPS hasło+TOTP. p50/p95/p99, udane RPS, CPU/RSS oraz pięć ograniczonych przypadków slow-reader/TLS/drain/restart są powiązane z tożsamością kompilatora/Node/lock/APT. Fałszywy percentyl, nonfinite, nieudane żądanie, brak awarii testowej lub przekroczenie budżetu blokuje. Różne protokoły nie są porównywalnymi obciążeniami; brak SLA/pojemności Debian/Xeon i wyczerpującej certyfikacji DoS.
+
+### 0.9.20 — bramka kandydata
+
+C++ binary/API/controller, React/Node, npm package+lock, aktywne testy, README/changelog i przykładowa konfiguracja wskazują historyczne beta-0.9.20. `beta08_release_candidate_gate.py` i legacy fixture zachowują własne stare wersje. `scripts/beta09_release_candidate_gate.py` sprawdza metadane, cztery kategorie raportów na obraz Ubuntu i dwa rekordy TSAN/fuzz Ubuntu 24.04. Nawet przy zweryfikowanych ZIP zwraca `status: NO-GO`, `merge_authorized: false`, `production_deployment_authorized: false`.
+
 ## Bezpieczne przekazanie / przyszły rollback
 
 1. Po push/uruchomieniu CI **zakończyć pracę bez czekania i bez odpytywania wyników**. W PR #243 zapisać finalny SHA. `pending`, `skipped`, `failed` i niezgodny SHA to blokada.
 2. Dopiero później, osobnym poleceniem Właściciela, odczytać z API GitHuba kompletne workflow z bieżącego SHA i potwierdzić ZIP, raporty liczbowe oraz narzędzia. Nie dodawać tokenu ani prywatnych danych do Git.
-3. Rollback wymaga zatrzymania **wszystkich** procesów zapisujących; zachować zgodną parę SQL MariaDB v11 i pięć plików prywatnych (`mfa.json`, `replay.jsonl`, `audit.jsonl`, `passkeys.json`, `rate-limits.json`) z pełnym łańcuchem audytu. Sprawdzić manifest, HMAC/ledger jeśli zatwierdzone oraz prawa własności w **nowym pustym katalogu**. Nie nadpisywać oryginałów, nie resetować licznika MFA ani audytu.
-4. Przed jakąkolwiek zmianą produkcyjną sprawdzić role/granty C++, wycofane konta po kontrolowanym restarcie, uwierzytelnianie TOTP/passkey, niezgodność starszej binarki i utrzymanie dziennika. Tymczasowy pakiet `.deb` i lokalny serwis nie dowodzą RPO/RTO ani gotowości produkcyjnej.
+3. Po zakończeniu workflow, z tokenem tylko do odczytu i tymczasowym katalogiem wyników:
+   - `python3 scripts/beta09_artifact_evidence.py --root . --sha <full-branch-sha> --mode pr --output <private-report>`
+   - Po osobno zatwierdzonym merge przyszły przegląd main używa `--mode main`.
+   - Zebrać zanonimizowane raporty z potwierdzonych ZIP według obrazu Ubuntu: `python3 scripts/beta09_release_candidate_gate.py --root . --reports <isolated-ubuntu-reports> --hardening <isolated-hardening-reports> --github <private-report> --output <private-NO-GO-report>`. Bramka offline nie jest poleceniem merge.
+4. Rollback wymaga zatrzymania **wszystkich** procesów zapisujących; zachować zgodną parę SQL MariaDB v11 i pięć plików prywatnych (`mfa.json`, `replay.jsonl`, `audit.jsonl`, `passkeys.json`, `rate-limits.json`) z pełnym łańcuchem audytu. Sprawdzić manifest, HMAC/ledger jeśli zatwierdzone oraz prawa własności w **nowym pustym katalogu**. Nie nadpisywać oryginałów, nie resetować licznika MFA ani audytu.
+5. Przed jakąkolwiek zmianą produkcyjną sprawdzić role/granty C++, wycofane konta po kontrolowanym restarcie, uwierzytelnianie TOTP/passkey, niezgodność starszej binarki i utrzymanie dziennika. Tymczasowy pakiet `.deb` i lokalny serwis nie dowodzą RPO/RTO ani gotowości produkcyjnej.
 
 ## Ryzyka wymagające decyzji Ownera
 
@@ -26,3 +59,7 @@ Osobne poprawki na gałęzi `beta-0.9.x-stage-full-fix-pass`, w tym przegląd CI
 - Archiwizacja 8 MiB audytu i awaria ENOSPC blokują uwierzytelnianie; nie wolno usuwać historii dla przywrócenia zielonego statusu.
 - Brak gwarancji atomowego backupu, produkcyjnego RPO/RTO, odporności na wszystkie ataki, stałości APT ani SLA.
 - **Fix Passy 1–5 i niezależna walidacja GitHub-hosted Ubuntu na jednym końcowym SHA są nadal konieczne.** Wszystkie operacje merge, tagowania, wydania, migracji i wdrożenia wymagają osobnego polecenia Właściciela.
+
+Dodatkowe granice: jednorazowy downgrade, odtworzony stan i skompilowany runtime nie dowodzą pełnego ponownego uwierzytelnienia hasło+TOTP/passkey w przeglądarce z rzeczywiście zainstalowanym historycznym binarium i systemd. TSAN/fuzz/ASan/UBSan/CodeQL oraz kontrola łańcucha dostaw wykrywają defekty, nie dowodzą ich braku. Sześciokomponentowy atomowy backup (MariaDB v11 i pięć prywatnych magazynów Node) nie wynika z offline HMAC. RPO/RTO pozostają niepotwierdzone. Żadna publiczna zmiana nasłuchu, zapis hub-control, migracja, tag, publikacja ani deployment nie jest zatwierdzona tym etapem.
+
+[Oryginał EN/US](../us/BETA_0.9_STAGE_V.md).
