@@ -1099,7 +1099,8 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
             return response(200, "{\"name\":" + json_string(current->name) +
                 (full ? ",\"description\":" + json_string(current->description) + ",\"topic\":" +
                     json_string(current->topic) + ",\"bot_nickname\":" + json_string(current->bot_nickname) +
-                    ",\"bot_description\":" + json_string(current->bot_description) : std::string{}) +
+                    ",\"bot_description\":" + json_string(current->bot_description) +
+                    ",\"send_user_info\":" + (current->send_user_info() ? "1" : "0") : std::string{}) +
                 ",\"editable\":" + (editable ? "true}" : "false}"));
         };
         try {
@@ -1109,6 +1110,14 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
             if (web && !options.enabled) { throw HttpError{404,"not_found"}; }
             Fields fields;
             form(request.body, fields);
+            std::optional<bool> send_user_info;
+            if (full) {
+                const auto setting = fields.values.extract(hub::send_user_info_key);
+                if (!setting.empty()) {
+                    send_user_info = hub::parse_send_user_info(setting.mapped());
+                    if (!send_user_info) { bad(); }
+                }
+            }
             const bool update_bot = full && (fields.values.contains("bot_nickname") || fields.values.contains("bot_description"));
             if (web && share) { fields.exact({"session_digest","scope","min_share","max_share"}); }
             else if (share) { fields.exact({"scope","min_share","max_share"}); }
@@ -1162,6 +1171,7 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
                     if (full) {
                         current.description = std::move(proposed.description);
                         current.topic = std::move(proposed.topic);
+                        if (send_user_info) { current.saved_send_user_info = send_user_info; }
                     }
                     if (update_bot) {
                         current.bot_nickname = std::move(proposed.bot_nickname);

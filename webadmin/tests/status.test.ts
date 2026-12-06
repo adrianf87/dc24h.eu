@@ -21,7 +21,7 @@ test("accepts the C++ status contract and strips unrecognized fields", () => {
 test("status requires the dc24h product ID, brand and API version on both paths", () => {
   assert.equal(parseSnapshot(snapshot).server.name, "dc24h.eu");
   assert.equal(parseSnapshot(snapshot).server.product_id, "dc24h");
-  assert.equal(parseRemoteSummary(snapshot).server.version, "0.9.20-rc.2+build.42");
+  assert.equal(parseRemoteSummary(snapshot).server.version, "0.9.20-rc.2+build.43");
 
   for (const name of ["dc24h.eu-twilight", "dc24h.eu-high-starter", "foreign.example", "", null, undefined]) {
     const candidate = { ...snapshot, server: { ...snapshot.server, name } };

@@ -19,7 +19,7 @@ class ProcessTests(unittest.TestCase):
     def test_version(self):
         result = self.cli("--version")
         self.assertEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, "dc24h.eu RC.2 Build 42 (0.9.20-rc.2+build.42)\n")
+        self.assertEqual(result.stdout, "dc24h.eu RC.2 Build 43 (0.9.20-rc.2+build.43)\n")
         self.assertEqual(result.stderr, "")
 
     def test_help(self):

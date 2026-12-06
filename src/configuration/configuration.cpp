@@ -73,6 +73,11 @@ bool transfer_switch(std::string_view value) {
     throw std::invalid_argument("Transfer switches must be on or off");
 }
 
+bool send_user_info_value(std::string_view value) {
+    if (const auto enabled = hub::parse_send_user_info(value)) { return *enabled; }
+    throw std::invalid_argument("send_user_info must be 0 or 1");
+}
+
 void path_text(std::string_view value) {
     if (value.empty()) { throw std::invalid_argument("Empty configuration path"); }
     for (const unsigned char c : value) {
@@ -370,6 +375,8 @@ Settings parse_file_data(const std::string& filename, const std::string& data, b
                 settings.hub_profile.bot_nickname = value;
             } else if (section == "hub" && key == "bot_description") {
                 settings.hub_profile.bot_description = value;
+            } else if (section == "hub" && key == hub::send_user_info_key) {
+                settings.hub_profile.default_send_user_info = send_user_info_value(value);
             } else if (section == "hub" && key == "name_file") {
                 settings.hub_name_file = resolve_path(value, path.parent_path());
             } else if (section == "hub" && key == "profile_file") {
@@ -887,6 +894,9 @@ HubProfile::HubProfile(const Settings& settings)
             profile.bot_nickname = field("bot_nickname=");
             profile.bot_description = field("bot_description=", true);
         }
+        if (remaining.starts_with("send_user_info=")) {
+            profile.saved_send_user_info = send_user_info_value(field("send_user_info=", true));
+        }
         std::unordered_set<std::string_view> user_keys;
         while (!remaining.empty()) {
             const auto end = remaining.find('\n');
@@ -934,7 +944,9 @@ void HubProfile::edit(const std::function<void(hub::Profile&)>& change) {
     if (!hub::valid_profile(profile)) { throw std::invalid_argument("Invalid hub profile update"); }
     if (!full_profile_ && (profile.description != previous->description || profile.topic != previous->topic ||
         profile.bot_nickname != previous->bot_nickname || profile.bot_description != previous->bot_description ||
-        profile.share_limits != previous->share_limits || profile.user_capacity != previous->user_capacity)) {
+        profile.share_limits != previous->share_limits || profile.user_capacity != previous->user_capacity ||
+        profile.default_send_user_info != previous->default_send_user_info ||
+        profile.saved_send_user_info != previous->saved_send_user_info)) {
         throw std::invalid_argument("Only the hub name is editable");
     }
     auto updated = std::make_shared<const hub::Profile>(std::move(profile));
@@ -942,6 +954,9 @@ void HubProfile::edit(const std::function<void(hub::Profile&)>& change) {
         "\ntopic=" + updated->topic + "\nbot_nickname=" + updated->bot_nickname +
         "\nbot_description=" + updated->bot_description + '\n' : updated->name + '\n';
     if (full_profile_) {
+        if (const auto saved = updated->saved_send_user_info) {
+            bytes += *saved ? "send_user_info=1\n" : "send_user_info=0\n";
+        }
         for (const auto& setting : users::share_settings()) {
             bytes.append("users.").append(setting.key()).append("=").append(std::to_string(setting.value(updated->share_limits))).append("\n");
         }

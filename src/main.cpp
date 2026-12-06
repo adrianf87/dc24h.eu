@@ -22,6 +22,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -254,6 +255,9 @@ int main(int argc, char* argv[]) {
             const auto hublist = std::make_shared<dc24h::configuration::Hublist>(settings);
             settings.network.current_hub_profile = [hub_profile] { return hub_profile->get(); };
             settings.network.current_hublist = [hublist] { return hublist->get(); };
+            const auto hub_state = settings.api.token_file.empty() ? std::filesystem::path("/var/lib/dc24h-stage3") :
+                std::filesystem::path(settings.api.token_file).parent_path();
+            settings.network.maxmind_directory = (hub_state / "maxminddb").string();
             auto initial_bans=settings.network.bans;
             auto moderation=database?std::make_shared<dc24h::admin::LiveModeration>():nullptr;
             settings.network.moderation=moderation;
@@ -345,7 +349,8 @@ int main(int argc, char* argv[]) {
                         stats.reactor_samples, stats.reactor_last_ms, stats.reactor_max_ms,
                         network.listeners_ready(),stats.ban_refresh,profile->name,hub_profile->editable(),
                         profile->description,profile->topic,hub_profile->profile_editable(),
-                        profile->bot_nickname,profile->bot_description,profile->share_limits,profile->user_capacity};
+                        profile->bot_nickname,profile->bot_description,profile->share_limits,profile->user_capacity,
+                        profile->send_user_info()};
                 }, [&] { signal_error.store(true); server.request_stop(); },
                 database && stage4_private_auth
                     ? dc24h::api::public_account_access_handler(settings.database)

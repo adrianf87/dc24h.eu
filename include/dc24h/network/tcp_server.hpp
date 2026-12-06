@@ -94,6 +94,7 @@ struct Options {
     std::function<std::shared_ptr<const hublist::Settings>()> current_hublist;
     std::function<std::shared_ptr<const LiveSettings>()> current_live_settings;
     std::shared_ptr<admin::LiveHubCommands> hub_commands;
+    std::string maxmind_directory;
 };
 
 struct Statistics {

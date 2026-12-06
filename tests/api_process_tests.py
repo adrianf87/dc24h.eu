@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 import signal
 import socket
+import ssl
 import stat
 import subprocess
 import sys
@@ -118,7 +119,7 @@ class ApiProcessTests(unittest.TestCase):
         snapshot = fetch_status(fx.endpoint, fx.token)['server']
         self.assertEqual(snapshot['hub_name'], updated)
         self.assertEqual(snapshot['name'], 'dc24h.eu')
-        self.assertEqual(snapshot['version'], '0.9.20-rc.2+build.42')
+        self.assertEqual(snapshot['version'], '0.9.20-rc.2+build.43')
         self.assertEqual(name_file.read_text(), updated + '\n')
         hub.stop()
 
@@ -138,7 +139,7 @@ class ApiProcessTests(unittest.TestCase):
         self.assertEqual(peer.line(), rb'IMSG Topic:\sRozmowy')
 
         route = '/api/v1/hub/profile'
-        defaults = {'bot_nickname': 'dc24h.eu', 'bot_description': 'Hub command bot'}
+        defaults = {'bot_nickname': 'dc24h.eu', 'bot_description': 'Hub command bot', 'send_user_info': 0}
         initial = {'name': 'Polska', 'description': 'Direct Connect Polska', 'topic': 'Rozmowy', **defaults, 'editable': True}
         self.assertEqual(fx.decode(fx.request(target=route))[1], initial)
 
@@ -157,7 +158,7 @@ class ApiProcessTests(unittest.TestCase):
         update(expected=400, **saved, bot_nickname='ProfileTester')
         update(expected=400, **saved, bot_nickname='Invalid Bot', bot_description='Help')
         bot_profile = {'bot_nickname': 'ProfileTester', 'bot_description': 'Pomoc huba'}
-        self.assertEqual(update(**saved, **bot_profile), {**saved, **bot_profile, 'editable': True})
+        self.assertEqual(update(**saved, **bot_profile), {**saved, **bot_profile, 'send_user_info': 0, 'editable': True})
         bot_prefix = b'BINF ' + peer.bot_sid + b' '
         self.assertEqual(peer.line(), bot_prefix + rb'DEPomoc\shuba')
         # A live user's nickname is reserved for the bot after the user releases it.
@@ -184,14 +185,71 @@ class ApiProcessTests(unittest.TestCase):
         self.assertEqual(restarted.line(), 'IMSG Topic:\\sŚrodowe\\srozmowy'.encode())
         self.assertEqual(update(**{**saved, 'name': 'Europe', 'topic': ''})['topic'], '')
         self.assertEqual(restarted.line(), rb'IMSG Topic\scleared.')
-        self.assertIn('\ntopic=\nbot_nickname=ProfileTester\nbot_description=Pomoc huba\n', profile_file.read_text(encoding='utf-8'))
+        contents = profile_file.read_text(encoding='utf-8')
+        self.assertIn('\ntopic=\nbot_nickname=ProfileTester\nbot_description=Pomoc huba\n', contents)
+        self.assertNotIn('send_user_info=', contents)
 
     def test_static_hub_profile_is_available_through_api(self):
-        fx = Fixture(self, '\n[hub]\nname=Europe\ndescription=European hub\ntopic=Music\n')
+        fx = Fixture(self, '\n[hub]\nname=Europe\ndescription=European hub\ntopic=Music\nsend_user_info=1\n')
         fx.start()
         self.assertEqual(fx.decode(fx.request(target='/api/v1/hub/profile'))[1],
                          {'name': 'Europe', 'description': 'European hub', 'topic': 'Music',
-                          'bot_nickname': 'dc24h.eu', 'bot_description': 'Hub command bot', 'editable': False})
+                          'bot_nickname': 'dc24h.eu', 'bot_description': 'Hub command bot',
+                          'send_user_info': 1, 'editable': False})
+
+    def test_login_user_info_is_private_live_and_persistent(self):
+        fx = Fixture(self, '\n[hub]\nprofile_file=hub-profile.ini\n[network]\nadcs_listen=127.0.0.1:0\n'
+                           '[tls]\ncertificate=certificate.pem\nprivate_key=private.pem\n')
+        cert, _ = credentials(fx.folder)
+        name, description = 'Notice Hub', 'Direct Connect'
+        profile = fx.folder / 'hub-profile.ini'
+        profile.write_text(f'name={name}\ndescription={description}\ntopic=\n')
+        profile.chmod(0o600)
+        hub = fx.start()
+        route = '/api/v1/hub/profile'
+
+        def save(expected=200, **values):
+            body = urlencode({'name': name, 'description': description, 'topic': '', **values})
+            headers = f'Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {len(body)}\r\n'
+            return fx.decode(fx.request('POST', route, headers=headers, body=body), expected)[1]
+
+        def expect_help(peer):
+            peer.send(b'BMSG ' + peer.sid + b' !help')
+            self.assertIn(rb'!help\s[command]', peer.bot_reply())
+
+        def expect_notice(peer, nickname, hub_tls, client_tls, client_nat):
+            notice = peer.bot_reply().decode().replace(r'\s', ' ').replace(r'\n', '\n')
+            self.assertEqual(notice, f'Twoje dane:\n\n[~] Nazwa użytkownika: {nickname}\n[~] IP: 127.0.0.1'
+                             '\n[~] Kraj: Brak danych\n[~] Miasto: Brak danych'
+                             f'\n[~] Hub TLS: {hub_tls}\n[~] Client TLS: {client_tls}\n[~] Client NAT: {client_nat}')
+
+        watcher = Peer(self, hub.connect())
+        watcher.login(b'Watcher', 47, hub_name=name.encode())
+        expect_help(watcher)
+        self.assertEqual(fetch_status(fx.endpoint, fx.token)['server']['hub_send_user_info'], 0)
+        save(expected=400, send_user_info='2')
+        self.assertEqual(save(send_user_info='1')['send_user_info'], 1)
+        self.assertEqual(save()['send_user_info'], 1)
+
+        plain = Peer(self, hub.connect())
+        plain.handshake()
+        plain.send(plain.identity(b'NoticeADC', 48) + b' SUADCS,NATT')
+        plain.read_roster()
+        plain.read_welcome(b'NoticeADC', name.encode())
+        expect_notice(plain, 'NoticeADC', 'Nie', 'Tak', 'Tak')
+        expect_help(plain)
+        self.assertTrue(watcher.line().startswith(b'BINF ' + plain.sid))
+        expect_help(watcher)
+
+        hub.stop()
+        hub = fx.start()
+        secure = Peer(self, connect_tls(self, hub, cert, ssl.TLSVersion.TLSv1_3))
+        secure.login(b'NoticeADCS', 49, hub_name=name.encode())
+        expect_notice(secure, 'NoticeADCS', '1.3', 'Nie', 'Nie')
+        self.assertEqual(save(send_user_info='0')['send_user_info'], 0)
+        disabled = Peer(self, hub.connect())
+        disabled.login(b'NoticeDisabled', 50, hub_name=name.encode())
+        expect_help(disabled)
 
     def test_share_limits_api_persists_global_and_role_settings(self):
         fx = Fixture(self, '\n[hub]\nprofile_file=hub-profile.ini\n[users]\nmin_share=512MiB\n')
@@ -482,7 +540,7 @@ class ApiProcessTests(unittest.TestCase):
         self.assertLess(abs(snapshot['observation']['observed_unix_ms'] - int(time.time() * 1000)), 10_000)
         self.assertEqual(snapshot['server']['name'], 'dc24h.eu')
         self.assertEqual(snapshot['server']['product_id'], 'dc24h')
-        self.assertEqual(snapshot['server']['version'], '0.9.20-rc.2+build.42')
+        self.assertEqual(snapshot['server']['version'], '0.9.20-rc.2+build.43')
         self.assertTrue(snapshot['server']['core_running'])
         board = snapshot['dashboard']
         self.assertEqual(board['schema'], 1)

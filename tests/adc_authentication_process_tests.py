@@ -478,13 +478,18 @@ class AuthenticationTests(unittest.TestCase):
                       for suffix in (b'', b'.guest', b'.registered', b'.vip', b'.moderator', b'.operator',
                                      b'.administrator', b'.owner')}
         user_limit_keys = {b'users.max_users', *(f'users.max_users_{rank}'.encode() for rank in range(7))}
-        self.assertEqual(keys, {b'hub.name', b'hub.description', b'hub.topic', b'bot.nickname', b'bot.description',
+        self.assertEqual(keys, {b'hub.name', b'hub.description', b'hub.topic', b'hub.send_user_info', b'bot.nickname', b'bot.description',
                                 b'hublist.enabled', b'hublist.ping_enabled',
                                 b'hublist.register_on_startup', b'hublist.registration_interval', b'hublist.max_entries', b'hublist.address',
                                 b'hublist.website', b'hublist.network', b'hublist.owner', b'hublist.targets', b'hublist.published'} |
                          share_keys | user_limit_keys)
         self.assertEqual(self.command(owner, '!webadmin'), listed)
         self.assertIn(rb'Use\s!webadmin', self.command(owner, '!webadmin get config extra'))
+        self.assertEqual(self.command(owner, '!webadmin get hub.send_user_info'), b'hub.send_user_info=0')
+        self.assertEqual(self.command(owner, '!webadmin set hub.send_user_info 2'), rb'Invalid\sWebAdmin\svalue')
+        for value in (1, 0):
+            self.assertEqual(self.command(owner, f'!webadmin set hub.send_user_info {value}'), rb'Saved\shub.send_user_info')
+            self.assertEqual(fetch_status(endpoint, token, '/api/v1/hub/profile')['send_user_info'], value)
 
         path = '/api/v1/hublist'
         self.assertEqual(fetch_status(endpoint, token, path)['registration_interval'], 21600)
@@ -597,7 +602,8 @@ class AuthenticationTests(unittest.TestCase):
         self.assertEqual(fetch_status(endpoint, token, path)['max_entries'], 7)
         self.assertEqual(fetch_status(endpoint, token, '/api/v1/hub/profile'),
                          {'name': 'Polska Północ', 'description': 'Direct Connect Polska', 'topic': '',
-                          'bot_nickname': 'PanelBot', 'bot_description': 'Pomoc huba', 'editable': True})
+                          'bot_nickname': 'PanelBot', 'bot_description': 'Pomoc huba',
+                          'send_user_info': 0, 'editable': True})
         restarted.stop()
 
     def test_share_limits_apply_global_and_role_limits_to_login_and_inf_updates(self):

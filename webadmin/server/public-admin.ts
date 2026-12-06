@@ -50,6 +50,7 @@ const hublistSettingsFields = {
 };
 const hublistEntryValue = { entry: (value: string) => value === "", address: isHublistEntryAddress, port: isHublistPort };
 const botFields = { bot_nickname: isBotNickname, bot_description: isHubProfileField };
+const sendUserInfoField = { send_user_info: (value: string) => value === "0" || value === "1" };
 
 const operations = {
   "management": { fields: {}, parse: parseManagement },
@@ -104,7 +105,7 @@ const operations = {
 export type PublicAdminOperation = keyof typeof operations;
 export type PublicAdminInput<K extends PublicAdminOperation> =
   Record<keyof typeof operations[K]["fields"], string> &
-  (K extends "hub.profile.set" ? Partial<Record<keyof typeof botFields, string>> : unknown);
+  (K extends "hub.profile.set" ? Partial<Record<keyof typeof botFields | keyof typeof sendUserInfoField, string>> : unknown);
 export type PublicAdminResult<K extends PublicAdminOperation> = ReturnType<typeof operations[K]["parse"]>;
 
 export function readAdminInput(input: Record<string, unknown>) {
@@ -113,7 +114,10 @@ export function readAdminInput(input: Record<string, unknown>) {
   const name = operation as PublicAdminOperation;
   const { fields, parse } = operations[name];
   const hasBot = name === "hub.profile.set" && (Object.hasOwn(values, "bot_nickname") || Object.hasOwn(values, "bot_description"));
-  const entries = Object.entries<Validator>(hasBot ? { ...fields, ...botFields } : fields);
+  const hasSendUserInfo = name === "hub.profile.set" && Object.hasOwn(values, "send_user_info");
+  const entries = Object.entries<Validator>({
+    ...fields, ...(hasBot ? botFields : {}), ...(hasSendUserInfo ? sendUserInfoField : {}),
+  });
   if (Object.keys(values).length !== entries.length || !entries.every(([field, valid]) =>
     Object.hasOwn(values, field) && typeof values[field] === "string" && valid(values[field]))) return null;
   const validated = values as Record<string, string>;

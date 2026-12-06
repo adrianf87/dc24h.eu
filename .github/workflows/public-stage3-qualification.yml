@@ -42,7 +42,7 @@ jobs:
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           bash .github/scripts/install-ci-deps.sh \
-            build-essential cmake python3 libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev libmariadb-dev \
+            build-essential cmake python3 libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev \
             openssl ncdc mariadb-server apache2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -149,7 +149,7 @@ jobs:
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           bash .github/scripts/install-ci-deps.sh \
-            ncdc openssl libgcrypt20 libutf8proc-dev libmariadb-dev
+            ncdc openssl libgcrypt20 libutf8proc-dev libmariadb-dev libmaxminddb0
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: stage3-binary-${{ matrix.os }}-${{ github.run_attempt }}

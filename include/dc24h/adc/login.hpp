@@ -30,12 +30,17 @@
 #include "dc24h/search/statistics.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <unordered_map>
 
 namespace dc24h::logging { class Logger; }
 
 namespace dc24h::adc {
+struct UserLocation {
+    std::string country, city;
+};
+
 struct LoginLimits {
     std::size_t connections{1024};
     std::size_t output_per_client{256 * 1024};
@@ -58,6 +63,7 @@ struct LoginLimits {
     std::shared_ptr<const hublist::Settings> hublist{};
     std::shared_ptr<admin::LiveHubCommands> hub_commands{};
     bool command_bot{};
+    std::function<UserLocation(const std::string&)> locate_user{};
 };
 enum class CloseReason { login_timeout, idle_timeout, partial_frame_timeout, security_quota, negotiation_limit, identity_limit, tls_closed };
 
@@ -73,7 +79,7 @@ public:
     LoginHub& operator=(const LoginHub&) = delete;
     void connect(Id id, std::string_view numeric_peer, users::Transport transport = users::Transport::adc,
                  users::TimePoint accepted = users::Clock::now());
-    void transport_ready(Id id, users::TimePoint now = users::Clock::now());
+    void transport_ready(Id id, users::TimePoint now = users::Clock::now(), std::string_view tls_version = {});
     void update_hub_profile(const hub::Profile& profile);
     void poll_command_bot();
     void update_hublist(std::shared_ptr<const hublist::Settings> settings) noexcept;
@@ -169,6 +175,7 @@ private:
     struct ReceiveAttempts;
     enum class Completion { observe, support, authentication, welcome };
     void complete_login(Peer& peer);
+    void send_user_info(Peer& peer);
     void limit_authentication(Peer& peer);
     bool enqueue(Peer& peer, Message message, Completion completion = Completion::observe);
     bool enqueue_prepared(Peer& peer, const Message& message, std::string wire, Completion completion);

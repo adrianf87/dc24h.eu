@@ -11,13 +11,13 @@ import { parseSearch } from "./search-status.ts";
 import type { SearchSnapshot } from "./search-status.ts";
 import { parseConfiguration } from "./configuration.ts";
 import type { StartupConfiguration } from "./configuration.ts";
-import { isHubName, isHubProfileField, parseBotProfile } from "./hub-name.ts";
+import { isHubName, isHubProfileField, isSendUserInfo, parseBotProfile } from "./hub-name.ts";
 import { parseShareLimits, parseUserLimits } from "./user-limits.ts";
 import type { ShareLimits, UserLimits } from "./user-limits.ts";
 const PRODUCT_ID = "dc24h";
 const STATUS_API_VERSION = "v1";
-export const WEBADMIN_VERSION = "0.9.20-rc.2+build.42";
-export const WEBADMIN_RELEASE_NAME = "RC.2 Build 42";
+export const WEBADMIN_VERSION = "0.9.20-rc.2+build.43";
+export const WEBADMIN_RELEASE_NAME = "RC.2 Build 43";
 export interface HubSnapshot {
   api_version: typeof STATUS_API_VERSION;
   server: {
@@ -29,6 +29,7 @@ export interface HubSnapshot {
     hub_description?: string;
     hub_topic?: string;
     hub_profile_editable?: boolean;
+    hub_send_user_info?: 0 | 1;
     bot_nickname?: string;
     bot_description?: string;
     share_limits?: ShareLimits;
@@ -236,6 +237,7 @@ export function parseSnapshot(value: unknown): HubSnapshot {
     (server.hub_profile_editable !== undefined &&
       (typeof server.hub_profile_editable !== "boolean" || server.hub_name === undefined ||
         server.hub_description === undefined || server.hub_topic === undefined)) ||
+    (server.hub_send_user_info !== undefined && !isSendUserInfo(server.hub_send_user_info)) ||
     typeof database.enabled !== "boolean"
   ) {
     throw new Error("Invalid API schema");
@@ -345,6 +347,7 @@ export function parseSnapshot(value: unknown): HubSnapshot {
       ...(server.hub_description === undefined ? {} : { hub_description: server.hub_description }),
       ...(server.hub_topic === undefined ? {} : { hub_topic: server.hub_topic }),
       ...(server.hub_profile_editable === undefined ? {} : { hub_profile_editable: server.hub_profile_editable }),
+      ...(server.hub_send_user_info === undefined ? {} : { hub_send_user_info: server.hub_send_user_info }),
       ...parseBotProfile(server.bot_nickname, server.bot_description),
       ...(server.share_limits === undefined ? {} : { share_limits: parseShareLimits(server.share_limits) }),
       ...(server.user_limits === undefined ? {} : { user_limits: parseUserLimits(server.user_limits) }),
