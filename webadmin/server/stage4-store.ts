@@ -131,7 +131,7 @@ export function openStage4Store(config: RuntimeConfiguration, now = Date.now) {
   async function beginLogin(identity: Identity) {
     return transaction(async db => {
       const account = await readAccount(db, identity.id, true);
-      if (!account || String(account.revision) !== identity.revision) return null;
+      if (!account || account.role.toString() === "pinger" || String(account.revision) !== identity.revision) return null;
       const pending = account.initial_owner === 1 && account.verified_at === null &&
         account.role.toString() === "owner";
       if (!pending && (account.verified_at === null || account.status.toString() !== "active")) return null;
@@ -142,7 +142,8 @@ export function openStage4Store(config: RuntimeConfiguration, now = Date.now) {
   async function beginPasswordReset(username: string) {
     return transaction(async db => {
       const [account] = await db.execute(selectAccount +
-        " WHERE a.name=? AND a.status='active' AND e.verified_at IS NOT NULL FOR UPDATE", [Buffer.from(username)]) as AccountRow[];
+        " WHERE a.name=? AND a.status='active' AND a.role<>'pinger' AND e.verified_at IS NOT NULL FOR UPDATE",
+        [Buffer.from(username)]) as AccountRow[];
       if (!account || !isSafeMailbox(account.email)) return null;
       const token = opaque(), created = now();
       await db.execute("INSERT INTO dc24h_password_resets " +
@@ -216,7 +217,7 @@ export function openStage4Store(config: RuntimeConfiguration, now = Date.now) {
           await audit(db, "verify_email", accountId);
           account = await readAccount(db, accountId, true);
         }
-        if (!account || account.verified_at === null || account.status.toString() !== "active") return null;
+        if (!account || account.role.toString() === "pinger" || account.verified_at === null || account.status.toString() !== "active") return null;
         await db.execute("DELETE FROM dc24h_challenges WHERE ticket=?", [id]);
         const issued = now();
         const token = opaque();
@@ -237,7 +238,7 @@ export function openStage4Store(config: RuntimeConfiguration, now = Date.now) {
       "FROM dc24h_sessions s JOIN dc24h_accounts a ON a.id=s.account_id " +
       "JOIN dc24h_emails e ON e.account_id=a.id WHERE s.token=?", [id]) as SessionRow[];
     const entry = rows[0], at = now();
-    if (!entry || entry.status.toString() !== "active" || entry.verified_at === null ||
+    if (!entry || entry.role.toString() === "pinger" || entry.status.toString() !== "active" || entry.verified_at === null ||
         entry.revision !== entry.session_revision || at < Number(entry.seen_at) ||
         at >= Number(entry.expires_at)) return null;
     return { token, identity: decode(entry) };

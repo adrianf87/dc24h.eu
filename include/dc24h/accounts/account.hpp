@@ -39,7 +39,8 @@ private:
 };
 
 // Numeric enum values are not authority ranks; use security::role_rank.
-enum class Role { registered, moderator, administrator, vip, operator_, owner, guest };
+enum class Role { registered, moderator, administrator, vip, operator_, owner, guest, pinger = -1 };
+// Numbered user limits and permission ranks apply to interactive users.
 inline constexpr std::array<Role,7> role_catalog{Role::guest,Role::registered,Role::vip,
     Role::moderator,Role::operator_,Role::administrator,Role::owner};
 [[nodiscard]] bool account_role(Role role) noexcept;

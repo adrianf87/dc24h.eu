@@ -21,6 +21,7 @@ struct RolePolicy { std::uint32_t vip_permissions{}; };
 [[nodiscard]] std::string_view permission_key(Permission permission) noexcept;
 [[nodiscard]] std::optional<Permission> parse_permission(std::string_view key) noexcept;
 [[nodiscard]] std::optional<unsigned> role_rank(accounts::Role role) noexcept;
+[[nodiscard]] bool outranks(accounts::Role actor, accounts::Role target) noexcept;
 // Whether this increment provides an enforcing engine/service, rather than only
 // reserving a capability. Runtime global limits and endpoint availability still apply.
 [[nodiscard]] bool permission_implemented(Permission permission) noexcept;

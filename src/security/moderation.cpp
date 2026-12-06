@@ -2,10 +2,6 @@
 
 namespace dc24h::security {
 namespace {
-bool strictly_lower(accounts::Role actor, accounts::Role target) noexcept {
-    const auto left = role_rank(actor), right = role_rank(target);
-    return left && right && *left > *right;
-}
 bool concrete_ban(ModerationSubject subject) noexcept {
     return subject == ModerationSubject::account || subject == ModerationSubject::cid || subject == ModerationSubject::address;
 }
@@ -97,7 +93,7 @@ ModerationDecision moderate(ModerationOperation operation, ModerationActor actor
     switch (rule.target) {
     case ModerationTargetRule::lower_role:
         if (rule.forbid_self && target.same_actor) { decision.refusal = ModerationRefusal::self_target; return decision; }
-        if (!strictly_lower(actor.role, target.role)) { decision.refusal = ModerationRefusal::not_lower; return decision; }
+        if (!outranks(actor.role, target.role)) { decision.refusal = ModerationRefusal::not_lower; return decision; }
         break;
     case ModerationTargetRule::lower_account_or_unmapped:
         if (operation == ModerationOperation::ban_cid && !target.account_bound) { break; }
@@ -106,13 +102,13 @@ ModerationDecision moderate(ModerationOperation operation, ModerationActor actor
             return decision;
         }
         if (rule.forbid_self && target.same_actor) { decision.refusal = ModerationRefusal::self_target; return decision; }
-        if (!strictly_lower(actor.role, target.role)) { decision.refusal = ModerationRefusal::not_lower; return decision; }
+        if (!outranks(actor.role, target.role)) { decision.refusal = ModerationRefusal::not_lower; return decision; }
         break;
     case ModerationTargetRule::permission_only:
         break;
     case ModerationTargetRule::creator_or_lower:
         if (target.actor_is_creator) { break; }
-        if (!accounts::account_role(target.role) || !strictly_lower(actor.role, target.role)) {
+        if (!accounts::account_role(target.role) || !outranks(actor.role, target.role)) {
             decision.refusal = ModerationRefusal::not_lower;
             return decision;
         }

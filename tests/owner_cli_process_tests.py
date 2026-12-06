@@ -143,5 +143,17 @@ def exercise(binary, config, folder, sql):
         assert sql(f"SELECT verified_at IS NOT NULL FROM dc24h.dc24h_emails WHERE account_id={web_owner}") == '1'
     finally:
         sql('DROP TABLE IF EXISTS dc24h.dc24h_emails')
+    sql("INSERT INTO dc24h.dc24h_accounts(name,role,status,created_at,updated_at) "
+        f"SELECT 'MonitorCLI','pinger','active',created_at,updated_at FROM dc24h.dc24h_accounts WHERE id={owner};")
+    pinger = sql("SELECT id FROM dc24h.dc24h_accounts WHERE name='MonitorCLI'")
+    sql("INSERT INTO dc24h.dc24h_account_credentials(account_id,verifier,created_at) "
+        f"SELECT {pinger},verifier,created_at FROM dc24h.dc24h_account_credentials WHERE account_id={owner};")
+    flags = ['--hub-enroll-pinger', 'MonitorCLI', '--adc-key-file', key, '--password-file', proof,
+             '--adc-password-file', wrong]
+    call(*flags)
+    call(*flags[:1], 'OwnerCLISuccessor', *flags[2:], '--confirm-stopped')
+    enrolled = call(*flags, '--confirm-stopped', success=True)
+    assert f'pinger_id={pinger} pinger_revision=1' in enrolled.stdout
+    assert sql(f"SELECT COUNT(*) FROM dc24h.dc24h_account_adc_credentials WHERE account_id={pinger}") == '1'
     # Empty/current migration history and serving config must not be altered.
-    assert sql('SELECT COUNT(*) FROM dc24h.dc24h_schema_migrations') == '12'
+    assert sql('SELECT COUNT(*) FROM dc24h.dc24h_schema_migrations') == '13'

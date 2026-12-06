@@ -1,11 +1,11 @@
-# Offline upgrade — RC.2 Build 44
+# Offline upgrade — RC.2 Build 45
 
-**Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). This is separate from fresh install and reset. The schema label is derived from CMake and WebAdmin (dc24h.eu RC.2 Build 44 for this build); numeric migration versions remain independent.
+**Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). This is separate from fresh install and reset. The schema label is derived from CMake and WebAdmin (dc24h.eu RC.2 Build 45 for this build); numeric migration versions remain independent.
 
-## Build 44 upgrade metadata and path
+## Build 45 upgrade metadata and path
 
-- The browser upgrade manifest `config/upgrades/0.9.20-rc.2+build.44.json` accepts RC.1 Builds 20–41 and RC.2 Builds 42–44 with compatible installation inventory and migration history. The target hub and WebAdmin version is `0.9.20-rc.2+build.44`. WebAdmin migration 10 caps the saved idle timeout and existing session deadlines at 12 hours from their last activity.
-- Build 44 uses native migration 12 and WebAdmin migration 10. The installer stops and retires the four inventoried units and installs `dc24h.eu.service`. The browser installer starts the new unit after provisioning and restores the former service files and enablement if it rolls back.
+- The browser upgrade manifest `config/upgrades/0.9.20-rc.2+build.45.json` accepts RC.1 Builds 20–41 and RC.2 Builds 42–45 with compatible installation inventory and migration history. The target hub and WebAdmin version is `0.9.20-rc.2+build.45`.
+- Build 45 uses native migration 13 for Pinger accounts and WebAdmin migration 10. The installer stops and retires the four inventoried units and installs `dc24h.eu.service`. The browser installer starts the new unit after provisioning and restores the former service files and enablement if it rolls back.
 - Upgrades use the hub home saved in `/etc/dc24h/installer.json`. Earlier installations keep their original data paths. The file backup includes `hub/` and `webadmin/` for installations with a recorded home.
 - Select the same database or a copy into an empty database in the browser wizard to preserve accounts, roles, passwords, email, legacy mappings, ADC credentials and key, SMTP settings, history and bans. Accounts without ADC credentials require ADC password enrollment. The fresh-database option creates one new shared Owner.
 - Browser upgrade starts services after installation; offline mode below does not. Offline mode remains restricted to the legacy profile with separate Owners and three managed local SQL service accounts; it is not the path for browser deployments with a single external SQL account or one shared Owner.

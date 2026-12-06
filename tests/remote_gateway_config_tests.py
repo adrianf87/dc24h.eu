@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Remote 0.9.20-rc.2+build.44 gateway invariants, including HTTPS and systemd sandbox."""
+"""Remote 0.9.20-rc.2+build.45 gateway invariants, including HTTPS and systemd sandbox."""
 from pathlib import Path
 import unittest
 
@@ -145,15 +145,15 @@ class RemoteConfiguration(unittest.TestCase):
         self.assertNotIn("sessionStorage", ui)
         self.assertNotIn("Start/Stop/Restart", ui)
         self.assertIn('remote.html', self.text("webadmin/vite.config.ts"))
-        self.assertIn('set(DC24H_VERSION "0.9.20-rc.2+build.44")', self.text("CMakeLists.txt"))
-        self.assertIn('WEBADMIN_VERSION = "0.9.20-rc.2+build.44"', self.text("webadmin/src/lib/status.ts"))
+        self.assertIn('set(DC24H_VERSION "0.9.20-rc.2+build.45")', self.text("CMakeLists.txt"))
+        self.assertIn('WEBADMIN_VERSION = "0.9.20-rc.2+build.45"', self.text("webadmin/src/lib/status.ts"))
         self.assertIn("feature/stage4-webadmin-dedicated-service", self.text(".github/workflows/build.yml"))
         self.assertIn("runs-on: ${{ matrix.os }}", self.text(".github/workflows/build.yml"))
         self.assertNotIn("runs-on: [self-hosted", self.text(".github/workflows/build.yml"))
         self.assertIn("remote.gateway.config", self.text("CMakeLists.txt"))
         self.assertIn("apache2.remote.gateway", self.text("CMakeLists.txt"))
         self.assertIn("remote.pilot.preflight", self.text("CMakeLists.txt"))
-        self.assertEqual(len(list((ROOT / "database/migrations").glob("*.sql"))), 12)
+        self.assertEqual(len(list((ROOT / "database/migrations").glob("*.sql"))), 13)
         self.assertTrue((ROOT / "database/migrations/0012_live_kick_audit.sql").is_file())
 
 

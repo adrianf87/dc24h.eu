@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace dc24h::i18n::pl {
-inline constexpr std::array<std::string_view, 189> messages{{
+inline constexpr std::array<std::string_view, 190> messages{{
     "Nieprawidłowe dane blokady",
     "Odmowa uprawnień do blokady",
     "Nieaktualna rewizja blokady",
@@ -27,6 +27,7 @@ inline constexpr std::array<std::string_view, 189> messages{{
     "Nieznany wynik zapisu administracyjnego",
 
     "Utworzono właściciela huba",
+    "Zapisano poświadczenie ADC pingera",
     "Przekazano własność huba",
     "Nieznany wynik przekazania własności; sprawdź bazę przed ponowieniem",
     "Odmowa operacji właściciela",

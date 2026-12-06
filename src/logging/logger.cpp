@@ -250,6 +250,7 @@ std::string_view event_name(ConnectionEvent event) noexcept {
     case ConnectionEvent::negotiation_limit: return "negotiation_limit";
     case ConnectionEvent::authentication_limit: return "authentication_limit";
     case ConnectionEvent::banned: return "banned";
+    case ConnectionEvent::pinger_complete: return "pinger_complete";
     case ConnectionEvent::kicked: return "kicked";
     case ConnectionEvent::authentication_revoked: return "authentication_revoked";
     case ConnectionEvent::identity_limit: return "identity_limit";

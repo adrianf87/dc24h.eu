@@ -110,6 +110,11 @@ void matrix() {
 }
 void detailed_permissions() {
     using security::parse_permission;using security::permission_key;
+    require(!security::role_rank(Role::pinger));
+    require(security::can_assign(Role::administrator, Role::registered, Role::pinger));
+    require(security::can_manage(Role::administrator, Role::pinger));
+    require(!security::can_assign(Role::pinger, Role::registered, Role::pinger));
+    for (const auto permission : security::permission_catalog) { require(!security::allows(Role::pinger, permission)); }
     for(unsigned i=0;i<accounts::role_catalog.size();++i){
         const auto role=accounts::role_catalog[i];require(security::role_rank(role)==i);
         for(auto permission:security::permission_catalog){

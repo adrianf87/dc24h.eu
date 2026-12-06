@@ -387,7 +387,7 @@ class WebInstallerTests(unittest.TestCase):
 
     def test_current_upgrade_manifest_and_inventory_metadata(self):
         release_prefix = "0.9.20-rc.1+build."
-        current_build = 44
+        current_build = 45
         current_version = f"0.9.20-rc.2+build.{current_build}"
         meta = installer.release_metadata(ROOT)
         self.assertEqual(self.release.version, current_version)
@@ -395,7 +395,7 @@ class WebInstallerTests(unittest.TestCase):
         self.assertEqual(meta["webadmin_version"], self.release.version)
         self.assertEqual(meta["db_schema_version"], f"dc24h.eu RC.2 Build {current_build}")
         self.assertEqual(meta["release_name"], meta["db_schema_version"])
-        self.assertEqual((self.release.hub_migration, self.release.webadmin_migration), (12, 10))
+        self.assertEqual((self.release.hub_migration, self.release.webadmin_migration), (13, 10))
         expected = tuple(f"{release_prefix}{build}" for build in range(20, 42)) + tuple(
             f"0.9.20-rc.2+build.{build}" for build in range(42, current_build + 1))
         self.assertEqual(self.release.from_versions, expected)
@@ -403,7 +403,7 @@ class WebInstallerTests(unittest.TestCase):
             self.release.accepts({"version": version, "native": 12, "webadmin": 7})
         for current in ({"version": f"0.9.20-rc.2+build.{current_build + 1}", "native": 12, "webadmin": 7},
                         {"version": f"{release_prefix}{current_build}", "native": 12, "webadmin": 7},
-                        {"version": expected[-2], "native": 13, "webadmin": 6},
+                        {"version": expected[-2], "native": 14, "webadmin": 6},
                         {"version": expected[-2], "native": 12, "webadmin": 11}):
             with self.assertRaises(UpgradeError):
                 self.release.accepts(current)

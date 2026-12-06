@@ -177,6 +177,7 @@ export const pl = {
   rolesPlanned: "Definicja polityki; działanie planowane",
   rolesSupportNote: "Uprawnienie nie tworzy endpointu. Kick korzysta z zaufanej usługi sesji. Zmiany kont, ról i banów wymagają API przy zatrzymanym hubie; wygaśnięcie jest sprawdzane automatycznie przy wejściu. Wyciszenie działa przez uwierzytelnioną usługę sesji. Historia audytu pokazuje udane operacje kont, własności i banów dla aktywnego konta z uprawnieniem audit.read. Kick i wyciszenie na żywo nie są wierszami tej historii. Konfiguracja korzysta z ograniczonego lokalnego edytora serwisowego; tylko Owner może sterować stałą lokalną usługą huba. Dostępność usług i limity globalne nadal obowiązują.",
   role_guest: "Gość",
+  role_pinger: "Pinger (-1)",
   role_registered: "Zarejestrowany",
   role_vip: "VIP",
   role_moderator: "Moderator",

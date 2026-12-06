@@ -64,6 +64,21 @@ The hub checks the advertised share on login and on share updates. The limits ar
 
 Changes apply to subsequent logins. Read the values with `!webadmin get config` or edit them in **WebAdmin → Settings → Hub profile → User count limits**. [Web API](API.md)
 
+## Pinger accounts
+
+Select **Pinger (-1)** when changing an account's role in **WebAdmin → Accounts**. The account API uses the role key `pinger`. Activate the account before enrolling its ADC password. Role changes disable the account and clear its previous ADC credential.
+
+Stop the hub and enroll a separate ADC password with the maintenance configuration. Both password files must be owned by the CLI user with mode `0600`. Start the hub again to load the updated account directory.
+
+```bash
+dc24h-owner --config maintenance.ini --hub-enroll-pinger PingerTest \
+  --adc-key-file "$HUB_HOME/hub/state/adc.key" \
+  --password-file pinger-account.password \
+  --adc-password-file pinger-adc.password --confirm-stopped
+```
+
+After password verification the hub sends the configured Hublist `IINF` fields and closes the connection after delivery. Pingers can obtain the snapshot with a full public user list. Connection, login and rate limits still bound their requests.
+
 ## Numbered hublist entries
 
 The Owner can use `!hublist` or `!hublist list` to see positions up to the configured limit. Change the limit with `!hublist set max_entries <limit>` or in **Settings → Hub directories**. It starts at 5 and accepts values from 1 through 50. Remove any occupied positions above the proposed limit before lowering it.

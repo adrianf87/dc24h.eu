@@ -50,7 +50,7 @@ def run(current_binary, previous_binary, previous_checkout):
     if execute(previous_binary, "--version") != PREVIOUS_VERSION:
         raise AssertionError("Historical binary is not beta-0.5.16")
     current_version = execute(current_binary, "--version")
-    if current_version != "dc24h.eu RC.2 Build 44 (0.9.20-rc.2+build.44)":
+    if current_version != "dc24h.eu RC.2 Build 45 (0.9.20-rc.2+build.45)":
         raise AssertionError("A same-version package copy cannot prove historical rollback")
 
     with tempfile.TemporaryDirectory(prefix="dc24h-beta06-prior-version-") as directory:
@@ -79,8 +79,8 @@ def run(current_binary, previous_binary, previous_checkout):
             matched.bundle.verified_pair(dump, snapshot, pair / matched.bundle.NAME, sha)
             # Test the actual forward migration only after capturing the v11 checkpoint.
             execute(current_binary, "--config", str(current_config), "--migrate-database")
-            if "version=12 latest=12 pending=0 dirty=no" not in execute(current_binary, "--config", str(current_config), "--database-status"):
-                raise AssertionError("Forward migration to schema v12 failed")
+            if "version=13 latest=13 pending=0 dirty=no" not in execute(current_binary, "--config", str(current_config), "--database-status"):
+                raise AssertionError("Forward migration to schema v13 failed")
             first.stop()
 
             # Reproduce an incompatible copied package, then select the

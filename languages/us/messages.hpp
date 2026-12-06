@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace dc24h::i18n::us {
-inline constexpr std::array<std::string_view, 189> messages{{
+inline constexpr std::array<std::string_view, 190> messages{{
     "Invalid ban input",
     "Ban authorization refused",
     "Ban revision is stale",
@@ -27,6 +27,7 @@ inline constexpr std::array<std::string_view, 189> messages{{
     "Administrative write outcome unknown",
 
     "Owner provisioning completed",
+    "Pinger provisioning completed",
     "Ownership transfer completed",
     "Ownership outcome unknown; inspect storage before retrying",
     "Ownership operation refused",

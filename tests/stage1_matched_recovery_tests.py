@@ -225,7 +225,7 @@ def make_gateway_fixture(root):
     }, separators=(",", ":")) + "\n").encode())
 
 
-def verify_recovered(db, path, binary, expected_version=12):
+def verify_recovered(db, path, binary, expected_version=13):
     actual = db.sql("SELECT HEX(c.verifier),a.role,a.status,a.revision "
                     "FROM dc24h.dc24h_accounts a JOIN dc24h.dc24h_account_credentials c "
                     "ON c.account_id=a.id WHERE a.id=7;")
@@ -287,8 +287,8 @@ class MatchedRecoveryTests(unittest.TestCase):
                     before = {name: bundle.private_hash(gateway / name, maximum)
                               for name, maximum in private.FILES.items()}
                     source.dump(dump)
-                    if offline_preflight.sql_migration_row_count(dump) != 12:
-                        raise AssertionError("Isolated SQL export lacks migration v12 evidence")
+                    if offline_preflight.sql_migration_row_count(dump) != 13:
+                        raise AssertionError("Isolated SQL export lacks migration v13 evidence")
                     private.snapshot(gateway, snapshot)
                     bundle.create_pair(dump, snapshot, pair_dir, sha)
                     after = {name: bundle.private_hash(gateway / name, maximum)
@@ -306,7 +306,7 @@ class MatchedRecoveryTests(unittest.TestCase):
                 first_preflight = offline_preflight.preflight(
                     dump, snapshot, pair_dir, sha, recovered.datadir, restored_dir)
                 self.assertEqual(first_preflight["verified_components"], 6)
-                self.assertEqual(first_preflight["sql_export_applied_migration_rows"], 12)
+                self.assertEqual(first_preflight["sql_export_applied_migration_rows"], 13)
                 recovered.initialize()
                 recovered.start()
                 recovered.setup_schema()
@@ -344,7 +344,7 @@ class MatchedRecoveryTests(unittest.TestCase):
                     self.assertTrue(report_dir.is_dir())
                     report = {"schema": 1, "evidence": "disposable-ubuntu-matched-recovery",
                               "source_sha": sha, "ubuntu": platform.freedesktop_os_release().get("PRETTY_NAME"),
-                              "mariadb_schema": 12, "paired_private_files": 5,
+                              "mariadb_schema": 13, "paired_private_files": 5,
                               "credential_bytes_revalidated": True,
                               "grants_and_revocation_state_checked": True,
                               "audit_and_replay_integrity_checked": True,

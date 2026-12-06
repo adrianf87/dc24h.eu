@@ -1,5 +1,5 @@
 export const ROLE_KEYS=["guest","registered","vip","moderator","operator","administrator","owner"] as const;
-export const ACCOUNT_ROLES=["registered","vip","moderator","operator","administrator","owner"] as const;
+export const ACCOUNT_ROLES=["pinger","registered","vip","moderator","operator","administrator","owner"] as const;
 export const PERMISSION_KEYS=["hub.use","chat.public","chat.private","search.queries","search.results","transfers.initiate","transfers.receive","users.kick","users.mute","users.ban","blocks.manage","accounts.manage","roles.manage","audit.read","configuration.manage","hub.manage","accounts.password.change"] as const;
 export type RoleKey=typeof ROLE_KEYS[number];
 export type AccountRole=typeof ACCOUNT_ROLES[number];

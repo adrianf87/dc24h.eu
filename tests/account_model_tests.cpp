@@ -74,11 +74,12 @@ void ids_and_names() {
 }
 void stable_keys() {
     const std::vector<std::pair<Role, std::string_view>> roles{
-        {Role::registered, "registered"}, {Role::moderator, "moderator"}, {Role::administrator, "administrator"}, {Role::vip,"vip"}, {Role::operator_,"operator"}, {Role::owner,"owner"}, {Role::guest,"guest"}};
+        {Role::registered, "registered"}, {Role::moderator, "moderator"}, {Role::administrator, "administrator"}, {Role::vip,"vip"}, {Role::operator_,"operator"}, {Role::owner,"owner"}, {Role::guest,"guest"}, {Role::pinger,"pinger"}};
     const std::vector<std::pair<Status, std::string_view>> statuses{{Status::disabled, "disabled"}, {Status::active, "active"}};
     for (const auto& [role, key] : roles) { require(role_key(role) == key && parse_role(key) == role); }
     for (const auto& [status, key] : statuses) { require(status_key(status) == key && parse_status(key) == status); }
-    require(role_key(static_cast<Role>(-1)).empty() && role_key(static_cast<Role>(100)).empty());
+    require(static_cast<int>(Role::pinger) == -1 && account_role(Role::pinger));
+    require(role_key(static_cast<Role>(-2)).empty() && role_key(static_cast<Role>(100)).empty());
     require(status_key(static_cast<Status>(-1)).empty() && status_key(static_cast<Status>(100)).empty());
     for (const auto key : {"", "Registered", "admin", "Guest", " moderator", "active ", "aktywne"}) {
         require(!parse_role(key) && !parse_status(key));

@@ -45,7 +45,7 @@ const locale = polish ? "pl-PL" : "en-US";
 const formatter = new Intl.NumberFormat(locale);
 const number = (value: number | undefined) => value === undefined ? "—" : formatter.format(value);
 const roleLabel = (role: keyof typeof roleRank) => t[`role_${role}`];
-const roleRank = { registered: 1, vip: 2, moderator: 3, operator: 4, administrator: 5, owner: 6 };
+const roleRank = { pinger: -1, registered: 1, vip: 2, moderator: 3, operator: 4, administrator: 5, owner: 6 };
 
 class ApiError extends Error {
   constructor(readonly status: number, readonly outcomeUnknown: boolean, readonly code = "") { super("API unavailable"); }

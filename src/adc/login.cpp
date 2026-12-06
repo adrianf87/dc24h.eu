@@ -875,6 +875,15 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
     } else if (before == ConnectionState::verify && message.kind == Command::pas) {
         if (!peer.pending_account || peer.authentication.verify(message)) { reject(peer,"223"); return; }
         if (peer.session.approve_password(peer.authentication_role)) { reject(peer,"244"); return; }
+        if (peer.authentication_role == accounts::Role::pinger) {
+            peer.pending_account.reset();
+            static const hublist::Settings default_hublist;
+            const auto& settings = limits_.hublist ? *limits_.hublist : default_hublist;
+            if (enqueue(peer, hublist_information(limits_.hub_profile, settings, hublist_statistics()))) {
+                check_model(sessions_.begin_close(peer.lifecycle.id(), users::CloseCause::pinger_complete, users::Clock::now()));
+            }
+            return;
+        }
         peer.verified_account = accounts::AccountId::from_value(*peer.pending_account);
         peer.pending_account.reset();
         complete_login(peer);
@@ -900,11 +909,14 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             }}
             // The manager enforces this again on registration. Preflight before
             // welcome planning/queueing so a full hub discloses no user list.
-            if (sessions_.users_full()) { reject(peer,"211",{},"Hub user limit reached"); return; }
+            const auto nickname = *metadata.field("NI");
+            if (sessions_.users_full() && !(limits_.authentication && limits_.authentication->is_pinger(nickname))) {
+                reject(peer,"211",{},"Hub user limit reached"); return;
+            }
             if (limits_.authentication) {
                 try {
                     if (!authentication_limiter_.admit_ip(peer.peer_address,chat_now)) { limit_authentication(peer); return; }
-                    auto decision = limits_.authentication->prepare(*metadata.field("NI"),cid,peer.lifecycle.transport(),peer.authentication);
+                    auto decision = limits_.authentication->prepare(nickname,cid,peer.lifecycle.transport(),peer.authentication);
                     if (std::holds_alternative<DeniedAuthentication>(decision)) { reject(peer,"223"); return; }
                     if (auto* required = std::get_if<PasswordAuthentication>(&decision)) {
                         if (required->account_id == 0 || required->account_id > 9223372036854775807ULL || !accounts::account_role(required->role)) { reject(peer,"210"); return; }

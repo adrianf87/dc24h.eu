@@ -1,7 +1,7 @@
 import type { Connection } from "mariadb";
 
 const SYSTEM_DATABASES = new Set(["mysql", "sys", "information_schema", "performance_schema"]);
-const IMPORTABLE_ROLES = new Set(["registered", "vip", "moderator", "operator", "administrator"]);
+const IMPORTABLE_ROLES = new Set(["pinger", "registered", "vip", "moderator", "operator", "administrator"]);
 const VALID_STATUSES = new Set(["disabled", "active"]);
 const VALID_BAN_KINDS = new Set(["account", "cid", "ip"]);
 

@@ -338,6 +338,35 @@ class AuthenticationTests(unittest.TestCase):
         refused(blocked, self.identify(blocked, b'GlobalLimit', 83), global_limit)
         hub.stop()
 
+    def test_pinger_reads_hub_information_with_full_user_list(self):
+        policy = ('[hub]\nname=Pinger Hub\n[users]\nmax_users=1\nmin_share=1024\n'
+                  '[hublist.identity]\naddress=adcs://hub.example.test:1512\nowner=Test Owner\n')
+        hub, _, cert = self.hub(policy=policy)
+        member = self.peer(hub, cert)
+        member.login(b'ListedGuest', 81, welcome=WELCOME, share=1024)
+
+        ordinary = self.peer(hub, cert)
+        self.assertIn(b'ISTA 211 ', self.identify(ordinary, b'OwnerADC', 16))
+
+        refused = self.peer(hub, cert)
+        challenge = self.identify(refused, b'PingerADC', 19)
+        self.assertTrue(challenge.startswith(b'IGPA '))
+        refused.send(b'HPAS ' + response(challenge[5:], b'Wrong fixture password!'))
+        self.failed(refused)
+
+        pinger = self.peer(hub, cert)
+        challenge = self.identify(pinger, b'PingerADC', 19)
+        self.assertTrue(challenge.startswith(b'IGPA '))
+        pinger.send(b'HPAS ' + response(challenge[5:]))
+        info = pinger.line()
+        self.assertTrue(info.startswith(b'IINF '), info)
+        for field in (rb'NIPinger\sHub', b'HHadcs://hub.example.test:1512', rb'OWTest\sOwner',
+                      b'UC1', b'MC1', b'SS1024', b'MS1024', b'APdc24h.eu'):
+            self.assertIn(field, info.split())
+        self.assertEqual(pinger.peer.recv(1), b'')
+        self.assertIn(rb'Users:\s1\s/\s1', self.command(member, '!hubinfo'))
+        hub.stop()
+
     def test_roster_roles_come_from_password_verified_accounts(self):
         hub, _, cert = self.hub()
         guest = self.peer(hub, cert)

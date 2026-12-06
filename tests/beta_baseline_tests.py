@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lock prior beta-0.3 safety limits and current 0.9.20-rc.2+build.44 metadata."""
+"""Lock prior beta-0.3 safety limits and current 0.9.20-rc.2+build.45 metadata."""
 
 from pathlib import Path
 import re
@@ -117,7 +117,7 @@ def main():
     errors = []
     cmake = check(ROOT / "CMakeLists.txt", (
         "project(dc24h VERSION 0.9.20 LANGUAGES CXX)",
-        'set(DC24H_VERSION "0.9.20-rc.2+build.44")',
+        'set(DC24H_VERSION "0.9.20-rc.2+build.45")',
         'add_executable(dc24h-service-controller',
         'service.controller.process',
         "add_test(NAME beta.baseline ",
@@ -155,7 +155,7 @@ def main():
     require("ubuntu-latest" not in workflow, "build.yml: ubuntu-latest is selected", errors)
     check(ROOT / "README.md", (
         "# dc24h.eu",
-        "Current code version: 0.9.20-rc.2+build.44",
+        "Current code version: 0.9.20-rc.2+build.45",
         "High Starter v0.9.20-rc.1 pre-release",
         "Release and production activation require Owner approval",
         "beta-0.3.11–beta-0.3.12 Stage IV",
@@ -172,7 +172,7 @@ def main():
         "beta-0.1.8 Development baseline",
         "<summary>Alpha 0.9.x (17 releases)</summary>",
     ), errors)
-    check(ROOT / "doc/README.md", ("Current dc24h.eu code:", "0.9.20-rc.2+build.44",
+    check(ROOT / "doc/README.md", ("Current dc24h.eu code:", "0.9.20-rc.2+build.45",
                                    "Release and production activation require Owner approval"), errors)
     check(ROOT / "doc/us/BETA.md", (
         "# Combined hardening release — beta-0.2.7 to beta-0.2.12",
@@ -331,7 +331,7 @@ def main():
         "Owner-only fixed hub status/action",
     ), errors)
     check(ROOT / "webadmin/src/lib/status.ts", (
-        'export const WEBADMIN_VERSION = "0.9.20-rc.2+build.44";',
+        'export const WEBADMIN_VERSION = "0.9.20-rc.2+build.45";',
         '!/^(?:alpha-\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|beta-\\d{1,3}\\.\\d{1,3}(?:\\.\\d{1,3})?|\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}-rc\\.[1-9]\\d{0,2}\\+build\\.[1-9]\\d{0,5})$/.test(server.version)',
     ), errors)
     check(ROOT / "src/security/roles.cpp", (
@@ -367,7 +367,7 @@ def main():
     check(ROOT / "webadmin/server/remote-private-path.ts", ("O_NOFOLLOW", "openPrivateLeaf"), errors)
     check(ROOT / "webadmin/src/remote/RemoteApp.tsx", ("s.mfa === true", 'name="otp"'), errors)
     check(ROOT / "tests/database_migrations_tests.cpp", (
-        "require(migration_catalog().size() == 12 && entries[0].info.version == 1 && entries[1].info.version == 2);",
+        "require(migration_catalog().size() == 13 && entries[0].info.version == 1 && entries[1].info.version == 2);",
         'require(entries[8].info.version == 9 && entries[8].info.name == "audit_events");',
         'require(entries[9].info.version == 10 && entries[9].info.name == "configuration_audit");',
         'require(entries[10].info.version == 11 && entries[10].info.name == "hub_service_audit");',
@@ -376,7 +376,7 @@ def main():
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    print("Beta 0.3 safety baseline and RC.2 Build 44 candidate metadata verified")
+    print("Beta 0.3 safety baseline and RC.2 Build 45 candidate metadata verified")
     return 0
 
 

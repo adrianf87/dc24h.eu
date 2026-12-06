@@ -186,7 +186,7 @@ def main():
                 result = cli(path, action)
                 require(result.returncode == 0, result.stderr)
                 no_secrets(result)
-            require('version=0 latest=12 pending=12 dirty=no' in cli(path, '--database-status').stdout,
+            require('version=0 latest=13 pending=13 dirty=no' in cli(path, '--database-status').stdout,
                     'Fresh schema status is incorrect')
             early = folder / 'early.bk'
             refused = cli(path, '--backup-database', str(early))
@@ -215,7 +215,7 @@ def main():
                     'Migration checksum differs from SQL source')
             result = cli(path, '--migrate-database')
             require(result.returncode == 0 and 'applied=0' in result.stdout, result.stderr)
-            require('version=12 latest=12 pending=0 dirty=no' in cli(path, '--database-status').stdout,
+            require('version=13 latest=13 pending=0 dirty=no' in cli(path, '--database-status').stdout,
                     'Schema status does not match applied migrations')
             sql("INSERT INTO dc24h.dc24h_accounts (id,name,role,status,created_at,updated_at,revision) "
                 "VALUES (7,'backup-user','registered','active',1,1,1)")
@@ -263,7 +263,7 @@ def main():
                     json.dump({'schema': 1, 'evidence': 'ubuntu-ci-disposable-cli-backup-restore-only',
                                'backup_elapsed_ms': backup_elapsed_ms,
                                'restore_elapsed_ms': restore_elapsed_ms,
-                               'verified_schema_version': 12,
+                               'verified_schema_version': 13,
                                'credential_bytes_revalidated': True,
                                'matched_gateway_restored': False,
                                'rpo_rto_measured': False, 'capacity_claim': False},
@@ -478,10 +478,10 @@ def main():
                 'ALTER TABLE dc24h.dc24h_schema_migrations DROP COLUMN state;')
             result = cli(path, '--migrate-database')
             require(result.returncode == 1, 'Upgrade accepted without ALTER privileges'); no_secrets(result)
-            require('version=1 latest=12 pending=11 dirty=no' in cli(path, '--database-status').stdout,
+            require('version=1 latest=13 pending=12 dirty=no' in cli(path, '--database-status').stdout,
                     'Read-only status changed legacy schema')
             config()
-            require('applied=11' in cli(path, '--migrate-database').stdout, 'Legacy upgrade failed')
+            require('applied=12' in cli(path, '--migrate-database').stdout, 'Legacy upgrade failed')
             api_path, api_token = enable_api(path, folder)
             if NCDC:
                 for transport in ([], ['--tls']):
@@ -552,7 +552,7 @@ def main():
             result = cli(path, '--language', 'pl', '--check-database')
             require(result.returncode == 0 and 'Połączenie z bazą' in result.stdout, result.stderr)
             result = cli(path, '--language', 'pl', '--database-status')
-            require(result.returncode == 0 and 'Wersja schematu bazy danych=12' in result.stdout, result.stderr)
+            require(result.returncode == 0 and 'Wersja schematu bazy danych=13' in result.stdout, result.stderr)
             config(db_user='missing_private_user')
             result = cli(path, '--check-database')
             require(result.returncode == 1, 'Missing user accepted'); no_secrets(result)

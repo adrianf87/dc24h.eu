@@ -18,7 +18,7 @@ constexpr std::int64_t bot_type = 1, registered_type = 2, operator_type = 4, sup
 std::int64_t admitted_client_type(accounts::Role role) noexcept {
     using accounts::Role;
     switch (role) {
-    case Role::guest: return 0;
+    case Role::guest: case Role::pinger: return 0;
     case Role::registered: case Role::vip: return registered_type;
     case Role::moderator: case Role::operator_: return registered_type | operator_type;
     case Role::administrator: return registered_type | operator_type | super_user_type;

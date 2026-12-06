@@ -64,6 +64,21 @@ Hub sprawdza deklarowany udział przy logowaniu i przy zmianie udziału przez kl
 
 Zmiany obowiązują przy kolejnych logowaniach. Zapisane wartości można odczytać przez `!webadmin get config` albo zmienić w **WebAdmin → Ustawienia → Profil huba → Limity liczby użytkowników**. [Web API](API.md)
 
+## Konta Pinger
+
+W **WebAdmin → Konta** wybierz przy zmianie rangi **Pinger (-1)**. Klucz roli w API to `pinger`. Zmiana rangi wyłącza konto i usuwa dotychczasowe poświadczenie ADC. Aktywuj konto przed zapisaniem hasła ADC.
+
+Zatrzymaj hub i zapisz odrębne hasło ADC za pomocą konfiguracji obsługowej. Oba pliki haseł muszą należeć do użytkownika uruchamiającego polecenie i mieć tryb `0600`. Ponowne uruchomienie huba wczyta aktualny katalog kont.
+
+```bash
+dc24h-owner --config maintenance.ini --hub-enroll-pinger PingerTest \
+  --adc-key-file "$HUB_HOME/hub/state/adc.key" \
+  --password-file pinger-account.password \
+  --adc-password-file pinger-adc.password --confirm-stopped
+```
+
+Po potwierdzeniu hasła hub wysyła skonfigurowane pola Hublist w `IINF` i zamyka połączenie po dostarczeniu odpowiedzi. Pinger może odebrać dane także przy pełnej liście użytkowników. Obowiązują limity połączeń, logowania i częstotliwości żądań.
+
 ## Numerowane pozycje rejestracji
 
 Owner może użyć `!hublist` lub `!hublist list`, żeby zobaczyć pozycje do ustawionego limitu. Limit zmienia się przez `!hublist set max_entries <liczba>` lub w **Ustawienia → Katalogi hubów**. Domyślna wartość to 5, a zakres to od 1 do 50. Przed obniżeniem limitu usuń zajęte pozycje o wyższych numerach.

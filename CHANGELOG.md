@@ -1,5 +1,10 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 45
+
+- Add the `Pinger (-1)` account class in WebAdmin. Authenticated ADC and ADCS pingers receive the configured Hublist information even when the public user list is full.
+- Add `dc24h-owner --hub-enroll-pinger` for separate ADC passwords and native migration 13 for the stored `pinger` role.
+
 ## dc24h.eu RC.2 Build 44
 
 - Set the WebAdmin inactivity limit to 12 hours. WebAdmin migration 10 caps existing settings and session deadlines. The default is 30 minutes.
