@@ -4,10 +4,10 @@
 
 ## Potwierdzone błędy i naprawy
 
-1. Sprawdzenie uprawnień katalogu dotąd wykonywało `lstat` tylko na katalogu końcowym. Ścieżka mogła zawierać dowiązanie symboliczne w katalogu nadrzędnym i nadal przejść kontrolę. Teraz każdy składnik ścieżki jest sprawdzany przez `lstat`; symlink lub element niebędący katalogiem powoduje odmowę **bez utworzenia celu odtwarzania**.
-2. Podczas odczytu pliku prywatnego kontrolowany był tylko jego rozmiar po operacji. Równoczesna podmiana zawartości o tej samej długości lub ścieżki do nowego pliku mogła pozostać niewykryta na poziomie pojedynczego odczytu. Dodano porównanie rozmiaru, czasów modyfikacji/zmiany oraz pary urządzenie/inode. Nadal obowiązują sumy manifestu i całej pary SQL + pięć plików. **Zatrzymanie wszystkich zapisów jest konieczne**; testy plików nie zapewniają atomowości działającej usługi.
+1. Funkcja `stage4_private_recovery_drill.private_directory()` dotąd wykonywało `lstat` tylko na katalogu końcowym. Ścieżka mogła zawierać dowiązanie symboliczne w katalogu nadrzędnym i nadal przejść kontrolę. Teraz każdy składnik ścieżki jest sprawdzany przez `lstat`; symlink lub element niebędący katalogiem powoduje odmowę **bez utworzenia celu odtwarzania**.
+2. W funkcji `read_private()` kontrolowany był tylko jego rozmiar po operacji. Równoczesna podmiana zawartości o tej samej długości lub ścieżki do nowego pliku mogła pozostać niewykryta na poziomie pojedynczego odczytu. Dodano porównanie rozmiaru oraz czasów modyfikacji/zmiany oryginalnego deskryptora pliku, a po odczycie także pary urządzenie/inode ścieżki. Nadal obowiązują sumy manifestu i całej pary SQL + pięć plików. **Zatrzymanie wszystkich zapisów jest konieczne**; testy plików nie zapewniają atomowości działającej usługi.
 
-Nowe przypadki negatywne odrzucają symlink w ścieżce źródła, symlink w katalogu nadrzędnym nowego celu oraz modyfikację pliku o tym samym rozmiarze podczas odczytu.
+Nowe przypadki negatywne odrzucają symlink w ścieżce źródła, symlink w katalogu nadrzędnym nowego celu oraz modyfikację pliku o tym samym rozmiarze podczas odczytu. Wszystkie odmawiają bez tworzenia katalogu docelowego.
 
 ## Wyniki przeglądu czterech patchy
 
@@ -18,8 +18,19 @@ Nowe przypadki negatywne odrzucają symlink w ścieżce źródła, symlink w kat
 | **0.7.11** | Testowy `dc24h-high-starter-ci-fixture`, pochodzenie binarki, nieaktywna jednostka systemd, odmowa nadpisania | Nie potwierdzono kolejnego błędu lokalnie; pakiet nie służy do wdrożenia |
 | **0.7.12** | Poprzednia/bieżąca binarka, uszkodzony `.deb`, błąd `preinst`, stan `dpkg`, ponowna instalacja starszej wersji i świeże odtworzenie | Wymaga uruchomienia na jednorazowym Ubuntu CI; nie obejmuje żywej usługi ani wszystkich awarii `postinst` |
 
+### Szczegółowy rejestr sprawdzonych źródeł
+
+| Patch | Pliki i przypadki | Granica dowodu |
+| --- | --- | --- |
+| 0.7.9 | `stage1_recovery_bundle.py`, `stage4_private_recovery_drill.py`, `stage1_recovery_bundle_tests.py`: sześć hashy źródłowych, zgodny manifest, uprawnienia owner-only, niepełne i zmienione kopie | Bezczynność writerów jest deklaracją operatora, nie dowodem kryptograficznym |
+| 0.7.10 | `beta07_recovery_preflight.py`, `beta07_recovery_preflight_tests.py`: izolacja celu, błędny SHA, brakujące/częściowe pliki, pliki z różnych generacji, kształt rekordów migracji i redagowane błędy | Read-only preflight; dopiero rzeczywisty import i C++ database-status na świeżej MariaDB potwierdzają semantykę schematu |
+| 0.7.11 | `beta07_ci_deb.py`, `beta07_ci_deb_tests.py`: stała testowa nazwa/wersja, dokładne pochodzenie binarium, nieaktywna jednostka systemd, brak standardowych maintainer scripts, odmowa nadpisania archiwum | Nie jest produkcyjnym pakietem |
+| 0.7.12 | `beta07_dpkg_process_tests.py`: hashe i wersje poprzedniego/bieżącego binarium, rzeczywista odmowa dpkg preinst, uszkodzone archiwum, stan pakietu po awarii, ponowna instalacja poprzedniej wersji i zgodny restore v11/pięciu plików po restarcie MariaDB | Wymaga hosted Ubuntu VM; nie jest symulacją dowolnej awarii post-install ani żywej usługi |
+
 ## Kontrola końcowa
 
-Lokalne testy: `stage4_private_recovery_tests.py`, przeniesiona do C++20 grupa CTest `beta.07.recovery.preflight`, `stage1_recovery_bundle_tests.py`, `beta07_ci_deb_tests.py`, a także `git diff --check`. Pełne CI musi objąć ten sam końcowy SHA na **GitHub-hosted Ubuntu 22.04/24.04/26.04**: C++, WebAdmin/Chromium, CodeQL, ASan/UBSan, systemd, ADC/ADCS/TLS, MariaDB/odtwarzanie, `dpkg` i benchmarki. Wynik `pending` lub błąd **blokuje akceptację**, nie zakończenie pracy po uruchomieniu CI.
+Lokalne testy: `stage4_private_recovery_tests.py`, przeniesiona do C++20 grupa CTest `beta.07.recovery.preflight`, `stage1_recovery_bundle_tests.py`, `beta07_ci_deb_tests.py`, a także `git diff --check`. Pełne CI musi objąć ten sam końcowy SHA na **GitHub-hosted Ubuntu 22.04/24.04/26.04**: C++, WebAdmin/Chromium, CodeQL, ASan/UBSan, systemd, ADC/ADCS/TLS, MariaDB/odtwarzanie, `dpkg` i benchmarki. Wynik `pending`, niepełny, niezaliczony lub pominięty wymagany job **blokuje akceptację**, nie zakończenie pracy po uruchomieniu CI.
 
-Nie udostępniaj SQL, prywatnych plików ani pakietu CI, nie stosuj na produkcji, nie zmieniaj `main` ani statusu PR na gotowy do merge. Po push **kończymy bez oczekiwania na CI**. Fix Pass 4 wymaga osobnego polecenia OWNER.
+Dokładne liczby testów i źródłowy SHA należą do końcowego przekazania PR/Issue. Wcześniejszy zielony commit nie dowodzi zaliczenia poprawki. Nie wykonuj pomiarów Debian/Xeon ani zadań poza wyznaczoną pulą hosted Ubuntu. Nie udostępniaj SQL, prywatnych plików ani pakietu CI, nie stosuj na produkcji, nie zmieniaj `main` ani statusu PR na gotowy do merge. Po push **kończymy bez oczekiwania na CI**. Fix Pass 4 wymaga osobnego polecenia OWNER.
+
+[Oryginał EN/US](../us/BETA_0.7_FIX_PASS_3.md).
