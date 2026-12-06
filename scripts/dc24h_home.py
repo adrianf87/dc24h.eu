@@ -48,6 +48,10 @@ def supports_hub_profile(source):
     return (source / "include/dc24h/configuration/hub_profile.hpp").is_file()
 
 
+def supports_hub_language(source):
+    return (source / "languages/us/messages.tsv").is_file()
+
+
 def valid_hub_home(value):
     if not re.fullmatch(r"(?:/[A-Za-z0-9._-]{1,255}){2,}", value) or len(value) > 448:
         return False
@@ -82,6 +86,10 @@ class InstallPaths:
     @property
     def hub_profile_file(self):
         return self.hub_state / "hub-profile.ini"
+
+    @property
+    def hub_language(self):
+        return self.hub / "language"
 
     @property
     def ssl(self):

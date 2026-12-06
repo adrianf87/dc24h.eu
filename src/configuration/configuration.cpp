@@ -10,6 +10,7 @@
 #include <openssl/hmac.h>
 #include <openssl/rand.h>
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <charconv>
@@ -312,6 +313,7 @@ Settings parse_file_data(const std::string& filename, const std::string& data, b
     if (ec) { throw std::invalid_argument("Cannot resolve configuration file path"); }
     Settings settings;
     settings.source_file = path.string();
+    settings.hub_language_directory = (path.parent_path() / "language").string();
     std::istringstream input(data);
     std::string section;
     std::unordered_set<std::string> singletons;
@@ -381,6 +383,8 @@ Settings parse_file_data(const std::string& filename, const std::string& data, b
                 settings.hub_name_file = resolve_path(value, path.parent_path());
             } else if (section == "hub" && key == "profile_file") {
                 settings.hub_profile_file = resolve_path(value, path.parent_path());
+            } else if (section == "hub" && key == "language_directory") {
+                settings.hub_language_directory = resolve_path(value, path.parent_path());
             } else if (section == "network" && key == "listen") {
                 plain.add(settings, settings.network.listeners, value);
             } else if (section == "network" && key == "adcs_listen") {
@@ -868,10 +872,46 @@ std::string patch_ini(std::string source, const std::vector<std::pair<std::strin
 void authorize_idle_disable(IdleDisableAuthorization authorization) {
     if (authorization != IdleDisableAuthorization::confirmed) { throw IdleDisableRefused(authorization); }
 }
+
+std::shared_ptr<const hub::LanguagePack> load_hub_language(const std::string& directory, std::string_view code) {
+    if (!hub::valid_language_code(code)) { throw std::invalid_argument("Invalid hub language code"); }
+    const bool english = code == hub::default_language;
+    const auto folder = fs::path(directory) / code;
+    std::error_code error;
+    if (directory.empty() || !fs::is_directory(fs::symlink_status(folder, error))) {
+        if (english) { return {}; }
+        throw std::invalid_argument("Hub language pack is unavailable");
+    }
+    const auto bytes = read_file((folder / "messages.tsv").string(), english);
+    if (english && bytes.empty()) { return {}; }
+    std::string_view remaining(bytes);
+    if (remaining.starts_with("\xEF\xBB\xBF")) { remaining.remove_prefix(3); }
+    auto pack = std::make_shared<hub::LanguagePack>();
+    pack->code = code;
+    while (!remaining.empty()) {
+        const auto end = remaining.find('\n');
+        auto line = remaining.substr(0, end);
+        remaining.remove_prefix(end == std::string_view::npos ? remaining.size() : end + 1);
+        if (line.ends_with('\r')) { line.remove_suffix(1); }
+        if (line.empty() || line.starts_with('#')) { continue; }
+        const auto delimiter = line.find('\t');
+        if (delimiter == std::string_view::npos) { throw std::invalid_argument("Invalid hub language entry"); }
+        const auto source = line.substr(0, delimiter);
+        const auto translation = line.substr(delimiter + 1);
+        if (source.empty() || translation.empty() || source.size() > 512 || translation.size() > 512 ||
+            !text::valid_public_text(source) || !text::valid_public_text(translation) ||
+            !pack->messages.emplace(source, translation).second) {
+            throw std::invalid_argument("Invalid or duplicate hub language entry");
+        }
+    }
+    if (!english && pack->messages.empty()) { throw std::invalid_argument("Empty hub language pack"); }
+    return pack;
+}
 } // namespace
 
 HubProfile::HubProfile(const Settings& settings)
     : filename_(settings.hub_profile_file.empty() ? settings.hub_name_file : settings.hub_profile_file),
+      language_directory_(settings.hub_language_directory),
       full_profile_(!settings.hub_profile_file.empty()) {
     auto profile = settings.hub_profile;
     profile.user_capacity.emplace(settings.network.users);
@@ -896,6 +936,11 @@ HubProfile::HubProfile(const Settings& settings)
         }
         if (remaining.starts_with("send_user_info=")) {
             profile.saved_send_user_info = send_user_info_value(field("send_user_info=", true));
+        }
+        if (remaining.starts_with("language=")) {
+            auto code = field("language=", true);
+            if (!hub::valid_language_code(code)) { throw std::invalid_argument("Invalid saved hub language code"); }
+            profile.saved_language = std::move(code);
         }
         std::unordered_set<std::string_view> user_keys;
         while (!remaining.empty()) {
@@ -926,10 +971,42 @@ HubProfile::HubProfile(const Settings& settings)
         }
     }
     if (!hub::valid_profile(profile)) { throw std::invalid_argument("Invalid saved hub profile"); }
+    try { profile.language_pack = load_hub_language(language_directory_,
+        profile.saved_language ? std::string_view(*profile.saved_language) : hub::default_language); }
+    catch (const std::invalid_argument&) { profile.language_pack.reset(); }
     current_ = std::make_shared<const hub::Profile>(std::move(profile));
 }
 
 std::shared_ptr<const hub::Profile> HubProfile::get() const noexcept { return std::atomic_load(&current_); }
+
+std::vector<std::string> HubProfile::language_codes() const {
+    std::vector<std::string> codes{std::string(hub::default_language)};
+    if (language_directory_.empty()) { return codes; }
+    std::error_code error;
+    for (fs::directory_iterator item(language_directory_, error), end; !error && item != end; item.increment(error)) {
+        const auto code = item->path().filename().string();
+        if (code == hub::default_language || !hub::valid_language_code(code)) { continue; }
+        try {
+            (void)load_hub_language(language_directory_, code);
+            codes.push_back(code);
+        } catch (const std::invalid_argument&) { continue; }
+    }
+    std::sort(codes.begin() + 1, codes.end());
+    return codes;
+}
+
+void HubProfile::set_language(std::string_view code, std::string_view expected) {
+    if (!profile_editable()) { throw std::invalid_argument("Hub language is read-only"); }
+    edit([&](auto& profile) {
+        if (!expected.empty() && expected != profile.language_code()) { throw StaleReview(); }
+        try { profile.language_pack = load_hub_language(language_directory_, code); }
+        catch (const std::invalid_argument&) {
+            if (code != hub::default_language) { throw; }
+            profile.language_pack.reset();
+        }
+        profile.saved_language = code;
+    });
+}
 
 void HubProfile::update(hub::Profile profile) {
     edit([&](auto& current) { current = std::move(profile); });
@@ -946,7 +1023,8 @@ void HubProfile::edit(const std::function<void(hub::Profile&)>& change) {
         profile.bot_nickname != previous->bot_nickname || profile.bot_description != previous->bot_description ||
         profile.share_limits != previous->share_limits || profile.user_capacity != previous->user_capacity ||
         profile.default_send_user_info != previous->default_send_user_info ||
-        profile.saved_send_user_info != previous->saved_send_user_info)) {
+        profile.saved_send_user_info != previous->saved_send_user_info ||
+        profile.saved_language != previous->saved_language || profile.language_pack != previous->language_pack)) {
         throw std::invalid_argument("Only the hub name is editable");
     }
     auto updated = std::make_shared<const hub::Profile>(std::move(profile));
@@ -957,6 +1035,7 @@ void HubProfile::edit(const std::function<void(hub::Profile&)>& change) {
         if (const auto saved = updated->saved_send_user_info) {
             bytes += *saved ? "send_user_info=1\n" : "send_user_info=0\n";
         }
+        if (updated->saved_language) { bytes += "language=" + *updated->saved_language + '\n'; }
         for (const auto& setting : users::share_settings()) {
             bytes.append("users.").append(setting.key()).append("=").append(std::to_string(setting.value(updated->share_limits))).append("\n");
         }
@@ -1015,7 +1094,8 @@ void Hublist::edit(const std::function<void(hublist::Settings&)>& change) {
 void reload_hub_files(const Settings& settings, HubProfile& profile, Hublist& hublist) {
     const auto& profile_file = settings.hub_profile_file.empty() ? settings.hub_name_file : settings.hub_profile_file;
     if (profile_file != profile.filename_ || settings.hublist_file != hublist.filename_ ||
-        profile.full_profile_ != !settings.hub_profile_file.empty()) {
+        profile.full_profile_ != !settings.hub_profile_file.empty() ||
+        profile.language_directory_ != settings.hub_language_directory) {
         throw ReloadRequiresRestart();
     }
     std::scoped_lock lock(profile.write_mutex_, hublist.write_mutex_);

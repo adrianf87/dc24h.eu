@@ -3,7 +3,7 @@ export const snapshot = {
   server: {
     product_id: "dc24h",
     name: "dc24h.eu",
-    version: "0.9.20-rc.2+build.43",
+    version: "0.9.20-rc.2+build.44",
     core_running: true,
     uptime_seconds: 3661,
   },

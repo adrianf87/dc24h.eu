@@ -4,11 +4,12 @@ import configparser
 import json
 import ctypes
 import fcntl
-from http.client import parse_headers
+from http.client import HTTPResponse, parse_headers
 import os
 from pathlib import Path
 import pty
 import select
+import shutil
 import socket
 import ssl
 import sqlite3
@@ -20,7 +21,7 @@ import termios
 import time
 import unittest
 from unittest.mock import patch
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlencode
 
 from network_process_tests import Hub, BINARY
 from adc_login_process_tests import Peer, pair
@@ -478,7 +479,8 @@ class AuthenticationTests(unittest.TestCase):
                       for suffix in (b'', b'.guest', b'.registered', b'.vip', b'.moderator', b'.operator',
                                      b'.administrator', b'.owner')}
         user_limit_keys = {b'users.max_users', *(f'users.max_users_{rank}'.encode() for rank in range(7))}
-        self.assertEqual(keys, {b'hub.name', b'hub.description', b'hub.topic', b'hub.send_user_info', b'bot.nickname', b'bot.description',
+        self.assertEqual(keys, {b'hub.name', b'hub.description', b'hub.topic', b'hub.language', b'hub.send_user_info',
+                                b'bot.nickname', b'bot.description',
                                 b'hublist.enabled', b'hublist.ping_enabled',
                                 b'hublist.register_on_startup', b'hublist.registration_interval', b'hublist.max_entries', b'hublist.address',
                                 b'hublist.website', b'hublist.network', b'hublist.owner', b'hublist.targets', b'hublist.published'} |
@@ -604,6 +606,68 @@ class AuthenticationTests(unittest.TestCase):
                          {'name': 'Polska Północ', 'description': 'Direct Connect Polska', 'topic': '',
                           'bot_nickname': 'PanelBot', 'bot_description': 'Pomoc huba',
                           'send_user_info': 0, 'editable': True})
+        restarted.stop()
+
+    def test_hub_language_is_shared_by_chat_and_webadmin(self):
+        root, ini, cert = self.config()
+        profile = root / 'profile.ini'
+        profile.write_text('name=Language Hub\ndescription=Direct Connect\ntopic=\n', encoding='utf-8')
+        profile.chmod(0o600)
+        with ini.open('a', encoding='utf-8') as config:
+            config.write('\n[hub]\nprofile_file=profile.ini\nlanguage_directory=catalogs\n')
+        endpoint, token = enable_api(ini, root)
+
+        def start():
+            hub = Hub(self, '--config', str(ini))
+            owner = self.peer(hub, cert)
+            challenge = self.identify(owner, b'OwnerADC', 16)
+            self.assertTrue(challenge.startswith(b'IGPA '))
+            owner.send(b'HPAS ' + response(challenge[5:]))
+            self.finish(owner)
+            return hub, owner
+
+        def web(operation, status=200, session='a', **values):
+            body = urlencode({'operation': 'hub.language.' + operation, 'session_digest': session * 64, **values}).encode()
+            headers = ('POST /api/v1/stage4/hub/language HTTP/1.1\r\nHost: local\r\n'
+                       f'Authorization: Bearer {token}\r\nContent-Type: application/x-www-form-urlencoded\r\n'
+                       f'Content-Length: {len(body)}\r\n\r\n').encode()
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+                peer.settimeout(4)
+                peer.connect(str(endpoint))
+                peer.sendall(headers + body)
+                with HTTPResponse(peer) as reply:
+                    reply.begin()
+                    self.assertEqual(reply.status, status)
+                    return json.loads(reply.read())
+
+        hub, owner = start()
+        self.assertIn(rb'Description:\sDirect\sConnect', self.command(owner, '!hubinfo'))
+        self.assertEqual(self.command(owner, '!webadmin get język'), b'hub.language=us')
+        self.assertEqual(web('get'), {'code': 'us', 'available': ['us'], 'editable': True})
+        web('set', 403, session='b', code='pl')
+        web('set', 400, code='pl')
+        web('set', 400, code='../pl')
+
+        catalogs = root / 'catalogs'
+        shutil.copytree(Path(__file__).resolve().parents[1] / 'languages' / 'pl', catalogs / 'pl')
+        (catalogs / 'de').mkdir()
+        (catalogs / 'de' / 'messages.tsv').write_text('Description\tBeschreibung\n', encoding='utf-8')
+        self.assertEqual(web('get')['available'], ['us', 'de', 'pl'])
+        self.assertEqual(self.command(owner, '!webadmin set język us pl'), rb'Zapisano\shub.language=pl')
+        self.assertIn(rb'Opis:\sDirect\sConnect', self.command(owner, '!hubinfo'))
+        self.assertIn('polecenia'.encode(), self.command(owner, '!help'))
+        self.assertIn(b'language=pl\n', profile.read_bytes())
+        self.assertEqual(web('get')['code'], 'pl')
+        self.assertIn('zmieniło'.encode(), self.command(owner, '!webadmin set język us de'))
+        hub.stop()
+
+        restarted, owner = start()
+        self.assertIn(rb'Opis:\sDirect\sConnect', self.command(owner, '!hubinfo'))
+        self.assertEqual(web('set', code='de')['code'], 'de')
+        self.assertIn(rb'Beschreibung:\sDirect\sConnect', self.command(owner, '!hubinfo'))
+        self.assertEqual(self.command(owner, '!webadmin get język'), b'hub.language=de')
+        self.assertEqual(self.command(owner, '!webadmin set język us'), rb'Saved\shub.language=us')
+        self.assertIn(b'language=us\n', profile.read_bytes())
         restarted.stop()
 
     def test_share_limits_apply_global_and_role_limits_to_login_and_inf_updates(self):

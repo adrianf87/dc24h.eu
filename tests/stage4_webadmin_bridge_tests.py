@@ -371,6 +371,7 @@ class BridgeTests(unittest.TestCase):
                     form = {"Content-Type": "application/x-www-form-urlencoded"}
                     for endpoint, body in (("hublist/entry", b"action=add&slot=12&field=entry&value="),
                                            ("hublist/limit", b"max_entries=12"),
+                                           ("hub/language", b"operation=hub.language.get&session_digest=" + b"a" * 64),
                                            ("hub/share-limits", b"scope=global&min_share=0&max_share=4096"),
                                            ("hub/user-limits", b"scope=guest&max_users=10")):
                         path = "/api/v1/stage4/" + endpoint

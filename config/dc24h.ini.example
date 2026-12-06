@@ -16,6 +16,9 @@ send_user_info = 0
 # It also stores live users.min_share and users.max_share settings for each scope.
 # User count limits explicitly saved through WebAdmin override their [users] defaults.
 # profile_file = state/hub-profile.ini
+# UTF-8 hub message packs are stored in <language_directory>/<code>/messages.tsv.
+# Relative paths are resolved beside this INI file. The default language is us.
+# language_directory = language
 # Select just one profile file option. Older installations may use name_file.
 # name_file = state/hub-name.txt
 

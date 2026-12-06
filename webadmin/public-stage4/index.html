@@ -161,8 +161,8 @@
             </div>
             <p id="result" class="service-result" aria-live="polite"></p>
             <form id="session-timeout-form" hidden>
-              <label for="session-idle-seconds">Czas bezczynności do wylogowania (sekundy)</label>
-              <input id="session-idle-seconds" type="number" min="1" max="86400" step="1" required>
+              <label for="session-idle-seconds">Czas bezczynności do wylogowania (sekundy, maks. 12 godzin)</label>
+              <input id="session-idle-seconds" type="number" min="1" max="43200" step="1" required>
               <button type="submit">Zapisz czas bezczynności</button>
             </form>
           </div>

@@ -727,14 +727,6 @@ void TcpServer::run() {
                 active_settings = std::move(settings);
             }
         }
-        if (options_.current_hub_profile) {
-            auto profile = options_.current_hub_profile();
-            if (profile && profile != active_profile) {
-                login.update_hub_profile(*profile);
-                active_profile = std::move(profile);
-            }
-        }
-        login.poll_command_bot();
         login.poll_moderation();
         std::shared_ptr<KickJob> job;
         {
@@ -813,6 +805,16 @@ void TcpServer::run() {
             system_failure("epoll_wait");
         }
         busy_from = Clock::now();
+        // An API write can complete while epoll waits. Read the current profile
+        // before handling the next client command or connection.
+        if (options_.current_hub_profile) {
+            auto profile = options_.current_hub_profile();
+            if (profile && profile != active_profile) {
+                login.update_hub_profile(*profile);
+                active_profile = std::move(profile);
+            }
+        }
+        login.poll_command_bot();
         if (options_.current_hublist) {
             auto settings = options_.current_hublist();
             if (settings != active_hublist) {

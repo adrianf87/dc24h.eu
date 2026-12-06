@@ -76,7 +76,7 @@ class TwilightStageSixPreflightTests(unittest.TestCase):
                 ("include/dc24h/text/public_text.hpp", 'default_hub_name = "dc24h.eu"',
                  'default_hub_name = "dc24h.eu-twilight"'),
                 ("include/dc24h/hub/profile.hpp", "Direct Connect hub", "Guest login alpha"),
-                ("src/adc/login.cpp", "Software: dc24h.eu ", "Software: old-server "),
+                ("src/adc/login.cpp", '"Software", "dc24h.eu "', '"Software", "old-server "'),
                 ("include/dc24h/chat/settings.hpp", "default_welcome_message = dc24h::welcome_message;",
                  'default_welcome_message = "Welcome to dc24h.eu.";'),
                 ("cmake/version.hpp.in", "Welcome <user-login> to <hub-name>",

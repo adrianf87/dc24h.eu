@@ -119,7 +119,7 @@ class ApiProcessTests(unittest.TestCase):
         snapshot = fetch_status(fx.endpoint, fx.token)['server']
         self.assertEqual(snapshot['hub_name'], updated)
         self.assertEqual(snapshot['name'], 'dc24h.eu')
-        self.assertEqual(snapshot['version'], '0.9.20-rc.2+build.43')
+        self.assertEqual(snapshot['version'], '0.9.20-rc.2+build.44')
         self.assertEqual(name_file.read_text(), updated + '\n')
         hub.stop()
 
@@ -219,8 +219,8 @@ class ApiProcessTests(unittest.TestCase):
 
         def expect_notice(peer, nickname, hub_tls, client_tls, client_nat):
             notice = peer.bot_reply().decode().replace(r'\s', ' ').replace(r'\n', '\n')
-            self.assertEqual(notice, f'Twoje dane:\n\n[~] Nazwa użytkownika: {nickname}\n[~] IP: 127.0.0.1'
-                             '\n[~] Kraj: Brak danych\n[~] Miasto: Brak danych'
+            self.assertEqual(notice, f'Your connection details:\n\n[~] Username: {nickname}\n[~] IP: 127.0.0.1'
+                             '\n[~] Country: No data\n[~] City: No data'
                              f'\n[~] Hub TLS: {hub_tls}\n[~] Client TLS: {client_tls}\n[~] Client NAT: {client_nat}')
 
         watcher = Peer(self, hub.connect())
@@ -236,7 +236,7 @@ class ApiProcessTests(unittest.TestCase):
         plain.send(plain.identity(b'NoticeADC', 48) + b' SUADCS,NATT')
         plain.read_roster()
         plain.read_welcome(b'NoticeADC', name.encode())
-        expect_notice(plain, 'NoticeADC', 'Nie', 'Tak', 'Tak')
+        expect_notice(plain, 'NoticeADC', 'No', 'Yes', 'Yes')
         expect_help(plain)
         self.assertTrue(watcher.line().startswith(b'BINF ' + plain.sid))
         expect_help(watcher)
@@ -245,7 +245,7 @@ class ApiProcessTests(unittest.TestCase):
         hub = fx.start()
         secure = Peer(self, connect_tls(self, hub, cert, ssl.TLSVersion.TLSv1_3))
         secure.login(b'NoticeADCS', 49, hub_name=name.encode())
-        expect_notice(secure, 'NoticeADCS', '1.3', 'Nie', 'Nie')
+        expect_notice(secure, 'NoticeADCS', '1.3', 'No', 'No')
         self.assertEqual(save(send_user_info='0')['send_user_info'], 0)
         disabled = Peer(self, hub.connect())
         disabled.login(b'NoticeDisabled', 50, hub_name=name.encode())
@@ -540,7 +540,7 @@ class ApiProcessTests(unittest.TestCase):
         self.assertLess(abs(snapshot['observation']['observed_unix_ms'] - int(time.time() * 1000)), 10_000)
         self.assertEqual(snapshot['server']['name'], 'dc24h.eu')
         self.assertEqual(snapshot['server']['product_id'], 'dc24h')
-        self.assertEqual(snapshot['server']['version'], '0.9.20-rc.2+build.43')
+        self.assertEqual(snapshot['server']['version'], '0.9.20-rc.2+build.44')
         self.assertTrue(snapshot['server']['core_running'])
         board = snapshot['dashboard']
         self.assertEqual(board['schema'], 1)

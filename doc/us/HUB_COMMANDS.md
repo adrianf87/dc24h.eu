@@ -26,6 +26,12 @@ Targets for `+ban` and `+tempban` can be a nickname, `account:<id>`, `cid:<CID>`
 
 The Owner can edit `bot.nickname` and `bot.description` with `!webadmin set` or in **Settings → Hub profile**. The nickname accepts 1 to 64 UTF-8 bytes without spaces. The description accepts up to 256 bytes and can be empty. If a connected user holds the new nickname, the bot adopts it when the user releases it.
 
+## Hub language
+
+Use `!webadmin set język pl` to switch hub messages to Polish or `!webadmin set język us` for US English. `!webadmin get język` shows the current code. Use `!webadmin set język us pl` to change to `pl` only if the current language is `us`. In WebAdmin, open **Settings → Hub profile → Hub language** for the same setting. Changes take effect immediately and persist in the hub profile.
+
+The installer puts the `us` and `pl` catalogs in `<HUB_HOME>/hub/language`. The usual location is `/var/lib/dc24h.eu/<hub-name>/hub/language`. Set `HUB_HOME` to place the hub elsewhere, or set `language_directory` under `[hub]` in the hub INI to load catalogs from another directory. To add a language, copy its `messages.tsv` from the repository's `languages/<code>` into `language/<code>` and refresh the list in WebAdmin. Use two lowercase ASCII letters. Missing lines use US English. [Catalog format](../../languages/us/README.md)
+
 ## Connection details after login
 
 The Owner can enable the private message with `!webadmin set hub.send_user_info 1` and disable it with `!webadmin set hub.send_user_info 0`. The setting is off by default and applies to subsequent logins. The same switch is in **WebAdmin → Settings → Hub profile**. [Web API](API.md)

@@ -32,6 +32,7 @@ struct Settings {
     hub::Profile hub_profile;
     std::string hub_name_file;
     std::string hub_profile_file;
+    std::string hub_language_directory;
     hublist::Settings hublist;
     std::string hublist_file;
     // Parsing provenance, used to preserve TLS-only CLI defaults and protect the INI.

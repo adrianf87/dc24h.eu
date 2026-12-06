@@ -199,6 +199,11 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
     assert.equal((await administrative("session.idle.set", { seconds: "60" }, false)).status, 403);
     assert.equal((await administrative("session.idle.set", { seconds: "0" })).status, 400);
     assert.deepEqual((await administrative("session.idle.get")).json.data, { seconds: 1800 });
+    assert.equal((await administrative("session.idle.set", { seconds: "43201" })).status, 400);
+    await assert.rejects(backend.adminOperation("session.idle.set", { seconds: "43201" }, accountSession),
+      upstream(400, "invalid_input"));
+    assert.deepEqual((await administrative("session.idle.set", { seconds: "43200" })).json.data, { seconds: 43200 });
+    assert.deepEqual(await backend.adminOperation("session.idle.set", { seconds: "1800" }, accountSession), { seconds: 1800 });
     const dormantToken = "f".repeat(64);
     await root.execute("INSERT INTO dc24h_sessions (token,account_id,revision,issued_at,seen_at,expires_at) " +
       "SELECT UNHEX(?),account_id,revision,issued_at-61000,seen_at-61000,expires_at-61000 FROM dc24h_sessions WHERE token=UNHEX(?)",

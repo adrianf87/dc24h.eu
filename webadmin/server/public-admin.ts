@@ -42,6 +42,16 @@ function parseSessionIdle(value: unknown) {
   return { seconds };
 }
 
+const languageCode = (value: unknown): value is string =>
+  typeof value === "string" && value.length === 2 && /^[a-z]{2}$/.test(value);
+
+function parseHubLanguage(value: unknown) {
+  const { code, available, editable } = record(value);
+  if (!languageCode(code) || !Array.isArray(available) || !available.every(languageCode) ||
+      !available.includes(code) || typeof editable !== "boolean") throw Error("Invalid hub language settings");
+  return { code, available, editable };
+}
+
 const hublistSettingsFields = {
   enabled: switchValue, ping_enabled: switchValue, register_on_startup: switchValue,
   registration_interval: (value: string) => decimal(value) && Number(value) <= HUBLIST_INTERVAL_MAX,
@@ -60,6 +70,8 @@ const operations = {
   "hub.name.set": { writes: true, fields: { name: isHubName }, parse: parseHubName },
   "hub.profile.set": { writes: true, fields: { name: isHubName, description: isHubProfileField, topic: isHubProfileField },
     parse: parseHubProfile },
+  "hub.language.get": { fields: {}, parse: parseHubLanguage },
+  "hub.language.set": { writes: true, fields: { code: languageCode }, parse: parseHubLanguage },
   "hub.share.set": { writes: true, fields: { scope: isLimitScope, min_share: isShareBytes, max_share: isShareBytes },
     parse: parseShareLimitsResult },
   "hub.users.set": { writes: true, fields: { scope: isLimitScope, max_users: isUserLimitCount }, parse: parseUserLimitsResult },

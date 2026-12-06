@@ -6,6 +6,8 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace dc24h::configuration {
 struct Settings;
@@ -18,11 +20,14 @@ public:
     [[nodiscard]] std::shared_ptr<const hub::Profile> get() const noexcept;
     [[nodiscard]] bool editable() const noexcept { return !filename_.empty(); }
     [[nodiscard]] bool profile_editable() const noexcept { return full_profile_; }
+    [[nodiscard]] std::vector<std::string> language_codes() const;
+    void set_language(std::string_view code, std::string_view expected = {});
     void update(hub::Profile profile);
     void edit(const std::function<void(hub::Profile&)>& change);
 private:
     friend void reload_hub_files(const Settings&, HubProfile&, Hublist&);
     std::string filename_;
+    std::string language_directory_;
     bool full_profile_{};
     std::mutex write_mutex_;
     std::shared_ptr<const hub::Profile> current_;

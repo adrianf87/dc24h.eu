@@ -244,7 +244,9 @@ Build 35 zwraca `max_entries` i tablicę `entries` o tej długości. Wolna pozyc
 
 `POST /api/v1/hublist/limit` przyjmuje pole formularza `max_entries` z wartością od 1 do 50. Stage IV używa operacji `hublist.limit.set` z wartością `max_entries` jako tekstem. Obniżenie limitu zwraca 409 `hublist_limit_in_use`, gdy zajęta jest pozycja o wyższym numerze. Operacja `hublist.settings.set` zapisuje dane publikowane niezależnie od pozycji. [Polecenia huba](HUB_COMMANDS.md#numerowane-pozycje-rejestracji)
 
-Wyślij `{"operation":"session.idle.get"}` lub `{"operation":"session.idle.set","seconds":"1800"}` do `POST /stage4/v1/admin` z aktywną sesją i jej tokenem CSRF. Obie operacje wymagają uprawnienia `configuration.manage` i zwracają liczbę całkowitą w `data.seconds`. Prywatne API kont etapu IV przyjmuje te same operacje pod `POST /api/v1/stage4/admin` w polach formularza ze zweryfikowanym skrótem sesji. Zakres to od 1 do 86400 sekund, domyślnie 1800.
+Wyślij `{"operation":"session.idle.get"}` lub `{"operation":"session.idle.set","seconds":"1800"}` do `POST /stage4/v1/admin` z aktywną sesją i jej tokenem CSRF. Obie operacje wymagają uprawnienia `configuration.manage` i zwracają liczbę całkowitą w `data.seconds`. Prywatne API kont etapu IV przyjmuje te same operacje pod `POST /api/v1/stage4/admin` w polach formularza ze zweryfikowanym skrótem sesji. Zakres wynosi od 1 do 43 200 sekund (12 godzin), domyślnie 1800 sekund.
+
+Operacje `hub.language.get` i `hub.language.set` pod tym samym publicznym adresem odczytują i ustawiają język komunikatów huba. Przy zapisie pole `code` zawiera dwuliterowy kod pakietu pisany małymi literami. Obie operacje wymagają uprawnienia `configuration.manage` i zwracają pola `code`, `available` i `editable` w `data`. Prywatna ścieżka działającego huba `POST /api/v1/stage4/hub/language` przyjmuje tę samą operację i skrót sesji. [Polecenia huba](HUB_COMMANDS.md#język-huba)
 
 alpha-0.8.11 dodaje obiekt `dashboard` w tej samej odpowiedzi. Stałe pola i strona WebAdmin są opisane w [Panelu WebAdmin](WEBADMIN_DASHBOARD.md). Powyższy przykład JSON ma kształt alpha-0.4.4 i nie wymienia późniejszych obiektów.
 
