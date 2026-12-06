@@ -1,0 +1,173 @@
+# Hub message catalog. Each row has an English source, a tab, and the localized text.
+Welcome <user-login> to <hub-name>	Witaj, <user-login>, na hubie <hub-name>
+Hub	Hub
+Description	Opis
+Topic	Temat
+Topic cleared.	Wyczyszczono temat.
+Software	Oprogramowanie
+Uptime	Czas działania
+Users	Użytkownicy
+Share	Udostępniono
+year	rok
+years	lat
+week	tydz.
+weeks	tyg.
+day	dzień
+days	dni
+hour	godz.
+hours	godz.
+minute	min
+minutes	min
+second	s
+seconds	s
+Your connection details	Twoje dane
+Username	Nazwa użytkownika
+IP	IP
+Country	Kraj
+City	Miasto
+Hub TLS	TLS huba
+Client TLS	TLS klienta
+Client NAT	NAT klienta
+Yes	Tak
+No	Nie
+No data	Brak danych
+Enter commands in the hub's main chat or send ! commands to the bot in a private message.	Wpisz polecenie w głównym czacie huba lub wyślij polecenie z ! do bota w prywatnej wiadomości.
+Show the commands you can use or help for one command.	Pokaż dostępne polecenia lub pomoc do wskazanego polecenia.
+Show the hub profile, software, uptime and user totals.	Pokaż profil huba, wersję oprogramowania, czas działania i liczbę użytkowników.
+Show the operating system, CPU count, memory and uptime.	Pokaż system operacyjny, liczbę procesorów, pamięć i czas działania.
+List or edit WebAdmin settings.	Wyświetl lub zmień ustawienia WebAdmin.
+List or edit numbered directory registration entries and their limit.	Wyświetl lub zmień numerowane wpisy rejestracji huba oraz ich limit.
+Reload the hub profile, user limits, hublist, welcome, MOTD, chat policy and idle timeout.	Wczytaj ponownie profil huba, limity użytkowników, listę hubów, powitanie, MOTD, zasady czatu i czas bezczynności.
+Restart the hub with the saved configuration and disconnect all hub sessions.	Uruchom ponownie hub z zapisaną konfiguracją i zakończ wszystkie sesje huba.
+List ban records in all states.	Pokaż wszystkie wpisy blokad.
+Disconnect a user.	Rozłącz użytkownika.
+Mute a user's chat for this session.	Wycisz czat użytkownika na czas tej sesji.
+Restore a user's chat for this session.	Przywróć czat użytkownika na czas tej sesji.
+Create a permanent ban.	Dodaj blokadę stałą.
+Create a temporary ban.	Dodaj blokadę czasową.
+Revoke a ban by its record ID.	Cofnij blokadę według jej identyfikatora.
+Explain WebAdmin settings.	Pokaż opisy ustawień WebAdmin.
+WebAdmin API settings	Ustawienia API WebAdmin
+Display name sent to clients and hub directories.	Nazwa wyświetlana klientom i przesyłana do katalogów hubów.
+Language of hub messages. Use !webadmin set język <code>, for example us or pl.	Język komunikatów huba. Użyj !webadmin set język <kod>, np. us lub pl.
+Public description of the hub.	Publiczny opis huba.
+Public topic shown to connected clients.	Temat wyświetlany połączonym klientom.
+Use 1 to send each user their connection details after login, or 0 to disable.	Wpisz 1, aby wysyłać dane połączenia po zalogowaniu, lub 0, aby to wyłączyć.
+Nickname of the Owner bot that sends command replies. The default is dc24h.eu.	Nick bota z rangą Owner, który odpowiada na polecenia. Domyślna wartość to dc24h.eu.
+Public description of the command bot.	Publiczny opis bota.
+Enable the hub directory features.	Włącz obsługę katalogów hubów.
+Reply to directory ADC PING requests when hublist support is enabled.	Odpowiadaj na zapytania ADC PING katalogów, gdy obsługa katalogów jest włączona.
+Announce to configured directories as soon as the hub is ready.	Zgłoś hub do skonfigurowanych katalogów, gdy będzie gotowy.
+Seconds between registration attempts. Use 0 to turn off timed registration.	Liczba sekund między próbami rejestracji. Wpisz 0, aby wyłączyć cykliczną rejestrację.
+Public ADC or ADCS address of this hub sent to directories.	Publiczny adres ADC lub ADCS przesyłany do katalogów.
+Public website URL included in directory information.	Adres publicznej strony WWW przesyłany do katalogów.
+Public network name used to group affiliated hubs in directory information.	Publiczna nazwa sieci grupującej powiązane huby w katalogach.
+Public owner name included in directory information.	Publiczna nazwa właściciela przesyłana do katalogów.
+Complete directory URLs. A bulk write assigns them to positions in order.	Pełne adresy URL katalogów. Zapis zbiorczy przypisuje je do kolejnych pozycji.
+Optional fields the hub can include in directory information.	Opcjonalne pola przesyłane do katalogów.
+Maximum numbered registration entries. Change it with !hublist set max_entries <limit> or WebAdmin.	Maksymalna liczba wpisów rejestracji. Zmień ją w WebAdmin lub przez !hublist set max_entries <limit>.
+Numbered directory destinations. Edit them with !hublist or WebAdmin.	Numerowane adresy katalogów. Edytuj je w WebAdmin lub przez !hublist.
+Directory host or a supported URL without a port. A bare host uses ADC.	Host katalogu lub obsługiwany adres URL bez portu. Sam host oznacza ADC.
+The directory destination port from 1 to 65535.	Port docelowy katalogu od 1 do 65535.
+Certificate source for the hub's ADCS listener.	Źródło certyfikatu nasłuchu ADCS huba.
+Certificate source for the WebAdmin HTTPS listener.	Źródło certyfikatu nasłuchu HTTPS WebAdmin.
+Enable or disable the automatic TLS certificate renewal schedule.	Włącz lub wyłącz harmonogram automatycznego odnawiania certyfikatów TLS.
+Seconds of inactivity before WebAdmin and its API expire the session (1-43200).	Czas bezczynności przed wygaśnięciem sesji WebAdmin i API, od 1 do 43 200 sekund.
+!webadmin get config lists editable settings and their current values.	!webadmin get config pokazuje edytowalne ustawienia i ich aktualne wartości.
+Use !webadmin get <key> to read one value.	Użyj !webadmin get <klucz>, aby odczytać jedną wartość.
+Use !webadmin set <key> <value> to save it. Omit the value to clear an optional setting.	Użyj !webadmin set <klucz> <wartość>, aby zapisać ustawienie. Pomiń wartość, aby wyczyścić opcjonalne ustawienie.
+Set a one-hour interval with !webadmin set hublist.registration_interval 3600	Ustaw godzinny odstęp przez !webadmin set hublist.registration_interval 3600
+Use !webadmin set język us or !webadmin set język pl to change the hub language.	Użyj !webadmin set język us lub !webadmin set język pl, aby zmienić język huba.
+Use !help api to read descriptions of the settings.	Użyj !help api, aby przeczytać opisy ustawień.
+Each entry keeps its number. Add an address and port before registration.	Każdy wpis zachowuje swój numer. Dodaj adres i port przed rejestracją.
+Delete a field by giving its saved value, or delete the entire entry by number.	Usuń pole, podając jego zapisaną wartość, lub usuń cały wpis według numeru.
+Use !hublist set max_entries <limit> to change how many positions are available.	Użyj !hublist set max_entries <limit>, aby zmienić liczbę dostępnych pozycji.
+No help for that command. Use !help for available commands.	Brak pomocy dla tego polecenia. Użyj !help, aby sprawdzić dostępne polecenia.
+Use !webadmin, !webadmin get config, !webadmin get <key>, or !webadmin set <key> [value]	Użyj !webadmin, !webadmin get config, !webadmin get <klucz> lub !webadmin set <klucz> [wartość]
+Use !webadmin set język [current-code] <code>	Użyj !webadmin set język [aktualny-kod] <nowy-kod>
+Use !webadmin set <key> <value> to save a setting.	Użyj !webadmin set <klucz> <wartość>, aby zapisać ustawienie.
+Saved	Zapisano
+The bot accepts only hub commands. Use !help.	Bot przyjmuje wyłącznie polecenia huba. Użyj !help.
+Hub command reply unavailable	Odpowiedź na polecenie huba jest niedostępna
+WebAdmin requires an authenticated Owner	WebAdmin wymaga zalogowanego właściciela huba
+This command requires an authenticated Owner	To polecenie wymaga zalogowanego właściciela huba
+This command requires an active Owner	To polecenie wymaga aktywnego właściciela huba
+The hub is processing another Owner command	Hub wykonuje inne polecenie właściciela
+Hub administration unavailable	Administracja hubem jest niedostępna
+Hub language is read-only	Język huba jest dostępny tylko do odczytu
+Invalid WebAdmin value	Nieprawidłowa wartość ustawienia WebAdmin
+WebAdmin setting unavailable	Ustawienie WebAdmin jest niedostępne
+WebAdmin settings unavailable	Ustawienia WebAdmin są niedostępne
+WebAdmin setting changed during save. Read the setting before retrying.	Ustawienie WebAdmin zmieniło się podczas zapisu. Odczytaj je przed ponowieniem.
+WebAdmin save result unknown. Read the setting before retrying.	Wynik zapisu WebAdmin jest nieznany. Odczytaj ustawienie przed ponowieniem.
+TLS renewal change refused	Odmowa zmiany odnawiania TLS
+Hub configuration reloaded	Wczytano ponownie konfigurację huba
+Configuration file paths changed. Use !restart to apply them.	Zmieniono ścieżki konfiguracji. Użyj !restart, aby je zastosować.
+Hub restarting. Reconnect in a moment.	Hub uruchamia się ponownie. Połącz się za chwilę.
+Hub restart refused	Odmowa ponownego uruchomienia huba
+Hub session limit reached	Osiągnięto limit sesji huba
+Hub user limit reached	Osiągnięto limit użytkowników huba
+Hub user limit for this role reached	Osiągnięto limit użytkowników huba dla tej rangi
+Invalid nickname	Nieprawidłowy nick
+Nickname already in use	Ten nick jest już używany
+Authentication failed	Uwierzytelnianie nie powiodło się
+Client ID already in use	Ten identyfikator klienta jest już używany
+Invalid client identity	Nieprawidłowa tożsamość klienta
+Required client information missing or invalid	Brakuje wymaganych danych klienta lub są one nieprawidłowe
+Invalid connection state	Nieprawidłowy stan połączenia
+Required feature missing	Brakuje wymaganej funkcji
+Invalid client address	Nieprawidłowy adres klienta
+No common session hash	Brak wspólnej funkcji skrótu sesji
+Hub internal error	Wewnętrzny błąd huba
+Protocol error	Błąd protokołu
+Login timed out	Przekroczono czas logowania
+Idle connection timed out	Przekroczono czas bezczynności połączenia
+Incomplete frame timed out	Przekroczono czas odbioru niepełnej ramki
+Protocol resource limit exceeded	Przekroczono limit zasobów protokołu
+Negotiation resource limit exceeded	Przekroczono limit zasobów negocjacji
+Identity verification rate limit exceeded	Przekroczono limit prób weryfikacji tożsamości
+Presence update rate limit exceeded	Przekroczono limit aktualizacji obecności
+Connection request rate limit exceeded	Przekroczono limit żądań połączenia
+Command not implemented	Polecenie nie jest obsługiwane
+Search result recipient unavailable	Odbiorca wyniku wyszukiwania jest niedostępny
+Search result token is not active	Token wyniku wyszukiwania jest nieaktywny
+Invalid search result	Nieprawidłowy wynik wyszukiwania
+Search recipient rate limit exceeded	Przekroczono limit wyszukiwań u odbiorcy
+Search recipient unavailable	Odbiorca wyszukiwania jest niedostępny
+Search token already active	Token wyszukiwania jest już aktywny
+Active search limit reached	Osiągnięto limit aktywnych wyszukiwań
+Invalid search query	Nieprawidłowe zapytanie wyszukiwania
+Private message recipient unavailable	Odbiorca wiadomości prywatnej jest niedostępny
+Public chat is muted	Czat publiczny jest wyciszony
+Private chat is muted	Czat prywatny jest wyciszony
+Chat text limit exceeded	Przekroczono limit długości wiadomości
+Chat operation is disabled	Operacja czatu jest wyłączona
+Chat is muted	Czat jest wyciszony
+Status recipient unavailable	Odbiorca statusu jest niedostępny
+Access blocked	Dostęp zablokowany
+Ban list requires the users.ban permission	Lista blokad wymaga uprawnienia users.ban
+Ban list unavailable	Lista blokad jest niedostępna
+Ban denied	Odmowa blokady
+Moderation busy	Trwa inna operacja moderacji
+Moderation storage unavailable	Baza danych moderacji jest niedostępna
+Moderation queued; awaiting database confirmation	Operacja moderacji oczekuje na potwierdzenie bazy danych
+Invalid ban command	Nieprawidłowe polecenie blokady
+Invalid ban reason	Nieprawidłowy powód blokady
+Invalid ban target	Nieprawidłowy cel blokady
+Target unavailable or ban denied	Cel jest niedostępny lub odmówiono blokady
+Target identity unavailable	Tożsamość celu jest niedostępna
+Kicked from hub	Wyrzucono z huba
+User kicked	Wyrzucono użytkownika
+Kick denied	Odmowa wyrzucenia
+Kick queued; awaiting audit	Wyrzucenie oczekuje na zapis w dzienniku audytu
+Kick refused; use +kick <nickname> [reason]	Odmowa wyrzucenia. Użyj +kick <nick> [powód]
+User muted	Wyciszono użytkownika
+User unmuted	Przywrócono czat użytkownika
+Mute denied	Odmowa wyciszenia
+Mute refused; use +mute or +unmute <nickname> [public|private|all]	Odmowa wyciszenia. Użyj +mute lub +unmute <nick> [public|private|all]
+Public chat muted	Wyciszono czat publiczny
+Public chat unmuted	Przywrócono czat publiczny
+Private chat muted	Wyciszono czat prywatny
+Private chat unmuted	Przywrócono czat prywatny
+Public and private chat muted	Wyciszono czat publiczny i prywatny
+Public and private chat unmuted	Przywrócono czat publiczny i prywatny

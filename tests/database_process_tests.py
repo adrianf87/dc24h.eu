@@ -366,6 +366,34 @@ def main():
                 result = run([ADC_AUTH_TEST, str(db_socket), str(password), str(keyfile)])
                 require(result.returncode == 0, result.stderr)
                 no_secrets(result)
+                web_schema = Path(__file__).resolve().parents[1] / 'database' / 'stage4'
+                first = (web_schema / '0001_tables.sql').read_text().split('\n@@\n')
+                session_tables = [statement for statement in first if statement.startswith((
+                    'CREATE TABLE IF NOT EXISTS stage4_emails ', 'CREATE TABLE IF NOT EXISTS stage4_sessions '))]
+                sql('USE dc24h;\n' + ';\n'.join(session_tables) + ';\n'
+                    'RENAME TABLE stage4_emails TO dc24h_emails, stage4_sessions TO dc24h_sessions;')
+                sql("""USE dc24h;
+                    SET @now_ms = UNIX_TIMESTAMP() * 1000;
+                    INSERT INTO dc24h_emails(account_id,email,verified_at)
+                        SELECT id, CONCAT('fixture-', id, '@example.test'), @now_ms
+                        FROM dc24h_accounts WHERE name IN ('RoleOwnerAccount','RoleVipAccount');
+                    INSERT INTO dc24h_sessions(token,account_id,revision,issued_at,seen_at,expires_at)
+                        SELECT UNHEX(REPEAT(IF(name='RoleOwnerAccount','a','b'),64)), id, revision, @now_ms, @now_ms,
+                            @now_ms + IF(name='RoleOwnerAccount',86400000,1800000)
+                        FROM dc24h_accounts WHERE name IN ('RoleOwnerAccount','RoleVipAccount');
+                    """)
+                idle_schema = (web_schema / '0008_webadmin_session_idle_timeout.sql').read_text().replace('\n@@\n', ';\n')
+                sql('USE dc24h;\n' + idle_schema + ';')
+                require(sql('SELECT session_idle_seconds FROM dc24h.dc24h_webadmin_settings') == '1800',
+                        'Incorrect default WebAdmin idle timeout')
+                sql('UPDATE dc24h.dc24h_webadmin_settings SET session_idle_seconds=86400;')
+                idle_limit = (web_schema / '0010_webadmin_session_idle_limit.sql').read_text().replace('\n@@\n', ';\n')
+                for _ in range(2):
+                    sql('USE dc24h;\n' + idle_limit + ';')
+                require(sql('SELECT session_idle_seconds FROM dc24h.dc24h_webadmin_settings') == '43200',
+                        'WebAdmin idle migration did not cap the old policy')
+                require(sql('SELECT expires_at-seen_at FROM dc24h.dc24h_sessions ORDER BY token') == '43200000\n1800000',
+                        'WebAdmin idle migration did not preserve the earlier session deadline')
                 import shutil
                 ncdc = shutil.which('ncdc')
                 require(ncdc is not None, 'ncdc is required for ADC authentication integration')
@@ -381,6 +409,7 @@ def main():
                     require(int(sql("SELECT COUNT(*) FROM dc24h.dc24h_audit_events WHERE action='hub.restart' "
                                     f"AND target_kind='service' AND outcome='{outcome}'")) >= 1,
                             f'Hub restart audit missing outcome {outcome}')
+                sql('DROP TABLE dc24h.dc24h_sessions, dc24h.dc24h_emails, dc24h.dc24h_webadmin_settings;')
             if PASSWORD_TEST:
                 sql("CREATE USER 'password_limited'@'localhost' IDENTIFIED BY PASSWORD '" + native_hash + "';"
                     "CREATE USER 'password_no_credentials'@'localhost' IDENTIFIED BY PASSWORD '" + native_hash + "';"

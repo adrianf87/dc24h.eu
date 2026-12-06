@@ -28,7 +28,7 @@ from typing import Optional
 from dc24h_certificates import CertificateError, CertificateStore, FILES as CERTIFICATE_FILES, TARGETS as CERTIFICATE_TARGETS
 from dc24h_home import (
     DEFAULT_HUB_DESCRIPTION, DEFAULT_HUB_NAME, default_hub_home, default_hub_name, install_paths,
-    supports_hub_name, supports_hub_profile, valid_hub_home, valid_hub_name,
+    supports_hub_language, supports_hub_name, supports_hub_profile, valid_hub_home, valid_hub_name,
 )
 from dc24h_service import MANAGED_UNITS, SPLIT_UNITS, UNIT, units_for_release
 
@@ -787,6 +787,10 @@ def record_inventory(record, db_host, db_port, db_socket, database, root_user, r
     elif supports_hub_name(selected_source):
         extra_entries.append({"component": "config", "installed_path": str(paths.hub_name_file),
                               "source_path": "generated:hub-name", "is_secret": False})
+    if supports_hub_language(selected_source):
+        for code in ("us", "pl"):
+            extra_entries.append({"component": "config", "installed_path": str(paths.hub_language / code / "messages.tsv"),
+                                  "source_path": f"languages/{code}/messages.tsv", "is_secret": False})
     if (selected_source / "include/dc24h/configuration/hublist.hpp").is_file():
         extra_entries.append({"component": "config", "installed_path": str(paths.hub_state / "hublist.ini"),
                               "source_path": "generated:hublist", "is_secret": False})
@@ -1031,6 +1035,15 @@ require_tls = on
             profile = f"name={name}\ndescription={DEFAULT_HUB_DESCRIPTION}\ntopic=\n"
             publish(paths.hub_profile_file, profile.encode("utf-8"), uid=uid, gid=gid)
         config += f"\n[hub]\nprofile_file = {paths.hub_profile_file}\n"
+        if supports_hub_language(source):
+            config += "language_directory = language\n"
+            directory(paths.hub_language, 0o755)
+            for code in ("us", "pl"):
+                pack = paths.hub_language / code
+                directory(pack, 0o755)
+                catalog = pack / "messages.tsv"
+                if not os.path.lexists(catalog):
+                    publish(catalog, (source / "languages" / code / catalog.name).read_bytes(), 0o644)
     elif supports_hub_name(source):
         if not valid_hub_name(hub_name):
             raise InstallationError("Invalid HUB_NAME")

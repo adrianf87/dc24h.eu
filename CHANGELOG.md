@@ -1,5 +1,10 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 44
+
+- Set the WebAdmin inactivity limit to 12 hours. WebAdmin migration 10 caps existing settings and session deadlines. The default is 30 minutes.
+- Select the language of hub messages in WebAdmin or with the Owner command `!webadmin set język <code>`. Each hub has its own language directory with English (`us`, default) and Polish (`pl`) catalogs.
+
 ## dc24h.eu RC.2 Build 43
 
 - Add an optional private connection summary after each successful ADC or ADCS login. The hub bot reports the user's nick, IP, country, city, negotiated TLS version and advertised client capabilities.

@@ -180,6 +180,8 @@ private:
     bool enqueue(Peer& peer, Message message, Completion completion = Completion::observe);
     bool enqueue_prepared(Peer& peer, const Message& message, std::string wire, Completion completion);
     template<class Packet> bool enqueue_shared(Peer& peer, std::shared_ptr<const Packet> frame);
+    [[nodiscard]] Message localized_status(StatusCode code, std::string_view text,
+        std::optional<std::string_view> command = {}) const;
     void reject(Peer& peer, std::string_view status, std::optional<std::string_view> command = {},
                 std::string_view description = {}, users::CloseCause cause = users::CloseCause::protocol_rejected,
                 users::TimePoint now = users::Clock::now(), std::optional<std::int64_t> reconnect_after = {});

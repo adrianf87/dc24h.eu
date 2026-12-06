@@ -708,10 +708,53 @@ function HubProfilePanel({ csrf }: { csrf: string }) {
       </fieldset>
     </form>}
     {server && !server.hub_name_editable && <RecordStatus tone="neutral">{t.readOnly}</RecordStatus>}
+    {server?.hub_profile_editable && <HubLanguageSettings csrf={csrf}/>}
     {server?.share_limits && <ShareLimitsPanel csrf={csrf} limits={server.share_limits} editable={!!server.hub_profile_editable}
       onSaved={limits => work.setSnapshot(current => current && { ...current, server: { ...current.server, share_limits: limits } })}/>}
     {server?.user_limits && <UserLimitsPanel csrf={csrf} limits={server.user_limits} editable={!!server.hub_profile_editable}
       onSaved={limits => work.setSnapshot(current => current && { ...current, server: { ...current.server, user_limits: limits } })}/>}
+  </section>;
+}
+
+function HubLanguageSettings({ csrf }: { csrf: string }) {
+  const request = useAdmin(csrf);
+  const work = useOperation();
+  const [settings, setSettings] = useState<PublicAdminResult<"hub.language.get"> | null>(null);
+  const [code, setCode] = useState("");
+  const apply = (current: PublicAdminResult<"hub.language.get">) => {
+    setSettings(current);
+    setCode(current.code);
+  };
+  const load = () => { void work.run(signal => request("hub.language.get", {}, signal), apply); };
+  useEffect(load, [csrf]);
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void work.run(signal => request("hub.language.set", { code }, signal), apply, true);
+  }
+
+  return <section className="surface operation-card" aria-labelledby="hub-language-heading">
+    <div className="api-heading">
+      <h3 id="hub-language-heading">{local("Hub language", "Język huba")}</h3>
+      <button type="button" disabled={work.busy} onClick={load}>
+        <RefreshCw size={16} aria-hidden="true"/>{local("Refresh languages", "Odśwież języki")}
+      </button>
+    </div>
+    <Notice {...work}/>
+    {settings && <form onSubmit={save}>
+      <fieldset disabled={work.busy || !settings.editable}>
+        <label>{local("Message language", "Język komunikatów")}
+          <select value={code} onChange={event => setCode(event.currentTarget.value)}>
+            {settings.available.map(value => <option value={value} key={value}>
+              {value === "us" ? "English (US) · us" : value === "pl" ? "Polski · pl" : value}
+            </option>)}
+          </select>
+        </label>
+        {settings.editable && <button type="submit" disabled={code === settings.code}>
+          {local("Save hub language", "Zapisz język huba")}
+        </button>}
+      </fieldset>
+    </form>}
   </section>;
 }
 

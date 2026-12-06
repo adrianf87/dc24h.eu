@@ -11,6 +11,7 @@
 #include "dc24h/hublist/registration.hpp"
 #include "dc24h/security/roles.hpp"
 #include <openssl/crypto.h>
+#include <algorithm>
 #include <cerrno>
 #include <charconv>
 #include <chrono>
@@ -453,8 +454,6 @@ Stage4Actor stage4_actor(database::Connection& connection, std::string_view dige
     }
     return {{number(*row[0]), number(*row[1])}, *role};
 }
-
-constexpr std::uint64_t max_session_idle_seconds = 86400;
 
 std::string session_idle_seconds(database::Connection& connection) {
     const auto value = connection.scalar("SELECT session_idle_seconds FROM dc24h_webadmin_settings WHERE id=1");
@@ -1080,10 +1079,11 @@ AccountHandler hublist_handler(std::shared_ptr<configuration::Hublist> config,
 
 AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> profile, database::Options options) {
     return [profile=std::move(profile), options=std::move(options)](const Request& request) {
+        const bool language = request.target == stage4_hub_language_path;
         const bool full = request.target == hub_profile_path || request.target == stage4_hub_profile_path;
         const bool share = request.target == hub_share_limits_path || request.target == stage4_hub_share_limits_path;
         const bool capacity = request.target == hub_user_limits_path || request.target == stage4_hub_user_limits_path;
-        const bool web = request.target == stage4_hub_name_path || request.target == stage4_hub_profile_path ||
+        const bool web = language || request.target == stage4_hub_name_path || request.target == stage4_hub_profile_path ||
             request.target == stage4_hub_share_limits_path || request.target == stage4_hub_user_limits_path;
         const bool editable = (full || share || capacity) ? profile->profile_editable() : profile->editable();
         const auto result = [&] {
@@ -1106,6 +1106,38 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
         try {
             if (!web && request.method == "GET") { return result(); }
             if (request.method != "POST") { throw HttpError{405,"method_not_allowed"}; }
+            if (language) {
+                if (!options.enabled) { throw HttpError{404,"not_found"}; }
+                Fields fields;
+                form(request.body, fields);
+                const auto operation = fields.get("operation");
+                const bool writing = operation == "hub.language.set";
+                if (writing) { fields.exact({"operation","session_digest","code"}); }
+                else {
+                    fields.exact({"operation","session_digest"});
+                    if (operation != "hub.language.get") { bad(); }
+                }
+                database::Connection connection(options);
+                const auto actor = stage4_actor(connection, fields.get("session_digest"), stage4_now());
+                if (!security::allows(actor.role, security::Permission::manage_configuration)) {
+                    throw HttpError{403,"forbidden"};
+                }
+                if (writing) {
+                    if (!profile->profile_editable()) { throw HttpError{403,"forbidden"}; }
+                    set_hub_language(connection, actor.account.id, *profile, fields.get("code"));
+                }
+                const auto current = profile->get();
+                const auto code = current->language_code();
+                auto codes = profile->language_codes();
+                if (std::ranges::find(codes, code) == codes.end()) { codes.emplace_back(code); }
+                std::string available;
+                for (const auto& entry : codes) {
+                    if (!available.empty()) { available += ','; }
+                    available += json_string(entry);
+                }
+                return response(200, "{\"code\":" + json_string(code) + ",\"available\":[" + available +
+                    "],\"editable\":" + (profile->profile_editable() ? "true}" : "false}"));
+            }
             if (!editable) { throw HttpError{403,"forbidden"}; }
             if (web && !options.enabled) { throw HttpError{404,"not_found"}; }
             Fields fields;
@@ -1205,6 +1237,7 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
           catch (const configuration::StaleReview&) { return response(409, "{\"error\":\"stale\"}"); }
           catch (const configuration::WriteOutcomeUnknown&) { return response(503, "{\"error\":\"outcome_unknown\"}"); }
           catch (const std::invalid_argument&) {
+            if (language) { return response(400, "{\"error\":\"invalid_input\"}"); }
             if (share) { return response(400, "{\"error\":\"invalid_share_limits\"}"); }
             if (capacity) { return response(400, "{\"error\":\"invalid_user_limits\"}"); }
           }

@@ -502,6 +502,7 @@ struct Server::Impl {
         if (live_kick && request.target == "/api/v1/stage4/kick") { operation = "kick"; return live_kick(request); }
         if (hub_profile && (request.target == hub_name_path || request.target == stage4_hub_name_path ||
                             request.target == hub_profile_path || request.target == stage4_hub_profile_path ||
+                            request.target == stage4_hub_language_path ||
                             request.target == hub_share_limits_path || request.target == stage4_hub_share_limits_path ||
                             request.target == hub_user_limits_path || request.target == stage4_hub_user_limits_path)) {
             operation = "hub_profile";
@@ -590,6 +591,7 @@ struct Server::Impl {
                     peer.input.starts_with("POST /api/v1/stage4/hub/name HTTP/1.1\r\n") ||
                     peer.input.starts_with("POST /api/v1/hub/profile HTTP/1.1\r\n") ||
                     peer.input.starts_with("POST /api/v1/stage4/hub/profile HTTP/1.1\r\n") ||
+                    peer.input.starts_with("POST /api/v1/stage4/hub/language HTTP/1.1\r\n") ||
                     peer.input.starts_with("POST /api/v1/hub/share-limits HTTP/1.1\r\n") ||
                     peer.input.starts_with("POST /api/v1/stage4/hub/share-limits HTTP/1.1\r\n") ||
                     peer.input.starts_with("POST /api/v1/hub/user-limits HTTP/1.1\r\n") ||

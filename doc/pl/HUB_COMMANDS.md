@@ -26,11 +26,17 @@ Cel `+ban` i `+tempban` może być nickiem, `account:<id>`, `cid:<CID>` lub `ip:
 
 Owner ustawia `bot.nickname` i `bot.description` przez `!webadmin set` lub w **Ustawienia → Profil huba**. Nick musi mieć od 1 do 64 bajtów UTF-8 i nie może zawierać spacji. Opis może mieć do 256 bajtów i może zostać pusty. Jeśli nowy nick jest zajęty, bot przejmuje go po zwolnieniu przez bieżącego użytkownika.
 
+## Język huba
+
+`!webadmin set język pl` przełącza komunikaty huba na polski, a `!webadmin set język us` na amerykański angielski. `!webadmin get język` pokazuje aktualny kod. `!webadmin set język us pl` zmienia język na `pl`, jeżeli bieżący kod to `us`. W panelu to samo ustawienie znajdziesz w **Ustawienia → Profil huba → Język huba**. Zmiana działa od razu i zapisuje się w profilu huba.
+
+Instalator umieszcza pakiety `us` i `pl` w `<HUB_HOME>/hub/language`, zwykle w `/var/lib/dc24h.eu/<nazwa-huba>/hub/language`. `HUB_HOME` ustala położenie katalogu domowego huba. Opcja `language_directory` w sekcji `[hub]` pliku INI może wskazywać inny katalog pakietów. Aby dodać tłumaczenie, skopiuj plik `messages.tsv` z katalogu `languages/<kod>` w repozytorium do `language/<kod>` i odśwież listę języków w panelu. Kod składa się z dwóch małych liter ASCII. Dla brakujących wpisów hub używa tekstu angielskiego. [Format pliku](../../languages/pl/README.md)
+
 ## Dane po zalogowaniu
 
 Owner włącza prywatną wiadomość poleceniem `!webadmin set hub.send_user_info 1` i wyłącza ją poleceniem `!webadmin set hub.send_user_info 0`. Opcja jest domyślnie wyłączona, a zmiana obowiązuje od następnego logowania. Ten sam przełącznik jest dostępny w **WebAdmin → Ustawienia → Profil huba**. [Web API](API.md)
 
-Bot wysyła użytkownikowi jego nick, IP, kraj, miasto, uzgodnioną wersję TLS połączenia z hubem i deklarowaną przez klienta obsługę TLS oraz NAT traversal. Kraj i miasto pochodzą z baz GeoLite2 w **Ustawienia → MaxMindDB**. Jeśli bazy nie zawierają odpowiedniego wpisu, bot pokazuje „Brak danych”.
+Bot wysyła użytkownikowi jego nick, IP, kraj, miasto, uzgodnioną wersję TLS połączenia z hubem i deklarowaną przez klienta obsługę TLS oraz NAT traversal. Kraj i miasto pochodzą z baz GeoLite2 w **Ustawienia → MaxMindDB**. Jeśli bazy nie zawierają odpowiedniego wpisu, bot wskazuje brak danych w języku huba.
 
 ## Limity udziału
 

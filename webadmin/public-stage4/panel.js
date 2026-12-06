@@ -15,7 +15,7 @@ let csrf = "", pendingCsrf = "", registering = false, resetToken = "";
 
 // Renew the session following browser interaction. The server owns the deadline.
 const defaultIdleSeconds = 1800;
-const maxIdleSeconds = 86400;
+const maxIdleSeconds = Number($("#session-idle-seconds").max);
 let idleMs = defaultIdleSeconds * 1000;
 let idleTimer, activityTimer, lastActivity = 0, lastRenewal = 0;
 let tracking = false;

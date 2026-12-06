@@ -47,6 +47,7 @@ LIVE_POST_ROUTES = {
     "/api/v1/stage4/hub/kick": "/api/v1/stage4/kick",
     "/api/v1/stage4/hub/name": "/api/v1/stage4/hub/name",
     "/api/v1/stage4/hub/profile": "/api/v1/stage4/hub/profile",
+    "/api/v1/stage4/hub/language": "/api/v1/stage4/hub/language",
     "/api/v1/stage4/hub/share-limits": "/api/v1/stage4/hub/share-limits",
     "/api/v1/stage4/hub/user-limits": "/api/v1/stage4/hub/user-limits",
     "/api/v1/stage4/hublist": "/api/v1/stage4/hublist",

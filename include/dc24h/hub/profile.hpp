@@ -5,6 +5,8 @@
 #include "dc24h/users/user.hpp"
 
 #include <cstddef>
+#include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -14,6 +16,17 @@ inline constexpr std::string_view default_description = "Direct Connect hub";
 inline constexpr std::string_view default_bot_description = "Hub command bot";
 inline constexpr std::size_t max_field_bytes = 256;
 inline constexpr char send_user_info_key[] = "send_user_info";
+inline constexpr std::string_view default_language = "us";
+
+[[nodiscard]] inline bool valid_language_code(std::string_view code) noexcept {
+    const auto letter = [](char ch) { return ch >= 'a' && ch <= 'z'; };
+    return code.size() == 2 && letter(code[0]) && letter(code[1]);
+}
+
+struct LanguagePack {
+    std::string code;
+    std::map<std::string, std::string, std::less<>> messages;
+};
 
 [[nodiscard]] inline std::optional<bool> parse_send_user_info(std::string_view value) noexcept {
     if (value == "0") { return false; }
@@ -31,8 +44,21 @@ struct Profile {
     std::optional<users::UserCapacity> user_capacity{};
     bool default_send_user_info{};
     std::optional<bool> saved_send_user_info{};
+    std::optional<std::string> saved_language;
+    std::shared_ptr<const LanguagePack> language_pack;
 
     [[nodiscard]] bool send_user_info() const noexcept { return saved_send_user_info.value_or(default_send_user_info); }
+    [[nodiscard]] std::string_view language_code() const noexcept {
+        return language_pack ? std::string_view(language_pack->code) : default_language;
+    }
+    [[nodiscard]] std::string_view message(std::string_view english) const {
+        if (language_pack) {
+            if (const auto found = language_pack->messages.find(english); found != language_pack->messages.end()) {
+                return found->second;
+            }
+        }
+        return english;
+    }
     [[nodiscard]] bool operator==(const Profile&) const = default;
 };
 

@@ -1,0 +1,173 @@
+# Hub message catalog. Each row has an English source, a tab, and the localized text.
+Welcome <user-login> to <hub-name>	Welcome <user-login> to <hub-name>
+Hub	Hub
+Description	Description
+Topic	Topic
+Topic cleared.	Topic cleared.
+Software	Software
+Uptime	Uptime
+Users	Users
+Share	Share
+year	year
+years	years
+week	week
+weeks	weeks
+day	day
+days	days
+hour	hour
+hours	hours
+minute	minute
+minutes	minutes
+second	second
+seconds	seconds
+Your connection details	Your connection details
+Username	Username
+IP	IP
+Country	Country
+City	City
+Hub TLS	Hub TLS
+Client TLS	Client TLS
+Client NAT	Client NAT
+Yes	Yes
+No	No
+No data	No data
+Enter commands in the hub's main chat or send ! commands to the bot in a private message.	Enter commands in the hub's main chat or send ! commands to the bot in a private message.
+Show the commands you can use or help for one command.	Show the commands you can use or help for one command.
+Show the hub profile, software, uptime and user totals.	Show the hub profile, software, uptime and user totals.
+Show the operating system, CPU count, memory and uptime.	Show the operating system, CPU count, memory and uptime.
+List or edit WebAdmin settings.	List or edit WebAdmin settings.
+List or edit numbered directory registration entries and their limit.	List or edit numbered directory registration entries and their limit.
+Reload the hub profile, user limits, hublist, welcome, MOTD, chat policy and idle timeout.	Reload the hub profile, user limits, hublist, welcome, MOTD, chat policy and idle timeout.
+Restart the hub with the saved configuration and disconnect all hub sessions.	Restart the hub with the saved configuration and disconnect all hub sessions.
+List ban records in all states.	List ban records in all states.
+Disconnect a user.	Disconnect a user.
+Mute a user's chat for this session.	Mute a user's chat for this session.
+Restore a user's chat for this session.	Restore a user's chat for this session.
+Create a permanent ban.	Create a permanent ban.
+Create a temporary ban.	Create a temporary ban.
+Revoke a ban by its record ID.	Revoke a ban by its record ID.
+Explain WebAdmin settings.	Explain WebAdmin settings.
+WebAdmin API settings	WebAdmin API settings
+Display name sent to clients and hub directories.	Display name sent to clients and hub directories.
+Language of hub messages. Use !webadmin set język <code>, for example us or pl.	Language of hub messages. Use !webadmin set język <code>, for example us or pl.
+Public description of the hub.	Public description of the hub.
+Public topic shown to connected clients.	Public topic shown to connected clients.
+Use 1 to send each user their connection details after login, or 0 to disable.	Use 1 to send each user their connection details after login, or 0 to disable.
+Nickname of the Owner bot that sends command replies. The default is dc24h.eu.	Nickname of the Owner bot that sends command replies. The default is dc24h.eu.
+Public description of the command bot.	Public description of the command bot.
+Enable the hub directory features.	Enable the hub directory features.
+Reply to directory ADC PING requests when hublist support is enabled.	Reply to directory ADC PING requests when hublist support is enabled.
+Announce to configured directories as soon as the hub is ready.	Announce to configured directories as soon as the hub is ready.
+Seconds between registration attempts. Use 0 to turn off timed registration.	Seconds between registration attempts. Use 0 to turn off timed registration.
+Public ADC or ADCS address of this hub sent to directories.	Public ADC or ADCS address of this hub sent to directories.
+Public website URL included in directory information.	Public website URL included in directory information.
+Public network name used to group affiliated hubs in directory information.	Public network name used to group affiliated hubs in directory information.
+Public owner name included in directory information.	Public owner name included in directory information.
+Complete directory URLs. A bulk write assigns them to positions in order.	Complete directory URLs. A bulk write assigns them to positions in order.
+Optional fields the hub can include in directory information.	Optional fields the hub can include in directory information.
+Maximum numbered registration entries. Change it with !hublist set max_entries <limit> or WebAdmin.	Maximum numbered registration entries. Change it with !hublist set max_entries <limit> or WebAdmin.
+Numbered directory destinations. Edit them with !hublist or WebAdmin.	Numbered directory destinations. Edit them with !hublist or WebAdmin.
+Directory host or a supported URL without a port. A bare host uses ADC.	Directory host or a supported URL without a port. A bare host uses ADC.
+The directory destination port from 1 to 65535.	The directory destination port from 1 to 65535.
+Certificate source for the hub's ADCS listener.	Certificate source for the hub's ADCS listener.
+Certificate source for the WebAdmin HTTPS listener.	Certificate source for the WebAdmin HTTPS listener.
+Enable or disable the automatic TLS certificate renewal schedule.	Enable or disable the automatic TLS certificate renewal schedule.
+Seconds of inactivity before WebAdmin and its API expire the session (1-43200).	Seconds of inactivity before WebAdmin and its API expire the session (1-43200).
+!webadmin get config lists editable settings and their current values.	!webadmin get config lists editable settings and their current values.
+Use !webadmin get <key> to read one value.	Use !webadmin get <key> to read one value.
+Use !webadmin set <key> <value> to save it. Omit the value to clear an optional setting.	Use !webadmin set <key> <value> to save it. Omit the value to clear an optional setting.
+Set a one-hour interval with !webadmin set hublist.registration_interval 3600	Set a one-hour interval with !webadmin set hublist.registration_interval 3600
+Use !webadmin set język us or !webadmin set język pl to change the hub language.	Use !webadmin set język us or !webadmin set język pl to change the hub language.
+Use !help api to read descriptions of the settings.	Use !help api to read descriptions of the settings.
+Each entry keeps its number. Add an address and port before registration.	Each entry keeps its number. Add an address and port before registration.
+Delete a field by giving its saved value, or delete the entire entry by number.	Delete a field by giving its saved value, or delete the entire entry by number.
+Use !hublist set max_entries <limit> to change how many positions are available.	Use !hublist set max_entries <limit> to change how many positions are available.
+No help for that command. Use !help for available commands.	No help for that command. Use !help for available commands.
+Use !webadmin, !webadmin get config, !webadmin get <key>, or !webadmin set <key> [value]	Use !webadmin, !webadmin get config, !webadmin get <key>, or !webadmin set <key> [value]
+Use !webadmin set język [current-code] <code>	Use !webadmin set język [current-code] <code>
+Use !webadmin set <key> <value> to save a setting.	Use !webadmin set <key> <value> to save a setting.
+Saved	Saved
+The bot accepts only hub commands. Use !help.	The bot accepts only hub commands. Use !help.
+Hub command reply unavailable	Hub command reply unavailable
+WebAdmin requires an authenticated Owner	WebAdmin requires an authenticated Owner
+This command requires an authenticated Owner	This command requires an authenticated Owner
+This command requires an active Owner	This command requires an active Owner
+The hub is processing another Owner command	The hub is processing another Owner command
+Hub administration unavailable	Hub administration unavailable
+Hub language is read-only	Hub language is read-only
+Invalid WebAdmin value	Invalid WebAdmin value
+WebAdmin setting unavailable	WebAdmin setting unavailable
+WebAdmin settings unavailable	WebAdmin settings unavailable
+WebAdmin setting changed during save. Read the setting before retrying.	WebAdmin setting changed during save. Read the setting before retrying.
+WebAdmin save result unknown. Read the setting before retrying.	WebAdmin save result unknown. Read the setting before retrying.
+TLS renewal change refused	TLS renewal change refused
+Hub configuration reloaded	Hub configuration reloaded
+Configuration file paths changed. Use !restart to apply them.	Configuration file paths changed. Use !restart to apply them.
+Hub restarting. Reconnect in a moment.	Hub restarting. Reconnect in a moment.
+Hub restart refused	Hub restart refused
+Hub session limit reached	Hub session limit reached
+Hub user limit reached	Hub user limit reached
+Hub user limit for this role reached	Hub user limit for this role reached
+Invalid nickname	Invalid nickname
+Nickname already in use	Nickname already in use
+Authentication failed	Authentication failed
+Client ID already in use	Client ID already in use
+Invalid client identity	Invalid client identity
+Required client information missing or invalid	Required client information missing or invalid
+Invalid connection state	Invalid connection state
+Required feature missing	Required feature missing
+Invalid client address	Invalid client address
+No common session hash	No common session hash
+Hub internal error	Hub internal error
+Protocol error	Protocol error
+Login timed out	Login timed out
+Idle connection timed out	Idle connection timed out
+Incomplete frame timed out	Incomplete frame timed out
+Protocol resource limit exceeded	Protocol resource limit exceeded
+Negotiation resource limit exceeded	Negotiation resource limit exceeded
+Identity verification rate limit exceeded	Identity verification rate limit exceeded
+Presence update rate limit exceeded	Presence update rate limit exceeded
+Connection request rate limit exceeded	Connection request rate limit exceeded
+Command not implemented	Command not implemented
+Search result recipient unavailable	Search result recipient unavailable
+Search result token is not active	Search result token is not active
+Invalid search result	Invalid search result
+Search recipient rate limit exceeded	Search recipient rate limit exceeded
+Search recipient unavailable	Search recipient unavailable
+Search token already active	Search token already active
+Active search limit reached	Active search limit reached
+Invalid search query	Invalid search query
+Private message recipient unavailable	Private message recipient unavailable
+Public chat is muted	Public chat is muted
+Private chat is muted	Private chat is muted
+Chat text limit exceeded	Chat text limit exceeded
+Chat operation is disabled	Chat operation is disabled
+Chat is muted	Chat is muted
+Status recipient unavailable	Status recipient unavailable
+Access blocked	Access blocked
+Ban list requires the users.ban permission	Ban list requires the users.ban permission
+Ban list unavailable	Ban list unavailable
+Ban denied	Ban denied
+Moderation busy	Moderation busy
+Moderation storage unavailable	Moderation storage unavailable
+Moderation queued; awaiting database confirmation	Moderation queued; awaiting database confirmation
+Invalid ban command	Invalid ban command
+Invalid ban reason	Invalid ban reason
+Invalid ban target	Invalid ban target
+Target unavailable or ban denied	Target unavailable or ban denied
+Target identity unavailable	Target identity unavailable
+Kicked from hub	Kicked from hub
+User kicked	User kicked
+Kick denied	Kick denied
+Kick queued; awaiting audit	Kick queued; awaiting audit
+Kick refused; use +kick <nickname> [reason]	Kick refused; use +kick <nickname> [reason]
+User muted	User muted
+User unmuted	User unmuted
+Mute denied	Mute denied
+Mute refused; use +mute or +unmute <nickname> [public|private|all]	Mute refused; use +mute or +unmute <nickname> [public|private|all]
+Public chat muted	Public chat muted
+Public chat unmuted	Public chat unmuted
+Private chat muted	Private chat muted
+Private chat unmuted	Private chat unmuted
+Public and private chat muted	Public and private chat muted
+Public and private chat unmuted	Public and private chat unmuted

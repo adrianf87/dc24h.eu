@@ -504,6 +504,7 @@ test("the TLS panel displays the timer result and only Owners can change it", as
 
 test("WebAdmin saves the hub profile, bot profile and login message setting", async ({ page }) => {
   const csrf = "a".repeat(64);
+  const language = { code: "us", available: ["us", "pl"], editable: true };
   const server = { ...snapshot.server, hub_name: "Polska", hub_description: "Direct Connect",
     hub_topic: "", hub_name_editable: true, hub_profile_editable: true,
     bot_nickname: "dc24h.eu", bot_description: "Hub command bot", hub_send_user_info: 0 };
@@ -514,6 +515,17 @@ test("WebAdmin saves the hub profile, bot profile and login message setting", as
       return route.fulfill({ json: { schema: 1, authenticated: true, role: "owner", csrf } });
     if (endpoint.endsWith("/hub/status"))
       return route.fulfill({ json: { schema: 1, data: { ...snapshot, server } } });
+    if (endpoint.endsWith("/admin") && request.postDataJSON().operation.startsWith("hub.language.")) {
+      expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
+      const input = request.postDataJSON();
+      if (input.operation === "hub.language.set") {
+        expect(input).toEqual({ operation: "hub.language.set", code: "pl" });
+        language.code = input.code;
+      } else {
+        expect(input).toEqual({ operation: "hub.language.get" });
+      }
+      return route.fulfill({ json: { schema: 1, data: language } });
+    }
     if (endpoint.endsWith("/admin") && request.postDataJSON().operation === "hub.profile.set") {
       expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
       expect(request.postDataJSON()).toEqual({ operation: "hub.profile.set", name: "Polska",
@@ -540,6 +552,13 @@ test("WebAdmin saves the hub profile, bot profile and login message setting", as
   await expect(page.getByLabel("Edytuj temat huba")).toHaveValue("Środowe rozmowy");
   await expect(page.getByLabel("Nick bota")).toHaveValue("PanelBot");
   await expect(sendUserInfo).toBeChecked();
+  const languageSelect = page.getByLabel("Język komunikatów");
+  await expect(languageSelect).toHaveValue("us");
+  await languageSelect.selectOption("pl");
+  await page.getByRole("button", { name: "Zapisz język huba" }).click();
+  await expect(page.getByRole("button", { name: "Zapisz język huba" })).toBeDisabled();
+  await page.reload();
+  await expect(languageSelect).toHaveValue("pl");
 });
 
 test("WebAdmin saves global and per-role share limits", async ({ page }) => {
@@ -855,7 +874,7 @@ test("the session settings form saves the timeout and applies it to the idle tim
       expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
       const input = request.postDataJSON();
       if (input.operation === "session.idle.set") {
-        expect(input).toEqual({ operation: "session.idle.set", seconds: "60" });
+        expect(input).toEqual({ operation: "session.idle.set", seconds: "43200" });
         seconds = Number(input.seconds);
       } else {
         expect(input).toEqual({ operation: "session.idle.get" });
@@ -866,11 +885,15 @@ test("the session settings form saves the timeout and applies it to the idle tim
   });
   await page.goto("/public-stage4/index.html");
   await page.locator("#show-settings").click();
-  const timeout = page.getByLabel("Czas bezczynności do wylogowania (sekundy)");
+  const timeout = page.getByLabel(/Czas bezczynności do wylogowania/);
   await expect(timeout).toHaveValue("1800");
-  await timeout.fill("60");
+  await timeout.fill("43201");
+  expect(await timeout.evaluate((input: HTMLInputElement) => input.validity.rangeOverflow)).toBe(true);
+  await timeout.fill("43200");
   await page.getByRole("button", { name: "Zapisz czas bezczynności" }).click();
   await expect(page.getByText("Zapisano czas bezczynności.")).toBeVisible();
+  await page.clock.fastForward(43_140_000);
+  await expect(page.locator("#dashboard")).toBeVisible();
   await page.clock.fastForward(61_000);
   await expect(page.locator("#login")).toBeVisible();
 });

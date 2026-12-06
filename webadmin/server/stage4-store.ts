@@ -14,7 +14,7 @@ export type RuntimeConfiguration = {
   externalDatabase?: boolean;
   mailFrom?: string;
 };
-export const maxStage4SessionIdleSeconds = 86400;
+export const maxStage4SessionIdleSeconds = 43_200;
 export const stage4Identifier = /^[a-z][a-z0-9_]{0,26}$/;
 export const installerDatabase = (name: unknown): name is string =>
   typeof name === "string" && stage4Identifier.test(name) &&
@@ -24,6 +24,7 @@ export const stage4Migrations = [
   "0004_dc24h_table_names.sql", "0005_webadmin_owner_login.sql",
   "0006_installation_inventory.sql", "0007_shared_owner_hub_login.sql",
   "0008_webadmin_session_idle_timeout.sql", "0009_webadmin_password_resets.sql",
+  "0010_webadmin_session_idle_limit.sql",
 ] as const;
 type AccountRow = {
   id: bigint; revision: bigint; role: Buffer; status: Buffer; email: string; initial_owner: number | null;
