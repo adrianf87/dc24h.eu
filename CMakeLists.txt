@@ -38,8 +38,8 @@ else()
 endif()
 
 # The VERSION tuple above is the package number; operators see the RC build identity.
-set(DC24H_VERSION "0.9.20-rc.2+build.42")
-set(DC24H_RELEASE_NAME "RC.2 Build 42")
+set(DC24H_VERSION "0.9.20-rc.2+build.43")
+set(DC24H_RELEASE_NAME "RC.2 Build 43")
 configure_file(cmake/version.hpp.in generated/dc24h/version.hpp @ONLY)
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
@@ -172,11 +172,19 @@ set_target_properties(dc24h_security PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_security PUBLIC include)
 target_link_libraries(dc24h_security PRIVATE OpenSSL::Crypto)
 
-add_library(dc24h_network src/network/tcp_server.cpp)
+find_path(MAXMINDDB_INCLUDE_DIR NAMES maxminddb.h REQUIRED)
+find_library(MAXMINDDB_LIBRARY NAMES maxminddb REQUIRED)
+add_library(MaxMindDB::MaxMindDB UNKNOWN IMPORTED)
+set_target_properties(MaxMindDB::MaxMindDB PROPERTIES
+    IMPORTED_LOCATION "${MAXMINDDB_LIBRARY}"
+    INTERFACE_INCLUDE_DIRECTORIES "${MAXMINDDB_INCLUDE_DIR}")
+
+add_library(dc24h_network src/network/tcp_server.cpp src/network/maxmind_location.cpp)
 target_compile_features(dc24h_network PUBLIC cxx_std_20)
 set_target_properties(dc24h_network PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_network PUBLIC include)
-target_link_libraries(dc24h_network PUBLIC dc24h_logging dc24h_adc dc24h_adcs dc24h_security)
+target_link_libraries(dc24h_network PUBLIC dc24h_logging dc24h_adc dc24h_adcs dc24h_security
+    PRIVATE MaxMindDB::MaxMindDB dc24h_text)
 
 find_path(MARIADB_INCLUDE_DIR NAMES mysql.h PATH_SUFFIXES mariadb REQUIRED)
 find_library(MARIADB_LIBRARY NAMES mariadb REQUIRED)

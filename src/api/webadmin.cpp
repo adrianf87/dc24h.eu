@@ -25,6 +25,7 @@ bool active_hub_owner(database::Connection& connection, accounts::AccountId acco
 namespace {
 constexpr std::string_view hublist_prefix = "hublist.";
 constexpr std::string_view users_prefix = "users.";
+constexpr std::string_view send_user_info = "hub.send_user_info";
 constexpr std::array profile_fields{
     std::pair{"hub.name", &hub::Profile::name},
     std::pair{"hub.description", &hub::Profile::description},
@@ -67,6 +68,7 @@ std::string webadmin_values(const configuration::HubProfile& profile, const conf
         }
     }
     if (profile.profile_editable() || !key.empty()) {
+        add(send_user_info, current->send_user_info() ? "1" : "0");
         for (const auto& setting : users::share_settings()) {
             add(std::string(users_prefix) + setting.key(), std::to_string(setting.value(current->share_limits)));
         }
@@ -104,6 +106,12 @@ std::string webadmin_values(const configuration::HubProfile& profile, const conf
 
 void edit_hub_settings(configuration::HubProfile& profile, configuration::Hublist& hublist,
     std::string_view key, std::string_view value) {
+    if (key == send_user_info) {
+        const auto enabled = hub::parse_send_user_info(value);
+        if (!enabled) { throw std::invalid_argument("send_user_info must be 0 or 1"); }
+        profile.edit([&](auto& current) { current.saved_send_user_info = enabled; });
+        return;
+    }
     if (key.starts_with(users_prefix)) {
         const auto name = key.substr(users_prefix.size());
         if (const auto share = users::share_setting(name)) {
@@ -287,6 +295,7 @@ std::string webadmin_reply(const admin::HubCommandJob& job, database::Connection
     if (!writing) { return local; }
     if (key.starts_with("bot.") && !profile.profile_editable()) { return "Bot settings are read-only"; }
     if (key.starts_with(users_prefix) && !profile.profile_editable()) { return "User settings are read-only"; }
+    if (key == send_user_info && !profile.profile_editable()) { return "Hub profile is read-only"; }
 
     write_hub_setting(connection, job.actor.account_id.value(), [&] {
         edit_hub_settings(profile, hublist, key, input);

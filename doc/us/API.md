@@ -202,7 +202,7 @@ All routes require authentication. JSON keys/protocol errors remain EN/US regard
 | `GET /api/v1/status` | 200: bounded snapshot below |
 | `GET /api/v1/hub/name` | 200 with the public hub name and an `editable` flag |
 | `POST /api/v1/hub/name` | 200 with the saved name when `[hub] profile_file` or `name_file` is configured |
-| `GET /api/v1/hub/profile` | 200 with `name`, `description`, `topic`, `bot_nickname`, `bot_description` and `editable` |
+| `GET /api/v1/hub/profile` | 200 with `name`, `description`, `topic`, `bot_nickname`, `bot_description`, `send_user_info` and `editable` |
 | `POST /api/v1/hub/profile` | 200 with the saved profile when `[hub] profile_file` is configured |
 | `GET /api/v1/hub/share-limits` | 200 with global and per-role share limits |
 | `POST /api/v1/hub/share-limits` | 200 with the saved limits when `[hub] profile_file` is configured |
@@ -228,6 +228,8 @@ The Unix API accepts `application/x-www-form-urlencoded` with `name` for a renam
 The Stage IV WebAdmin uses `POST /stage4/v1/admin` with operation `hub.profile.set` and the three profile fields. Operation `hub.name.set` accepts `name`. Both require a WebAdmin session, its CSRF token and the configuration permission.
 
 Both profile APIs accept `bot_nickname` and `bot_description` together with the hub fields. These settings are stored in `[hub] profile_file` and appear in the `server` object of the status response.
+
+Both profile APIs also accept an optional `send_user_info` field alongside `name`, `description` and `topic`. Send the string `"0"` to disable the private login message or `"1"` to enable it. The saved value is returned as a number in `send_user_info` and in `server.hub_send_user_info` on status reads. Omitting the field preserves the saved value.
 
 The share limits endpoint accepts form fields `scope`, `min_share` and `max_share`. Use `global` or a role key as the scope. It returns byte counts as decimal strings in `limits` and the edit capability in `editable`. The status response includes the same bounds under `server.share_limits`. The panel sends `hub.share.set` to `POST /stage4/v1/admin` with byte counts and a CSRF token. Writes require `configuration.manage`. HTTP 400 `invalid_share_limits` indicates an invalid value or conflicting bounds.
 

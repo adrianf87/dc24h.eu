@@ -5,6 +5,7 @@
 #include "dc24h/users/user.hpp"
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -12,6 +13,13 @@ namespace dc24h::hub {
 inline constexpr std::string_view default_description = "Direct Connect hub";
 inline constexpr std::string_view default_bot_description = "Hub command bot";
 inline constexpr std::size_t max_field_bytes = 256;
+inline constexpr char send_user_info_key[] = "send_user_info";
+
+[[nodiscard]] inline std::optional<bool> parse_send_user_info(std::string_view value) noexcept {
+    if (value == "0") { return false; }
+    if (value == "1") { return true; }
+    return std::nullopt;
+}
 
 struct Profile {
     std::string name{text::default_hub_name};
@@ -21,7 +29,10 @@ struct Profile {
     std::string bot_description{default_bot_description};
     users::ShareLimits share_limits{};
     std::optional<users::UserCapacity> user_capacity{};
+    bool default_send_user_info{};
+    std::optional<bool> saved_send_user_info{};
 
+    [[nodiscard]] bool send_user_info() const noexcept { return saved_send_user_info.value_or(default_send_user_info); }
     [[nodiscard]] bool operator==(const Profile&) const = default;
 };
 

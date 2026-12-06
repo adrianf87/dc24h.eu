@@ -73,6 +73,7 @@ struct Snapshot {
     std::string bot_description;
     std::optional<users::ShareLimits> share_limits{};
     std::optional<users::UserCapacity> user_capacity{};
+    std::optional<bool> hub_send_user_info{};
 };
 // Fixed read-only summary of counters already stored on Snapshot. Decimal
 // strings keep the full uint64 range. No SQL, secrets, names or derived rates.

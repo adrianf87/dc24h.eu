@@ -15,6 +15,8 @@ Serwer C++20 Direct Connect nadal obsługuje **ADC/ADCS** i jest jedynym autoryt
 
 Systemy docelowe: Ubuntu Server 22.04, 24.04, 26.04; Debian 12 i 13. Maszyna operatora do osobnej walidacji: Debian 13 Trixie, Intel Xeon D-1521 (8 × 2,7 GHz), RAM 31 997 MiB. Zielone CI na Ubuntu nie zastępuje testów na tym serwerze.
 
+Publiczny vhost Apache nie przekazuje tych tras. Prywatne API pozostaje tylko do odczytu; TOTP to alternatywa, nie składnik odporny na phishing. Zachowaj istniejące magazyny rejestracji MFA, replay, trwałego audytu i katalog poświadczeń z etapów I–II.
+
 ## Nowy prywatny plik limitów
 
 Do przykładowego systemd dodano:
@@ -29,6 +31,8 @@ Wspólne limity w oknie minuty: 20 wyzwań, 12 prób globalnych i cztery na kont
 
 Rejestracja Passkey i zmiana nazwy urządzenia zwracają nowe `csrf` i ciasteczko Secure/HttpOnly/SameSite=Strict. Poprzednie ciasteczko jest nieważne. Po dodaniu klucza pozostałe sesje konta są unieważnione. Cofnięcie klucza kończy wszystkie sesje konta. Uprawnienia C++ są ponownie sprawdzane także po opóźnionym odczycie treści POST.
 
+Uzupełnienie kontraktu limitera: odrzuca również dowiązania twarde i niebezpieczną własność; HMAC jest wyprowadzony z tokenu przechowywanego poza katalogiem. Przy rotacji zachowaj wcześniejsze dowody dziennika i katalogu. Limity odmowy nasycają się, zamiast wymuszać zapis dyskowy przy każdym nadużyciu. Wszystkie żądania są prywatne/loopback; nie ma limitowania według danych osobowych ani źródłowego IP. Drugi proces ze starszą kopią pliku odmawia działania, nie współdzieli optymistycznie liczników. Nieczytelność lub zewnętrzna podmiana pliku zrywa sesje i odmawia ruchu uwierzytelnionego. Nie zachowuj stanu sesji przeglądarki po nieoczekiwanym błędzie autoryzacji.
+
 ## Testy HTTPS i certyfikatu
 
 Przykład `config/apache2-webadmin-remote.conf.example` **nie jest instalowany ani uruchamiany automatycznie**. W odizolowanym teście Apache2 kontroluje SNI i Host `localhost`, dokładny Origin każdej operacji Passkey, nagłówki Fetch Metadata, metody, ścieżki, wielkości i sposób przesyłania POST; blokuje niebezpieczne zasoby i nagłówki przekazujące tożsamość. Testy wymagają zaufanego certyfikatu o poprawnym SAN.
@@ -42,6 +46,8 @@ curl --fail --cacert /path/to/trusted-ca.pem https://localhost:8443/remote.html
 
 Nie używaj `curl -k` jako dowodu poprawnej weryfikacji TLS. Nie zmieniaj bindowania na `0.0.0.0`, nie usuwaj `Require local` i nie wystawiaj Vite ani bramy w publicznym Internecie.
 
+Harness `tests/apache_remote_gateway_tests.py` sprawdza składnię i negatywne żądania w jednorazowej instancji Apache, nie w produkcyjnym vhost. W izolowanym teście zastąp ścieżki certyfikatu i document-root; SAN musi zawierać localhost. Origin/RP ID pozostają `https://localhost:8443` / `localhost`. Weryfikuj odrzucenie niezaufanego łańcucha i błędnego SNI/hostname, Host, Origin, Fetch Metadata, metod, query strings, niebezpiecznych zasobów, nagłówków proxy oraz rozmiaru/framing body. Polecenia powyżej nie włączają nasłuchu; nie przekazuj tras sterowania C++.
+
 ## Audyt, alarmy, retencja i reakcja
 
 Prywatny plik JSONL o maksymalnym rozmiarze 8 MiB ma kolejne numery i łańcuch SHA-256. Co najwyżej co 15 sekund przy kolejnych żądaniach brama ponownie sprawdza cały zapis, w tym podmiany w miejscu bez zmiany rozmiaru. Wykrycie naruszenia, zapełnienia, uszkodzenia lub utraty zapisu **blokuje dostęp**. Łańcuch bez podpisu nie chroni przed uprzywilejowanym napastnikiem, który może przepisać całą historię.
@@ -50,10 +56,10 @@ Do dziennika systemd trafiają wyłącznie stałe kody zdarzeń i powody alarmó
 
 Procedura operatora:
 
-1. Po alarmie utraty audytu lub limitów zachowaj dziennik i **zatrzymaj lokalną bramę**. Nie resetuj plików, aby dopuścić nowe logowania.
-2. Zweryfikuj uprawnienia, sekwencję i końcowy skrót audytu, odizoluj zmienione pliki i wyjaśnij przyczynę.
-3. Zachowuj zaszyfrowane kopie audytu, katalogu Passkeys, TOTP/replay i limitów zgodnie z zatwierdzoną retencją. Przed osiągnięciem 8 MiB zatrzymaj usługę, zachowaj cały zweryfikowany łańcuch i dopiero utwórz nowy plik.
-4. Eksport poza serwer tylko po osobnej akceptacji: uwierzytelniony, szyfrowany kanał, ograniczony dostęp, retencja i usuwanie po obu stronach. Etap III **nie uruchamia automatycznego eksportera**.
+1. Po alarmie `audit_loss`, `audit_corruption` lub `rate_limiter_loss` zachowaj dziennik i **zatrzymaj lokalną bramę**. Nie resetuj plików, aby dopuścić nowe logowania.
+2. Zapisz końcową sekwencję i digest audytu, zweryfikuj własność/tryb i łańcuch procedurą offline, odizoluj zmienione pliki i wyjaśnij przyczynę.
+3. Zachowuj zaszyfrowane kopie audytu, katalogu Passkeys, TOTP/replay i limitów zgodnie z zatwierdzoną retencją i istniejącą zasadą dwóch operatorów przy odzyskiwaniu offline. Przed osiągnięciem 8 MiB zatrzymaj usługę, zachowaj cały zweryfikowany łańcuch i dopiero utwórz nowy plik.
+4. Eksport poza serwer tylko po osobnej akceptacji: uwierzytelniony, szyfrowany kanał, wyłącznie ograniczone prywatnościowo rekordy, kontrola dostępu z audytem, retencja i usuwanie po obu stronach. Etap III **nie uruchamia automatycznego eksportera**.
 5. Wznów usługę po kontroli przyczyny, sesji, grantów i czynników MFA. Publiczny WebAdmin wymaga osobnej decyzji.
 
 ## Testy i wydanie
@@ -61,3 +67,18 @@ Procedura operatora:
 W `webadmin` wykonaj `npm ci`, `npm run typecheck`, `npm test`, `npm run build` i `npm run test:e2e`. Osobno wymagane C++20 Debug/Release, CTest, sanitizery, izolowane Apache2 i kontrola Debian 12/13. Dodano testy trwałości limitów po restarcie, uszkodzeń audytu, alarmów i rotacji sesji.
 
 **Czekaj na pełny wynik każdej wymaganej pracy GitHub CI dla najnowszego SHA**. Przy błędzie napraw na tej samej gałęzi, wypchnij i zaczekaj ponownie. Jeden PR do `main`, bez automatycznego scalania przy brakujących akceptacjach i bez wdrożenia produkcyjnego.
+
+Audyt jest sprawdzany przez fsync, a koszt okresowej walidacji ograniczony limitem 8 MiB. Testy jednostkowe dodatkowo obejmują utratę pliku limitów, podmianę audytu o tej samej długości i okresy wyciszenia alarmów. Przykład kontroli WebAdmin:
+
+```sh
+cd webadmin
+npm ci
+npm run typecheck
+npm test
+npm run build
+npm run test:e2e
+```
+
+Po zakończeniu pełnej matrycy CI zapisz rzeczywiste URL, SHA i wyniki poszczególnych zadań; wcześniejszy zielony commit nie zastępuje aktualnego. Przed zatwierdzoną zmianą produkcyjną konieczne są testy operatora Debian 12/13 i niezależny przegląd bezpieczeństwa. PR pozostaje otwarty do wymaganych przeglądów, zgód i walidacji.
+
+[Oryginał EN/US](../us/BETA_0.4_STAGE_III.md).

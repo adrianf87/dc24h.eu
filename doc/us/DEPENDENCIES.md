@@ -4,6 +4,10 @@ Library control and automatic security tests. The branch starts from main `69409
 
 Configuration requires OpenSSL 3 and libcurl 7.68 or later. All three native executables directly link OpenSSL, libgcrypt, MariaDB and one utf8proc SONAME. The serving `dc24h` executable also links libcurl for hublist registration. The audit checks exact npm versions, lockfile integrity and the required security test names.
 
+## Build 43 dependency-policy update
+
+The current CMake build requires MaxMindDB for native network location lookups. The shared configuration/network libraries link it into all three audited executables. `libmaxminddb-dev` is required at build time and `libmaxminddb.so.0` is the required runtime SONAME (`libmaxminddb0`). The audit rejects a missing library, an alternative or additional MaxMindDB SONAME, unrelated libraries and unselected sanitizer runtimes. This is a narrow update to the exact dependency policy, not a bypass; the existing real ELF, npm and security-test checks remain mandatory. The historical alpha baseline and schema statements below describe that earlier work, not the current release schema.
+
 ## Hub binaries
 
 `dependencies.audit` reads the dynamic section of `dc24h`, `dc24h-owner` and `dc24h-account-admin`. Each one must need all of these libraries:
@@ -12,6 +16,7 @@ Configuration requires OpenSSL 3 and libcurl 7.68 or later. All three native exe
 - `libcrypto.so.3`
 - `libgcrypt.so.20`
 - `libmariadb.so.3`
+- `libmaxminddb.so.0` (Build 43)
 
 Each binary must also need exactly one utf8proc library: `libutf8proc.so.2` or `libutf8proc.so.3`. Ubuntu 22.04 provides `libutf8proc.so.2`. Debian 12, Debian 13, Ubuntu 24.04 and Ubuntu 26.04 provide `libutf8proc.so.3`.
 

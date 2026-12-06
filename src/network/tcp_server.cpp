@@ -3,6 +3,7 @@
 #include "dc24h/adc/parser.hpp"
 #include "dc24h/adc/login.hpp"
 #include "dc24h/adcs/tls.hpp"
+#include "maxmind_location.hpp"
 
 #include <arpa/inet.h>
 #include <sys/epoll.h>
@@ -463,6 +464,8 @@ void TcpServer::run() {
     login_limits.hublist = active_hublist;
     login_limits.hub_commands = options_.hub_commands;
     login_limits.command_bot = true;
+    MaxMindLocation maxmind(options_.maxmind_directory);
+    login_limits.locate_user = [&maxmind](const std::string& address) { return maxmind.lookup(address); };
     adc::LoginHub login(login_limits, &logger_);
     auto next_hublist_sample = Clock::time_point{};
     auto publish_users = [&]() noexcept {
@@ -1053,7 +1056,7 @@ void TcpServer::run() {
                 if (expire(found, Clock::now())) { continue; }
                 if (result.status == adcs::IoStatus::complete) {
                     found->second.tls_ready = true;
-                    login.transport_ready(token,Clock::now());
+                    login.transport_ready(token, Clock::now(), found->second.tls->negotiated_version());
                     found->second.last_activity = Clock::now();
                     adcs_handshakes_.fetch_add(1);
                     logger_.connection(Event::tls_ready, token, true);

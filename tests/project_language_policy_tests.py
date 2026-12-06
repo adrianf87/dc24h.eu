@@ -1,65 +1,39 @@
 #!/usr/bin/env python3
-"""Regression tests for the reviewed Stage II/III US-only documentation policy."""
+"""Regression tests for strict bidirectional documentation filename parity."""
 
 from pathlib import Path
 import unittest
 
-from project_checks import US_ONLY_DOCUMENTS, documentation_language_mismatches
+from project_checks import documentation_language_mismatches
 
 
 class ProjectLanguagePolicyTests(unittest.TestCase):
-    def test_stage_ii_runbook_may_be_us_only(self):
-        us = {Path("README.md"), Path("PUBLIC_STAGE_II_DEBIAN13.md")}
-        pl = {Path("README.md")}
-        self.assertEqual(documentation_language_mismatches(us, pl), ([], []))
-
-    def test_stage_iii_runbook_may_be_us_only(self):
-        us = {Path("README.md"), Path("PUBLIC_STAGE_III_ADCS.md")}
-        pl = {Path("README.md")}
-        self.assertEqual(documentation_language_mismatches(us, pl), ([], []))
-
-    def test_stage_iii_qualification_may_be_us_only(self):
-        us = {Path("README.md"), Path("PUBLIC_STAGE_III_QUALIFICATION.md")}
-        pl = {Path("README.md")}
-        self.assertEqual(documentation_language_mismatches(us, pl), ([], []))
-
-    def test_stage_iii_premerge_may_be_us_only(self):
-        us = {Path("README.md"), Path("PUBLIC_STAGE_III_PREMERGE.md")}
-        pl = {Path("README.md")}
-        self.assertEqual(documentation_language_mismatches(us, pl), ([], []))
-
-    def test_unrelated_us_only_document_remains_rejected(self):
-        us = {Path("README.md"), Path("UNREVIEWED_NEW_GUIDE.md")}
-        pl = {Path("README.md")}
-        self.assertEqual(documentation_language_mismatches(us, pl),
-                         ([Path("UNREVIEWED_NEW_GUIDE.md")], []))
-
-    def test_pl_only_document_remains_rejected(self):
-        us = {Path("README.md")}
-        pl = {Path("README.md"), Path("UNREVIEWED_PL_GUIDE.md")}
-        self.assertEqual(documentation_language_mismatches(us, pl),
-                         ([], [Path("UNREVIEWED_PL_GUIDE.md")]))
-
-    def test_nested_name_does_not_inherit_exception(self):
-        for name in ("PUBLIC_STAGE_II_DEBIAN13.md", "PUBLIC_STAGE_III_ADCS.md", "PUBLIC_STAGE_III_QUALIFICATION.md", "PUBLIC_STAGE_III_PREMERGE.md"):
+    def test_former_us_only_runbooks_require_polish_counterparts(self):
+        for name in (
+            "PUBLIC_STAGE_II_DEBIAN13.md",
+            "PUBLIC_STAGE_III_ADCS.md",
+            "PUBLIC_STAGE_III_QUALIFICATION.md",
+            "PUBLIC_STAGE_III_PREMERGE.md",
+        ):
             with self.subTest(name=name):
-                nested = Path("nested") / name
-                self.assertEqual(documentation_language_mismatches({nested}, set()), ([nested], []))
+                path = Path(name)
+                self.assertEqual(documentation_language_mismatches({path}, set()), ([path], []))
+                self.assertEqual(documentation_language_mismatches({path}, {path}), ([], []))
 
-    def test_exceptions_are_exactly_four_reviewed_runbooks(self):
-        self.assertEqual(US_ONLY_DOCUMENTS, frozenset({
-            Path("PUBLIC_STAGE_II_DEBIAN13.md"),
-            Path("PUBLIC_STAGE_III_ADCS.md"),
-            Path("PUBLIC_STAGE_III_QUALIFICATION.md"),
-            Path("PUBLIC_STAGE_III_PREMERGE.md"),
-        }))
+    def test_missing_files_in_both_languages(self):
+        shared = Path("README.md")
+        us_only = Path("US_GUIDE.md")
+        pl_only = Path("PL_GUIDE.md")
+        self.assertEqual(documentation_language_mismatches({shared, us_only}, {shared, pl_only}),
+                         ([us_only], [pl_only]))
 
-    def test_matching_localized_pairs_still_pass(self):
-        common = {
-            Path("README.md"),
-            Path("PUBLIC_STAGE_II_DEBIAN13.md"),
-            Path("PUBLIC_STAGE_III_ADCS.md"),
-        }
+    def test_nested_paths_must_match_exactly(self):
+        path = Path("nested") / "README.md"
+        self.assertEqual(documentation_language_mismatches({path}, {Path("README.md")}),
+                         ([path], [Path("README.md")]))
+
+    def test_matching_localized_pairs_pass(self):
+        common = {Path("README.md"), Path("nested/guide.md")}
         self.assertEqual(documentation_language_mismatches(common, common), ([], []))
 
 

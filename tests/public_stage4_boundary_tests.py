@@ -221,7 +221,7 @@ class PublicStageIVBoundaryTests(unittest.TestCase):
         self.assertNotIn('apt-get ', workflow)
         self.assertIn('Dir::Etc::sourcelist=${ubuntu_apt_source}', installer)
         self.assertIn('Dir::Etc::sourceparts=-', installer)
-        self.assertIn('apt-get "${apt_network_options[@]}" update', installer)
+        self.assertIn('apt-get "${apt_network_options[@]}" -o APT::Update::Error-Mode=any update', installer)
         self.assertNotIn("--allow-unauthenticated", workflow)
         self.assertNotIn("--allow-unauthenticated", installer)
 
@@ -254,6 +254,8 @@ class PublicStageIVBoundaryTests(unittest.TestCase):
             update, install = map(json.loads, result.stdout.splitlines())
             self.assertEqual(update[:2], install[:2])
             self.assertEqual(update[2][-1], "update")
+            self.assertIn("APT::Update::Error-Mode=any", update[2])
+            self.assertNotIn("APT::Update::Error-Mode=any", install[2])
             self.assertEqual(install[2][-4:], ["install", "-y", "--no-install-recommends", "test-package"])
             self.assertIn("Dir::Etc::sourceparts=-", update[2])
             self.assertIn("Dir::Etc::sourceparts=-", install[2])
@@ -262,6 +264,59 @@ class PublicStageIVBoundaryTests(unittest.TestCase):
                              .replace("http://security.ubuntu.com/ubuntu", "https://security.ubuntu.com/ubuntu/"))
             self.assertEqual(source.read_text(encoding="utf-8"), original)
             self.assertFalse(Path(update[0]).exists())
+
+
+    def test_apt_refresh_retries_and_fails_closed(self):
+        installer = (ROOT / ".github/scripts/install-ci-deps.sh").read_text(encoding="utf-8")
+        # No real APT, sudo, network or sleep. Exercise the actual shell
+        # installer with deterministic command results, including timeout 124.
+        for updates, install_status, expected, calls in (
+            ([0], 0, 0, ["update", "install"]),
+            ([124, 0], 0, 0, ["update", "update", "install"]),
+            ([100, 0], 0, 0, ["update", "update", "install"]),
+            ([124, 124], 0, 124, ["update", "update"]),
+            ([100, 124], 0, 124, ["update", "update"]),
+            ([0], 100, 100, ["update", "install"]),
+            ([0], 124, 124, ["update", "install"]),
+        ):
+            with self.subTest(updates=updates, install_status=install_status):
+                with tempfile.TemporaryDirectory() as directory:
+                    work = Path(directory)
+                    script = work / "install.sh"
+                    script.write_text(installer, encoding="utf-8")
+                    (work / "sudo").write_text('#!/bin/sh\nshift\nexec "$@"\n', encoding="utf-8")
+                    (work / "sleep").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                    (work / "apt-get").write_text(
+                        "#!/usr/bin/env python3\n"
+                        "import json, os, sys\nfrom pathlib import Path\n"
+                        "state = Path(os.environ['APT_TEST_STATE'])\n"
+                        "history = json.loads(state.read_text()) if state.exists() else []\n"
+                        "args = sys.argv[1:]\n"
+                        "kind = 'update' if args[-1] == 'update' else 'install'\n"
+                        "history.append([kind, args])\n"
+                        "state.write_text(json.dumps(history))\n"
+                        "if kind == 'update':\n"
+                        "    assert 'APT::Update::Error-Mode=any' in args\n"
+                        "    sys.exit(json.loads(os.environ['APT_TEST_UPDATES'])[sum(row[0] == 'update' for row in history) - 1])\n"
+                        "assert args[-4:] == ['install', '-y', '--no-install-recommends', 'test-package']\n"
+                        "sys.exit(int(os.environ['APT_TEST_INSTALL_STATUS']))\n",
+                        encoding="utf-8")
+                    for command in ("sudo", "sleep", "apt-get"):
+                        (work / command).chmod(0o700)
+                    state = work / "calls.json"
+                    result = subprocess.run(
+                        ["bash", str(script), "test-package"], capture_output=True,
+                        text=True, timeout=10,
+                        env={**os.environ, "PATH": str(work) + os.pathsep + os.environ["PATH"],
+                             "GITHUB_ACTIONS": "false", "RUNNER_ENVIRONMENT": "",
+                             "APT_TEST_STATE": str(state), "APT_TEST_UPDATES": json.dumps(updates),
+                             "APT_TEST_INSTALL_STATUS": str(install_status)})
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    history = json.loads(state.read_text(encoding="utf-8"))
+                    self.assertEqual([row[0] for row in history], calls)
+                    self.assertEqual(result.stdout, "")
+                    if "install" not in calls:
+                        self.assertIn("refusing package installation", result.stderr)
 
 
 if __name__ == "__main__":

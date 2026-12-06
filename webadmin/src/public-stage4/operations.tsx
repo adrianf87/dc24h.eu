@@ -606,6 +606,7 @@ function HubProfilePanel({ csrf }: { csrf: string }) {
   const request = useAdmin(csrf);
   const work = useHubSnapshot();
   const server = work.snapshot?.server;
+  const sendUserInfoLabel = local("Send connection details after login", "Wysyłaj użytkownikowi dane po zalogowaniu");
 
   function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -621,6 +622,7 @@ function HubProfilePanel({ csrf }: { csrf: string }) {
     const topic = form.elements.namedItem("topic") as HTMLInputElement | null;
     const botNickname = form.elements.namedItem("bot_nickname") as HTMLInputElement | null;
     const botDescription = form.elements.namedItem("bot_description") as HTMLInputElement | null;
+    const sendUserInfo = form.elements.namedItem("send_user_info") as HTMLInputElement | null;
     if (botNickname && !isBotNickname(botNickname.value)) {
       botNickname.setCustomValidity(local("Enter a nickname of at most 64 UTF-8 bytes without spaces.",
         "Podaj nick bez spacji o długości do 64 bajtów UTF-8."));
@@ -635,12 +637,15 @@ function HubProfilePanel({ csrf }: { csrf: string }) {
       }
     }
     if (description && topic) {
+      const notice = sendUserInfo ? (sendUserInfo.checked ? 1 : 0) : undefined;
       const profile = { ...data, description: description.value, topic: topic.value,
-        ...(botNickname && botDescription ? { bot_nickname: botNickname.value, bot_description: botDescription.value } : {}) };
+        ...(botNickname && botDescription ? { bot_nickname: botNickname.value, bot_description: botDescription.value } : {}),
+        ...(notice === undefined || notice === server?.hub_send_user_info ? {} : { send_user_info: String(notice) }) };
       void work.run(signal => request("hub.profile.set", profile, signal), saved =>
         work.setSnapshot(current => current && { ...current, server: { ...current.server,
           hub_name: saved.name, hub_description: saved.description, hub_topic: saved.topic,
           ...(saved.bot_nickname === undefined ? {} : { bot_nickname: saved.bot_nickname, bot_description: saved.bot_description }),
+          ...(saved.send_user_info === undefined ? {} : { hub_send_user_info: saved.send_user_info }),
           hub_name_editable: saved.editable, hub_profile_editable: saved.editable } }), true);
       return;
     }
@@ -666,9 +671,13 @@ function HubProfilePanel({ csrf }: { csrf: string }) {
           <dt>{local("Bot nickname", "Nick bota")}</dt><dd>{server.bot_nickname}</dd>
           <dt>{local("Bot description", "Opis bota")}</dt><dd>{server.bot_description || "—"}</dd>
         </>}
+        {server.hub_send_user_info !== undefined && <>
+          <dt>{sendUserInfoLabel}</dt><dd>{server.hub_send_user_info === 1 ? t.enabled : t.disabled}</dd>
+        </>}
       </dl>}
     {server?.hub_name_editable && <form onSubmit={saveProfile}
-      key={JSON.stringify([server.hub_name, server.hub_description, server.hub_topic, server.bot_nickname, server.bot_description])}>
+      key={JSON.stringify([server.hub_name, server.hub_description, server.hub_topic, server.bot_nickname,
+        server.bot_description, server.hub_send_user_info])}>
       <fieldset disabled={work.busy}>
         <label>{local("New hub name", "Nowa nazwa huba")}
           <input name="hub_name" required defaultValue={server.hub_name} maxLength={MAX_HUB_NAME_BYTES}
@@ -689,6 +698,10 @@ function HubProfilePanel({ csrf }: { csrf: string }) {
               defaultValue={server.bot_description} maxLength={MAX_HUB_PROFILE_FIELD_BYTES}
               onInput={event => event.currentTarget.setCustomValidity("")}/></label>
           </>}
+          {server.hub_send_user_info !== undefined && <label className="api-confirm">
+            <input name="send_user_info" type="checkbox" defaultChecked={server.hub_send_user_info === 1}/>
+            {sendUserInfoLabel}
+          </label>}
         </>}
         <button type="submit">{server.hub_profile_editable ?
           local("Save hub profile", "Zapisz profil huba") : local("Save hub name", "Zapisz nazwę huba")}</button>

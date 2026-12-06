@@ -4,6 +4,8 @@ Zadanie [#238](https://github.com/adrianf87/dc24h.eu-high-starter/issues/238), g
 
 W gałęzi istnieją już wstępne zmiany do `0.7.5`–`0.7.20` z wcześniejszego planu „20 patchy naraz”. Pozostają zachowane, lecz **nie stanowią zaliczenia Etapu I ani późniejszych etapów**. Część zaleceń poniżej dotyczy przyszłych etapów; ich obecność nie oznacza zakończenia testów.
 
+Baza gałęzi: chroniony main `620026216f2f7e19cb55d832b0c91aa26f94d8b2`, po scaleniu beta-0.6.x PR #237. C++20 pozostaje jedynym autorytetem hasła i grantów, a WebAdmin jest uwierzytelnioną projekcją read-only wyłącznie na loopback za prywatnym Apache TLS. Następny przegląd błędów Etapu I opisuje osobny [Fix Pass 1](BETA_0.7_FIX_PASS_1.md), w tym potwierdzoną naprawę powiązania SHA i runnera w dowodach niezależnego klienta. Poniższe notatki historyczne nie dowodzą zaliczenia CI nowego head.
+
 ## Zasady pracy i odtwarzania
 
 1. Testuj wyłącznie na jednorazowych maszynach **GitHub-hosted Ubuntu 22.04, 24.04 i 26.04** z syntetycznymi kontami. Nie wykorzystuj produkcji, Debiana, prywatnych runnerów ani Xeona D-1521.
@@ -30,3 +32,56 @@ W gałęzi istnieją już wstępne zmiany do `0.7.5`–`0.7.20` z wcześniejszeg
 Brama `ncdc` wymaga teraz **25 rzeczywistych testów ADC/ADCS**, w tym odrzucenia błędnego i przyjęcia prawidłowego hasła GPA/PAS przez rzeczywistego klienta z kontami w MariaDB, negocjacji możliwości oraz zabezpieczonego peer CTM/RCM. Odrzuca niewykonane testy, błędny lub nieustalony czas testu oraz niezweryfikowane identyfikatory pakietu i skróty programu. Status innych klientów pozostaje jawnie *nietestowane*. Pozostałe elementy historycznego opisu poniżej dotyczą prac wstępnych dla kolejnych etapów, a nie ukończonego Etapu I.
 
 Wprowadzono kontrolę wersji i integralności pakietu `ncdc` oraz agregację rzeczywistych testów ADC/ADCS (patch `0.7.1`). Dodano też negatywne przypadki negocjacji i tożsamości przez rzeczywisty proces serwera (część `0.7.2`) oraz kontrolę wyników niezależnego klienta przy wyszukiwaniu, tokenach transferu i odmowie uprawnień (część `0.7.3`). Dodano również test odmowy certyfikatu o złej nazwie hosta w TLS 1.2 i 1.3 (część `0.7.4`). Test z prawdziwą przeglądarką Chromium i jej wirtualnym uwierzytelniaczem rejestruje passkey, odtwarza **komplet pięciu plików prywatnych** przez zweryfikowane narzędzie recovery i odrzuca replay oraz klucz unieważniony (część `0.7.5`); nie jest to jeszcze pełny test loginu przez C++ ani zgodnej kopii SQL + pięciu plików. Test katalogu passkey sprawdza dwa klucze właściciela, odrębne konto, liczniki, backup i unieważnienie po restarcie (część `0.7.6`). Test TOTP sprawdza cofnięcie zegara, ucięty zapis i offline-rotację z zachowaniem dziennika replay (część `0.7.7`). Po wylogowaniu jednej karty sygnał bez sekretów ukrywa chroniony widok w pozostałych (część `0.7.8`). Dostępny jest również bezinwazyjny preflight pary kopii SQL + pięciu plików i nowych, pustych miejsc odtworzenia (części `0.7.9–0.7.10`), lecz **nie dowodzi** zatrzymania wszystkich zapisów ani prawidłowej wersji SQL po imporcie. Dodano pakiet CI `.deb` i skrypt próby instalacji, błędnej aktualizacji oraz prawdziwego downgrade przez `dpkg` połączony z odtworzeniem zgodnego SQL v11 i plików prywatnych (`0.7.11–0.7.12`). Próbę mogą zaliczyć wyłącznie wyniki GitHub-hosted VM, nie test na produkcji. Wymagane są jeszcze wyniki CI. Dla DC++ i AirDC++ status pozostaje *nietestowane*. Pełne wymagania i końcowa walidacja całego Etapu I są nadal **niezakończone**. Szczegóły i lista dowodów: [EN/US Stage I](../us/BETA_0.7_STAGE_I.md).
+
+
+## Rejestr implementacji w gałęzi i źródeł dowodów
+
+Tylko pierwsze cztery wiersze określają zakres Etapu I. Pozostałe dokumentują wstępny kod kolejnych etapów; dowód hosted i osobny odbiór nadal wymagane.
+
+| Patch | Implementacja i dowód | Stan / ograniczenie |
+| --- | --- | --- |
+| 0.7.1 | `scripts/beta07_client_evidence.py`, `tests/beta07_client_evidence_tests.py`, hosted cpp CTest i checksum APT | Kod zapisany, dowód hosted oczekuje; DC++/AirDC++ nieprzetestowane |
+| 0.7.2 | Real SUP/SID/INF i hasło w `adc.authentication.process`/ncdc; nowe negatywne TCP/OpenSSL w `adc.login.process`: Unicode, duplikat SUP, pre-auth MSG, no-hash | Dowód hosted oczekuje |
+| 0.7.3 | Osiem dodatkowych negatywnych search/transfer ncdc; `adc.sch.process`, `adc.ctm.process`, `adc.rcm.process` obejmują IPv4/IPv6, błędne/powtórzone ramki | Rozszerzona bramka ncdc, dowód hosted oczekuje |
+| 0.7.4 | `adcs.tls_security.process`: TLS 1.2/1.3, błędny host i poprawne zaufane sesje; zachowane expired, zły klucz/szyfr, downgrade i cutover | Dowód hosted oczekuje |
+| 0.7.5 | `webadmin/tests/beta07-live-passkey-client.mjs` zachowuje rzeczywisty wirtualny authenticator w `beta06_authenticated_api_process_tests.py` przez C++→Node→Apache i zgodny stopped-writer SQL v11/pięć plików; ponowne hasło C++, podpis challenge, read-only grant, odmowa replay i revoke. `beta07-webauthn-restore.spec.ts` dodatkowo błędny Origin i dwa konteksty | Wynik zintegrowany hosted oczekuje |
+| 0.7.6 | `beta07-webauthn-restore.spec.ts`: dwa klucze w różnych kontekstach, przywrócenie obu, pozostały klucz działa po revoke pierwszego. `remote-passkeys.test.ts`: własność, liczniki, flagi, rename, actor-wide revoke. Fixture C++ odwołuje zalogowany klucz, sprawdza utratę sesji i trwałość po restarcie Node | Dowód hosted oczekuje |
+| 0.7.7 | `remote-mfa.test.ts`: odmowa cofnięcia zegara, częściowego append i rotacji z uszkodzonym replay; byte-exact zachowanie offline replay, nowy seed i odmowa starego | Dowód hosted i zgodna kopia SQL/pięciu plików oczekują |
+| 0.7.8 | `RemoteApp.tsx` wysyła stały, niewrażliwy BroadcastChannel po potwierdzonym logout/revoke; test wymaga ukrycia metryk i akcji w pozostałych kartach | Hosted browser i dalsze testy wyścigu grantów oczekują |
+| 0.7.9 | `stage1_recovery_bundle.py` wiąże SQL i manifest pięciu plików hashami; fixture auth kończy rzeczywiste writery Node/C++, utrzymuje zweryfikowaną sesję MariaDB `FLUSH TABLES WITH READ LOCK` podczas dump, snapshot i parowania; recovery/dpkg analogicznie bez działającej bramy. Sprawdza zmiany źródła i zwalnia lock; `beta07_offline_capture_tests.py` odrzuca brak/wygasły lock | Brak koordynatora żywej usługi i twierdzeń o produkcyjnym snapshot |
+| 0.7.10 | `beta07_recovery_preflight.py`: SHA, sześć hashy, prywatne katalogi nadrzędne, istniejące/wiszące symlinki, nakładające się cele SQL/private bez zapisu; ścisły scan standardowego mariadb-dump odrzuca brakujące/podwójne/niezastosowane migracje 1–11 nawet przy zgodnym nowym hashu | Nie wykonuje SQL; dopiero świeży import, odczyt v11 i C++ --database-status sprawdzają schemat |
+| 0.7.11 | `beta07_ci_deb.py`: unikalny nieaktywny pakiet, bez maintainer scripts, wyłączona jednostka, hash źródła/binarium; `beta07_ci_deb_tests.py`: layout i odmowa overwrite | Zielony VM oczekuje |
+| 0.7.12 | `beta07_dpkg_process_tests.py`: tylko trzy dopuszczone hosted Ubuntu, własność pakietu/jednostki, poprzednie binarium, niezmieniony stan po błędzie upgrade, para sześciu komponentów i świeża MariaDB schema/grants/private-store restart | Dowód wykonania oczekuje; nie instalator produkcyjny |
+| 0.7.13 | `status_json`: opcjonalny observation schema 1; Node odrzuca przyszłe/stare/nieznanego kształtu znaczniki (>10 s wieku), przeglądarka używa monotonicznego receipt age, dla starego v1 unknown | Dowód hosted oczekuje |
+| 0.7.14 | `remote-observability.ts`: do 12 zdarzeń enum/10 min, bez surowego audytu, kont/IP/sekretów; browser odrzuca nieznane typy, za duże zdarzenia i osie bez źródła; gateway uwierzytelnia przed odczytem | Dowód browser oczekuje |
+| 0.7.15 | Gateway obserwuje tylko poprawnie zapisane allowlisted audit enum; 5 odmów login/TOTP/passkey lub 5 HTTP 429 w 60 s wywołuje odrębne anonimowe alerty z cooldown 60 s; testy utraty audytu, braku obserwacji i cofnięcia zegara | Brak historii po restarcie, dowód hosted oczekuje |
+| 0.7.16 | `remote-gateway.spec.ts`: 375 px, podpisany obszar incydentów, EN/PL, klawiatura, lokalne potwierdzenie, zero HTTP mutacji, brak przycisków hub-control/grants | Pełny WCAG i hosted oczekują |
+| 0.7.17 | `stage4_ubuntu_vm_probe_tests.py`: trzy okna ADC/ADCS; `beta06_authenticated_api_process_tests.py`: trzy okna po 8 HTTPS hasło+TOTP i CPU/RSS C++/Node/Apache; `beta07_ubuntu_perf_matrix.py`: dokładny SHA/obraz, p50/p95/p99/RPS, budżety CI | Porównanie tylko wewnątrz profilu, nie SLA między protokołami; VM oczekuje |
+| 0.7.18 | `adc.close.process`: 20 celowo niepełnych TLS, postęp uwierzytelnionego ADC, wzrost RSS do 64 MiB i graceful SIGTERM do 2 s; zachowane blocked-output i trzy lifetimes | Pełne burst/SIGTERM/ASan/UBSan oczekują |
+| 0.7.19 | `beta07_supply_chain.py`: odmowa wrong SHA/OS, brak integralności npm lub floating Actions, zanonimizowany inwentarz; build/VM actual PR head; przypięty CodeQL C++/TS na trzech Ubuntu, `upload: never`, lokalny SARIF dla obu języków bez błędów/wysokich security findings, npm audit odrzuca high production advisories | Hosted i advisory disposition oczekują; domyślny CodeQL odpowiada za upload |
+| 0.7.20 | `beta07_stage1_completion_gate.py`: 20 zaakceptowanych patchy, 17 jobów hosted C++/browser/VM/CodeQL/sanitizer, dziesięć kategorii dowodów, jeden SHA. Etap V później wyrównał beta-0.7.20 i dodał offline gate 21 raportów | Autentyczność runów, pełne CI, pięć Fix Passów i sign-off Ownera oczekują |
+
+## 0.7.1 — semantyka dowodów ncdc
+
+Wszystkie 25 nazwanych przypadków musi wystąpić i zaliczyć rzeczywisty CTest JUnit. Brak, niewykonanie, skipped, duplikat, niefinitywny czas lub błąd unieważniają dowód. Matryca obejmuje rzeczywiste odmowy i sukces GPA/PAS ncdc po ADC i ADCS na izolowanych kontach MariaDB, negocjację capabilities, zabezpieczone warianty peer CTM/RCM, zakres tokenu, odmowy search/transfer, limity transferów i odzyskiwanie po błędzie. Nie ogranicza się do logowania gości.
+
+| Ubuntu amd64 | Przypięty pakiet ncdc |
+| --- | --- |
+| jammy 22.04 | `1.22.1-3` |
+| noble 24.04 | `1.23.1-1build2` |
+| resolute 26.04 | `1.23.1-1.1` |
+
+Wymagane: dokładna wersja pakietu dla OS, `dpkg --verify`, SHA-256 pobranego .deb tej wersji z uwierzytelnionego indeksu APT oraz SHA-256 zainstalowanego binarium. Zmiany metadanych Ubuntu wymagają przeglądu, nie automatycznego uznania kompatybilności. Raport nie zawiera surowego ruchu, loginów, haseł, adresów ani pełnych logów. DC++/AirDC++ mają status `untested`, bo ich natywne binaria nie są wykonywane. To ograniczona reprodukowalność, nie certyfikacja zewnętrznego produktu.
+
+## Granica odbioru i rejestr ryzyk
+
+NO-GO do wykonania pozytywnych/negatywnych ADC/ADCS/ncdc/TLS dla 0.7.1–0.7.4 i zaliczenia wszystkich wymaganych CI na jednym końcowym SHA Ubuntu 22.04/24.04/26.04. Wspólny PR obejmuje niekompletne późniejsze integracje, więc błąd/skipped obowiązkowego VM nie jest sukcesem Etapu I. Zapisać SHA, manifest capabilities, wyniki CTest/TLS i linki do runów. Bez odhaczenia etapu, przejścia do II, ready, merge, zamknięcia issue lub deploymentu przy błędzie.
+
+- R1: pełny browser restore i autoryzacja — wymagane trzy obrazy, dokładny SHA, również niezależne regresje wrong Origin i dwóch kluczy.
+- R2: zatrzymanie writerów — syntetyczne zakończenie C++/Node i lock MariaDB podczas kopii to nie uniwersalny koordynator wszystkich writerów produkcyjnych; v11 export shape nie zastępuje walidacji SQL.
+- R3: tylko ncdc jako niezależny klient; DC++/AirDC++ bez certyfikacji.
+- R4: pakiet inert CI, rzeczywisty downgrade i restore v11 muszą przejść na trzech jednorazowych Ubuntu.
+- R5: ograniczony wiek source observation i anonimowe alerty in-memory, reset przy utracie audytu; brak historii restartu i nadal oczekujące zintegrowane dowody failure/restart oraz zaufanego pochodzenia audytu.
+- R6: CodeQL, dostępność, liczbowe okna trzech transportów, sanitizery i pełna matryca exact-head; pending/skipped/cancelled/wrong-head blokują podniesienie wersji lub deklarację wydania.
+
+Metadane pakietu, sekcja changelog i przekazanie operatorowi nie mogą przedstawiać beta-0.7.20 jako gotowej przed rozstrzygnięciem tych ryzyk. Pozytywny syntetyczny test bramki nie jest rzeczywistym dowodem GitHub CI.

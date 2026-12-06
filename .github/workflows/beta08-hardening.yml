@@ -44,7 +44,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake python3 libutf8proc-dev libgcrypt20-dev \
-            libssl-dev libcurl4-openssl-dev libmariadb-dev
+            libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev
       - name: Compile TSAN-instrumented C++ parser, routing, network and security
         run: |
           cmake -S . -B "$RUNNER_TEMP/beta08-tsan" -DCMAKE_BUILD_TYPE=Debug \
@@ -105,7 +105,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake clang python3 libutf8proc-dev libgcrypt20-dev \
-            libssl-dev libcurl4-openssl-dev libmariadb-dev
+            libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev
       - name: Build coverage-instrumented standalone ADC parser fuzzer
         run: |
           cmake -S . -B "$RUNNER_TEMP/beta08-fuzz" -DCMAKE_BUILD_TYPE=Debug \

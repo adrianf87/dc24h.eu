@@ -10,6 +10,7 @@
 #include "dc24h/logging/logger.hpp"
 #include "dc24h/security/moderation.hpp"
 #include "dc24h/text/public_text.hpp"
+#include "dc24h/transfers/protocol.hpp"
 
 #include <openssl/rand.h>
 
@@ -61,10 +62,12 @@ struct LoginHub::Peer {
          const std::optional<chat::FloodLimits>& limits, const search::SecuritySettings& search_settings,
          const transfers::SecuritySettings& transfer_settings, bool ping)
         : session(std::move(pool), address, ping ? SupportPolicy{{"BASE", "TIGR", "PING"}} : SupportPolicy{}),
-          peer_address(address_key(address)), lifecycle(model), search_guard(search_settings), search_permissions(search_settings.guests),
+          peer_address(address_key(address)), numeric_address(address), lifecycle(model),
+          search_guard(search_settings), search_permissions(search_settings.guests),
           transfer_permissions(transfer_settings.guests), transfer_guard(transfer_settings.flood) { if (limits) { anti_flood.emplace(*limits); } }
     ClientSession session;
     security::AuthenticationAddress peer_address;
+    std::string numeric_address, tls_version;
     PasswordChallenge authentication;
     std::optional<std::uint64_t> pending_account;
     std::optional<accounts::AccountId> verified_account;
@@ -97,6 +100,12 @@ struct LoginHub::CommandBot {
 
     [[nodiscard]] Message information() const {
         return command_bot_information(sid, cid, nickname, description);
+    }
+
+    [[nodiscard]] Message private_message(std::string_view target, std::string text) const {
+        const auto source = sid.str();
+        return {MessageType::direct, "MSG", Command::msg, source, std::string(target), {},
+            {std::move(text), "PM" + source}, 1};
     }
 
 private:
@@ -209,6 +218,7 @@ constexpr WebAdminHelp webadmin_help[]{
     {"hub.name", "Display name sent to clients and hub directories."},
     {"hub.description", "Public description of the hub."},
     {"hub.topic", "Public topic shown to connected clients."},
+    {"hub.send_user_info", "Use 1 to send each user their connection details after login, or 0 to disable."},
     {"bot.nickname", "Nickname of the Owner bot that sends command replies. The default is dc24h.eu."},
     {"bot.description", "Public description of the command bot."},
     {"hublist.enabled", "Enable the hub directory features."},
@@ -475,8 +485,10 @@ void LoginHub::connect(Id id, std::string_view address, users::Transport transpo
         throw;
     }
 }
-void LoginHub::transport_ready(Id id, users::TimePoint now) {
-    check_model(sessions_.start_negotiation(peers_.at(id)->lifecycle.id(),now));
+void LoginHub::transport_ready(Id id, users::TimePoint now, std::string_view tls_version) {
+    auto& peer = *peers_.at(id);
+    peer.tls_version = tls_version;
+    check_model(sessions_.start_negotiation(peer.lifecycle.id(), now));
 }
 
 void LoginHub::update_hub_profile(const hub::Profile& profile) {
@@ -1050,6 +1062,43 @@ void LoginHub::complete_login(Peer& peer) {
     // commit. Subsequent FIFO joins/updates/quits follow own INF.
     relay(peer.lifecycle.id().value(), *published);
 }
+
+void LoginHub::send_user_info(Peer& peer) {
+    const auto& user = *peer.lifecycle.user();
+    const auto& profile = user.profile();
+    const auto& features = profile.data().features;
+    const auto advertises = [&](std::string_view feature) { return std::ranges::find(features, feature) != features.end(); };
+    const bool client_tls = transfers::advertised_protocols(profile).adcs || advertises("ADC0");
+    const bool client_nat = advertises("NATT") || advertises("NAT0");
+    auto version = std::string_view(peer.tls_version);
+    if (version.starts_with("TLSv")) { version.remove_prefix(4); }
+    const auto location = limits_.locate_user ? limits_.locate_user(peer.numeric_address) : UserLocation{};
+    const auto or_unknown = [](const std::string& value) -> std::string_view {
+        return value.empty() ? std::string_view("Brak danych") : value;
+    };
+    std::string notice = "Twoje dane:\n\n[~] Nazwa użytkownika: " + user.identity().nickname();
+    notice.append("\n[~] IP: ").append(peer.numeric_address)
+        .append("\n[~] Kraj: ").append(or_unknown(location.country))
+        .append("\n[~] Miasto: ").append(or_unknown(location.city))
+        .append("\n[~] Hub TLS: ").append(version.empty() ? "Nie" : version)
+        .append("\n[~] Client TLS: ").append(client_tls ? "Tak" : "Nie")
+        .append("\n[~] Client NAT: ").append(client_nat ? "Tak" : "Nie");
+
+    const auto available = std::min(limits_.output_per_client - peer.queued, limits_.output_total - queued_);
+    if (bot_) {
+        auto message = bot_->private_message(peer.session.sid(), std::move(notice));
+        auto encoded = serialize_msg(message);
+        if (auto* wire = std::get_if<std::string>(&encoded); wire && wire->size() <= available) {
+            (void)enqueue_prepared(peer, message, std::move(*wire), Completion::observe);
+        }
+    } else {
+        const auto prepared = make_hub_message(notice);
+        if (const auto* frame = std::get_if<SharedHubMessageFrame>(&prepared); frame && (*frame)->wire().size() <= available) {
+            (void)enqueue_shared(peer, *frame);
+        }
+    }
+}
+
 std::optional<users::AuthSession> LoginHub::authenticated_session(Id id) const noexcept {
     const auto key = users::SessionId::from_value(id);
     return key ? sessions_.authenticated(*key) : std::nullopt;
@@ -1631,9 +1680,7 @@ bool LoginHub::reply_to_command(Peer& peer, std::string_view text) {
         const auto* frame = std::get_if<SharedHubMessageFrame>(&prepared);
         return frame && enqueue_shared(peer, *frame);
     }
-    const auto sid = bot_->sid.str();
-    Message reply{MessageType::direct, "MSG", Command::msg, sid, std::string(peer.session.sid()), {},
-        {std::string(text), "PM" + sid}, 1};
+    auto reply = bot_->private_message(peer.session.sid(), std::string(text));
     auto encoded = serialize_msg(reply);
     if (auto* wire = std::get_if<std::string>(&encoded)) {
         return enqueue_prepared(peer, reply, std::move(*wire), Completion::observe);
@@ -1819,6 +1866,11 @@ bool LoginHub::consume(Id id, std::size_t bytes) {
                                          security::allows(auth->role,security::Permission::receive_transfers,limits_.roles)};
         }
         peer.verified_account.reset();
+        if (limits_.hub_profile.send_user_info()) {
+            // Deliver the optional notice on a best-effort basis after readiness.
+            try { send_user_info(peer); }
+            catch (const std::bad_alloc&) {}
+        }
         return true;
     }
     return false;

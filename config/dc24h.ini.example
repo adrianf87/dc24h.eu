@@ -9,8 +9,10 @@ description = Direct Connect hub
 topic =
 bot_nickname = dc24h.eu
 bot_description = Hub command bot
+send_user_info = 0
 # The installer uses a hub-owned profile file for API and WebAdmin edits.
 # It stores name=, description=, topic= and optional bot_nickname= and bot_description=.
+# The saved send_user_info setting takes precedence over the [hub] default above.
 # It also stores live users.min_share and users.max_share settings for each scope.
 # User count limits explicitly saved through WebAdmin override their [users] defaults.
 # profile_file = state/hub-profile.ini

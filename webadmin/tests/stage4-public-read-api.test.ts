@@ -217,18 +217,23 @@ test("hublist API validates numbered mutations and the target projection", () =>
   assert.throws(() => parseHublistSettings({ ...data, max_entries: 7, entries: manyEntries, targets: manyTargets }));
 });
 
-test("the hub profile API accepts a complete bot profile and preserves legacy writes", () => {
+test("the hub profile API accepts a complete bot profile and an optional login message setting", () => {
   const command = { operation: "hub.profile.set", name: "Polska", description: "Direct Connect", topic: "", };
   const bot = { bot_nickname: "PanelBot", bot_description: "Help with hub commands" };
   assert.ok(readAdminInput(command));
-  const input = readAdminInput({ ...command, ...bot });
+  const input = readAdminInput({ ...command, ...bot, send_user_info: "1" });
   assert.equal(input?.values.bot_nickname, bot.bot_nickname);
   assert.equal(input?.values.bot_description, bot.bot_description);
-  const result = { name: command.name, description: command.description, topic: command.topic, ...bot, editable: true };
+  assert.equal(input?.values.send_user_info, "1");
+  assert.equal(readAdminInput({ ...command, send_user_info: "0" })?.values.send_user_info, "0");
+  assert.equal(readAdminInput({ ...command, send_user_info: "2" }), null);
+  const result = { name: command.name, description: command.description, topic: command.topic, ...bot,
+    send_user_info: 1, editable: true };
   assert.deepEqual(input?.parse(result), result);
   assert.equal(readAdminInput({ ...command, bot_nickname: bot.bot_nickname }), null);
   assert.equal(readAdminInput({ ...command, ...bot, bot_nickname: "Panel Bot" }), null);
   assert.throws(() => input?.parse({ ...result, bot_description: undefined }));
+  assert.throws(() => input?.parse({ ...result, send_user_info: "1" }));
 });
 
 test("the share limits API validates role keys and exact byte counts", () => {

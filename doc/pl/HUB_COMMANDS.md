@@ -26,6 +26,12 @@ Cel `+ban` i `+tempban` może być nickiem, `account:<id>`, `cid:<CID>` lub `ip:
 
 Owner ustawia `bot.nickname` i `bot.description` przez `!webadmin set` lub w **Ustawienia → Profil huba**. Nick musi mieć od 1 do 64 bajtów UTF-8 i nie może zawierać spacji. Opis może mieć do 256 bajtów i może zostać pusty. Jeśli nowy nick jest zajęty, bot przejmuje go po zwolnieniu przez bieżącego użytkownika.
 
+## Dane po zalogowaniu
+
+Owner włącza prywatną wiadomość poleceniem `!webadmin set hub.send_user_info 1` i wyłącza ją poleceniem `!webadmin set hub.send_user_info 0`. Opcja jest domyślnie wyłączona, a zmiana obowiązuje od następnego logowania. Ten sam przełącznik jest dostępny w **WebAdmin → Ustawienia → Profil huba**. [Web API](API.md)
+
+Bot wysyła użytkownikowi jego nick, IP, kraj, miasto, uzgodnioną wersję TLS połączenia z hubem i deklarowaną przez klienta obsługę TLS oraz NAT traversal. Kraj i miasto pochodzą z baz GeoLite2 w **Ustawienia → MaxMindDB**. Jeśli bazy nie zawierają odpowiedniego wpisu, bot pokazuje „Brak danych”.
+
 ## Limity udziału
 
 `users.min_share` i `users.max_share` określają globalne granice. Dla każdej rangi można ustawić dodatkowe granice z sufiksem `.guest`, `.registered`, `.vip`, `.moderator`, `.operator`, `.administrator` lub `.owner`. Hub stosuje wyższe minimum i niższe aktywne maksimum. Wartość `0` wyłącza daną granicę. Wolno podać liczbę bajtów lub liczbę z jednostką IEC, np. `10GiB`.

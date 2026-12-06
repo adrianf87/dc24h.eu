@@ -368,6 +368,7 @@ std::string status_json(const Snapshot& value) {
             ",\"bot_description\":" + json_text(value.bot_description)) +
         (value.share_limits ? ",\"share_limits\":" + share_limits_json(*value.share_limits) : std::string{}) +
         (value.user_capacity ? ",\"user_limits\":" + user_capacity_json(*value.user_capacity) : std::string{}) +
+        (value.hub_send_user_info ? std::string(",\"hub_send_user_info\":") + (*value.hub_send_user_info ? "1" : "0") : std::string{}) +
         ",\"core_running\":" + (value.core_running ? "true" : "false") +
         ",\"uptime_seconds\":" + std::to_string(value.uptime_seconds) + "},\"network\":{\"active_connections\":" +
         std::to_string(value.active_connections) + ",\"accepted_connections\":" + std::to_string(value.accepted_connections) +

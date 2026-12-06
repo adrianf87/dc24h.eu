@@ -1,5 +1,10 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 43
+
+- Add an optional private connection summary after each successful ADC or ADCS login. The hub bot reports the user's nick, IP, country, city, negotiated TLS version and advertised client capabilities.
+- Configure the summary through WebAdmin, the hub profile API or the Owner command `!webadmin set hub.send_user_info`. Country and city use the GeoLite2 databases managed by WebAdmin.
+
 ## dc24h.eu RC.2 Build 42
 
 - Advance the release candidate from RC.1 Build 41 to RC.2 Build 42 without functional changes.

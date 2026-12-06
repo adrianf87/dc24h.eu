@@ -26,6 +26,12 @@ Targets for `+ban` and `+tempban` can be a nickname, `account:<id>`, `cid:<CID>`
 
 The Owner can edit `bot.nickname` and `bot.description` with `!webadmin set` or in **Settings → Hub profile**. The nickname accepts 1 to 64 UTF-8 bytes without spaces. The description accepts up to 256 bytes and can be empty. If a connected user holds the new nickname, the bot adopts it when the user releases it.
 
+## Connection details after login
+
+The Owner can enable the private message with `!webadmin set hub.send_user_info 1` and disable it with `!webadmin set hub.send_user_info 0`. The setting is off by default and applies to subsequent logins. The same switch is in **WebAdmin → Settings → Hub profile**. [Web API](API.md)
+
+The bot sends the user their nickname, IP, country, city, negotiated hub TLS version and advertised client TLS and NAT traversal support. Country and city come from the GeoLite2 databases managed under **Settings → MaxMindDB**. If the databases have no match, the message marks the location as unavailable.
+
 ## Share limits
 
 `users.min_share` and `users.max_share` set the global bounds. Set a role's bounds by adding `.guest`, `.registered`, `.vip`, `.moderator`, `.operator`, `.administrator` or `.owner`. The hub applies the higher minimum and the lower enabled maximum. Zero disables a bound. Enter a byte count or a whole number with an IEC unit such as `10GiB`.

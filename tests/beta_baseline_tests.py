@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lock prior beta-0.3 safety limits and current 0.9.20-rc.2+build.42 metadata."""
+"""Lock prior beta-0.3 safety limits and current 0.9.20-rc.2+build.43 metadata."""
 
 from pathlib import Path
 import re
@@ -103,7 +103,9 @@ def check_ci_apt_source_policy(errors):
         '/etc/apt/sources.list',
         'Dir::Etc::sourcelist=',
         'Dir::Etc::sourceparts=-',
-        'apt-get "${apt_network_options[@]}" update',
+        'apt-get "${apt_network_options[@]}" -o APT::Update::Error-Mode=any update',
+        'for attempt in 1 2; do',
+        'exit "$update_status"',
         'apt-get "${apt_network_options[@]}" install -y --no-install-recommends',
     ), errors)
     for unsafe in ('--allow-unauthenticated', 'Acquire::AllowInsecureRepositories',
@@ -115,7 +117,7 @@ def main():
     errors = []
     cmake = check(ROOT / "CMakeLists.txt", (
         "project(dc24h VERSION 0.9.20 LANGUAGES CXX)",
-        'set(DC24H_VERSION "0.9.20-rc.2+build.42")',
+        'set(DC24H_VERSION "0.9.20-rc.2+build.43")',
         'add_executable(dc24h-service-controller',
         'service.controller.process',
         "add_test(NAME beta.baseline ",
@@ -153,7 +155,7 @@ def main():
     require("ubuntu-latest" not in workflow, "build.yml: ubuntu-latest is selected", errors)
     check(ROOT / "README.md", (
         "# dc24h.eu",
-        "Current code version: 0.9.20-rc.2+build.42",
+        "Current code version: 0.9.20-rc.2+build.43",
         "High Starter v0.9.20-rc.1 pre-release",
         "Release and production activation require Owner approval",
         "beta-0.3.11–beta-0.3.12 Stage IV",
@@ -170,7 +172,7 @@ def main():
         "beta-0.1.8 Development baseline",
         "<summary>Alpha 0.9.x (17 releases)</summary>",
     ), errors)
-    check(ROOT / "doc/README.md", ("Current dc24h.eu code:", "0.9.20-rc.2+build.42",
+    check(ROOT / "doc/README.md", ("Current dc24h.eu code:", "0.9.20-rc.2+build.43",
                                    "Release and production activation require Owner approval"), errors)
     check(ROOT / "doc/us/BETA.md", (
         "# Combined hardening release — beta-0.2.7 to beta-0.2.12",
@@ -329,7 +331,7 @@ def main():
         "Owner-only fixed hub status/action",
     ), errors)
     check(ROOT / "webadmin/src/lib/status.ts", (
-        'export const WEBADMIN_VERSION = "0.9.20-rc.2+build.42";',
+        'export const WEBADMIN_VERSION = "0.9.20-rc.2+build.43";',
         '!/^(?:alpha-\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|beta-\\d{1,3}\\.\\d{1,3}(?:\\.\\d{1,3})?|\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}-rc\\.[1-9]\\d{0,2}\\+build\\.[1-9]\\d{0,5})$/.test(server.version)',
     ), errors)
     check(ROOT / "src/security/roles.cpp", (
@@ -374,7 +376,7 @@ def main():
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    print("Beta 0.3 safety baseline and RC.2 Build 42 candidate metadata verified")
+    print("Beta 0.3 safety baseline and RC.2 Build 43 candidate metadata verified")
     return 0
 
 

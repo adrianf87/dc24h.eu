@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Check direct hub libraries, the WebAdmin lockfile, and registered security tests."""
 
+import contextlib
+import io
 import json
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 EXACT_VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
@@ -21,6 +24,7 @@ PRODUCT_LIBRARIES = frozenset({
     "libcrypto.so.3",
     "libgcrypt.so.20",
     "libmariadb.so.3",
+    "libmaxminddb.so.0",
     "libssl.so.3",
 })
 # Ubuntu 22.04 ships SONAME 2. Debian 12/13 and Ubuntu 24.04/26.04 ship 3.
@@ -93,6 +97,45 @@ def check_binary(binary, mode):
     return True
 
 
+def check_dependency_policy_regressions():
+    """Exercise exact required SONAMEs and keep the audit fail-closed."""
+    # Independent fixture: do not derive expected product libraries from
+    # PRODUCT_LIBRARIES, or removal of a required entry could go unnoticed.
+    base = {
+        "libcrypto.so.3", "libssl.so.3", "libgcrypt.so.20",
+        "libmariadb.so.3", "libmaxminddb.so.0", "libc.so.6",
+    }
+    for name in ("dc24h", "dc24h-owner", "dc24h-account-admin"):
+        for utf8 in ("libutf8proc.so.2", "libutf8proc.so.3"):
+            normal = base | {utf8}
+            if name == "dc24h":
+                normal.add("libcurl.so.4")
+            cases = [
+                ("required libraries", normal, "", True),
+                ("missing MaxMindDB", normal - {"libmaxminddb.so.0"}, "", False),
+                ("wrong MaxMindDB SONAME",
+                 (normal - {"libmaxminddb.so.0"}) | {"libmaxminddb.so.1"}, "", False),
+                ("extra MaxMindDB SONAME", normal | {"libmaxminddb.so.1"}, "", False),
+                ("unexpected library", normal | {"libunexpected.so.1"}, "", False),
+                ("unselected sanitizer", normal | {"libubsan.so.1"}, "", False),
+                ("selected UBSan", normal | {"libubsan.so.1"}, "undefined", True),
+                ("selected ASan 6", normal | {"libasan.so.6"}, "address", True),
+                ("selected ASan 8", normal | {"libasan.so.8"}, "address", True),
+                ("selected TSan 0", normal | {"libtsan.so.0"}, "thread", True),
+                ("selected TSan 2", normal | {"libtsan.so.2"}, "thread", True),
+                ("missing selected sanitizer", normal, "undefined", False),
+                ("foreign sanitizer", normal | {"libubsan.so.1", "libasan.so.8"},
+                 "undefined", False),
+            ]
+            for label, libraries, mode, expected in cases:
+                with patch(__name__ + ".needed_entries", return_value=libraries):
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        observed = check_binary(Path(name), mode)
+                if observed != expected:
+                    return fail(f"Dependency policy regression: {name}: {label}")
+    return True
+
+
 def check_webadmin():
     package = json.loads((ROOT / "webadmin/package.json").read_text(encoding="utf-8"))
     lock = json.loads((ROOT / "webadmin/package-lock.json").read_text(encoding="utf-8"))
@@ -157,7 +200,9 @@ def main():
     build_dir = Path(sys.argv[1])
     binaries = [Path(argument) for argument in sys.argv[2:]]
     mode = os.environ.get("DC24H_SANITIZER", "")
-    ok = check_security_tests(build_dir) and check_webadmin()
+    ok = check_dependency_policy_regressions()
+    ok = check_security_tests(build_dir) and ok
+    ok = check_webadmin() and ok
     for binary in binaries:
         if not binary.is_file():
             ok = fail(f"Hub binary is missing: {binary.name}")

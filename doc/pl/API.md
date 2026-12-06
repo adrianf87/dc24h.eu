@@ -201,7 +201,7 @@ Wszystkie trasy wymagają uwierzytelnienia. Klucze JSON i błędy protokołu poz
 | `GET /api/v1/status` | 200: ograniczony zestaw danych poniżej |
 | `GET /api/v1/hub/name` | 200 z publiczną nazwą huba i polem `editable` |
 | `POST /api/v1/hub/name` | 200 z zapisaną nazwą, jeśli skonfigurowano `[hub] profile_file` lub `name_file` |
-| `GET /api/v1/hub/profile` | 200 z polami `name`, `description`, `topic`, `bot_nickname`, `bot_description` i `editable` |
+| `GET /api/v1/hub/profile` | 200 z polami `name`, `description`, `topic`, `bot_nickname`, `bot_description`, `send_user_info` i `editable` |
 | `POST /api/v1/hub/profile` | 200 z zapisanym profilem, jeśli skonfigurowano `[hub] profile_file` |
 | `GET /api/v1/hub/share-limits` | 200 z globalnymi limitami udziału i limitami każdej rangi |
 | `POST /api/v1/hub/share-limits` | 200 z zapisanymi limitami, jeśli skonfigurowano `[hub] profile_file` |
@@ -227,6 +227,8 @@ Lokalne API Unix przyjmuje `application/x-www-form-urlencoded` z polem `name` pr
 WebAdmin etapu IV wysyła `POST /stage4/v1/admin` z operacją `hub.profile.set` i trzema polami profilu. Operacja `hub.name.set` przyjmuje pole `name`. Obie wymagają sesji WebAdmina, tokena CSRF i uprawnienia do konfiguracji.
 
 Do zapisu profilu można dołączyć jednocześnie `bot_nickname` i `bot_description` w obu interfejsach API. Pola zapisują się w `[hub] profile_file` i są dostępne w obiekcie `server` odpowiedzi statusu.
+
+Oba interfejsy API profilu przyjmują też opcjonalne pole `send_user_info` obok `name`, `description` i `topic`. Wartość tekstowa `"0"` wyłącza prywatną wiadomość po zalogowaniu, a `"1"` ją włącza. API zwraca zapisaną wartość jako liczbę w `send_user_info` oraz w `server.hub_send_user_info` odpowiedzi statusu. Pominięcie pola zachowuje zapisaną wartość.
 
 Limit udziału zapisuje się formularzem z polami `scope`, `min_share` i `max_share`. Zakres to `global` lub klucz rangi. Odczyt zwraca bajty jako ciągi dziesiętne w `limits` i dostępność zapisu w `editable`. Te same granice udostępnia `server.share_limits` w statusie. Panel wysyła `hub.share.set` do `POST /stage4/v1/admin` z granicami w bajtach i tokenem CSRF. Zapis wymaga `configuration.manage`. Odpowiedź 400 `invalid_share_limits` oznacza nieprawidłową wartość lub sprzeczne granice.
 
