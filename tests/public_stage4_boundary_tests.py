@@ -131,7 +131,10 @@ class PublicStageIVBoundaryTests(unittest.TestCase):
         self.assertIn('request.method == "POST" && request.target == "/api/v1/admin/access"', code)
         self.assertIn('request.method == "GET" && request.target == "/api/v1/management"', code)
         self.assertIn('return response(404, "{\\"error\\":\\"not_found\\"}")', code)
-        self.assertIn("database && stage4_private_auth", main)
+        self.assertRegex(main, r"\bdatabase_enabled\s*=\s*settings\.database\.enabled\s*;")
+        self.assertRegex(main, r"\bdatabase_enabled\s*&&\s*stage4_private_auth\s*\?\s*"
+                         r"dc24h::api::public_account_access_handler\(database_options\)\s*"
+                         r":\s*dc24h::api::AccountHandler\{\}")
         self.assertIn("DC24H_STAGE4_PRIVATE_AUTH_ACK", main)
 
     def test_disabled_stage4_unit_has_no_baked_activation_or_public_node_listener(self):

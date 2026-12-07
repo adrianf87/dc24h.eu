@@ -1,6 +1,7 @@
 #pragma once
 
 #include <condition_variable>
+#include <functional>
 #include <mutex>
 
 namespace dc24h::logging { class Logger; }
@@ -9,7 +10,7 @@ namespace dc24h::network { class TcpServer; }
 
 namespace dc24h::core {
 
-enum class State { created, running, stopping, stopped };
+enum class State { created, starting, running, stopping, draining, stopped };
 
 class Server final {
 public:
@@ -19,7 +20,7 @@ public:
     Server& operator=(const Server&) = delete;
 
     // Blocking, single-use lifecycle. The caller must join run() before destruction.
-    void run();
+    void run(const std::function<void()>& stopping = {});
     // Thread-safe and idempotent; valid even before run().
     void request_stop();
     [[nodiscard]] State state() const;

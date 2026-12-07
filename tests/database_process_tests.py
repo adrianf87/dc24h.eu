@@ -88,6 +88,31 @@ def require(condition, message):
         raise AssertionError(message)
 
 
+def stop_with_blocked_ban_refresh(hub, database_socket, sql):
+    # Hold a real MariaDB table lock after startup so the next refresh waits
+    # for SQL while the reactor continues to serve requests.
+    with subprocess.Popen(['mariadb', '--no-defaults', '--skip-ssl', '--protocol=socket',
+                           '--socket=' + str(database_socket), '--user=root', '--batch',
+                           '--skip-column-names', '--unbuffered'], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as locker:
+        try:
+            locker.stdin.write(b"LOCK TABLES dc24h.dc24h_bans WRITE; SELECT 'locked';\n")
+            locker.stdin.flush()
+            with selectors.DefaultSelector() as ready:
+                ready.register(locker.stdout, selectors.EVENT_READ)
+                require(ready.select(5) and locker.stdout.readline() == b'locked\n', 'Ban table lock failed')
+            deadline = time.monotonic() + 8
+            while sql("SELECT COUNT(*) FROM information_schema.processlist WHERE USER='dc24h' "
+                      "AND STATE LIKE 'Waiting%' AND INFO LIKE '%FROM dc24h_bans%'") == '0':
+                require(time.monotonic() < deadline, 'Ban refresh did not wait for the table lock')
+                time.sleep(0.05)
+            hub.send_signal(signal.SIGTERM)
+            return hub.communicate(timeout=4)
+        finally:
+            locker.terminate()
+            locker.communicate(timeout=4)
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix='dc24h-db-') as temp:
         folder = Path(temp)
@@ -406,8 +431,9 @@ def main():
                 require(int(sql("SELECT COUNT(*) FROM dc24h.dc24h_bans WHERE reason='CommandBanTest' AND revoked_at IS NOT NULL")) >= 2,
                         'ADC ban/unban history missing')
                 for outcome in ('succeeded', 'failed'):
+                    minimum = 2 if outcome == 'failed' and os.environ.get('DC24H_CORE_TEST_HUB') else 1
                     require(int(sql("SELECT COUNT(*) FROM dc24h.dc24h_audit_events WHERE action='hub.restart' "
-                                    f"AND target_kind='service' AND outcome='{outcome}'")) >= 1,
+                                    f"AND target_kind='service' AND outcome='{outcome}'")) >= minimum,
                             f'Hub restart audit missing outcome {outcome}')
                 sql('DROP TABLE dc24h.dc24h_sessions, dc24h.dc24h_emails, dc24h.dc24h_webadmin_settings;')
             if PASSWORD_TEST:
@@ -482,6 +508,8 @@ def main():
                     'Read-only status changed legacy schema')
             config()
             require('applied=12' in cli(path, '--migrate-database').stdout, 'Legacy upgrade failed')
+            if CORE_TEST:
+                config('read_timeout=60\n')
             api_path, api_token = enable_api(path, folder)
             if NCDC:
                 for transport in ([], ['--tls']):
@@ -539,8 +567,11 @@ def main():
                 require(recovery.returncode == 0, err)
                 no_secrets(subprocess.CompletedProcess([], recovery.returncode, out, err)); recovery = None
                 require(cli(path, '--check-database').returncode == 0, 'Database did not recover')
-            hub.send_signal(signal.SIGTERM)
-            out, err = hub.communicate(timeout=5)
+            if CORE_TEST:
+                out, err = stop_with_blocked_ban_refresh(hub, db_socket, sql)
+            else:
+                hub.send_signal(signal.SIGTERM)
+                out, err = hub.communicate(timeout=5)
             require(hub.returncode == 0, 'Enabled database shutdown failed')
             require(secret.encode() not in log + err + out, 'Startup leaked database password')
             hub = None

@@ -212,6 +212,8 @@ Wszystkie trasy wymagają uwierzytelnienia. Klucze JSON i błędy protokołu poz
 | `POST /api/v1/hublist/entry` | 200 z ustawieniami po zapisie jednej numerowanej pozycji |
 | `POST /api/v1/hublist/limit` | 200 z ustawieniami po zmianie liczby pozycji |
 
+Podczas zamykania i restartu huba `/api/v1/ready` zwraca 503. Do chwili zamknięcia gniazda API huba odpowiada 503 z `{"error":"shutting_down"}` na nowe uwierzytelnione żądania zapisu.
+
 ```json
 {
   "api_version": "v1",

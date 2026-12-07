@@ -1,10 +1,10 @@
-# Aktualizacja offline — RC.2 Build 46
+# Aktualizacja offline — RC.2 Build 47
 
-**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Ten tryb jest odrębny od resetu i świeżej instalacji. CMake i WebAdmin podają nazwę dc24h.eu RC.2 Build 46. Każda baza ma osobną wersję migracji.
+**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Ten tryb jest odrębny od resetu i świeżej instalacji. CMake i WebAdmin podają nazwę dc24h.eu RC.2 Build 47. Każda baza ma osobną wersję migracji.
 
 ## Metadane i ścieżka aktualizacji do Build 46
 
-- Manifest kreatora WWW `config/upgrades/0.9.20-rc.2+build.46.json` akceptuje buildy 20–41 RC.1 oraz buildy 42–46 RC.2 ze zgodnym inwentarzem instalacji i historią migracji. Wersja docelowa huba i WebAdmina to `0.9.20-rc.2+build.46`.
+- Manifest kreatora WWW `config/upgrades/0.9.20-rc.2+build.47.json` akceptuje buildy 20–41 RC.1 oraz buildy 42–47 RC.2 ze zgodnym inwentarzem instalacji i historią migracji. Wersja docelowa huba i WebAdmina to `0.9.20-rc.2+build.47`.
 - Build 46 korzysta z migracji natywnej 13 dla kont Pinger oraz migracji WebAdmina 11 do zapisu akceptacji regulaminu. Instalator zatrzymuje i usuwa cztery jednostki zapisane w inwentarzu oraz instaluje `dc24h.eu.service`. Kreator WWW uruchamia nową jednostkę po konfiguracji, a w razie wycofania aktualizacji odtwarza poprzednie pliki usług i stan ich włączenia.
 - Aktualizacja korzysta z katalogu domowego zapisanego w `/etc/dc24h/installer.json`. Starsze instalacje zachowują dotychczasowe ścieżki. Kopia plików obejmuje `hub/` i `webadmin/` w instalacjach z zapisanym katalogiem domowym.
 - W kreatorze WWW wybierz tę samą bazę albo kopię do pustej bazy, aby zachować konta, role, hasła, e-maile, istniejące mapowania, poświadczenia i klucz ADC, konfigurację SMTP, historię i bany. Konta bez poświadczenia ADC wymagają ustawienia hasła ADC. Wariant świeżej bazy tworzy jedno nowe wspólne konto Ownera.

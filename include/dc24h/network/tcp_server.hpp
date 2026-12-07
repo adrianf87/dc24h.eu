@@ -25,6 +25,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -140,14 +141,15 @@ public:
 
     // Blocking and single-use; all sockets are owned by this calling thread.
     // Join run() before destroying this object or its logger.
-    void run();
+    // The draining callback also begins shutdown on reactor failure.
+    void run(const std::function<void()>& ready = {}, const std::function<void()>& draining = {});
     // Thread-safe, idempotent, retained before run(). Wakes epoll via eventfd.
     void request_stop() noexcept;
     // Atomic counters; fields are independently sampled, not a transaction.
     [[nodiscard]] Statistics statistics() const noexcept;
     // Becomes true only after all configured listeners have been bound and
     // watched; clears on every normal or exceptional reactor exit.
-    [[nodiscard]] bool listeners_ready() const noexcept { return listeners_ready_.load(); }
+    [[nodiscard]] bool listeners_ready() const noexcept { return listeners_ready_.load() && !stop_.stop_requested(); }
     // Read after run() returns. A verified Owner requested an orderly restart.
     [[nodiscard]] bool restart_requested() const noexcept { return restart_requested_; }
     // Called by the private API worker. Only a fully validated context is published.
@@ -172,7 +174,7 @@ private:
     logging::Logger& logger_;
     Options options_;
     int wake_fd_{-1};
-    std::atomic<bool> stop_{false};
+    std::stop_source stop_;
     std::atomic<bool> used_{false};
     std::atomic<bool> listeners_ready_{false};
     mutable std::mutex hublist_mu_;

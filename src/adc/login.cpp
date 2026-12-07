@@ -440,6 +440,7 @@ users::CloseCause session_cause(CloseReason reason) noexcept {
     case CloseReason::negotiation_limit: return users::CloseCause::negotiation_limit;
     case CloseReason::identity_limit: return users::CloseCause::identity_limit;
     case CloseReason::tls_closed: return users::CloseCause::tls_closed;
+    case CloseReason::shutdown: return users::CloseCause::shutdown;
     }
     return users::CloseCause::internal_error;
 }
@@ -692,6 +693,10 @@ void LoginHub::close(Id id, CloseReason reason, users::TimePoint now) {
         case CloseReason::security_quota: reject(peer, "240", {}, "Protocol resource limit exceeded", users::CloseCause::security_quota, now); break;
         case CloseReason::negotiation_limit: reject(peer, "240", {}, "Negotiation resource limit exceeded", users::CloseCause::negotiation_limit, now); break;
         case CloseReason::identity_limit: reject(peer, "240", {}, "Identity verification rate limit exceeded", users::CloseCause::identity_limit, now); break;
+        case CloseReason::shutdown:
+            peer.authentication.cancel();
+            check_model(sessions_.begin_close(peer.lifecycle.id(), users::CloseCause::shutdown, now));
+            break;
         case CloseReason::tls_closed:
             check_model(sessions_.begin_close(peer.lifecycle.id(), users::CloseCause::tls_closed, now));
             peer.authentication.cancel();

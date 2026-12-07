@@ -29,6 +29,7 @@ public:
     using ReadStatistics = std::function<std::optional<Statistics>(const std::shared_ptr<const Settings>&)>;
     Registrar(ReadSettings settings, ReadProfile profile, ReadStatistics statistics,
         std::function<bool()> ready, logging::Logger* logger = nullptr);
+    void request_stop() noexcept { worker_.request_stop(); }
     [[nodiscard]] std::shared_ptr<const RegistrationStatus> status() const noexcept;
 private:
     std::shared_ptr<const RegistrationStatus> status_;

@@ -176,15 +176,12 @@ i wynik procesu. `dc24h_core` zawiera `core::Server`, `core::TerminationSignals`
 oraz integrację z transportem. `dc24h_network` zawiera TCP,
 a `dc24h_logging` współdzielony logger. Nagłówki publiczne są w `include/dc24h/`.
 
-`Server::run()` jest blokujący i jednorazowy. Stan początkowy to `created`.
-Po uruchomieniu przechodzi w `running`; bez transportu czeka na zmiennej
-warunkowej, a z Network wykonuje jego blokującą pętlę `epoll`.
-Gotowość portów potwierdzają dopiero logi `Network listening on ...`.
-`request_stop()` przełącza go w `stopping` i budzi oczekiwanie Core
-oraz Network przez `eventfd`. `run()`
-kończy cykl w `stopped`. Żądanie stop przed `run()` jest zapamiętane:
-nie pojawia się wówczas stan `running`. Powtórne `run()` rzuca `logic_error`.
-Zatrzymany obiekt nie jest ponownie uruchamiany; restart wymaga nowego procesu.
+`Server::run()` jest blokujący i jednorazowy. Core przechodzi ze stanu `created`
+w `starting` na czas inicjalizacji TCP i TLS. Stan `running` oznacza gotowość
+wszystkich skonfigurowanych nasłuchów. `request_stop()` budzi Core i reaktor
+Network przez `eventfd`. Żądanie można zgłosić także przed `run()`.
+Podczas opróżniania połączeń Core jest w stanie `draining`, a po zwolnieniu
+gniazd przechodzi w `stopped`. Restart huba tworzy nową instancję Core.
 
 Stan i żądanie stop chroni mutex; powtórne oraz jednoczesne żądania stop są
 dozwolone. Właściciel musi poczekać na zakończenie `run()` przed zniszczeniem
@@ -192,28 +189,19 @@ obiektu. Logger musi żyć dłużej niż Server.
 
 ## Sygnały i zasoby
 
-Przed utworzeniem wątków `TerminationSignals` blokuje SIGINT i SIGTERM przez
-`pthread_sigmask`. Nowy wątek dziedziczy maskę. Jeden `std::jthread` odbiera
-sygnał przez `sigtimedwait`, loguje jego nazwę i wywołuje `request_stop()`.
-Wątek główny wykonuje `Server::run()`. Nie ma asynchronicznego handlera, który
-wywoływałby mutex, logger lub alokację pamięci.
+Proces blokuje SIGINT i SIGTERM przed parsowaniem konfiguracji. Jeden wątek
+oczekuje na sygnały przez `sigtimedwait` także między restartami huba. Sygnał
+zakończenia ma pierwszeństwo przed restartem. Token zatrzymania przerywa
+oczekiwanie na gnieździe MariaDB, a połączenie i transakcje sprząta ich wątek
+właścicielski.
 
-Oczekiwanie na sygnał ma limit 100 ms, aby umożliwić zakończenie wątku także
-po programowym stop lub błędzie uruchomienia. Limit nie opóźnia odbioru
-oczekującego sygnału; dołączenie anulowanego wątku może potrwać około 100 ms
-plus opóźnienia planisty. Core bez Network czeka bez timeoutu na zmiennej
-warunkowej; Network używa
-`epoll_wait` z interwałem do 250 ms do kontroli timeoutów bezczynności.
-
-Maska sygnałów jest ustawieniem procesu programu `dc24h`, nie ogólną biblioteką
-RAII: celowo pozostaje aktywna aż do wyjścia procesu. Chroni końcowe sprzątanie
-przed kolejnymi SIGINT/SIGTERM. Kolejne sygnały nie wymuszają brutalnego stop.
-`std::jthread` jest dołączany przed zniszczeniem Server i loggera.
-Błąd oczekiwania na sygnał żąda stop i powoduje kod zakończenia 1.
-
-Dokumentacja użytych interfejsów systemowych:
-[pthread_sigmask(3)](https://man7.org/linux/man-pages/man3/pthread_sigmask.3.html)
-oraz [sigtimedwait(2)](https://man7.org/linux/man-pages/man2/sigtimedwait.2.html).
+Przy zamykaniu API huba odrzuca nowe uwierzytelnione żądania zapisu kodem
+HTTP 503. Network zamyka nasłuchy, ma do 2 sekund na wysłanie zawartości kolejek
+ADC i wysyła TLS `close_notify` do zestawionych sesji ADCS. Logger ma do 1 sekundy
+na opróżnienie kolejki podczas zamykania. Po przekroczeniu wspólnego limitu
+12 sekund proces zwraca kod 1 i próbuje zapisać nazwę zablokowanego etapu na
+stderr. Nadzorca daje procesom potomnym 15 sekund, a `TimeoutStopSec` w systemd
+wynosi 20 sekund. Poprawne zatrzymanie po sygnale zwraca kod 0.
 
 ## Network — alpha-0.1.2
 
@@ -223,8 +211,8 @@ wywołuje tylko żądanie stop. Wszystkie operacje gniazd są wykonywane w pętl
 a jedyną współdzieloną operacją I/O jest nieblokujący zapis do `eventfd`.
 Liczniki i flaga stop są atomowe. Jednorazowość `run()` wymusza atomowa flaga.
 
-RAII zarządza listenerami, klientami i `epoll`; destruktor Network zamyka
-`eventfd` po zakończeniu pętli i wątku sygnałów. Błąd startu zamyka również
+RAII zarządza listenerami, klientami i `epoll`. Destruktor Network zamyka
+`eventfd` po zakończeniu pętli i wyrejestrowaniu callbacku stopu. Błąd startu zamyka również
 wcześniej otwarte listenery. Wyjątek Network ustawia stan Core na `stopped`
 i trafia do `main`, które zwraca 1. Zwykłe błędy peer zamykają tylko klienta.
 Tokeny zdarzeń klientów są monotoniczne i nie zależą od numerów fd, co pozwala

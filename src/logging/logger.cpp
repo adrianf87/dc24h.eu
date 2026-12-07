@@ -1,6 +1,9 @@
 #include "dc24h/logging/logger.hpp"
 
 #include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -18,6 +21,8 @@
 
 namespace dc24h::logging {
 namespace {
+using Clock = std::chrono::steady_clock;
+constexpr std::chrono::seconds drain_budget{1};
 constexpr std::size_t max_message_bytes = 1024;
 constexpr std::size_t max_pending_records = 256;
 constexpr std::size_t max_json_pending = 2048;
@@ -72,16 +77,6 @@ std::string log_line(const char* severity, std::string_view message, i18n::Langu
     line += sanitize(i18n::translate(clipped, language), clipped.size() < message.size());
     line += '\n';
     return line;
-}
-
-void output_line(int fd, const std::string& line) noexcept {
-    std::size_t done = 0;
-    while (done < line.size()) {
-        const auto count = ::write(fd, line.data() + done, line.size() - done);
-        if (count < 0 && errno == EINTR) { continue; }
-        if (count <= 0) { break; }
-        done += static_cast<std::size_t>(count);
-    }
 }
 
 // JSON strings are sanitized to valid UTF-8 before JSON escaping. No raw ADC frames.
@@ -269,26 +264,25 @@ Logger::Logger(Options options)
     if (level_ != Level::info && level_ != Level::warning && level_ != Level::error && level_ != Level::off) {
         throw std::invalid_argument("Invalid log level");
     }
-    if (!options.file_path.empty()) {
-        fd_ = open_log_file(options.file_path);
-        owned_ = true;
-    }
+    if (options.file_path.empty()) { stderr_.emplace(); }
+    else { file_fd_ = open_log_file(options.file_path); }
     try {
         if (!json_path_.empty()) {
             try { json_fd_ = open_log_file(json_path_); }
-            catch (...) { output_line(fd_, "Connection JSON sink unavailable at startup; inspect path and permissions\n"); }
+            catch (...) { write("WARN", "Connection JSON sink unavailable at startup; inspect path and permissions"); }
             json_available_.store(json_fd_ >= 0, std::memory_order_relaxed);
         }
         writer_ = std::jthread([this] { writer_loop(); });
     }
     catch (...) {
         if (json_fd_ >= 0) { ::close(json_fd_); }
-        if (owned_) { ::close(fd_); owned_ = false; }
+        if (file_fd_ >= 0) { ::close(file_fd_); }
         throw;
     }
 }
 
 Logger::~Logger() {
+    drain_deadline_.store(Clock::now() + drain_budget);
     try {
         const std::lock_guard lock(mutex_);
         report_suppressed_unlocked();
@@ -300,7 +294,7 @@ Logger::~Logger() {
     wake_.notify_one();
     if (writer_.joinable()) { writer_.join(); }
     if (json_fd_ >= 0) { ::close(json_fd_); }
-    if (owned_) { ::close(fd_); }
+    if (file_fd_ >= 0) { ::close(file_fd_); }
 }
 
 void Logger::flush() {
@@ -309,6 +303,10 @@ void Logger::flush() {
 }
 
 void Logger::writer_loop() noexcept {
+    sigset_t signals;
+    ::sigemptyset(&signals);
+    ::sigaddset(&signals, SIGPIPE);
+    (void)::pthread_sigmask(SIG_BLOCK, &signals, nullptr);
     auto next_json_drop_report = std::chrono::steady_clock::time_point{};
     for (;;) {
         std::string line;
@@ -316,6 +314,13 @@ void Logger::writer_loop() noexcept {
         try {
             std::unique_lock lock(mutex_);
             wake_.wait(lock, [this] { return stopping_ || !pending_.empty() || !json_pending_.empty() || queue_dropped_ != 0 || json_dropped_ != 0; });
+            if (Clock::now() >= drain_deadline_.load()) {
+                pending_.clear();
+                json_pending_.clear();
+                queue_dropped_ = json_dropped_ = 0;
+                drained_.notify_all();
+                return;
+            }
             if (!pending_.empty()) {
                 line = std::move(pending_.front());
                 pending_.pop_front();
@@ -350,12 +355,29 @@ void Logger::writer_loop() noexcept {
             continue;
         }
         if (json) { write_json_line(line); }
-        else { output_line(fd_, line); } // Only the worker performs potentially blocking I/O.
+        else { write_text_line(line); }
         {
             const std::lock_guard lock(mutex_);
             writing_ = false;
             if (pending_.empty() && json_pending_.empty() && queue_dropped_ == 0 && json_dropped_ == 0) { drained_.notify_all(); }
         }
+    }
+}
+
+void Logger::write_text_line(std::string_view line) noexcept {
+    constexpr std::chrono::milliseconds write_budget{250};
+    const auto write_deadline = Clock::now() + write_budget;
+    while (!line.empty() && Clock::now() < std::min(write_deadline, drain_deadline_.load())) {
+        const auto count = stderr_ ? stderr_->write(line) : ::write(file_fd_, line.data(), line.size());
+        if (count > 0) { line.remove_prefix(static_cast<std::size_t>(count)); continue; }
+        if (count < 0 && errno == EINTR) { continue; }
+        if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) && stderr_) {
+            pollfd ready{stderr_->fd(), POLLOUT, 0};
+            const auto deadline = std::min(write_deadline, drain_deadline_.load());
+            const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now()).count();
+            if (remaining > 0 && ::poll(&ready, 1, static_cast<int>(remaining)) > 0 && (ready.revents & POLLOUT) != 0) { continue; }
+        }
+        break;
     }
 }
 
@@ -376,6 +398,7 @@ void Logger::write_json_line(const std::string& line) noexcept {
         // Handle disk errors without blocking or terminating the reactor.
         std::size_t done = 0;
         while (done < line.size()) {
+            if (Clock::now() >= drain_deadline_.load()) { return; }
             const auto count = ::write(json_fd_, line.data() + done, line.size() - done);
             if (count < 0 && errno == EINTR) { continue; }
             if (count <= 0) { throw std::runtime_error("write"); }
@@ -385,7 +408,7 @@ void Logger::write_json_line(const std::string& line) noexcept {
         ::close(json_fd_);
         json_fd_ = -1;
         json_available_.store(false, std::memory_order_relaxed);
-        output_line(fd_, "Connection JSON sink disabled after I/O error; inspect disk and permissions\n");
+        write_text_line("Connection JSON sink disabled after I/O error; inspect disk and permissions\n");
     }
 }
 

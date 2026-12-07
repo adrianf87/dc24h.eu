@@ -18,6 +18,7 @@
 #include <charconv>
 #include <chrono>
 #include <condition_variable>
+#include <exception>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -29,6 +30,7 @@
 namespace dc24h::network {
 namespace {
 using Clock = std::chrono::steady_clock;
+constexpr std::chrono::seconds drain_budget{2};
 using Event = logging::ConnectionEvent;
 using logging::JsonCategory;
 using Cause = users::CloseCause;
@@ -279,7 +281,7 @@ std::optional<hublist::Statistics> TcpServer::hublist_statistics(
 }
 
 void TcpServer::request_stop() noexcept {
-    stop_.store(true);
+    if (!stop_.request_stop()) { return; }
     const std::uint64_t value = 1;
     // EAGAIN means a wakeup is already queued. The eventfd stays valid until join.
     while (::write(wake_fd_, &value, sizeof(value)) == -1 && errno == EINTR) {}
@@ -298,16 +300,16 @@ struct TcpServer::KickJob {
 
 std::optional<admin::KickError> TcpServer::request_kick(admin::VerifiedKickActor actor,std::uint64_t target,
                                                        std::string_view reason) {
-    if(!listeners_ready()||stop_.load()){return std::nullopt;}
+    if(!listeners_ready()){return std::nullopt;}
     if(reason.size()>admin::max_kick_reason_bytes){return admin::KickError::invalid_reason;}
     auto job=std::make_shared<KickJob>(actor,target,reason);
     {
         std::lock_guard lock(kick_mu_);
-        if(kick_job_){return std::nullopt;}
+        if(kick_job_||!listeners_ready()){return std::nullopt;}
         kick_job_=job;
     }
     std::unique_lock lock(job->mutex);
-    if(!job->done.wait_for(lock,std::chrono::milliseconds(1500),[&]{return job->result.has_value();})){
+    if(!job->done.wait_for(lock,std::chrono::milliseconds(1500),[&]{return job->result.has_value()||job->cancelled;})){
         job->cancelled=true; // cancellation precedes execution under this same lock
         return std::nullopt;
     }
@@ -367,7 +369,8 @@ bool TcpServer::reload_tls() {
     }
     try {
         auto replacement = std::make_shared<const adcs::Context>(options_.tls_certificate, options_.tls_private_key,
-                                                                 options_.tls_reload_hostname);
+                                                                 options_.tls_reload_hostname, stop_.get_token());
+        if (stop_.stop_requested()) { return false; }
         std::atomic_store(&tls_context_, std::move(replacement));
         logger_.info("ADCS TLS context reloaded");
         logger_.event_json(JsonCategory::admin, "tls_context_reload", {{"outcome", "completed"}});
@@ -379,9 +382,9 @@ bool TcpServer::reload_tls() {
     }
 }
 
-void TcpServer::run() {
+void TcpServer::run(const std::function<void()>& ready_callback, const std::function<void()>& draining_callback) {
     if (used_.exchange(true)) { throw std::logic_error("TcpServer::run() may only be called once"); }
-    if (stop_.load()) { return; }
+    if (stop_.stop_requested()) { return; }
 
     // Reset active on all exits, including exceptions after partially completed startup.
     struct ResetActive {
@@ -394,22 +397,43 @@ void TcpServer::run() {
             online.store(0);
         }
     } reset{active_, closed_, online_users_};
-    struct ResetReadiness {
+    Fd epoll;
+    std::vector<Fd> listeners;
+    std::unordered_map<std::uint64_t, Connection> connections;
+    // On failure close admission before RAII releases any listener or client.
+    struct ReactorExit {
         std::atomic<bool>& ready;
-        ~ResetReadiness() { ready.store(false); }
-    } reset_readiness{listeners_ready_};
-    Fd epoll(::epoll_create1(EPOLL_CLOEXEC));
+        const std::function<void()>& draining;
+        int exceptions{std::uncaught_exceptions()};
+        bool begun{};
+        void begin() {
+            begun = true;
+            if (draining) { draining(); }
+            ready.store(false);
+        }
+        ~ReactorExit() {
+            if (!begun && std::uncaught_exceptions() > exceptions) {
+                try { begin(); } catch (...) { /* Preserve the reactor error. */ }
+            }
+            ready.store(false);
+        }
+    } reactor_exit{listeners_ready_, draining_callback};
+    epoll = Fd(::epoll_create1(EPOLL_CLOEXEC));
     if (epoll.get() == -1) { system_failure("epoll_create1"); }
     watch(epoll.get(), wake_fd_, 0, EPOLLIN);
     if (!options_.tls_listeners.empty()) {
-        std::atomic_store(&tls_context_, std::make_shared<const adcs::Context>(
-            options_.tls_certificate, options_.tls_private_key, options_.tls_reload_hostname));
+        try {
+            std::atomic_store(&tls_context_, std::make_shared<const adcs::Context>(
+                options_.tls_certificate, options_.tls_private_key, options_.tls_reload_hostname, stop_.get_token()));
+        } catch (...) {
+            if (stop_.stop_requested()) { return; }
+            throw;
+        }
     }
-    std::vector<Fd> listeners;
     std::vector<bool> secure_listeners;
     std::vector<std::string> addresses;
     auto add_listener = [&](const Endpoint& endpoint, bool secure) {
-        if (stop_.load()) { return; }
+        if (stop_.stop_requested()) { return; }
         socklen_t size{};
         const auto storage = socket_address(endpoint, size);
         Fd listener(::socket(storage.ss_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
@@ -434,15 +458,8 @@ void TcpServer::run() {
     };
     for (const auto& endpoint : options_.listeners) { add_listener(endpoint, false); }
     for (const auto& endpoint : options_.tls_listeners) { add_listener(endpoint, true); }
-    // Log readiness only after every configured listener has started successfully.
-    for (std::size_t i = 0; i < addresses.size(); ++i) {
-        const bool secure = secure_listeners[i];
-        logger_.info(std::string(secure ? "ADCS" : "Network") + " listening on " + addresses[i]);
-        logger_.event_json(JsonCategory::hub, "listener_ready", {
-            {"local_endpoint", addresses[i]}, {"transport", secure ? "ADCS" : "ADC"},
-        });
-    }
-    std::unordered_map<std::uint64_t, Connection> connections;
+    if (stop_.stop_requested()) { return; }
+    const auto listener_count = listeners.size();
     auto active_settings = options_.current_live_settings ? options_.current_live_settings() : nullptr;
     if (!active_settings) { active_settings = std::make_shared<const LiveSettings>(options_.idle_timeout, options_.chat); }
     adc::LoginLimits login_limits;
@@ -514,6 +531,8 @@ void TcpServer::run() {
     std::array<epoll_event, 64> events{};
     bool accepting = true;
     Clock::time_point resume_accepting{};
+    std::optional<Clock::time_point> drain_deadline;
+    const auto processing = [&] { return drain_deadline ? Clock::now() < *drain_deadline : !stop_.stop_requested(); };
 
     enum class Warning { invalid_frame, connection_limit, idle, tls_failure, handshake_timeout, peer_io, admission_quota, frame_quota, partial_frame, login_timeout, output_timeout, negotiation_limit, identity_limit, authentication_limit, session_id_limit, session_limit, tcp_protection, count };
     std::array<std::optional<Clock::time_point>, static_cast<std::size_t>(Warning::count)> last_warnings{};
@@ -611,7 +630,7 @@ void TcpServer::run() {
         // DEL before close; event tokens are never reused even when the OS reuses an fd.
         ::epoll_ctl(epoll.get(), EPOLL_CTL_DEL, iterator->second.fd.get(), nullptr);
         peer_limiter.release(iterator->second.peer_key, !login.session_model(iterator->first).was_ready());
-        login.disconnect(iterator->first, reason != Event::shutdown, cause, Clock::now());
+        login.disconnect(iterator->first, !drain_deadline && reason != Event::shutdown, cause, Clock::now());
         connections.erase(iterator);
         active_.fetch_sub(1);
         closed_.fetch_add(1);
@@ -706,21 +725,19 @@ void TcpServer::run() {
         if (samples != std::numeric_limits<std::uint64_t>::max()) { reactor_samples_.store(samples + 1); }
     };
     // All listener and session/transport initialization is complete.
-    if (!stop_.load() && listeners.size() == options_.listeners.size() + options_.tls_listeners.size()) {
+    if (!stop_.stop_requested()) {
         listeners_ready_.store(true);
+        if (ready_callback) { ready_callback(); }
+        for (std::size_t i = 0; i < addresses.size(); ++i) {
+            const bool secure = secure_listeners[i];
+            logger_.info(std::string(secure ? "ADCS" : "Network") + " listening on " + addresses[i]);
+            logger_.event_json(JsonCategory::hub, "listener_ready", {
+                {"local_endpoint", addresses[i]}, {"transport", secure ? "ADCS" : "ADC"},
+            });
+        }
         logger_.event_json(JsonCategory::hub, "hub_ready");
     }
-    struct RestartNotice { users::SessionId actor; Clock::time_point deadline; };
-    std::optional<RestartNotice> restart;
-    while (!stop_.load()) {
-        if (const auto actor = login.poll_hub_commands()) {
-            restart = RestartNotice{*actor, Clock::now() + std::chrono::seconds(1)};
-        }
-        if (restart && (!connections.contains(restart->actor.value()) || login.output(restart->actor.value()).empty() ||
-            Clock::now() >= restart->deadline)) {
-            restart_requested_ = true;
-            break;
-        }
+    const auto update_running_hub = [&] {
         if (options_.current_live_settings) {
             auto settings = options_.current_live_settings();
             if (settings && settings != active_settings) {
@@ -756,6 +773,33 @@ void TcpServer::run() {
             accepting = true;
             logger_.event_json(JsonCategory::hub, "listeners_resumed");
         }
+    };
+    while (true) {
+        if (!drain_deadline) {
+            if (!stop_.stop_requested() && login.poll_hub_commands()) { restart_requested_ = true; }
+            if (stop_.stop_requested() || restart_requested_) {
+                reactor_exit.begin();
+                listeners.clear();
+                std::shared_ptr<KickJob> kick;
+                {
+                    const std::lock_guard lock(kick_mu_);
+                    kick = std::move(kick_job_);
+                }
+                if (kick) {
+                    const std::lock_guard lock(kick->mutex);
+                    kick->cancelled = true;
+                    kick->done.notify_one();
+                }
+                const auto now = Clock::now();
+                drain_deadline = now + drain_budget;
+                for (auto it = connections.begin(); it != connections.end(); ++it) {
+                    begin_close(it, adc::CloseReason::shutdown, now);
+                }
+            } else {
+                update_running_hub();
+            }
+        }
+        if (drain_deadline && (!processing() || connections.empty())) { break; }
         // A relay can queue output for a peer other than the current event.
         // Refresh every interest before waiting; never poll EPOLLOUT without work.
         for (auto it = connections.begin(); it != connections.end();) {
@@ -778,6 +822,7 @@ void TcpServer::run() {
                 connection.interest = interest;
             }
         }
+        if (drain_deadline && (!processing() || connections.empty())) { break; }
         // SSL_pending bytes have no corresponding kernel readiness event. Schedule
         // them explicitly while retaining the bounded per-client read budget.
         std::vector<epoll_event> buffered;
@@ -799,8 +844,12 @@ void TcpServer::run() {
             }
             busy_from.reset();
         }
-        const int count = ::epoll_wait(epoll.get(), events.data(), static_cast<int>(events.size()),
-                                       buffered.empty() ? 250 : 0);
+        int timeout = buffered.empty() ? 250 : 0;
+        if (drain_deadline) {
+            const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(*drain_deadline - Clock::now()).count();
+            timeout = static_cast<int>(std::clamp<decltype(remaining)>(remaining, 0, timeout));
+        }
+        const int count = ::epoll_wait(epoll.get(), events.data(), static_cast<int>(events.size()), timeout);
         if (count == -1) {
             if (errno == EINTR) { continue; }
             system_failure("epoll_wait");
@@ -808,15 +857,16 @@ void TcpServer::run() {
         busy_from = Clock::now();
         // An API write can complete while epoll waits. Read the current profile
         // before handling the next client command or connection.
-        if (options_.current_hub_profile) {
+        if (!drain_deadline && !processing()) { continue; }
+        if (!drain_deadline && options_.current_hub_profile) {
             auto profile = options_.current_hub_profile();
             if (profile && profile != active_profile) {
                 login.update_hub_profile(*profile);
                 active_profile = std::move(profile);
             }
         }
-        login.poll_command_bot();
-        if (options_.current_hublist) {
+        if (!drain_deadline) { login.poll_command_bot(); }
+        if (!drain_deadline && options_.current_hublist) {
             auto settings = options_.current_hublist();
             if (settings != active_hublist) {
                 active_hublist = std::move(settings);
@@ -840,16 +890,22 @@ void TcpServer::run() {
             }
         }
         for (const auto& event : ready) {
-            if (stop_.load()) { break; }
+            if (!processing()) { break; }
             const auto token = event.data.u64;
-            if (token == 0) { continue; } // stop_ is authoritative; eventfd is not drained.
-            if (token <= listeners.size()) {
-                if (!accepting) { continue; }
+            if (token == 0) {
+                std::uint64_t wakeups{};
+                if (::read(wake_fd_, &wakeups, sizeof(wakeups)) < 0 && errno != EAGAIN && errno != EINTR) {
+                    system_failure("read stop eventfd");
+                }
+                continue;
+            }
+            if (token <= listener_count) {
+                if (drain_deadline || !accepting) { continue; }
                 if ((event.events & (EPOLLERR | EPOLLHUP)) != 0) {
                     throw std::runtime_error("TCP listener failed");
                 }
                 // Bounded batches keep a connection flood from starving shutdown/read events.
-                for (int batch = 0; batch < 64 && !stop_.load(); ++batch) {
+                for (int batch = 0; batch < 64 && !stop_.stop_requested(); ++batch) {
                     sockaddr_storage remote{};
                     socklen_t remote_size = sizeof(remote);
                     Fd client(::accept4(listeners[static_cast<std::size_t>(token - 1)].get(),
@@ -1085,7 +1141,7 @@ void TcpServer::run() {
                 if (connection.write_wait &&
                     (event.events & (*connection.write_wait == adcs::IoStatus::want_read ? EPOLLIN : EPOLLOUT)) == 0) { return; }
                 const auto& session = login.session_model(token);
-                for (int batch = 0; batch < 8 && !stop_.load(); ++batch) {
+                for (int batch = 0; batch < 8 && processing(); ++batch) {
                     const auto output = login.output(token);
                     if (output.empty() || session.immediate()) { break; }
                     std::size_t sent = 0;
@@ -1139,7 +1195,7 @@ void TcpServer::run() {
                 (event.events & EPOLLIN) != 0 || (found->second.tls && found->second.tls->pending());
             if (!closed && found->second.tls_ready && !found->second.write_wait &&
                 (!login.closing(token) || found->second.want_write) && readable) {
-                for (int batch = 0; batch < 8 && !stop_.load(); ++batch) {
+                for (int batch = 0; batch < 8 && processing(); ++batch) {
                     if (expire(found, Clock::now())) { removed = true; break; }
                     std::size_t size = 0;
                     if (found->second.tls) {
@@ -1252,8 +1308,10 @@ void TcpServer::run() {
             (void)expire(current, now);
         }
     }
-    // Close listeners first, then active clients, before reporting stopped.
-    listeners.clear();
+    if (!connections.empty()) {
+        logger_.warning("Network drain deadline exceeded; closing remaining connections");
+        logger_.event_json(JsonCategory::hub, "network_drain_timeout", {{"connections", connections.size()}});
+    }
     while (!connections.empty()) { disconnect(connections.begin(), Event::shutdown); }
     active_.store(0);
     publish_users();

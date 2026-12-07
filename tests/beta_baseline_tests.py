@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lock prior beta-0.3 safety limits and current 0.9.20-rc.2+build.46 metadata."""
+"""Lock prior beta-0.3 safety limits and current 0.9.20-rc.2+build.47 metadata."""
 
 from pathlib import Path
 import re
@@ -117,7 +117,7 @@ def main():
     errors = []
     cmake = check(ROOT / "CMakeLists.txt", (
         "project(dc24h VERSION 0.9.20 LANGUAGES CXX)",
-        'set(DC24H_VERSION "0.9.20-rc.2+build.46")',
+        'set(DC24H_VERSION "0.9.20-rc.2+build.47")',
         'add_executable(dc24h-service-controller',
         'service.controller.process',
         "add_test(NAME beta.baseline ",
@@ -155,7 +155,7 @@ def main():
     require("ubuntu-latest" not in workflow, "build.yml: ubuntu-latest is selected", errors)
     check(ROOT / "README.md", (
         "# dc24h.eu",
-        "Current code version: 0.9.20-rc.2+build.46",
+        "Current code version: 0.9.20-rc.2+build.47",
         "High Starter v0.9.20-rc.1 pre-release",
         "Release and production activation require Owner approval",
         "beta-0.3.11–beta-0.3.12 Stage IV",
@@ -172,7 +172,7 @@ def main():
         "beta-0.1.8 Development baseline",
         "<summary>Alpha 0.9.x (17 releases)</summary>",
     ), errors)
-    check(ROOT / "doc/README.md", ("Current dc24h.eu code:", "0.9.20-rc.2+build.46",
+    check(ROOT / "doc/README.md", ("Current dc24h.eu code:", "0.9.20-rc.2+build.47",
                                    "Release and production activation require Owner approval"), errors)
     check(ROOT / "doc/us/BETA.md", (
         "# Combined hardening release — beta-0.2.7 to beta-0.2.12",
@@ -331,7 +331,7 @@ def main():
         "Owner-only fixed hub status/action",
     ), errors)
     check(ROOT / "webadmin/src/lib/status.ts", (
-        'export const WEBADMIN_VERSION = "0.9.20-rc.2+build.46";',
+        'export const WEBADMIN_VERSION = "0.9.20-rc.2+build.47";',
         '!/^(?:alpha-\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|beta-\\d{1,3}\\.\\d{1,3}(?:\\.\\d{1,3})?|\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}-rc\\.[1-9]\\d{0,2}\\+build\\.[1-9]\\d{0,5})$/.test(server.version)',
     ), errors)
     check(ROOT / "src/security/roles.cpp", (
@@ -376,7 +376,7 @@ def main():
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    print("Beta 0.3 safety baseline and RC.2 Build 46 candidate metadata verified")
+    print("Beta 0.3 safety baseline and RC.2 Build 47 candidate metadata verified")
     return 0
 
 

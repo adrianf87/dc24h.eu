@@ -1,5 +1,11 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 47
+
+- Handle SIGINT and SIGTERM during startup and restart. Report Core readiness after all ADC and ADCS listeners start.
+- Return HTTP 503 for new API writes during shutdown. Drain queued ADC output, send TLS `close_notify`, and limit log draining within the 12-second process shutdown budget.
+- Cover blocked MariaDB and log I/O, listener failures, restart cancellation, and shutdown races in the regression suite.
+
 ## dc24h.eu RC.2 Build 46
 
 - Require acceptance of the current hub terms for public WebAdmin registration. WebAdmin migration 11 records the terms version and acceptance time on the account registration audit entry.

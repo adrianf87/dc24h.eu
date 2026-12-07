@@ -6,7 +6,7 @@
 #include "dc24h/accounts/adc_authentication.hpp"
 #include "dc24h/configuration/configuration.hpp"
 #include "dc24h/core/server.hpp"
-#include "dc24h/core/termination_signals.hpp"
+#include "dc24h/core/shutdown_controller.hpp"
 #include "dc24h/logging/logger.hpp"
 #include "dc24h/monitoring/process.hpp"
 #include "dc24h/network/tcp_server.hpp"
@@ -62,7 +62,7 @@ void apply_hub_environment(dc24h::configuration::Settings& settings) {
     }
 }
 
-void verify_hub_files(const dc24h::configuration::Settings& settings) {
+void verify_hub_files(const dc24h::configuration::Settings& settings, std::stop_token shutdown) {
     (void)dc24h::configuration::HubProfile(settings);
     (void)dc24h::configuration::Hublist(settings);
     if (settings.authentication.enabled) {
@@ -70,7 +70,7 @@ void verify_hub_files(const dc24h::configuration::Settings& settings) {
     }
     if (!settings.network.tls_listeners.empty()) {
         (void)dc24h::adcs::Context(settings.network.tls_certificate, settings.network.tls_private_key,
-            settings.network.tls_reload_hostname);
+            settings.network.tls_reload_hostname, shutdown);
     }
 }
 
@@ -95,12 +95,14 @@ void finish_restart(const RestartAudit& record, bool succeeded, dc24h::logging::
 }
 }
 
-int main(int argc, char* argv[]) {
+int main(int argc, char* argv[]) try {
     // A TLS write after a peer closes must fail locally, not kill the process.
     if (std::signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
         std::cerr << "Cannot configure SIGPIPE handling\n";
         return EXIT_FAILURE;
     }
+    dc24h::core::ShutdownController shutdown;
+    const auto signal_result = [&] { return shutdown.signal() < 0 ? EXIT_FAILURE : EXIT_SUCCESS; };
     // Select CLI error language without treating another option's value as a key.
     auto language = dc24h::i18n::Language::us;
     for (int i = 1; i < argc; ++i) {
@@ -119,11 +121,13 @@ int main(int argc, char* argv[]) {
         parsed = dc24h::configuration::parse_arguments(argc, argv);
         language = parsed.settings.logging.language;
     } catch (const std::exception& error) {
+        if (shutdown.signal() != 0) { return signal_result(); }
         std::cerr << dc24h::i18n::translate("Invalid arguments: ", language)
                   << dc24h::i18n::translate(error.what(), language)
                   << dc24h::i18n::translate(". Use dc24h --help.\n", language);
         return 2;
     }
+    if (shutdown.signal() != 0) { return signal_result(); }
 
     if (parsed.show_help) {
         std::cout << dc24h::i18n::help(language);
@@ -140,7 +144,8 @@ int main(int argc, char* argv[]) {
     apply_hub_environment(parsed.settings);
     if (parsed.check_only) {
         try {
-            verify_hub_files(parsed.settings);
+            shutdown.phase("configuration check");
+            verify_hub_files(parsed.settings, shutdown.termination());
             std::cout << dc24h::i18n::translate("Configuration OK (network ports not bound; log file not opened)\n", language);
             return EXIT_SUCCESS;
         } catch (const std::exception& error) {
@@ -153,7 +158,10 @@ int main(int argc, char* argv[]) {
     if (parsed.check_database || parsed.migrate_database || parsed.database_status ||
         !parsed.backup_database.empty() || !parsed.restore_database.empty()) {
         try {
-            dc24h::database::Connection database(parsed.settings.database);
+            shutdown.phase("MariaDB command");
+            auto options = parsed.settings.database;
+            options.shutdown = shutdown.termination();
+            dc24h::database::Connection database(options);
             database.ping();
             if (parsed.migrate_database) {
                 const auto applied = dc24h::database::migrate(database);
@@ -185,15 +193,39 @@ int main(int argc, char* argv[]) {
         apply_hub_environment(settings);
         return settings;
     };
-    const auto serve_hub = [&](dc24h::configuration::Settings& current, const dc24h::core::TerminationSignals& signals,
-                               std::optional<HubRestart>& restart, const std::optional<RestartAudit>& starting, bool& startup_reached) {
+    const auto serve_hub = [&](dc24h::configuration::Settings& current, std::optional<HubRestart>& restart,
+                               const std::optional<RestartAudit>& starting, bool& startup_reached) {
         auto settings = current;
         if (const auto* path = std::getenv("DC24H_CONNECTION_LOG")) {
             settings.logging.connection_json_path = path;
         }
+        shutdown.phase("Logger");
         dc24h::logging::Logger logger(settings.logging);
         using dc24h::logging::JsonCategory;
+        std::stop_source hub_stop;
+        const auto stopping = hub_stop.get_token();
+        const auto stop_hub = [&] {
+            shutdown.begin_shutdown();
+            hub_stop.request_stop();
+        };
+        const std::stop_callback on_termination(shutdown.termination(), [&] {
+            const auto received = shutdown.signal();
+            if (received > 0) {
+                logger.event_json(JsonCategory::hub, "shutdown_requested", {{"signal", received == SIGINT ? "SIGINT" : "SIGTERM"}});
+            }
+            stop_hub();
+            if (received < 0) { logger.error("Termination signal waiter failed"); }
+            else { logger.info(received == SIGINT ? "Received SIGINT; requesting stop" : "Received SIGTERM; requesting stop"); }
+        });
+        const auto stopped = [&](int result) {
+            logger.event_json(JsonCategory::hub, "hub_stopped", {{"outcome", result == EXIT_SUCCESS ? "completed" : "failed"}});
+            shutdown.phase("Logger");
+            return result;
+        };
+        std::atomic<bool> api_failed{false};
         try {
+            if (stopping.stop_requested()) { return stopped(signal_result()); }
+            shutdown.phase("hub configuration");
             logger.info(std::string("Starting dc24h.eu ") + std::string(dc24h::release_name) +
                         " (" + std::string(dc24h::version) + ")");
             const auto hub_profile = std::make_shared<dc24h::configuration::HubProfile>(settings);
@@ -226,22 +258,28 @@ int main(int argc, char* argv[]) {
                     " login_timeout_seconds=" + std::to_string(settings.network.security.login_timeout.count()) +
                     " output_timeout_seconds=" + std::to_string(settings.network.security.output_timeout.count()) +
                     " close_timeout_seconds=" + std::to_string(settings.network.security.close_timeout.count()));
-            std::unique_ptr<dc24h::database::Connection> database;
-            if (settings.database.enabled) {
-                database = std::make_unique<dc24h::database::Connection>(settings.database);
-                database->ping();
+            const bool database_enabled = settings.database.enabled;
+            auto database_options = settings.database;
+            database_options.shutdown = stopping;
+            if (stopping.stop_requested()) { return stopped(signal_result()); }
+            if (database_enabled) {
+                shutdown.phase("MariaDB startup");
+                dc24h::database::Connection database(database_options);
+                database.ping();
                 logger.info("Database connected");
                 logger.event_json(JsonCategory::hub, "database_connected");
-                settings.network.bans=dc24h::bans::Repository(*database).load(dc24h::bans::Directory::now());
+                settings.network.bans=dc24h::bans::Repository(database).load(dc24h::bans::Directory::now());
                 logger.info("Ban policy loaded");
+                if (settings.authentication.enabled && !stopping.stop_requested()) {
+                    const auto key = dc24h::accounts::AdcSecretKey::load(settings.authentication.key_file);
+                    settings.network.authentication = dc24h::accounts::AdcAuthenticationDirectory::load(database, key,
+                        settings.authentication.max_accounts, settings.authentication.require_tls);
+                    logger.info("ADC account authentication enabled");
+                    logger.event_json(JsonCategory::hub, "account_authentication_enabled");
+                }
             }
-            if (settings.authentication.enabled) {
-                const auto key = dc24h::accounts::AdcSecretKey::load(settings.authentication.key_file);
-                settings.network.authentication = dc24h::accounts::AdcAuthenticationDirectory::load(*database,key,
-                    settings.authentication.max_accounts,settings.authentication.require_tls);
-                logger.info("ADC account authentication enabled");
-                logger.event_json(JsonCategory::hub, "account_authentication_enabled");
-            }
+            if (stopping.stop_requested()) { return stopped(signal_result()); }
+            shutdown.phase("Network initialization");
             // Capture owning startup policy before Options moves its strings.
             const auto public_settings = dc24h::configuration::public_settings(settings);
             const auto transfer_settings = settings.network.transfers;
@@ -259,16 +297,52 @@ int main(int argc, char* argv[]) {
                 std::filesystem::path(settings.api.token_file).parent_path();
             settings.network.maxmind_directory = (hub_state / "maxminddb").string();
             auto initial_bans=settings.network.bans;
-            auto moderation=database?std::make_shared<dc24h::admin::LiveModeration>():nullptr;
+            auto moderation=database_enabled?std::make_shared<dc24h::admin::LiveModeration>():nullptr;
             settings.network.moderation=moderation;
-            const auto hub_commands = database && settings.authentication.enabled
+            const auto hub_commands = database_enabled && settings.authentication.enabled
                 ? std::make_shared<dc24h::admin::LiveHubCommands>() : nullptr;
             settings.network.hub_commands = hub_commands;
             auto live_settings = std::make_shared<const dc24h::network::LiveSettings>(
                 settings.network.idle_timeout, settings.network.chat);
             if (hub_commands) { settings.network.current_live_settings = [&] { return std::atomic_load(&live_settings); }; }
             dc24h::network::TcpServer network(logger, std::move(settings.network));
+            dc24h::core::Server server(logger, &network);
+            const std::stop_callback stop_core(stopping, [&] { server.request_stop(); });
             std::unique_ptr<dc24h::hublist::Registrar> registrar;
+            const auto started = std::chrono::steady_clock::now();
+            std::unique_ptr<dc24h::api::Server> api;
+            std::jthread ban_thread;
+            std::jthread moderation_thread;
+            std::jthread hub_commands_thread;
+            const auto begin_drain = [&] {
+                stop_hub();
+                if (registrar) { registrar->request_stop(); }
+                shutdown.phase("Network drain");
+            };
+            const auto join_workers = [&] {
+                stop_hub();
+                if (registrar) { registrar->request_stop(); }
+                // The reactor can no longer publish a moderation outcome.
+                moderation_thread.request_stop();
+                shutdown.phase("API worker");
+                api.reset();
+                shutdown.phase("hub commands worker");
+                if (hub_commands_thread.joinable()) { hub_commands_thread.join(); }
+                shutdown.phase("moderation worker");
+                if (moderation_thread.joinable()) { moderation_thread.join(); }
+                shutdown.phase("ban refresh worker");
+                if (ban_thread.joinable()) { ban_thread.join(); }
+                shutdown.phase("hublist registration worker");
+                registrar.reset();
+            };
+            struct JoinWorkers {
+                const decltype(join_workers)& join;
+                bool joined{};
+                void finish() {
+                    if (!joined) { joined = true; join(); }
+                }
+                ~JoinWorkers() { finish(); }
+            } workers{join_workers};
             if (hub_commands || hublist->editable() || hublist->get()->registers()) {
                 registrar = std::make_unique<dc24h::hublist::Registrar>([hublist] { return hublist->get(); },
                     [hub_profile] { return hub_profile->get(); },
@@ -276,26 +350,22 @@ int main(int argc, char* argv[]) {
                     [&] { return network.listeners_ready(); }, &logger);
             }
             if (!tls_reload.hostname.empty()) { tls_reload.apply = [&network] { return network.reload_tls(); }; }
-            dc24h::core::Server server(logger, &network);
-            std::atomic<bool> terminating{false};
-            std::atomic<bool> signal_error{false};
-            const auto started = std::chrono::steady_clock::now();
             // Keep the serving hub's historical read-only API by default.
             // Stage IV private password verification is enabled only after a
             // separately reviewed OWNER activation + hub restart.
             const char* stage4_private_ack = std::getenv("DC24H_STAGE4_PRIVATE_AUTH_ACK");
             const bool stage4_private_auth = stage4_private_ack &&
                 std::string_view(stage4_private_ack) == "OWNER_WEBADMIN_PUBLIC_ACTIVATION_GO";
-            std::unique_ptr<dc24h::api::Server> api;
-            if (settings.api.enabled) {
+            if (settings.api.enabled && !stopping.stop_requested()) {
+                shutdown.phase("API startup");
                 std::string moderation_instance;
                 dc24h::api::AccountHandler live_kick;
-                if(database){
+                if(database_enabled){
                     unsigned char random[16]{};
                     if(RAND_bytes(random,sizeof(random))!=1){throw std::runtime_error("Moderation instance generation failed");}
                     constexpr char hex[]="0123456789abcdef";
                     for(auto b:random){moderation_instance+=hex[b>>4];moderation_instance+=hex[b&15];}
-                    live_kick=dc24h::api::stage4_kick_handler(settings.database,moderation_instance,
+                    live_kick=dc24h::api::stage4_kick_handler(database_options,moderation_instance,
                         [&](dc24h::admin::VerifiedKickActor actor,std::uint64_t target,std::string_view reason){
                             return network.request_kick(actor,target,reason);
                         });
@@ -334,11 +404,11 @@ int main(int argc, char* argv[]) {
                     const auto stats = network.statistics();
                     const auto profile = hub_profile->get();
                     return dc24h::api::Snapshot{
-                        server.state() == dc24h::core::State::running,
+                        !stopping.stop_requested() && server.state() == dc24h::core::State::running,
                         static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(
                             std::chrono::steady_clock::now() - started).count()),
                         stats.active, stats.accepted, stats.adc_frames, stats.adcs_handshakes,
-                        stats.security_rejected, stats.security_closed, database != nullptr,
+                        stats.security_rejected, stats.security_closed, database_enabled,
                         stats.rejected, stats.closed, stats.received_bytes, stats.sent_bytes,
                         stats.peak_connections, stats.online_users, stats.peak_online_users, stats.successful_logins, stats.chat, stats.search, settings.network.search, stats.transfers, transfer_settings, public_settings, stats.kick, stats.mute,
                         process.available, process.cpu_user_ms, process.cpu_system_ms, window_ms, delta_ms, process.rss_bytes,
@@ -351,27 +421,27 @@ int main(int argc, char* argv[]) {
                         profile->description,profile->topic,hub_profile->profile_editable(),
                         profile->bot_nickname,profile->bot_description,profile->share_limits,profile->user_capacity,
                         profile->send_user_info()};
-                }, [&] { signal_error.store(true); server.request_stop(); },
-                database && stage4_private_auth
-                    ? dc24h::api::public_account_access_handler(settings.database)
+                }, [&] { api_failed.store(true); stop_hub(); },
+                database_enabled && stage4_private_auth
+                    ? dc24h::api::public_account_access_handler(database_options)
                     : dc24h::api::AccountHandler{},
                 [&] { return network.presence(); }, std::move(tls_reload),
                 std::move(live_kick),std::move(moderation_instance),
-                dc24h::api::hub_profile_handler(hub_profile,settings.database),
-                dc24h::api::hublist_handler(hublist, settings.database,
-                    [&] { return registrar ? registrar->status() : nullptr; }));
+                dc24h::api::hub_profile_handler(hub_profile,database_options),
+                dc24h::api::hublist_handler(hublist, database_options,
+                    [&] { return registrar ? registrar->status() : nullptr; }), stopping);
                 api->start();
             }
 
 
+            shutdown.phase("worker startup");
             // Dedicated read-only SQL worker; retain the last complete policy on failure.
-            std::jthread ban_thread;
-            if(database){
-                ban_thread=std::jthread([&, previous=std::move(initial_bans)](std::stop_token stop) mutable {
+            if(database_enabled && !stopping.stop_requested()){
+                ban_thread=std::jthread([&, previous=std::move(initial_bans), stop=stopping]() mutable {
                     bool degraded=false;
                     while(!stop.stop_requested()){
                         try{
-                            dc24h::database::Connection reader(settings.database);
+                            dc24h::database::Connection reader(database_options);
                             auto next=dc24h::bans::Repository(reader).load(dc24h::bans::Directory::now());
                             if(stop.stop_requested()){break;}
                             if(!previous||*next!=*previous){network.publish_bans(next);previous=std::move(next);}
@@ -382,6 +452,7 @@ int main(int argc, char* argv[]) {
                                 degraded = false;
                             }
                         }catch(...){
+                            if(stop.stop_requested()){break;}
                             network.note_ban_refresh(false);
                             if (!degraded) {
                                 logger.warning("Ban policy refresh unavailable; retaining last complete policy");
@@ -396,8 +467,7 @@ int main(int argc, char* argv[]) {
             // The SQL worker owns credential revalidation and durable writes.
             // A kick is only applied after its intent has committed. A crash or
             // lost acknowledgement leaves a started audit record for review.
-            std::jthread moderation_thread;
-            if(moderation){
+            if(moderation && !stopping.stop_requested()){
                 moderation_thread=std::jthread([&](std::stop_token stop){
                     using namespace dc24h;
                     using admin::LiveState;using admin::LiveAction;
@@ -406,13 +476,17 @@ int main(int argc, char* argv[]) {
                         for(const auto& job:moderation->snapshot()){
                             if(!job){continue;}
                             const auto state=job->state.load();
-                            if(state!=LiveState::finish&&(state!=LiveState::queued||stop.stop_requested())){continue;}
+                            const bool abandoned_kick = state == LiveState::prepared && stop.stop_requested();
+                            const bool finish_kick = state == LiveState::finish || abandoned_kick;
+                            if(!finish_kick&&(state!=LiveState::queued||stopping.stop_requested())){continue;}
                             job->state.store(LiveState::working);
                             work=true;
                             try{
-                                database::Connection connection(settings.database);
+                                // Settle durable kick intents even after new work has been cancelled.
+                                database::Connection connection(finish_kick ? settings.database : database_options);
                                 audit::Repository audit(connection);
-                                if(state==LiveState::finish){
+                                if(finish_kick){
+                                    job->succeeded = !abandoned_kick && job->succeeded;
                                     audit.finish_kick(job->record_id,job->actor_account,job->succeeded);
                                     job->state.store(LiveState::complete);
                                     continue;
@@ -459,13 +533,14 @@ int main(int argc, char* argv[]) {
                                 job->state.store(LiveState::failed);
                             }
                         }
-                        if(stop.stop_requested()){break;}
+                        // Take a fresh snapshot after a stop so a just-prepared
+                        // intent is settled after the reactor has returned.
+                        if(stop.stop_requested() && !work){break;}
                         if(!work){std::this_thread::sleep_for(std::chrono::milliseconds(50));}
                     }
                 });
             }
-            std::jthread hub_commands_thread;
-            if (hub_commands || starting) {
+            if ((hub_commands || starting) && !stopping.stop_requested()) {
                 dc24h::api::Options account_api;
                 const char* socket = std::getenv("DC24H_WEBADMIN_AUTH_SOCKET");
                 const char* token_file = std::getenv("DC24H_WEBADMIN_AUTH_TOKEN_FILE");
@@ -474,14 +549,14 @@ int main(int argc, char* argv[]) {
                     account_api.socket_path = socket;
                     account_api.token_file = token_file;
                 }
-                hub_commands_thread = std::jthread([&, account_api = std::move(account_api)](std::stop_token stop) {
+                hub_commands_thread = std::jthread([&, account_api = std::move(account_api), stop=stopping] {
                     using namespace dc24h;
                     using admin::HubCommand;
                     if (starting) {
                         while (!network.listeners_ready() && !stop.stop_requested()) {
                             std::this_thread::sleep_for(std::chrono::milliseconds(25));
                         }
-                        if (network.listeners_ready()) {
+                        if (!stop.stop_requested() && network.listeners_ready()) {
                             startup_reached = true;
                             finish_restart(*starting, true, &logger);
                         }
@@ -489,7 +564,7 @@ int main(int argc, char* argv[]) {
                     if (!hub_commands) { return; }
                     while (auto job = hub_commands->wait(stop)) {
                         try {
-                            database::Connection connection(settings.database);
+                            database::Connection connection(database_options);
                             if (!api::active_hub_owner(connection, job->actor.account_id)) {
                                 job->error = "This command requires an active Owner";
                             } else if (job->command == HubCommand::webadmin) {
@@ -518,8 +593,12 @@ int main(int argc, char* argv[]) {
                                 logger.info("Hub configuration reloaded");
                             } else if (job->command == HubCommand::restart) {
                                 auto candidate = read_configuration();
-                                verify_hub_files(candidate);
-                                if (candidate.database.enabled) { database::Connection(candidate.database).ping(); }
+                                verify_hub_files(candidate, stop);
+                                if (candidate.database.enabled) {
+                                    auto candidate_database = candidate.database;
+                                    candidate_database.shutdown = stop;
+                                    database::Connection(candidate_database).ping();
+                                }
                                 if (stop.stop_requested() || !api::active_hub_owner(connection, job->actor.account_id)) {
                                     job->error = "Hub restart refused";
                                 } else {
@@ -561,88 +640,79 @@ int main(int argc, char* argv[]) {
                     }
                 });
             }
-            std::jthread signal_thread([&](std::stop_token stop) {
-                try {
-                    if (const auto signal = signals.wait(stop)) {
-                        terminating.store(true);
-                        logger.info(*signal == SIGINT ? "Received SIGINT; requesting stop"
-                                                     : "Received SIGTERM; requesting stop");
-                        logger.event_json(JsonCategory::hub, "shutdown_requested", {{"signal", *signal == SIGINT ? "SIGINT" : "SIGTERM"}});
-                        server.request_stop();
-                    }
-                } catch (const std::exception& error) {
-                    logger.error(error.what());
-                    signal_error.store(true);
-                    server.request_stop();
-                }
-            });
-
-            server.run();
-            hub_commands_thread.request_stop();
-            if (hub_commands_thread.joinable()) { hub_commands_thread.join(); }
-            moderation_thread.request_stop();
-            if(moderation_thread.joinable()){moderation_thread.join();}
-            ban_thread.request_stop();
-            if(ban_thread.joinable()){ban_thread.join();}
-            signal_thread.request_stop();
-            signal_thread.join();
-            api.reset(); // Stop/join callbacks before Core, Network and database destruction.
+            shutdown.phase("Network/TLS startup and reactor");
+            server.run(begin_drain);
+            workers.finish();
+            const auto result = api_failed.load() ? EXIT_FAILURE : signal_result();
             if (restart) {
-                if (network.restart_requested() && !terminating.load() && !signal_error.load()) {
+                if (network.restart_requested() && shutdown.signal() == 0 && result == EXIT_SUCCESS) {
                     logger.info("Restarting hub");
                     logger.event_json(JsonCategory::hub, "hub_restarting", {{"audit_id", restart->audit.event}});
-                }
-                else {
+                } else {
+                    shutdown.phase("restart audit");
                     finish_restart(restart->audit, false, &logger);
                     restart.reset();
                 }
             }
-            logger.event_json(JsonCategory::hub, "hub_stopped", {{"outcome", signal_error.load() ? "failed" : "completed"}});
-            return signal_error.load() ? EXIT_FAILURE : EXIT_SUCCESS;
+            return stopped(result);
         } catch (const std::exception& error) {
-            logger.error(error.what());
-            logger.event_json(JsonCategory::hub, "hub_failed");
+            stop_hub();
+            const bool interrupted = shutdown.signal() > 0 && !api_failed.load();
+            if (!interrupted) {
+                logger.error(error.what());
+                logger.event_json(JsonCategory::hub, "hub_failed");
+            }
             if (restart) {
+                shutdown.phase("restart audit");
                 finish_restart(restart->audit, false, &logger);
                 restart.reset();
             }
-            return EXIT_FAILURE;
+            return stopped(interrupted ? EXIT_SUCCESS : EXIT_FAILURE);
         }
     };
 
-    try {
-        // All workers inherit the blocked termination signals across hub restarts.
-        const dc24h::core::TerminationSignals signals;
-        auto settings = std::move(parsed.settings);
-        std::optional<dc24h::configuration::Settings> fallback;
-        std::optional<RestartAudit> starting;
-        for (;;) {
-            std::optional<HubRestart> restart;
-            bool startup_reached = false;
-            int result = EXIT_FAILURE;
-            try { result = serve_hub(settings, signals, restart, starting, startup_reached); }
-            catch (const std::exception& error) {
+    auto settings = std::move(parsed.settings);
+    std::optional<dc24h::configuration::Settings> fallback;
+    std::optional<RestartAudit> starting;
+    for (;;) {
+        if (shutdown.signal() != 0) {
+            if (starting) {
+                shutdown.phase("restart audit");
+                finish_restart(*starting, false);
+            }
+            return signal_result();
+        }
+        std::optional<HubRestart> restart;
+        bool startup_reached = false;
+        int result = EXIT_FAILURE;
+        try { result = serve_hub(settings, restart, starting, startup_reached); }
+        catch (const std::exception& error) {
+            shutdown.begin_shutdown();
+            if (shutdown.signal() > 0) { result = EXIT_SUCCESS; }
+            else {
                 std::cerr << dc24h::i18n::translate("Startup failure: ", settings.logging.language)
                           << dc24h::i18n::translate(error.what(), settings.logging.language) << '\n';
             }
-            if (starting && !startup_reached) {
-                finish_restart(*starting, false);
-                if (result == EXIT_FAILURE && fallback) {
-                    std::cerr << "Hub restart failed. Restoring previous startup settings.\n";
-                    settings = std::move(*fallback);
-                    fallback.reset();
-                    starting.reset();
-                    continue;
-                }
-            }
-            if (!restart) { return result; }
-            fallback.emplace(std::move(settings));
-            settings = std::move(restart->settings);
-            starting = std::move(restart->audit);
         }
-    } catch (const std::exception& error) {
-        std::cerr << dc24h::i18n::translate("Startup failure: ", language)
-                  << dc24h::i18n::translate(error.what(), language) << '\n';
-        return EXIT_FAILURE;
+        if (starting && !startup_reached) {
+            shutdown.phase("restart audit");
+            finish_restart(*starting, false);
+            if (shutdown.signal() == 0 && result == EXIT_FAILURE && fallback) {
+                std::cerr << "Hub restart failed. Restoring previous startup settings.\n";
+                settings = std::move(*fallback);
+                fallback.reset();
+                starting.reset();
+                shutdown.finish_cycle();
+                continue;
+            }
+        }
+        if (!restart) { return shutdown.signal() < 0 ? EXIT_FAILURE : result; }
+        fallback.emplace(std::move(settings));
+        settings = std::move(restart->settings);
+        starting = std::move(restart->audit);
+        shutdown.finish_cycle();
     }
+} catch (const std::exception& error) {
+    std::cerr << "Startup failure: " << error.what() << '\n';
+    return EXIT_FAILURE;
 }

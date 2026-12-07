@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <stop_token>
 #include <string>
 #include <string_view>
 
@@ -23,7 +24,7 @@ class Context final {
 public:
     // Managed listeners also require system trust and an exact DNS SAN.
     Context(const std::string& certificate_chain, const std::string& private_key,
-            std::string_view trusted_hostname = {});
+            std::string_view trusted_hostname = {}, std::stop_token shutdown = {});
     ~Context();
     Context(const Context&) = delete;
     Context& operator=(const Context&) = delete;

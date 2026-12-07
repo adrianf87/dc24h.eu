@@ -410,6 +410,7 @@ struct Server::Impl {
     AccountHandler hub_profile;
     AccountHandler hublist;
     std::string moderation_instance;
+    std::stop_token shutdown;
     std::string token;
     Fd directory;
     Fd listener;
@@ -422,11 +423,12 @@ struct Server::Impl {
 
     Impl(logging::Logger& log, Options config, StatusProvider provider, FailureHandler handler,
          AccountHandler account_handler, UsersProvider user_provider, TlsReload reload,
-         AccountHandler kick_handler,std::string instance, AccountHandler name_handler, AccountHandler hublist_handler)
+         AccountHandler kick_handler,std::string instance, AccountHandler name_handler, AccountHandler hublist_handler,
+         std::stop_token stop)
         : logger(log), options(std::move(config)), status(std::move(provider)), failure(std::move(handler)),
           accounts(std::move(account_handler)), users(std::move(user_provider)), tls_reload(std::move(reload)),
           live_kick(std::move(kick_handler)), hub_profile(std::move(name_handler)), hublist(std::move(hublist_handler)),
-          moderation_instance(std::move(instance)) {
+          moderation_instance(std::move(instance)), shutdown(std::move(stop)) {
         validate(options);
         if (!options.enabled || !status || !failure) { throw std::invalid_argument("Invalid local API settings"); }
         try { token = security::read_private_secret(options.token_file); }
@@ -493,6 +495,10 @@ struct Server::Impl {
             operation = "authentication";
             return response(401, "{\"error\":\"unauthorized\"}\n", head);
         }
+        if (shutdown.stop_requested() && request.method != "GET" && request.method != "HEAD") {
+            operation = "shutdown";
+            return response(503, "{\"error\":\"shutting_down\"}\n");
+        }
         if (request.target == webadmin_host_path) {
             operation = "webadmin_host";
             if (!accounts || options.webadmin_hub_pid < 2) { return response(404, "{\"error\":\"not_found\"}", head); }
@@ -518,7 +524,7 @@ struct Server::Impl {
             operation = "tls_reload";
             if (!request.body.empty()) { return response(400, "{\"error\":\"bad_request\"}\n"); }
             if (request.method == "GET") {
-                if (!status().listeners_ready) { return response(503, "{\"error\":\"not_ready\"}\n"); }
+                if (shutdown.stop_requested() || !status().listeners_ready) { return response(503, "{\"error\":\"not_ready\"}\n"); }
                 return response(200, "{\"schema\":1,\"hostname\":" + json_text(tls_reload.hostname) +
                     ",\"certificate_chain\":" + json_text(tls_reload.certificate_chain) +
                     ",\"private_key_path\":" + json_text(tls_reload.private_key) + "}\n");
@@ -554,8 +560,9 @@ struct Server::Impl {
         // listeners and an active Core, not an arbitrary API response.
         if (request.target == "/api/v1/ready") {
             operation = "readiness";
+            if (shutdown.stop_requested()) { return response(503, "{\"error\":\"not_ready\"}\n"); }
             const auto snapshot = status();
-            return snapshot.core_running && snapshot.listeners_ready
+            return !shutdown.stop_requested() && snapshot.core_running && snapshot.listeners_ready
                 ? response(200, "{\"status\":\"ready\"}\n")
                 : response(503, "{\"error\":\"not_ready\"}\n");
         }
@@ -681,16 +688,20 @@ struct Server::Impl {
 
 Server::Server(logging::Logger& logger, Options options, StatusProvider status, FailureHandler failure,
                AccountHandler accounts, UsersProvider users, TlsReload tls_reload,
-               AccountHandler live_kick,std::string moderation_instance, AccountHandler hub_profile, AccountHandler hublist)
+               AccountHandler live_kick,std::string moderation_instance, AccountHandler hub_profile, AccountHandler hublist,
+               std::stop_token shutdown)
     : impl_(std::make_unique<Impl>(logger, std::move(options), std::move(status), std::move(failure),
                                   std::move(accounts), std::move(users), std::move(tls_reload),
-                                  std::move(live_kick),std::move(moderation_instance),std::move(hub_profile),std::move(hublist))) {}
+                                  std::move(live_kick),std::move(moderation_instance),std::move(hub_profile),std::move(hublist),
+                                  std::move(shutdown))) {}
 Server::~Server() = default;
 void Server::start() {
     if (impl_->started) { throw std::logic_error("Local API start may only be called once"); }
     impl_->started = true;
+    if (impl_->shutdown.stop_requested()) { return; }
     try {
         impl_->bind_socket();
+        if (impl_->shutdown.stop_requested()) { impl_->cleanup(); return; }
         impl_->worker = std::jthread([this](std::stop_token stop) {
             try { impl_->run(stop); }
             catch (...) {
