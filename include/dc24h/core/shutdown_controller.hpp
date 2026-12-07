@@ -39,7 +39,7 @@ private:
     std::atomic<int> signal_{0};
     std::atomic<const char*> phase_{"configuration"};
     std::mutex mutex_;
-    std::condition_variable_any wake_;
+    std::condition_variable wake_;
     Clock::time_point deadline_{Clock::time_point::max()};
     logging::StderrSink emergency_{false};
     std::jthread watchdog_;

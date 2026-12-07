@@ -1,5 +1,6 @@
 #include "dc24h/core/shutdown_controller.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 
@@ -38,21 +39,33 @@ void ShutdownController::wait_for_signal(std::stop_token stop) noexcept {
 }
 
 void ShutdownController::watch(std::stop_token stop) {
+    const std::stop_callback wake_on_cancel(stop, [this] {
+        const std::lock_guard lock(mutex_);
+        wake_.notify_one();
+    });
     std::unique_lock lock(mutex_);
-    while (wake_.wait(lock, stop, [this] { return deadline_ != Clock::time_point::max(); })) {
-        const auto deadline = deadline_;
-        if (wake_.wait_until(lock, stop, deadline, [this, deadline] { return deadline_ != deadline; })) { continue; }
+    for (;;) {
+        wake_.wait(lock, [&] { return stop.stop_requested() || deadline_ != Clock::time_point::max(); });
         if (stop.stop_requested()) { return; }
+        const auto now = Clock::now();
+        if (now >= deadline_) { break; }
+
+        // GCC 11's ThreadSanitizer misses the mutex release in pthread_cond_clockwait.
+        // Only an armed watchdog needs periodic checks. Sleep outside the lock.
+        const auto next_check = std::min(deadline_, now + std::chrono::milliseconds(50));
         lock.unlock();
-        char message[160];
-        const int length = std::snprintf(message, sizeof(message), "Shutdown deadline exceeded in %s\n", phase_.load());
-        if (length > 0 && static_cast<std::size_t>(length) < sizeof(message)) {
-            (void)emergency_.write({message, static_cast<std::size_t>(length)});
-        }
-        // A blocked filesystem, resolver or library call may never return.
-        // Only the owning threads can release their C++ objects safely.
-        std::_Exit(EXIT_FAILURE);
+        std::this_thread::sleep_until(next_check);
+        lock.lock();
     }
+    lock.unlock();
+    char message[160];
+    const int length = std::snprintf(message, sizeof(message), "Shutdown deadline exceeded in %s\n", phase_.load());
+    if (length > 0 && static_cast<std::size_t>(length) < sizeof(message)) {
+        (void)emergency_.write({message, static_cast<std::size_t>(length)});
+    }
+    // A blocked filesystem, resolver or library call may never return.
+    // Only the owning threads can release their C++ objects safely.
+    std::_Exit(EXIT_FAILURE);
 }
 
 } // namespace dc24h::core
