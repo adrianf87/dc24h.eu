@@ -10,6 +10,7 @@ from pathlib import Path
 import pty
 import select
 import shutil
+import signal
 import socket
 import ssl
 import sqlite3
@@ -870,6 +871,30 @@ class AuthenticationTests(unittest.TestCase):
         self.assertIn(rb'Users:\s1\s/\s23', self.command(owner, '!hubinfo'))
         hub.log.clear()
         hub.stop()
+
+    def test_sigterm_during_restart_socket_cleanup_prevents_next_generation(self):
+        fixture = os.environ.get('DC24H_CORE_TEST_HUB')
+        if not fixture:
+            self.skipTest('Core restart fixture unavailable')
+        root, ini, cert = self.config()
+        endpoint, _ = enable_api(ini, root)
+        with patch('network_process_tests.BINARY', fixture), patch.dict(os.environ, {'DC24H_TEST_PAUSE': 'restart'}):
+            hub = Hub(self, '--config', str(ini), stdin=subprocess.PIPE)
+        owner = self.peer(hub, cert)
+        challenge = self.identify(owner, b'OwnerADC', 16)
+        self.assertTrue(challenge.startswith(b'IGPA '))
+        owner.send(b'HPAS ' + response(challenge[5:]))
+        self.finish(owner)
+        self.assertEqual(self.command(owner, '!restart'), rb'Hub\srestarting.\sReconnect\sin\sa\smoment.')
+        self.assertTrue(select.select([hub.process.stdout], [], [], 5)[0])
+        self.assertEqual(hub.process.stdout.readline(), b'restart\n')
+        hub.process.send_signal(signal.SIGTERM)
+        hub.wait_for(lambda: b'Received SIGTERM' in hub.log)
+        _, tail = hub.process.communicate(input=b'x', timeout=5)
+        hub.log.extend(tail)
+        self.assertEqual(hub.process.returncode, 0, hub.log)
+        self.assertEqual(hub.log.count(b'Starting dc24h.eu'), 1, hub.log)
+        self.assertFalse(endpoint.exists())
 
     def test_live_mute_public_private_scope_and_restore(self):
         for secure in (False, True):

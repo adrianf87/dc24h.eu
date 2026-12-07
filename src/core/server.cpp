@@ -9,19 +9,29 @@ namespace dc24h::core {
 Server::Server(logging::Logger& logger, network::TcpServer* network) noexcept
     : logger_(logger), network_(network) {}
 
-void Server::run() {
+void Server::run(const std::function<void()>& stopping) {
     std::unique_lock lock(mutex_);
     if (run_started_) {
         throw std::logic_error("Server::run() may only be called once");
     }
     run_started_ = true;
     if (!stop_requested_) {
-        state_ = State::running;
-        logger_.info("Core running");
         if (network_ != nullptr) {
+            state_ = State::starting;
             lock.unlock();
             try {
-                network_->run();
+                network_->run([this] {
+                    const std::lock_guard guard(mutex_);
+                    if (!stop_requested_) {
+                        state_ = State::running;
+                        logger_.info("Core running");
+                    }
+                }, [this, &stopping] {
+                    if (stopping) { stopping(); }
+                    const std::lock_guard guard(mutex_);
+                    state_ = State::draining;
+                    logger_.info("Core stopping");
+                });
             } catch (...) {
                 // Transport RAII has already closed partial startup and client resources.
                 lock.lock();
@@ -31,12 +41,16 @@ void Server::run() {
             }
             lock.lock();
         } else {
+            state_ = State::running;
+            logger_.info("Core running");
             wakeup_.wait(lock, [this] { return stop_requested_; });
         }
     }
 
-    state_ = State::stopping;
-    logger_.info("Core stopping");
+    if (state_ != State::draining) {
+        state_ = State::stopping;
+        logger_.info("Core stopping");
+    }
     // The Network run loop has released its sockets before reaching this point.
     state_ = State::stopped;
     logger_.info("Core stopped");
@@ -46,7 +60,7 @@ void Server::request_stop() {
     {
         const std::lock_guard lock(mutex_);
         stop_requested_ = true;
-        if (state_ != State::stopped) {
+        if (state_ != State::stopped && state_ != State::draining) {
             state_ = State::stopping;
         }
     }

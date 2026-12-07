@@ -2,6 +2,7 @@
 
 #include "dc24h/i18n/messages.hpp"
 #include "dc24h/chat/statistics.hpp"
+#include "dc24h/logging/stderr_sink.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -11,6 +12,7 @@
 #include <deque>
 #include <initializer_list>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -103,6 +105,7 @@ private:
     void report_security_suppressed_unlocked();
     void record_security_unlocked(std::string_view action);
     void writer_loop() noexcept;
+    void write_text_line(std::string_view line) noexcept;
     void enqueue_json(std::string_view category, std::string_view event, std::initializer_list<JsonField> fields,
                       const ConnectionDetails* connection, bool traffic) noexcept;
     std::mutex mutex_;
@@ -117,13 +120,14 @@ private:
     int json_fd_{-1};
     void write_json_line(const std::string& line) noexcept;
     std::jthread writer_;
+    std::atomic<std::chrono::steady_clock::time_point> drain_deadline_{std::chrono::steady_clock::time_point::max()};
     std::uint64_t queue_dropped_{};
     bool stopping_{};
     bool writing_{};
     Level level_;
     i18n::Language language_;
-    int fd_{2};
-    bool owned_{false};
+    int file_fd_{-1};
+    std::optional<StderrSink> stderr_;
     bool connections_;
     bool chat_;
     std::chrono::steady_clock::time_point chat_window_{};

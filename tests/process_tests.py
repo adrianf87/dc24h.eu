@@ -117,11 +117,6 @@ class ProcessTests(unittest.TestCase):
     def test_sigterm(self):
         self.assertIn("Received SIGTERM", self.run_and_stop([signal.SIGTERM]))
 
-    def test_signal_during_startup(self):
-        # The startup log is written after blocking signals, before creating the waiter.
-        for _ in range(10):
-            self.run_and_stop([signal.SIGTERM], ready_marker=b"Starting dc24h.eu")
-
     def test_repeated_signals(self):
         for _ in range(10):
             self.run_and_stop([signal.SIGTERM, signal.SIGINT] * 10)

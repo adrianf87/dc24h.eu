@@ -213,6 +213,8 @@ All routes require authentication. JSON keys/protocol errors remain EN/US regard
 | `POST /api/v1/hublist/entry` | 200 with hublist settings after editing one numbered entry |
 | `POST /api/v1/hublist/limit` | 200 with hublist settings after changing the number of positions |
 
+During hub shutdown or restart, `/api/v1/ready` returns 503. The hub API returns 503 with `{"error":"shutting_down"}` for new authenticated write requests until its socket closes.
+
 ```json
 {
   "api_version": "v1",

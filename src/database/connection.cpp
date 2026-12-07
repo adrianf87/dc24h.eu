@@ -3,9 +3,15 @@
 #include <mysql.h>
 #include <errmsg.h>
 #include <openssl/crypto.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
+#include <chrono>
 #include <limits>
 #include <new>
 #include <thread>
@@ -14,6 +20,33 @@
 
 namespace dc24h::database {
 namespace {
+using Clock = std::chrono::steady_clock;
+
+int connect_events(MYSQL* handle, int wanted, std::stop_token shutdown) {
+    const auto timeout = wanted & MYSQL_WAIT_TIMEOUT
+        ? Clock::now() + std::chrono::milliseconds(mysql_get_timeout_value_ms(handle)) : Clock::time_point::max();
+    const short events = static_cast<short>((wanted & MYSQL_WAIT_READ ? POLLIN : 0) |
+        (wanted & MYSQL_WAIT_WRITE ? POLLOUT : 0) | (wanted & MYSQL_WAIT_EXCEPT ? POLLPRI : 0));
+    while (!shutdown.stop_requested()) {
+        const auto now = Clock::now();
+        if (now >= timeout) { return MYSQL_WAIT_TIMEOUT; }
+        constexpr std::chrono::milliseconds check_interval{50};
+        const auto wait = std::min(check_interval, std::chrono::ceil<std::chrono::milliseconds>(timeout - now));
+        pollfd socket{mysql_get_socket(handle), events, 0};
+        const auto count = ::poll(&socket, 1, static_cast<int>(wait.count()));
+        if (count < 0 && errno != EINTR) { break; }
+        if (count <= 0) { continue; }
+        if (socket.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            return wanted & (MYSQL_WAIT_READ | MYSQL_WAIT_WRITE | MYSQL_WAIT_EXCEPT);
+        }
+        return (socket.revents & POLLIN ? MYSQL_WAIT_READ : 0) |
+            (socket.revents & POLLOUT ? MYSQL_WAIT_WRITE : 0) | (socket.revents & POLLPRI ? MYSQL_WAIT_EXCEPT : 0);
+    }
+    const auto socket = mysql_get_socket(handle);
+    if (socket >= 0) { (void)::shutdown(socket, SHUT_RDWR); }
+    throw Error(ErrorKind::connection, Operation::connect);
+}
+
 const char* diagnostic(ErrorKind kind) noexcept {
     switch (kind) {
     case ErrorKind::initialization: return "Database initialization failed";
@@ -110,6 +143,12 @@ struct Connection::Impl {
     const std::thread::id owner{std::this_thread::get_id()};
     const Options options; // Paths/settings only; never cache the application password.
     MYSQL* handle{};
+    struct Interrupt {
+        int socket;
+        void operator()() const noexcept { (void)::shutdown(socket, SHUT_RDWR); }
+    };
+    int interrupt_fd{-1};
+    std::optional<std::stop_callback<Interrupt>> interrupt;
     bool transaction_active{false}, transaction_failed{false};
     std::atomic<bool> retire_requested{false};
     std::atomic<bool> scope_active{false}; // Survives transport retirement until scope cleanup.
@@ -118,15 +157,24 @@ struct Connection::Impl {
         handle = mysql_init(nullptr);
         if (!handle) { throw Error(ErrorKind::initialization, Operation::connect); }
     }
-    ~Impl() { if (handle) { mysql_close(handle); } }
+    ~Impl() { retire(); }
+    void enable_interrupt() {
+        // Connector/C stays on the owning thread. The stop callback operates
+        // on a duplicate socket that cannot be reused until it unregisters.
+        interrupt_fd = ::fcntl(mysql_get_socket(handle), F_DUPFD_CLOEXEC, 0);
+        if (interrupt_fd < 0) { throw Error(ErrorKind::connection, Operation::connect); }
+        interrupt.emplace(options.shutdown, Interrupt{interrupt_fd});
+    }
     void retire() noexcept {
         if (handle) { mysql_close(handle); handle = nullptr; }
+        interrupt.reset();
+        if (interrupt_fd >= 0) { ::close(std::exchange(interrupt_fd, -1)); }
         transaction_active = transaction_failed = false;
     }
     void check(Operation operation, bool allow_failed = false) {
         // Check immutable ownership before touching owner-thread mutable state.
         if (owner != std::this_thread::get_id()) { throw Error(ErrorKind::wrong_thread, operation); }
-        if (retire_requested.load()) { retire(); }
+        if (retire_requested.load() || options.shutdown.stop_requested()) { retire(); }
         if (!handle) { throw Error(ErrorKind::connection, operation); }
         if (transaction_failed && !allow_failed) { throw Error(ErrorKind::transaction, operation); }
     }
@@ -224,6 +272,7 @@ struct Connection::Impl {
 Connection::Connection(const Options& options) {
     validate(options);
     if (!options.enabled) { throw std::invalid_argument("Database is disabled"); }
+    if (options.shutdown.stop_requested()) { throw Error(ErrorKind::connection, Operation::connect); }
     impl_ = std::make_shared<Impl>(options);
     auto* handle = impl_->handle;
     const auto option = [&](mysql_option key, const void* value) {
@@ -245,9 +294,23 @@ Connection::Connection(const Options& options) {
         catch (const std::exception&) { throw Error(ErrorKind::credentials, Operation::connect); }
     }();
     struct Erase { std::string& value; ~Erase() { OPENSSL_cleanse(value.data(), value.size()); } } erase{password};
-    if (!mysql_real_connect(handle, use_tcp ? options.host.c_str() : "localhost", options.user.c_str(),
-                            password.c_str(), options.name.c_str(), use_tcp ? options.port : 0,
-                            use_tcp ? nullptr : options.socket.c_str(), 0)) {
+    const auto* host = use_tcp ? options.host.c_str() : "localhost";
+    const auto* socket = use_tcp ? nullptr : options.socket.c_str();
+    const auto port = use_tcp ? options.port : 0u;
+    MYSQL* connected = nullptr;
+    if (options.shutdown.stop_possible()) {
+        if (options.shutdown.stop_requested()) { throw Error(ErrorKind::connection, Operation::connect); }
+        option(MYSQL_OPT_NONBLOCK, nullptr);
+        int wait = mysql_real_connect_start(&connected, handle, host, options.user.c_str(),
+            password.c_str(), options.name.c_str(), port, socket, 0);
+        while (wait != 0) {
+            wait = mysql_real_connect_cont(&connected, handle, connect_events(handle, wait, options.shutdown));
+        }
+        if (connected) { impl_->enable_interrupt(); }
+    } else {
+        connected = mysql_real_connect(handle, host, options.user.c_str(), password.c_str(), options.name.c_str(), port, socket, 0);
+    }
+    if (!connected) {
         throw Error(ErrorKind::connection, Operation::connect, mysql_errno(handle));
     }
     if (mysql_set_character_set(handle, "utf8mb4") != 0 || mysql_autocommit(handle, 1) != 0) {

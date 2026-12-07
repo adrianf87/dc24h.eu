@@ -4,6 +4,9 @@
 #include <openssl/evp.h>
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <climits>
 #include <cstdint>
@@ -116,10 +119,24 @@ void require_trust(SSL_CTX* context, std::string_view hostname) {
         throw std::runtime_error("TLS certificate chain is not trusted");
     }
 }
+
+void load_pem(const std::string& name, std::stop_token shutdown, const char* error, auto load) {
+    if (shutdown.stop_requested()) { throw std::runtime_error("TLS initialization stopped"); }
+    // Managed certificates may be symlinks. Validate the opened target before
+    // passing it to OpenSSL, which would otherwise block opening a FIFO.
+    const int fd = ::open(name.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
+    if (fd < 0) { throw std::runtime_error(error); }
+    struct Close { int fd; ~Close() { ::close(fd); } } close{fd};
+    struct stat status{};
+    if (::fstat(fd, &status) != 0 || !S_ISREG(status.st_mode)) { throw std::runtime_error(error); }
+    if (shutdown.stop_requested()) { throw std::runtime_error("TLS initialization stopped"); }
+    const auto path = "/proc/self/fd/" + std::to_string(fd);
+    if (load(path.c_str()) != 1) { throw std::runtime_error(error); }
+}
 } // namespace
 
 Context::Context(const std::string& certificate_chain, const std::string& private_key,
-                 std::string_view trusted_hostname) {
+                 std::string_view trusted_hostname, std::stop_token shutdown) {
     if (certificate_chain.empty() || private_key.empty() ||
         certificate_chain.find('\0') != std::string::npos ||
         private_key.find('\0') != std::string::npos) {
@@ -145,12 +162,13 @@ Context::Context(const std::string& certificate_chain, const std::string& privat
                 "TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256") != 1) {
             throw std::runtime_error("Cannot set TLS cipher policy");
         }
-        if (SSL_CTX_use_certificate_chain_file(context_, certificate_chain.c_str()) != 1) {
-            throw std::runtime_error("Cannot load TLS certificate chain");
-        }
-        if (SSL_CTX_use_PrivateKey_file(context_, private_key.c_str(), SSL_FILETYPE_PEM) != 1) {
-            throw std::runtime_error("Cannot load TLS private key");
-        }
+        load_pem(certificate_chain, shutdown, "Cannot load TLS certificate chain", [this](const char* path) {
+            return SSL_CTX_use_certificate_chain_file(context_, path);
+        });
+        load_pem(private_key, shutdown, "Cannot load TLS private key", [this](const char* path) {
+            return SSL_CTX_use_PrivateKey_file(context_, path, SSL_FILETYPE_PEM);
+        });
+        if (shutdown.stop_requested()) { throw std::runtime_error("TLS initialization stopped"); }
         if (SSL_CTX_check_private_key(context_) != 1) {
             throw std::runtime_error("TLS certificate and private key do not match");
         }

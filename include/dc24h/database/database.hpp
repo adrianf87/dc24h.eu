@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstddef>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -24,6 +25,7 @@ struct Options {
     unsigned int timeout{5};
     // Zero inherits timeout in the C++ API; explicit INI values are 1..60.
     unsigned int connect_timeout{}, read_timeout{}, write_timeout{};
+    std::stop_token shutdown{}; // Runtime only, set by the owning service.
 };
 
 void validate(const Options& options);

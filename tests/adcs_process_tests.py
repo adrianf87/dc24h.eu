@@ -48,7 +48,7 @@ class AdcsProcessTests(unittest.TestCase):
 
         running = start(0)
         port = self.tls_endpoint(running)[1]
-        first, second = [Peer(self, self.connect_tls(running)) for _ in range(2)]
+        first, second = [Peer(self, connect_tls(self, running, self.cert, suppress_ragged_eofs=False)) for _ in range(2)]
         first.login(b'UpgradeFirst', 48)
         second.login(b'UpgradeSecond', 49)
         self.assertTrue(first.line().startswith(b'BINF ' + second.sid + b' '))
@@ -60,9 +60,6 @@ class AdcsProcessTests(unittest.TestCase):
                 check_bindings(installer, web, hub, 'https')
             running.stop()
             for client in (first, second):
-                # Complete the server-initiated TCP close directly. Reading
-                # through TLS could send an alert after the hub closed its fd.
-                client.peer.shutdown(socket.SHUT_WR)
                 self.assertEqual(client.peer.recv(1), b'')
                 client.peer.close()
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as old_probe:

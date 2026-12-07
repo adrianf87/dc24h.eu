@@ -15,6 +15,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <string_view>
 
@@ -118,7 +119,7 @@ public:
     Server(logging::Logger& logger, Options options, StatusProvider status, FailureHandler failure,
         AccountHandler accounts = {}, UsersProvider users = {}, TlsReload tls_reload = {},
         AccountHandler live_kick = {}, std::string moderation_instance = {}, AccountHandler hub_profile = {},
-        AccountHandler hublist = {});
+        AccountHandler hublist = {}, std::stop_token shutdown = {});
     ~Server();
     Server(const Server&) = delete;
     Server& operator=(const Server&) = delete;

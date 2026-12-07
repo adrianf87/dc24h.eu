@@ -65,7 +65,7 @@ struct LoginLimits {
     bool command_bot{};
     std::function<UserLocation(const std::string&)> locate_user{};
 };
-enum class CloseReason { login_timeout, idle_timeout, partial_frame_timeout, security_quota, negotiation_limit, identity_limit, tls_closed };
+enum class CloseReason { login_timeout, idle_timeout, partial_frame_timeout, security_quota, negotiation_limit, identity_limit, tls_closed, shutdown };
 
 // Single reactor-thread owner of guest admission, public presence and ordered
 // output. IDs are transport tokens, never fd numbers. No socket or SQL I/O.

@@ -50,7 +50,7 @@ target_compile_features(dc24h_i18n PUBLIC cxx_std_20)
 set_target_properties(dc24h_i18n PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_i18n PUBLIC include PRIVATE languages)
 
-add_library(dc24h_logging src/logging/logger.cpp)
+add_library(dc24h_logging src/logging/logger.cpp src/logging/stderr_sink.cpp)
 target_compile_features(dc24h_logging PUBLIC cxx_std_20)
 set_target_properties(dc24h_logging PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_logging PUBLIC include)
@@ -287,6 +287,7 @@ target_link_libraries(dc24h_configuration PUBLIC dc24h_network dc24h_logging dc2
 
 add_library(dc24h_core
     src/core/server.cpp
+    src/core/shutdown_controller.cpp
     src/core/termination_signals.cpp
 )
 target_compile_features(dc24h_core PUBLIC cxx_std_20)
@@ -334,7 +335,8 @@ set_target_properties(dc24h_hublist_registration PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_hublist_registration PUBLIC include)
 target_link_libraries(dc24h_hublist_registration PUBLIC dc24h_hublist PRIVATE CURL::libcurl dc24h_adc dc24h_logging Threads::Threads)
 target_compile_options(dc24h_hublist_registration PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-target_link_libraries(dc24h PRIVATE dc24h_hublist_registration dc24h_account_api dc24h_bans dc24h_core dc24h_configuration dc24h_account_authentication dc24h_monitoring)
+set(dc24h_hub_libraries dc24h_hublist_registration dc24h_account_api dc24h_bans dc24h_core dc24h_configuration dc24h_account_authentication dc24h_monitoring)
+target_link_libraries(dc24h PRIVATE ${dc24h_hub_libraries})
 set_target_properties(dc24h PROPERTIES CXX_EXTENSIONS OFF)
 
 foreach(target dc24h_transfers dc24h_text dc24h_search dc24h_chat dc24h_users dc24h_i18n dc24h_core dc24h_network dc24h_logging dc24h_adc dc24h_adcs dc24h_security dc24h_configuration dc24h_database dc24h_api dc24h_monitoring dc24h_benchmark dc24h_profile dc24h_stress dc24h)
@@ -490,6 +492,14 @@ if(BUILD_TESTING)
     add_test(NAME core.lifecycle COMMAND core_tests)
     add_test(NAME core.process COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/process_tests.py" "$<TARGET_FILE:dc24h>")
+    add_executable(core_startup_test_hub src/main.cpp tests/core_startup_test_hub.cpp)
+    target_link_libraries(core_startup_test_hub PRIVATE ${dc24h_hub_libraries})
+    set_target_properties(core_startup_test_hub PROPERTIES CXX_EXTENSIONS OFF)
+    target_link_options(core_startup_test_hub PRIVATE -Wl,--wrap=SSL_CTX_use_certificate_chain_file
+        -Wl,--wrap=listen -Wl,--wrap=SSL_shutdown -Wl,--wrap=send -Wl,--wrap=unlinkat -Wl,--wrap=close)
+    add_test(NAME core.shutdown.process COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/shutdown_process_tests.py" "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:core_startup_test_hub>")
+    set_tests_properties(core.shutdown.process PROPERTIES TIMEOUT 65)
     add_executable(network_tests tests/network_tests.cpp)
     target_link_libraries(network_tests PRIVATE dc24h_core)
     set_target_properties(network_tests PROPERTIES CXX_EXTENSIONS OFF)
@@ -1245,7 +1255,7 @@ if(BUILD_TESTING)
             "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:database_tests>"
             --adc-authentication-test "$<TARGET_FILE:adc_credential_tests>")
         set_tests_properties(accounts.adc_authentication.process PROPERTIES TIMEOUT 120
-            ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
+            ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH};DC24H_CORE_TEST_HUB=$<TARGET_FILE:core_startup_test_hub>")
         add_test(NAME accounts.password_security.process COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/database_process_tests.py"
             "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:database_tests>"

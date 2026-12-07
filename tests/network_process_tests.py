@@ -32,7 +32,7 @@ def drain_until_eof(peer):
 
 
 class Hub:
-    def __init__(self, case, *options, listeners=1, fd_limit=None, ready_pattern=READY):
+    def __init__(self, case, *options, listeners=1, fd_limit=None, ready_pattern=READY, stdin=None):
         self.case = case
         self.log = bytearray()
         self.sockets = []
@@ -41,7 +41,7 @@ class Hub:
             # This test process is single-threaded when Popen is called.
             kwargs["preexec_fn"] = lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (fd_limit, fd_limit))
         self.process = subprocess.Popen(
-            [BINARY, *options], stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, **kwargs
+            [BINARY, *options], stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, **kwargs
         )
         case.addCleanup(self.cleanup)
         self.selector = selectors.DefaultSelector()
