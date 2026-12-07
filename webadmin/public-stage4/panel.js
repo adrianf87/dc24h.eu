@@ -101,6 +101,7 @@ async function call(path, data, token = "") {
   }
   if (!response.ok) {
     if (result.error === "rate_limited") throw Error("Zbyt wiele prób. Spróbuj później.");
+    if (result.error === "terms_required") throw Error("Odśwież formularz i zaakceptuj aktualny regulamin huba.");
     if (result.error === "reset_refused") throw Error("Link jest nieprawidłowy, wygasł lub został już użyty. Poproś o nowy link.");
     if (path === "password/reset/confirm" && result.error === "password_refused")
       throw Error("Wybierz inne, trudne do odgadnięcia hasło o długości co najmniej 15 znaków.");
@@ -188,6 +189,7 @@ function leave() {
   $("#password-reset").hidden = true;
   $("#password-reset-request-form").reset();
   $("#password-reset-form").reset();
+  $("#registration-form").reset();
   $("#registration").hidden = true;
   $("#dashboard").hidden = true;
   $("#session-settings").close();
@@ -310,16 +312,27 @@ $("#start-registration").addEventListener("click", () => {
 $("#cancel-registration").addEventListener("click", () => { leave(); message(""); });
 $("#registration-form").addEventListener("submit", event => {
   event.preventDefault();
-  const submit = $("#registration-form button");
+  const form = event.currentTarget;
+  const terms = $("#registration-terms");
+  if (!terms.checked) {
+    terms.reportValidity();
+    return;
+  }
+  const submit = form.querySelector("button[type=submit]");
+  const registration = {
+    username: $("#new-username").value,
+    password: $("#new-password").value,
+    email: $("#email").value,
+    termsVersion: terms.value,
+  };
   submit.disabled = true;
-  const password = $("#new-password").value;
   $("#new-password").value = "";
   void action(async () => {
     try {
       const initialCsrf = await initialChallenge();
-      const result = await call("register/send", {
-        username: $("#new-username").value, password, email: $("#email").value,
-      }, initialCsrf);
+      if ($("#registration").hidden || !terms.checked) return;
+      const result = await call("register/send", registration, initialCsrf);
+      if ($("#registration").hidden) return;
       registering = true;
       pendingCsrf = result.csrf;
       $("#registration").hidden = true;

@@ -5,6 +5,49 @@ import { MAXMINDDB_EDITIONS } from "../src/lib/maxminddb.ts";
 import type { HublistEntry } from "../src/lib/hublist.ts";
 import { tlsStatus } from "./tls-renewal-fixture.ts";
 
+test("Stage IV requires accepting the linked hub terms before requesting a registration code", async ({ page }) => {
+  const csrf = "a".repeat(64);
+  const sent: unknown[] = [];
+  await page.route("**/stage4/v1/**", async route => {
+    const request = route.request();
+    const endpoint = new URL(request.url()).pathname.slice("/stage4/v1/".length);
+    if (endpoint === "session") return route.fulfill({ status: 401, json: { error: "unauthorized" } });
+    if (endpoint === "challenge") return route.fulfill({ json: { schema: 1, csrf, transport: "http" } });
+    expect(endpoint).toBe("register/send");
+    expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
+    sent.push(request.postDataJSON());
+    return route.fulfill({ json: { schema: 1, csrf, expires_in: 300 } });
+  });
+
+  await page.goto("/public-stage4/index.html");
+  await page.getByRole("button", { name: "Załóż konto" }).click();
+  const form = page.getByRole("region", { name: "Załóż konto" });
+  const terms = form.getByRole("checkbox", { name: "Akceptuję regulamin huba dc24h.eu." });
+  await expect(terms).not.toBeChecked();
+  const policy = page.waitForEvent("popup");
+  await form.getByRole("link", { name: "Regulamin huba", exact: true }).click();
+  const documents = await policy;
+  await expect(documents).toHaveURL(/\/zasady\.html#regulamin$/);
+  for (const name of ["Regulamin huba", "Informacja o przetwarzaniu danych (RODO)",
+    "Zgłoszenia naruszeń, reklamacje i odwołania", "Licencja GNU GPL v3"]) {
+    await expect(documents.getByRole("heading", { name, exact: true })).toBeVisible();
+  }
+  await documents.close();
+
+  const password = "A new fixture password 73!";
+  await form.getByLabel("Nazwa użytkownika").fill("SignupFixture");
+  await form.getByLabel("Adres e-mail").fill("signup@example.test");
+  await form.getByLabel("Hasło").fill(password);
+  const submit = form.getByRole("button", { name: "Wyślij kod rejestracyjny" });
+  await submit.click();
+  await expect(terms).toBeFocused();
+  expect(sent).toEqual([]);
+  await terms.check();
+  await submit.click();
+  await expect(page.getByRole("heading", { name: "Sprawdź pocztę" })).toBeVisible();
+  expect(sent).toEqual([{ username: "SignupFixture", email: "signup@example.test", password, termsVersion: "1" }]);
+});
+
 test("Stage IV WebAdmin installs the three GeoLite2 archives from the MaxMindDB menu", async ({ page }) => {
   const csrf = "a".repeat(64);
   let role = "owner";
@@ -356,6 +399,7 @@ test("HTTP login and registration require explicit transport approval", async ({
   await page.locator("#new-username").fill("SyntheticUser");
   await page.locator("#email").fill("fixture@example.test");
   await page.locator("#new-password").fill("synthetic registration phrase");
+  await page.getByRole("checkbox", { name: "Akceptuję regulamin huba dc24h.eu." }).check();
   await page.getByRole("button", { name: "Wyślij kod rejestracyjny" }).click();
   await expect(page.locator("#message")).toHaveText("Wymagane HTTPS.");
   await expect(page.locator("#new-password")).toHaveValue("");
@@ -379,7 +423,7 @@ test("registration requires mailbox proof and a separate fresh login", async ({ 
       case "challenge": payload = { csrf: "a".repeat(64), transport: "http" }; break;
       case "register/send":
         expect(body).toEqual({ username: "SyntheticUser", email: "fixture@example.test",
-          password: "synthetic registration phrase" });
+          password: "synthetic registration phrase", termsVersion: "1" });
         payload = { csrf: "b".repeat(64) };
         break;
       case "register/verify":
@@ -410,6 +454,7 @@ test("registration requires mailbox proof and a separate fresh login", async ({ 
   await page.locator("#new-username").fill("SyntheticUser");
   await page.locator("#email").fill("fixture@example.test");
   await page.locator("#new-password").fill("synthetic registration phrase");
+  await page.getByRole("checkbox", { name: "Akceptuję regulamin huba dc24h.eu." }).check();
   await page.getByRole("button", { name: "Wyślij kod rejestracyjny" }).click();
   await expect(page.locator("#dashboard")).toBeHidden();
   await page.locator("#email-code").fill("87654321");

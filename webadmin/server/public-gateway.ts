@@ -3,7 +3,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import { isSafeMailbox } from "./public-msmtp.ts";
-import { opaque, stage4SessionDigest, validToken } from "./stage4-store.ts";
+import { opaque, registrationTermsVersion, stage4SessionDigest, validToken } from "./stage4-store.ts";
 import type { Identity, Stage4Store } from "./stage4-store.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { PublicUpstreamError } from "./public-backend.ts";
@@ -417,7 +417,9 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
           return reply(res, 403, { error: "csrf_required" });
         const registration = endpoint === "register/send";
         const data = await body(req).catch(() => null);
-        const fields = registration ? ["username", "password", "email"] : ["username", "password"];
+        if (registration && data && data.termsVersion !== registrationTermsVersion)
+          return reply(res, 400, { error: "terms_required" });
+        const fields = registration ? ["username", "password", "email", "termsVersion"] : ["username", "password"];
         if (!data || !exactFields(data, fields) || !usernameOK(data.username) ||
             (registration ? !strongPassword(data.password) || !isSafeMailbox(data.email) : !passwordOK(data.password)))
           return reply(res, 400, { error: "bad_request" });
@@ -430,7 +432,7 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
           if (registrationSends >= 4) return rateLimited();
           const verifier = await backend.prepare(data.username, data.password as string);
           const attempt = verifier && email !== "admin@dc24h.eu" && !["administrator", "owner"].includes(nameKey) ?
-            await db.beginRegistration(data.username, email, verifier) : null;
+            await db.beginRegistration(data.username, email, verifier, registrationTermsVersion) : null;
           const token = attempt?.ticket ?? opaque();
           // The HTTP result is identical for duplicate names and email addresses.
           // A challenge cannot verify until msmtp has accepted the message.

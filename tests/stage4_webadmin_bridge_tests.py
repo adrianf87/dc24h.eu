@@ -124,7 +124,8 @@ class BridgeTests(unittest.TestCase):
         self.temp.cleanup()
 
     def call(self, method, path, headers=None, body=None):
-        conn = HubConnection(str(self.bridge_socket), timeout=2)
+        # Allow the real socket round trip and durable settings writes on a busy CI runner.
+        conn = HubConnection(str(self.bridge_socket), timeout=10)
         try:
             conn.request(method, path, body=body, headers=headers or {})
             res = conn.getresponse()

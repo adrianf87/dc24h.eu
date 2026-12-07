@@ -12,6 +12,7 @@ from dc24h_service import MANAGED_UNITS, UNIT, units_for_release
 
 UNIT_DIRECTORY = Path("/etc/systemd/system")
 TARGET = Path("/opt/dc24h")
+PUBLIC_ASSETS = ("index.html", "panel.css", "panel.js", "panel-react.js", "zasady.html")
 APACHE_SITE_JS = r"""
 import { pathToFileURL } from "node:url";
 const [source, port, mode, hostname, bindAddress, certificate, privateKey, scheme] = process.argv.slice(2);
@@ -174,7 +175,7 @@ def planned_manifest(source: Path, node: Path) -> list[dict[str, object]]:
         *(
             {"component": "webadmin", "installed_path": f"/usr/local/share/dc24h/stage4/{asset}",
              "source_path": f"webadmin/public-stage4/{asset}", "is_secret": False}
-            for asset in ("index.html", "panel.css", "panel.js", "panel-react.js")
+            for asset in PUBLIC_ASSETS
         ),
         {"component": "config", "installed_path": "/etc/sysusers.d/dc24h-stage4-webadmin.conf",
          "source_path": "config/dc24h-stage4-webadmin.sysusers.example", "is_secret": False},
@@ -327,10 +328,7 @@ def main(argv: list[str] | None = None) -> int:
         "install",
         "-m",
         "0644",
-        str(source / "webadmin" / "public-stage4" / "index.html"),
-        str(source / "webadmin" / "public-stage4" / "panel.css"),
-        str(source / "webadmin" / "public-stage4" / "panel.js"),
-        str(source / "webadmin" / "public-stage4" / "panel-react.js"),
+        *(str(source / "webadmin" / "public-stage4" / asset) for asset in PUBLIC_ASSETS),
         "/usr/local/share/dc24h/stage4/",
     ])
     run_checked([

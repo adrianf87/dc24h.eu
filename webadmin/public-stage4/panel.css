@@ -174,6 +174,9 @@ input[type="checkbox"] {
 .auth-view form, .auth-field { display: grid; gap: .55rem; }
 .auth-view form { gap: 1rem; }
 .auth-field input:not([type="checkbox"]) { min-height: 50px; }
+.registration-documents { display: grid; gap: .45rem; margin: 0; padding-left: 1.25rem; font-size: .9rem; }
+.registration-terms { display: flex; align-items: flex-start; gap: .55rem; line-height: 1.5; }
+.registration-terms input { flex: 0 0 auto; margin: .23em 0 0; accent-color: var(--primary); }
 .auth-submit { justify-content: space-between; min-height: 49px; padding-inline: 16px; margin-top: .25rem; }
 .arrow-forward { position: relative; width: 17px; height: 15px; }
 .arrow-forward::before, .arrow-forward::after { position: absolute; content: ""; }
@@ -181,6 +184,13 @@ input[type="checkbox"] {
 .arrow-forward::after { top: 4px; right: 0; width: 7px; height: 7px; border: solid currentColor; border-width: 2px 2px 0 0; transform: rotate(45deg); }
 .auth-foot { margin-top: 1.35rem; padding-top: 1.15rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .9rem; }
 #email-code { font-variant-numeric: tabular-nums; font-size: 1.3rem; font-weight: 650; letter-spacing: .25em; }
+
+.legal-page { width: min(100% - 2rem, 72ch); margin: 2rem auto 4rem; }
+.legal-page header, .legal-page section { display: grid; gap: .85rem; }
+.legal-page section { margin-top: 2rem; padding-top: 1.35rem; border-top: 1px solid var(--line); }
+.legal-page li { line-height: 1.6; margin-bottom: .35rem; }
+.legal-page ul { margin: 0; padding-left: 1.4rem; }
+.legal-page a { overflow-wrap: anywhere; }
 
 .auth-art {
   position: relative;

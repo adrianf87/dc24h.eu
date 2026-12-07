@@ -9,7 +9,7 @@ import mariadb from "mariadb";
 import { publicBackend, PublicUpstreamError } from "../server/public-backend.ts";
 import { databasePublicGateway } from "../server/public-gateway.ts";
 import { approvedStage4Origin } from "../server/stage4-apache-site.ts";
-import { openStage4Store, stage4SessionDigest } from "../server/stage4-store.ts";
+import { openStage4Store, registrationTermsVersion, stage4SessionDigest } from "../server/stage4-store.ts";
 import type { RuntimeConfiguration } from "../server/stage4-store.ts";
 
 test("disposable C++/MariaDB authorization and mock SMTP through the gateway", async () => {
@@ -249,7 +249,14 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
     const simulatedTime = time;
     time = Date.now();
     const user = browser("192.0.2.12");
-    const signup = { username: "SignupFixture", email: "signup@example.test", password: "A new fixture password 73!" };
+    const accountDetails = { username: "SignupFixture", email: "signup@example.test", password: "A new fixture password 73!" };
+    const signup = { ...accountDetails, termsVersion: registrationTermsVersion };
+    const beforeSignup = messages.length;
+    for (const data of [accountDetails, { ...accountDetails, termsVersion: false }, { ...accountDetails, termsVersion: "0" }]) {
+      assert.deepEqual(await user.send("register/send", data), { status: 400, json: { error: "terms_required" } });
+    }
+    assert.equal(messages.length, beforeSignup);
+    assert.equal(await count("SELECT COUNT(*) n FROM dc24h_registrations"), 0);
     assert.equal((await user.send("register/send", { ...signup, role: "owner" })).status, 400);
     const deliveredToOwner = messages.length;
     assert.equal((await user.send("register/send", { ...signup, email: adminEmail.toUpperCase() })).status, 200);
@@ -262,11 +269,33 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
     assert.equal(await count("SELECT COUNT(*) n FROM dc24h_accounts WHERE name='SignupFixture'"), 0);
     assert.equal((await user.request("register/verify", { code: wrong === code ? "88888888" : wrong })).status, 403);
     assert.equal((await user.request("register/verify", { code })).status, 200);
+    const [acceptance] = await root.query("SELECT d.terms_version,d.terms_accepted_at FROM dc24h_audit d " +
+      "JOIN dc24h_accounts a ON a.id=d.account_id WHERE a.name=? AND d.event='register'", [signup.username]) as
+      { terms_version: string; terms_accepted_at: bigint }[];
+    assert.equal(acceptance?.terms_version, registrationTermsVersion);
+    assert.equal(Number(acceptance?.terms_accepted_at), time);
     assert.equal((await user.request("session")).status, 401);
     const delivered = messages.length;
     assert.equal((await user.send("register/send", { ...signup, username: "OtherFixture" })).status, 200);
     assert.equal((await user.send("register/send", signup)).status, 429);
     assert.equal(messages.length, delivered);
+
+    const legacy = browser("192.0.2.21");
+    const legacySignup = { ...signup, username: "LegacySignup", email: "legacy-signup@example.test" };
+    assert.equal((await legacy.send("register/send", legacySignup)).status, 200);
+    const pending = "SELECT COUNT(*) n FROM dc24h_registrations r JOIN dc24h_challenges c ON c.ticket=r.ticket " +
+      "WHERE r.username='LegacySignup' AND c.delivered=TRUE";
+    for (let i = 0; i < 50 && await count(pending) === 0; i++) await delay(20);
+    assert.equal(await count(pending), 1);
+    assert.equal(messages.at(-1)?.email, legacySignup.email);
+    await root.execute("UPDATE dc24h_registrations SET terms_version=NULL WHERE username=?", [legacySignup.username]);
+    assert.deepEqual(await legacy.request("register/verify", { code: messages.at(-1)!.code }),
+      { status: 403, json: { error: "code_refused" } });
+    assert.equal(await count("SELECT COUNT(*) n FROM dc24h_accounts WHERE name='LegacySignup'"), 0);
+    assert.equal((await legacy.send("register/send", legacySignup)).status, 200);
+    for (let i = 0; i < 50 && await count(pending) === 0; i++) await delay(20);
+    assert.equal(await count(pending), 1);
+
     const userLogin = { username: signup.username, password: signup.password };
     assert.equal((await user.send("login/send", userLogin)).status, 200);
     assert.equal((await user.request("login/verify", { code: messages.at(-1)!.code })).json.role, "registered");

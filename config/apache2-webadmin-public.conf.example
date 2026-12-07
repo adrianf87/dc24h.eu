@@ -50,10 +50,10 @@ Listen 7278
     # Static files are a distinct, minimal UI; never mount index.html,
     # remote.html, /admin-api or the private development build.
     RewriteCond %{REQUEST_URI} !^/$
-    RewriteCond %{REQUEST_URI} !^/(?:index\.html|panel\.(?:js|css)|panel-react\.js)$
+    RewriteCond %{REQUEST_URI} !^/(?:index\.html|zasady\.html|panel\.(?:js|css)|panel-react\.js)$
     RewriteCond %{REQUEST_URI} !^/stage4/v1/(?:challenge|(?:login|register)/(?:send|verify)|password/(?:change|reset/(?:send|confirm))|session|summary|identity-summary|hub/(?:health|ready|status|users)|admin|logout|sessions/revoke|tls/renewal(?:/check)?|maxminddb(?:/automatic)?)$
     RewriteRule ^ - [F,END]
-    RewriteCond %{REQUEST_URI} ^/(?:index\.html|panel\.(?:js|css)|panel-react\.js|)$
+    RewriteCond %{REQUEST_URI} ^/(?:index\.html|zasady\.html|panel\.(?:js|css)|panel-react\.js|)$
     RewriteCond %{REQUEST_METHOD} !^GET$
     RewriteRule ^ - [F,END]
     RewriteCond %{REQUEST_URI} ^/stage4/v1/(?:challenge|session|summary|identity-summary|hub/(?:health|ready|status|users))$
@@ -73,8 +73,8 @@ Listen 7278
     RewriteRule ^ - [F,END]
     RewriteCond %{HTTP:Sec-Fetch-Site} !^$
     RewriteCond %{HTTP:Sec-Fetch-Site} !^(?:same-origin|none)$
-    # Mail clients can open the static reset landing page as a navigation.
-    RewriteCond %{REQUEST_URI} !^/(?:index\.html)?$ [OR]
+    # External links can open the reset landing page and the public policies as documents.
+    RewriteCond %{REQUEST_URI} !^/(?:(?:index|zasady)\.html)?$ [OR]
     RewriteCond %{REQUEST_METHOD} !^GET$ [OR]
     RewriteCond %{HTTP:Sec-Fetch-Mode} !^navigate$ [OR]
     RewriteCond %{HTTP:Sec-Fetch-Dest} !^document$
