@@ -1,19 +1,117 @@
 #include "dc24h/network/tcp_server.hpp"
 #include "dc24h/core/server.hpp"
 #include "dc24h/logging/logger.hpp"
+#include "dc24h/users/session.hpp"
+#include "../src/network/client_interest.hpp"
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <sys/epoll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <array>
+#include <atomic>
+#include <cerrno>
 #include <chrono>
+#include <exception>
 #include <filesystem>
 #include <iostream>
+#include <new>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
+
+namespace {
+using namespace std::chrono_literals;
+
+enum class Fault { watch, transport, session, protocol };
+
+struct FaultFixture {
+    std::array<sockaddr_storage, 2> addresses{};
+    std::array<int, 2> listener_fds{-1, -1};
+    std::atomic<unsigned> listener_mask{}, rearm_errors{}, rollback_count{}, client_unwatched{};
+    std::atomic<unsigned> allocation_errors{};
+    std::atomic<bool> armed{};
+    int ipv6_only{-1};
+    Fault fault;
+    int fault_fd{-1};
+    bool fail_allocation{}, saw_session{};
+    unsigned allocations_after_session{};
+};
+
+// Set only on the reactor thread for this executable's loopback fixtures.
+thread_local FaultFixture* faults = nullptr;
+} // namespace
+
+extern "C" int __real_epoll_ctl(int, int, int, epoll_event*);
+extern "C" int __wrap_epoll_ctl(int epoll, int operation, int fd, epoll_event* event) {
+    auto* test = faults;
+    if (!test) { return __real_epoll_ctl(epoll, operation, fd, event); }
+    if (operation == EPOLL_CTL_ADD && event->data.u64 >= 1 && event->data.u64 <= 2) {
+        const auto index = static_cast<std::size_t>(event->data.u64 - 1);
+        if (index == 1 && test->fault == Fault::watch && test->listener_fds[index] != -1 && test->rearm_errors < 2) {
+            errno = test->rearm_errors.fetch_add(1) == 0 ? ENOMEM : ENOSPC;
+            return -1;
+        }
+        const int result = __real_epoll_ctl(epoll, operation, fd, event);
+        if (result == 0) {
+            if (test->listener_fds[index] == -1) {
+                socklen_t size = sizeof(test->addresses[index]);
+                (void)::getsockname(fd, reinterpret_cast<sockaddr*>(&test->addresses[index]), &size);
+                if (test->addresses[index].ss_family == AF_INET6) {
+                    size = sizeof(test->ipv6_only);
+                    (void)::getsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &test->ipv6_only, &size);
+                }
+            }
+            test->listener_fds[index] = fd;
+            test->listener_mask.fetch_or(1U << index);
+        }
+        return result;
+    }
+    if (operation == EPOLL_CTL_ADD && event->data.u64 > 2 && test->armed.exchange(false)) {
+        if (test->fault == Fault::watch) { errno = ENOSPC; return -1; }
+        const int result = __real_epoll_ctl(epoll, operation, fd, event);
+        if (result == 0) {
+            test->fault_fd = fd;
+            test->fail_allocation = true;
+        }
+        return result;
+    }
+    const int result = __real_epoll_ctl(epoll, operation, fd, event);
+    if (operation == EPOLL_CTL_DEL && result == 0) {
+        for (std::size_t index = 0; index < test->listener_fds.size(); ++index) {
+            if (fd != test->listener_fds[index]) { continue; }
+            test->listener_mask.fetch_and(~(1U << index));
+            if (test->rearm_errors != 0) { ++test->rollback_count; }
+        }
+        if (fd == test->fault_fd) { ++test->client_unwatched; test->fault_fd = -1; }
+    }
+    return result;
+}
+
+// Wrap the native allocator only between the fixture's client watch and its
+// first matching allocation. libstdc++ and ASan keep their real allocators.
+extern "C" void* __real__Znwm(std::size_t);
+extern "C" void* __wrap__Znwm(std::size_t size) {
+    auto* test = faults;
+    if (test && test->fail_allocation) {
+        // After the model, admission allocates the registry node and then the
+        // protocol peer. Fail each independently, before the admission commit.
+        if ((test->fault == Fault::transport && size >= dc24h::network::read_buffer_bytes) ||
+            (test->saw_session && test->fault == Fault::session && test->allocations_after_session == 0) ||
+            (test->saw_session && test->fault == Fault::protocol && test->allocations_after_session == 1)) {
+            test->fail_allocation = false;
+            ++test->allocation_errors;
+            throw std::bad_alloc();
+        }
+        if (test->saw_session) { ++test->allocations_after_session; }
+        test->saw_session |= size == sizeof(dc24h::users::Session);
+    }
+    return __real__Znwm(size);
+}
 
 namespace {
 void require(bool condition, const char* message) {
@@ -30,6 +128,138 @@ std::size_t fd_count() {
     std::size_t count = 0;
     for ([[maybe_unused]] const auto& entry : std::filesystem::directory_iterator("/proc/self/fd")) { ++count; }
     return count;
+}
+
+template<class Condition> void wait_for(Condition condition, const char* message) {
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (!condition()) {
+        require(std::chrono::steady_clock::now() < deadline, message);
+        std::this_thread::sleep_for(2ms);
+    }
+}
+
+class LoopbackClient final {
+public:
+    explicit LoopbackClient(const sockaddr_storage& address)
+        : fd_(::socket(address.ss_family, SOCK_STREAM | SOCK_CLOEXEC, 0)) {
+        require(fd_ >= 0, "Cannot create client fixture");
+        const timeval timeout{4, 0};
+        const auto size = address.ss_family == AF_INET6 ? sizeof(sockaddr_in6) : sizeof(sockaddr_in);
+        if (::setsockopt(fd_, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0 ||
+            ::connect(fd_, reinterpret_cast<const sockaddr*>(&address), static_cast<socklen_t>(size)) != 0) {
+            ::close(fd_);
+            throw std::runtime_error("Cannot connect client fixture");
+        }
+    }
+    ~LoopbackClient() { ::close(fd_); }
+    LoopbackClient(const LoopbackClient&) = delete;
+    LoopbackClient& operator=(const LoopbackClient&) = delete;
+
+    void negotiate() const {
+        constexpr std::string_view request = "HSUP ADBASE ADTIGR\n";
+        constexpr std::string_view prefix = "ISUP ADBASE ADTIGR\nISID ";
+        require(::send(fd_, request.data(), request.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(request.size()), "Cannot send SUP");
+        std::string reply;
+        while (reply.size() < prefix.size() + 5) {
+            std::array<char, 128> bytes{};
+            const auto used = ::recv(fd_, bytes.data(), bytes.size(), 0);
+            require(used > 0, "Hub did not accept and negotiate the client");
+            reply.append(bytes.data(), static_cast<std::size_t>(used));
+        }
+        require(reply.starts_with(prefix) && reply.ends_with('\n'), "Incomplete SUP/SID reply");
+    }
+    void expect_closed() const {
+        char byte{};
+        const auto received = ::recv(fd_, &byte, sizeof(byte), 0);
+        require(received == 0 || (received == -1 && errno == ECONNRESET), "Rejected client socket retained");
+    }
+
+private:
+    int fd_;
+};
+
+bool ipv6_available() {
+    const int fd = ::socket(AF_INET6, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0 && (errno == EAFNOSUPPORT || errno == EPROTONOSUPPORT)) { return false; }
+    require(fd >= 0, "Cannot create IPv6 test probe");
+    sockaddr_in6 address{};
+    address.sin6_family = AF_INET6;
+    address.sin6_addr = in6addr_loopback;
+    const int result = ::bind(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address));
+    const int error = errno;
+    ::close(fd);
+    if (result != 0 && error == EADDRNOTAVAIL) { return false; }
+    require(result == 0, "Cannot bind IPv6 test probe");
+    return true;
+}
+
+void admission_recovery(dc24h::logging::Logger& logger, Fault fault, bool stop_during_retry = false) {
+    const auto baseline = fd_count();
+    {
+        FaultFixture fixture{.fault = fault};
+        dc24h::network::Options options;
+        const bool dual_stack = fault == Fault::watch && ipv6_available();
+        options.listeners = {{"127.0.0.1", 0}, {dual_stack ? "::1" : "127.0.0.1", 0}};
+        options.security.max_pending_logins = 2;
+        options.security.max_pending_per_ip = 2;
+        options.security.max_accepts_per_minute = 3;
+        dc24h::network::TcpServer server(logger, options);
+        std::exception_ptr error;
+        std::jthread worker([&](std::stop_token token) {
+            const std::stop_callback stop(token, [&] { server.request_stop(); });
+            faults = &fixture;
+            try { server.run(); }
+            catch (...) { error = std::current_exception(); }
+            faults = nullptr;
+        });
+        wait_for([&] { return server.listeners_ready(); }, "Listeners never became ready");
+        require(fixture.listener_mask == 3 && server.listeners_started(), "Missing startup listeners");
+        if (dual_stack) { require(fixture.ipv6_only == 1, "IPv6 socket must have IPV6_V6ONLY"); }
+        // The reactor publishes the initial bound addresses before readiness.
+        const auto addresses = fixture.addresses;
+        const LoopbackClient existing(addresses[0]);
+        wait_for([&] { return server.statistics().sessions_created == 1; }, "Initial connection never committed");
+        fixture.armed = true;
+        const LoopbackClient rejected(addresses[0]);
+        rejected.expect_closed();
+        wait_for([&] { return server.statistics().accept_pauses == 1; }, "Accept cooldown not observed");
+        const auto paused = server.statistics();
+        require(server.listeners_started() && !server.listeners_ready() && fixture.listener_mask == 0 &&
+                paused.accept_cooldown && !paused.accepting && paused.connection_capacity_available,
+                "Cooldown reported as ready or changed bound/capacity state");
+        require(paused.active == 1 && paused.accepted == 1 && paused.rejected == 1 &&
+                paused.sessions_created == 1 && paused.sessions_completed == 0, "Failed admission changed committed counters");
+        if (fault == Fault::watch) {
+            wait_for([&] { return fixture.rollback_count >= 1; }, "Missing partial listener rollback");
+            require(!server.listeners_ready() && fixture.listener_mask == 0, "Partial listener set published readiness");
+            if (!stop_during_retry) {
+                wait_for([&] { return fixture.rollback_count == 2; }, "Second listener rearm failure was not retried");
+                require(!server.listeners_ready() && fixture.listener_mask == 0, "Repeated rearm failure left a listener watched");
+            }
+        } else {
+            require(fixture.allocation_errors == 1 && fixture.client_unwatched == 1, "Missing allocation rollback or client unwatch");
+        }
+        existing.negotiate();
+        if (!stop_during_retry) {
+            wait_for([&] { return server.listeners_ready(); }, "Listener set did not recover");
+            require(fixture.listener_mask == 3 && server.statistics().accept_pauses == 1, "Invalid recovery state");
+            for (std::size_t i = 0; i < addresses.size(); ++i) {
+                {
+                    const LoopbackClient recovered(addresses[i]);
+                    recovered.negotiate();
+                }
+                wait_for([&] { return server.statistics().active == 1; }, "Recovered client did not release its slot");
+            }
+        }
+        server.request_stop();
+        worker.join();
+        if (error) { std::rethrow_exception(error); }
+        const auto stopped = server.statistics();
+        require(!server.listeners_started() && !server.listeners_ready() && stopped.active == 0 &&
+                stopped.closed == stopped.accepted && stopped.sessions_completed == stopped.sessions_created,
+                "Stop left a listener or session active");
+    }
+    require(fd_count() == baseline, "Admission or rearm leaked descriptors");
 }
 
 void parser() {
@@ -107,6 +337,38 @@ void tcp_protection() {
     require(option_value(accepted, IPPROTO_TCP, TCP_USER_TIMEOUT) == 1500, "TCP user timeout was not applied");
 }
 
+void half_close_interest() {
+    using dc24h::network::ClientInterest;
+    ClientInterest interest;
+    require(interest.mask(false, true) == (EPOLLOUT | EPOLLRDHUP), "First FIN must still be observed in write phases");
+    require(ClientInterest::ready(EPOLLRDHUP, false), "RDHUP alone must drive a TLS WANT_READ");
+    require(!ClientInterest::ready(EPOLLRDHUP, true), "RDHUP alone cannot satisfy a TLS WANT_WRITE");
+    std::array<int, 2> peers{};
+    require(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, peers.data()) == 0, "Cannot create FIN fixture");
+    struct ClosePair { std::array<int, 2> sockets; ~ClosePair() { for (const int fd : sockets) { ::close(fd); } } } close_pair{peers};
+    const int epoll = ::epoll_create1(EPOLL_CLOEXEC);
+    require(epoll >= 0, "Cannot create FIN epoll fixture");
+    struct CloseEpoll { int fd; ~CloseEpoll() { ::close(fd); } } close_epoll{epoll};
+    epoll_event event{};
+    event.events = interest.mask(false, false);
+    require(::epoll_ctl(epoll, EPOLL_CTL_ADD, peers[0], &event) == 0, "Cannot register FIN fixture");
+    char byte = 'x';
+    require(::send(peers[1], &byte, 1, MSG_NOSIGNAL) == 1 && ::shutdown(peers[1], SHUT_WR) == 0, "Cannot deliver FIN fixture input");
+    for (int wait = 0; wait < 2; ++wait) {
+        require(::epoll_wait(epoll, &event, 1, 0) == 1 && event.events == EPOLLRDHUP, "RDHUP did not persist across waits");
+    }
+    interest.observe(event.events);
+    require(interest.mask(false, true) == EPOLLOUT, "Terminal write still wakes on a persistent RDHUP");
+    require(interest.mask(true, false) == EPOLLIN, "Unconsumed data before FIN still requires read readiness");
+    event.events = interest.mask(false, false);
+    require(::epoll_ctl(epoll, EPOLL_CTL_MOD, peers[0], &event) == 0 && ::epoll_wait(epoll, &event, 1, 0) == 0,
+            "Write-only state still wakes on the observed FIN");
+    event.events = interest.mask(true, false);
+    require(::epoll_ctl(epoll, EPOLL_CTL_MOD, peers[0], &event) == 0 && ::epoll_wait(epoll, &event, 1, 0) == 1 &&
+            event.events == EPOLLIN && ::recv(peers[0], &byte, 1, 0) == 1 && byte == 'x' && ::recv(peers[0], &byte, 1, 0) == 0,
+            "Removing RDHUP suppressed data or EOF");
+}
+
 void lifecycle_and_rollback(dc24h::logging::Logger& logger) {
     // Keep a real bound socket open so startup failure is deterministic, without a port race.
     const int occupied = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -153,8 +415,13 @@ int main() {
         parser();
         limits(logger);
         tcp_protection();
+        half_close_interest();
         lifecycle_and_rollback(logger);
-        std::cout << "PASS: endpoints, limits, TCP protection, early stop, single use, Core failure state, descriptor rollback\n";
+        for (const auto fault : {Fault::watch, Fault::transport, Fault::session, Fault::protocol}) {
+            admission_recovery(logger, fault);
+        }
+        admission_recovery(logger, Fault::watch, true);
+        std::cout << "PASS: network lifecycle, admission rollback, listener cooldown and recovery\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';

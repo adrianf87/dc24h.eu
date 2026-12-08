@@ -377,7 +377,12 @@ std::string status_json(const Snapshot& value) {
         std::to_string(value.security_closed) + ",\"rejected_connections\":" + std::to_string(value.rejected_connections) +
         ",\"closed_connections\":" + std::to_string(value.closed_connections) +
         ",\"received_bytes\":" + std::to_string(value.received_bytes) + ",\"sent_bytes\":" + std::to_string(value.sent_bytes) +
-        ",\"peak_connections\":" + std::to_string(value.peak_connections) + "},\"users\":{\"online\":" +
+        ",\"peak_connections\":" + std::to_string(value.peak_connections) +
+        ",\"listeners_started\":" + (value.listeners_started ? "true" : "false") +
+        ",\"accepting\":" + (value.listeners_ready ? "true" : "false") +
+        ",\"accept_cooldown\":" + (value.accept_cooldown ? "true" : "false") +
+        ",\"connection_capacity_available\":" + (value.connection_capacity_available ? "true" : "false") +
+        ",\"accept_pauses\":" + std::to_string(value.accept_pauses) + "},\"users\":{\"online\":" +
         std::to_string(value.online_users) + ",\"peak_online\":" + std::to_string(value.peak_online_users) +
         ",\"successful_logins\":" + std::to_string(value.successful_logins) + "},\"chat\":" + chat_json + ",\"kick\":"+kick_json+",\"mute\":"+mute_json+(ban.enabled?",\"ban_refresh\":"+ban_json:std::string{})+",\"search\":" + search_json(value) + ",\"transfers\":" + transfers_json(value.transfers, value.transfer_settings) + ",\"database\":{\"enabled\":" +
         (value.database_enabled ? "true" : "false") + "},\"dashboard\":" + dashboard_json(value) +
@@ -524,7 +529,7 @@ struct Server::Impl {
             operation = "tls_reload";
             if (!request.body.empty()) { return response(400, "{\"error\":\"bad_request\"}\n"); }
             if (request.method == "GET") {
-                if (shutdown.stop_requested() || !status().listeners_ready) { return response(503, "{\"error\":\"not_ready\"}\n"); }
+                if (shutdown.stop_requested() || !status().listeners_started) { return response(503, "{\"error\":\"not_ready\"}\n"); }
                 return response(200, "{\"schema\":1,\"hostname\":" + json_text(tls_reload.hostname) +
                     ",\"certificate_chain\":" + json_text(tls_reload.certificate_chain) +
                     ",\"private_key_path\":" + json_text(tls_reload.private_key) + "}\n");
@@ -556,8 +561,8 @@ struct Server::Impl {
         if (request.method != "GET") { return response(405, "{\"error\":\"method_not_allowed\"}\n", head); }
         if (request.target == "/api/v1/health") { operation = "health"; return response(200, "{\"status\":\"ok\"}\n"); }
         // Do not overload the historical API-worker liveness check with a
-        // readiness promise. This separate probe requires bound ADC/ADCS
-        // listeners and an active Core, not an arbitrary API response.
+        // readiness promise. This probe requires an active Core and the
+        // complete ADC/ADCS listener set accepting connections.
         if (request.target == "/api/v1/ready") {
             operation = "readiness";
             if (shutdown.stop_requested()) { return response(503, "{\"error\":\"not_ready\"}\n"); }

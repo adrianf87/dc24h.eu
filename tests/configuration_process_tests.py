@@ -88,9 +88,9 @@ class ConfigurationProcessTests(unittest.TestCase):
             time.sleep(0.02)
         self.assertIsNotNone(matched, 'Missing network readiness log')
         with socket.create_connection(('127.0.0.1', int(matched.group(1))), timeout=3) as client:
-            client.sendall(b'HSUP ADBASE\n')
+            client.sendall(b'HSUP ADBASE ADTIGR\n')
             client.shutdown(socket.SHUT_WR)
-            self.assertEqual(client.recv(1), b'')
+            self.assertRegex(drain_until_eof(client), rb'^ISUP ADBASE ADTIGR\nISID [A-Z2-7]{4}\n$')
         process.send_signal(signal.SIGTERM)
         stdout, stderr = process.communicate(timeout=3)
         self.assertEqual(process.returncode, 0, stderr)

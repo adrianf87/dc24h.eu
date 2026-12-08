@@ -73,7 +73,10 @@ enum class CloseReason { login_timeout, idle_timeout, partial_frame_timeout, sec
 class LoginHub final : private transfers::PermissionSource {
 public:
     using Id = std::uint64_t;
-    explicit LoginHub(LoginLimits limits = {}, logging::Logger* logger = nullptr);
+    // Signals new output or a closing transition on the owner thread. The
+    // callback cannot throw or re-enter LoginHub.
+    using TransportObserver = users::SessionManager::ClosingObserver;
+    explicit LoginHub(LoginLimits limits = {}, logging::Logger* logger = nullptr, TransportObserver transport_changed = {});
     ~LoginHub();
     LoginHub(const LoginHub&) = delete;
     LoginHub& operator=(const LoginHub&) = delete;
@@ -211,6 +214,7 @@ private:
     std::shared_ptr<SidPool> pool_;
     struct CommandBot;
     std::unique_ptr<CommandBot> bot_;
+    TransportObserver transport_changed_;
     users::SessionManager sessions_; // Outlives the peers that borrow models.
     admin::KickCore kick_core_;
     admin::MuteCore mute_core_;

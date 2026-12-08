@@ -26,7 +26,8 @@ std::size_t& phase_count(SessionCounts& counts, Phase phase) noexcept {
 }
 } // namespace
 SessionManager::SessionManager(std::size_t capacity) : SessionManager(Limits{capacity,capacity}) {}
-SessionManager::SessionManager(Limits limits) : limits_(limits.bounded_by(limits.max_sessions)),
+SessionManager::SessionManager(Limits limits, ClosingObserver closing) : limits_(limits.bounded_by(limits.max_sessions)),
+    closing_(std::move(closing)),
     users_(limits_.max_sessions), nicknames_(limits_.max_sessions) {}
 
 void SessionManager::set_user_capacity(const UserCapacity& capacity) {
@@ -37,13 +38,23 @@ void SessionManager::set_user_capacity(const UserCapacity& capacity) {
     }
 }
 
-Registration SessionManager::add(SessionId id, Transport transport, TimePoint accepted) {
+Registration SessionManager::add(SessionId id, Transport transport, TimePoint accepted,
+                                 const std::function<void(const Session&)>& prepare) {
     if (id.value() <= greatest_id_) { return RegistryError::stale_id; }
     if (size() >= capacity()) { return RegistryError::capacity_reached; }
     auto model = std::make_unique<Session>(id, transport, accepted);
     auto* result = model.get();
-    sessions_.emplace(id.value(), std::move(model));
+    const auto entry = sessions_.try_emplace(id.value()).first;
+    // Associated state can already see this ID during preparation. The ID is
+    // consumed even if the staged registration is rolled back.
     greatest_id_ = id.value();
+    try {
+        if (prepare) { prepare(*model); }
+    } catch (...) {
+        sessions_.erase(entry);
+        throw;
+    }
+    entry->second = std::move(model);
     ++statistics_.sessions.total;
     ++statistics_.sessions.accepted;
     increment(statistics_.created_sessions);
@@ -92,7 +103,12 @@ MutationResult SessionManager::mark_ready(SessionId id, TimePoint now) noexcept 
     });
 }
 MutationResult SessionManager::set_chat_mute(SessionId id,ChatMute state,TimePoint now) noexcept {
-    return mutate(id,[=](Session& model){return model.set_chat_mute(state,now);});
+    return mutate(id, [=, this](Session& model) {
+        const auto before = model.chat_mute();
+        const auto result = model.set_chat_mute(state, now);
+        if (!result && before != state) { ++presence_revision_; }
+        return result;
+    });
 }
 MutationResult SessionManager::begin_close(SessionId id, CloseCause cause, TimePoint now) noexcept {
     return mutate(id,[=](Session& model) { return model.begin_close(cause,now); });
@@ -167,7 +183,9 @@ MutationResult SessionManager::update_user(SessionId id, User user, TimePoint no
     if (nicknames_.rename(id,identity.nickname_value())) {
         throw std::logic_error("Nickname rename invariant violated");
     }
-    return promote(model->update_user(std::move(user),now));
+    const auto result = promote(model->update_user(std::move(user),now));
+    if (!result && model->ready()) { ++presence_revision_; }
+    return result;
 }
 MutationResult SessionManager::rename(SessionId id, std::string_view nickname, TimePoint now) {
     const auto* model=find(id);
@@ -248,6 +266,7 @@ void SessionManager::export_presence(PresenceDirectory& out) const noexcept {
 }
 void SessionManager::record_transition(Phase before, Phase after, std::optional<std::uint64_t> login_ms) noexcept {
     if (before == after) { return; }
+    if (before == Phase::ready || after == Phase::ready) { ++presence_revision_; }
     --phase_count(statistics_.sessions, before);
     ++phase_count(statistics_.sessions, after);
     if (after == Phase::ready) {

@@ -130,6 +130,8 @@ struct Statistics {
     admin::KickStatistics kick{};
     admin::MuteStatistics mute{};
     bans::RefreshStatistics ban_refresh{};
+    bool listeners_started{}, accepting{}, accept_cooldown{}, connection_capacity_available{};
+    std::uint64_t accept_pauses{};
 };
 
 class TcpServer final {
@@ -147,9 +149,15 @@ public:
     void request_stop() noexcept;
     // Atomic counters; fields are independently sampled, not a transaction.
     [[nodiscard]] Statistics statistics() const noexcept;
-    // Becomes true only after all configured listeners have been bound and
-    // watched; clears on every normal or exceptional reactor exit.
-    [[nodiscard]] bool listeners_ready() const noexcept { return listeners_ready_.load() && !stop_.stop_requested(); }
+    // Startup completed and the entire configured listener set is watched.
+    // False during accept cooldown and shutdown. Independent of free slots.
+    [[nodiscard]] bool listeners_ready() const noexcept {
+        return listener_state_.load() == ListenerState::accepting && !stop_.stop_requested();
+    }
+    // Startup completed and the sockets are still bound, including cooldown.
+    [[nodiscard]] bool listeners_started() const noexcept {
+        return listener_state_.load() != ListenerState::inactive && !stop_.stop_requested();
+    }
     // Read after run() returns. A verified Owner requested an orderly restart.
     [[nodiscard]] bool restart_requested() const noexcept { return restart_requested_; }
     // Called by the private API worker. Only a fully validated context is published.
@@ -176,7 +184,9 @@ private:
     int wake_fd_{-1};
     std::stop_source stop_;
     std::atomic<bool> used_{false};
-    std::atomic<bool> listeners_ready_{false};
+    enum class ListenerState { inactive, accepting, cooldown };
+    std::atomic<ListenerState> listener_state_{ListenerState::inactive};
+    std::atomic<std::uint64_t> accept_pauses_{0};
     mutable std::mutex hublist_mu_;
     std::shared_ptr<const hublist::Settings> sampled_hublist_;
     hublist::Statistics hublist_statistics_;

@@ -197,7 +197,7 @@ Wszystkie trasy wymagają uwierzytelnienia. Klucze JSON i błędy protokołu poz
 | Metoda / ścieżka | Wynik |
 | --- | --- |
 | `GET /api/v1/health` | 200 `{"status":"ok"}`: wątek API obsługuje żądanie; nie jest to test bazy ani pełnej gotowości ADC |
-| `GET /api/v1/ready` | 200 `{"status":"ready"}` tylko gdy Core działa i wszystkie skonfigurowane nasłuchy ADC/ADCS są uruchomione; w przeciwnym razie 503 `{"error":"not_ready"}`. To **gotowość transportu**, a nie kontrola bieżącego SQL, zalogowanych użytkowników ani wydajności. |
+| `GET /api/v1/ready` | 200 `{"status":"ready"}` tylko gdy Core działa i wszystkie skonfigurowane nasłuchy ADC/ADCS są zarejestrowane w `epoll`; w przeciwnym razie 503 `{"error":"not_ready"}`. To **gotowość transportu**, a nie kontrola bieżącego SQL, zalogowanych użytkowników ani wydajności. |
 | `GET /api/v1/status` | 200: ograniczony zestaw danych poniżej |
 | `GET /api/v1/hub/name` | 200 z publiczną nazwą huba i polem `editable` |
 | `POST /api/v1/hub/name` | 200 z zapisaną nazwą, jeśli skonfigurowano `[hub] profile_file` lub `name_file` |
@@ -212,13 +212,15 @@ Wszystkie trasy wymagają uwierzytelnienia. Klucze JSON i błędy protokołu poz
 | `POST /api/v1/hublist/entry` | 200 z ustawieniami po zapisie jednej numerowanej pozycji |
 | `POST /api/v1/hublist/limit` | 200 z ustawieniami po zmianie liczby pozycji |
 
-Podczas zamykania i restartu huba `/api/v1/ready` zwraca 503. Do chwili zamknięcia gniazda API huba odpowiada 503 z `{"error":"shutting_down"}` na nowe uwierzytelnione żądania zapisu.
+Podczas pauzy przyjmowania, zamykania i restartu huba `/api/v1/ready` zwraca 503. Do chwili zamknięcia gniazda API huba odpowiada 503 z `{"error":"shutting_down"}` na nowe uwierzytelnione żądania zapisu.
+
+`network.listeners_started` potwierdza zakończony start i pozostaje prawdą, gdy gniazda są związane podczas pauzy. `network.accepting` wymaga rejestracji wszystkich nasłuchów. `network.accept_cooldown` sygnalizuje zaplanowaną ponowną próbę, a `network.accept_pauses` zlicza wejścia w pauzę. `network.connection_capacity_available` oznacza wolne miejsce w globalnym limicie połączeń i sesji. Pola są odczytywane niezależnie od aktywności połączeń.
 
 ```json
 {
   "api_version": "v1",
   "server": {"product_id": "dc24h", "name": "dc24h.eu", "version": "0.9.20-rc.1+build.29", "hub_name": "Polska", "hub_name_editable": true, "hub_description": "Direct Connect", "hub_topic": "Rozmowy", "hub_profile_editable": true, "core_running": true, "uptime_seconds": 3},
-  "network": {"active_connections": 0, "accepted_connections": 1, "adc_frames": 1, "adcs_handshakes": 0, "security_rejected": 0, "security_closed": 0, "rejected_connections": 0, "closed_connections": 1, "received_bytes": 20, "sent_bytes": 32, "peak_connections": 1},
+  "network": {"active_connections": 0, "accepted_connections": 1, "adc_frames": 1, "adcs_handshakes": 0, "security_rejected": 0, "security_closed": 0, "rejected_connections": 0, "closed_connections": 1, "received_bytes": 20, "sent_bytes": 32, "peak_connections": 1, "listeners_started": true, "accepting": true, "accept_cooldown": false, "connection_capacity_available": true, "accept_pauses": 0},
   "users": {"online": 0, "peak_online": 0, "successful_logins": 0},
   "database": {"enabled": false}
 }

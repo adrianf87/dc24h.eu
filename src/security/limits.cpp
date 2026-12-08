@@ -80,6 +80,15 @@ void PeerLimiter::release(const std::string& peer, bool negotiating) noexcept {
         if (negotiating && found->second.pending != 0) { --found->second.pending; --pending_; }
     }
 }
+void PeerLimiter::cancel_admission(const std::string& peer) noexcept {
+    const auto found = entries_.find(peer);
+    auto& entry = found->second;
+    --entry.active;
+    --entry.pending;
+    --entry.attempts;
+    --pending_;
+    if (entry.active == 0 && entry.attempts == 0 && !entry.identity_started) { entries_.erase(found); }
+}
 void PeerLimiter::complete_login(const std::string& peer) noexcept {
     const auto found = entries_.find(peer);
     if (found != entries_.end() && found->second.pending != 0) { --found->second.pending; --pending_; }

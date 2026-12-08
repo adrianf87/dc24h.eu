@@ -76,23 +76,25 @@
 
 **Integration delivered in alpha-0.2.8:** [Guest login](ADC_LOGIN.md) attaches the state/SUP/SID/INF/Tiger stack to the actual C++ TCP/TLS reactor with bounded ordered output, nickname/CID admission, public presence and complete ncdc NORMAL/reconnect tests. Historical stage descriptions below retain their original scope; statements that transport attachment/output/login were still planned describe those earlier versions. Registered-user authentication, chat, search and transfer dispatch remain planned.
 
-`network::TcpServer` uses level-triggered epoll on a single calling thread with nonblocking IPv4/IPv6 TCP sockets. There is no thread per client. Defaults: `127.0.0.1:1511`, 1024 active connections, 120 seconds idle timeout. Explicit listeners replace the default; ADCS-only configuration has no plaintext socket. Configure IPv4 and IPv6 separately: IPv6 uses IPV6_V6ONLY. Only numeric addresses are accepted; DNS and IPv6 zone identifiers are unsupported.
+## Current TCP transport
 
-There are at most 16 listeners, shared across TCP and TLS. Port 0 requests an ephemeral port, reported by `Network listening on ...` or `ADCS listening on ...`. All ports must bind before readiness is logged; `Core running` alone does not prove readiness. Wildcard addresses require explicit options.
+`network::TcpServer` runs level-triggered epoll on one thread with nonblocking IPv4 and IPv6 sockets. The defaults are `127.0.0.1:1511`, 1024 concurrent connections and an application idle timeout of 600 seconds. The application idle clock counts reads before login and both reads and writes after login. The independent kernel `TCP_USER_TIMEOUT` is 120 seconds and applies to stalled TCP delivery. See [configuration](CONFIGURATION.md) and [network security](NETWORK_SECURITY.md).
 
-RAII owns all sockets; SOCK_NONBLOCK and SOCK_CLOEXEC are used. Excess clients are closed once accepted by the application; the kernel TCP handshake may have completed earlier. Counters track accepted/rejected connections and plaintext application bytes. TLS negotiation bytes are excluded. Peer FIN, reset and read errors release only that connection. Idle checks run about every 250 ms; scheduling may add delay. TLS handshake limits are in [ADCS_TLS.md](ADCS_TLS.md).
+The 16-listener limit spans ADC and ADCS. Explicit listeners replace the default. IPv6 uses `IPV6_V6ONLY`, so IPv4 and IPv6 can listen on the same numeric port. Only numeric addresses are accepted. Port 0 requests a system-assigned port, reported in `Network listening on ...` or `ADCS listening on ...`.
 
-alpha-0.9.3 names a listen backlog of 128 and, for each accepted socket the hub keeps, kernel send and receive buffers of 65536 bytes plus a TCP user timeout equal to the idle timeout. The 8192-byte read, the 64-client accept batch and the application queues stay. These kernel caps are not a bandwidth limit. See [Network security](NETWORK_SECURITY.md).
+The application owns accepted sockets, epoll watches, session rows and peer reservations. It counts a client as accepted after all stages commit. Admission failures release the reservation and close the socket. Under accept, allocation or epoll resource pressure, the reactor removes all listener watches and retries after one second. A transient failure during rearm removes the watches added in that attempt and schedules another retry. Existing sessions continue and the stop eventfd remains watched.
 
-Each accept batch handles at most 64 clients, each client read turn at most 8 × 8192 bytes. Every ADC decoder buffers at most 16 KiB of unfinished frame body. OpenSSL has additional per-session buffers. Buffered decrypted data is explicitly rescheduled. These budgets preserve stop/peer progress during sustained traffic; they are not DDoS protection or bandwidth limits.
+The local `/api/v1/ready` probe reports 503 while accept is paused and returns 200 after all watches are restored and Core is running. `/api/v1/health` reports API-worker liveness. The authenticated status response includes bound-listener state, acceptance state, cooldown, the number of pauses and space under the global connection/session limits. The kernel can complete a TCP handshake during cooldown. See [API readiness and status](API.md#versioned-endpoints).
 
-Transient accept errors retry. Descriptor/memory/watch pressure suspends listener watches for one second while existing clients and stop continue. Fatal reactor/listener errors propagate and produce exit code 1 after cleanup. Application limits do not change RLIMIT_NOFILE. Eventfd wakes epoll on stop; listeners close before clients, without waiting for peers or draining application messages. No output queues exist yet.
+Each listener event handles up to 16 accepts, each client read turn up to eight 8192-byte reads. epoll supplies up to 64 events per turn and up to 16 additional clients can resume with decrypted TLS data. A single deadline entry per connection tracks the earliest applicable timeout. The reactor checks deadlines before processing ready data, updates interest for changed clients and revisits idle deadlines after a configuration change.
 
-SIGINT/SIGTERM request idempotent graceful process cleanup and exit 0. SIGPIPE is ignored in main. SIGHUP keeps its default behavior and does not reload configuration. SIGKILL/SIGSTOP cannot be intercepted. ADC parsing produces counters, not responses or routing.
+TCP FIN leaves any buffered input readable. The reactor drains input through EOF and gives queued ADC replies the close deadline to complete. Once FIN has been observed, output that needs a writable socket waits for write readiness. TLS I/O follows OpenSSL's read and write dependencies and its authenticated `close_notify` policy. SIGINT and SIGTERM wake epoll through `eventfd` and initiate an orderly shutdown. The reactor closes listeners, allows a bounded drain and closes client sockets on the owner thread.
+
+The original alpha-0.1.2 transport defaulted to 120 seconds of application idle and was receive-only. The current ADC/ADCS session stack includes negotiation, bounded output, login and routing.
 
 ## Configuration source
 
-Since alpha-0.1.5, listener/limit settings can come from INI and CLI. A CLI list replaces its transport while preserving the other explicit list. See [configuration](CONFIGURATION.md). Transport defaults and shutdown behavior are unchanged.
+Since alpha-0.1.5, listener/limit settings can come from INI and CLI. A CLI list replaces its transport while preserving the other explicit list. See [configuration](CONFIGURATION.md). See the TCP transport section above for current defaults and shutdown behavior.
 
 ## Logging integration
 
@@ -100,7 +102,7 @@ With opt-in INFO logging, accepted/TLS-ready/close events include only an intern
 
 ## Security — alpha-0.1.7
 
-The Network options include `security::Limits`. A single bounded `PeerLimiter` spans every plaintext/TLS listener, using canonical kernel source addresses kept only in memory. Admission is checked before TLS allocation/watch registration, and active slots are rolled back/released on setup failure or disconnect. Every client has independent frame-rate, invalid-count and absolute partial/TLS timing state. Deadlines are checked before/after I/O and per decoded segment, in addition to periodic expiry scans. INFO shutdown and `statistics()` add security_rejected/security_closed without changing existing counters. See [SECURITY.md](SECURITY.md) for defaults, fixed windows, counter meaning and limitations.
+The Network options include `security::Limits`. A single bounded `PeerLimiter` spans every plaintext/TLS listener, using canonical kernel source addresses kept only in memory. Admission is checked before TLS allocation/watch registration, and active slots are rolled back/released on setup failure or disconnect. Every client has independent frame-rate, invalid-count and absolute partial/TLS timing state. Deadlines are checked before/after I/O and per decoded segment, and through the ordered deadline index. INFO shutdown and `statistics()` add security_rejected/security_closed without changing existing counters. See [SECURITY.md](SECURITY.md) for defaults, fixed windows, counter meaning and limitations.
 
 ## Administrative socket — alpha-0.1.9
 

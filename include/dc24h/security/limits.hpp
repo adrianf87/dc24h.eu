@@ -46,6 +46,9 @@ class PeerLimiter final {
 public:
     explicit PeerLimiter(Limits limits);
     [[nodiscard]] bool admit(std::string_view peer, Clock::time_point now);
+    // Cancel a reservation before transport/session admission commits, on the
+    // owner thread and before any other operation on this peer.
+    void cancel_admission(const std::string& peer) noexcept;
     void release(const std::string& peer, bool negotiating = true) noexcept;
     // Exactly once at completed own-INF delivery, not merely valid identity.
     void complete_login(const std::string& peer) noexcept;

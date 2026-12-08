@@ -75,80 +75,27 @@
 
 **Integracja dostarczona w alpha-0.2.8:** [Logowanie gości](ADC_LOGIN.md) podłącza state/SUP/SID/INF/Tiger do rzeczywistego reaktora C++ TCP/TLS, z ograniczonym uporządkowanym wyjściem, unikalnością nick/CID, listą obecności i pełnymi testami ncdc NORMAL/reconnect. Historyczne opisy poniżej zachowują pierwotny zakres; wzmianki o planowanym podłączeniu/wyjściu/logowaniu dotyczą wcześniejszych wersji. Konta/hasła, czat, wyszukiwanie i przekazywanie transferów pozostają planowane.
 
-## Transport TCP (alpha-0.1.2) i parser ADC (alpha-0.1.3)
+## Aktualny transport TCP
 
-`network::TcpServer` obsługuje nieblokujące gniazda IPv4/IPv6 w pojedynczym
-wątku pętli `epoll` (level-triggered). Nie tworzy wątku na klienta.
-Domyślny nasłuch: **127.0.0.1:1511**, limit 1024 aktywnych połączeń,
-timeout bezczynności 120 sekund. Zmiana adresu i portu wymaga jawnej opcji CLI.
+`network::TcpServer` obsługuje nieblokujące gniazda IPv4 i IPv6 w jednym wątku `epoll` w trybie level-triggered. Domyślne wartości to `127.0.0.1:1511`, 1024 równoczesne połączenia i 600 sekund bezczynności aplikacji. Przed logowaniem czas bezczynności odświeża odczyt, a po zalogowaniu odczyt i zapis. Niezależny `TCP_USER_TIMEOUT` w jądrze wynosi 120 sekund i ogranicza czas zastoju w dostarczaniu danych przez TCP. Zobacz [konfigurację](CONFIGURATION.md) i [bezpieczeństwo sieci](NETWORK_SECURITY.md).
 
 ```sh
-./build/dc24h --listen 127.0.0.1:1511 --listen '[::1]:1512' \
+./build/dc24h --listen 127.0.0.1:1511 --listen '[::1]:1511' \
   --max-connections 512 --idle-timeout 60
 ./build/dc24h --listen 127.0.0.1:0
 ```
 
-Można wskazać do 16 listenerów. Pierwsze `--listen` lub `--adcs-listen` zastępuje domyślny
-nasłuch, kolejne dodają adresy. Samo ADCS nie dodaje zwykłego TCP. Port 0 wybiera wolny port systemowy, podany
-w logu `Network listening on ...`. Komunikaty gotowości pojawiają się dopiero
-po poprawnym uruchomieniu wszystkich listenerów. `Core running` oznacza start
-silnika, a nie gotowość portów. Nie są obsługiwane nazwy DNS ani adresy IPv6
-z identyfikatorem strefy. IPv6 używa `IPV6_V6ONLY`; IPv4 konfiguruje się osobno.
+Limit 16 nasłuchów jest wspólny dla ADC i ADCS. Jawne adresy zastępują domyślny nasłuch. `IPV6_V6ONLY` umożliwia użycie tego samego portu dla osobnych gniazd IPv4 i IPv6. Opcje nasłuchu przyjmują adresy numeryczne. Port 0 wybiera port systemowy, podany w logu `Network listening on ...` lub `ADCS listening on ...`.
 
-alpha-0.9.3 nazywa kolejkę nasłuchu 128 oraz, dla każdego przyjętego gniazda, które hub zatrzymuje, bufory jądra wysyłania i odbioru po 65536 bajtów i TCP user timeout równy timeoutowi bezczynności. Odczyt 8192 bajtów, partia 64 klientów i kolejki aplikacji zostają. Te limity jądra nie są limitem pasma. Zobacz [Bezpieczeństwo sieci](NETWORK_SECURITY.md).
+Hub uznaje połączenie za przyjęte po rejestracji gniazda, wpisu `epoll` i sesji. Przy błędzie zwalnia również rezerwację w limicie per peer. Przy przejściowym braku zasobów `accept`, alokatora lub `epoll` reaktor wyrejestrowuje wszystkie nasłuchy i próbuje je wznowić po sekundzie. Jeżeli zabraknie zasobów podczas wznowienia, wycofuje wpisy dodane w danej próbie i wyznacza kolejny termin. Otwarte sesje nadal działają, a reaktor obsługuje sygnał zatrzymania przez `eventfd`.
 
-Serwer odbiera bajty i przekazuje je do osobnego dekodera ADC każdego klienta.
-Parsuje i zlicza ramki, ale nie odpowiada, nie wykonuje echo, nie uwierzytelnia
-i nie przekazuje wiadomości. Szczegóły: [ADC_PROTOCOL.md](ADC_PROTOCOL.md). TLS/ADCS obsługuje szyfrowany transport od alpha-0.1.4; brak buforów wyjściowych. Szczegóły: [ADCS_TLS.md](ADCS_TLS.md). Podłączenie
-klienta Direct Connect nie zakończy się logowaniem do huba.
+Lokalne `/api/v1/ready` zwraca 503 podczas pauzy. Zwraca 200, gdy Core działa i wszystkie nasłuchy znów są zarejestrowane. `/api/v1/health` sprawdza żywotność wątku API. Uwierzytelniony status pokazuje stan związania i przyjmowania, cooldown, licznik pauz oraz dostępność globalnego limitu połączeń i sesji. Podczas pauzy jądro może zakończyć handshake TCP. Zobacz [gotowość i status API](API.md#wersjonowane-endpointy).
 
-## Połączenia, limity i błędy
+Jedno zdarzenie nasłuchu obsługuje do 16 przyjęć, a tura odczytu klienta obejmuje do ośmiu odczytów po 8192 bajtów. Na obrót przypada do 64 zdarzeń `epoll` i do 16 dodatkowych klientów z odszyfrowanymi danymi w TLS. Jedna pozycja w indeksie terminów reprezentuje najwcześniejszy termin każdego połączenia. Reaktor sprawdza terminy przed przetworzeniem danych, aktualizuje maski zmienionych klientów i przelicza terminy bezczynności po zmianie konfiguracji.
 
-Każde gniazdo ma właściciela RAII, `SOCK_NONBLOCK` i `SOCK_CLOEXEC`.
-Nadmiarowe połączenie jest zamykane, gdy pętla je przyjmie; systemowy handshake
-TCP może wcześniej zakończyć się sukcesem. `accepted` liczy klientów dopuszczonych
-do pętli, a `rejected` klientów odrzuconych przez limit lub brak zasobów watch.
-Limit jest wspólny dla wszystkich portów; nie obejmuje kolejki kernela.
+Po FIN dane oczekujące na odczyt są dostępne do EOF. Reaktor odczytuje je i może dokończyć wysyłanie odpowiedzi ADC w ramach terminu zamknięcia. Po odnotowaniu FIN zaległy zapis czeka na gotowość do zapisu. TLS obsługuje zależności odczytu i zapisu OpenSSL oraz uwierzytelniony `close_notify`. Sygnały SIGINT i SIGTERM budzą `epoll` przez `eventfd` i rozpoczynają kontrolowane zatrzymanie. Reaktor zamyka nasłuchy, daje sesjom ograniczony czas na wysłanie danych i zamyka gniazda we własnym wątku.
 
-Ostatni poprawny odczyt odświeża timeout klienta. Zamknięcie przez peer, FIN
-oraz błędy odczytu/reset zamykają tylko dane połączenie i zwalniają jego slot.
-Kontrola bezczynności następuje w pętli z oczekiwaniem do 250 ms, więc timeout
-może przekroczyć ustawioną wartość o ten interwał i opóźnienie planisty.
-
-Jedna partia przyjmowania obejmuje do 64 klientów, a odczyt jednego zdarzenia
-do 64 KiB. Stały bufor odczytu ma 8 KiB. Każdy dekoder ADC przechowuje do 16 KiB
-nieukończonej treści. Po przekroczeniu limitu odrzuca dane aż do LF.
-Ograniczenie partii umożliwia obsługę pozostałych klientów oraz stopu przy ciągłym
-ruchu. Nie jest to ochrona przed DDoS ani limit przepustowości; limity IP dodaje Security opisane poniżej.
-
-Przejściowe błędy `accept4` są ponawiane. Po wyczerpaniu deskryptorów/pamięci
-lub limitu watch `epoll` nasłuchy są wyłączane z `epoll` na sekundę, aby uniknąć
-aktywnej pętli i zalewu logów; istniejące połączenia i stop pozostają obsługiwane.
-Zajęty port i błędny start zwracają kod 1, zwalniając także wcześniej otwarte
-listenery. Nieodwracalny błąd listenera/reactora kończy proces z kodem 1.
-Limit aplikacji nie podnosi systemowego `RLIMIT_NOFILE` ani limitów kernela.
-
-## Zatrzymanie
-
-SIGINT/SIGTERM wywołują `Core::request_stop()`, a następnie stop Network.
-Atomowa flaga jest zapamiętywana również przed startem, a zapis do `eventfd`
-budzi `epoll_wait` bez oczekiwania na timeout klienta. Gniazda są zamykane
-wyłącznie w wątku pętli. Stop nie oczekuje na peer i nie opróżnia wiadomości
-aplikacyjnych — takie kolejki jeszcze nie istnieją. Log zatrzymania zawiera
-liczniki przyjętych/odrzuconych połączeń i odebranych bajtów aplikacji (po odszyfrowaniu w TLS). Oddzielny log
-ADC zawiera liczniki parsowania, bez treści danych.
-
-| Sygnał | Obsługa |
-| --- | --- |
-| SIGINT (Ctrl+C) | Kontrolowany stop, kod 0 |
-| SIGTERM | Kontrolowany stop, kod 0 |
-| Powtarzane SIGINT/SIGTERM | Brak ponownego sprzątania i eskalacji |
-| SIGHUP | Brak własnej obsługi; nie służy do reload |
-| SIGKILL/SIGSTOP | Nie są przechwytywane |
-
-Interfejsy systemowe: [epoll(7)](https://man7.org/linux/man-pages/man7/epoll.7.html),
-[accept(2)/accept4](https://man7.org/linux/man-pages/man2/accept.2.html),
-[eventfd(2)](https://man7.org/linux/man-pages/man2/eventfd.2.html).
+Pierwotny transport alpha-0.1.2 miał domyślny timeout bezczynności 120 sekund i obsługiwał tylko odbiór. Aktualny stos ADC/ADCS obejmuje negocjację, ograniczone kolejki wyjścia, logowanie i przekazywanie wiadomości.
 
 ## Źródło ustawień
 
@@ -160,7 +107,7 @@ Opcjonalne logi INFO przyjęcia/gotowości TLS/zamknięcia mają wyłącznie wew
 
 ## Security — alpha-0.1.7
 
-Opcje Network zawierają `security::Limits`. Jeden ograniczony `PeerLimiter` obejmuje wszystkie porty TCP/TLS, z kanonicznymi IP kernela przechowywanymi tylko w RAM. Sprawdzenie poprzedza TLS/watch; slot jest zwalniany po błędzie inicjalizacji i zamknięciu. Każdy klient ma osobne tempo ramek, liczbę błędów i terminy TLS/częściowej ramki. Kontrola działa przed/po I/O i przed segmentami, poza przeglądem okresowym. INFO i `statistics()` dodają security_rejected/security_closed, zachowując wcześniejsze liczniki. [SECURITY.md](SECURITY.md) podaje wartości, okna i ograniczenia.
+Opcje Network zawierają `security::Limits`. Jeden ograniczony `PeerLimiter` obejmuje wszystkie porty TCP/TLS, z kanonicznymi IP kernela przechowywanymi tylko w RAM. Sprawdzenie poprzedza TLS/watch; slot jest zwalniany po błędzie inicjalizacji i zamknięciu. Każdy klient ma osobne tempo ramek, liczbę błędów i terminy TLS/częściowej ramki. Kontrola działa przed/po I/O i przed segmentami, oraz przez uporządkowany indeks terminów. INFO i `statistics()` dodają security_rejected/security_closed, zachowując wcześniejsze liczniki. [SECURITY.md](SECURITY.md) podaje wartości, okna i ograniczenia.
 
 ## Gniazdo administracyjne — alpha-0.1.9
 
