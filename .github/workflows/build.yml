@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, feature/stage4-webadmin-dedicated-service, '0.9.20-rc.2\+build.46', '0.9.20-rc.2\+build.47', '0.9.20-rc.2\+build.48']
+    branches: [main, feature/stage4-webadmin-dedicated-service, '0.9.20-rc.2\+build.46', '0.9.20-rc.2\+build.47', '0.9.20-rc.2\+build.48', '0.9.20-rc.2\+build.49']
   workflow_dispatch:
 
 permissions:

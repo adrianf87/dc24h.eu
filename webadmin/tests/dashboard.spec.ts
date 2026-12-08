@@ -7,7 +7,7 @@ import { searchSnapshot } from "./fixtures.ts";
 
 const base = {
   api_version: "v1",
-  server: { product_id: "dc24h", name: "dc24h.eu", version: "0.9.20-rc.2+build.48", core_running: true, uptime_seconds: 3661 },
+  server: { product_id: "dc24h", name: "dc24h.eu", version: "0.9.20-rc.2+build.49", core_running: true, uptime_seconds: 3661 },
   network: {
     active_connections: 7, accepted_connections: 48, adc_frames: 144, adcs_handshakes: 3,
     security_rejected: 2, security_closed: 1, rejected_connections: 5, closed_connections: 41,
