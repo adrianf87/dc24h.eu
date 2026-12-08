@@ -517,6 +517,8 @@ Settings parse_file_data(const std::string& filename, const std::string& data, b
                 settings.network.security.tls_handshake_timeout = std::chrono::seconds(positive_number(value, 3600));
             } else if (section == "security" && key == "partial_frame_timeout") {
                 settings.network.security.partial_frame_timeout = std::chrono::seconds(positive_number(value, 3600));
+            } else if (section == "security" && key == "discard_timeout") {
+                settings.network.security.discard_timeout = std::chrono::seconds(positive_number(value, 3600));
             } else if (section == "security" && key == "login_timeout") {
                 settings.network.security.login_timeout = std::chrono::seconds(positive_number(value, 3600));
             } else if (section == "security" && key == "output_timeout") {
@@ -1173,7 +1175,7 @@ CommandLine parse_arguments(int argc, char* const argv[]) {
             key == "--log-level" || key == "--log-chat" || key == "--log-connections" || key == "--language" ||
             key == "--max-per-ip" || key == "--accepts-per-minute" || key == "--frames-per-second" ||
             key == "--max-invalid-frames" || key == "--tls-handshake-timeout" || key == "--partial-frame-timeout" ||
-            key == "--backup-database" || key == "--restore-database") {
+            key == "--discard-timeout" || key == "--backup-database" || key == "--restore-database") {
             if (i + 1 == argc) { throw std::invalid_argument("Missing option value"); }
             if (key != "--language") { operational = true; }
             ++i; continue;
@@ -1221,6 +1223,8 @@ CommandLine parse_arguments(int argc, char* const argv[]) {
             result.settings.network.security.tls_handshake_timeout = std::chrono::seconds(positive_number(value, 3600));
         } else if (key == "--partial-frame-timeout") {
             result.settings.network.security.partial_frame_timeout = std::chrono::seconds(positive_number(value, 3600));
+        } else if (key == "--discard-timeout") {
+            result.settings.network.security.discard_timeout = std::chrono::seconds(positive_number(value, 3600));
         } else if (key == "--log-level") { result.settings.logging.level = level(value); }
         else if (key == "--log-chat") { result.settings.logging.chat = connection_logging(value); }
         else if (key == "--log-connections") { result.settings.logging.connections = connection_logging(value); }

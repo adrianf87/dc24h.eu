@@ -122,11 +122,11 @@ alpha-0.9.2 names the hub command profile in [ADC security](ADC_SECURITY.md). Th
 
 Except for SUP, all tokens following the fixed positional prefix must be named parameters. Positional strings that look like field names remain positional. Existing parameters stay in one owning vector, avoiding duplicate copies. For example, `HMSG NItext PMABCD` has positional_count 1; `BINF ABCD NI` has positional_count 0 and a bare field. These examples describe parser syntax, not authenticated users or allowed state transitions.
 
-Known malformed commands that alpha-0.1 accepted as generic tokens now fail: missing mandatory arguments, malformed named prefixes, SUP updates, positional SID/status/numeric/namespace syntax. New error categories are missing_parameters, invalid_named_parameter, invalid_support, invalid_status_code, invalid_integer, invalid_transfer_type and too_many_features. Existing errors retain their enum order. Raw framing/UTF-8/header/escape errors are checked before argument syntax. When several errors occur, callers must not rely on a diagnostic precedence beyond this order.
+Known malformed commands that alpha-0.1 accepted as generic tokens now fail: missing mandatory arguments, malformed named prefixes, SUP updates, positional SID/status/numeric/namespace syntax. New error categories are missing_parameters, invalid_named_parameter, invalid_support, invalid_status_code, invalid_integer, invalid_transfer_type and too_many_features. Existing errors retain their enum order. The parser checks frame size, raw ASCII controls, header and routing bounds before Unicode and argument syntax.
 
 ## Framing, Unicode and local limits
 
-B/C/D/E/F/H/I/U headers are supported. Required routing SIDs, variable-length base32 U CIDs and signed F feature selectors are checked. CID length is not tied to TIGR. One ASCII space separates tokens; empty/trailing/double separators are rejected. Only `\s`, `\n` and `\\` escapes are decoded. utf8proc checks UTF-8/NFC; non-normalized text is rejected without rewriting it.
+B/C/D/E/F/H/I/U headers are supported. Required routing SIDs, variable-length base32 U CIDs and signed F feature selectors are checked. CID length is not tied to TIGR. One ASCII space separates tokens; empty/trailing/double separators are rejected. Only `\s`, `\n` and `\\` escapes are decoded. Printable ASCII takes a fast path. For other frames, utf8proc supplies UTF-8 decoding, canonical decomposition and composition. The parser orders combining marks in linear time and accepts the original bytes only when they are already NFC.
 
 Application policy limits, not protocol maxima:
 
@@ -134,7 +134,7 @@ Application policy limits, not protocol maxima:
 - 128 F-header selectors, checked before allocating selector entries. This new independent bound does not affect SUP's parameter budget.
 - Signed 64-bit numeric positional values. No raw ASCII controls/DEL, including NUL, tab and CR; CRLF is rejected.
 
-`StreamDecoder::feed(bytes, sink)` synchronously delivers results in order without retaining messages. A sink must not reenter its decoder; exceptions propagate. Instances are confined to one thread. A malformed completed frame produces one result and resumes at the next LF. Oversized input emits one immediate error and discards until LF, retaining at most 16 KiB. `finish()` reports a partial frame once, resets and permits reuse; already counted oversized frames are not counted again. `in_progress()` includes the discard state for absolute deadlines.
+`StreamDecoder::feed(bytes, sink)` delivers results synchronously on the owner thread. The decoder commits the frame boundary before invoking the sink. If the sink throws, delivery stops for that chunk. A completed frame leaves the decoder ready for a new frame, and an unterminated oversized frame stays in discard mode until LF. `finish()` resets both states and reports truncation for a pending ordinary frame.
 
 ## Integration and limits of this stage
 
@@ -144,6 +144,6 @@ The independent [ADC State module](ADC_STATE.md) now implements command/type/sta
 
 ## Verification
 
-`adc.syntax` checks all 15 BASE layouts, missing arguments, literal positional text, bare/repeated/unknown fields, scalar errors/boundaries, opaque extensions, selector/parameter budgets and result ownership. Its stream corpus compares all decoded headers/values/layouts/errors across every two-chunk split and bytewise input, including Unicode and escapes. Existing deterministic malformed-byte/chunking/oversize/EOF tests remain in `adc.parser`.
+`adc.syntax` checks all 15 BASE layouts, missing arguments, literal positional text, bare/repeated/unknown fields, scalar errors/boundaries, opaque extensions, selector/parameter budgets and result ownership. Its stream corpus compares all decoded headers/values/layouts/errors across every two-chunk split and bytewise input, including Unicode and escapes. `adc.parser` also compares entire results for varied splits and verifies the state after callback exceptions. `network.unit` checks allocation failure isolation and confirms that HUP can span several read turns.
 
 TCP and real TLS regressions mix malformed BASE arguments with valid frames and opaque extensions, checking counters, recovery and secret-free logging. Existing ncdc ADC/ADCS regressions still exercise actual client traffic. Run the complete suite as described in [TESTING.md](TESTING.md).

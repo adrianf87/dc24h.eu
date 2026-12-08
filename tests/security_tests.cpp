@@ -27,6 +27,7 @@ void check_validation() {
     upper.max_invalid_frames = 65535;
     upper.tls_handshake_timeout = std::chrono::seconds(3600);
     upper.partial_frame_timeout = std::chrono::seconds(3600);
+    upper.discard_timeout = std::chrono::seconds(3600);
     upper.login_timeout = std::chrono::seconds(3600);
     upper.output_timeout = std::chrono::seconds(3600);
     upper.close_timeout = std::chrono::seconds(3600);
@@ -55,12 +56,14 @@ void check_validation() {
     test([](Limits& l) { l.max_invalid_frames = 65536; });
     test([](Limits& l) { l.tls_handshake_timeout = std::chrono::seconds(3601); });
     test([](Limits& l) { l.partial_frame_timeout = std::chrono::seconds(3601); });
+    test([](Limits& l) { l.discard_timeout = std::chrono::seconds(3601); });
     test([](Limits& l) { l.max_connections_per_ip = 0; });
     test([](Limits& l) { l.max_accepts_per_minute = 0; });
     test([](Limits& l) { l.max_frames_per_second = 0; });
     test([](Limits& l) { l.max_invalid_frames = 0; });
     test([](Limits& l) { l.tls_handshake_timeout = std::chrono::seconds(0); });
     test([](Limits& l) { l.partial_frame_timeout = std::chrono::seconds(0); });
+    test([](Limits& l) { l.discard_timeout = std::chrono::seconds(0); });
     test([](Limits& l) { l.login_timeout = std::chrono::seconds(0); });
     test([](Limits& l) { l.output_timeout = std::chrono::seconds(0); });
     test([](Limits& l) { l.close_timeout = std::chrono::seconds(0); });

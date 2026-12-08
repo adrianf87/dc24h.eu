@@ -123,8 +123,9 @@ Domyślne wartości obowiązują także bez sekcji security. Każda jest dodatni
 | `max_invalid_frames` | `--max-invalid-frames` | 512 | 1..65535 | Błędy/czas życia połączenia |
 | `tls_handshake_timeout` | `--tls-handshake-timeout` | 10 | 1..3600 | Bezwzględny termin TLS, sekundy |
 | `partial_frame_timeout` | `--partial-frame-timeout` | 10 | 1..3600 | Termin niedokończonej ramki, sekundy |
+| `discard_timeout` | `--discard-timeout` | 5 | 1..3600 | Czas odrzucania za długiej ramki do LF, sekundy |
 
-Porty współdzielą stan przyjęć IP. Limit ramek dla połączenia obejmuje keepalive i błędy dekodera. Próg błędów dotyczy całego życia połączenia. Termin częściowej ramki jest bezwzględny i liczony od nowa dla kolejnej ramki po LF.
+Porty współdzielą stan przyjęć IP. Limit ramek dla połączenia obejmuje keepalive i błędy dekodera. Próg błędów dotyczy całego życia połączenia. Termin częściowej ramki biegnie od pierwszego bajtu. Po przekroczeniu rozmiaru obowiązuje wcześniejszy z pierwotnego terminu i terminu odrzucania. Kolejna ramka po LF uruchamia własny licznik.
 
 Udany odczyt, w tym keepalive ADC, odświeża licznik bezczynności. Po zalogowaniu odświeża go również udany zapis danych. Przy `idle_timeout = 0` zalogowane sesje mogą bezterminowo zajmować miejsca, a połączenia przed zalogowaniem korzystają z domyślnego limitu 600 sekund. Terminy negocjacji TLS, logowania, niedokończonej ramki, wysyłania i zamykania obowiązują niezależnie. Opcja Linuksa `TCP_USER_TIMEOUT` ma wartość 120 sekund. [Bezpieczeństwo sieci](NETWORK_SECURITY.md) · [Procedura lokalna](CONFIGURATION_EDITOR.md)
 

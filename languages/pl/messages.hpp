@@ -211,6 +211,7 @@ inline constexpr std::string_view help = R"HELP(Użycie: dc24h [--config PLIK] [
              [--max-per-ip N] [--accepts-per-minute N]
              [--frames-per-second N] [--max-invalid-frames N]
              [--tls-handshake-timeout SECONDS] [--partial-frame-timeout SECONDS]
+             [--discard-timeout SECONDS]
         dc24h [--language us|pl] --help | --version
 Kolejność: ustawienia domyślne, opcjonalny plik INI, nadpisania z CLI.
 Ścieżki INI są względne do katalogu pliku; ścieżki CLI do katalogu roboczego.

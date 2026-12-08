@@ -151,21 +151,6 @@ void support_and_limits() {
     require(repeated.features.size() == 2 && repeated.parameters.size() == 2, "Duplicates silently collapsed");
 }
 
-bool same(const ParseResult& left, const ParseResult& right) {
-    if (left.index() != right.index()) { return false; }
-    if (const auto* error = std::get_if<ParseError>(&left)) { return *error == std::get<ParseError>(right); }
-    if (std::holds_alternative<KeepAlive>(left)) { return true; }
-    const auto& a = std::get<Message>(left);
-    const auto& b = std::get<Message>(right);
-    if (a.type != b.type || a.command != b.command || a.kind != b.kind || a.source != b.source ||
-        a.target != b.target || a.parameters != b.parameters || a.positional_count != b.positional_count ||
-        a.features.size() != b.features.size()) { return false; }
-    for (std::size_t i = 0; i < a.features.size(); ++i) {
-        if (a.features[i].required != b.features[i].required || a.features[i].name != b.features[i].name) { return false; }
-    }
-    return true;
-}
-
 void stream_preserves_syntax() {
     const std::string wire = "HSUP ADBASE RMTCP4\nBINF ABC2 NIĄcki DE\\s DE\nHMSG NItext PMXYZ7\n"
         "BINF ABC2 x\nHSUP ADwrong\nISID ABC0\nCGET file /a 1e3 -1\n"
@@ -183,17 +168,14 @@ void stream_preserves_syntax() {
         decoder.feed(std::string_view(wire).substr(0, split), sink);
         decoder.feed(std::string_view(wire).substr(split), sink);
         require(!decoder.finish() && actual.size() == expected.size(), "Split changed framing/recovery");
-        for (std::size_t i = 0; i < expected.size(); ++i) {
-            require(same(expected[i], actual[i]), "Split changed owned header/argument data");
-        }
+        require(expected == actual, "Split changed owned header/argument data");
     }
     StreamDecoder decoder;
     std::vector<ParseResult> bytes;
     for (const char& byte : wire) {
         decoder.feed(std::string_view(&byte, 1), [&](ParseResult result) { bytes.push_back(std::move(result)); });
     }
-    require(bytes.size() == expected.size(), "Bytewise stream changed framing");
-    for (std::size_t i = 0; i < expected.size(); ++i) { require(same(expected[i], bytes[i]), "Bytewise stream changed values"); }
+    require(!decoder.finish() && expected == bytes, "Bytewise stream changed framing or values");
 }
 } // namespace
 

@@ -255,6 +255,7 @@ int main(int argc, char* argv[]) try {
                     " max_identity_checks_per_second=" + std::to_string(settings.network.security.max_identity_checks_per_second) +
                     " tls_handshake_timeout_seconds=" + std::to_string(settings.network.security.tls_handshake_timeout.count()) +
                     " partial_frame_timeout_seconds=" + std::to_string(settings.network.security.partial_frame_timeout.count()) +
+                    " discard_timeout_seconds=" + std::to_string(settings.network.security.discard_timeout.count()) +
                     " login_timeout_seconds=" + std::to_string(settings.network.security.login_timeout.count()) +
                     " output_timeout_seconds=" + std::to_string(settings.network.security.output_timeout.count()) +
                     " close_timeout_seconds=" + std::to_string(settings.network.security.close_timeout.count()));

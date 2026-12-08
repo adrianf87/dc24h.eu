@@ -129,8 +129,9 @@ Defaults apply even when the security section is omitted. All values are positiv
 | `max_invalid_frames` | `--max-invalid-frames` | 512 | 1..65535 | Invalid results/connection lifetime |
 | `tls_handshake_timeout` | `--tls-handshake-timeout` | 10 | 1..3600 | Absolute TLS deadline, seconds |
 | `partial_frame_timeout` | `--partial-frame-timeout` | 10 | 1..3600 | Absolute unfinished-frame deadline, seconds |
+| `discard_timeout` | `--discard-timeout` | 5 | 1..3600 | Time to discard an oversized frame through LF, seconds |
 
-All listeners share IP admission state. The frame rate is per connection, including keepalives and invalid decoder results. The invalid threshold counts invalid results over the lifetime of the connection. Partial-frame deadlines are absolute and restart for a new frame after LF.
+All listeners share IP admission state. The frame rate is per connection, including keepalives and invalid decoder results. The invalid threshold counts invalid results over the lifetime of the connection. The partial-frame deadline starts at the first byte. After the size cap is crossed, the earlier of the original deadline and the discard deadline applies. The next frame after LF starts its own timer.
 
 Successful reads, including ADC keepalives, restart the idle timer. Once the client completes login, successful writes restart it too. With `idle_timeout = 0`, quiet logged-in sessions can occupy slots indefinitely and pending logins use the default 600-second idle limit. The TLS handshake, login, partial-frame, output and close deadlines apply independently. Linux `TCP_USER_TIMEOUT` is fixed at 120 seconds. [Network security](NETWORK_SECURITY.md) · [Local operator procedure](CONFIGURATION_EDITOR.md)
 

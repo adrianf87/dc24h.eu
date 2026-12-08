@@ -1,14 +1,10 @@
 #include "dc24h/adc/parser.hpp"
 #include "dc24h/adc/sid.hpp"
-
-#include <utf8proc.h>
+#include "dc24h/text/nfc.hpp"
 
 #include <algorithm>
 #include <array>
 #include <charconv>
-#include <cstdlib>
-#include <memory>
-#include <new>
 #include <utility>
 
 namespace dc24h::adc {
@@ -26,27 +22,8 @@ bool feature(std::string_view value) noexcept {
            std::all_of(value.begin() + 1, value.end(), alnum);
 }
 
-std::optional<ParseError> validate_text(std::string_view text) {
-    // Stricter local policy: reject raw ASCII controls, including CR/NUL/DEL.
-    // Escaped LF is permitted in parameters and decoded after this check.
-    for (const unsigned char c : text) {
-        if (c < 0x20 || c == 0x7f) { return ParseError::control_character; }
-    }
-    utf8proc_uint8_t* output = nullptr;
-    const auto length = utf8proc_map(reinterpret_cast<const utf8proc_uint8_t*>(text.data()),
-                                    static_cast<utf8proc_ssize_t>(text.size()), &output,
-                                    static_cast<utf8proc_option_t>(UTF8PROC_STABLE | UTF8PROC_COMPOSE));
-    const std::unique_ptr<utf8proc_uint8_t, decltype(&std::free)> normalized(output, &std::free);
-    if (length == UTF8PROC_ERROR_NOMEM) { throw std::bad_alloc(); }
-    if (length < 0) { return ParseError::invalid_utf8; }
-    if (static_cast<std::size_t>(length) != text.size() ||
-        !std::equal(text.begin(), text.end(), reinterpret_cast<const char*>(output))) {
-        return ParseError::non_normalized_text;
-    }
-    return std::nullopt;
-}
-
 std::optional<std::string> unescape(std::string_view value) {
+    if (value.find('\\') == std::string_view::npos) { return std::string(value); }
     std::string result;
     result.reserve(value.size());
     for (std::size_t i = 0; i < value.size(); ++i) {
@@ -164,7 +141,11 @@ std::string_view parse_error_name(ParseError error) noexcept {
 ParseResult parse_line(std::string_view body) {
     if (body.size() > max_frame_bytes) { return ParseError::frame_too_long; }
     if (body.empty()) { return KeepAlive{}; }
-    if (const auto error = validate_text(body)) { return *error; }
+    bool ascii = true;
+    for (const unsigned char byte : body) {
+        if (byte < 0x20 || byte == 0x7f) { return ParseError::control_character; }
+        ascii &= byte < 0x80;
+    }
     if (body.size() < 4 || !alpha(body[1]) || !alnum(body[2]) || !alnum(body[3])) {
         return ParseError::invalid_header;
     }
@@ -174,51 +155,69 @@ ParseResult parse_line(std::string_view body) {
     }
     if (body.size() > 4 && body[4] != ' ') { return ParseError::invalid_header; }
 
-    std::vector<std::string_view> tokens;
-    std::size_t offset = 4;
-    while (offset < body.size()) {
-        // Every iteration consumes the single separator before a nonempty token.
-        ++offset;
+    struct Token { std::size_t offset, size; };
+    std::array<Token, max_parameters + 2> tokens;
+    std::size_t count = 0;
+    for (std::size_t offset = 4; offset < body.size();) {
+        ++offset; // Consume the single separator before a nonempty token.
         const auto next = body.find(' ', offset);
         const auto end = next == std::string_view::npos ? body.size() : next;
         if (end == offset) { return ParseError::invalid_separator; }
-        if (tokens.size() == max_parameters + 2) { return ParseError::too_many_parameters; }
-        tokens.push_back(body.substr(offset, end - offset));
+        if (count == tokens.size()) { return ParseError::too_many_parameters; }
+        tokens[count++] = {offset, end - offset};
         offset = end;
     }
+    const auto token = [&](std::size_t index) {
+        return body.substr(tokens[index].offset, tokens[index].size);
+    };
 
-    Message result{static_cast<MessageType>(body[0]), std::string(body.substr(1, 3)),
-                   recognize_command(body.substr(1, 3)), {}, {}, {}, {}, std::nullopt};
+    const auto type = static_cast<MessageType>(body[0]);
+    std::string_view source, target, selectors;
     std::size_t index = 0;
-    if (result.type == MessageType::broadcast || result.type == MessageType::direct ||
-        result.type == MessageType::echo || result.type == MessageType::feature) {
-        if (index == tokens.size() || !sid(tokens[index])) { return ParseError::invalid_sid; }
-        result.source = tokens[index++];
-    } else if (result.type == MessageType::udp) {
+    if (type == MessageType::broadcast || type == MessageType::direct ||
+        type == MessageType::echo || type == MessageType::feature) {
+        if (index == count || !sid(token(index))) { return ParseError::invalid_sid; }
+        source = token(index++);
+    } else if (type == MessageType::udp) {
         // CID length depends on negotiated hash, so syntax imposes no fixed length.
-        if (index == tokens.size() || !base32(tokens[index])) { return ParseError::invalid_cid; }
-        result.source = tokens[index++];
+        if (index == count || !base32(token(index))) { return ParseError::invalid_cid; }
+        source = token(index++);
     }
-    if (result.type == MessageType::direct || result.type == MessageType::echo) {
-        if (index == tokens.size() || !sid(tokens[index])) { return ParseError::invalid_sid; }
-        result.target = tokens[index++];
+    if (type == MessageType::direct || type == MessageType::echo) {
+        if (index == count || !sid(token(index))) { return ParseError::invalid_sid; }
+        target = token(index++);
     }
-    if (result.type == MessageType::feature) {
-        if (index == tokens.size()) { return ParseError::invalid_features; }
-        const auto selectors = tokens[index++];
+    if (type == MessageType::feature) {
+        if (index == count) { return ParseError::invalid_features; }
+        selectors = token(index++);
         if (selectors.size() % 5 != 0) { return ParseError::invalid_features; }
         if (selectors.size() / 5 > max_feature_selectors) { return ParseError::too_many_features; }
         for (std::size_t i = 0; i < selectors.size(); i += 5) {
             if ((selectors[i] != '+' && selectors[i] != '-') || !feature(selectors.substr(i + 1, 4))) {
                 return ParseError::invalid_features;
             }
-            result.features.push_back({selectors[i] == '+', std::string(selectors.substr(i + 1, 4))});
         }
     }
-    if (tokens.size() - index > max_parameters) { return ParseError::too_many_parameters; }
-    result.parameters.reserve(tokens.size() - index);
-    for (; index < tokens.size(); ++index) {
-        auto value = unescape(tokens[index]);
+    if (count - index > max_parameters) { return ParseError::too_many_parameters; }
+    if (!ascii) {
+        switch (text::check_nfc(body)) {
+        case text::NfcCheck::valid: break;
+        case text::NfcCheck::invalid_utf8: return ParseError::invalid_utf8;
+        case text::NfcCheck::not_normalized: return ParseError::non_normalized_text;
+        }
+    }
+
+    Message result{type, std::string(body.substr(1, 3)), recognize_command(body.substr(1, 3)),
+                   {}, {}, {}, {}, std::nullopt};
+    if (!source.empty()) { result.source.emplace(source); }
+    if (!target.empty()) { result.target.emplace(target); }
+    result.features.reserve(selectors.size() / 5);
+    for (std::size_t i = 0; i < selectors.size(); i += 5) {
+        result.features.push_back({selectors[i] == '+', std::string(selectors.substr(i + 1, 4))});
+    }
+    result.parameters.reserve(count - index);
+    for (; index < count; ++index) {
+        auto value = unescape(token(index));
         if (!value) { return ParseError::invalid_escape; }
         result.parameters.push_back(std::move(*value));
     }
@@ -229,26 +228,35 @@ ParseResult parse_line(std::string_view body) {
 void StreamDecoder::feed(std::string_view bytes, const Sink& sink) {
     while (!bytes.empty()) {
         const auto lf = bytes.find('\n');
-        const bool complete = lf != std::string_view::npos;
-        const auto length = complete ? lf : bytes.size();
-        if (!discarding_) {
-            if (length > max_frame_bytes - buffer_.size()) {
-                buffer_.clear();
-                discarding_ = true;
-                sink(ParseError::frame_too_long);
-            } else {
-                buffer_.append(bytes.data(), length);
-                if (complete) {
-                    auto result = parse_line(buffer_);
-                    buffer_.clear();
-                    sink(std::move(result));
-                }
-            }
-        }
-        if (!complete) { break; }
-        discarding_ = false;
-        bytes.remove_prefix(length + 1);
+        const bool terminated = lf != std::string_view::npos;
+        auto result = feed_part(bytes.substr(0, lf), terminated);
+        if (result) { sink(std::move(*result)); }
+        if (!terminated) { break; }
+        bytes.remove_prefix(lf + 1);
     }
+}
+
+std::optional<ParseResult> StreamDecoder::feed_part(std::string_view body, bool terminated) {
+    if (discarding_) {
+        discarding_ = !terminated;
+        return std::nullopt;
+    }
+    if (body.size() > max_frame_bytes - buffer_.size()) {
+        buffer_.clear();
+        discarding_ = !terminated;
+        return ParseError::frame_too_long;
+    }
+    if (!terminated) {
+        if (!body.empty()) { buffer_.append(body); }
+        return std::nullopt;
+    }
+    if (buffer_.empty()) { return parse_line(body); }
+    struct Reset {
+        std::string& buffer;
+        ~Reset() { buffer.clear(); }
+    } reset{buffer_};
+    if (!body.empty()) { buffer_.append(body); }
+    return parse_line(buffer_);
 }
 
 std::optional<ParseError> StreamDecoder::finish() noexcept {
