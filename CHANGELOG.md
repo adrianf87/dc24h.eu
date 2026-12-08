@@ -1,5 +1,12 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 49
+
+- Validate ADC frame structure before Unicode processing and use linear-time NFC validation with an ASCII fast path.
+- Charge frame budgets before parsing and bound the time spent discarding oversized frames.
+- Isolate parser allocation failures, drain buffered input across `EPOLLHUP`, and preserve frame boundaries after callback errors.
+- Publish matched hub and WebAdmin metadata and an installer manifest covering Build 48 and earlier supported releases. The manifest declares native migration 13 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 48
 
 - Harden TCP listener recovery after resource exhaustion and report acceptance readiness separately from API liveness.
