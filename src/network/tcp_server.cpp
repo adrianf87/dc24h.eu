@@ -1110,10 +1110,10 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         }
         // The 250 ms ceiling also serves owner-thread polls for other subsystems.
         int timeout = buffered.empty() && modified.empty() ? 250 : 0;
-        const auto now = Clock::now();
+        const auto wait_started_at = Clock::now();
         const auto limit_wait = [&](Clock::time_point deadline) {
             if (deadline == no_deadline) { return; }
-            const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - now).count();
+            const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - wait_started_at).count();
             timeout = static_cast<int>(std::clamp<decltype(remaining)>(remaining, 0, timeout));
         };
         if (!deadlines.empty()) { limit_wait(deadlines.begin()->first); }
