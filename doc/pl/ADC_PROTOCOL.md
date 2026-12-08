@@ -122,11 +122,11 @@ alpha-0.9.2 nazywa profil poleceń huba w [Bezpieczeństwie ADC](ADC_SECURITY.md
 
 Poza SUP wszystkie tokeny po stałym prefiksie pozycyjnym muszą być nazwane. Tekst pozycyjny przypominający nazwę pola nadal pozostaje pozycyjny. Parametry są w jednym własnym wektorze, bez dodatkowych kopii. Przykład: `HMSG NItext PMABCD` ma positional_count 1; `BINF ABCD NI` ma positional_count 0 i puste pole. Przykłady opisują składnię, nie uwierzytelnione osoby ani dozwolone przejścia stanu.
 
-Błędne znane komendy, które alpha-0.1 przyjmowała jako ogólne tokeny, są teraz odrzucane: braki wymaganych argumentów, złe nazwy pól, aktualizacje SUP, pozycyjne SID/kody/liczby/nazwy przestrzeni. Nowe kategorie błędów: missing_parameters, invalid_named_parameter, invalid_support, invalid_status_code, invalid_integer, invalid_transfer_type i too_many_features. Dotychczasowe wartości enum zachowują kolejność. Ramkowanie/UTF-8/nagłówki/escape są sprawdzane przed argumentami. Przy kilku błędach nie należy polegać na kolejności diagnostyki poza tą zasadą.
+Błędne znane komendy, które alpha-0.1 przyjmowała jako ogólne tokeny, są teraz odrzucane: braki wymaganych argumentów, złe nazwy pól, aktualizacje SUP, pozycyjne SID/kody/liczby/nazwy przestrzeni. Nowe kategorie błędów: missing_parameters, invalid_named_parameter, invalid_support, invalid_status_code, invalid_integer, invalid_transfer_type i too_many_features. Dotychczasowe wartości enum zachowują kolejność. Parser sprawdza długość ramki, surowe znaki sterujące ASCII oraz nagłówek i limity routingu przed Unicode i składnią argumentów.
 
 ## Ramkowanie, Unicode i limity lokalne
 
-Obsługiwane są B/C/D/E/F/H/I/U. Sprawdzane są wymagane SID routingu, CID U o zmiennej długości base32 i selektory F ze znakiem. Długość CID nie jest związana z TIGR. Tokeny rozdziela pojedyncza spacja ASCII; puste/podwójne/końcowe separatory są błędne. Dekodowane są tylko `\s`, `\n` i `\\`. utf8proc sprawdza UTF-8/NFC; tekst wymagający normalizacji jest odrzucany bez przepisywania.
+Obsługiwane są B/C/D/E/F/H/I/U. Sprawdzane są wymagane SID routingu, CID U o zmiennej długości base32 i selektory F ze znakiem. Długość CID nie jest związana z TIGR. Tokeny rozdziela pojedyncza spacja ASCII; puste/podwójne/końcowe separatory są błędne. Dekodowane są tylko `\s`, `\n` i `\\`. Drukowalny ASCII ma szybką ścieżkę. Dla pozostałych ramek utf8proc dekoduje UTF-8 oraz wykonuje rozkład i składanie kanoniczne. Parser porządkuje znaki łączące w czasie liniowym i akceptuje oryginalne bajty tylko wtedy, gdy tekst jest już w NFC.
 
 Lokalna polityka, nie maksima protokołu:
 
@@ -134,7 +134,7 @@ Lokalna polityka, nie maksima protokołu:
 - 128 selektorów nagłówka F, sprawdzane przed alokacją wpisów. Nowy osobny limit nie zmienia budżetu parametrów SUP.
 - Liczbowe argumenty pozycyjne w zakresie signed 64-bit. Zakaz surowych ASCII control/DEL, w tym NUL, tab i CR; CRLF jest odrzucane.
 
-`StreamDecoder::feed(bytes, sink)` dostarcza wyniki synchronicznie i w kolejności, bez zachowywania wiadomości. Sink nie może ponownie wejść do tego samego dekodera; wyjątki propagują się. Instancja należy do jednego wątku. Błędna ukończona ramka daje jeden wynik i wznowienie przy kolejnym LF. Nadmiar długości daje natychmiast jeden błąd i odrzucanie do LF, z buforem do 16 KiB. `finish()` zgłasza część ramki raz, resetuje i pozwala użyć dekodera ponownie; już policzony nadmiar nie jest ponawiany. `in_progress()` uwzględnia odrzucanie dla terminów bezwzględnych.
+`StreamDecoder::feed(bytes, sink)` dostarcza wyniki synchronicznie w wątku właściciela. Dekoder aktualizuje stan ramki przed wywołaniem funkcji odbiorczej. Jej wyjątek przerywa przetwarzanie bieżącego fragmentu. Po kompletnej ramce dekoder przyjmuje następną, a niezamkniętą nadmiarową ramkę odrzuca do LF. `finish()` zeruje oba stany i zgłasza ucięcie oczekującej zwykłej ramki.
 
 ## Integracja i granice etapu
 
@@ -144,6 +144,6 @@ Niezależny [moduł ADC State](ADC_STATE.md) implementuje już kontrolę komend/
 
 ## Weryfikacja
 
-`adc.syntax` sprawdza 15 układów BASE, brakujące argumenty, dosłowny tekst pozycyjny, puste/powtórzone/nieznane pola, granice i błędy liczb, nieznane rozszerzenia, budżety selektorów/parametrów i własność wyniku. Korpus strumieniowy porównuje wszystkie nagłówki/wartości/układy/błędy przy każdym podziale na dwa fragmenty i podawaniu bajt po bajcie, także dla Unicode i escape. Dotychczasowe deterministyczne testy błędnych bajtów, podziałów, nadmiaru i EOF pozostają w `adc.parser`.
+`adc.syntax` sprawdza 15 układów BASE, brakujące argumenty, dosłowny tekst pozycyjny, puste/powtórzone/nieznane pola, granice i błędy liczb, nieznane rozszerzenia, budżety selektorów/parametrów i własność wyniku. Korpus strumieniowy porównuje wszystkie nagłówki/wartości/układy/błędy przy każdym podziale na dwa fragmenty i podawaniu bajt po bajcie, także dla Unicode i escape. `adc.parser` porównuje także pełne wyniki przy zmiennych podziałach i sprawdza stan po wyjątku funkcji odbiorczej. `network.unit` sprawdza izolację błędu alokacji i odczyt danych przez kilka tur po HUP.
 
 Regresje TCP i prawdziwego TLS mieszają błędne argumenty BASE z poprawnymi ramkami i nieznanymi rozszerzeniami, sprawdzając liczniki, odzyskiwanie i brak sekretów w logach. Dotychczasowy ncdc ADC/ADCS nadal sprawdza rzeczywisty ruch klienta. Uruchomienie pełnego zestawu opisuje [TESTING.md](TESTING.md).

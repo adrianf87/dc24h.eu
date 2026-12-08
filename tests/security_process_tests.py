@@ -150,16 +150,20 @@ class SecurityProcessTests(unittest.TestCase):
         self.assertEqual(counters(self, hub), (1, 0, 1, 0))
         self.assertIn(b'Security stopped; rejected=0 closed=1', hub.log)
 
-    def test_oversize_discard_state_keeps_absolute_deadline(self):
-        hub = self.hub('--partial-frame-timeout', '1', '--idle-timeout', '10')
-        peer = hub.connect()
-        peer.sendall(b'x' * 20000)
-        time.sleep(0.45)
-        peer.sendall(b'more')
-        self.closed(peer)
-        hub.stop()
-        self.assertEqual(counters(self, hub), (0, 0, 1, 0))
-        self.assertIn(b'Security stopped; rejected=0 closed=1', hub.log)
+    def test_oversize_discard_uses_the_earlier_deadline(self):
+        for frame_timeout, discard_timeout in ((1, 5), (5, 1)):
+            with self.subTest(frame_timeout=frame_timeout, discard_timeout=discard_timeout):
+                hub = self.hub('--partial-frame-timeout', str(frame_timeout), '--discard-timeout', str(discard_timeout),
+                               '--idle-timeout', '10', '--log-connections', 'on')
+                peer = hub.connect()
+                start = time.monotonic()
+                peer.sendall(b'x' * 16385)
+                self.assertIn(b'ISTA 240 ', drain_until_eof(peer))
+                self.assertGreaterEqual(time.monotonic() - start, 0.8)
+                hub.stop()
+                self.assertEqual(counters(self, hub), (0, 0, 1, 0))
+                self.assertIn(b'event=partial_frame_timeout', hub.log)
+                self.assertIn(b'Security stopped; rejected=0 closed=1', hub.log)
 
     def test_exact_length_and_parameter_limit(self):
         hub = self.hub('--max-invalid-frames', '1')
@@ -210,17 +214,18 @@ class SecurityProcessTests(unittest.TestCase):
             ini.write_text('[network]\nlisten=127.0.0.1:0\n[security]\n'
                            'max_connections_per_ip=2\nmax_accepts_per_minute=4\n'
                            'max_frames_per_second=2\nmax_invalid_frames=2\n'
-                           'tls_handshake_timeout=2\npartial_frame_timeout=2\n', encoding='utf-8')
+                           'tls_handshake_timeout=2\npartial_frame_timeout=2\ndiscard_timeout=3\n', encoding='utf-8')
             checked = subprocess.run([BINARY, '--config', str(ini), '--check-config',
                                       '--frames-per-second', '3'], capture_output=True, timeout=3)
             self.assertEqual(checked.returncode, 0, checked.stderr)
-            hub = Hub(self, '--config', str(ini), '--frames-per-second', '3')
+            hub = Hub(self, '--config', str(ini), '--frames-per-second', '3', '--discard-timeout', '2')
             peer = hub.connect()
             peer.sendall(b'HSUP ADBASE\n' * 4)
             self.closed(peer)
             hub.stop()
             self.assertEqual(counters(self, hub), (3, 0, 0, 0))
             self.assertIn(b'frames_per_second=3', hub.log)
+            self.assertIn(b'discard_timeout_seconds=2', hub.log)
             ini.write_text('[security]\nmax_invalid_frames=SECRET_VALUE\n', encoding='utf-8')
             bad = subprocess.run([BINARY, '--config', str(ini), '--check-config'],
                                  capture_output=True, timeout=3)
@@ -230,7 +235,7 @@ class SecurityProcessTests(unittest.TestCase):
     def test_cli_rejects_invalid_security_settings(self):
         limits = {'--max-per-ip': 65535, '--accepts-per-minute': 100000,
                   '--frames-per-second': 100000, '--max-invalid-frames': 65535,
-                  '--partial-frame-timeout': 3600, '--tls-handshake-timeout': 3600}
+                  '--partial-frame-timeout': 3600, '--discard-timeout': 3600, '--tls-handshake-timeout': 3600}
         for option, maximum in limits.items():
             for value in ('0', '-1', str(maximum + 1), '1x', ''):
                 with self.subTest(option=option, value=value):

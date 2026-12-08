@@ -211,6 +211,7 @@ inline constexpr std::string_view help = R"HELP(Usage: dc24h [--config FILE] [--
              [--max-per-ip N] [--accepts-per-minute N]
              [--frames-per-second N] [--max-invalid-frames N]
              [--tls-handshake-timeout SECONDS] [--partial-frame-timeout SECONDS]
+             [--discard-timeout SECONDS]
        dc24h [--language us|pl] --help | --version
 Configuration order: built-in defaults, optional INI file, then CLI overrides.
 Paths inside INI are relative to its directory; CLI paths use the working directory.

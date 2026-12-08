@@ -11,6 +11,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cerrno>
@@ -27,7 +28,7 @@
 namespace {
 using namespace std::chrono_literals;
 
-enum class Fault { watch, transport, session, protocol };
+enum class Fault { watch, transport, session, protocol, parser, frame_quota, hangup };
 
 struct FaultFixture {
     std::array<sockaddr_storage, 2> addresses{};
@@ -38,6 +39,8 @@ struct FaultFixture {
     int ipv6_only{-1};
     Fault fault;
     int fault_fd{-1};
+    std::uint64_t fault_token{};
+    std::size_t parser_allocation_size{};
     bool fail_allocation{}, saw_session{};
     unsigned allocations_after_session{};
 };
@@ -76,7 +79,8 @@ extern "C" int __wrap_epoll_ctl(int epoll, int operation, int fd, epoll_event* e
         const int result = __real_epoll_ctl(epoll, operation, fd, event);
         if (result == 0) {
             test->fault_fd = fd;
-            test->fail_allocation = true;
+            test->fault_token = event->data.u64;
+            test->fail_allocation = test->fault == Fault::transport || test->fault == Fault::session || test->fault == Fault::protocol;
         }
         return result;
     }
@@ -87,9 +91,37 @@ extern "C" int __wrap_epoll_ctl(int epoll, int operation, int fd, epoll_event* e
             test->listener_mask.fetch_and(~(1U << index));
             if (test->rearm_errors != 0) { ++test->rollback_count; }
         }
-        if (fd == test->fault_fd) { ++test->client_unwatched; test->fault_fd = -1; }
+        if (fd == test->fault_fd) {
+            ++test->client_unwatched;
+            test->fault_fd = -1;
+            test->fault_token = 0;
+            test->fail_allocation = false;
+        }
     }
     return result;
+}
+
+extern "C" int __real_epoll_wait(int, epoll_event*, int, int);
+extern "C" int __wrap_epoll_wait(int epoll, epoll_event* events, int maximum, int timeout) {
+    const auto count = __real_epoll_wait(epoll, events, maximum, timeout);
+    if (faults && faults->fault == Fault::hangup && faults->fault_token != 0) {
+        for (int i = 0; i < count; ++i) {
+            if (events[i].data.u64 == faults->fault_token && (events[i].events & (EPOLLIN | EPOLLRDHUP)) != 0) {
+                events[i].events = EPOLLHUP;
+            }
+        }
+    }
+    return count;
+}
+
+extern "C" ssize_t __real_recv(int, void*, std::size_t, int);
+extern "C" ssize_t __wrap_recv(int fd, void* buffer, std::size_t size, int flags) {
+    const bool fixture_peer = faults && fd == faults->fault_fd;
+    // Simulate short reads for an ordinary handshake that spans multiple turns.
+    if (fixture_peer && faults->fault == Fault::hangup) { size = std::min<std::size_t>(size, 2); }
+    const auto received = __real_recv(fd, buffer, size, flags);
+    if (fixture_peer && received > 0 && faults->parser_allocation_size != 0) { faults->fail_allocation = true; }
+    return received;
 }
 
 // Wrap the native allocator only between the fixture's client watch and its
@@ -102,8 +134,10 @@ extern "C" void* __wrap__Znwm(std::size_t size) {
         // protocol peer. Fail each independently, before the admission commit.
         if ((test->fault == Fault::transport && size >= dc24h::network::read_buffer_bytes) ||
             (test->saw_session && test->fault == Fault::session && test->allocations_after_session == 0) ||
-            (test->saw_session && test->fault == Fault::protocol && test->allocations_after_session == 1)) {
+            (test->saw_session && test->fault == Fault::protocol && test->allocations_after_session == 1) ||
+            (test->parser_allocation_size != 0 && size == test->parser_allocation_size)) {
             test->fail_allocation = false;
+            test->parser_allocation_size = 0;
             ++test->allocation_errors;
             throw std::bad_alloc();
         }
@@ -138,6 +172,16 @@ template<class Condition> void wait_for(Condition condition, const char* message
     }
 }
 
+std::jthread run_with_faults(dc24h::network::TcpServer& server, FaultFixture& fixture, std::exception_ptr& error) {
+    return std::jthread([&](std::stop_token token) {
+        const std::stop_callback stop(token, [&] { server.request_stop(); });
+        faults = &fixture;
+        try { server.run(); }
+        catch (...) { error = std::current_exception(); }
+        faults = nullptr;
+    });
+}
+
 class LoopbackClient final {
 public:
     explicit LoopbackClient(const sockaddr_storage& address)
@@ -155,10 +199,12 @@ public:
     LoopbackClient(const LoopbackClient&) = delete;
     LoopbackClient& operator=(const LoopbackClient&) = delete;
 
+    void write(std::string_view bytes) const {
+        require(::send(fd_, bytes.data(), bytes.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(bytes.size()), "Cannot send fixture input");
+    }
     void negotiate() const {
-        constexpr std::string_view request = "HSUP ADBASE ADTIGR\n";
         constexpr std::string_view prefix = "ISUP ADBASE ADTIGR\nISID ";
-        require(::send(fd_, request.data(), request.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(request.size()), "Cannot send SUP");
+        write("HSUP ADBASE ADTIGR\n");
         std::string reply;
         while (reply.size() < prefix.size() + 5) {
             std::array<char, 128> bytes{};
@@ -172,6 +218,16 @@ public:
         char byte{};
         const auto received = ::recv(fd_, &byte, sizeof(byte), 0);
         require(received == 0 || (received == -1 && errno == ECONNRESET), "Rejected client socket retained");
+    }
+    std::string drain() const {
+        std::string reply;
+        std::array<char, 128> buffer{};
+        for (auto count = ::recv(fd_, buffer.data(), buffer.size(), 0); count != 0;
+             count = ::recv(fd_, buffer.data(), buffer.size(), 0)) {
+            require(count > 0 && reply.size() < 1024, "Missing or unbounded terminal reply");
+            reply.append(buffer.data(), static_cast<std::size_t>(count));
+        }
+        return reply;
     }
 
 private:
@@ -205,13 +261,7 @@ void admission_recovery(dc24h::logging::Logger& logger, Fault fault, bool stop_d
         options.security.max_accepts_per_minute = 3;
         dc24h::network::TcpServer server(logger, options);
         std::exception_ptr error;
-        std::jthread worker([&](std::stop_token token) {
-            const std::stop_callback stop(token, [&] { server.request_stop(); });
-            faults = &fixture;
-            try { server.run(); }
-            catch (...) { error = std::current_exception(); }
-            faults = nullptr;
-        });
+        auto worker = run_with_faults(server, fixture, error);
         wait_for([&] { return server.listeners_ready(); }, "Listeners never became ready");
         require(fixture.listener_mask == 3 && server.listeners_started(), "Missing startup listeners");
         if (dual_stack) { require(fixture.ipv6_only == 1, "IPv6 socket must have IPV6_V6ONLY"); }
@@ -260,6 +310,53 @@ void admission_recovery(dc24h::logging::Logger& logger, Fault fault, bool stop_d
                 "Stop left a listener or session active");
     }
     require(fd_count() == baseline, "Admission or rearm leaked descriptors");
+}
+
+void parser_and_hangup_recovery(dc24h::logging::Logger& logger, Fault fault) {
+    const auto baseline = fd_count();
+    {
+        FaultFixture fixture{.fault = fault};
+        dc24h::network::Options options;
+        options.listeners = {{"127.0.0.1", 0}, {"127.0.0.1", 0}};
+        const std::string body = "HMSG Café" + std::string(164, 'a');
+        const auto input = fault == Fault::hangup ? std::string(24, '\n') + "HSUP ADBASE ADTIGR\n" :
+            (fault == Fault::frame_quota ? "\n" : "") + body + '\n';
+        if (fault != Fault::hangup) { fixture.parser_allocation_size = body.size() * sizeof(std::int32_t); }
+        if (fault == Fault::frame_quota) { options.security.max_frames_per_second = 1; }
+        dc24h::network::TcpServer server(logger, options);
+        std::exception_ptr error;
+        auto worker = run_with_faults(server, fixture, error);
+        wait_for([&] { return server.listeners_ready(); }, "Fixture listeners never became ready");
+        const LoopbackClient existing(fixture.addresses[0]);
+        wait_for([&] { return server.statistics().sessions_created == 1; }, "Healthy fixture was not accepted");
+        fixture.armed = true;
+        const LoopbackClient peer(fixture.addresses[0]);
+        peer.write(input);
+        if (fault == Fault::frame_quota) { require(peer.drain().starts_with("ISTA 240 "), "Frame limit was not enforced"); }
+        else { peer.expect_closed(); }
+        wait_for([&] { return server.statistics().closed == 1; }, "Input fixture did not release its session");
+        const auto measured = server.statistics();
+        require(measured.active == 1 && measured.accepted == 2 && measured.rejected == 0 && fixture.client_unwatched == 1 &&
+                measured.accept_pauses == 0 && server.listeners_ready(), "Input fault disturbed healthy client or listeners");
+        if (fault == Fault::hangup) {
+            require(measured.adc_keepalives == 24 && measured.adc_frames == 1 && measured.received_bytes == input.size(),
+                    "HUP lost input across read turns");
+        } else if (fault == Fault::frame_quota) {
+            require(fixture.allocation_errors == 0 && measured.security_closed == 1 && measured.adc_keepalives == 1 &&
+                    measured.adc_frames == 0 && measured.adc_invalid == 0, "Over-quota frame reached the parser");
+        } else {
+            require(fixture.allocation_errors == 1 && measured.adc_frames == 0 && measured.adc_invalid == 0,
+                    "Parser allocation failure committed a frame or was counted as invalid input");
+        }
+        existing.negotiate();
+        const LoopbackClient next(fixture.addresses[1]);
+        next.negotiate();
+        server.request_stop();
+        worker.join();
+        if (error) { std::rethrow_exception(error); }
+        require(server.statistics().sessions_completed == 3, "Input fixture leaked a session");
+    }
+    require(fd_count() == baseline, "Input fault leaked descriptors");
 }
 
 void parser() {
@@ -421,7 +518,10 @@ int main() {
             admission_recovery(logger, fault);
         }
         admission_recovery(logger, Fault::watch, true);
-        std::cout << "PASS: network lifecycle, admission rollback, listener cooldown and recovery\n";
+        for (const auto fault : {Fault::parser, Fault::frame_quota, Fault::hangup}) {
+            parser_and_hangup_recovery(logger, fault);
+        }
+        std::cout << "PASS: network lifecycle, admission rollback, parser isolation, frame quota and HUP drain\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';

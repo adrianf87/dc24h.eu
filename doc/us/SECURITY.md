@@ -172,10 +172,11 @@ This stage adds local resource controls to the existing TCP/ADCS transport and A
 | Invalid frame results per connection lifetime | 512 | 1..65535 |
 | Absolute TLS handshake deadline | 10 seconds | 1..3600 |
 | Absolute unfinished ADC frame deadline | 10 seconds | 1..3600 |
+| Oversize frame discard deadline | 5 seconds | 1..3600 |
 
-The global connection limit (default 1024), idle timeout (default 120 seconds), fixed 16384-byte frame body and 128-parameter parser limits remain in force. These are dc24h resource policies, not limits imposed by [ADC 1.0.4](https://dc-protocols.github.io/ADC.html). Small numbers of malformed frames are discarded and parsing can resynchronize; repeated invalid input can close the peer under the configured lifetime threshold.
+The global connection limit (default 1024), idle timeout (current default 600 seconds), fixed 16384-byte frame body and 128-parameter parser limits remain in force. These are dc24h resource policies, not limits imposed by [ADC 1.0.4](https://dc-protocols.github.io/ADC.html). Small numbers of malformed frames are discarded and parsing can resynchronize; repeated invalid input can close the peer under the configured lifetime threshold.
 
-Configure the six settings in `[security]` or with CLI overrides; see [CONFIGURATION.md](CONFIGURATION.md). Zero cannot disable protections. `--check-config` validates ranges without opening ports or a log. Real startup also validates programmatically supplied Network options.
+Configure these limits using `[security]` or CLI overrides. See [configuration](CONFIGURATION.md). Zero cannot disable protections. `--check-config` validates ranges without opening ports or a log. Real startup also validates programmatically supplied Network options.
 
 ## Admission and state bounds
 
@@ -187,11 +188,11 @@ Minute and frame windows begin with their first admission/result and reset on de
 
 ## Frames and deadlines
 
-Every decoder result consumes the per-connection frame budget: valid messages, valid unknown extensions, keepalives and parser errors. Oversize input emits one error and is discarded through its LF without growing the 16 KiB buffer. The Nth invalid result closes the connection when max_invalid_frames=N; valid frames do not reset that lifetime count. A result exceeding the frame-rate budget is excluded from normal ADC counters. The reactor feeds at most one frame segment per decoder call and stops processing the rest of the read after a quota breach. The crossing result may already have been parsed, but later frames in that read are not parsed. There is no queue of pending frames.
+The reactor charges the per-connection budget before decoding a completed frame or recording the first oversize error. Valid messages, unknown extensions, keepalives and invalid frames all consume a slot. The decoder discards the rest of an oversized frame through LF. It counts an oversized frame once and keeps at most 16 KiB. The Nth invalid result closes the connection when `max_invalid_frames=N`. Once the frame or negotiation budget is exhausted, the reactor closes the connection without parsing the denied frame.
 
-TLS has an absolute deadline from admission; partial handshake bytes do not refresh it. Its effective lifetime is bounded by both the configured handshake deadline and idle timeout. Each unfinished ADC frame has an absolute deadline from its first observed bytes, including the oversized discard state. More bytes do not renew it. Completing the frame clears its timer, and another partial frame in the same read gets its own start time. Timeout checks run before/after nonblocking I/O and before decoding segments, so late input cannot reset an expired deadline. The idle timer still measures application activity separately. Expiry is also scanned around the normal <=250 ms reactor poll; CPU/storage/scheduler delay can add latency.
+TLS handshake time starts at admission. ADC assembly time starts at the first observed byte. On entering oversize discard mode the reactor also starts `discard_timeout` and applies the earlier expiry. Each new frame starts its own clock after LF. The deadline index and checks before receiving and decoding enforce both expiry times independently of activity.
 
-A protocol frame may be fragmented across reads/TLS records. UTF-8/NFC/header/escape validation, NUL/control rejection and bounded parameter handling remain in the parser. EOF/close can report a final truncated frame once; this finalization is counted as invalid after the peer is already being removed, without consuming another live frame-rate slot.
+EOF reports a final incomplete frame once. When HUP arrives with data available, the reactor drains that input in bounded turns. A parser `std::bad_alloc` closes the affected connection and emits `adc_parser_allocation` when connection logging is enabled. The ADCS layer continues to handle TLS close notifications and I/O errors.
 
 ## Observability and privacy
 

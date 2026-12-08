@@ -30,31 +30,6 @@ Message must_parse(std::string_view body) {
     return std::get<Message>(std::move(result));
 }
 
-bool same_message(const Message& left, const Message& right) {
-    if (left.type != right.type || left.command != right.command || left.kind != right.kind ||
-        left.source != right.source || left.target != right.target ||
-        left.parameters != right.parameters || left.positional_count != right.positional_count ||
-        left.features.size() != right.features.size()) {
-        return false;
-    }
-    for (std::size_t i = 0; i < left.features.size(); ++i) {
-        if (left.features[i].required != right.features[i].required ||
-            left.features[i].name != right.features[i].name) {
-            return false;
-        }
-    }
-    return true;
-}
-
-bool same_result(const ParseResult& left, const ParseResult& right) {
-    if (left.index() != right.index()) { return false; }
-    if (std::holds_alternative<KeepAlive>(left)) { return true; }
-    if (const auto* error = std::get_if<ParseError>(&left)) {
-        return *error == std::get<ParseError>(right);
-    }
-    return same_message(std::get<Message>(left), std::get<Message>(right));
-}
-
 // Whole-buffer line split. An oversize frame without LF emits frame_too_long
 // and finish() is empty, not truncated_frame. A short frame without LF is only
 // truncated_frame. The decoder must match this, including across chunks.
@@ -90,7 +65,7 @@ void round_trip(const Message& message, const std::string& label) {
     require(!frame.empty() && frame.back() == '\n', label + " frame has no LF");
     const auto again = parse_line(std::string_view(frame).substr(0, frame.size() - 1));
     require(std::holds_alternative<Message>(again), label + " reserialize did not parse");
-    require(same_message(message, std::get<Message>(again)), label + " round-trip changed fields");
+    require(message == std::get<Message>(again), label + " round-trip changed fields");
 }
 
 bool routed_status(const Message& message) noexcept {
@@ -143,7 +118,7 @@ void check_wire(std::string_view wire, std::mt19937& chunks, const std::string& 
     feed_chunks(wire, chunks, chunked, chunked_tail);
     require(expected.size() == chunked.size() && expected_tail == chunked_tail, label + " oracle mismatch");
     for (std::size_t i = 0; i < expected.size(); ++i) {
-        require(same_result(expected[i], chunked[i]), label + " oracle result mismatch");
+        require(expected[i] == chunked[i], label + " oracle result mismatch");
         if (const auto* message = std::get_if<Message>(&expected[i])) {
             round_trip(*message, label);
             agree(*message, label);

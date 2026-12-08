@@ -57,6 +57,7 @@ constexpr std::array close_events{
     std::pair{Cause::close_timeout,Event::close_timeout}, std::pair{Cause::internal_error,Event::socket_error}
 };
 Cause session_cause(Event event) noexcept {
+    if (event == Event::adc_parser_allocation) { return Cause::internal_error; }
     for (const auto& [cause,value] : close_events) { if (value==event) { return cause; } }
     return Cause::internal_error;
 }
@@ -236,6 +237,7 @@ struct Connection {
     bool want_write{false};
     std::string peer_key;
     std::optional<Clock::time_point> partial_started;
+    std::optional<Clock::time_point> discard_started;
     std::size_t invalid_frames{0};
     security::FrameLimiter frame_budget;
     bool security_violation{false};
@@ -259,6 +261,7 @@ struct Connection {
     std::optional<adcs::IoStatus> tls_close_wait{};
     bool tls_close_notify_sent{};
     ClientInterest readiness;
+    bool hung_up{};
     std::optional<Clock::time_point> tcp_eof;
     ClientQueue::Link modified, buffered;
     Deadlines::iterator deadline;
@@ -645,7 +648,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
     std::optional<Clock::time_point> drain_deadline;
     const auto processing = [&] { return drain_deadline ? Clock::now() < *drain_deadline : !stop_.stop_requested(); };
 
-    enum class Warning { invalid_frame, connection_limit, idle, tls_failure, handshake_timeout, peer_io, admission_quota, frame_quota, partial_frame, login_timeout, output_timeout, negotiation_limit, identity_limit, authentication_limit, session_id_limit, session_limit, tcp_protection, admission_memory, count };
+    enum class Warning { invalid_frame, connection_limit, idle, tls_failure, handshake_timeout, peer_io, admission_quota, frame_quota, partial_frame, login_timeout, output_timeout, negotiation_limit, identity_limit, authentication_limit, session_id_limit, session_limit, tcp_protection, admission_memory, parser_memory, count };
     std::array<std::optional<Clock::time_point>, static_cast<std::size_t>(Warning::count)> last_warnings{};
     auto warn_once = [&](Warning category, std::string_view message) {
         const auto now = Clock::now();
@@ -787,6 +790,9 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         if (connection.tcp_eof) { times.terminal = *connection.tcp_eof + options_.security.close_timeout; }
         if (connection.tls && !connection.tls_ready) { times.handshake = accepted + options_.security.tls_handshake_timeout; }
         if (connection.partial_started) { times.partial = *connection.partial_started + options_.security.partial_frame_timeout; }
+        if (connection.discard_started) {
+            times.partial = std::min(times.partial, *connection.discard_started + options_.security.discard_timeout);
+        }
         if (!session.was_ready()) { times.login = accepted + options_.security.login_timeout; }
         if (connection.output_progress) { times.output = *connection.output_progress + options_.security.output_timeout; }
         const auto idle = active_settings->idle_timeout.count() == 0 && !session.was_ready()
@@ -866,7 +872,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         auto& connection = entry->second;
         const bool pending = !login.output(token).empty();
         const bool closing = login.closing(token);
-        if (login.must_close(token) && finish_terminal_close(entry, 0)) { return; }
+        if (login.must_close(token) && finish_terminal_close(entry, 0, connection.hung_up)) { return; }
         if (connection.tcp_eof && !pending && !closing) {
             disconnect(entry, Event::peer_closed);
             return;
@@ -1104,10 +1110,10 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         }
         // The 250 ms ceiling also serves owner-thread polls for other subsystems.
         int timeout = buffered.empty() && modified.empty() ? 250 : 0;
-        const auto now = Clock::now();
+        const auto wait_started_at = Clock::now();
         const auto limit_wait = [&](Clock::time_point deadline) {
             if (deadline == no_deadline) { return; }
-            const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - now).count();
+            const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - wait_started_at).count();
             timeout = static_cast<int>(std::clamp<decltype(remaining)>(remaining, 0, timeout));
         };
         if (!deadlines.empty()) { limit_wait(deadlines.begin()->first); }
@@ -1205,23 +1211,14 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
             const auto found = connections.find(token);
             if (found == connections.end()) { continue; } // stale event from a closed connection
             found->second.readiness.observe(event.events);
+            found->second.hung_up |= (event.events & EPOLLHUP) != 0;
             // Check absolute deadlines before allowing newly readable bytes to
             // complete a frame or restart an idle timer.
             if (expire(found, Clock::now())) { continue; }
             const bool trace = logger_.connection_json_enabled();
             std::size_t frame_input_bytes{};
-            const adc::StreamDecoder::Sink record_frame = [&](adc::ParseResult result) {
+            const auto record_frame = [&](const adc::ParseResult& result) {
                 auto& connection = found->second;
-                if (!connection.frame_budget.admit(Clock::now())) {
-                    connection.security_violation = true;
-                    log_adc_input(logger_, "adc_frame_dropped", token, connection, frame_input_bytes, "frame_quota");
-                    return;
-                }
-                if (!login.session_model(token).was_ready() && !login.closing(token) && !connection.negotiation.admit_frame()) {
-                    connection.security_violation = connection.negotiation_violation = true;
-                    log_adc_input(logger_, "adc_frame_dropped", token, connection, frame_input_bytes, "negotiation_frame_limit");
-                    return;
-                }
                 if (const auto* message = std::get_if<adc::Message>(&result)) {
                     adc_frames_.fetch_add(1);
                     ++connection.received_frames;
@@ -1262,6 +1259,8 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
             };
             bool removed = false;
             bool closed = false;
+            const bool hangup = found->second.hung_up;
+            const bool socket_failed = (event.events & EPOLLERR) != 0;
             auto close_reason = Event::peer_closed;
             auto change_interest = [&](bool write) {
                 found->second.want_write = write;
@@ -1310,13 +1309,13 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
             }
             // Retry a pinned SSL write before any SSL_read. Queue storage and
             // the byte range stay unchanged across WANT_READ/WANT_WRITE.
-            auto flush_output = [&] {
+            auto flush_output = [&](int budget = 8) {
                 auto& connection = found->second;
                 if (!connection.tls_ready || connection.want_write) { return; }
-                if (connection.write_wait &&
+                if (connection.write_wait && !hangup &&
                     !ClientInterest::ready(event.events, *connection.write_wait == adcs::IoStatus::want_write)) { return; }
                 const auto& session = login.session_model(token);
-                for (int batch = 0; batch < 8 && processing(); ++batch) {
+                for (int batch = 0; batch < budget && processing(); ++batch) {
                     const auto output = login.output(token);
                     if (output.empty() || session.immediate()) { break; }
                     std::size_t sent = 0;
@@ -1365,12 +1364,19 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
                 }
                 if (login.output(token).empty()) { connection.output_progress.reset(); }
             };
-            if (!closed && found->second.tls_ready && !found->second.want_write) { flush_output(); }
-            const bool readable = ClientInterest::ready(event.events, found->second.want_write) ||
+            // A full hangup may arrive with unread data. Avoid losing it to a
+            // write failure while keeping OpenSSL's existing I/O dependencies.
+            if (!closed && found->second.tls_ready && !found->second.want_write) {
+                if (!hangup) { flush_output(); }
+                else if (found->second.write_wait) { flush_output(1); }
+            }
+            const bool readable = hangup || ClientInterest::ready(event.events, found->second.want_write) ||
                 (!found->second.want_write && found->second.tls && found->second.tls->pending());
+            bool read_budget_exhausted = false;
             if (!closed && found->second.tls_ready && !found->second.write_wait &&
                 (!login.closing(token) || found->second.want_write) && !found->second.tcp_eof && readable) {
-                for (int batch = 0; batch < 8 && processing(); ++batch) {
+                constexpr int read_budget = 8;
+                for (int batch = 0; batch < read_budget && processing(); ++batch) {
                     if (expire(found, Clock::now())) { removed = true; break; }
                     std::size_t size = 0;
                     if (found->second.tls) {
@@ -1431,19 +1437,50 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
                     // after a quota breach rather than parsing the remainder.
                     auto input = std::string_view(found->second.input.data(), size);
                     while (!input.empty() && !found->second.security_violation) {
-                        if (expire(found, Clock::now())) { removed = true; break; }
+                        const auto now = Clock::now();
+                        if (expire(found, now)) { removed = true; break; }
                         const auto lf = input.find('\n');
-                        const auto length = lf == std::string_view::npos ? input.size() : lf + 1;
+                        const bool terminated = lf != std::string_view::npos;
+                        const auto body = input.substr(0, lf);
+                        const auto length = body.size() + (terminated ? 1U : 0U);
                         auto& connection = found->second;
-                        if (!login.session_model(token).was_ready() && !login.closing(token) && !connection.negotiation.admit_bytes(length)) {
+                        const bool negotiating = !login.session_model(token).was_ready() && !login.closing(token);
+                        if (negotiating && !connection.negotiation.admit_bytes(length)) {
                             connection.security_violation = connection.negotiation_violation = true;
                             log_adc_input(logger_, "adc_frame_dropped", token, connection, length, "negotiation_byte_limit");
                             break; // Includes unfinished/discarded bytes, before decoder allocation/work.
                         }
-                        if (!connection.partial_started) { connection.partial_started = Clock::now(); }
                         if (trace) { frame_input_bytes = connection.decoder.buffered_bytes() + length; }
-                        connection.decoder.feed(input.substr(0, length), record_frame);
+                        const bool produces_result = !connection.decoder.discarding() &&
+                            (terminated || body.size() > adc::max_frame_bytes - connection.decoder.buffered_bytes());
+                        if (produces_result) {
+                            const bool over_rate = !connection.frame_budget.admit(now);
+                            const bool over_negotiation = !over_rate && negotiating && !connection.negotiation.admit_frame();
+                            if (over_rate || over_negotiation) {
+                                connection.security_violation = true;
+                                connection.negotiation_violation = over_negotiation;
+                                log_adc_input(logger_, "adc_frame_dropped", token, connection, frame_input_bytes,
+                                              over_rate ? "frame_quota" : "negotiation_frame_limit");
+                                (void)connection.decoder.finish(); // This frame has already been accounted for.
+                                break;
+                            }
+                        }
+                        if (!connection.partial_started) { connection.partial_started = now; }
+                        std::optional<adc::ParseResult> result;
+                        try {
+                            result = connection.decoder.feed_part(body, terminated);
+                        } catch (const std::bad_alloc&) {
+                            // Parsing has not dispatched a message into the session model.
+                            (void)connection.decoder.finish();
+                            warn_once(Warning::parser_memory, "ADC parser allocation failed; connection closed");
+                            disconnect(found, Event::adc_parser_allocation);
+                            removed = true;
+                            break;
+                        }
                         if (!connection.decoder.in_progress()) { connection.partial_started.reset(); }
+                        if (!connection.decoder.discarding()) { connection.discard_started.reset(); }
+                        else if (!connection.discard_started) { connection.discard_started = now; }
+                        if (result) { record_frame(*result); }
                         input.remove_prefix(length);
                     }
                     if (removed) { break; }
@@ -1461,24 +1498,25 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
                         }
                         break;
                     }
+                    read_budget_exhausted = batch + 1 == read_budget;
                 }
             }
             if (removed) { continue; }
-            if (!closed && !found->second.write_wait) { flush_output(); }
-            const bool socket_failed = (event.events & (EPOLLERR | EPOLLHUP)) != 0;
-            if (trace && (event.events & EPOLLERR) != 0 && found->second.socket_error == 0) {
+            if (!hangup && !closed && !found->second.write_wait) { flush_output(); }
+            if (trace && socket_failed && found->second.socket_error == 0) {
                 int error{};
                 socklen_t size = sizeof(error);
                 if (::getsockopt(found->second.fd.get(), SOL_SOCKET, SO_ERROR, &error, &size) == 0) {
                     found->second.socket_error = error;
                 }
             }
+            const bool drain_hangup = hangup && !socket_failed && !closed && read_budget_exhausted && !login.closing(token);
             if (login.must_close(token)) {
-                if (finish_terminal_close(found, event.events, closed || socket_failed)) { continue; }
-            } else if (closed || socket_failed || (found->second.tcp_eof && login.output(token).empty())) {
-                const bool peer_closed = closed || found->second.tcp_eof.has_value();
-                if (!peer_closed) { warn_once(Warning::peer_io, "Network peer I/O failed; connection closed"); }
-                disconnect(found, peer_closed ? close_reason : Event::socket_error);
+                if (finish_terminal_close(found, event.events, closed || socket_failed || hangup)) { continue; }
+            } else if (closed || socket_failed || (hangup && !drain_hangup) ||
+                       (found->second.tcp_eof && login.output(token).empty())) {
+                if (socket_failed && !closed) { warn_once(Warning::peer_io, "Network peer I/O failed; connection closed"); }
+                disconnect(found, socket_failed && !closed ? Event::socket_error : close_reason);
                 continue;
             }
             // Apply this event's mask before waiting again, even if a large

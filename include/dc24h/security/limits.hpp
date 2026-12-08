@@ -31,6 +31,7 @@ struct Limits {
     std::uint32_t max_login_frames{64};
     std::uint32_t max_identity_checks_per_minute{64};
     std::uint32_t max_identity_checks_per_second{128};
+    std::chrono::seconds discard_timeout{5};
 };
 
 // Reject zero and unreasonably large values. The caller must also verify

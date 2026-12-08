@@ -37,7 +37,7 @@ enum class ConnectionEvent {
     tls_read_error, tcp_read_error, socket_error, idle_timeout, handshake_timeout, shutdown, security_quota, partial_frame_timeout,
     login_ready, login_rejected, login_timeout, output_timeout, output_limit, write_error,
     peer_status, close_timeout, negotiation_limit, identity_limit, authentication_revoked, authentication_limit, kicked, banned,
-    pinger_complete
+    pinger_complete, adc_parser_allocation
 };
 [[nodiscard]] std::string_view connection_event_name(ConnectionEvent event) noexcept;
 struct Options {

@@ -64,12 +64,19 @@ void escaping_and_unicode() {
     require(result.parameters[0] == "Zażółć gęślą\nŚcieżka:\\plik", "Escape/Unicode decoding failed");
     require(message("HMSG 😀").parameters[0] == "😀", "Four-byte UTF-8 rejected");
     require(message("HMSG x\xcc\x81").parameters[0] == "x\xcc\x81", "Valid NFC combining mark rejected");
+    require(message("HMSG Å\u0327").parameters[0] == "Å\u0327", "Valid NFC with reordered decomposition changed");
+    require(message("HMSG 각").parameters[0] == "각", "Composed Hangul rejected");
     error("HMSG e\xcc\x81", ParseError::non_normalized_text);
+    error("HMSG é\u0323", ParseError::non_normalized_text);
+    error("HMSG 각", ParseError::non_normalized_text);
+    error("HMSG Å", ParseError::non_normalized_text);
     const std::vector<std::string> invalid_utf8{
         "\x80", "\xc0\xaf", "\xe0\x80\xaf", "\xed\xa0\x80", "\xf4\x90\x80\x80",
         "\xf5\x80\x80\x80", "\xff", "\xe2\x82", "\xc2x"
     };
     for (const auto& text : invalid_utf8) { error("HMSG " + text, ParseError::invalid_utf8); }
+    error("XMSG \xff", ParseError::invalid_header);
+    error("BMSG ABC0 é\u0323", ParseError::invalid_sid);
     for (char control : {'\0', '\t', '\r', '\n', '\x1b', '\x7f'}) {
         error("HMSG text" + std::string(1, control), ParseError::control_character);
     }
@@ -107,18 +114,10 @@ void malformed_and_limits() {
     }
 }
 
-std::vector<int> decode(std::string_view input, std::size_t split) {
+std::vector<ParseResult> decode(std::string_view input, std::size_t split) {
     StreamDecoder decoder;
-    std::vector<int> events;
-    const StreamDecoder::Sink collect = [&](ParseResult result) {
-        if (const auto* parsed = std::get_if<Message>(&result)) {
-            events.push_back(static_cast<int>(parsed->kind));
-        } else if (std::holds_alternative<KeepAlive>(result)) {
-            events.push_back(-1);
-        } else {
-            events.push_back(-2 - static_cast<int>(std::get<ParseError>(result)));
-        }
-    };
+    std::vector<ParseResult> events;
+    const StreamDecoder::Sink collect = [&](ParseResult result) { events.push_back(std::move(result)); };
     decoder.feed(input.substr(0, split), collect);
     decoder.feed(input.substr(split), collect);
     require(!decoder.finish(), "Unexpected partial frame at EOF");
@@ -127,13 +126,14 @@ std::vector<int> decode(std::string_view input, std::size_t split) {
 
 void stream_boundaries() {
     const std::string input = "HSUP ADBASE ADTIGR\nBMSG ABC2 Zażółć\\switaj\\n😀\n\n"
-                              "HMSG broken\\q\nFSCH ABC2 +TCP4-TCP6 ANx\nHZ99 value\n";
-    const auto expected = decode(input, 0);
-    require(expected.size() == 6 && expected[0] == static_cast<int>(Command::sup) &&
-            expected[1] == static_cast<int>(Command::msg) && expected[2] == -1 &&
-            expected[3] == -2 - static_cast<int>(ParseError::invalid_escape) &&
-            expected[4] == static_cast<int>(Command::sch) && expected[5] == static_cast<int>(Command::unknown),
-            "Incorrect ordered stream results");
+                              "HMSG broken\\q\nFSCH ABC2 +TCP4-TCP6 ANx\nDZ99 ABC2 XYZ7 value\n";
+    const std::vector<ParseResult> expected{
+        Message{MessageType::hub, "SUP", Command::sup, {}, {}, {}, {"ADBASE", "ADTIGR"}, 2},
+        Message{MessageType::broadcast, "MSG", Command::msg, "ABC2", {}, {}, {"Zażółć witaj\n😀"}, 1},
+        KeepAlive{}, ParseError::invalid_escape,
+        Message{MessageType::feature, "SCH", Command::sch, "ABC2", {}, {{true, "TCP4"}, {false, "TCP6"}}, {"ANx"}, 0},
+        Message{MessageType::direct, "Z99", Command::unknown, "ABC2", "XYZ7", {}, {"value"}, {}},
+    };
     for (std::size_t split = 0; split <= input.size(); ++split) {
         require(decode(input, split) == expected, "TCP split changed parsing results");
     }
@@ -170,6 +170,38 @@ void stream_boundaries() {
     require(!decoder.in_progress(), "EOF did not clear frame progress");
 }
 
+void callback_exception_preserves_boundary() {
+    struct SinkError {};
+    StreamDecoder decoder;
+    const auto throw_on_frame = [&](std::string_view bytes, const ParseResult& expected) {
+        bool threw = false;
+        try {
+            decoder.feed(bytes, [&](ParseResult result) {
+                require(result == expected, "Unexpected result before callback exception");
+                throw SinkError{};
+            });
+        } catch (const SinkError&) { threw = true; }
+        require(threw, "Callback exception did not propagate");
+    };
+    std::vector<ParseResult> results;
+    const auto collect = [&](ParseResult result) { results.push_back(std::move(result)); };
+    const ParseResult next = message("HMSG next");
+    throw_on_frame("HMSG first\nHMSG skipped\n", message("HMSG first"));
+    require(!decoder.in_progress(), "Complete frame still buffered after callback exception");
+    decoder.feed("HMSG next\n", collect);
+
+    const std::string maximum(max_frame_bytes, 'x');
+    decoder.feed(maximum, collect);
+    throw_on_frame("x\n", ParseError::frame_too_long);
+    require(!decoder.in_progress(), "Oversize LF left the decoder in discard mode");
+    decoder.feed("HMSG next\n", collect);
+
+    throw_on_frame(maximum + 'x', ParseError::frame_too_long);
+    require(decoder.discarding(), "Unterminated oversize frame lost its discard state");
+    decoder.feed("tail\nHMSG next\n", collect);
+    require(!decoder.finish() && results == std::vector<ParseResult>(3, next), "Callback exception changed subsequent frames");
+}
+
 void randomized_chunks() {
     // Deterministic malformed-byte corpus; chunking must not affect recovery/results.
     std::mt19937 generator(24013);
@@ -181,16 +213,8 @@ void randomized_chunks() {
     }
     const auto whole = decode(wire, 0);
     StreamDecoder decoder;
-    std::vector<int> chunked;
-    const StreamDecoder::Sink collect = [&](ParseResult result) {
-        if (const auto* parsed = std::get_if<Message>(&result)) {
-            chunked.push_back(static_cast<int>(parsed->kind));
-        } else if (std::holds_alternative<KeepAlive>(result)) {
-            chunked.push_back(-1);
-        } else {
-            chunked.push_back(-2 - static_cast<int>(std::get<ParseError>(result)));
-        }
-    };
+    std::vector<ParseResult> chunked;
+    const StreamDecoder::Sink collect = [&](ParseResult result) { chunked.push_back(std::move(result)); };
     for (std::size_t offset = 0; offset < wire.size();) {
         const auto length = std::min<std::size_t>(1 + generator() % 97, wire.size() - offset);
         decoder.feed(std::string_view(wire).substr(offset, length), collect);
@@ -206,6 +230,7 @@ int main() {
         escaping_and_unicode();
         malformed_and_limits();
         stream_boundaries();
+        callback_exception_preserves_boundary();
         randomized_chunks();
         std::cout << "PASS: ADC headers, commands, escapes, UTF-8/NFC, limits, streams and recovery\n";
         return 0;
