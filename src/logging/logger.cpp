@@ -228,6 +228,7 @@ std::string_view event_name(ConnectionEvent event) noexcept {
     case ConnectionEvent::tls_closed: return "tls_closed";
     case ConnectionEvent::tls_read_error: return "tls_read_error";
     case ConnectionEvent::tcp_read_error: return "tcp_read_error";
+    case ConnectionEvent::adc_parser_allocation: return "adc_parser_allocation";
     case ConnectionEvent::socket_error: return "socket_error";
     case ConnectionEvent::idle_timeout: return "idle_timeout";
     case ConnectionEvent::handshake_timeout: return "handshake_timeout";

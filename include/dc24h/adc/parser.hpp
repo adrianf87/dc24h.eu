@@ -27,6 +27,7 @@ enum class Command { unknown, sta, sup, sid, inf, msg, sch, res, ctm, rcm, gpa, 
 struct FeatureSelector {
     bool required;
     std::string name;
+    friend bool operator==(const FeatureSelector&, const FeatureSelector&) = default;
 };
 
 struct NamedParameterView {
@@ -50,9 +51,12 @@ struct Message {
     // Known BASE commands: leading positional count; remaining tokens are named.
     // SUP is variadic/all positional. Unknown commands keep an opaque layout.
     std::optional<std::size_t> positional_count{};
+    friend bool operator==(const Message&, const Message&) = default;
 };
 
-struct KeepAlive {};
+struct KeepAlive {
+    friend bool operator==(KeepAlive, KeepAlive) = default;
+};
 enum class ParseError {
     frame_too_long, too_many_parameters, invalid_utf8, non_normalized_text,
     control_character, invalid_header, invalid_separator, invalid_escape,
@@ -71,13 +75,18 @@ using ParseResult = std::variant<KeepAlive, Message, ParseError>;
 class StreamDecoder final {
 public:
     using Sink = std::function<void(ParseResult)>;
-    // Synchronous ordered delivery. Sink must not reenter this decoder; exceptions
-    // propagate to the caller. Oversize input emits one error, discards until LF.
+    // Synchronous ordered delivery. Sink must not reenter the decoder. If it
+    // throws, the reported frame boundary is committed and delivery stops for
+    // this chunk. An unterminated oversize frame remains in discard mode.
     void feed(std::string_view bytes, const Sink& sink);
+    // Feed one span up to, but excluding, its LF. A true terminated flag
+    // consumes that LF. Oversize frames produce one error and discard through LF.
+    [[nodiscard]] std::optional<ParseResult> feed_part(std::string_view body, bool terminated);
     // Call on EOF: reports a partial frame once, resets and permits reuse.
     [[nodiscard]] std::optional<ParseError> finish() noexcept;
     // Includes oversized frames being discarded through their next LF.
     [[nodiscard]] bool in_progress() const noexcept { return discarding_ || !buffer_.empty(); }
+    [[nodiscard]] bool discarding() const noexcept { return discarding_; }
     [[nodiscard]] std::size_t buffered_bytes() const noexcept { return buffer_.size(); }
 private:
     std::string buffer_;

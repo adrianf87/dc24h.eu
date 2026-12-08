@@ -171,10 +171,11 @@ Etap dodaje lokalne limity zasobów do TCP/ADCS i parsera składni ADC. Nadal ni
 | Błędne ramki w czasie życia połączenia | 512 | 1..65535 |
 | Bezwzględny termin negocjacji TLS | 10 sekund | 1..3600 |
 | Bezwzględny termin niedokończonej ramki ADC | 10 sekund | 1..3600 |
+| Termin odrzucania za długiej ramki | 5 sekund | 1..3600 |
 
-Nadal obowiązują globalny limit klientów (1024), bezczynność (120 sekund), 16384 bajty treści ramki i 128 parametrów. Są to zasady dc24h, nie limity [ADC 1.0.4](https://dc-protocols.github.io/ADC.html). Pojedyncze błędne ramki są ignorowane z możliwością resynchronizacji; kolejne mogą wyczerpać limit błędów i zamknąć klienta.
+Nadal obowiązują globalny limit klientów (1024), bezczynność (aktualnie domyślnie 600 sekund), 16384 bajty treści ramki i 128 parametrów. Są to zasady dc24h, nie limity [ADC 1.0.4](https://dc-protocols.github.io/ADC.html). Pojedyncze błędne ramki są ignorowane z możliwością resynchronizacji; kolejne mogą wyczerpać limit błędów i zamknąć klienta.
 
-Sześć opcji jest dostępnych w `[security]` i CLI; zobacz [CONFIGURATION.md](CONFIGURATION.md). Zero nie wyłącza ochrony. `--check-config` sprawdza zakresy bez portów/logu. Konstruktor Network sprawdza też ustawienia przekazane przez kod C++.
+Limity można ustawić w `[security]` lub w CLI. Zobacz [konfigurację](CONFIGURATION.md). Zero nie wyłącza ochrony. `--check-config` sprawdza zakresy bez portów/logu. Konstruktor Network sprawdza też ustawienia przekazane przez kod C++.
 
 ## Przyjmowanie i pamięć
 
@@ -186,11 +187,11 @@ Okna zaczynają się od pierwszego przyjęcia/wyniku i odnawiają na żądanie. 
 
 ## Ramki i terminy
 
-Każdy wynik dekodera zużywa budżet: poprawne komendy, nieznane rozszerzenia, keepalive i błędy. Zbyt długa ramka generuje jeden błąd, a dane są odrzucane do LF bez wzrostu bufora 16 KiB. Przy max_invalid_frames=N N-ty błąd zamyka połączenie; poprawne ramki nie zerują licznika. Wynik ponad tempo nie trafia do zwykłych liczników ADC. Reaktor podaje dekoderowi najwyżej jeden segment ramki na wywołanie i przestaje przetwarzać resztę odczytu po przekroczeniu limitu. Wynik przekraczający limit mógł już być sparsowany, ale dalsze ramki nie są parsowane. Brak kolejki ramek.
+Reaktor nalicza budżet połączenia przed parsowaniem kompletnej ramki lub zgłoszeniem pierwszego przekroczenia rozmiaru. Poprawne komunikaty, nieznane rozszerzenia, keepalive i błędne ramki zużywają po jednym slocie. Dekoder odrzuca dalsze dane za długiej ramki do LF, liczy ją raz i przechowuje najwyżej 16 KiB. Przy `max_invalid_frames=N` N-ty błąd zamyka połączenie. Po wyczerpaniu limitu ramek lub negocjacji reaktor zamyka połączenie bez parsowania odrzuconej ramki.
 
-TLS ma termin od przyjęcia; dosyłane bajty go nie odnawiają. Efektywny czas ograniczają termin TLS i bezczynność. Niedokończona ramka ma termin od pierwszych zaobserwowanych bajtów, także w stanie odrzucania za długość. Dalsze bajty nie przedłużają go. Ukończenie zeruje timer; następna częściowa ramka z tego samego odczytu dostaje własny start. Kontrola następuje przed/po I/O i przed segmentami, więc spóźnione dane nie odnawiają wygasłego terminu. Osobny timer bezczynności mierzy aktywność aplikacji. Przegląd wygasania działa też przy pętli oczekującej do 250 ms; CPU/dysk/planista mogą dodać opóźnienie.
+Termin negocjacji TLS biegnie od przyjęcia połączenia. Czas składania ADC biegnie od pierwszego zaobserwowanego bajtu. Po wejściu w tryb odrzucania reaktor uruchamia `discard_timeout` i stosuje wcześniejszy z obu terminów. Następna ramka po LF dostaje własny licznik. Indeks terminów oraz kontrole przed odczytem i parsowaniem egzekwują oba limity niezależnie od aktywności.
 
-Fragmentacja między odczytami i rekordami TLS jest dozwolona. Pozostają walidacja UTF-8/NFC, nagłówków/escape, odrzucanie NUL/control i limit parametrów. Przy końcowym EOF można doliczyć ucięcie raz, gdy klient już jest usuwany, bez kolejnego żywego slotu tempa ramek.
+EOF zgłasza końcową niepełną ramkę raz. Gdy przy HUP są dane gotowe do odczytu, reaktor pobiera je w ograniczonych turach. `std::bad_alloc` z parsera zamyka dane połączenie i rejestruje `adc_parser_allocation` przy włączonym logowaniu połączeń. Warstwa ADCS nadal obsługuje alerty zamknięcia TLS i błędy I/O.
 
 ## Obserwowalność i prywatność
 
