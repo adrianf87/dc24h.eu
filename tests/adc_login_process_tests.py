@@ -16,7 +16,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'scripts'))
 from stage4_perf_probe import process_cpu_seconds, rss_kib
 
 HUB_WELCOME = b'IMSG Welcome\\s<user-login>\\sto\\s<hub-name>'
-HUB_SOFTWARE = b'IMSG Software:\\sdc24h.eu\\s0.9.20-rc.2+build.47'
+HUB_SOFTWARE = b'IMSG Software:\\sdc24h.eu\\s0.9.20-rc.2+build.48'
 
 
 def hub_welcome(nick, hub_name):

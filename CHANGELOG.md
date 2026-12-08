@@ -1,5 +1,12 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 48
+
+- Harden TCP listener recovery after resource exhaustion and report acceptance readiness separately from API liveness.
+- Handle TCP FIN and bounded terminal output, preserve TLS I/O dependencies, and replace steady-state connection scans with bounded scheduling and indexed deadlines.
+- Roll back uncommitted admission state on allocation failure and cover repeated listener rearm failures, shared IPv4/IPv6 capacity, and ADC/ADCS read-batch boundaries.
+- Synchronize release metadata and the offline upgrade manifest; native migration 13 and WebAdmin migration 11 remain unchanged. Production activation remains a separate Owner decision.
+
 ## dc24h.eu RC.2 Build 47
 
 - Handle SIGINT and SIGTERM during startup and restart. Report Core readiness after all ADC and ADCS listeners start.
