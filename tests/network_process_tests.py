@@ -12,6 +12,8 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
+from ipv6_loopback_support import local_ip_families
+
 BINARY = os.path.abspath(sys.argv.pop(1))
 READY = re.compile(rb"Network listening on (\[[^\]]+\]|[^ :]+):([0-9]+)")
 
@@ -98,6 +100,12 @@ class NetworkProcessTests(unittest.TestCase):
         except ConnectionResetError:
             pass  # Rejected/closed TCP sockets may reset when input is pending.
 
+    def negotiate(self, peer):
+        peer.sendall(b'HSUP ADBASE ADTIGR\n')
+        with peer.makefile('rb') as reply:
+            self.assertEqual(reply.readline(64), b'ISUP ADBASE ADTIGR\n')
+            self.assertRegex(reply.readline(64), rb'^ISID [A-Z2-7]{4}\n$')
+
     def test_many_simultaneous_connections_and_data(self):
         hub = self.hub()
         peers = [hub.connect() for _ in range(48)]
@@ -140,6 +148,36 @@ class NetworkProcessTests(unittest.TestCase):
         peer = hub.connect()
         hub.stop()
         self.assert_closed(peer)
+
+    def test_dual_stack_listeners_share_a_port_and_connection_limit(self):
+        if True not in local_ip_families():
+            self.skipTest('IPv6 loopback unavailable')
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as available:
+            available.bind(('127.0.0.1', 0))
+            port = available.getsockname()[1]
+        hub = Hub(self, '--listen', f'127.0.0.1:{port}', '--listen', f'[::1]:{port}',
+                  '--max-connections', '2', listeners=2)
+        peers = [hub.connect(0), hub.connect(1)]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(self.negotiate, peers))
+        self.assert_closed(hub.connect(0))
+        self.assert_closed(hub.connect(1))
+        hub.stop()
+        self.assertIn(b'accepted=2 rejected=2', hub.log)
+
+    def test_connection_burst_allows_progress_on_both_listeners(self):
+        hub = self.hub('--listen', '127.0.0.1:0', listeners=2)
+        existing = hub.connect(0)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            def short_session(_):
+                with socket.create_connection(hub.endpoints[0], timeout=3) as client:
+                    self.negotiate(client)
+
+            burst = pool.map(short_session, range(48))
+            self.negotiate(existing)
+            self.negotiate(hub.connect(1))
+            list(burst)
+        hub.stop()
 
     def test_connection_limit_and_slot_reuse(self):
         hub = self.hub("--max-connections", "1")
@@ -273,9 +311,13 @@ class NetworkProcessTests(unittest.TestCase):
         self.assertIsNone(hub.process.poll())
         for peer in hub.sockets:
             peer.close()
-        # The one-second accept cooldown recovers, and a new idle client is accepted/expired.
+        # A protocol reply proves admission after cooldown. The idle clock
+        # starts after this traffic, so an immediate refusal cannot pass.
         peer = hub.connect()
-        self.assert_closed(peer, timeout=5)
+        self.negotiate(peer)
+        start = time.monotonic()
+        self.assertIn(b'ISTA 230 ', drain_until_eof(peer))
+        self.assertGreaterEqual(time.monotonic() - start, 0.8)
         hub.stop()
 
     def test_bind_failure_rolls_back(self):

@@ -138,6 +138,26 @@ class LoginProcessTests(unittest.TestCase):
     def peer(self, hub, cert, encrypted=False):
         return Peer(self, connect_tls(self, hub, cert) if encrypted else hub.connect())
 
+    def test_adc_and_adcs_deliver_complete_frames_before_tcp_fin(self):
+        for encrypted in (False, True):
+            with self.subTest(encrypted=encrypted):
+                hub, cert = self.hub()
+                receiver = self.peer(hub, cert)
+                receiver.login(b'FinReceiver', 41)
+                sender = self.peer(hub, cert, encrypted)
+                sender.login(b'FinSender', 42)
+                self.assertTrue(receiver.line().startswith(b'BINF ' + sender.sid + b' '))
+                extension = b'BXYZ ' + sender.sid + b' ' + b'x' * 2048 + b'\n'
+                last = b'DMSG ' + sender.sid + b' ' + receiver.sid + b' BeforeFin'
+                # More than one transport read turn. An ordinary message at
+                # the end proves the application processed the final frame.
+                sender.peer.sendall(extension * 40 + last + b'\n')
+                sender.peer.shutdown(socket.SHUT_WR)
+                self.assertEqual(receiver.line(), last)
+                self.assertEqual(receiver.line(), b'IQUI ' + sender.sid)
+                hub.stop()
+                self.assertIn(b'unknown_commands=40', hub.log)
+
     def test_adcs_idle_deadline_tracks_inbound_keepalive_chat_and_search(self):
         hub, cert = self.hub(idle_timeout=2)
         quiet = Peer(self, connect_tls(self, hub, cert, ssl.TLSVersion.TLSv1_2, suppress_ragged_eofs=False))

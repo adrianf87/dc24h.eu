@@ -417,10 +417,11 @@ int main(int argc, char* argv[]) try {
                         stats.sessions_created, stats.sessions_completed,
                         stats.login_samples, stats.login_last_ms, stats.login_max_ms,
                         stats.reactor_samples, stats.reactor_last_ms, stats.reactor_max_ms,
-                        network.listeners_ready(),stats.ban_refresh,profile->name,hub_profile->editable(),
+                        stats.accepting,stats.ban_refresh,profile->name,hub_profile->editable(),
                         profile->description,profile->topic,hub_profile->profile_editable(),
                         profile->bot_nickname,profile->bot_description,profile->share_limits,profile->user_capacity,
-                        profile->send_user_info()};
+                        profile->send_user_info(), stats.listeners_started, stats.accept_cooldown,
+                        stats.connection_capacity_available, stats.accept_pauses};
                 }, [&] { api_failed.store(true); stop_hub(); },
                 database_enabled && stage4_private_auth
                     ? dc24h::api::public_account_access_handler(database_options)
@@ -553,10 +554,10 @@ int main(int argc, char* argv[]) try {
                     using namespace dc24h;
                     using admin::HubCommand;
                     if (starting) {
-                        while (!network.listeners_ready() && !stop.stop_requested()) {
+                        while (!network.listeners_started() && !stop.stop_requested()) {
                             std::this_thread::sleep_for(std::chrono::milliseconds(25));
                         }
-                        if (!stop.stop_requested() && network.listeners_ready()) {
+                        if (!stop.stop_requested() && network.listeners_started()) {
                             startup_reached = true;
                             finish_restart(*starting, true, &logger);
                         }

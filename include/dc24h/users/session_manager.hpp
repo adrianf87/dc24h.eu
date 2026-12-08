@@ -8,6 +8,7 @@
 
 #include <array>
 #include <chrono>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -46,13 +47,18 @@ class SessionManager final {
 public:
     static constexpr std::size_t max_capacity = Limits::max_capacity;
     static constexpr std::size_t max_page_size = 256;
+    using ClosingObserver = std::function<void(SessionId)>;
     explicit SessionManager(std::size_t capacity);
-    explicit SessionManager(Limits limits);
+    // The owner-thread observer only schedules transport work and cannot throw.
+    explicit SessionManager(Limits limits, ClosingObserver closing = {});
     SessionManager(const SessionManager&) = delete;
     SessionManager& operator=(const SessionManager&) = delete;
     SessionManager(SessionManager&&) = delete;
     SessionManager& operator=(SessionManager&&) = delete;
-    [[nodiscard]] Registration add(SessionId id, Transport transport, TimePoint accepted);
+    // Prepare associated state before publishing the model or incrementing counters.
+    // The callback may throw and must not re-enter this registry.
+    [[nodiscard]] Registration add(SessionId id, Transport transport, TimePoint accepted,
+        const std::function<void(const Session&)>& prepare = {});
     [[nodiscard]] const Session* find(SessionId id) const noexcept;
     // Exact, case-sensitive public keys; includes identified/ready/closing and
     // finalized entries until remove. Check ready() before application routing.
@@ -99,6 +105,7 @@ public:
     // controls, is omitted and marks the directory truncated. No CID, address,
     // account id or profile is copied.
     void export_presence(PresenceDirectory& out) const noexcept;
+    [[nodiscard]] std::uint64_t presence_revision() const noexcept { return presence_revision_; }
     [[nodiscard]] SessionCounts counts() const noexcept { return statistics_.sessions; }
     // Constant-time owning snapshot, on the owner thread only. Failed/repeated
     // operations do not count as new transitions. Totals saturate at UINT64_MAX.
@@ -122,6 +129,7 @@ private:
         auto* model = mutable_find(id);
         if (!model) { return RegistryError::missing; }
         const auto before = model->phase();
+        const bool immediate = model->immediate();
         if (const auto error = operation(*model)) { return *error; }
         std::optional<std::uint64_t> login_ms;
         if (before != model->phase() && model->phase() == Phase::ready) {
@@ -133,10 +141,15 @@ private:
             }
         }
         record_transition(before, model->phase(), login_ms);
+        if (closing_ && model->closing() && (before != model->phase() || immediate != model->immediate())) {
+            closing_(id);
+        }
         return {};
     }
     Statistics statistics_{};
     Limits limits_;
+    ClosingObserver closing_;
+    std::uint64_t presence_revision_{};
     std::array<std::size_t, accounts::role_catalog.size()> users_by_rank_{};
     std::uint64_t greatest_id_{};
     std::map<std::uint64_t, std::unique_ptr<Session>> sessions_;

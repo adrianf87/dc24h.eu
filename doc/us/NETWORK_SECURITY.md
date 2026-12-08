@@ -15,13 +15,13 @@ Application idle, handshake, partial-frame, login, output and close timeouts alr
 The call sets:
 
 - `SO_RCVBUF` and `SO_SNDBUF` to `socket_buffer_bytes` (65536). Linux reports a value from the request up to twice the request, because it accounts for bookkeeping overhead. The unit test accepts that closed range.
-- `TCP_USER_TIMEOUT` to a fixed `120000` milliseconds. The kernel deadline applies regardless of the configured application idle timeout.
+- `TCP_USER_TIMEOUT` to a fixed `120000` milliseconds. The kernel deadline is independent of the application idle timeout, which currently defaults to 600 seconds.
 
 `TCP_USER_TIMEOUT` bounds stalled TCP delivery. The application idle timer tracks reads before login and both reads and writes after login. With idle Off, a ready peer can occupy a connection and session slot indefinitely while there is no outstanding traffic toward that peer. [Idle timeout configuration](CONFIGURATION.md)
 
-A bad descriptor, a timeout outside 1–86400000 ms, or a failed `setsockopt` returns false. An earlier option in the same call may already have been applied. The caller then releases the peer admission, counts one ordinary rejection, emits the rate-limited warning `TCP socket protection failed; peer rejected`, and closes the socket. The warning shares the existing five-second budget. The reactor continues. The session id is released with the accept-loop handle. No new close cause is added.
+A bad descriptor, a timeout outside 1–86400000 ms, or a failed `setsockopt` returns false. An earlier option in the same call may already have been applied. The caller then releases the peer admission, counts one ordinary rejection, emits the rate-limited warning `TCP socket protection failed; peer rejected`, and closes the socket. The warning shares the existing five-second budget. The reactor continues and consumes the rejected connection's transport token.
 
-The application read buffer is the existing 8192 bytes, now named `read_buffer_bytes`. Each accept batch still handles at most 64 clients. Each client read turn is still at most 8 × 8192 bytes. `TCP_NODELAY` is not set. The private Unix API socket is not a TCP socket and is unchanged.
+The application read buffer `read_buffer_bytes` is 8192 bytes. The current accept and read batches are described in [Network](NETWORK.md). The private API uses a Unix socket.
 
 ## Unchanged
 

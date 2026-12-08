@@ -190,7 +190,16 @@ void lifecycle() {
     for (const auto n : {0U, 31U}) { auto bad = options; bad.request_timeout = n; rejects([&] { validate(bad); }); }
     { auto bad = options; bad.socket_path = "relative.sock"; rejects([&] { validate(bad); }); }
     dc24h::logging::Logger logger;
-    const auto status = [] { return Snapshot{}; };
+    std::atomic<int> readiness{};
+    const auto status = [&] {
+        const auto stage = readiness.load();
+        Snapshot state;
+        state.core_running = state.listeners_started = stage != 0;
+        state.listeners_ready = stage == 1 || stage == 3;
+        state.accept_cooldown = stage == 2;
+        state.accept_pauses = stage >= 2 ? 1 : 0;
+        return state;
+    };
     {
         Server never_started(logger, options, status, [] {});
         require(!std::filesystem::exists(options.socket_path));
@@ -202,23 +211,34 @@ void lifecycle() {
         require(::lstat(options.socket_path.c_str(), &state) == 0 && S_ISSOCK(state.st_mode));
         require((state.st_mode & 0777) == 0600);
         rejects([&] { server.start(); });
-        // A responsive API worker must not pretend an unstarted Core/Network
-        // is ready. The historical /health endpoint remains a liveness probe.
-        const int probe = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-        require(probe >= 0);
         sockaddr_un address{}; address.sun_family = AF_UNIX;
         std::memcpy(address.sun_path, options.socket_path.c_str(), options.socket_path.size() + 1);
-        require(::connect(probe, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
-        const auto request = "GET /api/v1/ready HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer " + std::string(64, 'a') + "\r\n\r\n";
-        require(::send(probe, request.data(), request.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(request.size()));
-        std::string denial;
-        std::array<char, 512> reply_bytes{};
-        for (ssize_t received; (received = ::recv(probe, reply_bytes.data(), reply_bytes.size(), 0)) > 0;) {
-            denial.append(reply_bytes.data(), static_cast<std::size_t>(received));
-        }
-        ::close(probe);
-        require(denial.find("503 Service Unavailable") != std::string::npos &&
-                denial.find("{\"error\":\"not_ready\"}") != std::string::npos);
+        const auto request = [&](std::string_view path) {
+            const int probe = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+            require(probe >= 0);
+            struct Close { int fd; ~Close() { ::close(fd); } } close{probe};
+            require(::connect(probe, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+            const auto wire = "GET " + std::string(path) + " HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer " +
+                std::string(64, 'a') + "\r\n\r\n";
+            require(::send(probe, wire.data(), wire.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(wire.size()));
+            std::string reply;
+            std::array<char, 512> bytes{};
+            for (ssize_t received; (received = ::recv(probe, bytes.data(), bytes.size(), 0)) > 0;) {
+                reply.append(bytes.data(), static_cast<std::size_t>(received));
+            }
+            return reply;
+        };
+        require(request("/api/v1/ready").find("{\"error\":\"not_ready\"}") != std::string::npos);
+        readiness = 1;
+        require(request("/api/v1/ready").starts_with("HTTP/1.1 200 "));
+        readiness = 2;
+        require(request("/api/v1/ready").starts_with("HTTP/1.1 503 "));
+        require(request("/api/v1/health").starts_with("HTTP/1.1 200 "));
+        const auto cooldown = request("/api/v1/status");
+        require(cooldown.find("\"listeners_started\":true,\"accepting\":false,\"accept_cooldown\":true,") != std::string::npos);
+        require(cooldown.find("\"accept_pauses\":1") != std::string::npos);
+        readiness = 3;
+        require(request("/api/v1/ready").starts_with("HTTP/1.1 200 "));
         Server rival(logger, options, status, [] {});
         rejects([&] { rival.start(); });
         require(std::filesystem::exists(options.socket_path));

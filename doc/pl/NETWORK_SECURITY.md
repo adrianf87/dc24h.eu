@@ -15,13 +15,13 @@ Timeouty aplikacji — bezczynność, uzgadnianie, niepełna ramka, logowanie, w
 Wywołanie ustawia:
 
 - `SO_RCVBUF` i `SO_SNDBUF` na `socket_buffer_bytes` (65536). Linux zgłasza wartość od żądania do dwukrotności żądania, bo dolicza narzut księgowania. Test jednostkowy przyjmuje ten domknięty zakres.
-- `TCP_USER_TIMEOUT` na stałe `120000` milisekund. Termin jądra działa niezależnie od skonfigurowanego limitu bezczynności.
+- `TCP_USER_TIMEOUT` na stałe `120000` milisekund. Domyślny timeout bezczynności aplikacji ma niezależną wartość 600 sekund.
 
 `TCP_USER_TIMEOUT` ogranicza czas oczekiwania przy zatrzymanej transmisji TCP. Licznik bezczynności uwzględnia odczyty przed zalogowaniem oraz odczyty i zapisy po zalogowaniu. Po wyłączeniu limitu zalogowany klient może bezterminowo zajmować miejsce połączenia i sesji przy braku danych oczekujących na wysłanie lub potwierdzenie. [Ustawienia limitu bezczynności](CONFIGURATION.md)
 
-Zły deskryptor, timeout poza 1–86400000 ms albo nieudane `setsockopt` zwraca fałsz. Wcześniejsza opcja w tym samym wywołaniu może już być ustawiona. Wywołujący wtedy zwalnia przyjęcie klienta, liczy jedno zwykłe odrzucenie, zapisuje ograniczone ostrzeżenie `TCP socket protection failed; peer rejected` i zamyka gniazdo. Ostrzeżenie korzysta z istniejącego budżetu pięciu sekund. Reaktor pracuje dalej. Identyfikator sesji zwalnia uchwyt pętli accept. Nie dodano nowej przyczyny zamknięcia.
+Zły deskryptor, timeout poza 1–86400000 ms albo nieudane `setsockopt` zwraca fałsz. Wcześniejsza opcja w tym samym wywołaniu może już być ustawiona. Wywołujący wtedy zwalnia przyjęcie klienta, liczy jedno zwykłe odrzucenie, zapisuje ograniczone ostrzeżenie `TCP socket protection failed; peer rejected` i zamyka gniazdo. Ostrzeżenie korzysta z istniejącego budżetu pięciu sekund. Reaktor pracuje dalej i zużywa token transportowy odrzuconego połączenia.
 
-Bufor odczytu aplikacji to dotychczasowe 8192 bajty, teraz nazwane `read_buffer_bytes`. Każda partia accept nadal obsługuje co najwyżej 64 klientów. Każda tura odczytu klienta to nadal co najwyżej 8 × 8192 bajty. `TCP_NODELAY` nie jest ustawiane. Prywatne gniazdo Unix API nie jest gniazdem TCP i pozostaje bez zmian.
+Bufor odczytu aplikacji `read_buffer_bytes` ma 8192 bajty. Aktualne limity partii opisuje [Sieć](NETWORK.md). Prywatne API korzysta z gniazda Unix.
 
 ## Bez zmian
 

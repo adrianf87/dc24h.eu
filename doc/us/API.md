@@ -198,7 +198,7 @@ All routes require authentication. JSON keys/protocol errors remain EN/US regard
 | Method / path | Result |
 | --- | --- |
 | `GET /api/v1/health` | 200 `{"status":"ok"}`: the API worker can process this request; not a database or full ADC readiness probe |
-| `GET /api/v1/ready` | 200 `{"status":"ready"}` only when Core is running and every configured ADC/ADCS listener is bound; otherwise 503 `{"error":"not_ready"}`. This is **transport readiness**, not a live SQL health, authenticated-user, or capacity guarantee. |
+| `GET /api/v1/ready` | 200 `{"status":"ready"}` only when Core is running and all configured ADC/ADCS listeners are registered in epoll; otherwise 503 `{"error":"not_ready"}`. This is **transport readiness**, not a live SQL health, authenticated-user, or capacity guarantee. |
 | `GET /api/v1/status` | 200: bounded snapshot below |
 | `GET /api/v1/hub/name` | 200 with the public hub name and an `editable` flag |
 | `POST /api/v1/hub/name` | 200 with the saved name when `[hub] profile_file` or `name_file` is configured |
@@ -213,13 +213,15 @@ All routes require authentication. JSON keys/protocol errors remain EN/US regard
 | `POST /api/v1/hublist/entry` | 200 with hublist settings after editing one numbered entry |
 | `POST /api/v1/hublist/limit` | 200 with hublist settings after changing the number of positions |
 
-During hub shutdown or restart, `/api/v1/ready` returns 503. The hub API returns 503 with `{"error":"shutting_down"}` for new authenticated write requests until its socket closes.
+During accept cooldown, shutdown or restart, `/api/v1/ready` returns 503. The hub API returns 503 with `{"error":"shutting_down"}` for new authenticated write requests until its socket closes.
+
+`network.listeners_started` records completed listener startup and stays true while sockets are bound during cooldown. `network.accepting` requires all listeners to be watched. `network.accept_cooldown` indicates a scheduled retry, and `network.accept_pauses` counts entries into cooldown. `network.connection_capacity_available` reports space under the global connection and session ceilings. These fields are sampled independently of connection activity.
 
 ```json
 {
   "api_version": "v1",
   "server": {"product_id": "dc24h", "name": "dc24h.eu", "version": "0.9.20-rc.1+build.29", "hub_name": "Polska", "hub_name_editable": true, "hub_description": "Direct Connect", "hub_topic": "Discussion", "hub_profile_editable": true, "core_running": true, "uptime_seconds": 3},
-  "network": {"active_connections": 0, "accepted_connections": 1, "adc_frames": 1, "adcs_handshakes": 0, "security_rejected": 0, "security_closed": 0, "rejected_connections": 0, "closed_connections": 1, "received_bytes": 20, "sent_bytes": 32, "peak_connections": 1},
+  "network": {"active_connections": 0, "accepted_connections": 1, "adc_frames": 1, "adcs_handshakes": 0, "security_rejected": 0, "security_closed": 0, "rejected_connections": 0, "closed_connections": 1, "received_bytes": 20, "sent_bytes": 32, "peak_connections": 1, "listeners_started": true, "accepting": true, "accept_cooldown": false, "connection_capacity_available": true, "accept_pauses": 0},
   "users": {"online": 0, "peak_online": 0, "successful_logins": 0},
   "database": {"enabled": false}
 }

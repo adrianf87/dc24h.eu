@@ -470,11 +470,12 @@ std::string_view status_description(std::string_view code) noexcept {
 }
 } // namespace
 
-LoginHub::LoginHub(LoginLimits limits, logging::Logger* logger)
+LoginHub::LoginHub(LoginLimits limits, logging::Logger* logger, TransportObserver transport_changed)
     : limits_(limits), logger_(logger), authentication_limiter_(limits.authentication_limits),
     pool_(std::make_shared<SidPool>(limits.command_bot ? CommandBot::sid_value - 1 : max_sid_value)),
     bot_(limits.command_bot ? std::make_unique<CommandBot>(limits.hub_profile) : nullptr),
-    sessions_(limits.users.bounded_by(limits.connections)), kick_core_(sessions_,limits.roles), mute_core_(sessions_,limits.roles), search_(sessions_,limits.search.tokens), search_router_(search_), result_router_(search_), transfers_(sessions_,limits.transfers,this), connection_router_(transfers_), status_router_(sessions_), chat_(sessions_), message_router_(chat_,limits.chat), hub_messages_(sessions_),
+    transport_changed_(std::move(transport_changed)),
+    sessions_(limits.users.bounded_by(limits.connections), transport_changed_), kick_core_(sessions_,limits.roles), mute_core_(sessions_,limits.roles), search_(sessions_,limits.search.tokens), search_router_(search_), result_router_(search_), transfers_(sessions_,limits.transfers,this), connection_router_(transfers_), status_router_(sessions_), chat_(sessions_), message_router_(chat_,limits.chat), hub_messages_(sessions_),
     welcome_message_(default_welcome(limits.welcome_text) ? SharedHubMessageFrame{} : welcome_packet(limits.welcome_text)), motd_message_(welcome_packet(limits.motd_text)),
     topic_message_(topic_packet(limits.hub_profile)), user_login_(sessions_), user_list_(sessions_), inf_updates_(sessions_), user_disconnect_(sessions_) {
     security::validate(limits.roles);
@@ -493,21 +494,15 @@ LoginHub::~LoginHub() = default;
 void LoginHub::connect(Id id, std::string_view address, users::Transport transport, users::TimePoint accepted) {
     const auto key = users::SessionId::from_value(id);
     if (!key) { throw std::logic_error("Zero login connection ID"); }
-    const auto registered = sessions_.add(*key,transport,accepted);
-    const auto model = std::get_if<const users::Session*>(&registered);
-    if (!model) { throw std::logic_error("Duplicate, reused or excess login connection"); }
-    try {
-        auto peer = std::make_unique<Peer>(pool_, address, **model, limits_.anti_flood, limits_.search, limits_.transfers,
+    const auto registered = sessions_.add(*key, transport, accepted, [&](const users::Session& model) {
+        auto peer = std::make_unique<Peer>(pool_, address, model, limits_.anti_flood, limits_.search, limits_.transfers,
             limits_.hublist && limits_.hublist->pings());
-        if (transport == users::Transport::adc) { check_model(sessions_.start_negotiation(peer->lifecycle.id(),accepted)); }
-        peers_.emplace(id,std::move(peer));
-    } catch (...) {
-        // Failed protocol allocation leaves no orphan registry entry. The ID
-        // remains consumed, so no stale reference can identify a later peer.
-        check_model(sessions_.finish_close((*model)->id(),users::CloseCause::internal_error,accepted));
-        (void)sessions_.remove(*key);
-        throw;
+        if (!peers_.try_emplace(model.id().value(), std::move(peer)).second) { throw std::logic_error("Duplicate protocol peer"); }
+    });
+    if (!std::holds_alternative<const users::Session*>(registered)) {
+        throw std::logic_error("Duplicate, reused or excess login connection");
     }
+    if (transport == users::Transport::adc) { check_model(sessions_.start_negotiation(*key, accepted)); }
 }
 void LoginHub::transport_ready(Id id, users::TimePoint now, std::string_view tls_version) {
     auto& peer = *peers_.at(id);
@@ -619,9 +614,11 @@ bool LoginHub::enqueue_prepared(Peer& peer, const Message& message, std::string 
         return false;
     }
     const auto size = wire.size();
+    const bool notify = peer.output.empty();
     peer.output.push_back({Peer::Frame::Owned{message, std::move(wire)}, completion});
     peer.queued += size;
     queued_ += size;
+    if (notify && transport_changed_) { transport_changed_(peer.lifecycle.id()); }
     return true;
 }
 bool LoginHub::enqueue(Peer& peer, Message message, Completion completion) {
@@ -641,9 +638,11 @@ bool LoginHub::enqueue_shared(Peer& peer, std::shared_ptr<const Packet> frame) {
     }
     // No message copy or serialization per recipient; the front remains pinned
     // through partial TCP/TLS sends while other queues release their references.
+    const bool notify = peer.output.empty();
     peer.output.push_back({std::move(frame),Completion::observe});
     peer.queued+=size;
     queued_+=size;
+    if (notify && transport_changed_) { transport_changed_(peer.lifecycle.id()); }
     return true;
 }
 Message LoginHub::localized_status(StatusCode code, std::string_view text, std::optional<std::string_view> command) const {
