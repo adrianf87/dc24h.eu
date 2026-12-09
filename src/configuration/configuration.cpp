@@ -505,6 +505,10 @@ Settings parse_file_data(const std::string& filename, const std::string& data, b
                 settings.network.security.max_pending_logins = positive_number(value, 65535);
             } else if (section == "security" && key == "max_pending_per_ip") {
                 settings.network.security.max_pending_per_ip = positive_number(value, 65535);
+            } else if (section == "security" && key == "max_tls_handshakes") {
+                settings.network.security.max_tls_handshakes = positive_number(value, 65535);
+            } else if (section == "security" && key == "max_tls_handshakes_per_ip") {
+                settings.network.security.max_tls_handshakes_per_ip = positive_number(value, 65535);
             } else if (section == "security" && key == "max_login_bytes") {
                 settings.network.security.max_login_bytes = positive_number(value, 16777216);
             } else if (section == "security" && key == "max_login_frames") {

@@ -122,6 +122,8 @@ Domyślne wartości obowiązują także bez sekcji security. Każda jest dodatni
 | `max_frames_per_second` | `--frames-per-second` | 1024 | 1..100000 | Wyniki dekodera/klient/stała sekunda |
 | `max_invalid_frames` | `--max-invalid-frames` | 512 | 1..65535 | Błędy/czas życia połączenia |
 | `tls_handshake_timeout` | `--tls-handshake-timeout` | 10 | 1..3600 | Bezwzględny termin TLS, sekundy |
+| `max_tls_handshakes` | Tylko INI | 128 | 1..65535 | Oczekujące negocjacje TLS we wszystkich nasłuchach |
+| `max_tls_handshakes_per_ip` | Tylko INI | 16 | 1..65535 | Oczekujące negocjacje TLS z jednego adresu IP |
 | `partial_frame_timeout` | `--partial-frame-timeout` | 10 | 1..3600 | Termin niedokończonej ramki, sekundy |
 | `discard_timeout` | `--discard-timeout` | 5 | 1..3600 | Czas odrzucania za długiej ramki do LF, sekundy |
 

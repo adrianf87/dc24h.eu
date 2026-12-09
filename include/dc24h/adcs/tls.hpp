@@ -13,12 +13,16 @@ struct ssl_st;
 namespace dc24h::adcs {
 
 enum class IoStatus { complete, want_read, want_write, closed, error };
+enum class IoError { none, protocol, transport, unexpected_eof, internal, count };
 struct IoResult {
     IoStatus status;
     std::size_t bytes{0};
     int ssl_error{};
     unsigned long openssl_error{};
+    IoError kind{};
+    int system_error{};
 };
+[[nodiscard]] std::string_view error_name(IoError error) noexcept;
 
 class Context final {
 public:
@@ -57,7 +61,8 @@ public:
     // interleave another SSL operation before that write completes or fails.
     [[nodiscard]] IoResult send(const char* buffer, std::size_t size) noexcept;
     // Finish closing the write side after application output has drained.
-    // Complete means the alert was sent, without waiting for a peer alert.
+    // Complete means our alert was sent. Closed means both alerts were exchanged.
+    // After Complete, receive() can drain through the peer's close_notify.
     [[nodiscard]] IoResult send_close_notify() noexcept;
 
 private:

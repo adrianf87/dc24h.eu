@@ -159,7 +159,7 @@ class ConfigurationProcessTests(unittest.TestCase):
         hub = Hub(self, '--config', str(ini), '--tls-key', key, ready_pattern=TLS_READY)
         peer = connect_tls(self, hub, cert)
         peer.sendall(b'HSUP ADBASE\n')
-        finish_tls(self, peer)
+        finish_tls(peer)
         hub.stop()
         self.assertNotIn(b'Network listening on', hub.log)
         self.assertIn(b'handshakes=1 incomplete=0', hub.log)

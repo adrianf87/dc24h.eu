@@ -10,7 +10,7 @@ class ClientInterest final {
 public:
     static constexpr std::uint32_t input = EPOLLIN | EPOLLRDHUP;
 
-    void observe(std::uint32_t events) noexcept { peer_fin_ |= (events & EPOLLRDHUP) != 0; }
+    void observe(std::uint32_t events) noexcept { peer_fin_ |= (events & (EPOLLRDHUP | EPOLLHUP)) != 0; }
     void end_input() noexcept { peer_fin_ = true; }
 
     [[nodiscard]] std::uint32_t mask(bool read, bool write) const noexcept {
@@ -19,7 +19,8 @@ public:
     }
 
     [[nodiscard]] static bool ready(std::uint32_t events, bool write) noexcept {
-        return (events & (write ? EPOLLOUT : input)) != 0;
+        // A hangup can make reads complete with buffered data or EOF.
+        return (events & (write ? EPOLLOUT : input | EPOLLHUP)) != 0;
     }
 
 private:

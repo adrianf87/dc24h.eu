@@ -1,5 +1,6 @@
 #include "dc24h/adcs/tls.hpp"
 
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <openssl/ssl.h>
@@ -69,20 +70,22 @@ int main(int argc, char** argv) {
         const int tiny = 1024;
         require(setsockopt(pair[0], SOL_SOCKET, SO_SNDBUF, &tiny, sizeof(tiny)) == 0, "send buffer limit failed");
         const std::string output(512 * 1024, 'x');
+        using dc24h::adcs::IoStatus;
+        const auto first = server.send(output.data(), output.size());
+        require(first.status == IoStatus::want_write, "The first write must fill the nonblocking send buffer");
         std::string received;
-        bool sent = false, blocked = false;
+        bool sent = false;
         char decoded[16384]{};
         for (int i=0; i<10000 && (!sent || received.size()!=output.size()); ++i) {
-            if (!sent) {
+            pollfd ready{pair[0], POLLOUT, 0};
+            if (!sent && poll(&ready, 1, 0) == 1 && (ready.revents & POLLOUT) != 0) {
                 ERR_put_error(ERR_LIB_USER, 0, 1, __FILE__, __LINE__);
                 const auto write = server.send(output.data(), output.size());
-                if (write.status == dc24h::adcs::IoStatus::complete) {
+                if (write.status == IoStatus::complete) {
                     require(write.bytes == output.size(), "TLS write completion length");
                     sent = true;
                 } else {
-                    require(write.status == dc24h::adcs::IoStatus::want_write ||
-                            write.status == dc24h::adcs::IoStatus::want_read, "TLS write retry failed");
-                    blocked = true;
+                    require(write.status == IoStatus::want_write, "TLS write retry failed");
                 }
             }
             const int count = SSL_read(client.get(), decoded, sizeof(decoded));
@@ -92,9 +95,16 @@ int main(int argc, char** argv) {
                 require(error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE, "Client read failed");
             }
         }
-        require(sent && blocked && received == output, "TLS backpressure lost/duplicated bytes");
-        require(server.send(output.data(), 0).status == dc24h::adcs::IoStatus::error, "Empty TLS write accepted");
-        std::cout << "ADCS OpenSSL handshake, receive and write retry/backpressure OK\n";
+        require(sent && received == output, "TLS backpressure lost/duplicated bytes");
+        require(server.send(output.data(), 0).status == IoStatus::error, "Empty TLS write accepted");
+        require(server.send_close_notify().status == IoStatus::complete, "Server did not send close_notify");
+        ERR_clear_error();
+        const int eof = SSL_read(client.get(), decoded, sizeof(decoded));
+        require(eof == 0 && SSL_get_error(client.get(), eof) == SSL_ERROR_ZERO_RETURN,
+                "The client did not receive an authenticated TLS EOF");
+        require(SSL_shutdown(client.get()) == 1, "The client did not reply with close_notify");
+        require(server.receive(buffer, sizeof(buffer)).status == IoStatus::closed, "The server did not receive close_notify");
+        std::cout << "ADCS handshake, receive, write retry and close_notify exchange OK\n";
         return EXIT_SUCCESS;
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

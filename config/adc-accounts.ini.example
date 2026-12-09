@@ -37,6 +37,8 @@ output_timeout = 10
 close_timeout = 2
 max_pending_logins = 256
 max_pending_per_ip = 64
+max_tls_handshakes = 128
+max_tls_handshakes_per_ip = 16
 max_login_bytes = 65536
 max_login_frames = 64
 [logging]

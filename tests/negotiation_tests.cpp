@@ -36,6 +36,31 @@ void pending() {
     require(peers.pending_logins()==0,"Pending slot leaked");
     require(peers.admit("4:C",start),"Released pending capacity unusable");peers.release("4:C");
 }
+void tls_handshakes() {
+    using Admission = PeerLimiter::Admission;
+    Limits limits;
+    limits.max_tls_handshakes = 2;
+    limits.max_tls_handshakes_per_ip = 1;
+    PeerLimiter peers(limits, 3);
+    const Clock::time_point now{};
+    require(peers.admit("4:A", now, true) == Admission::accepted, "First TLS reservation");
+    require(peers.admit("4:A", now, true) == Admission::tls_handshake_limit, "Per-IP TLS limit ignored");
+    require(peers.admit("6:B", now, true) == Admission::accepted, "Second TLS reservation");
+    require(peers.admit("4:C", now, true) == Admission::tls_handshake_limit, "Global TLS limit ignored");
+    require(peers.admit("4:A", now), "TLS reservations consumed the shared capacity");
+    peers.cancel_admission("6:B", true);
+    require(peers.admit("4:C", now, true) == Admission::accepted, "Admission rollback leaked a TLS reservation");
+    peers.release_tls_handshake("4:A");
+    require(peers.pending_logins() == 3, "TLS completion released an ADC login reservation");
+    peers.release("4:A");
+    require(peers.admit("4:A", now, true) == Admission::accepted, "Completed TLS kept its handshake reservation");
+
+    limits.max_pending_logins = 2;
+    PeerLimiter reserved(limits, 3);
+    require(reserved.admit("4:A", now, true) == Admission::accepted, "First TLS handshake in small hub");
+    require(reserved.admit("6:B", now, true) == Admission::tls_handshake_limit, "TLS used reserved pending capacity");
+    require(reserved.admit("6:B", now), "Reserved pending capacity denied a plain connection");
+}
 void identity_windows() {
     Limits limits;limits.max_identity_checks_per_second=1;limits.max_identity_checks_per_minute=1;
     PeerLimiter peers(limits);const Clock::time_point start{};
@@ -65,6 +90,6 @@ void identity_windows() {
 }
 }
 int main() {
-    try { budgets();pending();identity_windows();std::cout<<"PASS: negotiation bytes/frames, pending admission and shared identity windows\n"; }
+    try { budgets();pending();tls_handshakes();identity_windows();std::cout<<"PASS: negotiation budgets, TLS reservations and shared identity windows\n"; }
     catch (const std::exception& error) { std::cerr<<"FAIL: "<<error.what()<<'\n';return 1; }
 }

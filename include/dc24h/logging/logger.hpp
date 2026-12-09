@@ -56,8 +56,9 @@ struct ConnectionDetails {
     bool secure{};
     std::string_view peer_ip{}, local_endpoint{}, sid{}, nickname{}, role{}, client{}, client_version{};
     unsigned peer_port{}, adc_status{};
-    bool tls_ready{}, login_ready{}, tls_close_notify_sent{};
+    bool tls_ready{}, login_ready{}, tls_close_notify_sent{}, tls_close_notify_received{};
     std::string_view tls_state{}, tls_version{}, tls_cipher{}, tls_timeout_stage{};
+    std::string_view tls_error_kind{};
     int tls_error{};
     unsigned long tls_reason{};
     std::uint64_t duration_ms{}, received_bytes{}, sent_bytes{}, invalid_frames{};

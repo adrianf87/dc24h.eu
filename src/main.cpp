@@ -249,6 +249,8 @@ int main(int argc, char* argv[]) try {
                     " max_invalid_frames=" + std::to_string(settings.network.security.max_invalid_frames) +
                     " max_pending_logins=" + std::to_string(settings.network.security.max_pending_logins) +
                     " max_pending_per_ip=" + std::to_string(settings.network.security.max_pending_per_ip) +
+                    " max_tls_handshakes=" + std::to_string(settings.network.security.max_tls_handshakes) +
+                    " max_tls_handshakes_per_ip=" + std::to_string(settings.network.security.max_tls_handshakes_per_ip) +
                     " max_login_bytes=" + std::to_string(settings.network.security.max_login_bytes) +
                     " max_login_frames=" + std::to_string(settings.network.security.max_login_frames) +
                     " max_identity_checks_per_minute=" + std::to_string(settings.network.security.max_identity_checks_per_minute) +

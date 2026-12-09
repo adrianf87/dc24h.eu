@@ -1,5 +1,12 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 50
+
+- Retry nonblocking ADCS operations on the readiness requested by OpenSSL, drain readable data on hangup, and exchange TLS closure alerts within the terminal deadline.
+- Reserve shared connection capacity with hub-wide and per-IP TLS handshake limits. Record TLS protocol, transport and unexpected EOF diagnostics in private logs.
+- Load bounded PEM files from their validated descriptors, check certificate validity, and disable TLS 1.3 tickets explicitly.
+- Exercise simultaneous ADCS traffic, IPv6, nonblocking writes and graceful closure. Update the hub and WebAdmin together using the Build 50 upgrade manifest with native migration 13 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 49
 
 - Validate ADC frame structure before Unicode processing and use linear-time NFC validation with an ASCII fast path.

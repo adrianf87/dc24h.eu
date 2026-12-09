@@ -21,6 +21,8 @@ Existing total/per-IP connection and accept limits, per-second frame budgets, in
 
 ## Admission and readiness ownership
 
+Build 50 also caps outstanding TLS handshakes through `max_tls_handshakes` (128) and `max_tls_handshakes_per_ip` (16). When the shared connection and pending-login capacity is greater than one, the corresponding handshake cap leaves at least one slot for other connections. With a one-slot capacity, that slot can negotiate TLS. A completed handshake frees its TLS reservation immediately. The ADC login still owns its pending slot through delivery of the initial INF.
+
 PeerLimiter checks global and per-IP pending capacity before allocating TLS state or registering a client socket. A rejected admission closes the socket without protocol output or a TLS context; it increments the existing rejected/security_rejected counters and does not consume a new pending reservation. Existing per-IP accept accounting still counts successful application admissions only.
 
 Every admitted TCP or TLS connection holds a pending slot, including incomplete TLS, PROTOCOL, IDENTIFY and terminal draining before readiness. Valid CID/PID or internal NORMAL alone does not release it. The slot is completed exactly once after the client's own final initial INF has been fully sent, at the same point as login_ready. Later disconnect of a ready socket releases active capacity without consuming another connection's pending slot. Failed initialization, watch registration, EOF, fatal reports, protocol rejection, timeout, failed welcome and shutdown release a pending slot during actual cleanup.

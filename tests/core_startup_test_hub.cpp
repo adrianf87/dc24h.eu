@@ -20,10 +20,10 @@ void pause_at(std::string_view marker) {
 }
 } // namespace
 
-extern "C" int __real_SSL_CTX_use_certificate_chain_file(SSL_CTX*, const char*);
-extern "C" int __wrap_SSL_CTX_use_certificate_chain_file(SSL_CTX* ctx, const char* path) {
+extern "C" int __real_SSL_CTX_use_certificate(SSL_CTX*, X509*);
+extern "C" int __wrap_SSL_CTX_use_certificate(SSL_CTX* ctx, X509* certificate) {
     if (enabled("tls")) { pause_at("tls\n"); }
-    return __real_SSL_CTX_use_certificate_chain_file(ctx, path);
+    return __real_SSL_CTX_use_certificate(ctx, certificate);
 }
 
 extern "C" int __real_listen(int, int);

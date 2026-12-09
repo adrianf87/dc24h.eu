@@ -38,8 +38,8 @@ else()
 endif()
 
 # The VERSION tuple above is the package number; operators see the RC build identity.
-set(DC24H_VERSION "0.9.20-rc.2+build.49")
-set(DC24H_RELEASE_NAME "RC.2 Build 49")
+set(DC24H_VERSION "0.9.20-rc.2+build.50")
+set(DC24H_RELEASE_NAME "RC.2 Build 50")
 configure_file(cmake/version.hpp.in generated/dc24h/version.hpp @ONLY)
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
@@ -495,7 +495,7 @@ if(BUILD_TESTING)
     add_executable(core_startup_test_hub src/main.cpp tests/core_startup_test_hub.cpp)
     target_link_libraries(core_startup_test_hub PRIVATE ${dc24h_hub_libraries})
     set_target_properties(core_startup_test_hub PROPERTIES CXX_EXTENSIONS OFF)
-    target_link_options(core_startup_test_hub PRIVATE -Wl,--wrap=SSL_CTX_use_certificate_chain_file
+    target_link_options(core_startup_test_hub PRIVATE -Wl,--wrap=SSL_CTX_use_certificate
         -Wl,--wrap=listen -Wl,--wrap=SSL_shutdown -Wl,--wrap=send -Wl,--wrap=unlinkat -Wl,--wrap=close)
     add_test(NAME core.shutdown.process COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/shutdown_process_tests.py" "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:core_startup_test_hub>")

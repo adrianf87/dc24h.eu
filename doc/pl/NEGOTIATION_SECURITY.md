@@ -21,6 +21,8 @@ Nadal działają dotychczasowe limity połączeń/przyjęć, częstości i błę
 
 ## Przyjęcia i własność gotowości
 
+Build 50 ogranicza również liczbę jednoczesnych negocjacji TLS przez `max_tls_handshakes` (128) i `max_tls_handshakes_per_ip` (16). Gdy pojemność wspólnego limitu połączeń i oczekujących logowań przekracza jedno miejsce, odpowiedni limit negocjacji TLS zachowuje co najmniej jedno miejsce dla innych połączeń. Hub z jednym miejscem nadal może negocjować TLS. Ukończenie negocjacji od razu zwalnia rezerwację TLS. Logowanie ADC zajmuje miejsce do wysłania początkowego INF.
+
 PeerLimiter sprawdza globalną i indywidualną pojemność oczekujących sesji przed alokacją TLS i rejestracją gniazda. Odrzucenie zamyka gniazdo bez odpowiedzi protokołu i bez kontekstu TLS, zwiększa istniejące rejected/security_rejected i nie zajmuje nowej rezerwacji. Dotychczasowy limit przyjęć IP nadal liczy udane przyjęcia aplikacyjne.
 
 Każde przyjęte TCP/TLS trzyma miejsce oczekujące, obejmując nieukończony TLS, PROTOCOL, IDENTIFY i końcowe opróżnianie przed gotowością. Poprawny CID/PID lub wewnętrzne NORMAL nie zwalnia miejsca. Zwolnienie następuje dokładnie raz po pełnym wysłaniu własnego końcowego początkowego INF, wraz z login_ready. Rozłączenie gotowej sesji zwalnia aktywne miejsce bez zużycia oczekującego miejsca innego klienta. Nieudana inicjalizacja/rejestracja, EOF, fatalny raport, odrzucenie, timeout, nieudane powitanie i shutdown sprzątają rezerwację przy faktycznym zamknięciu.

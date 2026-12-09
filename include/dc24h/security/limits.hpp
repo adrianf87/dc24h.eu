@@ -32,6 +32,8 @@ struct Limits {
     std::uint32_t max_identity_checks_per_minute{64};
     std::uint32_t max_identity_checks_per_second{128};
     std::chrono::seconds discard_timeout{5};
+    std::size_t max_tls_handshakes{128};
+    std::size_t max_tls_handshakes_per_ip{16};
 };
 
 // Reject zero and unreasonably large values. The caller must also verify
@@ -45,12 +47,19 @@ void validate(const Limits& limits);
 // release exactly once with that connection's negotiating flag on cleanup.
 class PeerLimiter final {
 public:
-    explicit PeerLimiter(Limits limits);
-    [[nodiscard]] bool admit(std::string_view peer, Clock::time_point now);
+    enum class Admission { accepted, quota, tls_handshake_limit };
+
+    explicit PeerLimiter(Limits limits, std::size_t connection_capacity = 65535);
+    [[nodiscard]] bool admit(std::string_view peer, Clock::time_point now) {
+        return admit(peer, now, false) == Admission::accepted;
+    }
+    [[nodiscard]] Admission admit(std::string_view peer, Clock::time_point now, bool tls_handshake);
     // Cancel a reservation before transport/session admission commits, on the
     // owner thread and before any other operation on this peer.
-    void cancel_admission(const std::string& peer) noexcept;
+    void cancel_admission(const std::string& peer, bool tls_handshake = false) noexcept;
     void release(const std::string& peer, bool negotiating = true) noexcept;
+    // Exactly once when TLS completes or an admitted handshake is abandoned.
+    void release_tls_handshake(const std::string& peer) noexcept;
     // Exactly once at completed own-INF delivery, not merely valid identity.
     void complete_login(const std::string& peer) noexcept;
     // Shared per-IP minute and hub second windows. Charge before an initial
@@ -65,15 +74,19 @@ private:
         std::uint32_t attempts{0};
         Clock::time_point window_started{};
         std::size_t pending{0};
+        std::size_t tls_handshakes{0};
         std::uint32_t identity_checks{0};
         Clock::time_point identity_window{};
         bool identity_started{false};
     };
     void prune(Clock::time_point now);
     Limits limits_;
+    std::size_t handshake_limit_;
+    std::size_t handshake_limit_per_ip_;
     std::unordered_map<std::string, Entry> entries_;
     std::optional<Clock::time_point> last_prune_;
     std::size_t pending_{0};
+    std::size_t tls_handshakes_{0};
     std::uint32_t identity_checks_{0};
     std::optional<Clock::time_point> identity_window_;
 };
