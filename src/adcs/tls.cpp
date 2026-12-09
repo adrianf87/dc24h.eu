@@ -2,12 +2,14 @@
 
 #include <openssl/err.h>
 #include <openssl/evp.h>
+#include <openssl/pem.h>
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <climits>
 #include <cstdint>
 #include <memory>
@@ -17,14 +19,26 @@
 namespace dc24h::adcs {
 namespace {
 [[nodiscard]] IoResult classify(SSL* ssl, int result) noexcept {
+    const int system_error = errno;
     const int error = SSL_get_error(ssl, result);
     const auto reason = ERR_peek_last_error();
     switch (error) {
     case SSL_ERROR_WANT_READ: return {IoStatus::want_read, 0, error, reason};
     case SSL_ERROR_WANT_WRITE: return {IoStatus::want_write, 0, error, reason};
     case SSL_ERROR_ZERO_RETURN: return {IoStatus::closed, 0, error, reason};
-    default: return {IoStatus::error, 0, error, reason};
+    case SSL_ERROR_SSL: {
+        const auto kind = ERR_GET_LIB(reason) == ERR_LIB_SSL &&
+            ERR_GET_REASON(reason) == SSL_R_UNEXPECTED_EOF_WHILE_READING ? IoError::unexpected_eof : IoError::protocol;
+        return {IoStatus::error, 0, error, reason, kind};
     }
+    case SSL_ERROR_SYSCALL:
+        return {IoStatus::error, 0, error, reason, IoError::transport, system_error};
+    default: return {IoStatus::error, 0, error, reason, IoError::internal};
+    }
+}
+
+void check_running(std::stop_token shutdown) {
+    if (shutdown.stop_requested()) { throw std::runtime_error("TLS initialization stopped"); }
 }
 
 void require_current(const X509* certificate) {
@@ -121,19 +135,49 @@ void require_trust(SSL_CTX* context, std::string_view hostname) {
 }
 
 void load_pem(const std::string& name, std::stop_token shutdown, const char* error, auto load) {
-    if (shutdown.stop_requested()) { throw std::runtime_error("TLS initialization stopped"); }
-    // Managed certificates may be symlinks. Validate the opened target before
-    // passing it to OpenSSL, which would otherwise block opening a FIFO.
+    check_running(shutdown);
+    // Managed certificates may be symlinks. Read only the opened regular
+    // file, even if renewal replaces the path while loading the context.
     const int fd = ::open(name.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
     if (fd < 0) { throw std::runtime_error(error); }
     struct Close { int fd; ~Close() { ::close(fd); } } close{fd};
     struct stat status{};
-    if (::fstat(fd, &status) != 0 || !S_ISREG(status.st_mode)) { throw std::runtime_error(error); }
-    if (shutdown.stop_requested()) { throw std::runtime_error("TLS initialization stopped"); }
-    const auto path = "/proc/self/fd/" + std::to_string(fd);
-    if (load(path.c_str()) != 1) { throw std::runtime_error(error); }
+    constexpr off_t max_pem_bytes = 1024 * 1024;
+    if (::fstat(fd, &status) != 0 || !S_ISREG(status.st_mode) || status.st_size <= 0 ||
+        status.st_size > max_pem_bytes) {
+        throw std::runtime_error(error);
+    }
+    std::string pem(static_cast<std::size_t>(status.st_size), '\0');
+    struct Wipe {
+        std::string& data;
+        ~Wipe() { OPENSSL_cleanse(data.data(), data.size()); }
+    } wipe{pem};
+    std::size_t offset = 0;
+    while (offset < pem.size()) {
+        check_running(shutdown);
+        const auto count = ::read(fd, pem.data() + offset, pem.size() - offset);
+        if (count < 0 && errno == EINTR) { continue; }
+        if (count <= 0) { throw std::runtime_error(error); }
+        offset += static_cast<std::size_t>(count);
+    }
+    check_running(shutdown);
+    const std::unique_ptr<BIO, decltype(&BIO_free)> bio(
+        BIO_new_mem_buf(pem.data(), static_cast<int>(pem.size())), BIO_free);
+    if (!bio) { throw std::runtime_error(error); }
+    load(bio.get(), error);
+    check_running(shutdown);
 }
 } // namespace
+
+std::string_view error_name(IoError error) noexcept {
+    switch (error) {
+    case IoError::protocol: return "protocol";
+    case IoError::transport: return "transport";
+    case IoError::unexpected_eof: return "unexpected_eof";
+    case IoError::internal: return "internal";
+    default: return {};
+    }
+}
 
 Context::Context(const std::string& certificate_chain, const std::string& private_key,
                  std::string_view trusted_hostname, std::stop_token shutdown) {
@@ -154,7 +198,8 @@ Context::Context(const std::string& certificate_chain, const std::string& privat
         // Never let unattended startup prompt on a terminal for a PEM password.
         SSL_CTX_set_default_passwd_cb(context_, [](char*, int, int, void*) { return 0; });
         SSL_CTX_set_session_cache_mode(context_, SSL_SESS_CACHE_OFF);
-        if (SSL_CTX_set_cipher_list(context_,
+        if (SSL_CTX_set_num_tickets(context_, 0) != 1 ||
+            SSL_CTX_set_cipher_list(context_,
                 "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:"
                 "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:"
                 "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305") != 1 ||
@@ -162,18 +207,39 @@ Context::Context(const std::string& certificate_chain, const std::string& privat
                 "TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256") != 1) {
             throw std::runtime_error("Cannot set TLS cipher policy");
         }
-        load_pem(certificate_chain, shutdown, "Cannot load TLS certificate chain", [this](const char* path) {
-            return SSL_CTX_use_certificate_chain_file(context_, path);
+        const auto no_password = SSL_CTX_get_default_passwd_cb(context_);
+        load_pem(certificate_chain, shutdown, "Cannot load TLS certificate chain", [this, shutdown, no_password](BIO* bio, const char* error) {
+            std::unique_ptr<X509, decltype(&X509_free)> cert(
+                PEM_read_bio_X509_AUX(bio, nullptr, no_password, nullptr), X509_free);
+            if (!cert || SSL_CTX_use_certificate(context_, cert.get()) != 1) { throw std::runtime_error(error); }
+            for (;;) {
+                check_running(shutdown);
+                ERR_clear_error();
+                cert.reset(PEM_read_bio_X509(bio, nullptr, no_password, nullptr));
+                if (!cert) {
+                    // This is the EOF convention of OpenSSL's chain-file loader.
+                    const auto reason = ERR_peek_last_error();
+                    if (ERR_GET_LIB(reason) == ERR_LIB_PEM && ERR_GET_REASON(reason) == PEM_R_NO_START_LINE) {
+                        ERR_clear_error();
+                        break;
+                    }
+                    throw std::runtime_error(error);
+                }
+                require_current(cert.get());
+                if (SSL_CTX_add1_chain_cert(context_, cert.get()) != 1) { throw std::runtime_error(error); }
+            }
         });
-        load_pem(private_key, shutdown, "Cannot load TLS private key", [this](const char* path) {
-            return SSL_CTX_use_PrivateKey_file(context_, path, SSL_FILETYPE_PEM);
+        load_pem(private_key, shutdown, "Cannot load TLS private key", [this, no_password](BIO* bio, const char* error) {
+            const std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(
+                PEM_read_bio_PrivateKey(bio, nullptr, no_password, nullptr), EVP_PKEY_free);
+            if (!key || SSL_CTX_use_PrivateKey(context_, key.get()) != 1) { throw std::runtime_error(error); }
         });
-        if (shutdown.stop_requested()) { throw std::runtime_error("TLS initialization stopped"); }
         if (SSL_CTX_check_private_key(context_) != 1) {
             throw std::runtime_error("TLS certificate and private key do not match");
         }
         require_leaf(SSL_CTX_get0_certificate(context_));
         if (!trusted_hostname.empty()) { require_trust(context_, trusted_hostname); }
+        check_running(shutdown);
     } catch (...) {
         SSL_CTX_free(context_);
         context_ = nullptr;
@@ -199,16 +265,18 @@ Connection::~Connection() { SSL_free(ssl_); }
 
 IoResult Connection::handshake() noexcept {
     ERR_clear_error();
+    errno = 0;
     const int result = SSL_accept(ssl_);
     return result == 1 ? IoResult{IoStatus::complete} : classify(ssl_, result);
 }
 
 IoResult Connection::receive(char* buffer, std::size_t capacity) noexcept {
     if (capacity == 0 || capacity > static_cast<std::size_t>(INT_MAX)) {
-        return {IoStatus::error};
+        return {IoStatus::error, 0, 0, 0, IoError::internal};
     }
     std::size_t bytes = 0;
     ERR_clear_error();
+    errno = 0;
     const int result = SSL_read_ex(ssl_, buffer, capacity, &bytes);
     return result == 1 ? IoResult{IoStatus::complete, bytes} : classify(ssl_, result);
 }
@@ -233,18 +301,23 @@ std::uint64_t Connection::transport_sent() const noexcept {
 bool Connection::pending() const noexcept { return SSL_pending(ssl_) > 0; }
 
 IoResult Connection::send(const char* buffer, std::size_t size) noexcept {
-    if (size == 0 || size > static_cast<std::size_t>(INT_MAX)) { return {IoStatus::error}; }
+    if (size == 0 || size > static_cast<std::size_t>(INT_MAX)) { return {IoStatus::error, 0, 0, 0, IoError::internal}; }
     std::size_t bytes = 0;
     ERR_clear_error();
+    errno = 0;
     const int result = SSL_write_ex(ssl_, buffer, size, &bytes);
     return result == 1 ? IoResult{IoStatus::complete, bytes} : classify(ssl_, result);
 }
 
 IoResult Connection::send_close_notify() noexcept {
     ERR_clear_error();
+    errno = 0;
     const int result = SSL_shutdown(ssl_);
-    // Zero confirms our alert was sent. One also confirms the peer's alert.
-    return result >= 0 ? IoResult{IoStatus::complete} : classify(ssl_, result);
+    if (result == 1) { return {IoStatus::closed}; }
+    const auto io = classify(ssl_, result);
+    // A zero return normally means our alert was sent and the peer's is pending.
+    if (result == 0 && io.status != IoStatus::want_write) { return {IoStatus::complete}; }
+    return io;
 }
 
 } // namespace dc24h::adcs

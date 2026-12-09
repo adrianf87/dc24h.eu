@@ -6,6 +6,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -121,7 +122,14 @@ void policy() {
     const Key curve = generate(EVP_PKEY_EC, NID_X9_62_prime256v1);
     const Key bitcoin = generate(EVP_PKEY_EC, NID_secp256k1);
     const Key edwards = generate(EVP_PKEY_ED25519, 0);
-    accept(issue(workspace, "server", rsa.get(), EVP_sha256(), 0, day, server_usage, "serverAuth"));
+    const auto server = issue(workspace, "server", rsa.get(), EVP_sha256(), 0, day, server_usage, "serverAuth");
+    const auto link = workspace.file("current.pem");
+    std::filesystem::create_symlink(server.certificate, link);
+    accept({link, server.key});
+    const auto oversized = workspace.file("oversized.pem");
+    std::filesystem::copy_file(server.certificate, oversized);
+    std::filesystem::resize_file(oversized, 1024 * 1024 + 1);
+    reject({oversized, server.key}, {"Cannot load TLS certificate chain"});
     accept(issue(workspace, "plain", rsa.get(), EVP_sha256(), 0, day, nullptr, nullptr));
     accept(issue(workspace, "p256", curve.get(), EVP_sha256(), 0, day, "digitalSignature", "serverAuth"));
     accept(issue(workspace, "ed25519", edwards.get(), nullptr, 0, day, "digitalSignature", "serverAuth"));

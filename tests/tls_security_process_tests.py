@@ -272,6 +272,7 @@ class TlsSecurityProcessTests(unittest.TestCase):
                 # The TLS 1.3 client can return before the server counts its handshake.
                 # Wait for the ADC reply before stopping the server.
                 Peer(self, modern).handshake()
+                self.assertFalse(modern.session.has_ticket)
             hub.stop()
             self.assertIn(b'ADCS stopped; handshakes=3 incomplete=', hub.log)
 

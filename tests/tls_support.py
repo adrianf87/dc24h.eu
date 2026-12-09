@@ -49,25 +49,19 @@ def connect_tls(case, hub, cert, version=None, *, suppress_ragged_eofs=True):
     return peer
 
 
-def finish_tls(case, peer):
-    # Drain any ordered reply before sending close_notify. Old transport tests
-    # may deliberately negotiate invalid support and receive a fatal status/EOF.
+def finish_tls(peer):
+    # Drain ordered replies before sending close_notify. If the hub sent its
+    # alert first, unwrap still sends the peer's reply.
     old_timeout = peer.gettimeout()
     peer.settimeout(0.1)
     try:
         while peer.recv(65536):
             pass
-        return
     except socket.timeout:
         pass
     finally:
         peer.settimeout(old_timeout)
-    # This helper also covers forced transport failures. Tests for orderly
-    # server shutdown use suppress_ragged_eofs=False and check TLS EOF directly.
-    try:
-        peer.unwrap()
-    except ssl.SSLEOFError:
-        pass
+    peer.unwrap().close()
 
 
 def assert_fatal_tls_alert_or_eof(case, response):

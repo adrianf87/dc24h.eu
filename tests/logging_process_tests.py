@@ -146,7 +146,7 @@ class LoggingProcessTests(unittest.TestCase):
         hub.stop(signal.SIGINT)
         self.assertEqual(counters(self, hub), (2, 0, 1, 0))
         log = bytes(hub.log)
-        self.assertIn(b"[INFO] Starting dc24h.eu RC.2 Build 49 (0.9.20-rc.2+build.49)", log)
+        self.assertIn(b"[INFO] Starting dc24h.eu RC.2 Build 50 (0.9.20-rc.2+build.50)", log)
         self.assertIn(b"Startup settings: adc_listeners=", log)
         self.assertRegex(log, rb"Connection id=\d+ transport=ADC event=accepted")
         self.assertRegex(log, rb"Connection id=\d+ transport=ADC event=login_rejected")
@@ -231,9 +231,11 @@ class LoggingProcessTests(unittest.TestCase):
             peer = connect_tls(self, hub, cert, ssl.TLSVersion.TLSv1_3, suppress_ragged_eofs=False)
             peer.sendall(b'HPAS PRIVATE_HASH_DO_NOT_LOG\n')
             self.assertTrue(drain_until_eof(peer).startswith(b'ISTA '))
+            with peer.unwrap():
+                pass
             healthy = connect_tls(self, hub, cert)
             healthy.sendall(b'\n')
-            finish_tls(self, healthy)
+            finish_tls(healthy)
             hub.stop()
             for event in (b'tls_handshake_failed', b'handshake_timeout', b'tls_ready', b'login_rejected', b'tls_closed'):
                 self.assertIn(b'event=' + event, hub.log)
@@ -261,6 +263,7 @@ class LoggingProcessTests(unittest.TestCase):
             self.assertEqual(peer_closed['terminal_cause'], 'peer_closed')
             self.assertGreater(failed['transport_received_bytes'], 0)
             self.assertGreater(failed['tls_error'], 0)
+            self.assertEqual(failed['tls_error_kind'], 'protocol')
             self.assertEqual(failed['terminal_cause'], 'tls_handshake_failed')
             self.assertTrue(ready['tls_ready'])
             self.assertGreater(ready['transport_received_bytes'], 0)
@@ -268,6 +271,7 @@ class LoggingProcessTests(unittest.TestCase):
             self.assertGreater(rejected['adc_status'], 0)
             self.assertEqual(rejected['terminal_cause'], 'protocol_rejected')
             self.assertTrue(rejected['tls_close_notify_sent'])
+            self.assertTrue(rejected['tls_close_notify_received'])
             self.assertTrue(any(row['event'] == 'adc_received' and row.get('command') == 'PAS' and
                                 row['transport'] == 'ADCS' for row in rows))
             self.assertTrue(any(row['event'] == 'adc_sent' and row.get('adc_status_code') == f"{rejected['adc_status']:03}" and
@@ -303,6 +307,7 @@ class LoggingProcessTests(unittest.TestCase):
             for row in closed:
                 self.assertTrue(row['login_ready'])
                 self.assertTrue(row['tls_close_notify_sent'])
+                self.assertTrue(row['tls_close_notify_received'])
                 self.assertEqual(row['terminal_cause'], 'tls_closed')
 
     def test_error_level_reports_startup_failure(self):
@@ -384,7 +389,7 @@ class LoggingProcessTests(unittest.TestCase):
             self.assertEqual((stdout, stderr), (b'', b''))
             data = logfile.read_bytes()
             self.assertTrue(data.startswith(b'kept\n'), data)
-            self.assertIn(b'[INFO] Starting dc24h.eu RC.2 Build 49 (0.9.20-rc.2+build.49)', data)
+            self.assertIn(b'[INFO] Starting dc24h.eu RC.2 Build 50 (0.9.20-rc.2+build.50)', data)
             self.assertIn(b'[WARN] Security record=partial_frame_timeout', data)
             self.assertNotIn(b'Connection id=', data)
             self.assertNotIn(b'PRIVATE_PARTIAL_DO_NOT_LOG', data)

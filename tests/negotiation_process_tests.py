@@ -39,16 +39,28 @@ class NegotiationProcessTests(unittest.TestCase):
         hub.wait_for(lambda:hub.log.count(b'event=accepted')==2)
         self.assertEqual(drain_until_eof(self.raw(hub,False,'127.0.0.3')),b'')
         first.shutdown(socket.SHUT_WR);self.assertEqual(drain_until_eof(first),b'')
-        healthy=self.peer(hub,cert,True);healthy.login(b'Ready',1)
+        # With one TLS handshake outstanding, the remaining pending slot
+        # can carry a plain ADC login.
         waiting=self.peer(hub,cert);waiting.handshake()
         self.assertEqual(drain_until_eof(self.raw(hub)),b'')
         waiting.peer.shutdown(socket.SHUT_WR);drain_until_eof(waiting.peer)
         stalled.shutdown(socket.SHUT_WR);drain_until_eof(stalled)
+        healthy=self.peer(hub,cert,True);healthy.login(b'Ready',1)
         other=self.peer(hub,cert,False,'127.0.0.2');other.login(b'Other',2)
         self.assertTrue(healthy.line().startswith(b'BINF '+other.sid))
         healthy.send(b'BINF '+healthy.sid+b' DEAlive');self.assertIn(b'DEAlive',healthy.line())
         hub.stop();self.assertIn(b'rejected=3',hub.log)
         self.assertNotIn(b'127.0.0.2',hub.log);self.assertNotIn(b'127.0.0.3',hub.log)
+    def test_completed_tls_frees_handshake_slot_before_adc_login(self):
+        hub, cert = self.hub(max_tls_handshakes=1, max_tls_handshakes_per_ip=1, max_pending_logins=4)
+        first = self.peer(hub, cert, True)
+        first.handshake()
+        second = self.peer(hub, cert, True)
+        second.handshake()
+        first.peer.unwrap().close()
+        second.peer.unwrap().close()
+        hub.stop()
+        self.assertIn(b'handshakes=2 incomplete=0', hub.log)
     def test_cumulative_bytes_and_frames_do_not_reset_on_time_or_protocol_phase(self):
         for encrypted in (False,True):
             with self.subTest(encrypted=encrypted):
@@ -91,7 +103,8 @@ class NegotiationProcessTests(unittest.TestCase):
     def test_new_ini_limits_reject_invalid_values_without_startup(self):
         from network_process_tests import BINARY
         import subprocess
-        for key in ('max_pending_logins','max_pending_per_ip','max_login_bytes','max_login_frames',
+        for key in ('max_pending_logins','max_pending_per_ip','max_tls_handshakes','max_tls_handshakes_per_ip',
+                    'max_login_bytes','max_login_frames',
                     'max_identity_checks_per_minute','max_identity_checks_per_second'):
             with tempfile.TemporaryDirectory() as directory:
                 path=pathlib.Path(directory)/'hub.ini'

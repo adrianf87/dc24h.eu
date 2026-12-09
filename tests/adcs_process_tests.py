@@ -7,6 +7,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -15,6 +16,7 @@ from unittest.mock import patch
 from network_process_tests import BINARY, Hub, drain_until_eof
 from adc_login_process_tests import Peer
 from adc_process_tests import counters
+from ipv6_loopback_support import ipv6_loopback_available
 from tls_support import credentials, connect_tls, tls_endpoint, finish_tls, TLS_READY
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'scripts'))
@@ -37,7 +39,7 @@ class AdcsProcessTests(unittest.TestCase):
         return tls_endpoint(hub)
 
     def connect_tls(self, hub, version=None):
-        return connect_tls(self, hub, self.cert, version)
+        return connect_tls(self, hub, self.cert, version, suppress_ragged_eofs=False)
 
     def test_browser_upgrade_can_rebind_after_stopping_live_adcs_sessions(self):
         address = '127.0.0.1'
@@ -77,7 +79,7 @@ class AdcsProcessTests(unittest.TestCase):
         peer = self.connect_tls(hub)
         self.assertIn(peer.version(), ('TLSv1.2', 'TLSv1.3'))
         peer.sendall('HSUP ADBASE\nBMSG ABC2 Cześć\\s😀\n'.encode())
-        finish_tls(self, peer)
+        finish_tls(peer)
         hub.stop()
         self.assertEqual(counters(self, hub), (2, 0, 0, 0))
         self.assertIn(b'ADCS stopped; handshakes=1', hub.log)
@@ -111,7 +113,7 @@ class AdcsProcessTests(unittest.TestCase):
         wire = b'ISID ABC0\nHMSG hi lowerPRIVATETLS\nHSUP ADBASE ADTIGR\nBINF ABC2 NIJoanna DE\n'
         for offset in range(0, len(wire), 3):
             peer.sendall(wire[offset:offset + 3])
-        finish_tls(self, peer)
+        finish_tls(peer)
         hub.stop()
         self.assertEqual(counters(self, hub), (2, 0, 2, 0))
         self.assertNotIn(b'PRIVATETLS', hub.log)
@@ -131,7 +133,7 @@ class AdcsProcessTests(unittest.TestCase):
             drain_until_eof(plain)
         peer = self.connect_tls(hub)
         peer.sendall(b'HSUP ADTIGR\n')
-        finish_tls(self, peer)
+        finish_tls(peer)
         hub.stop(signal.SIGINT)
         self.assertEqual(counters(self, hub)[0], 2)
         self.assertIn(b'ADCS stopped; handshakes=1 incomplete=1', hub.log)
@@ -159,7 +161,7 @@ class AdcsProcessTests(unittest.TestCase):
                 peer = self.connect_tls(hub, version)
                 self.assertEqual(peer.version(), 'TLSv1.2' if version == ssl.TLSVersion.TLSv1_2 else 'TLSv1.3')
                 peer.sendall(b'HSUP ADBASE\n')
-                finish_tls(self, peer)
+                finish_tls(peer)
                 hub.stop()
                 self.assertEqual(counters(self, hub), (1, 0, 0, 0))
 
@@ -169,10 +171,27 @@ class AdcsProcessTests(unittest.TestCase):
         peer = self.connect_tls(hub)
         for byte in b'HSUP ADBASE\n':
             peer.sendall(bytes([byte]))
-        finish_tls(self, peer)
+        finish_tls(peer)
         hub.stop()
         self.assertNotIn(b'Network listening on', hub.log)
         self.assertEqual(counters(self, hub), (1, 0, 0, 0))
+
+    def test_adcs_ipv6_login_and_graceful_close(self):
+        if not ipv6_loopback_available():
+            self.skipTest('IPv6 loopback unavailable')
+        hub = Hub(self, '--listen', 'none', '--adcs-listen', '[::1]:0',
+                  '--tls-cert', self.cert, '--tls-key', self.key, ready_pattern=TLS_READY)
+        self.assertEqual(tls_endpoint(hub)[0], '::1')
+        peer = self.connect_tls(hub, ssl.TLSVersion.TLSv1_3)
+        client = Peer(self, peer)
+        client.handshake()
+        client.send(client.identity(b'IPv6Client', 51).replace(b' I40.0.0.0', b' I6::'))
+        self.assertIn(b' I6::1', client.read_roster()[-1])
+        client.read_welcome(b'IPv6Client')
+        with peer.unwrap():
+            pass
+        hub.stop()
+        self.assertEqual(counters(self, hub), (2, 0, 0, 0))
 
     def test_stalled_handshake_timeout_and_recovery(self):
         hub = self.hub('--idle-timeout', '1')
@@ -181,7 +200,7 @@ class AdcsProcessTests(unittest.TestCase):
             self.assertEqual(stalled.recv(1), b'')
         peer = self.connect_tls(hub)
         peer.sendall(b'HSUP ADBASE\n')
-        finish_tls(self, peer)
+        finish_tls(peer)
         hub.stop()
         self.assertIn(b'handshakes=1 incomplete=1', hub.log)
         self.assertEqual(counters(self, hub), (1, 0, 0, 0))
@@ -199,7 +218,7 @@ class AdcsProcessTests(unittest.TestCase):
                 context.wrap_socket(raw, server_hostname='localhost')
         peer = self.connect_tls(hub)
         peer.sendall(b'HSUP ADBASE\n')
-        finish_tls(self, peer)
+        finish_tls(peer)
         hub.stop()
         self.assertIn(b'handshakes=1 incomplete=1', hub.log)
 
@@ -222,7 +241,10 @@ class AdcsProcessTests(unittest.TestCase):
 
     def test_resets_during_handshake_do_not_raise_sigpipe(self):
         import struct
-        hub = self.hub()
+        # This test exercises transport cleanup below the handshake quota.
+        config = pathlib.Path(self.directory.name) / 'hub.ini'
+        config.write_text('[security]\nmax_tls_handshakes_per_ip=64\n', encoding='utf-8')
+        hub = self.hub('--config', str(config))
         hello = ssl.MemoryBIO()
         context = ssl.create_default_context(cafile=self.cert)
         client = context.wrap_bio(ssl.MemoryBIO(), hello, server_hostname='localhost')
@@ -235,7 +257,7 @@ class AdcsProcessTests(unittest.TestCase):
                 peer.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
         peer = self.connect_tls(hub)
         peer.sendall(b'HSUP ADBASE\n')
-        finish_tls(self, peer)
+        finish_tls(peer)
         hub.stop()
         self.assertEqual(counters(self, hub), (1, 0, 0, 0))
 
@@ -250,10 +272,10 @@ class AdcsProcessTests(unittest.TestCase):
                         peer.sendall(b'NOT TLS\n')
 
                 with ThreadPoolExecutor(max_workers=8) as pool:
-                    list(pool.map(abort_bad_handshake, range(16)))
+                    list(pool.map(abort_bad_handshake, range(12)))
                 peer = self.connect_tls(hub)
                 peer.sendall(b'HSUP ADBASE\n')
-                finish_tls(self, peer)
+                finish_tls(peer)
                 hub.stop()
                 self.assertEqual(counters(self, hub), (1, 0, 0, 0))
                 self.assertNotIn(b'event=output_limit', hub.log)
@@ -261,22 +283,36 @@ class AdcsProcessTests(unittest.TestCase):
     def test_simultaneous_large_tls_streams_and_shutdown(self):
         # Transport throughput regression with an explicitly higher security budget.
         hub = self.hub('--frames-per-second', '100000')
-        peers = [self.connect_tls(hub) for _ in range(12)]
+        clients = [Peer(self, self.connect_tls(hub)) for _ in range(12)]
         payload = b'\n' * 60000
-        from adc_login_process_tests import Peer
-        for index, peer in enumerate(peers):
-            Peer(self,peer).login(f'Throughput{index}'.encode(),index+1)
-            peer.sendall(payload)
-            finish_tls(self, peer)
+        for index, client in enumerate(clients):
+            client.login(f'Throughput{index}'.encode(), index + 1)
+            client.peer.settimeout(10)
+
+        start = threading.Barrier(len(clients), timeout=5)
+
+        def exchange(client):
+            start.wait()
+            client.peer.sendall(payload)
+            own_info = b'BINF ' + client.sid
+            client.send(own_info + b' DEStreamComplete')
+            while True:
+                reply = client.line()
+                if reply.startswith(own_info + b' ') and b'DEStreamComplete' in reply:
+                    return
+
+        with ThreadPoolExecutor(max_workers=len(clients)) as pool:
+            list(pool.map(exchange, clients))
         stalled = socket.create_connection(tls_endpoint(hub), timeout=3)
         self.addCleanup(stalled.close)
         active = self.connect_tls(hub)
+        Peer(self, active).handshake()
         hub.stop()
-        self.assertEqual(counters(self, hub), (24, 0, 0, 720000))
-        # Shutdown can race the server reading the client's final handshake
-        # bytes. Closing that socket may produce EOF or a TCP reset; neither
-        # may contain application output. Keep the bounded drain assertion.
-        self.assertEqual(drain_until_eof(active), b'')
+        self.assertEqual(counters(self, hub), (37, 0, 0, 720000))
+        for client in clients:
+            while client.peer.recv(8192):
+                pass
+        self.assertEqual(active.recv(1), b'')
         self.assertEqual(drain_until_eof(stalled), b'')
 
 if __name__ == '__main__':

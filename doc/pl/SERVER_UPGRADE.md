@@ -1,11 +1,11 @@
-# Aktualizacja offline — RC.2 Build 49
+# Aktualizacja offline — RC.2 Build 50
 
-**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Ten tryb jest odrębny od resetu i świeżej instalacji. CMake i WebAdmin podają nazwę dc24h.eu RC.2 Build 49. Każda baza ma osobną wersję migracji.
+**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Ten tryb jest odrębny od resetu i świeżej instalacji. CMake i WebAdmin podają nazwę dc24h.eu RC.2 Build 50. Każda baza ma osobną wersję migracji.
 
-## Metadane i ścieżka aktualizacji do Build 49
+## Metadane i ścieżka aktualizacji do Build 50
 
-- Manifest kreatora WWW `config/upgrades/0.9.20-rc.2+build.49.json` akceptuje buildy 20–41 RC.1 oraz buildy 42–49 RC.2 ze zgodnym inwentarzem instalacji i historią migracji. Wersja docelowa huba i WebAdmina to `0.9.20-rc.2+build.49`.
-- Buildy 48 i 49 korzystają z migracji natywnej 13 i migracji WebAdmina 11. Instalator wymienia zapisany w inwentarzu `dc24h.eu.service` lub wycofuje zapisane w inwentarzu osobne jednostki ze starszych instalacji. Kreator WWW uruchamia `dc24h.eu.service` po konfiguracji, a przy wycofaniu aktualizacji odtwarza poprzednie pliki usług i stan ich włączenia.
+- Manifest kreatora WWW `config/upgrades/0.9.20-rc.2+build.50.json` akceptuje buildy 20–41 RC.1 oraz buildy 42–50 RC.2 ze zgodnym inwentarzem instalacji i historią migracji. Wersja docelowa huba i WebAdmina to `0.9.20-rc.2+build.50`.
+- Buildy 49 i 50 korzystają z migracji natywnej 13 i migracji WebAdmina 11. Instalator wymienia zapisany w inwentarzu `dc24h.eu.service` lub wycofuje zapisane w inwentarzu osobne jednostki ze starszych instalacji. Kreator WWW uruchamia `dc24h.eu.service` po konfiguracji, a przy wycofaniu aktualizacji odtwarza poprzednie pliki usług i stan ich włączenia.
 - Aktualizacja korzysta z katalogu domowego zapisanego w `/etc/dc24h/installer.json`. Starsze instalacje zachowują dotychczasowe ścieżki. Kopia plików obejmuje `hub/` i `webadmin/` w instalacjach z zapisanym katalogiem domowym.
 - W kreatorze WWW wybierz tę samą bazę albo kopię do pustej bazy, aby zachować konta, role, hasła, e-maile, istniejące mapowania, poświadczenia i klucz ADC, konfigurację SMTP, historię i bany. Konta bez poświadczenia ADC wymagają ustawienia hasła ADC. Wariant świeżej bazy tworzy jedno nowe wspólne konto Ownera.
 - Kreator WWW uruchamia usługi po aktualizacji; tryb offline poniżej ich nie uruchamia. Tryb offline pozostaje ograniczony do starszego profilu z osobnymi kontami Owner i trzema zarządzanymi lokalnymi kontami SQL; nie jest ścieżką dla instalacji WWW z jednym zewnętrznym kontem SQL lub jednym wspólnym Ownerem.

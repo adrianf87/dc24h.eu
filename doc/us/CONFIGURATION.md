@@ -128,6 +128,8 @@ Defaults apply even when the security section is omitted. All values are positiv
 | `max_frames_per_second` | `--frames-per-second` | 1024 | 1..100000 | Decoder results/peer/fixed second |
 | `max_invalid_frames` | `--max-invalid-frames` | 512 | 1..65535 | Invalid results/connection lifetime |
 | `tls_handshake_timeout` | `--tls-handshake-timeout` | 10 | 1..3600 | Absolute TLS deadline, seconds |
+| `max_tls_handshakes` | INI only | 128 | 1..65535 | Pending TLS handshakes across all listeners |
+| `max_tls_handshakes_per_ip` | INI only | 16 | 1..65535 | Pending TLS handshakes from one source IP |
 | `partial_frame_timeout` | `--partial-frame-timeout` | 10 | 1..3600 | Absolute unfinished-frame deadline, seconds |
 | `discard_timeout` | `--discard-timeout` | 5 | 1..3600 | Time to discard an oversized frame through LF, seconds |
 

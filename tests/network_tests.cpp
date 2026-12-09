@@ -440,6 +440,8 @@ void half_close_interest() {
     require(interest.mask(false, true) == (EPOLLOUT | EPOLLRDHUP), "First FIN must still be observed in write phases");
     require(ClientInterest::ready(EPOLLRDHUP, false), "RDHUP alone must drive a TLS WANT_READ");
     require(!ClientInterest::ready(EPOLLRDHUP, true), "RDHUP alone cannot satisfy a TLS WANT_WRITE");
+    require(ClientInterest::ready(EPOLLHUP, false), "HUP must allow reads to drain before closing");
+    require(!ClientInterest::ready(EPOLLHUP, true), "HUP alone cannot satisfy a TLS WANT_WRITE");
     std::array<int, 2> peers{};
     require(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, peers.data()) == 0, "Cannot create FIN fixture");
     struct ClosePair { std::array<int, 2> sockets; ~ClosePair() { for (const int fd : sockets) { ::close(fd); } } } close_pair{peers};

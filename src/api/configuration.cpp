@@ -20,6 +20,8 @@ std::string configuration_json(const ConfigurationSnapshot& s) {
     number("output_timeout_seconds",static_cast<std::uint64_t>(s.login.output_timeout.count()));
     number("close_timeout_seconds",static_cast<std::uint64_t>(s.login.close_timeout.count()));
     number("max_pending_logins",s.login.max_pending_logins);number("max_pending_per_ip",s.login.max_pending_per_ip);
+    number("max_tls_handshakes",s.login.max_tls_handshakes);
+    number("max_tls_handshakes_per_ip",s.login.max_tls_handshakes_per_ip);
     number("max_login_bytes",s.login.max_login_bytes);number("max_login_frames",s.login.max_login_frames);
     json.pop_back();json+="},\"roles\":{\"vip_permissions\":[";
     bool first=true;
