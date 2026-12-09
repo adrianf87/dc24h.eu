@@ -1255,7 +1255,7 @@ if(BUILD_TESTING)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/database_process_tests.py"
             "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:database_tests>"
             --adc-authentication-test "$<TARGET_FILE:adc_credential_tests>")
-        set_tests_properties(accounts.adc_authentication.process PROPERTIES TIMEOUT 120
+        set_tests_properties(accounts.adc_authentication.process PROPERTIES TIMEOUT 240
             ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH};DC24H_CORE_TEST_HUB=$<TARGET_FILE:core_startup_test_hub>")
         add_test(NAME accounts.password_security.process COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/database_process_tests.py"

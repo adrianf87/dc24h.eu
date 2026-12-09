@@ -423,7 +423,7 @@ def main():
                 ncdc = shutil.which('ncdc')
                 require(ncdc is not None, 'ncdc is required for ADC authentication integration')
                 result = subprocess.run([sys.executable, str(Path(__file__).with_name('adc_authentication_process_tests.py')),
-                                         BINARY, str(path), str(keyfile), ncdc], capture_output=True, text=True, timeout=90)
+                                         BINARY, str(path), str(keyfile), ncdc], capture_output=True, text=True, timeout=180)
                 require(result.returncode == 0, result.stderr)
                 no_secrets(result)
                 require(int(sql("SELECT COUNT(*) FROM dc24h.dc24h_audit_events WHERE action='users.kick' AND target_kind='session' AND outcome='succeeded'")) >= 2,

@@ -140,7 +140,12 @@ class AuthenticationTests(unittest.TestCase):
         line = first if first is not None else peer.line()
         self.assertTrue(line.startswith(b'ISTA 223 '), 'Authentication refusal missing')
         self.assertTrue(peer.line().startswith(b'IQUI ' + peer.sid + b' '))
+        self.finish_terminal(peer)
+
+    def finish_terminal(self, peer):
         self.assertEqual(peer.peer.recv(1), b'')
+        if isinstance(peer.peer, ssl.SSLSocket):
+            peer.peer.unwrap().close()
 
     def finish(self, peer):
         frames = peer.read_roster()
@@ -237,7 +242,7 @@ class AuthenticationTests(unittest.TestCase):
                     peer.send(b'BINF ' + peer.sid + b' NI' + nick + b' ID' + wrong_cid + b' PD' + pid + b' I40.0.0.0')
                     self.assertTrue(peer.line().startswith(b'ISTA 227 '))
                     self.assertTrue(peer.line().startswith(b'IQUI ' + peer.sid + b' '))
-                    self.assertEqual(peer.peer.recv(1), b'')
+                    self.finish_terminal(peer)
         # Start a new hub so deliberate invalid identities cannot exhaust the
         # IP/identity attempt budgets of the positive password tests.
         hub.stop()
