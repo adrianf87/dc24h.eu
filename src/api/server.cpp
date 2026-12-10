@@ -711,7 +711,6 @@ void Server::start() {
             try { impl_->run(stop); }
             catch (...) {
                 impl_->failed.store(true);
-                impl_->logger.error("Local API worker failed");
                 impl_->logger.event_json(JsonCategory::hub, "api_failed");
                 try { impl_->failure(); } catch (...) {}
             }

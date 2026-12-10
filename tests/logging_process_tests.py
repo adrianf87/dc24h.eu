@@ -319,12 +319,52 @@ class LoggingProcessTests(unittest.TestCase):
                                      '--log-level', 'error', '--log-file', str(log)],
                                     capture_output=True, timeout=3)
             self.assertEqual(result.returncode, 1)
-            self.assertEqual((result.stdout, result.stderr), (b'', b''))
+            self.assertEqual(result.stdout, b'')
+            self.assertEqual(result.stderr.count(b'bind TCP listener'), 1)
             data = log.read_bytes()
             self.assertIn(b'[ERROR]', data)
             self.assertIn(b'bind TCP listener', data)
             self.assertNotIn(b'[INFO]', data)
             self.assertNotIn(b'[WARN]', data)
+
+    def test_fatal_startup_reports_with_logging_off(self):
+        with tempfile.TemporaryDirectory(prefix='dc24h-log-off-') as directory, socket.socket() as occupied:
+            root = pathlib.Path(directory)
+            occupied.bind(('127.0.0.1', 0))
+            occupied.listen()
+            commands = [
+                (['--listen', f'127.0.0.1:{occupied.getsockname()[1]}'], b'bind TCP listener'),
+            ]
+            cert, key = credentials(root)
+            pathlib.Path(cert).write_text('PRIVATE_CERTIFICATE_TEST\n', encoding='utf-8')
+            commands.append((['--adcs-listen', '127.0.0.1:0', '--tls-cert', str(cert),
+                              '--tls-key', str(key)], b'Cannot load TLS certificate chain'))
+            for arguments, reason in commands:
+                with self.subTest(reason=reason):
+                    result = subprocess.run([BINARY, '--log-level', 'off', *arguments],
+                                            capture_output=True, timeout=4)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+                    self.assertIn(reason, result.stderr)
+                    self.assertNotIn(b'PRIVATE_CERTIFICATE_TEST', result.stderr)
+
+    def test_json_startup_warning_reaches_stderr_at_every_text_level(self):
+        with tempfile.TemporaryDirectory(prefix='dc24h-json-sink-') as directory, socket.socket() as occupied:
+            root = pathlib.Path(directory)
+            backup = root / 'diag.jsonl.1'
+            backup.write_bytes(b'KEEP_BACKUP\n')
+            backup.chmod(0o644)
+            occupied.bind(('127.0.0.1', 0))
+            occupied.listen()
+            env = dict(os.environ, DC24H_CONNECTION_LOG=str(root / 'diag.jsonl'))
+            for level in ('info', 'warning', 'error', 'off'):
+                with self.subTest(level=level):
+                    result = subprocess.run([BINARY, '--listen', f'127.0.0.1:{occupied.getsockname()[1]}',
+                                             '--log-level', level], env=env, capture_output=True, timeout=4)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertEqual(result.stderr.count(b'Connection JSON sink unavailable at startup'), 1)
+                    self.assertNotIn(b'KEEP_BACKUP', result.stderr)
+            self.assertEqual(backup.read_bytes(), b'KEEP_BACKUP\n')
 
     def test_ini_logging_options_and_cli_precedence(self):
         with tempfile.TemporaryDirectory(prefix='dc24h-log-config-') as directory:

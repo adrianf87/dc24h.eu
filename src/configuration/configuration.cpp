@@ -1,11 +1,11 @@
 #include "dc24h/configuration/configuration.hpp"
+#include "dc24h/text/configuration_text.hpp"
 
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <utf8proc.h>
 #include <openssl/crypto.h>
 #include <openssl/hmac.h>
 #include <openssl/rand.h>
@@ -31,6 +31,8 @@ constexpr std::size_t max_file_bytes = 65536;
 constexpr std::size_t max_line_bytes = 4096;
 constexpr std::size_t max_welcome_line_bytes = 8192;
 constexpr std::string_view role_limit_prefix = "max_users_";
+
+bool unchanged(const struct stat& a, const struct stat& b) noexcept;
 
 std::string trim(std::string_view value) {
     // INI whitespace is deliberately ASCII and independent of the process locale.
@@ -84,16 +86,23 @@ bool send_user_info_value(std::string_view value) {
 void path_text(std::string_view value) {
     if (value.empty()) { throw std::invalid_argument("Empty configuration path"); }
     if (value.size() >= PATH_MAX) { throw std::invalid_argument("Configuration path is too long"); }
-    for (const unsigned char c : value) {
-        if (c < 32 || c == 127) { throw std::invalid_argument("Invalid control character in path"); }
+    if (!text::valid_configuration_text(value, text::ConfigurationText::path)) {
+        throw std::invalid_argument("Configuration path contains invalid UTF-8 or formatting characters");
     }
 }
 
 void file_path_text(std::string_view value) {
     path_text(value);
-    const auto leaf = fs::path(value).filename();
+    const fs::path path(value);
+    const auto leaf = path.filename();
     if (leaf.empty() || leaf == "." || leaf == "..") {
         throw std::invalid_argument("Configuration path must name a file");
+    }
+    if (path.is_relative()) {
+        std::error_code error;
+        const auto absolute = fs::absolute(path, error);
+        if (error) { throw std::invalid_argument("Cannot resolve configured path"); }
+        path_text(absolute.string());
     }
 }
 
@@ -126,50 +135,72 @@ bool same_file(const fs::path& a, const fs::path& b) {
     return resolve(a) == resolve(b);
 }
 
-void reject_alias(std::string_view target, std::initializer_list<std::string_view> paths, const char* message) {
+void reject_aliases(std::string_view target, const auto& paths, const char* message) {
     if (target.empty()) { return; }
     for (const auto path : paths) {
         if (!path.empty() && same_file(target, path)) { throw std::invalid_argument(message); }
     }
 }
 
+void reject_alias(std::string_view target, std::initializer_list<std::string_view> paths, const char* message) {
+    reject_aliases(target, paths, message);
+}
+
 std::string lock_name(const fs::path& path) {
     return "." + path.filename().string() + ".dc24h.lock";
 }
 
-void validate_file_destinations(const Settings& settings, std::string_view profile_file) {
-    const auto& text = settings.logging.file_path;
-    const auto& json = settings.logging.connection_json_path;
-    const auto backup = json.empty() ? std::string{} : json + logging::connection_log_backup_suffix;
-    const std::initializer_list<std::string_view> configured_paths{
-        settings.source_file, profile_file, settings.hublist_file, settings.motd_file,
+const std::string& hub_profile_path(const Settings& settings) {
+    return settings.hub_profile_file.empty() ? settings.hub_name_file : settings.hub_profile_file;
+}
+
+auto configuration_paths(const Settings& settings) {
+    return std::array<std::string_view, 13>{
+        settings.source_file, hub_profile_path(settings), settings.hublist_file, settings.motd_file,
         settings.network.tls_certificate, settings.network.tls_private_key, settings.database.password_file,
         settings.database.socket, settings.api.token_file, settings.api.socket_path,
         settings.authentication.key_file, settings.webadmin_auth.token_file, settings.webadmin_auth.socket_path,
     };
+}
+
+std::vector<std::string> editor_paths(const Settings& settings) {
+    std::vector<std::string> paths;
+    if (!settings.source_file.empty()) {
+        paths.push_back(settings.source_file + ".dc24h.bak");
+        paths.push_back(settings.source_file + ".dc24h.undo");
+    }
+    for (const auto* editable : {&settings.source_file, &hub_profile_path(settings), &settings.hublist_file}) {
+        if (!editable->empty()) {
+            const fs::path file(*editable);
+            paths.push_back((file.parent_path() / lock_name(file)).string());
+        }
+    }
+    return paths;
+}
+
+void validate_file_destinations(const Settings& settings) {
+    const auto& text = settings.logging.file_path;
+    const auto& json = settings.logging.connection_json_path;
+    const auto backup = json.empty() ? std::string{} : json + logging::connection_log_backup_suffix;
+    const auto configured_paths = configuration_paths(settings);
+    for (const auto path : configured_paths) {
+        if (!path.empty()) { file_path_text(path); }
+    }
     constexpr auto protected_message = "Log file cannot target configuration or credential files";
     for (const auto path : std::array<std::string_view, 3>{text, json, backup}) {
         if (path.empty()) { continue; }
         file_path_text(path);
-        reject_alias(path, configured_paths, protected_message);
+        reject_aliases(path, configured_paths, protected_message);
     }
     constexpr auto distinct_message = "Text log, connection log and its backup require separate paths";
     reject_alias(text, {json, backup}, distinct_message);
     reject_alias(json, {backup}, distinct_message);
 
-    const auto check_sidecar = [&](const std::string& path) {
+    for (const auto& path : editor_paths(settings)) {
         constexpr auto message = "Configuration lock, backup and undo paths are reserved";
-        reject_alias(path, configured_paths, message);
+        file_path_text(path);
+        reject_aliases(path, configured_paths, message);
         reject_alias(path, {text, json, backup}, message);
-    };
-    if (!settings.source_file.empty()) {
-        check_sidecar(settings.source_file + ".dc24h.bak");
-        check_sidecar(settings.source_file + ".dc24h.undo");
-    }
-    for (const auto editable : std::array<std::string_view, 3>{settings.source_file, profile_file, settings.hublist_file}) {
-        if (editable.empty()) { continue; }
-        const fs::path file(editable);
-        check_sidecar((file.parent_path() / lock_name(file)).string());
     }
 }
 
@@ -232,15 +263,8 @@ std::string read_fd(int fd) {
         }
         data.append(buffer.data(), static_cast<std::size_t>(count));
     }
-    for (std::size_t i = 0; i < data.size();) {
-        utf8proc_int32_t codepoint{};
-        const auto count = utf8proc_iterate(reinterpret_cast<const utf8proc_uint8_t*>(data.data() + i),
-                                            static_cast<utf8proc_ssize_t>(data.size() - i), &codepoint);
-        if (count <= 0 || (codepoint < 32 && codepoint != '\t' && codepoint != '\n' && codepoint != '\r') ||
-            (codepoint >= 0x7f && codepoint <= 0x9f) || codepoint == 0x2028 || codepoint == 0x2029) {
-            throw std::invalid_argument("Configuration must be UTF-8 without control characters");
-        }
-        i += static_cast<std::size_t>(count);
+    if (!text::valid_configuration_text(data, text::ConfigurationText::file)) {
+        throw std::invalid_argument("Configuration contains invalid UTF-8 or formatting characters");
     }
     return data;
 }
@@ -270,6 +294,9 @@ std::string read_motd(const std::string& filename) {
         if (data[i] == '\r' && i + 1 < data.size() && data[i + 1] == '\n') { continue; }
         message.push_back(data[i]);
     }
+    if (!text::valid_configuration_text(message, text::ConfigurationText::message)) {
+        throw std::invalid_argument("Invalid chat welcome message");
+    }
     chat::validate_welcome(message, false);
     return message;
 }
@@ -283,7 +310,7 @@ void validate(const Settings& settings) {
     if (!settings.hub_name_file.empty() && !settings.hub_profile_file.empty()) {
         throw std::invalid_argument("Configure only one hub profile file");
     }
-    const auto& profile_file = settings.hub_profile_file.empty() ? settings.hub_name_file : settings.hub_profile_file;
+    const auto& profile_file = hub_profile_path(settings);
     reject_alias(profile_file, {settings.source_file, net.tls_certificate, net.tls_private_key,
         settings.database.password_file, settings.database.socket, settings.api.token_file,
         settings.api.socket_path, settings.authentication.key_file, settings.webadmin_auth.token_file,
@@ -306,7 +333,6 @@ void validate(const Settings& settings) {
         throw std::invalid_argument("ADC authentication requires database, private key and compatible listeners");
     }
     if (!settings.authentication.key_file.empty()) {
-        file_path_text(settings.authentication.key_file);
         reject_alias(settings.authentication.key_file, {settings.database.password_file, settings.api.token_file,
             settings.source_file, net.tls_private_key, net.tls_certificate}, "ADC authentication key must use a separate private file");
     }
@@ -315,6 +341,17 @@ void validate(const Settings& settings) {
     security::validate(net.roles);
     users::validate(net.users);
     chat::validate_settings(net.chat);
+    for (const auto* message : {&net.chat.welcome_message, &net.chat.motd}) {
+        if (!text::valid_configuration_text(*message, text::ConfigurationText::message)) {
+            throw std::invalid_argument("Invalid chat welcome message");
+        }
+    }
+    for (const auto* value : {&settings.database.host, &settings.database.user, &net.tls_reload_hostname}) {
+        if (!text::valid_configuration_text(*value, text::ConfigurationText::technical)) {
+            throw std::invalid_argument("Invalid formatting characters in configuration value");
+        }
+    }
+    if (!settings.hub_language_directory.empty()) { path_text(settings.hub_language_directory); }
     search::validate_security(net.search);
     transfers::validate_limits(net.transfers.flood);
     const auto count = net.listeners.size() + net.tls_listeners.size();
@@ -330,11 +367,6 @@ void validate(const Settings& settings) {
     std::unordered_set<std::string> endpoints;
     validate_endpoints(net.listeners, endpoints);
     validate_endpoints(net.tls_listeners, endpoints);
-    if (tls) {
-        file_path_text(net.tls_certificate);
-        file_path_text(net.tls_private_key);
-    }
-    if (!settings.source_file.empty()) { file_path_text(settings.source_file); }
     reject_alias(settings.api.socket_path, {settings.source_file, net.tls_certificate, net.tls_private_key,
         settings.database.password_file, settings.database.socket, settings.api.token_file, settings.authentication.key_file,
         settings.webadmin_auth.token_file}, "API socket cannot target configuration or credential files");
@@ -345,7 +377,18 @@ void validate(const Settings& settings) {
     if (log.language != i18n::Language::us && log.language != i18n::Language::pl) {
         throw std::invalid_argument("Unknown language (use us or pl)");
     }
-    validate_file_destinations(settings, profile_file);
+    validate_file_destinations(settings);
+}
+
+logging::Options logging_options(const Settings& settings) {
+    auto options = settings.logging;
+    if (options.file_path.empty() && options.connection_json_path.empty()) { return options; }
+    options.configuration_identity = settings.source_identity;
+    options.protected_paths = editor_paths(settings);
+    for (const auto path : configuration_paths(settings)) {
+        if (!path.empty()) { options.protected_paths.emplace_back(path); }
+    }
+    return options;
 }
 
 api::ConfigurationSnapshot public_settings(const Settings& settings, bool maintenance) {
@@ -395,13 +438,13 @@ Settings parse_file_data(const fs::path& path, const std::string& data, bool hub
             throw std::invalid_argument("Invalid configuration line " + std::to_string(line_number));
         }
         if (line_number == 1 && line.starts_with("\xEF\xBB\xBF")) { line.erase(0, 3); }
-        const auto text = trim(line);
-        if (text.empty() || text.front() == '#' || text.front() == ';') { continue; }
-        if (text.front() == '[') {
-            if (text.back() != ']' || text.size() < 3) {
+        const auto content = trim(line);
+        if (content.empty() || content.front() == '#' || content.front() == ';') { continue; }
+        if (content.front() == '[') {
+            if (content.back() != ']' || content.size() < 3) {
                 throw std::invalid_argument("Invalid section at line " + std::to_string(line_number));
             }
-            section = trim(std::string_view(text).substr(1, text.size() - 2));
+            section = trim(std::string_view(content).substr(1, content.size() - 2));
             if (hublist_section(section)) { continue; }
             if (hublist_only) { throw std::invalid_argument("Unexpected section in hublist settings"); }
             if (section != "hub" && section != "network" && section != "tls" && section != "logging" && section != "general" && section != "security" && section != "database" && section != "api" && section != "users" && section != "chat" && section != "search" && section != "transfers" && section != "authentication" && section != "roles") {
@@ -409,17 +452,22 @@ Settings parse_file_data(const fs::path& path, const std::string& data, bool hub
             }
             continue;
         }
-        const auto equal = text.find('=');
+        const auto equal = content.find('=');
         if (equal == std::string::npos || section.empty()) {
             throw std::invalid_argument("Expected section and key=value at line " + std::to_string(line_number));
         }
-        const auto key = trim(std::string_view(text).substr(0, equal));
-        const auto value = trim(std::string_view(text).substr(equal + 1));
+        const auto key = trim(std::string_view(content).substr(0, equal));
+        const auto value = trim(std::string_view(content).substr(equal + 1));
         if (!(section == "network" && (key == "listen" || key == "adcs_listen")) &&
             !singletons.insert(section + "." + key).second) {
             throw std::invalid_argument("Duplicate configuration key at line " + std::to_string(line_number));
         }
         try {
+            const auto kind = section == "chat" && key == "welcome_message" ?
+                text::ConfigurationText::message : text::ConfigurationText::technical;
+            if (!text::valid_configuration_text(value, kind)) {
+                throw std::invalid_argument("Invalid formatting characters in configuration value");
+            }
             if (section == "hublist" && key == "settings_file" && !hublist_only) {
                 settings.hublist_file = resolve_file_path(value, directory);
             } else if (hublist_section(section)) {
@@ -668,8 +716,36 @@ Settings parse_file_data(const fs::path& path, const std::string& data, bool hub
 }
 
 Settings load_ini(const std::string& filename, bool hublist_only) {
+    file_path_text(filename);
+    const fs::path supplied(filename);
+    const auto parent = supplied.has_parent_path() ? supplied.parent_path() : fs::path(".");
+    const storage::FileDescriptor directory(::open(parent.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC));
+    if (!directory) { throw std::invalid_argument("Cannot resolve configuration file path"); }
     const auto path = resolved_ini_path(filename);
-    return parse_file_data(path, read_file(path.string()), hublist_only);
+    file_path_text(path.string());
+    struct stat anchored{};
+    const auto directory_matches = [&] {
+        struct stat named{};
+        return ::stat(path.parent_path().c_str(), &named) == 0 && storage::identity(anchored) == storage::identity(named);
+    };
+    if (::fstat(directory.get(), &anchored) != 0 || !directory_matches()) {
+        throw std::invalid_argument("Configuration path changed while reading");
+    }
+    const auto leaf = path.filename();
+    const storage::FileDescriptor file(::openat(directory.get(), leaf.c_str(),
+        O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY));
+    if (!file) { throw std::invalid_argument("Cannot open configuration file (regular file required, no symlink)"); }
+    struct stat opened{}, named{};
+    if (::fstat(file.get(), &opened) != 0 || !S_ISREG(opened.st_mode)) {
+        throw std::invalid_argument("Configuration must be a regular file of at most 64 KiB");
+    }
+    auto settings = parse_file_data(path, read_fd(file.get()), hublist_only);
+    if (!directory_matches() || ::fstatat(directory.get(), leaf.c_str(), &named, AT_SYMLINK_NOFOLLOW) != 0 ||
+        !unchanged(opened, named)) {
+        throw std::invalid_argument("Configuration path changed while reading");
+    }
+    settings.source_identity = storage::identity(opened);
+    return settings;
 }
 } // namespace
 

@@ -69,11 +69,12 @@ add_library(Gcrypt::Gcrypt UNKNOWN IMPORTED)
 set_target_properties(Gcrypt::Gcrypt PROPERTIES
     IMPORTED_LOCATION "${GCRYPT_LIBRARY}"
     INTERFACE_INCLUDE_DIRECTORIES "${GCRYPT_INCLUDE_DIR}")
-add_library(dc24h_text src/text/public_text.cpp src/text/nfc.cpp)
+add_library(dc24h_text src/text/public_text.cpp src/text/nfc.cpp src/text/configuration_text.cpp)
 target_compile_features(dc24h_text PUBLIC cxx_std_20)
 set_target_properties(dc24h_text PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_text PUBLIC include)
 target_link_libraries(dc24h_text PRIVATE UTF8Proc::UTF8Proc)
+target_link_libraries(dc24h_logging PRIVATE dc24h_text)
 
 # Detached persistent account metadata; deliberately independent of ADC/SQL.
 add_library(dc24h_accounts src/accounts/account.cpp)
@@ -283,7 +284,7 @@ add_library(dc24h_configuration src/configuration/configuration.cpp)
 target_compile_features(dc24h_configuration PUBLIC cxx_std_20)
 set_target_properties(dc24h_configuration PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_configuration PUBLIC include)
-target_link_libraries(dc24h_configuration PUBLIC dc24h_network dc24h_logging dc24h_database dc24h_api PRIVATE UTF8Proc::UTF8Proc OpenSSL::Crypto)
+target_link_libraries(dc24h_configuration PUBLIC dc24h_network dc24h_logging dc24h_database dc24h_api PRIVATE dc24h_text OpenSSL::Crypto)
 
 add_library(dc24h_core
     src/core/server.cpp
@@ -496,7 +497,8 @@ if(BUILD_TESTING)
     target_link_libraries(core_startup_test_hub PRIVATE ${dc24h_hub_libraries})
     set_target_properties(core_startup_test_hub PROPERTIES CXX_EXTENSIONS OFF)
     target_link_options(core_startup_test_hub PRIVATE -Wl,--wrap=SSL_CTX_use_certificate
-        -Wl,--wrap=listen -Wl,--wrap=SSL_shutdown -Wl,--wrap=send -Wl,--wrap=unlinkat -Wl,--wrap=close)
+        -Wl,--wrap=listen -Wl,--wrap=SSL_shutdown -Wl,--wrap=send -Wl,--wrap=unlinkat
+        -Wl,--wrap=close -Wl,--wrap=openat -Wl,--wrap=write)
     add_test(NAME core.shutdown.process COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/shutdown_process_tests.py" "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:core_startup_test_hub>")
     set_tests_properties(core.shutdown.process PROPERTIES TIMEOUT 65)
@@ -1074,7 +1076,7 @@ if(BUILD_TESTING)
     set_tests_properties(configuration.unit configuration.review configuration.write configuration.process PROPERTIES TIMEOUT 45)
     add_executable(logging_tests tests/logging_tests.cpp)
     target_link_libraries(logging_tests PRIVATE dc24h_logging UTF8Proc::UTF8Proc)
-    target_link_options(logging_tests PRIVATE -Wl,--wrap=write)
+    target_link_options(logging_tests PRIVATE -Wl,--wrap=write -Wl,--wrap=openat)
     set_target_properties(logging_tests PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(logging_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     add_executable(profile_tests tests/profile_tests.cpp)

@@ -85,6 +85,74 @@ class ShutdownTests(unittest.TestCase):
         log = wait_marker(self, child.stderr, marker)
         return '127.0.0.1', int(marker.search(log)[1])
 
+    def test_ini_directory_replacement_cannot_change_the_base_directory(self):
+        original = self.folder / 'source'
+        original.mkdir()
+        self.ini = self.ini.rename(original / self.ini.name)
+        child = self.start('ini_directory')
+        wait_marker(self, child.stdout, b'ini_directory\n')
+        original.rename(self.folder / 'moved')
+        original.mkdir()
+        self.ini.write_text('[logging]\nfile=unexpected.log\n', encoding='utf-8')
+        _, stderr = child.communicate(input=b'x', timeout=4)
+        self.assertEqual(child.returncode, 2, stderr)
+        self.assertIn(b'Configuration path changed while reading', stderr)
+        self.assertFalse((original / 'unexpected.log').exists())
+
+    def test_internal_fatal_exception_is_redacted_and_localized(self):
+        self.tls()
+        with self.ini.open('a', encoding='utf-8') as config:
+            config.write('[logging]\nlevel=off\n[general]\nlanguage=pl\n')
+        diagnostics = self.folder / 'fatal.jsonl'
+        child = self.start('fatal', env={'DC24H_CONNECTION_LOG': str(diagnostics)})
+        _, stderr = child.communicate(timeout=4)
+        self.assertEqual(child.returncode, 1, stderr)
+        self.assertEqual(len(stderr.splitlines()), 1)
+        self.assertIn('Błąd huba: Nieoczekiwany błąd procesu'.encode(), stderr)
+        records = [json.loads(line) for line in diagnostics.read_bytes().splitlines()]
+        self.assertEqual(sum(row['event'] == 'hub_failed' for row in records), 1)
+        for output in (stderr, diagnostics.read_bytes()):
+            self.assertNotIn(b'TEST_PRIVATE_FATAL', output)
+            self.assertNotIn(b'UNTRUSTED_LINE', output)
+            self.assertNotIn(b'\x1b', output)
+
+    def test_internal_fatal_error_with_blocked_stderr(self):
+        self.tls()
+        with self.ini.open('a', encoding='utf-8') as config:
+            config.write('[logging]\nlevel=off\n')
+        for keep_reader in (True, False):
+            with self.subTest(full=keep_reader):
+                reader, writer = os.pipe()
+                try:
+                    if keep_reader:
+                        os.set_blocking(writer, False)
+                        with self.assertRaises(BlockingIOError):
+                            while True:
+                                os.write(writer, b'x' * 4096)
+                        os.set_blocking(writer, True)
+                    else:
+                        os.close(reader)
+                    child = self.start('fatal', stderr=writer)
+                    self.assertEqual(child.wait(timeout=4), 1)
+                    self.assertTrue(os.get_blocking(writer))
+                finally:
+                    os.close(writer)
+                    if keep_reader:
+                        os.close(reader)
+
+    def test_fatal_diagnostic_to_a_regular_stderr_file_is_bounded(self):
+        self.tls()
+        with self.ini.open('a', encoding='utf-8') as config:
+            config.write('[logging]\nlevel=off\n')
+        target = self.folder / 'fatal.log'
+        with target.open('wb') as stderr:
+            child = self.start('fatal', stderr=stderr)
+            self.assertEqual(child.wait(timeout=4), 1)
+        self.assertIn(b'Hub failure: Unexpected process error', target.read_bytes())
+        with target.open('wb') as stderr:
+            child = self.start('fatal_blocked_stderr', stderr=stderr)
+            self.assertEqual(child.wait(timeout=4), 1)
+
     def test_sigterm_interrupts_mariadb_handshake(self):
         endpoint = self.folder / 'db.sock'
         password = self.folder / 'db.password'

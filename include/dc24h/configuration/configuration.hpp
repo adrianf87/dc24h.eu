@@ -41,6 +41,7 @@ struct Settings {
     // Parsing provenance, used to preserve TLS-only CLI defaults and protect the INI.
     bool implicit_plain_listener{true};
     std::string source_file;
+    std::optional<storage::FileIdentity> source_identity;
 };
 
 struct CommandLine {
@@ -63,6 +64,7 @@ struct CommandLine {
 // Load --config first, then apply CLI overrides in argument order.
 [[nodiscard]] CommandLine parse_arguments(int argc, char* const argv[]);
 void validate(const Settings& settings);
+[[nodiscard]] logging::Options logging_options(const Settings& settings);
 // Re-read both profile and hublist and publish only after both validate.
 // The files selected at startup remain the write destinations for WebAdmin.
 void reload_hub_files(const Settings& settings, HubProfile& profile, Hublist& hublist);

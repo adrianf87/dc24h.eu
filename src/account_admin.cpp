@@ -33,13 +33,13 @@ int main(int argc,char* argv[]) {
         { dc24h::database::Connection check(settings.database);const auto status=dc24h::database::inspect_migrations(check);
           if(status.dirty||status.pending||status.current_version!=dc24h::database::migration_catalog().size()){throw std::runtime_error("Account maintenance requires current database migrations");} }
         const dc24h::core::TerminationSignals signals;
-        dc24h::logging::Logger logger(settings.logging);
+        dc24h::logging::Logger logger(dc24h::configuration::logging_options(settings));
         std::stop_source stop;
         settings.api.request_timeout=30;
         const auto public_settings=dc24h::configuration::public_settings(settings,true);
         const auto review=std::make_shared<dc24h::configuration::Review>(settings);
         dc24h::api::Server api(logger,settings.api,[public_settings]{dc24h::api::Snapshot s;s.database_enabled=true;s.configuration=public_settings;return s;},
-            [&]{stop.request_stop();}, stage4 ? dc24h::api::stage4_account_handler(settings.database)
+            [&]{logger.error("Local API worker failed");stop.request_stop();}, stage4 ? dc24h::api::stage4_account_handler(settings.database)
                                              : dc24h::api::account_handler(settings.database,review));
         api.start();logger.info("Account maintenance API ready; no hub listeners");
         (void)signals.wait(stop.get_token());return api.failed()?1:0;
