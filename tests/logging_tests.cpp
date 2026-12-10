@@ -1,7 +1,9 @@
 #include "dc24h/logging/logger.hpp"
 #include <pwd.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <cerrno>
+#include <cstdarg>
 #include <unistd.h>
 #include <utf8proc.h>
 #include <chrono>
@@ -20,6 +22,10 @@ namespace {
 std::atomic<bool> fail_log_writes{false};
 std::atomic<bool> stall_log_writes{false};
 std::atomic<bool> stalled_writer_seen{false};
+std::atomic<bool> move_credential_before_open{false};
+std::mutex injection_mutex;
+std::optional<dc24h::storage::FileIdentity> write_target;
+std::deque<int> write_steps;
 }
 extern "C" ssize_t __real_write(int, const void*, size_t);
 extern "C" ssize_t __wrap_write(int fd, const void* data, size_t bytes) {
@@ -28,7 +34,31 @@ extern "C" ssize_t __wrap_write(int fd, const void* data, size_t bytes) {
         while (stall_log_writes.load()) { std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
     }
     if (fail_log_writes.load()) { errno=ENOSPC; return -1; }
+    {
+        const std::lock_guard lock(injection_mutex);
+        struct stat state{};
+        if (!write_steps.empty() && ::fstat(fd, &state) == 0 && dc24h::storage::identity(state) == write_target) {
+            const auto step = write_steps.front();
+            write_steps.pop_front();
+            if (step < 0) { errno = -step; return -1; }
+            if (step == 0) { return 0; }
+            bytes = std::min(bytes, static_cast<std::size_t>(step));
+        }
+    }
     return __real_write(fd,data,bytes);
+}
+
+extern "C" int __real_openat(int, const char*, int, ...);
+extern "C" int __wrap_openat(int directory, const char* name, int flags, ...) {
+    if ((flags & O_CREAT) == 0) { return __real_openat(directory, name, flags); }
+    if (std::string_view(name) == "race.log" && move_credential_before_open.exchange(false)) {
+        if (::renameat(directory, "fixture.credential", directory, name) != 0) { std::abort(); }
+    }
+    va_list arguments;
+    va_start(arguments, flags);
+    const auto mode = va_arg(arguments, int);
+    va_end(arguments);
+    return __real_openat(directory, name, flags, mode);
 }
 
 namespace {
@@ -57,6 +87,17 @@ std::size_t occurrences(const std::string& text, std::string_view value) {
     for (std::size_t at = text.find(value); at != std::string::npos;
          at = text.find(value, at + value.size())) { ++count; }
     return count;
+}
+void inject_write_steps(const struct stat& state, std::initializer_list<int> steps) {
+    const std::lock_guard lock(injection_mutex);
+    write_target = dc24h::storage::identity(state);
+    write_steps = steps;
+}
+
+void inject_write_steps(const fs::path& path, std::initializer_list<int> steps) {
+    struct stat state{};
+    require(::stat(path.c_str(), &state) == 0, "missing fault injection file");
+    inject_write_steps(state, steps);
 }
 void severity_and_sanitization() {
     Fixture f;
@@ -289,6 +330,9 @@ void stalled_sink_does_not_block_producers_or_exhaust_the_log_queue() {
         for (int i = 0; i < 1024; ++i) { logger.info("BACKPRESSURE_BURST"); }
         stall_log_writes.store(false);
         logger.flush();
+        const auto snapshot = logger.sink_snapshot().text;
+        require(snapshot.queue_dropped_total > 0 && snapshot.write_failed_total == 0 &&
+            snapshot.shutdown_dropped_total == 0, "queue overflow was counted as an output failure");
     }
     const auto data = f.contents("backpressure.log");
     require(data.find("FIRST_RECORD") != std::string::npos, "initial log record was lost");
@@ -322,6 +366,9 @@ void json_queue_reserves_capacity_for_lifecycle_records() {
         logger.event_json(JsonCategory::admin, "hub_command_result", {{"outcome", "completed"}});
         stall_log_writes.store(false);
         logger.flush();
+        const auto snapshot = logger.sink_snapshot().json;
+        require(snapshot.queue_dropped_total == 256 && snapshot.write_failed_total == 0,
+            "JSON queue overflow was counted as an output failure");
     }
     const auto data = f.contents("connections.jsonl");
     require(data.find("\"event\":\"hub_ready\"") != std::string::npos, "JSON sink was disabled by text log level");
@@ -347,7 +394,12 @@ void connection_log_rotates_with_one_writer() {
     const auto json = f.dir / "connections.jsonl";
     const auto backup = f.dir / "connections.jsonl.1";
     seed_private_file(json, "PREVIOUS\n");
-    fs::resize_file(json, connection_log_limit);
+    {
+        std::fstream file(json, std::ios::in | std::ios::out | std::ios::binary);
+        file.seekp(connection_log_limit - 1);
+        file.put('\n');
+        require(file.good(), "could not seed complete log at rotation boundary");
+    }
     seed_private_file(backup, "OLDER\n");
     const Options options{.file_path = (f.dir / "text.log").string(), .connection_json_path = json.string()};
     {
@@ -410,6 +462,161 @@ void connection_log_refuses_changed_rotation_paths() {
             require(text.empty(), "disabled text logger emitted a rotation warning");
         }
     }
+}
+
+void text_io_accounting_and_recovery() {
+    using namespace dc24h::logging;
+    Fixture f;
+    const auto path = f.dir / "text.log";
+    seed_private_file(path, "PREVIOUS\n");
+    Logger logger({.file_path = path.string()});
+    for (const int step : {-ENOSPC, -EDQUOT, -EIO, 0}) {
+        const auto before = logger.sink_snapshot().text;
+        inject_write_steps(path, {step});
+        logger.info("LOST");
+        logger.flush();
+        const auto after = logger.sink_snapshot().text;
+        require(after.state == SinkState::degraded && after.write_failed_total == before.write_failed_total + 1,
+            "text sink did not count a failed write");
+        require(after.partial_records_total == 0 && after.written_total == 0,
+            "unwritten records were counted as partial or complete");
+    }
+
+    inject_write_steps(path, {-EINTR, 10});
+    logger.info("RECOVERED");
+    logger.flush();
+    const auto complete = logger.sink_snapshot().text;
+    require(complete.state == SinkState::healthy && complete.written_total == 1 &&
+        complete.write_failed_total == 4 && complete.partial_records_total == 0, "short write or EINTR was counted as loss");
+    inject_write_steps(path, {8, -EIO});
+    logger.info("TRUNCATED");
+    logger.flush();
+    const auto partial = logger.sink_snapshot().text;
+    require(partial.write_failed_total == 5 && partial.partial_records_total == 1 && partial.written_total == 1,
+        "partial text record was not accounted once");
+    logger.info("NEXT");
+    logger.flush();
+    const auto data = f.contents("text.log");
+    require(data.starts_with("PREVIOUS\n") && data.find("[INFO] RECOVERED\n") != std::string::npos &&
+        data.find("[INFO] NEXT\n") != std::string::npos && data.find("TRUNCATED") == std::string::npos,
+        "append recovery overwrote or replayed a record");
+    require(occurrences(data, "\n") == 4, "a partial record was not separated from the next record");
+}
+
+void text_eagain_on_stderr_is_retried() {
+    using namespace dc24h::logging;
+    int pipe[2]{};
+    require(::pipe2(pipe, O_CLOEXEC) == 0, "could not create stderr test pipe");
+    const dc24h::storage::FileDescriptor read_end(pipe[0]), write_end(pipe[1]);
+    const dc24h::storage::FileDescriptor saved(::fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, 3));
+    require(static_cast<bool>(saved) && ::dup2(write_end.get(), STDERR_FILENO) >= 0, "could not redirect stderr");
+    struct Restore {
+        int fd;
+        ~Restore() { (void)::dup2(fd, STDERR_FILENO); }
+    } restore{saved.get()};
+    struct stat status{};
+    require(::fstat(write_end.get(), &status) == 0, "could not inspect pipe");
+    Logger logger;
+    inject_write_steps(status, {-EAGAIN});
+    logger.info("PIPE_RECOVERY");
+    logger.flush();
+    const auto snapshot = logger.sink_snapshot().text;
+    require(snapshot.written_total == 1 && snapshot.write_failed_total == 0, "retryable stderr write was lost");
+}
+
+void json_io_failure_counts_partial_and_unavailable_records() {
+    using namespace dc24h::logging;
+    Fixture f;
+    const auto json = f.dir / "connections.jsonl";
+    const Options options{.level = Level::off, .file_path = (f.dir / "text.log").string(),
+                          .connection_json_path = json.string()};
+    {
+        Logger logger(options);
+        require(logger.sink_snapshot().text.state == SinkState::disabled, "off text sink has an active state");
+        require(logger.sink_snapshot().json.state == SinkState::healthy, "JSON sink did not open");
+        struct ResumeWriter {
+            ~ResumeWriter() { stall_log_writes.store(false); }
+        } resume;
+        stalled_writer_seen.store(false);
+        stall_log_writes.store(true);
+        inject_write_steps(json, {12, -EDQUOT});
+        logger.event_json(JsonCategory::hub, "partial");
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (!stalled_writer_seen.load() && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        require(stalled_writer_seen.load(), "JSON writer did not reach the injected write");
+        logger.event_json(JsonCategory::hub, "already_queued");
+        stall_log_writes.store(false);
+        logger.flush();
+        logger.event_json(JsonCategory::hub, "offered_after_failure");
+        const auto snapshot = logger.sink_snapshot().json;
+        require(snapshot.state == SinkState::unavailable && !logger.connection_json_enabled(), "faulted JSON sink remained active");
+        require(snapshot.written_total == 0 && snapshot.write_failed_total == 1 && snapshot.partial_records_total == 1 &&
+            snapshot.unavailable_dropped_total == 2 && snapshot.queue_dropped_total == 0,
+            "JSON failure did not account for the partial and skipped records");
+    }
+    const auto before = f.contents("connections.jsonl");
+    require(before.size() == 12 && !before.ends_with('\n'), "partial JSON record was discarded or completed incorrectly");
+    {
+        Logger reopened(options);
+        require(reopened.sink_snapshot().json.state == SinkState::unavailable, "incomplete JSON tail was accepted at startup");
+        reopened.event_json(JsonCategory::hub, "after_restart");
+    }
+    require(f.contents("connections.jsonl") == before && f.contents("text.log").empty(),
+        "reopening the JSON log modified the incomplete tail or bypassed text off");
+}
+
+void shutdown_accounts_for_pending_records() {
+    using namespace dc24h::logging;
+    Fixture f;
+    Logger logger({.file_path = (f.dir / "text.log").string()});
+    struct ResumeWriter {
+        ~ResumeWriter() { stall_log_writes.store(false); }
+    } resume;
+    stalled_writer_seen.store(false);
+    stall_log_writes.store(true);
+    logger.info("ACTIVE");
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!stalled_writer_seen.load() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    require(stalled_writer_seen.load(), "writer did not reach the blocked sink");
+    for (int i = 0; i < 10; ++i) { logger.info("PENDING"); }
+    std::jthread unblock([] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+        stall_log_writes.store(false);
+    });
+    logger.stop();
+    const auto stats = logger.sink_snapshot().text;
+    require(stats.shutdown_dropped_total == 10 && stats.written_total == 1 &&
+        stats.queue_dropped_total == 0 && stats.write_failed_total == 0, "shutdown loss was not accounted separately");
+}
+
+void protected_inode_is_refused_after_a_name_change() {
+    using namespace dc24h::logging;
+    Fixture f;
+    const auto count_fds = [] {
+        return std::distance(fs::directory_iterator("/proc/self/fd"), fs::directory_iterator{});
+    };
+    const auto before = count_fds();
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        const auto protected_path = f.dir / "fixture.credential";
+        const auto log = f.dir / "race.log";
+        seed_private_file(protected_path, "DO NOT APPEND\n");
+        move_credential_before_open.store(true);
+        bool refused = false;
+        try {
+            Logger logger({.file_path = log.string(), .protected_paths = {protected_path.string()}});
+            logger.info("UNEXPECTED");
+        } catch (const std::runtime_error& error) {
+            refused = std::string_view(error.what()) == "Log file cannot target configuration or credential files";
+        }
+        require(!move_credential_before_open.load() && refused, "a protected file was opened after its name changed");
+        require(f.contents("race.log") == "DO NOT APPEND\n", "a protected file was modified");
+        fs::remove(log);
+    }
+    require(before == count_fds(), "a failed log open leaked a descriptor");
 }
 
 void private_file_and_security_records() {
@@ -568,6 +775,11 @@ int main() {
         json_queue_reserves_capacity_for_lifecycle_records();
         connection_log_rotates_with_one_writer();
         connection_log_refuses_changed_rotation_paths();
+        text_io_accounting_and_recovery();
+        text_eagain_on_stderr_is_retried();
+        json_io_failure_counts_partial_and_unavailable_records();
+        shutdown_accounts_for_pending_records();
+        protected_inode_is_refused_after_a_name_change();
         chat_budget_levels_and_localization();
         private_file_and_security_records();
         std::cout << "Logging levels, sanitization, connection events and rate budget OK\n";

@@ -169,6 +169,26 @@ void paths_follow_the_resolved_ini_directory() {
     require(settings.logging.file_path == (real / "logs/hub.log").string(), "Relative log path used the wrong directory");
 }
 
+void unicode_configuration_fields() {
+    Fixture fixture;
+    const std::string message = "Witaj 👩‍💻 پ\u200cیوسته \u2067שלום\u2069 \u200btekst";
+    fixture.write(message + "\r\n", "motd");
+    const auto path = fixture.write("\xef\xbb\xbf# \u2067שלום\u2069\r\n[chat]\r\nwelcome_message=" +
+        message + "\r\nmotd_file=motd\r\n");
+    const auto settings = dc24h::configuration::load_file(path.string());
+    dc24h::configuration::validate(settings);
+    require(settings.network.chat.welcome_message == message && settings.network.chat.motd == message + "\n",
+        "Unicode welcome and MOTD were changed");
+    for (const auto* bad : {"# embedded\ufeffBOM\n", "# \u202aembedding\u202c\n",
+                            "[chat]\nwelcome_message=\u202eoverride\n",
+                            "[database]\nuser=tech\u200bname\n",
+                            "[database]\nuser=tech\u2067name\u2069\n",
+                            "[net\u200bwork]\nlisten=127.0.0.1:0\n"}) {
+        fixture.write(bad);
+        invalid([&] { (void)dc24h::configuration::load_file(path.string()); });
+    }
+}
+
 void user_limits() {
     Fixture fx;
     require(dc24h::i18n::help(dc24h::i18n::Language::us).find("--max-users")!=std::string_view::npos &&
@@ -392,6 +412,7 @@ int main() {
         invalid_configs();
         boundaries_and_precedence();
         paths_follow_the_resolved_ini_directory();
+        unicode_configuration_fields();
         user_limits();
         chat_limits();
         chat_welcome_ini_bounds();

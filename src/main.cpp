@@ -21,6 +21,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
+#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <iostream>
@@ -30,10 +31,45 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <utility>
 
 namespace {
+using dc24h::i18n::Language;
+constexpr auto unexpected_error = "Unexpected process error";
+
+std::string safe_error(const std::exception& error) {
+    const std::string_view message(error.what(), ::strnlen(error.what(), 256));
+    if (dc24h::i18n::is_diagnostic(message)) { return std::string(message); }
+    if (const auto* system = dynamic_cast<const std::system_error*>(&error)) {
+        const auto operation = message.substr(0, message.find(": "));
+        const auto code = system->code();
+        if (code.category() == std::generic_category() || code.category() == std::system_category()) {
+            std::string reason(dc24h::i18n::is_diagnostic(operation) ? operation : "Operating system failure");
+            return reason + " (errno=" + std::to_string(code.value()) + ")";
+        }
+    }
+    return unexpected_error;
+}
+
+void report_fatal_error(Language language, std::string_view prefix, std::string_view reason,
+                        bool usage = false) noexcept {
+    try {
+        auto message = dc24h::i18n::translate(prefix, language) + dc24h::i18n::translate(reason, language);
+        if (usage) { message += dc24h::i18n::translate(". Use dc24h --help.\n", language); }
+        dc24h::logging::report_diagnostic(message);
+    } catch (...) {
+        dc24h::logging::report_diagnostic(language == Language::pl ? "Nieoczekiwany błąd procesu" : unexpected_error);
+    }
+}
+
+void report_fatal_exception(Language language, std::string_view prefix, const std::exception& error,
+                            bool usage = false) noexcept {
+    try { report_fatal_error(language, prefix, safe_error(error), usage); }
+    catch (...) { report_fatal_error(language, prefix, unexpected_error, usage); }
+}
+
 void read_ban_list_page(dc24h::database::Connection& connection, dc24h::admin::LiveJob& job, dc24h::bans::Timestamp now) {
     using namespace dc24h;
     const auto rows = bans::Repository(connection).list(job.ban_cursor, bans::Filter::all, now);
@@ -98,7 +134,7 @@ void finish_restart(const RestartAudit& record, bool succeeded, dc24h::logging::
         dc24h::audit::Repository(database).finish_service(record.event, record.actor, succeeded);
     } catch (...) {
         if (logger) { logger->warning("Hub restart audit outcome unavailable"); }
-        else { std::cerr << "Hub restart audit outcome unavailable\n"; }
+        else { dc24h::logging::report_diagnostic("Hub restart audit outcome unavailable", true); }
     }
 }
 }
@@ -106,7 +142,7 @@ void finish_restart(const RestartAudit& record, bool succeeded, dc24h::logging::
 int main(int argc, char* argv[]) try {
     // A TLS write after a peer closes must fail locally, not kill the process.
     if (std::signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
-        std::cerr << "Cannot configure SIGPIPE handling\n";
+        report_fatal_error(Language::us, {}, "Cannot configure SIGPIPE handling");
         return EXIT_FAILURE;
     }
     dc24h::core::ShutdownController shutdown;
@@ -124,9 +160,7 @@ int main(int argc, char* argv[]) try {
         }
     } catch (const std::exception& error) {
         if (shutdown.signal() != 0) { return signal_result(); }
-        std::cerr << dc24h::i18n::translate("Invalid arguments: ", language)
-                  << dc24h::i18n::translate(error.what(), language)
-                  << dc24h::i18n::translate(". Use dc24h --help.\n", language);
+        report_fatal_exception(language, "Invalid arguments: ", error, true);
         return 2;
     }
     if (shutdown.signal() != 0) { return signal_result(); }
@@ -150,8 +184,7 @@ int main(int argc, char* argv[]) try {
             std::cout << dc24h::i18n::translate("Configuration OK (network ports not bound; log file not opened)\n", language);
             return EXIT_SUCCESS;
         } catch (const std::exception& error) {
-            std::cerr << dc24h::i18n::translate("Configuration check failed: ", language)
-                      << dc24h::i18n::translate(error.what(), language) << '\n';
+            report_fatal_exception(language, "Configuration check failed: ", error);
             return 2;
         }
     }
@@ -183,7 +216,7 @@ int main(int argc, char* argv[]) try {
             }
             return EXIT_SUCCESS;
         } catch (const std::exception& error) {
-            std::cerr << dc24h::i18n::translate(error.what(), language) << '\n';
+            report_fatal_exception(language, {}, error);
             return EXIT_FAILURE;
         }
     }
@@ -197,7 +230,7 @@ int main(int argc, char* argv[]) try {
                                const std::optional<RestartAudit>& starting, bool& startup_reached) {
         auto settings = current;
         shutdown.phase("Logger");
-        dc24h::logging::Logger logger(settings.logging);
+        dc24h::logging::Logger logger(dc24h::configuration::logging_options(settings));
         using dc24h::logging::JsonCategory;
         std::stop_source hub_stop;
         const auto stopping = hub_stop.get_token();
@@ -205,13 +238,20 @@ int main(int argc, char* argv[]) try {
             shutdown.begin_shutdown();
             hub_stop.request_stop();
         };
+        std::atomic_flag failure_reported;
+        const auto failed = [&](std::string_view cause) noexcept {
+            if (failure_reported.test_and_set()) { return; }
+            report_fatal_error(settings.logging.language, "Hub failure: ", cause);
+            if (!logger.uses_stderr()) { logger.error(cause); }
+            logger.event_json(JsonCategory::hub, "hub_failed");
+        };
         const std::stop_callback on_termination(shutdown.termination(), [&] {
             const auto received = shutdown.signal();
             if (received > 0) {
                 logger.event_json(JsonCategory::hub, "shutdown_requested", {{"signal", received == SIGINT ? "SIGINT" : "SIGTERM"}});
             }
             stop_hub();
-            if (received < 0) { logger.error("Termination signal waiter failed"); }
+            if (received < 0) { failed("Termination signal waiter failed"); }
             else { logger.info(received == SIGINT ? "Received SIGINT; requesting stop" : "Received SIGTERM; requesting stop"); }
         });
         const auto stopped = [&](int result) {
@@ -422,7 +462,7 @@ int main(int argc, char* argv[]) try {
                         profile->bot_nickname,profile->bot_description,profile->share_limits,profile->user_capacity,
                         profile->send_user_info(), stats.listeners_started, stats.accept_cooldown,
                         stats.connection_capacity_available, stats.accept_pauses};
-                }, [&] { api_failed.store(true); stop_hub(); },
+                }, [&] { api_failed.store(true); stop_hub(); failed("Local API worker failed"); },
                 database_enabled && stage4_private_auth
                     ? dc24h::api::public_account_access_handler(database_options)
                     : dc24h::api::AccountHandler{},
@@ -656,8 +696,8 @@ int main(int argc, char* argv[]) try {
             stop_hub();
             const bool interrupted = shutdown.signal() > 0 && !api_failed.load();
             if (!interrupted) {
-                logger.error(error.what());
-                logger.event_json(JsonCategory::hub, "hub_failed");
+                try { failed(safe_error(error)); }
+                catch (...) { failed(unexpected_error); }
             }
             if (restart) {
                 shutdown.phase("restart audit");
@@ -687,15 +727,14 @@ int main(int argc, char* argv[]) try {
             shutdown.begin_shutdown();
             if (shutdown.signal() > 0) { result = EXIT_SUCCESS; }
             else {
-                std::cerr << dc24h::i18n::translate("Startup failure: ", settings.logging.language)
-                          << dc24h::i18n::translate(error.what(), settings.logging.language) << '\n';
+                report_fatal_exception(settings.logging.language, "Startup failure: ", error);
             }
         }
         if (starting && !startup_reached) {
             shutdown.phase("restart audit");
             finish_restart(*starting, false);
             if (shutdown.signal() == 0 && result == EXIT_FAILURE && fallback) {
-                std::cerr << "Hub restart failed. Restoring previous startup settings.\n";
+                dc24h::logging::report_diagnostic("Hub restart failed. Restoring previous startup settings.", true);
                 settings = std::move(*fallback);
                 fallback.reset();
                 starting.reset();
@@ -710,6 +749,6 @@ int main(int argc, char* argv[]) try {
         shutdown.finish_cycle();
     }
 } catch (const std::exception& error) {
-    std::cerr << "Startup failure: " << error.what() << '\n';
+    report_fatal_exception(Language::us, "Startup failure: ", error);
     return EXIT_FAILURE;
 }

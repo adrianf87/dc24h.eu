@@ -4,7 +4,10 @@
 
 #include <atomic>
 #include <cerrno>
+#include <cstdarg>
 #include <cstdlib>
+#include <fcntl.h>
+#include <stdexcept>
 #include <string_view>
 
 namespace {
@@ -22,6 +25,9 @@ void pause_at(std::string_view marker) {
 
 extern "C" int __real_SSL_CTX_use_certificate(SSL_CTX*, X509*);
 extern "C" int __wrap_SSL_CTX_use_certificate(SSL_CTX* ctx, X509* certificate) {
+    if (enabled("fatal") || enabled("fatal_blocked_stderr")) {
+        throw std::runtime_error("TEST_PRIVATE_FATAL\n\x1b[2JUNTRUSTED_LINE");
+    }
     if (enabled("tls")) { pause_at("tls\n"); }
     return __real_SSL_CTX_use_certificate(ctx, certificate);
 }
@@ -82,4 +88,24 @@ extern "C" int __wrap_close(int fd) {
         errno = error;
     }
     return __real_close(fd);
+}
+
+extern "C" int __real_openat(int, const char*, int, ...);
+extern "C" int __wrap_openat(int directory, const char* name, int flags, ...) {
+    if (enabled("ini_directory") && std::string_view(name) == "hub.ini") { pause_at("ini_directory\n"); }
+    if ((flags & O_CREAT) == 0) { return __real_openat(directory, name, flags); }
+    va_list arguments;
+    va_start(arguments, flags);
+    const auto mode = va_arg(arguments, int);
+    va_end(arguments);
+    return __real_openat(directory, name, flags, mode);
+}
+
+extern "C" ssize_t __real_write(int, const void*, size_t);
+extern "C" ssize_t __wrap_write(int fd, const void* data, size_t size) {
+    if (enabled("fatal_blocked_stderr") &&
+        std::string_view(static_cast<const char*>(data), size).find("Hub failure: ") != std::string_view::npos) {
+        ::sleep(10);
+    }
+    return __real_write(fd, data, size);
 }

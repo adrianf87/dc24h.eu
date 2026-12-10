@@ -85,6 +85,47 @@ class ConfigurationProcessTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((self.root / '--hub.log').exists())
 
+    def test_strict_utf8_paths_apply_to_ini_cli_and_environment(self):
+        baseline = self.create_config('[general]\nlanguage=us\n')
+        invalid = [b'\xf0\x9f\x90', b'\xc0\xaf', b'\x80', b'\x1b'] + [
+            chr(cp).encode() for cp in (0x85, 0x9f, 0x2028, 0x2029, 0x202e, 0x2066, 0x2069, 0x200b, 0xfeff)
+        ]
+        for value in invalid:
+            with self.subTest(value=value):
+                path = os.fsdecode(b'fixture' + value + b'.log')
+                baseline.write_bytes(b'[logging]\nfile=fixture' + value + b'.log\n')
+                checked = self.run_cli('--config', baseline, '--check-config')
+                self.assertEqual(checked.returncode, 2, checked.stderr)
+                self.assertEqual(self.run_cli('--check-config', '--log-file', path).returncode, 2)
+                for key in ('DC24H_CONNECTION_LOG', 'DC24H_WEBADMIN_AUTH_SOCKET', 'DC24H_WEBADMIN_AUTH_TOKEN_FILE'):
+                    env = dict(os.environ, **{key: path})
+                    result = self.run_cli('--check-config', env=env)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertNotIn(b'fixture', result.stderr)
+        result = self.run_cli('--check-config', '--log-file', 'a' * 4096)
+        self.assertEqual(result.returncode, 2, result.stderr)
+
+    def test_unicode_paths_preserve_distinct_nfc_and_nfd_filenames(self):
+        nfc = 'zażółć 👩\u200d💻.log'
+        nfd = 'zaz\u0307o\u0301łc\u0301 👩\u200d💻.log'
+        ini = self.create_config(f'\ufeff# Komentarz \u2067שלום\u2069\n[logging]\nfile={nfc}\n')
+        (self.root / nfc).touch()
+        (self.root / nfd).touch()
+        env = dict(os.environ, DC24H_CONNECTION_LOG=nfd)
+        result = self.run_cli('--config', ini, '--check-config', env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(list(self.root.glob('*.log'))), 2)
+
+    def test_canonical_ini_parent_must_be_utf8(self):
+        raw_directory = self.root / os.fsdecode(b'fixture-\xff')
+        raw_directory.mkdir()
+        (raw_directory / 'hub.ini').write_text('[general]\nlanguage=us\n', encoding='utf-8')
+        alias = self.root / 'visible'
+        alias.symlink_to(raw_directory, target_is_directory=True)
+        result = self.run_cli('--config', alias / 'hub.ini', '--check-config')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertNotIn(b'fixture-', result.stderr)
+
     def test_loopback_transport_and_file_logging(self):
         log = self.root / 'server.log'
         ini = self.create_config('[network]\nlisten = 127.0.0.1:0\n'

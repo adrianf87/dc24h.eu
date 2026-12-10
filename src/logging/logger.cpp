@@ -1,4 +1,5 @@
 #include "dc24h/logging/logger.hpp"
+#include "dc24h/text/configuration_text.hpp"
 
 #include <fcntl.h>
 #include <sys/file.h>
@@ -13,14 +14,60 @@
 #include <algorithm>
 #include <limits>
 #include <cerrno>
+#include <climits>
 #include <cstdio>
 #include <ctime>
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <system_error>
 #include <utility>
 
 namespace dc24h::logging {
+class LogDirectory {
+public:
+    explicit LogDirectory(const std::string& path) {
+        namespace fs = std::filesystem;
+        const auto valid = [](std::string_view value) {
+            return !value.empty() && value.size() < PATH_MAX &&
+                text::valid_configuration_text(value, text::ConfigurationText::path);
+        };
+        if (!valid(path)) { throw std::invalid_argument("Configuration path contains invalid UTF-8 or formatting characters"); }
+        std::error_code error;
+        const auto absolute = fs::absolute(path, error);
+        if (error || !valid(absolute.string())) { throw std::invalid_argument("Cannot resolve configured path"); }
+        leaf_ = absolute.filename().string();
+        if (leaf_.empty() || leaf_ == "." || leaf_ == "..") {
+            throw std::invalid_argument("Configuration path must name a file");
+        }
+        directory_path_ = absolute.parent_path().string();
+        fd_ = storage::FileDescriptor(::open(directory_path_.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC));
+        struct stat opened{};
+        if (!fd_ || ::fstat(fd_.get(), &opened) != 0) {
+            throw std::system_error(errno, std::generic_category(), "Cannot open configured log file");
+        }
+        identity_ = storage::identity(opened);
+        check_location();
+    }
+
+    [[nodiscard]] int fd() const noexcept { return fd_.get(); }
+    [[nodiscard]] const std::string& leaf() const noexcept { return leaf_; }
+    [[nodiscard]] std::string backup() const { return leaf_ + connection_log_backup_suffix; }
+
+    void check_location() const {
+        struct stat named{};
+        if (::stat(directory_path_.c_str(), &named) != 0 || storage::identity(named) != identity_) {
+            throw std::runtime_error("Configured log directory changed");
+        }
+    }
+
+private:
+    storage::FileDescriptor fd_;
+    storage::FileIdentity identity_{};
+    std::string directory_path_;
+    std::string leaf_;
+};
+
 namespace {
 using Clock = std::chrono::steady_clock;
 constexpr std::chrono::seconds drain_budget{1};
@@ -202,41 +249,50 @@ void check_private_log(const struct stat& state) {
 }
 
 bool same_inode(const struct stat& first, const struct stat& second) noexcept {
-    return first.st_dev == second.st_dev && first.st_ino == second.st_ino;
+    return storage::identity(first) == storage::identity(second);
 }
 
-int open_log_file(const std::string& path) {
-    if (path.find('\0') != std::string::npos) {
-        throw std::invalid_argument("Log file path contains a NUL byte");
+std::optional<storage::FileIdentity> protected_identity(const std::string& path) {
+    const storage::FileDescriptor fd(::open(path.c_str(), O_PATH | O_CLOEXEC));
+    if (!fd) {
+        if (errno == ENOENT || errno == ENOTDIR) { return std::nullopt; }
+        throw std::runtime_error("Cannot inspect protected log path");
     }
-    constexpr int flags = O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY;
-    const int created = ::open(path.c_str(), flags | O_CREAT | O_EXCL, 0600);
-    int fd = created;
+    return storage::identity(file_status(fd.get()));
+}
+
+storage::FileDescriptor open_log_file(const LogDirectory& path, int mode, const auto& check_protected) {
+    const int flags = mode | O_APPEND | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY;
+    path.check_location();
+    storage::FileDescriptor file(::openat(path.fd(), path.leaf().c_str(), flags | O_CREAT | O_EXCL, 0600));
+    const bool created = static_cast<bool>(file);
     struct stat named{};
-    if (fd < 0 && errno == EEXIST) {
-        if (::lstat(path.c_str(), &named) != 0) {
+    if (!file && errno == EEXIST) {
+        if (::fstatat(path.fd(), path.leaf().c_str(), &named, AT_SYMLINK_NOFOLLOW) != 0) {
             throw std::system_error(errno, std::generic_category(), "Cannot inspect configured log file");
         }
         check_private_log(named);
-        fd = ::open(path.c_str(), flags);
+        check_protected(named);
+        file = storage::FileDescriptor(::openat(path.fd(), path.leaf().c_str(), flags));
     }
-    if (fd < 0) {
+    if (!file) {
         throw std::system_error(errno, std::generic_category(), "Cannot open configured log file");
     }
-    try {
-        if (created >= 0 && ::fchmod(fd, 0600) != 0) {
-            throw std::runtime_error("Configured log file must be private");
-        }
-        const auto opened = file_status(fd);
-        check_private_log(opened);
-        if (created < 0 && !same_inode(named, opened)) {
-            throw std::runtime_error("Configured log file changed while opening");
-        }
-    } catch (...) {
-        ::close(fd);
-        throw;
+    const auto opened = file_status(file.get());
+    check_protected(opened);
+    if (!created && !same_inode(named, opened)) {
+        throw std::runtime_error("Configured log file changed while opening");
     }
-    return fd;
+    path.check_location();
+    struct stat current{};
+    if (::fstatat(path.fd(), path.leaf().c_str(), &current, AT_SYMLINK_NOFOLLOW) != 0 || !same_inode(current, opened)) {
+        throw std::runtime_error("Configured log file changed while opening");
+    }
+    if (created && ::fchmod(file.get(), 0600) != 0) {
+        throw std::runtime_error("Configured log file must be private");
+    }
+    check_private_log(file_status(file.get()));
+    return file;
 }
 
 void check_distinct_log(const struct stat& state, int text_fd) {
@@ -246,29 +302,33 @@ void check_distinct_log(const struct stat& state, int text_fd) {
     }
 }
 
-void check_connection_backup(const std::string& backup, int text_fd) {
+void check_connection_backup(const LogDirectory& path, int text_fd, const auto& check_protected) {
+    const auto backup = path.backup();
     struct stat state{};
-    if (::lstat(backup.c_str(), &state) == 0) {
+    if (::fstatat(path.fd(), backup.c_str(), &state, AT_SYMLINK_NOFOLLOW) == 0) {
         check_private_log(state);
         check_distinct_log(state, text_fd);
+        check_protected(state);
     } else if (errno != ENOENT) {
         throw std::system_error(errno, std::generic_category(), "Cannot inspect connection log backup");
     }
 }
 
-int open_connection_log(const std::string& path, int text_fd) {
-    const int fd = open_log_file(path);
-    try {
-        check_distinct_log(file_status(fd), text_fd);
-        check_connection_backup(path + connection_log_backup_suffix, text_fd);
-        if (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
-            throw std::system_error(errno, std::generic_category(), "Cannot lock connection log");
-        }
-        return fd;
-    } catch (...) {
-        ::close(fd);
-        throw;
+storage::FileDescriptor open_connection_log(const LogDirectory& path, int text_fd, const auto& check_protected) {
+    auto file = open_log_file(path, O_RDWR, check_protected);
+    if (::flock(file.get(), LOCK_EX | LOCK_NB) != 0) {
+        throw std::system_error(errno, std::generic_category(), "Cannot lock connection log");
     }
+    const auto state = file_status(file.get());
+    check_distinct_log(state, text_fd);
+    check_connection_backup(path, text_fd, check_protected);
+    if (state.st_size > 0) {
+        char last{};
+        ssize_t count{};
+        do { count = ::pread(file.get(), &last, 1, state.st_size - 1); } while (count < 0 && errno == EINTR);
+        if (count != 1 || last != '\n') { throw std::runtime_error("Connection log ends in an incomplete record"); }
+    }
+    return file;
 }
 
 std::string_view event_name(ConnectionEvent event) noexcept {
@@ -309,21 +369,46 @@ std::string_view event_name(ConnectionEvent event) noexcept {
 
 std::string_view connection_event_name(ConnectionEvent event) noexcept { return event_name(event); }
 
+void report_diagnostic(std::string_view message, bool warning) noexcept {
+    if (message.ends_with('\n')) { message.remove_suffix(1); }
+    try {
+        write_diagnostic_to_stderr(log_line(warning ? "WARN" : "ERROR", message, i18n::Language::us));
+    } catch (...) {
+        write_diagnostic_to_stderr(warning ? "[WARN] Logging diagnostic unavailable\n" : "[ERROR] Hub process failed\n");
+    }
+}
+
 Logger::Logger(i18n::Language language) : Logger(Options{Level::info, {}, language}) {}
 
 Logger::Logger(Options options)
-    : json_path_(std::move(options.connection_json_path)), run_id_(next_run_id.fetch_add(1, std::memory_order_relaxed)),
+    : json_path_(std::move(options.connection_json_path)), protected_paths_(std::move(options.protected_paths)),
+      run_id_(next_run_id.fetch_add(1, std::memory_order_relaxed)),
       level_(options.level), language_(options.language), connections_(options.connections), chat_(options.chat) {
     if (level_ != Level::info && level_ != Level::warning && level_ != Level::error && level_ != Level::off) {
         throw std::invalid_argument("Invalid log level");
     }
+    if (options.configuration_identity) { protected_files_.push_back(*options.configuration_identity); }
+    for (const auto& path : protected_paths_) {
+        if (const auto identity = protected_identity(path)) { protected_files_.push_back(*identity); }
+    }
+    const auto check_protected = [this](const struct stat& state) { check_protected_file(state); };
     if (options.file_path.empty()) { stderr_.emplace(); }
-    else { file_fd_ = open_log_file(options.file_path); }
+    else { file_fd_ = open_log_file(LogDirectory(options.file_path), O_WRONLY, check_protected).release(); }
+    if (level_ != Level::off) {
+        sinks_.text.state = stderr_ && stderr_->fd() < 0 ? SinkState::unavailable : SinkState::healthy;
+    }
     try {
         if (!json_path_.empty()) {
-            try { json_fd_ = open_connection_log(json_path_, stderr_ ? stderr_->fd() : file_fd_); }
-            catch (...) { warning("Connection JSON sink unavailable at startup"); }
+            try {
+                json_directory_ = std::make_unique<LogDirectory>(json_path_);
+                json_fd_ = open_connection_log(*json_directory_, stderr_ ? stderr_->fd() : file_fd_, check_protected).release();
+            }
+            catch (...) { report_sink_warning("Connection JSON sink unavailable at startup"); }
+            sinks_.json.state = json_fd_ >= 0 ? SinkState::healthy : SinkState::unavailable;
             json_available_.store(json_fd_ >= 0, std::memory_order_relaxed);
+        }
+        if (sinks_.text.state == SinkState::unavailable && connection_json_enabled()) {
+            enqueue_json("logging", "text_sink_unavailable", {}, nullptr, false);
         }
         writer_ = std::jthread([this] { writer_loop(); });
     }
@@ -334,7 +419,23 @@ Logger::Logger(Options options)
     }
 }
 
+void Logger::check_protected_file(const struct stat& status) const {
+    const auto identity = storage::identity(status);
+    constexpr auto message = "Log file cannot target configuration or credential files";
+    if (std::ranges::find(protected_files_, identity) != protected_files_.end()) { throw std::runtime_error(message); }
+    for (const auto& path : protected_paths_) {
+        if (protected_identity(path) == identity) { throw std::runtime_error(message); }
+    }
+}
+
 Logger::~Logger() {
+    stop();
+    if (json_fd_ >= 0) { ::close(json_fd_); }
+    if (file_fd_ >= 0) { ::close(file_fd_); }
+}
+
+void Logger::stop() noexcept {
+    if (!writer_.joinable()) { return; }
     drain_deadline_.store(Clock::now() + drain_budget);
     try {
         const std::lock_guard lock(mutex_);
@@ -345,14 +446,24 @@ Logger::~Logger() {
     } catch (...) { /* Best effort during shutdown too. */ }
     { const std::lock_guard lock(mutex_); stopping_ = true; }
     wake_.notify_one();
-    if (writer_.joinable()) { writer_.join(); }
-    if (json_fd_ >= 0) { ::close(json_fd_); }
-    if (file_fd_ >= 0) { ::close(file_fd_); }
+    writer_.join();
 }
 
 void Logger::flush() {
     std::unique_lock lock(mutex_);
     drained_.wait(lock, [this] { return pending_.empty() && json_pending_.empty() && !writing_ && queue_dropped_ == 0 && json_dropped_ == 0; });
+}
+
+SinkSnapshots Logger::sink_snapshot() const {
+    const std::lock_guard lock(mutex_);
+    return sinks_;
+}
+
+bool Logger::uses_stderr() const noexcept {
+    if (stderr_) { return true; }
+    struct stat text{}, standard_error{};
+    return file_fd_ >= 0 && ::fstat(file_fd_, &text) == 0 && ::fstat(STDERR_FILENO, &standard_error) == 0 &&
+        same_inode(text, standard_error);
 }
 
 void Logger::writer_loop() noexcept {
@@ -368,6 +479,8 @@ void Logger::writer_loop() noexcept {
             std::unique_lock lock(mutex_);
             wake_.wait(lock, [this] { return stopping_ || !pending_.empty() || !json_pending_.empty() || queue_dropped_ != 0 || json_dropped_ != 0; });
             if (Clock::now() >= drain_deadline_.load()) {
+                chat::add_saturating(sinks_.text.shutdown_dropped_total, pending_.size());
+                chat::add_saturating(sinks_.json.shutdown_dropped_total, json_pending_.size());
                 pending_.clear();
                 json_pending_.clear();
                 queue_dropped_ = json_dropped_ = 0;
@@ -401,6 +514,7 @@ void Logger::writer_loop() noexcept {
             // Allocation failure in a best-effort logger must not terminate
             // the process. The next wakeup or shutdown can retry the drain.
             std::lock_guard lock(mutex_);
+            chat::add_saturating((json ? sinks_.json : sinks_.text).format_dropped_total);
             queue_dropped_ = 0;
             json_dropped_ = 0;
             writing_ = false;
@@ -418,59 +532,141 @@ void Logger::writer_loop() noexcept {
     }
 }
 
-void Logger::write_text_line(std::string_view line) noexcept {
+Logger::RecordResult Logger::write_record(std::string_view line, int fd, const StderrSink* stderr) const noexcept {
     constexpr std::chrono::milliseconds write_budget{250};
     const auto write_deadline = Clock::now() + write_budget;
+    bool started = false;
     while (!line.empty() && Clock::now() < std::min(write_deadline, drain_deadline_.load())) {
-        const auto count = stderr_ ? stderr_->write(line) : ::write(file_fd_, line.data(), line.size());
-        if (count > 0) { line.remove_prefix(static_cast<std::size_t>(count)); continue; }
+        const auto count = stderr ? stderr->write(line) : ::write(fd, line.data(), line.size());
+        if (count > 0) {
+            started = true;
+            line.remove_prefix(static_cast<std::size_t>(count));
+            continue;
+        }
         if (count < 0 && errno == EINTR) { continue; }
-        if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) && stderr_) {
-            pollfd ready{stderr_->fd(), POLLOUT, 0};
+        if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) && stderr) {
+            pollfd ready{stderr->fd(), POLLOUT, 0};
             const auto deadline = std::min(write_deadline, drain_deadline_.load());
             const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now()).count();
-            if (remaining > 0 && ::poll(&ready, 1, static_cast<int>(remaining)) > 0 && (ready.revents & POLLOUT) != 0) { continue; }
+            if (remaining > 0) {
+                const int available = ::poll(&ready, 1, static_cast<int>(remaining));
+                if ((available > 0 && (ready.revents & POLLOUT) != 0) || (available < 0 && errno == EINTR)) { continue; }
+            }
         }
         break;
     }
+    if (line.empty()) { return RecordResult::complete; }
+    if (started) { return RecordResult::partial; }
+    return Clock::now() >= drain_deadline_.load() ? RecordResult::shutdown : RecordResult::unwritten;
+}
+
+void Logger::count_result(SinkSnapshot& snapshot, RecordResult result) noexcept {
+    switch (result) {
+    case RecordResult::complete: chat::add_saturating(snapshot.written_total); break;
+    case RecordResult::shutdown: chat::add_saturating(snapshot.shutdown_dropped_total); break;
+    case RecordResult::partial:
+        chat::add_saturating(snapshot.partial_records_total);
+        [[fallthrough]];
+    case RecordResult::unwritten: chat::add_saturating(snapshot.write_failed_total); break;
+    }
+}
+
+void Logger::write_text_line(std::string_view line) noexcept {
+    const StderrSink* stderr = stderr_ ? &*stderr_ : nullptr;
+    auto result = RecordResult::complete;
+    if (text_needs_newline_) { result = write_record("\n", file_fd_, stderr); }
+    if (result == RecordResult::complete) {
+        result = write_record(line, file_fd_, stderr);
+        text_needs_newline_ = result == RecordResult::partial;
+    }
+    const char* message = nullptr;
+    std::string_view event;
+    {
+        const std::lock_guard lock(mutex_);
+        auto& stats = sinks_.text;
+        count_result(stats, result);
+        if (result == RecordResult::complete) {
+            stats.state = SinkState::healthy;
+            if (std::exchange(text_failure_reported_, false)) {
+                message = "Text logging recovered";
+                event = "text_sink_recovered";
+            }
+        } else if (result != RecordResult::shutdown) {
+            const auto now = Clock::now();
+            if (stats.state == SinkState::healthy && now >= next_text_failure_report_) {
+                next_text_failure_report_ = now + std::chrono::seconds(5);
+                text_failure_reported_ = true;
+                message = "Text log write failed";
+                event = "text_sink_degraded";
+            }
+            stats.state = SinkState::degraded;
+        }
+    }
+    if (message) {
+        if (!uses_stderr() || result == RecordResult::complete) {
+            try { report_diagnostic(i18n::translate(message, language_), true); }
+            catch (...) { /* Diagnostics never stop logging. */ }
+        }
+        if (connection_json_enabled()) { enqueue_json("logging", event, {}, nullptr, false); }
+    }
+}
+
+void Logger::report_sink_warning(std::string_view message) noexcept {
+    try { report_diagnostic(i18n::translate(message, language_), true); }
+    catch (...) { /* Diagnostics never stop logging. */ }
+    if (!uses_stderr()) { warning(message); }
 }
 
 void Logger::write_json_line(const std::string& line) noexcept {
-    if (json_fd_ < 0) { return; }
+    if (Clock::now() >= drain_deadline_.load()) {
+        const std::lock_guard lock(mutex_);
+        count_result(sinks_.json, RecordResult::shutdown);
+        return;
+    }
     // One bounded private backup; the installer ensures the directory is trusted.
     constexpr auto max_bytes = 16 * 1024 * 1024;
+    auto result = RecordResult::unwritten;
     try {
         const auto state = file_status(json_fd_);
         if (state.st_size >= max_bytes) {
-            const auto backup = json_path_ + connection_log_backup_suffix;
+            const auto& path = *json_directory_;
+            const auto backup = path.backup();
             const auto text_fd = stderr_ ? stderr_->fd() : file_fd_;
+            const auto check_protected = [this](const struct stat& status) { check_protected_file(status); };
             struct stat named{};
-            if (::lstat(json_path_.c_str(), &named) != 0 || !same_inode(state, named)) {
+            path.check_location();
+            if (::fstatat(path.fd(), path.leaf().c_str(), &named, AT_SYMLINK_NOFOLLOW) != 0 || !same_inode(state, named)) {
                 throw std::runtime_error("Connection log was moved or replaced");
             }
             check_private_log(named);
-            check_connection_backup(backup, text_fd);
-            if (::rename(json_path_.c_str(), backup.c_str()) != 0) {
+            check_protected(named);
+            check_connection_backup(path, text_fd, check_protected);
+            if (::renameat(path.fd(), path.leaf().c_str(), path.fd(), backup.c_str()) != 0) {
                 throw std::system_error(errno, std::generic_category(), "Cannot rotate connection log");
             }
-            const auto next = open_connection_log(json_path_, text_fd);
+            auto next = open_connection_log(path, text_fd, check_protected);
             ::close(json_fd_);
-            json_fd_ = next;
+            json_fd_ = next.release();
         }
-        // Handle disk errors without blocking or terminating the reactor.
-        std::size_t done = 0;
-        while (done < line.size()) {
-            if (Clock::now() >= drain_deadline_.load()) { return; }
-            const auto count = ::write(json_fd_, line.data() + done, line.size() - done);
-            if (count < 0 && errno == EINTR) { continue; }
-            if (count <= 0) { throw std::runtime_error("write"); }
-            done += static_cast<std::size_t>(count);
+        result = write_record(line, json_fd_);
+    } catch (...) { /* Rotation is part of the write attempt. */ }
+    const bool failed = result == RecordResult::unwritten || result == RecordResult::partial;
+    {
+        const std::lock_guard lock(mutex_);
+        count_result(sinks_.json, result);
+        if (failed) {
+            sinks_.json.state = SinkState::unavailable;
+            chat::add_saturating(sinks_.json.unavailable_dropped_total, json_pending_.size());
+            json_pending_.clear();
+            json_dropped_ = 0;
+            json_available_.store(false, std::memory_order_relaxed);
         }
-    } catch (...) {
+    }
+    if (failed) {
         ::close(json_fd_);
         json_fd_ = -1;
-        json_available_.store(false, std::memory_order_relaxed);
-        warning("Connection JSON sink disabled after I/O error");
+        report_sink_warning(result == RecordResult::partial ? "Connection JSON sink disabled after a partial record" :
+            "Connection JSON sink disabled after I/O error");
     }
 }
 
@@ -485,12 +681,21 @@ void Logger::event_json(JsonCategory category, std::string_view event, std::init
 
 void Logger::enqueue_json(std::string_view category, std::string_view event, std::initializer_list<JsonField> fields,
                           const ConnectionDetails* connection, bool traffic) noexcept {
-    if (!connection_json_enabled()) { return; }
+    if (json_path_.empty()) { return; }
     try {
         const std::lock_guard lock(mutex_);
+        if (sinks_.json.state == SinkState::unavailable) {
+            chat::add_saturating(sinks_.json.unavailable_dropped_total);
+            return;
+        }
+        if (stopping_) {
+            chat::add_saturating(sinks_.json.shutdown_dropped_total);
+            return;
+        }
         const auto limit = traffic ? max_json_pending - reserved_json_records : max_json_pending;
         if (json_pending_.size() >= limit) {
-            if (json_dropped_ != std::numeric_limits<std::uint64_t>::max()) { ++json_dropped_; }
+            chat::add_saturating(json_dropped_);
+            chat::add_saturating(sinks_.json.queue_dropped_total);
         } else {
             JsonRecord record(category, event, run_id_);
             if (connection) { connection_fields(record, *connection); }
@@ -501,7 +706,10 @@ void Logger::enqueue_json(std::string_view category, std::string_view event, std
             json_pending_.push_back(std::move(record).finish());
         }
         wake_.notify_one();
-    } catch (...) { /* Diagnostics must never stop the reactor. */ }
+    } catch (...) {
+        const std::lock_guard lock(mutex_);
+        chat::add_saturating(sinks_.json.format_dropped_total);
+    }
 }
 
 void Logger::info(std::string_view message) noexcept {
@@ -526,12 +734,22 @@ void Logger::write(const char* level, std::string_view message) noexcept {
 
 void Logger::write_unlocked(const char* severity, std::string_view message) {
     // Caller holds mutex_; no filesystem/pipe writes on the reactor thread.
+    if (sinks_.text.state == SinkState::unavailable) {
+        chat::add_saturating(sinks_.text.unavailable_dropped_total);
+        return;
+    }
+    if (stopping_) {
+        chat::add_saturating(sinks_.text.shutdown_dropped_total);
+        return;
+    }
     if (pending_.size() >= max_pending_records) {
-        if (queue_dropped_ != std::numeric_limits<std::uint64_t>::max()) { ++queue_dropped_; }
+        chat::add_saturating(queue_dropped_);
+        chat::add_saturating(sinks_.text.queue_dropped_total);
         wake_.notify_one();
         return;
     }
-    pending_.push_back(log_line(severity, message, language_));
+    try { pending_.push_back(log_line(severity, message, language_)); }
+    catch (...) { chat::add_saturating(sinks_.text.format_dropped_total); }
     wake_.notify_one();
 }
 

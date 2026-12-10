@@ -1,5 +1,13 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 52
+
+- Report fatal hub failures on stderr at every text log level. Localize bounded causes without copying arbitrary exception text.
+- Track successful, partial, failed and dropped text and JSONL records by sink. Report sink transitions, preserve append data and stop a JSONL sink with an incomplete tail.
+- Apply field-specific Unicode rules to configuration and require UTF-8 paths without filesystem normalization.
+- Anchor configuration reads, log opens and JSONL rotation to directory descriptors. Recheck protected file identities before append or replacement.
+- Synchronize hub and WebAdmin release metadata and the upgrade manifest for native migration 13 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 51
 
 - Enforce UTF-8 and line-ending rules during bounded INI reads. Resolve the INI's directory before opening its final component. Reject missing CLI values without consuming the next option and reject IPv4-mapped addresses on IPv6-only listeners.

@@ -3,6 +3,7 @@
 #include "dc24h/i18n/messages.hpp"
 #include "dc24h/chat/statistics.hpp"
 #include "dc24h/logging/stderr_sink.hpp"
+#include "dc24h/storage/file.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -11,17 +12,21 @@
 #include <cstdint>
 #include <deque>
 #include <initializer_list>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <variant>
+#include <vector>
 
 namespace dc24h::logging {
 
 enum class Level { info, warning, error, off };
 enum class JsonCategory { hub, adc, admin, api };
+// The caller supplies localized text formed from trusted diagnostics.
+void report_diagnostic(std::string_view message, bool warning = false) noexcept;
 inline constexpr char connection_log_backup_suffix[] = ".1";
 
 struct JsonField {
@@ -50,6 +55,8 @@ struct Options {
     bool chat{false};
     // Managed private JSON Lines sink for hub diagnostics, independent of journal severity.
     std::string connection_json_path{};
+    std::vector<std::string> protected_paths{};
+    std::optional<storage::FileIdentity> configuration_identity{};
 };
 
 struct ConnectionDetails {
@@ -69,6 +76,27 @@ struct ConnectionDetails {
     int socket_error{};
 };
 
+enum class SinkState { disabled, healthy, degraded, unavailable };
+
+struct SinkSnapshot {
+    SinkState state{SinkState::disabled};
+    std::uint64_t written_total{};
+    std::uint64_t queue_dropped_total{};
+    std::uint64_t format_dropped_total{};
+    std::uint64_t write_failed_total{};
+    // Included in write_failed_total.
+    std::uint64_t partial_records_total{};
+    std::uint64_t unavailable_dropped_total{};
+    std::uint64_t shutdown_dropped_total{};
+};
+
+struct SinkSnapshots {
+    SinkSnapshot text;
+    SinkSnapshot json;
+};
+
+class LogDirectory;
+
 // Bounded, asynchronous best-effort UTC logger. A new file is mode 0600.
 // An existing file must already be mode 0600, owned by this user, with one link.
 // The caller must keep the log directory trusted and join users before destruction.
@@ -86,6 +114,11 @@ public:
     // Explicit blocking drain for controlled tests/operator shutdown only;
     // never call from the network reactor or a request handler.
     void flush();
+    // Called by the owning thread after stopping producers. The final
+    // accounting remains available through sink_snapshot().
+    void stop() noexcept;
+    [[nodiscard]] SinkSnapshots sink_snapshot() const;
+    [[nodiscard]] bool uses_stderr() const noexcept;
     // At most 64 emitted lifecycle events per one-second steady-clock window.
     void connection(ConnectionEvent event, std::uint64_t id, bool secure) noexcept;
     // Independent budget: at most 32 fixed chat outcome records per second.
@@ -100,6 +133,7 @@ public:
     }
 
 private:
+    enum class RecordResult { complete, unwritten, partial, shutdown };
     void write(const char* level, std::string_view message) noexcept;
     void write_unlocked(const char* severity, std::string_view message);
     void report_suppressed_unlocked();
@@ -107,16 +141,24 @@ private:
     void report_security_suppressed_unlocked();
     void record_security_unlocked(std::string_view action);
     void writer_loop() noexcept;
+    [[nodiscard]] RecordResult write_record(std::string_view line, int fd, const StderrSink* stderr = nullptr) const noexcept;
+    static void count_result(SinkSnapshot& snapshot, RecordResult result) noexcept;
     void write_text_line(std::string_view line) noexcept;
+    void check_protected_file(const struct stat& status) const;
+    void report_sink_warning(std::string_view message) noexcept;
     void enqueue_json(std::string_view category, std::string_view event, std::initializer_list<JsonField> fields,
                       const ConnectionDetails* connection, bool traffic) noexcept;
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
     std::condition_variable wake_;
     std::condition_variable drained_;
     std::deque<std::string> pending_;
     std::deque<std::string> json_pending_;
+    SinkSnapshots sinks_;
     std::uint64_t json_dropped_{};
     const std::string json_path_;
+    const std::vector<std::string> protected_paths_;
+    std::vector<storage::FileIdentity> protected_files_;
+    std::unique_ptr<LogDirectory> json_directory_;
     const std::uint64_t run_id_;
     std::atomic<bool> json_available_{false};
     int json_fd_{-1};
@@ -130,6 +172,9 @@ private:
     i18n::Language language_;
     int file_fd_{-1};
     std::optional<StderrSink> stderr_;
+    std::chrono::steady_clock::time_point next_text_failure_report_{};
+    bool text_failure_reported_{};
+    bool text_needs_newline_{};
     bool connections_;
     bool chat_;
     std::chrono::steady_clock::time_point chat_window_{};
