@@ -228,46 +228,103 @@ class PublicStageIVBoundaryTests(unittest.TestCase):
         self.assertNotIn("--allow-unauthenticated", workflow)
         self.assertNotIn("--allow-unauthenticated", installer)
 
-    def test_hosted_apt_uses_https_for_update_and_install(self):
+    def run_hosted_apt(self, work, source_text, codename, index_results):
         installer = (ROOT / ".github/scripts/install-ci-deps.sh").read_text(encoding="utf-8")
+        (work / "os-release").write_text(f"ID=ubuntu\nVERSION_CODENAME={codename}\n", encoding="utf-8")
+        source = work / "sources.list.d/ubuntu.sources"
+        source.parent.mkdir()
+        if source_text is not None:
+            source.write_text(source_text, encoding="utf-8")
+        script = work / "install.sh"
+        script.write_text(installer.replace("/etc/os-release", str(work / "os-release"))
+                          .replace("/etc/apt/sources.list", str(work / "sources.list")), encoding="utf-8")
+        sudo = work / "sudo"
+        sudo.write_text('#!/bin/sh\nshift\nexec "$@"\n', encoding="utf-8")
+        sudo.chmod(0o700)
+        apt = work / "apt-get"
+        apt.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            "from pathlib import Path\n"
+            "history_file = Path(os.environ['APT_TEST_HISTORY'])\n"
+            "history = json.loads(history_file.read_text()) if history_file.exists() else []\n"
+            "args = sys.argv[1:]\n"
+            "source = Path(next(arg.split('=', 1)[1] for arg in args if arg.startswith('Dir::Etc::sourcelist=')))\n"
+            "kind = next(arg for arg in args if arg in ('indextargets', 'update', 'install'))\n"
+            "history.append([kind, str(source), source.read_text(), args])\n"
+            "history_file.write_text(json.dumps(history))\n"
+            "if kind == 'indextargets':\n"
+            "    assert args[-3:] == ['--no-release-info', '--format', '$(IDENTIFIER)']\n"
+            "    position = sum(call[0] == kind for call in history) - 1\n"
+            "    print(json.loads(os.environ['APT_TEST_INDEX_RESULTS'])[position])\n",
+            encoding="utf-8")
+        apt.chmod(0o700)
+        history_file = work / "calls.json"
+        result = subprocess.run(
+            ["bash", str(script), "test-package"], capture_output=True, text=True, timeout=10,
+            env={**os.environ, "PATH": str(work) + os.pathsep + os.environ["PATH"],
+                 "GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted",
+                 "APT_TEST_HISTORY": str(history_file), "APT_TEST_INDEX_RESULTS": json.dumps(index_results)},
+        )
+        history = json.loads(history_file.read_text(encoding="utf-8")) if history_file.exists() else []
+        if source_text is None:
+            self.assertFalse(source.exists())
+        else:
+            self.assertEqual(source.read_text(encoding="utf-8"), source_text)
+        for _, scoped_source, _, args in history:
+            self.assertFalse(Path(scoped_source).exists())
+            self.assertIn("Dir::Etc::sourceparts=-", args)
+        return result, history
+
+    def test_hosted_apt_uses_https_for_update_and_install(self):
         with tempfile.TemporaryDirectory() as directory:
-            work = Path(directory)
-            (work / "os-release").write_text("ID=ubuntu\n", encoding="utf-8")
-            source = work / "sources.list.d/ubuntu.sources"
-            source.parent.mkdir()
             original = ("Types: deb\nURIs: mirror+file:/etc/apt/apt-mirrors.txt http://us-east-1.ec2.archive.ubuntu.com/ubuntu/\n"
                         "Suites: noble noble-updates\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n"
                         "\nTypes: deb\nURIs: http://security.ubuntu.com/ubuntu\nSuites: noble-security\n"
                         "Components: main\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n")
-            source.write_text(original, encoding="utf-8")
-            script = work / "install.sh"
-            script.write_text(installer.replace("/etc/os-release", str(work / "os-release"))
-                              .replace("/etc/apt/sources.list", str(work / "sources.list")), encoding="utf-8")
-            sudo = work / "sudo"
-            sudo.write_text('#!/bin/sh\nshift\nexec "$@"\n', encoding="utf-8")
-            sudo.chmod(0o700)
-            apt = work / "apt-get"
-            apt.write_text("#!/usr/bin/env python3\nimport json, sys\nfrom pathlib import Path\n"
-                           "source = Path(next(arg.split('=', 1)[1] for arg in sys.argv if arg.startswith('Dir::Etc::sourcelist=')))\n"
-                           "print(json.dumps([str(source), source.read_text(), sys.argv[1:]]))\n", encoding="utf-8")
-            apt.chmod(0o700)
-            result = subprocess.run(["bash", str(script), "test-package"], check=True, capture_output=True, text=True, timeout=10,
-                                    env={**os.environ, "PATH": str(work) + os.pathsep + os.environ["PATH"],
-                                         "GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted"})
-            update, install = map(json.loads, result.stdout.splitlines())
-            self.assertEqual(update[:2], install[:2])
-            self.assertEqual(update[2][-1], "update")
-            self.assertIn("APT::Update::Error-Mode=any", update[2])
-            self.assertNotIn("APT::Update::Error-Mode=any", install[2])
-            self.assertEqual(install[2][-4:], ["install", "-y", "--no-install-recommends", "test-package"])
-            self.assertIn("Dir::Etc::sourceparts=-", update[2])
-            self.assertIn("Dir::Etc::sourceparts=-", install[2])
-            self.assertEqual(update[1], original.replace("mirror+file:/etc/apt/apt-mirrors.txt", "https://archive.ubuntu.com/ubuntu/")
+            result, calls = self.run_hosted_apt(Path(directory), original, "noble", ["Packages"])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([call[0] for call in calls], ["indextargets", "update", "install"])
+            probe, update, install = calls
+            self.assertEqual(probe[1:3], update[1:3])
+            self.assertEqual(update[1:3], install[1:3])
+            self.assertIn("APT::Update::Error-Mode=any", update[3])
+            self.assertNotIn("APT::Update::Error-Mode=any", install[3])
+            self.assertEqual(install[3][-4:], ["install", "-y", "--no-install-recommends", "test-package"])
+            self.assertEqual(update[2], original.replace("mirror+file:/etc/apt/apt-mirrors.txt", "https://archive.ubuntu.com/ubuntu/")
                              .replace("http://us-east-1.ec2.archive.ubuntu.com/ubuntu/", "https://archive.ubuntu.com/ubuntu/")
                              .replace("http://security.ubuntu.com/ubuntu", "https://security.ubuntu.com/ubuntu/"))
-            self.assertEqual(source.read_text(encoding="utf-8"), original)
-            self.assertFalse(Path(update[0]).exists())
 
+    def test_hosted_apt_recovers_missing_or_disabled_binary_sources(self):
+        source = ("Types: deb\nURIs: https://archive.ubuntu.com/ubuntu/\nSuites: resolute\nComponents: main\n"
+                  "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\nEnabled: no\n")
+        for original, targets in ((None, ["Packages"]), ("", ["Packages"]), (source, ["", "Packages"]),
+                                  (source.replace("Types: deb", "Types: deb-src").replace("Enabled: no\n", ""),
+                                   ["Sources", "Packages"])):
+            with self.subTest(source=original), tempfile.TemporaryDirectory() as directory:
+                result, calls = self.run_hosted_apt(Path(directory), original, "resolute", targets)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual([call[0] for call in calls], ["indextargets"] * len(targets) + ["update", "install"])
+                probe, update, install = calls[-3:]
+                self.assertEqual(probe[1:3], update[1:3])
+                self.assertEqual(update[1:3], install[1:3])
+                self.assertIn("APT::Update::Error-Mode=any", update[3])
+                self.assertEqual(
+                    update[2],
+                    "Types: deb\nURIs: https://archive.ubuntu.com/ubuntu/\n"
+                    "Suites: resolute resolute-updates resolute-backports resolute-security\n"
+                    "Components: main restricted universe multiverse\n"
+                    "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n",
+                )
+                if len(targets) == 2:
+                    self.assertNotEqual(calls[0][1], probe[1])
+
+    def test_hosted_apt_refuses_installation_with_no_fallback_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result, calls = self.run_hosted_apt(Path(directory), None, "resolute", [""])
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual([call[0] for call in calls], ["indextargets"])
+            self.assertIn("Refusing package installation", result.stderr)
 
     def test_apt_refresh_retries_and_fails_closed(self):
         installer = (ROOT / ".github/scripts/install-ci-deps.sh").read_text(encoding="utf-8")
