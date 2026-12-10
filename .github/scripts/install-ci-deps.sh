@@ -20,6 +20,25 @@ apt_network_options=(
   -o Acquire::https::Timeout=15
 )
 
+ubuntu_has_package_indexes() {
+  ubuntu_apt_options=(
+    -o "Dir::Etc::sourcelist=${ubuntu_apt_source}"
+    -o "Dir::Etc::sourceparts=-"
+  )
+  local targets status
+  # APT can successfully update an empty or disabled source list without
+  # fetching anything. Check for binary targets even on a cold runner.
+  if targets=$("${as_root[@]}" timeout --signal=TERM --kill-after=5s 30s \
+      apt-get "${apt_network_options[@]}" "${ubuntu_apt_options[@]}" \
+      indextargets --no-release-info --format '$(IDENTIFIER)'); then
+    grep -Fxq Packages <<< "$targets"
+  else
+    status=$?
+    echo "Could not inspect Ubuntu APT index targets (exit ${status})" >&2
+    exit "$status"
+  fi
+}
+
 # GitHub-hosted Ubuntu images sometimes include unrelated third-party APT feeds.
 # A failure of one of those feeds (for example, Microsoft returning HTTP 403)
 # must not block installation of packages that come from Ubuntu itself.
@@ -29,26 +48,46 @@ apt_network_options=(
 if [[ "${GITHUB_ACTIONS:-}" == "true" && "${RUNNER_ENVIRONMENT:-}" == "github-hosted" ]]; then
   . /etc/os-release
   if [[ "${ID:-}" == "ubuntu" ]]; then
-    if [[ -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
+    runner_apt_source=
+    ubuntu_apt_source=
+    trap 'if [[ -n "$ubuntu_apt_source" ]]; then rm -f -- "$ubuntu_apt_source"; fi' EXIT
+    if [[ -s /etc/apt/sources.list.d/ubuntu.sources ]]; then
       runner_apt_source=/etc/apt/sources.list.d/ubuntu.sources
     elif [[ -s /etc/apt/sources.list ]]; then
       runner_apt_source=/etc/apt/sources.list
-    else
-      echo "No canonical Ubuntu APT source found on hosted runner" >&2
-      exit 1
     fi
-    ubuntu_apt_source=$(mktemp --suffix=".${runner_apt_source##*.}")
-    trap 'rm -f -- "$ubuntu_apt_source"' EXIT
-    sed -E \
-      -e 's#mirror\+file:/+etc/apt/apt-mirrors\.txt([[:space:]]|$)#https://archive.ubuntu.com/ubuntu/\1#g' \
-      -e 's#https?://([[:alnum:].-]+\.)?archive\.ubuntu\.com/ubuntu/?([[:space:]]|$)#https://archive.ubuntu.com/ubuntu/\2#g' \
-      -e 's#http://security\.ubuntu\.com/ubuntu/?([[:space:]]|$)#https://security.ubuntu.com/ubuntu/\1#g' \
-      "$runner_apt_source" > "$ubuntu_apt_source"
-    chmod 0644 "$ubuntu_apt_source"
-    apt_network_options+=(
-      -o "Dir::Etc::sourcelist=${ubuntu_apt_source}"
-      -o "Dir::Etc::sourceparts=-"
-    )
+    if [[ -n "$runner_apt_source" ]]; then
+      ubuntu_apt_source=$(mktemp --suffix=".${runner_apt_source##*.}")
+      sed -E \
+        -e 's#mirror\+file:/+etc/apt/apt-mirrors\.txt([[:space:]]|$)#https://archive.ubuntu.com/ubuntu/\1#g' \
+        -e 's#https?://([[:alnum:].-]+\.)?archive\.ubuntu\.com/ubuntu/?([[:space:]]|$)#https://archive.ubuntu.com/ubuntu/\2#g' \
+        -e 's#http://security\.ubuntu\.com/ubuntu/?([[:space:]]|$)#https://security.ubuntu.com/ubuntu/\1#g' \
+        "$runner_apt_source" > "$ubuntu_apt_source"
+      chmod 0644 "$ubuntu_apt_source"
+    fi
+    if [[ -z "$ubuntu_apt_source" ]] || ! ubuntu_has_package_indexes; then
+      codename=${VERSION_CODENAME:-${UBUNTU_CODENAME:-}}
+      if [[ ! "$codename" =~ ^[a-z][a-z0-9-]*$ ]]; then
+        echo "Cannot select the hosted runner's Ubuntu archive without a release codename" >&2
+        exit 1
+      fi
+      echo "Runner APT sources have no binary indexes. Using the signed Ubuntu archive for ${codename}." >&2
+      if [[ -n "$ubuntu_apt_source" ]]; then rm -f -- "$ubuntu_apt_source"; fi
+      ubuntu_apt_source=$(mktemp --suffix=.sources)
+      cat > "$ubuntu_apt_source" <<EOF
+Types: deb
+URIs: https://archive.ubuntu.com/ubuntu/
+Suites: ${codename} ${codename}-updates ${codename}-backports ${codename}-security
+Components: main restricted universe multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+EOF
+      chmod 0644 "$ubuntu_apt_source"
+      if ! ubuntu_has_package_indexes; then
+        echo "The signed Ubuntu archive has no binary index targets. Refusing package installation." >&2
+        exit 1
+      fi
+    fi
+    apt_network_options+=("${ubuntu_apt_options[@]}")
   fi
 fi
 
