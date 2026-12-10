@@ -70,6 +70,8 @@ Użyj UTF-8 z opcjonalnym BOM i końcami wierszy LF albo CRLF. Ostatni wiersz mo
 
 W nazwach sekcji i kluczy liczy się wielkość liter. Parser pomija puste wiersze i wiersze komentarza zaczynające się od `#` lub `;`. Usuwa spacje i tabulatory wokół kluczy i wartości. Wewnątrz wartości spacje, `#`, `;`, cudzysłowy i ukośniki odwrotne są znakami dosłownymi. Nieznane sekcje i klucze powodują błąd. Powtórzenia są dopuszczalne tylko dla kluczy nasłuchu.
 
+BOM jest dopuszczalny na początku pliku. Parser odrzuca każde dalsze U+FEFF i znaki U+202A–U+202E sterujące kierunkiem tekstu, także w komentarzach. Sekcje i klucze mają udokumentowane nazwy ASCII. Ścieżki i wartości techniczne odrzucają znaki formatujące poza ZWNJ i ZWJ (U+200C i U+200D). Komentarze, `welcome_message` i MOTD mogą zawierać te znaki łączące, spacje zerowej szerokości i izolatory kierunku tekstu. Powitanie i MOTD podlegają dotychczasowym limitom bajtów i wymaganiu NFC. Pola profilu huba mają własne, bardziej restrykcyjne walidatory.
+
 | Sekcja | Klucz | Domyślnie | Znaczenie |
 | --- | --- | --- | --- |
 | `general` | `language` | `us` | Język `us` lub `pl` |
@@ -89,7 +91,9 @@ Pierwszy jawny nasłuch usuwa domyślny TCP; samo `adcs_listen` włącza wyłąc
 
 Podawaj adresy IPv4 w składni IPv4, ponieważ gniazda IPv6 obsługują wyłącznie IPv6.
 
-Ścieżki INI są względne do rozwiązanego katalogu pliku; ścieżki CLI do katalogu roboczego procesu. Program nie tworzy katalogów. ADCS wymaga obu ścieżek TLS, a ścieżki wymagają nasłuchu ADCS. Wyłączenie TLS wymaga usunięcia nasłuchu i ustawień certyfikatu/klucza razem. Składnia i zakres pól pliku muszą być prawidłowe nawet po nadpisaniu CLI. Zależności między polami są sprawdzane po CLI, więc brakujący klucz TLS można dostarczyć argumentem.
+Ścieżki INI są względne do katalogu otwartego pliku. Ścieżki CLI i zmiennych środowiskowych są względne do katalogu roboczego. Po uwzględnieniu katalogu bazowego ścieżki muszą być poprawnym UTF-8. Dotyczy to także `DC24H_CONNECTION_LOG`, `DC24H_WEBADMIN_AUTH_SOCKET` i `DC24H_WEBADMIN_AUTH_TOKEN_FILE`. Hub zachowuje zapis nazw i traktuje nazwy NFC i NFD jako odrębne. Przed aktualizacją ścieżki z niepoprawnymi sekwencjami bajtów wymagają zmiany nazwy lub wskazania prawidłowej ścieżki.
+
+Hub korzysta z istniejących katalogów. Nasłuch ADCS wymaga certyfikatu i klucza. Aby wyłączyć ADCS, usuń te trzy ustawienia. Parser sprawdza składnię i zakres wartości w pliku. Hub sprawdza zależności między polami po nadpisaniach CLI, więc brakujący klucz TLS można podać w argumencie.
 
 ## CLI i sprawdzanie
 
@@ -105,13 +109,15 @@ Nadpisanie listy zachowuje drugi jawnie skonfigurowany transport. Pierwszy jawny
 
 `--check-config` sprawdza kolizje ścieżek i wczytuje łańcuch TLS oraz pasujący klucz prywatny. Sprawdza ważność certyfikatu. Jeśli ustawiono `DC24H_TLS_RELOAD_HOSTNAME`, sprawdza też wpis DNS SAN i zaufanie do łańcucha. Podczas startu hub zajmuje porty i otwiera skonfigurowane logi.
 
-Kody: 0 sukces sprawdzenia/pomocy/wersji/stopu; 2 błędne argumenty, INI lub nieudane sprawdzenie; 1 błąd uruchomienia/wykonania. Diagnostyka nie ujawnia wartości wejściowych. CLI `--language` wybiera też język błędów parsera; przed wczytaniem języka z pliku używany jest US. Brakujące tłumaczenia systemowe pozostają angielskie. Dane protokołu i klucze liczników nie są tłumaczone.
+Kod 0 oznacza poprawne sprawdzenie, wyświetlenie pomocy lub wersji albo zwykłe zakończenie pracy. Kod 2 oznacza błędne argumenty, błędną konfigurację lub nieudane sprawdzenie. Kod 1 oznacza awarię startu lub działania. Błędy fatalne trafiają na stderr przy każdym poziomie logowania. Komunikat podaje znaną, bezpieczną przyczynę albo ogólną informację o awarii. Opcja `--language` wybiera też język błędów argumentów. Przed odczytaniem języka z pliku obowiązuje domyślny US.
 
 ## Logowanie i ścieżki
 
 `info` emituje INFO, WARN i ERROR. `warning` emituje WARN i ERROR. `error` emituje ERROR. Hub sprawdza i otwiera skonfigurowany plik tekstowy przy każdym poziomie, również `off`. Osobny wątek dopisuje rekordy UTC w formacie `YYYY-MM-DDTHH:MM:SSZ [INFO|WARN|ERROR] komunikat`. Nowy plik otrzymuje tryb `0600` także przy restrykcyjnym umask. Istniejący plik musi być zwykłym plikiem z jednym dowiązaniem, mieć tryb `0600` i należeć do efektywnego użytkownika. Katalogi logów powinny być pod kontrolą użytkownika usługi.
 
 Używaj osobnych ścieżek dla logu tekstowego, prywatnego dziennika JSONL wskazanego przez `DC24H_CONNECTION_LOG` i jego kopii `.1`. Hub odrzuca kolizje z aktywnym INI, plikami edytora konfiguracji, profilem huba, ustawieniami hublisty, MOTD, gniazdami usług i plikami poświadczeń. Kontrola uwzględnia istniejące dowiązania twarde i symboliczne aliasy katalogów. Treść publicznego MOTD trzymaj w oddzielnym pliku.
+
+Hub otwiera plik INI i logi względem deskryptorów katalogów. Sprawdza zgodność otwartego pliku z wpisem katalogowym. Przed otwarciem logu i rotacją porównuje urządzenie i i-węzeł z odczytanym INI i znanymi plikami chronionymi. Zarządzane ścieżki TLS nadal obsługują symlinki do odnawianych certyfikatów. Prawo zapisu do katalogów konfiguracji, certyfikatów i logów powinny mieć tylko zaufane konta usługi lub wdrożenia. Sprawdzenie nazwy i zmiana nazwy są oddzielnymi operacjami. Proces z prawem zapisu do katalogu nadal może podmienić wpis między nimi. Hub używa `openat`, `fstatat` i `renameat` w obsługiwanych dystrybucjach Linuksa i dopuszcza dowiązania symboliczne do katalogów nadrzędnych.
 
 Zobacz [TLS](ADCS_TLS.md), [bezpieczeństwo](SECURITY.md) i [przykład INI](../../config/dc24h.ini.example).
 
