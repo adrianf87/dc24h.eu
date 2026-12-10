@@ -66,7 +66,9 @@ cp config/dc24h.ini.example config/dc24h.ini
 
 ## INI format
 
-UTF-8, optional BOM, LF or CRLF, maximum 65536 bytes in the actual bounded read and maximum 4096 bytes per physical line (including an optional CR), except `[chat] welcome_message` lines, which allow 8192 bytes to accommodate the key/whitespace and a full 4096-byte value. The final LF is optional. The opened file must be regular; a final-component symlink, FIFO or device is rejected. The parser validates UTF-8, rejects NUL/control characters (except line endings/tab) and reports line numbers without echoing values. Section/key names are case-sensitive. Full-line `#`/`;` comments and blank lines are ignored. ASCII spaces/tabs around keys/values are trimmed; inline comments, quoting and escape expansion are not supported. Paths may contain spaces and `#`/`;` literally. Unknown keys/sections and duplicate singular keys are errors. Only listener keys are repeatable.
+Use UTF-8 with an optional BOM and LF or CRLF line endings. The final line may have no terminator. The file is limited to 65536 bytes and each physical line to 4096 bytes, including any CR. A `[chat] welcome_message` line can use up to 8192 bytes to accommodate the key, whitespace and a full 4096-byte value. The reader opens a regular file and refuses final-component symlinks, FIFOs and devices. It rejects control characters other than tab and supported line endings, as well as Unicode line and paragraph separators. Diagnostics report syntax errors by line number and omit values.
+
+Section and key names are case-sensitive. The parser ignores blank lines and full-line `#` or `;` comments. It trims ASCII spaces and tabs around keys and values. Values treat spaces, `#`, `;`, quotes and backslashes literally. Unknown sections or keys are errors. Only listener keys accept repeated entries.
 
 | Section | Key | Default | Meaning |
 | --- | --- | --- | --- |
@@ -84,6 +86,8 @@ UTF-8, optional BOM, LF or CRLF, maximum 65536 bytes in the actual bounded read 
 | `logging` | `file` | `stderr` | `stderr` or append-file path |
 
 The first explicit listener removes implicit plaintext. Thus an INI containing only `adcs_listen` enables TLS only. Repeated addresses build that transport's list; `none` must be its only entry. At least one total listener is required, at most 16 across both transports. Equivalent numeric IPv6 duplicates are rejected; repeated port 0 requests independent ephemeral sockets. Wildcards must be explicit. Wildcard/specific-address bind conflicts are detected at actual startup, not by the syntax check.
+
+Configure IPv4 addresses with IPv4 syntax because IPv6 listeners use IPv6-only sockets.
 
 INI paths resolve against the configuration file's resolved directory; CLI paths remain relative to the process working directory. No directories are created automatically. Certificate/key paths require ADCS listeners, and ADCS requires both paths. To disable TLS, remove its listener and credential settings together; disabling only a listener while retaining credentials is an error. Scalar syntax/ranges must be valid in the file even if overridden; cross-field requirements are validated after CLI overrides, so the file may omit a TLS key later supplied by CLI.
 
@@ -103,19 +107,21 @@ INI paths resolve against the configuration file's resolved directory; CLI paths
 | `--language us/pl` | Override file language |
 | `--help`, `--version` | May combine only with language selection |
 
-CLI listener overrides preserve the other explicitly configured transport. Only implicit default plaintext is removed when the first explicit listener is configured. Repeated CLI scalars use their last value. `--check-config` does not test port availability, log writability or directory existence: these are checked when resources open at actual startup. It does check path collisions and TLS loadability/key correspondence; it does not validate certificate trust/name/expiry for clients.
+CLI listener overrides preserve the other explicitly configured transport. The first explicit listener removes the implicit plaintext default. Repeated CLI scalars use their last value. Prefix a relative filename beginning with `--` with `./`.
+
+`--check-config` checks path collisions and loads the TLS chain and matching private key. It checks certificate validity and, when `DC24H_TLS_RELOAD_HOSTNAME` is set, also verifies the DNS SAN and chain trust. Startup checks port availability and opens the configured logs.
 
 Exit codes: 0 successful check/help/version/normal stop, 2 bad CLI/file/settings or failed check, 1 runtime/startup failure (including log open or TLS errors during normal startup). Diagnostics use sanitized internal messages; unknown system text falls back to English. A CLI `--language` also selects parse-error language; errors encountered before file settings load fall back to US. Data/protocol command names and counter keys are never translated.
 
 ## Logging and paths
 
-`info` emits INFO, WARN and ERROR; `warning` emits WARN and ERROR; `error` emits only ERROR; `off` suppresses both, but a configured file is still opened and validated. UTC lines use `YYYY-MM-DDTHH:MM:SSZ [INFO|WARN|ERROR] message`. Threads share a mutex; append mode preserves previous records. A new file is mode 0600 even when umask would clear owner write. An existing file must already be mode 0600, owned by the effective user, with one link; its mode is not changed. Log paths must have a regular final component with exactly one hard link; final symlinks, FIFOs and devices are rejected. Opening uses O_APPEND/O_CLOEXEC/O_NOFOLLOW/O_NONBLOCK. Configured path comparisons reject the active INI, TLS certificate or key, including existing hard-link and parent-symlink aliases.
+`info` emits INFO, WARN and ERROR. `warning` emits WARN and ERROR. `error` emits ERROR. The hub validates and opens a configured text file at every level, including `off`. A background writer appends UTC records in the format `YYYY-MM-DDTHH:MM:SSZ [INFO|WARN|ERROR] message`. A new file gets mode `0600` even with a restrictive umask. Existing files must be regular, have one link, belong to the effective user and have mode `0600`. Keep log directories under the control of the service user.
 
-Keep configuration/log directories trusted and service-user controlled: this is not a general defense against concurrent administrative path replacement. Regular-file writes are synchronous on the calling thread and can block on storage; runtime sink failures are best effort and never throw from logging. There is no rotation, reopen, asynchronous logging or SIGHUP reload. File growth must be managed operationally (restart/reopen support is future work). Do not store secrets or client frame contents in logs.
+Use separate paths for the text log, the private JSONL log configured by `DC24H_CONNECTION_LOG`, and its `.1` backup. The path checks reject collisions with the active INI, configuration editor files, hub profile, hublist settings, MOTD, service sockets and credential files. They cover existing hard links and symlinked directory aliases. Keep the public MOTD in its own file.
 
 See [ADCS/TLS](ADCS_TLS.md), [security](SECURITY.md), and the tracked [INI example](../../config/dc24h.ini.example).
 
-Logging now adds bounded single-line UTF-8 messages, opt-in typed connection events and independent warning budgets. See [LOGGING.md](LOGGING.md) for event names, privacy boundaries, suppression summaries and the synchronous I/O limit.
+See the logging guide for event names, queue limits and JSONL rotation. [Logging](LOGGING.md)
 
 ## Security — alpha-0.1.7
 

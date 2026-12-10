@@ -66,7 +66,9 @@ cp config/dc24h.ini.example config/dc24h.ini
 
 ## Format INI
 
-UTF-8, opcjonalny BOM, LF lub CRLF. Faktyczny odczyt ograniczono do 65536 bajtów, wiersz do 4096 bajtów (razem z ewentualnym CR), z wyjątkiem `[chat] welcome_message`: do 8192 bajtów, aby zmieścić klucz/białe znaki i pełne 4096 bajtów wartości; ostatni LF jest opcjonalny. Otwarty plik musi być zwykłym plikiem. Końcowe dowiązanie symboliczne, FIFO i urządzenie są odrzucane. Parser sprawdza UTF-8, odrzuca NUL i znaki sterujące poza tab/końcami wierszy, podaje numer wiersza bez ujawniania wartości. Nazwy są rozróżniane wielkością liter. Puste wiersze i całe komentarze `#`/`;` są pomijane. Spacje/tab wokół kluczy i wartości są usuwane. Brak komentarzy po wartości, cytowania i escape; w ścieżce spacja, `#` i `;` są dosłowne. Nieznane klucze/sekcje i powtórzenia kluczy skalarnych są błędami. Powtarzalne są tylko listy nasłuchu.
+Użyj UTF-8 z opcjonalnym BOM i końcami wierszy LF albo CRLF. Ostatni wiersz może zakończyć się bez znaku końca wiersza. Limit pliku to 65536 bajtów, a wiersza 4096 bajtów łącznie z ewentualnym CR. Wiersz `[chat] welcome_message` może mieć do 8192 bajtów, żeby pomieścić klucz, białe znaki i pełne 4096 bajtów wartości. Hub otwiera zwykły plik i odrzuca końcowe dowiązania symboliczne, FIFO oraz urządzenia. Parser odrzuca znaki sterujące poza tabulatorem i obsługiwanymi końcami wierszy, a także separatory wierszy i akapitów Unicode. Błędy składni wskazują numer wiersza i pomijają wartości.
+
+W nazwach sekcji i kluczy liczy się wielkość liter. Parser pomija puste wiersze i wiersze komentarza zaczynające się od `#` lub `;`. Usuwa spacje i tabulatory wokół kluczy i wartości. Wewnątrz wartości spacje, `#`, `;`, cudzysłowy i ukośniki odwrotne są znakami dosłownymi. Nieznane sekcje i klucze powodują błąd. Powtórzenia są dopuszczalne tylko dla kluczy nasłuchu.
 
 | Sekcja | Klucz | Domyślnie | Znaczenie |
 | --- | --- | --- | --- |
@@ -85,6 +87,8 @@ UTF-8, opcjonalny BOM, LF lub CRLF. Faktyczny odczyt ograniczono do 65536 bajtó
 
 Pierwszy jawny nasłuch usuwa domyślny TCP; samo `adcs_listen` włącza wyłącznie TLS. Kolejne wpisy tworzą listę danego transportu. `none` musi być jedynym wpisem. Łącznie wymagany jest co najmniej 1 i najwyżej 16 nasłuchów. Równoważne zapisy IPv6 nie mogą powtarzać portu; port 0 wolno powtarzać dla niezależnych portów systemowych. Wildcard jest jawny. Konflikt wildcard/adres na tym samym porcie może ujawnić się dopiero podczas bind.
 
+Podawaj adresy IPv4 w składni IPv4, ponieważ gniazda IPv6 obsługują wyłącznie IPv6.
+
 Ścieżki INI są względne do rozwiązanego katalogu pliku; ścieżki CLI do katalogu roboczego procesu. Program nie tworzy katalogów. ADCS wymaga obu ścieżek TLS, a ścieżki wymagają nasłuchu ADCS. Wyłączenie TLS wymaga usunięcia nasłuchu i ustawień certyfikatu/klucza razem. Składnia i zakres pól pliku muszą być prawidłowe nawet po nadpisaniu CLI. Zależności między polami są sprawdzane po CLI, więc brakujący klucz TLS można dostarczyć argumentem.
 
 ## CLI i sprawdzanie
@@ -97,19 +101,21 @@ Pierwszy jawny nasłuch usuwa domyślny TCP; samo `adcs_listen` włącza wyłąc
 - `--log-level info/warning/error/off`, `--log-file ŚCIEŻKA/-` i `--language us/pl` nadpisują logowanie/język. `-` oznacza stderr.
 - `--help` i `--version` wolno łączyć tylko z wyborem języka.
 
-Nadpisanie listy zachowuje drugi jawnie skonfigurowany transport. Pierwszy jawny nasłuch usuwa jedynie domyślny niejawny TCP. Ostatnia powtórzona opcja skalarna CLI obowiązuje. Sprawdzanie nie bada dostępności portu, prawa zapisu logu ani istnienia jego katalogu; zasoby są otwierane podczas startu. Sprawdza kolizje ścieżek i wczytywalność/zgodność TLS, lecz zaufanie, nazwę i ważność certyfikatu weryfikuje klient.
+Nadpisanie listy zachowuje drugi jawnie skonfigurowany transport. Pierwszy jawny nasłuch usuwa domyślny, niejawny nasłuch TCP. Przy powtórzeniu opcji skalarnej CLI obowiązuje jej ostatnia wartość. Względną nazwę pliku zaczynającą się od `--` poprzedź `./`.
+
+`--check-config` sprawdza kolizje ścieżek i wczytuje łańcuch TLS oraz pasujący klucz prywatny. Sprawdza ważność certyfikatu. Jeśli ustawiono `DC24H_TLS_RELOAD_HOSTNAME`, sprawdza też wpis DNS SAN i zaufanie do łańcucha. Podczas startu hub zajmuje porty i otwiera skonfigurowane logi.
 
 Kody: 0 sukces sprawdzenia/pomocy/wersji/stopu; 2 błędne argumenty, INI lub nieudane sprawdzenie; 1 błąd uruchomienia/wykonania. Diagnostyka nie ujawnia wartości wejściowych. CLI `--language` wybiera też język błędów parsera; przed wczytaniem języka z pliku używany jest US. Brakujące tłumaczenia systemowe pozostają angielskie. Dane protokołu i klucze liczników nie są tłumaczone.
 
 ## Logowanie i ścieżki
 
-`info` emituje INFO/WARN/ERROR, `warning` WARN/ERROR, `error` tylko ERROR, `off` wyłącza oba poziomy, ale wskazany plik nadal jest otwierany i sprawdzany. Format UTC: `YYYY-MM-DDTHH:MM:SSZ [INFO|WARN|ERROR] komunikat`. Mutex chroni kompletne wiersze między wątkami. Append zachowuje stare dane. Nowy plik ma prawa 0600 nawet wtedy, gdy umask zdejmuje zapis właściciela. Istniejący plik musi już mieć tryb 0600, należeć do efektywnego użytkownika i mieć jedno dowiązanie; jego tryb nie jest zmieniany. Wymagany jest zwykły plik z jednym dowiązaniem. Końcowe symlinki, FIFO i urządzenia są odrzucane; używane są O_APPEND/O_CLOEXEC/O_NOFOLLOW/O_NONBLOCK. Log nie może wskazywać używanego INI, certyfikatu ani klucza, także przez istniejące hardlinki i alias katalogu symlink.
+`info` emituje INFO, WARN i ERROR. `warning` emituje WARN i ERROR. `error` emituje ERROR. Hub sprawdza i otwiera skonfigurowany plik tekstowy przy każdym poziomie, również `off`. Osobny wątek dopisuje rekordy UTC w formacie `YYYY-MM-DDTHH:MM:SSZ [INFO|WARN|ERROR] komunikat`. Nowy plik otrzymuje tryb `0600` także przy restrykcyjnym umask. Istniejący plik musi być zwykłym plikiem z jednym dowiązaniem, mieć tryb `0600` i należeć do efektywnego użytkownika. Katalogi logów powinny być pod kontrolą użytkownika usługi.
 
-Katalogi muszą być zaufane i kontrolowane przez użytkownika usługi; mechanizm nie zastępuje ochrony przed równoczesną podmianą ścieżek przez administratora. Zapis do zwykłego pliku jest synchroniczny i może czekać na dysk. Błędy działającego wyjścia są best effort, bez wyjątków z loggera. Brak rotacji, reopen, asynchronicznego loggera i reload przez SIGHUP. Wzrost logu wymaga obsługi operacyjnej. Nie loguj sekretów ani ramek klientów.
+Używaj osobnych ścieżek dla logu tekstowego, prywatnego dziennika JSONL wskazanego przez `DC24H_CONNECTION_LOG` i jego kopii `.1`. Hub odrzuca kolizje z aktywnym INI, plikami edytora konfiguracji, profilem huba, ustawieniami hublisty, MOTD, gniazdami usług i plikami poświadczeń. Kontrola uwzględnia istniejące dowiązania twarde i symboliczne aliasy katalogów. Treść publicznego MOTD trzymaj w oddzielnym pliku.
 
 Zobacz [TLS](ADCS_TLS.md), [bezpieczeństwo](SECURITY.md) i [przykład INI](../../config/dc24h.ini.example).
 
-Logger ogranicza teraz wiersze UTF-8, dodaje opcjonalne typowane zdarzenia połączeń i niezależne limity ostrzeżeń. [LOGGING.md](LOGGING.md) opisuje nazwy zdarzeń, prywatność, raporty pominięć i synchroniczne I/O.
+Opis logowania zawiera nazwy zdarzeń, limity kolejek i zasady rotacji JSONL. [Logowanie](LOGGING.md)
 
 ## Security — alpha-0.1.7
 

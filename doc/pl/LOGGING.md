@@ -68,7 +68,7 @@ Limity przyjęć, ramek i termin częściowej ramki mają własne kategorie ostr
 
 ## Prywatny dziennik huba (JSONL)
 
-Instalator ustawia `DC24H_CONNECTION_LOG` na `<HUB_HOME>/logs/connections.jsonl`. Przy ręcznym uruchomieniu ustaw tę zmienną na ścieżkę pliku w katalogu dostępnym tylko właścicielowi. Plik ma tryb `0600`. Zapis JSONL działa niezależnie od `--log-level` i `--log-connections`.
+Instalator ustawia `DC24H_CONNECTION_LOG` na `<HUB_HOME>/logs/connections.jsonl`. Przy ręcznym uruchomieniu każdemu procesowi huba przypisz własny plik w katalogu kontrolowanym przez użytkownika usługi. Hub zakłada wyłączną blokadę na aktywny plik JSONL. Plik i jego kopia mają tryb `0600`. Zapis JSONL działa niezależnie od `--log-level` i `--log-connections`.
 
 Każdy rekord ma czas UTC z dokładnością do milisekund w polu `timestamp`, nazwę `event` i `category`. Grupuj wpisy po `pid`, `run_id` i `connection_id`. Pole `pid` oznacza identyfikator procesu systemowego, a `run_id` rozróżnia uruchomienia huba wewnątrz tego procesu.
 
@@ -78,4 +78,4 @@ Każdy rekord ma czas UTC z dokładnością do milisekund w polu `timestamp`, na
 
 Przy `handshake_timeout` pole `tls_timeout_stage` przyjmuje wartość `no_tls_bytes_read` lub `handshake_incomplete`. Przy rozłączeniu `terminal_cause` podaje przyczynę zamknięcia ustaloną dla sesji lub transportu. Pola `tls_close_notify_sent` i `tls_close_notify_received` odnotowują oba kierunki wymiany alertów zamknięcia. Pole `tls_error_kind` rozróżnia błędy `protocol`, `transport`, `unexpected_eof` oraz `internal`. Wpis `network_stopped` podsumowuje te błędy, odrzucenia przez limit negocjacji i zamknięcia bez alertu klienta. Dziennik tekstowy ogranicza częstotliwość ostrzeżeń o błędach połączeń.
 
-Zapis ogranicza się do metadanych. Treści czatu, zapytań i wyników wyszukiwania, surowe ramki, hasła, tokeny, CID i protokołowy PID są pomijane. Kolejka rezerwuje 256 z 2048 miejsc dla zdarzeń spoza ruchu ADC i API. Rekord `records_dropped` z polem `count` podaje liczbę pominiętych wpisów. Rotacja przy 16 MiB zachowuje jeden poprzedni plik `connections.jsonl.1`. Błąd pliku zgłaszany jest w zwykłym logu, a hub kontynuuje działanie. Dziennik ma charakter diagnostyczny, a retencję ogranicza rotacja.
+Zapis ogranicza się do metadanych. Treści czatu, zapytań i wyników wyszukiwania, surowe ramki, hasła, tokeny, CID i protokołowy PID są pomijane. Kolejka rezerwuje 256 z 2048 miejsc dla zdarzeń spoza ruchu ADC i API. Rekord `records_dropped` z polem `count` podaje liczbę pominiętych wpisów. Przy 16 MiB hub sprawdza, czy aktywna ścieżka nadal wskazuje otwarty plik, i przenosi go pod zarezerwowaną ścieżkę `.1`. Przed zastąpieniem istniejącej kopii sprawdza jej typ, właściciela, uprawnienia i liczbę dowiązań. Po błędzie otwarcia lub zapisu JSONL hub działa dalej i zapisuje ostrzeżenie przy poziomie logu tekstowego `info` albo `warning`. Dziennik ma charakter diagnostyczny, a retencję ogranicza rotacja.

@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace dc24h::i18n::pl {
-inline constexpr std::array<std::string_view, 190> messages{{
+inline constexpr std::array<std::string_view, 201> messages{{
     "Nieprawidłowe dane blokady",
     "Odmowa uprawnień do blokady",
     "Nieaktualna rewizja blokady",
@@ -106,6 +106,7 @@ inline constexpr std::array<std::string_view, 190> messages{{
     "Oczekiwano IPv4:port lub [IPv6]:port",
     "Port nasłuchu musi być liczbą całkowitą od 0 do 65535",
     "Adres nasłuchu musi być numerycznym adresem IPv4 lub IPv6",
+    "Dla adresu IPv4 mapowanego w IPv6 użyj nasłuchu IPv4",
     "Nawiasów używaj wyłącznie dla nasłuchu IPv6",
     "Konfiguracja poprawna (bez zajmowania portów i otwierania logu)\n",
     "Sprawdzenie konfiguracji nie powiodło się: ",
@@ -113,6 +114,8 @@ inline constexpr std::array<std::string_view, 190> messages{{
     "Nieprawidłowa wartość liczbowa konfiguracji",
     "Poziom logowania musi być info, warning, error lub off",
     "Pusta ścieżka konfiguracji",
+    "Ścieżka konfiguracji jest za długa",
+    "Ścieżka konfiguracji musi wskazywać plik",
     "Niedozwolony znak sterujący w ścieżce",
     "Nie można rozwiązać skonfigurowanej ścieżki",
     "none nie można łączyć z adresami nasłuchu",
@@ -128,6 +131,9 @@ inline constexpr std::array<std::string_view, 190> messages{{
     "ADCS wymaga nasłuchu, certyfikatu i klucza prywatnego",
     "Nieprawidłowy poziom logowania",
     "Log nie może wskazywać plików konfiguracji ani danych dostępowych",
+    "Log tekstowy, dziennik połączeń i jego kopia wymagają osobnych ścieżek",
+    "MOTD wymaga osobnego pliku z treścią publiczną",
+    "Ścieżki blokady, kopii zapasowej i kopii cofania konfiguracji są zarezerwowane",
     "Nie można rozwiązać ścieżki pliku konfiguracji",
     "Nieprawidłowy wiersz konfiguracji ",
     "Nieprawidłowa sekcja w wierszu ",
@@ -140,8 +146,13 @@ inline constexpr std::array<std::string_view, 190> messages{{
     "Podaj --restore-database tylko raz",
     "Pomocy/wersji nie można łączyć z opcjami operacyjnymi",
     "Nie można otworzyć skonfigurowanego pliku logu",
+    "Nie można odczytać metadanych pliku logu",
     "Log musi wskazywać zwykły plik z jednym dowiązaniem",
     "Plik logu musi być prywatny",
+    "Plik logu zmienił się podczas otwierania",
+    "Dziennik JSONL połączeń jest niedostępny przy uruchomieniu",
+    "Wyłączono dziennik JSONL połączeń po błędzie wejścia/wyjścia",
+    "Pominięte rekordy kolejki logów=",
     "Ustawienia startowe: adc_listeners=",
     "Połączenie id=",
     "Pominięte zdarzenia połączeń: suppressed=",

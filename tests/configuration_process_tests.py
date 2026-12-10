@@ -24,8 +24,9 @@ class ConfigurationProcessTests(unittest.TestCase):
         path.write_text(body, encoding='utf-8')
         return path
 
-    def run_cli(self, *args):
-        return subprocess.run([BINARY, *map(str, args)], capture_output=True, timeout=5)
+    def run_cli(self, *args, env=None):
+        return subprocess.run([BINARY, *map(str, args)], cwd=self.root, env=env,
+                              capture_output=True, timeout=5)
 
     def test_check_config_and_precedence(self):
         ini = self.create_config('[network]\nlisten = 127.0.0.1:0\n'
@@ -67,6 +68,22 @@ class ConfigurationProcessTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn(b'Startup failure', result.stderr)
         self.assertNotIn(b'Network listening', result.stderr)
+
+    def test_value_options_do_not_consume_flags(self):
+        result = self.run_cli('--listen', '127.0.0.1:0', '--log-file', '--check-config')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn(b'Missing option value', result.stderr)
+        self.assertFalse((self.root / '--check-config').exists())
+
+        result = self.run_cli('--max-connections', '--language', 'pl')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn('Brak wartości opcji'.encode(), result.stderr)
+
+        ini = self.create_config('[network]\nlisten=127.0.0.1:0\n')
+        ini.rename(self.root / '--hub.ini')
+        result = self.run_cli('--config', './--hub.ini', '--log-file', './--hub.log', '--check-config')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.root / '--hub.log').exists())
 
     def test_loopback_transport_and_file_logging(self):
         log = self.root / 'server.log'
@@ -191,6 +208,61 @@ class ConfigurationProcessTests(unittest.TestCase):
         result = self.run_cli('--listen', '127.0.0.1:0', '--log-file', hardlink)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(target.read_text(), 'KEEP_ME')
+
+    def test_log_cannot_target_motd_or_config_sidecars(self):
+        ini = self.create_config('[chat]\nmotd_file=missing-directory/motd\n')
+        for target in ('missing-directory/motd', 'dc24h.ini.dc24h.bak',
+                       'dc24h.ini.dc24h.undo', '.dc24h.ini.dc24h.lock'):
+            with self.subTest(target=target):
+                result = self.run_cli('--config', ini, '--log-file', target, '--check-config')
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertFalse((self.root / target).exists())
+        result = self.run_cli('--config', ini, '--log-file', 'invalid-directory/', '--check-config')
+        self.assertEqual(result.returncode, 2, result.stderr)
+
+    def test_json_log_and_backup_are_checked_without_opening_them(self):
+        private_file = self.root / 'events.jsonl.1'
+        private_file.write_text('PRIVATE_CREDENTIAL\n', encoding='utf-8')
+        private_file.chmod(0o600)
+        ini = self.create_config('[database]\npassword_file=events.jsonl.1\n')
+        json_log = self.root / 'events.jsonl'
+        for path in (ini, private_file, json_log):
+            with self.subTest(path=path):
+                env = dict(os.environ, DC24H_CONNECTION_LOG=str(path))
+                for args in ((), ('--check-config',)):
+                    result = self.run_cli('--config', ini, *args, env=env)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertNotIn(b'PRIVATE_CREDENTIAL', result.stderr)
+        self.assertEqual(private_file.read_bytes(), b'PRIVATE_CREDENTIAL\n')
+        self.assertFalse(json_log.exists())
+
+        env = dict(os.environ, DC24H_CONNECTION_LOG='diagnostics/connections.jsonl')
+        for target in ('diagnostics/connections.jsonl', 'diagnostics/connections.jsonl.1'):
+            result = self.run_cli('--config', ini, '--log-file', self.root / target, '--check-config', env=env)
+            self.assertEqual(result.returncode, 2, result.stderr)
+        result = self.run_cli('--config', ini, '--check-config', env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.root / 'diagnostics').exists())
+
+    def test_motd_cannot_publish_credentials(self):
+        secret = self.root / 'credential'
+        secret.write_bytes(b'PRIVATE_MOTD\n')
+        alias = self.root / 'motd'
+        alias.hardlink_to(secret)
+        ini = self.create_config('[chat]\nmotd_file=motd\n[database]\npassword_file=credential\n')
+        result = self.run_cli('--config', ini, '--check-config')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertNotIn(b'PRIVATE_MOTD', result.stderr)
+
+    def test_config_editor_cannot_replace_a_credential(self):
+        credential = self.root / 'dc24h.ini.dc24h.bak'
+        credential.write_bytes(b'PRIVATE_DATABASE\n')
+        credential.chmod(0o600)
+        ini = self.create_config('[database]\npassword_file=dc24h.ini.dc24h.bak\n')
+        result = self.run_cli('--config', ini, '--check-config')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn(b'Configuration lock, backup and undo paths are reserved', result.stderr)
+        self.assertEqual(credential.read_bytes(), b'PRIVATE_DATABASE\n')
 
     def test_fifo_symlink_and_directory_rejected_without_hanging(self):
         fifo = self.root / 'pipe'

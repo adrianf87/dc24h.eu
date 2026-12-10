@@ -103,6 +103,14 @@ int main() {
         ini.write(near_limit);
         const auto full_review = review.read();
         require(!review.validate_candidate(full_review.revision, {{"network_max_connections", "256"}}));
+        const std::string keys = "[network]\nmax_connections = 1\n[logging]\nlevel = warning\n";
+        near_limit.resize(near_limit.size() - keys.size() - 1);
+        ini.write(near_limit + "\n" + keys);
+        const auto editable_full = review.read();
+        require(review.validate_candidate(editable_full.revision,
+            {{"network_max_connections", "1024"}, {"logging_level", "info"}}));
+        require(review.validate_candidate(editable_full.revision,
+            {{"logging_level", "info"}, {"network_max_connections", "1024"}}));
         ini.write(std::string("[network]\nmax_connections=128\n\0", 31));
         refused([&] { (void)review.read(); });
         fs::remove(ini.path);

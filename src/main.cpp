@@ -60,6 +60,14 @@ void apply_hub_environment(dc24h::configuration::Settings& settings) {
     if (const auto* hostname = std::getenv("DC24H_TLS_RELOAD_HOSTNAME")) {
         settings.network.tls_reload_hostname = hostname;
     }
+    const auto* path = std::getenv("DC24H_CONNECTION_LOG");
+    const auto* socket = std::getenv("DC24H_WEBADMIN_AUTH_SOCKET");
+    const auto* token = std::getenv("DC24H_WEBADMIN_AUTH_TOKEN_FILE");
+    if (path) { settings.logging.connection_json_path = path; }
+    if (socket) { settings.webadmin_auth.socket_path = socket; }
+    if (token) { settings.webadmin_auth.token_file = token; }
+    settings.webadmin_auth.enabled = socket && token;
+    if (path || socket || token) { dc24h::configuration::validate(settings); }
 }
 
 void verify_hub_files(const dc24h::configuration::Settings& settings, std::stop_token shutdown) {
@@ -103,23 +111,17 @@ int main(int argc, char* argv[]) try {
     }
     dc24h::core::ShutdownController shutdown;
     const auto signal_result = [&] { return shutdown.signal() < 0 ? EXIT_FAILURE : EXIT_SUCCESS; };
-    // Select CLI error language without treating another option's value as a key.
-    auto language = dc24h::i18n::Language::us;
-    for (int i = 1; i < argc; ++i) {
-        const std::string_view key(argv[i]);
-        if (key == "--help" || key == "--version" || key == "--check-config" ||
-            key == "--check-database" || key == "--migrate-database" || key == "--database-status" || key == "--show-configuration") { continue; }
-        if (i + 1 < argc) {
-            const std::string_view value(argv[++i]);
-            if (key == "--language" && (value == "us" || value == "pl")) {
-                language = dc24h::i18n::parse_language(value);
-            }
-        }
-    }
+    auto language = dc24h::configuration::argument_language(argc, argv);
     dc24h::configuration::CommandLine parsed;
+    bool database_action = false;
     try {
         parsed = dc24h::configuration::parse_arguments(argc, argv);
         language = parsed.settings.logging.language;
+        database_action = parsed.check_database || parsed.migrate_database || parsed.database_status ||
+            !parsed.backup_database.empty() || !parsed.restore_database.empty();
+        if (!database_action && !parsed.show_help && !parsed.show_version && !parsed.show_configuration) {
+            apply_hub_environment(parsed.settings);
+        }
     } catch (const std::exception& error) {
         if (shutdown.signal() != 0) { return signal_result(); }
         std::cerr << dc24h::i18n::translate("Invalid arguments: ", language)
@@ -141,7 +143,6 @@ int main(int argc, char* argv[]) try {
         std::cout << dc24h::api::configuration_json(dc24h::configuration::public_settings(parsed.settings)) << '\n';
         return EXIT_SUCCESS;
     }
-    apply_hub_environment(parsed.settings);
     if (parsed.check_only) {
         try {
             shutdown.phase("configuration check");
@@ -155,8 +156,7 @@ int main(int argc, char* argv[]) try {
         }
     }
 
-    if (parsed.check_database || parsed.migrate_database || parsed.database_status ||
-        !parsed.backup_database.empty() || !parsed.restore_database.empty()) {
+    if (database_action) {
         try {
             shutdown.phase("MariaDB command");
             auto options = parsed.settings.database;
@@ -196,9 +196,6 @@ int main(int argc, char* argv[]) try {
     const auto serve_hub = [&](dc24h::configuration::Settings& current, std::optional<HubRestart>& restart,
                                const std::optional<RestartAudit>& starting, bool& startup_reached) {
         auto settings = current;
-        if (const auto* path = std::getenv("DC24H_CONNECTION_LOG")) {
-            settings.logging.connection_json_path = path;
-        }
         shutdown.phase("Logger");
         dc24h::logging::Logger logger(settings.logging);
         using dc24h::logging::JsonCategory;
@@ -545,15 +542,7 @@ int main(int argc, char* argv[]) try {
                 });
             }
             if ((hub_commands || starting) && !stopping.stop_requested()) {
-                dc24h::api::Options account_api;
-                const char* socket = std::getenv("DC24H_WEBADMIN_AUTH_SOCKET");
-                const char* token_file = std::getenv("DC24H_WEBADMIN_AUTH_TOKEN_FILE");
-                if (socket && token_file) {
-                    account_api.enabled = true;
-                    account_api.socket_path = socket;
-                    account_api.token_file = token_file;
-                }
-                hub_commands_thread = std::jthread([&, account_api = std::move(account_api), stop=stopping] {
+                hub_commands_thread = std::jthread([&, stop=stopping] {
                     using namespace dc24h;
                     using admin::HubCommand;
                     if (starting) {
@@ -572,13 +561,16 @@ int main(int argc, char* argv[]) try {
                             if (!api::active_hub_owner(connection, job->actor.account_id)) {
                                 job->error = "This command requires an active Owner";
                             } else if (job->command == HubCommand::webadmin) {
-                                job->reply = api::webadmin_reply(*job, connection, *hub_profile, *hublist, account_api, stop);
+                                job->reply = api::webadmin_reply(*job, connection, *hub_profile, *hublist, settings.webadmin_auth, stop);
                             } else if (job->command == HubCommand::hublist) {
                                 job->reply = api::hublist_reply(*job, connection, *hublist);
                             } else if (job->command == HubCommand::sysinfo) {
                                 job->reply = monitoring::system_information();
                             } else if (job->command == HubCommand::reload) {
                                 auto candidate = read_configuration();
+                                auto active = current;
+                                active.motd_file = candidate.motd_file;
+                                configuration::validate(active);
                                 auto preferences = std::make_shared<const network::LiveSettings>(
                                     candidate.network.idle_timeout, candidate.network.chat);
                                 job->reply = "Hub configuration reloaded";
@@ -594,6 +586,7 @@ int main(int argc, char* argv[]) try {
                                 current.network.chat.welcome_enabled = candidate.network.chat.welcome_enabled;
                                 current.network.chat.welcome_message = std::move(candidate.network.chat.welcome_message);
                                 current.network.chat.motd = std::move(candidate.network.chat.motd);
+                                current.motd_file = std::move(candidate.motd_file);
                                 logger.info("Hub configuration reloaded");
                             } else if (job->command == HubCommand::restart) {
                                 auto candidate = read_configuration();

@@ -105,6 +105,9 @@ sockaddr_storage socket_address(const Endpoint& endpoint, socklen_t& size) {
     }
     auto* ipv6 = reinterpret_cast<sockaddr_in6*>(&storage);
     if (::inet_pton(AF_INET6, endpoint.address.c_str(), &ipv6->sin6_addr) == 1) {
+        if (IN6_IS_ADDR_V4MAPPED(&ipv6->sin6_addr)) {
+            throw std::invalid_argument("Use an IPv4 listener for an IPv4-mapped address");
+        }
         ipv6->sin6_family = AF_INET6;
         ipv6->sin6_port = htons(endpoint.port);
         size = sizeof(sockaddr_in6);

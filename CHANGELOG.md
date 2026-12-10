@@ -1,5 +1,12 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 51
+
+- Enforce UTF-8 and line-ending rules during bounded INI reads. Resolve the INI's directory before opening its final component. Reject missing CLI values without consuming the next option and reject IPv4-mapped addresses on IPv6-only listeners.
+- Reserve separate destinations for text logging, JSONL diagnostics, its rotation backup and configuration editor files. Check aliases against configuration files, credentials and MOTD. Validate the final INI size after applying all editor changes.
+- Verify log ownership, mode and file identity during open and JSONL rotation. Apply the configured text severity to diagnostic sink warnings.
+- Ship matched hub and WebAdmin release metadata and the Build 51 upgrade manifest with native migration 13 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 50
 
 - Retry nonblocking ADCS operations on the readiness requested by OpenSSL, drain readable data on hangup, and exchange TLS closure alerts within the terminal deadline.

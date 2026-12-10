@@ -28,6 +28,8 @@ struct Settings {
     logging::Options logging;
     database::Options database;
     api::Options api;
+    // Supplied by the hub launcher for Owner commands.
+    api::Options webadmin_auth;
     AuthenticationSettings authentication;
     hub::Profile hub_profile;
     std::string hub_name_file;
@@ -35,6 +37,7 @@ struct Settings {
     std::string hub_language_directory;
     hublist::Settings hublist;
     std::string hublist_file;
+    std::string motd_file;
     // Parsing provenance, used to preserve TLS-only CLI defaults and protect the INI.
     bool implicit_plain_listener{true};
     std::string source_file;
@@ -56,6 +59,7 @@ struct CommandLine {
 // Bounded UTF-8 INI syntax parsing, no environment expansion or includes.
 // Apply validate() after CLI overrides for cross-field validity.
 [[nodiscard]] Settings load_file(const std::string& filename);
+[[nodiscard]] i18n::Language argument_language(int argc, char* const argv[]) noexcept;
 // Load --config first, then apply CLI overrides in argument order.
 [[nodiscard]] CommandLine parse_arguments(int argc, char* const argv[]);
 void validate(const Settings& settings);

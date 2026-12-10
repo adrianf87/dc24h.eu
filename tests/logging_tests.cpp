@@ -332,6 +332,86 @@ void json_queue_reserves_capacity_for_lifecycle_records() {
             "JSON dropped-record count differs");
 }
 
+void seed_private_file(const fs::path& path, std::string_view data) {
+    std::ofstream stream(path, std::ios::binary);
+    stream << data;
+    stream.close();
+    require(static_cast<bool>(stream) && ::chmod(path.c_str(), 0600) == 0, "cannot seed private log");
+}
+
+constexpr auto connection_log_limit = 16 * 1024 * 1024;
+
+void connection_log_rotates_with_one_writer() {
+    using namespace dc24h::logging;
+    Fixture f;
+    const auto json = f.dir / "connections.jsonl";
+    const auto backup = f.dir / "connections.jsonl.1";
+    seed_private_file(json, "PREVIOUS\n");
+    fs::resize_file(json, connection_log_limit);
+    seed_private_file(backup, "OLDER\n");
+    const Options options{.file_path = (f.dir / "text.log").string(), .connection_json_path = json.string()};
+    {
+        Logger logger(options);
+        require(logger.connection_json_enabled(), "private connection log refused");
+        logger.event_json(JsonCategory::hub, "hub_ready");
+        logger.flush();
+        {
+            Logger other(options);
+            require(!other.connection_json_enabled(), "second connection log writer acquired an active file");
+        }
+        logger.event_json(JsonCategory::hub, "hub_stopped");
+    }
+    const auto records = f.contents("connections.jsonl");
+    require(records.find("\"event\":\"hub_ready\"") != std::string::npos &&
+        records.find("\"event\":\"hub_stopped\"") != std::string::npos, "rotation lost new connection events");
+    std::ifstream old(backup);
+    std::string first;
+    std::getline(old, first);
+    require(first == "PREVIOUS" && fs::file_size(backup) == connection_log_limit, "rotation did not retain the previous log");
+    require(f.contents("text.log").find("[WARN] Connection JSON sink unavailable at startup") != std::string::npos,
+        "second JSON writer failure was not logged");
+}
+
+void connection_log_refuses_changed_rotation_paths() {
+    using namespace dc24h::logging;
+    for (const bool replace_active : {false, true}) {
+        Fixture f;
+        const auto json = f.dir / "connections.jsonl";
+        const auto backup = f.dir / "connections.jsonl.1";
+        const auto untouched = f.dir / "untouched";
+        seed_private_file(json, "ACTIVE\n");
+        seed_private_file(untouched, "KEEP\n");
+        const auto level = replace_active ? Level::warning : Level::off;
+        {
+            Logger logger({.level = level, .file_path = (f.dir / "text.log").string(),
+                           .connection_json_path = json.string()});
+            require(logger.connection_json_enabled(), "connection log not opened");
+            fs::resize_file(json, connection_log_limit);
+            if (replace_active) {
+                fs::rename(json, f.dir / "moved");
+                seed_private_file(json, "REPLACEMENT\n");
+            } else {
+                fs::create_symlink(untouched, backup);
+            }
+            logger.event_json(JsonCategory::hub, "hub_ready");
+            logger.flush();
+            require(!logger.connection_json_enabled(), "rotation continued with a changed destination");
+        }
+        require(f.contents("untouched") == "KEEP\n", "rotation modified unrelated data");
+        const auto text = f.contents("text.log");
+        if (replace_active) {
+            require(f.contents("connections.jsonl") == "REPLACEMENT\n" && !fs::exists(backup),
+                "rotation moved a replacement file");
+            require(text.find("[WARN] Connection JSON sink disabled after I/O error") != std::string::npos,
+                "rotation error omitted the formatted warning");
+        } else {
+            require(fs::is_symlink(backup) && fs::file_size(json) == connection_log_limit,
+                "rotation overwrote an unsafe backup path");
+            require(text.empty(), "disabled text logger emitted a rotation warning");
+        }
+    }
+}
+
 void private_file_and_security_records() {
     Fixture f;
     {
@@ -486,6 +566,8 @@ int main() {
         concurrent_peer_budget();
         stalled_sink_does_not_block_producers_or_exhaust_the_log_queue();
         json_queue_reserves_capacity_for_lifecycle_records();
+        connection_log_rotates_with_one_writer();
+        connection_log_refuses_changed_rotation_paths();
         chat_budget_levels_and_localization();
         private_file_and_security_records();
         std::cout << "Logging levels, sanitization, connection events and rate budget OK\n";

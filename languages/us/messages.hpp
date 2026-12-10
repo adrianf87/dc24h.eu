@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace dc24h::i18n::us {
-inline constexpr std::array<std::string_view, 190> messages{{
+inline constexpr std::array<std::string_view, 201> messages{{
     "Invalid ban input",
     "Ban authorization refused",
     "Ban revision is stale",
@@ -106,6 +106,7 @@ inline constexpr std::array<std::string_view, 190> messages{{
     "Expected IPv4:port or [IPv6]:port",
     "Listener port must be an integer from 0 to 65535",
     "Listener address must be a numeric IPv4 or IPv6 address",
+    "Use an IPv4 listener for an IPv4-mapped address",
     "Use brackets only for IPv6 listeners",
     "Configuration OK (network ports not bound; log file not opened)\n",
     "Configuration check failed: ",
@@ -113,6 +114,8 @@ inline constexpr std::array<std::string_view, 190> messages{{
     "Invalid numeric configuration value",
     "Log level must be info, warning, error or off",
     "Empty configuration path",
+    "Configuration path is too long",
+    "Configuration path must name a file",
     "Invalid control character in path",
     "Cannot resolve configured path",
     "none cannot be combined with listener addresses",
@@ -128,6 +131,9 @@ inline constexpr std::array<std::string_view, 190> messages{{
     "ADCS requires listeners, a certificate and a private key",
     "Invalid log level",
     "Log file cannot target configuration or credential files",
+    "Text log, connection log and its backup require separate paths",
+    "MOTD must use a separate public file",
+    "Configuration lock, backup and undo paths are reserved",
     "Cannot resolve configuration file path",
     "Invalid configuration line ",
     "Invalid section at line ",
@@ -140,8 +146,13 @@ inline constexpr std::array<std::string_view, 190> messages{{
     "Provide --restore-database only once",
     "Help/version cannot be combined with operational options",
     "Cannot open configured log file",
+    "Cannot inspect configured log file",
     "Configured log destination must be a regular file with one link",
     "Configured log file must be private",
+    "Configured log file changed while opening",
+    "Connection JSON sink unavailable at startup",
+    "Connection JSON sink disabled after I/O error",
+    "Log queue records dropped=",
     "Startup settings: adc_listeners=",
     "Connection id=",
     "Connection log events suppressed=",

@@ -82,6 +82,9 @@ void invalid_configs() {
     Fixture fx;
     for (const auto& content : {
         "[network]\nlisten = localhost:411\n",
+        "[network]\nlisten = [127.0.0.1]:411\n",
+        "[network]\nlisten = [::ffff:127.0.0.1]:411\n",
+        "[network]\nlisten = 127.0.0.1:65536\n",
         "[network]\nlisten = 127.0.0.1:2\nlisten = 127.0.0.1:2\n",
         "[network]\nmax_connections = 0\n",
         "[network]\nidle_timeout = 86401\n",
@@ -132,7 +135,8 @@ void boundaries_and_precedence() {
     (void)dc24h::configuration::load_file(fx.write(maximum).string());
     (void)dc24h::configuration::load_file(fx.write("#" + std::string(4095, 'x')).string());
     for (const auto& content : {std::string("#") + std::string(4096, 'x'), std::string("#\xff"),
-                                std::string("#x\0y", 4), std::string("#a\rb\n")}) {
+                                std::string("#x\0y", 4), std::string("#a\rb\n"), std::string("#a\r"),
+                                std::string("#\xc2\x85"), std::string("#\xe2\x80\xa8")}) {
         invalid([&] { (void)dc24h::configuration::load_file(fx.write(content).string()); });
     }
     invalid([&] { (void)parse({"dc24h", "--config", bom.string(), "--config", bom.string()}); });
@@ -145,9 +149,24 @@ void boundaries_and_precedence() {
     const auto duplicate = fx.write("[network]\nlisten=[::1]:411\nlisten=[0:0:0:0:0:0:0:1]:411\n");
     invalid([&] { (void)parse({"dc24h", "--config", duplicate.string()}); });
     invalid([&] { (void)parse({"dc24h", "--listen", "none", "--check-config"}); });
+    invalid([&] { (void)parse({"dc24h", "--listen", "127.0.0.1:0", "--log-file", "--check-config"}); });
+    invalid([&] { (void)parse({"dc24h", "--tls-cert", std::string(4096, 'x')}); });
     std::vector<std::string> too_many{"dc24h"};
-    for (int i = 0; i < 17; ++i) { too_many.insert(too_many.end(), {"--listen", "127.0.0.1:0"}); }
+    for (int i = 0; i < 16; ++i) { too_many.insert(too_many.end(), {"--listen", "127.0.0.1:0"}); }
+    require(parse(too_many).settings.network.listeners.size() == 16, "Valid ephemeral listen list rejected");
+    too_many.insert(too_many.end(), {"--adcs-listen", "127.0.0.1:0", "--tls-cert", "cert.pem", "--tls-key", "key.pem"});
     invalid([&] { (void)parse(too_many); });
+}
+
+void paths_follow_the_resolved_ini_directory() {
+    Fixture fx;
+    const auto real = fx.dir / "real";
+    fs::create_directories(real / "nested");
+    fs::create_directory_symlink(real / "nested", fx.dir / "alias");
+    const auto path = fx.write("[logging]\nfile=logs/hub.log\n", "real/hub.ini");
+    const auto settings = dc24h::configuration::load_file((fx.dir / "alias/../hub.ini").string());
+    require(settings.source_file == path.string(), "Configuration used the wrong parent directory");
+    require(settings.logging.file_path == (real / "logs/hub.log").string(), "Relative log path used the wrong directory");
 }
 
 void user_limits() {
@@ -372,6 +391,7 @@ int main() {
         load_and_override();
         invalid_configs();
         boundaries_and_precedence();
+        paths_follow_the_resolved_ini_directory();
         user_limits();
         chat_limits();
         chat_welcome_ini_bounds();

@@ -14,7 +14,9 @@
 #include <array>
 #include <cerrno>
 #include <charconv>
+#include <climits>
 #include <filesystem>
+#include <initializer_list>
 #include <map>
 #include <sstream>
 #include <stdexcept>
@@ -81,8 +83,17 @@ bool send_user_info_value(std::string_view value) {
 
 void path_text(std::string_view value) {
     if (value.empty()) { throw std::invalid_argument("Empty configuration path"); }
+    if (value.size() >= PATH_MAX) { throw std::invalid_argument("Configuration path is too long"); }
     for (const unsigned char c : value) {
         if (c < 32 || c == 127) { throw std::invalid_argument("Invalid control character in path"); }
+    }
+}
+
+void file_path_text(std::string_view value) {
+    path_text(value);
+    const auto leaf = fs::path(value).filename();
+    if (leaf.empty() || leaf == "." || leaf == "..") {
+        throw std::invalid_argument("Configuration path must name a file");
     }
 }
 
@@ -90,18 +101,76 @@ std::string resolve_path(std::string_view value, const fs::path& base) {
     path_text(value);
     const fs::path path(value);
     // Do not lexically collapse symlink/.. before filesystem resolution.
-    return (path.is_absolute() ? path : base / path).string();
+    auto result = (path.is_absolute() ? path : base / path).string();
+    path_text(result);
+    return result;
+}
+
+std::string resolve_file_path(std::string_view value, const fs::path& base) {
+    auto path = resolve_path(value, base);
+    file_path_text(path);
+    return path;
 }
 
 bool same_file(const fs::path& a, const fs::path& b) {
     std::error_code ec;
     if (fs::equivalent(a, b, ec) && !ec) { return true; }
-    ec.clear();
-    const auto first = fs::weakly_canonical(a, ec);
-    if (ec) { throw std::invalid_argument("Cannot resolve configured path"); }
-    const auto second = fs::weakly_canonical(b, ec);
-    if (ec) { throw std::invalid_argument("Cannot resolve configured path"); }
-    return first == second;
+    const auto resolve = [](const fs::path& path) {
+        std::error_code error;
+        const auto absolute = fs::absolute(path, error);
+        if (error) { throw std::invalid_argument("Cannot resolve configured path"); }
+        const auto resolved = fs::weakly_canonical(absolute, error);
+        if (error) { throw std::invalid_argument("Cannot resolve configured path"); }
+        return resolved;
+    };
+    return resolve(a) == resolve(b);
+}
+
+void reject_alias(std::string_view target, std::initializer_list<std::string_view> paths, const char* message) {
+    if (target.empty()) { return; }
+    for (const auto path : paths) {
+        if (!path.empty() && same_file(target, path)) { throw std::invalid_argument(message); }
+    }
+}
+
+std::string lock_name(const fs::path& path) {
+    return "." + path.filename().string() + ".dc24h.lock";
+}
+
+void validate_file_destinations(const Settings& settings, std::string_view profile_file) {
+    const auto& text = settings.logging.file_path;
+    const auto& json = settings.logging.connection_json_path;
+    const auto backup = json.empty() ? std::string{} : json + logging::connection_log_backup_suffix;
+    const std::initializer_list<std::string_view> configured_paths{
+        settings.source_file, profile_file, settings.hublist_file, settings.motd_file,
+        settings.network.tls_certificate, settings.network.tls_private_key, settings.database.password_file,
+        settings.database.socket, settings.api.token_file, settings.api.socket_path,
+        settings.authentication.key_file, settings.webadmin_auth.token_file, settings.webadmin_auth.socket_path,
+    };
+    constexpr auto protected_message = "Log file cannot target configuration or credential files";
+    for (const auto path : std::array<std::string_view, 3>{text, json, backup}) {
+        if (path.empty()) { continue; }
+        file_path_text(path);
+        reject_alias(path, configured_paths, protected_message);
+    }
+    constexpr auto distinct_message = "Text log, connection log and its backup require separate paths";
+    reject_alias(text, {json, backup}, distinct_message);
+    reject_alias(json, {backup}, distinct_message);
+
+    const auto check_sidecar = [&](const std::string& path) {
+        constexpr auto message = "Configuration lock, backup and undo paths are reserved";
+        reject_alias(path, configured_paths, message);
+        reject_alias(path, {text, json, backup}, message);
+    };
+    if (!settings.source_file.empty()) {
+        check_sidecar(settings.source_file + ".dc24h.bak");
+        check_sidecar(settings.source_file + ".dc24h.undo");
+    }
+    for (const auto editable : std::array<std::string_view, 3>{settings.source_file, profile_file, settings.hublist_file}) {
+        if (editable.empty()) { continue; }
+        const fs::path file(editable);
+        check_sidecar((file.parent_path() / lock_name(file)).string());
+    }
 }
 
 struct ListenerList {
@@ -154,7 +223,7 @@ std::string read_fd(int fd) {
     std::array<char, 4096> buffer{};
     std::string data;
     for (;;) {
-        const auto count = ::read(fd, buffer.data(), buffer.size());
+        const auto count = ::read(fd, buffer.data(), std::min(buffer.size(), max_file_bytes - data.size() + 1));
         if (count < 0 && errno == EINTR) { continue; }
         if (count < 0) { throw std::invalid_argument("Configuration read failure"); }
         if (count == 0) { break; }
@@ -168,7 +237,7 @@ std::string read_fd(int fd) {
         const auto count = utf8proc_iterate(reinterpret_cast<const utf8proc_uint8_t*>(data.data() + i),
                                             static_cast<utf8proc_ssize_t>(data.size() - i), &codepoint);
         if (count <= 0 || (codepoint < 32 && codepoint != '\t' && codepoint != '\n' && codepoint != '\r') ||
-            codepoint == 127) {
+            (codepoint >= 0x7f && codepoint <= 0x9f) || codepoint == 0x2028 || codepoint == 0x2029) {
             throw std::invalid_argument("Configuration must be UTF-8 without control characters");
         }
         i += static_cast<std::size_t>(count);
@@ -176,12 +245,21 @@ std::string read_fd(int fd) {
     return data;
 }
 std::string read_file(const std::string& filename, bool allow_missing = false) {
-    path_text(filename);
+    file_path_text(filename);
     const int fd = ::open(filename.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY);
     if (fd < 0 && errno == ENOENT && allow_missing) { return {}; }
     if (fd < 0) { throw std::invalid_argument("Cannot open configuration file (regular file required, no symlink)"); }
     struct Close { int fd; ~Close() { ::close(fd); } } close{fd};
     return read_fd(fd);
+}
+
+fs::path resolved_ini_path(const std::string& filename) {
+    file_path_text(filename);
+    const fs::path path(filename);
+    std::error_code error;
+    const auto parent = fs::canonical(path.has_parent_path() ? path.parent_path() : fs::path("."), error);
+    if (error) { throw std::invalid_argument("Cannot resolve configuration file path"); }
+    return parent / path.filename();
 }
 
 std::string read_motd(const std::string& filename) {
@@ -206,25 +284,19 @@ void validate(const Settings& settings) {
         throw std::invalid_argument("Configure only one hub profile file");
     }
     const auto& profile_file = settings.hub_profile_file.empty() ? settings.hub_name_file : settings.hub_profile_file;
-    if (!profile_file.empty()) {
-        for (const auto& other : {settings.source_file, net.tls_certificate, net.tls_private_key,
-                settings.database.password_file, settings.database.socket, settings.api.token_file,
-                settings.api.socket_path, settings.logging.file_path, settings.authentication.key_file}) {
-            if (!other.empty() && same_file(profile_file, other)) {
-                throw std::invalid_argument("Hub profile must use a separate file");
-            }
-        }
-    }
+    reject_alias(profile_file, {settings.source_file, net.tls_certificate, net.tls_private_key,
+        settings.database.password_file, settings.database.socket, settings.api.token_file,
+        settings.api.socket_path, settings.authentication.key_file, settings.webadmin_auth.token_file,
+        settings.webadmin_auth.socket_path}, "Hub profile must use a separate file");
     hublist::validate(settings.hublist);
-    if (!settings.hublist_file.empty()) {
-        for (const auto& other : {settings.source_file, profile_file, net.tls_certificate, net.tls_private_key,
-                settings.database.password_file, settings.database.socket, settings.api.token_file,
-                settings.api.socket_path, settings.logging.file_path, settings.authentication.key_file}) {
-            if (!other.empty() && same_file(settings.hublist_file, other)) {
-                throw std::invalid_argument("Hublist settings must use a separate file");
-            }
-        }
-    }
+    reject_alias(settings.hublist_file, {settings.source_file, profile_file, net.tls_certificate,
+        net.tls_private_key, settings.database.password_file, settings.database.socket, settings.api.token_file,
+        settings.api.socket_path, settings.authentication.key_file, settings.webadmin_auth.token_file,
+        settings.webadmin_auth.socket_path}, "Hublist settings must use a separate file");
+    reject_alias(settings.motd_file, {settings.source_file, profile_file, settings.hublist_file,
+        net.tls_certificate, net.tls_private_key, settings.database.password_file, settings.database.socket,
+        settings.api.token_file, settings.api.socket_path, settings.authentication.key_file,
+        settings.webadmin_auth.token_file, settings.webadmin_auth.socket_path}, "MOTD must use a separate public file");
     if (settings.authentication.max_accounts == 0 || settings.authentication.max_accounts > 4096) {
         throw std::invalid_argument("Invalid ADC authentication configuration");
     }
@@ -234,12 +306,9 @@ void validate(const Settings& settings) {
         throw std::invalid_argument("ADC authentication requires database, private key and compatible listeners");
     }
     if (!settings.authentication.key_file.empty()) {
-        path_text(settings.authentication.key_file);
-        for (const auto& other : {settings.database.password_file,settings.api.token_file,settings.source_file,net.tls_private_key,net.tls_certificate}) {
-            if (!other.empty() && same_file(settings.authentication.key_file,other)) {
-                throw std::invalid_argument("ADC authentication key must use a separate private file");
-            }
-        }
+        file_path_text(settings.authentication.key_file);
+        reject_alias(settings.authentication.key_file, {settings.database.password_file, settings.api.token_file,
+            settings.source_file, net.tls_private_key, net.tls_certificate}, "ADC authentication key must use a separate private file");
     }
     security::validate(net.security);
     security::validate(net.authentication_limits);
@@ -261,16 +330,14 @@ void validate(const Settings& settings) {
     std::unordered_set<std::string> endpoints;
     validate_endpoints(net.listeners, endpoints);
     validate_endpoints(net.tls_listeners, endpoints);
-    if (tls) { path_text(net.tls_certificate); path_text(net.tls_private_key); }
-    if (!settings.source_file.empty()) { path_text(settings.source_file); }
-    if (!settings.api.socket_path.empty()) {
-        for (const auto& protected_path : {settings.source_file, net.tls_certificate, net.tls_private_key,
-                settings.database.password_file, settings.database.socket, settings.api.token_file, settings.logging.file_path, settings.authentication.key_file}) {
-            if (!protected_path.empty() && same_file(settings.api.socket_path, protected_path)) {
-                throw std::invalid_argument("API socket cannot target configuration or credential files");
-            }
-        }
+    if (tls) {
+        file_path_text(net.tls_certificate);
+        file_path_text(net.tls_private_key);
     }
+    if (!settings.source_file.empty()) { file_path_text(settings.source_file); }
+    reject_alias(settings.api.socket_path, {settings.source_file, net.tls_certificate, net.tls_private_key,
+        settings.database.password_file, settings.database.socket, settings.api.token_file, settings.authentication.key_file,
+        settings.webadmin_auth.token_file}, "API socket cannot target configuration or credential files");
     const auto& log = settings.logging;
     if (log.level != logging::Level::info && log.level != logging::Level::warning && log.level != logging::Level::error && log.level != logging::Level::off) {
         throw std::invalid_argument("Invalid log level");
@@ -278,14 +345,7 @@ void validate(const Settings& settings) {
     if (log.language != i18n::Language::us && log.language != i18n::Language::pl) {
         throw std::invalid_argument("Unknown language (use us or pl)");
     }
-    if (!log.file_path.empty()) {
-        path_text(log.file_path);
-        for (const auto& protected_path : {settings.source_file, net.tls_certificate, net.tls_private_key, settings.database.password_file, settings.api.token_file, settings.api.socket_path, settings.authentication.key_file}) {
-            if (!protected_path.empty() && same_file(log.file_path, protected_path)) {
-                throw std::invalid_argument("Log file cannot target configuration or credential files");
-            }
-        }
-    }
+    validate_file_destinations(settings, profile_file);
 }
 
 api::ConfigurationSnapshot public_settings(const Settings& settings, bool maintenance) {
@@ -307,13 +367,11 @@ bool hublist_section(std::string_view section) noexcept {
         section == "hublist.entries";
 }
 
-Settings parse_file_data(const std::string& filename, const std::string& data, bool hublist_only = false) {
-    std::error_code ec;
-    const auto path = fs::canonical(filename, ec);
-    if (ec) { throw std::invalid_argument("Cannot resolve configuration file path"); }
+Settings parse_file_data(const fs::path& path, const std::string& data, bool hublist_only = false) {
     Settings settings;
+    const auto directory = path.parent_path();
     settings.source_file = path.string();
-    settings.hub_language_directory = (path.parent_path() / "language").string();
+    settings.hub_language_directory = (directory / "language").string();
     std::istringstream input(data);
     std::string section;
     std::unordered_set<std::string> singletons;
@@ -332,7 +390,7 @@ Settings parse_file_data(const std::string& filename, const std::string& data, b
                 throw std::invalid_argument("Invalid configuration line " + std::to_string(line_number));
             }
         }
-        if (!line.empty() && line.back() == '\r') { line.pop_back(); }
+        if (!line.empty() && line.back() == '\r' && !input.eof()) { line.pop_back(); }
         if (line.find('\r') != std::string::npos) {
             throw std::invalid_argument("Invalid configuration line " + std::to_string(line_number));
         }
@@ -363,7 +421,7 @@ Settings parse_file_data(const std::string& filename, const std::string& data, b
         }
         try {
             if (section == "hublist" && key == "settings_file" && !hublist_only) {
-                settings.hublist_file = resolve_path(value, path.parent_path());
+                settings.hublist_file = resolve_file_path(value, directory);
             } else if (hublist_section(section)) {
                 numbered_hublist_entries |= section == "hublist.entries";
                 hublist::apply_setting(settings.hublist, section, key, value);
@@ -380,11 +438,11 @@ Settings parse_file_data(const std::string& filename, const std::string& data, b
             } else if (section == "hub" && key == hub::send_user_info_key) {
                 settings.hub_profile.default_send_user_info = send_user_info_value(value);
             } else if (section == "hub" && key == "name_file") {
-                settings.hub_name_file = resolve_path(value, path.parent_path());
+                settings.hub_name_file = resolve_file_path(value, directory);
             } else if (section == "hub" && key == "profile_file") {
-                settings.hub_profile_file = resolve_path(value, path.parent_path());
+                settings.hub_profile_file = resolve_file_path(value, directory);
             } else if (section == "hub" && key == "language_directory") {
-                settings.hub_language_directory = resolve_path(value, path.parent_path());
+                settings.hub_language_directory = resolve_path(value, directory);
             } else if (section == "network" && key == "listen") {
                 plain.add(settings, settings.network.listeners, value);
             } else if (section == "network" && key == "adcs_listen") {
@@ -434,7 +492,8 @@ Settings parse_file_data(const std::string& filename, const std::string& data, b
                      value == "Welcome to dc24h.eu. Version: " + std::string(dc24h::version) + ".")
                     ? std::string(chat::default_welcome_message) : value;
             } else if (section == "chat" && key == "motd_file") {
-                settings.network.chat.motd = read_motd(resolve_path(value, path.parent_path()));
+                settings.motd_file = resolve_file_path(value, directory);
+                settings.network.chat.motd = read_motd(settings.motd_file);
             } else if (section == "transfers" && key == "allowed_protocols") {
                 settings.network.transfers.allowed_protocols = transfers::ProtocolPolicy::parse(value);
             } else if (section == "transfers" && key == "ctm_enabled") {
@@ -530,13 +589,13 @@ Settings parse_file_data(const std::string& filename, const std::string& data, b
             } else if (section == "security" && key == "close_timeout") {
                 settings.network.security.close_timeout = std::chrono::seconds(positive_number(value, 3600));
             } else if (section == "tls" && key == "certificate") {
-                settings.network.tls_certificate = resolve_path(value, path.parent_path());
+                settings.network.tls_certificate = resolve_file_path(value, directory);
             } else if (section == "tls" && key == "private_key") {
-                settings.network.tls_private_key = resolve_path(value, path.parent_path());
+                settings.network.tls_private_key = resolve_file_path(value, directory);
             } else if (section == "logging" && key == "level") {
                 settings.logging.level = level(value);
             } else if (section == "logging" && key == "file") {
-                settings.logging.file_path = value == "stderr" ? "" : resolve_path(value, path.parent_path());
+                settings.logging.file_path = value == "stderr" ? "" : resolve_file_path(value, directory);
             } else if (section == "logging" && key == "chat") {
                 settings.logging.chat = connection_logging(value);
             } else if (section == "logging" && key == "connections") {
@@ -544,9 +603,9 @@ Settings parse_file_data(const std::string& filename, const std::string& data, b
             } else if (section == "api" && key == "enabled") {
                 settings.api.enabled = connection_logging(value);
             } else if (section == "api" && key == "socket") {
-                settings.api.socket_path = resolve_path(value, path.parent_path());
+                settings.api.socket_path = resolve_file_path(value, directory);
             } else if (section == "api" && key == "token_file") {
-                settings.api.token_file = resolve_path(value, path.parent_path());
+                settings.api.token_file = resolve_file_path(value, directory);
             } else if (section == "api" && key == "max_connections") {
                 settings.api.max_connections = positive_number(value, 128);
             } else if (section == "api" && key == "request_timeout") {
@@ -554,7 +613,7 @@ Settings parse_file_data(const std::string& filename, const std::string& data, b
             } else if (section == "authentication" && key == "enabled") {
                 settings.authentication.enabled = connection_logging(value);
             } else if (section == "authentication" && key == "key_file") {
-                settings.authentication.key_file = resolve_path(value,path.parent_path());
+                settings.authentication.key_file = resolve_file_path(value, directory);
             } else if (section == "authentication" && key == "max_accounts") {
                 settings.authentication.max_accounts = positive_number(value,4096);
             } else if (section == "authentication" && key == "attempts_per_ip") {
@@ -574,7 +633,7 @@ Settings parse_file_data(const std::string& filename, const std::string& data, b
             } else if (section == "database" && key == "enabled") {
                 settings.database.enabled = connection_logging(value);
             } else if (section == "database" && key == "socket") {
-                settings.database.socket = value.empty() ? "" : resolve_path(value, path.parent_path());
+                settings.database.socket = value.empty() ? "" : resolve_file_path(value, directory);
             } else if (section == "database" && key == "host") {
                 settings.database.host = value;
             } else if (section == "database" && key == "port") {
@@ -584,7 +643,7 @@ Settings parse_file_data(const std::string& filename, const std::string& data, b
             } else if (section == "database" && key == "user") {
                 settings.database.user = value;
             } else if (section == "database" && key == "password_file") {
-                settings.database.password_file = resolve_path(value, path.parent_path());
+                settings.database.password_file = resolve_file_path(value, directory);
             } else if (section == "database" && key == "timeout") {
                 settings.database.timeout = positive_number(value, 60);
             } else if (section == "database" && key == "connect_timeout") {
@@ -607,10 +666,15 @@ Settings parse_file_data(const std::string& filename, const std::string& data, b
     }
     return settings; // Cross-field validation follows CLI overrides.
 }
+
+Settings load_ini(const std::string& filename, bool hublist_only) {
+    const auto path = resolved_ini_path(filename);
+    return parse_file_data(path, read_file(path.string()), hublist_only);
+}
 } // namespace
 
 Settings load_file(const std::string& filename) {
-    return parse_file_data(filename, read_file(filename));
+    return load_ini(filename, false);
 }
 
 namespace {
@@ -654,7 +718,7 @@ bool apply_review_change(Settings& settings, std::string_view key, std::string_v
 } // namespace
 
 Review::Review(const Settings& active)
-    : filename_(active.source_file), active_(review_options(active)) {
+    : filename_(active.source_file.empty() ? "" : resolved_ini_path(active.source_file).string()), active_(review_options(active)) {
     if (filename_.empty()) { throw std::invalid_argument("Configuration review needs --config"); }
     validate(active);
     if (RAND_bytes(revision_key_.data(), static_cast<int>(revision_key_.size())) != 1) {
@@ -762,7 +826,7 @@ public:
         struct stat directory_state{};
         if (::fstat(directory_.fd, &directory_state) != 0 || !S_ISDIR(directory_state.st_mode) ||
             directory_state.st_uid != ::geteuid() || (directory_state.st_mode & 0022) != 0) { unsafe_file(); }
-        lock_.fd = ::openat(directory_.fd, ("." + leaf_ + ".dc24h.lock").c_str(),
+        lock_.fd = ::openat(directory_.fd, lock_name(leaf_).c_str(),
             O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
         struct stat lock_state{};
         if (lock_.fd < 0 || ::fstat(lock_.fd, &lock_state) != 0) { unsafe_file(); }
@@ -870,8 +934,8 @@ std::string patch_ini(std::string source, const std::vector<std::pair<std::strin
             if (!source.empty() && source.back() != '\n') { source += '\n'; }
             source += std::string("[") + target.section + "]\n" + target.key + " = " + value + "\n";
         }
-        if (source.size() > max_file_bytes) { throw std::invalid_argument("Configuration exceeds size limit"); }
     }
+    if (source.size() > max_file_bytes) { throw std::invalid_argument("Configuration exceeds size limit"); }
     return source;
 }
 
@@ -1065,7 +1129,7 @@ void HubProfile::edit(const std::function<void(hub::Profile&)>& change) {
 }
 
 Hublist::Hublist(const Settings& settings) : filename_(settings.hublist_file) {
-    auto current = editable() ? parse_file_data(filename_, read_file(filename_), true).hublist : settings.hublist;
+    auto current = editable() ? load_ini(filename_, true).hublist : settings.hublist;
     hublist::validate(current);
     current_ = std::make_shared<const hublist::Settings>(std::move(current));
 }
@@ -1158,6 +1222,37 @@ std::string Review::restore_backup(std::string_view revision, IdleDisableAuthori
     return revision_for(backup.text);
 }
 
+namespace {
+bool takes_option_value(std::string_view key) noexcept {
+    constexpr std::string_view options[] = {
+        "--config", "--listen", "--adcs-listen", "--tls-cert", "--tls-key",
+        "--max-connections", "--max-sessions", "--max-users", "--idle-timeout", "--log-file",
+        "--log-level", "--log-chat", "--log-connections", "--language", "--max-per-ip",
+        "--accepts-per-minute", "--frames-per-second", "--max-invalid-frames", "--tls-handshake-timeout",
+        "--partial-frame-timeout", "--discard-timeout", "--backup-database", "--restore-database",
+    };
+    return std::ranges::find(options, key) != std::ranges::end(options);
+}
+
+bool has_option_value(int i, int argc, char* const argv[]) noexcept {
+    return i + 1 < argc && !std::string_view(argv[i + 1]).starts_with("--");
+}
+} // namespace
+
+i18n::Language argument_language(int argc, char* const argv[]) noexcept {
+    auto language = i18n::Language::us;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view key(argv[i]);
+        if (!takes_option_value(key) || !has_option_value(i, argc, argv)) { continue; }
+        const std::string_view value(argv[++i]);
+        if (key == "--language") {
+            if (value == "pl") { language = i18n::Language::pl; }
+            else if (value == "us") { language = i18n::Language::us; }
+        }
+    }
+    return language;
+}
+
 CommandLine parse_arguments(int argc, char* const argv[]) {
     CommandLine result;
     std::string filename;
@@ -1169,18 +1264,13 @@ CommandLine parse_arguments(int argc, char* const argv[]) {
         if (key == "--version") { result.show_version = true; continue; }
         if (key == "--check-config" || key == "--check-database" || key == "--migrate-database" || key == "--database-status" || key == "--show-configuration") { operational = true; continue; }
         if (key == "--config") {
-            if (has_config || i + 1 == argc) {
+            if (has_config || !has_option_value(i, argc, argv)) {
                 throw std::invalid_argument("Provide --config only once with a file");
             }
             filename = argv[++i]; has_config = true; operational = true; continue;
         }
-        if (key == "--listen" || key == "--adcs-listen" || key == "--tls-cert" || key == "--tls-key" ||
-            key == "--max-connections" || key == "--max-sessions" || key == "--max-users" || key == "--idle-timeout" || key == "--log-file" ||
-            key == "--log-level" || key == "--log-chat" || key == "--log-connections" || key == "--language" ||
-            key == "--max-per-ip" || key == "--accepts-per-minute" || key == "--frames-per-second" ||
-            key == "--max-invalid-frames" || key == "--tls-handshake-timeout" || key == "--partial-frame-timeout" ||
-            key == "--discard-timeout" || key == "--backup-database" || key == "--restore-database") {
-            if (i + 1 == argc) { throw std::invalid_argument("Missing option value"); }
+        if (takes_option_value(key)) {
+            if (!has_option_value(i, argc, argv)) { throw std::invalid_argument("Missing option value"); }
             if (key != "--language") { operational = true; }
             ++i; continue;
         }
@@ -1204,9 +1294,9 @@ CommandLine parse_arguments(int argc, char* const argv[]) {
         if (key == "--listen") { plain.add(result.settings, result.settings.network.listeners, value); }
         else if (key == "--adcs-listen") { tls.add(result.settings, result.settings.network.tls_listeners, value); }
         else if (key == "--tls-cert") {
-            path_text(value); result.settings.network.tls_certificate = value;
+            file_path_text(value); result.settings.network.tls_certificate = value;
         } else if (key == "--tls-key") {
-            path_text(value); result.settings.network.tls_private_key = value;
+            file_path_text(value); result.settings.network.tls_private_key = value;
         } else if (key == "--max-connections") {
             result.settings.network.max_connections = positive_number(value, 65535);
         } else if (key == "--max-sessions") {
@@ -1233,14 +1323,14 @@ CommandLine parse_arguments(int argc, char* const argv[]) {
         else if (key == "--log-chat") { result.settings.logging.chat = connection_logging(value); }
         else if (key == "--log-connections") { result.settings.logging.connections = connection_logging(value); }
         else if (key == "--log-file") {
-            path_text(value); result.settings.logging.file_path = value == "-" ? "" : std::string(value);
+            file_path_text(value); result.settings.logging.file_path = value == "-" ? "" : std::string(value);
         } else if (key == "--language") { result.settings.logging.language = i18n::parse_language(value); }
         else if (key == "--backup-database") {
             if (!result.backup_database.empty()) { throw std::invalid_argument("Provide --backup-database only once"); }
-            path_text(value); result.backup_database = std::string(value);
+            file_path_text(value); result.backup_database = std::string(value);
         } else if (key == "--restore-database") {
             if (!result.restore_database.empty()) { throw std::invalid_argument("Provide --restore-database only once"); }
-            path_text(value); result.restore_database = std::string(value);
+            file_path_text(value); result.restore_database = std::string(value);
         }
     }
     if (static_cast<int>(result.check_only) + static_cast<int>(result.check_database) +

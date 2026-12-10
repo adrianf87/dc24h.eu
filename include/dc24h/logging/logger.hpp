@@ -22,6 +22,7 @@ namespace dc24h::logging {
 
 enum class Level { info, warning, error, off };
 enum class JsonCategory { hub, adc, admin, api };
+inline constexpr char connection_log_backup_suffix[] = ".1";
 
 struct JsonField {
     std::string_view name;

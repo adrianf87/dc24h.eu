@@ -68,7 +68,7 @@ Admission quotas, frame quotas and partial-frame expiry each have their own five
 
 ## Private hub diagnostics (JSONL)
 
-The installer sets `DC24H_CONNECTION_LOG` to `<HUB_HOME>/logs/connections.jsonl`. For manual starts, set it to a file in a private directory. The file uses mode `0600`. JSONL output runs independently of `--log-level` and `--log-connections`.
+The installer sets `DC24H_CONNECTION_LOG` to `<HUB_HOME>/logs/connections.jsonl`. For manual starts, give each hub process its own file in a service-user-controlled directory. The hub takes an exclusive lock on the active JSONL file. The file and its backup use mode `0600`. JSONL output runs independently of `--log-level` and `--log-connections`.
 
 Every line contains a JSON object with a millisecond UTC `timestamp`, `category` and `event`. Group connection records by `pid`, `run_id` and `connection_id`. The `pid` field is the operating system process ID, and `run_id` distinguishes hub runs within that process.
 
@@ -78,4 +78,4 @@ Every line contains a JSON object with a millisecond UTC `timestamp`, `category`
 
 On `handshake_timeout`, `tls_timeout_stage` reports `no_tls_bytes_read` or `handshake_incomplete`. On disconnect, `terminal_cause` reports the session or transport reason for closing. The `tls_close_notify_sent` and `tls_close_notify_received` flags record each side of the TLS shutdown. The `tls_error_kind` field distinguishes `protocol`, `transport`, `unexpected_eof` and `internal` errors. The `network_stopped` record totals these errors, TLS handshake-limit rejections and shutdowns without a peer alert. The text log rate limits connection failure warnings.
 
-The sink records metadata and omits payloads, credentials, tokens and ADC CID/PID values. The queue holds 2,048 records and reserves 256 places for events outside ADC and API traffic. `records_dropped` reports overflow through its `count` field. The log rotates at 16 MiB and retains one `.1` file. File errors are reported in the text log while the hub continues. Retention and overflow make this a best-effort diagnostic log.
+The sink records metadata and omits payloads, credentials, tokens and ADC CID/PID values. The queue holds 2,048 records and reserves 256 places for events outside ADC and API traffic. `records_dropped` reports overflow through its `count` field. At 16 MiB the hub verifies that the active path still names the open file and rotates it into the reserved `.1` path. It checks the existing backup's type, ownership, permissions and link count before replacement. If opening or writing the JSONL log fails, the hub continues and records a warning at text level `info` or `warning`. Retention and overflow make this a best-effort diagnostic log.

@@ -1,6 +1,7 @@
 #include "dc24h/logging/logger.hpp"
 
 #include <fcntl.h>
+#include <sys/file.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -183,42 +184,91 @@ bool security_outcome(ConnectionEvent event) noexcept {
     }
 }
 
+struct stat file_status(int fd) {
+    struct stat state{};
+    if (::fstat(fd, &state) != 0) {
+        throw std::system_error(errno, std::generic_category(), "Cannot inspect configured log file");
+    }
+    return state;
+}
+
+void check_private_log(const struct stat& state) {
+    if (!S_ISREG(state.st_mode) || state.st_nlink != 1) {
+        throw std::runtime_error("Configured log destination must be a regular file with one link");
+    }
+    if (state.st_uid != ::geteuid() || (state.st_mode & 07777) != 0600) {
+        throw std::runtime_error("Configured log file must be private");
+    }
+}
+
+bool same_inode(const struct stat& first, const struct stat& second) noexcept {
+    return first.st_dev == second.st_dev && first.st_ino == second.st_ino;
+}
+
 int open_log_file(const std::string& path) {
     if (path.find('\0') != std::string::npos) {
         throw std::invalid_argument("Log file path contains a NUL byte");
     }
-    const int created = ::open(path.c_str(),
-        O_WRONLY | O_CREAT | O_EXCL | O_APPEND | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY, 0600);
-    if (created >= 0) {
-        struct stat state{};
-        const bool private_file = ::fchmod(created, 0600) == 0 && ::fstat(created, &state) == 0 &&
-            S_ISREG(state.st_mode) && state.st_nlink == 1 && state.st_uid == ::geteuid() &&
-            (state.st_mode & 0777) == 0600;
-        if (!private_file) {
-            ::close(created);
-            ::unlink(path.c_str());
+    constexpr int flags = O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY;
+    const int created = ::open(path.c_str(), flags | O_CREAT | O_EXCL, 0600);
+    int fd = created;
+    struct stat named{};
+    if (fd < 0 && errno == EEXIST) {
+        if (::lstat(path.c_str(), &named) != 0) {
+            throw std::system_error(errno, std::generic_category(), "Cannot inspect configured log file");
+        }
+        check_private_log(named);
+        fd = ::open(path.c_str(), flags);
+    }
+    if (fd < 0) {
+        throw std::system_error(errno, std::generic_category(), "Cannot open configured log file");
+    }
+    try {
+        if (created >= 0 && ::fchmod(fd, 0600) != 0) {
             throw std::runtime_error("Configured log file must be private");
         }
-        return created;
+        const auto opened = file_status(fd);
+        check_private_log(opened);
+        if (created < 0 && !same_inode(named, opened)) {
+            throw std::runtime_error("Configured log file changed while opening");
+        }
+    } catch (...) {
+        ::close(fd);
+        throw;
     }
-    if (errno != EEXIST) {
-        throw std::system_error(errno, std::generic_category(), "Cannot open configured log file");
+    return fd;
+}
+
+void check_distinct_log(const struct stat& state, int text_fd) {
+    struct stat text{};
+    if (text_fd >= 0 && ::fstat(text_fd, &text) == 0 && same_inode(state, text)) {
+        throw std::runtime_error("Text log, connection log and its backup require separate paths");
     }
-    const int opened = ::open(path.c_str(),
-        O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY);
-    if (opened < 0) {
-        throw std::system_error(errno, std::generic_category(), "Cannot open configured log file");
-    }
+}
+
+void check_connection_backup(const std::string& backup, int text_fd) {
     struct stat state{};
-    if (::fstat(opened, &state) != 0 || !S_ISREG(state.st_mode) || state.st_nlink != 1) {
-        ::close(opened);
-        throw std::runtime_error("Configured log destination must be a regular file with one link");
+    if (::lstat(backup.c_str(), &state) == 0) {
+        check_private_log(state);
+        check_distinct_log(state, text_fd);
+    } else if (errno != ENOENT) {
+        throw std::system_error(errno, std::generic_category(), "Cannot inspect connection log backup");
     }
-    if (state.st_uid != ::geteuid() || (state.st_mode & 0777) != 0600) {
-        ::close(opened);
-        throw std::runtime_error("Configured log file must be private");
+}
+
+int open_connection_log(const std::string& path, int text_fd) {
+    const int fd = open_log_file(path);
+    try {
+        check_distinct_log(file_status(fd), text_fd);
+        check_connection_backup(path + connection_log_backup_suffix, text_fd);
+        if (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
+            throw std::system_error(errno, std::generic_category(), "Cannot lock connection log");
+        }
+        return fd;
+    } catch (...) {
+        ::close(fd);
+        throw;
     }
-    return opened;
 }
 
 std::string_view event_name(ConnectionEvent event) noexcept {
@@ -271,8 +321,8 @@ Logger::Logger(Options options)
     else { file_fd_ = open_log_file(options.file_path); }
     try {
         if (!json_path_.empty()) {
-            try { json_fd_ = open_log_file(json_path_); }
-            catch (...) { write("WARN", "Connection JSON sink unavailable at startup; inspect path and permissions"); }
+            try { json_fd_ = open_connection_log(json_path_, stderr_ ? stderr_->fd() : file_fd_); }
+            catch (...) { warning("Connection JSON sink unavailable at startup"); }
             json_available_.store(json_fd_ >= 0, std::memory_order_relaxed);
         }
         writer_ = std::jthread([this] { writer_loop(); });
@@ -340,7 +390,8 @@ void Logger::writer_loop() noexcept {
                 json_pending_.pop_front();
             } else if (queue_dropped_ != 0) {
                 const auto count = std::exchange(queue_dropped_, 0);
-                line = log_line("WARN", "Log queue records dropped=" + std::to_string(count), language_);
+                const auto severity = level_ == Level::error ? "ERROR" : "WARN";
+                line = log_line(severity, "Log queue records dropped=" + std::to_string(count), language_);
             } else if (stopping_) {
                 drained_.notify_all();
                 return;
@@ -389,12 +440,20 @@ void Logger::write_json_line(const std::string& line) noexcept {
     // One bounded private backup; the installer ensures the directory is trusted.
     constexpr auto max_bytes = 16 * 1024 * 1024;
     try {
-        struct stat state{};
-        if (::fstat(json_fd_, &state) != 0) { throw std::runtime_error("stat"); }
+        const auto state = file_status(json_fd_);
         if (state.st_size >= max_bytes) {
-            const auto backup = json_path_ + ".1";
-            if (::rename(json_path_.c_str(), backup.c_str()) != 0) { throw std::runtime_error("rotate"); }
-            const auto next = open_log_file(json_path_);
+            const auto backup = json_path_ + connection_log_backup_suffix;
+            const auto text_fd = stderr_ ? stderr_->fd() : file_fd_;
+            struct stat named{};
+            if (::lstat(json_path_.c_str(), &named) != 0 || !same_inode(state, named)) {
+                throw std::runtime_error("Connection log was moved or replaced");
+            }
+            check_private_log(named);
+            check_connection_backup(backup, text_fd);
+            if (::rename(json_path_.c_str(), backup.c_str()) != 0) {
+                throw std::system_error(errno, std::generic_category(), "Cannot rotate connection log");
+            }
+            const auto next = open_connection_log(json_path_, text_fd);
             ::close(json_fd_);
             json_fd_ = next;
         }
@@ -411,7 +470,7 @@ void Logger::write_json_line(const std::string& line) noexcept {
         ::close(json_fd_);
         json_fd_ = -1;
         json_available_.store(false, std::memory_order_relaxed);
-        write_text_line("Connection JSON sink disabled after I/O error; inspect disk and permissions\n");
+        warning("Connection JSON sink disabled after I/O error");
     }
 }
 

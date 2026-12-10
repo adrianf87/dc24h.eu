@@ -180,6 +180,7 @@ connections = off
 # Aggregate outcomes only; no chat text or user IDs. Independent 32 events/s cap.
 chat = off
 file = stderr
+# Choose a separate file from configuration, credentials, MOTD and the private JSONL log.
 # file = /var/log/dc24h/hub.log
 
 [database]
