@@ -12,6 +12,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 from install_dc24h import release_metadata
@@ -110,8 +111,8 @@ def main(argv: list[str] | None = None) -> int:
     subprocess.run(["install", "-d", "-m", "0755", str(scratch)], check=True)
     subprocess.run(["install", "-d", "-m", "0700", "-o", "mysql", "-g", "mysql", str(scratch / "db")], check=True)
     subprocess.run(["install", "-d", "-m", "0700", "/etc/dc24h"], check=True)
-    subprocess.run(["install", "-d", "-m", "0700", str(scratch / "api")], check=True)
 
+    api_runtime = None
     native_proc: subprocess.Popen[bytes] | None = None
     db_proc: subprocess.Popen[bytes] | None = None
     socket_path = scratch / "mysqld.sock"
@@ -374,20 +375,23 @@ def main(argv: list[str] | None = None) -> int:
             == "0"
         )
 
+        # MariaDB can write to scratch. The API requires trusted ancestors for its socket.
+        api_runtime = tempfile.TemporaryDirectory(prefix="stage4-auth-fixture-", dir="/run")
+        api_dir = Path(api_runtime.name)
+        auth_sock = api_dir / "auth.sock"
         auth_ini_text = (STATE / "auth.ini").read_text(encoding="utf-8").replace(
             "/run/dc24h-stage4-auth/api.sock",
-            str(scratch / "api" / "auth.sock"),
+            str(auth_sock),
         )
-        auth_ini_path = scratch / "api" / "auth.ini"
+        auth_ini_path = api_dir / "auth.ini"
         auth_ini_path.write_text(auth_ini_text, encoding="utf-8")
-        native_log = scratch / "api" / "native.log"
+        native_log = api_dir / "native.log"
         with native_log.open("wb") as log_file:
             native_proc = subprocess.Popen(
                 ["/opt/dc24h/bin/dc24h-account-admin", "--config", str(auth_ini_path), "--stage4-serving"],
                 stdout=log_file,
                 stderr=subprocess.STDOUT,
             )
-        auth_sock = scratch / "api" / "auth.sock"
         for _ in range(50):
             if auth_sock.is_socket():
                 break
@@ -397,9 +401,9 @@ def main(argv: list[str] | None = None) -> int:
             time.sleep(0.2)
         assert auth_sock.is_socket()
 
-        (scratch / "api" / "fixture.password").write_text(admin_password, encoding="utf-8")
+        (api_dir / "fixture.password").write_text(admin_password, encoding="utf-8")
         node_env = os.environ.copy()
-        node_env["STAGE4_FIXTURE"] = str(scratch)
+        node_env["STAGE4_FIXTURE_API_DIR"] = str(api_dir)
         node_env["STAGE4_FIXTURE_PORT"] = public_port
         node_env["STAGE4_FIXTURE_ADMIN_EMAIL"] = admin_email
         subprocess.run(
@@ -482,6 +486,8 @@ def main(argv: list[str] | None = None) -> int:
         shutil.rmtree(STATE, ignore_errors=True)
         for path in (BOOTSTRAP, LINK, INVALID):
             path.unlink(missing_ok=True)
+        if api_runtime is not None:
+            api_runtime.cleanup()
 
 
 if __name__ == "__main__":

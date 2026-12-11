@@ -186,7 +186,7 @@ Use a dedicated local SQL account with minimal privileges. Passwords come only f
 
 ## Local administrative API — alpha-0.1.9
 
-Same-effective-UID peer credentials, a private 0700 directory/0600 socket and a private random 64-hex-character Bearer token gate every read-only request. Token comparison is constant-time for equal lengths. No TCP listener, mutations, browser CORS or anonymous health route exists. A strict bodyless HTTP subset rejects duplicate/framing ambiguity; clients, headers, buffers and absolute request/response time are bounded. Request data/secrets are never logged or reflected. Cleanup checks inode identity and never deletes an existing endpoint at startup. Private directories and service-UID processes remain trusted; root/same-UID compromise, API rate limiting, web sessions, roles, gateway and request auditing are not solved here. See [API.md](API.md).
+The local API requires the service UID via `SO_PEERCRED`, private directory and socket permissions, and a 64-hexadecimal-character Bearer token. The parser bounds HTTP framing work and the worker limits accept attempts and pre-authentication occupancy. Runtime worker faults stay within the API. The service UID and all processes that can modify its private directories are trusted. See [API.md](API.md).
 
 ## WebAdmin foundation — alpha-0.1.10
 

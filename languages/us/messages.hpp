@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace dc24h::i18n::us {
-inline constexpr std::array<std::string_view, 238> messages{{
+inline constexpr std::array<std::string_view, 241> messages{{
     "Invalid ban input",
     "Ban authorization refused",
     "Ban revision is stale",
@@ -237,6 +237,9 @@ inline constexpr std::array<std::string_view, 238> messages{{
     "Cannot inspect local API socket",
     "Cannot listen on local API socket",
     "Local API worker failed",
+    "Local API worker recovered",
+    "Local API token reloaded",
+    "Local API token unavailable",
     "Local API listening",
     "Local API start may only be called once",
     "API socket cannot target configuration or credential files",

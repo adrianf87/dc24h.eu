@@ -13,17 +13,18 @@ import { openStage4Store, registrationTermsVersion, stage4SessionDigest } from "
 import type { RuntimeConfiguration } from "../server/stage4-store.ts";
 
 test("disposable C++/MariaDB authorization and mock SMTP through the gateway", async () => {
-  const fixture = process.env.STAGE4_FIXTURE!;
+  const apiDir = process.env.STAGE4_FIXTURE_API_DIR;
   const origin = approvedStage4Origin(process.env.STAGE4_FIXTURE_PORT ?? "");
   const adminEmail = process.env.STAGE4_FIXTURE_ADMIN_EMAIL;
   assert(origin);
   assert(adminEmail);
+  assert(apiDir);
   const state = "/etc/dc24h/stage4-test";
   const settings = JSON.parse(readFileSync(join(state, "stage4-runtime.json"), "utf8")) as RuntimeConfiguration;
   assert.equal(settings.environment, "test");
-  const adminPassword = readFileSync(join(fixture, "api/fixture.password"), "utf8");
+  const adminPassword = readFileSync(join(apiDir, "fixture.password"), "utf8");
   const nextPassword = "Updated Cpp passphrase 456!";
-  const backend = publicBackend({ socket: join(fixture, "api/auth.sock"),
+  const backend = publicBackend({ socket: join(apiDir, "auth.sock"),
     token: readFileSync(join(state, "api.token"), "utf8") });
   const root = await mariadb.createConnection({ user: "root", database: settings.database, socketPath: settings.socketPath });
   const app = await mariadb.createConnection(settings);

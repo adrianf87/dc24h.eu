@@ -1,5 +1,13 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 56
+
+- Keep ADC and ADCS serving while the optional local API recovers from worker failure. Back off when accept runs out of descriptors, buffers or memory.
+- Limit the API accept rate and unauthenticated slots. Validate fragmented HTTP incrementally and check Host authority syntax.
+- Pin private Unix sockets during publication and cleanup. Recover a verified socket left by a previous instance.
+- Rotate the Bearer token through atomic file replacement and report API security counters in the authenticated status snapshot.
+- Ship the Build 56 hub and WebAdmin upgrade manifest with native migration 13 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 55
 
 - Validate the MariaDB migration registry before updating it. Require operator recovery when legacy bootstrap metadata is incomplete or a populated hub schema has lost its registry.

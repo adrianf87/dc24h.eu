@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -19,11 +20,33 @@ struct Request {
     // Exact 64 hex digits when the client sent X-DC24H-Csrf. Empty when absent.
     std::string admin_csrf;
     std::string body;
+
+    ~Request();
+    void erase_credentials() noexcept;
 };
 enum class ParseState { incomplete, complete, invalid, too_large };
 struct ParseResult {
     ParseState state{ParseState::incomplete};
     Request request;
+};
+
+struct FormPolicy {
+    bool all_paths{};
+    std::span<const std::string_view> paths{};
+};
+
+// Reads a growing prefix of one request. The bytes already supplied must
+// remain unchanged until parsing finishes. Each header is parsed only once.
+class RequestParser {
+public:
+    [[nodiscard]] ParseState parse(std::string_view bytes, Request& request, FormPolicy forms = {});
+    [[nodiscard]] bool headers_complete() const noexcept { return header_end_ != 0; }
+
+private:
+    std::size_t scanned_{};
+    std::size_t header_end_{};
+    std::size_t body_length_{};
+    ParseState failure_{ParseState::incomplete};
 };
 
 // Strict bodyless HTTP/1.1 subset: CRLF, one Host, no duplicate headers,

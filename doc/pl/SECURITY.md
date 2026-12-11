@@ -185,7 +185,7 @@ Używaj dedykowanego lokalnego konta SQL z minimalnymi uprawnieniami. Hasło poc
 
 ## Lokalne API administracyjne — alpha-0.1.9
 
-Każde żądanie tylko do odczytu wymaga tego samego efektywnego UID, prywatnego katalogu 0700/gniazda 0600 i prywatnego losowego tokena Bearer 64-hex. Porównanie tej samej długości jest stałoczasowe. Brak TCP, zmian stanu, CORS i anonimowego health. Ścisły podzbiór HTTP bez body odrzuca duplikaty/niejednoznaczne ramkowanie; klienci, nagłówki, bufory i bezwzględny czas żądania/odpowiedzi są ograniczone. Dane żądań/sekrety nie trafiają do logów ani odpowiedzi. Sprzątanie sprawdza inode i nie usuwa istniejącego endpointu przy starcie. Katalogi i procesy UID usługi są zaufane; przejęcie root/tego samego UID, limity tempa API, sesje WWW, role, brama i audyt żądań pozostają poza etapem. Zobacz [API.md](API.md).
+Lokalne API wymaga UID usługi sprawdzanego przez `SO_PEERCRED`, prywatnych uprawnień katalogu i gniazda oraz tokena Bearer złożonego z 64 znaków szesnastkowych. Parser ogranicza pracę nad ramkowaniem HTTP, a wątek ogranicza częstotliwość przyjęć i liczbę połączeń przed uwierzytelnieniem. Awarie wątku w trakcie pracy pozostają w obrębie API. Zaufanie obejmuje UID usługi i procesy mające dostęp do zapisu w jej prywatnych katalogach. Zobacz [API.md](API.md).
 
 ## Podstawa WebAdmin — alpha-0.1.10
 

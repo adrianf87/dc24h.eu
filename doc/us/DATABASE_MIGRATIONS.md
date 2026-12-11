@@ -40,7 +40,7 @@ Preserve prior migration files and checksums. Before changing an existing databa
 
 **alpha-0.7.8:** [ADC Authentication](ADC_AUTHENTICATION.md) implements account-backed GPA/PAS with separate AES-256-GCM encrypted ADC passwords and an external private key, while preserving scrypt. Explicit migration v6 and active exact nickname/CID mappings are required; ADCS is the default. The bounded startup directory requires restart for changes/revocations. Public provisioning/reset/rotation and role grants remain future work. This entry supersedes earlier stage descriptions of authentication as planned.
 
-Build 55 uses native migrations 1–13. A fresh schema applies all 13 versions. A valid v1 registry can upgrade by applying versions 2–13.
+Build 56 uses native migrations 1–13. A fresh schema applies all 13 versions. A valid v1 registry can upgrade by applying versions 2–13.
 
 Based on main `4f204b9f8901a5201c56abad957543344c177256`, including Database Core alpha-0.7.1. This stage versions the SQL schema through an ordered compiled catalog, preserves the original baseline, upgrades its metadata and supplies read-only status and failure detection. It adds no application/account/authentication tables or WebAdmin writes.
 

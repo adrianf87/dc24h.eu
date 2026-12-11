@@ -1,23 +1,42 @@
 #include "dc24h/api/http.hpp"
 #include "dc24h/api/server.hpp"
 #include "dc24h/logging/logger.hpp"
+#include "dc24h/storage/file.hpp"
 
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <limits>
 #include <random>
 #include <source_location>
 #include <stdexcept>
 #include <thread>
+
+namespace {
+thread_local const void* credential_observed{};
+thread_local bool credential_erased{};
+}
+
+extern "C" void __real_OPENSSL_cleanse(void*, std::size_t);
+extern "C" void __wrap_OPENSSL_cleanse(void* bytes, std::size_t size) {
+    __real_OPENSSL_cleanse(bytes, size);
+    if (bytes == credential_observed && size == 71) {
+        const auto* start = static_cast<const char*>(bytes);
+        credential_erased = std::all_of(start, start + size, [](char byte) { return byte == 0; });
+        credential_observed = nullptr;
+    }
+}
 
 namespace {
 using namespace dc24h::api;
@@ -53,7 +72,21 @@ void parser() {
     require(parse_request("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 01\r\n\r\nx",true).state==ParseState::invalid);
     require(good.state == ParseState::complete && good.request.target == "/api/v1/status");
     require(good.request.method == "GET" && authenticate(good.request.authorization, token));
+    {
+        auto credentials = parse_request(request);
+        credential_observed = credentials.request.authorization.data();
+        credentials.request.erase_credentials();
+        require(credential_erased && credentials.request.authorization.empty());
+    }
     require(parse_request(request + "x").state == ParseState::invalid);
+    for (const std::string_view authority : {"localhost", "localhost:8080", "127.0.0.1:65535", "[::1]",
+             "[2001:db8::1]:443", "[::ffff:192.0.2.1]", "[v1.name:part]", "encoded%2Dname"}) {
+        require(parse_request("GET / HTTP/1.1\r\nHost: " + std::string(authority) + "\r\n\r\n").state == ParseState::complete);
+    }
+    for (const std::string_view authority : {"local:", "local:+1", "local:65536", "local:one", ":80", "local:80:81",
+             "::1", "[::1", "[bad]:80", "[::1]extra", "[::1]:", "[::1]:65536", "x%2", "x%z0", "x?y", "x@y"}) {
+        require(parse_request("GET / HTTP/1.1\r\nHost: " + std::string(authority) + "\r\n\r\n").state == ParseState::invalid);
+    }
     for (const std::string value : {
         "GET / HTTP/1.0\r\nHost: x\r\n\r\n", "GET / HTTP/1.1\r\n\r\n",
         "GET / HTTP/1.1\r\nHost: \r\n\r\n", "GET / HTTP/1.1\r\nHost: x,y\r\n\r\n",
@@ -70,6 +103,26 @@ void parser() {
     const auto boundary = prefix + std::string(max_request_bytes - prefix.size() - 4, 'a') + "\r\n\r\n";
     require(parse_request(boundary).state == ParseState::complete);
     require(parse_request(boundary + "x").state == ParseState::too_large);
+    {
+        RequestParser fragmented;
+        Request parsed;
+        for (std::size_t bytes = 1; bytes < boundary.size(); ++bytes) {
+            require(fragmented.parse(std::string_view(boundary).substr(0, bytes), parsed) == ParseState::incomplete);
+        }
+        require(fragmented.parse(boundary, parsed) == ParseState::complete && parsed.method == "GET");
+        require(fragmented.parse(boundary + "x", parsed) == ParseState::too_large);
+    }
+    {
+        RequestParser fragmented;
+        Request parsed;
+        for (std::size_t bytes = 1; bytes < form_request.size(); ++bytes) {
+            require(fragmented.parse(std::string_view(form_request).substr(0, bytes), parsed, {true}) == ParseState::incomplete);
+            require(fragmented.headers_complete() == (bytes >= form_header.size()));
+        }
+        require(fragmented.parse(form_request, parsed, {true}) == ParseState::complete && parsed.body == "a=b%20c");
+        parsed.erase_credentials();
+        require(parsed.body.empty());
+    }
     std::string headers = "GET / HTTP/1.1\r\nHost: x\r\n";
     for (unsigned int i = 0; i < 31; ++i) { headers += "X-" + std::to_string(i) + ": x\r\n"; }
     require(parse_request(headers + "\r\n").state == ParseState::complete);
@@ -190,6 +243,30 @@ void lifecycle() {
     for (const auto n : {0U, 31U}) { auto bad = options; bad.request_timeout = n; rejects([&] { validate(bad); }); }
     { auto bad = options; bad.socket_path = "relative.sock"; rejects([&] { validate(bad); }); }
     dc24h::logging::Logger logger;
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    std::memcpy(address.sun_path, options.socket_path.c_str(), options.socket_path.size() + 1);
+    const auto connect = [&] {
+        dc24h::storage::FileDescriptor peer(::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
+        require(bool(peer));
+        const timeval timeout{3, 0};
+        require(::setsockopt(peer.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
+        require(::connect(peer.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0);
+        return peer;
+    };
+    const auto send_request = [](int peer, std::string_view path) {
+        const auto wire = "GET " + std::string(path) + " HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer " +
+            std::string(64, 'a') + "\r\n\r\n";
+        require(::send(peer, wire.data(), wire.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(wire.size()));
+    };
+    const auto read_reply = [](int peer) {
+        std::string reply;
+        std::array<char, 512> bytes{};
+        for (ssize_t received; (received = ::recv(peer, bytes.data(), bytes.size(), 0)) > 0;) {
+            reply.append(bytes.data(), static_cast<std::size_t>(received));
+        }
+        return reply;
+    };
     std::atomic<int> readiness{};
     const auto status = [&] {
         const auto stage = readiness.load();
@@ -211,22 +288,10 @@ void lifecycle() {
         require(::lstat(options.socket_path.c_str(), &state) == 0 && S_ISSOCK(state.st_mode));
         require((state.st_mode & 0777) == 0600);
         rejects([&] { server.start(); });
-        sockaddr_un address{}; address.sun_family = AF_UNIX;
-        std::memcpy(address.sun_path, options.socket_path.c_str(), options.socket_path.size() + 1);
         const auto request = [&](std::string_view path) {
-            const int probe = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-            require(probe >= 0);
-            struct Close { int fd; ~Close() { ::close(fd); } } close{probe};
-            require(::connect(probe, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
-            const auto wire = "GET " + std::string(path) + " HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer " +
-                std::string(64, 'a') + "\r\n\r\n";
-            require(::send(probe, wire.data(), wire.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(wire.size()));
-            std::string reply;
-            std::array<char, 512> bytes{};
-            for (ssize_t received; (received = ::recv(probe, bytes.data(), bytes.size(), 0)) > 0;) {
-                reply.append(bytes.data(), static_cast<std::size_t>(received));
-            }
-            return reply;
+            const auto peer = connect();
+            send_request(peer.get(), path);
+            return read_reply(peer.get());
         };
         require(request("/api/v1/ready").find("{\"error\":\"not_ready\"}") != std::string::npos);
         readiness = 1;
@@ -244,6 +309,28 @@ void lifecycle() {
         require(std::filesystem::exists(options.socket_path));
     }
     require(!std::filesystem::exists(options.socket_path));
+    {
+        using namespace std::chrono_literals;
+        auto slow_options = options;
+        slow_options.request_timeout = 3;
+        std::promise<void> handler_entered;
+        auto entered = handler_entered.get_future();
+        Server server(logger, slow_options, [&] {
+            handler_entered.set_value();
+            std::this_thread::sleep_for(650ms);
+            return Snapshot{};
+        }, [] {});
+        server.start();
+        // The worker accepts this peer first. Its headers arrive while
+        // the second peer's authenticated handler is occupying the worker.
+        const auto waiting = connect();
+        const auto busy = connect();
+        send_request(busy.get(), "/api/v1/status");
+        require(entered.wait_for(2s) == std::future_status::ready);
+        send_request(waiting.get(), "/api/v1/health");
+        require(read_reply(busy.get()).starts_with("HTTP/1.1 200 "));
+        require(read_reply(waiting.get()).starts_with("HTTP/1.1 200 "));
+    }
     // Shutdown must preserve a replacement at the same pathname.
     {
         Server server(logger, options, status, [] {}); server.start();
@@ -252,21 +339,14 @@ void lifecycle() {
     }
     require(std::filesystem::is_regular_file(options.socket_path));
     std::filesystem::remove(options.socket_path);
-    // Provider failures are contained by the worker, logged without exception data,
-    // and trigger the owner's stop callback rather than std::terminate.
+    // The standalone maintenance service can opt out of automatic recovery.
     std::atomic<bool> stopped{false};
     {
         Server server(logger, options, []() -> Snapshot { throw std::runtime_error("PRIVATE_CALLBACK"); },
                       [&] { stopped.store(true); });
         server.start();
-        const int peer = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-        require(peer >= 0);
-        struct Close { int fd; ~Close() { ::close(fd); } } close{peer};
-        sockaddr_un address{}; address.sun_family = AF_UNIX;
-        std::memcpy(address.sun_path, options.socket_path.c_str(), options.socket_path.size() + 1);
-        require(::connect(peer, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
-        const auto request = "GET /api/v1/status HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer " + std::string(64, 'a') + "\r\n\r\n";
-        require(::send(peer, request.data(), request.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(request.size()));
+        const auto peer = connect();
+        send_request(peer.get(), "/api/v1/status");
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
         while (!stopped.load() && std::chrono::steady_clock::now() < deadline) { std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
         require(server.failed() && stopped.load());

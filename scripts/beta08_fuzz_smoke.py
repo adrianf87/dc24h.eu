@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run a bounded hosted Clang/libFuzzer ADC parser smoke without raw logs."""
+"""Run a bounded hosted Clang/libFuzzer parser smoke without raw logs."""
 
 import argparse
 import json
@@ -26,7 +26,7 @@ def classify(returncode, stderr, elapsed, requested=RUNS):
     match = re.findall(rb"#\s*(\d+)\s+DONE\b", stderr)
     if (returncode != 0 or not 0 < elapsed <= MAX_SECONDS or not match or
             int(match[-1]) < requested or
-            re.search(rb"(ERROR: (?:AddressSanitizer|libFuzzer)|SUMMARY:.*Sanitizer|==ABORTING==)",
+            re.search(rb"(ERROR: (?:AddressSanitizer|libFuzzer)|runtime error:|SUMMARY:.*Sanitizer|==ABORTING==)",
                       stderr)):
         raise ValueError("Fuzzer incomplete, timed out or sanitizer finding")
     return int(match[-1])
@@ -74,7 +74,7 @@ def main(argv=None):
     parser.add_argument("--corpus", type=Path, required=True)
     parser.add_argument("--sha", required=True)
     parser.add_argument("--os-image", required=True, choices=IMAGES)
-    parser.add_argument("--profile", choices=("adc_parser", "adc_fragments"),
+    parser.add_argument("--profile", choices=("adc_parser", "adc_fragments", "api_http"),
                         default="adc_parser")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)

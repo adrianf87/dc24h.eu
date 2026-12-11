@@ -1,12 +1,13 @@
 #include "dc24h/api/http.hpp"
 
+#include <arpa/inet.h>
 #include <openssl/crypto.h>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstdio>
 #include <ctime>
-#include <unordered_set>
 
 namespace dc24h::api {
 namespace {
@@ -14,104 +15,194 @@ bool tchar(unsigned char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
         std::string_view("!#$%&'*+-.^_`|~").find(static_cast<char>(c)) != std::string_view::npos;
 }
-std::string lower(std::string_view text) {
-    std::string result(text);
-    for (auto& c : result) { if (c >= 'A' && c <= 'Z') { c = static_cast<char>(c + ('a' - 'A')); } }
-    return result;
+char lower(char c) {
+    return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
 }
+
+bool equal_header(std::string_view left, std::string_view right) {
+    return std::ranges::equal(left, right, [](char a, char b) { return lower(a) == lower(b); });
+}
+
 std::string_view trim(std::string_view value) {
     while (!value.empty() && (value.front() == ' ' || value.front() == '\t')) { value.remove_prefix(1); }
     while (!value.empty() && (value.back() == ' ' || value.back() == '\t')) { value.remove_suffix(1); }
     return value;
 }
-} // namespace
 
-ParseResult parse_request(std::string_view bytes, bool allow_form) {
-    if (bytes.size() > max_request_bytes) { return {ParseState::too_large, {}}; }
-    // Reject bare CR/LF as soon as enough bytes exist to classify them.
-    for (std::size_t i = 0; i < bytes.size(); ++i) {
-        const auto c = static_cast<unsigned char>(bytes[i]);
-        if (c == '\n' && (i == 0 || bytes[i - 1] != '\r')) { return {ParseState::invalid, {}}; }
-        if (c == '\r' && i + 1 < bytes.size() && bytes[i + 1] != '\n') { return {ParseState::invalid, {}}; }
-        if ((c < 32 && c != '\r' && c != '\n' && c != '\t') || c > 126) { return {ParseState::invalid, {}}; }
+bool hex_digit(char c) {
+    return (c >= '0' && c <= '9') || (lower(c) >= 'a' && lower(c) <= 'f');
+}
+
+bool host_character(char c) {
+    return (c >= '0' && c <= '9') || (lower(c) >= 'a' && lower(c) <= 'z') ||
+        std::string_view("-._~!$&'()*+;=").find(c) != std::string_view::npos;
+}
+
+bool ip_literal(std::string_view value) {
+    if (value.empty()) { return false; }
+    if (lower(value.front()) == 'v') {
+        const auto dot = value.find('.');
+        return dot != std::string_view::npos && dot > 1 && dot + 1 < value.size() &&
+            std::ranges::all_of(value.substr(1, dot - 1), hex_digit) &&
+            std::ranges::all_of(value.substr(dot + 1), [](char c) { return c == ':' || host_character(c); });
     }
-    const auto end = bytes.find("\r\n\r\n");
-    if (end == std::string_view::npos) {
-        return {bytes.size() == max_request_bytes ? ParseState::too_large : ParseState::incomplete, {}};
+    std::array<char, INET6_ADDRSTRLEN> address{};
+    if (value.size() >= address.size()) { return false; }
+    std::ranges::copy(value, address.begin());
+    in6_addr binary{};
+    return ::inet_pton(AF_INET6, address.data(), &binary) == 1;
+}
+
+bool valid_host(std::string_view value) {
+    if (value.empty()) { return false; }
+    std::string_view port;
+    if (value.front() == '[') {
+        const auto close = value.find(']');
+        if (close == std::string_view::npos || !ip_literal(value.substr(1, close - 1))) { return false; }
+        port = value.substr(close + 1);
+    } else {
+        const auto colon = value.find(':');
+        const auto name = value.substr(0, colon);
+        if (name.empty()) { return false; }
+        for (std::size_t i = 0; i < name.size(); ++i) {
+            if (host_character(name[i])) { continue; }
+            if (name[i] != '%' || i + 2 >= name.size() || !hex_digit(name[i + 1]) || !hex_digit(name[i + 2])) {
+                return false;
+            }
+            i += 2;
+        }
+        if (colon != std::string_view::npos) { port = value.substr(colon); }
     }
+    if (port.empty()) { return true; }
+    if (port.front() != ':' || port.size() == 1) { return false; }
+    const auto* end = port.data() + port.size();
+    unsigned number{};
+    const auto [last, error] = std::from_chars(port.data() + 1, end, number);
+    return error == std::errc{} && last == end && number <= 65535;
+}
+
+bool parse_headers(std::string_view bytes, FormPolicy forms, Request& request, std::size_t& length) {
     const auto first_end = bytes.find("\r\n");
     const auto line = bytes.substr(0, first_end);
-    if (line.size() > 1024) { return {ParseState::invalid, {}}; }
+    if (line.size() > 1024) { return false; }
     const auto space = line.find(' ');
     const auto last = line.rfind(' ');
     if (space == std::string_view::npos || last == space || line.substr(last + 1) != "HTTP/1.1") {
-        return {ParseState::invalid, {}};
+        return false;
     }
-    Request request;
-    request.method = line.substr(0, space);
-    request.target = line.substr(space + 1, last - space - 1);
-    if (request.method.empty() || !std::all_of(request.method.begin(), request.method.end(), tchar) ||
-        request.target.empty() || request.target.front() != '/' || request.target.starts_with("//") ||
-        request.target.find_first_of(" \t#") != std::string::npos) { return {ParseState::invalid, {}}; }
-    std::unordered_set<std::string> headers;
-    std::size_t offset = first_end + 2;
-    bool host = false;
-    std::size_t length = 0;
-    bool form = false;
-    while (offset < end + 2) {
+    const auto method = line.substr(0, space);
+    const auto target = line.substr(space + 1, last - space - 1);
+    if (method.empty() || !std::ranges::all_of(method, tchar) ||
+        target.empty() || target.front() != '/' || target.starts_with("//") ||
+        target.find_first_of(" \t#") != std::string_view::npos) { return false; }
+    const bool allow_form = forms.all_paths || std::ranges::find(forms.paths, target) != forms.paths.end();
+    std::array<std::string_view, max_header_count> headers{};
+    std::size_t count = 0;
+    bool host = false, form = false;
+    std::string_view authorization, grant, session, csrf;
+    for (auto offset = first_end + 2; offset < bytes.size() - 2;) {
         const auto next = bytes.find("\r\n", offset);
         const auto header = bytes.substr(offset, next - offset);
+        offset = next + 2;
         const auto colon = header.find(':');
         const auto name = header.substr(0, colon);
-        if (colon == std::string_view::npos || name.empty() || !std::all_of(name.begin(), name.end(), tchar)) {
-            return {ParseState::invalid, {}};
+        if (colon == std::string_view::npos || name.empty() || !std::ranges::all_of(name, tchar) ||
+            count == headers.size() || std::any_of(headers.begin(), headers.begin() + static_cast<std::ptrdiff_t>(count),
+                [name](auto previous) { return equal_header(name, previous); })) {
+            return false;
         }
-        const auto key = lower(name);
-        if (!headers.insert(key).second || headers.size() > max_header_count) { return {ParseState::invalid, {}}; }
+        headers[count++] = name;
         const auto value = trim(header.substr(colon + 1));
-        if (std::any_of(value.begin(), value.end(), [](unsigned char c) { return c < 32 || c > 126; }) ||
-            key == "transfer-encoding" || key == "expect" || key == "upgrade" ||
-            (key == "content-length" && !allow_form && value != "0")) { return {ParseState::invalid, {}}; }
-        if (key == "content-length" && allow_form) {
-            const auto [last_byte, error] = std::from_chars(value.data(), value.data()+value.size(), length);
-            if (error != std::errc{} || last_byte != value.data()+value.size() || std::to_string(length) != value ||
-                length > 7000) { return {ParseState::invalid, {}}; }
+        if (std::ranges::any_of(value, [](unsigned char c) { return c < 32 || c > 126; }) ||
+            equal_header(name, "transfer-encoding") || equal_header(name, "expect") || equal_header(name, "upgrade")) {
+            return false;
         }
-        if (key == "content-type") { form = value == "application/x-www-form-urlencoded"; }
-        if (key == "host") {
-            if (value.empty() || value.find_first_of(" ,/\\@") != std::string_view::npos) { return {ParseState::invalid, {}}; }
+        if (equal_header(name, "content-length")) {
+            if (!allow_form) {
+                if (value != "0") { return false; }
+            } else {
+                if (value.empty() || (value.size() > 1 && value.front() == '0')) { return false; }
+                const auto* end = value.data() + value.size();
+                const auto [last_byte, error] = std::from_chars(value.data(), end, length);
+                if (error != std::errc{} || last_byte != end || length > 7000) { return false; }
+            }
+        } else if (equal_header(name, "content-type")) {
+            form = value == "application/x-www-form-urlencoded";
+        } else if (equal_header(name, "host")) {
+            if (!valid_host(value)) { return false; }
             host = true;
+        } else if (equal_header(name, "authorization")) {
+            authorization = value;
+        } else if (equal_header(name, "x-dc24h-admin-grant")) {
+            if (!valid_token(value)) { return false; }
+            grant = value;
+        } else if (equal_header(name, "x-dc24h-session")) {
+            if (value.size() != 32 || !std::ranges::all_of(value, [](char c) { return hex_digit(c) && lower(c) == c; })) {
+                return false;
+            }
+            session = value;
+        } else if (equal_header(name, "x-dc24h-csrf")) {
+            if (!valid_token(value)) { return false; }
+            csrf = value;
         }
-        if (key == "authorization") { request.authorization = value; }
-        if (key == "x-dc24h-admin-grant") {
-            if (!valid_token(value)) { return {ParseState::invalid, {}}; }
-            request.admin_grant = std::string(value);
-        }
-        if (key == "x-dc24h-session") {
-            if (value.size() != 32 || !std::all_of(value.begin(), value.end(), [](unsigned char c) {
-                return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-            })) { return {ParseState::invalid, {}}; }
-            request.admin_session = std::string(value);
-        }
-        if (key == "x-dc24h-csrf") {
-            if (!valid_token(value)) { return {ParseState::invalid, {}}; }
-            request.admin_csrf = std::string(value);
-        }
-        offset = next + 2;
     }
-    if (!host) { return {ParseState::invalid, {}}; }
-    if (length && (!allow_form || request.method != "POST" || !form)) { return {ParseState::invalid, {}}; }
-    if (end + 4 + length > max_request_bytes) { return {ParseState::too_large, {}}; }
-    if (bytes.size() < end + 4 + length) { return {ParseState::incomplete, {}}; }
-    if (bytes.size() != end + 4 + length) { return {ParseState::invalid, {}}; }
-    request.body = bytes.substr(end+4, length);
-    return {ParseState::complete, std::move(request)};
+    if (!host || (length != 0 && (method != "POST" || !form))) { return false; }
+    request.method = method;
+    request.target = target;
+    request.authorization = authorization;
+    request.admin_grant = grant;
+    request.admin_session = session;
+    request.admin_csrf = csrf;
+    return true;
+}
+} // namespace
+
+Request::~Request() { erase_credentials(); }
+
+void Request::erase_credentials() noexcept {
+    for (auto* secret : {&authorization, &admin_grant, &admin_session, &admin_csrf, &body}) {
+        OPENSSL_cleanse(secret->data(), secret->size());
+        secret->clear();
+    }
+}
+
+ParseState RequestParser::parse(std::string_view bytes, Request& request, FormPolicy forms) {
+    if (failure_ != ParseState::incomplete) { return failure_; }
+    if (bytes.size() > max_request_bytes) { return failure_ = ParseState::too_large; }
+    for (; scanned_ < bytes.size(); ++scanned_) {
+        const auto c = static_cast<unsigned char>(bytes[scanned_]);
+        const bool after_cr = scanned_ > 0 && bytes[scanned_ - 1] == '\r';
+        if ((c == '\n') != after_cr || (c < 32 && c != '\r' && c != '\n' && c != '\t') || c > 126) {
+            return failure_ = ParseState::invalid;
+        }
+        if (header_end_ == 0 && c == '\n' && scanned_ >= 3 && bytes[scanned_ - 2] == '\n') {
+            header_end_ = scanned_ + 1;
+            if (!parse_headers(bytes.substr(0, header_end_), forms, request, body_length_)) {
+                return failure_ = ParseState::invalid;
+            }
+            if (header_end_ + body_length_ > max_request_bytes) { return failure_ = ParseState::too_large; }
+        }
+    }
+    if (header_end_ == 0) {
+        return bytes.size() == max_request_bytes ? (failure_ = ParseState::too_large) : ParseState::incomplete;
+    }
+    const auto end = header_end_ + body_length_;
+    if (bytes.size() < end) { return ParseState::incomplete; }
+    if (bytes.size() != end || bytes.back() == '\r') { return failure_ = ParseState::invalid; }
+    request.body = bytes.substr(header_end_, body_length_);
+    return ParseState::complete;
+}
+
+ParseResult parse_request(std::string_view bytes, bool allow_form) {
+    RequestParser parser;
+    ParseResult result;
+    result.state = parser.parse(bytes, result.request, {allow_form});
+    if (result.state != ParseState::complete) { return {result.state, {}}; }
+    return result;
 }
 
 bool valid_token(std::string_view token) noexcept {
-    return token.size() == 64 && std::all_of(token.begin(), token.end(), [](unsigned char c) {
-        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-    });
+    return token.size() == 64 && std::ranges::all_of(token, hex_digit);
 }
 bool authenticate(std::string_view authorization, std::string_view token) noexcept {
     if (token.size() != 64 || authorization.size() != 71 || authorization[6] != ' ') { return false; }
