@@ -1,5 +1,12 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 53
+
+- Isolate text and JSONL output in independent writer processes with a shared one-second shutdown drain budget.
+- Reserve text queue space for WARN and ERROR and report queue losses by severity. Publish idle suppression summaries and retain totals for connection, security and chat events.
+- Rotate each managed log at 16 MiB with one private backup. Verify path and file identity on reopen and retry short fatal stderr writes within a bounded budget.
+- Ship matched hub and WebAdmin release metadata and the Build 53 upgrade manifest with native migration 13 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 52
 
 - Report fatal hub failures on stderr at every text log level. Localize bounded causes without copying arbitrary exception text.

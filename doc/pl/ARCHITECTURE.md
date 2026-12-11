@@ -197,8 +197,8 @@ właścicielski.
 
 Przy zamykaniu API huba odrzuca nowe uwierzytelnione żądania zapisu kodem
 HTTP 503. Network zamyka nasłuchy, ma do 2 sekund na wysłanie zawartości kolejek
-ADC i wysyła TLS `close_notify` do zestawionych sesji ADCS. Logger ma do 1 sekundy
-na opróżnienie kolejki podczas zamykania. Po przekroczeniu wspólnego limitu
+ADC i wysyła TLS `close_notify` do zestawionych sesji ADCS. Logger ma wspólną sekundę
+na opróżnienie obu kolejek i zakończenie procesów zapisujących. Po przekroczeniu wspólnego limitu
 12 sekund proces zwraca kod 1 i próbuje zapisać nazwę zablokowanego etapu na
 stderr. Nadzorca daje procesom potomnym 15 sekund, a `TimeoutStopSec` w systemd
 wynosi 20 sekund. Poprawne zatrzymanie po sygnale zwraca kod 0.
@@ -252,7 +252,7 @@ w odwrotnej kolejności startu. Nie ma jeszcze rejestru ani interfejsu modułów
 
 ## Logging — alpha-0.1.6
 
-Start raportuje niesekretne liczby nasłuchów/limity przed przeniesieniem opcji do Network. Reaktor przekazuje stałe kategorie ostrzeżeń i typowane zdarzenia. Mutex chroni ograniczone wiersze UTF-8, bez nowego wątku i nieograniczonej kolejki logów. Zobacz [LOGGING.md](LOGGING.md).
+Start raportuje niesekretne liczby nasłuchów/limity przed przeniesieniem opcji do Network. Reaktor przekazuje stałe kategorie ostrzeżeń i typowane zdarzenia. Ograniczone rekordy UTF-8 trafiają do oddzielnych kolejek. Niezależne procesy obsługują zapis tekstowy i JSONL. [Logowanie](LOGGING.md)
 
 ## Security — alpha-0.1.7
 

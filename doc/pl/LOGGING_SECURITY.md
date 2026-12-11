@@ -1,5 +1,7 @@
 # Bezpieczeństwo logów — alpha-0.9.10
 
+**Opis historyczny etapu alpha-0.9.10.** Poniższe informacje o zapisie synchronicznym, retencji i raportowaniu dotyczą tamtego wydania. Aktualna polityka Build 53 opisuje rotację plików i oddzielne procesy dla logu tekstowego oraz JSONL. [Aktualna polityka logowania](LOGGING.md)
+
 Bezpieczne logi i rejestrowanie zdarzeń. Gałąź powstaje z main `3237062`. Nazwa gałęzi to `alpha-0.9.10`.
 
 Hub nadal zapisuje synchroniczne wiersze UTC na stderr albo do jednego pliku dopisywanego. Ten etap odrzuca log, który może czytać inny użytkownik, i zapisuje stały zestaw skutków bezpieczeństwa nawet przy wyłączonym logowaniu połączeń.

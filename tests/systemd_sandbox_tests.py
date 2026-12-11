@@ -41,6 +41,7 @@ REQUIRED = {
     "UMask": "0077",
     "WorkingDirectory": "/var/lib/dc24h",
     "ExecStart": "/usr/local/bin/dc24h --config /etc/dc24h/dc24h.ini",
+    "StandardError": "journal",
     "Restart": "on-failure",
     "RestartSec": "3",
     "TimeoutStopSec": "20",
@@ -335,7 +336,8 @@ class SystemdSandboxTests(unittest.TestCase):
                     "[network]\nlisten=127.0.0.1:%d\n[api]\nenabled=on\nsocket=/run/%s/admin.sock\ntoken_file=%s\n"
                     % (port, name, token_path), encoding="utf-8")
                 self.host(["install", "-m", "0644", str(config), str(stage / "hub.ini")])
-            self.host(["systemd-run", "--unit=" + name, "--collect", *self.sandbox_properties(name),
+            stop_policy = [f"-p{key}={self.parsed['Service'][key]}" for key in ("TimeoutStopSec", "KillMode", "KillSignal", "StandardError")]
+            self.host(["systemd-run", "--unit=" + name, "--collect", *self.sandbox_properties(name), *stop_policy,
                        str(stage / "dc24h"), "--config", str(stage / "hub.ini")])
             deadline = time.monotonic() + 5
             log = ""
@@ -363,14 +365,13 @@ class SystemdSandboxTests(unittest.TestCase):
             self.assertIn("CapEff:\t0000000000000000", status)
             self.assertIn("CapBnd:\t0000000000000000", status)
             self.assertEqual(run(["ps", "-o", "user=", "-p", pid]).stdout.strip(), self.account.pw_name)
-            self.host(["systemctl", "kill", "-s", "SIGTERM", unit])
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline:
-                if run(["systemctl", "is-active", unit], check=False).stdout.strip() == "inactive":
-                    break
-                time.sleep(0.05)
-            else:
-                self.fail("service did not stop")
+            children = Path("/proc", pid, "task", pid, "children").read_text(encoding="ascii").split()
+            self.assertEqual(len(children), 1, children)
+            self.host(["kill", "-STOP", children[0]])
+            start = time.monotonic()
+            self.host(["systemctl", "stop", unit], timeout=6)
+            self.assertLess(time.monotonic() - start, 5)
+            self.assertFalse(Path("/proc", children[0]).exists(), "stalled log writer survived the unit stop")
             shown = run(["systemctl", "show", "-p", "ExecMainStatus", "-p", "Result", unit]).stdout
             self.assertIn("ExecMainStatus=0", shown)
             self.assertIn("Result=success", shown)

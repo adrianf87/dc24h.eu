@@ -6,7 +6,7 @@
 
 **Increment delivered in alpha-0.2.9:** [STA/QUI](ADC_STATUS.md) adds semantic status/quit validation, source-checked B/D/E/F status routing, precise errors and bounded terminal ISTA/own-IQUI output. Historical descriptions below retain the behavior of their original releases.
 
-`dc24h_logging` provides bounded, asynchronous, best-effort UTC records to stderr or a regular append file. The logger must outlive its callers; stop/join all callers before destruction. Operator messages use US by default, or PL through the compiled catalogs. Protocol data and event keys are not translated. This follow-up fixes the historical alpha-0.1 blocking producer path; older release descriptions are preserved as history.
+The current logger writes bounded UTC records to stderr or to a rotating regular file. Text and optional JSONL output use independent queues and writer processes. Stop and join callers before destroying the logger. Operator messages use the US catalog by default. Choose PL for Polish. Protocol data and event keys keep their original spelling.
 
 ## Levels and configuration
 
@@ -31,7 +31,7 @@ connections = off
   --log-level info --log-file /var/log/dc24h/hub.log --log-connections on
 ```
 
-Use `--log-file -` for stderr. File permissions, aliases, relative paths and INI/CLI precedence follow [CONFIGURATION.md](CONFIGURATION.md). A new file is mode `0600`. An existing file is appended only when it is already mode `0600`, owned by this user, and has one link. See [Logging security](LOGGING_SECURITY.md). A configured file is opened/validated even at `off`. No directory is created automatically.
+Use `--log-file -` for stderr. File permissions, aliases, relative paths and INI/CLI precedence follow [CONFIGURATION.md](CONFIGURATION.md). A new file is mode `0600`. An existing file is appended only when it is already mode `0600`, owned by this user, and has one link. See the [logging security history](LOGGING_SECURITY.md). A configured file is opened/validated even at `off`. No directory is created automatically.
 
 ## Connection events and privacy
 
@@ -45,9 +45,13 @@ Public `ConnectionEvent` values are accepted, peer_closed, tls_ready, tls_handsh
 
 No remote addresses, ports, nicknames, CID/PID, PAS hashes or ADC frame bodies are passed to these records. Listener readiness still reports the explicitly configured local bind address. Startup settings report listener counts, connection/timeout limits and whether connection logging is enabled, without configuration/log/key paths. Generic info/warning/error callers must also avoid secrets: sanitization does not redact arbitrary sensitive text.
 
+Security outcomes are WARN records and can be emitted with connection logging off. They supply a fixed outcome name through `Security record=`, with no connection ID or transport. Examples include login rejection, quota rejection, TLS handshake failure, kick and ban.
+
 ## Bounds and flood behavior
 
-A logger emits at most 64 connection lifecycle records in each one-second steady-clock window shared by all its peers and transports. The window starts with the first event and rolls over on demand; it is not a rolling-window guarantee, so adjacent windows can burst at their boundary. Excess lifecycle records are counted without enqueuing them. One WARN summary reports suppression at the next event after rollover, or during logger destruction. The shared output queue holds at most 256 bounded records; when the sink stalls, additional records are dropped and a separate WARN count is emitted after the writer progresses. Both counters saturate at uint64 max. These logs are not a complete audit trail.
+The clock for all three budgets is monotonic. Each budget opens its own one-second window on the first event and rolls over on demand. Adjacent windows can allow a short burst. Each window allows 64 connection records, 32 security records and 32 [chat](CHAT_LOGGING.md) records. A WARN summary becomes due when a window with suppressed events expires, even when no more events arrive. While an output can progress, the dispatcher enqueues a due summary as soon as WARN capacity is available. If the queue is full, counts accumulate until there is room. Each category can enqueue one summary per second during normal operation. Shutdown attempts to report the final counts within its drain budget.
+
+The text queue holds at most 256 records, with 16 places reserved for WARN or ERROR and another 16 for ERROR. INFO is admitted while fewer than 224 records are queued, WARN below 240 and ERROR below 256. The dispatcher preserves the order of admitted records. A queue-loss summary reports the total and the INFO, WARN and ERROR counts separately. The JSONL queue maintains its own capacity. Each dispatcher can have one record awaiting acknowledgement. Diagnostic logs use best-effort retention.
 
 The Network reactor separately emits at most one warning every five seconds per category: invalid frames (including truncated EOF), connection limits, ordinary idle expiry, TLS initialization/handshake failure, handshake deadline and peer I/O. Categories are independent, so a limit warning does not hide an idle timeout. Suppressed warning occurrences are not individually queued/reported; aggregate transport/parser counters remain available at INFO shutdown. Accept/watch resource errors retain the existing one-second listener cooldown. Direct Logger warning/error calls are not globally rate limited.
 
@@ -55,19 +59,27 @@ The message body is at most 1024 bytes including `...[truncated]` when needed, p
 
 ## Operational limits
 
-The reactor formats and queues bounded records. A writer handles regular-file or stderr I/O outside the producer mutex. It retries interrupted writes and continues short writes from the remaining bytes. After a partial text record, the next successful append starts on a new line. The hub treats a configured text file that fails to open as a startup error.
+The reactor formats and enqueues bounded records. Each writer process handles only its own destination. It retries interrupted operations and resumes short writes at the remaining byte. After a partial text record, the next successful append starts on a new line. A failure opening a configured text file aborts initial startup.
 
-The shutdown drain has a one-second budget. The writer checks it between filesystem calls. A regular-file `write()` already blocked in the kernel can outlive that budget. An abrupt exit can lose queued records. Run the blocking `Logger::flush()` only off the reactor. [Testing](TESTING.md)
+On shutdown, both dispatchers share a one-second drain budget. At expiry the hub discards queued or unconfirmed records, closes its IPC endpoints and sends SIGKILL to workers still running. Logging never waits for blocked file I/O during shutdown. The supervisor allows 15 seconds for its children. The shipped systemd units allow 20 seconds and use `KillMode=mixed` to kill any remaining processes in the unit. A child in uninterruptible kernel sleep can outlive SIGKILL until the kernel operation returns. An abrupt hub exit can lose queued records. Run the blocking `Logger::flush()` off the reactor. [systemd kill policy](https://www.freedesktop.org/software/systemd/man/latest/systemd.kill.html), [Linux scheduler wait states](https://docs.kernel.org/6.11/driver-api/basics.html), [Testing](TESTING.md)
+
+### File retention
+
+Each managed file retains one active file and one `.1` backup. The writer rotates before an append would exceed 16 MiB. The previous active file becomes the backup. A pre-existing oversized file can exceed the limit while it is retained as the first backup. Active files are locked exclusively. The writer checks directory identity, owner, mode `0600`, link count, the active name and protected file identities before rotation. If rotation moves the active file and creation fails, the text writer keeps the backup and retries an exclusive reopen at the original name. If that path is occupied, the write fails. Stop the hub before moving managed logs for external maintenance.
+
+The shipped systemd units route stderr to journald. The host sets retention for persistent journals through `SystemMaxUse` and for runtime journals through `RuntimeMaxUse`. journald sets bounded defaults for both. When running outside systemd, configure retention for any external stderr file or collector. [journald retention](https://www.freedesktop.org/software/systemd/man/latest/journald.conf.html)
 
 ## Sink health and fatal diagnostics
 
-`Logger::sink_snapshot()` returns separate text and JSONL states and saturating 64-bit totals. `disabled` means the output is intentionally off. `healthy` means writes can proceed. `degraded` means a text write failed and the writer will try the next record. `unavailable` means the configured output could not open or the JSONL writer stopped after a failure.
+`Logger::sink_snapshot()` returns separate sink states and saturating 64-bit totals. `disabled` means the output is intentionally off. `healthy` means the sink opened or most recently acknowledged a write. `degraded` means the text writer will retry on a subsequent record after an I/O failure. `unavailable` means the sink failed to open, its process disconnected or JSONL halted after an I/O failure.
 
-Each snapshot counts completed records and losses from queue capacity, formatting failures, write failures, unavailable sinks and shutdown. An incomplete record increments both `partial_records_total` and `write_failed_total`. Use the latter once in the loss total. The shutdown total covers queued records discarded at the deadline and attempts that expire before writing bytes. The unavailable total covers records already queued or offered after a sink becomes unavailable. Producers that skip generating an event for an inactive sink contribute no record to count. Severity filters and connection-event sampling are outside these counters. The C++ snapshot contains numeric totals and states.
+Each sink counts successful records and losses from queue capacity, formatting, write failure, unavailability and shutdown. An incomplete record increments both `partial_records_total` and `write_failed_total`. Use the latter once in the loss total. The shutdown count includes queued records and any record without an acknowledgement at the deadline. The unavailable count includes already queued records and records offered to an unavailable sink. Producers that skip generating an event for an inactive sink contribute no record to count.
+
+The snapshot includes `suppressed_total`, `reported_total` and `undelivered_total` per connection, security and chat category. The first increases as soon as the rate budget rejects an event. The other two count the events represented by acknowledged or lost summaries. The logger retains pending counts until a summary enters the queue. At shutdown pending counts that could not be delivered contribute to `undelivered_total`. Severity filtering and rate suppression have separate accounting from queue and write losses.
 
 The first text failure is reported via stderr for file logging. A healthy JSONL sink also receives text sink state events, including when stderr itself is failing. A reported text failure can produce one recovery message when writes resume. Failure notifications are at least five seconds apart. JSONL open and write failures receive a best-effort stderr warning at every text log level. Output health reports use fixed messages.
 
-Fatal start and runtime failures go to stderr even at `off`. The hub reports recognized operator causes and system error numbers with bounded, localized messages. It uses a generic cause for unknown exception text. The emergency write to pipes and sockets is nonblocking. For a stderr file the caller waits for at most 25 ms for a separate attempt. The optional JSONL `hub_failed` record is independent of stderr delivery.
+Fatal start and runtime failures go to stderr even at `off`. The hub reports recognized operator causes and system error numbers with bounded, localized messages. It uses a generic cause for unknown exception text. The emergency path retries short writes, EINTR and temporary backpressure within a 25 ms best-effort budget. The caller waits only until that deadline even if stderr is a blocked file. A fault after a short write can leave a partial line. The optional JSONL `hub_failed` record has its own output.
 
 ## Security — alpha-0.1.7
 
@@ -90,4 +102,4 @@ Every line contains a JSON object with a millisecond UTC `timestamp`, `category`
 
 On `handshake_timeout`, `tls_timeout_stage` reports `no_tls_bytes_read` or `handshake_incomplete`. On disconnect, `terminal_cause` reports the session or transport reason for closing. The `tls_close_notify_sent` and `tls_close_notify_received` flags record each side of the TLS shutdown. The `tls_error_kind` field distinguishes `protocol`, `transport`, `unexpected_eof` and `internal` errors. The `network_stopped` record totals these errors, TLS handshake-limit rejections and shutdowns without a peer alert. The text log rate limits connection failure warnings.
 
-The sink records metadata and omits payloads, credentials, tokens and ADC CID/PID values. The queue holds 2,048 records and reserves 256 places for events outside ADC and API traffic. `records_dropped` reports overflow through its `count` field. At 16 MiB the hub verifies that the active path still names the open file and rotates it into the reserved `.1` path. It checks the existing backup's type, ownership, permissions and link count before replacement. A partial write leaves the incomplete tail on disk and stops the JSONL writer. A later startup refuses to append to a nonempty log ending without LF. Retention and overflow make this a best-effort diagnostic log.
+The sink records metadata and omits payloads, credentials, tokens and ADC CID/PID values. Each record is capped at 64 KiB including its final LF. The queue holds 2,048 records and reserves 256 places for events outside ADC and API traffic. `records_dropped` reports overflow through its `count` field. The file follows the managed file retention policy above. A partial write leaves the incomplete tail on disk and stops the JSONL writer. A later startup refuses to append to a nonempty log ending without LF.

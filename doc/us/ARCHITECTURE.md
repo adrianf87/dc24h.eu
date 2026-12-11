@@ -176,7 +176,7 @@ Core has a single-use lifecycle. It enters `starting` while Network initializes 
 
 Main blocks SIGINT and SIGTERM before parsing the configuration. One process-wide thread waits with `sigtimedwait` across hub restarts. A termination signal stops the current hub, including during startup, and takes precedence over a pending restart. The stop token interrupts MariaDB socket waits. The owning thread handles the connection and transaction cleanup.
 
-When shutdown begins, the hub API refuses new authenticated write requests with HTTP 503. Network closes its listeners, allows up to 2 seconds to send queued ADC output and sends TLS `close_notify` to established ADCS peers. Logger has up to 1 second to drain its queue during destruction. If cleanup reaches the common 12-second deadline, the process exits with code 1 and attempts to report the blocked phase on stderr. This leaves time within the supervisor's 15-second child shutdown window and systemd's `TimeoutStopSec=20`. A completed signal-driven shutdown exits with code 0.
+When shutdown begins, the hub API refuses new authenticated write requests with HTTP 503. Network closes its listeners, allows up to 2 seconds to send queued ADC output and sends TLS `close_notify` to established ADCS peers. Logger gives both queues a shared one-second budget before terminating any lingering log writers. If cleanup reaches the common 12-second deadline, the process exits with code 1 and attempts to report the blocked phase on stderr. This leaves time within the supervisor's 15-second child shutdown window and systemd's `TimeoutStopSec=20`. A completed signal-driven shutdown exits with code 0.
 
 Network owns nonblocking sockets, epoll and eventfd using RAII. All client operations run on one reactor thread; only stop flags, counters and eventfd wakeups cross threads. Client event tokens never reuse socket descriptor numbers. TLS contexts outlive sessions, and sessions are destroyed before their sockets. Partial startup failures close resources before propagating to Core, which enters `stopped`. Readiness is advertised only after every listener starts.
 
@@ -188,7 +188,7 @@ Network owns nonblocking sockets, epoll and eventfd using RAII. All client opera
 
 ## Logging — alpha-0.1.6
 
-Startup now reports only non-secret listener counts/limits before moving Network options into the transport. The reactor supplies fixed warning categories and typed connection events. Logger records are mutex-serialized and bounded UTF-8; there is no extra logging thread or unbounded queue. See [LOGGING.md](LOGGING.md).
+Startup now reports only non-secret listener counts/limits before moving Network options into the transport. The reactor supplies fixed warning categories and typed connection events. The logger queues bounded UTF-8 records. Independent processes write text and JSONL output. [Logging](LOGGING.md)
 
 ## Security — alpha-0.1.7
 

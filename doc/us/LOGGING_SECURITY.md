@@ -1,5 +1,7 @@
 # Logging security — alpha-0.9.10
 
+**Historical record for alpha-0.9.10.** The synchronous I/O, retention and reporting described below reflect that release. Build 53 documents the current behavior, including private file rotation and separate text and JSONL writers. [Current logging policy](LOGGING.md)
+
 Secure logs and event recording. The branch starts from main `3237062`. The branch name is `alpha-0.9.10`.
 
 The hub still writes synchronous UTC lines to stderr or to one append file. This increment refuses a log another user can read, and it records a fixed set of security outcomes even when connection logging is off.

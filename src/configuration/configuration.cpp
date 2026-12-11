@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <ranges>
 #include <cerrno>
 #include <charconv>
 #include <climits>
@@ -181,26 +182,27 @@ std::vector<std::string> editor_paths(const Settings& settings) {
 void validate_file_destinations(const Settings& settings) {
     const auto& text = settings.logging.file_path;
     const auto& json = settings.logging.connection_json_path;
-    const auto backup = json.empty() ? std::string{} : json + logging::connection_log_backup_suffix;
+    const auto text_backup = text.empty() ? std::string{} : text + logging::log_backup_suffix;
+    const auto json_backup = json.empty() ? std::string{} : json + logging::log_backup_suffix;
+    const std::array<std::string_view, 4> log_paths{text, text_backup, json, json_backup};
     const auto configured_paths = configuration_paths(settings);
     for (const auto path : configured_paths) {
         if (!path.empty()) { file_path_text(path); }
     }
     constexpr auto protected_message = "Log file cannot target configuration or credential files";
-    for (const auto path : std::array<std::string_view, 3>{text, json, backup}) {
-        if (path.empty()) { continue; }
-        file_path_text(path);
-        reject_aliases(path, configured_paths, protected_message);
+    constexpr auto distinct_message = "Text log, connection log and their backups require separate paths";
+    for (auto path = log_paths.begin(); path != log_paths.end(); ++path) {
+        if (path->empty()) { continue; }
+        file_path_text(*path);
+        reject_aliases(*path, configured_paths, protected_message);
+        reject_aliases(*path, std::ranges::subrange(path + 1, log_paths.end()), distinct_message);
     }
-    constexpr auto distinct_message = "Text log, connection log and its backup require separate paths";
-    reject_alias(text, {json, backup}, distinct_message);
-    reject_alias(json, {backup}, distinct_message);
 
     for (const auto& path : editor_paths(settings)) {
         constexpr auto message = "Configuration lock, backup and undo paths are reserved";
         file_path_text(path);
         reject_aliases(path, configured_paths, message);
-        reject_alias(path, {text, json, backup}, message);
+        reject_aliases(path, log_paths, message);
     }
 }
 
