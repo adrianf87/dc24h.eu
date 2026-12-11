@@ -52,10 +52,10 @@ jobs:
           cmake --build "$RUNNER_TEMP/beta08-tsan" \
             --target dc24h core_tests core_startup_test_hub logging_tests adc_tests network_tests adc_security_tests adc_sch_tests \
                      adc_rcm_tests adc_ctm_tests protocol_negotiation_tests \
-                     transfer_token_tests --parallel 2
+                     transfer_token_tests --parallel "$(nproc)"
       - name: Execute bounded TSAN regressions (incompatible runtime fails closed)
         run: |
-          ctest --test-dir "$RUNNER_TEMP/beta08-tsan" --output-on-failure \
+          ctest --test-dir "$RUNNER_TEMP/beta08-tsan" --parallel "$(nproc)" --output-on-failure \
             --output-junit "$RUNNER_TEMP/beta08-tsan.xml" --timeout 60 \
             -R '^(core\.(lifecycle|process|shutdown\.process)|logging\.unit|adc\.(parser|security|sch|rcm|ctm)|network\.unit|transfers\.(protocol|tokens))$'
           mkdir -p "$RUNNER_TEMP/beta08-evidence"
@@ -112,7 +112,7 @@ jobs:
             -DCMAKE_CXX_COMPILER=clang++ -DBUILD_TESTING=OFF \
             -DDC24H_ENABLE_LIBFUZZER=ON
           cmake --build "$RUNNER_TEMP/beta08-fuzz" \
-            --target adc_parser_fuzzer adc_fragment_fuzzer --parallel 2
+            --target adc_parser_fuzzer adc_fragment_fuzzer --parallel "$(nproc)"
       - name: Execute two distinct seed-pinned fuzz targets with bounded memory and time
         run: |
           mkdir -p "$RUNNER_TEMP/beta08-evidence"

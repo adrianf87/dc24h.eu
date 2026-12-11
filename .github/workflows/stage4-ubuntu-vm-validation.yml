@@ -43,7 +43,7 @@ jobs:
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake libssl-dev libcurl4-openssl-dev libmaxminddb-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev
           cmake -S . -B build/Stage4VM -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
-          cmake --build build/Stage4VM --target dc24h --parallel 4
+          cmake --build build/Stage4VM --target dc24h --parallel "$(nproc)"
       - name: Exercise bounded ADC/ADCS loopback and endurance
         env:
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
