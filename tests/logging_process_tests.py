@@ -274,8 +274,8 @@ class LoggingProcessTests(unittest.TestCase):
                 probe.shutdown(socket.SHUT_WR)
                 self.assertEqual(drain_until_eof(probe), b'')
             with socket.create_connection(tls_endpoint(hub), timeout=3) as bad:
+                # The hub rejects the malformed header as soon as it arrives.
                 bad.sendall(b'NOT_TLS_SECRET_MARKER\n')
-                bad.shutdown(socket.SHUT_WR)
                 assert_fatal_tls_alert_or_eof(self, drain_until_eof(bad))
             with socket.create_connection(tls_endpoint(hub), timeout=3) as stalled:
                 self.assertEqual(stalled.recv(1), b'')

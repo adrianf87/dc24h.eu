@@ -9,6 +9,7 @@
 #include <ctime>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <utility>
 
 namespace dc24h::logging {
@@ -229,6 +230,36 @@ void report_diagnostic(std::string_view message, bool warning) noexcept {
     }
 }
 
+Logger::Queue::Queue() {
+    // GCC 11's ThreadSanitizer tracks pthread_cond_timedwait but misses the
+    // mutex release in pthread_cond_clockwait. Keep the queue on the monotonic clock.
+    pthread_condattr_t attributes;
+    int error = ::pthread_condattr_init(&attributes);
+    if (error == 0) {
+        error = ::pthread_condattr_setclock(&attributes, CLOCK_MONOTONIC);
+        if (error == 0) { error = ::pthread_cond_init(&wake_, &attributes); }
+        (void)::pthread_condattr_destroy(&attributes);
+    }
+    if (error != 0) { throw std::system_error(error, std::generic_category(), "Cannot start log writer"); }
+}
+
+Logger::Queue::~Queue() { (void)::pthread_cond_destroy(&wake_); }
+
+void Logger::Queue::notify_one() noexcept { (void)::pthread_cond_signal(&wake_); }
+
+void Logger::Queue::wait(std::unique_lock<std::mutex>& lock, Clock::time_point deadline) noexcept {
+    auto* const mutex = lock.mutex()->native_handle();
+    if (deadline == Clock::time_point::max()) {
+        (void)::pthread_cond_wait(&wake_, mutex);
+        return;
+    }
+    const auto since_epoch = deadline.time_since_epoch();
+    const auto seconds = std::chrono::floor<std::chrono::seconds>(since_epoch);
+    const auto nanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(since_epoch - seconds);
+    const timespec until{static_cast<time_t>(seconds.count()), static_cast<long>(nanoseconds.count())};
+    (void)::pthread_cond_timedwait(&wake_, mutex, &until);
+}
+
 Logger::Logger(i18n::Language language) : Logger(Options{Level::info, {}, language}) {}
 
 Logger::Logger(Options options)
@@ -289,8 +320,8 @@ void Logger::stop() noexcept {
         drain_deadline_.store(Clock::now() + drain_budget);
         stopping_ = true;
     }
-    text_queue_.wake.notify_one();
-    json_queue_.wake.notify_one();
+    text_queue_.notify_one();
+    json_queue_.notify_one();
     if (text_writer_.joinable()) { text_writer_.join(); }
     if (json_writer_.joinable()) { json_writer_.join(); }
     // Also cover a sink with no dispatcher and an interrupted constructor.
@@ -337,7 +368,8 @@ void Logger::writer_loop(bool json) noexcept {
             if (queue.records.empty() && queue.overflow == 0) {
                 drained_.notify_all();
                 if (stopping_ && (json || next_report() == Clock::time_point::max())) { break; }
-                queue.wake.wait_until(lock, json ? drain_deadline_.load() : std::min(next_report(), drain_deadline_.load()));
+                const auto deadline = drain_deadline_.load();
+                queue.wait(lock, json ? deadline : std::min(next_report(), deadline));
                 continue;
             }
             try { record = take_record(queue, json, now); }
@@ -512,7 +544,7 @@ void Logger::enqueue_json(std::string_view category, std::string_view event, std
             json_queue_.records.push_back({std::move(record).finish()});
         } catch (...) { chat::add_saturating(stats.format_dropped_total); }
     }
-    json_queue_.wake.notify_one();
+    json_queue_.notify_one();
 }
 
 void Logger::info(std::string_view message) noexcept {
@@ -556,7 +588,7 @@ void Logger::write_unlocked(Level severity, std::string_view message) noexcept {
         try { text_queue_.records.push_back({log_line(name, message, language_)}); }
         catch (...) { chat::add_saturating(stats.format_dropped_total); }
     }
-    text_queue_.wake.notify_one();
+    text_queue_.notify_one();
 }
 
 bool Logger::allow_event(RateKind kind, std::size_t limit, Clock::time_point now) noexcept {
@@ -571,7 +603,7 @@ bool Logger::allow_event(RateKind kind, std::size_t limit, Clock::time_point now
     }
     if (budget.pending == 0) {
         budget.report_after = std::max(budget.report_after, budget.window_end);
-        text_queue_.wake.notify_one();
+        text_queue_.notify_one();
     }
     chat::add_saturating(budget.pending);
     chat::add_saturating(budget.stats.suppressed_total);

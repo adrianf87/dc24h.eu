@@ -15,6 +15,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <pthread.h>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -167,11 +168,21 @@ private:
         std::uint64_t suppressed{};
     };
     struct Queue {
+        Queue();
+        ~Queue();
+        Queue(const Queue&) = delete;
+        Queue& operator=(const Queue&) = delete;
+
+        void notify_one() noexcept;
+        void wait(std::unique_lock<std::mutex>& lock, Clock::time_point deadline) noexcept;
+
         std::deque<Record> records;
-        std::condition_variable wake;
         std::uint64_t overflow{};
         Clock::time_point next_overflow_report{};
         bool busy{};
+
+    private:
+        pthread_cond_t wake_{};
     };
 
     void write(Level severity, std::string_view message) noexcept;

@@ -848,10 +848,6 @@ void fatal_diagnostic_retries_short_writes() {
 void protected_inode_is_refused_after_a_name_change() {
     using namespace dc24h::logging;
     Fixture f;
-    const auto count_fds = [] {
-        return std::distance(fs::directory_iterator("/proc/self/fd"), fs::directory_iterator{});
-    };
-    const auto before = count_fds();
     for (int attempt = 0; attempt < 4; ++attempt) {
         const auto protected_path = f.dir / "fixture.credential";
         const auto log = f.dir / "race.log";
@@ -866,9 +862,16 @@ void protected_inode_is_refused_after_a_name_change() {
         }
         require(!move_credential_before_open.load() && refused, "a protected file was opened after its name changed");
         require(f.contents("race.log") == "DO NOT APPEND\n", "a protected file was modified");
+        // A best-effort stderr write can still close its descriptors in another thread.
+        // Check the files and directory opened by this fixture.
+        for (const auto& descriptor : fs::directory_iterator("/proc/self/fd")) {
+            std::error_code error;
+            const auto target = fs::read_symlink(descriptor.path(), error);
+            require(error || (target != f.dir && target.parent_path() != f.dir),
+                    "a failed log open leaked a descriptor");
+        }
         fs::remove(log);
     }
-    require(before == count_fds(), "a failed log open leaked a descriptor");
 }
 
 void private_file_and_security_records() {
