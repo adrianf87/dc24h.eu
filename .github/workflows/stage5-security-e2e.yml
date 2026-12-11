@@ -73,7 +73,7 @@ jobs:
         run: |
           cmake -S . -B "$STAGE5_BUILD" -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=ON -DDC24H_REQUIRE_INTEGRATION_TESTS=ON
-          cmake --build "$STAGE5_BUILD" --parallel 4
+          cmake --build "$STAGE5_BUILD" --parallel "$(nproc)"
       - name: Prepare WebAdmin and Chromium fixtures
         id: web_build
         if: ${{ !cancelled() && steps.node_setup.outcome == 'success' }}
@@ -92,7 +92,7 @@ jobs:
         run: |
           filter='^(adc|adcs)\.(ncdc|ctm\.ncdc|rcm\.ncdc|feature\.ncdc|activepassive\.ncdc|process|login\.process|ctm\.process|rcm\.process|close\.process|sch\.process|tls_security\.process|tls_security|crypto)$'
           filter+='|^(accounts\.(account_security|password_security|management\.process|adc_authentication\.process|webadmin\.process|owner_cli\.process)|beta\.05\.stage(1\.matched\.recovery|4\.rollback)|chat\.(public|private|anti_flood)\.process|network\.process|transfers\.limits\.process|stage1\.ipv6_loopback_policy|systemd\.sandbox)$'
-          ctest --test-dir "$STAGE5_BUILD" --no-tests=error --parallel 4 -R "$filter" \
+          ctest --test-dir "$STAGE5_BUILD" --no-tests=error --parallel "$(nproc)" -R "$filter" \
             --output-junit "$STAGE5_RAW/native.xml" >"$STAGE5_RAW/native.log" 2>&1
       - name: Qualify matching and different ncdc certificate pins
         id: ncdc_pin

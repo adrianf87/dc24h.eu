@@ -42,11 +42,7 @@ bazie. Pominięcie wartości oznacza dziedziczenie `timeout`. Tylko w strukturze
 C++ `Options` zero oznacza dziedziczenie. Walidacja konfiguracji nie otwiera
 pliku hasła i nie łączy się z MariaDB.
 
-Są to limity łączenia i operacji na pakietach Connector/C, a nie łączny limit
-czasu zapytania, transakcji lub zamykania. Sprzątanie zapytań i duże wyniki
-mogą wymagać wielu operacji wejścia/wyjścia. Nadal trzeba kontrolować zapytania
-i limity blokad serwera. Timeout może mieć ten sam kod co utrata połączenia;
-nie wolno wnioskować, że SQL został anulowany albo wycofany.
+`timeout` to limit czasu monotonicznego wspólny dla etapów zestawiania połączenia, zapytania, pingu, polecenia transakcyjnego, kopii lub całego przebiegu migracji. Polecenie CLI bazy używa wspólnego budżetu od zestawienia połączenia do wykonania operacji. Przygotowanie, wykonanie, odbiór wierszy i sprzątanie instrukcji mają wspólny termin. Ustawienia connect, read i write mogą skrócić poszczególne oczekiwania. Po przekroczeniu terminu klient zamyka sesję i zgłasza utracone potwierdzenie, jeśli wynik operacji może być nieznany. Limit połączenia TCP obejmuje oczekiwanie na rozwiązanie nazwy. [Nieblokujące API Connector/C](https://mariadb.com/docs/server/reference/product-development/mariadb-internals/using-mariadb-with-your-programs-api/non-blocking-client-library/using-the-non-blocking-library)
 
 ## Jawne odnowienie połączenia
 
@@ -59,8 +55,7 @@ hasła do ponawiania; Connector/C może zachować własne dane do zamknięcia se
 Sukces przywraca `utf8mb4`, autocommit, lokalne gniazdo oraz wyłączone LOCAL INFILE
 i automatyczny reconnect Connector/C. Tabele tymczasowe, blokady doradcze,
 zmienne i ręczne ustawienia sesji zostają utracone. Repozytoria wskazujące ten sam
-obiekt `Connection` mogą wykonywać nowe, świadomie zlecone operacje. Słabe
-powiązania starych transakcji wygasają i nie mogą zakończyć nowej transakcji.
+obiekt `Connection` mogą wykonywać nowe, świadomie zlecone operacje. Zakończone zakresy transakcji pozostają nieaktywne po ponownym połączeniu.
 
 Nieudany reconnect pozostawia stare połączenie wycofane z użycia. Zwykłe
 `query`, `execute` i `ping` odmawiają lokalnie. Po usunięciu przyczyny można
@@ -105,10 +100,7 @@ SQL nie blokuje reaktora, nie rozłącza użytkowników i nie zmienia ról. Nowe
 logowania korzystają z tej samej migawki. Zmiany kont, haseł i blokad nadal wymagają
 opisanych prac przy zatrzymanym hubie oraz restartu.
 
-Pole API `database.enabled` opisuje konfigurację startową, nie bieżący stan bazy.
-Ten etap nie dodaje sondy SQL w tle ani przeładowania uwierzytelniania na żywo.
-Polecenia CLI tworzą nowe połączenia i podczas awarii kończą się ograniczonymi,
-bezpiecznymi komunikatami. Powrót MariaDB nie odświeża automatycznie katalogu kont.
+Uwierzytelnione API zwraca konfigurację startową w `database.enabled`, a ostatni wynik sprawdzenia dostępności w `database.reachable`. Wątek odświeżania banów sprawdza dostępność i zapisuje zdarzenia `database_unavailable` oraz `database_recovered` przy zmianie. Podczas awarii zachowuje ostatnią kompletną politykę banów, a nowe sesje korzystają z katalogu kont załadowanego przy starcie.
 
 ## Weryfikacja
 

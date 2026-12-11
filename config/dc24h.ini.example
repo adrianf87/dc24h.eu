@@ -215,14 +215,16 @@ enabled = off
 socket = /run/mysqld/mysqld.sock
 name = dc24h
 user = dc24h
+# Total budget in seconds for each connection, SQL call or database CLI command.
 timeout = 5
-# Optional independent 1..60 second overrides; omitted values inherit timeout.
+# Optional 1..60 second connect/read/write limits. Omitted values inherit timeout.
 # connect_timeout = 5
 # read_timeout = 5
 # write_timeout = 5
 # Password: private regular file, current effective UID, mode 0600 or 0400.
+# Use a path through trusted directories with no symbolic links.
 # password_file = /etc/dc24h/database.password
-# alpha-0.1.8 supports local Unix sockets only; TCP database transport is deferred.
+# For TCP, set socket to an empty value and configure host and port.
 
 [authentication]
 # Account-backed GPA/PAS; explicitly migrate schema v8 before enabling.

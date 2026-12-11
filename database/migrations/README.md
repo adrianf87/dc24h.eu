@@ -12,9 +12,9 @@ multiple files run in manifest order without splitting on semicolons.
 Use `dc24h --config FILE --database-status` for read-only version inspection and
 `--migrate-database` for explicit upgrades; normal startup never migrates. All
 versions 3+ record applying before SQL and refuse replay after partial failure.
-Only the two idempotent bootstrap steps are resumable automatically. Never edit
-an applied migration. The account and credential tables are application schema. No down migration or automated
-repair is supplied. See [English](../../doc/us/DATABASE_MIGRATIONS.md) and
+An empty registry or a v2 state column without its matching record requires
+operator recovery. Keep an SQL backup of the schema and the migration ledger.
+See [English](../../doc/us/DATABASE_MIGRATIONS.md) and
 [Polish](../../doc/pl/DATABASE_MIGRATIONS.md) for extension/recovery and privileges.
 
 Schema v5 adds immutable account/nickname/CID bindings in `0005_account_identities.sql`. Existing migrations 1–4 are unchanged. Upgrade explicitly after backup; no identities are inferred from account names. See [Identity Mapping](../../doc/us/IDENTITY_MAPPING.md).

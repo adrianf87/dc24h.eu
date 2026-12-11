@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, feature/stage4-webadmin-dedicated-service, '0.9.20-rc.2\+build.46', '0.9.20-rc.2\+build.47', '0.9.20-rc.2\+build.48', '0.9.20-rc.2\+build.49', '0.9.20-rc.2\+build.50', '0.9.20-rc.2\+build.51', '0.9.20-rc.2\+build.52', '0.9.20-rc.2\+build.53', '0.9.20-rc.2\+build.54']
+    branches: [main, feature/stage4-webadmin-dedicated-service, '0.9.20-rc.2\+build.46', '0.9.20-rc.2\+build.47', '0.9.20-rc.2\+build.48', '0.9.20-rc.2\+build.49', '0.9.20-rc.2\+build.50', '0.9.20-rc.2\+build.51', '0.9.20-rc.2\+build.52', '0.9.20-rc.2\+build.53', '0.9.20-rc.2\+build.54', '0.9.20-rc.2\+build.55']
   workflow_dispatch:
 
 permissions:
@@ -60,9 +60,16 @@ jobs:
         run: |
           cmake -S . -B "$RUNNER_TEMP/dc24h-build" -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=ON -DDC24H_REQUIRE_INTEGRATION_TESTS=ON
-          cmake --build "$RUNNER_TEMP/dc24h-build" --parallel 4
+          cmake --build "$RUNNER_TEMP/dc24h-build" --parallel "$(nproc)"
           ctest --test-dir "$RUNNER_TEMP/dc24h-build" --output-on-failure \
-            --parallel 4 --timeout 180
+            --parallel "$(nproc)" --timeout 180
+      - name: Test the hub without MariaDB Connector/C
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/dc24h-no-database" -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=ON -DDC24H_ENABLE_DATABASE=OFF -DCMAKE_IGNORE_PATH=/usr/include/mariadb
+          cmake --build "$RUNNER_TEMP/dc24h-no-database" --parallel "$(nproc)" --target dc24h
+          ctest --test-dir "$RUNNER_TEMP/dc24h-no-database" --parallel "$(nproc)" --output-on-failure -R '^database\.disabled$'
       - name: Qualify TLS renewal with a disposable CA and systemd
         run: |
           sudo -n systemctl disable --now certbot.timer
@@ -127,9 +134,9 @@ jobs:
         run: |
           cmake -S . -B "$RUNNER_TEMP/dc24h-sanitizer" -DCMAKE_BUILD_TYPE=Debug \
             -DBUILD_TESTING=ON -DDC24H_SANITIZER=${{ matrix.sanitizer }}
-          cmake --build "$RUNNER_TEMP/dc24h-sanitizer" --parallel 4
+          cmake --build "$RUNNER_TEMP/dc24h-sanitizer" --parallel "$(nproc)"
           ctest --test-dir "$RUNNER_TEMP/dc24h-sanitizer" --output-on-failure \
-            --parallel 2 --timeout 180
+            --parallel "$(nproc)" --timeout 180
 
   required_ci:
     name: CI (C++ and WebAdmin)

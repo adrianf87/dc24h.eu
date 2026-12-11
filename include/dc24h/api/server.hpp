@@ -78,6 +78,7 @@ struct Snapshot {
     bool listeners_started{}, accept_cooldown{}, connection_capacity_available{};
     std::uint64_t accept_pauses{};
     security::TransportStatistics transport_security{};
+    std::optional<bool> database_reachable{};
 };
 // Fixed read-only summary of counters already stored on Snapshot. Decimal
 // strings keep the full uint64 range. No SQL, secrets, names or derived rates.

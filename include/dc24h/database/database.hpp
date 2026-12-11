@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <memory>
 #include <cstdint>
 #include <cstddef>
@@ -22,10 +23,12 @@ struct Options {
     std::string name{"dc24h"};
     std::string user{"dc24h"};
     std::string password_file;
-    unsigned int timeout{5};
+    unsigned int timeout{5}; // Total operation budget, in seconds.
     // Zero inherits timeout in the C++ API; explicit INI values are 1..60.
     unsigned int connect_timeout{}, read_timeout{}, write_timeout{};
     std::stop_token shutdown{}; // Runtime only, set by the owning service.
+    // Runtime cap for one-shot commands that include establishing the session.
+    std::chrono::steady_clock::time_point deadline{std::chrono::steady_clock::time_point::max()};
 };
 
 void validate(const Options& options);
@@ -70,6 +73,7 @@ struct Execution { std::uint64_t affected_rows{}, insert_id{}; };
 class Transaction;
 // Snapshot::consistent starts one InnoDB read view. Scope exit still rolls back.
 enum class Snapshot { ordinary, consistent };
+namespace detail { class OperationBudget; class SchemaLock; }
 
 // Synchronous, single-thread-owned connection. No use on the Network reactor.
 // RAII keeps Connector/C details out of the public interface; implicit reconnect is disabled.
@@ -90,12 +94,16 @@ public:
     [[nodiscard]] Transaction transaction(Snapshot snapshot = Snapshot::ordinary);
     void execute(std::string_view sql, const std::vector<std::string>& parameters = {});
     // Exactly one row/column, at most 4096 bytes; SQL NULL maps to nullopt.
+    // Result shape alone places no restriction on SQL side effects.
     [[nodiscard]] std::optional<std::string> scalar(
         std::string_view sql, const std::vector<std::string>& parameters = {});
 private:
     friend class Transaction;
+    friend class detail::OperationBudget;
+    friend class detail::SchemaLock;
+    void discard() noexcept;
     struct Impl;
-    std::shared_ptr<Impl> impl_;
+    const std::shared_ptr<Impl> impl_;
 };
 
 // One transaction per Connection; no nesting, implicit reconnect or write replay.
@@ -124,7 +132,7 @@ struct MigrationStatus {
     unsigned int current_version{}, latest_version{}, pending{};
     bool dirty{false};
 };
-enum class MigrationErrorKind { catalog, lock_unavailable, history, dirty, schema };
+enum class MigrationErrorKind { catalog, lock_unavailable, lock_release, history, dirty, schema };
 class MigrationError final : public std::runtime_error {
 public:
     explicit MigrationError(MigrationErrorKind kind);

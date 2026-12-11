@@ -1,5 +1,13 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 55
+
+- Validate the MariaDB migration registry before updating it. Require operator recovery when legacy bootstrap metadata is incomplete or a populated hub schema has lost its registry.
+- Check prepared statement result metadata before execution and keep each connection owned by its constructing thread across reconnects.
+- Open credential files through trusted directories and verify the file and path again after reading.
+- Bound database operations with monotonic deadlines, confirm migration-lock release and report database availability transitions from the hub's background worker.
+- Support builds without Connector/C and ship the Build 55 hub and WebAdmin upgrade manifest with native migration 13 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 54
 
 - Apply global rate and burst limits to socket admission attempts and TLS session starts. Rotate listener work and pause acceptance while servicing existing connections.

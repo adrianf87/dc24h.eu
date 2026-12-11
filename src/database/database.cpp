@@ -12,6 +12,21 @@ Timeouts effective_timeouts(const Options& options) noexcept {
         options.write_timeout ? options.write_timeout : options.timeout};
 }
 namespace {
+const char* diagnostic(ErrorKind kind) noexcept {
+    switch (kind) {
+    case ErrorKind::initialization: return "Database initialization failed";
+    case ErrorKind::credentials: return "Cannot read private database password file";
+    case ErrorKind::connection: return "Database connection is unusable";
+    case ErrorKind::statement: return "Database statement failed";
+    case ErrorKind::constraint: return "Database constraint violation";
+    case ErrorKind::conflict: return "Database transaction conflict";
+    case ErrorKind::result_shape: return "Database result shape invalid";
+    case ErrorKind::limit: return "Database operation limit exceeded";
+    case ErrorKind::transaction: return "Invalid database transaction state";
+    case ErrorKind::wrong_thread: return "Database connection used from a different thread";
+    }
+    return "Database statement failed";
+}
 bool clean(std::string_view value, std::size_t maximum) {
     return !value.empty() && value.size() <= maximum &&
         std::none_of(value.begin(), value.end(), [](unsigned char c) { return c < 32 || c == 127; });
@@ -24,6 +39,16 @@ bool identifier(std::string_view value) {
         });
 }
 } // namespace
+
+Error::Error(ErrorKind kind, Operation operation, unsigned int native_code, bool outcome_unknown)
+    : std::runtime_error(diagnostic(kind)), kind_(kind), operation_(operation), native_code_(native_code), outcome_unknown_(outcome_unknown) {}
+
+void validate(const QueryLimits& limits) {
+    if (limits.rows > 1024 || limits.columns == 0 || limits.columns > 64 ||
+        limits.cell_bytes > 65536 || limits.total_bytes > 4 * 1024 * 1024) {
+        throw Error(ErrorKind::limit, Operation::fetch);
+    }
+}
 
 void validate(const Options& options) {
     const bool has_host = !options.host.empty();

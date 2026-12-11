@@ -14,6 +14,8 @@ import subprocess
 import sys
 import time
 
+from install_dc24h import release_metadata
+
 
 BOOTSTRAP = Path("/etc/dc24h/stage4-webadmin-bootstrap-ci.env")
 STATE = Path("/etc/dc24h/stage4-test")
@@ -72,6 +74,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     repo = Path(__file__).resolve().parents[1]
+    expected_schema_version = release_metadata(repo)["db_schema_version"]
     fixture_nonce = secrets.token_hex(8)
     scratch = Path(f"/run/stage4-fixture-{fixture_nonce}")
     mysql_exec: list[str] = []
@@ -308,9 +311,11 @@ def main(argv: list[str] | None = None) -> int:
         assert sql("-N", "dc24h_stage4_test", "-e", "SELECT COUNT(*) FROM stage4_emails WHERE initial_owner=1") == "1"
         subprocess.run(["dc24h-stage4-init", "--config", str(BOOTSTRAP)], check=True)
         assert sql("-N", "dc24h_stage4_test", "-e", "SELECT COUNT(*) FROM dc24h_webadmin_schema_migrations") == "11"
-        assert (
-            sql("-N", "dc24h_stage4_test", "-e", "SELECT schema_version FROM dc24h_schema_versions WHERE is_current=TRUE")
-            == "dc24h.eu RC.2 Build 54"
+        schema_version = sql(
+            "-N", "dc24h_stage4_test", "-e", "SELECT schema_version FROM dc24h_schema_versions WHERE is_current=TRUE",
+        )
+        assert schema_version == expected_schema_version, (
+            f"Expected schema release {expected_schema_version!r}, got {schema_version!r}"
         )
         assert (
             sql(

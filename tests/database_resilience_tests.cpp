@@ -130,7 +130,7 @@ void recover(const Options& options) {
     require(::chmod(options.password_file.c_str(), 0600) == 0);
     c.reconnect(); require(c.scalar("SELECT 42") == "42");
     bool failed = false, succeeded = false;
-    for (int budget = 0; budget < 16; ++budget) {
+    for (int budget = 0; budget < 128 && !succeeded; ++budget) {
         fail_after = budget;
         try { c.reconnect(); succeeded = true; }
         catch (const std::bad_alloc&) { failed = true; }

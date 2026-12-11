@@ -127,7 +127,14 @@ void transactions(Connection& c,const Options& options) {
         (void)rejects(ErrorKind::transaction,[&]{c.execute(sql);});(void)rejects(ErrorKind::transaction,[&]{tx.commit();});tx.rollback();
         require(count(observer,"DdlGuardPrivate")=="0");
     }
-    {auto tx=c.transaction();(void)rejects(ErrorKind::transaction,[&]{(void)migrate(c);});tx.rollback();}
+    {
+        auto tx = c.transaction();
+        (void)insert(c, "MigrationMustNotCommit");
+        (void)rejects(ErrorKind::transaction, [&] { (void)migrate(c); });
+        require(count(observer, "MigrationMustNotCommit") == "0");
+        tx.rollback();
+        require(count(c, "MigrationMustNotCommit") == "0");
+    }
     try{auto tx=c.transaction();(void)insert(c,"ExceptionPrivate");throw 7;}catch(int){}
     require(count(observer,"ExceptionPrivate")=="0");
     auto expired=[&]{Connection temporary(options);auto tx=temporary.transaction();(void)insert(temporary,"ExpiredPrivate");return tx;}();
@@ -136,7 +143,17 @@ void transactions(Connection& c,const Options& options) {
 }
 void thread_ownership(Connection& c,const Options& options) {
     std::exception_ptr error;
-    std::jthread worker([&]{try{(void)rejects(ErrorKind::wrong_thread,[&]{(void)c.query("SELECT 1");});}catch(...){error=std::current_exception();}});
+    std::barrier<> ready(2);
+    std::jthread worker([&] {
+        try {
+            ready.arrive_and_wait();
+            for (int attempt = 0; attempt < 20; ++attempt) {
+                (void)rejects(ErrorKind::wrong_thread, [&] { (void)c.query("SELECT 1"); });
+            }
+        } catch (...) { error = std::current_exception(); }
+    });
+    ready.arrive_and_wait();
+    for (int attempt = 0; attempt < 5; ++attempt) { c.reconnect(); }
     worker.join();if(error){std::rethrow_exception(error);}require(c.scalar("SELECT 42")=="42");
     auto tx=c.transaction();
     std::jthread committer([&]{try{(void)rejects(ErrorKind::wrong_thread,[&]{tx.commit();});}catch(...){error=std::current_exception();}});
@@ -207,7 +224,19 @@ void integration(const Options& options) {
     require(c.scalar("SELECT 42")=="42");
     Connection manual(options);
     (void)rejects(ErrorKind::result_shape,[&]{(void)manual.query("START TRANSACTION");});
-    (void)rejects(ErrorKind::connection,[&]{manual.ping();});
+    manual.ping();
+    const auto before = c.query("SELECT id,number_value FROM dc24h_core_fixture ORDER BY id").rows;
+    (void)rejects(ErrorKind::result_shape, [&] {
+        (void)c.scalar("UPDATE dc24h_core_fixture SET number_value=number_value+1");
+    });
+    (void)rejects(ErrorKind::result_shape, [&] {
+        (void)c.query("DELETE FROM dc24h_core_fixture");
+    });
+    require(c.query("SELECT id,number_value FROM dc24h_core_fixture ORDER BY id").rows == before);
+    (void)rejects(ErrorKind::result_shape, [&] {
+        (void)c.execute_prepared("INSERT INTO dc24h_core_fixture(value,number_value) VALUES ('Returning',0) RETURNING id");
+    });
+    require(count(c, "Returning") == "0");
     Connection autocommit(options);
     (void)rejects(ErrorKind::transaction,[&]{autocommit.execute("SET autocommit=0");});
     (void)rejects(ErrorKind::connection,[&]{autocommit.ping();});
