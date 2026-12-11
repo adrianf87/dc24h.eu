@@ -228,10 +228,12 @@ struct Peer {
     std::string output;
     std::size_t sent{};
     const Clock::time_point accepted{Clock::now()};
+    const Clock::duration handler_time_at_accept;
     Clock::time_point output_ready{};
     bool authorized{};
 
-    Peer(FileDescriptor socket, int process_id) : fd(std::move(socket)), pid(process_id) {}
+    Peer(FileDescriptor socket, int process_id, Clock::duration handler_time)
+        : fd(std::move(socket)), pid(process_id), handler_time_at_accept(handler_time) {}
     ~Peer() {
         erase_input();
         OPENSSL_cleanse(output.data(), output.size());
@@ -450,6 +452,7 @@ struct Server::Impl {
     UnixListener listener;
     security::TokenBucket admission{{64, 128}};
     ApiCounters counters;
+    Clock::duration handler_time{};
     bool started{};
     std::atomic<bool> failed{false};
     std::jthread worker;
@@ -634,7 +637,9 @@ struct Server::Impl {
                 peer.output = response(401, "{\"error\":\"unauthorized\"}\n", peer.request.method == "HEAD");
             } else if (state == ParseState::complete) {
                 operation = "unmatched";
+                const auto started_at = Clock::now();
                 peer.output = dispatch(peer.request, peer.pid, operation);
+                handler_time += Clock::now() - started_at;
             }
         }
         if (!peer.output.empty()) {
@@ -655,12 +660,18 @@ struct Server::Impl {
     }
 
     bool service(Peer& peer, short events) {
-        // A bounded handler can outlast the input deadline. A completed reply
-        // has its own absolute deadline, even when the client reads slowly.
-        const auto timeout = peer.authorized ? std::chrono::milliseconds(std::chrono::seconds(options.request_timeout)) : header_timeout;
-        const auto since = peer.output.empty() ? peer.accepted : peer.output_ready;
-        if (Clock::now() - since >= timeout) {
-            if (!peer.authorized && peer.output.empty()) { ++counters.pre_auth_timeouts; }
+        const auto now = Clock::now();
+        const auto timeout = std::chrono::seconds(options.request_timeout);
+        if (peer.output.empty()) {
+            const auto elapsed = now - peer.accepted;
+            // While another authenticated handler runs, the worker cannot read
+            // this peer's headers. The total request deadline still applies.
+            if (elapsed >= timeout || (!peer.authorized &&
+                elapsed - (handler_time - peer.handler_time_at_accept) >= header_timeout)) {
+                if (!peer.authorized) { ++counters.pre_auth_timeouts; }
+                return false;
+            }
+        } else if (now - peer.output_ready >= (peer.authorized ? timeout : header_timeout)) {
             return false;
         }
         if ((events & (POLLERR | POLLNVAL)) != 0) { return false; }
@@ -720,7 +731,7 @@ struct Server::Impl {
                 --pending;
                 ++counters.pre_auth_evicted;
             }
-            peers.push_back(std::make_unique<Peer>(std::move(socket), credentials.pid));
+            peers.push_back(std::make_unique<Peer>(std::move(socket), credentials.pid, handler_time));
             // Give pending peers a read before their slots can be recycled.
             if (++pending == max_pending) { return; }
         }

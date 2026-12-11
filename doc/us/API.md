@@ -152,7 +152,7 @@ Every request requires the service's effective UID, verified with `SO_PEERCRED`,
 | `socket` | absent; pathname only, up to 107 bytes, final component up to 64 bytes |
 | `token_file` | absent; file path, relative to the INI directory |
 | `max_connections` | 16; range 1..128 active API clients, independent of ADC limits |
-| `request_timeout` | 2 seconds, range 1–30. Absolute accept-to-completion deadline for authenticated input, with a separate deadline for sending the reply. |
+| `request_timeout` | 2 seconds, range 1–30. Absolute accept-to-completion deadline for receiving input, with a separate deadline for sending the reply. |
 
 INI paths resolve against the INI directory. The socket directory must exist, belong to the service UID and have private permissions, typically 0700. The API opens each path component through a trusted directory and refuses symlinks. It keeps an owner-only state directory named `.<socket-name>.dc24h` next to the socket, then publishes the listening socket with mode 0600. Both names require a local filesystem that supports hard links and atomic rename without replacement.
 
@@ -318,7 +318,7 @@ Missing/incorrect authentication gives 401 and `WWW-Authenticate: Bearer realm="
 
 The parser incrementally validates HTTP/1.1 framing, origin-form paths and CRLF endings. It requires exactly one Host with a registered name, IPv4 address or bracketed IP literal, optionally followed by a numeric port through 65535. It rejects duplicate headers, folded lines, controls, non-ASCII bytes, Transfer-Encoding, Expect, Upgrade and received trailing bytes. The limits are 8192 request bytes, 32 headers and 1024 request-line bytes. The maintenance service and selected hub POST routes accept bounded URL-encoded forms with an exact Content-Length. Other requests may omit the length or use `0`. Each connection serves one request at most.
 
-The nonblocking listener uses a token bucket with 64 queued admissions per second and an initial burst of 128. It pauses acceptance under resource pressure while existing peers remain in the poll loop. Connections awaiting Bearer authentication get 500 ms for their headers and use at most half the configured slots, rounded down with a minimum of one. Under contention, a new same-UID connection can replace the oldest unauthenticated peer. The configured request timeout bounds the authenticated body and the response. UID and capacity rejections close the connection.
+The nonblocking listener uses a token bucket with 64 queued admissions per second and an initial burst of 128. It pauses acceptance under resource pressure while existing peers remain in the poll loop. Connections awaiting Bearer authentication use at most half the configured slots, rounded down with a minimum of one. They have 500 ms to send their headers while the worker is available to read them. Time spent in another authenticated handler counts toward the absolute request timeout. Under contention, a new same-UID connection can replace the oldest unauthenticated peer. UID and capacity rejections close the connection.
 
 ## Ownership, shutdown and failures
 

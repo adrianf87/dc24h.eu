@@ -1,9 +1,11 @@
 #include "dc24h/api/http.hpp"
 #include "dc24h/api/server.hpp"
 #include "dc24h/logging/logger.hpp"
+#include "dc24h/storage/file.hpp"
 
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <unistd.h>
 #include <algorithm>
@@ -13,6 +15,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <limits>
 #include <random>
@@ -240,6 +243,30 @@ void lifecycle() {
     for (const auto n : {0U, 31U}) { auto bad = options; bad.request_timeout = n; rejects([&] { validate(bad); }); }
     { auto bad = options; bad.socket_path = "relative.sock"; rejects([&] { validate(bad); }); }
     dc24h::logging::Logger logger;
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    std::memcpy(address.sun_path, options.socket_path.c_str(), options.socket_path.size() + 1);
+    const auto connect = [&] {
+        dc24h::storage::FileDescriptor peer(::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
+        require(bool(peer));
+        const timeval timeout{3, 0};
+        require(::setsockopt(peer.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
+        require(::connect(peer.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0);
+        return peer;
+    };
+    const auto send_request = [](int peer, std::string_view path) {
+        const auto wire = "GET " + std::string(path) + " HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer " +
+            std::string(64, 'a') + "\r\n\r\n";
+        require(::send(peer, wire.data(), wire.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(wire.size()));
+    };
+    const auto read_reply = [](int peer) {
+        std::string reply;
+        std::array<char, 512> bytes{};
+        for (ssize_t received; (received = ::recv(peer, bytes.data(), bytes.size(), 0)) > 0;) {
+            reply.append(bytes.data(), static_cast<std::size_t>(received));
+        }
+        return reply;
+    };
     std::atomic<int> readiness{};
     const auto status = [&] {
         const auto stage = readiness.load();
@@ -261,22 +288,10 @@ void lifecycle() {
         require(::lstat(options.socket_path.c_str(), &state) == 0 && S_ISSOCK(state.st_mode));
         require((state.st_mode & 0777) == 0600);
         rejects([&] { server.start(); });
-        sockaddr_un address{}; address.sun_family = AF_UNIX;
-        std::memcpy(address.sun_path, options.socket_path.c_str(), options.socket_path.size() + 1);
         const auto request = [&](std::string_view path) {
-            const int probe = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-            require(probe >= 0);
-            struct Close { int fd; ~Close() { ::close(fd); } } close{probe};
-            require(::connect(probe, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
-            const auto wire = "GET " + std::string(path) + " HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer " +
-                std::string(64, 'a') + "\r\n\r\n";
-            require(::send(probe, wire.data(), wire.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(wire.size()));
-            std::string reply;
-            std::array<char, 512> bytes{};
-            for (ssize_t received; (received = ::recv(probe, bytes.data(), bytes.size(), 0)) > 0;) {
-                reply.append(bytes.data(), static_cast<std::size_t>(received));
-            }
-            return reply;
+            const auto peer = connect();
+            send_request(peer.get(), path);
+            return read_reply(peer.get());
         };
         require(request("/api/v1/ready").find("{\"error\":\"not_ready\"}") != std::string::npos);
         readiness = 1;
@@ -294,6 +309,28 @@ void lifecycle() {
         require(std::filesystem::exists(options.socket_path));
     }
     require(!std::filesystem::exists(options.socket_path));
+    {
+        using namespace std::chrono_literals;
+        auto slow_options = options;
+        slow_options.request_timeout = 3;
+        std::promise<void> handler_entered;
+        auto entered = handler_entered.get_future();
+        Server server(logger, slow_options, [&] {
+            handler_entered.set_value();
+            std::this_thread::sleep_for(650ms);
+            return Snapshot{};
+        }, [] {});
+        server.start();
+        // The worker accepts this peer first. Its headers arrive while
+        // the second peer's authenticated handler is occupying the worker.
+        const auto waiting = connect();
+        const auto busy = connect();
+        send_request(busy.get(), "/api/v1/status");
+        require(entered.wait_for(2s) == std::future_status::ready);
+        send_request(waiting.get(), "/api/v1/health");
+        require(read_reply(busy.get()).starts_with("HTTP/1.1 200 "));
+        require(read_reply(waiting.get()).starts_with("HTTP/1.1 200 "));
+    }
     // Shutdown must preserve a replacement at the same pathname.
     {
         Server server(logger, options, status, [] {}); server.start();
@@ -308,14 +345,8 @@ void lifecycle() {
         Server server(logger, options, []() -> Snapshot { throw std::runtime_error("PRIVATE_CALLBACK"); },
                       [&] { stopped.store(true); });
         server.start();
-        const int peer = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-        require(peer >= 0);
-        struct Close { int fd; ~Close() { ::close(fd); } } close{peer};
-        sockaddr_un address{}; address.sun_family = AF_UNIX;
-        std::memcpy(address.sun_path, options.socket_path.c_str(), options.socket_path.size() + 1);
-        require(::connect(peer, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
-        const auto request = "GET /api/v1/status HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer " + std::string(64, 'a') + "\r\n\r\n";
-        require(::send(peer, request.data(), request.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(request.size()));
+        const auto peer = connect();
+        send_request(peer.get(), "/api/v1/status");
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
         while (!stopped.load() && std::chrono::steady_clock::now() < deadline) { std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
         require(server.failed() && stopped.load());
