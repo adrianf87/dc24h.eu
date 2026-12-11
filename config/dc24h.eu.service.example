@@ -25,6 +25,7 @@ LoadCredential=stage4-runtime.json:@WEBADMIN_CONFIG@/stage4-runtime.json
 RuntimeDirectory=dc24h-service dc24h-stage3-api dc24h-stage4-auth dc24h-stage4-bridge dc24h-webadmin-runtime
 RuntimeDirectoryMode=0700
 UMask=0077
+StandardError=journal
 Restart=on-failure
 RestartSec=3
 TimeoutStartSec=50

@@ -18,9 +18,7 @@ Dozwolone wyniki to `public_dispatch`, `private_dispatch`, `rejected`, `flood_li
 
 Logger czatu nie otrzymuje treści wiadomości ani powitania, dowolnych pól ADC, nicków, SID/CID/PID, ID sesji, adresów IP, odbiorców, wartości PM ani sekretów. Nie tworzy transkrypcji, historii rozmów, audytu użytkownika ani zapisów w bazie. Domyślnym językiem jest EN/US; język operatora nie zmienia komunikatów protokołu.
 
-Każdy Logger ma osobny budżet 32 zdarzeń czatu na jednosekundowe okno zegara monotonicznego, chroniony mutexem. Nadmiar zwiększa nasycany licznik bez formatowania rekordów. Pierwsze zdarzenie kolejnego okna lub destruktor zapisuje jeden WARN `Chat log events suppressed=N` (PL: `Pominięte zdarzenia logu czatu=N`). Logowanie połączeń zachowuje niezależny budżet 64/s. Podsumowanie może towarzyszyć pierwszemu rekordowi kolejnego okna; nie ma okresowego zegara dla bezczynnych logów.
-
-Dotychczasowy logger zapewnia UTC, ograniczone poprawne UTF-8 w jednym wierszu i obsługę błędów best effort. Błędy alokacji/zapisu nie wychodzą z loggera czatu. Nieudany zapis nadal zużywa budżet; licznik pominięć dotyczy limitu tempa, nie sukcesu zapisu na dysk. Obowiązują zaufany katalog, zwykły plik, brak dowiązań symbolicznych i tryb 0600. Istniejący log musi już mieć tryb 0600 i należeć do tego użytkownika. Zapis pozostaje synchroniczny; etap nie zapewnia ograniczonego opóźnienia dysku ani rotacji/retencji logów.
+Każdy logger ma odrębny budżet 32 zdarzeń czatu w jednosekundowym oknie zegara monotonicznego. Nadmiar zwiększa nasycany licznik bez formatowania wpisów. Po upływie okna logger kolejkuje WARN `Pominięte zdarzenia logu czatu=N`, gdy jest miejsce. Przy zamykaniu próbuje zapisać ostatnie podsumowanie. Zużycie budżetu następuje przy dopuszczeniu zdarzenia, a wynik zapisu jest liczony osobno. Aktualna polityka opisuje liczniki, kolejki i retencję plików. [Logowanie](LOGGING.md)
 
 ## Znaczenie liczników
 

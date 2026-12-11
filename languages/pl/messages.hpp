@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace dc24h::i18n::pl {
-inline constexpr std::array<std::string_view, 228> messages{{
+inline constexpr std::array<std::string_view, 229> messages{{
     "Nieprawidłowe dane blokady",
     "Odmowa uprawnień do blokady",
     "Nieaktualna rewizja blokady",
@@ -152,7 +152,7 @@ inline constexpr std::array<std::string_view, 228> messages{{
     "ADCS wymaga nasłuchu, certyfikatu i klucza prywatnego",
     "Nieprawidłowy poziom logowania",
     "Log nie może wskazywać plików konfiguracji ani danych dostępowych",
-    "Log tekstowy, dziennik połączeń i jego kopia wymagają osobnych ścieżek",
+    "Log tekstowy, dziennik połączeń i ich kopie wymagają osobnych ścieżek",
     "MOTD wymaga osobnego pliku z treścią publiczną",
     "Ścieżki blokady, kopii zapasowej i kopii cofania konfiguracji są zarezerwowane",
     "Nie można rozwiązać ścieżki pliku konfiguracji",
@@ -167,6 +167,7 @@ inline constexpr std::array<std::string_view, 228> messages{{
     "Podaj --restore-database tylko raz",
     "Pomocy/wersji nie można łączyć z opcjami operacyjnymi",
     "Nie można otworzyć skonfigurowanego pliku logu",
+    "Nie można uruchomić procesu zapisu logu",
     "Nie można odczytać metadanych pliku logu",
     "Nie można sprawdzić ścieżki chronionej przed zapisem logu",
     "Log musi wskazywać zwykły plik z jednym dowiązaniem",

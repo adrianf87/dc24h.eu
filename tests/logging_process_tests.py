@@ -138,6 +138,60 @@ class LoggingProcessTests(unittest.TestCase):
             self.assertNotIn("HSUP", logfile.read_text())
             self.assertNotIn(b"Connection id=", hub.log)
 
+    def test_stalled_file_writer_keeps_hub_and_json_running(self):
+        with tempfile.TemporaryDirectory(prefix="dc24h-stalled-logging-") as directory:
+            text = pathlib.Path(directory) / "hub.log"
+            diagnostics = pathlib.Path(directory) / "events.jsonl"
+            env = dict(os.environ, DC24H_CONNECTION_LOG=str(diagnostics))
+            process = subprocess.Popen([BINARY, "--listen", "127.0.0.1:0", "--log-file", str(text),
+                                        "--log-connections", "on"], env=env, start_new_session=True,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+            def wait_for(probe):
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    result = probe()
+                    if result:
+                        return result
+                    self.assertIsNone(process.poll())
+                    time.sleep(0.01)
+                self.fail("Timed out waiting for log output")
+
+            def events():
+                if not diagnostics.exists():
+                    return []
+                return [json.loads(line) for line in diagnostics.read_bytes().splitlines(keepends=True)
+                        if line.endswith(b"\n")]
+
+            try:
+                ready = wait_for(lambda: text.exists() and
+                                 re.search(rb"Network listening on 127\.0\.0\.1:(\d+)", text.read_bytes()))
+                wait_for(lambda: any(entry["event"] == "hub_ready" for entry in events()))
+                children = pathlib.Path(f"/proc/{process.pid}/task/{process.pid}/children").read_text().split()
+                text_writers = [int(pid) for pid in children
+                                if os.readlink(f"/proc/{pid}/fd/2") == str(text)]
+                self.assertEqual(len(text_writers), 1)
+                writer = text_writers[0]
+                os.kill(writer, signal.SIGSTOP)
+                with socket.create_connection(("127.0.0.1", int(ready.group(1))), timeout=3) as peer:
+                    Peer(self, peer).handshake()
+                    wait_for(lambda: any(entry["category"] == "connection" and entry["event"] == "accepted"
+                                         for entry in events()))
+                start = time.monotonic()
+                process.send_signal(signal.SIGTERM)
+                self.assertEqual(process.wait(timeout=4), 0)
+                self.assertLess(time.monotonic() - start, 3)
+                shutdown_events = {entry["event"] for entry in events()}
+                self.assertTrue({"shutdown_requested", "hub_stopped"} <= shutdown_events)
+                deadline = time.monotonic() + 2
+                while pathlib.Path(f"/proc/{writer}").exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertFalse(pathlib.Path(f"/proc/{writer}").exists(), "stalled writer survived shutdown")
+            finally:
+                if process.poll() is None:
+                    os.killpg(process.pid, signal.SIGKILL)
+                process.communicate(timeout=4)
+
     def test_accept_close_warnings_and_no_payload(self):
         hub = Hub(self, "--listen", "127.0.0.1:0", "--log-connections", "on")
         peer = hub.connect()
@@ -146,7 +200,7 @@ class LoggingProcessTests(unittest.TestCase):
         hub.stop(signal.SIGINT)
         self.assertEqual(counters(self, hub), (2, 0, 1, 0))
         log = bytes(hub.log)
-        self.assertIn(b"[INFO] Starting dc24h.eu RC.2 Build 52 (0.9.20-rc.2+build.52)", log)
+        self.assertIn(b"[INFO] Starting dc24h.eu RC.2 Build 53 (0.9.20-rc.2+build.53)", log)
         self.assertIn(b"Startup settings: adc_listeners=", log)
         self.assertRegex(log, rb"Connection id=\d+ transport=ADC event=accepted")
         self.assertRegex(log, rb"Connection id=\d+ transport=ADC event=login_rejected")
@@ -429,7 +483,7 @@ class LoggingProcessTests(unittest.TestCase):
             self.assertEqual((stdout, stderr), (b'', b''))
             data = logfile.read_bytes()
             self.assertTrue(data.startswith(b'kept\n'), data)
-            self.assertIn(b'[INFO] Starting dc24h.eu RC.2 Build 52 (0.9.20-rc.2+build.52)', data)
+            self.assertIn(b'[INFO] Starting dc24h.eu RC.2 Build 53 (0.9.20-rc.2+build.53)', data)
             self.assertIn(b'[WARN] Security record=partial_frame_timeout', data)
             self.assertNotIn(b'Connection id=', data)
             self.assertNotIn(b'PRIVATE_PARTIAL_DO_NOT_LOG', data)

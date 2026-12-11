@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace dc24h::i18n::us {
-inline constexpr std::array<std::string_view, 228> messages{{
+inline constexpr std::array<std::string_view, 229> messages{{
     "Invalid ban input",
     "Ban authorization refused",
     "Ban revision is stale",
@@ -152,7 +152,7 @@ inline constexpr std::array<std::string_view, 228> messages{{
     "ADCS requires listeners, a certificate and a private key",
     "Invalid log level",
     "Log file cannot target configuration or credential files",
-    "Text log, connection log and its backup require separate paths",
+    "Text log, connection log and their backups require separate paths",
     "MOTD must use a separate public file",
     "Configuration lock, backup and undo paths are reserved",
     "Cannot resolve configuration file path",
@@ -167,6 +167,7 @@ inline constexpr std::array<std::string_view, 228> messages{{
     "Provide --restore-database only once",
     "Help/version cannot be combined with operational options",
     "Cannot open configured log file",
+    "Cannot start log writer",
     "Cannot inspect configured log file",
     "Cannot inspect protected log path",
     "Configured log destination must be a regular file with one link",

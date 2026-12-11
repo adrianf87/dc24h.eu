@@ -261,7 +261,7 @@ class ConfigurationProcessTests(unittest.TestCase):
         result = self.run_cli('--config', ini, '--log-file', 'invalid-directory/', '--check-config')
         self.assertEqual(result.returncode, 2, result.stderr)
 
-    def test_json_log_and_backup_are_checked_without_opening_them(self):
+    def test_logs_and_backups_are_checked_without_opening_them(self):
         private_file = self.root / 'events.jsonl.1'
         private_file.write_text('PRIVATE_CREDENTIAL\n', encoding='utf-8')
         private_file.chmod(0o600)
@@ -276,11 +276,17 @@ class ConfigurationProcessTests(unittest.TestCase):
                     self.assertNotIn(b'PRIVATE_CREDENTIAL', result.stderr)
         self.assertEqual(private_file.read_bytes(), b'PRIVATE_CREDENTIAL\n')
         self.assertFalse(json_log.exists())
+        result = self.run_cli('--config', ini, '--log-file', json_log, '--check-config')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(private_file.read_bytes(), b'PRIVATE_CREDENTIAL\n')
 
         env = dict(os.environ, DC24H_CONNECTION_LOG='diagnostics/connections.jsonl')
         for target in ('diagnostics/connections.jsonl', 'diagnostics/connections.jsonl.1'):
             result = self.run_cli('--config', ini, '--log-file', self.root / target, '--check-config', env=env)
             self.assertEqual(result.returncode, 2, result.stderr)
+        reverse = dict(os.environ, DC24H_CONNECTION_LOG=str(self.root / 'diagnostics/hub.log.1'))
+        result = self.run_cli('--config', ini, '--log-file', 'diagnostics/hub.log', '--check-config', env=reverse)
+        self.assertEqual(result.returncode, 2, result.stderr)
         result = self.run_cli('--config', ini, '--check-config', env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((self.root / 'diagnostics').exists())

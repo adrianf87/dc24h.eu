@@ -119,15 +119,15 @@ Exit code 0 covers a successful check, help, version output or a normal stop. Co
 
 ## Logging and paths
 
-`info` emits INFO, WARN and ERROR. `warning` emits WARN and ERROR. `error` emits ERROR. The hub validates and opens a configured text file at every level, including `off`. A background writer appends UTC records in the format `YYYY-MM-DDTHH:MM:SSZ [INFO|WARN|ERROR] message`. A new file gets mode `0600` even with a restrictive umask. Existing files must be regular, have one link, belong to the effective user and have mode `0600`. Keep log directories under the control of the service user.
+`info` emits INFO, WARN and ERROR. `warning` emits WARN and ERROR. `error` emits ERROR. The hub validates and opens a configured text file at every level, including `off`. A dedicated writer process appends UTC records in the format `YYYY-MM-DDTHH:MM:SSZ [INFO|WARN|ERROR] message`. A new file gets mode `0600` even with a restrictive umask. Existing files must be regular, have one link, belong to the effective user and have mode `0600`. Keep log directories under the control of the service user.
 
-Use separate paths for the text log, the private JSONL log configured by `DC24H_CONNECTION_LOG`, and its `.1` backup. The path checks reject collisions with the active INI, configuration editor files, hub profile, hublist settings, MOTD, service sockets and credential files. They cover existing hard links and symlinked directory aliases. Keep the public MOTD in its own file.
+Use separate paths for the text log, the private JSONL log configured by `DC24H_CONNECTION_LOG` and both `.1` backups. The path checks reject collisions with the active INI, configuration editor files, hub profile, hublist settings, MOTD, service sockets and credential files. They cover existing hard links and symlinked directory aliases. Keep the public MOTD in its own file.
 
 The hub opens the INI and log leaves relative to open directory descriptors and compares the identity of each open file with the named entry. Log open and rotation compare device and inode against the INI that was read and known protected files. Managed TLS paths may continue to use symlinks for certificate renewal. The INI, certificate and log directories must be writable only by trusted service or deployment users. Name checks and rename are separate operations. Another process with write access to those directories can change a name between them. The implementation uses Linux `openat`, `fstatat` and `renameat` for the supported distributions and preserves parent directory symlinks.
 
 See [ADCS/TLS](ADCS_TLS.md), [security](SECURITY.md), and the tracked [INI example](../../config/dc24h.ini.example).
 
-See the logging guide for event names, queue limits and JSONL rotation. [Logging](LOGGING.md)
+See the logging guide for event names, queue limits and rotation of both files. [Logging](LOGGING.md)
 
 ## Security — alpha-0.1.7
 

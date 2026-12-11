@@ -61,7 +61,7 @@ void ShutdownController::watch(std::stop_token stop) {
     char message[160];
     const int length = std::snprintf(message, sizeof(message), "Shutdown deadline exceeded in %s\n", phase_.load());
     if (length > 0 && static_cast<std::size_t>(length) < sizeof(message)) {
-        (void)emergency_.write({message, static_cast<std::size_t>(length)});
+        emergency_.write_best_effort({message, static_cast<std::size_t>(length)});
     }
     // A blocked filesystem, resolver or library call may never return.
     // Only the owning threads can release their C++ objects safely.

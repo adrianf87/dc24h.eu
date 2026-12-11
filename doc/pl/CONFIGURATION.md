@@ -115,13 +115,13 @@ Kod 0 oznacza poprawne sprawdzenie, wyświetlenie pomocy lub wersji albo zwykłe
 
 `info` emituje INFO, WARN i ERROR. `warning` emituje WARN i ERROR. `error` emituje ERROR. Hub sprawdza i otwiera skonfigurowany plik tekstowy przy każdym poziomie, również `off`. Osobny wątek dopisuje rekordy UTC w formacie `YYYY-MM-DDTHH:MM:SSZ [INFO|WARN|ERROR] komunikat`. Nowy plik otrzymuje tryb `0600` także przy restrykcyjnym umask. Istniejący plik musi być zwykłym plikiem z jednym dowiązaniem, mieć tryb `0600` i należeć do efektywnego użytkownika. Katalogi logów powinny być pod kontrolą użytkownika usługi.
 
-Używaj osobnych ścieżek dla logu tekstowego, prywatnego dziennika JSONL wskazanego przez `DC24H_CONNECTION_LOG` i jego kopii `.1`. Hub odrzuca kolizje z aktywnym INI, plikami edytora konfiguracji, profilem huba, ustawieniami hublisty, MOTD, gniazdami usług i plikami poświadczeń. Kontrola uwzględnia istniejące dowiązania twarde i symboliczne aliasy katalogów. Treść publicznego MOTD trzymaj w oddzielnym pliku.
+Używaj osobnych ścieżek dla logu tekstowego, prywatnego dziennika JSONL wskazanego przez `DC24H_CONNECTION_LOG` i obu kopii `.1`. Hub odrzuca kolizje z aktywnym INI, plikami edytora konfiguracji, profilem huba, ustawieniami hublisty, MOTD, gniazdami usług i plikami poświadczeń. Kontrola uwzględnia istniejące dowiązania twarde i symboliczne aliasy katalogów. Treść publicznego MOTD trzymaj w oddzielnym pliku.
 
 Hub otwiera plik INI i logi względem deskryptorów katalogów. Sprawdza zgodność otwartego pliku z wpisem katalogowym. Przed otwarciem logu i rotacją porównuje urządzenie i i-węzeł z odczytanym INI i znanymi plikami chronionymi. Zarządzane ścieżki TLS nadal obsługują symlinki do odnawianych certyfikatów. Prawo zapisu do katalogów konfiguracji, certyfikatów i logów powinny mieć tylko zaufane konta usługi lub wdrożenia. Sprawdzenie nazwy i zmiana nazwy są oddzielnymi operacjami. Proces z prawem zapisu do katalogu nadal może podmienić wpis między nimi. Hub używa `openat`, `fstatat` i `renameat` w obsługiwanych dystrybucjach Linuksa i dopuszcza dowiązania symboliczne do katalogów nadrzędnych.
 
 Zobacz [TLS](ADCS_TLS.md), [bezpieczeństwo](SECURITY.md) i [przykład INI](../../config/dc24h.ini.example).
 
-Opis logowania zawiera nazwy zdarzeń, limity kolejek i zasady rotacji JSONL. [Logowanie](LOGGING.md)
+Opis logowania zawiera nazwy zdarzeń, limity kolejek i zasady rotacji obu plików. [Logowanie](LOGGING.md)
 
 ## Security — alpha-0.1.7
 

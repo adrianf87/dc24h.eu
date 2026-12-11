@@ -18,6 +18,7 @@ Group=dc24h
 UMask=0077
 WorkingDirectory=/var/lib/dc24h
 ExecStart=/usr/local/bin/dc24h --config /etc/dc24h/dc24h.ini
+StandardError=journal
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=20
