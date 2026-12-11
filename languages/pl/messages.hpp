@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace dc24h::i18n::pl {
-inline constexpr std::array<std::string_view, 238> messages{{
+inline constexpr std::array<std::string_view, 241> messages{{
     "Nieprawidłowe dane blokady",
     "Odmowa uprawnień do blokady",
     "Nieaktualna rewizja blokady",
@@ -237,6 +237,9 @@ inline constexpr std::array<std::string_view, 238> messages{{
     "Nie można sprawdzić lokalnego gniazda API",
     "Nie można nasłuchiwać na lokalnym gnieździe API",
     "Błąd wątku lokalnego API",
+    "Wątek lokalnego API wznowił pracę",
+    "Przeładowano token lokalnego API",
+    "Token lokalnego API jest niedostępny",
     "Lokalne API nasłuchuje",
     "Lokalne API można uruchomić tylko raz",
     "Gniazdo API nie może wskazywać plików konfiguracji ani danych dostępowych",

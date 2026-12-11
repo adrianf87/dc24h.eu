@@ -4,12 +4,11 @@
 #include "dc24h/logging/logger.hpp"
 #include "dc24h/security/secret_file.hpp"
 #include "dc24h/version.hpp"
+#include "unix_listener.hpp"
 
 #include <openssl/crypto.h>
-#include <fcntl.h>
 #include <poll.h>
 #include <sys/socket.h>
-#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -19,7 +18,6 @@
 #include <cerrno>
 #include <charconv>
 #include <chrono>
-#include <cstring>
 #include <filesystem>
 #include <stdexcept>
 #include <string_view>
@@ -214,38 +212,57 @@ std::string users_json(const users::PresenceDirectory& directory) {
 
 namespace {
 using Clock = std::chrono::steady_clock;
-struct Fd {
-    int value{-1};
-    explicit Fd(int fd = -1) noexcept : value(fd) {}
-    ~Fd() { reset(); }
-    Fd(const Fd&) = delete;
-    Fd& operator=(const Fd&) = delete;
-    Fd(Fd&& other) noexcept : value(std::exchange(other.value, -1)) {}
-    Fd& operator=(Fd&& other) noexcept {
-        if (this != &other) { reset(); value = std::exchange(other.value, -1); }
-        return *this;
-    }
-    void reset() noexcept { if (value >= 0) { ::close(value); value = -1; } }
-};
+using namespace std::chrono_literals;
+using storage::FileDescriptor;
+constexpr auto header_timeout = 500ms;
+constexpr auto poll_interval = 100ms;
+constexpr auto token_check_interval = 1s;
+
 struct Peer {
-    Fd fd;
+    FileDescriptor fd;
     int pid;
-    std::string input;
+    std::array<char, max_request_bytes + 1> input;
+    std::size_t received{};
+    RequestParser parser;
+    Request request;
     std::string output;
-    std::size_t sent{0};
-    Clock::time_point accepted{Clock::now()};
-    Clock::time_point output_ready{Clock::now()};
-    Peer(Fd socket, int process_id) : fd(std::move(socket)), pid(process_id) {}
-    Peer(Peer&&) noexcept = default;
-    Peer& operator=(Peer&& other) noexcept {
-        if(this!=&other) {
-            OPENSSL_cleanse(input.data(),input.size());fd=std::move(other.fd);pid=other.pid;input=std::move(other.input);
-            output=std::move(other.output);sent=other.sent;accepted=other.accepted;output_ready=other.output_ready;
-        }
-        return *this;
+    std::size_t sent{};
+    const Clock::time_point accepted{Clock::now()};
+    Clock::time_point output_ready{};
+    bool authorized{};
+
+    Peer(FileDescriptor socket, int process_id) : fd(std::move(socket)), pid(process_id) {}
+    ~Peer() {
+        erase_input();
+        OPENSSL_cleanse(output.data(), output.size());
     }
-    ~Peer() { OPENSSL_cleanse(input.data(), input.size()); }
+
+    void erase_input() noexcept {
+        OPENSSL_cleanse(input.data(), received);
+        received = 0;
+        request.erase_credentials();
+    }
 };
+
+struct ApiCounters {
+    std::uint64_t rate_pauses{}, resource_pauses{}, uid_rejected{}, capacity_rejected{};
+    std::uint64_t pre_auth_evicted{}, pre_auth_timeouts{}, authentication_rejected{};
+    std::uint64_t worker_failures{}, worker_restarts{}, token_reloads{}, token_reload_failures{};
+};
+
+std::string api_security_json(const ApiCounters& value) {
+    return "{\"accept_rate_pauses\":" + std::to_string(value.rate_pauses) +
+        ",\"accept_resource_pauses\":" + std::to_string(value.resource_pauses) +
+        ",\"peer_uid_rejected\":" + std::to_string(value.uid_rejected) +
+        ",\"capacity_rejected\":" + std::to_string(value.capacity_rejected) +
+        ",\"pre_auth_evicted\":" + std::to_string(value.pre_auth_evicted) +
+        ",\"pre_auth_timeouts\":" + std::to_string(value.pre_auth_timeouts) +
+        ",\"authentication_rejected\":" + std::to_string(value.authentication_rejected) +
+        ",\"worker_failures\":" + std::to_string(value.worker_failures) +
+        ",\"worker_restarts\":" + std::to_string(value.worker_restarts) +
+        ",\"token_reloads\":" + std::to_string(value.token_reloads) +
+        ",\"token_reload_failures\":" + std::to_string(value.token_reload_failures) + "}";
+}
 bool path_text(const std::string& value) {
     return value.size() <= 4096 && std::none_of(value.begin(), value.end(), [](unsigned char c) { return c < 32 || c == 127; });
 }
@@ -333,7 +350,7 @@ std::string monitoring_json(const Snapshot& value) {
     json += '}';
     return json;
 }
-std::string status_json(const Snapshot& value) {
+std::string status_json(const Snapshot& value, const ApiCounters& api) {
     // Emitted by the C++ status owner at the point of taking/serializing its
     // current snapshot. This UTC clock is not a monotonic time source: Node
     // bounds skew, and the browser ages the already-validated receipt using
@@ -397,7 +414,7 @@ std::string status_json(const Snapshot& value) {
         (value.database_reachable ? std::string(",\"reachable\":") + (*value.database_reachable ? "true" : "false") : "") +
         "},\"dashboard\":" + dashboard_json(value) +
         (value.configuration ? ",\"configuration\":" + configuration_json(*value.configuration) : "") +
-        ",\"monitoring\":" + monitoring_json(value) + "}\n";
+        ",\"monitoring\":" + monitoring_json(value) + ",\"api_security\":" + api_security_json(api) + "}\n";
 }
 } // namespace
 
@@ -426,13 +443,14 @@ struct Server::Impl {
     AccountHandler hublist;
     std::string moderation_instance;
     std::stop_token shutdown;
-    std::string token;
-    Fd directory;
-    Fd listener;
-    std::string leaf;
-    struct stat owned{};
-    bool bound{false};
-    bool started{false};
+    std::vector<std::string_view> form_paths;
+    std::array<char, 64> token{};
+    bool token_available{};
+    Clock::time_point next_token_check{};
+    UnixListener listener;
+    security::TokenBucket admission{{64, 128}};
+    ApiCounters counters;
+    bool started{};
     std::atomic<bool> failed{false};
     std::jthread worker;
 
@@ -445,71 +463,70 @@ struct Server::Impl {
           live_kick(std::move(kick_handler)), hub_profile(std::move(name_handler)), hublist(std::move(hublist_handler)),
           moderation_instance(std::move(instance)), shutdown(std::move(stop)) {
         validate(options);
-        if (!options.enabled || !status || !failure) { throw std::invalid_argument("Invalid local API settings"); }
-        try { token = security::read_private_secret(options.token_file); }
-        catch (const std::exception&) { throw std::runtime_error("Cannot read private API token file"); }
-        if (!valid_token(token)) {
-            OPENSSL_cleanse(token.data(), token.size());
-            throw std::runtime_error("API token must contain 64 hexadecimal characters");
+        if (!options.enabled || !status) { throw std::invalid_argument("Invalid local API settings"); }
+        if (live_kick) { form_paths.push_back("/api/v1/stage4/kick"); }
+        if (hub_profile) {
+            form_paths.insert(form_paths.end(), {hub_name_path, stage4_hub_name_path, hub_profile_path, stage4_hub_profile_path,
+                stage4_hub_language_path, hub_share_limits_path, stage4_hub_share_limits_path, hub_user_limits_path,
+                stage4_hub_user_limits_path});
         }
+        if (hublist) {
+            form_paths.insert(form_paths.end(), {hublist_path, hublist_entry_path, hublist_limit_path, stage4_hublist_path,
+                stage4_hublist_status_path, stage4_hublist_entry_path, stage4_hublist_limit_path});
+        }
+        (void)load_token();
+        next_token_check = Clock::now() + token_check_interval;
     }
+
     ~Impl() {
         worker.request_stop();
         if (worker.joinable()) { worker.join(); }
-        cleanup();
         OPENSSL_cleanse(token.data(), token.size());
     }
-    void cleanup() noexcept {
-        listener.reset();
-        if (bound) {
-            struct stat current{};
-            if (::fstatat(directory.value, leaf.c_str(), &current, AT_SYMLINK_NOFOLLOW) == 0 &&
-                S_ISSOCK(current.st_mode) && current.st_dev == owned.st_dev && current.st_ino == owned.st_ino) {
-                (void)::unlinkat(directory.value, leaf.c_str(), 0);
+
+    bool load_token() {
+        std::string candidate;
+        try { candidate = security::read_private_secret(options.token_file); }
+        catch (const std::exception&) { throw std::runtime_error("Cannot read private API token file"); }
+        struct Erase {
+            std::string& value;
+            ~Erase() { OPENSSL_cleanse(value.data(), value.size()); }
+        } erase{candidate};
+        if (!valid_token(candidate)) { throw std::runtime_error("API token must contain 64 hexadecimal characters"); }
+        if (token_available && CRYPTO_memcmp(token.data(), candidate.data(), token.size()) == 0) { return false; }
+        OPENSSL_cleanse(token.data(), token.size());
+        std::ranges::copy(candidate, token.begin());
+        token_available = true;
+        return true;
+    }
+
+    void check_token() noexcept {
+        const auto now = Clock::now();
+        if (now < next_token_check) { return; }
+        next_token_check = now + token_check_interval;
+        try {
+            if (load_token()) {
+                ++counters.token_reloads;
+                logger.info("Local API token reloaded");
+                logger.event_json(JsonCategory::hub, "api_token_reloaded");
             }
-            bound = false;
+        } catch (...) {
+            ++counters.token_reload_failures;
+            if (token_available) {
+                OPENSSL_cleanse(token.data(), token.size());
+                token_available = false;
+                logger.warning("Local API token unavailable");
+                logger.event_json(JsonCategory::hub, "api_token_unavailable");
+            }
         }
-        directory.reset();
     }
+
     void bind_socket() {
-        const auto path = std::filesystem::path(options.socket_path);
-        directory = Fd(::open(path.parent_path().c_str(), O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
-        struct stat parent{};
-        if (directory.value < 0 || ::fstat(directory.value, &parent) != 0 ||
-            parent.st_uid != ::geteuid() || (parent.st_mode & 0077) != 0) {
-            throw std::runtime_error("API socket requires a private owner-controlled directory");
-        }
-        leaf = path.filename().string();
-        struct stat existing{};
-        if (::fstatat(directory.value, leaf.c_str(), &existing, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT) {
-            throw std::runtime_error("API socket path already exists or is inaccessible");
-        }
-        listener = Fd(::socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
-        if (listener.value < 0) { throw std::runtime_error("Cannot create local API socket"); }
-        // Anchor creation/cleanup to the checked private directory, without chdir/umask.
-        const auto anchored = "/proc/self/fd/" + std::to_string(directory.value) + "/" + leaf;
-        sockaddr_un address{};
-        address.sun_family = AF_UNIX;
-        if (anchored.size() >= sizeof(address.sun_path)) { throw std::runtime_error("Invalid local API settings"); }
-        std::memcpy(address.sun_path, anchored.c_str(), anchored.size() + 1);
-        if (::bind(listener.value, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) {
-            throw std::runtime_error("Cannot bind local API socket");
-        }
-        if (::fstatat(directory.value, leaf.c_str(), &owned, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISSOCK(owned.st_mode)) {
-            throw std::runtime_error("Cannot inspect local API socket");
-        }
-        bound = true;
-        if (::fchmodat(directory.value, leaf.c_str(), 0600, 0) != 0 ||
-            ::listen(listener.value, static_cast<int>(options.max_connections)) != 0) {
-            throw std::runtime_error("Cannot listen on local API socket");
-        }
+        listener.open(options.socket_path, static_cast<int>(options.max_connections));
     }
+
     std::string dispatch(const Request& request, int peer_pid, std::string_view& operation) {
         const bool head = request.method == "HEAD";
-        if (!authenticate(request.authorization, token)) {
-            operation = "authentication";
-            return response(401, "{\"error\":\"unauthorized\"}\n", head);
-        }
         if (shutdown.stop_requested() && request.method != "GET" && request.method != "HEAD") {
             operation = "shutdown";
             return response(503, "{\"error\":\"shutting_down\"}\n");
@@ -581,7 +598,7 @@ struct Server::Impl {
                 ? response(200, "{\"status\":\"ready\"}\n")
                 : response(503, "{\"error\":\"not_ready\"}\n");
         }
-        if (request.target == "/api/v1/status") { operation = "status"; return response(200, status_json(status())); }
+        if (request.target == "/api/v1/status") { operation = "status"; return response(200, status_json(status(), counters)); }
         if (request.target == "/api/v1/users" && users) {
             operation = "users";
             auto json=users_json(users());
@@ -593,109 +610,188 @@ struct Server::Impl {
         }
         return response(404, "{\"error\":\"not_found\"}\n");
     }
-    bool service(Peer& peer, short events) {
-        // A bounded systemd operation may outlast the input deadline. Start a
-        // fresh bounded send deadline once the full reply has been prepared.
-        if (Clock::now() - (peer.output.empty()?peer.accepted:peer.output_ready) >= std::chrono::seconds(options.request_timeout) ||
-            (events & (POLLERR | POLLNVAL)) != 0) { return false; }
-        if (peer.output.empty() && (events & (POLLIN | POLLHUP)) != 0) {
-            std::array<char, 4096> buffer{};
-            struct Wipe { std::array<char,4096>& bytes; ~Wipe(){OPENSSL_cleanse(bytes.data(),bytes.size());} } wipe{buffer};
-            const auto count = ::recv(peer.fd.value, buffer.data(),
-                std::min(buffer.size(), max_request_bytes + 1 - peer.input.size()), 0);
-            if (count == 0) { return false; }
-            if (count < 0) { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
-            peer.input.append(buffer.data(), static_cast<std::size_t>(count));
-            OPENSSL_cleanse(buffer.data(), buffer.size());
-            auto parsed = parse_request(peer.input, bool(accounts) ||
-                (live_kick && peer.input.starts_with("POST /api/v1/stage4/kick HTTP/1.1\r\n")) ||
-                (hub_profile && (peer.input.starts_with("POST /api/v1/hub/name HTTP/1.1\r\n") ||
-                    peer.input.starts_with("POST /api/v1/stage4/hub/name HTTP/1.1\r\n") ||
-                    peer.input.starts_with("POST /api/v1/hub/profile HTTP/1.1\r\n") ||
-                    peer.input.starts_with("POST /api/v1/stage4/hub/profile HTTP/1.1\r\n") ||
-                    peer.input.starts_with("POST /api/v1/stage4/hub/language HTTP/1.1\r\n") ||
-                    peer.input.starts_with("POST /api/v1/hub/share-limits HTTP/1.1\r\n") ||
-                    peer.input.starts_with("POST /api/v1/stage4/hub/share-limits HTTP/1.1\r\n") ||
-                    peer.input.starts_with("POST /api/v1/hub/user-limits HTTP/1.1\r\n") ||
-                    peer.input.starts_with("POST /api/v1/stage4/hub/user-limits HTTP/1.1\r\n"))) ||
-                (hublist && (peer.input.starts_with("POST /api/v1/hublist HTTP/1.1\r\n") ||
-                    peer.input.starts_with("POST /api/v1/hublist/entry HTTP/1.1\r\n") ||
-                    peer.input.starts_with("POST /api/v1/hublist/limit HTTP/1.1\r\n") ||
-                    peer.input.starts_with("POST /api/v1/stage4/hublist HTTP/1.1\r\n") ||
-                    peer.input.starts_with("POST /api/v1/stage4/hublist/status HTTP/1.1\r\n") ||
-                    peer.input.starts_with("POST /api/v1/stage4/hublist/entry HTTP/1.1\r\n") ||
-                    peer.input.starts_with("POST /api/v1/stage4/hublist/limit HTTP/1.1\r\n"))));
-            struct Erase {
-                Request& request;
-                ~Erase() {
-                    OPENSSL_cleanse(request.authorization.data(), request.authorization.size());
-                    OPENSSL_cleanse(request.body.data(), request.body.size());
-                    OPENSSL_cleanse(request.admin_grant.data(), request.admin_grant.size());
-                    OPENSSL_cleanse(request.admin_csrf.data(), request.admin_csrf.size());
-                    OPENSSL_cleanse(request.admin_session.data(), request.admin_session.size());
-                }
-            } erase{parsed.request};
-            if (parsed.state == ParseState::complete) {
-                std::string_view operation = "unmatched";
-                peer.output = dispatch(parsed.request, peer.pid, operation);
-                if (logger.connection_json_enabled()) {
-                    logger.event_json(JsonCategory::api, "api_request", {
-                        {"operation", operation}, {"method", logged_method(parsed.request.method)},
-                        {"status", http_status(peer.output)},
-                    });
-                }
-                peer.output_ready = Clock::now();
-                OPENSSL_cleanse(peer.input.data(), peer.input.size()); peer.input.clear();
-            }
-            if (parsed.state == ParseState::invalid) {
-                peer.output = response(400, "{\"error\":\"bad_request\"}\n");
-                logger.event_json(JsonCategory::api, "api_request", {{"operation", "invalid"}, {"status", 400}});
-            }
-            if (parsed.state == ParseState::too_large) {
-                peer.output = response(431, "{\"error\":\"headers_too_large\"}\n");
-                logger.event_json(JsonCategory::api, "api_request", {{"operation", "too_large"}, {"status", 431}});
+    bool receive(Peer& peer) {
+        const auto count = ::recv(peer.fd.get(), peer.input.data() + peer.received, peer.input.size() - peer.received, 0);
+        if (count == 0) { return false; }
+        if (count < 0) { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
+        peer.received += static_cast<std::size_t>(count);
+        const std::string_view input(peer.input.data(), peer.received);
+        const auto state = peer.parser.parse(input, peer.request, {bool(accounts), form_paths});
+        std::string_view operation;
+        if (state == ParseState::invalid) {
+            operation = "invalid";
+            peer.output = response(400, "{\"error\":\"bad_request\"}\n");
+        } else if (state == ParseState::too_large) {
+            operation = "too_large";
+            peer.output = response(431, "{\"error\":\"headers_too_large\"}\n");
+        } else if (peer.parser.headers_complete() && (!peer.authorized || state == ParseState::complete)) {
+            check_token();
+            // Recheck at dispatch in case the token rotated while a form body arrived.
+            peer.authorized = token_available && authenticate(peer.request.authorization, {token.data(), token.size()});
+            if (!peer.authorized) {
+                ++counters.authentication_rejected;
+                operation = "authentication";
+                peer.output = response(401, "{\"error\":\"unauthorized\"}\n", peer.request.method == "HEAD");
+            } else if (state == ParseState::complete) {
+                operation = "unmatched";
+                peer.output = dispatch(peer.request, peer.pid, operation);
             }
         }
+        if (!peer.output.empty()) {
+            peer.output_ready = Clock::now();
+            if (logger.connection_json_enabled()) {
+                const auto code = http_status(peer.output);
+                if (state == ParseState::invalid || state == ParseState::too_large) {
+                    logger.event_json(JsonCategory::api, "api_request", {{"operation", operation}, {"status", code}});
+                } else {
+                    logger.event_json(JsonCategory::api, "api_request", {
+                        {"operation", operation}, {"method", logged_method(peer.request.method)}, {"status", code},
+                    });
+                }
+            }
+            peer.erase_input();
+        }
+        return true;
+    }
+
+    bool service(Peer& peer, short events) {
+        // A bounded handler can outlast the input deadline. A completed reply
+        // has its own absolute deadline, even when the client reads slowly.
+        const auto timeout = peer.authorized ? std::chrono::milliseconds(std::chrono::seconds(options.request_timeout)) : header_timeout;
+        const auto since = peer.output.empty() ? peer.accepted : peer.output_ready;
+        if (Clock::now() - since >= timeout) {
+            if (!peer.authorized && peer.output.empty()) { ++counters.pre_auth_timeouts; }
+            return false;
+        }
+        if ((events & (POLLERR | POLLNVAL)) != 0) { return false; }
+        if (peer.output.empty() && (events & (POLLIN | POLLHUP)) != 0 && !receive(peer)) { return false; }
         if (!peer.output.empty() && (events & (POLLOUT | POLLHUP)) != 0) {
-            const auto count = ::send(peer.fd.value, peer.output.data() + peer.sent, peer.output.size() - peer.sent, MSG_NOSIGNAL);
+            const auto count = ::send(peer.fd.get(), peer.output.data() + peer.sent, peer.output.size() - peer.sent, MSG_NOSIGNAL);
+            if (count == 0) { return false; }
             if (count < 0) { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
             peer.sent += static_cast<std::size_t>(count);
             if (peer.sent == peer.output.size()) { return false; }
         }
         return true;
     }
+
+    using Peers = std::vector<std::unique_ptr<Peer>>;
+
+    void accept_peers(Peers& peers, Clock::time_point& accept_at, std::chrono::milliseconds& backoff, std::stop_token stop) {
+        const auto max_pending = std::max(1U, options.max_connections / 2);
+        const auto pending_peer = [](const auto& peer) { return !peer->authorized; };
+        auto pending = static_cast<unsigned>(std::ranges::count_if(peers, pending_peer));
+        for (unsigned attempt = 0; attempt < 16 && !stop.stop_requested(); ++attempt) {
+            const auto now = Clock::now();
+            if (!admission.available(now)) {
+                accept_at = admission.ready_at(now);
+                ++counters.rate_pauses;
+                return;
+            }
+            FileDescriptor socket(::accept4(listener.fd(), nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC));
+            const auto error = errno;
+            if (!socket && (error == EAGAIN || error == EWOULDBLOCK)) { return; }
+            (void)admission.admit(now);
+            if (!socket) {
+                if (error == EINTR || error == ECONNABORTED) { continue; }
+                if (error == EMFILE || error == ENFILE || error == ENOBUFS || error == ENOMEM) {
+                    ++counters.resource_pauses;
+                    accept_at = now + backoff;
+                    backoff = std::min(backoff * 2, 1000ms);
+                    return;
+                }
+                throw std::runtime_error("Local API worker failed");
+            }
+            backoff = poll_interval;
+            ucred credentials{};
+            socklen_t size = sizeof(credentials);
+            if (::getsockopt(socket.get(), SOL_SOCKET, SO_PEERCRED, &credentials, &size) != 0 ||
+                size != sizeof(credentials) || credentials.uid != ::geteuid()) {
+                ++counters.uid_rejected;
+                continue;
+            }
+            if (pending >= max_pending || peers.size() >= options.max_connections) {
+                const auto oldest = std::ranges::find_if(peers, pending_peer);
+                if (oldest == peers.end()) {
+                    ++counters.capacity_rejected;
+                    continue;
+                }
+                peers.erase(oldest);
+                --pending;
+                ++counters.pre_auth_evicted;
+            }
+            peers.push_back(std::make_unique<Peer>(std::move(socket), credentials.pid));
+            // Give pending peers a read before their slots can be recycled.
+            if (++pending == max_pending) { return; }
+        }
+    }
+
     void run(std::stop_token stop) {
-        std::vector<Peer> peers;
+        Peers peers;
         peers.reserve(options.max_connections);
         std::vector<pollfd> watches;
         watches.reserve(options.max_connections + 1);
+        auto accept_at = Clock::time_point::min();
+        auto backoff = poll_interval;
+        if (failed.exchange(false)) {
+            ++counters.worker_restarts;
+            logger.info("Local API worker recovered");
+            logger.event_json(JsonCategory::hub, "api_recovered");
+        }
         while (!stop.stop_requested()) {
+            check_token();
             watches.clear();
-            watches.push_back({listener.value, POLLIN, 0});
-            for (const auto& peer : peers) { watches.push_back({peer.fd.value, static_cast<short>(peer.output.empty() ? POLLIN : POLLOUT), 0}); }
-            const int ready = ::poll(watches.data(), watches.size(), 100);
+            const auto now = Clock::now();
+            const bool accepting = now >= accept_at;
+            watches.push_back({accepting ? listener.fd() : -1, POLLIN, 0});
+            for (const auto& peer : peers) {
+                watches.push_back({peer->fd.get(), static_cast<short>(peer->output.empty() ? POLLIN : POLLOUT), 0});
+            }
+            const auto wait = accepting ? poll_interval : std::min(poll_interval, std::chrono::ceil<std::chrono::milliseconds>(accept_at - now));
+            const int ready = ::poll(watches.data(), watches.size(), static_cast<int>(wait.count()));
             if (ready < 0 && errno == EINTR) { continue; }
-            if (ready < 0 || (watches[0].revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
+            if (ready < 0 || (watches.front().revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
                 throw std::runtime_error("Local API worker failed");
             }
-            if (stop.stop_requested()) { break; }
+            if (stop.stop_requested()) { return; }
             for (std::size_t i = peers.size(); i-- > 0;) {
-                if (!service(peers[i], watches[i + 1].revents)) { peers.erase(peers.begin() + static_cast<std::ptrdiff_t>(i)); }
-            }
-            if ((watches[0].revents & POLLIN) == 0) { continue; }
-            for (unsigned int attempts = 0; attempts < 16 && !stop.stop_requested(); ++attempts) {
-                Fd socket(::accept4(listener.value, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC));
-                if (socket.value < 0) {
-                    if (errno == EAGAIN || errno == EWOULDBLOCK) { break; }
-                    if (errno == EINTR || errno == ECONNABORTED) { continue; }
-                    throw std::runtime_error("Local API worker failed");
+                if (!service(*peers[i], watches[i + 1].revents)) {
+                    peers.erase(peers.begin() + static_cast<std::ptrdiff_t>(i));
                 }
-                ucred credentials{};
-                socklen_t size = sizeof(credentials);
-                if (peers.size() >= options.max_connections ||
-                    ::getsockopt(socket.value, SOL_SOCKET, SO_PEERCRED, &credentials, &size) != 0 ||
-                    size != sizeof(credentials) || credentials.uid != ::geteuid()) { continue; }
-                peers.emplace_back(std::move(socket), credentials.pid);
+            }
+            if ((watches.front().revents & POLLIN) != 0) { accept_peers(peers, accept_at, backoff, stop); }
+        }
+    }
+
+    void supervise(std::stop_token stop) noexcept {
+        auto delay = poll_interval;
+        while (!stop.stop_requested()) {
+            const auto started_at = Clock::now();
+            try {
+                if (listener.fd() < 0) {
+                    if (shutdown.stop_requested()) { return; }
+                    bind_socket();
+                }
+                run(stop);
+                return;
+            } catch (...) {
+                listener.close();
+                if (stop.stop_requested() || shutdown.stop_requested()) { return; }
+                ++counters.worker_failures;
+                if (!failed.exchange(true)) {
+                    logger.warning("Local API worker failed");
+                    logger.event_json(JsonCategory::hub, "api_degraded");
+                }
+                if (failure) {
+                    try { failure(); } catch (...) {}
+                    return;
+                }
+                if (Clock::now() - started_at >= 10s) { delay = poll_interval; }
+                const auto retry_at = Clock::now() + delay;
+                while (!stop.stop_requested() && !shutdown.stop_requested() && Clock::now() < retry_at) {
+                    std::this_thread::sleep_until(std::min(retry_at, Clock::now() + poll_interval));
+                }
+                delay = std::min(delay * 2, 5000ms);
             }
         }
     }
@@ -716,18 +812,11 @@ void Server::start() {
     if (impl_->shutdown.stop_requested()) { return; }
     try {
         impl_->bind_socket();
-        if (impl_->shutdown.stop_requested()) { impl_->cleanup(); return; }
-        impl_->worker = std::jthread([this](std::stop_token stop) {
-            try { impl_->run(stop); }
-            catch (...) {
-                impl_->failed.store(true);
-                impl_->logger.event_json(JsonCategory::hub, "api_failed");
-                try { impl_->failure(); } catch (...) {}
-            }
-        });
+        if (impl_->shutdown.stop_requested()) { impl_->listener.close(); return; }
+        impl_->worker = std::jthread([this](std::stop_token stop) { impl_->supervise(stop); });
         impl_->logger.info("Local API listening");
         impl_->logger.event_json(JsonCategory::hub, "api_listening");
-    } catch (...) { impl_->cleanup(); throw; }
+    } catch (...) { impl_->listener.close(); throw; }
 }
 bool Server::failed() const noexcept { return impl_->failed.load(); }
 } // namespace dc24h::api

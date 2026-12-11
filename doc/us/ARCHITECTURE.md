@@ -200,7 +200,7 @@ The independent C++20 `dc24h_security` target implements validated limits and cl
 
 ## Local API — alpha-0.1.9
 
-`dc24h_api` owns strict bounded HTTP parsing, Bearer checks, a nonblocking Unix socket and one RAII worker. It depends on Logging/Security, not Core, Network or Database. Main supplies a thread-safe snapshot callback and an infrastructure-failure stop callback. API starts before Core run and is stopped/joined before its callback targets are destroyed, including on Network startup failure. JSON only reports typed counters/flags; the API does not run SQL or perform administrative mutations. The shared private-file reader moved into Security and preserves Database error contracts. See [API.md](API.md).
+`dc24h_api` owns incremental HTTP parsing, Bearer checks, a private Unix listener and its worker. Main supplies a thread-safe snapshot callback and joins the worker before disposing of its dependencies. The hub API supervisor retries worker failures independently of the Core and Network lifecycles. The standalone maintenance service can terminate on worker failure. See [API.md](API.md).
 
 ## WebAdmin — alpha-0.1.10
 

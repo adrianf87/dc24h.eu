@@ -4,6 +4,7 @@ import os
 import platform
 import re
 from pathlib import Path
+import secrets
 import signal
 import socket
 import ssl
@@ -119,7 +120,7 @@ class ApiProcessTests(unittest.TestCase):
         snapshot = fetch_status(fx.endpoint, fx.token)['server']
         self.assertEqual(snapshot['hub_name'], updated)
         self.assertEqual(snapshot['name'], 'dc24h.eu')
-        self.assertEqual(snapshot['version'], '0.9.20-rc.2+build.55')
+        self.assertEqual(snapshot['version'], '0.9.20-rc.2+build.56')
         self.assertEqual(name_file.read_text(), updated + '\n')
         hub.stop()
 
@@ -540,7 +541,7 @@ class ApiProcessTests(unittest.TestCase):
         self.assertLess(abs(snapshot['observation']['observed_unix_ms'] - int(time.time() * 1000)), 10_000)
         self.assertEqual(snapshot['server']['name'], 'dc24h.eu')
         self.assertEqual(snapshot['server']['product_id'], 'dc24h')
-        self.assertEqual(snapshot['server']['version'], '0.9.20-rc.2+build.55')
+        self.assertEqual(snapshot['server']['version'], '0.9.20-rc.2+build.56')
         self.assertTrue(snapshot['server']['core_running'])
         board = snapshot['dashboard']
         self.assertEqual(board['schema'], 1)
@@ -681,24 +682,18 @@ class ApiProcessTests(unittest.TestCase):
 
     def test_multiple_clients_absolute_timeout_and_slot_recovery(self):
         fx = Fixture(self, 'max_connections=2\nrequest_timeout=1\n'); fx.start()
-        first, second = fx.connect(), fx.connect()
-        first.sendall(b'GET '); second.sendall(b'GET ')
-        excess = fx.connect()
-        try:
-            self.assertEqual(excess.recv(1), b'')
-        except ConnectionResetError:
-            pass
-        start = time.monotonic()
-        while time.monotonic() - start < 1.4:
-            try:
-                first.sendall(b'x')
-            except (BrokenPipeError, ConnectionResetError):
-                break
-            time.sleep(0.15)
-        self.assertLess(time.monotonic() - start, 1.6)
-        self.assertEqual(first.recv(1), b'')
-        self.assertEqual(second.recv(1), b'')
-        fx.decode(fx.request())
+        first = fx.connect()
+        first.sendall(b'GET ')
+        status = fetch_status(fx.endpoint, fx.token)
+        self.assertEqual(status['api_security']['pre_auth_evicted'], 1)
+        self.assertEqual(drain_until_eof(first), b'')
+        idle = fx.connect()
+        idle.sendall(b'GET ')
+        time.sleep(0.15)
+        idle.sendall(b'/')
+        self.assertEqual(drain_until_eof(idle), b'')
+        status = fetch_status(fx.endpoint, fx.token)
+        self.assertEqual(status['api_security']['pre_auth_timeouts'], 1)
         fx.hub.stop()
         self.assertFalse(fx.endpoint.exists())
         # Many completed connections remain independent of ADC transport.
@@ -714,6 +709,84 @@ class ApiProcessTests(unittest.TestCase):
             self.assertEqual(held.recv(1), b'')
         except ConnectionResetError:
             pass
+
+    def test_api_admission_refills_and_releases_descriptors(self):
+        fx = Fixture(self)
+        hub = fx.start()
+        descriptors = Path(f'/proc/{hub.process.pid}/fd')
+        baseline = len(list(descriptors.iterdir()))
+        # Use complete ordinary requests, with at most one client at a time.
+        started = time.monotonic()
+        for _ in range(192):
+            fx.decode(fx.request(target='/api/v1/health'))
+        self.assertGreaterEqual(time.monotonic() - started, 0.9)
+        status = fetch_status(fx.endpoint, fx.token)
+        self.assertGreater(status['api_security']['accept_rate_pauses'], 0)
+        self.assertLessEqual(len(list(descriptors.iterdir())), baseline + 1)
+        hub.stop()
+
+    def test_token_rotation_revokes_old_and_unverifiable_files(self):
+        fx = Fixture(self, 'request_timeout=5\n[hub]\nname_file=hub-name.txt\n')
+        name_file = fx.folder / 'hub-name.txt'
+        name_file.write_text('Original\n', encoding='ascii')
+        fx.start()
+        token_file = fx.folder / 'admin.token'
+        next_token = secrets.token_hex(32)
+
+        def publish(token, mode=0o600):
+            staged = fx.folder / 'rotation.tmp'
+            staged.write_text(token + '\n', encoding='ascii')
+            staged.chmod(mode)
+            os.replace(staged, token_file)
+
+        def request(token):
+            return fx.request(raw=(f'GET /api/v1/health HTTP/1.1\r\nHost: local\r\n'
+                                   f'Authorization: Bearer {token}\r\n\r\n').encode())
+
+        def wait_for(token, expected):
+            marker = f'HTTP/1.1 {expected} '.encode()
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                reply = request(token)
+                if reply.startswith(marker):
+                    return
+                time.sleep(0.05)
+            self.fail(f'No HTTP {expected} after token file replacement')
+
+        with fx.connect() as pending:
+            body = b'name=Changed'
+            pending.sendall((f'POST /api/v1/hub/name HTTP/1.1\r\nHost: local\r\n'
+                             f'Authorization: Bearer {fx.token}\r\n'
+                             f'Content-Type: application/x-www-form-urlencoded\r\n'
+                             f'Content-Length: {len(body)}\r\n\r\n').encode())
+            # A normal probe leaves the worker time to authenticate the pending headers.
+            fx.decode(request(fx.token))
+            publish(next_token)
+            wait_for(next_token, 200)
+            pending.sendall(body)
+            fx.decode(drain_until_eof(pending), 401)
+        self.assertEqual(name_file.read_text(encoding='ascii'), 'Original\n')
+        fx.decode(request(fx.token), 401)
+        publish(next_token, 0o644)
+        wait_for(next_token, 401)
+        publish(next_token)
+        wait_for(next_token, 200)
+        metrics = fetch_status(fx.endpoint, next_token)['api_security']
+        self.assertEqual(metrics['token_reloads'], 2)
+        self.assertGreaterEqual(metrics['token_reload_failures'], 1)
+        fx.hub.stop()
+
+    def test_restart_recovers_only_a_previous_owned_socket(self):
+        fx = Fixture(self)
+        first = fx.start()
+        first.process.kill()
+        self.assertEqual(first.process.wait(timeout=4), -signal.SIGKILL)
+        self.assertTrue(fx.endpoint.is_socket())
+        fx.start()
+        self.assertEqual(stat.S_IMODE(fx.endpoint.stat().st_mode), 0o600)
+        fx.decode(fx.request())
+        fx.hub.stop()
+        self.assertFalse(fx.endpoint.exists())
 
     def test_private_files_startup_checks_and_collision_protection(self):
         fx = Fixture(self)

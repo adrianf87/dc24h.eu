@@ -244,14 +244,16 @@ max_tracked_attempt_ips = 4096
 max_tracked_attempt_accounts = 4096
 
 [api]
-# Local read-only HTTP API. No TCP listener; disabled by default.
+# Local HTTP/JSON API over a private Unix socket, disabled by default.
 enabled = off
 max_connections = 16
+# Deadline for authenticated requests. Headers awaiting authentication get 500 ms.
 request_timeout = 2
 # Requires an existing private directory (0700), owned by the process UID.
 # socket = /run/dc24h/admin.sock
 # token_file = /etc/dc24h/admin.token
-# Token: openssl rand -hex 32; private file with mode 0600 or 0400.
+# Generate with openssl rand -hex 32. Use mode 0600 or 0400.
+# Rotate by atomically replacing the token file at the same path.
 
 [roles]
 # Optional VIP delegation; no administrative or ban/block grants accepted.

@@ -115,9 +115,11 @@ struct TlsReload {
     std::function<bool()> apply;
 };
 
-// Owns one local HTTP worker. Call start() once; destructor stops, joins and
-// removes only this instance's socket inode. Dependencies/callback targets must
-// outlive the Server, and callback work must be bounded and thread safe.
+// Call start() once. The destructor joins the worker and retires its socket.
+// An empty failure callback enables automatic worker recovery. A standalone
+// service may supply a callback to receive terminal worker failures instead.
+// Callbacks and their dependencies must outlive the worker, and callback work
+// must be bounded and thread safe.
 class Server final {
 public:
     Server(logging::Logger& logger, Options options, StatusProvider status, FailureHandler failure,

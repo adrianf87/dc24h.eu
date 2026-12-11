@@ -6,6 +6,7 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -18,6 +19,21 @@
 #include <source_location>
 #include <stdexcept>
 #include <thread>
+
+namespace {
+thread_local const void* credential_observed{};
+thread_local bool credential_erased{};
+}
+
+extern "C" void __real_OPENSSL_cleanse(void*, std::size_t);
+extern "C" void __wrap_OPENSSL_cleanse(void* bytes, std::size_t size) {
+    __real_OPENSSL_cleanse(bytes, size);
+    if (bytes == credential_observed && size == 71) {
+        const auto* start = static_cast<const char*>(bytes);
+        credential_erased = std::all_of(start, start + size, [](char byte) { return byte == 0; });
+        credential_observed = nullptr;
+    }
+}
 
 namespace {
 using namespace dc24h::api;
@@ -53,7 +69,21 @@ void parser() {
     require(parse_request("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 01\r\n\r\nx",true).state==ParseState::invalid);
     require(good.state == ParseState::complete && good.request.target == "/api/v1/status");
     require(good.request.method == "GET" && authenticate(good.request.authorization, token));
+    {
+        auto credentials = parse_request(request);
+        credential_observed = credentials.request.authorization.data();
+        credentials.request.erase_credentials();
+        require(credential_erased && credentials.request.authorization.empty());
+    }
     require(parse_request(request + "x").state == ParseState::invalid);
+    for (const std::string_view authority : {"localhost", "localhost:8080", "127.0.0.1:65535", "[::1]",
+             "[2001:db8::1]:443", "[::ffff:192.0.2.1]", "[v1.name:part]", "encoded%2Dname"}) {
+        require(parse_request("GET / HTTP/1.1\r\nHost: " + std::string(authority) + "\r\n\r\n").state == ParseState::complete);
+    }
+    for (const std::string_view authority : {"local:", "local:+1", "local:65536", "local:one", ":80", "local:80:81",
+             "::1", "[::1", "[bad]:80", "[::1]extra", "[::1]:", "[::1]:65536", "x%2", "x%z0", "x?y", "x@y"}) {
+        require(parse_request("GET / HTTP/1.1\r\nHost: " + std::string(authority) + "\r\n\r\n").state == ParseState::invalid);
+    }
     for (const std::string value : {
         "GET / HTTP/1.0\r\nHost: x\r\n\r\n", "GET / HTTP/1.1\r\n\r\n",
         "GET / HTTP/1.1\r\nHost: \r\n\r\n", "GET / HTTP/1.1\r\nHost: x,y\r\n\r\n",
@@ -70,6 +100,26 @@ void parser() {
     const auto boundary = prefix + std::string(max_request_bytes - prefix.size() - 4, 'a') + "\r\n\r\n";
     require(parse_request(boundary).state == ParseState::complete);
     require(parse_request(boundary + "x").state == ParseState::too_large);
+    {
+        RequestParser fragmented;
+        Request parsed;
+        for (std::size_t bytes = 1; bytes < boundary.size(); ++bytes) {
+            require(fragmented.parse(std::string_view(boundary).substr(0, bytes), parsed) == ParseState::incomplete);
+        }
+        require(fragmented.parse(boundary, parsed) == ParseState::complete && parsed.method == "GET");
+        require(fragmented.parse(boundary + "x", parsed) == ParseState::too_large);
+    }
+    {
+        RequestParser fragmented;
+        Request parsed;
+        for (std::size_t bytes = 1; bytes < form_request.size(); ++bytes) {
+            require(fragmented.parse(std::string_view(form_request).substr(0, bytes), parsed, {true}) == ParseState::incomplete);
+            require(fragmented.headers_complete() == (bytes >= form_header.size()));
+        }
+        require(fragmented.parse(form_request, parsed, {true}) == ParseState::complete && parsed.body == "a=b%20c");
+        parsed.erase_credentials();
+        require(parsed.body.empty());
+    }
     std::string headers = "GET / HTTP/1.1\r\nHost: x\r\n";
     for (unsigned int i = 0; i < 31; ++i) { headers += "X-" + std::to_string(i) + ": x\r\n"; }
     require(parse_request(headers + "\r\n").state == ParseState::complete);
@@ -252,8 +302,7 @@ void lifecycle() {
     }
     require(std::filesystem::is_regular_file(options.socket_path));
     std::filesystem::remove(options.socket_path);
-    // Provider failures are contained by the worker, logged without exception data,
-    // and trigger the owner's stop callback rather than std::terminate.
+    // The standalone maintenance service can opt out of automatic recovery.
     std::atomic<bool> stopped{false};
     {
         Server server(logger, options, []() -> Snapshot { throw std::runtime_error("PRIVATE_CALLBACK"); },

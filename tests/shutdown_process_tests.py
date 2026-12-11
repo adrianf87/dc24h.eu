@@ -185,6 +185,62 @@ class ShutdownTests(unittest.TestCase):
         self.assertFalse(endpoint.exists())
         self.assertNotIn(b'Core running', log + tail)
 
+    def test_api_accept_resource_errors_back_off(self):
+        endpoint, token = enable_api(self.ini, self.folder)
+        child = self.start('api_resources')
+        self.listener(child, b'Network')
+        start = time.monotonic()
+        counters = fetch_status(endpoint, token)['api_security']
+        self.assertGreaterEqual(time.monotonic() - start, 1.4)
+        self.assertEqual(counters['accept_resource_pauses'], 4)
+        self.assertEqual(counters['worker_failures'], 0)
+        child.send_signal(signal.SIGTERM)
+        self.assertEqual(child.wait(timeout=4), 0)
+
+    def test_adc_and_adcs_continue_after_repeated_api_worker_failures(self):
+        cert = self.tls()
+        endpoint, token = enable_api(self.ini, self.folder)
+        child = self.start('api_worker')
+        both_listeners = re.compile(rb'(?s)(?=.*Network listening on 127\.0\.0\.1:\d+\n)(?=.*ADCS listening on 127\.0\.0\.1:\d+\n)')
+        listeners = wait_marker(self, child.stderr, both_listeners)
+        addresses = {
+            protocol: ('127.0.0.1', int(port)) for protocol, port in
+            re.findall(rb'(Network|ADCS) listening on 127\.0\.0\.1:(\d+)\n', listeners)
+        }
+        for protocol in (b'Network', b'ADCS'):
+            with socket.socket(socket.AF_UNIX) as api:
+                api.settimeout(3)
+                api.connect(str(endpoint))
+                try:
+                    self.assertEqual(api.recv(1), b'')
+                except ConnectionResetError:
+                    pass
+            with socket.create_connection(addresses[protocol], timeout=3) as raw:
+                if protocol == b'ADCS':
+                    with secure_client_context(cert).wrap_socket(raw, server_hostname='localhost') as tls:
+                        Peer(self, tls).handshake()
+                else:
+                    Peer(self, raw).handshake()
+            wait_marker(self, child.stderr, b'Local API worker recovered')
+        status = fetch_status(endpoint, token)
+        self.assertTrue(status['server']['core_running'])
+        self.assertEqual(status['api_security']['worker_failures'], 2)
+        self.assertEqual(status['api_security']['worker_restarts'], 2)
+        child.send_signal(signal.SIGTERM)
+        self.assertEqual(child.wait(timeout=4), 0)
+
+    def test_api_cleanup_preserves_a_replacement_during_rename(self):
+        endpoint, _ = enable_api(self.ini, self.folder)
+        child = self.start('api_replacement')
+        self.listener(child, b'Network')
+        child.send_signal(signal.SIGTERM)
+        wait_marker(self, child.stdout, b'api_replacement\n')
+        endpoint.rename(self.folder / 'original.sock')
+        endpoint.write_text('replacement', encoding='ascii')
+        _, stderr = child.communicate(input=b'x', timeout=4)
+        self.assertEqual(child.returncode, 0, stderr)
+        self.assertEqual(endpoint.read_text(encoding='ascii'), 'replacement')
+
     def test_sigterm_while_loading_tls_keeps_core_unready(self):
         self.tls()
         endpoint, token = enable_api(self.ini, self.folder)

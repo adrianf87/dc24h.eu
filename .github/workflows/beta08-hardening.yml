@@ -106,13 +106,13 @@ jobs:
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake clang python3 libutf8proc-dev libgcrypt20-dev \
             libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev
-      - name: Build coverage-instrumented standalone ADC parser fuzzer
+      - name: Build coverage-instrumented standalone parsers
         run: |
           cmake -S . -B "$RUNNER_TEMP/beta08-fuzz" -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_CXX_COMPILER=clang++ -DBUILD_TESTING=OFF \
             -DDC24H_ENABLE_LIBFUZZER=ON
           cmake --build "$RUNNER_TEMP/beta08-fuzz" \
-            --target adc_parser_fuzzer adc_fragment_fuzzer --parallel "$(nproc)"
+            --target adc_parser_fuzzer adc_fragment_fuzzer api_http_fuzzer --parallel "$(nproc)"
       - name: Execute two distinct seed-pinned fuzz targets with bounded memory and time
         run: |
           mkdir -p "$RUNNER_TEMP/beta08-evidence"
@@ -140,6 +140,13 @@ jobs:
             --parser-report "$RUNNER_TEMP/beta08-evidence/fuzz-smoke.json" \
             --fragments-report "$RUNNER_TEMP/beta08-evidence/fuzz-fragments-smoke.json" \
             --output "$RUNNER_TEMP/beta08-evidence/beta09-fuzz-envelope.json"
+      - name: Check HTTP parser fragmentation with ASan and UBSan
+        run: |
+          python3 scripts/beta08_fuzz_smoke.py \
+            --root "$GITHUB_WORKSPACE" --sha "$SOURCE_SHA" --os-image '${{ matrix.os }}' \
+            --binary "$RUNNER_TEMP/beta08-fuzz/api_http_fuzzer" \
+            --corpus "$RUNNER_TEMP/beta08-fuzz/api-http-corpus" --profile api_http \
+            --output "$RUNNER_TEMP/api-http-fuzz-smoke.json"
       - name: Upload only bounded fuzz statistics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

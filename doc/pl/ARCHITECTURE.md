@@ -264,7 +264,7 @@ Niezależny target C++20 `dc24h_security` implementuje walidację i limity IP/ra
 
 ## Lokalne API — alpha-0.1.9
 
-`dc24h_api` posiada ograniczony parser HTTP, weryfikację Bearer, nieblokujące gniazdo Unix i jeden wątek RAII. Zależy od Logging/Security, nie Core, Network i Database. Main przekazuje bezpieczny współbieżnie callback stanu i callback stopu po krytycznym błędzie infrastruktury. API startuje przed pętlą Core i jest zatrzymywane/dołączane przed zniszczeniem celów callbacków, także po błędzie startu Network. JSON zawiera tylko typowane liczniki/flagi; API nie wykonuje SQL ani zmian administracyjnych. Wspólny czytnik prywatnych plików przeniesiono do Security, zachowując błędy Database. Zobacz [API.md](API.md).
+`dc24h_api` obsługuje przyrostowy parser HTTP, weryfikację Bearer, prywatne gniazdo Unix oraz wątek API. Main przekazuje bezpieczną współbieżnie funkcję pobierania stanu i dołącza wątek przed zniszczeniem jego zależności. Nadzorca ponawia start wątku API niezależnie od cyklu pracy Core i Network. Samodzielna usługa utrzymaniowa może zakończyć pracę po błędzie wątku. Zobacz [API.md](API.md).
 
 ## WebAdmin — alpha-0.1.10
 

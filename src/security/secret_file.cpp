@@ -1,5 +1,4 @@
 #include "dc24h/security/secret_file.hpp"
-#include "dc24h/storage/file.hpp"
 
 #include <openssl/crypto.h>
 #include <fcntl.h>
@@ -17,7 +16,19 @@ namespace dc24h::security {
 namespace {
 [[noreturn]] void fail() { throw std::runtime_error("Cannot read private credential file"); }
 
-storage::FileDescriptor open_parent(const std::filesystem::path& path, uid_t owner) {
+bool same_file(const struct stat& before, const struct stat& after) noexcept {
+    return storage::identity(before) == storage::identity(after) &&
+        before.st_mode == after.st_mode && before.st_uid == after.st_uid &&
+        before.st_gid == after.st_gid && before.st_nlink == after.st_nlink &&
+        before.st_size == after.st_size &&
+        before.st_mtim.tv_sec == after.st_mtim.tv_sec && before.st_mtim.tv_nsec == after.st_mtim.tv_nsec &&
+        before.st_ctim.tv_sec == after.st_ctim.tv_sec && before.st_ctim.tv_nsec == after.st_ctim.tv_nsec;
+}
+} // namespace
+
+storage::FileDescriptor open_trusted_directory(const std::filesystem::path& path) {
+    if (!path.is_absolute()) { fail(); }
+    const auto owner = ::geteuid();
     const auto trusted = [owner](const storage::FileDescriptor& fd) {
         struct stat state{};
         // A trusted sticky directory such as /tmp protects its trusted child.
@@ -37,16 +48,6 @@ storage::FileDescriptor open_parent(const std::filesystem::path& path, uid_t own
     return directory;
 }
 
-bool same_file(const struct stat& before, const struct stat& after) noexcept {
-    return storage::identity(before) == storage::identity(after) &&
-        before.st_mode == after.st_mode && before.st_uid == after.st_uid &&
-        before.st_gid == after.st_gid && before.st_nlink == after.st_nlink &&
-        before.st_size == after.st_size &&
-        before.st_mtim.tv_sec == after.st_mtim.tv_sec && before.st_mtim.tv_nsec == after.st_mtim.tv_nsec &&
-        before.st_ctim.tv_sec == after.st_ctim.tv_sec && before.st_ctim.tv_nsec == after.st_ctim.tv_nsec;
-}
-} // namespace
-
 std::string read_private_secret(const std::string& path) {
     if (path.empty() || path.find('\0') != std::string::npos) { fail(); }
     std::error_code error;
@@ -55,7 +56,7 @@ std::string read_private_secret(const std::string& path) {
     if (error || leaf.empty()) { fail(); }
     const auto parent = absolute.parent_path();
     const auto owner = ::geteuid();
-    const auto directory = open_parent(parent, owner);
+    const auto directory = open_trusted_directory(parent);
     const storage::FileDescriptor fd(::openat(directory.get(), leaf.c_str(),
         O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY));
     struct stat state{};
@@ -75,7 +76,7 @@ std::string read_private_secret(const std::string& path) {
         if (size > 4096) { fail(); }
     }
     struct stat after{}, named{}, original_parent{}, current_parent{};
-    const auto current_directory = open_parent(parent, owner);
+    const auto current_directory = open_trusted_directory(parent);
     if (size != static_cast<std::size_t>(state.st_size) ||
         ::fstat(fd.get(), &after) != 0 || !same_file(state, after) ||
         ::fstat(directory.get(), &original_parent) != 0 || ::fstat(current_directory.get(), &current_parent) != 0 ||

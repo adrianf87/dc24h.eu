@@ -3,6 +3,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <array>
 #include <cerrno>
 #include <cstdarg>
 #include <cstdlib>
@@ -32,17 +33,35 @@ extern "C" int __wrap_SSL_CTX_use_certificate(SSL_CTX* ctx, X509* certificate) {
     return __real_SSL_CTX_use_certificate(ctx, certificate);
 }
 
-extern "C" int __real_listen(int, int);
-extern "C" int __wrap_listen(int fd, int backlog) {
-    const int result = __real_listen(fd, backlog);
-    if (result == 0 && enabled("api")) {
-        sockaddr_storage address{};
-        socklen_t size = sizeof(address);
-        if (::getsockname(fd, reinterpret_cast<sockaddr*>(&address), &size) == 0 && address.ss_family == AF_UNIX) {
-            pause_at("api\n");
+extern "C" int __real_linkat(int, const char*, int, const char*, int);
+extern "C" int __wrap_linkat(int from_dir, const char* from, int to_dir, const char* to, int flags) {
+    const auto result = __real_linkat(from_dir, from, to_dir, to, flags);
+    if (result == 0 && enabled("api") && std::string_view(to) == "admin.sock") { pause_at("api\n"); }
+    return result;
+}
+
+extern "C" int __real_accept4(int, sockaddr*, socklen_t*, int);
+extern "C" int __wrap_accept4(int fd, sockaddr* address, socklen_t* length, int flags) {
+    const bool resources = enabled("api_resources");
+    const bool worker = enabled("api_worker");
+    if (resources || worker) {
+        int domain{};
+        socklen_t size = sizeof(domain);
+        if (::getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &domain, &size) == 0 && domain == AF_UNIX) {
+            static unsigned calls{};
+            constexpr std::array resource_errors{EMFILE, ENFILE, ENOBUFS, ENOMEM};
+            if (resources && calls < resource_errors.size()) {
+                errno = resource_errors[calls++];
+                return -1;
+            }
+            if (worker && calls < 2) {
+                ++calls;
+                errno = EBADF;
+                return -1;
+            }
         }
     }
-    return result;
+    return __real_accept4(fd, address, length, flags);
 }
 
 extern "C" int __real_SSL_shutdown(SSL*);
@@ -67,10 +86,13 @@ extern "C" ssize_t __wrap_send(int fd, const void* data, size_t size, int flags)
     return __real_send(fd, data, size, flags);
 }
 
-extern "C" int __real_unlinkat(int, const char*, int);
-extern "C" int __wrap_unlinkat(int fd, const char* path, int flags) {
-    if (enabled("restart") && std::string_view(path) == "admin.sock") { pause_at("restart\n"); }
-    return __real_unlinkat(fd, path, flags);
+extern "C" int __real_renameat2(int, const char*, int, const char*, unsigned int);
+extern "C" int __wrap_renameat2(int from_dir, const char* from, int to_dir, const char* to, unsigned int flags) {
+    if (std::string_view(from) == "admin.sock") {
+        if (enabled("restart")) { pause_at("restart\n"); }
+        if (enabled("api_replacement")) { pause_at("api_replacement\n"); }
+    }
+    return __real_renameat2(from_dir, from, to_dir, to, flags);
 }
 
 extern "C" int __real_close(int);

@@ -1,4 +1,4 @@
-# Lokalne API administracyjne — alpha-0.1.9
+# Lokalne API administracyjne
 
 Odpowiedź prywatnego API statusu wymaga `api_version: "v1"`, `server.product_id: "dc24h"` i `server.name: "dc24h.eu"`. Pole `server.version` zawiera wersję programu. Nowy WebAdmin odrzuca odpowiedzi Twilight i High Starter. Aktualizuj i wycofuj hub razem z WebAdminem. Zobacz [migrację i wycofanie](REBRAND_MIGRATION.md).
 
@@ -139,11 +139,11 @@ Odpowiedź prywatnego API statusu wymaga `api_version: "v1"`, `server.product_id
 
 **Etap dostarczony w alpha-0.2.9:** [STA/QUI](ADC_STATUS.md) dodaje walidację semantyki statusów/rozłączeń, kontrolowany routing B/D/E/F, dokładniejsze błędy i ograniczone końcowe ISTA/własne IQUI. Opisy historyczne poniżej zachowują zachowanie pierwotnych wersji.
 
-Zaimplementowano opcjonalne API HTTP/1.1/JSON tylko do odczytu, dostępne przez lokalne gniazdo Unix w Linux. Jest niezależne od ADC/ADCS i nie otwiera portu TCP. To podstawa API, nie kompletny backend WebAdmin. Brak zarządzania użytkownikami, ról, operacji zmieniających stan, edycji konfiguracji, zapytań SQL, zdalnego HTTP/TLS i produkcyjnego logowania WWW.
+Opcjonalne API HTTP/1.1 udostępnia JSON przez lokalne gniazdo Unix w Linuksie. Obsługuje stan huba, sondy żywotności i gotowości oraz trasy administracyjne opisane niżej.
 
 ## Dostęp i konfiguracja
 
-Każde żądanie wymaga połączenia z efektywnego UID procesu (`SO_PEERCRED`) oraz `Authorization: Bearer TOKEN`. Token to dokładnie 64 znaki szesnastkowe (32 losowe bajty), odczytane raz przy starcie z prywatnego pliku. Jest to sekret usługi, nie hasło użytkownika huba ani rola. Porównanie tokenów tej samej długości używa `CRYPTO_memcmp`. Zmiana pliku wymaga restartu; brak przeładowania/unieważniania tokenów. Nie umieszczaj tokena w kodzie, wartościach INI, URL i logach. Serwer nie przyjmuje tokena przez CLI ani środowisko.
+Każde żądanie wymaga zgodności efektywnego UID z UID usługi, sprawdzanej przez `SO_PEERCRED`, oraz nagłówka `Authorization: Bearer TOKEN`. Token to prywatny sekret usługi złożony z 64 znaków szesnastkowych. Porównanie używa `CRYPTO_memcmp`. Przechowuj plik tokena poza serwowanymi katalogami i wskaż go w konfiguracji API.
 
 | Klucz INI `[api]` | Wartość domyślna / zasada |
 | --- | --- |
@@ -151,17 +151,17 @@ Każde żądanie wymaga połączenia z efektywnego UID procesu (`SO_PEERCRED`) o
 | `socket` | brak; ścieżka do 107 bajtów, ostatni element do 64 bajtów |
 | `token_file` | brak; ścieżka względem katalogu INI |
 | `max_connections` | 16; zakres 1..128 klientów API, niezależnie od ADC |
-| `request_timeout` | 2; zakres 1..30 sekund, bezwzględny termin od przyjęcia do zakończenia |
+| `request_timeout` | 2 sekundy, zakres 1–30. Bezwzględny termin odbioru od chwili przyjęcia połączenia oraz osobny termin wysłania odpowiedzi. |
 
-Ścieżka gniazda po rozwiązaniu względem INI musi być absolutna. Bezpośredni katalog nadrzędny musi istnieć, należeć do efektywnego UID i nie mieć praw grupy/innych (zwykle 0700). Jego ostatni element nie może być symlinkiem. Katalogi nadrzędne muszą pozostać zaufane. Tworzenie jest zakotwiczone przez `/proc/self/fd` w sprawdzonym katalogu, bez zmiany umask/katalogu roboczego procesu. Gniazdo otrzymuje 0600 przed nasłuchem. Brak dostępu grupowego i bramy między UID, w tym dostępu workerów Apache działających jako inny użytkownik. Nie osłabiaj uprawnień dla Apache; osobno zaprojektowana uwierzytelniona brama jest przyszłym etapem.
+Ścieżki względne są rozwiązywane względem pliku INI. Katalog gniazda musi istnieć, należeć do UID usługi i mieć prywatne uprawnienia, zwykle 0700. API otwiera każdy element ścieżki przez zaufany katalog i odrzuca dowiązania symboliczne. Utrzymuje obok gniazda prywatny katalog stanu `.<nazwa-gniazda>.dc24h` i publikuje nasłuchujące gniazdo z uprawnieniami 0600. Obie nazwy wymagają lokalnego systemu plików z obsługą dowiązań twardych i atomowego przenoszenia bez nadpisywania.
 
-Plik tokena korzysta ze wspólnego `security::read_private_secret`: właściciel to efektywny UID, zwykły plik, bez praw grupy/innych, jedno dowiązanie twarde, brak końcowego symlinku, 1..4096 bajtów przed walidacją tokena. Usuwane jest jedno końcowe LF/CRLF. Katalogi/FIFO, NUL/znaki sterujące, puste/zbyt duże pliki i błędny token zatrzymują start. Tymczasowy bufor i token aplikacji są zerowane przy zwalnianiu; nie deklarujemy całkowitego usuwania kopii żądań, sterowników i systemu. Hasło MariaDB zachowuje dotychczasowe zasady przez ten sam czytnik.
+Czytnik tokena wymaga zwykłego pliku z jednym dowiązaniem twardym, dostępnego wyłącznie dla UID usługi. Otwiera plik przez zaufane katalogi, ponownie sprawdza jego tożsamość i ścieżkę po odczycie oraz usuwa końcowe LF lub CRLF. Nieprawidłowy plik uniemożliwia start API. Bufory żądań mają stałą pojemność. Wątek zeruje zapisany token i bufory zawierające poświadczenia przy ich zwalnianiu.
 
 Tryb wyłączony nie otwiera zasobów API ani nie czyta tokena. `--check-config` sprawdza ustawienia/kolizje ścieżek, ale nie czyta tokena, nie bada praw katalogu wykonawczego i nie tworzy gniazd. Sprawdzenie/migracja bazy również nie uruchamiają API. Błąd startu API daje kod 1 przed otwarciem portów ADC; błędna składnia/kolizje dają 2. Log nie może wskazywać tokena ani gniazda, także przez istniejące aliasy. Gniazdo nie może wskazywać konfiguracji, plików TLS, hasła/gniazda bazy, tokena i logu.
 
 ## Przykład lokalny
 
-Wykonaj jako to samo dedykowane konto, które uruchamia dc24h, w zaufanym zapisywalnym katalogu. Polecenia tworzą/zastępują sekret; używaj ich przy pierwszym przygotowaniu lub świadomej rotacji.
+Przy pierwszej konfiguracji wykonaj te polecenia jako użytkownik uruchamiający dc24h.
 
 ```sh
 install -d -m 0700 .runtime
@@ -188,7 +188,20 @@ Uruchom `./build/dc24h --config config/dc24h.ini`. Przekaż nagłówek curl prze
     --header @- http://localhost/api/v1/status
 ```
 
-To HTTP przez gniazdo Unix; `localhost` jest wartością Host, nie połączeniem TCP. Token nie trafia do usługi zewnętrznej. Curl służy do ręcznej obsługi i nie jest zależnością kompilacji.
+## Rotacja tokena Bearer
+
+Utwórz prywatny plik tymczasowy w katalogu tokena i atomowo zastąp skonfigurowany plik.
+
+```sh
+(
+  umask 077
+  next=$(mktemp .runtime/.admin-token.XXXXXX) || exit 1
+  trap 'rm -f -- "$next"' EXIT
+  openssl rand -hex 32 > "$next" && mv -fT -- "$next" .runtime/admin.token
+)
+```
+
+Podczas normalnej pracy wątek sprawdza plik raz na sekundę. Po odczycie poprawnego zamiennika odrzuca stary token przy kolejnych żądaniach. Gdy plik zniknie lub weryfikacja się nie powiedzie, API zwraca HTTP 401 do czasu udostępnienia prawidłowego pliku. Hub nadal obsługuje ADC i ADCS. Klienci, którzy zapamiętują token przy starcie, na przykład lokalny adapter Vite, muszą odświeżyć poświadczenia. Rotuj plik pod ścieżką ustawioną wcześniej w konfiguracji.
 
 ## Wersjonowane endpointy
 
@@ -302,15 +315,15 @@ Brak/błędne uwierzytelnienie daje 401 i `WWW-Authenticate: Bearer realm="dc24h
 
 ## Podzbiór HTTP i ograniczenia zasobów
 
-Parser wymaga HTTP/1.1, ścieżek origin-form, CRLF, jednego niepustego Host i nagłówków ASCII. Wielkość liter nazw nagłówków jest ignorowana; powtórzenia, spacje przed dwukropkiem, składane wiersze, znaki sterujące i bajty spoza ASCII są odrzucane. Limity: 8192 bajty żądania, 32 nagłówki, 1024 bajty pierwszego wiersza. Przekroczenie nagłówków daje 431; błędne żądanie 400. Kompletne nagłówki dokładnie na granicy są dozwolone. Content-Length może nie istnieć lub mieć dokładnie `0`; odrzucane są Transfer-Encoding, Expect, Upgrade, niezerowa/niejednoznaczna długość oraz już odebrane bajty treści/kolejnych żądań. Jeżeli dodatkowe bajty dotrą po obsłużeniu pierwszego żądania, połączenie jest zamykane bez uruchomienia kolejnego. Brak keep-alive, parsera body, kompresji, CORS i upgrade. Jedno połączenie obsługuje najwyżej jedno żądanie.
+Parser przyrostowo sprawdza ramkowanie HTTP/1.1, ścieżki origin-form i zakończenia CRLF. Wymaga jednego nagłówka Host z nazwą, adresem IPv4 lub literałem IP w nawiasach kwadratowych oraz opcjonalnym portem liczbowym do 65535. Odrzuca duplikaty nagłówków, składane wiersze, znaki sterujące, bajty spoza ASCII, Transfer-Encoding, Expect, Upgrade oraz odebrane bajty po końcu żądania. Limity to 8192 bajty żądania, 32 nagłówki i 1024 bajty pierwszego wiersza. Usługa utrzymaniowa i wybrane trasy POST huba przyjmują ograniczone formularze URL-encoded z dokładnym Content-Length. Pozostałe żądania mogą pominąć długość lub podać `0`. Połączenie obsługuje najwyżej jedno żądanie.
 
-Odpowiedzi mają Content-Length, JSON UTF-8, Date, `Connection: close`, `Cache-Control: no-store` i `X-Content-Type-Options: nosniff`. Bufory są ograniczone, dane użytkownika nie są odbijane. Wątek używa nieblokujących gniazd i ograniczonej pętli poll. Na klienta przypada jedna próba odczytu/zapisu na obrót, a przyjmowanie ma limit 16 prób na obrót. Nadmiarowi klienci i inne UID są zamykani bez odpowiedzi HTTP. Bezwzględny termin obejmuje żądanie/odpowiedź i nie przesuwa się po nadejściu danych. Wygaśnięcie zamyka klienta. Brak limitu tempa przyjęć API i deklaracji ochrony DDoS. Zaufane callbacki powinny kończyć działanie w ograniczonym czasie. Logger przekazuje rekordy do kolejki.
+Nieblokujący nasłuch używa limitu 64 przyjęć z kolejki na sekundę z początkowym zapasem 128. Przy niedoborze zasobów wstrzymuje przyjmowanie, a pętla poll nadal obsługuje istniejących klientów. Połączenia oczekujące na uwierzytelnienie Bearer mają 500 ms na nagłówki i zajmują najwyżej połowę skonfigurowanych slotów, po zaokrągleniu w dół, z minimum jednego. Gdy brakuje miejsca, nowe połączenie z tego samego UID może zastąpić najstarszego nieuwierzytelnionego klienta. Skonfigurowany timeout ogranicza czas na uwierzytelnioną treść i odpowiedź. Odmowa z powodu UID lub braku miejsca zamyka połączenie.
 
 ## Własność, zatrzymywanie i błędy
 
-`api::Server` posiada wątek i gniazda; `start()` jest jednorazowe. Konstruktor odczytuje token, ale nie binduje. Destruktor zatrzymuje/dołącza wątek, zamyka klientów/listener i usuwa tylko zapamiętany inode gniazda przez zachowany fd katalogu. Nie usuwa pliku/symlinku/gniazda podmienionego pod tą samą nazwą. Istniejące ścieżki, także stare gniazda, nie są nadpisywane/usuwane przy starcie: zatrzymaj wcześniejszy proces i ręcznie usuń sprawdzone stare gniazdo. SIGKILL nie uruchamia sprzątania.
+`api::Server` odczytuje poświadczenie w konstruktorze i przypisuje gniazdo przy jednorazowym wywołaniu `start()`. Blokuje prywatny katalog stanu i przypina inode gniazda. Dowiązanie twarde w tym katalogu pozwala kolejnej instancji potwierdzić własność gniazda i odzyskać je po SIGKILL. Aktywne lub nierozpoznane gniazdo blokuje start API. Normalne zatrzymanie dołącza wątek i usuwa jego gniazdo. Gniazdo pozostawione przez Build 55 lub wcześniejszą wersję wymaga weryfikacji i usunięcia przez operatora przed startem API.
 
-Main tworzy API po przygotowaniu Core/Network, z bezpiecznymi współbieżnie callbackami stanu/błędu. Wątek nie posiada Core ani nie wykonuje operacji zmieniających jego stan na żądanie HTTP. SIGINT/SIGTERM i błąd startu Network zatrzymują/dołączają API przed zniszczeniem zależności. Krytyczny wyjątek infrastruktury/callbacku daje wyłącznie log `Local API worker failed`, żąda stop przez callback właściciela i kończy proces błędem. Błędne dane, timeouty i błędy I/O klienta zamykają tylko jego połączenie. Logi startu/błędów nie zawierają żądań, nagłówków, tokena i ścieżek. Brak rejestru audytowego żądań.
+Awaria wątku w trakcie pracy wprowadza API huba w stan ograniczonej dostępności. Wątek zamyka nasłuch i klientów oraz ponawia start z opóźnieniem rosnącym do pięciu sekund. Core nadal obsługuje ADC i ADCS. Samodzielna usługa utrzymania kont kończy pracę po błędzie krytycznym wątku, co pozwala nadzorcy ją uruchomić ponownie. Hub zapisuje zdarzenia `api_degraded` i `api_recovered` bez danych żądań lub poświadczeń. Uwierzytelniona odpowiedź statusu zawiera liczniki `api_security` dotyczące pauz przyjmowania, odmów, terminów nagłówków, odzyskiwania workera i przeładowań tokena. Granicę zaufania stanowią UID usługi i jego prywatne katalogi wykonawcze.
 
 Źródła: [RFC 9112 — ramkowanie HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html), [RFC 9110 — semantyka HTTP](https://www.rfc-editor.org/rfc/rfc9110.html), [gniazda Unix i poświadczenia procesów w Linux](https://man7.org/linux/man-pages/man7/unix.7.html).
 

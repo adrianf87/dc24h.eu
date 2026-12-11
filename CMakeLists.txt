@@ -7,7 +7,7 @@ endif()
 
 # Isolated hosted-CI hardening only. Never build a fuzz entry point into the
 # service or an installed package. All linked project code gets coverage hooks.
-option(DC24H_ENABLE_LIBFUZZER "Build an isolated Clang/libFuzzer ADC parser target" OFF)
+option(DC24H_ENABLE_LIBFUZZER "Build isolated Clang/libFuzzer parser targets" OFF)
 
 # One sanitizer per build directory. AddressSanitizer and ThreadSanitizer cannot
 # share a binary. Empty is the normal Debug or Release build.
@@ -38,8 +38,8 @@ else()
 endif()
 
 # The VERSION tuple above is the package number; operators see the RC build identity.
-set(DC24H_VERSION "0.9.20-rc.2+build.55")
-set(DC24H_RELEASE_NAME "RC.2 Build 55")
+set(DC24H_VERSION "0.9.20-rc.2+build.56")
+set(DC24H_RELEASE_NAME "RC.2 Build 56")
 configure_file(cmake/version.hpp.in generated/dc24h/version.hpp @ONLY)
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
@@ -281,11 +281,24 @@ target_compile_features(dc24h_monitoring PUBLIC cxx_std_20)
 set_target_properties(dc24h_monitoring PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_monitoring PUBLIC include)
 
-add_library(dc24h_api src/api/http.cpp src/api/server.cpp src/api/configuration.cpp)
+add_library(dc24h_api src/api/http.cpp src/api/server.cpp src/api/unix_listener.cpp src/api/configuration.cpp)
 target_compile_features(dc24h_api PUBLIC cxx_std_20)
 set_target_properties(dc24h_api PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_api PUBLIC include PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(dc24h_api PUBLIC dc24h_logging dc24h_roles PRIVATE Threads::Threads OpenSSL::Crypto dc24h_security)
+if(DC24H_ENABLE_LIBFUZZER)
+    add_executable(api_http_fuzzer tests/api_http_fuzzer.cpp src/api/http.cpp)
+    target_compile_features(api_http_fuzzer PRIVATE cxx_std_20)
+    set_target_properties(api_http_fuzzer PROPERTIES CXX_EXTENSIONS OFF)
+    target_include_directories(api_http_fuzzer PRIVATE include)
+    target_link_libraries(api_http_fuzzer PRIVATE OpenSSL::Crypto)
+    target_compile_options(api_http_fuzzer PRIVATE -fsanitize=undefined -fno-sanitize-recover=undefined)
+    target_link_options(api_http_fuzzer PRIVATE -fsanitize=fuzzer,address,undefined)
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/api-http-corpus/get"
+        CONTENT "GET /api/v1/health HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/api-http-corpus/form"
+        CONTENT "POST /api/v1/hub/name HTTP/1.1\r\nHost: [::1]:80\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 8\r\n\r\nname=Hub")
+endif()
 
 add_library(dc24h_configuration src/configuration/configuration.cpp)
 target_compile_features(dc24h_configuration PUBLIC cxx_std_20)
@@ -504,7 +517,7 @@ if(BUILD_TESTING)
     target_link_libraries(core_startup_test_hub PRIVATE ${dc24h_hub_libraries})
     set_target_properties(core_startup_test_hub PROPERTIES CXX_EXTENSIONS OFF)
     target_link_options(core_startup_test_hub PRIVATE -Wl,--wrap=SSL_CTX_use_certificate
-        -Wl,--wrap=listen -Wl,--wrap=SSL_shutdown -Wl,--wrap=send -Wl,--wrap=unlinkat
+        -Wl,--wrap=linkat -Wl,--wrap=SSL_shutdown -Wl,--wrap=send -Wl,--wrap=renameat2 -Wl,--wrap=accept4
         -Wl,--wrap=close -Wl,--wrap=openat -Wl,--wrap=write)
     add_test(NAME core.shutdown.process COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/shutdown_process_tests.py" "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:core_startup_test_hub>")
@@ -1332,6 +1345,7 @@ if(BUILD_TESTING)
     endif()
     add_executable(api_tests tests/api_tests.cpp)
     target_link_libraries(api_tests PRIVATE dc24h_api)
+    target_link_options(api_tests PRIVATE -Wl,--wrap=OPENSSL_cleanse)
     target_compile_options(api_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     add_test(NAME api.unit COMMAND api_tests)
     add_test(NAME api.process COMMAND "${Python3_EXECUTABLE}"

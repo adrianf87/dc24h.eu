@@ -260,7 +260,6 @@ int main(int argc, char* argv[]) try {
             shutdown.phase("Logger");
             return result;
         };
-        std::atomic<bool> api_failed{false};
         try {
             if (stopping.stop_requested()) { return stopped(signal_result()); }
             shutdown.phase("hub configuration");
@@ -471,7 +470,7 @@ int main(int argc, char* argv[]) try {
                         profile->send_user_info(), stats.listeners_started, stats.accept_cooldown,
                         stats.connection_capacity_available, stats.accept_pauses, stats.transport_security,
                         database_enabled ? std::optional(database_reachable.load()) : std::nullopt};
-                }, [&] { api_failed.store(true); stop_hub(); failed("Local API worker failed"); },
+                }, dc24h::api::FailureHandler{},
                 database_enabled && stage4_private_auth
                     ? dc24h::api::public_account_access_handler(database_options)
                     : dc24h::api::AccountHandler{},
@@ -708,7 +707,7 @@ int main(int argc, char* argv[]) try {
             shutdown.phase("Network/TLS startup and reactor");
             server.run(begin_drain);
             workers.finish();
-            const auto result = api_failed.load() ? EXIT_FAILURE : signal_result();
+            const auto result = signal_result();
             if (restart) {
                 if (network.restart_requested() && shutdown.signal() == 0 && result == EXIT_SUCCESS) {
                     logger.info("Restarting hub");
@@ -722,7 +721,7 @@ int main(int argc, char* argv[]) try {
             return stopped(result);
         } catch (const std::exception& error) {
             stop_hub();
-            const bool interrupted = shutdown.signal() > 0 && !api_failed.load();
+            const bool interrupted = shutdown.signal() > 0;
             if (!interrupted) {
                 try { failed(safe_error(error)); }
                 catch (...) { failed(unexpected_error); }

@@ -1,4 +1,4 @@
-# Local administrative API — alpha-0.1.9
+# Local administrative API
 
 The private status response requires `api_version: "v1"`, `server.product_id: "dc24h"`, and `server.name: "dc24h.eu"`. `server.version` reports the software version. New WebAdmin status consumers reject Twilight and High Starter responses. Upgrade or roll back the hub and WebAdmin together. See [migration and rollback](REBRAND_MIGRATION.md).
 
@@ -140,11 +140,11 @@ The private status response requires `api_version: "v1"`, `server.product_id: "d
 
 **Increment delivered in alpha-0.2.9:** [STA/QUI](ADC_STATUS.md) adds semantic status/quit validation, source-checked B/D/E/F status routing, precise errors and bounded terminal ISTA/own-IQUI output. Historical descriptions below retain the behavior of their original releases.
 
-Implemented: an opt-in, read-only HTTP/1.1/JSON API on a Linux Unix-domain stream socket. It is independent of ADC/ADCS and does not expose a TCP port. This is an administrative API foundation, not a complete WebAdmin backend. No user management, role system, mutations, configuration updates, SQL queries, remote HTTP/TLS endpoint or production browser authentication is implemented.
+The opt-in HTTP/1.1 API serves JSON over a local Linux Unix socket. It provides hub status, health and readiness probes, and the administration routes listed below.
 
 ## Access and configuration
 
-Every request requires both a connection from the process effective UID (`SO_PEERCRED`) and `Authorization: Bearer TOKEN`. The token is exactly 64 hexadecimal characters (generate 32 random bytes), read once at startup from a private regular file. It is an opaque service credential, not a hub user password or role. Token comparison uses `CRYPTO_memcmp` for equal-length credentials. Changing the file requires a restart; there is no token reload/revocation service. Never put the token in source, INI values, URLs or logs. The server has no token CLI/environment option.
+Every request requires the service's effective UID, verified with `SO_PEERCRED`, and `Authorization: Bearer TOKEN`. The token is a private service credential of 64 hexadecimal characters. Comparison uses `CRYPTO_memcmp`. Keep the token file outside served directories and pass it to the API through the configured file path.
 
 | INI key under `[api]` | Default / contract |
 | --- | --- |
@@ -152,17 +152,17 @@ Every request requires both a connection from the process effective UID (`SO_PEE
 | `socket` | absent; pathname only, up to 107 bytes, final component up to 64 bytes |
 | `token_file` | absent; file path, relative to the INI directory |
 | `max_connections` | 16; range 1..128 active API clients, independent of ADC limits |
-| `request_timeout` | 2; range 1..30 seconds, absolute accept-to-completion deadline |
+| `request_timeout` | 2 seconds, range 1–30. Absolute accept-to-completion deadline for authenticated input, with a separate deadline for sending the reply. |
 
-INI socket paths resolve against the INI directory and must then be absolute. The socket's immediate parent must already exist, be owned by the effective UID and have no group/other permissions (normally 0700). Its final directory component cannot be a symlink. Parent directories must remain trusted. Socket creation is anchored through `/proc/self/fd` to the checked directory without changing process umask/current directory. The socket is set to 0600 before listening. No group access or cross-UID gateway is supported yet, including Apache workers running as a different user. Do not weaken permissions to connect Apache; a separately designed authenticated gateway is future work.
+INI paths resolve against the INI directory. The socket directory must exist, belong to the service UID and have private permissions, typically 0700. The API opens each path component through a trusted directory and refuses symlinks. It keeps an owner-only state directory named `.<socket-name>.dc24h` next to the socket, then publishes the listening socket with mode 0600. Both names require a local filesystem that supports hard links and atomic rename without replacement.
 
-The token file follows the shared `security::read_private_secret` contract: effective-UID owner, regular file, no group/other permission bits, exactly one hard link, no final symlink, 1..4096 bytes before token-format validation. A single terminal LF/CRLF is removed. Directories/FIFOs, NUL/control characters, empty/oversized files and malformed tokens fail startup. Temporary read buffers and the stored application token are wiped when released; request/connector/OS copies are not claimed to be fully erased. Database password behavior is preserved through the same shared reader.
+The token reader checks a single-link regular file owned by the service UID and accessible only to that UID. It opens through trusted directories, verifies the file and path again after reading and strips a final LF or CRLF. A malformed or unverifiable credential prevents API startup. Request buffers have fixed capacity, and the worker wipes its stored token and credential-bearing buffers when it releases them.
 
 Disabled mode opens no API resources and does not read the token. `--check-config` checks settings and path collisions, but does not read API tokens, inspect runtime directory permissions or create sockets. Database check/migration modes also never start the API. Normal API startup failure returns code 1 before ADC listeners are opened; syntax/path collisions return code 2. Logs cannot target the token or API socket, including existing hard-link and symlink aliases. The socket cannot target the configuration, TLS credentials, database password/socket, token or configured log.
 
 ## Local example
 
-Run these commands as the same dedicated account that will run dc24h; provision writable trusted directories first. The token commands create/replace a credential, so run them during initial setup or a deliberate rotation.
+Run these commands for initial setup as the same dedicated account that runs dc24h.
 
 ```sh
 install -d -m 0700 .runtime
@@ -189,7 +189,20 @@ Then start with `./build/dc24h --config config/dc24h.ini`. Use curl's header inp
     --header @- http://localhost/api/v1/status
 ```
 
-This is HTTP over a local Unix socket; `localhost` is the HTTP Host value, not a TCP connection. No token is sent to an external service. Curl is optional for manual use, not a build dependency.
+## Rotating the Bearer token
+
+Create a private temporary file in the token directory and atomically replace the configured file.
+
+```sh
+(
+  umask 077
+  next=$(mktemp .runtime/.admin-token.XXXXXX) || exit 1
+  trap 'rm -f -- "$next"' EXIT
+  openssl rand -hex 32 > "$next" && mv -fT -- "$next" .runtime/admin.token
+)
+```
+
+The worker revalidates the file once a second during normal operation. It switches to a valid replacement and rejects the old token on subsequent dispatch. If the file disappears or fails verification, authentication returns HTTP 401 until a valid file becomes available. The hub continues serving ADC and ADCS. Clients that cache the token at startup, such as the local Vite adapter, must reload their credentials. Use the same previously configured file path for rotation.
 
 ## Versioned endpoints
 
@@ -303,15 +316,15 @@ Missing/incorrect authentication gives 401 and `WWW-Authenticate: Bearer realm="
 
 ## HTTP subset and resource limits
 
-The parser requires HTTP/1.1, origin-form paths, CRLF endings, one nonempty Host and ASCII header syntax. Header names are case-insensitive; duplicate names, whitespace before a colon, folded lines, controls and non-ASCII bytes are rejected. There are at most 8192 request bytes, 32 headers and 1024 bytes in the request line. Oversized headers give 431; malformed requests give 400. The maximum-size complete header remains valid. Content-Length is absent or exactly `0`; every Transfer-Encoding, Expect, Upgrade, nonzero/ambiguous length or already received trailing body/pipelined data is rejected. If extra bytes arrive after the first request was dispatched, the connection is closed without dispatching another request. There is no keep-alive, body parser, compression, CORS or HTTP upgrade. One connection serves at most one request and always closes.
+The parser incrementally validates HTTP/1.1 framing, origin-form paths and CRLF endings. It requires exactly one Host with a registered name, IPv4 address or bracketed IP literal, optionally followed by a numeric port through 65535. It rejects duplicate headers, folded lines, controls, non-ASCII bytes, Transfer-Encoding, Expect, Upgrade and received trailing bytes. The limits are 8192 request bytes, 32 headers and 1024 request-line bytes. The maintenance service and selected hub POST routes accept bounded URL-encoded forms with an exact Content-Length. Other requests may omit the length or use `0`. Each connection serves one request at most.
 
-Responses carry Content-Length, JSON UTF-8 content type, Date, `Connection: close`, `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. Header/body buffering is bounded; no user-controlled strings are reflected. The worker uses nonblocking sockets and one bounded poll loop. Each peer gets at most one read/write attempt per pass; accept processing is limited to 16 attempts per pass. Excess clients or different-UID peers are closed without an HTTP response. The absolute request/response deadline never slides when more bytes arrive; expiry closes the peer. There is no API admission rate limiter or DDoS claim. Trusted callbacks must return in bounded time. Logging enqueues its records.
+The nonblocking listener uses a token bucket with 64 queued admissions per second and an initial burst of 128. It pauses acceptance under resource pressure while existing peers remain in the poll loop. Connections awaiting Bearer authentication get 500 ms for their headers and use at most half the configured slots, rounded down with a minimum of one. Under contention, a new same-UID connection can replace the oldest unauthenticated peer. The configured request timeout bounds the authenticated body and the response. UID and capacity rejections close the connection.
 
 ## Ownership, shutdown and failures
 
-`api::Server` owns one worker thread and socket resources; `start()` is single-use. Constructor reads the token but does not bind. Destructor requests worker stop, joins it, closes peers/listener and removes only the recorded socket inode through the retained directory fd. It will not remove a replacement file/symlink/socket. Existing endpoints, including stale sockets, are never overwritten or unlinked at startup: stop any existing process and remove a verified stale socket manually. SIGKILL cannot run cleanup.
+`api::Server` reads the initial credential during construction and binds during its single call to `start()`. It locks the private per-socket state directory and pins the socket inode. The hard link in that directory lets a later instance confirm ownership and recover after SIGKILL. A live or unrecognized endpoint makes startup fail. Clean shutdown joins the worker and retires the owned socket. An orphan from Build 55 or earlier requires operator verification and removal before starting the API.
 
-Main constructs API after Core/Network composition, with thread-safe status and failure callbacks. The API worker never owns Core or invokes a lifecycle mutation from HTTP. SIGINT/SIGTERM and Network-start failures stop/join the API before dependencies are destroyed. A fatal API infrastructure/provider exception logs only `Local API worker failed`, invokes the owner stop callback and makes process exit fail. Per-client malformed input, deadlines and I/O failures only close that peer. Startup/worker logs omit requests, headers, token and paths; there is no request audit log yet.
+Runtime worker failures put the hub API into a degraded state. The supervisor closes its listener and peers and retries with backoff up to five seconds. Core continues serving ADC and ADCS. The standalone account maintenance process exits on a terminal worker failure so its service supervisor can restart it. Hub logs record `api_degraded` and `api_recovered` without credential or request data. The authenticated status response includes `api_security` counters for admission pauses, refusals, header timeouts, worker recovery and token reloads. The service UID and its private runtime directories form the trust boundary.
 
 References: [RFC 9112 HTTP/1.1 framing](https://www.rfc-editor.org/rfc/rfc9112.html), [RFC 9110 HTTP semantics](https://www.rfc-editor.org/rfc/rfc9110.html), [Linux Unix sockets and peer credentials](https://man7.org/linux/man-pages/man7/unix.7.html).
 
