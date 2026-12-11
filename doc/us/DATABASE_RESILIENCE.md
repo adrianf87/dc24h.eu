@@ -19,7 +19,7 @@ startup authentication directory. The complete base SHA is recorded in CHANGELOG
 
 ## Timeouts
 
-All database connections use the local Unix socket. The existing `[database]`
+The existing `[database]`
 `timeout` setting remains the default for connect/read/write. Optional independent
 overrides are accepted in the same section:
 
@@ -42,11 +42,7 @@ Omitting an override inherits `timeout`. In the C++ `Options` structure only,
 an override of zero means inheritance. Configuration validation never opens the
 password file or contacts MariaDB.
 
-These are Connector/C connection and packet-I/O timeouts, not a total query,
-transaction or shutdown deadline. Statement cleanup and large multi-packet results
-can involve multiple I/O operations. Trusted query shapes and server lock limits
-remain necessary. A timeout can have the same native code as connection loss;
-callers must not infer that SQL was canceled or rolled back.
+`timeout` is a monotonic wall-clock budget shared by the phases of each connection attempt, query, ping, transaction command, backup or migration run. Each database CLI command shares its budget across connection setup and the requested action. Prepare, execute, row reads and statement cleanup use the same deadline. The connect, read and write settings can shorten individual waits. The client retires the session on deadline expiry and reports a lost acknowledgement where the outcome may be unknown. A connection budget includes TCP name resolution. The caller waits only until the connection deadline if the system lookup runs longer. [Connector/C non-blocking API](https://mariadb.com/docs/server/reference/product-development/mariadb-internals/using-mariadb-with-your-programs-api/non-blocking-client-library/using-the-non-blocking-library)
 
 ## Explicit connection recovery
 
@@ -60,7 +56,7 @@ A successful reconnect reinstates `utf8mb4`, autocommit, local-socket transport,
 disabled LOCAL INFILE, and disabled Connector/C automatic reconnect. Temporary
 tables, advisory locks, session variables and manual session settings are discarded.
 Repositories referencing the same `Connection` can make new deliberate operations.
-Old Transaction weak links expire; they cannot finish a later transaction.
+Completed transaction scopes stay inactive across reconnects.
 
 A failed reconnect leaves the old connection retired. Later `query`, `execute` and
 `ping` calls fail locally. Another explicit `reconnect()` is possible after fixing
@@ -104,11 +100,7 @@ later SQL outage does not block the reactor, disconnect ready users or change
 roles. New logins use the same loaded snapshot. Account/credential changes and
 revocations still require the documented stopped-hub maintenance and restart.
 
-The authenticated API `database.enabled` flag describes startup configuration;
-it is not a current health report. This increment adds no background SQL health
-probe or live authentication reload. Operator CLI database actions perform fresh
-connections and fail with bounded, redacted diagnostics during an outage. Recovery
-of MariaDB does not silently refresh the serving hub's directory.
+The authenticated API reports startup configuration in `database.enabled` and the most recent database observation in `database.reachable`. The background ban refresh worker samples availability and emits `database_unavailable` and `database_recovered` when it changes. The worker retains the last complete ban policy during outages, and new authenticated sessions use the account directory loaded at startup.
 
 ## Verification
 

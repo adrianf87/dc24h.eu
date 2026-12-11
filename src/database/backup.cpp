@@ -1,4 +1,5 @@
-#include "dc24h/database/database.hpp"
+#include "migrations_internal.hpp"
+#include "connection_internal.hpp"
 
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
@@ -62,43 +63,6 @@ constexpr Table tables[] = {
 };
 
 [[noreturn]] void refuse() { throw std::runtime_error("Database backup refused"); }
-
-std::string lock_name(Connection& connection) {
-    const auto database = connection.scalar("SELECT DATABASE()");
-    if (!database) { throw MigrationError(MigrationErrorKind::schema); }
-    std::array<unsigned char, 32> digest{};
-    unsigned int length = 0;
-    if (EVP_Digest(database->data(), database->size(), digest.data(), &length, EVP_sha256(), nullptr) != 1 || length != digest.size()) {
-        throw MigrationError(MigrationErrorKind::schema);
-    }
-    constexpr char hex[] = "0123456789abcdef";
-    std::string name = "dc24h:";
-    name.reserve(6 + 52);
-    for (std::size_t i = 0; i < 26; ++i) {
-        name.push_back(hex[digest[i] >> 4]);
-        name.push_back(hex[digest[i] & 15]);
-    }
-    return name;
-}
-
-struct SessionLock {
-    Connection& connection;
-    std::string name;
-    bool held{false};
-    explicit SessionLock(Connection& open) : connection(open), name(lock_name(open)) {
-        if (connection.scalar("SELECT IS_USED_LOCK(?) = CONNECTION_ID()", {name}) == "1" ||
-            connection.scalar("SELECT GET_LOCK(?, 0)", {name}) != "1") {
-            throw MigrationError(MigrationErrorKind::lock_unavailable);
-        }
-        held = true;
-    }
-    ~SessionLock() {
-        if (!held) { return; }
-        try { (void)connection.scalar("SELECT RELEASE_LOCK(?)", {name}); } catch (...) {}
-    }
-    SessionLock(const SessionLock&) = delete;
-    SessionLock& operator=(const SessionLock&) = delete;
-};
 
 void require_current(Connection& connection) {
     constexpr unsigned int backup_schema_version = 13;
@@ -443,13 +407,15 @@ std::uint64_t insert_rows(Connection& connection, const std::vector<std::vector<
 
 BackupReport backup(Connection& connection, const std::string& path) {
     if (connection.in_transaction()) { throw Error(ErrorKind::transaction, Operation::begin); }
-    const SessionLock lock(connection);
+    const detail::OperationBudget budget(connection);
+    detail::SchemaLock lock(connection);
     require_current(connection);
     Destination destination(path);
     auto transaction = connection.transaction(Snapshot::consistent);
     const auto rows = write_tables(destination, connection);
     destination.finish();
     transaction.rollback();
+    lock.release();
     const auto bytes = destination.written;
     destination.commit = true;
     return BackupReport{bytes, rows};
@@ -457,14 +423,16 @@ BackupReport backup(Connection& connection, const std::string& path) {
 
 BackupReport restore(Connection& connection, const std::string& path) {
     if (connection.in_transaction()) { throw Error(ErrorKind::transaction, Operation::begin); }
+    const detail::OperationBudget budget(connection);
     const auto body = read_private_backup(path);
     std::uint32_t archive_version{};
     const auto stored = parse_body(body,archive_version);
-    const SessionLock lock(connection);
+    detail::SchemaLock lock(connection);
     require_current(connection);
     auto transaction = connection.transaction();
     const auto rows = insert_rows(connection, stored,archive_version);
     transaction.commit();
+    lock.release();
     return BackupReport{body.size() + 32, rows};
 }
 } // namespace dc24h::database

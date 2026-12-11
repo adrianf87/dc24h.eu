@@ -60,9 +60,9 @@ Implemented: optional Connector/C connection, RAII cleanup, bounded timeouts, UT
 
 ## Build and configuration
 
-Install `libmariadb-dev`; the Connector/C runtime is linked even when database support is disabled. A running MariaDB server is optional. All supported distributions provide Connector/C; only the locally tested environment is recorded in [TESTING.md](TESTING.md).
+Install `libmariadb-dev` for the default build. For a hub without native database support, configure with `-DDC24H_ENABLE_DATABASE=OFF` to build and run without Connector/C. Database actions with `enabled=on` fail in that build.
 
-Database settings are INI-only, under `[database]`. The shipped example defaults to `enabled=off`; disabled mode never reads the password file, connects or migrates. When enabled, startup connects and pings before opening hub listeners; failure exits with code 1. The connection lives until graceful shutdown. There is no automatic reconnect, pooling, runtime health monitoring or database work in the Network reactor. Connect/read/write timeouts are individual Connector/C limits, not one total wall-clock deadline; DNS may take longer. Signals arriving during synchronous startup are handled after connection setup completes.
+The INI section `[database]` defaults to `enabled=off`. Enabling it requires a successful MariaDB connection and ping before the hub opens listeners. The existing background ban refresh samples connectivity and publishes availability through the local status API. See [Database Resilience](DATABASE_RESILIENCE.md).
 
 | Key | Default / policy |
 | --- | --- |
@@ -71,7 +71,7 @@ Database settings are INI-only, under `[database]`. The shipped example defaults
 | `name` | `dc24h`; 1..64 ASCII letters/digits/underscores |
 | `user` | `dc24h`; 1..128 bytes without control characters |
 | `password_file` | no default; path relative to the INI directory |
-| `timeout` | 5 seconds; 1..60 for each connect/read/write operation |
+| `timeout` | 5 seconds, range 1–60. Total per connection, SQL call or migration run |
 
 Unknown/duplicate keys and invalid combinations are rejected even in disabled mode. There is no password option in INI, command-line arguments, environment or source. `--check-config` validates syntax/settings and ADCS credentials, but does not read the database password, contact SQL, bind ports or open logs. Log destination aliases of the password are rejected alongside existing INI/ADCS path protections.
 
@@ -79,9 +79,9 @@ Unknown/duplicate keys and invalid combinations are rejected even in disabled mo
 
 Provision an existing database and dedicated account with your database administration tools. Do not use SQL root as the service user. Use `SELECT` on the selected schema for the runtime account (database selection requires schema access); explicit migrations additionally require `CREATE`, `ALTER` and `INSERT` on the selected schema. Keep separate operator credentials when adding future migrations. No database/users/grants are created automatically.
 
-Put the database password in a file owned by the process effective UID, with no group/other permission bits, one hard link and at most 4096 bytes (normally mode 0600 or 0400). Final-component symlinks, directories, FIFOs, empty files, NUL/control characters and oversized files are rejected. One terminal LF or CRLF is removed; other password bytes, including spaces, are preserved. Protect parent directories too. The read buffer and temporary application password are wiped after use; the connector may retain its own credential copies until the connection is destroyed. This is a database service password, not a hub user password.
+Place the password in a regular file owned by the process effective UID with one link, 1–4096 bytes and no group or other permissions. Every parent directory must be owned by root or the effective UID. Group or other write access requires a sticky bit. Use a path without symlinks. After reading, the hub compares the file identity, permissions, size and timestamps and checks that the name still refers to the same file. It removes one trailing LF or CRLF and rejects control characters.
 
-Only local Unix sockets are supported in this increment; protocol selection is explicit, with no TCP fallback. Protect the socket and parent directories with OS permissions. TCP/TLS database support is deferred: Connector/C 3.4 changes hostname verification for local/private destinations, and strict portable verification needs a separately tested adapter. ADCS transport is independent. Diagnostics omit credentials, SQL, file paths and raw server error strings.
+Use `socket` for an explicit Unix connection. To use TCP, set `socket` to an empty value, set `host` and optionally set `port`. The service keeps credentials, SQL text, paths and raw server errors out of diagnostics.
 
 ```ini
 [database]
@@ -93,12 +93,10 @@ password_file = /etc/dc24h/database.password
 timeout = 5
 ```
 
-An empty socket and TCP-related keys are rejected. Never expose a local database socket through an unauthenticated forwarding service.
-
 ## Explicit schema versioning
 
-`--migrate-database` now applies the ordered compiled catalog through v4, preserving v1's exact checksum and adding the `state` metadata column and account/credential tables. `--database-status` reads the current/latest/pending/dirty state without DDL; ordinary startup never migrates. Current bootstrap/upgrade credentials additionally need ALTER. Future non-bootstrap migrations persist `applying` before SQL and refuse automatic replay after partial failure. The full contract, source manifest, checksum format, privilege and operator recovery guidance are in [Database Migrations](DATABASE_MIGRATIONS.md).
+`--migrate-database` now applies the ordered compiled catalog through v13, preserving v1's exact checksum and adding the `state` metadata column and account/credential tables. `--database-status` reads the current/latest/pending/dirty state without DDL; ordinary startup never migrates. Current bootstrap/upgrade credentials additionally need ALTER. Future non-bootstrap migrations persist `applying` before SQL and refuse automatic replay after partial failure. The full contract, source manifest, checksum format, privilege and operator recovery guidance are in [Database Migrations](DATABASE_MIGRATIONS.md).
 
 ## Adapter contract
 
-`Connection` is noncopyable, synchronous and owned by one thread. Connector/C handles stay private. Queries use prepared statements for bound values; never concatenate untrusted identifiers or SQL. `execute()` accepts non-result statements; `scalar()` requires exactly one row/column, with a maximum 4096-byte value and `nullopt` for SQL NULL. SQL and individual bound values are capped at 64 KiB. No multi-statement execution or LOCAL INFILE is enabled. Closing each statement drains its resources even on result/prepare errors. Bounded owning queries and typed values are described in [Database Core](DATABASE_CORE.md).
+`Connection` is noncopyable, synchronous and owned by one thread. Connector/C handles stay private. Queries use prepared statements for bound values; never concatenate untrusted identifiers or SQL. `execute()` accepts non-result statements; `scalar()` requires exactly one row/column, with a maximum 4096-byte value and `nullopt` for SQL NULL. The adapter checks result metadata before executing SQL. Queries that return a result can still have side effects. SQL and individual bound values are capped at 64 KiB. No multi-statement execution or LOCAL INFILE is enabled. Closing each statement drains its resources even on result/prepare errors. Bounded owning queries and typed values are described in [Database Core](DATABASE_CORE.md).

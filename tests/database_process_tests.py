@@ -534,7 +534,16 @@ def main():
                     require(chunk, 'Hub startup failed: ' + repr(log))
                     log.extend(chunk)
             require(b'Database connected' in log, 'Database not connected before network startup')
-            require(fetch_status(api_path, api_token)['database']['enabled'], 'API database status is incorrect')
+            def wait_database_reachability(expected):
+                deadline = time.monotonic() + 8
+                while time.monotonic() < deadline:
+                    state = fetch_status(api_path, api_token)['database']
+                    if state.get('reachable') is expected:
+                        require(state['enabled'], 'API database configuration changed')
+                        return
+                    time.sleep(0.05)
+                raise AssertionError(f'API did not report database reachable={expected}')
+            wait_database_reachability(True)
             published_policy = fetch_status(api_path, api_token)['configuration']
             expected_policy = json.loads(cli(path, '--show-configuration').stdout)
             require(published_policy == expected_policy, 'Serving and CLI effective policy differ')
@@ -549,6 +558,7 @@ def main():
                 recovery_line('ready')
                 daemon.terminate(); daemon.wait(timeout=15); daemon = None
                 recovery.stdin.write('down\n'); recovery.stdin.flush(); recovery_line('down')
+                wait_database_reachability(False)
                 # Startup configuration is not a liveness probe. Existing reactor
                 # sessions and new guest handshakes work without synchronous SQL.
                 require(fetch_status(api_path, api_token)['server']['core_running'], 'Database outage stopped hub API')
@@ -561,18 +571,33 @@ def main():
                         require(frames.readline().startswith(b'ISID '), 'Database outage stopped SID allocation')
                 unavailable = cli(path, '--check-database')
                 require(unavailable.returncode == 1, 'Database outage accepted by CLI'); no_secrets(unavailable)
-                daemon = start(['--skip-ssl'])
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as available:
+                    available.bind(('127.0.0.1', 0))
+                    tcp_port = available.getsockname()[1]
+                daemon = start(['--skip-ssl', '--skip-networking=0', '--bind-address=127.0.0.1',
+                                '--port=' + str(tcp_port)])
                 recovery.stdin.write('up\n'); recovery.stdin.flush(); recovery_line('recovered')
                 out, err = recovery.communicate(timeout=5)
                 require(recovery.returncode == 0, err)
                 no_secrets(subprocess.CompletedProcess([], recovery.returncode, out, err)); recovery = None
                 require(cli(path, '--check-database').returncode == 0, 'Database did not recover')
+                wait_database_reachability(True)
+                tcp_config = folder / 'tcp.ini'
+                for host in ('127.0.0.1', 'localhost'):
+                    tcp_config.write_text(f'[database]\nenabled=on\nsocket=\nhost={host}\nport={tcp_port}\n'
+                                          'password_file=password\ntimeout=2\n')
+                    checked = cli(tcp_config, '--check-database')
+                    require(checked.returncode == 0, 'TCP database check failed: ' + checked.stderr)
+                    no_secrets(checked)
             if CORE_TEST:
                 out, err = stop_with_blocked_ban_refresh(hub, db_socket, sql)
             else:
                 hub.send_signal(signal.SIGTERM)
                 out, err = hub.communicate(timeout=5)
             require(hub.returncode == 0, 'Enabled database shutdown failed')
+            if RESILIENCE_TEST:
+                require(b'Database connection unavailable' in err and b'Database connection recovered' in err,
+                        'Hub did not log database availability transitions')
             require(secret.encode() not in log + err + out, 'Startup leaked database password')
             hub = None
             require(not api_path.exists(), 'API socket leaked after database shutdown')

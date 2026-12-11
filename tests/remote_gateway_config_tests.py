@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Remote 0.9.20-rc.2+build.54 gateway invariants, including HTTPS and systemd sandbox."""
+"""Remote 0.9.20-rc.2+build.55 gateway invariants, including HTTPS and systemd sandbox."""
 from pathlib import Path
 import unittest
 
@@ -145,8 +145,8 @@ class RemoteConfiguration(unittest.TestCase):
         self.assertNotIn("sessionStorage", ui)
         self.assertNotIn("Start/Stop/Restart", ui)
         self.assertIn('remote.html', self.text("webadmin/vite.config.ts"))
-        self.assertIn('set(DC24H_VERSION "0.9.20-rc.2+build.54")', self.text("CMakeLists.txt"))
-        self.assertIn('WEBADMIN_VERSION = "0.9.20-rc.2+build.54"', self.text("webadmin/src/lib/status.ts"))
+        self.assertIn('set(DC24H_VERSION "0.9.20-rc.2+build.55")', self.text("CMakeLists.txt"))
+        self.assertIn('WEBADMIN_VERSION = "0.9.20-rc.2+build.55"', self.text("webadmin/src/lib/status.ts"))
         self.assertIn("feature/stage4-webadmin-dedicated-service", self.text(".github/workflows/build.yml"))
         self.assertIn("runs-on: ${{ matrix.os }}", self.text(".github/workflows/build.yml"))
         self.assertNotIn("runs-on: [self-hosted", self.text(".github/workflows/build.yml"))

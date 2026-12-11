@@ -2,6 +2,7 @@
 
 #include <sys/stat.h>
 #include <unistd.h>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -10,6 +11,30 @@
 #include <stdexcept>
 #include <source_location>
 #include <thread>
+
+namespace {
+ino_t changed_inode{};
+const char* parent_to_move{};
+const char* moved_parent{};
+
+ssize_t change_during_read(int fd, ssize_t count) {
+    struct stat status{};
+    if (count > 0 && changed_inode != 0 && ::fstat(fd, &status) == 0 && status.st_ino == changed_inode) {
+        const auto result = parent_to_move ? ::rename(parent_to_move, moved_parent) : ::fchmod(fd, 0640);
+        if (result == 0) { changed_inode = 0; }
+    }
+    return count;
+}
+}
+
+extern "C" ssize_t __real_read(int, void*, size_t);
+extern "C" ssize_t __real___read_chk(int, void*, size_t, size_t);
+extern "C" ssize_t __wrap_read(int fd, void* buffer, size_t size) {
+    return change_during_read(fd, __real_read(fd, buffer, size));
+}
+extern "C" ssize_t __wrap___read_chk(int fd, void* buffer, size_t size, size_t capacity) {
+    return change_during_read(fd, __real___read_chk(fd, buffer, size, capacity));
+}
 
 namespace {
 void require(bool condition, std::source_location location = std::source_location::current()) {
@@ -65,6 +90,32 @@ void unit() {
     rejects([&] { (void)read_password(password.string()); });
     require(::chmod(password.c_str(), 0400) == 0);
     require(read_password(password.string()).size() == 4096);
+    struct stat state{};
+    require(::stat(password.c_str(), &state) == 0);
+    changed_inode = state.st_ino;
+    rejects([&] { (void)read_password(password.string()); });
+    require(changed_inode == 0);
+    require(::chmod(password.c_str(), 0600) == 0);
+
+    const auto parent = dir / "private";
+    std::filesystem::create_directory(parent);
+    std::filesystem::copy_file(password, parent / "password");
+    const auto alias = dir / "alias";
+    std::filesystem::create_directory_symlink(parent, alias);
+    rejects([&] { (void)read_password((alias / "password").string()); });
+    const auto nested_password = parent / "password";
+    require(read_password(nested_password.string()).size() == 4096);
+    require(::stat(nested_password.c_str(), &state) == 0);
+    const auto moved = dir / "moved";
+    changed_inode = state.st_ino;
+    parent_to_move = parent.c_str();
+    moved_parent = moved.c_str();
+    rejects([&] { (void)read_password(nested_password.string()); });
+    require(changed_inode == 0);
+    parent_to_move = moved_parent = nullptr;
+    std::filesystem::rename(moved, parent);
+    require(::chmod(parent.c_str(), 0777) == 0);
+    rejects([&] { (void)read_password((parent / "password").string()); });
     const auto link = dir / "link";
     std::filesystem::create_symlink(password, link);
     rejects([&] { (void)read_password(link.string()); });

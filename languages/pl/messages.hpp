@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace dc24h::i18n::pl {
-inline constexpr std::array<std::string_view, 234> messages{{
+inline constexpr std::array<std::string_view, 238> messages{{
     "Nieprawidłowe dane blokady",
     "Odmowa uprawnień do blokady",
     "Nieaktualna rewizja blokady",
@@ -215,11 +215,15 @@ inline constexpr std::array<std::string_view, 234> messages{{
     "Nieprawidłowy format wyniku bazy danych",
     "Migracja bazy danych nie powiodła się",
     "Blokada migracji bazy danych jest niedostępna",
+    "Nie można potwierdzić zwolnienia blokady migracji bazy danych",
     "Niezgodna historia migracji bazy danych",
     "Operacje bazy i sprawdzenie konfiguracji wykluczają się",
     "Zastosowane migracje bazy danych=",
     "Połączenie z bazą danych poprawne\n",
     "Połączono z bazą danych",
+    "Połączenie z bazą danych jest niedostępne",
+    "Przywrócono połączenie z bazą danych",
+    "Ta kompilacja nie obsługuje bazy danych",
     "Kopia bazy danych odrzucona",
     "Zapisano kopię bazy danych, bajty=",
     "Przywrócono kopię bazy danych, wiersze=",

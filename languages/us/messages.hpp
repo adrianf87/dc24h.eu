@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace dc24h::i18n::us {
-inline constexpr std::array<std::string_view, 234> messages{{
+inline constexpr std::array<std::string_view, 238> messages{{
     "Invalid ban input",
     "Ban authorization refused",
     "Ban revision is stale",
@@ -215,11 +215,15 @@ inline constexpr std::array<std::string_view, 234> messages{{
     "Database result shape invalid",
     "Database migration failed",
     "Database migration lock unavailable",
+    "Database migration lock release could not be confirmed",
     "Database migration history mismatch",
     "Database actions and configuration check are mutually exclusive",
     "Database migrations applied=",
     "Database connection OK\n",
     "Database connected",
+    "Database connection unavailable",
+    "Database connection recovered",
+    "Database support is disabled in this build",
     "Database backup refused",
     "Database backup written bytes=",
     "Database backup restored rows=",

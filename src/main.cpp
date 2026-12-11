@@ -194,8 +194,8 @@ int main(int argc, char* argv[]) try {
             shutdown.phase("MariaDB command");
             auto options = parsed.settings.database;
             options.shutdown = shutdown.termination();
+            options.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(options.timeout);
             dc24h::database::Connection database(options);
-            database.ping();
             if (parsed.migrate_database) {
                 const auto applied = dc24h::database::migrate(database);
                 std::cout << dc24h::i18n::translate("Database migrations applied=", language) << applied << '\n';
@@ -212,6 +212,7 @@ int main(int argc, char* argv[]) try {
                           << " dirty=" << (status.dirty ? "yes" : "no") << '\n';
                 return status.dirty ? EXIT_FAILURE : EXIT_SUCCESS;
             } else {
+                database.ping();
                 std::cout << dc24h::i18n::translate("Database connection OK\n", language);
             }
             return EXIT_SUCCESS;
@@ -304,6 +305,7 @@ int main(int argc, char* argv[]) try {
                     " output_timeout_seconds=" + std::to_string(settings.network.security.output_timeout.count()) +
                     " close_timeout_seconds=" + std::to_string(settings.network.security.close_timeout.count()));
             const bool database_enabled = settings.database.enabled;
+            std::atomic<bool> database_reachable{false};
             auto database_options = settings.database;
             database_options.shutdown = stopping;
             if (stopping.stop_requested()) { return stopped(signal_result()); }
@@ -311,6 +313,7 @@ int main(int argc, char* argv[]) try {
                 shutdown.phase("MariaDB startup");
                 dc24h::database::Connection database(database_options);
                 database.ping();
+                database_reachable.store(true);
                 logger.info("Database connected");
                 logger.event_json(JsonCategory::hub, "database_connected");
                 settings.network.bans=dc24h::bans::Repository(database).load(dc24h::bans::Directory::now());
@@ -466,7 +469,8 @@ int main(int argc, char* argv[]) try {
                         profile->description,profile->topic,hub_profile->profile_editable(),
                         profile->bot_nickname,profile->bot_description,profile->share_limits,profile->user_capacity,
                         profile->send_user_info(), stats.listeners_started, stats.accept_cooldown,
-                        stats.connection_capacity_available, stats.accept_pauses, stats.transport_security};
+                        stats.connection_capacity_available, stats.accept_pauses, stats.transport_security,
+                        database_enabled ? std::optional(database_reachable.load()) : std::nullopt};
                 }, [&] { api_failed.store(true); stop_hub(); failed("Local API worker failed"); },
                 database_enabled && stage4_private_auth
                     ? dc24h::api::public_account_access_handler(database_options)
@@ -481,30 +485,49 @@ int main(int argc, char* argv[]) try {
 
 
             shutdown.phase("worker startup");
-            // Dedicated read-only SQL worker; retain the last complete policy on failure.
+            // Sample MariaDB reachability on the existing SQL worker.
             if(database_enabled && !stopping.stop_requested()){
                 ban_thread=std::jthread([&, previous=std::move(initial_bans), stop=stopping]() mutable {
                     bool degraded=false;
-                    while(!stop.stop_requested()){
-                        try{
-                            dc24h::database::Connection reader(database_options);
-                            auto next=dc24h::bans::Repository(reader).load(dc24h::bans::Directory::now());
-                            if(stop.stop_requested()){break;}
-                            if(!previous||*next!=*previous){network.publish_bans(next);previous=std::move(next);}
-                            network.note_ban_refresh(true);
-                            if (degraded) {
+                    while (!stop.stop_requested()) {
+                        bool reachable = false;
+                        const auto refresh = [&] {
+                            try {
+                                dc24h::database::Connection reader(database_options);
+                                reachable = true;
+                                auto next = dc24h::bans::Repository(reader).load(dc24h::bans::Directory::now());
+                                if (stop.stop_requested()) { return false; }
+                                if (!previous || *next != *previous) {
+                                    network.publish_bans(next);
+                                    previous = std::move(next);
+                                }
+                                return true;
+                            } catch (const dc24h::database::Error& error) {
+                                if (error.kind() == dc24h::database::ErrorKind::connection) { reachable = false; }
+                            } catch (...) {}
+                            return false;
+                        };
+                        const bool refreshed = refresh();
+                        if (stop.stop_requested()) { break; }
+                        if (database_reachable.exchange(reachable) != reachable) {
+                            if (reachable) {
+                                logger.info("Database connection recovered");
+                                logger.event_json(JsonCategory::hub, "database_recovered");
+                            } else {
+                                logger.warning("Database connection unavailable");
+                                logger.event_json(JsonCategory::hub, "database_unavailable");
+                            }
+                        }
+                        network.note_ban_refresh(refreshed);
+                        if (degraded == refreshed) {
+                            if (refreshed) {
                                 logger.info("Ban policy refresh recovered");
                                 logger.event_json(JsonCategory::hub, "ban_refresh_recovered");
-                                degraded = false;
-                            }
-                        }catch(...){
-                            if(stop.stop_requested()){break;}
-                            network.note_ban_refresh(false);
-                            if (!degraded) {
+                            } else {
                                 logger.warning("Ban policy refresh unavailable; retaining last complete policy");
                                 logger.event_json(JsonCategory::hub, "ban_refresh_unavailable");
-                                degraded = true;
                             }
+                            degraded = !refreshed;
                         }
                         for(unsigned i=0;i<20&&!stop.stop_requested();++i){std::this_thread::sleep_for(std::chrono::milliseconds(100));}
                     }

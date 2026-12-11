@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, feature/stage4-webadmin-dedicated-service, '0.9.20-rc.2\+build.46', '0.9.20-rc.2\+build.47', '0.9.20-rc.2\+build.48', '0.9.20-rc.2\+build.49', '0.9.20-rc.2\+build.50', '0.9.20-rc.2\+build.51', '0.9.20-rc.2\+build.52', '0.9.20-rc.2\+build.53', '0.9.20-rc.2\+build.54']
+    branches: [main, feature/stage4-webadmin-dedicated-service, '0.9.20-rc.2\+build.46', '0.9.20-rc.2\+build.47', '0.9.20-rc.2\+build.48', '0.9.20-rc.2\+build.49', '0.9.20-rc.2\+build.50', '0.9.20-rc.2\+build.51', '0.9.20-rc.2\+build.52', '0.9.20-rc.2\+build.53', '0.9.20-rc.2\+build.54', '0.9.20-rc.2\+build.55']
   workflow_dispatch:
 
 permissions:
@@ -63,6 +63,13 @@ jobs:
           cmake --build "$RUNNER_TEMP/dc24h-build" --parallel 4
           ctest --test-dir "$RUNNER_TEMP/dc24h-build" --output-on-failure \
             --parallel 4 --timeout 180
+      - name: Test the hub without MariaDB Connector/C
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/dc24h-no-database" -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=ON -DDC24H_ENABLE_DATABASE=OFF -DCMAKE_IGNORE_PATH=/usr/include/mariadb
+          cmake --build "$RUNNER_TEMP/dc24h-no-database" --parallel 4 --target dc24h
+          ctest --test-dir "$RUNNER_TEMP/dc24h-no-database" --output-on-failure -R '^database\.disabled$'
       - name: Qualify TLS renewal with a disposable CA and systemd
         run: |
           sudo -n systemctl disable --now certbot.timer

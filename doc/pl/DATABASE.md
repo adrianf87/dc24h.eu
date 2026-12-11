@@ -60,9 +60,9 @@ Zaimplementowano opcjonalne połączenie Connector/C, RAII, ograniczenia czasu, 
 
 ## Budowanie i konfiguracja
 
-Zainstaluj `libmariadb-dev`; biblioteka wykonawcza Connector/C jest linkowana także przy wyłączonej bazie. Działający serwer MariaDB jest opcjonalny. Wyniki lokalnych testów: [TESTING.md](TESTING.md).
+Domyślna kompilacja wymaga `libmariadb-dev`. Opcja CMake `-DDC24H_ENABLE_DATABASE=OFF` umożliwia kompilację i pracę huba bez Connector/C. Taki build odrzuca operacje bazodanowe przy `enabled=on`.
 
-Ustawienia są wyłącznie w sekcji INI `[database]`. Przykład ma `enabled=off`; wtedy program nie odczytuje hasła, nie łączy się i nie migruje. Po włączeniu start łączy się i wykonuje ping przed otwarciem portów huba; błąd kończy program kodem 1. Połączenie istnieje do zakończenia programu. Brak automatycznego ponownego łączenia, puli, monitorowania w czasie pracy i operacji SQL w reaktorze Network. Limity connect/read/write dotyczą poszczególnych operacji Connector/C, nie łącznego czasu; DNS może trwać dłużej. Sygnały podczas synchronicznego startu są obsługiwane po zakończeniu zestawiania połączenia.
+Sekcja INI `[database]` ma domyślnie `enabled=off`. Po jej włączeniu hub musi połączyć się z MariaDB i wykonać ping przed otwarciem portów. Działający w tle wątek odświeżania banów sprawdza dostępność bazy i udostępnia stan przez lokalne API. [Odporność bazy danych](DATABASE_RESILIENCE.md)
 
 | Klucz | Wartość domyślna / zasada |
 | --- | --- |
@@ -71,7 +71,7 @@ Ustawienia są wyłącznie w sekcji INI `[database]`. Przykład ma `enabled=off`
 | `name` | `dc24h`; 1..64 liter/cyfr ASCII lub znaków podkreślenia |
 | `user` | `dc24h`; 1..128 bajtów bez znaków sterujących |
 | `password_file` | brak wartości domyślnej; ścieżka względem INI |
-| `timeout` | 5 sekund; zakres 1..60 dla connect/read/write |
+| `timeout` | 5 sekund, zakres 1–60. Całkowity limit połączenia, wywołania SQL lub migracji |
 
 Nieznane/powtórzone klucze i błędne kombinacje są odrzucane również przy wyłączonej bazie. Brak opcji podania hasła w INI, argumentach, środowisku i kodzie. `--check-config` sprawdza ustawienia i certyfikaty ADCS, ale nie czyta hasła bazy, nie łączy z SQL, nie zajmuje portów ani nie otwiera logu. Log nie może wskazywać hasła ani ich aliasów; zachowano też ochronę INI i plików ADCS.
 
@@ -79,9 +79,9 @@ Nieznane/powtórzone klucze i błędne kombinacje są odrzucane również przy w
 
 Utwórz bazę i osobne konto narzędziami administratora MariaDB. Nie uruchamiaj usługi na koncie SQL root. Konto wykonawcze powinno mieć `SELECT` w wybranym schemacie (jego wybór wymaga uprawnień); jawna migracja dodatkowo wymaga `CREATE`, `ALTER` i `INSERT`. Dla przyszłych migracji stosuj osobne dane operatora. Program nie tworzy automatycznie bazy, użytkowników ani uprawnień.
 
-Hasło umieść w pliku należącym do efektywnego UID procesu, bez praw grupy/innych, z jednym dowiązaniem twardym i długością do 4096 bajtów (zwykle tryb 0600 lub 0400). Odrzucane są dowiązania symboliczne ostatniego elementu ścieżki, katalogi, FIFO, puste pliki, NUL/znaki sterujące i zbyt duże pliki. Usuwane jest jedno końcowe LF lub CRLF; pozostałe bajty, w tym spacje, są zachowywane. Chroń również katalogi nadrzędne. Bufor odczytu i tymczasowe hasło aplikacji są zerowane; Connector/C może zachowywać własne kopie do zamknięcia połączenia. To hasło konta usługi MariaDB, nie użytkownika huba.
+Hasło umieść w zwykłym pliku należącym do efektywnego UID procesu, z jednym dowiązaniem twardym, długością 1–4096 bajtów i bez uprawnień grupy oraz innych. Wszystkie katalogi nadrzędne muszą należeć do roota lub efektywnego UID. Zapis dla grupy lub innych jest dopuszczalny w katalogu z ustawionym bitem sticky. Użyj ścieżki bez dowiązań symbolicznych. Po odczycie hub porównuje tożsamość pliku, uprawnienia, rozmiar i znaczniki czasu oraz sprawdza, czy nazwa nadal wskazuje ten sam plik. Usuwa jedno końcowe LF lub CRLF i odrzuca znaki sterujące.
 
-Ten etap obsługuje wyłącznie lokalne gniazdo Unix; protokół jest jawnie wymuszony, bez przejścia na TCP. Chroń gniazdo i jego katalogi uprawnieniami systemu. TCP/TLS bazy jest odłożone: Connector/C 3.4 zmienia weryfikację nazwy dla lokalnych/prywatnych adresów, a ścisła przenośna weryfikacja wymaga osobno przetestowanego adaptera. Transport ADCS jest niezależny. Komunikaty pomijają hasła, SQL, ścieżki i surowe błędy serwera.
+Użyj `socket` do jawnego połączenia Unix. Do połączenia TCP pozostaw pustą wartość `socket`, ustaw `host` i opcjonalnie `port`. Komunikaty pomijają hasła, SQL, ścieżki i surowe błędy serwera.
 
 ```ini
 [database]
@@ -93,12 +93,10 @@ password_file = /etc/dc24h/database.password
 timeout = 5
 ```
 
-Pusty socket i klucze dotyczące TCP są odrzucane. Nie udostępniaj lokalnego gniazda bazy przez niezabezpieczony tunel.
-
 ## Jawne wersjonowanie schematu
 
-`--migrate-database` stosuje teraz uporządkowany kompilowany katalog do v4, zachowuje dokładną sumę v1 i dodaje kolumnę metadanych `state` i tabele kont/poświadczeń. `--database-status` odczytuje current/latest/pending/dirty bez DDL; zwykły start nigdy nie migruje. Poświadczenia inicjalizacji/aktualizacji wymagają dodatkowo ALTER. Przyszłe migracje po inicjalizacji zapisują `applying` przed SQL i odmawiają automatycznego odtwarzania po częściowym błędzie. Pełny kontrakt, manifest, format sum, uprawnienia i naprawa przez operatora: [Migracje bazy danych](DATABASE_MIGRATIONS.md).
+`--migrate-database` stosuje teraz uporządkowany kompilowany katalog do v13, zachowuje dokładną sumę v1 i dodaje kolumnę metadanych `state` i tabele kont/poświadczeń. `--database-status` odczytuje current/latest/pending/dirty bez DDL; zwykły start nigdy nie migruje. Poświadczenia inicjalizacji/aktualizacji wymagają dodatkowo ALTER. Przyszłe migracje po inicjalizacji zapisują `applying` przed SQL i odmawiają automatycznego odtwarzania po częściowym błędzie. Pełny kontrakt, manifest, format sum, uprawnienia i naprawa przez operatora: [Migracje bazy danych](DATABASE_MIGRATIONS.md).
 
 ## Kontrakt adaptera
 
-`Connection` nie jest kopiowalne; działa synchronicznie i należy do jednego wątku. Uchwyty Connector/C są prywatne. Wartości są wiązane w prepared statements; nie łącz SQL z niezaufanymi identyfikatorami. `execute()` przyjmuje instrukcje bez wyniku; `scalar()` wymaga jednego wiersza/kolumny do 4096 bajtów, SQL NULL daje `nullopt`. SQL i pojedyncze parametry mają limit 64 KiB. Nie włączono multi-statements ani LOCAL INFILE. Zamknięcie instrukcji zwalnia zasoby również po błędzie przygotowania/wyniku. Brak ogólnego API pobierania nieograniczonych zbiorów wierszy.
+`Connection` nie jest kopiowalne; działa synchronicznie i należy do jednego wątku. Uchwyty Connector/C są prywatne. Wartości są wiązane w prepared statements; nie łącz SQL z niezaufanymi identyfikatorami. `execute()` przyjmuje instrukcje bez wyniku; `scalar()` wymaga jednego wiersza/kolumny do 4096 bajtów, SQL NULL daje `nullopt`. Adapter sprawdza metadane wyniku przed wykonaniem. Zapytania zwracające wynik mogą zmieniać stan bazy. SQL i pojedyncze parametry mają limit 64 KiB. Nie włączono multi-statements ani LOCAL INFILE. Zamknięcie instrukcji zwalnia zasoby również po błędzie przygotowania/wyniku. Brak ogólnego API pobierania nieograniczonych zbiorów wierszy.
