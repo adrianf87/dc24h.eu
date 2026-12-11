@@ -131,13 +131,13 @@ See the logging guide for event names, queue limits and rotation of both files. 
 
 ## Security — alpha-0.1.7
 
-Defaults apply even when the security section is omitted. All values are positive integers; zero does not disable a limit. INI syntax/ranges must be valid before CLI overrides, and merged values are checked by `security::validate`.
+Defaults apply even when the security section is omitted. Numeric limits use positive integers. The optional IPv6 /48 switch takes `on` or `off`. INI syntax/ranges must be valid before CLI overrides, and merged values are checked by `security::validate`.
 
 | INI key in `[security]` | CLI override | Default | Range | Meaning |
 | --- | --- | --- | --- | --- |
 | `max_connections_per_ip` | `--max-per-ip` | 128 | 1..65535 | Concurrent active peers per IP |
-| `max_accepts_per_minute` | `--accepts-per-minute` | 256 | 1..100000 | Admissions/IP/fixed minute |
-| `max_frames_per_second` | `--frames-per-second` | 1024 | 1..100000 | Decoder results/peer/fixed second |
+| `max_accepts_per_minute` | `--accepts-per-minute` | 256 | 1..100000 | Admission token refill per IP per minute |
+| `max_frames_per_second` | `--frames-per-second` | 1024 | 1..100000 | Frame token refill per connection per second |
 | `max_invalid_frames` | `--max-invalid-frames` | 512 | 1..65535 | Invalid results/connection lifetime |
 | `tls_handshake_timeout` | `--tls-handshake-timeout` | 10 | 1..3600 | Absolute TLS deadline, seconds |
 | `max_tls_handshakes` | INI only | 128 | 1..65535 | Pending TLS handshakes across all listeners |
@@ -145,7 +145,22 @@ Defaults apply even when the security section is omitted. All values are positiv
 | `partial_frame_timeout` | `--partial-frame-timeout` | 10 | 1..3600 | Absolute unfinished-frame deadline, seconds |
 | `discard_timeout` | `--discard-timeout` | 5 | 1..3600 | Time to discard an oversized frame through LF, seconds |
 
-All listeners share IP admission state. The frame rate is per connection, including keepalives and invalid decoder results. The invalid threshold counts invalid results over the lifetime of the connection. The partial-frame deadline starts at the first byte. After the size cap is crossed, the earlier of the original deadline and the discard deadline applies. The next frame after LF starts its own timer.
+| Additional INI settings | Defaults | Range | Scope |
+| --- | --- | --- | --- |
+| `accept_attempts_per_second`, `accept_attempt_burst` | 512, 128 | 1..100000 each | Attempt rate and burst across ADC and ADCS |
+| `tls_starts_per_second`, `tls_start_burst` | 128, 32 | 1..100000 each | New TLS sessions across ADCS listeners |
+| `accept_burst_per_ip`, `frame_burst` | Lower of the configured rate and 128 or 1024, respectively | 1..100000 each | Per-IP admission and per-connection frame bursts |
+| `identity_burst_per_ip`, `identity_burst` | Lower of the configured rate and 64 or 128, respectively | 1..100000 each | Initial INF bursts per IP and per hub |
+| `input_bytes_per_second`, `input_byte_burst` | 1048576, 262144 | Rate 1..67108864, burst 16385..67108864 | Plaintext bytes per connection |
+| `ip_input_bytes_per_second`, `ip_input_byte_burst` | 4194304, 1048576 | Rate 1..67108864, burst 16385..67108864 | Plaintext bytes across connections from one IP |
+| `parser_work_per_second`, `parser_work_burst` | 16777216, 1048576 | Rate 1..67108864, burst 65600..67108864 | Estimated work across ADC and ADCS |
+| `ipv6_64_max_connections`, `ipv6_64_max_pending` | 512, 128 | 1..65535 each | Active and pending slots per /64 |
+| `ipv6_64_admissions_per_minute`, `ipv6_64_admission_burst` | 1024, 256 | 1..100000 each | Admission rate and burst per /64 |
+| `ipv6_48_enabled` | off | on, off | Additional /48 quota for native IPv6 |
+| `ipv6_48_max_connections`, `ipv6_48_max_pending` | 2048, 192 | 1..65535 each | Active and pending slots per /48 when enabled |
+| `ipv6_48_admissions_per_minute`, `ipv6_48_admission_burst` | 4096, 512 | 1..100000 each | Admission rate and burst per /48 when enabled |
+
+All listeners share IP admission state. The frame rate is per connection, including keepalives and invalid decoder results. The invalid threshold counts invalid results over the lifetime of the connection. The partial-frame deadline starts at the first byte. After the size cap is crossed, the earlier of the original deadline and the discard deadline applies. A frame that finishes decoding at or after its deadline is discarded. The next frame after LF starts its own timer.
 
 Successful reads, including ADC keepalives, restart the idle timer. Once the client completes login, successful writes restart it too. With `idle_timeout = 0`, quiet logged-in sessions can occupy slots indefinitely and pending logins use the default 600-second idle limit. The TLS handshake, login, partial-frame, output and close deadlines apply independently. Linux `TCP_USER_TIMEOUT` is fixed at 120 seconds. [Network security](NETWORK_SECURITY.md) · [Local operator procedure](CONFIGURATION_EDITOR.md)
 

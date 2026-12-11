@@ -2,7 +2,7 @@ name: Stage IV public WebAdmin design boundary (Ubuntu 22.04 24.04 26.04)
 
 on:
   push:
-    branches: [feature/stage4-webadmin-dedicated-service, '0.9.20-rc.2\+build.46', '0.9.20-rc.2\+build.47', '0.9.20-rc.2\+build.48', '0.9.20-rc.2\+build.49', '0.9.20-rc.2\+build.50', '0.9.20-rc.2\+build.51', '0.9.20-rc.2\+build.52', '0.9.20-rc.2\+build.53']
+    branches: [feature/stage4-webadmin-dedicated-service, '0.9.20-rc.2\+build.46', '0.9.20-rc.2\+build.47', '0.9.20-rc.2\+build.48', '0.9.20-rc.2\+build.49', '0.9.20-rc.2\+build.50', '0.9.20-rc.2\+build.51', '0.9.20-rc.2\+build.52', '0.9.20-rc.2\+build.53', '0.9.20-rc.2\+build.54']
   pull_request:
     branches: [main]
     paths:

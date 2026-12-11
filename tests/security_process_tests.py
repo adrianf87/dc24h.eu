@@ -40,7 +40,7 @@ class SecurityProcessTests(unittest.TestCase):
         self.assertIn(b'Security stopped; rejected=1 closed=0', hub.log)
         self.assertEqual(counters(self, hub), (1, 0, 0, 0))
 
-    def test_fixed_window_admissions_and_other_source(self):
+    def test_admission_burst_and_other_source(self):
         hub = self.hub('--accepts-per-minute', '2')
         for _ in range(2):
             self.finish(hub.connect())
@@ -231,6 +231,18 @@ class SecurityProcessTests(unittest.TestCase):
                                  capture_output=True, timeout=3)
             self.assertEqual(bad.returncode, 2)
             self.assertNotIn(b'SECRET_VALUE', bad.stderr)
+
+    def test_ini_validates_transport_budget_bounds(self):
+        with tempfile.TemporaryDirectory(prefix='dc24h-transport-config-') as directory:
+            ini = pathlib.Path(directory) / 'hub.ini'
+            for setting in ('accept_attempt_burst=0', 'tls_starts_per_second=100001',
+                            'input_byte_burst=16384', 'parser_work_burst=65599',
+                            'ipv6_48_enabled=yes', 'ipv6_64_max_pending=65536'):
+                with self.subTest(setting=setting):
+                    ini.write_text(f'[security]\n{setting}\n', encoding='utf-8')
+                    checked = subprocess.run([BINARY, '--config', str(ini), '--check-config'],
+                                             capture_output=True, timeout=3)
+                    self.assertEqual(checked.returncode, 2, checked.stderr)
 
     def test_cli_rejects_invalid_security_settings(self):
         limits = {'--max-per-ip': 65535, '--accepts-per-minute': 100000,

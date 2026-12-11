@@ -282,7 +282,12 @@ int main(int argc, char* argv[]) try {
                     " connection_logging=" + (settings.logging.connections ? "on" : "off") +
                     " max_per_ip=" + std::to_string(settings.network.security.max_connections_per_ip) +
                     " accepts_per_minute=" + std::to_string(settings.network.security.max_accepts_per_minute) +
+                    " accept_attempts_per_second=" + std::to_string(settings.network.security.accept_attempts.rate) +
+                    " tls_starts_per_second=" + std::to_string(settings.network.security.tls_starts.rate) +
                     " frames_per_second=" + std::to_string(settings.network.security.max_frames_per_second) +
+                    " input_bytes_per_second=" + std::to_string(settings.network.security.input_per_connection.rate) +
+                    " ip_input_bytes_per_second=" + std::to_string(settings.network.security.input_per_ip.rate) +
+                    " parser_work_per_second=" + std::to_string(settings.network.security.parser_work.rate) +
                     " max_invalid_frames=" + std::to_string(settings.network.security.max_invalid_frames) +
                     " max_pending_logins=" + std::to_string(settings.network.security.max_pending_logins) +
                     " max_pending_per_ip=" + std::to_string(settings.network.security.max_pending_per_ip) +
@@ -461,7 +466,7 @@ int main(int argc, char* argv[]) try {
                         profile->description,profile->topic,hub_profile->profile_editable(),
                         profile->bot_nickname,profile->bot_description,profile->share_limits,profile->user_capacity,
                         profile->send_user_info(), stats.listeners_started, stats.accept_cooldown,
-                        stats.connection_capacity_available, stats.accept_pauses};
+                        stats.connection_capacity_available, stats.accept_pauses, stats.transport_security};
                 }, [&] { api_failed.store(true); stop_hub(); failed("Local API worker failed"); },
                 database_enabled && stage4_private_auth
                     ? dc24h::api::public_account_access_handler(database_options)

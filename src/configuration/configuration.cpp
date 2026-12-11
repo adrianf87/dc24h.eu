@@ -73,6 +73,77 @@ bool connection_logging(std::string_view value) {
     if (value == "off") { return false; }
     throw std::invalid_argument("Connection logging must be on or off");
 }
+void read_security_setting(security::Limits& limits, std::string_view key, std::string_view value) {
+    constexpr auto rate_max = security::max_operation_rate;
+    constexpr auto work_max = security::max_work_rate;
+    struct NumberSetting { std::string_view name; std::uint32_t& field; unsigned int max; unsigned int min{1}; };
+    const NumberSetting numbers[]{
+        {"max_accepts_per_minute", limits.max_accepts_per_minute, rate_max},
+        {"max_frames_per_second", limits.max_frames_per_second, rate_max},
+        {"max_invalid_frames", limits.max_invalid_frames, 65535},
+        {"max_login_frames", limits.max_login_frames, 65535},
+        {"max_identity_checks_per_minute", limits.max_identity_checks_per_minute, rate_max},
+        {"max_identity_checks_per_second", limits.max_identity_checks_per_second, rate_max},
+        {"accept_attempts_per_second", limits.accept_attempts.rate, rate_max},
+        {"accept_attempt_burst", limits.accept_attempts.burst, rate_max},
+        {"tls_starts_per_second", limits.tls_starts.rate, rate_max},
+        {"tls_start_burst", limits.tls_starts.burst, rate_max},
+        {"input_bytes_per_second", limits.input_per_connection.rate, work_max},
+        {"input_byte_burst", limits.input_per_connection.burst, work_max, security::min_input_burst},
+        {"ip_input_bytes_per_second", limits.input_per_ip.rate, work_max},
+        {"ip_input_byte_burst", limits.input_per_ip.burst, work_max, security::min_input_burst},
+        {"parser_work_per_second", limits.parser_work.rate, work_max},
+        {"parser_work_burst", limits.parser_work.burst, work_max, security::parser_work_units(security::min_input_burst - 1)},
+        {"ipv6_64_admissions_per_minute", limits.ipv6_64.admissions.rate, rate_max},
+        {"ipv6_64_admission_burst", limits.ipv6_64.admissions.burst, rate_max},
+        {"ipv6_48_admissions_per_minute", limits.ipv6_48.admissions.rate, rate_max},
+        {"ipv6_48_admission_burst", limits.ipv6_48.admissions.burst, rate_max},
+    };
+    for (const auto& option : numbers) {
+        if (option.name == key) { option.field = bounded_number(value, option.min, option.max); return; }
+    }
+    const std::pair<std::string_view, std::size_t*> slots[]{
+        {"max_connections_per_ip", &limits.max_connections_per_ip},
+        {"max_pending_logins", &limits.max_pending_logins},
+        {"max_pending_per_ip", &limits.max_pending_per_ip},
+        {"max_tls_handshakes", &limits.max_tls_handshakes},
+        {"max_tls_handshakes_per_ip", &limits.max_tls_handshakes_per_ip},
+        {"ipv6_64_max_connections", &limits.ipv6_64.connections},
+        {"ipv6_64_max_pending", &limits.ipv6_64.pending},
+        {"ipv6_48_max_connections", &limits.ipv6_48.connections},
+        {"ipv6_48_max_pending", &limits.ipv6_48.pending},
+    };
+    for (const auto& [name, field] : slots) {
+        if (name == key) { *field = positive_number(value, 65535); return; }
+    }
+    const std::pair<std::string_view, std::optional<std::uint32_t>*> bursts[]{
+        {"accept_burst_per_ip", &limits.accept_burst_per_ip},
+        {"frame_burst", &limits.frame_burst},
+        {"identity_burst_per_ip", &limits.identity_burst_per_ip},
+        {"identity_burst", &limits.identity_burst},
+    };
+    for (const auto& [name, field] : bursts) {
+        if (name == key) { *field = positive_number(value, rate_max); return; }
+    }
+    const std::pair<std::string_view, std::chrono::seconds*> deadlines[]{
+        {"tls_handshake_timeout", &limits.tls_handshake_timeout},
+        {"partial_frame_timeout", &limits.partial_frame_timeout},
+        {"discard_timeout", &limits.discard_timeout},
+        {"login_timeout", &limits.login_timeout},
+        {"output_timeout", &limits.output_timeout},
+        {"close_timeout", &limits.close_timeout},
+    };
+    for (const auto& [name, field] : deadlines) {
+        if (name == key) { *field = std::chrono::seconds(positive_number(value, 3600)); return; }
+    }
+    if (key == "max_login_bytes") { limits.max_login_bytes = positive_number(value, 16777216); return; }
+    if (key == "ipv6_48_enabled" && (value == "on" || value == "off")) {
+        limits.limit_ipv6_48 = value == "on";
+        return;
+    }
+    throw std::invalid_argument("Invalid or unknown security setting");
+}
+
 bool transfer_switch(std::string_view value) {
     if (value == "on") { return true; }
     if (value == "off") { return false; }
@@ -602,42 +673,8 @@ Settings parse_file_data(const fs::path& path, const std::string& data, bool hub
                 settings.network.search.results.byte_rate = positive_number(value, search::max_security_byte_rate);
             } else if (section == "search" && key == "result_byte_burst") {
                 settings.network.search.results.byte_burst = positive_number(value, search::max_security_byte_rate);
-            } else if (section == "security" && key == "max_connections_per_ip") {
-                settings.network.security.max_connections_per_ip = positive_number(value, 65535);
-            } else if (section == "security" && key == "max_accepts_per_minute") {
-                settings.network.security.max_accepts_per_minute = positive_number(value, 100000);
-            } else if (section == "security" && key == "max_frames_per_second") {
-                settings.network.security.max_frames_per_second = positive_number(value, 100000);
-            } else if (section == "security" && key == "max_invalid_frames") {
-                settings.network.security.max_invalid_frames = positive_number(value, 65535);
-            } else if (section == "security" && key == "max_pending_logins") {
-                settings.network.security.max_pending_logins = positive_number(value, 65535);
-            } else if (section == "security" && key == "max_pending_per_ip") {
-                settings.network.security.max_pending_per_ip = positive_number(value, 65535);
-            } else if (section == "security" && key == "max_tls_handshakes") {
-                settings.network.security.max_tls_handshakes = positive_number(value, 65535);
-            } else if (section == "security" && key == "max_tls_handshakes_per_ip") {
-                settings.network.security.max_tls_handshakes_per_ip = positive_number(value, 65535);
-            } else if (section == "security" && key == "max_login_bytes") {
-                settings.network.security.max_login_bytes = positive_number(value, 16777216);
-            } else if (section == "security" && key == "max_login_frames") {
-                settings.network.security.max_login_frames = positive_number(value, 65535);
-            } else if (section == "security" && key == "max_identity_checks_per_minute") {
-                settings.network.security.max_identity_checks_per_minute = positive_number(value, 100000);
-            } else if (section == "security" && key == "max_identity_checks_per_second") {
-                settings.network.security.max_identity_checks_per_second = positive_number(value, 100000);
-            } else if (section == "security" && key == "tls_handshake_timeout") {
-                settings.network.security.tls_handshake_timeout = std::chrono::seconds(positive_number(value, 3600));
-            } else if (section == "security" && key == "partial_frame_timeout") {
-                settings.network.security.partial_frame_timeout = std::chrono::seconds(positive_number(value, 3600));
-            } else if (section == "security" && key == "discard_timeout") {
-                settings.network.security.discard_timeout = std::chrono::seconds(positive_number(value, 3600));
-            } else if (section == "security" && key == "login_timeout") {
-                settings.network.security.login_timeout = std::chrono::seconds(positive_number(value, 3600));
-            } else if (section == "security" && key == "output_timeout") {
-                settings.network.security.output_timeout = std::chrono::seconds(positive_number(value, 3600));
-            } else if (section == "security" && key == "close_timeout") {
-                settings.network.security.close_timeout = std::chrono::seconds(positive_number(value, 3600));
+            } else if (section == "security") {
+                read_security_setting(settings.network.security, key, value);
             } else if (section == "tls" && key == "certificate") {
                 settings.network.tls_certificate = resolve_file_path(value, directory);
             } else if (section == "tls" && key == "private_key") {

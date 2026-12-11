@@ -243,7 +243,7 @@ class AdcsProcessTests(unittest.TestCase):
         import struct
         # This test exercises transport cleanup below the handshake quota.
         config = pathlib.Path(self.directory.name) / 'hub.ini'
-        config.write_text('[security]\nmax_tls_handshakes_per_ip=64\n', encoding='utf-8')
+        config.write_text('[security]\nmax_tls_handshakes_per_ip=64\ntls_start_burst=64\n', encoding='utf-8')
         hub = self.hub('--config', str(config))
         hello = ssl.MemoryBIO()
         context = ssl.create_default_context(cafile=self.cert)
@@ -280,9 +280,29 @@ class AdcsProcessTests(unittest.TestCase):
                 self.assertEqual(counters(self, hub), (1, 0, 0, 0))
                 self.assertNotIn(b'event=output_limit', hub.log)
 
+    def test_tls_start_budget_preserves_plain_connections(self):
+        config = pathlib.Path(self.directory.name) / 'hub.ini'
+        config.write_text('[security]\ntls_starts_per_second=1\ntls_start_burst=1\n', encoding='utf-8')
+        hub = self.hub('--config', str(config))
+        first = self.connect_tls(hub)
+        Peer(self, first).handshake()
+        with socket.create_connection(tls_endpoint(hub), timeout=3) as denied:
+            self.assertEqual(denied.recv(1), b'')
+        Peer(self, hub.connect()).handshake()
+        finish_tls(first)
+        time.sleep(1.05)
+        recovered = self.connect_tls(hub)
+        Peer(self, recovered).handshake()
+        finish_tls(recovered)
+        hub.stop()
+        self.assertIn(b'ADCS handshake start rate reached', hub.log)
+
     def test_simultaneous_large_tls_streams_and_shutdown(self):
-        # Transport throughput regression with an explicitly higher security budget.
-        hub = self.hub('--frames-per-second', '100000')
+        # Exercise buffered TLS scheduling with explicit budgets for this workload.
+        config = pathlib.Path(self.directory.name) / 'hub.ini'
+        config.write_text('[security]\nmax_frames_per_second=100000\nframe_burst=100000\n'
+                          'parser_work_burst=67108864\n', encoding='utf-8')
+        hub = self.hub('--config', str(config))
         clients = [Peer(self, self.connect_tls(hub)) for _ in range(12)]
         payload = b'\n' * 60000
         for index, client in enumerate(clients):

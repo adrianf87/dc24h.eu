@@ -217,6 +217,8 @@ During accept cooldown, shutdown or restart, `/api/v1/ready` returns 503. The hu
 
 `network.listeners_started` records completed listener startup and stays true while sockets are bound during cooldown. `network.accepting` requires all listeners to be watched. `network.accept_cooldown` indicates a scheduled retry, and `network.accept_pauses` counts entries into cooldown. `network.connection_capacity_available` reports space under the global connection and session ceilings. These fields are sampled independently of connection activity.
 
+Build 54 returns decimal strings in `monitoring` for `tracked_ips`, `tracked_ipv6_64` and `tracked_ipv6_48`, plus `history_rejected`, `accept_rate_pauses`, `tls_rate_rejected`, `input_rate_closed` and `parser_work_closed`. The table gauges include active entries and inactive entries with retained history. Each gauge has a ceiling of 65536. Rate pauses count toward `network.accept_pauses`.
+
 ```json
 {
   "api_version": "v1",
@@ -335,7 +337,7 @@ All owners must stop and join callers before destroying dependencies. `Logger(Op
 
 ## Security — alpha-0.1.7
 
-`network::Options::security` holds six validated `security::Limits` fields. `security::validate` rejects out-of-range values. `PeerLimiter(Limits)` is reactor-confined: `admit(canonical_key, steady_time)` grants an active slot and minute admission; call `release(key)` exactly once on every granted slot after failure/close. Key length and map size are bounded; `tracked_peers()` exposes the current map count. `FrameLimiter(maximum)::admit(steady_time)` provides a connection-local fixed second budget. Caller times must be monotonic. `Statistics` adds independent atomic security_rejected/security_closed counts. No limiter state is shared between server instances/processes. Details: [SECURITY.md](SECURITY.md).
+`security::validate` checks the transport limits in `network::Options::security`. The reactor owns `PeerLimiter` and passes it the canonical kernel address and the prefix bytes for native IPv6. `admit` reserves active and pending slots. `cancel_admission` rolls back failed initialization and `release` frees a committed slot at disconnect. `FrameLimiter` and `TokenBucket` take monotonic timestamps. The address and prefix gauges are available in `network::Statistics::transport_security`. [Transport security](SECURITY.md)
 
 ## WebAdmin foundation — alpha-0.1.10
 

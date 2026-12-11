@@ -1,5 +1,13 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 54
+
+- Apply global rate and burst limits to socket admission attempts and TLS session starts. Rotate listener work and pause acceptance while servicing existing connections.
+- Track per-address rate history with bounded ordered expiry and configurable IPv6 /64 and /48 quotas. Expose history gauges and denial counts in the local status API.
+- Limit plaintext input per connection and per address. Charge global parser work before decoding and verify the absolute frame deadline before dispatch.
+- Exercise quota recovery, delayed decoding, buffered TLS fairness and Unicode normalization cost in the test suites.
+- Ship the hub and WebAdmin upgrade manifest with native migration 13 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 53
 
 - Isolate text and JSONL output in independent writer processes with a shared one-second shutdown drain budget.

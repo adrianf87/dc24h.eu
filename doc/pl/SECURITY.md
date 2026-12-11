@@ -159,51 +159,25 @@
 
 **Integracja dostarczona w alpha-0.2.8:** [Logowanie gości](ADC_LOGIN.md) podłącza state/SUP/SID/INF/Tiger do rzeczywistego reaktora C++ TCP/TLS, z ograniczonym uporządkowanym wyjściem, unikalnością nick/CID, listą obecności i pełnymi testami ncdc NORMAL/reconnect. Historyczne opisy poniżej zachowują pierwotny zakres; wzmianki o planowanym podłączeniu/wyjściu/logowaniu dotyczą wcześniejszych wersji. Konta/hasła, czat, wyszukiwanie i przekazywanie transferów pozostają planowane.
 
-Etap dodaje lokalne limity zasobów do TCP/ADCS i parsera składni ADC. Nadal nie ma uwierzytelniania, tożsamości sesji, ról ani pełnego logowania ADC. Uruchamiaj jako zwykły użytkownik; domyślny nasłuch pozostaje lokalny, adres publiczny/wildcard wymaga jawnej konfiguracji.
+## Zabezpieczenia transportu w RC.2 Build 54
 
-## Zaimplementowane limity
-
-| Ustawienie | Domyślnie | Zakres |
-| --- | --- | --- |
-| Aktywne połączenia na kanoniczny źródłowy IP | 128 | 1..65535 |
-| Przyjęcia IP w stałym oknie minuty | 256 | 1..100000 |
-| Wyniki dekodera na połączenie w stałym oknie sekundy | 1024 | 1..100000 |
-| Błędne ramki w czasie życia połączenia | 512 | 1..65535 |
-| Bezwzględny termin negocjacji TLS | 10 sekund | 1..3600 |
-| Bezwzględny termin niedokończonej ramki ADC | 10 sekund | 1..3600 |
-| Termin odrzucania za długiej ramki | 5 sekund | 1..3600 |
-
-Nadal obowiązują globalny limit klientów (1024), bezczynność (aktualnie domyślnie 600 sekund), 16384 bajty treści ramki i 128 parametrów. Są to zasady dc24h, nie limity [ADC 1.0.4](https://dc-protocols.github.io/ADC.html). Pojedyncze błędne ramki są ignorowane z możliwością resynchronizacji; kolejne mogą wyczerpać limit błędów i zamknąć klienta.
-
-Limity można ustawić w `[security]` lub w CLI. Zobacz [konfigurację](CONFIGURATION.md). Zero nie wyłącza ochrony. `--check-config` sprawdza zakresy bez portów/logu. Konstruktor Network sprawdza też ustawienia przekazane przez kod C++.
+Nasłuchy ADC i ADCS współdzielą pulę tokenów na próby przyjęcia. Każde wywołanie `accept4` zużywa token, także przy błędzie lub późniejszej odmowie. Gdy zabraknie tokenów, reaktor wyrejestrowuje nasłuchy i wznawia je po odnowieniu kredytu oraz co najmniej 20 ms pauzy. Otwarte sesje, operacje TLS i kontrola terminów działają w tym czasie. Jądro może podczas pauzy zakończyć negocjację TCP i umieścić gniazdo w kolejce nasłuchu. Osobny limit tempa rozpoczęcia ADCS działa przed alokacją sesji OpenSSL. Hub ogranicza też liczbę trwających negocjacji TLS i czas każdej z nich. [Konfiguracja](CONFIGURATION.md)
 
 ## Przyjmowanie i pamięć
 
-Po accept reaktor sprawdza limit globalny, a potem wspólny limiter IP **przed utworzeniem sesji TLS i dodaniem watch klienta**. Obowiązuje na wszystkich portach TCP/TLS. Nieukończone TLS zajmuje slot. Zamknięcie/błąd/timeout/stop go zwalnia; nieudane tworzenie sesji lub watch także zwalnia licznik aktywnych. Przyznane przyjęcie nadal liczy się w minucie, nawet jeśli późniejsza inicjalizacja zawiedzie. Odrzucenia nie odnawiają okna ani nie liczą się jako przyjęcia. Kernel może zakończyć handshake TCP przed odrzuceniem przez aplikację.
+Reaktor sprawdza limity aktywnych połączeń i oczekujących logowań przed przygotowaniem sesji. Numeryczny adres z jądra wybiera pulę per IP. Adresy IPv4-mapped IPv6 są rozliczane jako IPv4. Natywny IPv6 podlega także limitom połączeń, oczekujących logowań i przyjęć dla prefiksu `/64` oraz opcjonalnego `/48`. Klienci za wspólnym NAT dzielą budżet adresu IP.
 
-IP pochodzi z sockaddr systemu, nie z pól ADC klienta. IPv4-mapped IPv6 normalizuje się do IPv4; nasłuch IPv6 nadal ma IPV6_V6ONLY. Różne tekstowe zapisy tego samego adresu nie tworzą nowych kluczy. Pamięć przechowuje najwyżej 65536 wpisów, klucz do 48 bajtów; nowy adres przy pełnej mapie jest odrzucany. Przy przyjmowaniu, najwyżej raz na pięć sekund, usuwane są nieaktywne wpisy z wygasłym oknem minuty. Aktywne pozostają. Nie ma trwałych banów ani tożsamości kont.
-
-Okna zaczynają się od pierwszego przyjęcia/wyniku i odnawiają na żądanie. Są stałe, nie kroczące ani token bucket; na granicy możliwy jest większy chwilowy ruch. Klienci za NAT/proxy współdzielą budżet IP; limity trzeba dostosować. Nagłówki proxy i zaufana tożsamość reverse proxy nie są obsługiwane.
+Aktywne rezerwacje są utrzymywane do zakończenia sesji. Błąd inicjalizacji zwalnia rezerwacje i zwraca token przyjęcia adresu i prefiksu. Globalne pule prób przyjęcia i rozpoczęcia TLS zachowują koszt wykonanej pracy. Każda z tablic adresów, prefiksów `/64` i prefiksów `/48` mieści do 65 536 wpisów. Indeks terminów usuwa nieaktywny wpis, gdy odnawiają się wszystkie jego tokeny. Reaktor zwalnia miejsce w ograniczonych partiach. Pełna tablica może odrzucić nowy klucz i zachowuje historię znanych kluczy.
 
 ## Ramki i terminy
 
-Reaktor nalicza budżet połączenia przed parsowaniem kompletnej ramki lub zgłoszeniem pierwszego przekroczenia rozmiaru. Poprawne komunikaty, nieznane rozszerzenia, keepalive i błędne ramki zużywają po jednym slocie. Dekoder odrzuca dalsze dane za długiej ramki do LF, liczy ją raz i przechowuje najwyżej 16 KiB. Przy `max_invalid_frames=N` N-ty błąd zamyka połączenie. Po wyczerpaniu limitu ramek lub negocjacji reaktor zamyka połączenie bez parsowania odrzuconej ramki.
+Reaktor nalicza bajty odczytane w postaci jawnej do budżetu połączenia i adresu IP, zanim podzieli dane na ramki. Liczą się LF, keepalive, częściowe ramki oraz bajty odrzucane po przekroczeniu rozmiaru. Przed dekodowaniem reaktor nalicza też token ramki i koszt pracy parsera dla całego huba. Koszt wynosi 64 jednostki za wynik dekodera oraz cztery za każdy bajt treści ramki mieszczącej się w limicie. Dane z kolejnych odczytów składają się na koszt kompletnej ramki. Wynik przekroczenia rozmiaru kosztuje 64 jednostki, a limity 16 KiB treści i 128 parametrów ograniczają pojedyncze parsowanie. Obowiązują też łączne limity negocjacji i błędnych wyników.
 
-Termin negocjacji TLS biegnie od przyjęcia połączenia. Czas składania ADC biegnie od pierwszego zaobserwowanego bajtu. Po wejściu w tryb odrzucania reaktor uruchamia `discard_timeout` i stosuje wcześniejszy z obu terminów. Następna ramka po LF dostaje własny licznik. Indeks terminów oraz kontrole przed odczytem i parsowaniem egzekwują oba limity niezależnie od aktywności.
-
-EOF zgłasza końcową niepełną ramkę raz. Gdy przy HUP są dane gotowe do odczytu, reaktor pobiera je w ograniczonych turach. `std::bad_alloc` z parsera zamyka dane połączenie i rejestruje `adc_parser_allocation` przy włączonym logowaniu połączeń. Warstwa ADCS nadal obsługuje alerty zamknięcia TLS i błędy I/O.
+Czas negocjacji TLS biegnie od przyjęcia połączenia. Termin niedokończonej ramki zaczyna się przy odczycie jej pierwszego bajtu. Odrzucanie zbyt długiej ramki ma własny termin i obowiązuje wcześniejszy z obu. Reaktor sprawdza termin po dekodowaniu, przed przekazaniem wyniku i wyzerowaniem licznika. Każda następna ramka ma osobny termin. Błąd alokacji parsera zamyka dane połączenie i może zapisać `adc_parser_allocation` w prywatnym logu połączeń.
 
 ## Obserwowalność i prywatność
 
-Atomowy `security_rejected` zlicza odrzucenia przez IP/pojemność mapy, zawarte też w Network rejected. `security_closed` obejmuje limit ramek/błędów i terminy TLS/częściowej ramki, także bezczynność podczas nieukończonego TLS. Zwykła bezczynność, I/O klienta, EOF i stop nie zwiększają go. Końcowy INFO ma postać `Security stopped; rejected=N closed=N`. Pola atomowe są odczytywane niezależnie.
-
-Ostrzeżenia limitów przyjęć, ramek i częściowej ramki są ograniczone częstotliwością, bez źródłowych IP i danych. Opcjonalne zdarzenia INFO dodają `security_quota`, `partial_frame_timeout` i używają istniejącego `handshake_timeout`. Liczniki i WARN mogą być widoczne przy wyłączonych szczegółowych zdarzeniach. Nie loguje się tekstu ADC, nicków, CID/PID, haseł/hashów ani IP klientów. Gotowość portu nadal pokazuje lokalny adres bind. Zobacz [LOGGING.md](LOGGING.md).
-
-## Pozostałe kontrole i ograniczenia
-
-TLS >=1.2 chroni tylko ADCS; wczytywalna zgodna para PEM jest sprawdzana przed gotowością. Zaufanie/nazwę/ważność sprawdza klient. Brak certyfikatów klientów i uwierzytelniania kont. Klucze pozostają poza Git z ograniczonymi prawami. INI/logi zachowują kontrole typu/rozmiaru deskryptora i kolizji ścieżek oraz ograniczone UTF-8; wymagane są zaufane katalogi. Stop jest synchroniczny, main ignoruje SIGPIPE, deskryptory mają close-on-exec. Szczegóły: [TLS](ADCS_TLS.md), [konfiguracja](CONFIGURATION.md).
-
-Nie jest to ochrona DDoS, limit bajtów/przepustowości, rejestr audytowy ani audyt bezpieczeństwa. Synchroniczny dysk/stderr może blokować reaktor. Krytyczny błąd pętli/alokacji może zakończyć proces. Brak limitu podsieci/globalnych prób, współdzielenia ochrony między procesami, wyjścia/backpressure, semantyki sesji, kont/ról/banów, haseł użytkowników, zapisu danych aplikacji do SQL i autoryzacji ról dla zmian administracyjnych HTTP. Kolejne moduły muszą wdrożyć je jawnie. Zakres testów i platform podaje [TESTING.md](TESTING.md).
+Uwierzytelniony lokalny status pokazuje zajętość tablic adresów i prefiksów oraz liczniki pełnej historii, pauz przyjęć, odmów rozpoczęcia TLS i zamknięć z powodu limitów bajtów lub pracy parsera. Te same wartości trafiają do podsumowania JSONL przy zatrzymaniu. Ostrzeżenia i podsumowania zawierają kody przyczyn i liczniki. Zapisy tekstowe i JSONL mają ograniczone kolejki oraz liczniki utraconych rekordów. [API](API.md) · [Logowanie](LOGGING.md) · [Testy](TESTING.md)
 
 ## Hasło bazy — alpha-0.1.8
 

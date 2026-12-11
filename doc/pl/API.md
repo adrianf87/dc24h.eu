@@ -216,6 +216,8 @@ Podczas pauzy przyjmowania, zamykania i restartu huba `/api/v1/ready` zwraca 503
 
 `network.listeners_started` potwierdza zakończony start i pozostaje prawdą, gdy gniazda są związane podczas pauzy. `network.accepting` wymaga rejestracji wszystkich nasłuchów. `network.accept_cooldown` sygnalizuje zaplanowaną ponowną próbę, a `network.accept_pauses` zlicza wejścia w pauzę. `network.connection_capacity_available` oznacza wolne miejsce w globalnym limicie połączeń i sesji. Pola są odczytywane niezależnie od aktywności połączeń.
 
+Build 54 zwraca w `monitoring` ciągi dziesiętne `tracked_ips`, `tracked_ipv6_64` i `tracked_ipv6_48` oraz `history_rejected`, `accept_rate_pauses`, `tls_rate_rejected`, `input_rate_closed` i `parser_work_closed`. Zajętość obejmuje wpisy aktywne oraz nieaktywne z zachowaną historią. Limit każdej tablicy to 65 536. Pauzy tempa są częścią `network.accept_pauses`.
+
 ```json
 {
   "api_version": "v1",
@@ -375,7 +377,7 @@ Dalsze operacje administracyjne i integracja Apache wymagają kontroli ról oraz
 
 ## Security — alpha-0.1.7
 
-`network::Options::security` zawiera sześć pól `security::Limits`. `security::validate` odrzuca wartości poza zakresem. `PeerLimiter(Limits)` należy do reaktora: `admit(kanoniczny_klucz, czas_monotoniczny)` przyznaje aktywny slot/przyjęcie; po błędzie/zamknięciu wykonaj dokładnie jedno `release(key)` dla każdego sukcesu. Długość klucza i mapa są ograniczone; `tracked_peers()` zwraca liczbę wpisów. `FrameLimiter(maximum)::admit(czas)` daje okno sekundy na klienta. Czasy muszą być monotoniczne. `Statistics` dodaje niezależne atomowe security_rejected/security_closed. Brak współdzielenia stanu między instancjami/procesami. Szczegóły: [SECURITY.md](SECURITY.md).
+`security::validate` sprawdza limity transportu w `network::Options::security`. Reaktor jest właścicielem `PeerLimiter` i przekazuje kanoniczny adres jądra oraz bajty prefiksu dla natywnego IPv6. `admit` rezerwuje aktywne i oczekujące miejsce. `cancel_admission` cofa nieudaną inicjalizację, a `release` zwalnia zapisane miejsce po rozłączeniu. `FrameLimiter` i `TokenBucket` przyjmują czasy monotoniczne. Zajętość tablic adresów i prefiksów jest dostępna w `network::Statistics::transport_security`. [Bezpieczeństwo transportu](SECURITY.md)
 
 ## Podstawa WebAdmin — alpha-0.1.10
 

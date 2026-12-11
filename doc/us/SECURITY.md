@@ -160,51 +160,25 @@
 
 **Integration delivered in alpha-0.2.8:** [Guest login](ADC_LOGIN.md) attaches the state/SUP/SID/INF/Tiger stack to the actual C++ TCP/TLS reactor with bounded ordered output, nickname/CID admission, public presence and complete ncdc NORMAL/reconnect tests. Historical stage descriptions below retain their original scope; statements that transport attachment/output/login were still planned describe those earlier versions. Registered-user authentication, chat, search and transfer dispatch remain planned.
 
-This stage adds local resource controls to the existing TCP/ADCS transport and ADC syntax parser. The executable still has no authenticated users, session identity, role checks or complete ADC login. Run as an unprivileged user; loopback remains the default listener and public/wildcard addresses require explicit configuration.
+## Transport hardening in RC.2 Build 54
 
-## Implemented limits
-
-| Setting | Default | Allowed range |
-| --- | --- | --- |
-| Active connections per canonical source IP | 128 | 1..65535 |
-| Admissions per IP per fixed minute window | 256 | 1..100000 |
-| Decoder frame results per connection per fixed second window | 1024 | 1..100000 |
-| Invalid frame results per connection lifetime | 512 | 1..65535 |
-| Absolute TLS handshake deadline | 10 seconds | 1..3600 |
-| Absolute unfinished ADC frame deadline | 10 seconds | 1..3600 |
-| Oversize frame discard deadline | 5 seconds | 1..3600 |
-
-The global connection limit (default 1024), idle timeout (current default 600 seconds), fixed 16384-byte frame body and 128-parameter parser limits remain in force. These are dc24h resource policies, not limits imposed by [ADC 1.0.4](https://dc-protocols.github.io/ADC.html). Small numbers of malformed frames are discarded and parsing can resynchronize; repeated invalid input can close the peer under the configured lifetime threshold.
-
-Configure these limits using `[security]` or CLI overrides. See [configuration](CONFIGURATION.md). Zero cannot disable protections. `--check-config` validates ranges without opening ports or a log. Real startup also validates programmatically supplied Network options.
+The ADC and ADCS listeners share an accept-attempt token bucket. Every `accept4` call costs a token, including errors and sockets that the hub later refuses. When credit runs out, the reactor removes the listener watches and rearms them once credit is available, with a pause of at least 20 ms. Existing clients, TLS I/O and deadline processing continue. The kernel can still complete TCP handshakes into its listen queues during the pause. A separate rate budget caps ADCS starts before allocating an OpenSSL session. The hub also caps outstanding TLS handshakes and time per handshake. [Configuration](CONFIGURATION.md)
 
 ## Admission and state bounds
 
-After the kernel accepts a socket, the reactor checks the global active limit, then a shared per-IP limiter **before allocating a TLS session or adding a client watch**. All TCP/TLS listeners share that limiter. Pending TLS handshakes consume active slots. Close/error/timeout/stop release the slot; session initialization and watch failures roll back the active count too. A security admission already granted remains counted in its minute window even if later resource setup fails. Rejections do not extend the window or count as new admissions. The kernel TCP handshake can succeed before the application rejects the socket.
+The reactor checks active and pending slots before setting up a session. The canonical kernel address determines the per-IP bucket. IPv4-mapped IPv6 addresses use IPv4 accounting. Native IPv6 also counts against the active, pending and admission quotas of its `/64` and, when enabled, its `/48`. Clients behind a shared NAT also share the per-IP budgets.
 
-Canonical numeric source IPs come from the accepted sockaddr, not client-supplied ADC fields. IPv4-mapped IPv6 identities normalize to IPv4; listeners still use IPV6_V6ONLY. IPv4/IPv6 textual variants cannot create multiple keys for the same kernel address. Keys are stored only in memory, with at most 48 bytes each and 65536 map entries. An unseen source is rejected when the table is full. On admission, pruning runs at most every five seconds and removes inactive entries whose minute window expired; active entries remain. The map does not grow without bound and contains no persistent bans or account identities.
-
-Minute and frame windows begin with their first admission/result and reset on demand; they are fixed windows, not rolling/token buckets. Adjacent-window bursts are possible. A NAT/proxy's clients share one IP budget; configure operational limits accordingly. Proxy headers and trusted reverse-proxy identity are not implemented.
+Active reservations are retained until cleanup. A failed setup rolls them back, including per-source admission credit. The global attempt and TLS start budgets still count the work spent. Each of the address, `/64` and `/48` tables is capped at 65536 entries. The deadline-ordered index retires an inactive entry once all of its buckets refill. The reactor reclaims expired entries in bounded batches. A full table can refuse unknown keys while retaining quota history for known keys.
 
 ## Frames and deadlines
 
-The reactor charges the per-connection budget before decoding a completed frame or recording the first oversize error. Valid messages, unknown extensions, keepalives and invalid frames all consume a slot. The decoder discards the rest of an oversized frame through LF. It counts an oversized frame once and keeps at most 16 KiB. The Nth invalid result closes the connection when `max_invalid_frames=N`. Once the frame or negotiation budget is exhausted, the reactor closes the connection without parsing the denied frame.
+The reactor charges plaintext bytes to both the connection and the source IP before splitting input into frames. This includes LF, keepalives, unfinished input and bytes discarded after exceeding the frame size. Before decoding, it also charges the connection's frame bucket and the global parser work bucket. The work estimate charges 64 units per decoder result plus four per body byte for an in-range frame. Partial input counts toward its completed frame's cost. One fixed charge covers the oversize result, and the 16 KiB body and 128-parameter caps bound each parse. The lifetime negotiation and invalid-result limits also apply.
 
-TLS handshake time starts at admission. ADC assembly time starts at the first observed byte. On entering oversize discard mode the reactor also starts `discard_timeout` and applies the earlier expiry. Each new frame starts its own clock after LF. The deadline index and checks before receiving and decoding enforce both expiry times independently of activity.
-
-EOF reports a final incomplete frame once. When HUP arrives with data available, the reactor drains that input in bounded turns. A parser `std::bad_alloc` closes the affected connection and emits `adc_parser_allocation` when connection logging is enabled. The ADCS layer continues to handle TLS close notifications and I/O errors.
+The absolute TLS deadline starts at transport admission. The unfinished-frame deadline starts at the read that supplied its first byte. Oversize discard adds its own deadline, so the earlier expiry applies. The reactor checks expiry after decoding, before dispatching a result and releasing the associated deadline. The next frame gets its own deadline. A parser allocation failure closes the affected connection and can emit `adc_parser_allocation` to the private connection log.
 
 ## Observability and privacy
 
-Atomic `security_rejected` counts per-IP/cache admission denials, also included in Network rejected. `security_closed` counts frame-quota/invalid-threshold closes and handshake/partial deadlines (including idle expiry during an unfinished TLS handshake). Ordinary idle expiry, peer I/O failure, EOF and normal stop do not increment it. The INFO shutdown line is `Security stopped; rejected=N closed=N`; atomic fields are sampled independently rather than transactionally.
-
-Rate-limited warnings identify admission quotas, frame quotas and partial-frame deadlines without source addresses or payloads. Opt-in INFO lifecycle logs add `security_quota` and `partial_frame_timeout`, reusing `handshake_timeout` for TLS expiry. Counts and warnings can remain visible even when detailed peer events are disabled. No ADC text, nicknames, CID/PID, passwords/hashes or source IPs are logged. Listener readiness still shows configured local bind addresses. See [LOGGING.md](LOGGING.md).
-
-## Other retained controls and limits
-
-TLS >=1.2 protects only ADCS sockets. Loadable matching PEM credentials are checked before readiness; clients must validate trust/name/validity. No client certificates or password authentication exist. Keep keys outside Git with restricted permissions. INI reads and log files retain descriptor/type/size checks, collision protection and single-line bounded UTF-8 logging; use trusted directories. SIGINT/SIGTERM cleanup is synchronous, SIGPIPE is ignored by main, and descriptors use close-on-exec. [TLS](ADCS_TLS.md) and [configuration](CONFIGURATION.md) describe operational details.
-
-These controls are not DDoS protection, a byte-bandwidth limiter, an authenticated audit trail or a security audit. Slow disk/stderr can block synchronous logging. Fatal reactor/allocation errors can still terminate the process. There is no per-subnet/global connection-attempt rate limiter, abuse sharing across processes, serializer/output backpressure, session semantic validation, accounts/roles/bans, hub password storage, application SQL persistence or role-based HTTP administrative authorization yet. Future modules must implement those explicitly. Tests and their actual OS/toolchain coverage are in [TESTING.md](TESTING.md).
+The authenticated local status response exposes the address and prefix table gauges plus counters for full history, rate pauses, TLS start refusals, byte-rate closures and parser work closures. The shutdown JSONL summary includes the same values. Warning and aggregate records carry reason codes and counts. Text and JSONL writers use bounded queues and report dropped records. [API](API.md) · [Logging](LOGGING.md) · [Tests](TESTING.md)
 
 ## Database credentials — alpha-0.1.8
 

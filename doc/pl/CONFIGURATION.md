@@ -125,13 +125,13 @@ Opis logowania zawiera nazwy zdarzeń, limity kolejek i zasady rotacji obu plik�
 
 ## Security — alpha-0.1.7
 
-Domyślne wartości obowiązują także bez sekcji security. Każda jest dodatnią liczbą całkowitą; zero nie wyłącza limitu. Składnia/zakres pliku muszą być poprawne przed CLI, a końcowe ustawienia sprawdza `security::validate`.
+Domyślne wartości obowiązują także bez sekcji security. Limity liczbowe są dodatnimi liczbami całkowitymi. Opcjonalny przełącznik IPv6 /48 przyjmuje `on` lub `off`. Składnia/zakres pliku muszą być poprawne przed CLI, a końcowe ustawienia sprawdza `security::validate`.
 
 | Klucz INI w `[security]` | Nadpisanie CLI | Domyślnie | Zakres | Znaczenie |
 | --- | --- | --- | --- | --- |
 | `max_connections_per_ip` | `--max-per-ip` | 128 | 1..65535 | Aktywni klienci na IP |
-| `max_accepts_per_minute` | `--accepts-per-minute` | 256 | 1..100000 | Przyjęcia/IP/stała minuta |
-| `max_frames_per_second` | `--frames-per-second` | 1024 | 1..100000 | Wyniki dekodera/klient/stała sekunda |
+| `max_accepts_per_minute` | `--accepts-per-minute` | 256 | 1..100000 | Odnawianie tokenów przyjęcia na IP w ciągu minuty |
+| `max_frames_per_second` | `--frames-per-second` | 1024 | 1..100000 | Odnawianie tokenów ramek na połączenie w ciągu sekundy |
 | `max_invalid_frames` | `--max-invalid-frames` | 512 | 1..65535 | Błędy/czas życia połączenia |
 | `tls_handshake_timeout` | `--tls-handshake-timeout` | 10 | 1..3600 | Bezwzględny termin TLS, sekundy |
 | `max_tls_handshakes` | Tylko INI | 128 | 1..65535 | Oczekujące negocjacje TLS we wszystkich nasłuchach |
@@ -139,7 +139,22 @@ Domyślne wartości obowiązują także bez sekcji security. Każda jest dodatni
 | `partial_frame_timeout` | `--partial-frame-timeout` | 10 | 1..3600 | Termin niedokończonej ramki, sekundy |
 | `discard_timeout` | `--discard-timeout` | 5 | 1..3600 | Czas odrzucania za długiej ramki do LF, sekundy |
 
-Porty współdzielą stan przyjęć IP. Limit ramek dla połączenia obejmuje keepalive i błędy dekodera. Próg błędów dotyczy całego życia połączenia. Termin częściowej ramki biegnie od pierwszego bajtu. Po przekroczeniu rozmiaru obowiązuje wcześniejszy z pierwotnego terminu i terminu odrzucania. Kolejna ramka po LF uruchamia własny licznik.
+| Dodatkowe ustawienia INI | Wartości domyślne | Zakres | Zastosowanie |
+| --- | --- | --- | --- |
+| `accept_attempts_per_second`, `accept_attempt_burst` | 512, 128 | 1..100000 każde | Tempo i pojemność puli prób przyjęcia ADC i ADCS |
+| `tls_starts_per_second`, `tls_start_burst` | 128, 32 | 1..100000 każde | Rozpoczynanie nowych sesji TLS |
+| `accept_burst_per_ip`, `frame_burst` | Mniejsza z ustawionego tempa i odpowiednio 128 lub 1024 | 1..100000 każde | Pojemność puli przyjęć na IP i ramek na połączenie |
+| `identity_burst_per_ip`, `identity_burst` | Mniejsza z ustawionego tempa i odpowiednio 64 lub 128 | 1..100000 każde | Pojemność puli początkowych INF na IP i na hub |
+| `input_bytes_per_second`, `input_byte_burst` | 1048576, 262144 | Tempo 1..67108864, pojemność 16385..67108864 | Bajty w postaci jawnej na połączenie |
+| `ip_input_bytes_per_second`, `ip_input_byte_burst` | 4194304, 1048576 | Tempo 1..67108864, pojemność 16385..67108864 | Bajty w postaci jawnej na adres IP |
+| `parser_work_per_second`, `parser_work_burst` | 16777216, 1048576 | Tempo 1..67108864, pojemność 65600..67108864 | Szacowany koszt parsowania dla ADC i ADCS |
+| `ipv6_64_max_connections`, `ipv6_64_max_pending` | 512, 128 | 1..65535 każde | Aktywne połączenia i oczekujące logowania dla /64 |
+| `ipv6_64_admissions_per_minute`, `ipv6_64_admission_burst` | 1024, 256 | 1..100000 każde | Tempo i pojemność puli przyjęć dla /64 |
+| `ipv6_48_enabled` | off | on, off | Dodatkowe limity /48 dla natywnego IPv6 |
+| `ipv6_48_max_connections`, `ipv6_48_max_pending` | 2048, 192 | 1..65535 każde | Aktywne połączenia i oczekujące logowania dla włączonego /48 |
+| `ipv6_48_admissions_per_minute`, `ipv6_48_admission_burst` | 4096, 512 | 1..100000 każde | Tempo i pojemność puli przyjęć dla włączonego /48 |
+
+Porty współdzielą stan przyjęć IP. Limit ramek dla połączenia obejmuje keepalive i błędy dekodera. Próg błędów dotyczy całego życia połączenia. Termin częściowej ramki biegnie od pierwszego bajtu. Po przekroczeniu rozmiaru obowiązuje wcześniejszy z pierwotnego terminu i terminu odrzucania. Wynik dekodowania ukończonego w chwili upływu terminu lub później jest odrzucany. Kolejna ramka po LF uruchamia własny licznik.
 
 Udany odczyt, w tym keepalive ADC, odświeża licznik bezczynności. Po zalogowaniu odświeża go również udany zapis danych. Przy `idle_timeout = 0` zalogowane sesje mogą bezterminowo zajmować miejsca, a połączenia przed zalogowaniem korzystają z domyślnego limitu 600 sekund. Terminy negocjacji TLS, logowania, niedokończonej ramki, wysyłania i zamykania obowiązują niezależnie. Opcja Linuksa `TCP_USER_TIMEOUT` ma wartość 120 sekund. [Bezpieczeństwo sieci](NETWORK_SECURITY.md) · [Procedura lokalna](CONFIGURATION_EDITOR.md)
 

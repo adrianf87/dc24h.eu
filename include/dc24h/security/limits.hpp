@@ -1,12 +1,13 @@
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 
 namespace dc24h::security {
 
@@ -14,6 +15,26 @@ namespace dc24h::security {
 using Clock = std::chrono::steady_clock;
 inline constexpr std::size_t max_tracked_peers = 65536;
 inline constexpr std::size_t max_peer_key_bytes = 48;
+inline constexpr std::uint32_t max_operation_rate = 100000;
+inline constexpr std::uint32_t max_work_rate = 64 * 1024 * 1024;
+inline constexpr std::uint32_t min_input_burst = 16385; // Maximum ADC frame including LF.
+
+struct RateLimit {
+    std::uint32_t rate;
+    std::uint32_t burst;
+};
+
+struct PrefixLimits {
+    std::size_t connections;
+    std::size_t pending;
+    RateLimit admissions; // Per minute.
+};
+
+struct TransportStatistics {
+    std::uint64_t tracked_ips{}, tracked_ipv6_64{}, tracked_ipv6_48{};
+    std::uint64_t history_rejected{}, accept_rate_pauses{}, tls_rate_rejected{};
+    std::uint64_t input_rate_closed{}, parser_work_closed{};
+};
 
 struct Limits {
     std::size_t max_connections_per_ip{128};
@@ -34,26 +55,84 @@ struct Limits {
     std::chrono::seconds discard_timeout{5};
     std::size_t max_tls_handshakes{128};
     std::size_t max_tls_handshakes_per_ip{16};
+    RateLimit accept_attempts{512, 128};
+    RateLimit tls_starts{128, 32};
+    std::optional<std::uint32_t> accept_burst_per_ip;
+    std::optional<std::uint32_t> frame_burst;
+    std::optional<std::uint32_t> identity_burst_per_ip;
+    std::optional<std::uint32_t> identity_burst;
+    RateLimit input_per_connection{1024 * 1024, 256 * 1024};
+    RateLimit input_per_ip{4 * 1024 * 1024, 1024 * 1024};
+    RateLimit parser_work{16 * 1024 * 1024, 1024 * 1024};
+    PrefixLimits ipv6_64{512, 128, {1024, 256}};
+    bool limit_ipv6_48{false};
+    PrefixLimits ipv6_48{2048, 192, {4096, 512}};
 };
 
 // Reject zero and unreasonably large values. The caller must also verify
 // global limits such as Network::max_connections.
 void validate(const Limits& limits);
 
+// Fixed-point token credit. The period is one second or one minute, and the
+// caller supplies validated positive settings.
+class TokenBucket final {
+public:
+    explicit TokenBucket(RateLimit limits, std::chrono::seconds period = std::chrono::seconds(1)) noexcept;
+    [[nodiscard]] bool available(Clock::time_point now, std::size_t cost = 1) noexcept;
+    [[nodiscard]] bool admit(Clock::time_point now, std::size_t cost = 1) noexcept;
+    [[nodiscard]] Clock::time_point ready_at(Clock::time_point now) noexcept;
+    [[nodiscard]] Clock::time_point full_at() const noexcept;
+
+private:
+    friend class PeerLimiter;
+    void refill(Clock::time_point now) noexcept;
+    void consume(std::size_t cost = 1) noexcept;
+    void refund() noexcept;
+    [[nodiscard]] Clock::time_point replenished_at(std::uint64_t missing) const noexcept;
+
+    std::uint32_t rate_;
+    std::uint64_t scale_, capacity_, credit_;
+    Clock::time_point updated_{Clock::time_point::min()};
+};
+
+// Each decoding attempt pays fixed work plus a conservative cost per byte.
+// The byte charge covers Unicode validation/normalization and token allocation.
+[[nodiscard]] constexpr std::uint32_t parser_work_units(std::uint32_t body_bytes) noexcept {
+    return 64 + 4 * body_bytes;
+}
+
+class FrameDeadline final {
+public:
+    void observe(Clock::time_point read_at, std::chrono::seconds timeout) noexcept;
+    // Keep an expired deadline available for the reactor to enforce before it
+    // dispatches the result, even if the decoder already consumed the LF.
+    void decoded(Clock::time_point started, Clock::time_point completed, bool in_progress,
+                 bool discarding, std::chrono::seconds discard_timeout) noexcept;
+    [[nodiscard]] Clock::time_point next() const noexcept;
+
+private:
+    Clock::time_point partial_{Clock::time_point::max()};
+    Clock::time_point discard_{Clock::time_point::max()};
+};
+
 // One instance per network event loop. Caller supplies canonical, bounded IP keys.
-// Successful admissions (not rejected attempts) count against the minute budget.
-// IPs are stored only in memory and
-// are never written to logs. Complete pending ownership at actual readiness;
+// Successful admissions consume per-source admission credit. The optional
+// prefix key holds the first eight network-order bytes of a native IPv6 address.
+// Complete pending ownership at actual readiness and
 // release exactly once with that connection's negotiating flag on cleanup.
 class PeerLimiter final {
 public:
-    enum class Admission { accepted, quota, tls_handshake_limit };
+    enum class Admission { accepted, quota, tls_handshake_limit, history_full };
 
-    explicit PeerLimiter(Limits limits, std::size_t connection_capacity = 65535);
+    explicit PeerLimiter(Limits limits, std::size_t connection_capacity = 65535,
+                         std::size_t history_capacity = max_tracked_peers);
+    PeerLimiter(const PeerLimiter&) = delete;
+    PeerLimiter& operator=(const PeerLimiter&) = delete;
     [[nodiscard]] bool admit(std::string_view peer, Clock::time_point now) {
         return admit(peer, now, false) == Admission::accepted;
     }
-    [[nodiscard]] Admission admit(std::string_view peer, Clock::time_point now, bool tls_handshake);
+    [[nodiscard]] Admission admit(std::string_view peer, Clock::time_point now, bool tls_handshake,
+                                  std::string_view ipv6_prefix = {});
     // Cancel a reservation before transport/session admission commits, on the
     // owner thread and before any other operation on this peer.
     void cancel_admission(const std::string& peer, bool tls_handshake = false) noexcept;
@@ -62,47 +141,57 @@ public:
     void release_tls_handshake(const std::string& peer) noexcept;
     // Exactly once at completed own-INF delivery, not merely valid identity.
     void complete_login(const std::string& peer) noexcept;
-    // Shared per-IP minute and hub second windows. Charge before an initial
+    // Shared per-IP minute and hub second budgets. Charge before an initial
     // INF may reach the verifier; rejected checks never allocate map entries.
     [[nodiscard]] bool identity_check(const std::string& peer, Clock::time_point now) noexcept;
-    [[nodiscard]] std::size_t tracked_peers() const noexcept { return entries_.size(); }
+    [[nodiscard]] bool admit_bytes(const std::string& peer, std::size_t bytes, Clock::time_point now) noexcept;
+    void expire_history(Clock::time_point now) noexcept;
+    [[nodiscard]] std::size_t tracked_peers() const noexcept { return addresses_.entries.size(); }
+    [[nodiscard]] std::size_t tracked_ipv6_64() const noexcept { return subnets_.entries.size(); }
+    [[nodiscard]] std::size_t tracked_ipv6_48() const noexcept { return networks_.entries.size(); }
     [[nodiscard]] std::size_t pending_logins() const noexcept { return pending_; }
 
 private:
+    using Expirations = std::multimap<Clock::time_point, std::string_view>;
     struct Entry {
-        std::size_t active{0};
-        std::uint32_t attempts{0};
-        Clock::time_point window_started{};
-        std::size_t pending{0};
-        std::size_t tls_handshakes{0};
-        std::uint32_t identity_checks{0};
-        Clock::time_point identity_window{};
-        bool identity_started{false};
+        struct Slots {
+            std::size_t active{}, pending{}, tls_handshakes{};
+            std::array<Entry*, 2> prefixes{};
+        } slots;
+        TokenBucket admissions, identity, input;
+        Expirations::iterator expiry;
     };
-    void prune(Clock::time_point now);
-    Limits limits_;
+    struct Table {
+        std::map<std::string, Entry, std::less<>> entries;
+        Expirations expirations;
+        Entry* insert(std::string_view key, const PrefixLimits& policy, const Limits& limits);
+        void erase(Entry& entry) noexcept;
+        void schedule(Entry& entry, Clock::time_point when) noexcept;
+        void release(Entry& entry) noexcept;
+        void prune(Clock::time_point now) noexcept;
+    };
+    void complete_login(Entry& entry) noexcept;
+    void release(Entry& entry, bool negotiating) noexcept;
+    [[nodiscard]] Entry* find_peer(std::string_view peer) noexcept;
+
+    const Limits limits_;
+    const PrefixLimits address_policy_;
+    const std::size_t history_capacity_;
     std::size_t handshake_limit_;
     std::size_t handshake_limit_per_ip_;
-    std::unordered_map<std::string, Entry> entries_;
-    std::optional<Clock::time_point> last_prune_;
+    Table addresses_, subnets_, networks_;
     std::size_t pending_{0};
     std::size_t tls_handshakes_{0};
-    std::uint32_t identity_checks_{0};
-    std::optional<Clock::time_point> identity_window_;
+    TokenBucket identity_checks_;
 };
 
-// Simple fixed one-second window: one instance per connection. Every ADC
-// frame (including invalid and keepalive) consumes a unit of the budget.
+// One instance per connection. Invalid frames and keepalives also cost a token.
 class FrameLimiter final {
 public:
-    explicit FrameLimiter(std::uint32_t max_per_second) noexcept
-        : maximum_(max_per_second) {}
-    [[nodiscard]] bool admit(Clock::time_point now) noexcept;
+    explicit FrameLimiter(std::uint32_t max_per_second, std::optional<std::uint32_t> burst = {}) noexcept;
+    [[nodiscard]] bool admit(Clock::time_point now) noexcept { return budget_.admit(now); }
 private:
-    std::uint32_t maximum_;
-    std::uint32_t count_{0};
-    Clock::time_point window_started_{};
-    bool started_{false};
+    TokenBucket budget_;
 };
 
 // Per-connection cumulative plaintext input through complete login, including

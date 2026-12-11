@@ -28,13 +28,14 @@
 namespace {
 using namespace std::chrono_literals;
 
-enum class Fault { watch, transport, session, protocol, parser, frame_quota, hangup };
+enum class Fault { none, watch, transport, session, protocol, parser, frame_quota, parser_work, byte_rate, decode_deadline, hangup };
 
 struct FaultFixture {
     std::array<sockaddr_storage, 2> addresses{};
     std::array<int, 2> listener_fds{-1, -1};
     std::atomic<unsigned> listener_mask{}, rearm_errors{}, rollback_count{}, client_unwatched{};
     std::atomic<unsigned> allocation_errors{};
+    std::atomic<unsigned> decode_pauses{};
     std::atomic<bool> armed{};
     int ipv6_only{-1};
     Fault fault;
@@ -138,6 +139,11 @@ extern "C" void* __wrap__Znwm(std::size_t size) {
             (test->parser_allocation_size != 0 && size == test->parser_allocation_size)) {
             test->fail_allocation = false;
             test->parser_allocation_size = 0;
+            if (test->fault == Fault::decode_deadline) {
+                ++test->decode_pauses;
+                std::this_thread::sleep_for(1100ms);
+                return __real__Znwm(size);
+            }
             ++test->allocation_errors;
             throw std::bad_alloc();
         }
@@ -318,11 +324,17 @@ void parser_and_hangup_recovery(dc24h::logging::Logger& logger, Fault fault) {
         FaultFixture fixture{.fault = fault};
         dc24h::network::Options options;
         options.listeners = {{"127.0.0.1", 0}, {"127.0.0.1", 0}};
-        const std::string body = "HMSG Café" + std::string(164, 'a');
+        std::string body = "HMSG Café";
+        const bool full_frame = fault == Fault::parser_work || fault == Fault::byte_rate;
+        const bool quota = full_frame || fault == Fault::frame_quota;
+        body.resize(full_frame ? 16384 : body.size() + 164, 'a');
         const auto input = fault == Fault::hangup ? std::string(24, '\n') + "HSUP ADBASE ADTIGR\n" :
-            (fault == Fault::frame_quota ? "\n" : "") + body + '\n';
+            (quota ? "\n" : "") + body + '\n';
         if (fault != Fault::hangup) { fixture.parser_allocation_size = body.size() * sizeof(std::int32_t); }
         if (fault == Fault::frame_quota) { options.security.max_frames_per_second = 1; }
+        if (fault == Fault::parser_work) { options.security.parser_work = {1, dc24h::security::parser_work_units(16384)}; }
+        if (fault == Fault::byte_rate) { options.security.input_per_connection = {1, 16385}; }
+        if (fault == Fault::decode_deadline) { options.security.partial_frame_timeout = 1s; }
         dc24h::network::TcpServer server(logger, options);
         std::exception_ptr error;
         auto worker = run_with_faults(server, fixture, error);
@@ -332,7 +344,9 @@ void parser_and_hangup_recovery(dc24h::logging::Logger& logger, Fault fault) {
         fixture.armed = true;
         const LoopbackClient peer(fixture.addresses[0]);
         peer.write(input);
-        if (fault == Fault::frame_quota) { require(peer.drain().starts_with("ISTA 240 "), "Frame limit was not enforced"); }
+        if (quota || fault == Fault::decode_deadline) {
+            require(peer.drain().starts_with("ISTA 240 "), "Missing terminal security status");
+        }
         else { peer.expect_closed(); }
         wait_for([&] { return server.statistics().closed == 1; }, "Input fixture did not release its session");
         const auto measured = server.statistics();
@@ -341,9 +355,15 @@ void parser_and_hangup_recovery(dc24h::logging::Logger& logger, Fault fault) {
         if (fault == Fault::hangup) {
             require(measured.adc_keepalives == 24 && measured.adc_frames == 1 && measured.received_bytes == input.size(),
                     "HUP lost input across read turns");
-        } else if (fault == Fault::frame_quota) {
+        } else if (quota) {
             require(fixture.allocation_errors == 0 && measured.security_closed == 1 && measured.adc_keepalives == 1 &&
                     measured.adc_frames == 0 && measured.adc_invalid == 0, "Over-quota frame reached the parser");
+            require(measured.transport_security.parser_work_closed == (fault == Fault::parser_work ? 1U : 0U) &&
+                    measured.transport_security.input_rate_closed == (fault == Fault::byte_rate ? 1U : 0U),
+                    "Wrong input quota recorded");
+        } else if (fault == Fault::decode_deadline) {
+            require(fixture.decode_pauses == 1 && measured.security_closed == 1 &&
+                    measured.adc_frames == 0 && measured.adc_invalid == 0, "Expired decoding result dispatched");
         } else {
             require(fixture.allocation_errors == 1 && measured.adc_frames == 0 && measured.adc_invalid == 0,
                     "Parser allocation failure committed a frame or was counted as invalid input");
@@ -357,6 +377,57 @@ void parser_and_hangup_recovery(dc24h::logging::Logger& logger, Fault fault) {
         require(server.statistics().sessions_completed == 3, "Input fixture leaked a session");
     }
     require(fd_count() == baseline, "Input fault leaked descriptors");
+}
+
+void global_admission_budget(dc24h::logging::Logger& logger) {
+    FaultFixture fixture{.fault = Fault::none};
+    dc24h::network::Options options;
+    options.listeners = {{"127.0.0.1", 0}, {"127.0.0.1", 0}};
+    options.security.accept_attempts = {1, 1};
+    dc24h::network::TcpServer server(logger, options);
+    std::exception_ptr error;
+    auto worker = run_with_faults(server, fixture, error);
+    wait_for([&] { return server.listeners_ready(); }, "Rate fixture listeners never became ready");
+    const LoopbackClient existing(fixture.addresses[0]);
+    wait_for([&] { return server.statistics().transport_security.accept_rate_pauses == 1; }, "Rate pause was not observed");
+    require(server.statistics().accept_cooldown && fixture.listener_mask == 0, "Rate pause left a listener watched");
+    const LoopbackClient queued(fixture.addresses[1]);
+    existing.negotiate();
+    require(server.statistics().accepted == 1, "Second listener bypassed the global attempt budget");
+    queued.negotiate();
+    require(server.statistics().accepted == 2 && server.statistics().rejected == 0, "Queued client did not recover");
+    server.request_stop();
+    worker.join();
+    if (error) { std::rethrow_exception(error); }
+}
+
+void ipv6_prefix_quota(dc24h::logging::Logger& logger) {
+    if (!ipv6_available()) { return; }
+    FaultFixture fixture{.fault = Fault::none};
+    dc24h::network::Options options;
+    options.listeners = {{"::1", 0}, {"127.0.0.1", 0}};
+    options.security.ipv6_64.pending = 1;
+    dc24h::network::TcpServer server(logger, options);
+    std::exception_ptr error;
+    auto worker = run_with_faults(server, fixture, error);
+    wait_for([&] { return server.listeners_ready(); }, "IPv6 fixture listeners never became ready");
+    {
+        const LoopbackClient first(fixture.addresses[0]);
+        first.negotiate();
+        const LoopbackClient second(fixture.addresses[0]);
+        second.expect_closed();
+        const LoopbackClient ipv4(fixture.addresses[1]);
+        ipv4.negotiate();
+        const auto snapshot = server.statistics();
+        require(snapshot.accepted == 2 && snapshot.security_rejected == 1 &&
+                snapshot.transport_security.tracked_ipv6_64 == 1, "IPv6 quota was applied to the wrong peers");
+    }
+    wait_for([&] { return server.statistics().active == 0; }, "IPv6 fixture did not release its slots");
+    const LoopbackClient recovered(fixture.addresses[0]);
+    recovered.negotiate();
+    server.request_stop();
+    worker.join();
+    if (error) { std::rethrow_exception(error); }
 }
 
 void parser() {
@@ -520,10 +591,13 @@ int main() {
             admission_recovery(logger, fault);
         }
         admission_recovery(logger, Fault::watch, true);
-        for (const auto fault : {Fault::parser, Fault::frame_quota, Fault::hangup}) {
+        global_admission_budget(logger);
+        ipv6_prefix_quota(logger);
+        for (const auto fault : {Fault::parser, Fault::frame_quota, Fault::parser_work, Fault::byte_rate,
+                                 Fault::decode_deadline, Fault::hangup}) {
             parser_and_hangup_recovery(logger, fault);
         }
-        std::cout << "PASS: network lifecycle, admission rollback, parser isolation, frame quota and HUP drain\n";
+        std::cout << "PASS: network lifecycle, admission recovery, pre-parser quotas, deadlines and HUP drain\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';

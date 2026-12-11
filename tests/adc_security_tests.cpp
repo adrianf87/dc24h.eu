@@ -1,8 +1,10 @@
 #include "dc24h/adc/protocol_control.hpp"
 #include "dc24h/adc/serializer.hpp"
+#include "dc24h/text/nfc.hpp"
 
 #include <array>
 #include <cstdint>
+#include <ctime>
 #include <iostream>
 #include <optional>
 #include <random>
@@ -218,6 +220,28 @@ void oversize_without_lf() {
     check_wire(wire, chunks, "oversize without LF");
 }
 
+void measure_nfc() {
+    constexpr int samples = 128;
+    for (const auto length : {std::size_t{4096}, max_frame_bytes}) {
+        const std::string ascii(length, 'a');
+        std::string unicode;
+        unicode.reserve(length);
+        while (unicode.size() < length) { unicode += "żó"; }
+        const auto measure = [](std::string_view input) {
+            const auto start = std::clock();
+            for (int i = 0; i < samples; ++i) {
+                if (dc24h::text::check_nfc(input) != dc24h::text::NfcCheck::valid) {
+                    throw std::runtime_error("NFC timing fixture rejected");
+                }
+            }
+            const auto elapsed = static_cast<double>(std::clock() - start);
+            return elapsed * 1000000.0 / (CLOCKS_PER_SEC * static_cast<double>(samples));
+        };
+        std::cout << "NFC " << length << " bytes, CPU us/check: ASCII=" << measure(ascii)
+                  << ", UTF-8=" << measure(unicode) << '\n';
+    }
+}
+
 std::string mutate(std::mt19937& rng, std::string value) {
     const auto roll = rng() % 5U;
     if (value.empty() || roll == 1U) {
@@ -275,6 +299,7 @@ int main() {
         kind_mismatch_precedes_profile();
         disconnected_precedes_profile();
         oversize_without_lf();
+        measure_nfc();
         fuzz_campaign();
         std::cout << "PASS: ADC parser validation, 4096-mutation fuzz and protocol control\n";
         return 0;

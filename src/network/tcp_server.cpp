@@ -36,7 +36,10 @@ using Clock = std::chrono::steady_clock;
 constexpr std::chrono::seconds drain_budget{2};
 constexpr std::chrono::milliseconds shutdown_alert_grace{250};
 constexpr std::chrono::seconds accept_retry_delay{1};
+constexpr std::chrono::milliseconds accept_throttle_delay{20};
 constexpr int read_budget = 8;
+constexpr std::size_t max_listeners = 16;
+static_assert(security::min_input_burst == adc::max_frame_bytes + 1);
 using Event = logging::ConnectionEvent;
 using logging::JsonCategory;
 using Cause = users::CloseCause;
@@ -176,6 +179,13 @@ std::string peer_identity(const sockaddr_storage& address) {
     return std::string(family == AF_INET ? "4:" : "6:") + text.data();
 }
 
+std::string_view peer_ipv6_prefix(const sockaddr_storage& address) noexcept {
+    if (address.ss_family != AF_INET6) { return {}; }
+    const auto& ip = reinterpret_cast<const sockaddr_in6*>(&address)->sin6_addr;
+    if (IN6_IS_ADDR_V4MAPPED(&ip)) { return {}; }
+    return {reinterpret_cast<const char*>(ip.s6_addr), 8};
+}
+
 // Inline links keep one queue entry per client and allow constant-time removal
 // on disconnect, including when a token has not reached the front yet.
 class ClientQueue final {
@@ -231,7 +241,8 @@ struct Connection {
     Connection(std::uint64_t token, Clock::time_point admitted, std::string_view key,
                std::unique_ptr<adcs::Connection> secure, const security::Limits& limits)
         : last_activity(admitted), tls(std::move(secure)), tls_ready(!tls), peer_key(key),
-          frame_budget(limits.max_frames_per_second), negotiation(limits.max_login_bytes, limits.max_login_frames),
+          frame_budget(limits.max_frames_per_second, limits.frame_burst), byte_budget(limits.input_per_connection),
+          negotiation(limits.max_login_bytes, limits.max_login_frames),
           modified{token}, buffered{token} {}
 
     Fd fd;
@@ -241,10 +252,10 @@ struct Connection {
     bool tls_ready{true};
     bool input_wants_write{false};
     std::string peer_key;
-    std::optional<Clock::time_point> partial_started;
-    std::optional<Clock::time_point> discard_started;
+    security::FrameDeadline frame_deadline;
     std::size_t invalid_frames{0};
     security::FrameLimiter frame_budget;
+    security::TokenBucket byte_budget;
     bool security_violation{false};
     std::optional<adcs::IoStatus> write_wait;
     std::array<char, read_buffer_bytes> input{};
@@ -348,7 +359,7 @@ Endpoint parse_endpoint(std::string_view text) {
 TcpServer::TcpServer(logging::Logger& logger, Options options)
     : logger_(logger), options_(std::move(options)), pending_bans_(options_.bans) {
     if ((options_.listeners.empty() && options_.tls_listeners.empty()) ||
-        options_.listeners.size() + options_.tls_listeners.size() > 16 ||
+        options_.listeners.size() + options_.tls_listeners.size() > max_listeners ||
         options_.max_connections == 0 || options_.max_connections > 65535 ||
         options_.idle_timeout < std::chrono::seconds::zero() || options_.idle_timeout > max_idle_timeout) {
         throw std::invalid_argument("Invalid TCP limits (listeners 1..16, connections 1..65535, idle 0..86400s)");
@@ -465,6 +476,9 @@ Statistics TcpServer::statistics() const noexcept {
     result.accept_cooldown = result.listeners_started && listener_state == ListenerState::cooldown;
     result.connection_capacity_available = result.active < std::min(options_.max_connections, options_.users.max_sessions);
     result.accept_pauses = accept_pauses_.load();
+    result.transport_security = {tracked_ips_.load(), tracked_ipv6_64_.load(), tracked_ipv6_48_.load(),
+        history_rejected_.load(), accept_rate_pauses_.load(), tls_rate_rejected_.load(),
+        input_rate_closed_.load(), parser_work_closed_.load()};
     return result;
 }
 
@@ -648,18 +662,32 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         ~PublishOnExit() { publish(); }
     } publish_on_exit{publish_users};
     security::PeerLimiter peer_limiter(options_.security, std::min(options_.max_connections, login.sessions().capacity()));
+    security::TokenBucket accept_budget(options_.security.accept_attempts);
+    security::TokenBucket tls_start_budget(options_.security.tls_starts);
+    security::TokenBucket parser_budget(options_.security.parser_work);
+    const auto publish_peer_history = [&] {
+        tracked_ips_.store(peer_limiter.tracked_peers());
+        tracked_ipv6_64_.store(peer_limiter.tracked_ipv6_64());
+        tracked_ipv6_48_.store(peer_limiter.tracked_ipv6_48());
+    };
     std::array<std::uint64_t, static_cast<std::size_t>(adcs::IoError::count)> tls_errors{};
     std::uint64_t tls_handshake_rejections{}, tls_unacknowledged_shutdowns{};
     users::SessionIds session_ids(static_cast<std::uint64_t>(listeners.size()+1));
     constexpr int epoll_batch = 64;
     constexpr int tls_batch = 16;
     constexpr int scheduler_batch = 128;
+    constexpr int accept_batch = 64;
     std::array<epoll_event, epoll_batch + tls_batch> events{};
     Clock::time_point resume_accepting{};
+    bool resource_pause{};
+    std::size_t next_listener{};
     std::optional<Clock::time_point> drain_deadline;
     const auto processing = [&] { return drain_deadline ? Clock::now() < *drain_deadline : !stop_.stop_requested(); };
 
-    enum class Warning { invalid_frame, connection_limit, idle, tls_failure, handshake_timeout, peer_io, admission_quota, tls_handshake_limit, frame_quota, partial_frame, login_timeout, output_timeout, negotiation_limit, identity_limit, authentication_limit, session_id_limit, session_limit, tcp_protection, admission_memory, parser_memory, count };
+    enum class Warning { invalid_frame, connection_limit, idle, tls_failure, handshake_timeout, peer_io, admission_quota,
+        tls_handshake_limit, frame_quota, partial_frame, login_timeout, output_timeout, negotiation_limit, identity_limit,
+        authentication_limit, session_id_limit, session_limit, tcp_protection, admission_memory, parser_memory,
+        accept_rate, tls_rate, history_full, input_rate, parser_work, count };
     std::array<std::optional<Clock::time_point>, static_cast<std::size_t>(Warning::count)> last_warnings{};
     auto warn_once = [&](Warning category, std::string_view message) {
         const auto now = Clock::now();
@@ -682,11 +710,15 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
             system_failure("remove TCP listener watch");
         }
     };
-    auto pause_accepting = [&](std::string_view reason, int error) {
+    auto pause_listeners = [&](Clock::time_point until) {
         listener_state_.store(ListenerState::cooldown);
         for (std::size_t i = 0; i < listener_count; ++i) { remove_listener_watch(i); }
-        resume_accepting = Clock::now() + accept_retry_delay;
-        const auto pauses = accept_pauses_.fetch_add(1) + 1;
+        resume_accepting = until;
+        return accept_pauses_.fetch_add(1) + 1;
+    };
+    auto pause_accepting = [&](std::string_view reason, int error) {
+        resource_pause = true;
+        const auto pauses = pause_listeners(Clock::now() + accept_retry_delay);
         logger_.event_json(JsonCategory::hub, "listeners_paused", {
             {"reason", reason}, {"socket_error", static_cast<unsigned>(error)}, {"accept_pauses", pauses},
         });
@@ -701,11 +733,15 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
                 throw std::system_error(error, std::generic_category(), "rearm TCP listeners");
             }
             resume_accepting = Clock::now() + accept_retry_delay;
+            resource_pause = true;
             logger_.event_json(JsonCategory::hub, "listeners_rearm_failed", {{"socket_error", static_cast<unsigned>(error)}});
             return;
         }
         listener_state_.store(ListenerState::accepting);
-        logger_.event_json(JsonCategory::hub, "listeners_resumed");
+        if (resource_pause) {
+            resource_pause = false;
+            logger_.event_json(JsonCategory::hub, "listeners_resumed");
+        }
     };
     auto log_peer = [&](std::string_view event, std::uint64_t id, const Connection& connection,
                         std::optional<Cause> transport_cause = {}) noexcept {
@@ -803,9 +839,8 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
     auto begin_close = [&](auto iterator, adc::CloseReason reason, Clock::time_point now) {
         login.close(iterator->first, reason, now);
     };
-    auto client_deadlines = [&](std::uint64_t token, const Connection& connection) {
+    auto client_deadlines = [&](const users::Session& session, const Connection& connection) {
         ClientDeadlines times;
-        const auto& session = login.session_model(token);
         if (session.closing()) {
             times.terminal = *session.timeline().closing + options_.security.close_timeout;
             if (connection.tls_close_sent_at && drain_deadline) {
@@ -817,10 +852,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         const auto accepted = session.timeline().accepted;
         if (connection.tcp_eof) { times.terminal = *connection.tcp_eof + options_.security.close_timeout; }
         if (connection.tls && !connection.tls_ready) { times.handshake = accepted + options_.security.tls_handshake_timeout; }
-        if (connection.partial_started) { times.partial = *connection.partial_started + options_.security.partial_frame_timeout; }
-        if (connection.discard_started) {
-            times.partial = std::min(times.partial, *connection.discard_started + options_.security.discard_timeout);
-        }
+        times.partial = connection.frame_deadline.next();
         if (!session.was_ready()) { times.login = accepted + options_.security.login_timeout; }
         if (connection.output_progress) { times.output = *connection.output_progress + options_.security.output_timeout; }
         const auto idle = active_settings->idle_timeout.count() == 0 && !session.was_ready()
@@ -830,7 +862,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
     };
     auto expire = [&](auto iterator, Clock::time_point now) {
         auto& connection = iterator->second;
-        const auto times = client_deadlines(iterator->first, connection);
+        const auto times = client_deadlines(login.session_model(iterator->first), connection);
         if (now >= times.terminal) {
             // The terminal ADC output and local alert were already delivered.
             // Retain the session's terminal event when only the peer alert is missing.
@@ -969,7 +1001,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         } else {
             ClientQueue::erase(connection.buffered);
         }
-        const auto next = client_deadlines(token, connection).next();
+        const auto next = client_deadlines(login.session_model(token), connection).next();
         if (next != connection.deadline->first) {
             auto node = deadlines.extract(connection.deadline);
             node.key() = next;
@@ -1065,13 +1097,24 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
                 return;
             }
             using Admission = security::PeerLimiter::Admission;
-            const auto admitted = peer_limiter.admit(key, admitted_at, secure);
+            if (secure && !tls_start_budget.available(admitted_at)) {
+                tls_rate_rejected_.fetch_add(1);
+                security_rejected_.fetch_add(1);
+                reject("tls_start_rate");
+                warn_once(Warning::tls_rate, "ADCS handshake start rate reached; peer rejected");
+                return;
+            }
+            const auto admitted = peer_limiter.admit(key, admitted_at, secure, peer_ipv6_prefix(remote));
             if (admitted != Admission::accepted) {
                 security_rejected_.fetch_add(1);
                 if (admitted == Admission::tls_handshake_limit) {
                     ++tls_handshake_rejections;
                     reject("tls_handshake_limit");
                     warn_once(Warning::tls_handshake_limit, "ADCS pending handshake limit reached; peer rejected");
+                } else if (admitted == Admission::history_full) {
+                    history_rejected_.fetch_add(1);
+                    reject("admission_history_full");
+                    warn_once(Warning::history_full, "Security admission history is full; peer rejected");
                 } else {
                     reject("admission_quota");
                     warn_once(Warning::admission_quota, "Security admission or pending-login quota reached; peer rejected");
@@ -1093,6 +1136,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
             }
             std::unique_ptr<adcs::Connection> tls;
             if (secure) {
+                (void)tls_start_budget.admit(admitted_at);
                 try {
                     const auto context = std::atomic_load(&tls_context_);
                     tls = std::make_unique<adcs::Connection>(*context, client.get());
@@ -1181,6 +1225,8 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
             refresh_client(found, now);
         }
         if (drain_deadline && (!processing() || connections.empty())) { break; }
+        peer_limiter.expire_history(Clock::now());
+        publish_peer_history();
         publish_users();
         if (busy_from) {
             const auto elapsed = Clock::now() - *busy_from;
@@ -1249,6 +1295,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
             ready.events = 0;
             ready.data.u64 = *pending;
         }
+        std::array<std::uint32_t, max_listeners> listener_events{};
         for (int event_index = 0; event_index < ready_count; ++event_index) {
             const auto event = events[static_cast<std::size_t>(event_index)];
             if (!processing()) { break; }
@@ -1261,34 +1308,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
                 continue;
             }
             if (token <= listener_count) {
-                if (drain_deadline || !listeners_ready()) { continue; }
-                if ((event.events & (EPOLLERR | EPOLLHUP)) != 0) {
-                    throw std::runtime_error("TCP listener failed");
-                }
-                // Bounded batches keep a connection flood from starving shutdown/read events.
-                for (int batch = 0; batch < 16 && !stop_.stop_requested(); ++batch) {
-                    sockaddr_storage remote{};
-                    socklen_t remote_size = sizeof(remote);
-                    Fd client(::accept4(listeners[static_cast<std::size_t>(token - 1)].get(),
-                                        reinterpret_cast<sockaddr*>(&remote), &remote_size,
-                                        SOCK_NONBLOCK | SOCK_CLOEXEC));
-                    if (client.get() == -1) {
-                        const int error = errno;
-                        if (error == EAGAIN || error == EWOULDBLOCK) { break; }
-                        if (error == EINTR || error == ECONNABORTED || error == EPROTO ||
-                            error == ENETDOWN || error == ENOPROTOOPT || error == EHOSTDOWN ||
-                            error == ENONET || error == EHOSTUNREACH || error == EOPNOTSUPP ||
-                            error == ENETUNREACH) { continue; }
-                        if (error == EMFILE || error == ENFILE || error == ENOBUFS || error == ENOMEM) {
-                            logger_.error("TCP accept resource limit; retrying in one second");
-                            pause_accepting("accept_resource_limit", error);
-                            break;
-                        }
-                        throw std::system_error(error, std::generic_category(), "accept4");
-                    }
-                    admit_client(client, remote, secure_listeners[static_cast<std::size_t>(token - 1)]);
-                    if (!listeners_ready()) { break; }
-                }
+                listener_events[static_cast<std::size_t>(token - 1)] = event.events;
                 continue;
             }
             const auto found = connections.find(token);
@@ -1457,10 +1477,13 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
             const bool write_blocks_read = found->second.write_wait &&
                 !(transport_ending && found->second.write_wait == adcs::IoStatus::want_read);
             bool read_budget_exhausted = false;
+            auto quota_warning = std::pair{Warning::frame_quota,
+                std::string_view("Security frame quota reached; connection closed")};
             if (!closed && found->second.tls_ready && !write_blocks_read &&
                 (!login.closing(token) || found->second.input_wants_write) && !found->second.tcp_eof && readable) {
                 for (int batch = 0; batch < read_budget && processing(); ++batch) {
                     if (expire(found, Clock::now())) { removed = true; break; }
+                    if (login.closing(token) && !found->second.input_wants_write) { break; }
                     std::size_t size = 0;
                     if (found->second.tls) {
                         const auto result = found->second.tls->receive(found->second.input.data(), found->second.input.size());
@@ -1505,36 +1528,58 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
                         }
                     }
                     if (size == 0) { break; }
-                    found->second.received += size;
+                    const auto read_at = Clock::now();
+                    auto& connection = found->second;
+                    connection.received += size;
+                    received_bytes_.fetch_add(static_cast<std::uint64_t>(size));
+                    if (expire(found, read_at)) { removed = true; break; }
                     if (login.closing(token)) {
                         // Finish an existing SSL_read WANT_WRITE dependency,
                         // then discard plaintext and resume terminal output.
-                        received_bytes_.fetch_add(static_cast<std::uint64_t>(size));
                         break;
                     }
-                    if (expire(found, Clock::now())) { removed = true; break; }
-                    received_bytes_.fetch_add(static_cast<std::uint64_t>(size));
-                    found->second.last_activity = Clock::now();
+                    connection.last_activity = read_at;
+                    const bool connection_credit = connection.byte_budget.admit(read_at, size);
+                    if (!connection_credit || !peer_limiter.admit_bytes(connection.peer_key, size, read_at)) {
+                        connection.security_violation = true;
+                        input_rate_closed_.fetch_add(1);
+                        quota_warning = {Warning::input_rate, "Security input byte rate reached; connection closed"};
+                        log_adc_input(logger_, "adc_input_dropped", token, connection, size,
+                                      connection_credit ? "ip_input_byte_rate" : "connection_input_byte_rate");
+                        (void)connection.decoder.finish();
+                    }
                     // At most one decoder result per segment. Stop immediately
                     // after a quota breach rather than parsing the remainder.
-                    auto input = std::string_view(found->second.input.data(), size);
-                    while (!input.empty() && !found->second.security_violation) {
+                    auto input = std::string_view(connection.input.data(), size);
+                    const auto& session = login.session_model(token);
+                    const auto session_deadline = [&] {
+                        auto times = client_deadlines(session, connection);
+                        times.partial = no_deadline;
+                        return times.next();
+                    };
+                    auto other_deadline = session_deadline();
+                    while (!input.empty() && !connection.security_violation) {
                         const auto now = Clock::now();
-                        if (expire(found, now)) { removed = true; break; }
+                        connection.frame_deadline.observe(read_at, options_.security.partial_frame_timeout);
+                        const auto deadline = std::min(other_deadline, connection.frame_deadline.next());
+                        if (now >= deadline) {
+                            removed = expire(found, now);
+                            break;
+                        }
                         const auto lf = input.find('\n');
                         const bool terminated = lf != std::string_view::npos;
                         const auto body = input.substr(0, lf);
                         const auto length = body.size() + (terminated ? 1U : 0U);
-                        auto& connection = found->second;
-                        const bool negotiating = !login.session_model(token).was_ready() && !login.closing(token);
+                        const bool negotiating = !session.closing() && !session.was_ready();
                         if (negotiating && !connection.negotiation.admit_bytes(length)) {
                             connection.security_violation = connection.negotiation_violation = true;
                             log_adc_input(logger_, "adc_frame_dropped", token, connection, length, "negotiation_byte_limit");
                             break; // Includes unfinished/discarded bytes, before decoder allocation/work.
                         }
-                        if (trace) { frame_input_bytes = connection.decoder.buffered_bytes() + length; }
-                        const bool produces_result = !connection.decoder.discarding() &&
-                            (terminated || body.size() > adc::max_frame_bytes - connection.decoder.buffered_bytes());
+                        const auto body_bytes = connection.decoder.buffered_bytes() + body.size();
+                        frame_input_bytes = body_bytes + (terminated ? 1U : 0U);
+                        const bool oversized = body_bytes > adc::max_frame_bytes;
+                        const bool produces_result = !connection.decoder.discarding() && (terminated || oversized);
                         if (produces_result) {
                             const bool over_rate = !connection.frame_budget.admit(now);
                             const bool over_negotiation = !over_rate && negotiating && !connection.negotiation.admit_frame();
@@ -1546,8 +1591,17 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
                                 (void)connection.decoder.finish(); // This frame has already been accounted for.
                                 break;
                             }
+                            const auto work = security::parser_work_units(
+                                oversized ? 0U : static_cast<std::uint32_t>(body_bytes));
+                            if (!parser_budget.admit(now, work)) {
+                                connection.security_violation = true;
+                                parser_work_closed_.fetch_add(1);
+                                quota_warning = {Warning::parser_work, "Security parser work budget reached; connection closed"};
+                                log_adc_input(logger_, "adc_frame_dropped", token, connection, frame_input_bytes, "parser_work_budget");
+                                (void)connection.decoder.finish();
+                                break;
+                            }
                         }
-                        if (!connection.partial_started) { connection.partial_started = now; }
                         std::optional<adc::ParseResult> result;
                         try {
                             result = connection.decoder.feed_part(body, terminated);
@@ -1559,10 +1613,20 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
                             removed = true;
                             break;
                         }
-                        if (!connection.decoder.in_progress()) { connection.partial_started.reset(); }
-                        if (!connection.decoder.discarding()) { connection.discard_started.reset(); }
-                        else if (!connection.discard_started) { connection.discard_started = now; }
-                        if (result) { record_frame(*result); }
+                        const auto decoded_at = Clock::now();
+                        connection.frame_deadline.decoded(now, decoded_at, connection.decoder.in_progress(),
+                                                          connection.decoder.discarding(), options_.security.discard_timeout);
+                        // Preserve parse accounting for coalesced input after a
+                        // protocol close. A deadline still gates every result.
+                        if (decoded_at >= std::min(deadline, connection.frame_deadline.next())) {
+                            removed = expire(found, decoded_at);
+                            break;
+                        }
+                        if (result) {
+                            record_frame(*result);
+                            // Dispatch can change login or output state.
+                            if (std::holds_alternative<adc::Message>(*result)) { other_deadline = session_deadline(); }
+                        }
                         input.remove_prefix(length);
                     }
                     if (removed) { break; }
@@ -1575,11 +1639,12 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
                             warn_once(Warning::identity_limit, "Security identity verification limit reached; connection closed");
                             begin_close(found, adc::CloseReason::identity_limit, Clock::now());
                         } else {
-                            warn_once(Warning::frame_quota, "Security frame quota reached; connection closed");
+                            warn_once(quota_warning.first, quota_warning.second);
                             begin_close(found, adc::CloseReason::security_quota, Clock::now());
                         }
                         break;
                     }
+                    if (login.closing(token)) { break; }
                     read_budget_exhausted = batch + 1 == read_budget;
                 }
             }
@@ -1617,6 +1682,51 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
             ClientQueue::erase(found->second.modified);
             refresh_client(found, Clock::now());
         }
+        // Serve established clients first and resume acceptance at the next
+        // listener after a budget is exhausted.
+        int accepts_remaining = accept_batch;
+        const auto first_listener = next_listener;
+        for (std::size_t offset = 0; offset < listener_count && accepts_remaining > 0 &&
+             !drain_deadline && listeners_ready() && processing(); ++offset) {
+            const auto index = (first_listener + offset) % listener_count;
+            if (listener_events[index] == 0) { continue; }
+            if ((listener_events[index] & (EPOLLERR | EPOLLHUP)) != 0) {
+                throw std::runtime_error("TCP listener failed");
+            }
+            // Bound both per-listener and total accept work in this turn.
+            for (int batch = 0; batch < 16 && accepts_remaining > 0 && processing(); ++batch) {
+                const auto now = Clock::now();
+                if (!accept_budget.admit(now)) {
+                    pause_listeners(std::max(now + accept_throttle_delay, accept_budget.ready_at(now)));
+                    accept_rate_pauses_.fetch_add(1);
+                    warn_once(Warning::accept_rate, "Network admission attempt rate reached; listeners temporarily paused");
+                    break;
+                }
+                --accepts_remaining;
+                next_listener = (index + 1) % listener_count;
+                sockaddr_storage remote{};
+                socklen_t remote_size = sizeof(remote);
+                Fd client(::accept4(listeners[index].get(),
+                                    reinterpret_cast<sockaddr*>(&remote), &remote_size,
+                                    SOCK_NONBLOCK | SOCK_CLOEXEC));
+                if (client.get() == -1) {
+                    const int error = errno;
+                    if (error == EAGAIN || error == EWOULDBLOCK) { break; }
+                    if (error == EINTR || error == ECONNABORTED || error == EPROTO ||
+                        error == ENETDOWN || error == ENOPROTOOPT || error == EHOSTDOWN ||
+                        error == ENONET || error == EHOSTUNREACH || error == EOPNOTSUPP ||
+                        error == ENETUNREACH) { continue; }
+                    if (error == EMFILE || error == ENFILE || error == ENOBUFS || error == ENOMEM) {
+                        logger_.error("TCP accept resource limit; retrying in one second");
+                        pause_accepting("accept_resource_limit", error);
+                        break;
+                    }
+                    throw std::system_error(error, std::generic_category(), "accept4");
+                }
+                admit_client(client, remote, secure_listeners[index]);
+                if (!listeners_ready()) { break; }
+            }
+        }
     }
     if (!connections.empty()) {
         logger_.warning("Network drain deadline exceeded; closing remaining connections");
@@ -1624,6 +1734,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
     }
     while (!connections.empty()) { disconnect(connections.begin(), Event::shutdown); }
     active_.store(0);
+    publish_peer_history();
     publish_users();
     logger_.event_json(JsonCategory::hub, "network_stopped", {
         {"accepted", accepted_.load()}, {"rejected", rejected_.load()}, {"closed", closed_.load()},
@@ -1637,6 +1748,10 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         {"tls_internal_errors", tls_errors[static_cast<std::size_t>(adcs::IoError::internal)]},
         {"tls_unacknowledged_shutdowns", tls_unacknowledged_shutdowns},
         {"security_rejected", security_rejected_.load()}, {"security_closed", security_closed_.load()},
+        {"tracked_ips", tracked_ips_.load()}, {"tracked_ipv6_64", tracked_ipv6_64_.load()},
+        {"tracked_ipv6_48", tracked_ipv6_48_.load()}, {"history_rejected", history_rejected_.load()},
+        {"accept_rate_pauses", accept_rate_pauses_.load()}, {"tls_rate_rejected", tls_rate_rejected_.load()},
+        {"input_rate_closed", input_rate_closed_.load()}, {"parser_work_closed", parser_work_closed_.load()},
         {"successful_logins", successful_logins_.load()}, {"peak_online_users", peak_online_users_.load()},
         {"accept_pauses", accept_pauses_.load()},
     });
