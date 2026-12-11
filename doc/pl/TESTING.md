@@ -445,6 +445,10 @@ Unit sprawdza UTF-8 i granice ucięcia, znaki ASCII/Unicode/ANSI, poziomy, domy�
 
 Build 53 używa niezależnych procesów zapisu tekstowego i JSONL. Testy logowania wymuszają krótkie zapisy, EINTR, EAGAIN, ENOSPC i EIO. Sprawdzają rezerwy poziomów, liczniki po okresie bezczynności i przy pełnej kolejce oraz wznowienie zapisu po błędzie otwarcia pliku przy rotacji. Test procesowy wstrzymuje zapis tekstowy podczas pracy ADC i JSONL, a następnie sprawdza zamknięcie po SIGTERM. Test piaskownicy systemd zatrzymuje usługę z wstrzymanym procesem zapisu. [Polityka logowania](LOGGING.md)
 
+## Bezpieczeństwo transportu — RC.2 Build 54
+
+Testy jednostkowe sprawdzają ułamkowe odnawianie tokenów, limity adresów i prefiksów, pojemność historii, ograniczone wygaszanie oraz zachowanie wykorzystanego kredytu po ponownym połączeniu. Testy na loopback sprawdzają pauzę nasłuchów w trakcie negocjacji istniejącego klienta, budżety TLS, parsera i bajtów oraz upływ terminu podczas celowo opóźnionego dekodowania. Test równoległy weryfikuje bufory TLS na 12 strumieniach, a test logowania sprawdza działanie ADC przy wstrzymanym zapisie. Test parsera mierzy czas CPU dla poprawnego ASCII i UTF-8 w formie NFC przy 4 i 16 KiB oraz uruchamia mutacje ze stałym ziarnem.
+
 ## Security — alpha-0.1.7
 
 Unit obejmuje dolne/górne zakresy, dokładne granice sekundy/minuty bez rzeczywistego czekania, sloty, długie klucze, zapełnienie 65536 wpisów, czyszczenie nieaktywnych i zachowanie aktywnych. Procesy obejmują niezależne źródła loopback, wspólne TCP/TLS, odzysk slotu, flood poprawnych/błędnych/keepalive, dokładne 16 KiB, parametry/UTF-8, powolne częściowe ramki, nowy termin po ukończeniu poprzedniej ramki w tym samym odczycie, odrzucanie za długość, powolne TLS i odzysk oraz wszystkie granice CLI/INI. ncdc ma ustawienia Security i wymaga braku odrzuceń/zamknięć. Test dużego transportu TLS jawnie podnosi tempo do 100000 dla weryfikacji transportu niezależnie od domyślnej ochrony. Nie jest to benchmark DDoS ani audyt.

@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace dc24h::i18n::us {
-inline constexpr std::array<std::string_view, 229> messages{{
+inline constexpr std::array<std::string_view, 234> messages{{
     "Invalid ban input",
     "Ban authorization refused",
     "Ban revision is stale",
@@ -197,6 +197,11 @@ inline constexpr std::array<std::string_view, 229> messages{{
     "Security stopped; rejected=",
     "Security admission or pending-login quota reached; peer rejected",
     "Security frame quota reached; connection closed",
+    "Network admission attempt rate reached; listeners temporarily paused",
+    "ADCS handshake start rate reached; peer rejected",
+    "Security admission history is full; peer rejected",
+    "Security input byte rate reached; connection closed",
+    "Security parser work budget reached; connection closed",
     "Security partial frame timed out; connection closed",
     "Invalid database settings",
     "Cannot read private database password file",

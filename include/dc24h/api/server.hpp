@@ -9,6 +9,7 @@
 #include "dc24h/search/statistics.hpp"
 #include "dc24h/search/security.hpp"
 #include "dc24h/api/configuration.hpp"
+#include "dc24h/security/limits.hpp"
 #include "dc24h/users/limits.hpp"
 
 #include <cstdint>
@@ -76,6 +77,7 @@ struct Snapshot {
     std::optional<bool> hub_send_user_info{};
     bool listeners_started{}, accept_cooldown{}, connection_capacity_available{};
     std::uint64_t accept_pauses{};
+    security::TransportStatistics transport_security{};
 };
 // Fixed read-only summary of counters already stored on Snapshot. Decimal
 // strings keep the full uint64 range. No SQL, secrets, names or derived rates.

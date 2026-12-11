@@ -24,8 +24,8 @@ try {
   await expect(page.getByText("API connected", { exact: true })).toBeVisible();
   const releaseNote = page.locator(".release-note");
   await expect(releaseNote).toBeVisible();
-  await expect(releaseNote).toHaveText("RC.2 Build 53");
-  await expect(page.locator("footer")).toContainText("RC.2 Build 53 (0.9.20-rc.2+build.53)");
+  await expect(releaseNote).toHaveText("RC.2 Build 54");
+  await expect(page.locator("footer")).toContainText("RC.2 Build 54 (0.9.20-rc.2+build.54)");
   await expect(page.locator(".metric-value").nth(1)).toHaveText("16");
   assert.ok(
     Number(await page.locator(".metric-value").first().textContent()) >= 2,

@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace dc24h::i18n::pl {
-inline constexpr std::array<std::string_view, 229> messages{{
+inline constexpr std::array<std::string_view, 234> messages{{
     "Nieprawidłowe dane blokady",
     "Odmowa uprawnień do blokady",
     "Nieaktualna rewizja blokady",
@@ -197,6 +197,11 @@ inline constexpr std::array<std::string_view, 229> messages{{
     "Security zatrzymany; rejected=",
     "Osiągnięto limit przyjęć lub oczekujących logowań; klient odrzucony",
     "Osiągnięto limit ramek; połączenie zamknięte",
+    "Osiągnięto limit tempa prób przyjęcia; nasłuch chwilowo wstrzymany",
+    "Osiągnięto limit tempa rozpoczęcia negocjacji ADCS; klient odrzucony",
+    "Historia przyjęć jest pełna; klient odrzucony",
+    "Osiągnięto limit tempa danych wejściowych; połączenie zamknięte",
+    "Wyczerpano budżet pracy parsera; połączenie zamknięte",
     "Przekroczono czas niedokończonej ramki; połączenie zamknięte",
     "Nieprawidłowe ustawienia bazy danych",
     "Nie można odczytać prywatnego pliku hasła bazy danych",

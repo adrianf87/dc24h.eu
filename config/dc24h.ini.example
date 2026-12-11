@@ -151,17 +151,42 @@ guest_receive = on
 [security]
 max_connections_per_ip = 128
 max_accepts_per_minute = 256
+# Refill rates and burst capacities. Commented bursts track the configured rate
+# up to their default ceiling.
+accept_attempts_per_second = 512
+accept_attempt_burst = 128
+# accept_burst_per_ip = 128
 max_frames_per_second = 1024
+# frame_burst = 1024
 max_invalid_frames = 512
 max_pending_logins = 256
 max_pending_per_ip = 64
 # Outstanding TLS negotiations within the shared pending-login and socket limits.
 max_tls_handshakes = 128
 max_tls_handshakes_per_ip = 16
+tls_starts_per_second = 128
+tls_start_burst = 32
+input_bytes_per_second = 1048576
+input_byte_burst = 262144
+ip_input_bytes_per_second = 4194304
+ip_input_byte_burst = 1048576
+parser_work_per_second = 16777216
+parser_work_burst = 1048576
+ipv6_64_max_connections = 512
+ipv6_64_max_pending = 128
+ipv6_64_admissions_per_minute = 1024
+ipv6_64_admission_burst = 256
+ipv6_48_enabled = off
+ipv6_48_max_connections = 2048
+ipv6_48_max_pending = 192
+ipv6_48_admissions_per_minute = 4096
+ipv6_48_admission_burst = 512
 max_login_bytes = 65536
 max_login_frames = 64
 max_identity_checks_per_minute = 64
 max_identity_checks_per_second = 128
+# identity_burst_per_ip = 64
+# identity_burst = 128
 tls_handshake_timeout = 10
 partial_frame_timeout = 10
 discard_timeout = 5

@@ -16,7 +16,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'scripts'))
 from stage4_perf_probe import process_cpu_seconds, rss_kib
 
 HUB_WELCOME = b'IMSG Welcome\\s<user-login>\\sto\\s<hub-name>'
-HUB_SOFTWARE = b'IMSG Software:\\sdc24h.eu\\s0.9.20-rc.2+build.53'
+HUB_SOFTWARE = b'IMSG Software:\\sdc24h.eu\\s0.9.20-rc.2+build.54'
 
 
 def hub_welcome(nick, hub_name):
@@ -137,6 +137,11 @@ class LoginProcessTests(unittest.TestCase):
 
     def peer(self, hub, cert, encrypted=False):
         return Peer(self, connect_tls(self, hub, cert) if encrypted else hub.connect())
+
+    def slow_reader_hub(self):
+        # Leave room for the input that exercises the output queue deadline.
+        return self.hub(output_timeout=1, frame_burst=4096, input_byte_burst=8 * 1024 * 1024,
+                        ip_input_byte_burst=8 * 1024 * 1024, parser_work_burst=32 * 1024 * 1024)
 
     def test_adc_and_adcs_deliver_complete_frames_before_tcp_fin(self):
         for encrypted in (False, True):
@@ -385,7 +390,7 @@ class LoginProcessTests(unittest.TestCase):
     def test_slow_reader_cannot_starve_other_login_or_shutdown(self):
         for encrypted in (False, True):
             with self.subTest(encrypted=encrypted):
-                hub, cert = self.hub(output_timeout=1)
+                hub, cert = self.slow_reader_hub()
                 slow = self.peer(hub, cert, encrypted)
                 slow.peer.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024)
                 slow.login(b'Slow', 7)
@@ -407,7 +412,7 @@ class LoginProcessTests(unittest.TestCase):
     def test_beta06_slow_reader_releases_budget_and_healthy_peers_remain_fair(self):
         for encrypted in (False, True):
             with self.subTest(encrypted=encrypted):
-                hub, cert = self.hub(output_timeout=1)
+                hub, cert = self.slow_reader_hub()
                 pid = hub.process.pid
                 cpu_before = process_cpu_seconds(pid)
                 slow = self.peer(hub, cert, encrypted)

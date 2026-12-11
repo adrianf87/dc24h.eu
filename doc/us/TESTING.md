@@ -446,6 +446,10 @@ The unit suite verifies valid bounded UTF-8 at truncation, ASCII/Unicode/ANSI co
 
 Build 53 uses independent text and JSONL writer processes. Logging regressions inject short writes, EINTR, EAGAIN, ENOSPC and EIO. They cover severity reserves, suppression counts after idle windows and queue congestion, and recovery after a failed rotation reopen. The hub process test stops the text writer while ADC and JSONL continue, then verifies SIGTERM shutdown. The systemd sandbox test stops the service with a paused writer. [Logging policy](LOGGING.md)
 
+## Transport security — RC.2 Build 54
+
+Unit tests check fractional token refill, prefix and address accounting, exact history capacity, bounded expiry and preservation of outstanding credit across reconnects. Loopback tests exercise listener cooldown while an existing connection negotiates, TLS start credit, parser and input quotas, and deadline expiry during an intentionally delayed decode. The concurrent TLS fixture checks 12 streams through buffered reads, and the logging suite checks continued ADC service with a paused writer. The parser suite reports CPU time for valid ASCII and NFC UTF-8 at 4 and 16 KiB, alongside its fixed-seed mutation checks.
+
 ## Security — alpha-0.1.7
 
 Unit tests cover lower/upper bounds, exact one-second/minute edges without real-time waits, concurrent-slot reuse, oversized identities, 65536-entry exhaustion, inactive pruning and active-entry retention. Process tests cover independent loopback source IPs, quotas shared by TCP/TLS, closed-slot recovery, valid/invalid/keepalive floods, exact 16 KiB bodies, parameter and UTF-8 errors, partial-frame trickles, renewed deadlines after a completed frame plus new partial data in one read, oversized discard deadlines, TLS trickle timeouts/recovery and all CLI bounds/INI overrides. Both ncdc smoke tests enable security settings and assert no security rejection/close. The large TLS transport regression explicitly raises frames-per-second to 100000 to test throughput separately from the default abuse policy. These results are not a DDoS benchmark or security audit.

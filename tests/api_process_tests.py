@@ -119,7 +119,7 @@ class ApiProcessTests(unittest.TestCase):
         snapshot = fetch_status(fx.endpoint, fx.token)['server']
         self.assertEqual(snapshot['hub_name'], updated)
         self.assertEqual(snapshot['name'], 'dc24h.eu')
-        self.assertEqual(snapshot['version'], '0.9.20-rc.2+build.53')
+        self.assertEqual(snapshot['version'], '0.9.20-rc.2+build.54')
         self.assertEqual(name_file.read_text(), updated + '\n')
         hub.stop()
 
@@ -540,7 +540,7 @@ class ApiProcessTests(unittest.TestCase):
         self.assertLess(abs(snapshot['observation']['observed_unix_ms'] - int(time.time() * 1000)), 10_000)
         self.assertEqual(snapshot['server']['name'], 'dc24h.eu')
         self.assertEqual(snapshot['server']['product_id'], 'dc24h')
-        self.assertEqual(snapshot['server']['version'], '0.9.20-rc.2+build.53')
+        self.assertEqual(snapshot['server']['version'], '0.9.20-rc.2+build.54')
         self.assertTrue(snapshot['server']['core_running'])
         board = snapshot['dashboard']
         self.assertEqual(board['schema'], 1)
@@ -591,7 +591,9 @@ class ApiProcessTests(unittest.TestCase):
             'sessions_accepted', 'sessions_negotiating', 'sessions_identified', 'sessions_ready',
             'sessions_closing', 'sessions_closed', 'sessions_created', 'sessions_completed',
             'login_samples', 'login_last_ms', 'login_max_ms',
-            'reactor_samples', 'reactor_last_ms', 'reactor_max_ms'})
+            'reactor_samples', 'reactor_last_ms', 'reactor_max_ms',
+            'tracked_ips', 'tracked_ipv6_64', 'tracked_ipv6_48', 'history_rejected',
+            'accept_rate_pauses', 'tls_rate_rejected', 'input_rate_closed', 'parser_work_closed'})
         self.assertIs(sample['available'], True)
         self.assertGreater(int(sample['rss_bytes']), 0)
         # Earlier API status/readiness requests may already have opened the
@@ -600,6 +602,10 @@ class ApiProcessTests(unittest.TestCase):
         self.assertEqual(sample['login_samples'], '0')
         self.assertGreater(int(sample['reactor_samples']), 0)
         self.assertGreaterEqual(int(sample['reactor_max_ms']), int(sample['reactor_last_ms']))
+        self.assertIn(sample['tracked_ips'], ('0', '1'))
+        for field in ('tracked_ipv6_64', 'tracked_ipv6_48', 'history_rejected', 'accept_rate_pauses',
+                      'tls_rate_rejected', 'input_rate_closed', 'parser_work_closed'):
+            self.assertEqual(sample[field], '0', field)
         self.assertNotIn('/proc', json.dumps(snapshot))
         time.sleep(0.05)
         _, again = fx.decode(fx.request())

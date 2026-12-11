@@ -322,6 +322,14 @@ std::string monitoring_json(const Snapshot& value) {
     field("reactor_samples", value.reactor_samples);
     field("reactor_last_ms", value.reactor_last_ms);
     field("reactor_max_ms", value.reactor_max_ms);
+    field("tracked_ips", value.transport_security.tracked_ips);
+    field("tracked_ipv6_64", value.transport_security.tracked_ipv6_64);
+    field("tracked_ipv6_48", value.transport_security.tracked_ipv6_48);
+    field("history_rejected", value.transport_security.history_rejected);
+    field("accept_rate_pauses", value.transport_security.accept_rate_pauses);
+    field("tls_rate_rejected", value.transport_security.tls_rate_rejected);
+    field("input_rate_closed", value.transport_security.input_rate_closed);
+    field("parser_work_closed", value.transport_security.parser_work_closed);
     json += '}';
     return json;
 }

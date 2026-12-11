@@ -132,6 +132,7 @@ struct Statistics {
     bans::RefreshStatistics ban_refresh{};
     bool listeners_started{}, accepting{}, accept_cooldown{}, connection_capacity_available{};
     std::uint64_t accept_pauses{};
+    security::TransportStatistics transport_security{};
 };
 
 class TcpServer final {
@@ -187,6 +188,9 @@ private:
     enum class ListenerState { inactive, accepting, cooldown };
     std::atomic<ListenerState> listener_state_{ListenerState::inactive};
     std::atomic<std::uint64_t> accept_pauses_{0};
+    std::atomic<std::uint64_t> tracked_ips_{0}, tracked_ipv6_64_{0}, tracked_ipv6_48_{0};
+    std::atomic<std::uint64_t> history_rejected_{0}, accept_rate_pauses_{0}, tls_rate_rejected_{0};
+    std::atomic<std::uint64_t> input_rate_closed_{0}, parser_work_closed_{0};
     mutable std::mutex hublist_mu_;
     std::shared_ptr<const hublist::Settings> sampled_hublist_;
     hublist::Statistics hublist_statistics_;
