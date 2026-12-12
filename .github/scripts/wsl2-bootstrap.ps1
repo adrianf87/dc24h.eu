@@ -40,6 +40,17 @@ if ($LASTEXITCODE -ne 0) { throw 'WSL2 import failed; nested virtualization may 
 $list = (wsl.exe --list --verbose | Out-String) -replace "`0", ''
 if ($LASTEXITCODE -ne 0 -or $list -notmatch ('(?m)^\s*\*?\s*' + [regex]::Escape($env:WSL_DISTRO) + '\s+\S+\s+2\s*$')) { throw 'WSL2 registration not confirmed' }
 Write-Host $list
+# Do not pass multi-line shell code through wsl.exe -c: its argument parser
+# can consume the Bash positional separator. Execute literal UTF-8 LF files.
+function Invoke-GuestScript {
+  param([string]$Name, [string]$Content, [string[]]$Arguments = @())
+  $hostScript = Join-Path $dir "$Name.sh"
+  [IO.File]::WriteAllText($hostScript, ($Content -replace "`r", '') + "`n", [Text.UTF8Encoding]::new($false))
+  $guestScript = (Linux wslpath -a -u $hostScript | Out-String).Trim()
+  if (-not $guestScript.StartsWith('/')) { throw 'Guest script path translation failed' }
+  Write-Host "Running Linux bootstrap phase: $Name"
+  Linux /bin/bash $guestScript @Arguments
+}
 $script = @'
 set -euo pipefail
 . /etc/os-release
@@ -62,7 +73,7 @@ chmod 0440 /etc/sudoers.d/dc24h-ci
 visudo -cf /etc/sudoers.d/dc24h-ci
 install -d -o ci -g ci /home/ci/tmp
 '@
-Linux /bin/bash -c ($script -replace "`r", '') -- $env:UBUNTU_RELEASE
+Invoke-GuestScript -Name install-base -Content $script -Arguments @($env:UBUNTU_RELEASE)
 wsl.exe --terminate $env:WSL_DISTRO
 if ($LASTEXITCODE -ne 0) { throw 'WSL terminate failed' }
 Start-Sleep -Seconds 8
@@ -85,7 +96,7 @@ systemctl daemon-reload
 systemctl enable --now dc24h-wsl-smoke.service
 systemctl is-active --quiet dc24h-wsl-smoke.service
 '@
-Linux /bin/bash -c ($smoke -replace "`r", '')
+Invoke-GuestScript -Name smoke-systemd -Content $smoke
 wsl.exe --terminate $env:WSL_DISTRO
 if ($LASTEXITCODE -ne 0) { throw 'WSL restart test failed' }
 Start-Sleep -Seconds 8
@@ -98,7 +109,7 @@ for i in $(seq 1 30); do
 done
 exit 1
 '@
-Linux /bin/bash -c ($restart -replace "`r", '')
+Invoke-GuestScript -Name restart-systemd -Content $restart
 # Bundle the exact commit, not Windows working-tree files (symlinks, modes, CRLF).
 if ((git rev-parse HEAD).Trim() -ne $env:SOURCE_SHA) { throw 'Host checkout SHA mismatch' }
 $bundle = Join-Path $dir 'source.bundle'
@@ -115,4 +126,4 @@ runuser -u ci -- git -C /home/ci/dc24h checkout --detach "$2"
 test "$(runuser -u ci -- git -C /home/ci/dc24h rev-parse HEAD)" = "$2"
 test "$(stat -f -c %T /home/ci/dc24h)" = ext2/ext3
 '@
-Linux /bin/bash -c ($checkout -replace "`r", '') -- $guestBundle $env:SOURCE_SHA
+Invoke-GuestScript -Name checkout-source -Content $checkout -Arguments @($guestBundle, $env:SOURCE_SHA)

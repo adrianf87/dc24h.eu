@@ -65,11 +65,7 @@ jobs:
           New-Item -ItemType Directory -Force $out | Out-Null
           $dest = (wsl.exe -d $env:WSL_DISTRO -u ci --exec wslpath -a -u $out).Trim()
           if ($LASTEXITCODE -ne 0) { throw 'Evidence path translation failed' }
-          if ($env:WSL_SUITE -eq 'stage3') {
-            wsl.exe -d $env:WSL_DISTRO -u ci --exec bash -c 'set -eu; for bundle in /home/ci/tmp/evidence/stage3-*; do test -d "$bundle"; cp -r -- "$bundle" "$1"; done' -- $dest
-          } else {
-            wsl.exe -d $env:WSL_DISTRO -u ci --exec cp -r /home/ci/tmp/evidence/. $dest
-          }
+          wsl.exe -d $env:WSL_DISTRO -u ci --cd /home/ci/dc24h --exec bash .github/scripts/wsl2-export-evidence.sh $env:WSL_SUITE $dest
           if ($LASTEXITCODE -ne 0) { throw 'Evidence export failed' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && (matrix.suite == 'stage3' || matrix.suite == 'stage4') }}
