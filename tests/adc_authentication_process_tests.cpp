@@ -293,8 +293,8 @@ private:
     std::vector<std::string> roster();
     std::optional<std::string> receive();
     Socket socket_;
-    std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> tls_context_{nullptr, SSL_CTX_free};
-    std::unique_ptr<SSL, decltype(&SSL_free)> tls_{nullptr, SSL_free};
+    TlsContext tls_context_{nullptr, SSL_CTX_free};
+    TlsSession tls_{nullptr, SSL_free};
     std::string pending_;
 };
 
@@ -400,12 +400,7 @@ Config::Config(const Options& options, std::string_view database, const fs::path
     : directory("dc24h-adc"), ini(directory.path / "hub.ini"),
       cert(directory.path / "certificate.pem"), api_socket(directory.path / "admin.sock") {
     const auto private_key = directory.path / "private.pem";
-    run_command({options.openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-                 "-subj", "/CN=localhost", "-addext", "basicConstraints=critical,CA:FALSE",
-                 "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1,IP:::1",
-                 "-addext", "keyUsage=digitalSignature,keyEncipherment", "-addext", "extendedKeyUsage=serverAuth",
-                 "-keyout", private_key.string(), "-out", cert.string()},
-                directory.path / "openssl.log", "TLS fixture certificate", 15s);
+    create_loopback_certificate(options.openssl, cert, private_key, directory.path / "openssl.log");
     write_private_file(ini, "[network]\nlisten=127.0.0.1:0\nadcs_listen=127.0.0.1:0\n"
                        "[tls]\ncertificate=" + cert.string() + "\nprivate_key=" + private_key.string() + "\n" +
                        std::string(database) + "[authentication]\nenabled=on\nkey_file=" + key.string() +
@@ -524,16 +519,8 @@ void Hub::stop_while_restarting() {
 Peer::Peer(const Hub& hub, const Config& config, bool secure, const char* source)
     : socket_(Socket::tcp(hub.port(secure), source)) {
     if (secure) {
-        tls_context_.reset(SSL_CTX_new(TLS_client_method()));
-        require(tls_context_ && SSL_CTX_set_min_proto_version(tls_context_.get(), TLS1_2_VERSION) == 1 &&
-                SSL_CTX_load_verify_locations(tls_context_.get(), config.cert.c_str(), nullptr) == 1,
-                "Cannot trust TLS fixture certificate");
-        SSL_CTX_set_verify(tls_context_.get(), SSL_VERIFY_PEER, nullptr);
-        tls_.reset(SSL_new(tls_context_.get()));
-        require(tls_ && SSL_set_fd(tls_.get(), socket_.fd()) == 1 &&
-                SSL_set_tlsext_host_name(tls_.get(), "localhost") == 1 &&
-                SSL_set1_host(tls_.get(), "localhost") == 1 && SSL_connect(tls_.get()) == 1,
-                "Fixture TLS handshake failed");
+        tls_context_ = trust_loopback_certificate(config.cert);
+        tls_ = connect_loopback_tls(tls_context_, socket_.fd());
     }
 }
 

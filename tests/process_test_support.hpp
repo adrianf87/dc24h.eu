@@ -1,5 +1,7 @@
 #pragma once
 
+#include <openssl/ssl.h>
+
 #include <chrono>
 #include <filesystem>
 #include <memory>
@@ -74,6 +76,13 @@ void run_command(std::vector<std::string> arguments, const fs::path& log,
 std::string read_file(const fs::path& path);
 void write_private_file(const fs::path& path, std::string_view content);
 std::string random_token();
+
+void create_loopback_certificate(const std::string& openssl, const fs::path& cert,
+                                 const fs::path& key, const fs::path& log);
+using TlsContext = std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)>;
+using TlsSession = std::unique_ptr<SSL, decltype(&SSL_free)>;
+TlsContext trust_loopback_certificate(const fs::path& cert);
+TlsSession connect_loopback_tls(const TlsContext& context, int socket);
 
 struct MariaDbTools {
     std::string install;

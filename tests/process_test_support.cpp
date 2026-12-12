@@ -160,6 +160,33 @@ std::string random_token() {
     return result;
 }
 
+void create_loopback_certificate(const std::string& openssl, const fs::path& cert,
+                                 const fs::path& key, const fs::path& log) {
+    run_command({openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                 "-subj", "/CN=localhost", "-addext", "basicConstraints=critical,CA:FALSE",
+                 "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1,IP:::1",
+                 "-addext", "keyUsage=digitalSignature,keyEncipherment", "-addext", "extendedKeyUsage=serverAuth",
+                 "-keyout", key.string(), "-out", cert.string()}, log, "TLS fixture certificate", 15s);
+}
+
+TlsContext trust_loopback_certificate(const fs::path& cert) {
+    TlsContext context(SSL_CTX_new(TLS_client_method()), SSL_CTX_free);
+    require(context && SSL_CTX_set_min_proto_version(context.get(), TLS1_2_VERSION) == 1 &&
+            SSL_CTX_load_verify_locations(context.get(), cert.c_str(), nullptr) == 1,
+            "Cannot trust TLS fixture certificate");
+    SSL_CTX_set_verify(context.get(), SSL_VERIFY_PEER, nullptr);
+    return context;
+}
+
+TlsSession connect_loopback_tls(const TlsContext& context, int socket) {
+    TlsSession session(SSL_new(context.get()), SSL_free);
+    require(session && SSL_set_fd(session.get(), socket) == 1 &&
+            SSL_set_tlsext_host_name(session.get(), "localhost") == 1 &&
+            SSL_set1_host(session.get(), "localhost") == 1 && SSL_connect(session.get()) == 1,
+            "Fixture TLS handshake failed");
+    return session;
+}
+
 MariaDb::MariaDb(MariaDbTools tools)
     : directory("dc24h-db"), socket(directory.path / "db.sock"),
       password_file(directory.path / "db.password"), tools_(std::move(tools)),

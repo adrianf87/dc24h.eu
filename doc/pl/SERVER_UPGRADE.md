@@ -5,7 +5,7 @@
 ## Metadane i ścieżka aktualizacji do Build 60
 
 - Manifest kreatora WWW ustala wersję docelową huba i WebAdmina na `0.9.20-rc.2+build.60`. Akceptuje buildy 20–41 RC.1 oraz buildy 42–60 RC.2 ze zgodnym inwentarzem instalacji i historią migracji. Build 59 można zaktualizować bezpośrednio przy migracji natywnej 13 i migracji WebAdmina 11. [Manifest Build 60](../../config/upgrades/0.9.20-rc.2+build.60.json)
-- Testy procesowe logowania ADC/ADCS i zarządzania kontami Build 60 uruchamia CTest bezpośrednio w C++. Do prób z ncdc na stanowisku testowym potrzebny jest pakiet `libsqlite3-dev`.
+- CTest uruchamia bezpośrednio w C++ testy procesowe logowania i zamykania połączeń ADC/ADCS oraz zarządzania kontami Build 60. Do prób z ncdc na stanowisku testowym potrzebny jest pakiet `libsqlite3-dev`.
 - Instalator wymienia zapisany w inwentarzu `dc24h.eu.service` lub wycofuje zapisane w inwentarzu osobne jednostki ze starszych instalacji. Kreator WWW uruchamia `dc24h.eu.service` po konfiguracji, a przy wycofaniu aktualizacji odtwarza poprzednie pliki usług i stan ich włączenia.
 - Jeśli korzystasz ze statycznej witryny Apache HTTPS, zastosuj szablon Build 58 z dotychczasową domeną, katalogiem zasobów i ścieżkami certyfikatu. Sprawdź konfigurację przed przeładowaniem Apache. [Apache2 HTTPS](APACHE2_HTTPS.md)
 - Aktualizacja korzysta z katalogu domowego zapisanego w `/etc/dc24h/installer.json`. Starsze instalacje zachowują dotychczasowe ścieżki. Kopia plików obejmuje `hub/` i `webadmin/` w instalacjach z zapisanym katalogiem domowym.
