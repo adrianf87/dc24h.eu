@@ -37,7 +37,7 @@ test("unconfigured panel stays honest, readable and bilingual with working navig
   await expect(page.getByText("dc24h.eu", { exact: true }).first()).toBeVisible();
   const documentationLinks = page.locator("a.documentation, .connection-banner a, footer a");
   await expect(documentationLinks).toHaveCount(3);
-  const english = "https://github.com/adrianf87/dc24h.eu/blob/13ee8c41da5e41979f2ea3d9c38e1a9e906ef05a/doc/us/WEBADMIN.md";
+  const english = "https://github.com/adrianf87/dc24h.eu/blob/80c0ee4917f33d399e554688f5d5f37e1698ca35/doc/us/WEBADMIN.md";
   for (const link of await documentationLinks.all()) await expect(link).toHaveAttribute("href", english);
   await expect(
     page.getByRole("heading", { name: "Configure the local API." }),
@@ -761,15 +761,33 @@ test("Polish monitoring reflows at 320px with enlarged text", async ({ page }) =
   await page.getByRole("combobox").selectOption("pl");
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
   await expect(page.locator(".details-card")).toContainText(/1 dzień\s+1 godz\./u);
-  const sizes = await page.evaluate(() => ({
-    viewport: innerWidth,
-    rendered: document.documentElement.scrollWidth,
-    receipt: Number.parseFloat(getComputedStyle(document.querySelector(".last-checked")!).fontSize),
-    footer: Number.parseFloat(getComputedStyle(document.querySelector("footer")!).fontSize),
-  }));
+  const sizes = await page.evaluate(() => {
+    const element = document.querySelector(".last-checked")!;
+    const appearance = getComputedStyle(element);
+    const backgroundOf = (node: Element): string => {
+      const color = getComputedStyle(node).backgroundColor;
+      return color === "rgba(0, 0, 0, 0)" && node.parentElement ? backgroundOf(node.parentElement) : color;
+    };
+    const background = backgroundOf(element);
+    const luminance = (color: string) => {
+      const channels = (color.match(/\d+/g) ?? []).slice(0, 3).map(value => Number(value) / 255)
+        .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+    };
+    const lighter = Math.max(luminance(appearance.color), luminance(background));
+    const darker = Math.min(luminance(appearance.color), luminance(background));
+    return {
+      viewport: innerWidth,
+      rendered: document.documentElement.scrollWidth,
+      receipt: Number.parseFloat(appearance.fontSize),
+      footer: Number.parseFloat(getComputedStyle(document.querySelector("footer")!).fontSize),
+      contrast: (lighter + 0.05) / (darker + 0.05),
+    };
+  });
   expect(sizes.rendered).toBeLessThanOrEqual(sizes.viewport);
   expect(sizes.receipt).toBeGreaterThanOrEqual(20);
   expect(sizes.footer).toBeGreaterThanOrEqual(20);
+  expect(sizes.contrast).toBeGreaterThanOrEqual(4.5);
 });
 
 test("unmount aborts the active status read and removes its polling timer", async ({ page }) => {

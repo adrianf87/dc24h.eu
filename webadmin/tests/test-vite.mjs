@@ -19,7 +19,7 @@ let vite;
 const boot = (async () => {
   vite = await createVite({
     cacheDir,
-    envFile: false,
+    envDir: false,
     server: { middlewareMode: true, ws: { server: http }, hmr: false, watch: null },
   });
   http.on("request", vite.middlewares);
