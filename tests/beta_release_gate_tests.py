@@ -1,4 +1,4 @@
-"""Non-deploying 0.9.20-rc.2+build.57 guardrails, retaining beta-0.3 release history.
+"""Non-deploying 0.9.20-rc.2+build.58 guardrails, retaining beta-0.3 release history.
 
 This is a deterministic source review gate, NOT a replacement for hosted CI,
 real HTTPS/service integration, an operational penetration test or sign-off.
@@ -9,7 +9,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.9.20-rc.2+build.57"
+VERSION = "0.9.20-rc.2+build.58"
 
 
 def source(path):
@@ -30,7 +30,8 @@ class BetaReleaseGate(unittest.TestCase):
             self.assertIn(f"add_test(NAME {check} ", cmake)
         workflow = source(".github/workflows/build.yml")
         for check in ("ctest --test-dir", "npm test", "npm run test:e2e",
-                      "npm run test:integration", "npm audit --omit=dev --audit-level=high",
+                      "npm run test:integration", "npm run test:static-preview", "DC24H_REQUIRE_APACHE_TESTS=ON",
+                      "npm audit --omit=dev --audit-level=high",
                       "sanitizer: [address, undefined]", "needs: [application, sanitizers, webadmin-static-preview]"):
             self.assertIn(check, workflow)
 

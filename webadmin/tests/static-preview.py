@@ -11,11 +11,17 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests"))
+from apache_https_fixture import apache_https, make_preview_certificate
+
+APACHE = os.environ.get("APACHE2_EXECUTABLE", "apache2")
+APACHE_MODULES = Path(os.environ.get("APACHE2_MODULE_DIR", "/usr/lib/apache2/modules"))
 
 
 def run(*args, **kwargs):
@@ -37,7 +43,7 @@ def install(folder):
     assert len(backup) == 1 and backup[0].read_text() == "existing operator file"
     run(*command)
     assert list(assets.parent.glob(".webadmin-*/webadmin/local-note.txt")) == backup
-    return prefix / "etc/dc24h/apache2-webadmin.conf.example", assets
+    return prefix / "etc/dc24h", assets
 
 
 def check_rejections(folder):
@@ -83,7 +89,6 @@ def check_rejections(folder):
 @contextmanager
 def apache(folder, example, assets):
     config = folder / "httpd.conf"
-    module_dir = Path("/usr/lib/apache2/modules")
     user = pwd.getpwnam("nobody") if os.geteuid() == 0 else pwd.getpwuid(os.geteuid())
     group = grp.getgrgid(user.pw_gid).gr_name
     modules = ("mpm_event", "authz_core", "authz_host", "headers", "dir", "mime", "autoindex")
@@ -92,7 +97,7 @@ def apache(folder, example, assets):
         f'ErrorLog "{folder}/apache.log"', f'DefaultRuntimeDir "{folder}"',
         f'User {user.pw_name}', f'Group {group}', 'TypesConfig "/etc/mime.types"',
     ]
-    lines.extend(f'LoadModule {name}_module "{module_dir}/mod_{name}.so"' for name in modules)
+    lines.extend(f'LoadModule {name}_module "{APACHE_MODULES}/mod_{name}.so"' for name in modules)
     vhost = example.read_text().replace("/usr/local/share/dc24h/webadmin", f'"{assets}"')
     server = None
     try:
@@ -103,11 +108,11 @@ def apache(folder, example, assets):
                 port = reservation.getsockname()[1]
             config.write_text("\n".join(lines) + "\n" + vhost.replace("127.0.0.1:8080", f"127.0.0.1:{port}"))
             # The distro wrapper prepares host runtime directories even for a syntax check.
-            run("apache2", "-t", "-f", str(config))
+            run(APACHE, "-t", "-f", str(config))
             log_path = folder / "process.log"
             with log_path.open("wb") as log:
                 server = subprocess.Popen(
-                    ("apache2", "-f", str(config), "-DFOREGROUND"), stdout=log, stderr=log, start_new_session=True,
+                    (APACHE, "-f", str(config), "-DFOREGROUND"), stdout=log, stderr=log, start_new_session=True,
                 )
             deadline = time.monotonic() + 15
             while server.poll() is None and time.monotonic() < deadline:
@@ -146,10 +151,15 @@ def main():
     with tempfile.TemporaryDirectory(prefix="dc24h-apache-preview-") as temp:
         folder = Path(temp)
         folder.chmod(0o755)
-        example, assets = install(folder)
+        configs, assets = install(folder)
         check_rejections(folder)
-        with apache(folder, example, assets) as url:
-            subprocess.run(("node", "tests/static-preview.mjs", url), cwd=ROOT / "webadmin", check=True, timeout=75)
+        cert, key = make_preview_certificate(folder)
+        with apache(folder, configs / "apache2-webadmin.conf.example", assets) as http_url, apache_https(
+            APACHE, APACHE_MODULES, configs / "apache2-webadmin-https.conf.example", folder, assets, cert, key,
+        ) as (_, https_port):
+            subprocess.run(("node", "tests/static-preview.mjs", http_url, f"https://127.0.0.1:{https_port}", str(cert)),
+                           cwd=ROOT / "webadmin", env={**os.environ, "NODE_EXTRA_CA_CERTS": str(cert)},
+                           check=True, timeout=75)
 
 
 if __name__ == "__main__":

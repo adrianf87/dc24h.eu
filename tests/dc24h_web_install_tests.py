@@ -387,7 +387,7 @@ class WebInstallerTests(unittest.TestCase):
 
     def test_current_upgrade_manifest_and_inventory_metadata(self):
         release_prefix = "0.9.20-rc.1+build."
-        current_build = 57
+        current_build = 58
         current_version = f"0.9.20-rc.2+build.{current_build}"
         meta = installer.release_metadata(ROOT)
         self.assertEqual(self.release.version, current_version)
@@ -401,7 +401,7 @@ class WebInstallerTests(unittest.TestCase):
         self.assertEqual(self.release.from_versions, expected)
         for version in expected:
             self.release.accepts({"version": version, "native": 12, "webadmin": 7})
-        for build in (53, 54, 55, 56):
+        for build in (53, 54, 55, 56, 57):
             with self.subTest(installed_build=build):
                 self.release.accepts({"version": f"0.9.20-rc.2+build.{build}", "native": 13, "webadmin": 11})
         for current in ({"version": f"0.9.20-rc.2+build.{current_build + 1}", "native": 12, "webadmin": 7},

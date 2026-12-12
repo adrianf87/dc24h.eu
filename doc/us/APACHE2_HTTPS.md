@@ -1,19 +1,17 @@
-# Apache2 HTTPS example — alpha-0.1.11
+# Apache2 HTTPS static preview
 
-The shipped [HTTPS example](../../config/apache2-webadmin-https.conf.example) serves the static WebAdmin build through Apache2. It adds HTTP-to-HTTPS redirection, TLS 1.2/1.3, separate cipher lists, certificate/key paths and security headers. It is a configuration template; this release does not activate a site, obtain/renew a certificate, change DNS/firewall settings or reload a host service.
-
-The C++ ADC/ADCS listeners and private Unix API remain independent. The example does not proxy API requests or provide browser login/roles. Access to the static panel is local by default (`Require local`), and both `/admin-api` and `/api` are denied. A production authenticated gateway and remote administrator access policy remain separate work. The Vite development adapter is not part of Apache or the production bundle.
+The [HTTPS example](../../config/apache2-webadmin-https.conf.example), introduced in alpha-0.1.11 and hardened in RC.2 Build 58, serves the production WebAdmin build in static preview mode. It provides a configurable HTTP-to-HTTPS redirect, TLS 1.2/1.3, separate cipher lists, certificate paths and security headers. Use the [HTTPS proxy guide](APACHE2_PROXY.md) for the separate loopback API adapter.
 
 ## Files and prerequisites
 
-- `config/apache2-webadmin-https.conf.example`: HTTP port 80 redirect and HTTPS port 443 virtual hosts, using `dc24h.eu` as the example hostname.
-- `config/apache2-webadmin.conf.example`: existing standalone loopback HTTP preview on port 8080; this is a separate example.
-- `webadmin/dist/`: prebuilt static assets; build with the supported Node/npm toolchain from [WEBADMIN.md](WEBADMIN.md).
-- Apache2 >=2.4.42 with OpenSSL >=1.1.1, mod_ssl, mod_headers, mod_alias, mod_dir, mod_mime and authorization modules. Debian/Ubuntu standard Apache packages provide these modules.
+- `config/apache2-webadmin-https.conf.example` configures HTTP port 80 and HTTPS port 443 with `dc24h.eu` as the example hostname.
+- `config/apache2-webadmin.conf.example` serves the standalone loopback HTTP preview on port 8080.
+- `webadmin/dist/` contains the production build. Use the Node/npm toolchain from [WEBADMIN.md](WEBADMIN.md).
+- Use Apache 2.4.42 or later with OpenSSL 1.1.1 or later and the ssl, headers, alias, dir, mime, authz_core and authz_host modules.
 
-Debian/Ubuntu `ports.conf` owns the Listen directives. The new site file intentionally contains no Listen 80/443 to avoid duplicate listeners. Enabling mod_ssl normally makes the distro's conditional HTTPS listener available; verify the actual local ports configuration. Do not copy the test harness's ephemeral Listen directives into a production site.
+Debian and Ubuntu configure the listeners in `ports.conf`. Check the actual addresses and ports before enabling the site. On a dedicated Apache instance, bind HTTPS to `127.0.0.1:443` and optionally `[::1]:443` in the listener and virtual-host configuration. On a shared instance, use a dedicated address or port if the existing listeners must serve other sites.
 
-Default asset path: `/usr/local/share/dc24h/webadmin`. Default credential paths: `/etc/dc24h/webadmin-tls/fullchain.pem` and `/etc/dc24h/webadmin-tls/privkey.pem`. Customize all occurrences of the domain and paths. The full chain should contain the leaf certificate followed by its intermediates, and its names must cover the chosen hostname. Keep the private key outside the document root/Git, readable only by the appropriate Apache startup identity (normally root, mode 0600); workers do not need direct key-file access. Use credentials from your certificate provider or existing renewal setup. No certificate authority client, challenge handler or renewal job is included.
+Set both `DocumentRoot` and `Directory` to the installed WebAdmin directory, which defaults to `/usr/local/share/dc24h/webadmin`. Give Apache workers read access and reserve write access for the installer or operator. Keep certificates, configuration, tokens, logs and other operational files outside this directory.
 
 ## Build and installation
 
@@ -25,11 +23,13 @@ cmake --build build-release --parallel 2
 sudo cmake --install build-release --prefix /usr/local
 ```
 
-CMake always installs the HTTPS example under `etc/dc24h`, alongside the INI example. `DC24H_INSTALL_WEBADMIN=ON` additionally installs already built frontend assets and the older loopback example. Default C++ builds still need neither Node nor Apache. Installation copies files only; no site/service is enabled automatically.
+Build the frontend from the same clean Git checkout used for installation. CMake verifies the build manifest and publishes the complete tree atomically. Apache sees a fresh document root, and the previous tree is retained privately beside it. Both example files are included in the optional `WebAdmin` installation component. A default C++ install also ships the HTTPS template in `etc/dc24h`.
 
-## Customize and enable on Debian/Ubuntu
+## Customize and enable on Debian or Ubuntu
 
-Provision the actual certificate/key first, install the assets, then copy and edit the template. These are operator commands, not actions performed by this release:
+Set both `ServerName` entries and the fixed redirect destination to the certificate hostname. The permanent 301 redirect preserves the path and query even when the request uses a different Host header. Use `Redirect temp` for a 302 during configuration testing to avoid caching the redirect permanently.
+
+Replace `SSLCertificateFile` and `SSLCertificateKeyFile` with the applicable paths. The defaults are `/etc/dc24h/webadmin-tls/fullchain.pem` and `/etc/dc24h/webadmin-tls/privkey.pem`. Put the leaf first, followed by its intermediate certificates. The certificate must cover the selected hostname. Keep the key outside the document root and Git with mode 0600 for the Apache startup identity.
 
 ```sh
 sudo a2enmod ssl headers alias
@@ -38,43 +38,36 @@ sudo install -m 0644 /usr/local/etc/dc24h/apache2-webadmin-https.conf.example \
 sudoedit /etc/apache2/sites-available/dc24h-webadmin-https.conf
 ```
 
-Keep `Require local` until an explicit administrator access policy is selected. If you later allow a trusted administrator network, edit the Directory policy deliberately; this does not add web sessions, roles or an API gateway. The static shell contains no token or live data by itself.
-
-Verify certificate identity, validity and corresponding public keys. These commands print certificate metadata/public-key hashes only:
+Check expiry and compare the two public-key hashes before enabling the site.
 
 ```sh
-openssl x509 -in /etc/dc24h/webadmin-tls/fullchain.pem -noout -subject -issuer -dates
+openssl x509 -in /etc/dc24h/webadmin-tls/fullchain.pem -noout -subject -issuer -dates -checkend 0
 openssl x509 -in /etc/dc24h/webadmin-tls/fullchain.pem -pubkey -noout |
   openssl pkey -pubin -outform DER | openssl dgst -sha256
 sudo openssl pkey -in /etc/dc24h/webadmin-tls/privkey.pem -pubout -outform DER |
   openssl dgst -sha256
-```
-
-The two public-key hashes must match. `apache2ctl configtest` checks syntax and missing files, but does not by itself guarantee certificate/key correspondence; the automated regression also verifies actual startup with a mismatched pair. After reviewing the certificate/key and customized configuration:
-
-```sh
 sudo a2ensite dc24h-webadmin-https
 sudo apache2ctl configtest && sudo systemctl reload apache2
 ```
 
-For a CA-trusted certificate covering `dc24h.eu`, a local check can use `curl --resolve dc24h.eu:443:127.0.0.1 https://dc24h.eu/`; this preserves certificate/name verification and does not require disabling TLS checks. Confirm the actual live certificate after renewal/reload. The template does not validate your external DNS, CA chain, expiry or other virtual-host policy automatically.
+Confirm the certificate name and full chain served by the selected virtual host after provisioning or renewal. With a trusted CA and the example hostname, run `curl --resolve dc24h.eu:443:127.0.0.1 https://dc24h.eu/`.
 
-## Behavior and scope
+## Access and response policy
 
-The HTTP virtual host returns a permanent 301 redirect to a fixed `https://dc24h.eu/` destination, preserving paths/query strings. It does not construct the destination from the request Host header. The HTTPS virtual host selects TLS 1.2/1.3 and AEAD cipher suites, disables SSL compression and sets `SSLSessionTickets off`. Private API routes, hidden paths, common credential/configuration/log/SQL file suffixes, directory listing and symlink following are denied. Serve only the built asset directory, not the repository.
+The HTTPS site requires both the client address and the underlying TCP peer to be on IPv4 or IPv6 loopback. `AuthMerging And` combines the URL requirement with existing authorization rules. The site serves `preview.html`, the favicon and flat CSS and JS paths under `/assets/`, with a check that each URL maps to its expected file in the document root. `Options None` clears inherited indexes, symlink following and other directory options. The API namespaces, other application entry points, hidden paths and common secret suffixes return 403.
 
-CSP permits same-origin bundled scripts/styles/fonts/connections and forbids frames/objects. Additional headers set no-sniff, no-referrer and DENY framing. HTTPS responses (including errors) carry host-only HSTS `max-age=300`; no includeSubDomains/preload policy is imposed. This short example lifetime can be changed by the operator after validating their HTTPS deployment. These headers do not implement API authentication or constitute a security audit.
+Use direct loopback access. A tunnel or public reverse proxy connecting from loopback can make remote users appear local if it hides the original address. Keep such forwarding off this site and review global Apache mappings and virtual-host selection on shared listeners. See [Apache authorization by host](https://httpd.apache.org/docs/2.4/mod/mod_authz_host.html#reqlocal) and [configuration section merging](https://httpd.apache.org/docs/2.4/sections.html#merging).
 
-Existing port-443/default/SNI virtual hosts and global Apache settings can affect real deployments; review the selected site rather than replacing unrelated configuration. This static example does not configure HTTP/2, OCSP stapling, automatic certificate renewal, production audit logging or a reverse proxy. Allowlisted proxying of the loopback adapter is the separate [HTTPS reverse proxy](APACHE2_PROXY.md).
+TLS 1.2 uses ECDHE and AEAD suites, and TLS 1.3 has its own AEAD list. TLS compression and session tickets are disabled. The preview enforces same-origin scripts and CSS, blocks form submissions and framing, and restricts camera, microphone, geolocation, payment and USB through Permissions-Policy. HTTPS responses, including errors, carry HSTS with `max-age=300`. See [Apache mod_ssl](https://httpd.apache.org/docs/2.4/mod/mod_ssl.html).
 
 ## Automated verification
 
 ```sh
-ctest --test-dir build -R '^apache2.https$' --output-on-failure
+cmake -S . -B build -DBUILD_TESTING=ON -DDC24H_REQUIRE_APACHE_TESTS=ON
+ctest --test-dir build -R '^apache2\.https$' --no-tests=error --output-on-failure
+npm --prefix webadmin run test:static-preview
 ```
 
-CMake adds the test when Apache2/mod_ssl are available and explicitly reports absence otherwise. CI installs Apache2. The Python test uses a separate temporary ServerRoot, local ephemeral ports, disposable certificate/key, fixture assets/logs/cache/PID and dropped-privilege workers. It never loads or changes host sites, trust stores or privileged ports. Only paths/ports are substituted into the shipped template; its TLS/access/header policy is exercised unchanged.
+CMake registers the HTTPS test when Apache, its modules and OpenSSL are present. CI requires those dependencies and both address-family checks. The protocol tests use independent loopback listeners and disposable certificates. They verify inherited aliases and symlink restrictions, non-loopback source rejection, IPv6 loopback, bounded startup retries, TLS 1.2/1.3 suites with RSA and ECDSA, and certificate expiry, chain, name and key handling.
 
-Seven cases verify trusted TLS 1.2/1.3 and static content, canonical redirects and query preservation, HTTPS-only HSTS/security headers, private/hidden/secret/index/symlink denial, wrong-host/untrusted-certificate rejection, legacy TLS rejection, missing credentials and actual startup rejection of a mismatched key. This is not an external scan or proof of every target distribution's behavior. Local/CI verification scope is recorded in [TESTING.md](TESTING.md).
-
-Sources: [Apache mod_ssl](https://httpd.apache.org/docs/2.4/mod/mod_ssl.html), [Apache TLS how-to](https://httpd.apache.org/docs/2.4/ssl/ssl_howto.html), [canonical redirects](https://httpd.apache.org/docs/2.4/rewrite/remapping.html).
+Run the browser test after `npm ci`, `npm run build` and `npx playwright install chromium` in `webadmin`. It installs the verified production assets into a temporary prefix and exercises them through Apache HTTPS in Chromium. It checks JS and CSS responses, React rendering and navigation, API 403, security headers and the browser console.

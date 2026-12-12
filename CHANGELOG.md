@@ -1,5 +1,12 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 58
+
+- Serve the static WebAdmin preview through the Apache HTTPS template. Require loopback across the virtual host, clear inherited directory options and restrict mapped files to the installed preview assets.
+- Keep the fixed HTTP redirect and TLS 1.2/1.3. Add a form submission restriction and Permissions-Policy to the HTTPS responses.
+- Require the Apache HTTPS test in CI. Cover inherited authorization, non-loopback sources, IPv6, port collisions, RSA and ECDSA cipher suites, and certificate expiry and chain validation.
+- Exercise the verified production WebAdmin build through Apache HTTPS in Chromium. Ship the hub and WebAdmin upgrade manifest with native migration 13 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 57
 
 - Distinguish paused, stale and unavailable WebAdmin readings, and label historical exports with their original observation time.

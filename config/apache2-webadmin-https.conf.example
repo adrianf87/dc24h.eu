@@ -4,7 +4,7 @@
 # Debian/Ubuntu: ports.conf owns Listen 80/443; do not duplicate those here.
 # Modules: ssl, headers, alias, dir, mime, authz_core, authz_host.
 # Replace domain, asset path and certificate paths before enabling this file.
-# Local access is the default until a separate administrator access policy exists.
+# This preview expects direct loopback clients. Keep public reverse proxies separate.
 
 <VirtualHost *:80>
     ServerName dc24h.eu
@@ -27,18 +27,36 @@
     SSLCompression off
     SSLSessionTickets off
 
+    <IfModule proxy_module>
+        ProxyRequests Off
+        ProxyPassInherit Off
+    </IfModule>
+
     <Directory "/usr/local/share/dc24h/webadmin">
-        Options -Indexes -FollowSymLinks -Includes -ExecCGI
+        Options None
         AllowOverride None
+        AllowOverrideList None
         Require local
-        DirectoryIndex index.html
+        DirectoryIndex disabled
+        DirectoryIndex preview.html
+        <Files "preview.html">
+            Header always set Cache-Control "no-cache"
+        </Files>
     </Directory>
 
-    # Static files only: neither route is a production authenticated gateway.
-    <LocationMatch "^/(?:admin-api|api)(?:/|$)">
-        Require all denied
-    </LocationMatch>
-    <LocationMatch "(?:^|/)\.">
+    # Apply loopback restrictions and preserve earlier filesystem authorization.
+    # Check the mapped filename so inherited aliases cannot substitute other files.
+    <Location "/">
+        AuthMerging And
+        <RequireAll>
+            Require ip 127.0.0.0/8 ::1
+            Require expr "%{CONN_REMOTE_ADDR} -ipmatch '127.0.0.0/8' || %{CONN_REMOTE_ADDR} -ipmatch '::1'"
+            Require expr "%{REQUEST_FILENAME} == '%{DOCUMENT_ROOT}%{REQUEST_URI}'"
+        </RequireAll>
+    </Location>
+    # Only the preview and its build assets are served. Both API namespaces,
+    # other entry points and arbitrary files are denied.
+    <LocationMatch "^/(?!$|preview\.html$|favicon\.svg$|assets/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:css|js)$)">
         Require all denied
     </LocationMatch>
     <FilesMatch "(?i)(^\.|\.(?:token|password|key|pem|p12|pfx|ini|conf|sql|log)(?:\.|$))">
@@ -47,7 +65,8 @@
 
     # Short, host-only HSTS example. No includeSubDomains or preload commitment.
     Header always set Strict-Transport-Security "max-age=300"
-    Header always set Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'"
+    Header always set Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'none'; object-src 'none'; frame-ancestors 'none'"
+    Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
     Header always set X-Content-Type-Options "nosniff"
     Header always set Referrer-Policy "no-referrer"
     Header always set X-Frame-Options "DENY"

@@ -173,13 +173,13 @@ npm run test:static-preview
 npm run test:integration -- ../build/dc24h
 ```
 
-The browser suites use isolated loopback ports and fixture credentials. Live integration waits for both the C++ and Vite health endpoints, drives ADC traffic and checks token isolation. The static preview test verifies the manifest, a temporary install and a real Apache2 instance, then checks the result and Vite preview in Chromium. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium` to use an installed Chromium.
+The browser suites use isolated loopback ports and fixture credentials. Live integration waits for both the C++ and Vite health endpoints, drives ADC traffic and checks token isolation. The static preview test installs a verified production build in a temporary prefix and exercises Apache HTTP, Apache HTTPS and Vite previews in Chromium. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium` to use an installed Chromium.
 
 References: [Vite setup](https://vite.dev/guide/), [Vite server restrictions](https://vite.dev/config/server-options), [React with TypeScript](https://react.dev/learn/typescript).
 
 ## HTTPS example — alpha-0.1.11
 
-A separate HTTP→HTTPS/TLS 1.2+ static-site template is now shipped and always installed with the C++ configuration examples. It keeps local access and API denial by default; it is not a production authenticated gateway. See [APACHE2_HTTPS.md](APACHE2_HTTPS.md) for certificate paths, customization, verified activation and automated tests.
+The HTTPS template and the HTTP example both serve `preview.html`. HTTPS requires loopback for the whole virtual host and serves only the preview and its build assets. The `WebAdmin` installation component includes both examples. See [Apache2 HTTPS](APACHE2_HTTPS.md) for certificate paths, configuration and tests.
 
 ## API security — alpha-0.9.7
 
