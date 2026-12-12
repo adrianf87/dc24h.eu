@@ -33,16 +33,6 @@ if '--resilience-test' in sys.argv:
     index = sys.argv.index('--resilience-test')
     RESILIENCE_TEST = os.path.abspath(sys.argv[index + 1])
     del sys.argv[index:index + 2]
-MANAGEMENT_TEST = None
-if '--management-test' in sys.argv:
-    index = sys.argv.index('--management-test')
-    MANAGEMENT_TEST = os.path.abspath(sys.argv[index + 1])
-    del sys.argv[index:index + 2]
-ADC_AUTH_TEST = None
-if '--adc-authentication-test' in sys.argv:
-    index = sys.argv.index('--adc-authentication-test')
-    ADC_AUTH_TEST = os.path.abspath(sys.argv[index + 1])
-    del sys.argv[index:index + 2]
 PASSWORD_TEST = None
 if '--password-test' in sys.argv:
     index = sys.argv.index('--password-test')
@@ -351,86 +341,6 @@ def main():
                         'Admin Core lost COMMIT was replayed or not committed')
                 require(sql("SELECT COUNT(*) FROM dc24h.dc24h_account_credentials c JOIN dc24h.dc24h_accounts a ON a.id=c.account_id WHERE a.name='CoreUnknownWrite'") == '1',
                         'Admin Core lost COMMIT was not atomic')
-            if MANAGEMENT_TEST:
-                keyfile = folder / 'management-adc.key'
-                keyfile.write_text('02' * 32 + '\n'); keyfile.chmod(0o600)
-                sql("CREATE USER 'management_limited'@'localhost' IDENTIFIED BY PASSWORD '" + native_hash + "';"
-                    "GRANT SELECT ON dc24h.* TO 'management_limited'@'localhost';"
-                    "GRANT UPDATE ON dc24h.dc24h_accounts TO 'management_limited'@'localhost';"
-                    "GRANT INSERT,UPDATE ON dc24h.dc24h_account_credentials TO 'management_limited'@'localhost';")
-                result = subprocess.run([MANAGEMENT_TEST, str(db_socket), str(password), str(keyfile)],
-                                        capture_output=True, text=True, timeout=150)
-                require(result.returncode == 0, result.stderr)
-                no_secrets(result)
-                for value in ('Management original password', 'Management replacement password', 'Management reset password', '$dc24h-scrypt$'):
-                    require(value not in result.stdout + result.stderr, 'Account management secret leaked')
-                import shutil
-                ncdc = shutil.which('ncdc')
-                require(ncdc is not None, 'ncdc is required for managed account integration')
-                result = subprocess.run([sys.executable, str(Path(__file__).with_name('adc_authentication_process_tests.py')),
-                    BINARY, str(path), str(keyfile), ncdc,
-                    'AuthenticationTests.test_real_ncdc_password_rejection_then_normal_adc_and_adcs'],
-                    capture_output=True, text=True, timeout=45)
-                require(result.returncode == 0, result.stderr)
-                no_secrets(result)
-            if ADC_AUTH_TEST:
-                keyfile = folder / 'adc.key'
-                keyfile.write_text('01' * 32 + '\n'); keyfile.chmod(0o600)
-                sql("CREATE USER 'adc_runtime'@'localhost' IDENTIFIED BY PASSWORD '" + native_hash + "';"
-                    "GRANT SELECT,INSERT,UPDATE ON dc24h.dc24h_bans TO 'adc_runtime'@'localhost';"
-                    "GRANT SELECT,INSERT,UPDATE ON dc24h.dc24h_audit_events TO 'adc_runtime'@'localhost';"
-                    "GRANT SELECT ON dc24h.dc24h_schema_migrations TO 'adc_runtime'@'localhost';"
-                    "GRANT SELECT ON dc24h.dc24h_accounts TO 'adc_runtime'@'localhost';"
-                    "GRANT SELECT ON dc24h.dc24h_account_identities TO 'adc_runtime'@'localhost';"
-                    "GRANT SELECT ON dc24h.dc24h_account_adc_credentials TO 'adc_runtime'@'localhost';")
-                result = run([ADC_AUTH_TEST, str(db_socket), str(password), str(keyfile)])
-                require(result.returncode == 0, result.stderr)
-                no_secrets(result)
-                web_schema = Path(__file__).resolve().parents[1] / 'database' / 'stage4'
-                first = (web_schema / '0001_tables.sql').read_text().split('\n@@\n')
-                session_tables = [statement for statement in first if statement.startswith((
-                    'CREATE TABLE IF NOT EXISTS stage4_emails ', 'CREATE TABLE IF NOT EXISTS stage4_sessions '))]
-                sql('USE dc24h;\n' + ';\n'.join(session_tables) + ';\n'
-                    'RENAME TABLE stage4_emails TO dc24h_emails, stage4_sessions TO dc24h_sessions;')
-                sql("""USE dc24h;
-                    SET @now_ms = UNIX_TIMESTAMP() * 1000;
-                    INSERT INTO dc24h_emails(account_id,email,verified_at)
-                        SELECT id, CONCAT('fixture-', id, '@example.test'), @now_ms
-                        FROM dc24h_accounts WHERE name IN ('RoleOwnerAccount','RoleVipAccount');
-                    INSERT INTO dc24h_sessions(token,account_id,revision,issued_at,seen_at,expires_at)
-                        SELECT UNHEX(REPEAT(IF(name='RoleOwnerAccount','a','b'),64)), id, revision, @now_ms, @now_ms,
-                            @now_ms + IF(name='RoleOwnerAccount',86400000,1800000)
-                        FROM dc24h_accounts WHERE name IN ('RoleOwnerAccount','RoleVipAccount');
-                    """)
-                idle_schema = (web_schema / '0008_webadmin_session_idle_timeout.sql').read_text().replace('\n@@\n', ';\n')
-                sql('USE dc24h;\n' + idle_schema + ';')
-                require(sql('SELECT session_idle_seconds FROM dc24h.dc24h_webadmin_settings') == '1800',
-                        'Incorrect default WebAdmin idle timeout')
-                sql('UPDATE dc24h.dc24h_webadmin_settings SET session_idle_seconds=86400;')
-                idle_limit = (web_schema / '0010_webadmin_session_idle_limit.sql').read_text().replace('\n@@\n', ';\n')
-                for _ in range(2):
-                    sql('USE dc24h;\n' + idle_limit + ';')
-                require(sql('SELECT session_idle_seconds FROM dc24h.dc24h_webadmin_settings') == '43200',
-                        'WebAdmin idle migration did not cap the old policy')
-                require(sql('SELECT expires_at-seen_at FROM dc24h.dc24h_sessions ORDER BY token') == '43200000\n1800000',
-                        'WebAdmin idle migration did not preserve the earlier session deadline')
-                import shutil
-                ncdc = shutil.which('ncdc')
-                require(ncdc is not None, 'ncdc is required for ADC authentication integration')
-                result = subprocess.run([sys.executable, str(Path(__file__).with_name('adc_authentication_process_tests.py')),
-                                         BINARY, str(path), str(keyfile), ncdc], capture_output=True, text=True, timeout=180)
-                require(result.returncode == 0, result.stderr)
-                no_secrets(result)
-                require(int(sql("SELECT COUNT(*) FROM dc24h.dc24h_audit_events WHERE action='users.kick' AND target_kind='session' AND outcome='succeeded'")) >= 2,
-                        'Live kick history missing after hub shutdown')
-                require(int(sql("SELECT COUNT(*) FROM dc24h.dc24h_bans WHERE reason='CommandBanTest' AND revoked_at IS NOT NULL")) >= 2,
-                        'ADC ban/unban history missing')
-                for outcome in ('succeeded', 'failed'):
-                    minimum = 2 if outcome == 'failed' and os.environ.get('DC24H_CORE_TEST_HUB') else 1
-                    require(int(sql("SELECT COUNT(*) FROM dc24h.dc24h_audit_events WHERE action='hub.restart' "
-                                    f"AND target_kind='service' AND outcome='{outcome}'")) >= minimum,
-                            f'Hub restart audit missing outcome {outcome}')
-                sql('DROP TABLE dc24h.dc24h_sessions, dc24h.dc24h_emails, dc24h.dc24h_webadmin_settings;')
             if PASSWORD_TEST:
                 sql("CREATE USER 'password_limited'@'localhost' IDENTIFIED BY PASSWORD '" + native_hash + "';"
                     "CREATE USER 'password_no_credentials'@'localhost' IDENTIFIED BY PASSWORD '" + native_hash + "';"

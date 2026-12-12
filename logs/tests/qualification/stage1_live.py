@@ -5,29 +5,80 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import hashlib
+import fcntl
 import os
+import pty
+import select
 from pathlib import Path
 import re
 import socket
 import sqlite3
 import ssl
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 import unittest
 
-source, binary, ncdc = map(str, sys.argv[1:4])
-sys.argv[1:] = [binary, source, source, ncdc, *sys.argv[4:]]
+source, binary, NCDC = map(str, sys.argv[1:4])
+sys.argv[1:] = [binary, *sys.argv[4:]]
 sys.path.insert(0, str(Path(source) / 'tests'))
 
-from adc_authentication_process_tests import Client, Hub, Peer
+from adc_login_process_tests import Peer
+from network_process_tests import Hub
 from api_support import enable_api, fetch_status
 from stage4_perf_probe import process_cpu_seconds
 from tls_support import TLS_READY
 
 WELCOME = b'stage one ready.'
 MAX_CLIENT_WAIT = 6
+
+
+class Client:
+    def __init__(self, case, folder):
+        self.case = case
+        self.master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 140, 0, 0))
+        self.process = subprocess.Popen([NCDC, '-c', str(folder), '-n'], stdin=slave, stdout=slave, stderr=slave,
+                                        start_new_session=True, env={**os.environ, 'TERM': 'xterm', 'LC_ALL': 'C.UTF-8'})
+        os.close(slave)
+        self.screen = bytearray()
+        case.addCleanup(self.close)
+        self.wait_screen(b'welcome')
+
+    def poll(self, hub=None):
+        inputs = [self.master] + ([hub.process.stderr] if hub else [])
+        readable = select.select(inputs, [], [], 0.03)[0]
+        for source in readable:
+            chunk = os.read(source if isinstance(source, int) else source.fileno(), 65536)
+            if source == self.master:
+                self.screen.extend(chunk)
+            else:
+                hub.log.extend(chunk)
+
+    def wait(self, condition, hub=None, timeout=8):
+        deadline = time.monotonic() + timeout
+        while not condition():
+            # Do not print a terminal transcript containing typed passwords.
+            self.case.assertIsNone(self.process.poll(), 'ncdc exited before its expected state')
+            self.case.assertLess(time.monotonic(), deadline, 'ncdc authentication timed out')
+            self.poll(hub)
+
+    def wait_screen(self, marker, start=0, hub=None):
+        self.wait(lambda: marker in bytes(self.screen[start:]).lower(), hub)
+
+    def command(self, command):
+        os.write(self.master, command + b'\r')
+
+    def close(self):
+        if self.process.poll() is None:
+            self.process.kill()
+        self.process.wait(timeout=3)
+        if self.master is not None:
+            os.close(self.master)
+            self.master = None
 
 
 def openssl(*args):

@@ -2,13 +2,14 @@
 
 **Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Ten tryb jest odrębny od resetu i świeżej instalacji. CMake i WebAdmin podają nazwę dc24h.eu RC.2 Build 60. Każda baza ma osobną wersję migracji.
 
-## Metadane i ścieżka aktualizacji do Build 58
+## Metadane i ścieżka aktualizacji do Build 60
 
 - Manifest kreatora WWW ustala wersję docelową huba i WebAdmina na `0.9.20-rc.2+build.60`. Akceptuje buildy 20–41 RC.1 oraz buildy 42–60 RC.2 ze zgodnym inwentarzem instalacji i historią migracji. Build 59 można zaktualizować bezpośrednio przy migracji natywnej 13 i migracji WebAdmina 11. [Manifest Build 60](../../config/upgrades/0.9.20-rc.2+build.60.json)
-- Build 58 korzysta z migracji natywnej 13 i migracji WebAdmina 11. Instalator wymienia zapisany w inwentarzu `dc24h.eu.service` lub wycofuje zapisane w inwentarzu osobne jednostki ze starszych instalacji. Kreator WWW uruchamia `dc24h.eu.service` po konfiguracji, a przy wycofaniu aktualizacji odtwarza poprzednie pliki usług i stan ich włączenia.
+- Testy procesowe logowania ADC/ADCS i zarządzania kontami Build 60 uruchamia CTest bezpośrednio w C++. Do prób z ncdc na stanowisku testowym potrzebny jest pakiet `libsqlite3-dev`.
+- Instalator wymienia zapisany w inwentarzu `dc24h.eu.service` lub wycofuje zapisane w inwentarzu osobne jednostki ze starszych instalacji. Kreator WWW uruchamia `dc24h.eu.service` po konfiguracji, a przy wycofaniu aktualizacji odtwarza poprzednie pliki usług i stan ich włączenia.
 - Jeśli korzystasz ze statycznej witryny Apache HTTPS, zastosuj szablon Build 58 z dotychczasową domeną, katalogiem zasobów i ścieżkami certyfikatu. Sprawdź konfigurację przed przeładowaniem Apache. [Apache2 HTTPS](APACHE2_HTTPS.md)
 - Aktualizacja korzysta z katalogu domowego zapisanego w `/etc/dc24h/installer.json`. Starsze instalacje zachowują dotychczasowe ścieżki. Kopia plików obejmuje `hub/` i `webadmin/` w instalacjach z zapisanym katalogiem domowym.
-- Na kopii testowej sprawdź istniejący INI za pomocą huba Build 58 z opcją `--check-config`. Użyj tej samej wartości `DC24H_CONNECTION_LOG` co przy uruchomieniu. Przed startem Build 58 zmień niepoprawne nazwy UTF-8 i odwołania do tych nazw. [Konfiguracja](CONFIGURATION.md)
+- Na kopii testowej sprawdź istniejący INI za pomocą huba Build 60 z opcją `--check-config`. Użyj tej samej wartości `DC24H_CONNECTION_LOG` co przy uruchomieniu. Przed startem Build 60 zmień niepoprawne nazwy UTF-8 i odwołania do tych nazw. [Konfiguracja](CONFIGURATION.md)
 - Build 58 odzyskuje własne gniazda po nieplanowanym zatrzymaniu. Jeśli wcześniejszy proces pozostawił gniazdo, zweryfikuj, że jest nieaktywne, i usuń je przed startem API. [Własność gniazda i odzyskiwanie](API.md#własność-zatrzymywanie-i-błędy)
 - Sprawdź pliki hasła bazy, tokena API i klucza ADC. Ścieżki muszą prowadzić przez zaufane katalogi bez dowiązań symbolicznych. Potwierdź historię poleceniem `--database-status` na kopii bazy. Pole `timeout` ogranicza całe wykonanie migracji. [Baza danych](DATABASE.md) · [Odzyskiwanie historii](DATABASE_MIGRATIONS.md#odzyskiwanie-historii)
 - W kreatorze WWW wybierz tę samą bazę albo kopię do pustej bazy, aby zachować konta, role, hasła, e-maile, istniejące mapowania, poświadczenia i klucz ADC, konfigurację SMTP, historię i bany. Konta bez poświadczenia ADC wymagają ustawienia hasła ADC. Wariant świeżej bazy tworzy jedno nowe wspólne konto Ownera.

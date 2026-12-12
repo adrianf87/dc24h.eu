@@ -1,20 +1,36 @@
-#include "account_webadmin_process_fixture.hpp"
+#include "process_test_support.hpp"
 
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
+#include <iostream>
 #include <map>
 #include <memory>
 #include <optional>
+#include <regex>
 #include <thread>
 #include <utility>
 #include <vector>
 
-namespace webadmin_test {
 namespace {
+using namespace process_test;
+
+inline constexpr char operator_password[] = "WebAdmin operator password!";
+inline constexpr char created_password[] = "Created account password!";
+inline constexpr char replacement_password[] = "Replacement account password!";
+inline constexpr char final_password[] = "Final account password!";
+
+struct Fixture {
+    fs::path config;
+    fs::path socket;
+    std::string token;
+    std::string actor;
+    std::string target;
+};
 
 using Json = nlohmann::json;
 using Form = std::map<std::string, std::string>;
@@ -429,7 +445,6 @@ void check_audit(HttpClient& api, const Fixture& fixture) {
     require(api.get(admin_path).body.at("statistics") == before);
 }
 
-} // namespace
 
 void exercise(const Fixture& fixture) {
     require(curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK, "Cannot initialize libcurl");
@@ -446,4 +461,55 @@ void exercise(const Fixture& fixture) {
     check_audit(api, fixture);
 }
 
-} // namespace webadmin_test
+void run(char** args) {
+    MariaDb database({args[4], args[5], args[6], args[7]});
+    const auto& folder = database.directory.path;
+    const auto tool_log = folder / "command.log";
+    const auto hub_log = folder / "maintenance.log";
+    Fixture fixture{folder / "hub.ini", folder / "admin.sock", random_token(), {}, {}};
+    write_private_file(folder / "admin.token", fixture.token + "\n");
+    write_private_file(fixture.config,
+                       "[general]\nlanguage=us\n[network]\nlisten=127.0.0.1:0\n" + database.config() +
+                       "[api]\nenabled=on\nsocket=" + fixture.socket.string() + "\ntoken_file=admin.token\n");
+    run_command({args[1], "--config", fixture.config.string(), "--migrate-database"}, tool_log, "Hub database migration");
+    run_command({args[3], database.socket.string(), database.password_file.string()}, tool_log, "Account fixture seeding", 90s);
+    const auto seeded = read_file(tool_log);
+    const std::regex fixture_ids(R"(actor=([0-9]+) target=([0-9]+))");
+    std::smatch ids;
+    require(std::regex_search(seeded, ids, fixture_ids), "Missing seeded account IDs");
+    fixture.actor = ids[1].str();
+    fixture.target = ids[2].str();
+
+    Child hub({args[2], "--config", fixture.config.string()}, hub_log);
+    const auto hub_deadline = std::chrono::steady_clock::now() + 10s;
+    for (;;) {
+        require(!hub.poll(), "Maintenance process exited during startup");
+        if (fs::exists(hub_log) && read_file(hub_log).find("Account maintenance API ready") != std::string::npos) {
+            break;
+        }
+        require(std::chrono::steady_clock::now() < hub_deadline, "Maintenance API startup timed out");
+        std::this_thread::sleep_for(20ms);
+    }
+    exercise(fixture);
+    hub.stop("Maintenance API");
+    require(!fs::exists(fixture.socket), "Maintenance API left its Unix socket behind");
+    const auto logs = read_file(hub_log);
+    require(logs.find("Network listening") == std::string::npos && logs.find("ADCS listening") == std::string::npos,
+            "Maintenance process opened ADC or ADCS listeners");
+    for (const std::string_view secret :
+         std::array<std::string_view, 5>{fixture.token, operator_password, created_password, replacement_password, final_password}) {
+        require(logs.find(secret) == std::string::npos, "Maintenance logs exposed a credential");
+    }
+    database.stop();
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    try {
+        require(argc == 8, "Expected three test binaries and four MariaDB tools");
+        run(argv);
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

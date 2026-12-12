@@ -33,7 +33,7 @@ Nie implementowano automatycznego odbierania uprawnień na żywo. Obecny serwer 
 
 ### Źródła testów
 
-- `tests/adc_authentication_process_tests.py` — rzeczywisty join MariaDB przez mapowanie nicku, liczba zmienionych wierszy, status, zamknięcie starej sesji, odmowa ADC/ADCS i zatwierdzone re-enable. Bez produkcyjnego SQL.
+- `tests/adc_authentication_process_tests.cpp` — rzeczywisty join MariaDB przez mapowanie nicku, liczba zmienionych wierszy, status, zamknięcie starej sesji, odmowa ADC/ADCS i zatwierdzone re-enable. Bez produkcyjnego SQL.
 - `tests/tls_security_process_tests.py` — ścisłe `assert_fatal_tls_alert_or_eof` dla plaintext przy cutover ADCS, ograniczone odczyty i EOF/reset.
 - `tests/beta08_stage1_gate_tests.py` — węzły failure/error/skipped wymaganych CTest blokują false PASS pomimo status="run".
 
