@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
+import { createHash, X509Certificate } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { chromium, expect } from "@playwright/test";
 import { preview } from "vite";
 
-const apacheUrl = process.argv[2];
+const [httpApacheUrl, httpsApacheUrl, certificate] = process.argv.slice(2);
+const publicKey = new X509Certificate(readFileSync(certificate)).publicKey.export({ type: "spki", format: "der" });
+const spkiPin = createHash("sha256").update(publicKey).digest("base64");
 const browser = await chromium.launch({
   headless: true,
+  args: ["--ignore-certificate-errors-spki-list=" + spkiPin],
   ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE
     ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE }
     : {}),
@@ -15,10 +20,16 @@ async function checkPreview(baseURL, isApache) {
   try {
     const errors = [];
     const resources = new Set();
+    const assets = new Map();
     page.on("pageerror", error => errors.push(error.message));
     page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
     page.on("requestfailed", request => errors.push(request.url() + " " + request.failure()?.errorText));
-    page.on("response", response => { if (response.status() >= 400) errors.push(response.url() + " " + response.status()); });
+    page.on("response", response => {
+      if (response.status() >= 400) errors.push(response.url() + " " + response.status());
+      if (response.ok() && ["script", "stylesheet"].includes(response.request().resourceType())) {
+        assets.set(new URL(response.url()).pathname, response.headers()["content-type"]);
+      }
+    });
     page.on("request", request => resources.add(request.url()));
     await page.clock.install();
     const response = await page.goto("/");
@@ -36,6 +47,15 @@ async function checkPreview(baseURL, isApache) {
       assert.equal((await page.request.get("/index.html")).status(), 403);
       assert.equal((await page.request.get("/remote.html")).status(), 403);
     }
+    const https = new URL(baseURL).protocol === "https:";
+    if (https) {
+      const headers = response.headers();
+      assert.match((await response.securityDetails())?.protocol ?? "", /^TLS 1\.[23]$/);
+      assert.equal(headers["strict-transport-security"], "max-age=300");
+      assert.match(headers["permissions-policy"], /camera=\(\)/);
+      assert.match(headers["content-security-policy"], /form-action 'none'/);
+      assert.equal((await page.request.get("/api/v1/health")).status(), 403);
+    }
     const blocked = await page.request.get("/admin-api/v1/status");
     assert.equal(blocked.status(), 403);
     if (isApache) assert.equal(blocked.headers()["x-content-type-options"], "nosniff");
@@ -51,12 +71,12 @@ async function checkPreview(baseURL, isApache) {
     await page.clock.fastForward(30_000);
     await page.goto("/#users");
     await expect(page.locator(".connection-status")).toHaveText("Podgląd statyczny");
-    assert.ok([...resources].some(url => new URL(url).pathname.endsWith(".js")));
-    assert.ok([...resources].some(url => new URL(url).pathname.endsWith(".css")));
+    assert.ok([...assets].some(([path, mime]) => path.endsWith(".js") && mime?.includes("javascript")));
+    assert.ok([...assets].some(([path, mime]) => path.endsWith(".css") && mime?.includes("text/css")));
     for (const url of resources) {
       const request = new URL(url);
       assert.equal(request.origin, baseURL);
-      assert.ok(!request.pathname.startsWith("/admin-api/"));
+      assert.doesNotMatch(request.pathname, /^\/(?:admin-api|api)(?:\/|$)/);
     }
     assert.deepEqual(errors, []);
   } finally {
@@ -76,10 +96,11 @@ async function startVitePreview() {
 
 let vite;
 try {
-  await checkPreview(apacheUrl, true);
+  await checkPreview(httpApacheUrl, true);
+  await checkPreview(httpsApacheUrl, true);
   vite = await startVitePreview();
   await checkPreview("http://127.0.0.1:" + vite.httpServer.address().port, false);
-  console.log("Chromium verified installed Apache2 and Vite static previews");
+  console.log("Chromium verified installed Apache2 HTTP and HTTPS previews and the Vite preview");
 } finally {
   await vite?.close();
   await browser.close();

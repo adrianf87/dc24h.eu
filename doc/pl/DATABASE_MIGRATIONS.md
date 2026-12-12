@@ -40,7 +40,7 @@ Zachowaj wcześniejsze migracje i ich sumy kontrolne. Przed zmianami istniejące
 
 **alpha-0.7.8:** [ADC Authentication](ADC_AUTHENTICATION.md) wdraża logowanie kont GPA/PAS, osobne hasło ADC szyfrowane AES-256-GCM i prywatny klucz poza bazą, zachowując scrypt. Wymagane są jawna migracja v6, aktywne konto i dokładna para nick/CID; domyślnie obowiązuje ADCS. Zmiany i blokady w katalogu startowym wymagają restartu. Publiczne przygotowanie kont, reset, rotacja i nadawanie ról pozostają kolejnymi etapami. Ten wpis zastępuje wcześniejsze opisy planowanego uwierzytelniania.
 
-Build 57 używa migracji natywnych 1–13. Świeża baza stosuje wszystkie 13 wersji. Poprawny rejestr v1 można zaktualizować do bieżącego katalogu, stosując wersje 2–13.
+Build 58 używa migracji natywnych 1–13. Świeża baza stosuje wszystkie 13 wersji. Poprawny rejestr v1 można zaktualizować do bieżącego katalogu, stosując wersje 2–13.
 
 Podstawa: main `4f204b9f8901a5201c56abad957543344c177256` zawierający Database Core alpha-0.7.1. Etap wprowadza wersjonowanie schematu SQL przez uporządkowany katalog kompilowany, zachowuje pierwotną migrację bazową, aktualizuje metadane oraz dodaje odczyt stanu i wykrywanie przerwanych zmian. Bez tabel aplikacyjnych/kont/uwierzytelniania i zapisów z WebAdmin.
 

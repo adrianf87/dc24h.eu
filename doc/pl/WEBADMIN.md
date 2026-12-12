@@ -173,13 +173,13 @@ npm run test:static-preview
 npm run test:integration -- ../build/dc24h
 ```
 
-Testy przeglądarkowe korzystają z odrębnych portów loopback i danych testowych. Integracja czeka na poprawny health API huba i Vite, generuje ruch ADC i sprawdza izolację tokena. Test podglądu sprawdza manifest, instalację z tymczasowym prefiksem i prawdziwy serwer Apache2, a następnie weryfikuje podgląd Apache i Vite w Chromium. Aby użyć zainstalowanego Chromium, ustaw `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium`.
+Testy przeglądarkowe korzystają z odrębnych portów loopback i danych testowych. Integracja czeka na gotowość API huba i Vite, generuje ruch ADC i sprawdza izolację tokena. Test podglądu instaluje zweryfikowany build produkcyjny w tymczasowym prefiksie i sprawdza w Chromium podglądy Apache HTTP, Apache HTTPS i Vite. Aby użyć zainstalowanego Chromium, ustaw `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium`.
 
 Źródła: [Vite — uruchomienie](https://vite.dev/guide/), [ograniczenia serwera Vite](https://vite.dev/config/server-options), [React i TypeScript](https://react.dev/learn/typescript).
 
 ## Przykład HTTPS — alpha-0.1.11
 
-Osobny szablon statycznej witryny HTTP→HTTPS/TLS 1.2+ jest dostępny i zawsze instalowany z przykładami konfiguracji C++. Zachowuje domyślny dostęp lokalny/blokadę API; nie jest produkcyjną bramą uwierzytelnioną. Ścieżki certyfikatów, dostosowanie, włączenie i testy: [APACHE2_HTTPS.md](APACHE2_HTTPS.md).
+Szablon HTTPS i przykład HTTP serwują `preview.html`. HTTPS wymaga dostępu przez loopback dla całego hosta wirtualnego i udostępnia wyłącznie podgląd z jego zasobami. Komponent instalacyjny `WebAdmin` zawiera oba przykłady. Zobacz opis certyfikatów, konfiguracji i testów w [Apache2 HTTPS](APACHE2_HTTPS.md).
 
 ## Bezpieczeństwo API — alpha-0.9.7
 

@@ -1,19 +1,17 @@
-# Przykład HTTPS Apache2 — alpha-0.1.11
+# Statyczny podgląd WebAdmin przez Apache2 HTTPS
 
-[Przykład HTTPS](../../config/apache2-webadmin-https.conf.example) serwuje statyczny build WebAdmin przez Apache2. Dodaje przekierowanie HTTP→HTTPS, TLS 1.2/1.3, osobne listy szyfrów, ścieżki certyfikatu/klucza i nagłówki ochronne. Jest szablonem konfiguracji: wydanie nie aktywuje witryny, nie uzyskuje/odnawia certyfikatu, nie zmienia DNS/firewalla i nie przeładowuje usługi hosta.
-
-Listenery C++ ADC/ADCS i prywatne Unix API pozostają niezależne. Przykład nie przekazuje żądań API i nie zapewnia logowania/ról WWW. Domyślnie statyczny panel jest dostępny lokalnie (`Require local`), a `/admin-api` i `/api` są blokowane. Produkcyjna brama i polityka zdalnego dostępu administratorów pozostają osobnymi zadaniami. Adapter deweloperski Vite nie jest częścią Apache ani builda produkcyjnego.
+[Przykład HTTPS](../../config/apache2-webadmin-https.conf.example), wprowadzony w alpha-0.1.11 i utwardzony w RC.2 Build 58, serwuje produkcyjne zasoby WebAdmin w trybie podglądu statycznego. Zawiera konfigurowalne przekierowanie HTTP→HTTPS, TLS 1.2/1.3, osobne listy szyfrów, ścieżki certyfikatu i nagłówki ochronne. Osobny adapter API na loopbackie opisuje [instrukcja odwrotnego proxy HTTPS](APACHE2_PROXY.md).
 
 ## Pliki i wymagania
 
-- `config/apache2-webadmin-https.conf.example`: przekierowanie HTTP na porcie 80 i HTTPS na 443, z przykładową nazwą `dc24h.eu`.
-- `config/apache2-webadmin.conf.example`: dotychczasowy lokalny podgląd HTTP na 8080, osobny przykład.
-- `webadmin/dist/`: gotowe zasoby; buduj wspieranym Node/npm zgodnie z [WEBADMIN.md](WEBADMIN.md).
-- Apache2 >=2.4.42 z OpenSSL >=1.1.1, mod_ssl, mod_headers, mod_alias, mod_dir, mod_mime i modułami autoryzacji. Standardowe pakiety Debian/Ubuntu zawierają te moduły.
+- `config/apache2-webadmin-https.conf.example` konfiguruje HTTP na porcie 80 i HTTPS na porcie 443 z przykładową domeną `dc24h.eu`.
+- `config/apache2-webadmin.conf.example` serwuje osobny podgląd HTTP na adresie loopback, na porcie 8080.
+- `webadmin/dist/` zawiera produkcyjne zasoby. Zbuduj je narzędziami Node/npm opisanymi w [WEBADMIN.md](WEBADMIN.md).
+- Użyj Apache 2.4.42 lub nowszego, OpenSSL 1.1.1 lub nowszego oraz modułów ssl, headers, alias, dir, mime, authz_core i authz_host.
 
-Dyrektywy Listen należą do Debian/Ubuntu `ports.conf`. Nowy plik celowo nie powtarza Listen 80/443. Włączenie mod_ssl zwykle udostępnia warunkowy nasłuch HTTPS dystrybucji; sprawdź rzeczywistą konfigurację portów. Nie kopiuj efemerycznych nasłuchów harnessu testowego do witryny produkcyjnej.
+W Debianie i Ubuntu nasłuchy definiuje `ports.conf`. Przed włączeniem witryny sprawdź faktyczne adresy i porty. W dedykowanej instancji Apache ustaw nasłuch i host wirtualny HTTPS na `127.0.0.1:443` i opcjonalnie `[::1]:443`. Gdy istniejący nasłuch obsługuje inne witryny, użyj odrębnego adresu lub portu.
 
-Domyślny katalog zasobów: `/usr/local/share/dc24h/webadmin`. Certyfikat/klucz: `/etc/dc24h/webadmin-tls/fullchain.pem` i `/etc/dc24h/webadmin-tls/privkey.pem`. Dostosuj wszystkie wystąpienia domeny i ścieżek. Pełny łańcuch powinien zawierać certyfikat serwera, potem certyfikaty pośrednie; nazwy muszą obejmować wybranego hosta. Klucz trzymaj poza DocumentRoot/Git, czytelny wyłącznie dla odpowiedniej tożsamości startowej Apache (zwykle root, tryb 0600); workery nie potrzebują bezpośredniego odczytu pliku klucza. Użyj certyfikatu od swojego dostawcy lub istniejącego systemu odnawiania. Nie dodano klienta CA, obsługi challenge ani zadania odnawiania.
+Ustaw `DocumentRoot` i `Directory` na zainstalowany katalog WebAdmin. Domyślna ścieżka to `/usr/local/share/dc24h/webadmin`. Procesy robocze Apache powinny mieć prawo odczytu, a instalator lub operator prawo zapisu. Trzymaj certyfikaty, konfigurację, tokeny, logi i inne pliki operacyjne poza tym katalogiem.
 
 ## Budowanie i instalacja
 
@@ -25,11 +23,13 @@ cmake --build build-release --parallel 2
 sudo cmake --install build-release --prefix /usr/local
 ```
 
-CMake zawsze instaluje przykład HTTPS w `etc/dc24h`, obok INI. `DC24H_INSTALL_WEBADMIN=ON` dodatkowo instaluje gotowe zasoby i dotychczasowy przykład loopback. Domyślne budowanie C++ nadal nie wymaga Node ani Apache. Instalacja jedynie kopiuje pliki; niczego nie aktywuje.
+Zbuduj frontend z tego samego czystego checkoutu Git, z którego instalujesz. CMake sprawdza manifest i przełącza cały katalog atomowo. Apache widzi nowy katalog zasobów, a poprzednią zawartość instalator zachowuje w prywatnym katalogu obok. Opcjonalny komponent `WebAdmin` obejmuje oba przykłady konfiguracji. Domyślna instalacja C++ również umieszcza szablon HTTPS w `etc/dc24h`.
 
-## Dostosowanie i włączenie na Debian/Ubuntu
+## Dostosowanie i włączenie w Debianie lub Ubuntu
 
-Najpierw przygotuj właściwy certyfikat/klucz i zasoby, następnie skopiuj/edytuj szablon. To polecenia operatora, nie czynności wykonane przez to wydanie:
+Ustaw w obu wpisach `ServerName` oraz w stałym celu przekierowania nazwę objętą certyfikatem. Stałe przekierowanie 301 zachowuje ścieżkę i zapytanie również wtedy, gdy klient poda inny nagłówek Host. Na czas prób użyj `Redirect temp`, aby odpowiedź 302 nie została zapisana jako trwałe przekierowanie.
+
+Wstaw właściwe ścieżki w `SSLCertificateFile` i `SSLCertificateKeyFile`. Domyślnie są to `/etc/dc24h/webadmin-tls/fullchain.pem` i `/etc/dc24h/webadmin-tls/privkey.pem`. Umieść najpierw certyfikat serwera, a następnie certyfikaty pośrednie. Certyfikat musi obejmować wybraną nazwę. Trzymaj klucz poza katalogiem witryny i Gitem, z trybem 0600 dla użytkownika uruchamiającego Apache.
 
 ```sh
 sudo a2enmod ssl headers alias
@@ -38,43 +38,36 @@ sudo install -m 0644 /usr/local/etc/dc24h/apache2-webadmin-https.conf.example \
 sudoedit /etc/apache2/sites-available/dc24h-webadmin-https.conf
 ```
 
-Zachowaj `Require local` do wybrania jawnej polityki dostępu administratorów. Późniejsze dopuszczenie zaufanej sieci wymaga świadomej zmiany Directory; nie dodaje to sesji/ról ani bramy API. Sama statyczna aplikacja nie zawiera tokena ani danych na żywo.
-
-Sprawdź tożsamość/ważność certyfikatu i zgodność kluczy publicznych. Polecenia wypisują wyłącznie metadane certyfikatu i skróty kluczy publicznych:
+Przed włączeniem witryny sprawdź ważność certyfikatu i porównaj oba skróty kluczy publicznych.
 
 ```sh
-openssl x509 -in /etc/dc24h/webadmin-tls/fullchain.pem -noout -subject -issuer -dates
+openssl x509 -in /etc/dc24h/webadmin-tls/fullchain.pem -noout -subject -issuer -dates -checkend 0
 openssl x509 -in /etc/dc24h/webadmin-tls/fullchain.pem -pubkey -noout |
   openssl pkey -pubin -outform DER | openssl dgst -sha256
 sudo openssl pkey -in /etc/dc24h/webadmin-tls/privkey.pem -pubout -outform DER |
   openssl dgst -sha256
-```
-
-Oba skróty muszą być zgodne. `apache2ctl configtest` sprawdza składnię i brakujące pliki, ale samo nie gwarantuje zgodności certyfikatu z kluczem; regresja sprawdza również rzeczywisty start z błędną parą. Po przeglądzie certyfikatu/klucza i dostosowanej konfiguracji:
-
-```sh
 sudo a2ensite dc24h-webadmin-https
 sudo apache2ctl configtest && sudo systemctl reload apache2
 ```
 
-Dla zaufanego certyfikatu CA obejmującego `dc24h.eu` lokalnie można użyć `curl --resolve dc24h.eu:443:127.0.0.1 https://dc24h.eu/`; zachowana jest weryfikacja nazwy/łańcucha, bez wyłączania TLS. Po odnowieniu/przeładowaniu sprawdź faktycznie serwowany certyfikat. Szablon nie weryfikuje automatycznie zewnętrznego DNS, łańcucha CA, ważności ani polityki innych vhostów.
+Po instalacji lub odnowieniu potwierdź nazwę i pełny łańcuch certyfikatów serwowany przez wybrany host wirtualny. Dla zaufanego CA i przykładowej domeny użyj `curl --resolve dc24h.eu:443:127.0.0.1 https://dc24h.eu/`.
 
-## Zachowanie i zakres
+## Dostęp i odpowiedzi
 
-Vhost HTTP daje stałe 301 na `https://dc24h.eu/`, zachowując ścieżkę/query. Cel nie pochodzi z nagłówka Host klienta. Vhost HTTPS wybiera TLS 1.2/1.3 i szyfry AEAD, wyłącza kompresję SSL oraz ustawia `SSLSessionTickets off`. Blokowane są prywatne API, ukryte ścieżki, typowe rozszerzenia sekretów/konfiguracji/logów/SQL, indeksy katalogów i podążanie za symlinkami. Serwuj wyłącznie katalog builda, nie repozytorium.
+Witryna HTTPS wymaga, aby zarówno adres klienta, jak i adres źródłowy połączenia TCP należały do loopbacku IPv4 lub IPv6. `AuthMerging And` łączy wymaganie dla całej przestrzeni URL z istniejącymi regułami autoryzacji. Witryna serwuje `preview.html`, ikonę oraz pliki CSS i JS bezpośrednio w `/assets/` i sprawdza, czy każdy URL wskazuje odpowiadający mu plik w katalogu witryny. `Options None` wyłącza odziedziczone indeksowanie, podążanie za symlinkami i inne opcje katalogu. Ścieżki API, pozostałe punkty wejścia aplikacji, ukryte pliki i typowe rozszerzenia sekretów otrzymują 403.
 
-CSP dopuszcza zasoby/skrypty/style/fonty/połączenia tego samego origin i zabrania ramek/obiektów. Dodatkowe nagłówki to no-sniff, no-referrer i DENY. Odpowiedzi HTTPS, także błędy, mają host-only HSTS `max-age=300`; brak includeSubDomains/preload. Operator może zmienić krótki czas przykładu po weryfikacji własnego wdrożenia. Nagłówki nie implementują uwierzytelniania API i nie są audytem bezpieczeństwa.
+Korzystaj z bezpośredniego dostępu przez loopback. Tunel lub publiczny serwer proxy łączący się z loopbacku może ukryć źródłowy adres zdalnego użytkownika i przedstawić go jako lokalny. Unikaj takiego przekazywania ruchu i sprawdź globalne mapowania Apache oraz wybór hosta wirtualnego na współdzielonym nasłuchu. Zobacz [autoryzację Apache według hosta](https://httpd.apache.org/docs/2.4/mod/mod_authz_host.html#reqlocal) i [reguły łączenia sekcji konfiguracji](https://httpd.apache.org/docs/2.4/sections.html#merging).
 
-Istniejące vhosty 443/default/SNI i globalne ustawienia Apache mogą wpływać na wdrożenie; sprawdź wybraną witrynę zamiast zastępować inne konfiguracje. Ten przykład statyczny nie konfiguruje HTTP/2, OCSP stapling, automatycznego odnawiania, produkcyjnego audytu ani reverse proxy. Dozwolone proxy adaptera loopback jest osobnym [odwrotnym proxy HTTPS](APACHE2_PROXY.md).
+TLS 1.2 używa ECDHE i szyfrów AEAD, a TLS 1.3 ma osobną listę AEAD. Kompresja TLS i bilety sesji są wyłączone. CSP ogranicza skrypty i style do tego samego źródła oraz blokuje formularze i osadzanie w ramkach. Permissions-Policy wyłącza dostęp do kamery, mikrofonu, geolokalizacji, płatności i USB. Odpowiedzi HTTPS, także błędy, otrzymują HSTS z `max-age=300`. Zobacz [Apache mod_ssl](https://httpd.apache.org/docs/2.4/mod/mod_ssl.html).
 
 ## Automatyczna weryfikacja
 
 ```sh
-ctest --test-dir build -R '^apache2.https$' --output-on-failure
+cmake -S . -B build -DBUILD_TESTING=ON -DDC24H_REQUIRE_APACHE_TESTS=ON
+ctest --test-dir build -R '^apache2\.https$' --no-tests=error --output-on-failure
+npm --prefix webadmin run test:static-preview
 ```
 
-CMake dodaje test przy dostępnym Apache2/mod_ssl, a ich brak jawnie raportuje. CI instaluje Apache2. Python tworzy osobny tymczasowy ServerRoot, lokalne efemeryczne porty, jednorazowy certyfikat/klucz, zasoby/log/cache/PID i workery z obniżonymi uprawnieniami. Nie ładuje/zmienia witryn hosta, magazynu zaufania ani portów uprzywilejowanych. Podmieniane są jedynie ścieżki/porty szablonu; polityka TLS/dostępu/nagłówków pozostaje ta sama.
+CMake rejestruje test HTTPS, gdy dostępne są Apache, jego moduły i OpenSSL. CI wymaga tych zależności oraz testów obu rodzin adresów. Testy protokołu korzystają z odrębnych nasłuchów loopback i tymczasowych certyfikatów. Sprawdzają blokady globalnych aliasów i symlinków, odmowę dla adresu źródłowego spoza loopbacku, dostęp przez IPv6, ponowienie startu po kolizji portu, szyfry TLS 1.2/1.3 z RSA i ECDSA oraz obsługę ważności certyfikatu, łańcucha, nazwy i klucza.
 
-Siedem przypadków sprawdza zaufane TLS 1.2/1.3 i zasoby, przekierowania kanoniczne/query, HSTS wyłącznie na HTTPS i nagłówki, blokady API/ukrytych ścieżek/sekretów/indeksów/symlinków, odrzucenie obcej nazwy/niezaufanego certyfikatu, starego TLS, brakujących plików i rzeczywistego startu z błędnym kluczem. Nie jest to zewnętrzny skan ani dowód zachowania wszystkich dystrybucji. Zakres wyników: [TESTING.md](TESTING.md).
-
-Źródła: [Apache mod_ssl](https://httpd.apache.org/docs/2.4/mod/mod_ssl.html), [instrukcja TLS](https://httpd.apache.org/docs/2.4/ssl/ssl_howto.html), [przekierowania kanoniczne](https://httpd.apache.org/docs/2.4/rewrite/remapping.html).
+Uruchom test przeglądarkowy po `npm ci`, `npm run build` i `npx playwright install chromium` w katalogu `webadmin`. Test instaluje zweryfikowane zasoby produkcyjne w tymczasowym prefiksie i sprawdza je w Chromium przez Apache HTTPS. Weryfikuje odpowiedzi dla JS i CSS, renderowanie i nawigację React, odpowiedź 403 z API, nagłówki ochronne i konsolę przeglądarki.

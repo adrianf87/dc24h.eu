@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, feature/stage4-webadmin-dedicated-service, '0.9.20-rc.2\+build.46', '0.9.20-rc.2\+build.47', '0.9.20-rc.2\+build.48', '0.9.20-rc.2\+build.49', '0.9.20-rc.2\+build.50', '0.9.20-rc.2\+build.51', '0.9.20-rc.2\+build.52', '0.9.20-rc.2\+build.53', '0.9.20-rc.2\+build.54', '0.9.20-rc.2\+build.55', '0.9.20-rc.2\+build.56', '0.9.20-rc.2\+build.57']
+    branches: [main, feature/stage4-webadmin-dedicated-service, '0.9.20-rc.2\+build.46', '0.9.20-rc.2\+build.47', '0.9.20-rc.2\+build.48', '0.9.20-rc.2\+build.49', '0.9.20-rc.2\+build.50', '0.9.20-rc.2\+build.51', '0.9.20-rc.2\+build.52', '0.9.20-rc.2\+build.53', '0.9.20-rc.2\+build.54', '0.9.20-rc.2\+build.55', '0.9.20-rc.2\+build.56', '0.9.20-rc.2\+build.57', '0.9.20-rc.2\+build.58']
   workflow_dispatch:
 
 permissions:
@@ -59,7 +59,7 @@ jobs:
           DC24H_REQUIRE_SYSTEMD_HOST: '1'
         run: |
           cmake -S . -B "$RUNNER_TEMP/dc24h-build" -DCMAKE_BUILD_TYPE=Release \
-            -DBUILD_TESTING=ON -DDC24H_REQUIRE_INTEGRATION_TESTS=ON
+            -DBUILD_TESTING=ON -DDC24H_REQUIRE_INTEGRATION_TESTS=ON -DDC24H_REQUIRE_APACHE_TESTS=ON
           cmake --build "$RUNNER_TEMP/dc24h-build" --parallel "$(nproc)"
           ctest --test-dir "$RUNNER_TEMP/dc24h-build" --output-on-failure \
             --parallel "$(nproc)" --timeout 180
@@ -128,11 +128,11 @@ jobs:
           for language in us pl; do
             test "$(gh api "repos/adrianf87/dc24h.eu/contents/doc/$language/WEBADMIN.md?ref=$ref" --jq .type)" = file
           done
-      - name: Install Apache2 and CMake configuration dependencies
+      - name: Install Apache2, OpenSSL and CMake configuration dependencies
         run: |
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake python3 libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev \
-            libmaxminddb-dev libmariadb-dev apache2
+            libmaxminddb-dev libmariadb-dev apache2 openssl
       - name: Build, audit and test the installed static preview
         working-directory: webadmin
         run: |

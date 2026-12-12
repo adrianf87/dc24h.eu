@@ -1,11 +1,11 @@
-"""Offline, non-deploying 0.9.20-rc.2+build.57 release-candidate invariants."""
+"""Offline, non-deploying 0.9.20-rc.2+build.58 release-candidate invariants."""
 
 from pathlib import Path
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.9.20-rc.2+build.57"
+VERSION = "0.9.20-rc.2+build.58"
 BRANCH = "beta-0.4.13-0.4.16-stage4"
 
 
