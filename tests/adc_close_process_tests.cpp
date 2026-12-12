@@ -1,15 +1,10 @@
-#include "process_test_support.hpp"
-
-#include "dc24h/adc/identity_hash.hpp"
-#include "dc24h/version.hpp"
+#include "adc_process_test_peer.hpp"
 
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/socket.h>
 
-#include <array>
-#include <cerrno>
 #include <fstream>
 #include <iostream>
 #include <regex>
@@ -129,120 +124,6 @@ Fd connect_tcp(unsigned port, std::chrono::seconds timeout = 3s, bool small_rece
     return fd;
 }
 
-void send_tcp(int socket, std::string_view bytes) {
-    while (!bytes.empty()) {
-        const auto size = ::send(socket, bytes.data(), bytes.size(), MSG_NOSIGNAL);
-        if (size < 0 && errno == EINTR) {
-            continue;
-        }
-        require(size > 0, "Fixture TCP write failed");
-        bytes.remove_prefix(static_cast<std::size_t>(size));
-    }
-}
-
-class Peer {
-public:
-    explicit Peer(Fd socket, const TlsContext* context = nullptr) : socket_(std::move(socket)) {
-        if (context != nullptr) {
-            tls_ = connect_loopback_tls(*context, socket_.get());
-        }
-    }
-
-    std::string sid;
-
-    void send(const std::string& frame) { write(frame + '\n'); }
-
-    void write(std::string_view bytes) {
-        if (!tls_) {
-            send_tcp(socket_.get(), bytes);
-            return;
-        }
-        std::size_t written = 0;
-        require(SSL_write_ex(tls_.get(), bytes.data(), bytes.size(), &written) == 1 && written == bytes.size(),
-                "Fixture TLS write failed");
-    }
-
-    std::string line() {
-        std::array<char, 4096> buffer{};
-        for (;;) {
-            const auto end = pending_.find('\n');
-            if (end != pending_.npos) {
-                auto frame = pending_.substr(0, end);
-                pending_.erase(0, end + 1);
-                return frame;
-            }
-            ssize_t size;
-            if (tls_) {
-                size = SSL_read(tls_.get(), buffer.data(), static_cast<int>(buffer.size()));
-            } else {
-                do {
-                    size = ::recv(socket_.get(), buffer.data(), buffer.size(), 0);
-                } while (size < 0 && errno == EINTR);
-            }
-            require(size > 0, "Hub closed or timed out before sending a complete ADC reply");
-            pending_.append(buffer.data(), static_cast<std::size_t>(size));
-            require(pending_.size() <= 256 * 1024, "ADC reply exceeded its bound");
-        }
-    }
-
-    void login(const std::string& nick, unsigned seed) {
-        send("HSUP ADBASE ADTIGR");
-        require(line() == "ISUP ADBASE ADTIGR", "Invalid support reply");
-        const auto sid_frame = line();
-        static const std::regex sid_format(R"(ISID [A-Z2-7]{4})");
-        require(std::regex_match(sid_frame, sid_format), "Invalid fixture SID");
-        sid = sid_frame.substr(5);
-
-        dc24h::adc::TigerDigest pid{};
-        for (std::size_t i = 0; i < pid.size(); ++i) {
-            pid[i] = static_cast<std::uint8_t>(seed + i);
-        }
-        const auto cid = dc24h::adc::tiger192(pid);
-        require(cid.has_value(), "Cannot hash the fixture PID");
-        send("BINF " + sid + " NI" + nick + " ID" + dc24h::adc::tiger_base32(*cid) + " PD" +
-             dc24h::adc::tiger_base32(pid) + R"( I40.0.0.0 DEHello\sworld XXPrivateUnknown)");
-        read_roster();
-
-        require(line() == R"(IMSG Welcome\s)" + nick + R"(\sto\sdc24h.eu)", "Invalid personalized welcome");
-        require(line() == R"(IMSG Software:\sdc24h.eu\s)" + std::string(dc24h::version), "Invalid software version");
-        static const std::regex uptime(R"(IMSG Uptime:\\s[0-9]+\\s(?:year|week|day|hour|minute|second)s?)");
-        static const std::regex users(R"(IMSG Users:\\s[1-9][0-9]*)");
-        static const std::regex share(R"(IMSG Share:\\s[0-9]+(?:\.[0-9]{2})?\\s(?:[KMGTPEZY]i)?B)");
-        require(std::regex_search(line(), uptime, std::regex_constants::match_continuous), "Invalid uptime summary");
-        require(std::regex_match(line(), users), "Invalid user count summary");
-        require(std::regex_match(line(), share), "Invalid share summary");
-    }
-
-private:
-    void read_roster() {
-        auto frame = line();
-        require(frame.starts_with("IINF "), "Missing hub information");
-        const auto own_prefix = "BINF " + sid + " ";
-        std::string previous;
-        for (unsigned frames = 1; frames < 100; ++frames) {
-            require(frame.find(" PD") == frame.npos && frame.find(" XX") == frame.npos, "Roster exposed a private field");
-            if (frame.starts_with(own_prefix)) {
-                std::istringstream bot(previous);
-                std::string command, bot_sid, field;
-                require((bot >> command >> bot_sid) && command == "BINF" && bot_sid != sid, "Invalid bot INF");
-                while (bot >> field) {
-                    if (field == "CT23") {
-                        return;
-                    }
-                }
-                throw std::runtime_error("Roster bot lacks its client type");
-            }
-            previous = std::move(frame);
-            frame = line();
-        }
-        throw std::runtime_error("Roster did not reach the peer's own INF");
-    }
-
-    Fd socket_;
-    TlsSession tls_{nullptr, SSL_free};
-    std::string pending_;
-};
-
 long rss_kib(pid_t pid) {
     std::ifstream status("/proc/" + std::to_string(pid) + "/status");
     require(status.is_open(), "Cannot read fixture /proc status");
@@ -267,12 +148,12 @@ void half_open_tls(const std::string& runner, const std::string& openssl) {
         auto socket = connect_tcp(hub.port(true), 1s);
         if (index % 2 == 0) {
             // Incomplete TLS record header, held open through SIGTERM.
-            send_tcp(socket.get(), "\x16\x03");
+            send_all(socket.get(), "\x16\x03");
         }
         clients.push_back(std::move(socket));
     }
 
-    Peer healthy(connect_tcp(hub.port()));
+    AdcPeer healthy(connect_tcp(hub.port()));
     healthy.login("PressureHealthy", 220);
     const auto message = "BMSG " + healthy.sid + " StillAlive";
     healthy.send(message);
@@ -287,9 +168,9 @@ void reconnect_three_lifetimes(const std::string& runner, const std::string& ope
     const auto tls = trust_loopback_certificate(credentials.cert);
     for (unsigned lifetime = 0; lifetime < 3; ++lifetime) {
         Hub hub(runner, credentials);
-        Peer plain(connect_tcp(hub.port()));
+        AdcPeer plain(connect_tcp(hub.port()));
         plain.login("ReconnectPlain", 210);
-        Peer encrypted(connect_tcp(hub.port(true)), &tls);
+        AdcPeer encrypted(connect_tcp(hub.port(true)), &tls);
         encrypted.login("ReconnectTls", 211);
         require(plain.line().starts_with("BINF " + encrypted.sid + " "), "ADC observer missed the TLS peer's arrival");
         const auto half_open = connect_tcp(hub.port(true));
@@ -307,13 +188,13 @@ void blocked_output(const std::string& runner, const std::string& openssl, bool 
     const Credentials credentials(openssl);
     const auto tls = trust_loopback_certificate(credentials.cert);
     Hub hub(runner, credentials, idle_off);
-    Peer producer(connect_tcp(hub.port()));
+    AdcPeer producer(connect_tcp(hub.port()));
     producer.login("Producer", 1);
 
-    Peer slow_tcp(connect_tcp(hub.port(), 5s, true));
+    AdcPeer slow_tcp(connect_tcp(hub.port(), 5s, true));
     slow_tcp.login("SlowTCP", 2);
     require(producer.line().starts_with("BINF " + slow_tcp.sid + " "), "Producer missed the slow TCP peer");
-    Peer slow_tls(connect_tcp(hub.port(true), 5s, true), &tls);
+    AdcPeer slow_tls(connect_tcp(hub.port(true), 5s, true), &tls);
     slow_tls.login("SlowTLS", 3);
     require(producer.line().starts_with("BINF " + slow_tls.sid + " "), "Producer missed the slow TLS peer");
     if (idle_off) {
@@ -335,7 +216,7 @@ void blocked_output(const std::string& runner, const std::string& openssl, bool 
     }, deadline, "Expected close/output deadlines did not fire within five seconds");
     require(hub.log().find("event=output_limit") == std::string::npos, "Output quota masked the deadline under test");
 
-    Peer fresh(connect_tcp(hub.port()));
+    AdcPeer fresh(connect_tcp(hub.port()));
     fresh.login("Fresh", 4);
     require(hub.log().find("event=login_rejected") == std::string::npos, "A login was unexpectedly rejected");
     hub.stop();
