@@ -23,6 +23,7 @@ WORKFLOWS = {
     "pr": "Stage III public ADCS qualification",
     "main": "Stage III public ADCS qualification",
     "extended": "Stage III OWNER extended public ADCS stability",
+    "wsl": "Windows Server 2025 WSL2 Ubuntu Base qualification",
 }
 
 
@@ -221,6 +222,13 @@ def report(args):
             rows.extend(verified)
             if any(row["workflow"] != WORKFLOWS[args.mode] for row in verified):
                 issues.append(f"{artifact}: workflow identity mismatch")
+            if args.mode == "wsl" and any(
+                row["tools"].get("host_os") != "Windows" or
+                row["tools"].get("virtualization") != "WSL2" or
+                "wsl2" not in row["tools"].get("kernel", "").lower()
+                for row in verified
+            ):
+                issues.append(f"{artifact}: WSL2 host/kernel identity mismatch")
             if group == "offline":
                 identity = next(row for row in verified if row["id"] == "binary.identity")
                 binary_identity[image] = re.search(r"SHA-256 ([a-f0-9]{64})", identity["observed"])

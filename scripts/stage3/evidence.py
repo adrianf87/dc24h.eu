@@ -157,6 +157,9 @@ class Suite:
             "c++": ("c++", "--version"), "systemd": ("systemd-analyze", "--version"),
         }.items():
             self.tools[name] = command_version(*command)
+        if os.environ.get("DC24H_WSL2_CI") == "1":
+            self.tools.update(host_os=os.environ.get("RUNNER_OS", "unknown"),
+                              virtualization="WSL2", kernel=platform.release())
         self.context = {
             "source_sha": source_sha, "runner_image": image, "runner_os": platform.system(),
             "os_release": platform.freedesktop_os_release().get("PRETTY_NAME", "unknown"),

@@ -98,7 +98,13 @@ class UbuntuVmHubProbe(unittest.TestCase):
                 endurance = None
                 if os.environ.get("GITHUB_ACTIONS") == "true":
                     self.assertEqual(os.environ.get("RUNNER_ENVIRONMENT"), "github-hosted")
-                    self.assertEqual(os.environ.get("RUNNER_OS"), "Linux")
+                    if os.environ.get("DC24H_WSL2_CI") == "1":
+                        self.assertEqual(os.environ.get("RUNNER_OS"), "Windows")
+                        self.assertEqual(platform.system(), "Linux")
+                        self.assertIn("wsl2", platform.release().lower())
+                        self.assertEqual(Path("/proc/1/comm").read_text().strip(), "systemd")
+                    else:
+                        self.assertEqual(os.environ.get("RUNNER_OS"), "Linux")
                     os_image = "ubuntu-" + platform.freedesktop_os_release()["VERSION_ID"]
                     windows = {}
                     for profile, port in ports.items():
