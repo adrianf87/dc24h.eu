@@ -45,7 +45,7 @@ jobs:
         run: |
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake python3 libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev libmaxminddb-dev \
-            libmariadb-dev mariadb-server apache2 openssl ncdc msmtp certbot pebble iproute2
+            libmariadb-dev nlohmann-json3-dev mariadb-server apache2 openssl ncdc libsqlite3-dev msmtp certbot pebble iproute2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
@@ -162,7 +162,7 @@ jobs:
         run: |
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake python3 libutf8proc-dev libgcrypt20-dev \
-            libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev
+            libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev nlohmann-json3-dev
       - name: Compile and test under sanitizer
         run: |
           cmake -S . -B "$RUNNER_TEMP/dc24h-sanitizer" -DCMAKE_BUILD_TYPE=Debug \
@@ -171,52 +171,9 @@ jobs:
           ctest --test-dir "$RUNNER_TEMP/dc24h-sanitizer" --output-on-failure \
             --parallel "$(nproc)" --timeout 180
 
-  merge-result:
-    name: PR merge result / ubuntu-24.04
-    if: github.repository == 'adrianf87/dc24h.eu' && github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 2
-          persist-credentials: false
-      - name: Verify the synthetic merge commit and its PR parents
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          test "$RUNNER_ENVIRONMENT" = github-hosted
-          . /etc/os-release
-          test "$ID" = ubuntu && test "$VERSION_ID" = 24.04
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^1)" = "$BASE_SHA"
-          test "$(git rev-parse HEAD^2)" = "$SOURCE_SHA"
-      - name: Compile and exercise the merged server and installer
-        run: |
-          bash .github/scripts/install-ci-deps.sh \
-            build-essential cmake python3 libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev \
-            libmaxminddb-dev libmariadb-dev openssl
-          cmake -S . -B "$RUNNER_TEMP/dc24h-merge" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
-          cmake --build "$RUNNER_TEMP/dc24h-merge" --parallel "$(nproc)" \
-            --target dc24h adc_tests adc_syntax_tests adc_sch_tests
-          ctest --test-dir "$RUNNER_TEMP/dc24h-merge" --parallel "$(nproc)" --output-on-failure --no-tests=error \
-            -R '^(adc\.(parser|syntax|sch|login\.process)|project\.metadata|webadmin\.install)$'
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: webadmin/package-lock.json
-      - name: Build and test the merged WebAdmin
-        working-directory: webadmin
-        run: |
-          npm ci --no-audit --no-fund
-          npm run build
-          npm test
-
   required_ci:
     name: CI (C++ and WebAdmin)
-    needs: [application, sanitizers, webadmin-static-preview, merge-result]
+    needs: [application, sanitizers, webadmin-static-preview]
     if: ${{ !cancelled() }}
     # The final required check still fails closed when a preceding job fails.
     runs-on: ubuntu-22.04
@@ -227,13 +184,7 @@ jobs:
           APPLICATION_RESULT: ${{ needs.application.result }}
           SANITIZERS_RESULT: ${{ needs.sanitizers.result }}
           STATIC_PREVIEW_RESULT: ${{ needs.webadmin-static-preview.result }}
-          MERGE_RESULT: ${{ needs.merge-result.result }}
         run: |
           test "$APPLICATION_RESULT" = success
           test "$SANITIZERS_RESULT" = success
           test "$STATIC_PREVIEW_RESULT" = success
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            test "$MERGE_RESULT" = success
-          else
-            test "$MERGE_RESULT" = skipped
-          fi

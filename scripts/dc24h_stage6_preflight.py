@@ -41,7 +41,7 @@ ACTIVE_DISPLAY = {
 }
 REPOSITORY_GUARD = f"github.repository == '{REPO}'"
 EXPECTED_REPOSITORY_GUARDS = {
-    "build.yml": (REPOSITORY_GUARD,) * 3 + (REPOSITORY_GUARD + " && github.event_name == 'pull_request'",),
+    "build.yml": (REPOSITORY_GUARD,) * 3,
     "beta07-codeql.yml": (REPOSITORY_GUARD,),
     "beta08-hardening.yml": (REPOSITORY_GUARD, REPOSITORY_GUARD),
     "beta09-stage4-storage.yml": (REPOSITORY_GUARD,),

@@ -38,8 +38,8 @@ else()
 endif()
 
 # The VERSION tuple above is the package number; operators see the RC build identity.
-set(DC24H_VERSION "0.9.20-rc.2+build.59")
-set(DC24H_RELEASE_NAME "RC.2 Build 59")
+set(DC24H_VERSION "0.9.20-rc.2+build.60")
+set(DC24H_RELEASE_NAME "RC.2 Build 60")
 configure_file(cmake/version.hpp.in generated/dc24h/version.hpp @ONLY)
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
@@ -538,6 +538,12 @@ if(BUILD_TESTING)
     if(DC24H_REQUIRE_INTEGRATION_TESTS AND NOT OPENSSL_EXECUTABLE)
         message(FATAL_ERROR "Required integration-test tool missing: openssl")
     endif()
+    add_library(process_test_support STATIC tests/process_test_support.cpp)
+    target_compile_features(process_test_support PUBLIC cxx_std_20)
+    set_target_properties(process_test_support PROPERTIES CXX_EXTENSIONS OFF)
+    target_compile_options(process_test_support PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+    target_link_libraries(process_test_support PUBLIC OpenSSL::SSL PRIVATE OpenSSL::Crypto Threads::Threads)
+
     add_executable(core_tests tests/core_tests.cpp)
     target_link_libraries(core_tests PRIVATE dc24h_core)
     set_target_properties(core_tests PROPERTIES CXX_EXTENSIONS OFF)
@@ -895,9 +901,17 @@ if(BUILD_TESTING)
     target_link_options(adc_close_runner PRIVATE -Wl,--wrap=accept4 -Wl,--wrap=setsockopt)
     target_compile_options(adc_close_runner PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(adc_close_runner PROPERTIES CXX_EXTENSIONS OFF)
-    add_test(NAME adc.close.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/adc_close_process_tests.py" "$<TARGET_FILE:adc_close_runner>")
-    set_tests_properties(adc.close.process PROPERTIES TIMEOUT 30)
+    if(OPENSSL_EXECUTABLE)
+        add_executable(adc_close_process_tests tests/adc_close_process_tests.cpp)
+        target_include_directories(adc_close_process_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+        target_link_libraries(adc_close_process_tests PRIVATE process_test_support dc24h_adc)
+        target_compile_options(adc_close_process_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+        set_target_properties(adc_close_process_tests PROPERTIES CXX_EXTENSIONS OFF)
+        add_dependencies(adc_close_process_tests adc_close_runner)
+        add_test(NAME adc.close.process COMMAND adc_close_process_tests
+            "$<TARGET_FILE:adc_close_runner>" "${OPENSSL_EXECUTABLE}")
+        set_tests_properties(adc.close.process PROPERTIES TIMEOUT 30)
+    endif()
     add_executable(adc_status_tests tests/adc_status_tests.cpp)
     target_link_libraries(adc_status_tests PRIVATE dc24h_adc)
     target_compile_options(adc_status_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
@@ -1263,6 +1277,7 @@ if(BUILD_TESTING)
     set_tests_properties(accounts.identity_mapping PROPERTIES TIMEOUT 15)
     add_test(NAME accounts.registration COMMAND registration_tests)
     set_tests_properties(accounts.registration PROPERTIES TIMEOUT 30)
+    find_program(NCDC_EXECUTABLE ncdc)
     if(DC24H_ENABLE_DATABASE)
         find_program(MARIADBD_EXECUTABLE mariadbd PATHS /usr/sbin)
         find_program(MARIADB_INSTALL_DB_EXECUTABLE mariadb-install-db)
@@ -1308,18 +1323,6 @@ if(BUILD_TESTING)
             --owner-cli-test "$<TARGET_FILE:dc24h-owner>")
         set_tests_properties(accounts.owner_cli.process PROPERTIES TIMEOUT 120
             ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
-        add_test(NAME accounts.management.process COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/database_process_tests.py"
-            "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:database_tests>"
-            --management-test "$<TARGET_FILE:account_management_tests>")
-        set_tests_properties(accounts.management.process PROPERTIES TIMEOUT 210
-            ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
-        add_test(NAME accounts.adc_authentication.process COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/database_process_tests.py"
-            "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:database_tests>"
-            --adc-authentication-test "$<TARGET_FILE:adc_credential_tests>")
-        set_tests_properties(accounts.adc_authentication.process PROPERTIES TIMEOUT 240
-            ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH};DC24H_CORE_TEST_HUB=$<TARGET_FILE:core_startup_test_hub>")
         add_test(NAME accounts.password_security.process COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/database_process_tests.py"
             "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:database_tests>"
@@ -1344,10 +1347,55 @@ if(BUILD_TESTING)
             --account-test "$<TARGET_FILE:account_repository_tests>")
         set_tests_properties(accounts.repository.process PROPERTIES TIMEOUT 120
             ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
-        add_test(NAME accounts.webadmin.process COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/database_process_tests.py"
-            "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:database_tests>"
-            --account-webadmin-test "$<TARGET_FILE:dc24h-account-admin>" "$<TARGET_FILE:account_webadmin_tests>")
+        find_package(nlohmann_json 3.10 REQUIRED)
+        if(OPENSSL_EXECUTABLE)
+            add_executable(adc_authentication_process_tests tests/adc_authentication_process_tests.cpp)
+            set_target_properties(adc_authentication_process_tests PROPERTIES CXX_EXTENSIONS OFF)
+            target_compile_options(adc_authentication_process_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+            target_link_libraries(adc_authentication_process_tests PRIVATE process_test_support
+                Gcrypt::Gcrypt nlohmann_json::nlohmann_json)
+            add_dependencies(adc_authentication_process_tests
+                dc24h core_startup_test_hub adc_credential_tests account_management_tests)
+
+            set(ADC_AUTH_TEST_NCDC "-")
+            if(NCDC_EXECUTABLE)
+                find_package(SQLite3 QUIET)
+                if(SQLite3_FOUND)
+                    target_compile_definitions(adc_authentication_process_tests PRIVATE DC24H_TEST_NCDC)
+                    target_link_libraries(adc_authentication_process_tests PRIVATE SQLite::SQLite3 util)
+                    set(ADC_AUTH_TEST_NCDC "${NCDC_EXECUTABLE}")
+                elseif(DC24H_REQUIRE_INTEGRATION_TESTS)
+                    message(FATAL_ERROR "Required SQLite development files missing for the ADC authentication ncdc scenarios")
+                endif()
+            endif()
+            if(ADC_AUTH_TEST_NCDC STREQUAL "-")
+                message(STATUS "ncdc or SQLite development files missing: omitting ncdc account authentication scenarios")
+            endif()
+
+            set(adc_auth_test_arguments
+                "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:core_startup_test_hub>"
+                "${OPENSSL_EXECUTABLE}" "${ADC_AUTH_TEST_NCDC}" "${CMAKE_CURRENT_SOURCE_DIR}"
+                "${MARIADB_INSTALL_DB_EXECUTABLE}" "${MARIADBD_EXECUTABLE}"
+                "${MARIADB_CLIENT_EXECUTABLE}" "${MARIADB_ADMIN_EXECUTABLE}")
+            add_test(NAME accounts.adc_authentication.process COMMAND adc_authentication_process_tests
+                ${adc_auth_test_arguments} "$<TARGET_FILE:adc_credential_tests>" adc)
+            add_test(NAME accounts.management.process COMMAND adc_authentication_process_tests
+                ${adc_auth_test_arguments} "$<TARGET_FILE:account_management_tests>" management)
+            set_tests_properties(accounts.adc_authentication.process accounts.management.process PROPERTIES
+                TIMEOUT 240 ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
+        endif()
+
+        add_executable(account_webadmin_process_tests
+            tests/account_webadmin_process_tests.cpp)
+        set_target_properties(account_webadmin_process_tests PROPERTIES CXX_EXTENSIONS OFF)
+        target_compile_options(account_webadmin_process_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+        target_link_libraries(account_webadmin_process_tests PRIVATE
+            process_test_support CURL::libcurl nlohmann_json::nlohmann_json)
+        add_dependencies(account_webadmin_process_tests dc24h dc24h-account-admin account_webadmin_tests)
+        add_test(NAME accounts.webadmin.process COMMAND account_webadmin_process_tests
+            "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:dc24h-account-admin>" "$<TARGET_FILE:account_webadmin_tests>"
+            "${MARIADB_INSTALL_DB_EXECUTABLE}" "${MARIADBD_EXECUTABLE}"
+            "${MARIADB_CLIENT_EXECUTABLE}" "${MARIADB_ADMIN_EXECUTABLE}")
         set_tests_properties(accounts.webadmin.process PROPERTIES TIMEOUT 180
             ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
         add_test(NAME database.process COMMAND "${Python3_EXECUTABLE}"
@@ -1448,7 +1496,6 @@ if(BUILD_TESTING)
     else()
         message(STATUS "systemd tools missing: systemd.sandbox unavailable")
     endif()
-    find_program(NCDC_EXECUTABLE ncdc)
     if(NCDC_EXECUTABLE)
         if(DC24H_ENABLE_DATABASE AND MARIADBD_EXECUTABLE AND MARIADB_INSTALL_DB_EXECUTABLE AND MARIADB_CLIENT_EXECUTABLE AND MARIADB_ADMIN_EXECUTABLE)
             add_test(NAME database.ncdc.process COMMAND "${Python3_EXECUTABLE}"

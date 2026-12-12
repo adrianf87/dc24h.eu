@@ -15,7 +15,7 @@ Development branch: `beta-0.6.x-stage-full` · [Issue #236](https://github.com/a
 | --- | --- | --- | --- |
 | 0.6.1–0.6.4 | Provenance, real authenticated HTTPS, diagnostic IDs and numeric workload | `scripts/beta06_ci_provenance.py`, `tests/beta06_authenticated_api_process_tests.py`, `scripts/beta06_auth_gate.py`, Ubuntu CI artifacts | 24 TOTP-authenticated synthetic requests, not an SLA or browser passkey measurement |
 | 0.6.5–0.6.8 | Capture cleanup, fresh-state authentication, older binary rollback and offline token cutover | `tests/stage4_private_recovery_tests.py`, `tests/beta06_previous_version_rollback.py`, `tests/beta06_gateway_token_rotation_tests.py` | No online MariaDB/file atomicity, actual browser WebAuthn restore or distro-package downgrade |
-| 0.6.9–0.6.12 | Wire corpus, slow-peer fairness, cert cutover and bounded shutdown | `tests/beta06_adc_compatibility_corpus.json`, `tests/adc_login_process_tests.py`, `tests/tls_security_process_tests.py`, `tests/adc_close_process_tests.py` | Loopback deterministic clients only; no third-party DC++/AirDC++ certification |
+| 0.6.9–0.6.12 | Wire corpus, slow-peer fairness, cert cutover and bounded shutdown | `tests/beta06_adc_compatibility_corpus.json`, `tests/adc_login_process_tests.py`, `tests/tls_security_process_tests.py`, `tests/adc_close_process_tests.cpp` | Loopback deterministic clients only; no third-party DC++/AirDC++ certification |
 | 0.6.13–0.6.16 | Read-only incident UI, local keyboard acknowledgment, fault/endurance gate and version/docs | `webadmin/tests/remote-gateway.spec.ts`, `scripts/beta06_integrated_chaos_gate.py`, GitHub-hosted workflow | Synthetic independent fault windows, not production RPO/RTO or simultaneous fleet chaos |
 
 ## Numerical conditions and reporting

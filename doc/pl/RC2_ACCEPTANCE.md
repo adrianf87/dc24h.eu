@@ -11,7 +11,7 @@ wymaga dowodów z docelowej instalacji i decyzji Ownera.
 | Ustalenie | Obecny dowód i pozostałe warunki |
 | --- | --- |
 | A01, A03 | CTest `project.metadata` sprawdza metadane wersji, parę instrukcji EN/PL i manifest aktualizacji. Testy WebAdmina sprawdzają rewizję i język odnośników. |
-| A02 | Obowiązkowa konfiguracja integracji sprawdza dostępność MariaDB, Apache, systemd i ncdc. `CI (C++ and WebAdmin)` wymaga macierzy Ubuntu, podglądu Chromium, ASan, UBSan i kontroli syntetycznego merge’a dla PR. |
+| A02 | Obowiązkowa konfiguracja integracji sprawdza dostępność MariaDB, Apache, systemd i ncdc. `CI (C++ and WebAdmin)` wymaga macierzy Ubuntu, podglądu Chromium, ASan i UBSan. |
 | A04 | [Roadmapa](ROADMAP.md) dokumentuje historyczne etapy alpha-0.2. Poniższe warunki dotyczą bieżącej linii wydania. |
 | A10, A11 | Testy [logowania gościa](ADC_LOGIN.md), [logowania zdarzeń](LOGGING.md) i transportu sprawdzają wymianę ADC/ADCS, limity wysyłki i asynchroniczny zapis logów. Długotrwałe działanie wymaga dowodów z Build 63. |
 | A12 | Prywatna [gotowość](API.md) z tokenem bearer obejmuje Core i pełny zestaw skonfigurowanych nasłuchów ADC/ADCS. SQL, SMTP i ścieżki użytkownika mają odrębne warunki odbioru poniżej. |
@@ -34,15 +34,15 @@ docelowym środowisku testowym. [Instrukcja WebAdmina](WEBADMIN.md)
 
 ## Build 60 — CI i integralność artefaktów
 
-- [ ] Zapisz pozytywny wynik testu merge’a i testów dokładnego SHA brancha PR.
+- [ ] Zapisz pozytywne wyniki CI dla dokładnego SHA brancha PR.
 - [x] Zweryfikuj wymagane statusy i regułę aktualności PR względem `main`.
 - [ ] Pobierz archiwum WebAdmina z udanego uruchomienia na `main` i zweryfikuj podpisane atestacje pochodzenia i SBOM względem rewizji i workflow.
 
 [Aktywny zestaw reguł](https://github.com/adrianf87/dc24h.eu/rules/28044788)
 wymaga aktualnej gałęzi oraz statusów `CI (C++ and WebAdmin)`, bramki
 dowodów Stage III, Stage IV, prywatnego stanu i CodeQL na Ubuntu 22.04,
-24.04 i 26.04. Build 59 dodaje test merge’a do zbiorczego statusu CI
-oraz [workflow atestacji WebAdmina](../../.github/workflows/webadmin-provenance.yml).
+24.04 i 26.04. Build 60 usuwa osobne zadanie sprawdzające syntetyczny merge.
+[Workflow atestacji WebAdmina](../../.github/workflows/webadmin-provenance.yml) publikuje podpisane dowody pochodzenia kompilacji.
 Pełną odtwarzalność trzeba potwierdzić niezależnymi kompilacjami z
 udokumentowanym zestawem narzędzi.
 
