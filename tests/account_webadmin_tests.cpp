@@ -327,7 +327,7 @@ void run(const database::Options& options) {
     require(connection.scalar("SELECT outcome FROM dc24h_audit_events WHERE action='configuration.restore' ORDER BY id DESC LIMIT 1")=="succeeded");
     actor=repository.update(actor,std::get<Account>(actor.account.with_access(Role::administrator,Status::active,now)));
 
-    // Remaining real HTTP operations run in the Python disposable-DB harness.
+    // The local HTTP process test continues with these accounts.
     std::cout<<"actor="<<actor.account.id().value()<<" target="<<target.account.id().value()<<'\n';
 }
 }

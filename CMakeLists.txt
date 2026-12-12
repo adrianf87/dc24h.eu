@@ -38,8 +38,8 @@ else()
 endif()
 
 # The VERSION tuple above is the package number; operators see the RC build identity.
-set(DC24H_VERSION "0.9.20-rc.2+build.59")
-set(DC24H_RELEASE_NAME "RC.2 Build 59")
+set(DC24H_VERSION "0.9.20-rc.2+build.60")
+set(DC24H_RELEASE_NAME "RC.2 Build 60")
 configure_file(cmake/version.hpp.in generated/dc24h/version.hpp @ONLY)
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
@@ -1344,10 +1344,19 @@ if(BUILD_TESTING)
             --account-test "$<TARGET_FILE:account_repository_tests>")
         set_tests_properties(accounts.repository.process PROPERTIES TIMEOUT 120
             ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
-        add_test(NAME accounts.webadmin.process COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/database_process_tests.py"
-            "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:database_tests>"
-            --account-webadmin-test "$<TARGET_FILE:dc24h-account-admin>" "$<TARGET_FILE:account_webadmin_tests>")
+        find_package(nlohmann_json 3.10 REQUIRED)
+        add_executable(account_webadmin_process_tests
+            tests/account_webadmin_process_tests.cpp tests/account_webadmin_process_fixture.cpp)
+        target_compile_features(account_webadmin_process_tests PRIVATE cxx_std_20)
+        set_target_properties(account_webadmin_process_tests PROPERTIES CXX_EXTENSIONS OFF)
+        target_compile_options(account_webadmin_process_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+        target_link_libraries(account_webadmin_process_tests PRIVATE
+            CURL::libcurl OpenSSL::Crypto nlohmann_json::nlohmann_json)
+        add_dependencies(account_webadmin_process_tests dc24h dc24h-account-admin account_webadmin_tests)
+        add_test(NAME accounts.webadmin.process COMMAND account_webadmin_process_tests
+            "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:dc24h-account-admin>" "$<TARGET_FILE:account_webadmin_tests>"
+            "${MARIADB_INSTALL_DB_EXECUTABLE}" "${MARIADBD_EXECUTABLE}"
+            "${MARIADB_CLIENT_EXECUTABLE}" "${MARIADB_ADMIN_EXECUTABLE}")
         set_tests_properties(accounts.webadmin.process PROPERTIES TIMEOUT 180
             ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
         add_test(NAME database.process COMMAND "${Python3_EXECUTABLE}"

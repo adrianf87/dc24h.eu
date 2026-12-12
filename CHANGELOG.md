@@ -1,5 +1,11 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 60
+
+- Run the WebAdmin account process test in C++ against an isolated MariaDB instance and the real maintenance API over a Unix socket.
+- Remove the synthetic PR merge job. The required CI check still aggregates the Ubuntu CTest, WebAdmin preview, ASan and UBSan jobs.
+- Add the Build 60 offline upgrade manifest with hub migration 13 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 59
 
 - Synchronize and atomically publish verified WebAdmin assets. Preserve the JavaScript and CSS needed by browsers across an upgrade and cap the number of private backups.

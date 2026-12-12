@@ -28,11 +28,6 @@ if '--owner-cli-test' in sys.argv:
     index = sys.argv.index('--owner-cli-test')
     OWNER_CLI_TEST = os.path.abspath(sys.argv[index+1])
     del sys.argv[index:index+2]
-WEBADMIN_TEST = None
-if '--account-webadmin-test' in sys.argv:
-    index = sys.argv.index('--account-webadmin-test')
-    WEBADMIN_TEST = (os.path.abspath(sys.argv[index+1]), os.path.abspath(sys.argv[index+2]))
-    del sys.argv[index:index+3]
 RESILIENCE_TEST = None
 if '--resilience-test' in sys.argv:
     index = sys.argv.index('--resilience-test')
@@ -280,7 +275,7 @@ def main():
                     'Restored credential bytes differ')
             report_dir = os.environ.get('DC24H_VM_REPORT_DIR')
             if report_dir and CORE_TEST is None and not any((BANS_TEST, ADMIN_CORE_TEST, OWNER_CLI_TEST,
-                    WEBADMIN_TEST, RESILIENCE_TEST, MANAGEMENT_TEST, ADC_AUTH_TEST, PASSWORD_TEST,
+                    RESILIENCE_TEST, MANAGEMENT_TEST, ADC_AUTH_TEST, PASSWORD_TEST,
                     IDENTITY_TEST, REGISTRATION_TEST, ACCOUNT_TEST, MIGRATION_TEST)):
                 destination = Path(report_dir)
                 require(destination.is_dir(), 'Missing Ubuntu VM report directory')
@@ -517,9 +512,6 @@ def main():
                                   BINARY, NCDC, MSG_CODEC, '--database-config', str(path), *transport])
                     require(result.returncode == 0, result.stderr)
                     no_secrets(result)
-            if WEBADMIN_TEST:
-                from account_webadmin_process_tests import exercise
-                exercise(*WEBADMIN_TEST, path, db_socket, password, api_token, api_path)
             # Enabled database startup and graceful shutdown.
             hub = subprocess.Popen([BINARY, '--config', str(path)], stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, bufsize=0)
