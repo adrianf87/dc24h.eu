@@ -8,9 +8,9 @@ import {parseManagement} from "../src/lib/management.ts";
 import { parseAccount, parseAccounts, parseStaff } from "../src/lib/accounts.ts";
 import {parseConfigurationReview,parseConfigurationValidation,parseConfigurationWrite} from "../src/lib/configuration-editor.ts";
 import {parseHubServiceResult,parseHubServiceStatus} from "../src/lib/hub-service.ts";
-import { isJsonContentType } from "./json-content-type.ts";
+import { isJsonContentType } from "../src/lib/json-content-type.ts";
 
-export function accountMiddleware(config: {socket:string; token:string}|null) {
+export function accountMiddleware(config: {socket:string; token:string}|null, socketIsCurrent: () => boolean) {
   let active = 0;
   return (req:IncomingMessage, res:ServerResponse) => {
     const reply = (status:number, data:unknown) => {
@@ -42,6 +42,7 @@ export function accountMiddleware(config: {socket:string; token:string}|null) {
     if(path !== "/admin-api/v1/admin/access" && (write || grant) && (!session || !csrf)){reply(403,{error:"csrf_required"});return;}
     if(!config){reply(503,{error:"api_unconfigured"});return;}
     if(active >= 4){reply(429,{error:"api_busy"});return;}
+    if(!socketIsCurrent()){reply(503,{error:"api_unavailable"});return;}
     active++;
     let done=false;
     const chunks:Buffer[]=[]; let size=0;

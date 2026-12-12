@@ -1,11 +1,11 @@
-"""Offline, non-deploying 0.9.20-rc.2+build.56 release-candidate invariants."""
+"""Offline, non-deploying 0.9.20-rc.2+build.57 release-candidate invariants."""
 
 from pathlib import Path
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.9.20-rc.2+build.56"
+VERSION = "0.9.20-rc.2+build.57"
 BRANCH = "beta-0.4.13-0.4.16-stage4"
 
 
@@ -39,7 +39,7 @@ class StageFourReleaseGate(unittest.TestCase):
         workflow = source(".github/workflows/build.yml")
         for required in (
             "feature/stage4-webadmin-dedicated-service", "runs-on: ubuntu-22.04",
-            "sanitizer: [address, undefined]", "needs: [application, sanitizers]",
+            "sanitizer: [address, undefined]", "needs: [application, sanitizers, webadmin-static-preview]",
         ):
             self.assertIn(required, workflow)
 

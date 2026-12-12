@@ -1,31 +1,82 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { parseSnapshot } from "./status";
+import { readBoundedJson } from "./read-bounded-json";
+import { parseSnapshot, UnsupportedStatusContract } from "./status";
 import type { HubSnapshot } from "./status";
 import { observeSearch } from "./search-monitoring";
 import type { SearchObservation } from "./search-monitoring";
 import { observeTransfers } from "./transfer-monitoring";
 import type { TransferObservation } from "./transfer-monitoring";
-export type Connection = "connecting" | "live" | "unconfigured" | "offline";
+
+const POLL_INTERVAL = 5_000;
+export const MAX_SAMPLE_AGE = 15_000;
+
+type Failure = "offline" | "unconfigured" | "busy" | "unauthorized" | "invalid" | "incompatible" | "timeout";
+type ReadState = "connecting" | "live" | Failure;
+export type Connection = ReadState | "paused" | "stale" | "staticPreview";
+
 export interface Sample {
   time: number;
   active: number;
 }
-export function useHub(autoRefresh: boolean) {
-  const [connection, setConnection] = useState<Connection>("connecting");
+
+const adapterErrors: Readonly<Record<string, readonly [number, Failure]>> = {
+  api_unconfigured: [503, "unconfigured"],
+  api_busy: [429, "busy"],
+  api_unauthorized: [502, "unauthorized"],
+  invalid_api_response: [502, "invalid"],
+  incompatible_api_version: [502, "incompatible"],
+  api_timeout: [504, "timeout"],
+  api_unavailable: [502, "offline"],
+};
+
+async function adapterFailure(response: Response): Promise<Failure> {
+  try {
+    const body = await readBoundedJson(response);
+    if (body && typeof body === "object" && "error" in body &&
+        typeof body.error === "string" && Object.hasOwn(adapterErrors, body.error)) {
+      const [status, failure] = adapterErrors[body.error];
+      if (response.status === status) return failure;
+    }
+  } catch {
+    // A non-adapter or unreadable error response is just unavailable.
+  }
+  return "offline";
+}
+
+export function useHub(autoRefresh: boolean, enabled: boolean) {
+  const [lastRead, setLastRead] = useState<ReadState>("connecting");
   const [snapshot, setSnapshot] = useState<HubSnapshot | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [checked, setChecked] = useState<number | null>(null);
+  const [stale, setStale] = useState(false);
   const [samples, setSamples] = useState<Sample[]>([]);
   const [searchSamples, setSearchSamples] = useState<SearchObservation[]>([]);
   const [transferSamples, setTransferSamples] = useState<TransferObservation[]>([]);
   const active = useRef<AbortController | null>(null);
+  const lastObservation = useRef<{ time: number; monotonic: number } | null>(null);
   const previousUptime = useRef(0);
+
+  const snapshotAge = useCallback(() => {
+    const previous = lastObservation.current;
+    return previous
+      ? Math.max(Date.now() - previous.time, performance.now() - previous.monotonic)
+      : 0;
+  }, []);
+
   const refresh = useCallback(async () => {
-    active.current?.abort();
+    if (!enabled || active.current) return;
     const controller = new AbortController();
     active.current = controller;
-    const timer = setTimeout(() => controller.abort("timeout"), 4000);
+    const timer = setTimeout(() => controller.abort("timeout"), 4_000);
     setRefreshing(true);
+    const fail = (failure: Failure) => {
+      if (active.current !== controller) return;
+      setLastRead(controller.signal.aborted ? "timeout" : failure);
+      setSnapshot(null);
+      setSamples([]);
+      setSearchSamples([]);
+      setTransferSamples([]);
+    };
     try {
       const response = await fetch("./admin-api/v1/status", {
         signal: controller.signal,
@@ -33,80 +84,95 @@ export function useHub(autoRefresh: boolean) {
         credentials: "same-origin",
         redirect: "error",
       });
-      if (controller.signal.aborted || active.current !== controller) return;
+      if (active.current !== controller) return;
       if (!response.ok) {
-        setConnection(response.status === 503 ? "unconfigured" : "offline");
-        setSnapshot(null);
-        setSamples([]);
-        setSearchSamples([]);
-        setTransferSamples([]);
+        fail(await adapterFailure(response));
         return;
       }
-      if (!response.headers.get("content-type")?.startsWith("application/json"))
-        throw new Error("Invalid content type");
-      const reader = response.body?.getReader();
-      if (!reader) throw new Error("Missing body");
-      const decoder = new TextDecoder();
-      let text = "",
-        size = 0;
+      let value: HubSnapshot;
       try {
-        while (true) {
-          const chunk = await reader.read();
-          if (chunk.done) break;
-          size += chunk.value.length;
-          if (size > 16384) throw new Error("Response too large");
-          text += decoder.decode(chunk.value, { stream: true });
-        }
-        text += decoder.decode();
-      } finally {
-        await reader.cancel();
-      }
-      const value = parseSnapshot(JSON.parse(text));
-      if (controller.signal.aborted) return;
-      const now = Date.now();
-      const restarted = value.server.uptime_seconds < previousUptime.current;
-      previousUptime.current = value.server.uptime_seconds;
-      setSnapshot(value);
-      setConnection("live");
-      setChecked(now);
-      const observedAt = performance.now();
-      setSearchSamples(previous => observeSearch(previous, value, observedAt));
-      setTransferSamples(previous => observeTransfers(previous, value, observedAt));
-      setSamples((previous) =>
-        [
-          ...(restarted ? [] : previous),
-          { time: now, active: value.network.active_connections },
-        ].slice(-30),
-      );
-    } catch {
-      if (
-        active.current === controller &&
-        controller.signal.reason !== undefined &&
-        controller.signal.reason !== "timeout"
-      )
+        value = parseSnapshot(await readBoundedJson(response));
+      } catch (error) {
+        fail(error instanceof UnsupportedStatusContract ? "incompatible" : "invalid");
         return;
-      if (active.current === controller) {
-        setConnection("offline");
-        setSnapshot(null);
-        setSamples([]);
-        setSearchSamples([]);
-        setTransferSamples([]);
       }
+      if (active.current !== controller) return;
+      if (controller.signal.aborted) {
+        fail("timeout");
+        return;
+      }
+      const time = Date.now();
+      const monotonic = performance.now();
+      const restarted = value.server.uptime_seconds < previousUptime.current;
+      const clockReversed = time < (lastObservation.current?.time ?? time);
+      previousUptime.current = value.server.uptime_seconds;
+      lastObservation.current = { time, monotonic };
+      setSnapshot(value);
+      setLastRead("live");
+      setChecked(time);
+      setStale(false);
+      setSearchSamples(previous => observeSearch(previous, value, monotonic));
+      setTransferSamples(previous => observeTransfers(previous, value, monotonic));
+      setSamples(previous => [
+        ...(restarted || clockReversed ? [] : previous),
+        { time, active: value.network.active_connections },
+      ].slice(-30));
+    } catch {
+      fail("offline");
     } finally {
       clearTimeout(timer);
-      if (active.current === controller) setRefreshing(false);
+      if (active.current === controller) {
+        active.current = null;
+        setRefreshing(false);
+      }
     }
-  }, []);
+  }, [enabled]);
+
   useEffect(() => {
-    void refresh();
-    return () => active.current?.abort();
-  }, [refresh]);
+    if (!enabled) return;
+    let mounted = true;
+    queueMicrotask(() => { if (mounted) void refresh(); });
+    return () => {
+      mounted = false;
+      const controller = active.current;
+      active.current = null;
+      controller?.abort();
+    };
+  }, [enabled, refresh]);
+
   useEffect(() => {
-    if (!autoRefresh) return;
-    const timer = setInterval(() => void refresh(), 5000);
+    if (!enabled || !autoRefresh) return;
+    const timer = setInterval(() => void refresh(), POLL_INTERVAL);
     return () => clearInterval(timer);
-  }, [autoRefresh, refresh]);
+  }, [enabled, autoRefresh, refresh]);
+
+  useEffect(() => {
+    if (!snapshot) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const updateFreshness = () => {
+      clearTimeout(timer);
+      const remaining = MAX_SAMPLE_AGE - snapshotAge();
+      setStale(remaining <= 0);
+      if (remaining > 0) timer = setTimeout(updateFreshness, remaining);
+    };
+    updateFreshness();
+    document.addEventListener("visibilitychange", updateFreshness);
+    window.addEventListener("pageshow", updateFreshness);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", updateFreshness);
+      window.removeEventListener("pageshow", updateFreshness);
+    };
+  }, [snapshot, snapshotAge]);
+
+  let connection: Connection = enabled ? lastRead : "staticPreview";
+  if (connection === "live" && stale) connection = "stale";
+  if (connection === "live" && !autoRefresh) connection = "paused";
+  const isHistorical = () => !autoRefresh || snapshotAge() >= MAX_SAMPLE_AGE;
   const clearSearchSamples = useCallback(() => setSearchSamples([]), []);
   const clearTransferSamples = useCallback(() => setTransferSamples([]), []);
-  return { connection, snapshot, refreshing, checked, samples, searchSamples, clearSearchSamples, transferSamples, clearTransferSamples, refresh };
+  return {
+    connection, snapshot, refreshing, checked, isHistorical, samples,
+    searchSamples, clearSearchSamples, transferSamples, clearTransferSamples, refresh,
+  };
 }

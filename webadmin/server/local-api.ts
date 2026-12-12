@@ -7,250 +7,292 @@ import {
   lstatSync,
   realpathSync,
 } from "node:fs";
-import { isAbsolute, dirname, relative } from "node:path";
+import { isAbsolute, dirname, relative, resolve } from "node:path";
 import { request } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
-import { parseSnapshot } from "../src/lib/status.ts";
+import { parseSnapshot, UnsupportedStatusContract } from "../src/lib/status.ts";
 import { parseHubUsers } from "../src/lib/users.ts";
-import { isJsonContentType } from "./json-content-type.ts";
-
+import { isJsonContentType } from "../src/lib/json-content-type.ts";
 import { accountMiddleware } from "./account-api.ts";
 
 interface Credentials {
   socket: string;
   token: string;
 }
-export function credentials(
-  env: NodeJS.ProcessEnv,
-  webRoot?: string,
-): Credentials | null {
-  const socket = env.DC24H_API_SOCKET,
-    file = env.DC24H_API_TOKEN_FILE;
-  if (!socket && !file) return null;
-  if (!socket || !file || !isAbsolute(socket) || !isAbsolute(file))
-    throw new Error("Invalid local API adapter configuration");
+
+const configurationError = () => new Error("Invalid local API adapter configuration");
+const loopback = ["127.0.0.1", "::1", "::ffff:127.0.0.1"];
+
+function trustedDirectories(path: string, uid: bigint) {
+  // A root-owned sticky directory such as /tmp protects entries owned by
+  // either root or the adapter UID. Every component, including the private
+  // runtime directory below, has to meet the owner and mode checks.
+  for (let directory = path; ; directory = dirname(directory)) {
+    const stat = lstatSync(directory, { bigint: true });
+    const sticky = stat.uid === 0n && (stat.mode & 0o1000n) !== 0n;
+    if (!stat.isDirectory() || (stat.uid !== 0n && stat.uid !== uid) ||
+        ((stat.mode & 0o022n) !== 0n && !sticky)) {
+      throw configurationError();
+    }
+    if (dirname(directory) === directory) return;
+  }
+}
+
+function socketIdentity(socket: string) {
   const uid = process.geteuid?.();
+  if (uid === undefined || !isAbsolute(socket) || resolve(socket) !== socket) {
+    throw configurationError();
+  }
+  const owner = BigInt(uid);
+  const directory = dirname(socket);
+  trustedDirectories(directory, owner);
+  const endpoint = lstatSync(socket, { bigint: true });
+  const parent = lstatSync(directory, { bigint: true });
+  if (!endpoint.isSocket() || endpoint.uid !== owner || endpoint.mode & 0o077n ||
+      !parent.isDirectory() || parent.uid !== owner || parent.mode & 0o077n) {
+    throw configurationError();
+  }
+  return [parent.dev, parent.ino, endpoint.dev, endpoint.ino, endpoint.ctimeNs].join(":");
+}
+
+export function credentials(env: NodeJS.ProcessEnv, webRoot?: string): Credentials | null {
+  const socket = env.DC24H_API_SOCKET;
+  const file = env.DC24H_API_TOKEN_FILE;
+  if (!socket && !file) return null;
   let fd: number | undefined;
   const buffer = Buffer.alloc(67);
   try {
-    if (webRoot) {
-      const location = relative(realpathSync(webRoot), realpathSync(file));
-      if (location !== ".." && !location.startsWith("../")) throw new Error();
+    const uid = process.geteuid?.();
+    if (uid === undefined || !socket || !file || !isAbsolute(file) || resolve(file) !== file) {
+      throw configurationError();
     }
-    const endpoint = lstatSync(socket),
-      parent = lstatSync(dirname(socket));
-    if (
-      !endpoint.isSocket() ||
-      endpoint.uid !== uid ||
-      endpoint.mode & 0o077 ||
-      !parent.isDirectory() ||
-      parent.uid !== uid ||
-      parent.mode & 0o077
-    )
-      throw new Error();
-    fd = openSync(
-      file,
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    );
+    if (webRoot) {
+      trustedDirectories(dirname(file), BigInt(uid));
+      const location = relative(realpathSync(webRoot), realpathSync(file));
+      if (location !== ".." && !location.startsWith("../")) throw configurationError();
+    }
+    socketIdentity(socket);
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const stat = fstatSync(fd);
-    if (
-      !stat.isFile() ||
-      stat.uid !== uid ||
-      stat.nlink !== 1 ||
-      stat.mode & 0o077 ||
-      stat.size < 64 ||
-      stat.size > 66
-    )
-      throw new Error();
-    let count = 0,
-      read = 0;
+    if (!stat.isFile() || stat.uid !== uid || stat.nlink !== 1 ||
+        stat.mode & 0o077 || stat.size < 64 || stat.size > 66) {
+      throw configurationError();
+    }
+    let count = 0, read = 0;
     do {
       read = readSync(fd, buffer, count, buffer.length - count, null);
       count += read;
     } while (read && count < buffer.length);
-    const token = buffer
-      .subarray(0, count)
-      .toString("ascii")
-      .replace(/\r?\n$/, "");
-    if (
-      count > 66 ||
-      !/^[0-9a-fA-F]{64}$/.test(token) ||
-      buffer.subarray(0, count).some((byte) => byte > 127)
-    )
-      throw new Error();
+    const bytes = buffer.subarray(0, count);
+    const token = bytes.toString("ascii").replace(/\r?\n$/, "");
+    if (count > 66 || !/^[0-9a-fA-F]{64}$/.test(token) || bytes.some(byte => byte > 127)) {
+      throw configurationError();
+    }
     return { socket, token };
   } catch {
-    throw new Error("Invalid local API adapter configuration");
+    throw configurationError();
   } finally {
     buffer.fill(0);
     if (fd !== undefined) closeSync(fd);
   }
 }
-function reply(res: ServerResponse, code: number, error: string) {
+
+function reply(res: ServerResponse, code: number, body: unknown) {
+  if (res.destroyed || res.writableEnded) return;
   res.writeHead(code, {
     "Content-Type": "application/json",
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
   });
-  res.end(JSON.stringify({ error }));
+  res.end(JSON.stringify(body));
 }
-export function middleware(config: Credentials | null) {
+
+function adminRoute(url: string) {
+  return url === "/admin-api/v1/admin/access" || url.startsWith("/admin-api/v1/accounts") ||
+    url === "/admin-api/v1/admin" || url === "/admin-api/v1/management" ||
+    url === "/admin-api/v1/management/authorize" ||
+    url === "/admin-api/v1/management/configuration" ||
+    url === "/admin-api/v1/management/configuration/write" ||
+    url === "/admin-api/v1/management/configuration/restore" ||
+    /^\/admin-api\/v1\/management\/hub\/(?:status|start|stop|restart)$/.test(url) ||
+    url.startsWith("/admin-api/v1/bans") || url === "/admin-api/v1/audit";
+}
+
+export function middleware(config: Credentials | null, administration = false) {
   let active = 0;
-  const accounts = accountMiddleware(config);
+  let pinned: string | undefined;
+  try {
+    if (config) pinned = socketIdentity(config.socket);
+  } catch {
+    throw configurationError();
+  }
+  const socketIsCurrent = () => {
+    try {
+      return !!config && socketIdentity(config.socket) === pinned;
+    } catch {
+      return false;
+    }
+  };
+  const accounts = accountMiddleware(config, socketIsCurrent);
   return (req: IncomingMessage, res: ServerResponse, next: () => void) => {
-    if (!req.url?.startsWith("/admin-api")) {
+    const path = req.url;
+    if (!path?.startsWith("/admin-api")) {
       next();
       return;
     }
-    const host = req.headers.host ?? "",
-      peer = req.socket.remoteAddress;
-    if (
-      !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peer ?? "") ||
-      !/^(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/.test(host) ||
-      (req.headers.origin && req.headers.origin !== `http://${host}`) ||
-      (req.headers["sec-fetch-site"] &&
-        !["same-origin", "none"].includes(
-          String(req.headers["sec-fetch-site"]),
-        ))
-    ) {
-      reply(res, 403, "forbidden");
+    const error = (code: number, message: string) => reply(res, code, { error: message });
+    const host = req.headers.host ?? "";
+    if (!loopback.includes(req.socket.remoteAddress ?? "") ||
+        !/^(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/.test(host) ||
+        (req.headers.origin && req.headers.origin !== "http://" + host) ||
+        (req.headers["sec-fetch-site"] &&
+          !["same-origin", "none"].includes(String(req.headers["sec-fetch-site"])))) {
+      error(403, "forbidden");
       return;
     }
-    if (req.url === "/admin-api/v1/admin/access" || req.url.startsWith("/admin-api/v1/accounts") || req.url === "/admin-api/v1/admin" || req.url === "/admin-api/v1/management" || req.url === "/admin-api/v1/management/authorize" || req.url === "/admin-api/v1/management/configuration" || req.url === "/admin-api/v1/management/configuration/write" || req.url === "/admin-api/v1/management/configuration/restore" || /^\/admin-api\/v1\/management\/hub\/(?:status|start|stop|restart)$/.test(req.url) || req.url.startsWith("/admin-api/v1/bans") || req.url === "/admin-api/v1/audit") { accounts(req, res); return; }
+    if (administration && adminRoute(path)) {
+      accounts(req, res);
+      return;
+    }
     if (req.method !== "GET") {
       res.setHeader("Allow", "GET");
-      reply(res, 405, "method_not_allowed");
+      error(405, "method_not_allowed");
       return;
     }
-    if (
-      req.url !== "/admin-api/v1/status" &&
-      req.url !== "/admin-api/v1/health" &&
-      req.url !== "/admin-api/v1/users"
-    ) {
-      reply(res, 404, "not_found");
+    if (path !== "/admin-api/v1/status" && path !== "/admin-api/v1/health" && path !== "/admin-api/v1/users") {
+      error(404, "not_found");
       return;
     }
-    if (
-      req.headers["transfer-encoding"] ||
-      (req.headers["content-length"] && req.headers["content-length"] !== "0")
-    ) {
-      reply(res, 400, "bad_request");
+    if (req.headers["transfer-encoding"] ||
+        (req.headers["content-length"] && req.headers["content-length"] !== "0")) {
+      error(400, "bad_request");
       return;
     }
     if (!config) {
-      reply(res, 503, "api_unconfigured");
+      error(503, "api_unconfigured");
       return;
     }
     if (active >= 8) {
-      reply(res, 429, "api_busy");
+      error(429, "api_busy");
       return;
     }
-    active++;
-    let done = false;
+    if (!socketIsCurrent()) {
+      error(502, "api_unavailable");
+      return;
+    }
+
+    // The local UID and private runtime directory remain trusted. Rechecking
+    // a pathname narrows the replacement window but does not authenticate a peer.
     const upstream = request({
       socketPath: config.socket,
-      path: req.url.replace("/admin-api/", "/api/"),
+      path: path.replace("/admin-api/", "/api/"),
       method: "GET",
       agent: false,
       headers: {
         Host: "localhost",
-        Authorization: `Bearer ${config.token}`,
+        Authorization: "Bearer " + config.token,
         Accept: "application/json",
         Connection: "close",
       },
     });
-    const timer = setTimeout(
-      () => upstream.destroy(new Error("API timeout")),
-      2000,
-    );
+    active++;
+    let done = false;
     const finish = () => {
-      if (!done) {
-        done = true;
-        active--;
-        clearTimeout(timer);
-      }
+      if (done) return false;
+      done = true;
+      active--;
+      clearTimeout(timer);
+      return true;
     };
+    const fail = (code: number, message: string) => {
+      if (finish()) error(code, message);
+      upstream.destroy();
+    };
+    const timer = setTimeout(() => fail(504, "api_timeout"), 2_000);
     res.once("close", () => {
       finish();
       upstream.destroy();
     });
-    upstream.on("response", (response) => {
+    upstream.on("response", response => {
+      response.on("error", () => fail(502, "api_unavailable"));
+      if (done) return;
+      if (response.statusCode === 429) return fail(429, "api_busy");
+      if (response.statusCode === 401) return fail(502, "api_unauthorized");
+      if (response.statusCode !== 200) return fail(502, "api_unavailable");
+      if (!isJsonContentType(response.headers["content-type"])) return fail(502, "invalid_api_response");
       const chunks: Buffer[] = [];
       let size = 0;
-      const scrub = () => { for (const chunk of chunks) chunk.fill(0); chunks.length = 0; };
+      const scrub = () => {
+        for (const chunk of chunks) chunk.fill(0);
+        chunks.length = 0;
+      };
       response.on("close", scrub);
       response.on("data", (chunk: Buffer) => {
         size += chunk.length;
-        if (size > 16384) {
+        if (done || size > 16_384) {
           chunk.fill(0);
-          upstream.destroy(new Error("API response too large"));
+          if (!done) fail(502, "invalid_api_response");
           return;
         }
         chunks.push(chunk);
       });
-      response.on("error", () => {
-        scrub();
-        if (!done) {
-          finish();
-          reply(res, 502, "api_unavailable");
+      response.on("end", () => {
+        if (!finish()) return;
+        const assembled = Buffer.concat(chunks);
+        try {
+          const data: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(assembled));
+          if (path === "/admin-api/v1/status") reply(res, 200, parseSnapshot(data));
+          else if (path === "/admin-api/v1/users") reply(res, 200, parseHubUsers(data));
+          else if (data && typeof data === "object" && "status" in data && data.status === "ok") {
+            reply(res, 200, { status: "ok" });
+          } else {
+            throw new Error("Invalid health response");
+          }
+        } catch (reason) {
+          error(502, reason instanceof UnsupportedStatusContract ? "incompatible_api_version" : "invalid_api_response");
+        } finally {
+          assembled.fill(0);
+          scrub();
         }
       });
-      response.on("end", () => {
-        if (done) { scrub(); return; }
-        finish();
-        let assembled: Buffer | undefined;
-        try {
-          if (response.statusCode !== 200) {
-            reply(res, 502, response.statusCode === 401 ? "api_unauthorized" : "api_unavailable");
-            return;
-          }
-          if (!isJsonContentType(response.headers["content-type"]))
-            throw new Error();
-          assembled = Buffer.concat(chunks);
-          const data: unknown = JSON.parse(assembled.toString("utf8"));
-          const result =
-            req.url === "/admin-api/v1/status"
-              ? parseSnapshot(data)
-              : req.url === "/admin-api/v1/users"
-                ? parseHubUsers(data)
-              : data &&
-                  typeof data === "object" &&
-                  "status" in data &&
-                  data.status === "ok"
-                ? { status: "ok" }
-                : null;
-          if (!result) throw new Error();
-          res.writeHead(200, {
-            "Content-Type": "application/json",
-            "Cache-Control": "no-store",
-            "X-Content-Type-Options": "nosniff",
-          });
-          res.end(JSON.stringify(result));
-        } catch {
-          reply(res, 502, "invalid_api_response");
-        } finally { assembled?.fill(0); scrub(); }
-      });
     });
-    upstream.on("error", () => {
-      if (!done) {
-        finish();
-        reply(res, 502, "api_unavailable");
-      }
-    });
+    upstream.on("error", () => fail(502, "api_unavailable"));
     upstream.end();
   };
 }
+
 export function localApiPlugin(): Plugin {
+  const administration = process.env.DC24H_DEV_ADMIN === "1";
   return {
     name: "dc24h-local-development-api",
     configureServer(server) {
-      server.middlewares.use(
-        middleware(credentials(process.env, server.config.root)),
-      );
+      const config = credentials(process.env, server.config.root);
+      const host = server.config.server.host;
+      if (config && (typeof host !== "string" || !["127.0.0.1", "::1", "localhost"].includes(host))) {
+        throw configurationError();
+      }
+      if (config) {
+        server.config.logger.warn("WebAdmin uses a trusted local machine. Other local users can reach the loopback adapter.");
+      }
+      server.middlewares.use(middleware(config, administration));
+    },
+    transformIndexHtml(html, context) {
+      return context.server && !administration
+        ? html.replace('data-webadmin-mode="local-admin"', 'data-webadmin-mode="read-only"')
+        : html;
     },
     configurePreviewServer(server) {
-      server.middlewares.use(middleware(null));
+      server.middlewares.use((req, res, next) => {
+        const path = req.url?.split("?", 1)[0];
+        if (path?.startsWith("/admin-api/") || path === "/admin-api" ||
+            path?.startsWith("/remote/") || path === "/remote.html") {
+          reply(res, 403, { error: "static_preview" });
+          return;
+        }
+        if (path === "/" || path === "/index.html") req.url = "/preview.html";
+        next();
+      });
     },
   };
 }

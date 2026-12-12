@@ -119,11 +119,11 @@ npm run build
 npm run dev
 ```
 
-Vite nasłuchuje na `127.0.0.1:5173`, ze stałym portem, wyłączonym CORS i ograniczonym serwowaniem plików. Bez adaptera wartości pozostają niedostępne. Panel nie prosi o wklejenie tokena do przeglądarki. `npm run preview` serwuje build na `127.0.0.1:4173`, z celowo wyłączonym adapterem. Stop przez Ctrl+C; to lokalne narzędzia deweloperskie, nie usługa produkcyjna.
+Vite nasłuchuje na `127.0.0.1:5173`, z wyłączonym CORS i ograniczonym serwowaniem plików. Bez skonfigurowanego adaptera WebAdmin oznacza wartości jako niedostępne. Polecenie `npm run preview` udostępnia statyczny podgląd builda pod `127.0.0.1:4173`. Oba polecenia służą do pracy lokalnej.
 
 ## Opcjonalny lokalny adapter deweloperski
 
-Przeglądarka nie łączy się z gniazdem Unix. Plugin Vite może pośredniczyć w ograniczonych żądaniach tylko do odczytu przez klienta HTTP Node. Uruchom C++ z prywatnym API według [API.md](API.md), a Vite jako **ten sam efektywny UID**. Katalog gniazda musi pozostać prywatny i należeć do tego UID; użyj istniejącego prywatnego pliku tokena 64-hex. Obie ścieżki są absolutne; token musi być poza katalogiem WebAdmin i nie może być końcowym symlinkiem.
+Uruchom hub C++ z prywatnym API według [API.md](API.md), a następnie uruchom Vite z **tym samym efektywnym UID**. Użyj bezwzględnych ścieżek bez dowiązań symbolicznych. Gniazdo i jego katalog roboczy muszą być prywatne i należeć do tego UID. Katalogi nadrzędne muszą należeć do roota lub tego samego UID i chronić przed zapisem przez innych użytkowników. Prywatny katalog roboczy może znajdować się w katalogu roota z ustawionym bitem sticky, takim jak `/tmp`. Reguły ACL katalogów muszą zachować te ograniczenia. Użyj prywatnego pliku tokena z jednym dowiązaniem i 64 cyframi szesnastkowymi poza katalogiem WebAdmin.
 
 ```sh
 cd webadmin
@@ -132,15 +132,17 @@ DC24H_API_TOKEN_FILE=/absolutny/prywatny/katalog/admin.token \
   npm run dev
 ```
 
-Te zmienne serwera zawierają ścieżki, nigdy wartość tokena. Nie używaj `VITE_*` dla sekretów. Adapter odczytuje token przy starcie, sprawdza właściciela/uprawnienia/liczbę dowiązań/format i odrzuca plik w serwowanym katalogu. Rotacja wymaga restartu Vite. Przeglądarka odpytuje względne `./admin-api/v1/status`, bez tokena w żądaniach, JavaScript, URL i pamięci przeglądarki. Reguły Vite blokują również pliki tokenów/haseł/kluczy/certyfikatów, `.env` i metadane Git.
+Adapter odczytuje token przy starcie i sprawdza jego właściciela, uprawnienia, liczbę dowiązań i format. Ścieżki podawaj w zmiennych serwerowych `DC24H_API_SOCKET` i `DC24H_API_TOKEN_FILE`. Trzymaj sekrety poza zmiennymi `VITE_*`, żądaniami i pamięcią przeglądarki. Adapter sprawdza gniazdo i jego prywatny katalog przed każdym połączeniem. Uruchom ponownie Vite po restarcie huba, wymianie katalogu roboczego lub rotacji tokena. Kontrola ścieżki zakłada zaufanie do UID i katalogu przez cały czas połączenia.
 
-Pośrednictwo obejmuje tylko GET `/admin-api/v1/status` i `/admin-api/v1/health`, mapowane na C++ `/api/v1/`. Inne metody/ścieżki, body, klienci spoza loopback, obcy Host/Origin i cross-site Fetch Metadata są odrzucane. Authorization klienta jest ignorowane; adapter dodaje własny Bearer. Limity: 8 aktywnych żądań, 2 sekundy bezwzględnego czasu i 16 KiB odpowiedzi. Błędy są stałe i nie ujawniają szczegółów. JSON jest sprawdzany/normalizowany, nieznane pola usuwane. Przeglądarka niezależnie sprawdza schemat i bezpieczne nieujemne liczby całkowite JavaScript, z terminem 4 sekund i limitem 16 KiB. Liczniki powyżej `Number.MAX_SAFE_INTEGER` są odrzucane zamiast po cichu zaokrąglane.
+Lokalny monitoring przekazuje do C++ tylko GET `/admin-api/v1/status`, `/admin-api/v1/health` i `/admin-api/v1/users`. Sprawdza loopback, Host i pochodzenie żądania, dodaje własny nagłówek Bearer i stosuje limity ośmiu jednoczesnych żądań, dwóch sekund oraz 16 KiB na odpowiedź. Przeglądarka ogranicza odczyt stanu do czterech sekund i 16 KiB. Obie warstwy sprawdzają typ JSON i wybierają znane pola kontraktu v1. Wersja produktu może mieć obsługiwany format alpha, beta, RC z numerem builda lub stabilny format liczbowy. Liczniki muszą mieścić się w zakresie bezpiecznych nieujemnych liczb całkowitych JavaScript.
 
-Plugin to **lokalny adapter deweloperski**, nie produkcyjne uwierzytelnianie WWW. Lokalny komputer pozostaje zaufany; brak sesji/tożsamości/ról, CSRF dla przyszłych zmian, TLS, audytu i bramy Apache między UID. Nie udostępniaj Vite w sieci ani nie wyłączaj ochrony hosta/plików. Nie trzeba osłabiać uprawnień gniazda C++.
+Używaj adaptera na zaufanym stanowisku jednego użytkownika. Procesy działające z innym lokalnym UID mogą połączyć się z portem TCP i odczytać dozwolone dane monitoringu. Zachowaj lokalny port i unikaj przekazywania go przez tunele lub proxy sieciowe. Dotychczasowe, uwierzytelniane funkcje administracyjne można włączyć na tym samym zaufanym stanowisku przez `DC24H_DEV_ADMIN=1`. Przy innych wdrożeniach korzystaj z uprawnień odrębnej bramy.
 
 ## Układ i zachowanie
 
-Grafitowa nawigacja, jasny obszar pracy i niebieskie kontrolki tworzą podstawowy spójny układ. Ikony Lucide są bundlowane; brak zdalnych skryptów/fontów/obrazów. Panel ma responsywną nawigację, widoczny fokus, link pomijania, semantyczną tabelę/status, nazwane kontrolki i ograniczanie animacji. EN/PL zmienia etykiety i język dokumentu; identyfikatory protokołu pozostają bez zmian. Eksport jest aktywny tylko dla bieżącego zweryfikowanego odczytu; zawiera dozwolone pola i `observed_at`, bez sekretów/konfiguracji. Linki dokumentacji respektują język.
+Mobilna nawigacja utrzymuje fokus wewnątrz otwartego menu. Po zamknięciu wraca on do przycisku, a po wyborze widoku trafia na jego nagłówek. Wykres połączeń uwzględnia rzeczywisty upływ czasu i przerwy w odczytach. Pod wykresem widać ostatnią, minimalną i maksymalną wartość. Wybór języka zmienia etykiety, zapis czasu, jednostki i odmianę liczby odczytów.
+
+Automatyczne odświeżanie działa co pięć sekund. Pauza zachowuje ostatni odczyt wraz z jego czasem. Po 15 sekundach panel oznacza dane jako nieaktualne, także po powrocie do uśpionej karty. JSON eksportu zawiera dozwolone pola i oryginalny `observed_at`. Eksport podczas pauzy lub po upływie terminu zawiera dodatkowo `"historical": true`. Błąd odczytu usuwa wyświetlane dane i blokuje eksport. Wersjonowane linki do dokumentacji odpowiadają wybranemu językowi.
 
 ## Apache2 i opcjonalna instalacja
 
@@ -154,9 +156,9 @@ cmake --build build-release --parallel 2
 sudo cmake --install build-release --prefix /usr/local
 ```
 
-Instalowane są zasoby `share/dc24h/webadmin` i przykład `etc/dc24h/apache2-webadmin.conf.example`. Opcja domyślnie OFF; ON wymaga istniejącego `webadmin/dist/index.html`. Zawsze buduj frontend z tego samego checkoutu; CMake nie uruchamia npm i nie weryfikuje pochodzenia gotowych zasobów. Instalacja nie aktywuje konfiguracji i nie startuje usługi.
+Build zapisuje `webadmin/dist/.dc24h-build.json` z wersją WebAdmin, commitem Git i sumą SHA-256 każdego zasobu. CMake sprawdza manifest i pliki podczas konfiguracji oraz ponownie podczas instalacji. Zbuduj frontend z tego samego czystego checkoutu Git, z którego instalujesz. Ta opcja wymaga Pythona 3 i Gita. Użyj `--component WebAdmin`, aby zainstalować sam zweryfikowany frontend i przykład Apache. Instalator przygotowuje pełny katalog i przełącza go atomowo. Jeśli poprzedni katalog istnieje, zachowuje go w prywatnym katalogu obok i podaje jego ścieżkę.
 
-[Przykład Apache2](../../config/apache2-webadmin.conf.example) to **statyczny lokalny podgląd** `127.0.0.1:8080`: dostęp lokalny, bez indeksowania katalogów, nagłówki CSP/no-sniff/frame/referrer i jawna blokada `/admin-api/`. Wymaga mod_headers oraz standardowych modułów katalogów/autoryzacji, z czytelnymi plikami zainstalowanego builda. Dostosuj ścieżki/porty i sprawdź `apache2ctl configtest` przed świadomym włączeniem. Przykład celowo nie przekazuje żądań do prywatnego API; panel statyczny nie otrzymuje wtedy danych. Produkcyjna brama, sesje/role WWW, wdrożenie pozostają planowane. Nie przekazuj tokena usługi do JavaScript ani nie udostępniaj prywatnego gniazda C++ innemu UID.
+[Przykład Apache2](../../config/apache2-webadmin.conf.example) serwuje `preview.html` pod `127.0.0.1:8080`. Wymusza lokalny dostęp, wyłącza indeksowanie katalogów, dodaje nagłówki ochronne i zwraca 403 dla `/admin-api/`. Użyj przykładu w katalogu głównym osobnego hosta wirtualnego. Włącz mod_headers oraz standardowe moduły katalogów i autoryzacji. Przy innym prefiksie ustaw `DocumentRoot` i `Directory` na zainstalowany katalog `share/dc24h/webadmin`. Przed włączeniem przykładu uruchom `apache2ctl configtest`.
 
 ## Weryfikacja
 
@@ -165,11 +167,13 @@ cd webadmin
 npm run build
 npm test
 npx playwright install --with-deps chromium
+npm run build:stage4:ui
 npm run test:e2e
+npm run test:static-preview
 npm run test:integration -- ../build/dc24h
 ```
 
-Przy zainstalowanym Chromium można ustawić `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium`. Testy używają tymczasowych sekretów/gniazd. Jednostkowe sprawdzają schemat/precyzję, normalizację, pliki prywatne, Origin/Host/metody/ścieżki, wstrzykiwanie tokena, przeciążenie, rozmiary/czas i błędy bez szczegółów. Przeglądarkowe obejmują brak/dostępność/błędne/utracone dane, nawigację, trwałość języka, eksport i szerokość mobilną. Harness integracyjny uruchamia rzeczywisty tymczasowy C++, osobne Vite i Chromium; sprawdza liczniki ADC, izolację tokena, desktop/mobile PL i sprząta procesy. CTest/ncdc/MariaDB pozostają osobnymi zestawami.
+Testy przeglądarkowe korzystają z odrębnych portów loopback i danych testowych. Integracja czeka na poprawny health API huba i Vite, generuje ruch ADC i sprawdza izolację tokena. Test podglądu sprawdza manifest, instalację z tymczasowym prefiksem i prawdziwy serwer Apache2, a następnie weryfikuje podgląd Apache i Vite w Chromium. Aby użyć zainstalowanego Chromium, ustaw `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium`.
 
 Źródła: [Vite — uruchomienie](https://vite.dev/guide/), [ograniczenia serwera Vite](https://vite.dev/config/server-options), [React i TypeScript](https://react.dev/learn/typescript).
 

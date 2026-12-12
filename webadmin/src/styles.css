@@ -1041,7 +1041,7 @@ footer a {
     width: min(282px, 85vw);
     transform: translateX(-100%);
     visibility: hidden;
-    transition: transform 0.2s, visibility 0s 0.2s;
+    transition: transform 0.2s;
   }
   .sidebar.is-open {
     transform: translateX(0);
@@ -1129,13 +1129,8 @@ footer a {
   .connection-status {
     gap: 6px;
     flex-wrap: wrap;
-    max-width: 60%;
-  }
-  .last-checked {
-    font-size: 8px;
   }
   .auto-refresh {
-    font-size: 9px;
     gap: 6px;
   }
   .connection-banner {
@@ -1214,7 +1209,6 @@ footer a {
     display: none;
   }
   footer {
-    font-size: 7px;
     gap: 8px;
   }
   .database-card {
@@ -1228,8 +1222,7 @@ footer a {
     font-size: 11px;
   }
   .plot-footer {
-    font-size: 7px;
-    padding: 0 18px;
+    padding-inline: 18px;
   }
 }
 @media (max-width: 390px) {
@@ -1326,16 +1319,10 @@ footer a {
   .empty-plot p {
     font-size: 11px;
   }
-  .plot-footer {
-    font-size: 9px;
-  }
   .bottom-note strong {
     font-size: 11px;
   }
   .bottom-note p {
-    font-size: 10px;
-  }
-  footer {
     font-size: 10px;
   }
   .outline-label {
@@ -1393,9 +1380,6 @@ th {
   }
   .auto-refresh {
     max-width: 140px;
-  }
-  .connection-status {
-    max-width: 55%;
   }
 }
 
@@ -1560,3 +1544,84 @@ th {
 .hub-service-confirm label input { margin-top:4px; }
 .hub-service-confirm [role="alert"] { color:#9c311e; }
 @media(max-width:700px) { .hub-service-status { grid-template-columns:1fr; } }
+
+#main-content h1:focus-visible {
+  outline: 2px solid #4466d8;
+  outline-offset: 4px;
+}
+
+.sidebar :is(a, button):focus-visible {
+  outline: 2px solid #aebeff;
+  outline-offset: -2px;
+}
+
+.status-toolbar,
+footer {
+  flex-wrap: wrap;
+}
+
+.last-checked,
+.auto-refresh,
+.refresh-interval,
+.plot-footer,
+footer {
+  font-size: 0.75rem;
+  color: #526078;
+}
+
+.plot-footer {
+  min-height: 42px;
+  height: auto;
+  padding-block: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.connection-chart {
+  display: flex;
+  padding-inline: 1rem;
+}
+
+.connection-chart .plot {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.connection-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 0 0.5rem 0 0;
+  margin-block: 0.5rem;
+  max-width: 45%;
+  overflow-wrap: anywhere;
+  font-size: 0.75rem;
+  color: #526078;
+}
+
+.connection-chart-summary {
+  padding: 0.25rem 1rem 1rem;
+  font-size: 0.8125rem;
+  color: #526078;
+}
+
+.connection-chart-summary p {
+  margin: 0.5rem 0 0;
+}
+
+.connection-chart-summary dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  margin: 0.5rem 0 0;
+}
+
+.connection-chart-summary dl div {
+  display: flex;
+  gap: 0.375rem;
+}
+
+.connection-chart-summary dd {
+  margin: 0;
+  font-weight: 600;
+}

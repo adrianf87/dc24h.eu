@@ -10,7 +10,7 @@ import { MAXMINDDB_UPLOAD_TIMEOUT, parseMaxMindStatus } from "../src/lib/maxmind
 import type { MaxMindCommand } from "../src/lib/maxminddb.ts";
 import { parseTlsRenewal } from "../src/lib/tls-renewal.ts";
 import type { TlsRenewalOperation } from "../src/lib/tls-renewal.ts";
-import { isJsonContentType } from "./json-content-type.ts";
+import { isJsonContentType } from "../src/lib/json-content-type.ts";
 import type { Identity } from "./stage4-store.ts";
 import type { PublicAdminRole, PublicPasswordGrant } from "./public-email-code.ts";
 import type { PublicAdminOperation } from "./public-admin.ts";

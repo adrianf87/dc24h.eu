@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseSnapshot, parseRemoteSummary, duration } from "../src/lib/status.ts";
+import { parseSnapshot, parseRemoteSummary, duration, UnsupportedStatusContract } from "../src/lib/status.ts";
 import { snapshot } from "./fixtures.ts";
 test("accepts the C++ status contract and strips unrecognized fields", () => {
   assert.deepEqual(
@@ -17,11 +17,13 @@ test("accepts the C++ status contract and strips unrecognized fields", () => {
   assert.equal(duration(3661), "1h 1m");
   assert.equal(duration(86400), "1d 0h");
   assert.equal(duration(0), "0s");
+  assert.match(duration(90000, "pl-PL"), /^1.*d.*1.*godz/u);
 });
 test("status requires the dc24h product ID, brand and API version on both paths", () => {
+  assert.throws(() => parseSnapshot({ ...snapshot, api_version: "v2" }), UnsupportedStatusContract);
   assert.equal(parseSnapshot(snapshot).server.name, "dc24h.eu");
   assert.equal(parseSnapshot(snapshot).server.product_id, "dc24h");
-  assert.equal(parseRemoteSummary(snapshot).server.version, "0.9.20-rc.2+build.56");
+  assert.equal(parseRemoteSummary(snapshot).server.version, "0.9.20-rc.2+build.57");
 
   for (const name of ["dc24h.eu-twilight", "dc24h.eu-high-starter", "foreign.example", "", null, undefined]) {
     const candidate = { ...snapshot, server: { ...snapshot.server, name } };
@@ -36,8 +38,8 @@ test("status requires the dc24h product ID, brand and API version on both paths"
     assert.throws(() => parseRemoteSummary(candidate), `remote accepted ${String(product_id)}`);
   }
 });
-test("accepts the RC build version and legacy beta statuses without weakening validation", () => {
-  for (const version of ["0.9.20-rc.1+build.30", "0.9.20-rc.1+build.31", "beta-0.9.20"]) {
+test("accepts bounded alpha, beta, RC and stable product versions with API v1", () => {
+  for (const version of ["0.9.20-rc.1+build.30", "0.9.20-rc.1+build.31", "alpha-0.1.10", "beta-0.9.20", "beta-0.9", "1.2.3"]) {
     const candidate = { ...snapshot, server: { ...snapshot.server, version } };
     assert.equal(parseSnapshot(candidate).server.version, version);
     assert.equal(parseRemoteSummary(candidate).server.version, version);

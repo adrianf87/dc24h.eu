@@ -119,11 +119,11 @@ npm run build
 npm run dev
 ```
 
-Vite binds `127.0.0.1:5173` with a strict port, CORS disabled and restricted file serving. Without adapter configuration, the panel opens with unavailable values. It never asks the operator to paste an API token into the browser. `npm run preview` binds `127.0.0.1:4173` and serves the production assets, with the adapter intentionally disabled. Stop preview/dev with Ctrl+C; these commands are local development tools, not a production service.
+Vite binds to `127.0.0.1:5173` with CORS disabled and restricted file serving. With the adapter unconfigured, WebAdmin labels unavailable values. `npm run preview` serves the built-in static preview on `127.0.0.1:4173`. Both commands are intended for local development.
 
 ## Optional local development adapter
 
-Browsers cannot connect to Unix sockets. The Vite development plugin can broker a small, read-only API allowlist through Node's HTTP Unix-socket client. Start the C++ hub with its private API enabled as documented in [API.md](API.md), then run Vite as the **same effective UID**. Keep the socket directory private and owned by that UID, and use the existing private 64-hex-character token file. Both paths must be absolute; the token must be outside the WebAdmin root and cannot be a final-component symlink.
+Start the C++ hub with its private API enabled according to [API.md](API.md), then start Vite as the **same effective UID**. Use absolute paths without symlinks. Keep the socket and its runtime directory private and owned by this UID. Ancestor directories must be owned by root or the same UID and protected from writes by other users. A root-owned sticky directory such as `/tmp` can contain the private runtime directory. Directory ACLs must preserve these restrictions. Use a private, single-link file with a 64-digit hexadecimal token outside the WebAdmin root.
 
 ```sh
 cd webadmin
@@ -132,15 +132,17 @@ DC24H_API_TOKEN_FILE=/absolute/private/runtime/admin.token \
   npm run dev
 ```
 
-These server-only variables carry paths, never token values. Do not use a `VITE_*` variable for any secret. The adapter reads the private token server-side at startup, validates ownership/permissions/link count/format and rejects token files inside the served root. Restart Vite after rotation. The browser uses relative `./admin-api/v1/status`, with no authorization token in requests, JavaScript, URLs or browser storage. Vite file-serving rules also deny token/password/key/certificate files and `.env`/Git metadata.
+The adapter reads the token at startup and validates its owner, mode, link count and format. Keep the server-only paths in `DC24H_API_SOCKET` and `DC24H_API_TOKEN_FILE`. Keep credentials out of `VITE_*` variables, browser requests and storage. The adapter verifies the socket and its private directory before each connection. Restart Vite after restarting the hub, replacing its runtime directory or rotating the token. These checks rely on the trusted UID and runtime directory throughout the connection.
 
-Only GET `/admin-api/v1/status` and `/admin-api/v1/health` are forwarded to the corresponding C++ `/api/v1/` endpoints. Other methods/paths, request bodies, non-loopback peers, unapproved Host values, foreign Origin and cross-site Fetch Metadata are rejected. Incoming Authorization is never trusted or forwarded; the server injects its own Bearer header. The adapter caps active upstream requests at 8, enforces a 2-second absolute deadline and a 16-KiB response cap, and returns fixed sanitized errors. It validates and normalizes upstream status JSON, dropping unknown fields. The browser independently validates the schema and safe nonnegative JavaScript integer counters, with a 4-second deadline and the same response cap. Very large counters beyond `Number.MAX_SAFE_INTEGER` are rejected rather than rounded silently.
+Local monitoring forwards only GET `/admin-api/v1/status`, `/admin-api/v1/health` and `/admin-api/v1/users` to C++. It enforces loopback, Host and same-origin restrictions, supplies its own Bearer header, and bounds the upstream to eight concurrent requests, two seconds and 16 KiB per response. The browser allows four seconds and 16 KiB for status. Both layers check the JSON media type and project the v1 status through known fields. The product version can use the supported alpha, beta, RC build or stable numeric format. Counters must fit a safe nonnegative JavaScript integer.
 
-The plugin is a **local development adapter**, not production web authentication. Local machine access remains trusted; it does not provide browser sessions, user identities, roles, CSRF protection for future writes, TLS termination, request audit or a cross-UID Apache gateway. Do not expose Vite to a network or disable its host/file restrictions. No C++ socket permission weakening is needed.
+Use the adapter on a trusted single-user workstation. Other local UIDs can reach the TCP listener and read the allowlisted monitoring endpoints. Keep the port private and avoid forwarding it through tunnels or network proxies. For existing authenticated local maintenance flows, start Vite explicitly with `DC24H_DEV_ADMIN=1` on the same trusted workstation. Follow the separate gateway's application authorization model for other deployments.
 
 ## Layout and behavior
 
-The graphite sidebar, light workspace and blue controls form a small reusable layout. Icons are bundled from Lucide; no remote scripts/fonts/images are fetched. The panel has responsive navigation, visible keyboard focus, a skip link, semantic tables/status, named controls and reduced-motion handling. EN/PL changes labels and document language; protocol identifiers remain unchanged. Export is enabled only for a current validated snapshot and contains the allowlisted fields plus `observed_at`, never credentials or settings. Documentation links follow the selected language.
+The mobile navigation traps focus while open and restores it on dismissal. Selecting a page focuses its heading. The connection chart uses elapsed time, shows sampling gaps and gives a text summary of the last, minimum and maximum values. Language selection changes labels, times, duration units and observation counts.
+
+Automatic polling runs every five seconds. Pausing keeps the last observation and shows when it was received. After 15 seconds the panel marks it stale, including when a suspended tab becomes visible again. An export includes the allowlisted fields and the original `observed_at`. An export taken while paused or stale includes `"historical": true`. A failed read clears the displayed snapshot and disables export. Versioned documentation links follow the selected language.
 
 ## Apache2 and optional installation
 
@@ -154,9 +156,9 @@ cmake --build build-release --parallel 2
 sudo cmake --install build-release --prefix /usr/local
 ```
 
-This installs assets under `share/dc24h/webadmin` and a sample `etc/dc24h/apache2-webadmin.conf.example`. The option defaults OFF; ON requires an existing `webadmin/dist/index.html`. Always rebuild the frontend from the same checkout before installation; CMake does not execute npm or verify the provenance of prebuilt assets. Installation never activates a configuration or starts a service.
+The build writes `webadmin/dist/.dc24h-build.json` with the WebAdmin version, Git commit and SHA-256 for each asset. The optional CMake install checks the manifest and files at configure time and again at install time. Build from the same clean Git checkout used for installation. Python 3 and Git are required for this option. Use `--component WebAdmin` to install just the verified UI and its sample Apache configuration. Installation stages a complete tree and switches the document root atomically. If a previous tree exists, the installer preserves it in a private sibling directory and prints its location.
 
-The [Apache2 example](../../config/apache2-webadmin.conf.example) is a **static loopback preview** at `127.0.0.1:8080`, with local-only access, disabled directory indexes, CSP/no-sniff/frame/referrer headers and explicit denial of `/admin-api/`. It requires mod_headers plus ordinary directory/authorization modules and a readable installed asset directory. Adjust paths/ports for your own installation and validate with `apache2ctl configtest` before explicitly enabling it. It deliberately does not forward the private API. The static panel therefore has no live data in that example. A production authenticated gateway, web sessions/roles, deployment remain future work; never ship the service token to browser JavaScript or expose the C++ private socket to another UID.
+The [Apache2 example](../../config/apache2-webadmin.conf.example) serves `preview.html` at `127.0.0.1:8080` with local-only access, directory indexing disabled, security headers and a 403 for `/admin-api/`. Use the example at the root of a dedicated virtual host. Enable mod_headers and the standard directory and authorization modules. For a different prefix, point both `DocumentRoot` and `Directory` at the installed `share/dc24h/webadmin` directory. Run `apache2ctl configtest` before enabling the sample.
 
 ## Verification
 
@@ -165,11 +167,13 @@ cd webadmin
 npm run build
 npm test
 npx playwright install --with-deps chromium
+npm run build:stage4:ui
 npm run test:e2e
+npm run test:static-preview
 npm run test:integration -- ../build/dc24h
 ```
 
-On a workstation with Chromium already installed, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium` for browser/integration checks. Tests use disposable credentials/sockets. Unit tests cover schema/precision, normalization, private credentials, origin/host/method/path restrictions, token injection, overload, size/time bounds and sanitized failures. Browser tests cover missing/live/malformed/lost data, navigation, locale persistence, export and mobile overflow. The integration harness starts a disposable real C++ hub plus a separate Vite process and Chromium, verifies actual ADC counters and token isolation, checks desktop/mobile PL and cleans up all processes. Existing CTest/ncdc/MariaDB suites remain separate.
+The browser suites use isolated loopback ports and fixture credentials. Live integration waits for both the C++ and Vite health endpoints, drives ADC traffic and checks token isolation. The static preview test verifies the manifest, a temporary install and a real Apache2 instance, then checks the result and Vite preview in Chromium. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium` to use an installed Chromium.
 
 References: [Vite setup](https://vite.dev/guide/), [Vite server restrictions](https://vite.dev/config/server-options), [React with TypeScript](https://react.dev/learn/typescript).
 

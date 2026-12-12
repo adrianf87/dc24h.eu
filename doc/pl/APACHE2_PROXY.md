@@ -18,6 +18,8 @@ Ten plik nie aktywuje witryny hosta, nie uzyskuje certyfikatu, nie uruchamia ada
 
 ## Lista dozwolona
 
+Uruchom Vite z `DC24H_DEV_ADMIN=1`, gdy używasz tego przykładu do uwierzytelnianych czynności administracyjnych.
+
 GET z pustym body: `/admin-api/v1/status`, `/health`, `/users`, `/admin`, `/management`, `/management/configuration`, `/accounts`, `/accounts/{id}` i `/bans`. `{id}` to zapis dziesiętny od 1 do 19 cyfr. Odczyt konfiguracji wymaga istniejącego uprawnienia `configuration.manage`; pozostałe odczyty utrzymaniowe zachowują własne kontrole uprawnień. Istniejące filtry list kont i banów mogą używać opisanych parametrów zapytania; ścieżki zarządzania i konfiguracji wymagają dokładnych celów bez parametrów query.
 
 POST z `Content-Type: application/x-www-form-urlencoded`, `X-DC24H-Admin: 1`, kanonicznym origin i treścią od 1 do 7000 bajtów: `/admin-api/v1/admin/access`, `/audit`, `/management/authorize`, `/management/configuration`, `/management/configuration/write`, `/management/configuration/restore`, `/accounts`, `/accounts/{id}/{action}`, `/bans` i `/bans/{id}/revoke`. `{action}` to `activate`, `disable`, `reset`, `password` albo `role`. Wszystkie ścieżki w tym akapicie mają prefiks `/admin-api/v1`.

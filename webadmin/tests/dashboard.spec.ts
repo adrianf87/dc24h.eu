@@ -7,7 +7,7 @@ import { searchSnapshot } from "./fixtures.ts";
 
 const base = {
   api_version: "v1",
-  server: { product_id: "dc24h", name: "dc24h.eu", version: "0.9.20-rc.2+build.56", core_running: true, uptime_seconds: 3661 },
+  server: { product_id: "dc24h", name: "dc24h.eu", version: "0.9.20-rc.2+build.57", core_running: true, uptime_seconds: 3661 },
   network: {
     active_connections: 7, accepted_connections: 48, adc_frames: 144, adcs_handshakes: 3,
     security_rejected: 2, security_closed: 1, rejected_connections: 5, closed_connections: 41,
@@ -44,7 +44,7 @@ const full = {
 test("dashboard stays unavailable until the summary is published", async ({ page }) => {
   await page.goto("/#dashboard");
   await expect(page.getByRole("heading", { name: "Hub dashboard", exact: true })).toBeVisible();
-  await expect(page.getByText("Not connected", { exact: true })).toBeVisible();
+  await expect(page.getByText("API not configured", { exact: true })).toBeVisible();
   await expect(page.getByTestId("hub-dashboard")).toContainText("does not publish the dashboard summary");
   await expect(page.getByRole("button", { name: "Export snapshot" })).toBeDisabled();
   await page.route("**/admin-api/v1/status", (route) => route.fulfill({ json: base }));
@@ -94,7 +94,7 @@ test("a malformed dashboard clears the snapshot", async ({ page }) => {
     json: { ...full, dashboard: { ...dashboard, bytes_received: 4096 } },
   }));
   await page.goto("/#dashboard");
-  await expect(page.getByText("Connection lost", { exact: true })).toBeVisible();
+  await expect(page.getByText("Invalid API response", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Export snapshot" })).toBeDisabled();
   await expect(page.getByTestId("hub-dashboard")).toContainText("does not publish the dashboard summary");
 });

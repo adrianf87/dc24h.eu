@@ -5,14 +5,16 @@ import { decideSession, parseHubUsers } from "../lib/users";
 import type { HubUsersDirectory, SessionDecision } from "../lib/users";
 import { ROLE_KEYS } from "../lib/roles";
 import type { RoleKey } from "../lib/roles";
+import { readBoundedJson } from "../lib/read-bounded-json";
 
-export function HubUsers({ snapshot, t }: { snapshot: HubSnapshot | null; t: Copy }) {
+export function HubUsers({ snapshot, t, enabled }: { snapshot: HubSnapshot | null; t: Copy; enabled: boolean }) {
   const [directory, setDirectory] = useState<HubUsersDirectory | null>(null);
   const [available, setAvailable] = useState(false);
   const [actor, setActor] = useState<RoleKey>("moderator");
   const roles = snapshot?.configuration?.roles;
 
   useEffect(() => {
+    if (!enabled) return;
     let alive = true;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
@@ -20,16 +22,16 @@ export function HubUsers({ snapshot, t }: { snapshot: HubSnapshot | null; t: Cop
       try {
         const response = await fetch("./admin-api/v1/users", { signal: controller.signal, cache: "no-store", credentials: "same-origin", redirect: "error" });
         if (!response.ok) throw new Error();
-        const parsed = parseHubUsers(await response.json());
+        const parsed = parseHubUsers(await readBoundedJson(response));
         if (alive) { setDirectory(parsed); setAvailable(true); }
       } catch {
-        if (alive && !controller.signal.aborted) { setDirectory(null); setAvailable(false); }
+        if (alive) { setDirectory(null); setAvailable(false); }
       } finally {
         clearTimeout(timer);
       }
     })();
     return () => { alive = false; controller.abort(); clearTimeout(timer); };
-  }, [snapshot?.server.uptime_seconds, snapshot?.users.online]);
+  }, [enabled, snapshot?.server.uptime_seconds, snapshot?.users.online]);
 
   function decision(target: RoleKey, operation: "kick" | "mute" | "unmute"): SessionDecision | null {
     if (!roles) return null;

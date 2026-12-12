@@ -3,8 +3,12 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./styles.css";
 
-createRoot(document.getElementById("root")!).render(
+const root = document.getElementById("root")!;
+const configuredMode = root.dataset.webadminMode;
+const mode = configuredMode === "local-admin" || configuredMode === "static-preview" ? configuredMode : "read-only";
+
+createRoot(root).render(
   <StrictMode>
-    <App />
+    <App mode={mode} />
   </StrictMode>,
 );

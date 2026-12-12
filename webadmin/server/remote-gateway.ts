@@ -7,13 +7,13 @@ import { performance } from "node:perf_hooks";
 import { parseAccess } from "../src/lib/access.ts";
 import { parseManagement } from "../src/lib/management.ts";
 import { parseRemoteSummary } from "../src/lib/status.ts";
-import { isJsonContentType } from "./json-content-type.ts";
+import { isJsonContentType } from "../src/lib/json-content-type.ts";
 import type { PasskeyCeremonies } from "./remote-webauthn.ts";
 import type { PasskeyStore } from "./remote-passkeys.ts";
 import type { RemoteRateLimitStore } from "./remote-rate-limit-store.ts";
 import { aggregateObservability } from "./remote-observability.ts";
 import type { IncidentJournalSink } from "./remote-observability.ts";
-export { isJsonContentType } from "./json-content-type.ts";
+export { isJsonContentType } from "../src/lib/json-content-type.ts";
 
 type Credentials = { socket: string; token: string };
 export type RemoteEvent = "login_ok" | "login_refused" | "mfa_ok" | "mfa_refused" | "logout" | "session_revoked" | "route_refused" | "api_unavailable" |

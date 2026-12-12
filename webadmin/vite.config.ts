@@ -31,6 +31,7 @@ export default defineConfig({
     sourcemap: false, target: "es2022",
     rollupOptions: { input: {
       local: resolve(import.meta.dirname, "index.html"),
+      preview: resolve(import.meta.dirname, "preview.html"),
       remote: resolve(import.meta.dirname, "remote.html"),
     } },
   },

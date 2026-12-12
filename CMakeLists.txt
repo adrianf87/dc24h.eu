@@ -38,8 +38,8 @@ else()
 endif()
 
 # The VERSION tuple above is the package number; operators see the RC build identity.
-set(DC24H_VERSION "0.9.20-rc.2+build.56")
-set(DC24H_RELEASE_NAME "RC.2 Build 56")
+set(DC24H_VERSION "0.9.20-rc.2+build.57")
+set(DC24H_RELEASE_NAME "RC.2 Build 57")
 configure_file(cmake/version.hpp.in generated/dc24h/version.hpp @ONLY)
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
@@ -372,11 +372,22 @@ install(FILES ${DC24H_MIGRATION_FILES} DESTINATION ${CMAKE_INSTALL_DATADIR}/dc24
 
 option(DC24H_INSTALL_WEBADMIN "Install prebuilt WebAdmin assets (run npm ci and npm run build first)" OFF)
 if(DC24H_INSTALL_WEBADMIN)
-    if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/webadmin/dist/index.html")
-        message(FATAL_ERROR "Build webadmin/dist with npm run build before enabling DC24H_INSTALL_WEBADMIN")
+    find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+    set(webadmin_install "${CMAKE_CURRENT_SOURCE_DIR}/cmake/install-webadmin.py")
+    execute_process(COMMAND "${Python3_EXECUTABLE}" "${webadmin_install}"
+        "${CMAKE_CURRENT_SOURCE_DIR}" "${DC24H_VERSION}" COMMAND_ERROR_IS_FATAL ANY)
+    if(IS_ABSOLUTE "${CMAKE_INSTALL_DATADIR}")
+        set(webadmin_destination "${CMAKE_INSTALL_DATADIR}/dc24h/webadmin")
+    else()
+        set(webadmin_destination "\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_DATADIR}/dc24h/webadmin")
     endif()
-    install(DIRECTORY webadmin/dist/ DESTINATION ${CMAKE_INSTALL_DATADIR}/dc24h/webadmin)
-    install(FILES config/apache2-webadmin.conf.example DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/dc24h)
+    install(CODE "
+        execute_process(COMMAND \"${Python3_EXECUTABLE}\" \"${webadmin_install}\"
+            \"${CMAKE_CURRENT_SOURCE_DIR}\" \"${DC24H_VERSION}\"
+            --install \"\$ENV{DESTDIR}${webadmin_destination}\" COMMAND_ERROR_IS_FATAL ANY)
+    " COMPONENT WebAdmin)
+    install(FILES config/apache2-webadmin.conf.example
+        DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/dc24h COMPONENT WebAdmin)
 endif()
 
 include(CTest)
