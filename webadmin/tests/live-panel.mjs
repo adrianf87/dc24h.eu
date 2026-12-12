@@ -22,10 +22,12 @@ try {
   });
   await page.goto(process.argv[2]);
   await expect(page.getByText("API connected", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Management", exact: true })).toHaveCount(0);
+  assert.equal((await page.request.get(new URL("admin-api/v1/accounts", process.argv[2]).href)).status(), 404);
   const releaseNote = page.locator(".release-note");
   await expect(releaseNote).toBeVisible();
-  await expect(releaseNote).toHaveText("RC.2 Build 56");
-  await expect(page.locator("footer")).toContainText("RC.2 Build 56 (0.9.20-rc.2+build.56)");
+  await expect(releaseNote).toHaveText("RC.2 Build 57");
+  await expect(page.locator("footer")).toContainText("RC.2 Build 57 (0.9.20-rc.2+build.57)");
   await expect(page.locator(".metric-value").nth(1)).toHaveText("16");
   assert.ok(
     Number(await page.locator(".metric-value").first().textContent()) >= 2,

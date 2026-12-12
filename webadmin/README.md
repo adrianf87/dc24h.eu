@@ -1,6 +1,6 @@
 # dc24h.eu WebAdmin
 
-WebAdmin 0.9.20-rc.2+build.56 (dc24h.eu RC.2 Build 56, testing only) provides local, remote read-only, and public Stage IV interfaces for dc24h.eu. The private local and remote administration flows use password plus passkey or TOTP. The public interface uses password plus an eight-digit email code and a MariaDB-backed session. C++ determines account grants. Use a matched hub and WebAdmin build when upgrading or rolling back the v1 status identity. See the [migration and rollback guide](../doc/us/REBRAND_MIGRATION.md).
+WebAdmin 0.9.20-rc.2+build.57 (dc24h.eu RC.2 Build 57, testing only) provides local, remote read-only, and public Stage IV interfaces for dc24h.eu. The private local and remote administration flows use password plus passkey or TOTP. The public interface uses password plus an eight-digit email code and a MariaDB-backed session. C++ determines account grants. Use a matched hub and WebAdmin build when upgrading or rolling back the v1 status identity. See the [migration and rollback guide](../doc/us/REBRAND_MIGRATION.md).
 
 alpha-0.8.1: see [Permissions](../doc/us/PERMISSIONS.md) for the seven-role catalog, pending-action flags, safe VIP delegation and stopped-hub role changes.
 
@@ -48,9 +48,14 @@ npm run dev
 Requires Node.js `^20.19.0 || >=22.12.0`. Default: http://127.0.0.1:5173.
 Optional real C++ connection: server-only `DC24H_API_SOCKET` and
 `DC24H_API_TOKEN_FILE` absolute paths, same effective UID; keep the token outside
-this WebAdmin root. Never use `VITE_*` for credentials.
+this WebAdmin root. Keep the Vite listener on a trusted workstation because
+other local users can reach the read-only API. Use `DC24H_DEV_ADMIN=1` only for
+the existing authenticated local maintenance flows. Restart Vite after a hub
+restart or token rotation. Keep credentials out of `VITE_*` variables.
 
-`npm run preview` serves a static build with API disabled. beta-0.2 adds
+`npm run preview` displays the static monitoring preview. Use
+`npm run test:static-preview` after a clean build to check the optional CMake
+install and both Apache2 and Vite previews. beta-0.2 adds
 an optional independent loopback gateway with server-side sessions:
 set private DC24H_API_SOCKET, DC24H_API_TOKEN_FILE,
 DC24H_REMOTE_MFA_FILE, DC24H_REMOTE_MFA_REPLAY_FILE,

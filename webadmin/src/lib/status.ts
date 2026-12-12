@@ -16,8 +16,8 @@ import { parseShareLimits, parseUserLimits } from "./user-limits.ts";
 import type { ShareLimits, UserLimits } from "./user-limits.ts";
 const PRODUCT_ID = "dc24h";
 const STATUS_API_VERSION = "v1";
-export const WEBADMIN_VERSION = "0.9.20-rc.2+build.56";
-export const WEBADMIN_RELEASE_NAME = "RC.2 Build 56";
+export const WEBADMIN_VERSION = "0.9.20-rc.2+build.57";
+export const WEBADMIN_RELEASE_NAME = "RC.2 Build 57";
 export interface HubSnapshot {
   api_version: typeof STATUS_API_VERSION;
   server: {
@@ -131,9 +131,19 @@ const counter = (value: unknown): number => {
     throw new Error("Invalid API counter");
   return value;
 };
+export class UnsupportedStatusContract extends Error {}
+
+function validProductVersion(version: unknown): version is string {
+  return typeof version === "string" &&
+    /^(?:alpha-\d{1,3}\.\d{1,3}\.\d{1,3}|beta-\d{1,3}\.\d{1,3}(?:\.\d{1,3})?|\d{1,3}\.\d{1,3}\.\d{1,3}(?:-rc\.[1-9]\d{0,2}\+build\.[1-9]\d{0,5})?)$/.test(version);
+}
+
+function hasProductIdentity(server: Record<string, unknown>): boolean {
+  return server.product_id === PRODUCT_ID && server.name === PRODUCT_NAME;
+}
+
 function hasStatusIdentity(root: Record<string, unknown>, server: Record<string, unknown>): boolean {
-  return root.api_version === STATUS_API_VERSION &&
-    server.product_id === PRODUCT_ID && server.name === PRODUCT_NAME;
+  return root.api_version === STATUS_API_VERSION && hasProductIdentity(server);
 }
 export function parseRemoteSummary(value: unknown, receiptUnixMs = Date.now()): RemoteStatusProjection {
   const root = record(value);
@@ -142,8 +152,7 @@ export function parseRemoteSummary(value: unknown, receiptUnixMs = Date.now()): 
   const users = record(root.users);
   const chat = record(root.chat);
   if (!hasStatusIdentity(root, server) ||
-    typeof server.version !== "string" ||
-    !/^(?:alpha-\d{1,3}\.\d{1,3}\.\d{1,3}|beta-\d{1,3}\.\d{1,3}(?:\.\d{1,3})?|\d{1,3}\.\d{1,3}\.\d{1,3}-rc\.[1-9]\d{0,2}\+build\.[1-9]\d{0,5})$/.test(server.version) ||
+    !validProductVersion(server.version) ||
     typeof server.core_running !== "boolean") throw new Error("Invalid remote status schema");
 
   // Construct new objects from a fixed whitelist. Unknown upstream fields,
@@ -218,16 +227,19 @@ function parseMonitoring(value: unknown): MonitoringSample {
   return parsed;
 }
 export function parseSnapshot(value: unknown): HubSnapshot {
-  const root = record(value),
-    server = record(root.server),
-    network = record(root.network),
+  const root = record(value);
+  const server = record(root.server);
+  if (hasProductIdentity(server) &&
+      typeof root.api_version === "string" && root.api_version !== STATUS_API_VERSION) {
+    throw new UnsupportedStatusContract("Unsupported status API version");
+  }
+  const network = record(root.network),
     database = record(root.database),
     users = record(root.users),
     chat = record(root.chat);
   if (
     !hasStatusIdentity(root, server) ||
-    typeof server.version !== "string" ||
-    !/^(?:alpha-\d{1,3}\.\d{1,3}\.\d{1,3}|beta-\d{1,3}\.\d{1,3}(?:\.\d{1,3})?|\d{1,3}\.\d{1,3}\.\d{1,3}-rc\.[1-9]\d{0,2}\+build\.[1-9]\d{0,5})$/.test(server.version) ||
+    !validProductVersion(server.version) ||
     typeof server.core_running !== "boolean" ||
     (server.hub_name !== undefined && !isHubName(server.hub_name)) ||
     (server.hub_name_editable !== undefined &&
@@ -364,15 +376,15 @@ export function parseSnapshot(value: unknown): HubSnapshot {
     ...(monitoring === undefined ? {} : { monitoring }),
   };
 }
-export function duration(seconds: number): string {
-  const days = Math.floor(seconds / 86400),
-    hours = Math.floor(seconds / 3600) % 24,
-    minutes = Math.floor(seconds / 60) % 60;
-  return days
-    ? `${days}d ${hours}h`
-    : hours
-      ? `${hours}h ${minutes}m`
-      : minutes
-        ? `${minutes}m ${seconds % 60}s`
-        : `${seconds}s`;
+export function duration(seconds: number, locale = "en-US"): string {
+  const format = (value: number, unit: string) =>
+    new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: locale.startsWith("pl") ? "short" : "narrow" }).format(value);
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor(seconds / 3600) % 24;
+  const minutes = Math.floor(seconds / 60) % 60;
+  const remainder = seconds % 60;
+  if (days) return `${format(days, "day")} ${format(hours, "hour")}`;
+  if (hours) return `${format(hours, "hour")} ${format(minutes, "minute")}`;
+  if (minutes) return `${format(minutes, "minute")} ${format(remainder, "second")}`;
+  return format(remainder, "second");
 }

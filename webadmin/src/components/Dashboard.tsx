@@ -74,7 +74,7 @@ export function Dashboard({
   const sample = snapshot?.monitoring;
   const uptime =
     BigInt(board.uptime_seconds) <= safeInteger
-      ? duration(Number(board.uptime_seconds))
+      ? duration(Number(board.uptime_seconds), locale)
       : number(board.uptime_seconds);
   const details = (section: keyof typeof localDetailLinks) => {
     const href = detailLinks[section];

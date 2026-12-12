@@ -4,7 +4,7 @@ import {administration} from "./admin-fixture.ts";
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {createServer,request} from "node:http";
-import {mkdtempSync,rmSync} from "node:fs";
+import {chmodSync,mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {once} from "node:events";
@@ -47,7 +47,8 @@ test("account adapter requires same-origin forms and redacts service credentials
   const audit={maintenance:true,restart_required:true,events:[{id:"4",occurred_at:10,action:"accounts.create",actor_id:"1",target_kind:"account",target_id:"2",outcome:"succeeded",proof:"hidden-proof"}],next_after:null,token};
   res.setHeader("Content-Type","application/json");res.end(JSON.stringify(req.url==="/api/v1/management"?managementBody:req.url==="/api/v1/admin/access"?accessBody:req.url==="/api/v1/audit"?audit:req.url?.startsWith("/api/v1/bans")?(req.method==="GET"?{bans:[ban],next_after:null,maintenance:true,restart_required:true,observed_at:100,token}:{ban:{...ban,proof:"private"},maintenance:true,restart_required:true,observed_at:100,token}):req.url==="/api/v1/admin"?{...administration,token}:req.method==="POST"?{account:{...account,verifier:"private"},maintenance:true,token}:{accounts:[staffMode&&req.url?.includes("staff_after")?{...account,role:"owner"}:account],staff_only:staffMode&&req.url?.includes("staff_after"),next_after:null,maintenance:true,token}));
  });});backend.listen(socket);await once(backend,"listening");
- const handler=middleware({socket,token}),adapter=createServer((req,res)=>handler(req,res,()=>res.end()));adapter.listen(0,"127.0.0.1");await once(adapter,"listening");
+ chmodSync(socket, 0o600);
+ const handler=middleware({socket,token}, true),adapter=createServer((req,res)=>handler(req,res,()=>res.end()));adapter.listen(0,"127.0.0.1");await once(adapter,"listening");
  const port=(adapter.address() as AddressInfo).port,host=`127.0.0.1:${port}`;
  const call=(method:string,headers:Record<string,string>={},body="",path="/admin-api/v1/accounts")=>new Promise<{code:number;text:string}>((resolve,reject)=>{
   const req=request({hostname:"127.0.0.1",port,path,method,headers:{Host:host,...headers}},res=>{let text="";res.on("data",c=>text+=c);res.on("end",()=>resolve({code:res.statusCode!,text}));});req.on("error",reject);req.end(body);

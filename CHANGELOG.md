@@ -1,5 +1,13 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 57
+
+- Distinguish paused, stale and unavailable WebAdmin readings, and label historical exports with their original observation time.
+- Make the monitoring drawer keyboard-accessible and show time, scale and text summaries for connection samples in EN and PL.
+- Default the Vite adapter to read-only monitoring and revalidate the private Unix socket before sending credentials.
+- Verify and atomically install static WebAdmin builds, and exercise the installed preview against Apache2 in CI.
+- Ship the hub and WebAdmin upgrade manifest with native migration 13 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 56
 
 - Keep ADC and ADCS serving while the optional local API recovers from worker failure. Back off when accept runs out of descriptors, buffers or memory.

@@ -18,6 +18,8 @@ This file does not activate a host site, obtain a certificate, start the adapter
 
 ## Allowlist
 
+Start Vite with `DC24H_DEV_ADMIN=1` when using this example for authenticated local maintenance.
+
 GET, with an empty body: `/admin-api/v1/status`, `/health`, `/users`, `/admin`, `/management`, `/management/configuration`, `/accounts`, `/accounts/{id}` and `/bans`. `{id}` is a decimal string from 1 through 19 digits. The configuration read uses the existing `configuration.manage` permission; the other maintenance reads retain their respective permission checks. Existing account and ban listing filters can use their specified query strings; the management and configuration paths require exact targets without query parameters.
 
 POST, with `Content-Type: application/x-www-form-urlencoded`, `X-DC24H-Admin: 1`, the canonical origin and a body of 1 through 7000 bytes: `/admin-api/v1/admin/access`, `/audit`, `/management/authorize`, `/management/configuration`, `/management/configuration/write`, `/management/configuration/restore`, `/accounts`, `/accounts/{id}/{action}`, `/bans` and `/bans/{id}/revoke`. `{action}` is `activate`, `disable`, `reset`, `password` or `role`. All paths in this paragraph use the `/admin-api/v1` prefix.

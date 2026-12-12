@@ -8,7 +8,7 @@ const data = {
   server: {
     product_id: "dc24h",
     name: "dc24h.eu",
-    version: "0.9.20-rc.2+build.56",
+    version: "0.9.20-rc.2+build.57",
     core_running: true,
     uptime_seconds: 3661,
   },
@@ -35,12 +35,12 @@ test("unconfigured panel stays honest, readable and bilingual with working navig
   await page.goto("/");
   await expect(page).toHaveTitle("dc24h.eu · WebAdmin");
   await expect(page.getByText("dc24h.eu", { exact: true }).first()).toBeVisible();
-  await expect(page.locator("a.documentation")).toHaveAttribute(
-    "href",
-    "https://github.com/adrianf87/dc24h.eu/blob/main/doc/us/WEBADMIN.md",
-  );
+  const documentationLinks = page.locator("a.documentation, .connection-banner a, footer a");
+  await expect(documentationLinks).toHaveCount(3);
+  const english = "https://github.com/adrianf87/dc24h.eu/blob/80c0ee4917f33d399e554688f5d5f37e1698ca35/doc/us/WEBADMIN.md";
+  for (const link of await documentationLinks.all()) await expect(link).toHaveAttribute("href", english);
   await expect(
-    page.getByRole("heading", { name: "Your hub, in one place." }),
+    page.getByRole("heading", { name: "Configure the local API." }),
   ).toBeVisible();
   await expect(
     page.getByText("No observations yet", { exact: true }),
@@ -55,10 +55,9 @@ test("unconfigured panel stays honest, readable and bilingual with working navig
   await page.getByRole("switch").click();
   await expect(page.getByRole("switch")).not.toBeChecked();
   await page.getByRole("combobox").selectOption("pl");
-  await expect(page.locator("a.documentation")).toHaveAttribute(
-    "href",
-    "https://github.com/adrianf87/dc24h.eu/blob/main/doc/pl/WEBADMIN.md",
-  );
+  for (const link of await documentationLinks.all()) {
+    await expect(link).toHaveAttribute("href", english.replace("/doc/us/", "/doc/pl/"));
+  }
   await expect(
     page.getByRole("heading", { name: "Przegląd huba" }),
   ).toBeVisible();
@@ -145,11 +144,11 @@ test("rejects malformed snapshots and supports mobile navigation without overflo
   );
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: "We couldn’t reach your hub." }),
+    page.getByRole("heading", { name: "The API returned an invalid status response." }),
   ).toBeVisible();
   const menu = page.getByRole("button", { name: "Open navigation" });
   await menu.click();
-  await expect(page.getByRole("link", { name: "Overview", exact: true })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Close navigation" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(menu).toBeFocused();
   await expect(menu).toHaveAttribute("aria-expanded", "false");
@@ -231,7 +230,7 @@ test("chat counters refresh, reset on server restart and clear on unavailable or
   ] as const) {
     status = nextStatus; current = nextValue;
     await page.getByRole("button", { name: "Refresh now", exact: true }).click();
-    await expect(page.getByText("Connection lost", { exact: true })).toBeVisible();
+    await expect(page.getByText(nextStatus === 200 ? "Invalid API response" : "Connection lost", { exact: true })).toBeVisible();
     await expect(values).toHaveText(Array(9).fill("—"));
     await expect(page.getByRole("button", { name: "Export snapshot", exact: true })).toBeDisabled();
   }
@@ -244,7 +243,7 @@ test("chat counters refresh, reset on server restart and clear on unavailable or
 test("unconfigured chat page displays unavailable counters and retains navigation", async ({ page }) => {
   await page.route("**/admin-api/v1/status", route => route.fulfill({ status: 503, json: { error: "api_unconfigured" } }));
   await page.goto("/#chat");
-  await expect(page.getByText("Not connected", { exact: true })).toBeVisible();
+  await expect(page.getByText("API not configured", { exact: true })).toBeVisible();
   await expect(page.getByTestId("chat-details").locator(".metric-value")).toHaveText(Array(9).fill("—"));
   await expect(page.getByRole("button", { name: "Export snapshot", exact: true })).toBeDisabled();
   await page.getByRole("link", { name: "Overview", exact: true }).click();
@@ -290,7 +289,7 @@ test("search refresh handles restart, old APIs and invalid data honestly", async
   await expect(values).toHaveText(Array(20).fill("—")); await expect(page.getByText(/Search information is unavailable/)).toBeVisible();
   current = { ...data, search: { ...searchSnapshot, statistics: { ...searchSnapshot.statistics, queries_received: -1 } } };
   await page.getByRole("button", { name: "Refresh now", exact: true }).click();
-  await expect(page.getByText("Connection lost", { exact: true })).toBeVisible();
+  await expect(page.getByText("Invalid API response", { exact: true })).toBeVisible();
   await expect(values).toHaveText(Array(20).fill("—")); await expect(page.locator('[data-setting="query_rate"]')).toHaveText("—");
 });
 
@@ -541,4 +540,291 @@ test("transfer startup configuration is bilingual, read-only, safe to export and
   payload = { ...data, transfers: { ...transferSnapshot, configuration: { ...configuration, request_rate: 0 } } };
   await page.getByRole("button", { name: "Odśwież teraz" }).click();
   await expect(page.getByTestId("transfer-ctm").locator(".metric-value").first()).toHaveText("—");
+});
+
+test("paused and stale snapshots stay historical across locale changes and a hub outage", async ({ page }) => {
+  const time = new Date("2026-12-12T12:00:00.000Z");
+  await page.clock.install({ time: new Date(time.getTime() - 1000) });
+  await page.clock.pauseAt(time);
+  let queries = 0;
+  let available = true;
+  await page.route("**/admin-api/v1/status", route => {
+    queries++;
+    return available
+      ? route.fulfill({ json: { ...data, token: "PrivateFixture", network: { ...data.network, private: "PrivateFixture" } } })
+      : route.fulfill({ status: 502, json: { error: "api_unavailable" } });
+  });
+  await page.goto("/");
+  const badge = page.locator(".connection-status .badge");
+  await expect(badge).toHaveText("API connected");
+  const browserTime = await page.evaluate(() => new Date().toISOString());
+  const exportSnapshot = async (label: string) => {
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: label }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toBe("dc24h-snapshot.json");
+    return JSON.parse(await readFile((await file.path())!, "utf8"));
+  };
+  expect(await exportSnapshot("Export snapshot")).toEqual({ observed_at: browserTime, ...data });
+
+  await page.getByRole("switch").click();
+  available = false;
+  await expect(badge).toHaveText("Refresh paused");
+  await expect(page.locator(".last-checked")).toContainText("Last received");
+  await page.getByRole("combobox").selectOption("pl");
+  await expect(badge).toHaveText("Odświeżanie wstrzymane");
+  await expect(page.locator(".last-checked")).toContainText("Ostatni odczyt");
+  await page.clock.fastForward(20_000);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(badge).toHaveText("Nieaktualne dane");
+  expect(queries).toBe(1);
+  expect(await exportSnapshot("Eksportuj stan")).toEqual({ observed_at: browserTime, historical: true, ...data });
+  await page.getByRole("combobox").selectOption("us");
+  await expect(badge).toHaveText("Snapshot is stale");
+  await page.getByRole("button", { name: "Refresh now" }).click();
+  await expect(badge).toHaveText("Connection lost");
+  await expect(page.getByRole("button", { name: "Export snapshot" })).toBeDisabled();
+});
+
+test("polling waits five seconds, preserves a pending read across toggles and recovers after timeout", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-12-12T12:00:00Z") });
+  await page.clock.pauseAt(new Date("2026-12-12T12:00:01Z"));
+  let queries = 0;
+  let finishSecond = () => {};
+  let finishTimedOut = () => {};
+  await page.route("**/admin-api/v1/status", async route => {
+    const number = ++queries;
+    if (number === 2) await new Promise<void>(resolve => { finishSecond = resolve; });
+    if (number === 3) await new Promise<void>(resolve => { finishTimedOut = resolve; });
+    await route.fulfill({ json: {
+      ...data,
+      network: { ...data.network, active_connections: number },
+    } }).catch(error => {
+      if (number !== 3) throw error;
+    });
+  });
+  await page.goto("/");
+  const badge = page.locator(".connection-status .badge");
+  await expect(badge).toHaveText("API connected");
+  await page.clock.runFor(4_999);
+  expect(queries).toBe(1);
+  await page.clock.runFor(1);
+  await expect.poll(() => queries).toBe(2);
+  const autoRefresh = page.getByRole("switch");
+  await autoRefresh.click();
+  await autoRefresh.click();
+  await autoRefresh.click();
+  await page.clock.runFor(100);
+  expect(queries).toBe(2);
+  finishSecond();
+  await expect(badge).toHaveText("Refresh paused");
+  await expect(page.locator(".metric-value").first()).toHaveText("2");
+  await expect(page.getByRole("button", { name: "Refresh now" })).toBeEnabled();
+
+  await autoRefresh.click();
+  await page.clock.runFor(4_500);
+  await page.getByRole("button", { name: "Refresh now" }).click();
+  await expect.poll(() => queries).toBe(3);
+  await page.clock.runFor(500); // Poll fires while the manual read is active.
+  expect(queries).toBe(3);
+  await page.clock.runFor(3_500);
+  await expect(badge).toHaveText("API timed out");
+  await page.getByRole("button", { name: "Refresh now" }).click();
+  await expect(page.locator(".metric-value").first()).toHaveText("4");
+  finishTimedOut();
+  await expect(badge).toHaveText("API connected");
+  await expect(page.locator(".metric-value").first()).toHaveText("4");
+});
+
+test("diagnoses only validated adapter errors and checks JSON media type and API version", async ({ page }) => {
+  const cases = [
+    { status: 503, body: '{"error":"api_unconfigured"}', us: "API not configured", pl: "Brak konfiguracji API" },
+    { status: 503, body: '{"error":"private path /local/token"}', us: "Connection lost", pl: "Utracono połączenie" },
+    { status: 403, body: "<html>Forbidden</html>", type: "text/html", us: "Connection lost", pl: "Utracono połączenie" },
+    { status: 429, body: '{"error":"api_busy"}', us: "API busy", pl: "API przeciążone" },
+    { status: 502, body: '{"error":"api_unauthorized","detail":"PrivateFixture"}', us: "API credentials rejected", pl: "Odrzucono token API" },
+    { status: 504, body: '{"error":"api_timeout"}', us: "API timed out", pl: "Przekroczono czas odpowiedzi API" },
+    { status: 200, body: "{broken", us: "Invalid API response", pl: "Nieprawidłowa odpowiedź API" },
+    { status: 200, body: JSON.stringify(data), type: "application/jsonp", us: "Invalid API response", pl: "Nieprawidłowa odpowiedź API" },
+    { status: 200, body: JSON.stringify({ ...data, api_version: "v2" }), us: "Incompatible status API", pl: "Niezgodne API stanu" },
+    { status: 200, body: JSON.stringify(data), type: 'Application/JSON; charset="UTF-8"', us: "Refresh paused", pl: "Odświeżanie wstrzymane" },
+  ];
+  let reply = cases[0];
+  await page.route("**/admin-api/v1/status", route => route.fulfill({
+    status: reply.status, body: reply.body, contentType: reply.type ?? "application/json",
+  }));
+  await page.goto("/");
+  await page.getByRole("switch").click();
+  for (const item of cases) {
+    reply = item;
+    await page.getByRole("combobox").selectOption("us");
+    await page.getByRole("button", { name: "Refresh now" }).click();
+    const badge = page.locator(".connection-status .badge");
+    await expect(badge).toHaveText(item.us);
+    await page.getByRole("combobox").selectOption("pl");
+    await expect(badge).toHaveText(item.pl);
+    await expect(page.locator("main")).not.toContainText(/PrivateFixture|\/local\/token/);
+  }
+});
+
+test("connection history preserves real time gaps, localizes counts and resets after restart", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-12-12T12:00:00Z") });
+  await page.clock.pauseAt(new Date("2026-12-12T12:00:01Z"));
+  let uptime = 90_061;
+  let active = 1;
+  await page.route("**/admin-api/v1/status", route => route.fulfill({ json: {
+    ...data, server: { ...data.server, uptime_seconds: uptime },
+    network: { ...data.network, active_connections: active, peak_connections: 40 },
+  } }));
+  await page.goto("/");
+  await expect(page.locator(".connection-status .badge")).toHaveText("API connected");
+  await page.getByRole("switch").click();
+  await page.getByRole("combobox").selectOption("pl");
+  const plot = page.getByTestId("connection-plot");
+  const card = page.locator(".activity-card");
+  await expect(card).toContainText("1 odczyt");
+  await expect(page.locator(".details-card")).toContainText(/1 dzień\s+1 godz\./u);
+  const read = async (delay: number) => {
+    await page.clock.runFor(delay);
+    await page.getByRole("button", { name: "Odśwież teraz" }).click();
+    await expect(page.getByRole("button", { name: "Odśwież teraz" })).toBeEnabled();
+  };
+  active++;
+  await read(1_000);
+  await expect(card).toContainText("2 odczyty");
+  active++;
+  await read(60_000);
+  const xs = await plot.locator("circle").evaluateAll(points => points.map(point => Number(point.getAttribute("cx"))));
+  expect((xs[2] - xs[1]) / (xs[1] - xs[0])).toBeCloseTo(60);
+  await expect(plot.locator("polyline")).toHaveCount(2);
+  await expect(card).toContainText("Luki oznaczają przerwy w odczytach.");
+  await expect(card.locator("dl dd")).toHaveText(["3", "1", "3"]);
+  for (const [count, plural] of [[5, "odczytów"], [12, "odczytów"], [22, "odczyty"], [31, "odczytów"]] as const) {
+    while (active < count) {
+      active++;
+      await read(1_000);
+    }
+    await expect(card).toContainText(Math.min(count, 30) + " " + plural);
+  }
+  await expect(plot.locator("circle")).toHaveCount(30);
+  uptime = 1;
+  active = 0;
+  await read(1_000);
+  await expect(plot.locator("circle")).toHaveCount(1);
+  await expect(card.locator("dl dd")).toHaveText(["0", "0", "0"]);
+});
+
+for (const width of [320, 390, 760]) {
+  test("mobile drawer traps and restores keyboard focus at " + width + "px", async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/");
+    const opener = page.getByRole("button", { name: "Open navigation" });
+    await expect(opener).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(page.locator(".skip-link")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(opener).toBeFocused();
+    await page.keyboard.press("Enter");
+    const drawer = page.getByRole("dialog", { name: "WebAdmin navigation" });
+    const closer = drawer.getByRole("button", { name: "Close navigation" });
+    await expect(closer).toBeFocused();
+    await expect(page.locator(".main-shell")).toHaveAttribute("inert", "");
+    await page.keyboard.press("Shift+Tab");
+    await expect(drawer.locator(".brand")).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(drawer.locator("a.documentation")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(drawer.locator(".brand")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(opener).toBeFocused();
+    await expect(opener).toHaveAttribute("aria-expanded", "false");
+
+    await page.keyboard.press("Enter");
+    await expect(closer).toBeFocused();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await expect(drawer.getByRole("link", { name: "Dashboard", exact: true })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name: "Hub dashboard" })).toBeFocused();
+    await expect(drawer).toHaveCount(0);
+
+    await opener.focus();
+    await page.keyboard.press("Enter");
+    await expect(closer).toBeFocused();
+    // A delayed hash notification for the already-rendered page must leave the reopened drawer active.
+    await page.evaluate(() => window.dispatchEvent(new HashChangeEvent("hashchange")));
+    await page.keyboard.press("Tab");
+    await expect(drawer.getByRole("link", { name: "Overview", exact: true })).toBeFocused();
+    await page.setViewportSize({ width: 900, height: 900 });
+    await expect(drawer).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Dashboard", exact: true })).toBeFocused();
+  });
+}
+
+test("Polish monitoring reflows at 320px with enlarged text", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 900 });
+  await page.route("**/admin-api/v1/status", route => route.fulfill({ json: {
+    ...data, server: { ...data.server, uptime_seconds: 90061 },
+  } }));
+  await page.goto("/");
+  await page.getByRole("combobox").selectOption("pl");
+  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  await expect(page.locator(".details-card")).toContainText(/1 dzień\s+1 godz\./u);
+  const sizes = await page.evaluate(() => {
+    const element = document.querySelector(".last-checked")!;
+    const appearance = getComputedStyle(element);
+    const backgroundOf = (node: Element): string => {
+      const color = getComputedStyle(node).backgroundColor;
+      return color === "rgba(0, 0, 0, 0)" && node.parentElement ? backgroundOf(node.parentElement) : color;
+    };
+    const background = backgroundOf(element);
+    const luminance = (color: string) => {
+      const channels = (color.match(/\d+/g) ?? []).slice(0, 3).map(value => Number(value) / 255)
+        .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+    };
+    const lighter = Math.max(luminance(appearance.color), luminance(background));
+    const darker = Math.min(luminance(appearance.color), luminance(background));
+    return {
+      viewport: innerWidth,
+      rendered: document.documentElement.scrollWidth,
+      receipt: Number.parseFloat(appearance.fontSize),
+      footer: Number.parseFloat(getComputedStyle(document.querySelector("footer")!).fontSize),
+      contrast: (lighter + 0.05) / (darker + 0.05),
+    };
+  });
+  expect(sizes.rendered).toBeLessThanOrEqual(sizes.viewport);
+  expect(sizes.receipt).toBeGreaterThanOrEqual(20);
+  expect(sizes.footer).toBeGreaterThanOrEqual(20);
+  expect(sizes.contrast).toBeGreaterThanOrEqual(4.5);
+});
+
+test("unmount aborts the active status read and removes its polling timer", async ({ page }) => {
+  await page.clock.install();
+  await page.addInitScript(() => {
+    const probes = { calls: 0, aborted: 0 };
+    Object.assign(window, { probes });
+    const nativeFetch = window.fetch;
+    window.fetch = (input, init) => {
+      if (!String(input).endsWith("/admin-api/v1/status")) return nativeFetch(input, init);
+      probes.calls++;
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          probes.aborted++;
+          reject(new DOMException("Aborted", "AbortError"));
+        }, { once: true });
+      });
+    };
+  });
+  const probes = () => page.evaluate(() => (window as Window & {
+    probes?: { calls: number; aborted: number };
+  }).probes);
+  await page.goto("/tests/hub-lifecycle.html");
+  await expect.poll(probes).toEqual({ calls: 1, aborted: 0 });
+  await page.getByRole("button", { name: "Unmount" }).click();
+  await expect.poll(probes).toEqual({ calls: 1, aborted: 1 });
+  await page.clock.fastForward(10_000);
+  expect(await probes()).toEqual({ calls: 1, aborted: 1 });
+  await page.getByRole("button", { name: "Mount" }).click();
+  await expect.poll(probes).toEqual({ calls: 2, aborted: 1 });
 });

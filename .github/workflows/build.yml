@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, feature/stage4-webadmin-dedicated-service, '0.9.20-rc.2\+build.46', '0.9.20-rc.2\+build.47', '0.9.20-rc.2\+build.48', '0.9.20-rc.2\+build.49', '0.9.20-rc.2\+build.50', '0.9.20-rc.2\+build.51', '0.9.20-rc.2\+build.52', '0.9.20-rc.2\+build.53', '0.9.20-rc.2\+build.54', '0.9.20-rc.2\+build.55', '0.9.20-rc.2\+build.56']
+    branches: [main, feature/stage4-webadmin-dedicated-service, '0.9.20-rc.2\+build.46', '0.9.20-rc.2\+build.47', '0.9.20-rc.2\+build.48', '0.9.20-rc.2\+build.49', '0.9.20-rc.2\+build.50', '0.9.20-rc.2\+build.51', '0.9.20-rc.2\+build.52', '0.9.20-rc.2\+build.53', '0.9.20-rc.2\+build.54', '0.9.20-rc.2\+build.55', '0.9.20-rc.2\+build.56', '0.9.20-rc.2\+build.57']
   workflow_dispatch:
 
 permissions:
@@ -103,6 +103,45 @@ jobs:
           python3 -m unittest discover -s tests -p 'stage4_vps_preflight_tests.py' -v
           python3 -m unittest discover -s tests -p 'stage4_webadmin_bridge_tests.py' -v
 
+  webadmin-static-preview:
+    name: webadmin-static-preview
+    if: github.repository == 'adrianf87/dc24h.eu'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: webadmin/package-lock.json
+      - name: Verify the pinned EN and PL documentation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          ref=$(sed -nE 's/^export const WEBADMIN_DOC_REF = "([a-f0-9]{40})";$/\1/p' webadmin/src/lib/documentation.ts)
+          test -n "$ref"
+          for language in us pl; do
+            test "$(gh api "repos/adrianf87/dc24h.eu/contents/doc/$language/WEBADMIN.md?ref=$ref" --jq .type)" = file
+          done
+      - name: Install Apache2 and CMake configuration dependencies
+        run: |
+          bash .github/scripts/install-ci-deps.sh \
+            build-essential cmake python3 libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev \
+            libmaxminddb-dev libmariadb-dev apache2
+      - name: Build, audit and test the installed static preview
+        working-directory: webadmin
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          npm audit --audit-level=high
+          npx playwright install chromium
+          npm run test:static-preview
+
   sanitizers:
     name: C++ sanitizer ${{ matrix.sanitizer }} / ${{ matrix.os }}
     if: github.repository == 'adrianf87/dc24h.eu'
@@ -140,7 +179,7 @@ jobs:
 
   required_ci:
     name: CI (C++ and WebAdmin)
-    needs: [application, sanitizers]
+    needs: [application, sanitizers, webadmin-static-preview]
     if: ${{ !cancelled() }}
     # The final required check still fails closed when a preceding job fails.
     runs-on: ubuntu-22.04
@@ -150,6 +189,8 @@ jobs:
         env:
           APPLICATION_RESULT: ${{ needs.application.result }}
           SANITIZERS_RESULT: ${{ needs.sanitizers.result }}
+          STATIC_PREVIEW_RESULT: ${{ needs.webadmin-static-preview.result }}
         run: |
           test "$APPLICATION_RESULT" = success
           test "$SANITIZERS_RESULT" = success
+          test "$STATIC_PREVIEW_RESULT" = success

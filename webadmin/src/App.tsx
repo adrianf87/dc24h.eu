@@ -1,5 +1,6 @@
 import { PRODUCT_NAME } from "./lib/branding.ts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent } from "react";
 import {
   Activity,
   ArrowDownToLine,
@@ -60,7 +61,11 @@ import { HubUsers } from "./components/HubUsers";
 import { Management } from "./components/Management";
 import { ApiHealth } from "./components/ApiHealth";
 import { useHub } from "./lib/useHub";
-import type { Sample } from "./lib/useHub";
+import type { Connection } from "./lib/useHub";
+import { ConnectionChart } from "./components/ConnectionChart";
+import { webadminDocumentation } from "./lib/documentation";
+
+export type WebAdminMode = "read-only" | "local-admin" | "static-preview";
 
 const navigation = [
   { label: "monitoring", items: [
@@ -96,10 +101,14 @@ const navigation = [
 ] as const;
 type Page = typeof navigation[number]["items"][number]["page"];
 const pages = navigation.flatMap<Page>(group => group.items.map(item => item.page));
-const currentPage = (): Page =>
-  pages.includes(location.hash.slice(1) as Page)
-    ? (location.hash.slice(1) as Page)
-    : "overview";
+const adminPages: readonly Page[] = ["accounts", "operators", "management", "bans", "adminCore", "audit"];
+const pageAllowed = (page: Page, mode: WebAdminMode) =>
+  pages.includes(page) && (mode === "local-admin" || !adminPages.includes(page));
+
+const currentPage = (mode: WebAdminMode): Page => {
+  const page = location.hash.slice(1) as Page;
+  return pageAllowed(page, mode) ? page : "overview";
+};
 function Badge({
   children,
   tone = "neutral",
@@ -114,85 +123,7 @@ function Badge({
     </span>
   );
 }
-function Chart({ samples, t }: { samples: Sample[]; t: Copy }) {
-  const max = Math.max(1, ...samples.map((value) => value.active));
-  const points = samples.map(
-    (sample, index) =>
-      `${30 + (index * 740) / Math.max(1, samples.length - 1)},${150 - (sample.active / max) * 120}`,
-  );
-  const last = points.at(-1)?.split(",");
-  return (
-    <section className="card activity-card">
-      <div className="card-heading">
-        <div>
-          <h2>{t.activityTitle}</h2>
-          <p>{t.activitySub}</p>
-        </div>
-        <span className="mini-label">
-          <span className="tiny-dot" />
-          {t.liveSession}
-        </span>
-      </div>
-      <div className={`plot ${samples.length ? "has-data" : ""}`}>
-        <svg
-          viewBox="0 0 800 180"
-          aria-hidden="true"
-          preserveAspectRatio="none"
-        >
-          <path
-            d="M0 30H800M0 70H800M0 110H800M0 150H800"
-            className="chart-grid"
-          />
-          {samples.length > 0 && (
-            <>
-              <polygon
-                points={`30,150 ${points.join(" ")} ${last?.[0]},150`}
-                fill="#edf2ff"
-              />
-              <polyline
-                points={points.join(" ")}
-                fill="none"
-                stroke="#5574eb"
-                strokeWidth="2.5"
-                vectorEffect="non-scaling-stroke"
-              />
-              {last && (
-                <circle
-                  cx={last[0]}
-                  cy={last[1]}
-                  r="4"
-                  fill="#5574eb"
-                  stroke="white"
-                  strokeWidth="2"
-                />
-              )}
-            </>
-          )}
-        </svg>
-        {!samples.length && (
-          <div className="empty-plot">
-            <span className="empty-icon">
-              <Radio size={25} />
-            </span>
-            <strong>{t.noObservations}</strong>
-            <p>{t.noObservationsSub}</p>
-          </div>
-        )}
-      </div>
-      <div className="plot-footer">
-        <span>
-          {samples.length ? `${samples.length} ${t.observations}` : "—"}
-        </span>
-        <span>
-          <span className="legend-dot" />
-          {t.activeConnections}
-        </span>
-        <span>{samples.length === 1 ? t.firstSample : t.current}</span>
-      </div>
-    </section>
-  );
-}
-function Details({ snapshot, t }: { snapshot: HubSnapshot | null; t: Copy }) {
+function Details({ snapshot, t, locale }: { snapshot: HubSnapshot | null; t: Copy; locale: string }) {
   return (
     <section className="card details-card">
       <div className="card-heading">
@@ -234,7 +165,7 @@ function Details({ snapshot, t }: { snapshot: HubSnapshot | null; t: Copy }) {
           <dt>{t.uptime}</dt>
           <dd>
             <Clock3 size={14} />
-            {snapshot ? duration(snapshot.server.uptime_seconds) : "—"}
+            {snapshot ? duration(snapshot.server.uptime_seconds, locale) : "—"}
           </dd>
         </div>
         <div>
@@ -334,7 +265,7 @@ function Components({
     </section>
   );
 }
-export default function App() {
+export default function App({ mode }: { mode: WebAdminMode }) {
   const [language, setLanguage] = useState<"us" | "pl">(() => {
     try {
       return localStorage.getItem("dc24h-language") === "pl" ? "pl" : "us";
@@ -342,24 +273,28 @@ export default function App() {
       return "us";
     }
   });
-  const [page, setPage] = useState<Page>(currentPage);
+  const [page, setPage] = useState<Page>(() => currentPage(mode));
   const [menu, setMenu] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
   const sidebar = useRef<HTMLElement>(null);
-  const closeMenu = useCallback(() => {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const restoreFocus = useRef<"button" | "heading" | "navigation" | null>(null);
+  const closeMenu = useCallback((target: typeof restoreFocus.current = "button") => {
+    restoreFocus.current = target;
     setMenu(false);
-    menuButton.current?.focus();
   }, []);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const t: Copy = language === "pl" ? pl : us;
-  const hub = useHub(autoRefresh),
-    snapshot = hub.snapshot;
-  const formatter = new Intl.NumberFormat(
-    language === "pl" ? "pl-PL" : "en-US",
-  );
-  const number = (value: number | undefined) =>
-    value === undefined ? "—" : formatter.format(value);
-  const documentation = `https://github.com/adrianf87/dc24h.eu/blob/main/doc/${language}/WEBADMIN.md`;
+  const locale = language === "pl" ? "pl-PL" : "en-US";
+  const staticPreview = mode === "static-preview";
+  const admin = mode === "local-admin";
+  const hub = useHub(autoRefresh, !staticPreview);
+  const snapshot = hub.snapshot;
+  const formatter = new Intl.NumberFormat(locale);
+  const timeFormatter = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const number = (value: number | undefined) => value === undefined ? "—" : formatter.format(value);
+  const documentation = webadminDocumentation(language);
+
   useEffect(() => {
     document.documentElement.lang = language === "pl" ? "pl" : "en-US";
     try {
@@ -370,21 +305,77 @@ export default function App() {
   }, [language]);
   useEffect(() => {
     const update = () => {
-      setPage(currentPage());
-      setMenu(false);
+      const destination = currentPage(mode);
+      if (destination === page) return;
+      setPage(destination);
+      if (menu) closeMenu("heading");
     };
     addEventListener("hashchange", update);
     return () => removeEventListener("hashchange", update);
-  }, []);
+  }, [mode, menu, page, closeMenu]);
+
   useEffect(() => {
     if (!menu) return;
-    sidebar.current?.querySelector<HTMLElement>('[aria-current="page"]')?.focus();
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeMenu();
+    const mobile = matchMedia("(max-width: 760px)");
+    const resize = () => {
+      if (!mobile.matches) closeMenu("navigation");
     };
-    addEventListener("keydown", escape);
-    return () => removeEventListener("keydown", escape);
+    resize();
+    mobile.addEventListener("change", resize);
+    return () => mobile.removeEventListener("change", resize);
   }, [menu, closeMenu]);
+
+  useLayoutEffect(() => {
+    if (menu) {
+      sidebar.current?.querySelector<HTMLButtonElement>(".sidebar-close")?.focus();
+      return;
+    }
+    const target = restoreFocus.current;
+    restoreFocus.current = null;
+    if (target === "button") menuButton.current?.focus();
+    if (target === "heading") heading.current?.focus();
+    if (target === "navigation") sidebar.current?.querySelector<HTMLElement>('[aria-current="page"]')?.focus();
+  }, [menu, page]);
+
+  const onNavigation = (event: MouseEvent, destination: Page) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (menu) closeMenu("heading");
+    else if (page === destination) heading.current?.focus();
+    else restoreFocus.current = "heading";
+    setPage(destination);
+  };
+
+  const onMenuKey = (event: ReactKeyboardEvent) => {
+    if (!menu) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeMenu();
+    }
+    if (event.key === "Tab") {
+      const controls = sidebar.current?.querySelectorAll<HTMLElement>("a[href], button");
+      if (!controls?.length) return;
+      const first = controls[0], last = controls[controls.length - 1];
+      if (event.shiftKey ? document.activeElement === first : document.activeElement === last) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+    }
+  };
+
+  const connectionCopy: Record<Exclude<Connection, "live">, [string, string]> = {
+    connecting: [t.connectingTitle, t.connectingSub],
+    unconfigured: [t.waitingTitle, t.waitingSub],
+    offline: [t.offlineTitle, t.offlineSub],
+    paused: [t.pausedTitle, t.pausedSub],
+    stale: [t.staleTitle, t.staleSub],
+    staticPreview: [t.staticPreviewTitle, t.staticPreviewSub],
+    busy: [t.busyTitle, t.busySub],
+    unauthorized: [t.unauthorizedTitle, t.unauthorizedSub],
+    invalid: [t.invalidTitle, t.invalidSub],
+    incompatible: [t.incompatibleTitle, t.incompatibleSub],
+    timeout: [t.timeoutTitle, t.timeoutSub],
+  };
+  const banner = hub.connection === "live" ? null : connectionCopy[hub.connection];
   const activeGroup = navigation.find(group => group.items.some(item => item.page === page));
   const titles = {
     overview: [t.overviewTitle, t.overviewSub],
@@ -409,11 +400,15 @@ export default function App() {
     configuration: [t.configurationTitle, t.configurationSub],
   };
   const exportSnapshot = () => {
-    if (!snapshot) return;
+    if (!snapshot || hub.checked === null) return;
     const blob = new Blob(
       [
         JSON.stringify(
-          { observed_at: new Date(hub.checked!).toISOString(), ...snapshot },
+          {
+            observed_at: new Date(hub.checked).toISOString(),
+            ...(hub.isHistorical() ? { historical: true } : {}),
+            ...snapshot,
+          },
           null,
           2,
         ),
@@ -431,6 +426,7 @@ export default function App() {
     <div className="app-shell">
       <a
         className="skip-link"
+        inert={menu}
         href="#main-content"
         onClick={(event) => {
           event.preventDefault();
@@ -445,16 +441,19 @@ export default function App() {
           className="sidebar-overlay"
           aria-hidden="true"
           tabIndex={-1}
-          onClick={closeMenu}
+          onClick={() => closeMenu()}
         />
       )}
       <aside
         id="webadmin-sidebar"
         ref={sidebar}
         className={`sidebar ${menu ? "is-open" : ""}`}
-        aria-label="WebAdmin"
+        aria-label={menu ? t.navigation : "WebAdmin"}
+        role={menu ? "dialog" : undefined}
+        aria-modal={menu || undefined}
+        onKeyDown={onMenuKey}
       >
-        <a href="#overview" className="brand" onClick={() => { if (menu) closeMenu(); }}>
+        <a href="#overview" className="brand" onClick={event => onNavigation(event, "overview")}>
           <span className="brand-logo" aria-hidden="true">
             <Cable size={25} />
           </span>
@@ -465,7 +464,7 @@ export default function App() {
             <small>{t.brandCaption}</small>
           </span>
         </a>
-        <button className="sidebar-close icon-button" type="button" aria-label={t.closeMenu} onClick={closeMenu}>
+        <button className="sidebar-close icon-button" type="button" aria-label={t.closeMenu} onClick={() => closeMenu()}>
           <X size={19} aria-hidden="true" />
         </button>
         <nav className="sidebar-nav" aria-label={t.navigation}>
@@ -473,11 +472,11 @@ export default function App() {
             <section className="nav-group" key={group.label} aria-labelledby={`nav-${group.label}`}>
               <h2 className="nav-label" id={`nav-${group.label}`}>{t[group.label]}</h2>
               <ul>
-                {group.items.map(item => (
+                {group.items.filter(item => pageAllowed(item.page, mode)).map(item => (
                   <li key={item.page}>
                     <a
                       href={`#${item.page}`}
-                      onClick={() => { if (menu) closeMenu(); }}
+                      onClick={event => onNavigation(event, item.page)}
                       className="nav-item"
                       aria-current={page === item.page ? "page" : undefined}
                     >
@@ -507,7 +506,7 @@ export default function App() {
           </div>
         </div>
       </aside>
-      <div className="main-shell">
+      <div className="main-shell" inert={menu}>
         <header className="topbar">
           <button
             ref={menuButton}
@@ -526,11 +525,10 @@ export default function App() {
             <strong>{t[page]}</strong>
           </div>
           <div className="topbar-right">
-            <span className="environment">
-              <span className="tiny-dot" />
-              {t.localEnvironment}
-            </span>
-            <span className="topbar-divider" />
+            {!staticPreview && <>
+              <span className="environment"><span className="tiny-dot" />{t.localEnvironment}</span>
+              <span className="topbar-divider" />
+            </>}
             <label className="language-selector">
               <Globe2 size={15} />
               <select
@@ -550,14 +548,14 @@ export default function App() {
         <main id="main-content" tabIndex={-1}>
           <div className="page-heading">
             <div>
-              <h1>{titles[page][0]}</h1>
+              <h1 ref={heading} tabIndex={-1}>{titles[page][0]}</h1>
               <p>{titles[page][1]}</p>
             </div>
-            <div className="heading-actions">
+            {!staticPreview && <div className="heading-actions">
               <button
                 className="button secondary export-button"
                 disabled={!snapshot}
-                title={!snapshot ? t.exportHint : undefined}
+                title={!snapshot ? t.exportHint : hub.isHistorical() ? t.historicalExport : undefined}
                 onClick={exportSnapshot}
               >
                 <ArrowDownToLine size={15} />
@@ -574,7 +572,7 @@ export default function App() {
                 />
                 {hub.refreshing ? t.refreshing : t.refresh}
               </button>
-            </div>
+            </div>}
           </div>
           <div className="status-toolbar">
             <div role="status" className="connection-status">
@@ -582,76 +580,43 @@ export default function App() {
                 tone={
                   hub.connection === "live"
                     ? "green"
-                    : hub.connection === "offline"
-                      ? "amber"
-                      : "neutral"
+                    : ["connecting", "staticPreview", "paused", "unconfigured"].includes(hub.connection)
+                      ? "neutral"
+                      : "amber"
                 }
               >
                 {t[hub.connection === "live" ? "connected" : hub.connection]}
               </Badge>
-              <span className="last-checked">
-                {hub.checked
-                  ? `${t.lastCheck} ${new Intl.DateTimeFormat(language === "pl" ? "pl-PL" : "en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(hub.checked)}`
-                  : t.never}
-              </span>
+              {!staticPreview && (
+                <span className="last-checked">
+                  {hub.checked !== null ? t.lastCheck + " " + timeFormatter.format(hub.checked) : t.never}
+                </span>
+              )}
             </div>
-            <div className="auto-refresh">
+            {!staticPreview && <div className="auto-refresh">
               <span>{t.autoRefresh}</span>
               <span className="refresh-interval">{t.everyFive}</span>
               <button
-                className={`switch ${autoRefresh ? "on" : ""}`}
+                className={autoRefresh ? "switch on" : "switch"}
                 role="switch"
                 aria-checked={autoRefresh}
                 aria-label={t.toggleRefresh}
-                onClick={() => setAutoRefresh(!autoRefresh)}
+                onClick={() => setAutoRefresh(previous => !previous)}
               >
                 <span />
               </button>
-            </div>
+            </div>}
           </div>
-          {hub.connection !== "live" && (
-            <section
-              className="connection-banner"
-              aria-label={
-                t[
-                  hub.connection === "offline"
-                    ? "offlineTitle"
-                    : hub.connection === "connecting"
-                      ? "connectingTitle"
-                      : "waitingTitle"
-                ]
-              }
-            >
-              <div className="banner-icon">
-                <Radio size={23} />
-              </div>
+          {banner && (
+            <section className="connection-banner" aria-labelledby="connection-title">
+              <div className="banner-icon"><Radio size={23} aria-hidden="true" /></div>
               <div>
-                <h2>
-                  {
-                    t[
-                      hub.connection === "offline"
-                        ? "offlineTitle"
-                        : hub.connection === "connecting"
-                          ? "connectingTitle"
-                          : "waitingTitle"
-                    ]
-                  }
-                </h2>
-                <p>
-                  {
-                    t[
-                      hub.connection === "offline"
-                        ? "offlineSub"
-                        : hub.connection === "connecting"
-                          ? "connectingSub"
-                          : "waitingSub"
-                    ]
-                  }
-                </p>
+                <h2 id="connection-title">{banner[0]}</h2>
+                <p>{banner[1]}</p>
               </div>
               <a href={documentation} target="_blank" rel="noreferrer">
                 {t.waitingLink}
-                <ArrowRight size={15} />
+                <ArrowRight size={15} aria-hidden="true" />
               </a>
             </section>
           )}
@@ -668,11 +633,11 @@ export default function App() {
             <Dashboard
               snapshot={snapshot}
               t={t}
-              locale={language === "pl" ? "pl-PL" : "en-US"}
+              locale={locale}
             />
           )}
-          {page === "api" && <ApiHealth t={t} version={snapshot?.api_version} />}
-          {page === "users" && <HubUsers snapshot={snapshot} t={t} />}
+          {page === "api" && <ApiHealth enabled={!staticPreview} t={t} version={snapshot?.api_version} />}
+          {page === "users" && <HubUsers enabled={!staticPreview} snapshot={snapshot} t={t} />}
           {page === "management" && <Management t={t} snapshot={snapshot} checked={hub.checked} refreshHub={hub.refresh} />}
           {(page === "overview" || page === "connections" || page === "security") && (
             <div className={`metrics-grid ${page === "security" ? "two" : ""}`}>
@@ -756,7 +721,7 @@ export default function App() {
             </section>
           )}
           {page === "search" && <>
-            <SearchMonitoring samples={hub.searchSamples} autoRefresh={autoRefresh} clear={hub.clearSearchSamples} t={t} locale={language === "pl" ? "pl-PL" : "en-US"} />
+            <SearchMonitoring samples={hub.searchSamples} autoRefresh={autoRefresh} clear={hub.clearSearchSamples} t={t} locale={locale} />
             <SearchStatistics snapshot={snapshot} t={t} number={number} />
           </>}
           {page === "chat" && (
@@ -774,13 +739,13 @@ export default function App() {
                 value={number(snapshot?.network.sent_bytes)} hint={t.bytesHint} color="violet" />
             </div>
           )}
-          {page === "connections" && <TransferMonitoring samples={hub.transferSamples} available={!!snapshot?.transfers} autoRefresh={autoRefresh} clear={hub.clearTransferSamples} t={t} locale={language === "pl" ? "pl-PL" : "en-US"} />}
+          {page === "connections" && <TransferMonitoring samples={hub.transferSamples} available={!!snapshot?.transfers} autoRefresh={autoRefresh} clear={hub.clearTransferSamples} t={t} locale={locale} />}
           {page === "connections" && <TransferStatistics snapshot={snapshot} t={t} number={number} />}
           {page === "connections" && <TransferConfiguration snapshot={snapshot} t={t} number={number} />}
           {(page === "overview" || page === "connections") && (
             <div className="overview-grid">
-              <Chart samples={hub.samples} t={t} />
-              <Details snapshot={snapshot} t={t} />
+              <ConnectionChart samples={hub.samples} t={t} locale={locale} />
+              <Details snapshot={snapshot} t={t} locale={locale} />
             </div>
           )}
           {page === "security" && (
@@ -796,7 +761,7 @@ export default function App() {
           {page === "adminCore" && <AdminCore t={t} />}
           {page === "roles" && <Roles snapshot={snapshot} t={t} />}
           {page === "moderation" && <ModerationRules snapshot={snapshot} t={t} />}
-          {page === "configuration" && <><StartupConfiguration snapshot={snapshot} t={t} number={number} /><ConfigurationEditor t={t} /></>}
+          {page === "configuration" && <><StartupConfiguration snapshot={snapshot} t={t} number={number} />{admin && <ConfigurationEditor t={t} />}</>}
           {page === "accounts" && <Accounts key="accounts" t={t} />}
           {page === "operators" && <Accounts key="operators" t={t} staff />}
           {page === "database" && (
@@ -829,11 +794,11 @@ export default function App() {
             </span>
             <div>
               <strong>{t.localNote}</strong>
-              <p>{(page === "accounts" || page === "operators" || page === "bans") ? t.accountsNote : page === "configuration" ? t.configEditLocal : t.localNoteSub}</p>
+              <p>{(page === "accounts" || page === "operators" || page === "bans") ? t.accountsNote : admin && page === "configuration" ? t.configEditLocal : t.localNoteSub}</p>
             </div>
             <span className="outline-label">
               <LockKeyhole size={11} />
-              {(page === "accounts" || page === "operators" || page === "bans" || page === "configuration") ? t.accountsAction : t.readOnly}
+              {(page === "accounts" || page === "operators" || page === "bans" || (admin && page === "configuration")) ? t.accountsAction : t.readOnly}
             </span>
           </div>
           <footer>

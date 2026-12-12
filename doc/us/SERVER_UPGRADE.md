@@ -1,14 +1,14 @@
-# Offline upgrade — RC.2 Build 56
+# Offline upgrade — RC.2 Build 57
 
-**Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). This is separate from fresh install and reset. The schema label is derived from CMake and WebAdmin (dc24h.eu RC.2 Build 56 for this build); numeric migration versions remain independent.
+**Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). This is separate from fresh install and reset. The schema label is derived from CMake and WebAdmin (dc24h.eu RC.2 Build 57 for this build); numeric migration versions remain independent.
 
-## Build 56 upgrade metadata and path
+## Build 57 upgrade metadata and path
 
-- The browser upgrade manifest targets `0.9.20-rc.2+build.56` for both the hub and WebAdmin. It accepts RC.1 Builds 20–41 and RC.2 Builds 42–56 with compatible installation inventory and migration history. Build 55 can upgrade directly with native migration 13 and WebAdmin migration 11. [Build 56 manifest](../../config/upgrades/0.9.20-rc.2+build.56.json)
-- Build 56 uses native migration 13 and WebAdmin migration 11. The installer replaces the inventoried `dc24h.eu.service` or retires the inventoried separate units from older installations. The browser wizard starts `dc24h.eu.service` after provisioning and restores the previous service files and enablement on rollback.
+- The browser upgrade manifest targets `0.9.20-rc.2+build.57` for both the hub and WebAdmin. It accepts RC.1 Builds 20–41 and RC.2 Builds 42–57 with compatible installation inventory and migration history. Build 56 can upgrade directly with native migration 13 and WebAdmin migration 11. [Build 57 manifest](../../config/upgrades/0.9.20-rc.2+build.57.json)
+- Build 57 uses native migration 13 and WebAdmin migration 11. The installer replaces the inventoried `dc24h.eu.service` or retires the inventoried separate units from older installations. The browser wizard starts `dc24h.eu.service` after provisioning and restores the previous service files and enablement on rollback.
 - Upgrades use the hub home saved in `/etc/dc24h/installer.json`. Earlier installations keep their original data paths. The file backup includes `hub/` and `webadmin/` for installations with a recorded home.
-- Check the existing INI with the Build 56 hub and `--check-config` on the test copy. Supply the same `DC24H_CONNECTION_LOG` value used at startup. Rename files that have invalid UTF-8 paths, and update any references to them, before starting Build 56. [Configuration](CONFIGURATION.md)
-- Build 56 can recover its own sockets after an unclean stop. If an earlier process left an orphaned socket, verify it is stale and remove it before starting the API. [API socket ownership and recovery](API.md#ownership-shutdown-and-failures)
+- Check the existing INI with the Build 57 hub and `--check-config` on the test copy. Supply the same `DC24H_CONNECTION_LOG` value used at startup. Rename files that have invalid UTF-8 paths, and update any references to them, before starting Build 57. [Configuration](CONFIGURATION.md)
+- Build 57 can recover its own sockets after an unclean stop. If an earlier process left an orphaned socket, verify it is stale and remove it before starting the API. [API socket ownership and recovery](API.md#ownership-shutdown-and-failures)
 - Verify the database password, API token and ADC key paths use trusted directories without symlinks. Check the database copy with `--database-status`. The `timeout` setting limits the whole migration run. [Database](DATABASE.md) · [History recovery](DATABASE_MIGRATIONS.md#recovering-migration-history)
 - The hub reserves a `.1` path for each managed log. Check existing backups for mode `0600`, correct ownership and a single link, and move any unrelated files out of the reserved paths before the upgrade. The service sends stderr to journald. [Log retention](LOGGING.md#file-retention)
 - Select the same database or a copy into an empty database in the browser wizard to preserve accounts, roles, passwords, email, legacy mappings, ADC credentials and key, SMTP settings, history and bans. Accounts without ADC credentials require ADC password enrollment. The fresh-database option creates one new shared Owner.
