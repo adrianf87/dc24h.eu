@@ -56,7 +56,7 @@ gh run download "$run_id" --repo adrianf87/dc24h.eu --name "dc24h-webadmin-$sha"
 for predicate in https://slsa.dev/provenance/v1 https://cyclonedx.org/bom; do
   gh attestation verify dc24h-webadmin.tar.gz --repo adrianf87/dc24h.eu \
     --signer-workflow adrianf87/dc24h.eu/.github/workflows/webadmin-provenance.yml \
-    --source-ref refs/heads/main --source-digest "$sha" --deny-self-hosted \
+    --source-ref refs/heads/main --source-digest "$sha" --deny-self-hosted-runners \
     --predicate-type "$predicate" || exit 1
 done
 tar -xzf dc24h-webadmin.tar.gz -C webadmin -- dist
