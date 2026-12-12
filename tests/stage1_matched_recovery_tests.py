@@ -19,6 +19,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,7 +57,8 @@ class IsolatedDatabase:
                 f"--socket={self.socket}", "--user=root", *more]
 
     def initialize(self):
-        command(["mariadb-install-db", "--no-defaults", f"--datadir={self.datadir}",
+        # A fresh datadir with only Unix-socket clients needs no hostname lookup.
+        command(["mariadb-install-db", "--no-defaults", "--force", f"--datadir={self.datadir}",
                  f"--tmpdir={self.tmp}", "--auth-root-authentication-method=normal",
                  "--skip-test-db", f"--user={self.user}"], timeout=60)
 
@@ -70,15 +72,17 @@ class IsolatedDatabase:
             "--innodb-log-file-size=8M",
         ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         deadline = time.monotonic() + 25
-        while time.monotonic() < deadline:
+        while (remaining := deadline - time.monotonic()) > 0:
             if self.proc.poll() is not None:
                 raise AssertionError("Isolated MariaDB exited during startup")
             if self.socket.exists():
-                ping = subprocess.run([
-                    "mariadb-admin", "--no-defaults", "--protocol=socket",
-                    f"--socket={self.socket}", "--user=root", "ping",
-                ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4)
-                if ping.returncode == 0:
+                try:
+                    probe = subprocess.run(self.client("--batch", "--skip-column-names", "--execute=SELECT 1"),
+                                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                           timeout=min(4, remaining))
+                except subprocess.TimeoutExpired:
+                    continue
+                if probe.returncode == 0 and probe.stdout.strip() == b"1":
                     return
             time.sleep(0.1)
         raise AssertionError("Isolated MariaDB did not become ready")
@@ -253,6 +257,17 @@ def verify_recovered(db, path, binary, expected_version=13):
 
 
 class MatchedRecoveryTests(unittest.TestCase):
+    def test_database_start_retries_a_timed_out_query(self):
+        with tempfile.TemporaryDirectory(prefix="dc24h-db-readiness-") as directory:
+            db = IsolatedDatabase(Path(directory) / "database")
+            db.socket.touch()
+            results = [subprocess.TimeoutExpired("mariadb", 4),
+                       subprocess.CompletedProcess("mariadb", 0, stdout=b"1\n")]
+            with patch.object(subprocess, "Popen") as launch, patch.object(subprocess, "run", side_effect=results) as probe:
+                launch.return_value.poll.return_value = None
+                db.start()
+            self.assertEqual(probe.call_count, 2)
+
     def test_disposable_restore_outage_and_fresh_rollback(self):
         if os.environ.get("GITHUB_ACTIONS") == "true":
             self.assertEqual(os.environ.get("RUNNER_ENVIRONMENT"), "github-hosted")

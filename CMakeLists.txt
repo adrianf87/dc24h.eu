@@ -1265,7 +1265,8 @@ if(BUILD_TESTING)
             add_test(NAME beta.05.stage1.matched.recovery COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage1_matched_recovery_tests.py"
                 "$<TARGET_FILE:dc24h>")
-            set_tests_properties(beta.05.stage1.matched.recovery PROPERTIES TIMEOUT 180
+            # Measure recovery without competing CTest workloads on the same runner.
+            set_tests_properties(beta.05.stage1.matched.recovery PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE
                 ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
             add_test(NAME beta.05.stage4.rollback COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_rollback_process_tests.py"
