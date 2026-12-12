@@ -1341,8 +1341,7 @@ if(BUILD_TESTING)
         target_link_libraries(process_test_support PRIVATE OpenSSL::Crypto Threads::Threads)
 
         if(OPENSSL_EXECUTABLE)
-            add_executable(adc_authentication_process_tests
-                tests/adc_authentication_process_tests.cpp tests/adc_authentication_process_fixture.cpp)
+            add_executable(adc_authentication_process_tests tests/adc_authentication_process_tests.cpp)
             set_target_properties(adc_authentication_process_tests PROPERTIES CXX_EXTENSIONS OFF)
             target_compile_options(adc_authentication_process_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
             target_link_libraries(adc_authentication_process_tests PRIVATE process_test_support
@@ -1354,7 +1353,6 @@ if(BUILD_TESTING)
             if(NCDC_EXECUTABLE)
                 find_package(SQLite3 QUIET)
                 if(SQLite3_FOUND)
-                    target_sources(adc_authentication_process_tests PRIVATE tests/adc_authentication_ncdc.cpp)
                     target_compile_definitions(adc_authentication_process_tests PRIVATE DC24H_TEST_NCDC)
                     target_link_libraries(adc_authentication_process_tests PRIVATE SQLite::SQLite3 util)
                     set(ADC_AUTH_TEST_NCDC "${NCDC_EXECUTABLE}")
