@@ -1,4 +1,5 @@
 #include "dc24h/users/user.hpp"
+#include "dc24h/adc/feature_code.hpp"
 #include "dc24h/text/public_text.hpp"
 
 #include <algorithm>
@@ -19,10 +20,6 @@ bool numeric_address(const std::string& value, int family) noexcept {
     if (value.size() >= INET6_ADDRSTRLEN || value.find('\0') != std::string::npos) { return false; }
     std::array<unsigned char,16> address{};
     return inet_pton(family,value.c_str(),address.data()) == 1;
-}
-bool feature(std::string_view name) noexcept {
-    return name.size()==4 && name[0]>='A' && name[0]<='Z' &&
-        std::all_of(name.begin()+1,name.end(),[](char ch) { return (ch>='A' && ch<='Z') || (ch>='0' && ch<='9'); });
 }
 }
 std::optional<Nickname> Nickname::create(std::string_view value) {
@@ -55,7 +52,8 @@ std::optional<Profile> Profile::create(ProfileData data) {
     }
     auto bytes=data.ipv4.size()+data.ipv6.size()+data.description.size()+data.email.size()+data.application.size()+data.version.size()+data.locale.size();
     for (std::size_t i=0;i<data.features.size();++i) {
-        if (!feature(data.features[i]) || std::find(data.features.begin(),data.features.begin()+static_cast<std::ptrdiff_t>(i),data.features[i])!=data.features.begin()+static_cast<std::ptrdiff_t>(i)) { return std::nullopt; }
+        if (!adc::valid_feature_code(data.features[i]) ||
+            std::find(data.features.begin(),data.features.begin()+static_cast<std::ptrdiff_t>(i),data.features[i])!=data.features.begin()+static_cast<std::ptrdiff_t>(i)) { return std::nullopt; }
         bytes+=data.features[i].size();
     }
     if (bytes>max_bytes) { return std::nullopt; }

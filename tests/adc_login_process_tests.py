@@ -16,7 +16,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'scripts'))
 from stage4_perf_probe import process_cpu_seconds, rss_kib
 
 HUB_WELCOME = b'IMSG Welcome\\s<user-login>\\sto\\s<hub-name>'
-HUB_SOFTWARE = b'IMSG Software:\\sdc24h.eu\\s0.9.20-rc.2+build.58'
+HUB_SOFTWARE = b'IMSG Software:\\sdc24h.eu\\s0.9.20-rc.2+build.59'
 
 
 def hub_welcome(nick, hub_name):
@@ -137,6 +137,31 @@ class LoginProcessTests(unittest.TestCase):
 
     def peer(self, hub, cert, encrypted=False):
         return Peer(self, connect_tls(self, hub, cert) if encrypted else hub.connect())
+
+    def test_fragmented_malformed_frames_preserve_login_and_chat(self):
+        for version in (None, ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3):
+            with self.subTest(transport=version):
+                hub, cert = self.hub()
+                receiver = self.peer(hub, cert)
+                receiver.login(b'RecoveryPeer', 61)
+                transport = hub.connect() if version is None else connect_tls(self, hub, cert, version)
+                sender = Peer(self, transport)
+                invalid = b'HSUP ADwrong\nHMSG hi invalidTail\n'
+                for index in range(0, len(invalid), 3):
+                    transport.sendall(invalid[index:index + 3])
+                sender.login(b'Recovered', 62, fragmented=True)
+                self.assertTrue(receiver.line().startswith(b'BINF ' + sender.sid + b' '))
+
+                sender.send(b'BXYZ ' + sender.sid + b' unknown')
+                self.assertTrue(sender.line().startswith(b'ISTA 125 '))
+                chat = b'DMSG ' + sender.sid + b' ' + receiver.sid + b' Recovered'
+                transport.sendall(b'BMSG ' + sender.sid + b' bad\\q\n' + chat + b'\n')
+                self.assertEqual(receiver.line(), chat)
+                reply = b'DMSG ' + receiver.sid + b' ' + sender.sid + b' Acknowledged'
+                receiver.send(reply)
+                self.assertEqual(sender.line(), reply)
+                hub.stop()
+                self.assertIn(b'unknown_commands=1 invalid_frames=3', hub.log)
 
     def slow_reader_hub(self):
         # Leave room for the input that exercises the output queue deadline.

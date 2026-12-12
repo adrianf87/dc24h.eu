@@ -10,7 +10,7 @@
 #include <vector>
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
-    if (size > 4096) { return 0; }
+    if (size > dc24h::adc::max_frame_bytes * 2) { return 0; }
     const std::string_view input(reinterpret_cast<const char*>(data), size);
     std::vector<dc24h::adc::ParseResult> expected, actual;
     dc24h::adc::StreamDecoder whole;

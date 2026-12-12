@@ -1,218 +1,80 @@
-# WebAdmin — alpha-0.4.12
+# WebAdmin — 0.9.20-rc.2+build.59
 
-**beta-0.1 Beta baseline:** [Release channel](BETA.md) reports `beta-0.1` and keeps the alpha-0.9.17 behavior. Schema v9 is unchanged.
-**alpha-0.9.17 Dependencies:** [Library control and security tests](DEPENDENCIES.md) checks the hub binaries, the WebAdmin lockfile and the registered security tests. Schema v9 is unchanged.
-**alpha-0.9.16 Stress testing:** [Overload and sustained operation](STRESS.md) repeats the existing frame, peer, login, chat and session limits for a fixed number of rounds. Refusals stay on. Occupancy returns to zero. Schema v9 is unchanged.
-**alpha-0.9.15 Memory safety:** [AddressSanitizer, UBSan and ThreadSanitizer](MEMORY_SAFETY.md) are separate build modes. The hub behavior stays the same. Schema v9 is unchanged.
-**alpha-0.9.14 Optimization:** [C++20 memory and routing](OPTIMIZATION.md) publishes each routed frame in one allocation and queues the welcome list from the encoding already measured. Protocol bytes stay the same. Schema v9 is unchanged.
-**alpha-0.9.13 Profiling:** [Alpha 0.8 bottleneck profile](PROFILING.md) ranks a fixed in-process set of permission, moderation and role decisions. This is not a sampling profiler or a capacity claim. Schema v9 is unchanged.
-**alpha-0.9.12 Benchmark:** [Alpha 0.8 performance measurements](BENCHMARK.md) times a fixed in-process set of permission and moderation decisions. This is not a capacity claim or a load test. Schema v9 is unchanged.
-**alpha-0.9.11 Monitoring:** [CPU, memory, sessions and latency](MONITORING.md) publishes one process sample and session gauges on the existing bearer-only status route. This is not a host monitor or a stored history. Schema v9 is unchanged.
-**alpha-0.9.10 Logging:** [Secure logs and event recording](LOGGING_SECURITY.md) keeps a log file private to its owner and records fixed security outcomes without peer data. This is not a production audit. Schema v9 is unchanged.
-**alpha-0.9.9 System security:** [Debian and Ubuntu service hardening](SYSTEM_SECURITY.md) ships one systemd example that runs the hub as a locked system user with no new privileges and a strict filesystem. The build does not install or start that service. Schema v9 is unchanged.
-**alpha-0.9.8 Database security:** [MariaDB backup and failure handling](DATABASE_SECURITY.md) writes one consistent owner-only snapshot when the operator asks, and restores it only into empty tables of the same schema. A lost acknowledgement is not replayed. Off-host copies stay with the operator. Schema v9 is unchanged.
-**alpha-0.9.7 API security:** [Permissions, sessions and CSRF](API_SECURITY.md) requires the session id and the CSRF secret on every maintenance call except the password proof. A grant alone no longer reads. Copying all three values from page memory still works until the slot ends. Schema v9 is unchanged.
-**alpha-0.9.6 Account security:** [Passwords, GPA/PAS and secret protection](ACCOUNT_SECURITY.md) refuses an ADC password identical to the account password and decrypts that password only after the account attempt budget and an account ban check. Online guessing, a captured PAS with require_tls off, and buckets cleared by restart remain. Schema v9 is unchanged.
-**alpha-0.9.5 TLS security:** [ADCS certificate and cipher policy](TLS_SECURITY.md) checks the hub leaf before listen and limits ADCS to TLS 1.2 and 1.3 AEAD. Trust, hostname, HTTP/2, OCSP and automatic renewal stay separate. Schema v9 is unchanged.
-**alpha-0.9.4 Traffic limits:** [Spam and excessive presence traffic](TRAFFIC_LIMITS.md) caps ready-session INF updates before fanout. Chat, search and transfer budgets stay. Schema v9 is unchanged. A bandwidth cap and a public gateway remain separate work.
-**alpha-0.9.3 Network security:** [TCP connection protection, timeouts and buffer limits](NETWORK_SECURITY.md) caps the listen backlog, each accepted socket's kernel send and receive buffers, and the TCP user timeout. The existing application timeouts and output queues stay. Schema v9 is unchanged. A bandwidth cap and a public gateway remain separate work.
-**alpha-0.9.2 ADC security:** [Parser validation, fuzzing and protocol control](ADC_SECURITY.md) checks every parsed client frame against the hub command profile before session state changes. A deterministic in-process fuzz campaign locks the parser, the stream decoder and that profile together. Schema v9 is unchanged. Coverage-guided fuzzing and a public gateway remain separate work.
-**alpha-0.9.1 Threat model:** [Hub and WebAdmin threat analysis](THREAT_MODEL.md) records assets, actors, trust boundaries and residual risk for the current hub and local WebAdmin. It does not add a control, a schema change, a public gateway or a production audit. Remote administrator access remains separate work.
-**alpha-0.8.15 Security sessions:** [Access control, CSRF, sessions and request limits](SECURITY_SESSIONS.md) binds each in-memory grant to a public session id and a separate CSRF secret. Maintenance writes require both on that same slot. Each session accepts 24 requests in 10 seconds. Reads stay grant-only. The values stay in process memory, not in SQL, cookies or web storage. A public authenticated gateway remains separate work.
-**alpha-0.8.14 Apache2 HTTPS proxy:** [HTTPS reverse proxy and API protection](APACHE2_PROXY.md) forwards an allowlisted WebAdmin API to the loopback adapter. Client bearer tokens, cookies and forwarded identity are removed. The C++ Unix socket and the service token stay out of Apache. Local access remains the default.
-**alpha-0.8.13 WebAdmin Management:** [Account, role and ban management](WEBADMIN_MANAGEMENT.md) shows which maintenance areas the current grant allows and links to the existing account, role and ban pages. The page does not perform those writes. Configuration writes, live hub administration and browser kick or mute stay outside this page.
-**alpha-0.8.12 WebAdmin Users:** [Online users and moderation actions](WEBADMIN_USERS.md) publishes the ready-session directory and a bilingual page of kick, mute and unmute decisions. The page does not dispatch those commands, create bans or reveal CID, IP, account or profile fields. Browser kick controls remain on an authenticated Direct Connect client.
-**alpha-0.8.11 WebAdmin Dashboard:** [Main panel and statistics](WEBADMIN_DASHBOARD.md) adds a fixed read-only summary of existing process counters to the authenticated status snapshot and a bilingual WebAdmin page. Account lists, ban records, audit rows, configuration writes and live hub administration stay outside this panel.
-**alpha-0.8.10 Admin API:** [Proven administrative access](ADMIN_API.md) requires an active account password before maintenance reads and writes. The process token remains the transport credential. Configuration writes and live hub administration remain pending.
-**alpha-0.8.9 Audit Logs:** [Successful maintenance history](AUDIT_LOGS.md) records completed account, ownership and ban maintenance in schema v9. An active account with audit.read lists that history. Live kick and mute, refusals, passwords and free-text reasons stay out. Configuration writes and hub administration remain pending.
+The language switch opens the corresponding guide from the Git revision used
+to build the UI. See the [WebAdmin development history](WEBADMIN_HISTORY.md)
+for previous milestones and their original scope.
 
-**alpha-0.8.8 Moderation Rules:** [Shared permission and target checks](MODERATION_RULES.md) decide kick, mute, unmute and account, CID and IP bans, including revocation. Schema v8 is unchanged.
+## Choose an interface
 
-**alpha-0.8.7 Mute:** [Live public/private chat moderation](MUTE.md) implements users.mute with authenticated hierarchy, session flags, +mute/+unmute and private aggregate monitoring. Schema v8 is unchanged. This supersedes earlier mute-pending statements.
+- Use the [local Vite adapter](API.md) on a trusted workstation as the same
+  effective UID as the hub. The development adapter defaults to read-only
+  monitoring. The API socket and token stay in private paths outside the
+  WebAdmin source and document root. Follow [API security](API_SECURITY.md)
+  for authenticated local maintenance.
+- Use the [Apache HTTPS preview](APACHE2_HTTPS.md) for a loopback demo that serves
+  static content. The [HTTPS proxy guide](APACHE2_PROXY.md) covers the separate
+  local API adapter.
+- Use the [remote read-only gateway](REMOTE_GATEWAY.md) for its dedicated
+  authenticated interface. The [Stage IV guide](STAGE_IV_DEDICATED_SERVICE.md)
+  covers the distinct public email-code interface with MariaDB-backed sessions.
+  Follow the [security acceptance gates](STAGE-V-SECURITY-E2E-ACCEPTANCE.md)
+  before production exposure.
 
-**alpha-0.8.6 Temporary Bans:** [Relative duration, automatic expiry and server-clock UI](TEMPORARY_BANS.md) extend Ban Core while preserving schema v8 and SQL migrations 1–8. Use the new duration/filter API contract described there.
+## Build and install the static preview
 
-**alpha-0.8.5 Ban Core:** [Persistent account/CID/IP admission blocks](BAN_CORE.md) add explicit schema v8, proven create/revoke, startup enforcement and expiry. Admin Core now has ten maintenance actions; users.ban/blocks.manage are implemented. This supersedes earlier schema-v7/ban-pending statements.
-
-**alpha-0.8.4 Kick:** [Live authenticated kick](KICK.md) adds the private +kick chat command, strict hierarchy, terminal notices, immediate routing cleanup and aggregate counters. Maintenance actions and schema v7 remain unchanged.
-
-**alpha-0.8.3 Admin Core:** [Central maintenance command dispatch](ADMIN_CORE.md) now serves the account API and owner CLI, with entry-point isolation, fixed outcomes, private discovery and process counters. Existing proof/transaction rules and schema v7 remain.
-
-**alpha-0.8.2 Operators:** [Staff directory and local ownership provisioning/transfer](OPERATORS.md) supersede earlier ownership-bootstrap/transfer limitations. Schema v7 and ordinary Owner protections remain.
-
-**alpha-0.8.1 Permissions:** [the seven-role permission model](PERMISSIONS.md) adds exact capability keys, explicit rank checks, constrained VIP delegation, Guest-aware kicks and transactional maintenance role assignment. Explicit migration v7 broadens stored account roles without changing earlier SQL. Mute, bans, audit browsing and configuration writes remain policy definitions with engines pending. Global limits still apply to Owner.
-
-**alpha-0.7.15 Configuration:** [database and login startup policy](DATABASE_AUTH_CONFIGURATION.md) adds shared effective timeout resolution, strict disabled-mode authentication bounds, a redacted --show-configuration preview and a bilingual read-only Configuration page. Secrets/private paths stay outside public snapshots; changes require validation and restart. CI verifies four logical CPUs per runner and derives parallelism from nproc, without a fixed test-worker cap or waiting for remote completion.
-
-**alpha-0.7.14 WebAdmin Accounts:** [local account maintenance](WEBADMIN_ACCOUNTS.md) adds paginated checked metadata, disabled registration, activation, disable/reset and password changes through a separate non-serving executable. Stop serving hubs before writes; fresh administrator proof and revision checks protect changes. Schema v6 and startup authentication snapshots remain. CI uses four workers per command and is not awaited.
-
-**Current increment — alpha-0.6.13:** [Transfer Configuration](TRANSFER_CONFIGURATION.md) adds an exact bounded `allowed_protocols` startup policy, shared Core CTM/RCM enforcement and read-only effective limits/protocols in the authenticated API and bilingual Connections page. Defaults preserve existing forwarding; changes require restart.
-
-**Increment delivered in alpha-0.6.12:** [WebAdmin Transfer Monitoring](WEBADMIN_TRANSFERS.md) adds observed CTM/RCM, refusal and queue-copy rates, a bounded chart and accessible interval table on Connections. Browser-local observations reset after failures, detected restarts or long gaps; shared polling, pause/manual refresh, local clear and EN/PL support preserve cumulative statistics and credential isolation.
-
-**Increment delivered in alpha-0.6.11:** [Transfer Statistics](TRANSFER_STATISTICS.md) adds fixed aggregate CTM/RCM outcome, queue/error and peer-report counters, the authenticated API extension and bilingual Connections monitoring.
-
-**Current increment — alpha-0.6.5:** [Protocol Negotiation](PROTOCOL_NEGOTIATION.md) gives Transfer Core owning protocol values and explicit ADC/1.0 plaintext / ADCS/1.0 TLS intent. Pure preference/capability selection never downgrades required TLS. Live CTM/RCM preserve the selected name and extension compatibility; peer failure replies retain opaque tokens. Real ncdc tests cover certificate-checked TLS peer handshakes over both hub transports, alongside the terminal-backpressure regression.
-
-**Increment delivered in alpha-0.6.4:** [Connection Routing](CONNECTION_ROUTING.md) consolidates D/E CTM and RCM admission and delivery into one SID router, one immutable packet type and one bounded queue path. Recipients are fixed ready-session lifetimes: D targets only, E targets then independently echoes to the source. Tokens never select recipients; existing roles, wire validation, errors and privacy remain. Mixed-pair tests use the same token without crossing audiences.
-
-**Increment delivered in alpha-0.6.3:** [ADC RCM](ADC_RCM.md) adds owning D/E reverse-request validation and live target/echo routing through Transfer Core, with per-family passive-source/active-target checks, stable lifetime/address admission and shared bounded queues. CTM/RCM share wire-field validation. Real ncdc covers RCM→CTM and peer handshakes in both roles; no pending-token registry or file-data handling is claimed.
-
-**Increment delivered in alpha-0.6.2:** [ADC CTM](ADC_CTM.md) adds owning D/E CTM validation and live target/echo routing over Transfer Core, with checked source TCP activity, lifetime/endpoint rechecks, shared bounded queues and real ncdc client-handshake interoperability. Protocol/port/token/extensions retain their checked spelling and privacy. RCM and file-data handling remain later stages.
-
-**Increment delivered in alpha-0.6.1:** [Transfer Core](TRANSFER_CORE.md) adds an independent C++20 connection-coordination engine: bounded owning intents, active/passive IPv4/IPv6 roles and immutable session-bound one-attempt plans with cancellation and dispatch rechecks. Shared Users address classification preserves Search behavior. Live CTM/RCM routing and file data transfer remain future work.
-
-**Increment delivered in alpha-0.5.13:** [WebAdmin Search Monitoring](WEBADMIN_SEARCH.md) adds browser-local query/result/refusal/queue rates, a bounded traffic chart and accessible recent-interval table. First samples, gaps, detected resets and failures start fresh baselines; pause/manual refresh and local clear preserve cumulative counters. Existing API/settings and credential isolation remain.
-
-**Increment delivered in alpha-0.5.12:** [Search Configuration and Statistics](SEARCH_CONFIGURATION.md) exposes 19 cumulative hub SCH/RES counters, a lazy stored-token-window gauge and all 16 effective startup search settings through the authenticated read-only API and bilingual WebAdmin Search page. Queue acceptance is distinct from delivery; direct client UDP is excluded. No payload/history or configuration write endpoint is added.
-
-**Current increment — alpha-0.5.6:** [Search Routing](SEARCH_ROUTING.md) forwards checked SCH over real ADC/ADCS: B/F broadcasts and lifetime-bound D/E delivery share one immutable packet with independent bounded queues. Supplied TO is registered in Search Core; absent TO remains valid. Source/state/feature checks, one-attempt dispatch and token cleanup are enforced. RES/result routing remains a later increment.
-
-**Increment delivered in alpha-0.5.5:** [Search Tokens](SEARCH_TOKENS.md) adds bounded session-lifetime/TO registration, local search generations, deadlines, cancellation and explicit active-search APIs in Core. Stateless preparation stays available; refused live SCH requests do not reserve tokens. Result correlation/routing and search administration remain later increments.
-
-**Increment delivered in alpha-0.5.4:** [TTH Search](TTH_SEARCH.md) carries the full 192-bit file root from SCH into immutable Core queries/plans, descriptors and compiled filters. Hash-only and combined queries use exact equality and retain all additional criteria. Real ncdc ADC/ADCS TTH searches are tested; live request/result routing remains a later increment.
-
-**Increment delivered in alpha-0.5.3:** [Search Filters](SEARCH_FILTERS.md) adds compiled Unicode case-insensitive name/path predicates, extension alternatives, inclusive/exact byte limits and file/directory types over checked descriptors. Filter-only queries and opaque NFC tokens now project to Search Core. Matching is allocation-free; routing/results, indexes and search administration remain later increments.
-
-**Increment delivered in alpha-0.5.2:** [ADC SCH](ADC_SCH.md) adds owning typed SCH parsing and live ADC/ADCS reception after state/source checks. Known fields, selectors, limits and canonical TR are checked; valid requests receive an explicit routing-not-implemented response, malformed semantic requests are recoverably refused, and criterion-free requests are ignored. Routing/results remain later increments.
-
-**Increment delivered in alpha-0.5.1:** [Search Core](SEARCH_CORE.md) adds an independent C++20 library for bounded immutable textual queries, ready-session/feature selection and lifetime/domain-bound dispatch. Live SCH/RES parsing, serialization and transport attachment remain future increments; the running server still returns an explicit unsupported response.
-
-**Increment delivered in alpha-0.4.12:** [WebAdmin chat statistics](WEBADMIN_CHAT.md) adds a dedicated read-only Chat page showing all nine aggregate counters, separate message/recipient-queue sections, US/PL descriptions, refresh/error/restart behavior and safe export.
-
-**Increment delivered in alpha-0.4.11:** [Chat Logging](CHAT_LOGGING.md) adds payload-free, opt-in rate-limited outcome logs and saturating aggregate counters for client B/D/E MSG, published through the authenticated API and US/PL WebAdmin. Queue acceptance is distinct from transport delivery.
-
-**Increment delivered in alpha-0.4.10:** [Chat Configuration](CHAT_CONFIGURATION.md) groups startup chat settings and adds decoded-text limits, independent public/private/action switches and optional/custom welcome. Defaults preserve previous behavior; recoverable policy refusals retain protocol validation and Anti-Flood.
-
-**Increment delivered in alpha-0.4.9:** [Anti-Flood](ANTI_FLOOD.md) adds enabled per-connection B/D/E message and decoded-byte buckets, configurable in `[chat]`. Excess messages are dropped before fanout with bounded recoverable notices; existing validation and general resource limits remain.
-
-**Increment delivered in alpha-0.4.8:** [Chat Validation](CHAT_VALIDATION.md) centralizes client text, SID and sender readiness/ownership checks in both adapters. Recipient lifetime selection and dispatch revalidation remain authoritative; system IMSG stays separate.
-
-**Increment delivered in alpha-0.4.7:** [Hub Messages](HUB_MESSAGES.md) adds trusted, lifetime-bound system IMSG delivery and a fixed welcome after own BINF. Client text cannot originate system messages; existing queue bounds and final-LF readiness remain.
-
-**Increment delivered in alpha-0.4.6:** [Message Flags](MESSAGE_FLAGS.md) centralizes PM/ME decoding and canonical output for the codec and both chat adapters. Absent ME, ME0 and ME1 remain distinct; PM never grants delivery authority.
-
-**Increment delivered in alpha-0.4.5:** [Message Routing](MESSAGE_ROUTING.md) centralizes MSG scope selection and bounded queue delivery. Plans are bound to their originating Chat Core domain and live session IDs; private intent never falls back to public delivery.
-
-**Increment delivered in alpha-0.4.4:** [Private Chat](PRIVATE_CHAT.md) adds DMSG target-only and EMSG target-plus-sender delivery, deduplicated self-messages, lifetime-bound targets and PM origin checks. Public chat remains isolated; groups/history/moderation remain separate stages.
-
-**Increment delivered in alpha-0.4.3:** [Public Chat](PUBLIC_CHAT.md) adds a dedicated BMSG policy/dispatch adapter and one immutable shared public frame per publication. Recipient offsets and logical queue charges remain independent; source/state/private-message gates and FIFO are preserved.
-
-**Increment delivered in alpha-0.4.2:** [Chat Core](CHAT_CORE.md) adds a separate protocol-independent message engine and live public BMSG delivery, including sender echo and /me. Private/group/feature/hub chat, moderation and history remain separate increments.
-
-**Increment delivered in alpha-0.4.1:** [ADC MSG](ADC_MSG.md) adds a dedicated MSG codec with typed PM/ME views, checked builders, bounded serialization and live state-machine validation. Chat delivery and conversation policy remain later increments.
-
-**Increment delivered in alpha-0.3.13:** [Statistics](STATISTICS.md) adds constant-time lifecycle counts, online/peak users and completed-login totals, atomic transport statistics, authenticated API fields and bilingual WebAdmin metrics. Historical increments below retain their delivery scope.
-
-Implemented: a React 19 / TypeScript / Vite project in `webadmin/`, with a responsive read-only panel, EN/US and Polish catalogs, five hash-based views (overview, connections, chat, security, database), manual/5-second refresh, bounded in-session observations and JSON snapshot export. Configuration and event-log controls are explicitly disabled as future work. No account/login/role UI, mutations, persistent metrics or fabricated dashboard values are included.
-
-The default panel shows disconnected/loading/error states and dashes for unavailable counters. Only a validated API response creates live values; failed refreshes clear the displayed snapshot and chart. The last-received timestamp identifies the most recent successful sample. A database flag reports startup configuration, not live SQL health. Network counters are independent snapshots; observations are limited to the last 30 successful samples in browser memory and reset after detected server uptime decrease. ADC guest login is implemented; account authentication and browser administrative sessions remain separate future work.
-
-## Requirements and build
-
-Use Node.js `^20.19.0 || >=22.12.0` and npm with package-lock v3 support. The checked-in lock pins dependencies; `npm ci` is the reproducible install. Default C++ builds do not require Node, npm or browser packages. Files are UTF-8; language catalogs are under `webadmin/src/languages/us` and `pl`. English is the default; the language preference alone is saved in localStorage (with a safe fallback if storage is blocked).
-
-```sh
-cd webadmin
-npm ci
-npm run build
-npm run dev
-```
-
-Vite binds to `127.0.0.1:5173` with CORS disabled and restricted file serving. With the adapter unconfigured, WebAdmin labels unavailable values. `npm run preview` serves the built-in static preview on `127.0.0.1:4173`. Both commands are intended for local development.
-
-## Optional local development adapter
-
-Start the C++ hub with its private API enabled according to [API.md](API.md), then start Vite as the **same effective UID**. Use absolute paths without symlinks. Keep the socket and its runtime directory private and owned by this UID. Ancestor directories must be owned by root or the same UID and protected from writes by other users. A root-owned sticky directory such as `/tmp` can contain the private runtime directory. Directory ACLs must preserve these restrictions. Use a private, single-link file with a 64-digit hexadecimal token outside the WebAdmin root.
-
-```sh
-cd webadmin
-DC24H_API_SOCKET=/absolute/private/runtime/admin.sock \
-DC24H_API_TOKEN_FILE=/absolute/private/runtime/admin.token \
-  npm run dev
-```
-
-The adapter reads the token at startup and validates its owner, mode, link count and format. Keep the server-only paths in `DC24H_API_SOCKET` and `DC24H_API_TOKEN_FILE`. Keep credentials out of `VITE_*` variables, browser requests and storage. The adapter verifies the socket and its private directory before each connection. Restart Vite after restarting the hub, replacing its runtime directory or rotating the token. These checks rely on the trusted UID and runtime directory throughout the connection.
-
-Local monitoring forwards only GET `/admin-api/v1/status`, `/admin-api/v1/health` and `/admin-api/v1/users` to C++. It enforces loopback, Host and same-origin restrictions, supplies its own Bearer header, and bounds the upstream to eight concurrent requests, two seconds and 16 KiB per response. The browser allows four seconds and 16 KiB for status. Both layers check the JSON media type and project the v1 status through known fields. The product version can use the supported alpha, beta, RC build or stable numeric format. Counters must fit a safe nonnegative JavaScript integer.
-
-Use the adapter on a trusted single-user workstation. Other local UIDs can reach the TCP listener and read the allowlisted monitoring endpoints. Keep the port private and avoid forwarding it through tunnels or network proxies. For existing authenticated local maintenance flows, start Vite explicitly with `DC24H_DEV_ADMIN=1` on the same trusted workstation. Follow the separate gateway's application authorization model for other deployments.
-
-## Layout and behavior
-
-The mobile navigation traps focus while open and restores it on dismissal. Selecting a page focuses its heading. The connection chart uses elapsed time, shows sampling gaps and gives a text summary of the last, minimum and maximum values. Language selection changes labels, times, duration units and observation counts.
-
-Automatic polling runs every five seconds. Pausing keeps the last observation and shows when it was received. After 15 seconds the panel marks it stale, including when a suspended tab becomes visible again. An export includes the allowlisted fields and the original `observed_at`. An export taken while paused or stale includes `"historical": true`. A failed read clears the displayed snapshot and disables export. Versioned documentation links follow the selected language.
-
-## Apache2 and optional installation
-
-`npm run build` emits static assets in `webadmin/dist`, using relative asset paths and hash navigation. No Node server, token or development plugin is bundled into production assets. To include the prebuilt assets in a CMake installation:
+Use Node.js 24 to match CI. Run the following in a clean checkout.
 
 ```sh
 npm --prefix webadmin ci
 npm --prefix webadmin run build
 cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release -DDC24H_INSTALL_WEBADMIN=ON
-cmake --build build-release --parallel 2
-sudo cmake --install build-release --prefix /usr/local
+cmake --install build-release --component WebAdmin --prefix "$preview_prefix"
 ```
 
-The build writes `webadmin/dist/.dc24h-build.json` with the WebAdmin version, Git commit and SHA-256 for each asset. The optional CMake install checks the manifest and files at configure time and again at install time. Build from the same clean Git checkout used for installation. Python 3 and Git are required for this option. Use `--component WebAdmin` to install just the verified UI and its sample Apache configuration. Installation stages a complete tree and switches the document root atomically. If a previous tree exists, the installer preserves it in a private sibling directory and prints its location.
+Set `preview_prefix` to the desired installation path before running the
+commands. Configure the [Apache example](../../config/apache2-webadmin.conf.example)
+or its [HTTPS counterpart](APACHE2_HTTPS.md) with the resulting
+`share/dc24h/webadmin` path. Run `apache2ctl configtest` before applying the
+configuration. Use the [offline upgrade guide](SERVER_UPGRADE.md) to update
+an existing matched hub, WebAdmin and database installation.
 
-The [Apache2 example](../../config/apache2-webadmin.conf.example) serves `preview.html` at `127.0.0.1:8080` with local-only access, directory indexing disabled, security headers and a 403 for `/admin-api/`. Use the example at the root of a dedicated virtual host. Enable mod_headers and the standard directory and authorization modules. For a different prefix, point both `DocumentRoot` and `Directory` at the installed `share/dc24h/webadmin` directory. Run `apache2ctl configtest` before enabling the sample.
+The optional CMake component checks the Git revision, versions and SHA-256 file
+inventory during configuration and installation. It synchronizes the staged
+files and directories before the atomic directory exchange, then synchronizes
+both parent directories. The current preview also serves verified JavaScript
+and CSS from up to two previous verified generations. Installations with
+conflicting bytes under the same asset name fail before publication. The
+installer keeps two verified private rollback trees and the newest
+legacy or locally modified tree. Those backups sit outside the document root.
 
-## Verification
+## Verify the published archive
+
+Get the archive from a successful [WebAdmin provenance workflow](https://github.com/adrianf87/dc24h.eu/actions/workflows/webadmin-provenance.yml)
+run for the exact `main` revision you are installing. In a clean checkout at
+that revision with an empty `webadmin/dist`, set `run_id` to the Actions run
+ID and run the following.
 
 ```sh
-cd webadmin
-npm run build
-npm test
-npx playwright install --with-deps chromium
-npm run build:stage4:ui
-npm run test:e2e
-npm run test:static-preview
-npm run test:integration -- ../build/dc24h
+sha=$(git rev-parse HEAD)
+gh run download "$run_id" --repo adrianf87/dc24h.eu --name "dc24h-webadmin-$sha"
+for predicate in https://slsa.dev/provenance/v1 https://cyclonedx.org/bom; do
+  gh attestation verify dc24h-webadmin.tar.gz --repo adrianf87/dc24h.eu \
+    --signer-workflow adrianf87/dc24h.eu/.github/workflows/webadmin-provenance.yml \
+    --source-ref refs/heads/main --source-digest "$sha" --deny-self-hosted \
+    --predicate-type "$predicate" || exit 1
+done
+tar -xzf dc24h-webadmin.tar.gz -C webadmin -- dist
 ```
 
-The browser suites use isolated loopback ports and fixture credentials. Live integration waits for both the C++ and Vite health endpoints, drives ADC traffic and checks token isolation. The static preview test installs a verified production build in a temporary prefix and exercises Apache HTTP, Apache HTTPS and Vite previews in Chromium. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium` to use an installed Chromium.
+The archive holds the lockfile-based CycloneDX WebAdmin dependency inventory
+and the static build. Sigstore attestations bind both to the archive digest and
+the signing workflow. After verification and extraction, start with the CMake
+configuration step above. [GitHub attestation verification](https://cli.github.com/manual/gh_attestation_verify)
 
-References: [Vite setup](https://vite.dev/guide/), [Vite server restrictions](https://vite.dev/config/server-options), [React with TypeScript](https://react.dev/learn/typescript).
+## Test
 
-## HTTPS example — alpha-0.1.11
-
-The HTTPS template and the HTTP example both serve `preview.html`. HTTPS requires loopback for the whole virtual host and serves only the preview and its build assets. The `WebAdmin` installation component includes both examples. See [Apache2 HTTPS](APACHE2_HTTPS.md) for certificate paths, configuration and tests.
-
-## API security — alpha-0.9.7
-
-Proved access still stores the grant, the session id and the CSRF secret in page memory. Every maintenance call sends all three. A read with only the grant is refused before the Unix socket. No new page is added. See [API security](API_SECURITY.md).
-
-## Account security — alpha-0.9.6
-
-WebAdmin is unchanged. Password enrollment and GPA/PAS secret handling stay inside the hub and the trusted C++ provisioning API. No new page, grant or status field is added. See [Account security](ACCOUNT_SECURITY.md).
-
-## TLS security — alpha-0.9.5
-
-WebAdmin is unchanged. The certificate and cipher policy runs inside the hub process. No new page, grant or status field is added. See [TLS security](TLS_SECURITY.md).
-
-## Traffic limits — alpha-0.9.4
-
-WebAdmin is unchanged. The presence budget runs inside the hub process. No new page, grant or status field is added. See [Traffic limits](TRAFFIC_LIMITS.md).
-
-## Network security — alpha-0.9.3
-
-WebAdmin is unchanged. TCP backlog, kernel buffer caps and the TCP user timeout run inside the hub process. No new page, grant or status field is added. See [Network security](NETWORK_SECURITY.md).
-
-## ADC security — alpha-0.9.2
-
-WebAdmin is unchanged. Parser validation and protocol control run inside the hub process. No new page, grant or status field is added. See [ADC security](ADC_SECURITY.md).
-
-## Threat model — alpha-0.9.1
-
-[Threat model](THREAT_MODEL.md) records what the browser, the loopback adapter and the local Apache examples are trusted to do. Page memory still holds a maintenance grant only after a proof. No new page or control is added.
-
-## Security sessions — alpha-0.8.15
-
-Proved access stores the grant, the session id and the CSRF secret in page memory. Every maintenance call sends all three. Forget clears all three. None of them is written to web storage. See [API security](API_SECURITY.md).
-
-## HTTPS reverse proxy — alpha-0.8.14
-
-A second installed example proxies an allowlisted `/admin-api/v1` surface to the loopback adapter and strips client bearer tokens, cookies and forwarded identity. The service token stays in the adapter. The C++ Unix socket is not an Apache upstream. Access remains local. See [APACHE2_PROXY.md](APACHE2_PROXY.md).
+`npm --prefix webadmin test` exercises the TypeScript suites. Use
+`npm --prefix webadmin run test:static-preview` after building in a clean
+checkout and installing Chromium through Playwright. The latter runs
+temporary HTTP and HTTPS Apache previews and checks browser requests spanning
+an upgrade. See [integration prerequisites](TESTING.md).

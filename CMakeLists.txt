@@ -38,8 +38,8 @@ else()
 endif()
 
 # The VERSION tuple above is the package number; operators see the RC build identity.
-set(DC24H_VERSION "0.9.20-rc.2+build.58")
-set(DC24H_RELEASE_NAME "RC.2 Build 58")
+set(DC24H_VERSION "0.9.20-rc.2+build.59")
+set(DC24H_RELEASE_NAME "RC.2 Build 59")
 configure_file(cmake/version.hpp.in generated/dc24h/version.hpp @ONLY)
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
@@ -155,6 +155,18 @@ if(DC24H_ENABLE_LIBFUZZER)
     target_link_libraries(adc_fragment_fuzzer PRIVATE dc24h_adc)
     target_link_options(adc_fragment_fuzzer PRIVATE -fsanitize=fuzzer,address)
     set_target_properties(adc_fragment_fuzzer PROPERTIES CXX_EXTENSIONS OFF)
+    foreach(profile adc adc_fragments)
+        set(corpus "${CMAKE_CURRENT_BINARY_DIR}/${profile}-corpus")
+        file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz_corpus/${profile}/" DESTINATION "${corpus}")
+        foreach(bytes 16383 16384 16385)
+            math(EXPR payload "${bytes} - 5")
+            string(REPEAT "x" ${payload} message)
+            if(profile STREQUAL "adc_fragments")
+                string(APPEND message "\nHSUP ADBASE ADTIGR\n")
+            endif()
+            file(GENERATE OUTPUT "${corpus}/frame-${bytes}" CONTENT "HMSG ${message}")
+        endforeach()
+    endforeach()
 endif()
 set_source_files_properties(src/adc/protocol_control.cpp src/adc/presence_flood.cpp PROPERTIES
     COMPILE_OPTIONS "-Wall;-Wextra;-Wpedantic;-Wconversion;-Wshadow")
@@ -460,6 +472,9 @@ if(BUILD_TESTING)
     add_test(NAME project.metadata COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/project_checks.py")
     set_tests_properties(project.metadata PROPERTIES TIMEOUT 15)
+    add_test(NAME webadmin.install COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/webadmin_install_tests.py")
+    set_tests_properties(webadmin.install PROPERTIES TIMEOUT 30)
     add_test(NAME project.metadata.language_policy COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/project_language_policy_tests.py")
     set_tests_properties(project.metadata.language_policy PROPERTIES TIMEOUT 15)
@@ -851,10 +866,12 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/adc_msg_process_tests.py" "$<TARGET_FILE:dc24h>")
     set_tests_properties(adc.msg adc.msg.process PROPERTIES TIMEOUT 30)
     add_executable(adc_syntax_tests tests/adc_syntax_tests.cpp)
-    target_link_libraries(adc_syntax_tests PRIVATE dc24h_adc)
+    target_link_libraries(adc_syntax_tests PRIVATE dc24h_adc dc24h_text UTF8Proc::UTF8Proc)
     target_compile_options(adc_syntax_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(adc_syntax_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME adc.syntax COMMAND adc_syntax_tests)
+    add_executable(adc_serializer_benchmark EXCLUDE_FROM_ALL tests/adc_serializer_benchmark.cpp)
+    target_link_libraries(adc_serializer_benchmark PRIVATE dc24h_adc)
     add_executable(adc_state_tests tests/adc_state_tests.cpp)
     target_link_libraries(adc_state_tests PRIVATE dc24h_adc)
     target_compile_options(adc_state_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
@@ -1265,13 +1282,12 @@ if(BUILD_TESTING)
             add_test(NAME beta.05.stage1.matched.recovery COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage1_matched_recovery_tests.py"
                 "$<TARGET_FILE:dc24h>")
-            # Measure recovery without competing CTest workloads on the same runner.
-            set_tests_properties(beta.05.stage1.matched.recovery PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE
-                ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
             add_test(NAME beta.05.stage4.rollback COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_rollback_process_tests.py"
                 "$<TARGET_FILE:dc24h>")
-            set_tests_properties(beta.05.stage4.rollback PROPERTIES TIMEOUT 180
+            # Measure both MariaDB recovery rehearsals without competing CTest workloads.
+            set_tests_properties(beta.05.stage1.matched.recovery beta.05.stage4.rollback
+                PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE
                 ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
         endif()
         add_test(NAME bans.process COMMAND "${Python3_EXECUTABLE}"

@@ -1,4 +1,5 @@
 #include "dc24h/adc/sup.hpp"
+#include "dc24h/adc/feature_code.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -8,12 +9,6 @@
 
 namespace dc24h::adc {
 namespace {
-bool feature_name(std::string_view name) noexcept {
-    return name.size() == 4 && name[0] >= 'A' && name[0] <= 'Z' &&
-        std::all_of(name.begin() + 1, name.end(), [](char c) {
-            return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
-        });
-}
 bool contains(const std::vector<std::string>& features, std::string_view name) noexcept {
     const auto found = std::lower_bound(features.begin(), features.end(), name);
     return found != features.end() && *found == name;
@@ -25,7 +20,7 @@ std::optional<SupportError> apply(std::vector<std::string>& candidate, const Mes
         message.parameters.size() > max_parameters) { return SupportError::invalid_message; }
     for (const auto& token : message.parameters) {
         if (token.size() != 6 || (token.compare(0, 2, "AD") != 0 && token.compare(0, 2, "RM") != 0) ||
-            !feature_name(std::string_view(token).substr(2))) { return SupportError::invalid_message; }
+            !valid_feature_code(std::string_view(token).substr(2))) { return SupportError::invalid_message; }
         const auto feature = std::string_view(token).substr(2);
         auto position = std::lower_bound(candidate.begin(), candidate.end(), feature);
         const bool present = position != candidate.end() && *position == feature;
@@ -48,7 +43,7 @@ std::string_view support_status_code(SupportError error) noexcept {
 
 SupportNegotiation::SupportNegotiation(SupportPolicy policy) : local_(std::move(policy.features)) {
     if (local_.empty() || local_.size() > max_support_features ||
-        !std::all_of(local_.begin(), local_.end(), feature_name)) {
+        !std::all_of(local_.begin(), local_.end(), valid_feature_code)) {
         throw std::invalid_argument("Invalid local SUP feature policy");
     }
     std::sort(local_.begin(), local_.end());

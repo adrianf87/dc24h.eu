@@ -1,0 +1,87 @@
+name: WebAdmin build provenance
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'adrianf87/dc24h.eu' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: webadmin/package-lock.json
+      - name: Build a verified WebAdmin archive and CycloneDX dependency SBOM
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 tests/project_checks.py
+          npm --prefix webadmin ci --no-audit --no-fund
+          npm --prefix webadmin run build
+          version=$(sed -nE 's/^set\(DC24H_VERSION "([^"]+)"\)$/\1/p' CMakeLists.txt)
+          python3 cmake/install-webadmin.py "$GITHUB_WORKSPACE" "$version"
+          npm --prefix webadmin sbom --package-lock-only --sbom-format cyclonedx \
+            > "$RUNNER_TEMP/webadmin.cdx.json"
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+            -C webadmin -cf - dist -C "$RUNNER_TEMP" webadmin.cdx.json \
+            | gzip -n > "$RUNNER_TEMP/dc24h-webadmin.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: webadmin-build-input
+          path: |
+            ${{ runner.temp }}/dc24h-webadmin.tar.gz
+            ${{ runner.temp }}/webadmin.cdx.json
+          if-no-files-found: error
+          retention-days: 1
+
+  attest:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: webadmin-build-input
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        id: provenance
+        with:
+          subject-path: dc24h-webadmin.tar.gz
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        id: sbom
+        with:
+          subject-path: dc24h-webadmin.tar.gz
+          sbom-path: webadmin.cdx.json
+      - name: Verify the signed source revision and SBOM before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROVENANCE_BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+          SBOM_BUNDLE: ${{ steps.sbom.outputs.bundle-path }}
+        run: |
+          flags=(--repo "$GITHUB_REPOSITORY" --source-ref refs/heads/main
+                 --source-digest "$GITHUB_SHA" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/webadmin-provenance.yml"
+                 --deny-self-hosted)
+          gh attestation verify dc24h-webadmin.tar.gz "${flags[@]}" --bundle "$PROVENANCE_BUNDLE"
+          gh attestation verify dc24h-webadmin.tar.gz "${flags[@]}" --bundle "$SBOM_BUNDLE" \
+            --predicate-type https://cyclonedx.org/bom --format json > verified-sbom.json
+          diff -u <(jq -S '.[] | .verificationResult.statement.predicate' verified-sbom.json) \
+            <(jq -S . webadmin.cdx.json)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dc24h-webadmin-${{ github.sha }}
+          path: dc24h-webadmin.tar.gz
+          if-no-files-found: error

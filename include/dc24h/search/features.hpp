@@ -16,8 +16,7 @@ struct Selection {
     std::vector<std::string> required_features, excluded_features;
     friend bool operator==(const Selection&, const Selection&) = default;
 };
-// Exact ADC feature identifiers: three uppercase letters and a final letter or
-// digit. Unknown identifiers are valid; this is not a list of known extensions.
+// Exact ADC feature identifiers according to the shared ADC wire grammar.
 class FeatureCode final {
 public:
     [[nodiscard]] static std::optional<FeatureCode> parse(std::string_view name) noexcept;

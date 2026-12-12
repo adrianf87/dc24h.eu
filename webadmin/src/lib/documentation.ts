@@ -1,5 +1,5 @@
-export const WEBADMIN_DOC_REF = "80c0ee4917f33d399e554688f5d5f37e1698ca35";
+declare const __WEBADMIN_DOC_REF__: string;
 
 export function webadminDocumentation(language: "us" | "pl"): string {
-  return "https://github.com/adrianf87/dc24h.eu/blob/" + WEBADMIN_DOC_REF + "/doc/" + language + "/WEBADMIN.md";
+  return "https://github.com/adrianf87/dc24h.eu/blob/" + __WEBADMIN_DOC_REF__ + "/doc/" + language + "/WEBADMIN.md";
 }

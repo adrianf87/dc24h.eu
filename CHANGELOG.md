@@ -1,5 +1,13 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 59
+
+- Synchronize and atomically publish verified WebAdmin assets. Preserve the JavaScript and CSS needed by browsers across an upgrade and cap the number of private backups.
+- Serve release-specific WebAdmin guides in English and Polish. Add Chromium coverage across publication and a GitHub workflow for signed WebAdmin provenance and a CycloneDX dependency SBOM.
+- Check the GitHub PR merge commit alongside the exact-head CI matrix. Add interruption tests for the installer and full login and chat recovery over TCP, TLS 1.2 and TLS 1.3.
+- Share the ADC feature grammar across the hub and Search Core, validate serialized messages without reparsing, and exercise 16 KiB frame boundaries in both ASan/libFuzzer profiles.
+- Add the Build 59 offline upgrade manifest with hub migration 13 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 58
 
 - Serve the static WebAdmin preview through the Apache HTTPS template. Require loopback across the virtual host, clear inherited directory options and restrict mapped files to the installed preview assets.
