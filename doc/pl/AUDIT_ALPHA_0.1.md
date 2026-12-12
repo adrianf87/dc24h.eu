@@ -1,5 +1,7 @@
 # Audyt alpha-0.1 i przygotowanie alpha-0.2
 
+Aktualny przegląd tych ustaleń zawiera [plan odbioru Build 59](RC2_ACCEPTANCE.md).
+
 Data audytu: 2026-11-09. Etap: **alpha-0.2.1 Project**. Podstawa: `main` w commicie `8277bc14ea3a722fdfc72f600be3e9cb5f2d9158` (po scaleniu alpha-0.1.11).
 
 ## Wniosek i zakres

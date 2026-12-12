@@ -1,5 +1,7 @@
 # alpha-0.1 audit and alpha-0.2 preparation
 
+See the [Build 59 acceptance plan](RC2_ACCEPTANCE.md) for the current review of these findings.
+
 Audit date: 2026-11-09. Delivery: **alpha-0.2.1 Project**. Baseline: `main` at `8277bc14ea3a722fdfc72f600be3e9cb5f2d9158` (merged alpha-0.1.11).
 
 ## Conclusion and scope

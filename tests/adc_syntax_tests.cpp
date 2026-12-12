@@ -1,9 +1,16 @@
 #include "dc24h/adc/parser.hpp"
+#include "dc24h/adc/serializer.hpp"
+#include "dc24h/text/nfc.hpp"
+
+#include <utf8proc.h>
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <memory>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -47,6 +54,10 @@ void base_layouts() {
     for (const auto& [line, count] : cases) {
         const auto parsed = valid(line);
         require(parsed.positional_count == count, "Incorrect positional layout");
+        const auto output = serialize(parsed);
+        const auto& encoded = std::get<std::string>(output);
+        require(encoded == line + '\n' && valid(std::string_view(encoded).substr(0, encoded.size() - 1)) == parsed,
+                "BASE frame changed on serialization");
         for (std::size_t i = count; i < parsed.parameters.size(); ++i) {
             require(parse_named_parameter(parsed.parameters[i]).has_value(), "Named field not accessible");
         }
@@ -64,10 +75,42 @@ void base_layouts() {
     require(!extension.positional_count && extension.parameters.size() == 5 &&
             extension.parameters[1] == "NIarbitrary", "Unknown command reinterpreted");
     require(!valid("HXYZ").positional_count, "Empty extension command rejected");
+    auto invalid_header = valid("FSCH ABC2 +X9Z2 ANneedle");
+    invalid_header.features.front().name = "1ABC";
+    require(std::get<SerializeError>(serialize(invalid_header)) == SerializeError::invalid_message,
+            "Serializer accepted an invalid hand-built feature");
     // Syntax does not validate identities, state, hash lengths, field values or routing policy.
     require(valid("HINF IDopaque PDopaque SSnot-a-number").parameters.size() == 3, "Field semantics leaked into syntax");
     require(valid("HSID AAAA").positional_count == 1, "Parser enforced a command/type policy");
     require(valid("CSTA 999 Future\\scode").positional_count == 2, "Unknown status semantics rejected");
+}
+
+void nfc_reference() {
+    using dc24h::text::NfcCheck;
+    const auto check = [](const std::string& value) {
+        utf8proc_uint8_t* result = nullptr;
+        const auto length = utf8proc_map(reinterpret_cast<const utf8proc_uint8_t*>(value.data()),
+            static_cast<utf8proc_ssize_t>(value.size()), &result,
+            static_cast<utf8proc_option_t>(UTF8PROC_COMPOSE | UTF8PROC_STABLE));
+        const std::unique_ptr<utf8proc_uint8_t, decltype(&std::free)> output(result, std::free);
+        require(length >= 0 || length == UTF8PROC_ERROR_INVALIDUTF8, "Unexpected utf8proc error");
+        const auto expected = length < 0 ? NfcCheck::invalid_utf8 :
+            (value == std::string_view(reinterpret_cast<const char*>(output.get()), static_cast<std::size_t>(length))
+                ? NfcCheck::valid : NfcCheck::not_normalized);
+        require(dc24h::text::check_nfc(value) == expected, "NFC validation disagrees with utf8proc");
+    };
+    for (const auto& value : {"ascii", "Zażółć", "e\xcc\x81", "\xe1\x84\x80\xe1\x85\xa1",
+                              "\xc0\xaf", "\xed\xa0\x80", "\xf4\x90\x80\x80", "\xe2\x82"}) {
+        check(value);
+    }
+    constexpr std::string_view parts[]{"e", "é", "각", "ᄀ", "ᅡ", "ᆨ", "😀",
+                                        "\xcc\x81", "\xcc\xa7", "\xcd\x85", "\xe2\x84\xab", " "};
+    std::mt19937 random(2059);
+    for (int sample = 0; sample < 1000; ++sample) {
+        std::string input;
+        for (int i = 0; i < 16; ++i) { input += parts[random() % std::size(parts)]; }
+        check(input);
+    }
 }
 
 void named_fields_and_ownership() {
@@ -185,6 +228,7 @@ int main() {
         named_fields_and_ownership();
         scalar_syntax();
         support_and_limits();
+        nfc_reference();
         stream_preserves_syntax();
         std::cout << "PASS: BASE layouts, named fields, integers, limits, ownership and full-result stream recovery\n";
         return 0;

@@ -1,10 +1,10 @@
-# Offline upgrade — RC.2 Build 58
+# Offline upgrade — RC.2 Build 59
 
-**Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). This is separate from fresh install and reset. The schema label is derived from CMake and WebAdmin (dc24h.eu RC.2 Build 58 for this build); numeric migration versions remain independent.
+**Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). This is separate from fresh install and reset. The schema label is derived from CMake and WebAdmin (dc24h.eu RC.2 Build 59 for this build); numeric migration versions remain independent.
 
 ## Build 58 upgrade metadata and path
 
-- The browser upgrade manifest targets `0.9.20-rc.2+build.58` for both the hub and WebAdmin. It accepts RC.1 Builds 20–41 and RC.2 Builds 42–58 with compatible installation inventory and migration history. Build 57 can upgrade directly with native migration 13 and WebAdmin migration 11. [Build 58 manifest](../../config/upgrades/0.9.20-rc.2+build.58.json)
+- The browser upgrade manifest targets `0.9.20-rc.2+build.59` for both the hub and WebAdmin. It accepts RC.1 Builds 20–41 and RC.2 Builds 42–59 with compatible installation inventory and migration history. Build 58 can upgrade directly with native migration 13 and WebAdmin migration 11. [Build 59 manifest](../../config/upgrades/0.9.20-rc.2+build.59.json)
 - Build 58 uses native migration 13 and WebAdmin migration 11. The installer replaces the inventoried `dc24h.eu.service` or retires the inventoried separate units from older installations. The browser wizard starts `dc24h.eu.service` after provisioning and restores the previous service files and enablement on rollback.
 - If you use the static Apache HTTPS site, apply the Build 58 template to the site configuration with your existing hostname, asset directory and certificate paths. Validate the site before reloading Apache. [Apache2 HTTPS](APACHE2_HTTPS.md)
 - Upgrades use the hub home saved in `/etc/dc24h/installer.json`. Earlier installations keep their original data paths. The file backup includes `hub/` and `webadmin/` for installations with a recorded home.

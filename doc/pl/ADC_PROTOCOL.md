@@ -1,5 +1,39 @@
 # ADC Parser — alpha-0.2.2
 
+## Kontrakt parsera w RC.2 Build 59
+
+Identyfikatory funkcji stosują [gramatykę ADC 1.0.4](https://adc.sourceforge.io/ADC.html)
+z §3.2. Pierwszy znak to wielka litera ASCII, a kolejne trzy to wielkie
+litery lub cyfry dziesiętne. Gramatyka zachowuje obsługę rozszerzeń takich
+jak `X9Z2` i obowiązuje w SUP, INF SU, nagłówku F, serializatorze i Search
+Core. Sekcja 5.2 opisuje węższą konwencję nazewniczą dla nowych funkcji.
+
+Parser dopuszcza do 128 selektorów F na ramkę. SCH stosuje wspólny limit
+32 wymaganych i wykluczonych selektorów oraz odrzuca duplikaty i konflikty
+przed przekazaniem zapytania. Dzięki temu Search Core ogranicza koszt
+routingu niezależnie od budżetu składni.
+
+Parser zachowuje nazwę i oryginalny układ argumentów nieznanych
+komend. Hub obsługuje komendy dopuszczone przez
+[`control_message()`](../../src/adc/protocol_control.cpp) oraz reguły
+stanu. W NORMAL odpowiada `ISTA 125` na komendy spoza profilu i utrzymuje
+połączenie. Rozszerzenie listy wymaga jawnego układu argumentów, dozwolonych
+typów i stanów, autoryzacji nadawcy i odbiorców, limitów oraz testów
+routingu. Ogłoszenia SUP i SU określają możliwości klienta.
+
+Serializator współdzieli z parserem kontrolę nagłówka i argumentów BASE.
+Sprawdza także ręcznie zbudowane komunikaty, zapisuje sekwencje escape i
+sprawdza NFC kodowanej ramki. Oba profile libFuzzer sprawdzają ramki
+16 383, 16 384 i 16 385 bajtów przy limicie wejścia 32 KiB. CTest porównuje
+NFC z utf8proc, sprawdza limity oraz potwierdza pełne logowanie i czat
+po błędnej ramce TCP, TLS 1.2 i TLS 1.3.
+
+Opcjonalny cel `adc_serializer_benchmark` w konfiguracji Release mierzy czas
+kodowania i liczbę alokacji C++ na komunikat. W trzech lokalnych uruchomieniach
+z GCC 13.3 cztery próbki dawały 2–3 alokacji na wywołanie zamiast 4–7.
+Mediany wyniosły około 286–1490 ns na Build 59 i 821–2076 ns na Build 58.
+Wyniki dotyczą wyłącznie kodowania tych czterech próbek.
+
 **alpha-0.8.5 Ban Core:** [Trwałe blokady wejścia kont/CID/IP](BAN_CORE.md) dodają jawny schemat v8, dodawanie/cofanie z hasłem, egzekwowanie ze startu i wygaśnięcie. Admin Core ma dziesięć poleceń; users.ban/blocks.manage działają. Zastępuje wcześniejsze opisy v7/planowanych banów.
 
 **alpha-0.8.4 Kick:** [Wyrzucanie aktywnych sesji](KICK.md) dodaje prywatne polecenie +kick, hierarchię, komunikaty końcowe, natychmiastowe odcięcie routingu i liczniki. Operacje serwisowe i schemat v7 pozostają.

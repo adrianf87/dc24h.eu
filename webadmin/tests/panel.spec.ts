@@ -2,13 +2,14 @@ import { TRANSFER_COUNTERS } from "../src/lib/transfer-status";
 import { searchSnapshot } from "./fixtures";
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 const transferSnapshot = { statistics: Object.fromEntries(TRANSFER_COUNTERS.map((key, i) => [key, i + 1])) };
 const data = {
   api_version: "v1",
   server: {
     product_id: "dc24h",
     name: "dc24h.eu",
-    version: "0.9.20-rc.2+build.58",
+    version: "0.9.20-rc.2+build.59",
     core_running: true,
     uptime_seconds: 3661,
   },
@@ -37,7 +38,8 @@ test("unconfigured panel stays honest, readable and bilingual with working navig
   await expect(page.getByText("dc24h.eu", { exact: true }).first()).toBeVisible();
   const documentationLinks = page.locator("a.documentation, .connection-banner a, footer a");
   await expect(documentationLinks).toHaveCount(3);
-  const english = "https://github.com/adrianf87/dc24h.eu/blob/80c0ee4917f33d399e554688f5d5f37e1698ca35/doc/us/WEBADMIN.md";
+  const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  const english = `https://github.com/adrianf87/dc24h.eu/blob/${revision}/doc/us/WEBADMIN.md`;
   for (const link of await documentationLinks.all()) await expect(link).toHaveAttribute("href", english);
   await expect(
     page.getByRole("heading", { name: "Configure the local API." }),

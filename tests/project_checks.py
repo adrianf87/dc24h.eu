@@ -36,6 +36,24 @@ def check_project(root):
     frontend = (root / "webadmin/src/lib/status.ts").read_text(encoding="utf-8")
     if f'export const WEBADMIN_VERSION = "{display}";' not in frontend:
         errors.append("WEBADMIN_VERSION differs from DC24H_VERSION")
+    release = re.fullmatch(r"(.+-rc\.\d+\+build\.)(\d+)", display)
+    if release:
+        manifest_path = root / "config/upgrades" / (display + ".json")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        for field, expected in {
+            "version": display,
+            "hub_migration": len(list((root / "database/migrations").glob("*.sql"))),
+            "webadmin_migration": len(list((root / "database/stage4").glob("*.sql"))),
+            "files": "stage4-install-inventory",
+        }.items():
+            if manifest.get(field) != expected:
+                errors.append(f"{manifest_path.name}: {field} must match {expected!r}")
+        supported_sources = manifest.get("from", [])
+        if display not in supported_sources:
+            errors.append(f"{manifest_path.name}: missing same-version upgrade path")
+        previous = f"{release[1]}{int(release[2]) - 1}"
+        if (manifest_path.parent / f"{previous}.json").is_file() and previous not in supported_sources:
+            errors.append(f"{manifest_path.name}: missing direct upgrade from {previous}")
     # Keep black-box CLI/log/API and browser fixtures on the release version.
     # Otherwise metadata can pass while the real process tests expect an older build.
     release_tokens = re.compile(
@@ -54,7 +72,8 @@ def check_project(root):
     if not us or unexpected_us or unexpected_pl:
         errors.append(f"Documentation language file mismatch: US-only={unexpected_us}, PL-only={unexpected_pl}")
     current_documents = {root / "README.md", root / "webadmin/README.md", root / "doc/README.md",
-                         root / "doc/us/README.md", root / "doc/pl/README.md"}
+                         root / "doc/us/README.md", root / "doc/pl/README.md",
+                         root / "doc/us/WEBADMIN.md", root / "doc/pl/WEBADMIN.md"}
     documents = sorted(set((root / "doc").rglob("*.md")) |
                        {root / "README.md", root / "webadmin/README.md", root / "CHANGELOG.md"})
     for path in documents:

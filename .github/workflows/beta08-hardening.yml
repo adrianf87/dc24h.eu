@@ -50,14 +50,14 @@ jobs:
           cmake -S . -B "$RUNNER_TEMP/beta08-tsan" -DCMAKE_BUILD_TYPE=Debug \
             -DBUILD_TESTING=ON -DDC24H_SANITIZER=thread
           cmake --build "$RUNNER_TEMP/beta08-tsan" \
-            --target dc24h core_tests core_startup_test_hub logging_tests adc_tests network_tests adc_security_tests adc_sch_tests \
+            --target dc24h core_tests core_startup_test_hub logging_tests adc_tests adc_syntax_tests network_tests adc_security_tests adc_sch_tests \
                      adc_rcm_tests adc_ctm_tests protocol_negotiation_tests \
                      transfer_token_tests --parallel "$(nproc)"
       - name: Execute bounded TSAN regressions (incompatible runtime fails closed)
         run: |
           ctest --test-dir "$RUNNER_TEMP/beta08-tsan" --parallel "$(nproc)" --output-on-failure \
             --output-junit "$RUNNER_TEMP/beta08-tsan.xml" --timeout 60 \
-            -R '^(core\.(lifecycle|process|shutdown\.process)|logging\.unit|adc\.(parser|security|sch|rcm|ctm)|network\.unit|transfers\.(protocol|tokens))$'
+            -R '^(core\.(lifecycle|process|shutdown\.process)|logging\.unit|adc\.(parser|syntax|security|sch|rcm|ctm)|network\.unit|transfers\.(protocol|tokens))$'
           mkdir -p "$RUNNER_TEMP/beta08-evidence"
           python3 scripts/ci_junit_summary.py \
             --junit "$RUNNER_TEMP/beta08-tsan.xml" \
@@ -125,14 +125,14 @@ jobs:
           python3 scripts/beta08_fuzz_smoke.py \
             --root "$GITHUB_WORKSPACE" \
             --binary "$RUNNER_TEMP/beta08-fuzz/adc_parser_fuzzer" \
-            --corpus "$GITHUB_WORKSPACE/tests/fuzz_corpus/adc" \
+            --corpus "$RUNNER_TEMP/beta08-fuzz/adc-corpus" \
             --sha "$SOURCE_SHA" --os-image '${{ matrix.os }}' \
             --profile adc_parser \
             --output "$RUNNER_TEMP/beta08-evidence/fuzz-smoke.json"
           python3 scripts/beta08_fuzz_smoke.py \
             --root "$GITHUB_WORKSPACE" \
             --binary "$RUNNER_TEMP/beta08-fuzz/adc_fragment_fuzzer" \
-            --corpus "$GITHUB_WORKSPACE/tests/fuzz_corpus/adc_fragments" \
+            --corpus "$RUNNER_TEMP/beta08-fuzz/adc_fragments-corpus" \
             --sha "$SOURCE_SHA" --profile adc_fragments --os-image '${{ matrix.os }}' \
             --output "$RUNNER_TEMP/beta08-evidence/fuzz-fragments-smoke.json"
           python3 scripts/beta09_fuzz_envelope.py \

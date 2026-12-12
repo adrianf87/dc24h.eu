@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { execFile, execFileSync } from "node:child_process";
 import { createHash, X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { promisify } from "node:util";
 import { chromium, expect } from "@playwright/test";
 import { preview } from "vite";
 
-const [httpApacheUrl, httpsApacheUrl, certificate] = process.argv.slice(2);
+const [httpApacheUrl, httpsApacheUrl, certificate, updateCommand, ...updateArgs] = process.argv.slice(2);
+const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 const publicKey = new X509Certificate(readFileSync(certificate)).publicKey.export({ type: "spki", format: "der" });
 const spkiPin = createHash("sha256").update(publicKey).digest("base64");
 const browser = await chromium.launch({
@@ -14,6 +17,52 @@ const browser = await chromium.launch({
     ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE }
     : {}),
 });
+
+async function checkBrowserUpgrade() {
+  const loaded = await browser.newPage({ baseURL: httpsApacheUrl });
+  const loading = await browser.newPage({ baseURL: httpsApacheUrl });
+  const oldAsset = /\/assets\/previous-[a-f0-9]+\.(?:css|js)$/;
+  const release = Promise.withResolvers();
+  const seen = new Set();
+  const bothRequested = Promise.withResolvers();
+  let navigation;
+  try {
+    await loaded.goto("/");
+    await expect(loaded.locator(".connection-status")).toHaveText("Static preview");
+    assert.equal(await loaded.evaluate(() => window.dc24hPreviousBuild), true);
+
+    await loading.route(oldAsset, async route => {
+      seen.add(route.request().url().split(".").pop());
+      if (seen.size === 2) bothRequested.resolve();
+      await release.promise;
+      await route.continue();
+    });
+    navigation = loading.goto("/", { timeout: 45_000 });
+    navigation.catch(() => {}); // Failure is reported below, including cleanup.
+    const deadline = AbortSignal.timeout(15_000);
+    await Promise.race([
+      bothRequested.promise,
+      new Promise((_, reject) => deadline.addEventListener("abort", () => reject(deadline.reason), { once: true })),
+    ]);
+    await promisify(execFile)(updateCommand, updateArgs, { timeout: 30_000 });
+    release.resolve();
+    await navigation;
+    await expect(loading.locator(".connection-status")).toHaveText("Static preview");
+    assert.equal(await loading.evaluate(() => window.dc24hPreviousBuild), true);
+    assert.equal(await loading.evaluate(() => getComputedStyle(document.documentElement)
+      .getPropertyValue("--dc24h-previous-build").trim()), "present");
+    await loaded.getByRole("combobox").selectOption("pl");
+    await expect(loaded.locator(".connection-status")).toHaveText("Podgląd statyczny");
+
+    await loading.reload();
+    await expect(loading.locator(".connection-status")).toHaveText("Static preview");
+    assert.equal(await loading.evaluate(() => window.dc24hPreviousBuild), undefined);
+  } finally {
+    release.resolve();
+    await loading.close();
+    await loaded.close();
+  }
+}
 
 async function checkPreview(baseURL, isApache) {
   const page = await browser.newPage({ baseURL, viewport: { width: 390, height: 844 } });
@@ -46,6 +95,7 @@ async function checkPreview(baseURL, isApache) {
       assert.equal((await page.request.get("/assets/")).status(), 403);
       assert.equal((await page.request.get("/index.html")).status(), 403);
       assert.equal((await page.request.get("/remote.html")).status(), 403);
+      assert.equal((await page.request.get("/.dc24h-retained-assets.json")).status(), 403);
     }
     const https = new URL(baseURL).protocol === "https:";
     if (https) {
@@ -60,11 +110,15 @@ async function checkPreview(baseURL, isApache) {
     assert.equal(blocked.status(), 403);
     if (isApache) assert.equal(blocked.headers()["x-content-type-options"], "nosniff");
     await expect(page.locator(".connection-status")).toHaveText("Static preview");
+    await expect(page.locator("a.documentation")).toHaveAttribute("href",
+      `https://github.com/adrianf87/dc24h.eu/blob/${revision}/doc/us/WEBADMIN.md`);
     await expect(page.getByRole("heading", { name: "Hub overview" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Refresh now" })).toHaveCount(0);
     await expect(page.getByRole("switch")).toHaveCount(0);
     await page.getByRole("combobox").selectOption("pl");
     await expect(page.locator(".connection-status")).toHaveText("Podgląd statyczny");
+    await expect(page.locator("a.documentation")).toHaveAttribute("href",
+      `https://github.com/adrianf87/dc24h.eu/blob/${revision}/doc/pl/WEBADMIN.md`);
     await page.getByRole("button", { name: "Otwórz nawigację" }).click();
     await page.locator("nav a[href='#api']").click();
     await expect(page.locator("h1")).toBeFocused();
@@ -96,11 +150,12 @@ async function startVitePreview() {
 
 let vite;
 try {
+  await checkBrowserUpgrade();
   await checkPreview(httpApacheUrl, true);
   await checkPreview(httpsApacheUrl, true);
   vite = await startVitePreview();
   await checkPreview("http://127.0.0.1:" + vite.httpServer.address().port, false);
-  console.log("Chromium verified installed Apache2 HTTP and HTTPS previews and the Vite preview");
+  console.log("Chromium verified live asset continuity and the Apache2 HTTP, HTTPS and Vite previews");
 } finally {
   await vite?.close();
   await browser.close();

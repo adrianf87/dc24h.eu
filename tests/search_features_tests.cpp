@@ -27,10 +27,10 @@ using namespace dc24h::search;
 void require(bool value, const char* why) { if (!value) { throw std::runtime_error(why); } }
 FeatureFilter compile(const Selection& selection) { return std::get<FeatureFilter>(FeatureFilter::create(selection)); }
 void names_and_validation() {
-    for (const auto name : {"BASE", "TIGR", "ADC0", "TCP4", "UDP6", "ZZZ9"}) {
+    for (const auto name : {"BASE", "TIGR", "ADC0", "TCP4", "UDP6", "ZZZ9", "X9Z2", "A1BC"}) {
         require(FeatureCode::parse(name).has_value(), "Valid or unknown feature refused");
     }
-    for (const auto name : {"", "TCP", "TCP44", "tcp4", "Tcp4", "T2P4", "2CP4", "TC_4", "TC+4", "ŻCP4"}) {
+    for (const auto name : {"", "TCP", "TCP44", "tcp4", "Tcp4", "2CP4", "TC_4", "TC+4", "ŻCP4"}) {
         require(!FeatureCode::parse(name), "Malformed feature accepted");
     }
     require(!FeatureCode::parse(std::string("TCP\0",4)), "NUL feature accepted");
@@ -90,6 +90,7 @@ void matching_and_ownership() {
     auto copy=filter; auto moved=std::move(copy);
     const std::vector<std::string> public_features{"ADC0","ZZZ9","ADC0","ZZZ8","tcp4","T2P4"};
     require(filter.matches(public_features) && moved.matches(public_features), "Unknown/exact/copy matching differs");
+    require(compile(Selection{{"T2P4"}, {}}).matches(public_features), "Wire-compatible feature failed to match");
     require(!filter.matches(std::vector<std::string>{"ADC0","ZZZ8"}), "Feature revision confused");
     auto denied=public_features; denied.push_back("UDP4");
     require(!moved.matches(denied), "Excluded feature lost after move");

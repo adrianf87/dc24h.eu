@@ -15,11 +15,14 @@ import tempfile
 
 
 MANIFEST = ".dc24h-build.json"
+RETAINED = ".dc24h-retained-assets.json"
 ENTRY_FILES = {"index.html", "preview.html", "remote.html", "favicon.svg"}
 ASSET_PATH = re.compile(r"assets/[\w.-]+\.(?:css|js)", re.ASCII)
+WORK_DIRECTORY = re.compile(r"\.webadmin-(publish-)?[a-z0-9_]{8}")
+BACKUP_LIMIT = 2
 
 
-def verify_tree(directory):
+def verify_tree(directory, *, installed=False):
     if not stat.S_ISDIR(directory.lstat().st_mode):
         raise ValueError("the WebAdmin tree must be a real directory")
     manifest = directory / MANIFEST
@@ -38,6 +41,18 @@ def verify_tree(directory):
         raise ValueError("assets must be a real directory")
     entries = {item.name for item in directory.iterdir()} - {MANIFEST, "assets"}
     entries.update("assets/" + item.name for item in assets.iterdir())
+    retained = {}
+    if installed and RETAINED in entries:
+        inventory = directory / RETAINED
+        if not stat.S_ISREG(inventory.lstat().st_mode):
+            raise ValueError("the retained asset inventory must be a regular file")
+        retained = json.loads(inventory.read_text(encoding="utf-8"))
+        if not isinstance(retained, dict) or any(
+            not ASSET_PATH.fullmatch(name) or name in files for name in retained
+        ):
+            raise ValueError("invalid retained WebAdmin assets")
+        entries.remove(RETAINED)
+    files = {**files, **retained}
     if entries != files.keys():
         raise ValueError("the manifest does not match the files in the WebAdmin tree")
     for name, digest in files.items():
@@ -63,8 +78,86 @@ def verify_release(source, version):
     return dist, release
 
 
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def ensure_directory(path):
+    if not path.is_dir():
+        ensure_directory(path.parent)
+        path.mkdir(mode=0o755, exist_ok=True)
+        sync_directory(path.parent)
+
+
+def installed_release(path):
+    try:
+        return verify_tree(path, installed=True)
+    except (OSError, ValueError):
+        return None
+
+
+def inspect_backups(parent):
+    abandoned, backups = [], []
+    for work in parent.iterdir():
+        kind = WORK_DIRECTORY.fullmatch(work.name)
+        if kind is None:
+            continue
+        info = work.lstat()
+        if not stat.S_ISDIR(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o700 or info.st_uid != os.geteuid():
+            continue
+        snapshot = work / "webadmin"
+        marker = work / "candidate-inode"
+        if kind[1]:
+            # A synchronized marker records the staged inode before publication.
+            # An exchange leaves the previous inode here, even if the process died.
+            if not marker.is_file() or not snapshot.exists() or marker.read_text() == str(snapshot.lstat().st_ino):
+                abandoned.append(work)
+                continue
+        elif not snapshot.is_dir() or snapshot.is_symlink() or set(work.iterdir()) != {snapshot}:
+            continue
+        backups.append((info.st_mtime_ns, work, installed_release(snapshot)))
+    backups.sort(reverse=True)
+    return abandoned, [(work, release) for _, work, release in backups]
+
+
+def retained_assets(destination, prior, backups, release):
+    sources = [(destination, prior)] + [(work / "webadmin", version) for work, version in backups]
+    keep = {}
+    generations = []
+    current = release["files"]
+    for path, version in sources:
+        if version is None or version["files"] == current or version["files"] in generations:
+            continue
+        for name, digest in version["files"].items():
+            if not ASSET_PATH.fullmatch(name):
+                continue
+            existing_digest = current.get(name, keep.get(name, (digest, None))[0])
+            if existing_digest != digest:
+                raise ValueError(f"WebAdmin asset name was reused for different content: {name}")
+            if name not in current:
+                keep.setdefault(name, (digest, path / name))
+        generations.append(version["files"])
+        if len(generations) == BACKUP_LIMIT:
+            break
+    return keep
+
+
+def prune_backups(parent):
+    abandoned, backups = inspect_backups(parent)
+    verified = [work for work, release in backups if release is not None]
+    unverified = [work for work, release in backups if release is None]
+    # Keep two verified trees for rollback, plus the latest legacy/local tree.
+    for work in abandoned + verified[BACKUP_LIMIT:] + unverified[1:]:
+        shutil.rmtree(work)
+    sync_directory(parent)
+
+
 def publish(dist, release, destination):
-    destination.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    ensure_directory(destination.parent)
     fd = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY)
     try:
         # Serialize publication even when multiple installers share a prefix.
@@ -76,17 +169,20 @@ def publish(dist, release, destination):
 
 def publish_locked(dist, release, destination):
     previous = os.path.lexists(destination)
-    if previous:
-        if not stat.S_ISDIR(destination.lstat().st_mode):
-            raise ValueError("the WebAdmin install destination must be a real directory")
-        try:
-            if verify_tree(destination) == release:
-                return
-        except (OSError, ValueError):
-            # Preserve a legacy or locally changed tree privately during upgrade.
-            pass
+    if previous and not stat.S_ISDIR(destination.lstat().st_mode):
+        raise ValueError("the WebAdmin install destination must be a real directory")
+    prior = installed_release(destination) if previous else None
+    _, backups = inspect_backups(destination.parent)
+    if prior == release:
+        # A retry may follow an error synchronizing the exchange.
+        for work, _ in backups:
+            sync_directory(work)
+        sync_directory(destination.parent)
+        prune_backups(destination.parent)
+        return
 
-    work = Path(tempfile.mkdtemp(prefix=".webadmin-", dir=destination.parent))
+    keep = retained_assets(destination, prior, backups, release)
+    work = Path(tempfile.mkdtemp(prefix=".webadmin-publish-", dir=destination.parent))
     staged = work / "webadmin"
     exchanged = False
     try:
@@ -97,8 +193,26 @@ def publish_locked(dist, release, destination):
             path = staged / name
             shutil.copyfile(dist / name, path)
             path.chmod(0o644)
-        if verify_tree(staged) != release:
+        for name, (_, source) in keep.items():
+            path = staged / name
+            shutil.copyfile(source, path)
+            path.chmod(0o644)
+        if keep:
+            (staged / RETAINED).write_text(json.dumps({name: digest for name, (digest, _) in keep.items()}))
+            (staged / RETAINED).chmod(0o644)
+        if verify_tree(staged, installed=True) != release:
             raise ValueError("the WebAdmin build changed while staging")
+
+        marker = work / "candidate-inode"
+        marker.write_text(str(staged.stat().st_ino))
+        files = [marker, *(path for path in staged.iterdir() if path.is_file()), *(staged / "assets").iterdir()]
+        for path in files:
+            with path.open("rb") as stream:
+                os.fsync(stream.fileno())
+        sync_directory(staged / "assets")
+        sync_directory(staged)
+        sync_directory(work)
+        sync_directory(destination.parent)
         if previous:
             # Atomically exchange the existing and staged directories. Apache
             # keeps the same DocumentRoot without serving a mixed tree.
@@ -109,12 +223,18 @@ def publish_locked(dist, release, destination):
                 error = ctypes.get_errno()
                 raise OSError(error, os.strerror(error))
             exchanged = True
-            print(f"Previous WebAdmin preserved under {staged}", flush=True)
         else:
             staged.rename(destination)
+        # Both parents changed in the rename. Keep the old tree until both
+        # directory entries are durable, and only then enforce retention.
+        sync_directory(work)
+        sync_directory(destination.parent)
+        if exchanged:
+            print(f"Previous WebAdmin preserved under {staged}", flush=True)
     finally:
         if not exchanged:
             shutil.rmtree(work)
+    prune_backups(destination.parent)
 
 
 def main():

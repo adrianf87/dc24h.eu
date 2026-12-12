@@ -1,5 +1,41 @@
 # ADC Parser — alpha-0.2.2
 
+## RC.2 Build 59 parser contract
+
+Feature identifiers follow the [ADC 1.0.4 line grammar](https://adc.sourceforge.io/ADC.html)
+in §3.2. The first ASCII character is an uppercase letter, and the remaining
+three are uppercase letters or decimal digits. The grammar keeps previously
+accepted extensions such as `X9Z2` and also applies to SUP, INF SU, F headers,
+the serializer and Search Core. Section 5.2 describes the narrower naming
+convention for new features.
+
+The wire parser budgets up to 128 F selectors per frame. SCH applies a
+32-selector combined required/excluded limit before search routing and
+rejects duplicates or conflicts. This lets the generic parser preserve
+wire syntax and lets Search Core bound its routing work independently.
+
+The parser preserves the name and opaque argument layout of unknown
+commands. The hub dispatches the commands admitted by
+[`control_message()`](../../src/adc/protocol_control.cpp) and its state
+checks. In NORMAL it returns a recoverable `ISTA 125` for unsupported
+commands. Extending the whitelist requires an explicit command layout,
+permitted types and states, source and recipient authorization, budgets,
+and routing tests. SUP and SU advertisements only describe capabilities.
+
+The serializer and parser share header and BASE argument checks. The
+serializer validates manually constructed messages, escapes their text and
+checks NFC on the emitted body. The CI corpus exercises 16,383, 16,384 and
+16,385 byte frames in both ADC libFuzzer profiles with a 32 KiB input cap.
+CTest checks NFC against utf8proc, wire and search budgets, and continuation
+through NORMAL login and chat over TCP and both TLS versions.
+
+Build the optional `adc_serializer_benchmark` target in a Release build to
+measure encoding time and C++ allocations per message. On GCC 13.3 with
+three local runs, the four fixtures averaged 2–3 C++ allocations per call,
+compared with 4–7 on Build 58. Median times were about 286–1,490 ns per call
+on Build 59 and 821–2,076 ns on Build 58. These measurements cover only
+encoding the four fixtures.
+
 **alpha-0.8.5 Ban Core:** [Persistent account/CID/IP admission blocks](BAN_CORE.md) add explicit schema v8, proven create/revoke, startup enforcement and expiry. Admin Core now has ten maintenance actions; users.ban/blocks.manage are implemented. This supersedes earlier schema-v7/ban-pending statements.
 
 **alpha-0.8.4 Kick:** [Live authenticated kick](KICK.md) adds the private +kick chat command, strict hierarchy, terminal notices, immediate routing cleanup and aggregate counters. Maintenance actions and schema v7 remain unchanged.

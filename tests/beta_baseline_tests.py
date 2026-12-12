@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lock prior beta-0.3 safety limits and current 0.9.20-rc.2+build.58 metadata."""
+"""Lock prior beta-0.3 safety limits and current 0.9.20-rc.2+build.59 metadata."""
 
 from pathlib import Path
 import re
@@ -80,7 +80,7 @@ def check_no_custom_workers(errors):
 def check_ci_repository_allowlists(errors):
     canonical = "github.repository == 'adrianf87/dc24h.eu'"
     policies = {
-        "build.yml": 3,
+        "build.yml": 4,
         "beta07-codeql.yml": 1,
         "beta08-hardening.yml": 2,
         "beta09-stage4-storage.yml": 1,
@@ -90,7 +90,10 @@ def check_ci_repository_allowlists(errors):
     for name, count in policies.items():
         content = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
         guards = re.findall(r"(?m)^\s*if: (.*github\.repository.*)$", content)
-        require(guards == [canonical] * count,
+        expected = [canonical] * count
+        if name == "build.yml":
+            expected[-1] += " && github.event_name == 'pull_request'"
+        require(guards == expected,
                 f"{name}: expected {count} jobs restricted to the canonical repository", errors)
 
 
@@ -117,7 +120,7 @@ def main():
     errors = []
     cmake = check(ROOT / "CMakeLists.txt", (
         "project(dc24h VERSION 0.9.20 LANGUAGES CXX)",
-        'set(DC24H_VERSION "0.9.20-rc.2+build.58")',
+        'set(DC24H_VERSION "0.9.20-rc.2+build.59")',
         'add_executable(dc24h-service-controller',
         'service.controller.process',
         "add_test(NAME beta.baseline ",
@@ -140,8 +143,8 @@ def main():
             "build.yml: fixed runner CPU count is not portable", errors)
     check_ci_repository_allowlists(errors)
     check_ci_apt_source_policy(errors)
-    require("needs: [application, sanitizers, webadmin-static-preview]" in workflow,
-            "build.yml: sanitizer and static preview failures must block the required CI result", errors)
+    require("needs: [application, sanitizers, webadmin-static-preview, merge-result]" in workflow,
+            "build.yml: sanitizer, static preview and PR merge failures must block required CI", errors)
     require("debian_compat:" not in workflow and "container:" not in workflow,
             "build.yml: Debian container tests are disabled by owner instruction", errors)
     require("server-747585786" not in workflow, "build.yml: custom runner is selected", errors)
@@ -155,7 +158,7 @@ def main():
     require("ubuntu-latest" not in workflow, "build.yml: ubuntu-latest is selected", errors)
     check(ROOT / "README.md", (
         "# dc24h.eu",
-        "Current code version: 0.9.20-rc.2+build.58",
+        "Current code version: 0.9.20-rc.2+build.59",
         "High Starter v0.9.20-rc.1 pre-release",
         "Release and production activation require Owner approval",
         "beta-0.3.11–beta-0.3.12 Stage IV",
@@ -172,7 +175,7 @@ def main():
         "beta-0.1.8 Development baseline",
         "<summary>Alpha 0.9.x (17 releases)</summary>",
     ), errors)
-    check(ROOT / "doc/README.md", ("Current dc24h.eu code:", "0.9.20-rc.2+build.58",
+    check(ROOT / "doc/README.md", ("Current dc24h.eu code:", "0.9.20-rc.2+build.59",
                                    "Release and production activation require Owner approval"), errors)
     check(ROOT / "doc/us/BETA.md", (
         "# Combined hardening release — beta-0.2.7 to beta-0.2.12",
@@ -331,7 +334,7 @@ def main():
         "Owner-only fixed hub status/action",
     ), errors)
     check(ROOT / "webadmin/src/lib/status.ts", (
-        'export const WEBADMIN_VERSION = "0.9.20-rc.2+build.58";',
+        'export const WEBADMIN_VERSION = "0.9.20-rc.2+build.59";',
         'function validProductVersion', '!validProductVersion(server.version)', 'UnsupportedStatusContract',
     ), errors)
     check(ROOT / "src/security/roles.cpp", (
@@ -376,7 +379,7 @@ def main():
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    print("Beta 0.3 safety baseline and RC.2 Build 58 candidate metadata verified")
+    print("Beta 0.3 safety baseline and RC.2 Build 59 candidate metadata verified")
     return 0
 
 

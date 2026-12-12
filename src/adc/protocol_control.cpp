@@ -15,6 +15,9 @@ ControlCode control_message(Direction direction, const Message& message) noexcep
     const bool incoming = direction == Direction::from_client;
     switch (message.kind) {
     case Command::unknown:
+        // Only commands with an explicit type and state policy below can
+        // enter the dispatcher. Advertising a feature never enables routing.
+        return ControlCode::unsupported_command;
     case Command::get:
     case Command::gfi:
     case Command::snd:

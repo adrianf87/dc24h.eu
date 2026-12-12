@@ -1,6 +1,7 @@
 #include "dc24h/adc/parser.hpp"
-#include "dc24h/adc/sid.hpp"
+#include "dc24h/adc/feature_code.hpp"
 #include "dc24h/text/nfc.hpp"
+#include "wire_syntax.hpp"
 
 #include <algorithm>
 #include <array>
@@ -9,19 +10,6 @@
 
 namespace dc24h::adc {
 namespace {
-bool alpha(char c) noexcept { return c >= 'A' && c <= 'Z'; }
-bool alnum(char c) noexcept { return alpha(c) || (c >= '0' && c <= '9'); }
-bool base32(std::string_view value) noexcept {
-    return !value.empty() && std::all_of(value.begin(), value.end(), [](char c) {
-        return alpha(c) || (c >= '2' && c <= '7');
-    });
-}
-bool sid(std::string_view value) noexcept { return Sid::parse(value).has_value(); }
-bool feature(std::string_view value) noexcept {
-    return value.size() == 4 && alpha(value[0]) &&
-           std::all_of(value.begin() + 1, value.end(), alnum);
-}
-
 std::optional<std::string> unescape(std::string_view value) {
     if (value.find('\\') == std::string_view::npos) { return std::string(value); }
     std::string result;
@@ -38,20 +26,21 @@ std::optional<std::string> unescape(std::string_view value) {
     }
     return result;
 }
+} // namespace
 
-std::optional<ParseError> validate_arguments(Message& message) {
-    const auto& values = message.parameters;
+std::optional<ParseError> wire::validate_arguments(Command command, const std::vector<std::string>& values,
+                                                   std::optional<std::size_t>& positional_count) {
     std::size_t positional = 0;
-    switch (message.kind) {
+    switch (command) {
     case Command::unknown: return std::nullopt; // Extension layout cannot be inferred.
     case Command::sup:
         if (values.empty()) { return ParseError::missing_parameters; }
         for (const auto& value : values) {
             const auto token = std::string_view(value);
             if (token.size() != 6 || (token.substr(0, 2) != "AD" && token.substr(0, 2) != "RM") ||
-                !feature(token.substr(2))) { return ParseError::invalid_support; }
+                !valid_feature_code(token.substr(2))) { return ParseError::invalid_support; }
         }
-        message.positional_count = values.size();
+        positional_count = values.size();
         return std::nullopt;
     case Command::sta: case Command::rcm: case Command::gfi: positional = 2; break;
     case Command::sid: case Command::msg: case Command::gpa:
@@ -61,32 +50,31 @@ std::optional<ParseError> validate_arguments(Message& message) {
     case Command::inf: case Command::sch: case Command::res: break;
     }
     if (values.size() < positional) { return ParseError::missing_parameters; }
-    if ((message.kind == Command::sid || message.kind == Command::qui) && !sid(values[0])) {
+    if ((command == Command::sid || command == Command::qui) && !sid(values[0])) {
         return ParseError::invalid_sid;
     }
-    if (message.kind == Command::sta && (values[0].size() != 3 ||
+    if (command == Command::sta && (values[0].size() != 3 ||
         !std::all_of(values[0].begin(), values[0].end(), [](char c) { return c >= '0' && c <= '9'; }))) {
         return ParseError::invalid_status_code;
     }
-    if (message.kind == Command::ctm && !parse_integer(values[1])) { return ParseError::invalid_integer; }
-    if (message.kind == Command::get || message.kind == Command::gfi || message.kind == Command::snd) {
+    if (command == Command::ctm && !parse_integer(values[1])) { return ParseError::invalid_integer; }
+    if (command == Command::get || command == Command::gfi || command == Command::snd) {
         if (values[0].empty() || !std::all_of(values[0].begin(), values[0].end(), [](char c) {
             return alnum(c) || (c >= 'a' && c <= 'z');
         })) { return ParseError::invalid_transfer_type; }
-        if (message.kind != Command::gfi && (!parse_integer(values[2]) || !parse_integer(values[3]))) {
+        if (command != Command::gfi && (!parse_integer(values[2]) || !parse_integer(values[3]))) {
             return ParseError::invalid_integer;
         }
     }
     for (std::size_t i = positional; i < values.size(); ++i) {
         if (!parse_named_parameter(values[i])) { return ParseError::invalid_named_parameter; }
     }
-    message.positional_count = positional;
+    positional_count = positional;
     return std::nullopt;
 }
-} // namespace
 
 std::optional<NamedParameterView> parse_named_parameter(std::string_view token) noexcept {
-    if (token.size() < 2 || !alpha(token[0]) || !alnum(token[1])) { return std::nullopt; }
+    if (token.size() < 2 || !wire::alpha(token[0]) || !wire::alnum(token[1])) { return std::nullopt; }
     return NamedParameterView{token.substr(0, 2), token.substr(2)};
 }
 
@@ -143,15 +131,12 @@ ParseResult parse_line(std::string_view body) {
     if (body.empty()) { return KeepAlive{}; }
     bool ascii = true;
     for (const unsigned char byte : body) {
-        if (byte < 0x20 || byte == 0x7f) { return ParseError::control_character; }
+        if (wire::control(byte)) { return ParseError::control_character; }
         ascii &= byte < 0x80;
     }
-    if (body.size() < 4 || !alpha(body[1]) || !alnum(body[2]) || !alnum(body[3])) {
+    const auto type = static_cast<MessageType>(body.front());
+    if (body.size() < 4 || !wire::command_name(body.substr(1, 3)) || !wire::valid_type(type)) {
         return ParseError::invalid_header;
-    }
-    switch (body[0]) {
-    case 'B': case 'C': case 'D': case 'E': case 'F': case 'H': case 'I': case 'U': break;
-    default: return ParseError::invalid_header;
     }
     if (body.size() > 4 && body[4] != ' ') { return ParseError::invalid_header; }
 
@@ -171,20 +156,18 @@ ParseResult parse_line(std::string_view body) {
         return body.substr(tokens[index].offset, tokens[index].size);
     };
 
-    const auto type = static_cast<MessageType>(body[0]);
     std::string_view source, target, selectors;
     std::size_t index = 0;
-    if (type == MessageType::broadcast || type == MessageType::direct ||
-        type == MessageType::echo || type == MessageType::feature) {
-        if (index == count || !sid(token(index))) { return ParseError::invalid_sid; }
-        source = token(index++);
-    } else if (type == MessageType::udp) {
-        // CID length depends on negotiated hash, so syntax imposes no fixed length.
-        if (index == count || !base32(token(index))) { return ParseError::invalid_cid; }
-        source = token(index++);
+    if (wire::with_source(type)) {
+        source = index < count ? token(index++) : std::string_view{};
+        if (type == MessageType::udp) {
+            if (!wire::cid(source)) { return ParseError::invalid_cid; }
+        } else if (!wire::sid(source)) {
+            return ParseError::invalid_sid;
+        }
     }
-    if (type == MessageType::direct || type == MessageType::echo) {
-        if (index == count || !sid(token(index))) { return ParseError::invalid_sid; }
+    if (wire::with_target(type)) {
+        if (index == count || !wire::sid(token(index))) { return ParseError::invalid_sid; }
         target = token(index++);
     }
     if (type == MessageType::feature) {
@@ -193,7 +176,7 @@ ParseResult parse_line(std::string_view body) {
         if (selectors.size() % 5 != 0) { return ParseError::invalid_features; }
         if (selectors.size() / 5 > max_feature_selectors) { return ParseError::too_many_features; }
         for (std::size_t i = 0; i < selectors.size(); i += 5) {
-            if ((selectors[i] != '+' && selectors[i] != '-') || !feature(selectors.substr(i + 1, 4))) {
+            if ((selectors[i] != '+' && selectors[i] != '-') || !valid_feature_code(selectors.substr(i + 1, 4))) {
                 return ParseError::invalid_features;
             }
         }
@@ -221,7 +204,9 @@ ParseResult parse_line(std::string_view body) {
         if (!value) { return ParseError::invalid_escape; }
         result.parameters.push_back(std::move(*value));
     }
-    if (const auto error = validate_arguments(result)) { return *error; }
+    if (const auto error = wire::validate_arguments(result.kind, result.parameters, result.positional_count)) {
+        return *error;
+    }
     return result;
 }
 

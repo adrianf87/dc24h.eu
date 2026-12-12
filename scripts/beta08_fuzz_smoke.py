@@ -20,6 +20,7 @@ MAX_SECONDS = 180
 MAX_LOG_BYTES = 1024 * 1024
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 IMAGES = ("ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04")
+INPUT_LIMITS = {"adc_parser": 32768, "adc_fragments": 32768, "api_http": 4096}
 
 
 def classify(returncode, stderr, elapsed, requested=RUNS):
@@ -38,11 +39,11 @@ def _limit_child_log():
     resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_LOG_BYTES, MAX_LOG_BYTES))
 
 
-def run_bounded(binary, corpus):
+def run_bounded(binary, corpus, input_limit=INPUT_LIMITS["api_http"]):
     seeds = sorted(corpus.iterdir())
     if (not 1 <= len(seeds) <= 16 or
             any(seed.is_symlink() or not seed.is_file() or
-                not 0 < seed.stat().st_size <= 4096 for seed in seeds)):
+                not 0 < seed.stat().st_size <= input_limit for seed in seeds)):
         raise ValueError("Unreviewed, malformed or oversized fuzzer seed corpus")
     with tempfile.TemporaryDirectory(prefix="beta08-fuzz-private-") as private:
         private_root = Path(private)
@@ -53,7 +54,7 @@ def run_bounded(binary, corpus):
         with tempfile.TemporaryFile(mode="w+b") as private_log:
             started = time.monotonic()
             result = subprocess.run(
-                [str(binary), f"-runs={RUNS}", f"-seed={SEED}", "-max_len=4096",
+                [str(binary), f"-runs={RUNS}", f"-seed={SEED}", f"-max_len={input_limit}",
                  "-timeout=5", "-rss_limit_mb=512",
                  f"-artifact_prefix={private_root}/", str(private_corpus)],
                 cwd=private_root, stdout=subprocess.DEVNULL, stderr=private_log,
@@ -74,7 +75,7 @@ def main(argv=None):
     parser.add_argument("--corpus", type=Path, required=True)
     parser.add_argument("--sha", required=True)
     parser.add_argument("--os-image", required=True, choices=IMAGES)
-    parser.add_argument("--profile", choices=("adc_parser", "adc_fragments", "api_http"),
+    parser.add_argument("--profile", choices=INPUT_LIMITS,
                         default="adc_parser")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
@@ -91,11 +92,12 @@ def main(argv=None):
                                          timeout=10).decode().strip()
         if actual != args.sha or not args.binary.is_file() or not args.corpus.is_dir():
             raise ValueError("Missing exact-head fuzzer executable or seed corpus")
-        observed, elapsed = run_bounded(args.binary, args.corpus)
+        input_limit = INPUT_LIMITS[args.profile]
+        observed, elapsed = run_bounded(args.binary, args.corpus, input_limit)
         report = {"schema": 1, "source_sha": args.sha, "os_image": args.os_image,
                   "fuzzer_profile": args.profile,
                   "compiler": "clang-libfuzzer", "seed": SEED, "requested_runs": RUNS,
-                  "observed_runs": observed, "input_max_bytes": 4096,
+                  "observed_runs": observed, "input_max_bytes": input_limit,
                   "rss_limit_mib": 512, "timeout_per_input_seconds": 5,
                   "elapsed_seconds": round(elapsed, 3), "sanitizer_findings": 0,
                   "bounded_diagnostic_bytes": MAX_LOG_BYTES,

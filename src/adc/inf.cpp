@@ -1,4 +1,5 @@
 #include "dc24h/adc/inf.hpp"
+#include "dc24h/adc/feature_code.hpp"
 #include "dc24h/text/public_text.hpp"
 
 #include <arpa/inet.h>
@@ -44,10 +45,7 @@ bool valid_features(std::string_view text) {
     while (!text.empty()) {
         const auto comma = text.find(',');
         const auto name = text.substr(0, comma);
-        if (name.size() != 4 || name[0] < 'A' || name[0] > 'Z' ||
-            !std::all_of(name.begin()+1, name.end(), [](char c) {
-                return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
-            }) || !seen.insert(name).second || seen.size() > max_support_features) { return false; }
+        if (!valid_feature_code(name) || !seen.insert(name).second || seen.size() > max_support_features) { return false; }
         if (comma == std::string_view::npos) { return true; }
         text.remove_prefix(comma+1);
         if (text.empty()) { return false; }

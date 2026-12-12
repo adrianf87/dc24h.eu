@@ -26,8 +26,8 @@ try {
   assert.equal((await page.request.get(new URL("admin-api/v1/accounts", process.argv[2]).href)).status(), 404);
   const releaseNote = page.locator(".release-note");
   await expect(releaseNote).toBeVisible();
-  await expect(releaseNote).toHaveText("RC.2 Build 58");
-  await expect(page.locator("footer")).toContainText("RC.2 Build 58 (0.9.20-rc.2+build.58)");
+  await expect(releaseNote).toHaveText("RC.2 Build 59");
+  await expect(page.locator("footer")).toContainText("RC.2 Build 59 (0.9.20-rc.2+build.59)");
   await expect(page.locator(".metric-value").nth(1)).toHaveText("16");
   assert.ok(
     Number(await page.locator(".metric-value").first().textContent()) >= 2,

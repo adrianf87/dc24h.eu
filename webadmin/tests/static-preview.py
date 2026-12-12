@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 import grp
+import hashlib
 import http.client
 import json
 import os
@@ -43,7 +44,32 @@ def install(folder):
     assert len(backup) == 1 and backup[0].read_text() == "existing operator file"
     run(*command)
     assert list(assets.parent.glob(".webadmin-*/webadmin/local-note.txt")) == backup
-    return prefix / "etc/dc24h", assets
+    return prefix / "etc/dc24h", assets, command
+
+
+def previous_build(assets):
+    """Make two independently requested resources unique to the installed preview."""
+    manifest = assets / ".dc24h-build.json"
+    release = json.loads(manifest.read_text())
+    release.update(version="previous-fixture", commit="0" * 40)
+    html = assets / "preview.html"
+    markup = html.read_text()
+    fixtures = {
+        "js": "window.dc24hPreviousBuild = true;",
+        "css": ":root { --dc24h-previous-build: present; }",
+    }
+    for extension, content in fixtures.items():
+        digest = hashlib.sha256(content.encode()).hexdigest()
+        name = f"assets/previous-{digest[:12]}.{extension}"
+        (assets / name).write_text(content)
+        release["files"][name] = digest
+        markup = markup.replace("</head>", (
+            f'<script type="module" src="./{name}"></script></head>' if extension == "js"
+            else f'<link rel="stylesheet" href="./{name}"></head>'
+        ))
+    html.write_text(markup)
+    release["files"]["preview.html"] = hashlib.sha256(html.read_bytes()).hexdigest()
+    manifest.write_text(json.dumps(release))
 
 
 def check_rejections(folder):
@@ -151,13 +177,15 @@ def main():
     with tempfile.TemporaryDirectory(prefix="dc24h-apache-preview-") as temp:
         folder = Path(temp)
         folder.chmod(0o755)
-        configs, assets = install(folder)
+        configs, assets, update = install(folder)
         check_rejections(folder)
+        previous_build(assets)
         cert, key = make_preview_certificate(folder)
         with apache(folder, configs / "apache2-webadmin.conf.example", assets) as http_url, apache_https(
             APACHE, APACHE_MODULES, configs / "apache2-webadmin-https.conf.example", folder, assets, cert, key,
         ) as (_, https_port):
-            subprocess.run(("node", "tests/static-preview.mjs", http_url, f"https://127.0.0.1:{https_port}", str(cert)),
+            subprocess.run(("node", "tests/static-preview.mjs", http_url, f"https://127.0.0.1:{https_port}",
+                            str(cert), *update),
                            cwd=ROOT / "webadmin", env={**os.environ, "NODE_EXTRA_CA_CERTS": str(cert)},
                            check=True, timeout=75)
 

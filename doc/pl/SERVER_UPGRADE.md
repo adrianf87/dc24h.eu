@@ -1,10 +1,10 @@
-# Aktualizacja offline — RC.2 Build 58
+# Aktualizacja offline — RC.2 Build 59
 
-**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Ten tryb jest odrębny od resetu i świeżej instalacji. CMake i WebAdmin podają nazwę dc24h.eu RC.2 Build 58. Każda baza ma osobną wersję migracji.
+**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Ten tryb jest odrębny od resetu i świeżej instalacji. CMake i WebAdmin podają nazwę dc24h.eu RC.2 Build 59. Każda baza ma osobną wersję migracji.
 
 ## Metadane i ścieżka aktualizacji do Build 58
 
-- Manifest kreatora WWW ustala wersję docelową huba i WebAdmina na `0.9.20-rc.2+build.58`. Akceptuje buildy 20–41 RC.1 oraz buildy 42–58 RC.2 ze zgodnym inwentarzem instalacji i historią migracji. Build 57 można zaktualizować bezpośrednio przy migracji natywnej 13 i migracji WebAdmina 11. [Manifest Build 58](../../config/upgrades/0.9.20-rc.2+build.58.json)
+- Manifest kreatora WWW ustala wersję docelową huba i WebAdmina na `0.9.20-rc.2+build.59`. Akceptuje buildy 20–41 RC.1 oraz buildy 42–59 RC.2 ze zgodnym inwentarzem instalacji i historią migracji. Build 58 można zaktualizować bezpośrednio przy migracji natywnej 13 i migracji WebAdmina 11. [Manifest Build 59](../../config/upgrades/0.9.20-rc.2+build.59.json)
 - Build 58 korzysta z migracji natywnej 13 i migracji WebAdmina 11. Instalator wymienia zapisany w inwentarzu `dc24h.eu.service` lub wycofuje zapisane w inwentarzu osobne jednostki ze starszych instalacji. Kreator WWW uruchamia `dc24h.eu.service` po konfiguracji, a przy wycofaniu aktualizacji odtwarza poprzednie pliki usług i stan ich włączenia.
 - Jeśli korzystasz ze statycznej witryny Apache HTTPS, zastosuj szablon Build 58 z dotychczasową domeną, katalogiem zasobów i ścieżkami certyfikatu. Sprawdź konfigurację przed przeładowaniem Apache. [Apache2 HTTPS](APACHE2_HTTPS.md)
 - Aktualizacja korzysta z katalogu domowego zapisanego w `/etc/dc24h/installer.json`. Starsze instalacje zachowują dotychczasowe ścieżki. Kopia plików obejmuje `hub/` i `webadmin/` w instalacjach z zapisanym katalogiem domowym.

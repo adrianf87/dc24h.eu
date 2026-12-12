@@ -34,7 +34,7 @@ def evaluate(sha, records, image="ubuntu-22.04"):
                 type(report.get("observed_runs")) is not int or
                 report["observed_runs"] < smoke.RUNS or
                 report.get("seed") != smoke.SEED or
-                report.get("input_max_bytes") != 4096 or
+                report.get("input_max_bytes") != smoke.INPUT_LIMITS[name] or
                 report.get("rss_limit_mib") != 512 or
                 report.get("timeout_per_input_seconds") != 5 or
                 type(report.get("elapsed_seconds")) not in (int, float) or

@@ -85,9 +85,24 @@ void failures_and_bounds() {
     (void)checked(terms); error(terms+" NOx",SchError::field_limit);
     std::string extensions="BSCH AAAB ANx"; for (std::size_t i=0;i<search::max_extensions;++i) { extensions+=" EXiso"; }
     (void)checked(extensions); error(extensions+" EXimg",SchError::field_limit);
-    std::string selectors="FSCH AAAB ";
-    for (std::size_t i=0;i<search::max_selectors;++i) { selectors+="+AA"; selectors+=char('A'+i/10); selectors+=char('0'+i%10); }
-    (void)checked(selectors+" ANx"); error(selectors+"+ZZZZ ANx",SchError::field_limit);
+    std::string selectors = "FSCH AAAB ";
+    for (std::size_t count = 1; count <= max_feature_selectors + 1; ++count) {
+        selectors += count % 2 == 0 ? "-A" : "+A";
+        selectors += static_cast<char>('0' + count / 100);
+        selectors += static_cast<char>('0' + (count / 10) % 10);
+        selectors += static_cast<char>('0' + count % 10);
+        const auto body = selectors + " ANx";
+        if (count == search::max_selectors - 1 || count == search::max_selectors) { (void)checked(body); }
+        if (count == search::max_selectors + 1 || count == max_feature_selectors - 1 ||
+            count == max_feature_selectors) {
+            require(parse(body).features.size() == count, "Wire selector budget differs from SCH budget");
+            error(body, SchError::field_limit);
+        }
+        if (count == max_feature_selectors + 1) {
+            require(std::get<ParseError>(parse_sch(body)) == ParseError::too_many_features,
+                    "Wire selector budget bypassed");
+        }
+    }
     error("FSCH AAAB +TCP4+TCP4 ANx",SchError::invalid_features);
     error("FSCH AAAB +TCP4-TCP4 ANx",SchError::invalid_features);
     std::string parameters="BSCH AAAB ANx"; for (std::size_t i=1;i<max_parameters;++i) { parameters+=" XX"; }

@@ -1,12 +1,11 @@
 #include "dc24h/search/features.hpp"
+#include "dc24h/adc/feature_code.hpp"
 
 namespace dc24h::search {
 std::optional<FeatureCode> FeatureCode::parse(std::string_view name) noexcept {
-    if (name.size() != 4) { return {}; }
+    if (!adc::valid_feature_code(name)) { return {}; }
     std::uint32_t value = 0;
-    for (std::size_t i = 0; i < name.size(); ++i) {
-        const char ch = name[i];
-        if (!((ch >= 'A' && ch <= 'Z') || (i == 3 && ch >= '0' && ch <= '9'))) { return {}; }
+    for (const char ch : name) {
         value = (value << 8U) | static_cast<unsigned char>(ch);
     }
     return FeatureCode(value);
