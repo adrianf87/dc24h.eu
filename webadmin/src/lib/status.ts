@@ -138,9 +138,12 @@ function validProductVersion(version: unknown): version is string {
     /^(?:alpha-\d{1,3}\.\d{1,3}\.\d{1,3}|beta-\d{1,3}\.\d{1,3}(?:\.\d{1,3})?|\d{1,3}\.\d{1,3}\.\d{1,3}(?:-rc\.[1-9]\d{0,2}\+build\.[1-9]\d{0,5})?)$/.test(version);
 }
 
+function hasProductIdentity(server: Record<string, unknown>): boolean {
+  return server.product_id === PRODUCT_ID && server.name === PRODUCT_NAME;
+}
+
 function hasStatusIdentity(root: Record<string, unknown>, server: Record<string, unknown>): boolean {
-  return root.api_version === STATUS_API_VERSION &&
-    server.product_id === PRODUCT_ID && server.name === PRODUCT_NAME;
+  return root.api_version === STATUS_API_VERSION && hasProductIdentity(server);
 }
 export function parseRemoteSummary(value: unknown, receiptUnixMs = Date.now()): RemoteStatusProjection {
   const root = record(value);
@@ -226,7 +229,7 @@ function parseMonitoring(value: unknown): MonitoringSample {
 export function parseSnapshot(value: unknown): HubSnapshot {
   const root = record(value);
   const server = record(root.server);
-  if (server.product_id === PRODUCT_ID && server.name === PRODUCT_NAME &&
+  if (hasProductIdentity(server) &&
       typeof root.api_version === "string" && root.api_version !== STATUS_API_VERSION) {
     throw new UnsupportedStatusContract("Unsupported status API version");
   }

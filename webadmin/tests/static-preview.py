@@ -102,7 +102,8 @@ def apache(folder, example, assets):
                 reservation.bind(("127.0.0.1", 0))
                 port = reservation.getsockname()[1]
             config.write_text("\n".join(lines) + "\n" + vhost.replace("127.0.0.1:8080", f"127.0.0.1:{port}"))
-            run("apache2ctl", "-t", "-f", str(config))
+            # The distro wrapper prepares host runtime directories even for a syntax check.
+            run("apache2", "-t", "-f", str(config))
             log_path = folder / "process.log"
             with log_path.open("wb") as log:
                 server = subprocess.Popen(

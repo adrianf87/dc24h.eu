@@ -305,12 +305,14 @@ export default function App({ mode }: { mode: WebAdminMode }) {
   }, [language]);
   useEffect(() => {
     const update = () => {
-      setPage(currentPage(mode));
+      const destination = currentPage(mode);
+      if (destination === page) return;
+      setPage(destination);
       if (menu) closeMenu("heading");
     };
     addEventListener("hashchange", update);
     return () => removeEventListener("hashchange", update);
-  }, [mode, menu, closeMenu]);
+  }, [mode, menu, page, closeMenu]);
 
   useEffect(() => {
     if (!menu) return;

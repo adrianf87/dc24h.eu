@@ -719,12 +719,15 @@ for (const width of [320, 390, 760]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/");
     const opener = page.getByRole("button", { name: "Open navigation" });
+    await expect(opener).toBeVisible();
     await page.keyboard.press("Tab");
+    await expect(page.locator(".skip-link")).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(opener).toBeFocused();
     await page.keyboard.press("Enter");
     const drawer = page.getByRole("dialog", { name: "WebAdmin navigation" });
-    await expect(drawer.getByRole("button", { name: "Close navigation" })).toBeFocused();
+    const closer = drawer.getByRole("button", { name: "Close navigation" });
+    await expect(closer).toBeFocused();
     await expect(page.locator(".main-shell")).toHaveAttribute("inert", "");
     await page.keyboard.press("Shift+Tab");
     await expect(drawer.locator(".brand")).toBeFocused();
@@ -737,6 +740,7 @@ for (const width of [320, 390, 760]) {
     await expect(opener).toHaveAttribute("aria-expanded", "false");
 
     await page.keyboard.press("Enter");
+    await expect(closer).toBeFocused();
     await page.keyboard.press("Tab");
     await page.keyboard.press("Tab");
     await expect(drawer.getByRole("link", { name: "Dashboard", exact: true })).toBeFocused();
@@ -746,6 +750,11 @@ for (const width of [320, 390, 760]) {
 
     await opener.focus();
     await page.keyboard.press("Enter");
+    await expect(closer).toBeFocused();
+    // A delayed hash notification for the already-rendered page must leave the reopened drawer active.
+    await page.evaluate(() => window.dispatchEvent(new HashChangeEvent("hashchange")));
+    await page.keyboard.press("Tab");
+    await expect(drawer.getByRole("link", { name: "Overview", exact: true })).toBeFocused();
     await page.setViewportSize({ width: 900, height: 900 });
     await expect(drawer).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Dashboard", exact: true })).toBeFocused();

@@ -48,7 +48,7 @@ WORKFLOWS = (
     "stage5-security-e2e.yml",
 )
 EXPECTED_REPOSITORY_GUARDS = {
-    "build.yml": 2,
+    "build.yml": 3,
     "beta07-codeql.yml": 1,
     "beta08-hardening.yml": 2,
     "beta09-stage4-storage.yml": 1,
@@ -103,8 +103,8 @@ def evaluate(root, sha, os_image):
     status = read(root, "webadmin/src/lib/status.ts")
     require(api, (r'\"product_id\":\"dc24h\"', r'\"name\":\"dc24h.eu\"'), "C++ API identity")
     require(status, ('const PRODUCT_ID = "dc24h";', 'const STATUS_API_VERSION = "v1";',
-                     'root.api_version === STATUS_API_VERSION',
-                     'server.product_id === PRODUCT_ID && server.name === PRODUCT_NAME'),
+                     'return root.api_version === STATUS_API_VERSION && hasProductIdentity(server);',
+                     'return server.product_id === PRODUCT_ID && server.name === PRODUCT_NAME;'),
             "WebAdmin status identity")
     if status.count('!hasStatusIdentity(root, server)') != 2:
         raise ValueError("Both WebAdmin v1 status adapters must validate identity")
