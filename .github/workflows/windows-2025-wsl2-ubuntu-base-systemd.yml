@@ -3,8 +3,6 @@ name: Windows Server 2025 WSL2 Ubuntu Base qualification
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [ci/windows-2025-wsl2-ubuntu-base]
   workflow_dispatch:
 
 permissions:
@@ -67,7 +65,11 @@ jobs:
           New-Item -ItemType Directory -Force $out | Out-Null
           $dest = (wsl.exe -d $env:WSL_DISTRO -u ci --exec wslpath -a -u $out).Trim()
           if ($LASTEXITCODE -ne 0) { throw 'Evidence path translation failed' }
-          wsl.exe -d $env:WSL_DISTRO -u ci --exec cp -r /home/ci/tmp/evidence/. $dest
+          if ($env:WSL_SUITE -eq 'stage3') {
+            wsl.exe -d $env:WSL_DISTRO -u ci --exec bash -c 'set -eu; for bundle in /home/ci/tmp/evidence/stage3-*; do test -d "$bundle"; cp -r -- "$bundle" "$1"; done' -- $dest
+          } else {
+            wsl.exe -d $env:WSL_DISTRO -u ci --exec cp -r /home/ci/tmp/evidence/. $dest
+          }
           if ($LASTEXITCODE -ne 0) { throw 'Evidence export failed' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && (matrix.suite == 'stage3' || matrix.suite == 'stage4') }}
@@ -91,28 +93,58 @@ jobs:
     if: ${{ !cancelled() }}
     needs: qualify
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 30
+    env:
+      UBUNTU_RELEASE: '22.04'
+      UBUNTU_IMAGE: '22.04.5'
+      WSL_DISTRO: dc24h-ci-report-${{ github.run_id }}-${{ github.run_attempt }}
+      MATRIX_RESULT: ${{ needs.qualify.result }}
+    defaults:
+      run:
+        shell: pwsh
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           ref: ${{ env.SOURCE_SHA }}
+          fetch-depth: 0
           persist-credentials: false
+      - name: Start fresh WSL2 report verifier
+        run: ./.github/scripts/wsl2-bootstrap.ps1
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:
           pattern: wsl2-stage3-*-${{ github.run_attempt }}
           path: ${{ runner.temp }}/wsl-bundles
           merge-multiple: true
-      - name: Verify the WSL2 evidence without relabeling native Ubuntu checks
-        env:
-          PYTHONPATH: scripts
-          MATRIX_RESULT: ${{ needs.qualify.result }}
-          PYTHONUTF8: '1'
+      - name: Verify the WSL2 evidence inside Ubuntu
         run: |
-          python -m stage3.run report --mode wsl --sha $env:SOURCE_SHA --run-id $env:GITHUB_RUN_ID --attempt $env:GITHUB_RUN_ATTEMPT --input "$env:RUNNER_TEMP/wsl-bundles" --output "$env:RUNNER_TEMP/wsl-report"
-          if ($LASTEXITCODE -ne 0 -or $env:MATRIX_RESULT -ne 'success') { throw 'Incomplete or failed WSL qualification' }
+          $inputDir = Join-Path $env:RUNNER_TEMP 'wsl-bundles'
+          New-Item -ItemType Directory -Force $inputDir | Out-Null
+          $guestInput = (wsl.exe -d $env:WSL_DISTRO -u ci --exec wslpath -a -u $inputDir).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Input path translation failed' }
+          wsl.exe -d $env:WSL_DISTRO -u ci --exec cp -r $guestInput /home/ci/tmp/bundles
+          if ($LASTEXITCODE -ne 0) { throw 'Input import failed' }
+          wsl.exe -d $env:WSL_DISTRO -u ci --cd /home/ci/dc24h --exec env PYTHONPATH=scripts python3 -m stage3.run report --mode wsl --sha $env:SOURCE_SHA --run-id $env:GITHUB_RUN_ID --attempt $env:GITHUB_RUN_ATTEMPT --input /home/ci/tmp/bundles --output /home/ci/tmp/report
+          $result = $LASTEXITCODE
+          $out = Join-Path $env:RUNNER_TEMP 'wsl-report'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $dest = (wsl.exe -d $env:WSL_DISTRO -u ci --exec wslpath -a -u $out).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Report path translation failed' }
+          wsl.exe -d $env:WSL_DISTRO -u ci --exec cp -r /home/ci/tmp/report/. $dest
+          if ($LASTEXITCODE -ne 0 -or $result -ne 0 -or $env:MATRIX_RESULT -ne 'success') { throw 'Incomplete or failed WSL qualification' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: wsl2-qualification-report-${{ github.run_attempt }}
           path: ${{ runner.temp }}/wsl-report/
           if-no-files-found: error
+      - name: Unregister only this disposable WSL distribution
+        if: always()
+        run: |
+          $list = (wsl.exe --list --quiet | Out-String) -replace "`0", ''
+          if ($LASTEXITCODE -eq 0 -and (($list -split '\r?\n' | ForEach-Object { $_.Trim() }) -contains $env:WSL_DISTRO)) {
+            wsl.exe --unregister $env:WSL_DISTRO
+            if ($LASTEXITCODE -ne 0) { throw 'WSL cleanup failed' }
+          }
+          $dir = Join-Path $env:RUNNER_TEMP $env:WSL_DISTRO
+          if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+

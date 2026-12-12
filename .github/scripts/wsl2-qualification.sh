@@ -12,7 +12,7 @@ uname -r | grep -qi 'microsoft.*wsl2'
 test "$ID" = ubuntu && test "$VERSION_ID" = "$UBUNTU_RELEASE"
 test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
 test "$(stat -f -c %T .)" = ext2/ext3
-export DC24H_REQUIRE_SYSTEMD_HOST=1
+if [[ "$1" == application || "$1" == stage3 ]]; then export DC24H_REQUIRE_SYSTEMD_HOST=1; fi
 export DEBIAN_FRONTEND=noninteractive
 export CXX=g++
 native=(build-essential cmake python3 libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev)

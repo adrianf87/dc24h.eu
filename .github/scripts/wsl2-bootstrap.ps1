@@ -16,7 +16,7 @@ wsl.exe --status
 if ($LASTEXITCODE -ne 0) { throw 'WSL status failed' }
 $dir = Join-Path $env:RUNNER_TEMP $env:WSL_DISTRO
 New-Item -ItemType Directory -Path $dir | Out-Null
-$file = "ubuntu-base-$env:UBUNTU_IMAGE-base-amd64.tar.gz"
+$file = "ubuntu-base-${env:UBUNTU_IMAGE}-base-amd64.tar.gz"
 $url = "https://cdimage.ubuntu.com/ubuntu-base/releases/$env:UBUNTU_RELEASE/release"
 Invoke-WebRequest "$url/$file" -OutFile (Join-Path $dir $file) -MaximumRetryCount 3
 Invoke-WebRequest "$url/SHA256SUMS" -OutFile (Join-Path $dir 'SHA256SUMS') -MaximumRetryCount 3
@@ -37,7 +37,7 @@ $instance = Join-Path $dir 'instance'
 New-Item -ItemType Directory $instance | Out-Null
 wsl.exe --import $env:WSL_DISTRO $instance (Join-Path $dir 'rootfs.tar') --version 2
 if ($LASTEXITCODE -ne 0) { throw 'WSL2 import failed; nested virtualization may be unavailable' }
-$list = (wsl.exe --list --verbose | Out-String) -replace [char]0, ''
+$list = (wsl.exe --list --verbose | Out-String) -replace "`0", ''
 if ($LASTEXITCODE -ne 0 -or $list -notmatch ('(?m)^\s*\*?\s*' + [regex]::Escape($env:WSL_DISTRO) + '\s+\S+\s+2\s*$')) { throw 'WSL2 registration not confirmed' }
 Write-Host $list
 $script = @'
