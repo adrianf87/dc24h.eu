@@ -39,30 +39,27 @@ ACTIVE_DISPLAY = {
     "webadmin/src/lib/branding.ts": (BRAND,),
     "webadmin/public-stage4/index.html": (BRAND,),
 }
-WORKFLOWS = (
-    "build.yml",
-    "beta07-codeql.yml",
-    "beta08-hardening.yml",
-    "beta09-stage4-storage.yml",
-    "stage4-ubuntu-vm-validation.yml",
-    "stage5-security-e2e.yml",
-)
+REPOSITORY_GUARD = f"github.repository == '{REPO}'"
 EXPECTED_REPOSITORY_GUARDS = {
-    "build.yml": 3,
-    "beta07-codeql.yml": 1,
-    "beta08-hardening.yml": 2,
-    "beta09-stage4-storage.yml": 1,
-    "stage4-ubuntu-vm-validation.yml": 1,
-    "stage5-security-e2e.yml": 1,
+    "build.yml": (REPOSITORY_GUARD,) * 3 + (REPOSITORY_GUARD + " && github.event_name == 'pull_request'",),
+    "beta07-codeql.yml": (REPOSITORY_GUARD,),
+    "beta08-hardening.yml": (REPOSITORY_GUARD, REPOSITORY_GUARD),
+    "beta09-stage4-storage.yml": (REPOSITORY_GUARD,),
+    "stage4-ubuntu-vm-validation.yml": (REPOSITORY_GUARD,),
+    "stage5-security-e2e.yml": (REPOSITORY_GUARD,),
 }
+WORKFLOWS = tuple(EXPECTED_REPOSITORY_GUARDS)
 LEGACY_BRAND = re.compile(r"(?i)(?:dc24h\.eu[ -]high[ -]starter|\bhigh starter\b|dc24h\.eu-twilight)")
 
 
 def read(root, relative):
     base = Path(root).resolve(strict=True)
     target = (base / relative).resolve(strict=True)
-    if not target.is_relative_to(base) or not target.is_file() or (
-            not 0 < target.stat().st_size <= 1024 * 1024):
+    try:
+        target.relative_to(base)
+    except ValueError:
+        raise ValueError("Missing, unbounded or external identity source") from None
+    if not target.is_file() or not 0 < target.stat().st_size <= 1024 * 1024:
         raise ValueError("Missing, unbounded or external identity source")
     return target.read_text(encoding="utf8")
 
@@ -70,6 +67,14 @@ def read(root, relative):
 def require(text, phrases, area):
     if not all(phrase in text for phrase in phrases):
         raise ValueError("Product identity or security contract regressed: " + area)
+
+
+def check_ci_repository_guards(root):
+    for workflow, expected in EXPECTED_REPOSITORY_GUARDS.items():
+        content = read(root, ".github/workflows/" + workflow)
+        guards = tuple(re.findall(r"(?m)^    if: (.*github\.repository.*)$", content))
+        if guards != expected:
+            raise ValueError(f"{workflow}: unexpected hosted CI repository or event guard")
 
 
 def evaluate(root, sha, os_image):
@@ -138,11 +143,7 @@ def evaluate(root, sha, os_image):
             lock.get("name") != package["name"] or
             lock.get("packages", {}).get("", {}).get("name") != package["name"]):
         raise ValueError("WebAdmin npm manifest and lock name diverged")
-    for workflow in WORKFLOWS:
-        text = read(root, ".github/workflows/" + workflow)
-        guards = re.findall(r"github\.repository == '([^']+)'", text)
-        if guards != [REPO] * EXPECTED_REPOSITORY_GUARDS[workflow]:
-            raise ValueError("Hosted CI no longer selects the canonical repository")
+    check_ci_repository_guards(root)
 
     readme = read(root, "README.md")
     require(readme, ("# " + BRAND, "High Starter v0.9.20-rc.1 pre-release",

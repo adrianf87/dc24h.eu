@@ -118,6 +118,7 @@ class TwilightStageSixPreflightTests(unittest.TestCase):
                  "ServerName other.invalid"),
                 (".github/workflows/build.yml",
                  "github.repository == 'adrianf87/dc24h.eu'", "github.repository == 'other/repo'"),
+                (".github/workflows/build.yml", " && github.event_name == 'pull_request'", ""),
                 ("README.md", "High Starter v0.9.20-rc.1 pre-release", "is the original project"),
                 ("webadmin/package.json", "dc24h-webadmin", "old-package")):
             with self.subTest(filename=filename), tempfile.TemporaryDirectory() as directory:

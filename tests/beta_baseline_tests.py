@@ -7,6 +7,8 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from dc24h_stage6_preflight import check_ci_repository_guards
 
 
 def require(condition, message, errors):
@@ -78,23 +80,10 @@ def check_no_custom_workers(errors):
 
 
 def check_ci_repository_allowlists(errors):
-    canonical = "github.repository == 'adrianf87/dc24h.eu'"
-    policies = {
-        "build.yml": 4,
-        "beta07-codeql.yml": 1,
-        "beta08-hardening.yml": 2,
-        "beta09-stage4-storage.yml": 1,
-        "stage4-ubuntu-vm-validation.yml": 1,
-        "stage5-security-e2e.yml": 1,
-    }
-    for name, count in policies.items():
-        content = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
-        guards = re.findall(r"(?m)^\s*if: (.*github\.repository.*)$", content)
-        expected = [canonical] * count
-        if name == "build.yml":
-            expected[-1] += " && github.event_name == 'pull_request'"
-        require(guards == expected,
-                f"{name}: expected {count} jobs restricted to the canonical repository", errors)
+    try:
+        check_ci_repository_guards(ROOT)
+    except ValueError as error:
+        errors.append(str(error))
 
 
 def check_ci_apt_source_policy(errors):
