@@ -63,9 +63,10 @@ Json beta09_os_provenance(const fs::path& root, std::string_view sha, std::strin
         require(inventory.size() <= 5000, "Unbounded native Ubuntu package inventory");
     }
     Json selected = Json::object();
-    for (const std::string_view required : required_apt) {
+    for (const auto* required : required_apt) {
+        const auto qualified_prefix = std::string(required) + ':';
         for (const auto& [name, value] : inventory) {
-            if (name == required || name.starts_with(std::string(required) + ':')) {
+            if (name == required || name.starts_with(qualified_prefix)) {
                 require(!selected.contains(required), "Ambiguous native Ubuntu build dependency");
                 selected[required] = value;
             }
