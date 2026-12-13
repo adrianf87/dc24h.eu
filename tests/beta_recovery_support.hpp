@@ -5,7 +5,6 @@
 namespace beta_test {
 inline constexpr auto previous_sha = "5cd7b571fd974cbb7d59d8e4478185ff819e248a";
 inline constexpr auto previous_version = "dc24h.eu beta-0.5.16";
-inline constexpr auto previous_status_blob = "7bd1abc9c38d8f9f62f990fa0aec12c6f992bfab";
 
 class Session {
 public:

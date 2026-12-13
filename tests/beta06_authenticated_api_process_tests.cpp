@@ -81,10 +81,11 @@ fs::path gateway_directory(const fs::path& root, const fs::path& temporary, cons
         return live;
     }
     verify_checkout(historical);
-    const auto old_status = historical / "webadmin/src/lib/status.ts";
-    require(fs::is_regular_file(fs::symlink_status(old_status)) &&
-            trim(checked({"git", "-C", historical.string(), "hash-object", old_status.string()}, 10s)) ==
-                previous_status_blob, "Historical status parser differs from immutable source");
+    constexpr std::array historical_parsers{
+        std::pair{"status.ts", "7bd1abc9c38d8f9f62f990fa0aec12c6f992bfab"},
+        std::pair{"access.ts", "4d4e16ddd76a34a68934f468e648fc572eeaf193"},
+        std::pair{"management.ts", "04e21be677a9cf724ab4428e0aaf7ce6e88fc47d"},
+        std::pair{"roles.ts", "d2f9633c5274bd35441cb84319f12c6e2e9d51fc"}};
     const auto fixture = temporary / "historical-identity-gateway";
     private_directory(fixture);
     for (const auto& entry : fs::directory_iterator(live)) {
@@ -94,10 +95,20 @@ fs::path gateway_directory(const fs::path& root, const fs::path& temporary, cons
             fs::copy(entry.path(), fixture / name, fs::copy_options::recursive | fs::copy_options::copy_symlinks);
         }
     }
-    // Keep the exact historical parser in the disposable gateway. The current
-    // adapter additionally imports this error type, which v11 did not export.
-    write_private_file(fixture / "src/lib/status.ts", read_file(old_status) +
-                       "\nexport class UnsupportedStatusContract extends Error {}\n");
+    for (const auto& [name, blob] : historical_parsers) {
+        const auto relative = fs::path("src/lib") / name;
+        const auto old = historical / "webadmin" / relative;
+        require(fs::is_regular_file(fs::symlink_status(old)) &&
+                trim(checked({"git", "-C", historical.string(), "hash-object", old.string()}, 10s)) == blob,
+                "Historical gateway parser differs from immutable source");
+        auto source = read_file(old);
+        if (std::string_view(name) == "status.ts") {
+            // Supply the error type imported by the current adapter. The
+            // pinned status parser itself continues to require the v11 shape.
+            source += "\nexport class UnsupportedStatusContract extends Error {}\n";
+        }
+        write_private_file(fixture / relative, source);
+    }
     fs::create_directory_symlink(fs::canonical(live / "node_modules"), fixture / "node_modules");
     return fixture;
 }
