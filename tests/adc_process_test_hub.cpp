@@ -5,7 +5,6 @@
 #include <fcntl.h>
 
 #include <cerrno>
-#include <cstdlib>
 #include <regex>
 #include <thread>
 
@@ -41,24 +40,6 @@ unsigned parse_port(const std::smatch& match) {
 }
 
 } // namespace
-
-bool ipv6_loopback_available() {
-    const Fd probe(::socket(AF_INET6, SOCK_STREAM | SOCK_CLOEXEC, 0));
-    if (probe.get() >= 0) {
-        const auto endpoint = ipv6_endpoint(0);
-        if (::bind(probe.get(), reinterpret_cast<const sockaddr*>(&endpoint), sizeof(endpoint)) == 0) {
-            return true;
-        }
-    }
-    require(errno == EADDRNOTAVAIL || errno == EAFNOSUPPORT || errno == EPROTONOSUPPORT,
-            "Unexpected failure probing IPv6 loopback");
-    return false;
-}
-
-bool ipv6_loopback_required() {
-    const auto* strict = std::getenv("DC24H_REQUIRE_IPV6_LOOPBACK");
-    return strict != nullptr && std::string_view(strict) == "1";
-}
 
 void expect_line(AdcPeer& peer, std::string_view expected, std::source_location where) {
     require(peer.line() == expected, "Unexpected ADC reply (expected " + std::string(expected.substr(0, 4)) + ')', where);

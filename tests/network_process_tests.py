@@ -12,7 +12,6 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
-from ipv6_loopback_support import local_ip_families
 
 BINARY = os.path.abspath(sys.argv.pop(1))
 READY = re.compile(rb"Network listening on (\[[^\]]+\]|[^ :]+):([0-9]+)")
@@ -148,22 +147,6 @@ class NetworkProcessTests(unittest.TestCase):
         peer = hub.connect()
         hub.stop()
         self.assert_closed(peer)
-
-    def test_dual_stack_listeners_share_a_port_and_connection_limit(self):
-        if True not in local_ip_families():
-            self.skipTest('IPv6 loopback unavailable')
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as available:
-            available.bind(('127.0.0.1', 0))
-            port = available.getsockname()[1]
-        hub = Hub(self, '--listen', f'127.0.0.1:{port}', '--listen', f'[::1]:{port}',
-                  '--max-connections', '2', listeners=2)
-        peers = [hub.connect(0), hub.connect(1)]
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            list(pool.map(self.negotiate, peers))
-        self.assert_closed(hub.connect(0))
-        self.assert_closed(hub.connect(1))
-        hub.stop()
-        self.assertIn(b'accepted=2 rejected=2', hub.log)
 
     def test_connection_burst_allows_progress_on_both_listeners(self):
         hub = self.hub('--listen', '127.0.0.1:0', listeners=2)

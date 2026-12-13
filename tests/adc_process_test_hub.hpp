@@ -1,6 +1,7 @@
 #pragma once
 
 #include "adc_process_test_peer.hpp"
+#include "ipv6_loopback_support.hpp"
 #include "tls_test_credentials.hpp"
 
 #include <nlohmann/json.hpp>
@@ -10,8 +11,6 @@
 
 namespace process_test {
 
-bool ipv6_loopback_available();
-bool ipv6_loopback_required();
 
 void expect_line(AdcPeer& peer, std::string_view expected,
                  std::source_location where = std::source_location::current());

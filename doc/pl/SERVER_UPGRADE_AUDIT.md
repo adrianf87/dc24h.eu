@@ -63,6 +63,6 @@ WHERE r.is_current = TRUE ORDER BY f.installed_path;
 - Aktualizacja rzeczywistej izolowanej bazy MariaDB z danymi wszystkich klas, w tym Owner, aktywnymi i odwołanymi poświadczeniami, banami, audytem oraz poprzednim inwentarzem: porównanie danych i relacji przed/po. Nieoczekiwany konflikt lub utrata rekordu to FAIL.
 - Awaria backupu/odtworzenia, błędna suma, brak miejsca, niekompletny manifest, przerwanie DDL, instalacji lub przełączenia: brak czyszczenia przed kwalifikacją, odwracalny stan po awarii.
 - Aktualizacja plików A/B: nowy kod zastępuje stary, tylko zatwierdzone nieużywane pliki są usuwane, sekrety i lokalne zmiany zostają; testy z symlinkiem i ścieżką poza katalogiem muszą odmówić usunięcia.
-- Zweryfikowany rollback dopasowanego SQL i prywatnego stanu oraz kodu; rzeczywiste testy ADC/ADCS i WebAdmin. Istniejące testy [instalatora](../../tests/install_dc24h_config_tests.py) i [inwentarza](../../webadmin/tests/stage4-inventory.test.ts) są punktem wyjścia, nie dowodem pełnej aktualizacji.
+- Zweryfikowany rollback dopasowanego SQL i prywatnego stanu oraz kodu; rzeczywiste testy ADC/ADCS i WebAdmin. Istniejące testy [instalatora](../../tests/install_dc24h_config_tests.cpp) i [inwentarza](../../webadmin/tests/stage4-inventory.test.ts) są punktem wyjścia, nie dowodem pełnej aktualizacji.
 
 Do wykonania pozostaje implementacja oraz kwalifikacja na izolowanym systemie; ten audyt nie wykonuje resetu, migracji, aktualizacji ani wdrożenia.

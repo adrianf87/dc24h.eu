@@ -1,0 +1,189 @@
+#include "beta_test_support.hpp"
+#include "process_test_command.hpp"
+
+#include <algorithm>
+#include <cstdlib>
+#include <map>
+#include <regex>
+#include <set>
+#include <sstream>
+
+namespace {
+using namespace process_test;
+using Json = nlohmann::json;
+using Libraries = std::set<std::string>;
+
+const Libraries product{"libcrypto.so.3", "libgcrypt.so.20", "libmariadb.so.3", "libmaxminddb.so.0", "libssl.so.3"};
+// Ubuntu 22.04 uses SONAME 2. Debian 12/13 and Ubuntu 24.04/26.04 use 3.
+const Libraries utf8proc{"libutf8proc.so.2", "libutf8proc.so.3"};
+const Libraries runtime{"libc.so.6", "libgcc_s.so.1", "libm.so.6", "libstdc++.so.6"};
+const std::map<std::string, Libraries> sanitizers{
+    {"address", {"libasan.so.6", "libasan.so.8"}},
+    {"undefined", {"libubsan.so.1"}},
+    {"thread", {"libtsan.so.0", "libtsan.so.2"}}
+};
+
+Libraries needed_entries(const fs::path& binary, const std::string& readelf) {
+    const auto result = capture({readelf, "-d", binary.string()}, 5s, {}, {"LC_ALL=C"});
+    require(result.status == 0, "Cannot read dynamic section of " + binary.filename().string());
+    require(result.out.find("(RPATH)") == result.out.npos && result.out.find("(RUNPATH)") == result.out.npos,
+            binary.filename().string() + " has a runtime search path");
+    const std::regex needed(R"(\(NEEDED\)\s+Shared library: \[([^\]]+)\])");
+    Libraries libraries;
+    for (std::sregex_iterator item(result.out.begin(), result.out.end(), needed), end; item != end; ++item) {
+        libraries.insert((*item)[1].str());
+    }
+    return libraries;
+}
+
+bool check_libraries(std::string_view name, const Libraries& needed, const std::string& mode, std::ostream& errors) {
+    auto required = product;
+    if (name == "dc24h") {
+        required.insert("libcurl.so.4");
+    }
+    for (const auto& library : required) {
+        if (!needed.contains(library)) {
+            errors << name << " is missing a required library: " << library << '\n';
+            return false;
+        }
+    }
+    auto allowed = required;
+    allowed.insert(runtime.begin(), runtime.end());
+    const auto selected_utf8 = std::count_if(utf8proc.begin(), utf8proc.end(), [&](const auto& library) {
+        return needed.contains(library);
+    });
+    if (selected_utf8 != 1) {
+        errors << name << " must link exactly one of libutf8proc.so.2 and libutf8proc.so.3\n";
+        return false;
+    }
+    allowed.insert(utf8proc.begin(), utf8proc.end());
+    if (!mode.empty() && !sanitizers.contains(mode)) {
+        errors << "DC24H_SANITIZER must be address, undefined, thread, or empty\n";
+        return false;
+    }
+    for (const auto& [sanitizer, libraries] : sanitizers) {
+        const auto count = std::count_if(libraries.begin(), libraries.end(), [&](const auto& library) {
+            return needed.contains(library);
+        });
+        if (sanitizer == mode) {
+            if (count != 1) {
+                errors << name << " must link exactly one " << mode << " sanitizer runtime\n";
+                return false;
+            }
+            allowed.insert(libraries.begin(), libraries.end());
+        } else if (count != 0) {
+            errors << name << " links an unselected " << sanitizer << " sanitizer runtime\n";
+            return false;
+        }
+    }
+    for (const auto& library : needed) {
+        if (!allowed.contains(library)) {
+            errors << name << " links an unexpected library: " << library << '\n';
+            return false;
+        }
+    }
+    return true;
+}
+
+void check_policy_regressions() {
+    // Independent fixture. Removing a required SONAME from the audit must fail this check.
+    for (const std::string_view name : {"dc24h", "dc24h-owner", "dc24h-account-admin"}) {
+        for (const auto* utf8 : {"libutf8proc.so.2", "libutf8proc.so.3"}) {
+            const Libraries common{"libcrypto.so.3", "libssl.so.3", "libgcrypt.so.20",
+                                   "libmariadb.so.3", "libmaxminddb.so.0", "libc.so.6", utf8};
+            auto normal = common;
+            if (name == "dc24h") {
+                normal.insert("libcurl.so.4");
+            }
+            const auto check = [&](std::string_view label, bool expected, const std::string& mode = "",
+                                   std::initializer_list<std::string> add = {}, const std::string& remove = "") {
+                auto fixture = normal;
+                fixture.erase(remove);
+                fixture.insert(add);
+                std::ostringstream errors;
+                require(check_libraries(name, fixture, mode, errors) == expected,
+                        "Dependency policy regression for " + std::string(name) + ": " + std::string(label));
+            };
+            check("required libraries", true);
+            check("missing MaxMindDB", false, "", {}, "libmaxminddb.so.0");
+            check("wrong MaxMindDB SONAME", false, "", {"libmaxminddb.so.1"}, "libmaxminddb.so.0");
+            check("extra MaxMindDB SONAME", false, "", {"libmaxminddb.so.1"});
+            check("unexpected library", false, "", {"libunexpected.so.1"});
+            check("unselected sanitizer", false, "", {"libubsan.so.1"});
+            check("selected UBSan", true, "undefined", {"libubsan.so.1"});
+            check("selected ASan 6", true, "address", {"libasan.so.6"});
+            check("selected ASan 8", true, "address", {"libasan.so.8"});
+            check("selected TSan 0", true, "thread", {"libtsan.so.0"});
+            check("selected TSan 2", true, "thread", {"libtsan.so.2"});
+            check("missing selected sanitizer", false, "undefined");
+            check("foreign sanitizer", false, "undefined", {"libubsan.so.1", "libasan.so.8"});
+        }
+    }
+}
+
+void check_webadmin(const fs::path& root) {
+    const auto package = Json::parse(read_file(root / "webadmin/package.json"));
+    const auto lockfile = Json::parse(read_file(root / "webadmin/package-lock.json"));
+    const auto& packages = lockfile.at("packages");
+    const auto& locked = packages.at("");
+    require(locked.is_object(), "WebAdmin lockfile has no root package");
+    const std::regex exact(R"([0-9]+\.[0-9]+\.[0-9]+)");
+    for (const auto* field : {"dependencies", "devDependencies"}) {
+        const auto declared = package.value(field, Json::object());
+        require(declared == locked.value(field, Json::object()), std::string("WebAdmin lockfile differs in ") + field);
+        for (const auto& [name, version] : declared.items()) {
+            require(version.is_string() && std::regex_match(version.get_ref<const std::string&>(), exact),
+                    "WebAdmin dependency is not an exact version: " + name);
+        }
+    }
+    for (const auto& [name, meta] : packages.items()) {
+        if (name.empty() || !meta.is_object() || !meta.contains("resolved") || meta.at("resolved").is_null()) {
+            continue;
+        }
+        require(meta.value("resolved", std::string{}).starts_with("https://registry.npmjs.org/"),
+                "WebAdmin package is not from the npm registry: " + name);
+        require(meta.value("integrity", std::string{}).starts_with("sha512-"),
+                "WebAdmin package has no sha512 integrity: " + name);
+    }
+}
+
+void check_security_tests(const fs::path& root, const fs::path& build, const std::string& ctest) {
+    const auto result = capture({ctest, "--test-dir", build.string(), "--show-only=json-v1"});
+    result.expect(0);
+    std::set<std::string> registered;
+    const auto catalog = Json::parse(result.out);
+    for (const auto& test : catalog.at("tests")) {
+        registered.insert(test.at("name").get<std::string>());
+    }
+    std::set<std::string> required;
+    std::istringstream manifest(read_file(root / "tests/security_tests.manifest"));
+    for (std::string line; std::getline(manifest, line);) {
+        const auto first = line.find_first_not_of(" \t\r");
+        if (first == line.npos || line[first] == '#') {
+            continue;
+        }
+        const auto name = line.substr(first, line.find_last_not_of(" \t\r") - first + 1);
+        require(required.insert(name).second, "Security test manifest contains a duplicate name: " + name);
+        require(registered.contains(name), "Security test is not registered: " + name);
+    }
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    return beta_test::test_main([&] {
+        process_test::require(argc == 8, "Expected source tree, build tree, CTest, readelf and three hub binaries");
+        check_policy_regressions();
+        check_security_tests(argv[1], argv[2], argv[3]);
+        check_webadmin(argv[1]);
+        const auto* sanitizer = std::getenv("DC24H_SANITIZER");
+        bool valid = true;
+        for (int index = 5; index < argc; ++index) {
+            const process_test::fs::path binary = argv[index];
+            process_test::require(process_test::fs::is_regular_file(binary), "Missing audited binary: " + binary.filename().string());
+            valid = check_libraries(binary.filename().string(), needed_entries(binary, argv[4]),
+                                    sanitizer ? sanitizer : "", std::cerr) && valid;
+        }
+        process_test::require(valid, "Dependency audit failed");
+        std::cout << "Dependency audit OK\n";
+    });
+}
