@@ -1,5 +1,10 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 63
+
+- Run the ADC/ADCS MSG process test directly in C++, covering fragmented messages, syntax recovery, rejected messages and log privacy.
+- Add the Build 63 offline upgrade manifest with hub migration 13 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 62
 
 - Run the ADC/ADCS guest-login process suite directly in C++, covering presence, rejection, TLS deadlines and slow-reader fairness.
