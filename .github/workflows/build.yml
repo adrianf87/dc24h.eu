@@ -45,7 +45,7 @@ jobs:
         run: |
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake python3 libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev libmaxminddb-dev \
-            libmariadb-dev nlohmann-json3-dev libexpat1-dev mariadb-server apache2 openssl ncdc libsqlite3-dev msmtp certbot pebble iproute2
+            libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev pkg-config mariadb-server apache2 openssl ncdc libsqlite3-dev msmtp certbot pebble iproute2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
@@ -126,7 +126,7 @@ jobs:
         run: |
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake python3 libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev \
-            libmaxminddb-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev apache2 openssl
+            libmaxminddb-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev pkg-config apache2 openssl
       - name: Build, audit and test the installed static preview
         working-directory: webadmin
         run: |
@@ -162,7 +162,7 @@ jobs:
         run: |
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake python3 libutf8proc-dev libgcrypt20-dev \
-            libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev
+            libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev pkg-config
       - name: Compile and test under sanitizer
         run: |
           cmake -S . -B "$RUNNER_TEMP/dc24h-sanitizer" -DCMAKE_BUILD_TYPE=Debug \

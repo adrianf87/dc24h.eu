@@ -42,14 +42,16 @@ jobs:
       - name: Compile isolated Stage IV hub on Ubuntu
         run: |
           bash .github/scripts/install-ci-deps.sh \
-            build-essential cmake libssl-dev libcurl4-openssl-dev libmaxminddb-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev mariadb-server apache2 openssl
+            build-essential cmake libssl-dev libcurl4-openssl-dev libmaxminddb-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev pkg-config mariadb-server apache2 openssl
           cmake -S . -B build/Stage4VM -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
           cmake --build build/Stage4VM --target dc24h dc24h-account-admin account_webadmin_tests \
               beta06_authenticated_api_process_tests beta06_previous_version_rollback beta07_dpkg_process_tests \
-              beta07_offline_capture_tests beta07_recovery_preflight_tests beta08_fix_pass3_tests --parallel "$(nproc)"
+              beta07_offline_capture_tests beta07_recovery_preflight_tests beta08_fix_pass3_tests \
+              beta08_recovery_auth_tests beta08_postrollback_state_tests beta08_restored_login_budget_tests \
+              --parallel "$(nproc)"
       - name: Check offline recovery prerequisites
         run: |
-          ctest --test-dir build/Stage4VM --output-on-failure -R '^beta[.](07[.]recovery[.]|08[.]fix[.]pass3$)'
+          ctest --test-dir build/Stage4VM --output-on-failure -R '^beta\.(07\.recovery\.|08\.(fix\.pass3|recovery\.auth|restored\.login\.budget)$)'
       - name: Exercise bounded ADC/ADCS loopback and endurance
         env:
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -73,6 +75,8 @@ jobs:
           npm test
           npx playwright install chromium
           npx playwright test tests/public-stage4.spec.ts
+      - name: Verify native post-rollback WebAdmin fixture
+        run: ctest --test-dir build/Stage4VM --output-on-failure -R '^beta\.08\.postrollback\.state$'
       - name: Build pinned beta-0.5.16 fixtures
         env:
           PREVIOUS_SHA: 5cd7b571fd974cbb7d59d8e4478185ff819e248a

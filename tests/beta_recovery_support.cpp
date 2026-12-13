@@ -331,40 +331,65 @@ void RecoveryPair::restore(const MariaDb& database, const fs::path& destination)
     verify(destination);
 }
 
+void initialize_recovery_ledger(const fs::path& path) {
+    const auto directory = open_private_directory(path.parent_path());
+    create_private(directory.get(), path.filename(), "");
+}
+
+std::string sign_recovery_pair(const fs::path& manifest, const fs::path& key_path, const fs::path& authentication) {
+    const auto key = private_contents(key_path, 32);
+    require(key.size() == 32, "Offline recovery key must be 256 bits");
+    const auto key_id = sha256(key).substr(0, 32);
+    const auto raw = private_contents(manifest, 4096);
+    const auto domain = std::string("dc24h-beta08-offline-pair-v1") + '\0';
+    const auto directory = open_private_directory(authentication.parent_path());
+    const Json tag{{"schema", 1}, {"algorithm", "HMAC-SHA256"}, {"key_id", key_id},
+                   {"pair_sha256", sha256(raw)}, {"mac", hmac_sha256(key, domain + raw)}};
+    create_private(directory.get(), authentication.filename(), tag.dump() + "\n");
+    return key_id;
+}
+
 void RecoveryPair::authenticate(const fs::path& trust) {
     private_directory(trust);
-    const auto key = hex_bytes(random_token());
     const auto directory = open_private_directory(trust);
-    create_private(directory.get(), "key", key);
-    create_private(directory.get(), "accepted", "");
-    key_id_ = sha256(key).substr(0, 32);
-    const auto raw = private_contents(manifest_, 4096);
-    const auto domain = std::string("dc24h-beta08-offline-pair-v1") + '\0';
-    save(authentication_, {{"schema", 1}, {"algorithm", "HMAC-SHA256"}, {"key_id", key_id_},
-                            {"pair_sha256", sha256(raw)}, {"mac", hmac_sha256(key, domain + raw)}});
+    create_private(directory.get(), "key", hex_bytes(random_token()));
+    initialize_recovery_ledger(trust / "accepted");
+    key_id_ = sign_recovery_pair(manifest_, trust / "key", authentication_);
 }
 
 void RecoveryPair::accept(const fs::path& trust, bool consume,
                           const std::function<void(bool appended)>& ledger_checkpoint) const {
-    verify_pair();
-    const auto key = private_contents(trust / "key", 32);
+    (void)accept_detached(authentication_, trust / "key", key_id_, trust / "accepted", consume, ledger_checkpoint);
+}
+
+Json RecoveryPair::accept_detached(const fs::path& authentication, const fs::path& key_path, std::string_view key_id,
+                                   const fs::path& ledger_path, bool consume,
+                                   const std::function<void(bool appended)>& ledger_checkpoint) const {
+    require(hex_string(key_id, 32), "Independent offline trust anchor ID required");
     const auto pair = private_contents(manifest_, 4096);
-    const auto auth = Json::parse(private_contents(authentication_, 4096));
+    verify_pair();
+    const auto key = private_contents(key_path, 32);
+    const auto auth = Json::parse(private_contents(authentication, 4096));
+    const auto valid_hex = [&](const char* name, std::size_t length) {
+        return auth.contains(name) && auth[name].is_string() && hex_string(auth[name].get_ref<const std::string&>(), length);
+    };
+    require(auth.is_object() && auth.size() == 5 && member(auth, "schema").is_number_integer() && auth["schema"] == 1 &&
+            member(auth, "algorithm") == "HMAC-SHA256" && valid_hex("key_id", 32) &&
+            valid_hex("pair_sha256", 64) && valid_hex("mac", 64), "Invalid authenticated recovery format");
+    const auto digest = sha256(pair);
+    require(auth["pair_sha256"] == digest, "Authenticated pair digest mismatch");
     const auto domain = std::string("dc24h-beta08-offline-pair-v1") + '\0';
     const auto expected = hmac_sha256(key, domain + pair);
-    const auto digest = sha256(pair);
-    const auto mac = auth.at("mac").get<std::string>();
-    require(key.size() == 32 && hex_string(key_id_, 32) && sha256(key).substr(0, 32) == key_id_ &&
-            auth.at("schema") == 1 && auth.at("algorithm") == "HMAC-SHA256" &&
-            auth.at("key_id") == key_id_ && auth.at("pair_sha256") == digest &&
-            mac.size() == expected.size() && CRYPTO_memcmp(mac.data(), expected.data(), expected.size()) == 0,
-            "Detached rollback authentication failed");
-    const auto directory = open_private_directory(trust);
-    const Fd ledger(::openat(directory.get(), "accepted", O_RDWR | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+    const auto& mac = auth["mac"].get_ref<const std::string&>();
+    require(key.size() == 32 && sha256(key).substr(0, 32) == key_id && auth["key_id"] == key_id &&
+            CRYPTO_memcmp(mac.data(), expected.data(), expected.size()) == 0, "Unknown-key or invalid authenticated recovery pair");
+    require(private_contents(manifest_, 4096) == pair, "Recovery manifest changed during verification");
+    const auto directory = open_private_directory(ledger_path.parent_path());
+    const Fd ledger(::openat(directory.get(), ledger_path.filename().c_str(), O_RDWR | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
     struct stat pinned{}, current{};
     require(ledger.get() >= 0 && ::flock(ledger.get(), LOCK_EX) == 0 && ::fstat(ledger.get(), &pinned) == 0,
             "Could not lock recovery acceptance ledger");
-    const auto raw = read_private(directory.get(), "accepted", 1048576, true);
+    const auto raw = read_private(directory.get(), ledger_path.filename(), 1048576, true);
     require(raw.empty() || raw.ends_with('\n'), "Invalid recovery acceptance ledger");
     std::istringstream entries(raw);
     std::set<std::string> seen;
@@ -373,7 +398,7 @@ void RecoveryPair::accept(const fs::path& trust, bool consume,
     }
     require(!seen.contains(digest), "Recovery pair already accepted");
     const auto same_ledger = [&] {
-        return ::fstatat(directory.get(), "accepted", &current, AT_SYMLINK_NOFOLLOW) == 0 &&
+        return ::fstatat(directory.get(), ledger_path.filename().c_str(), &current, AT_SYMLINK_NOFOLLOW) == 0 &&
                current.st_ino == pinned.st_ino && current.st_dev == pinned.st_dev;
     };
     if (ledger_checkpoint) {
@@ -389,6 +414,8 @@ void RecoveryPair::accept(const fs::path& trust, bool consume,
         require(::fsync(ledger.get()) == 0, "Could not sync recovery acceptance ledger");
         require(same_ledger(), "Recovery acceptance ledger replaced during append");
     }
+    return {{"schema", 1}, {"source_sha", source_sha_}, {"verified_components", stores.size() + 1},
+            {"authenticated", true}, {"key_id", key_id}, {"anti_reuse_recorded", consume}, {"restore_performed", false}};
 }
 
 void make_gateway_fixture(const fs::path& directory) {

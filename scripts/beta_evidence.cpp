@@ -44,6 +44,7 @@ struct Case {
 struct Junit {
     XML_Parser parser;
     std::map<std::string, Case> cases;
+    const std::set<std::string>* required;
     std::size_t depth = 0;
     std::map<std::size_t, Case*> active;
     std::exception_ptr failure;
@@ -73,6 +74,9 @@ void xml_start(void* data, const char* name, const char** attributes) noexcept {
                 item.time = attributes[1];
             }
         }
+        if (xml.required && !xml.required->contains(identity)) {
+            return;
+        }
         auto [it, inserted] = xml.cases.emplace(std::move(identity), std::move(item));
         require(inserted, "Duplicate CTest test case");
         xml.active.emplace(xml.depth, &it->second);
@@ -91,14 +95,14 @@ void xml_doctype(void* data, const char*, const char*, const char*, int) noexcep
     XML_StopParser(static_cast<Junit*>(data)->parser, XML_FALSE);
 }
 
-std::map<std::string, Case> junit_cases(const fs::path& path) {
+std::map<std::string, Case> junit_cases(const fs::path& path, const std::set<std::string>* required = nullptr) {
     require(fs::is_regular_file(path), "Missing CTest JUnit");
     std::ifstream input(path, std::ios::binary);
     require(input.good(), "Cannot read CTest JUnit");
     std::unique_ptr<std::remove_pointer_t<XML_Parser>, decltype(&XML_ParserFree)>
         parser(XML_ParserCreateNS(nullptr, '|'), XML_ParserFree);
     require(parser != nullptr, "Cannot initialize JUnit parser");
-    Junit xml{parser.get(), {}, 0, {}, {}};
+    Junit xml{parser.get(), {}, required, 0, {}, {}};
     XML_SetUserData(parser.get(), &xml);
     XML_SetElementHandler(parser.get(), xml_start, xml_end);
     XML_SetStartDoctypeDeclHandler(parser.get(), xml_doctype);
@@ -322,6 +326,18 @@ const std::map<std::string, std::string> client_capabilities{
     {"adc_transfer_error_recovery", "adc.transfererrors.ncdc"},
     {"adcs_transfer_error_recovery", "adcs.transfererrors.ncdc"},
 };
+
+ClientStates junit_states(const fs::path& junit, const std::set<std::string>& required, bool browser) {
+    const auto cases = junit_cases(junit, &required);
+    ClientStates states;
+    for (const auto& [name, item] : cases) {
+        const auto seconds = decimal(item.time);
+        const auto status_ok = browser || item.status == "run" || item.status == "passed";
+        const auto duration_ok = std::isfinite(seconds) && (browser ? seconds > 0 : seconds >= 0);
+        states.emplace(name, item.passed && status_ok && duration_ok ? "passed" : "failed");
+    }
+    return states;
+}
 
 ClientStates client_tests(const fs::path& junit) {
     const auto cases = junit_cases(junit);

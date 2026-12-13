@@ -229,7 +229,7 @@ jobs:
         run: |
           bash .github/scripts/install-ci-deps.sh \
             cmake g++ libssl-dev libcurl4-openssl-dev libmaxminddb-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev \
-            nlohmann-json3-dev libexpat1-dev mariadb-server apache2 msmtp
+            nlohmann-json3-dev libexpat1-dev libzip-dev pkg-config mariadb-server apache2 msmtp
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'

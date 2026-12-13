@@ -11,7 +11,7 @@ a merge, an RC release, or a production deployment.** See Issue #1 for scope.
 | New project | `adrianf87/dc24h.eu-twilight` | Independent PRs, workflow runs, artifacts, and current Twilight evidence |
 
 Do not rewrite genuine historical source URLs to point to Twilight. The
-`scripts/beta08_github_evidence.py` and `scripts/beta09_artifact_evidence.py`
+`beta_github_evidence github` and `beta_github_evidence artifact`
 tools default to the original source repository to preserve legacy verification.
 Twilight requires an **explicit** `--repository` and the `twilight-pr` mode
 (or `main` after a separately approved merge, when the `push` event is verified).
@@ -22,7 +22,7 @@ Run this only when **all five workflows** for the exact PR branch SHA have
 finished, using a local checkout at that SHA:
 
 ```bash
-python3 scripts/beta09_artifact_evidence.py \
+./build/beta_github_evidence artifact \
   --root . \
   --sha "$(git rev-parse HEAD)" \
   --repository adrianf87/dc24h.eu-twilight \
@@ -49,8 +49,8 @@ The verifier:
 - downloads GitHub artifact ZIPs, independently checks SHA-256, and parses only
   the explicitly permitted, redacted reports.
 
-Negative tests: `tests/beta08_github_evidence_tests.py`,
-`tests/beta09_artifact_evidence_tests.py` and
+Negative tests: `tests/beta08_github_evidence_tests.cpp`,
+`tests/beta09_artifact_evidence_tests.cpp` and
 `tests/beta09_release_candidate_gate_tests.py`. Exactly **8**
 `github.repository` conditions across **5** workflow files are protected by
 `tests/beta_baseline_tests.py`.

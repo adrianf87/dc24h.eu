@@ -4,7 +4,7 @@
 
 ## 0.8.17 — authenticated GitHub CI evidence
 
-`scripts/beta08_github_evidence.py` reads the authoritative GitHub REST API with a **read-only** Actions token *after* the workflows complete. It selects the latest required pull-request run at the exact source SHA on the approved branch and verifies each exact run attempt's successful, non-skipped GitHub-hosted job matrix. The C++/WebAdmin/sanitizer (3 Ubuntu images), isolated VM (3 images), CodeQL (3 images) and new Ubuntu 24.04 TSAN/fuzz workflow are all required. Each uploaded redacted result must belong to the selected run/attempt, be unexpired and carry a GitHub-provided SHA-256 artifact digest. Missing digest, skipped job, newer failed run, wrong SHA, wrong attempt or privately managed runner labels **fail closed**. Run IDs, attempts, allowlisted artifact names and hashes only are output; authentication tokens and raw logs are never exported.
+`beta_github_evidence github` reads the authoritative GitHub REST API with a **read-only** Actions token *after* the workflows complete. It selects the latest required pull-request run at the exact source SHA on the approved branch and verifies each exact run attempt's successful, non-skipped GitHub-hosted job matrix. The C++/WebAdmin/sanitizer (3 Ubuntu images), isolated VM (3 images), CodeQL (3 images) and new Ubuntu 24.04 TSAN/fuzz workflow are all required. Each uploaded redacted result must belong to the selected run/attempt, be unexpired and carry a GitHub-provided SHA-256 artifact digest. Missing digest, skipped job, newer failed run, wrong SHA, wrong attempt or privately managed runner labels **fail closed**. Run IDs, attempts, allowlisted artifact names and hashes only are output; authentication tokens and raw logs are never exported.
 
 This verifier is intended for a **separate final-head check**, after all workflows succeed. The script does not make a GitHub API transcript cryptographically independent of GitHub or the token holder. Synthetic unit tests verify rejection logic; they never represent real CI results. Do not supply a manually constructed green manifest as acceptance.
 
@@ -39,7 +39,7 @@ Hosted WebAdmin CI retains its production-only npm audit and now performs a **se
 
 Fix Pass 5 makes the full-audit gate invoke the exact command itself, with an explicit production **and** dev package scope; a caller-supplied production-only JSON file is no longer trusted as proof. The active incident journal test fixture and metadata gate now agree on beta-0.8.20.
 
-`scripts/beta08_release_candidate_gate.py` checks candidate metadata plus 8 redacted evidence categories × 3 Ubuntu images and the two Ubuntu 24.04 hardening results. Even a structurally positive offline output says `authenticated_github_api_verification_still_required=true`, `merge_authorized=false`. A later Owner-approved acceptance step must run the direct GitHub API checker on the **final** SHA and compare artifact origin and release evidence. No stage is accepted from a pending/synthetic result.
+`beta_evidence beta08-candidate` checks candidate metadata plus 8 redacted evidence categories × 3 Ubuntu images and the two Ubuntu 24.04 hardening results. Even a structurally positive offline output says `authenticated_github_api_verification_still_required=true`, `merge_authorized=false`. A later Owner-approved acceptance step must run the direct GitHub API checker on the **final** SHA and compare artifact origin and release evidence. No stage is accepted from a pending/synthetic result.
 
 ## Outstanding production-readiness decisions (Owner)
 
@@ -59,6 +59,6 @@ Fix Pass 5 makes the full-audit gate invoke the exact command itself, with an ex
 ## Owner handoff
 
 1. Push Stage V to the same draft PR. Trigger/confirm GitHub-hosted Ubuntu-only CI, then **stop immediately without waiting for results**.
-2. Later, retrieve real GitHub Actions statuses for the **exact final head** and authenticate run attempts/jobs/artifact SHA-256 with a read-only `GITHUB_TOKEN`: `python3 scripts/beta08_github_evidence.py --root . --sha <full-sha> --output <private-redacted-report>` (in a temporary directory; do not commit the report or token).
+2. Later, retrieve real GitHub Actions statuses for the **exact final head** and authenticate run attempts/jobs/artifact SHA-256 with a read-only `GITHUB_TOKEN`: `./build/beta_github_evidence github --root . --sha <full-sha> --output <private-redacted-report>` (in a temporary directory; do not commit the report or token).
 3. Assemble only sanitized artifact JSON in isolated directories and run the offline beta-0.8.20 candidate gate. Confirm no missed/skipped required check, unreviewed dependency advisory or false-green resource claim.
 4. Complete **Fix Pass 1–5** as separate requests, then repeat exact-head verification. Only a later explicit Owner request may make PR #241 ready and authorize a protected-main merge. No deployment by this work unit.

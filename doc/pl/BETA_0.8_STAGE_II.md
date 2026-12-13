@@ -44,7 +44,7 @@ Po push kończymy **bez oczekiwania na CI**. Pending to nie akceptacja. Bez merg
 
 ## Bramka exact-head Ubuntu i przekazanie Ownera
 
-Stage4 disposable VM uruchamia `beta08_stage2_gate.py` dopiero po rzeczywistym Playwright i odtworzeniu C++/Node/Apache/MariaDB. Fail closed przy brakujących, podwójnych, skipped lub failed przypadkach browser, złym SHA/obrazie Ubuntu, braku dowodu restored browser login/replay/revoke lub fikcyjnym sukcesie grantu C++; zapisuje jedynie redagowany `beta08-stage2-authentication.json`. Syntetyczne pozytywne/negatywne przypadki `beta08_stage2_gate_tests.py` nie są dowodem hosted.
+Stage4 disposable VM uruchamia `beta_evidence beta08-stage2` dopiero po rzeczywistym Playwright i odtworzeniu C++/Node/Apache/MariaDB. Fail closed przy brakujących, podwójnych, skipped lub failed przypadkach browser, złym SHA/obrazie Ubuntu, braku dowodu restored browser login/replay/revoke lub fikcyjnym sukcesie grantu C++; zapisuje jedynie redagowany `beta08-stage2-authentication.json`. Syntetyczne pozytywne/negatywne przypadki `beta08_stage2_gate_tests.cpp` nie są dowodem hosted.
 
 Pełna matryca final-head GitHub-hosted Ubuntu 22.04/24.04/26.04 obejmuje C++ Debug/Release, WebAdmin/Chromium, CodeQL, sanitizery, ADC/ADCS/TLS, systemd, recovery/rollback i benchmark. Każdy skipped-required, pending, failed lub wrong-head blokuje odbiór. Bez twierdzeń o fizycznym passkey, RPO/RTO, SLA, publicznym WebAdmin i logowaniu bez hasła.
 

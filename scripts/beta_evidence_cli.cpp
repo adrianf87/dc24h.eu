@@ -1,4 +1,5 @@
 #include "beta_evidence.hpp"
+#include "beta08_stage_evidence.hpp"
 
 using namespace beta_test;
 
@@ -22,9 +23,16 @@ int main(int argc, char** argv) {
             std::cout << sarif_gate(paths).dump() << '\n';
             return;
         }
+        const fs::path output = options.at("--output");
+        if (gate == "beta08-candidate") {
+            require(options.size() == 4, "Expected candidate root, reports, hardening and output");
+            const fs::path root = options.at("--root");
+            const auto sha = trim(checked({"git", "-C", root.string(), "rev-parse", "HEAD"}, 10s));
+            save(output, beta08_candidate(root, sha, options.at("--reports"), options.at("--hardening")));
+            return;
+        }
         const auto& sha = options.at("--sha");
         const auto& image = options.at("--os-image");
-        const fs::path output = options.at("--output");
         if (gate == "ci-provenance") {
             require(options.size() == 5 && hosted_image() == image, "Unexpected CI suite or runner");
             const fs::path summary = options.at("--summary");
@@ -43,6 +51,32 @@ int main(int argc, char** argv) {
         } else if (gate == "integrated-chaos") {
             require(options.size() == 5, "Unexpected integrated chaos options");
             save(output, integrated_chaos(options.at("--evidence-dir"), options.at("--junit"), sha, image));
+        } else if (gate == "beta08-stage1") {
+            require(options.size() == 6 && hosted_image() == image, "Unexpected Stage I runner or options");
+            const auto head = trim(checked({"git", "-C", options.at("--root"), "rev-parse", "HEAD"}, 10s));
+            require(head == sha, "Wrong Stage I checkout");
+            const auto previous = Json::parse(read_file(options.at("--ncdc-report")));
+            if (output.has_parent_path()) {
+                fs::create_directories(output.parent_path());
+            }
+            save(output, beta08_stage1(options.at("--junit"), previous, sha, image));
+        } else if (gate == "beta08-stage2") {
+            require(options.size() == 6, "Unexpected Stage II options");
+            const auto report = [&](const char* option) {
+                const fs::path path = options.at(option);
+                require(fs::is_regular_file(path) && fs::file_size(path) <= 65536, "Missing or oversized Stage II JSON");
+                return Json::parse(read_file(path));
+            };
+            save(output, beta08_stage2(report("--restore"), report("--auth"), options.at("--browser"), sha, image));
+        } else if (gate == "beta08-transport") {
+            require(options.size() == 7, "Unexpected transport options");
+            const fs::path root = options.at("--root");
+            const auto head = trim(checked({"git", "-C", root.string(), "rev-parse", "HEAD"}, 10s));
+            require(head == sha, "Wrong transport checkout");
+            const auto compiler = trim(checked({"g++", "-dumpfullversion", "-dumpversion"}, 10s));
+            const auto node = trim(checked({"node", "--version"}, 10s));
+            save(output, beta08_transport(sha, image, read_file(options.at("--adc")), read_file(options.at("--https")),
+                Json::parse(read_file(options.at("--summary"))), compiler, node, file_sha256(root / "webadmin/package-lock.json")));
         } else if (gate == "client") {
             require(options.size() == 5 && hosted_image() == image, "Unexpected client evidence runner");
             const auto checkout = trim(checked({"git", "-C", options.at("--source"), "rev-parse", "HEAD"}));

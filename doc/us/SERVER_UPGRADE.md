@@ -6,7 +6,8 @@
 
 - The browser upgrade manifest targets `0.9.20-rc.2+build.69` for both the hub and WebAdmin. It accepts RC.1 Builds 20–41 and RC.2 Builds 42–69 with compatible installation inventory and migration history. Build 68 can upgrade directly with native migration 13 and WebAdmin migration 11. [Build 69 manifest](../../config/upgrades/0.9.20-rc.2+build.69.json)
 - The native CTest suites and CI evidence tools build as test targets. The upgrade installer still builds and publishes the hub and WebAdmin from the same Build 69 checkout using the Stage IV installation inventory.
-- The native CI tests parse JUnit with Expat. Install `libexpat1-dev` when building tests on Debian or Ubuntu.
+- The native CI tests parse JUnit with Expat and check GitHub ZIP reports with libzip. Install `libexpat1-dev`, `libzip-dev` and `pkg-config` when building tests on Debian or Ubuntu. The offline upgrade build uses `BUILD_TESTING=OFF`.
+- `ctest --test-dir build --output-on-failure -R '^beta[.](08[.]|09[.](artifact[.]evidence|fuzz[.]envelope)$)'` runs the Build 69 evidence and recovery suites. The WebAdmin rollback test needs Node.js and the dependencies from `npm ci` in `webadmin/`.
 - CTest runs the private Unix API, remote Apache gateway, and authenticated workload gate suites in C++. The disposable MariaDB suite runs persisted ban admission checks with a native executable.
 - CTest runs `adcs.crypto`, `adcs.reload`, `chat.anti_flood.process`, `apache2.https` and `apache2.https.proxy` directly in C++. The installed WebAdmin browser test uses the same isolated Apache fixture.
 - CTest runs the RCM, RES, SCH, STA/QUI, and ADCS transport process suites in C++. The tests use OpenSSL and `nlohmann-json3-dev`. Set `DC24H_REQUIRE_IPV6_LOOPBACK=1` to require IPv6 coverage in the RCM and ADCS suites.

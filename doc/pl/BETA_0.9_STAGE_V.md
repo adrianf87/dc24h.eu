@@ -6,7 +6,7 @@ Osobne poprawki na gałęzi `beta-0.9.x-stage-full-fix-pass`, w tym przegląd CI
 
 ## Zakres
 
-1. **0.9.17 — rzeczywiste artefakty ZIP:** skrypt `beta09_artifact_evidence.py` czyta z API GitHuba numer próby, aktualny SHA gałęzi/PR, zlecenia GitHub-hosted oraz metadane artefaktów. **Pobiera bajty ZIP** bez przekazania tokenu do serwera plików i porównuje ich SHA-256 z digestem GitHuba. Bez rozpakowania na dysk sprawdza dozwolone nazwy JSON, strukturę, SHA źródła, limity rozmiaru, symlinki, zip-slip, duplikaty i podejrzane pola prywatne. Stare raporty bez własnego SHA są jawnie liczone, nie certyfikowane osobno. Sprawdzanie `main` dopiero po osobno zatwierdzonym merge i nowych workflow.
+1. **0.9.17 — rzeczywiste artefakty ZIP:** skrypt `beta_github_evidence artifact` czyta z API GitHuba numer próby, aktualny SHA gałęzi/PR, zlecenia GitHub-hosted oraz metadane artefaktów. **Pobiera bajty ZIP** bez przekazania tokenu do serwera plików i porównuje ich SHA-256 z digestem GitHuba. Bez rozpakowania na dysk sprawdza dozwolone nazwy JSON, strukturę, SHA źródła, limity rozmiaru, symlinki, zip-slip, duplikaty i podejrzane pola prywatne. Stare raporty bez własnego SHA są jawnie liczone, nie certyfikowane osobno. Sprawdzanie `main` dopiero po osobno zatwierdzonym merge i nowych workflow.
 2. **0.9.18 — Ubuntu i pakiety:** audyt zapisuje SHA-256 pełnej, ograniczonej listy zainstalowanych publicznych pakietów APT oraz wersje ośmiu krytycznych pakietów, GCC/Node/npm/CMake, sumę npm lock i przypięte Action SHA. Obowiązuje audyt npm produkcyjny **i dev**, CodeQL oraz odmowa przy high/critical. **To nie jest niezmienny snapshot repozytoriów APT ani pełny SBOM systemu.**
 3. **0.9.19 — granice testowe:** TSAN rozszerzony do 8 zestawów, ASan/UBSan obejmuje więcej przypadków parsera/routingu/tokenów, dwa niezależne fuzzery Clang/ASan po minimum 1024 przebiegi każdy. Na trzech obrazach GitHub-hosted Ubuntu 22.04/24.04/26.04 powtarzane są trzy osobne okna ADC/ADCS/prywatnego HTTPS i testy powolnych odbiorców, TLS, drenażu/restartu. Odmowa przy brakujących, pominiętych, błędnych lub nieograniczonych wynikach. **Nie są to pomiary SLA ani wydajności produkcyjnego Debiana/Xeona.**
 4. **0.9.20 — kandydat:** wersje C++/Node/React/npm/aktywnych testów wskazują `beta-0.9.20`; nowa bramka sprawdza raporty każdego Ubuntu i TSAN/fuzz, ale zawsze pozostaje `NO-GO` bez osobnej zgody Ownera. Historyczne testy poprzednich wersji zachowują swoje oryginalne oczekiwania.
@@ -15,7 +15,7 @@ Osobne poprawki na gałęzi `beta-0.9.x-stage-full-fix-pass`, w tym przegląd CI
 
 ### 0.9.17 — weryfikacja bajtów artefaktów
 
-`scripts/beta09_artifact_evidence.py` wymaga aktualnego head PR #243 (lub head main dopiero po osobnej zgodzie), najnowszych udanych prób, pełnej niepominiętej matrycy GitHub-hosted z etykietami Ubuntu 22.04/24.04/26.04, odrębnych ID artefaktów, przedziałów czasowych zadań i poprawnej gałęzi/zdarzenia.
+`beta_github_evidence artifact` wymaga aktualnego head PR #243 (lub head main dopiero po osobnej zgodzie), najnowszych udanych prób, pełnej niepominiętej matrycy GitHub-hosted z etykietami Ubuntu 22.04/24.04/26.04, odrębnych ID artefaktów, przedziałów czasowych zadań i poprawnej gałęzi/zdarzenia.
 
 Przekierowanie REST ZIP jest śledzone bez przekazywania bearer token do podpisanego URL object storage. Obowiązują limity pobierania, limity pojedynczego wpisu i sumy dekompresji, kontrola ścieżek, nazw, dowiązań, duplikatów, szyfrowania i współczynnika kompresji oraz UTF-8/JSON/schema/source-head. Pole `legacy_reports_without_embedded_sha` liczy starsze raporty powiązane tylko z uwierzytelnionym zadaniem. Nie są indywidualnie podpisane.
 
@@ -38,14 +38,14 @@ Digest jednorazowego obrazu nie jest snapshotem mirror APT, inwentarzem hashy .d
 
 ### 0.9.20 — bramka kandydata
 
-C++ binary/API/controller, React/Node, npm package+lock, aktywne testy, README/changelog i przykładowa konfiguracja wskazują historyczne beta-0.9.20. `beta08_release_candidate_gate.py` i legacy fixture zachowują własne stare wersje. `scripts/beta09_release_candidate_gate.py` sprawdza metadane, cztery kategorie raportów na obraz Ubuntu i dwa rekordy TSAN/fuzz Ubuntu 24.04. Nawet przy zweryfikowanych ZIP zwraca `status: NO-GO`, `merge_authorized: false`, `production_deployment_authorized: false`.
+C++ binary/API/controller, React/Node, npm package+lock, aktywne testy, README/changelog i przykładowa konfiguracja wskazują historyczne beta-0.9.20. `beta_evidence beta08-candidate` i legacy fixture zachowują własne stare wersje. `scripts/beta09_release_candidate_gate.py` sprawdza metadane, cztery kategorie raportów na obraz Ubuntu i dwa rekordy TSAN/fuzz Ubuntu 24.04. Nawet przy zweryfikowanych ZIP zwraca `status: NO-GO`, `merge_authorized: false`, `production_deployment_authorized: false`.
 
 ## Bezpieczne przekazanie / przyszły rollback
 
 1. Po push/uruchomieniu CI **zakończyć pracę bez czekania i bez odpytywania wyników**. W PR #243 zapisać finalny SHA. `pending`, `skipped`, `failed` i niezgodny SHA to blokada.
 2. Dopiero później, osobnym poleceniem Właściciela, odczytać z API GitHuba kompletne workflow z bieżącego SHA i potwierdzić ZIP, raporty liczbowe oraz narzędzia. Nie dodawać tokenu ani prywatnych danych do Git.
 3. Po zakończeniu workflow, z tokenem tylko do odczytu i tymczasowym katalogiem wyników:
-   - `python3 scripts/beta09_artifact_evidence.py --root . --sha <full-branch-sha> --mode pr --output <private-report>`
+   - `./build/beta_github_evidence artifact --root . --sha <full-branch-sha> --mode pr --output <private-report>`
    - Po osobno zatwierdzonym merge przyszły przegląd main używa `--mode main`.
    - Zebrać zanonimizowane raporty z potwierdzonych ZIP według obrazu Ubuntu: `python3 scripts/beta09_release_candidate_gate.py --root . --reports <isolated-ubuntu-reports> --hardening <isolated-hardening-reports> --github <private-report> --output <private-NO-GO-report>`. Bramka offline nie jest poleceniem merge.
 4. Rollback wymaga zatrzymania **wszystkich** procesów zapisujących; zachować zgodną parę SQL MariaDB v11 i pięć plików prywatnych (`mfa.json`, `replay.jsonl`, `audit.jsonl`, `passkeys.json`, `rate-limits.json`) z pełnym łańcuchem audytu. Sprawdzić manifest, HMAC/ledger jeśli zatwierdzone oraz prawa własności w **nowym pustym katalogu**. Nie nadpisywać oryginałów, nie resetować licznika MFA ani audytu.

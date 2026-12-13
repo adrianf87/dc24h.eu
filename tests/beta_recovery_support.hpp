@@ -43,6 +43,8 @@ void locked_offline_capture(bool database_ready, std::vector<std::string> client
                             const std::function<void()>& capture, std::chrono::seconds timeout = 10s);
 void record_offline_pair(const fs::path& manifest, const fs::path& dump, const fs::path& snapshot,
                          std::string_view sha, int version);
+void initialize_recovery_ledger(const fs::path& ledger);
+std::string sign_recovery_pair(const fs::path& manifest, const fs::path& key, const fs::path& authentication);
 
 class RecoveryPair {
 public:
@@ -56,6 +58,9 @@ public:
     void authenticate(const fs::path& trust);
     void accept(const fs::path& trust, bool consume,
                 const std::function<void(bool appended)>& ledger_checkpoint = {}) const;
+    Json accept_detached(const fs::path& authentication, const fs::path& key, std::string_view key_id,
+                         const fs::path& ledger, bool consume,
+                         const std::function<void(bool appended)>& ledger_checkpoint = {}) const;
 
 private:
     void verify_pair() const;

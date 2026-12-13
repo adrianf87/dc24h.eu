@@ -27,7 +27,7 @@
 ctest --test-dir build --output-on-failure -R '^beta[.]08[.]fix[.]pass3$'
 python3 -m unittest discover -s tests -p stage4_private_recovery_tests.py
 python3 -m unittest discover -s tests -p stage1_recovery_bundle_tests.py
-python3 -m unittest discover -s tests -p beta08_recovery_auth_tests.py
+ctest --test-dir build --output-on-failure -R '^beta[.]08[.]recovery[.]auth$'
 ctest --test-dir build -R "^beta\.07\.ci\.deb\.prototype$" --output-on-failure
 cd webadmin
 node --import tsx --test tests/remote-private-init.test.ts

@@ -44,7 +44,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake python3 libutf8proc-dev libgcrypt20-dev \
-            libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev openssl
+            libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev pkg-config openssl
       - name: Compile TSAN-instrumented core, parser, routing, network and security
         run: |
           cmake -S . -B "$RUNNER_TEMP/beta08-tsan" -DCMAKE_BUILD_TYPE=Debug \
@@ -105,7 +105,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake clang python3 libutf8proc-dev libgcrypt20-dev \
-            libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev
+            libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev pkg-config
       - name: Build coverage-instrumented standalone parsers
         run: |
           cmake -S . -B "$RUNNER_TEMP/beta08-fuzz" -DCMAKE_BUILD_TYPE=Debug \
@@ -113,21 +113,20 @@ jobs:
             -DDC24H_ENABLE_LIBFUZZER=ON
           cmake --build "$RUNNER_TEMP/beta08-fuzz" \
             --target adc_parser_fuzzer adc_fragment_fuzzer api_http_fuzzer --parallel "$(nproc)"
-      - name: Build and test the native smoke runner
+      - name: Build and test the native smoke runner and evidence gates
         run: |
           # Ubuntu 22.04's Clang 14 cannot build the test library's std::source_location.
           cmake -S . -B "$RUNNER_TEMP/beta08-smoke" -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_CXX_COMPILER=g++ -DBUILD_TESTING=ON
           cmake --build "$RUNNER_TEMP/beta08-smoke" \
-            --target beta08_fuzz_smoke beta08_fuzz_smoke_tests --parallel "$(nproc)"
-          ctest --test-dir "$RUNNER_TEMP/beta08-smoke" --output-on-failure -R '^beta\.08\.fuzz\.smoke$'
+            --target beta08_fuzz_smoke beta08_fuzz_smoke_tests beta09_fuzz_envelope beta09_fuzz_envelope_tests \
+                     beta08_github_evidence_tests beta08_release_candidate_gate_tests beta09_artifact_evidence_tests \
+            --parallel "$(nproc)"
+          ctest --test-dir "$RUNNER_TEMP/beta08-smoke" --output-on-failure \
+            -R '^beta\.(08\.(fuzz\.smoke|github\.evidence|release\.candidate\.gate)|09\.(artifact\.evidence|fuzz\.envelope))$'
       - name: Execute two distinct seed-pinned fuzz targets with bounded memory and time
         run: |
           mkdir -p "$RUNNER_TEMP/beta08-evidence"
-          python3 -m unittest discover -s tests -p beta08_github_evidence_tests.py
-          python3 -m unittest discover -s tests -p beta08_release_candidate_gate_tests.py
-          python3 -m unittest discover -s tests -p beta09_artifact_evidence_tests.py
-          python3 -m unittest discover -s tests -p beta09_fuzz_envelope_tests.py
           python3 -m unittest discover -s tests -p beta09_release_candidate_gate_tests.py
           "$RUNNER_TEMP/beta08-smoke/beta08_fuzz_smoke" \
             --root "$GITHUB_WORKSPACE" \
@@ -142,7 +141,7 @@ jobs:
             --corpus "$RUNNER_TEMP/beta08-fuzz/adc_fragments-corpus" \
             --sha "$SOURCE_SHA" --profile adc_fragments --os-image '${{ matrix.os }}' \
             --output "$RUNNER_TEMP/beta08-evidence/fuzz-fragments-smoke.json"
-          python3 scripts/beta09_fuzz_envelope.py \
+          "$RUNNER_TEMP/beta08-smoke/beta09_fuzz_envelope" \
             --root "$GITHUB_WORKSPACE" --sha "$SOURCE_SHA" --os-image '${{ matrix.os }}' \
             --parser-report "$RUNNER_TEMP/beta08-evidence/fuzz-smoke.json" \
             --fragments-report "$RUNNER_TEMP/beta08-evidence/fuzz-fragments-smoke.json" \

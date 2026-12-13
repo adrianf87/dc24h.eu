@@ -35,7 +35,7 @@ Nie implementowano automatycznego odbierania uprawnień na żywo. Obecny serwer 
 
 - `tests/adc_authentication_process_tests.cpp` — rzeczywisty join MariaDB przez mapowanie nicku, liczba zmienionych wierszy, status, zamknięcie starej sesji, odmowa ADC/ADCS i zatwierdzone re-enable. Bez produkcyjnego SQL.
 - `tests/tls_security_process_tests.py` — ścisłe `assert_fatal_tls_alert_or_eof` dla plaintext przy cutover ADCS, ograniczone odczyty i EOF/reset.
-- `tests/beta08_stage1_gate_tests.py` — węzły failure/error/skipped wymaganych CTest blokują false PASS pomimo status="run".
+- `tests/beta08_stage1_gate_tests.cpp` — węzły failure/error/skipped wymaganych CTest blokują false PASS pomimo status="run".
 
 Przed publikacją historycznie wymagano lokalnych kontroli Python static/gate, dokumentacji i frontendu. Rzeczywiste regresje MariaDB/C++/OpenSSL nie są odtwarzalne w ograniczonym workspace bez pełnego hosted build; muszą przejść na nowym dokładnym SHA. ncdc pozostaje jedynym wykonywanym niezależnym klientem, DC++/AirDC++ są nieprzetestowane, awarie TLS/certyfikatów syntetyczne.
 

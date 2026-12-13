@@ -4,6 +4,7 @@
 
 #include <array>
 #include <map>
+#include <set>
 
 namespace beta_test {
 Json ci_provenance(const Json& report, std::string_view sha, std::string_view suite,
@@ -24,6 +25,7 @@ Json integrated_chaos(const fs::path& directory, const fs::path& junit, std::str
 extern const std::map<std::string, std::string> client_capabilities;
 extern const std::map<std::string, std::string> client_pins;
 using ClientStates = std::map<std::string, std::string>;
+ClientStates junit_states(const fs::path& junit, const std::set<std::string>& required, bool browser = false);
 ClientStates client_tests(const fs::path& junit);
 void require_client_runner(std::string_view image, const Json& environment, std::string_view version);
 Json client_evidence(const Json& client, const ClientStates& states, std::string_view image,

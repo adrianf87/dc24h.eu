@@ -11,7 +11,7 @@ na merge, release RC ani wdrożenie produkcyjne.** Podstawą jest Issue #1.
 | Nowy projekt | `adrianf87/dc24h.eu-twilight` | Osobne PR, workflow runs, artefakty i bieżące dowody Twilight |
 
 Nie wolno zastępować historycznych URL-i źródła adresami Twilight. Narzędzia
-`scripts/beta08_github_evidence.py` i `scripts/beta09_artifact_evidence.py`
+`beta_github_evidence github` i `beta_github_evidence artifact`
 domyślnie używają źródłowego repozytorium dla zgodności z dawną weryfikacją.
 Twilight wymaga **jawnego** `--repository` i trybu `twilight-pr` (albo `main`
 po odrębnym merge, wtedy sprawdzane jest zdarzenie `push`).
@@ -22,7 +22,7 @@ Wykonaj po ukończeniu **wszystkich pięciu workflow** przypisanych do dokładne
 SHA gałęzi PR, w lokalnym checkout odpowiadającym temu SHA:
 
 ```bash
-python3 scripts/beta09_artifact_evidence.py \
+./build/beta_github_evidence artifact \
   --root . \
   --sha "$(git rev-parse HEAD)" \
   --repository adrianf87/dc24h.eu-twilight \
@@ -49,8 +49,8 @@ Weryfikator:
 - pobiera ZIP-y artefaktów z GitHub, sprawdza ich SHA-256 i analizuje wyłącznie
   dozwolone, zanonimizowane raporty.
 
-Testy negatywne: `tests/beta08_github_evidence_tests.py`,
-`tests/beta09_artifact_evidence_tests.py` oraz
+Testy negatywne: `tests/beta08_github_evidence_tests.cpp`,
+`tests/beta09_artifact_evidence_tests.cpp` oraz
 `tests/beta09_release_candidate_gate_tests.py`. Liczba zabezpieczonych
 warunków `github.repository` wynosi **8** w **5** plikach workflow; pilnuje
 ich `tests/beta_baseline_tests.py`.

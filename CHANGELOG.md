@@ -4,6 +4,7 @@
 
 - Run the beta 0.6/0.7 evidence gates, offline token rotation, authenticated HTTPS, and rollback fixture tests in C++.
 - Port ten additional beta 0.7/0.8 test suites to C++20 and use the native bounded smoke runner in Ubuntu CI.
+- Run the beta 0.8/0.9 CI evidence, artifact ZIP, release candidate, restored WebAdmin state, recovery authentication and fuzz report tests through CTest in C++20.
 - Add the Build 69 offline upgrade manifest with hub migration 13 and WebAdmin migration 11.
 
 ## dc24h.eu RC.2 Build 68

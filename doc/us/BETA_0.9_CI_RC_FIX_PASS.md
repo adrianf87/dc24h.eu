@@ -4,7 +4,7 @@
 
 ## Implemented evidence checks
 
-- **Exact-head GitHub CI:** `beta09_artifact_evidence.py --mode fix-pass` requires a successful *push* run on the current fix-pass branch head, independently verifies GitHub artifact ZIP SHA-256 bytes and redacted contents, and refuses skipped/pending jobs. It requires the C++/WebAdmin, isolated Ubuntu VM, CodeQL, TSAN/fuzz and Stage IV private-storage workflows. Storage-fault checks must pass on GitHub-hosted Ubuntu 22.04, 24.04 and 26.04. Protected-`main` qualification requires a separate completed `push main` workflow set and independent ZIP verification at the exact merge SHA (`--mode main`); fix-pass reports cannot substitute for main evidence.
+- **Exact-head GitHub CI:** `beta_github_evidence artifact --mode fix-pass` requires a successful *push* run on the current fix-pass branch head, independently verifies GitHub artifact ZIP SHA-256 bytes and redacted contents, and refuses skipped/pending jobs. It requires the C++/WebAdmin, isolated Ubuntu VM, CodeQL, TSAN/fuzz and Stage IV private-storage workflows. Storage-fault checks must pass on GitHub-hosted Ubuntu 22.04, 24.04 and 26.04. Protected-`main` qualification requires a separate completed `push main` workflow set and independent ZIP verification at the exact merge SHA (`--mode main`); fix-pass reports cannot substitute for main evidence.
 - **Performance:** archived envelope and offline candidate validation enforce all three windows and measured samples for ADC, ADCS and authenticated HTTPS, plus the *predeclared* p99, minimum successful RPS, maximum CPU and RSS-growth thresholds. Nonfinite/missing data fails closed. These short hosted windows do **not** qualify production capacity or SLA.
 - **Dependencies:** full production **and dev** npm advisory check remains mandatory. Build-chain evidence now validates the actual manifest against lockfile v3, exact direct dependency versions and SHA-512-integrity HTTPS npm registry transitive tarballs. It detects tampering; it does not auto-upgrade packages or grant advisory waivers.
 - **RC:** the candidate gate accepts matching PR, fix-pass **or protected-main** independent artifact-verifier metadata, including the exact five workflow run IDs/attempts. A `main` report must declare both `mode: main` and `branch: main` at the exact candidate SHA. Its result is always `NO-GO`, even if locally consistent and independently hashed.
@@ -12,7 +12,7 @@
 ## Manual review after final-head workflows finish
 
 ```bash
-python3 scripts/beta09_artifact_evidence.py \
+./build/beta_github_evidence artifact \
   --root . --sha <exact_40_character_SHA> --mode fix-pass \
   --output <private_GitHub_report.json>
 
