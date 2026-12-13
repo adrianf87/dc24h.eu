@@ -77,6 +77,13 @@ std::string read_file(const fs::path& path);
 void write_private_file(const fs::path& path, std::string_view content);
 long rss_kib(pid_t pid);
 std::string random_token();
+std::string os_release_value(std::string_view key);
+Fd bind_ipv4_loopback();
+unsigned ipv4_socket_port(const Fd& socket);
+Fd connect_ipv4_loopback(unsigned port, std::chrono::seconds timeout = 3s,
+                         const char* source = nullptr);
+unsigned wait_hub_listener(Child& child, const fs::path& log, std::string_view message);
+void send_all(int socket, std::string_view bytes);
 
 inline constexpr std::string_view loopback_subject_alt_names = "DNS:localhost,IP:127.0.0.1,IP:::1";
 void create_loopback_certificate(const std::string& openssl, const fs::path& cert,

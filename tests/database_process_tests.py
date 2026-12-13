@@ -324,8 +324,8 @@ def main():
                 actor_id = sql("SELECT id FROM dc24h.dc24h_accounts WHERE name='BanOwner'")
                 no_secrets(fault_case(BANS_TEST, folder, db_socket, password, 'commit_ack', (actor_id,)))
                 require(sql("SELECT COUNT(*) FROM dc24h.dc24h_bans WHERE subject='192.0.2.99' AND revision=1") == '1', 'Ban COMMIT was replayed or not committed')
-                from bans_process_tests import exercise
-                exercise(BINARY,path,folder,sql)
+                sql("UPDATE dc24h.dc24h_bans SET revoked_at=UNIX_TIMESTAMP(),revoked_by=" + actor_id +
+                    ",revision=revision+1 WHERE revoked_at IS NULL")
             if ADMIN_CORE_TEST:
                 sql("CREATE USER 'management_limited'@'localhost' IDENTIFIED BY PASSWORD '" + native_hash + "';"
                     "GRANT SELECT ON dc24h.* TO 'management_limited'@'localhost';"

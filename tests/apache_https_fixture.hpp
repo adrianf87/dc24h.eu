@@ -34,7 +34,8 @@ struct HttpRequest {
 };
 
 HttpResponse apache_request(unsigned port, const HttpRequest& request = {}, const fs::path& ca = {},
-                            bool ipv6 = false, const std::string& source = {}, long timeout_ms = 3000);
+                            bool ipv6 = false, const std::string& source = {}, long timeout_ms = 3000,
+                            std::string_view hostname = apache_hostname);
 
 struct ApacheOptions {
     std::string executable;
@@ -46,6 +47,7 @@ struct ApacheOptions {
     std::string inherited{};
     unsigned upstream_port = 0;
     unsigned first_http_port = 0;
+    bool remote = false;
 };
 
 class ApacheFixture {
@@ -54,6 +56,7 @@ public:
     ~ApacheFixture();
     unsigned http_port() const { return http_; }
     unsigned https_port() const { return https_; }
+    pid_t pid() const { return server_->pid(); }
     std::string logs() const;
 
 private:

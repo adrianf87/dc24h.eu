@@ -46,7 +46,7 @@ curl --fail --cacert /path/to/trusted-ca.pem https://localhost:8443/remote.html
 
 Nie używaj `curl -k` jako dowodu poprawnej weryfikacji TLS. Nie zmieniaj bindowania na `0.0.0.0`, nie usuwaj `Require local` i nie wystawiaj Vite ani bramy w publicznym Internecie.
 
-Harness `tests/apache_remote_gateway_tests.py` sprawdza składnię i negatywne żądania w jednorazowej instancji Apache, nie w produkcyjnym vhost. W izolowanym teście zastąp ścieżki certyfikatu i document-root; SAN musi zawierać localhost. Origin/RP ID pozostają `https://localhost:8443` / `localhost`. Weryfikuj odrzucenie niezaufanego łańcucha i błędnego SNI/hostname, Host, Origin, Fetch Metadata, metod, query strings, niebezpiecznych zasobów, nagłówków proxy oraz rozmiaru/framing body. Polecenia powyżej nie włączają nasłuchu; nie przekazuj tras sterowania C++.
+Harness `tests/apache_remote_gateway_tests.cpp` sprawdza składnię i negatywne żądania w jednorazowej instancji Apache, nie w produkcyjnym vhost. W izolowanym teście zastąp ścieżki certyfikatu i document-root; SAN musi zawierać localhost. Origin/RP ID pozostają `https://localhost:8443` / `localhost`. Weryfikuj odrzucenie niezaufanego łańcucha i błędnego SNI/hostname, Host, Origin, Fetch Metadata, metod, query strings, niebezpiecznych zasobów, nagłówków proxy oraz rozmiaru/framing body. Polecenia powyżej nie włączają nasłuchu; nie przekazuj tras sterowania C++.
 
 ## Audyt, alarmy, retencja i reakcja
 

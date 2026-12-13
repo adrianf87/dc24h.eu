@@ -2,6 +2,7 @@
 
 #include <openssl/rand.h>
 
+#include <arpa/inet.h>
 #include <fcntl.h>
 #include <pwd.h>
 #include <signal.h>
@@ -10,10 +11,12 @@
 
 #include <array>
 #include <cerrno>
+#include <charconv>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <sstream>
+#include <system_error>
 #include <thread>
 #include <utility>
 
@@ -139,6 +142,98 @@ std::string read_file(const fs::path& path) {
     std::ifstream input(path, std::ios::binary);
     require(input.is_open(), "Cannot read test file " + path.filename().string());
     return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+std::string os_release_value(std::string_view key) {
+    std::ifstream input(fs::exists("/etc/os-release") ? "/etc/os-release" : "/usr/lib/os-release");
+    const auto prefix = std::string(key) + '=';
+    for (std::string line; std::getline(input, line);) {
+        if (line.starts_with(prefix)) {
+            auto value = line.substr(prefix.size());
+            if (value.size() >= 2 && (value.front() == '"' || value.front() == '\'') &&
+                value.front() == value.back()) {
+                return value.substr(1, value.size() - 2);
+            }
+            return value;
+        }
+    }
+    return {};
+}
+
+Fd bind_ipv4_loopback() {
+    Fd socket(::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0));
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    require(socket.get() >= 0 &&
+            ::bind(socket.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0,
+            "Cannot reserve IPv4 loopback port");
+    return socket;
+}
+
+unsigned ipv4_socket_port(const Fd& socket) {
+    sockaddr_in address{};
+    socklen_t length = sizeof(address);
+    require(::getsockname(socket.get(), reinterpret_cast<sockaddr*>(&address), &length) == 0 &&
+            address.sin_family == AF_INET, "Cannot read IPv4 loopback port");
+    return ntohs(address.sin_port);
+}
+
+Fd connect_ipv4_loopback(unsigned port, std::chrono::seconds timeout, const char* source) {
+    Fd socket(::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0));
+    const timeval window{timeout.count(), 0};
+    require(socket.get() >= 0 &&
+            ::setsockopt(socket.get(), SOL_SOCKET, SO_RCVTIMEO, &window, sizeof(window)) == 0 &&
+            ::setsockopt(socket.get(), SOL_SOCKET, SO_SNDTIMEO, &window, sizeof(window)) == 0,
+            "Cannot configure fixture TCP client");
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    if (source != nullptr) {
+        require(::inet_pton(AF_INET, source, &address.sin_addr) == 1 &&
+                ::bind(socket.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0,
+                "Cannot bind fixture TCP source");
+    }
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address.sin_port = htons(static_cast<std::uint16_t>(port));
+    require(::connect(socket.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0,
+            "Cannot connect to IPv4 fixture listener");
+    return socket;
+}
+
+unsigned wait_hub_listener(Child& child, const fs::path& log, std::string_view message) {
+    const auto deadline = std::chrono::steady_clock::now() + 10s;
+    do {
+        require(!child.poll(), "Fixture hub exited during startup");
+        const auto output = read_file(log);
+        const auto start = output.find(message);
+        if (start != output.npos) {
+            const auto first = start + message.size();
+            const auto end = output.find('\n', first);
+            unsigned port = 0;
+            if (end != output.npos) {
+                const auto parsed = std::from_chars(output.data() + first, output.data() + end, port);
+                require(parsed.ec == std::errc{} && parsed.ptr == output.data() + end &&
+                        port > 0 && port <= 65535, "Invalid fixture listener port");
+                return port;
+            }
+        }
+        std::this_thread::sleep_for(10ms);
+    } while (std::chrono::steady_clock::now() < deadline);
+    throw std::runtime_error("Fixture listener did not start");
+}
+
+void send_all(int socket, std::string_view bytes) {
+    while (!bytes.empty()) {
+        const auto sent = ::send(socket, bytes.data(), bytes.size(), MSG_NOSIGNAL);
+        if (sent < 0 && errno == EINTR) {
+            continue;
+        }
+        if (sent < 0) {
+            throw std::system_error(errno, std::generic_category(), "Write fixture socket");
+        }
+        require(sent > 0, "Empty fixture socket write");
+        bytes.remove_prefix(static_cast<std::size_t>(sent));
+    }
 }
 
 long rss_kib(pid_t pid) {

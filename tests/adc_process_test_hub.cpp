@@ -1,12 +1,11 @@
 #include "adc_process_test_hub.hpp"
+#include "api_support.hpp"
 
 #include <arpa/inet.h>
 #include <fcntl.h>
-#include <sys/un.h>
 
 #include <cerrno>
 #include <cstdlib>
-#include <cstring>
 #include <regex>
 #include <thread>
 
@@ -174,33 +173,8 @@ void AdcHub::select_credentials(const TlsCredentials& credentials) const {
 }
 
 AdcApiResponse AdcHub::api_request(std::string_view method, std::string_view path, std::string_view token) const {
-    sockaddr_un endpoint{};
-    endpoint.sun_family = AF_UNIX;
-    require(api_.native().size() < sizeof(endpoint.sun_path), "Fixture API socket path is too long");
-    std::memcpy(endpoint.sun_path, api_.c_str(), api_.native().size() + 1);
-    const auto socket = connect_endpoint(endpoint, AF_UNIX, 3s);
-    send_all(socket.get(), std::string(method) + " " + std::string(path) +
-             " HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer " + std::string(token) +
-             "\r\nConnection: close\r\n\r\n");
-
-    std::string response;
-    std::array<char, 4096> buffer{};
-    for (;;) {
-        const auto size = ::recv(socket.get(), buffer.data(), buffer.size(), 0);
-        if (size < 0 && errno == EINTR) {
-            continue;
-        }
-        require(size >= 0, "Fixture API read failed or timed out");
-        if (size == 0) {
-            break;
-        }
-        response.append(buffer.data(), static_cast<std::size_t>(size));
-        require(response.size() <= 1024 * 1024, "Fixture API response exceeded its bound");
-    }
-    const auto body = response.find("\r\n\r\n");
-    require(response.starts_with("HTTP/1.1 ") && body != response.npos && response.size() > 12 &&
-            response[12] == ' ', "Invalid fixture API response");
-    return {static_cast<unsigned>(std::stoul(response.substr(9, 3))), response.substr(body + 4)};
+    auto response = request_api(api_, method, path, token);
+    return {response.status, std::move(response.body)};
 }
 
 Json AdcHub::status() const {

@@ -1,33 +1,27 @@
-"""Private API fixture shared by ncdc regressions; no external service required."""
+"""Compatibility imports for process suites that still use the Python runner."""
 import json
+import os
 from pathlib import Path
-import secrets
-import socket
+import subprocess
+import sys
+
+
+def _client(*arguments, input_text=None):
+    executable = os.environ.get("DC24H_API_TEST_CLIENT")
+    if executable is None:
+        executable = Path(sys.argv[1]).resolve().with_name("api_test_client")
+    result = subprocess.run([executable, *arguments], input=input_text,
+                            capture_output=True, text=True, timeout=8)
+    if result.returncode == 2:
+        raise OSError(result.stderr.strip())
+    if result.returncode != 0:
+        raise AssertionError(result.stderr.strip())
+    return result.stdout
 
 
 def enable_api(ini, directory):
-    folder = Path(directory)
-    token = secrets.token_hex(32)
-    path = folder / 'admin.token'
-    path.write_text(token + '\n', encoding='ascii')
-    path.chmod(0o600)
-    endpoint = folder / 'admin.sock'
-    with Path(ini).open('a', encoding='utf-8') as output:
-        output.write('\n[api]\nenabled=on\nsocket=' + str(endpoint) + '\ntoken_file=' + str(path) + '\n')
-    return endpoint, token
+    return Path(directory) / "admin.sock", _client("enable", ini, directory).strip()
 
 
-def fetch_status(endpoint, token, target='/api/v1/status'):
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
-        peer.settimeout(3)
-        peer.connect(str(endpoint))
-        peer.sendall((f'GET {target} HTTP/1.1\r\nHost: local\r\nAuthorization: Bearer {token}\r\n\r\n').encode())
-        response = bytearray()
-        while True:
-            chunk = peer.recv(4096)
-            if not chunk:
-                break
-            response.extend(chunk)
-        head, body = bytes(response).split(b'\r\n\r\n', 1)
-        assert head.startswith(b'HTTP/1.1 200 '), head
-        return json.loads(body)
+def fetch_status(endpoint, token, target="/api/v1/status"):
+    return json.loads(_client("get", endpoint, target, input_text=token + "\n"))

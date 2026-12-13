@@ -63,6 +63,9 @@ std::string config(const ApacheOptions& options, const fs::path& work, unsigned 
         load("proxy");
         load("proxy_http");
     }
+    if (options.remote) {
+        load("rewrite");
+    }
     const auto mime = work / "mime.types";
     write_private_file(mime, "text/html html\napplication/javascript js\ntext/css css\nimage/svg+xml svg\n"
                              "application/json json\nimage/x-icon ico\n");
@@ -72,7 +75,17 @@ std::string config(const ApacheOptions& options, const fs::path& work, unsigned 
               "\nStartServers 1\nServerLimit 1\nThreadsPerChild 8\nMaxRequestWorkers 8\nTimeout 5\n"
               "TypesConfig \"" + mime.string() + "\"\n";
     auto vhosts = read_file(options.example);
-    if (options.tls) {
+    if (options.remote) {
+        require(options.tls.has_value(), "Remote Apache fixture requires TLS");
+        result += "SSLSessionCache \"shmcb:" + (work / "ssl-cache").string() + "(512000)\"\n";
+        const auto port = std::to_string(https);
+        replace_text(vhosts, "127.0.0.1:8443", "127.0.0.1:" + port);
+        replace_text(vhosts, "localhost:8443", "localhost:" + port);
+        replace_text(vhosts, "/etc/dc24h/remote-tls/fullchain.pem", options.tls->cert.string());
+        replace_text(vhosts, "/etc/dc24h/remote-tls/privkey.pem", options.tls->key.string());
+        replace_text(vhosts, "http://127.0.0.1:4182", "http://127.0.0.1:" + std::to_string(options.upstream_port));
+        replace_text(vhosts, "/usr/local/share/dc24h/webadmin", options.assets.string());
+    } else if (options.tls) {
         result += "SSLSessionCache \"shmcb:" + (work / "ssl-cache").string() + "(512000)\"\n"
                   "Listen 127.0.0.1:" + std::to_string(http) + "\nListen 127.0.0.1:" + std::to_string(https) + " https\n";
         if (options.ipv6) {
@@ -200,7 +213,7 @@ std::string_view HttpResponse::header(std::string_view name) const {
 }
 
 HttpResponse apache_request(unsigned port, const HttpRequest& request, const fs::path& ca, bool ipv6,
-                            const std::string& source, long timeout_ms) {
+                            const std::string& source, long timeout_ms, std::string_view hostname) {
     const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
     require(curl != nullptr, "Cannot create Apache HTTP client");
     curl_slist* headers = nullptr;
@@ -211,12 +224,12 @@ HttpResponse apache_request(unsigned port, const HttpRequest& request, const fs:
         ~FreeLists() { curl_slist_free_all(headers); curl_slist_free_all(resolve); }
     } cleanup{headers, resolve};
     auto fields = request.headers;
-    fields.try_emplace("Host", apache_hostname);
+    const auto host = std::string(hostname) + ':' + std::to_string(port);
+    fields.try_emplace("Host", hostname == apache_hostname ? std::string(hostname) : host);
     fields.try_emplace("Connection", "close");
     for (const auto& [key, value] : fields) {
         append_header(headers, key + ": " + value);
     }
-    const auto host = std::string(apache_hostname) + ':' + std::to_string(port);
     append_header(resolve, host + (ipv6 ? ":[::1]" : ":127.0.0.1"));
     const auto url = (ca.empty() ? "http://" : "https://") + host + std::string(request.path);
     const std::string method(request.method);
@@ -228,6 +241,10 @@ HttpResponse apache_request(unsigned port, const HttpRequest& request, const fs:
     curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT_MS, timeout_ms);
     curl_easy_setopt(curl.get(), CURLOPT_CUSTOMREQUEST, method.c_str());
+    curl_easy_setopt(curl.get(), CURLOPT_PATH_AS_IS, 1L);
+    if (method == "HEAD") {
+        curl_easy_setopt(curl.get(), CURLOPT_NOBODY, 1L);
+    }
     curl_easy_setopt(curl.get(), CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl.get(), CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);
     curl_easy_setopt(curl.get(), CURLOPT_HEADERFUNCTION, add_header);
@@ -260,9 +277,10 @@ ApacheFixture::ApacheFixture(const ApacheOptions& options) {
     for (int attempt = 0; attempt < 4; ++attempt) {
         std::vector<std::string> command{options.executable, "-f", conf.string()};
         try {
-            const auto http = reserve_apache_port();
+            const auto http = options.remote ? Fd{} : reserve_apache_port();
             const auto https = options.tls ? reserve_apache_port() : Fd{};
-            http_ = attempt == 0 && options.first_http_port != 0 ? options.first_http_port : socket_port(http);
+            http_ = options.remote ? 0 : (attempt == 0 && options.first_http_port != 0
+                ? options.first_http_port : socket_port(http));
             https_ = options.tls ? socket_port(https) : 0;
             const auto ipv6 = options.ipv6 ? reserve_apache_port(true, https_) : Fd{};
             write_private_file(conf, config(options, work_.path, http_, https_));
@@ -284,6 +302,14 @@ ApacheFixture::ApacheFixture(const ApacheOptions& options) {
         const auto redirect = "https://dc24h.eu:" + std::to_string(https_) + '/';
         while (!server_->poll() && std::chrono::steady_clock::now() < deadline) {
             try {
+                if (options.remote) {
+                    // A client can check the listener before the mock backend starts.
+                    (void)connect_apache(https_);
+                    if (!server_->poll()) {
+                        return;
+                    }
+                    continue;
+                }
                 const auto response = apache_request(http_, {}, {}, false, {}, 300);
                 const bool ready = options.tls
                     ? response.status == 301 && response.header("Location") == redirect

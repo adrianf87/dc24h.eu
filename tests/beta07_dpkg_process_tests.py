@@ -53,7 +53,7 @@ def run(current, historical, checkout, *, current_admin=None, historical_admin=N
         raise AssertionError("Unexpected previous package source")
     if previous.execute(historical, "--version") != previous.PREVIOUS_VERSION:
         raise AssertionError("Previous binary version mismatch")
-    if previous.execute(current, "--version") != "dc24h.eu RC.2 Build 67 (0.9.20-rc.2+build.67)":
+    if previous.execute(current, "--version") != "dc24h.eu RC.2 Build 68 (0.9.20-rc.2+build.68)":
         raise AssertionError("Current test fixture version mismatch")
     if quiet(["dpkg-query", "-W", "-f=${Status}", deb.PACKAGE], success=False).returncode == 0:
         raise AssertionError("CI-only package name is already installed; refuse interference")
@@ -121,7 +121,7 @@ def run(current, historical, checkout, *, current_admin=None, historical_admin=N
             if previous.execute(installed_binary, "--version") != previous.PREVIOUS_VERSION:
                 raise AssertionError("Installed previous binary failed to execute")
             quiet(["sudo", "dpkg", "--install", str(new_pkg)])
-            if previous.execute(installed_binary, "--version") != "dc24h.eu RC.2 Build 67 (0.9.20-rc.2+build.67)":
+            if previous.execute(installed_binary, "--version") != "dc24h.eu RC.2 Build 68 (0.9.20-rc.2+build.68)":
                 raise AssertionError("Installed current binary failed to execute")
             if exact_file_sha(installed_binary) != exact_file_sha(current):
                 raise AssertionError("Installed current executable hash mismatch")
@@ -217,6 +217,8 @@ def run(current, historical, checkout, *, current_admin=None, historical_admin=N
             if historical_admin is not None:
                 auth_environment = dict(os.environ)
                 auth_environment.pop("DC24H_VM_REPORT_DIR", None)
+                auth_environment.setdefault("DC24H_API_TEST_CLIENT",
+                                            str(Path(current).resolve().with_name("api_test_client")))
                 fixture = Path(__file__).with_name("beta06_authenticated_api_process_tests.py")
                 # The historical maintenance binary must operate on its own v11
                 # fixture, not a database whose migration history is newer.
