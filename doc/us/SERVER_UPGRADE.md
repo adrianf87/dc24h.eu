@@ -1,10 +1,11 @@
-# Offline upgrade — RC.2 Build 65
+# Offline upgrade — RC.2 Build 66
 
-**Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). This is separate from fresh install and reset. The schema label is derived from CMake and WebAdmin (dc24h.eu RC.2 Build 65 for this build); numeric migration versions remain independent.
+**Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). This is separate from fresh install and reset. The schema label is derived from CMake and WebAdmin (dc24h.eu RC.2 Build 66 for this build); numeric migration versions remain independent.
 
-## Build 65 upgrade metadata and path
+## Build 66 upgrade metadata and path
 
-- The browser upgrade manifest targets `0.9.20-rc.2+build.65` for both the hub and WebAdmin. It accepts RC.1 Builds 20–41 and RC.2 Builds 42–65 with compatible installation inventory and migration history. Build 64 can upgrade directly with native migration 13 and WebAdmin migration 11. [Build 65 manifest](../../config/upgrades/0.9.20-rc.2+build.65.json)
+- The browser upgrade manifest targets `0.9.20-rc.2+build.66` for both the hub and WebAdmin. It accepts RC.1 Builds 20–41 and RC.2 Builds 42–66 with compatible installation inventory and migration history. Build 65 can upgrade directly with native migration 13 and WebAdmin migration 11. [Build 66 manifest](../../config/upgrades/0.9.20-rc.2+build.66.json)
+- CTest runs the RCM, RES, SCH, STA/QUI, and ADCS transport process suites in C++. The tests use OpenSSL and `nlohmann-json3-dev`. Set `DC24H_REQUIRE_IPV6_LOOPBACK=1` to require IPv6 coverage in the RCM and ADCS suites.
 - `ctest -R '^adc\.process$'` runs six ADC stream validation scenarios in C++. They cover fragmented and coalesced frames, recovery after malformed and oversized frames, independent client buffers and log privacy.
 - `ctest -R '^adc\.msg\.process$'` runs the C++ MSG process test over ADC and ADCS. It covers fragmented frames, syntax recovery, rejected messages and log privacy. The test requires OpenSSL.
 - CTest runs the CTM routing, recovery and privacy test directly in C++ over ADC and ADCS. Set `DC24H_REQUIRE_IPV6_LOOPBACK=1` to require IPv6 coverage. The CTM test needs OpenSSL and `nlohmann-json3-dev`.
@@ -12,7 +13,7 @@
 - The installer replaces the inventoried `dc24h.eu.service` or retires the inventoried separate units from older installations. The browser wizard starts `dc24h.eu.service` after provisioning and restores the previous service files and enablement on rollback.
 - If you use the static Apache HTTPS site, apply the Build 58 template to the site configuration with your existing hostname, asset directory and certificate paths. Validate the site before reloading Apache. [Apache2 HTTPS](APACHE2_HTTPS.md)
 - Upgrades use the hub home saved in `/etc/dc24h/installer.json`. Earlier installations keep their original data paths. The file backup includes `hub/` and `webadmin/` for installations with a recorded home.
-- Check the existing INI with the Build 65 hub and `--check-config` on the test copy. Supply the same `DC24H_CONNECTION_LOG` value used at startup. Rename files that have invalid UTF-8 paths, and update any references to them, before starting Build 65. [Configuration](CONFIGURATION.md)
+- Check the existing INI with the Build 66 hub and `--check-config` on the test copy. Supply the same `DC24H_CONNECTION_LOG` value used at startup. Rename files that have invalid UTF-8 paths, and update any references to them, before starting Build 66. [Configuration](CONFIGURATION.md)
 - Build 58 can recover its own sockets after an unclean stop. If an earlier process left an orphaned socket, verify it is stale and remove it before starting the API. [API socket ownership and recovery](API.md#ownership-shutdown-and-failures)
 - Verify the database password, API token and ADC key paths use trusted directories without symlinks. Check the database copy with `--database-status`. The `timeout` setting limits the whole migration run. [Database](DATABASE.md) · [History recovery](DATABASE_MIGRATIONS.md#recovering-migration-history)
 - The hub reserves a `.1` path for each managed log. Check existing backups for mode `0600`, correct ownership and a single link, and move any unrelated files out of the reserved paths before the upgrade. The service sends stderr to journald. [Log retention](LOGGING.md#file-retention)

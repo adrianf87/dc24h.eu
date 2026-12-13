@@ -10,6 +10,7 @@
 #include <sstream>
 #include <utility>
 
+#include <poll.h>
 #include <sys/socket.h>
 
 namespace process_test {
@@ -104,10 +105,10 @@ std::string AdcPeer::line() {
     }
 }
 
-std::string AdcPeer::drain_until_closed() {
+std::string AdcPeer::drain_until_closed(bool allow_reset) {
     std::array<char, 4096> buffer{};
     auto reply = std::exchange(pending_, {});
-    for (auto size = receive(buffer); size > 0; size = receive(buffer)) {
+    for (auto size = receive(buffer, allow_reset); size > 0; size = receive(buffer, allow_reset)) {
         reply.append(buffer.data(), size);
         require(reply.size() <= 1024 * 1024, "ADC shutdown reply exceeded its bound");
     }
@@ -117,6 +118,28 @@ std::string AdcPeer::drain_until_closed() {
 void AdcPeer::expect_eof(std::source_location where) {
     std::array<char, 4096> buffer{};
     require(pending_.empty() && receive(buffer, false) == 0, "Expected end of ADC stream", where);
+}
+
+int AdcPeer::tls_version() const {
+    require(tls_ != nullptr, "Expected a TLS peer");
+    return SSL_version(tls_.get());
+}
+
+void AdcPeer::finish_tls() {
+    require(tls_ != nullptr, "Expected a TLS peer");
+    // Let any queued application replies arrive before exchanging close_notify.
+    std::array<char, 4096> buffer{};
+    pollfd input{socket_.get(), POLLIN, 0};
+    while (SSL_pending(tls_.get()) > 0 || ::poll(&input, 1, 100) > 0) {
+        if (receive(buffer, false) == 0) {
+            break;
+        }
+    }
+    auto closed = SSL_shutdown(tls_.get());
+    if (closed == 0) {
+        closed = SSL_shutdown(tls_.get());
+    }
+    require(closed == 1, "TLS close_notify exchange failed");
 }
 
 void AdcPeer::handshake(bool fragmented) {
