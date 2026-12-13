@@ -81,11 +81,12 @@ std::string random_token();
 inline constexpr std::string_view loopback_subject_alt_names = "DNS:localhost,IP:127.0.0.1,IP:::1";
 void create_loopback_certificate(const std::string& openssl, const fs::path& cert,
                                  const fs::path& key, const fs::path& log,
-                                 std::string_view subject_alt_names = loopback_subject_alt_names);
+                                 std::string_view subject_alt_names = loopback_subject_alt_names,
+                                 std::string_view common_name = "localhost");
 using TlsContext = std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)>;
 using TlsSession = std::unique_ptr<SSL, decltype(&SSL_free)>;
 TlsContext trust_loopback_certificate(const fs::path& cert);
-TlsSession connect_loopback_tls(const TlsContext& context, int socket);
+TlsSession connect_loopback_tls(const TlsContext& context, int socket, const char* hostname = "localhost");
 
 struct MariaDbTools {
     std::string install;

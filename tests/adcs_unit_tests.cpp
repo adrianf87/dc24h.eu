@@ -1,4 +1,5 @@
 #include "dc24h/adcs/tls.hpp"
+#include "process_test_support.hpp"
 
 #include <poll.h>
 #include <sys/socket.h>
@@ -20,8 +21,12 @@ void require(bool condition, const char* message) {
 
 int main(int argc, char** argv) {
     try {
-        require(argc == 3, "expected cert and key paths");
-        dc24h::adcs::Context context(argv[1], argv[2]);
+        require(argc == 2, "expected OpenSSL executable");
+        const process_test::TestDirectory fixture("dc24h-adcs-unit");
+        const auto cert = fixture.path / "cert.pem";
+        const auto key = fixture.path / "key.pem";
+        process_test::create_loopback_certificate(argv[1], cert, key, fixture.path / "openssl.log");
+        dc24h::adcs::Context context(cert, key);
         int pair[2];
         require(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, pair) == 0,
                 "socketpair failed");

@@ -1,5 +1,11 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 67
+
+- Run the ADCS transport unit and live certificate reload tests and the ADC/ADCS chat anti-flood process tests in C++.
+- Run the static and reverse-proxy Apache HTTPS tests in C++ and share their isolated Apache fixture with the installed WebAdmin browser test.
+- Add the Build 67 offline upgrade manifest with hub migration 13 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 66
 
 - Run the RCM, RES, SCH, STA/QUI, and ADCS transport process suites directly in CTest with C++ executables.

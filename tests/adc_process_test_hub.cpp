@@ -90,9 +90,17 @@ void expect_transfer_statistics(const Json& snapshot, const Json& nonzero, std::
 
 AdcHub::AdcHub(const std::string& binary, const std::string& openssl, std::string_view prefix, AdcHubOptions options)
     : secret(options.api ? random_token() : std::string{}), directory_(prefix), ipv6_(options.ipv6),
-      tls_(nullptr, SSL_CTX_free) {
-    create_loopback_certificate(openssl, cert_, key_, directory_.path / "openssl.log", options.subject_alt_names);
-    tls_ = trust_loopback_certificate(cert_);
+      hostname_(options.reload_tls ? options.reload_tls->hostname : "localhost"), tls_(nullptr, SSL_CTX_free) {
+    std::vector<std::string> environment;
+    if (options.reload_tls) {
+        select_credentials(options.reload_tls->initial);
+        tls_ = trust_loopback_certificate(options.reload_tls->trust);
+        environment = {"DC24H_TLS_RELOAD_HOSTNAME=" + hostname_,
+                       "SSL_CERT_FILE=" + options.reload_tls->trust.string()};
+    } else {
+        create_loopback_certificate(openssl, cert_, key_, directory_.path / "openssl.log", options.subject_alt_names);
+        tls_ = trust_loopback_certificate(cert_);
+    }
     if (!options.strict_tls_eof) {
         SSL_CTX_set_options(tls_.get(), SSL_OP_IGNORE_UNEXPECTED_EOF);
     }
@@ -120,7 +128,7 @@ AdcHub::AdcHub(const std::string& binary, const std::string& openssl, std::strin
     if (options.log_chat) {
         arguments.insert(arguments.end(), {"--log-chat", "on"});
     }
-    child_ = std::make_unique<Child>(std::move(arguments), input.get(), output.get(), log.get());
+    child_ = std::make_unique<Child>(std::move(arguments), input.get(), output.get(), log.get(), environment);
 
     const std::string escaped_host = ipv6_ ? R"(\[::1\])" : R"(127\.0\.0\.1)";
     const std::regex adc("Network listening on " + escaped_host + ":([0-9]+)\n");
@@ -157,16 +165,23 @@ Fd AdcHub::connect_socket(bool encrypted, std::chrono::seconds timeout) const {
 }
 
 std::unique_ptr<AdcPeer> AdcHub::connect(bool encrypted) const {
-    return std::make_unique<AdcPeer>(connect_socket(encrypted), encrypted ? &tls_ : nullptr);
+    return std::make_unique<AdcPeer>(connect_socket(encrypted), encrypted ? &tls_ : nullptr, hostname_.c_str());
 }
 
-Json AdcHub::status() const {
+void AdcHub::select_credentials(const TlsCredentials& credentials) const {
+    write_private_file(cert_, read_file(credentials.cert));
+    write_private_file(key_, read_file(credentials.key));
+}
+
+AdcApiResponse AdcHub::api_request(std::string_view method, std::string_view path, std::string_view token) const {
     sockaddr_un endpoint{};
     endpoint.sun_family = AF_UNIX;
     require(api_.native().size() < sizeof(endpoint.sun_path), "Fixture API socket path is too long");
     std::memcpy(endpoint.sun_path, api_.c_str(), api_.native().size() + 1);
     const auto socket = connect_endpoint(endpoint, AF_UNIX, 3s);
-    send_all(socket.get(), "GET /api/v1/status HTTP/1.1\r\nHost: local\r\nAuthorization: Bearer " + secret + "\r\n\r\n");
+    send_all(socket.get(), std::string(method) + " " + std::string(path) +
+             " HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer " + std::string(token) +
+             "\r\nConnection: close\r\n\r\n");
 
     std::string response;
     std::array<char, 4096> buffer{};
@@ -183,8 +198,15 @@ Json AdcHub::status() const {
         require(response.size() <= 1024 * 1024, "Fixture API response exceeded its bound");
     }
     const auto body = response.find("\r\n\r\n");
-    require(response.starts_with("HTTP/1.1 200 ") && body != response.npos, "Unexpected fixture API response");
-    const auto snapshot = Json::parse(std::string_view(response).substr(body + 4), nullptr, false);
+    require(response.starts_with("HTTP/1.1 ") && body != response.npos && response.size() > 12 &&
+            response[12] == ' ', "Invalid fixture API response");
+    return {static_cast<unsigned>(std::stoul(response.substr(9, 3))), response.substr(body + 4)};
+}
+
+Json AdcHub::status() const {
+    const auto response = api_request("GET", "/api/v1/status", secret);
+    require(response.status == 200, "Unexpected fixture API status");
+    const auto snapshot = Json::parse(response.body, nullptr, false);
     require(snapshot.is_object(), "Invalid JSON status snapshot");
     return snapshot;
 }

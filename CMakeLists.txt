@@ -38,8 +38,8 @@ else()
 endif()
 
 # The VERSION tuple above is the package number; operators see the RC build identity.
-set(DC24H_VERSION "0.9.20-rc.2+build.66")
-set(DC24H_RELEASE_NAME "RC.2 Build 66")
+set(DC24H_VERSION "0.9.20-rc.2+build.67")
+set(DC24H_RELEASE_NAME "RC.2 Build 67")
 configure_file(cmake/version.hpp.in generated/dc24h/version.hpp @ONLY)
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
@@ -554,6 +554,11 @@ if(BUILD_TESTING)
     set_target_properties(adc_process_test_peer PROPERTIES CXX_EXTENSIONS OFF)
 
     if(OPENSSL_EXECUTABLE)
+        add_library(tls_test_credentials STATIC tests/tls_test_credentials.cpp)
+        target_link_libraries(tls_test_credentials PUBLIC process_test_support)
+        target_compile_options(tls_test_credentials PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+        set_target_properties(tls_test_credentials PROPERTIES CXX_EXTENSIONS OFF)
+
         add_library(adc_process_test_hub STATIC tests/adc_process_test_hub.cpp)
         target_link_libraries(adc_process_test_hub PUBLIC adc_process_test_peer nlohmann_json::nlohmann_json)
         target_compile_options(adc_process_test_hub PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
@@ -575,6 +580,11 @@ if(BUILD_TESTING)
         add_adc_tls_process_test(adc_sch_process_tests adc.sch.process 45)
         add_adc_tls_process_test(adc_status_process_tests adc.status.process 45)
         add_adc_tls_process_test(adcs_process_tests adcs.process 60)
+        add_adc_tls_process_test(adcs_reload_tests adcs.reload 30)
+        target_link_libraries(adcs_reload_tests PRIVATE tls_test_credentials)
+        # Keep the live reload test independent of concurrent sanitizer processes.
+        set_tests_properties(adcs.reload PROPERTIES RUN_SERIAL TRUE)
+        add_adc_tls_process_test(anti_flood_process_tests chat.anti_flood.process 30)
     endif()
 
     add_executable(core_tests tests/core_tests.cpp)
@@ -815,9 +825,7 @@ if(BUILD_TESTING)
     target_compile_options(anti_flood_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(anti_flood_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME chat.anti_flood COMMAND anti_flood_tests)
-    add_test(NAME chat.anti_flood.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/anti_flood_process_tests.py" "$<TARGET_FILE:dc24h>")
-    set_tests_properties(chat.anti_flood chat.anti_flood.process PROPERTIES TIMEOUT 30)
+    set_tests_properties(chat.anti_flood PROPERTIES TIMEOUT 30)
     add_executable(presence_flood_tests tests/presence_flood_tests.cpp)
     target_link_libraries(presence_flood_tests PRIVATE dc24h_adc)
     target_compile_options(presence_flood_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
@@ -1146,12 +1154,13 @@ if(BUILD_TESTING)
     add_test(NAME adc.process COMMAND adc_process_tests "$<TARGET_FILE:dc24h>")
     set_tests_properties(adc.process PROPERTIES TIMEOUT 60)
     add_executable(adcs_unit_tests tests/adcs_unit_tests.cpp)
-    target_link_libraries(adcs_unit_tests PRIVATE dc24h_adcs)
+    target_link_libraries(adcs_unit_tests PRIVATE dc24h_adcs process_test_support)
     set_target_properties(adcs_unit_tests PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(adcs_unit_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-    add_test(NAME adcs.crypto COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/adcs_unit_runner.py" "$<TARGET_FILE:adcs_unit_tests>")
-    set_tests_properties(adcs.crypto PROPERTIES TIMEOUT 45)
+    if(OPENSSL_EXECUTABLE)
+        add_test(NAME adcs.crypto COMMAND adcs_unit_tests "${OPENSSL_EXECUTABLE}")
+        set_tests_properties(adcs.crypto PROPERTIES TIMEOUT 45)
+    endif()
     add_executable(tls_security_tests tests/tls_security_tests.cpp)
     target_link_libraries(tls_security_tests PRIVATE dc24h_adcs)
     target_compile_options(tls_security_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
@@ -1159,11 +1168,6 @@ if(BUILD_TESTING)
     add_test(NAME adcs.tls_security COMMAND tls_security_tests)
     add_test(NAME adcs.tls_security.process COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/tls_security_process_tests.py" "$<TARGET_FILE:dc24h>")
-    add_test(NAME adcs.reload COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/adcs_reload_tests.py" "$<TARGET_FILE:dc24h>")
-    # TLS certificate replacement exercises live hub sockets and five OpenSSL
-    # signing operations. Keep it independent of concurrent ASan process tests.
-    set_tests_properties(adcs.reload PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
     set_tests_properties(adcs.tls_security adcs.tls_security.process PROPERTIES TIMEOUT 30)
     add_executable(configuration_tests tests/configuration_tests.cpp)
     target_link_libraries(configuration_tests PRIVATE dc24h_configuration)
@@ -1488,21 +1492,40 @@ if(BUILD_TESTING)
         endif()
     endforeach()
     if(NOT apache_https_missing)
+        add_library(apache_https_fixture STATIC tests/apache_https_fixture.cpp)
+        target_link_libraries(apache_https_fixture PUBLIC tls_test_credentials PRIVATE CURL::libcurl Threads::Threads)
+        target_compile_options(apache_https_fixture PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+        set_target_properties(apache_https_fixture PROPERTIES CXX_EXTENSIONS OFF)
+
+        function(add_apache_test_executable target)
+            add_executable(${target} tests/${target}.cpp)
+            target_link_libraries(${target} PRIVATE apache_https_fixture Threads::Threads)
+            target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+            set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
+        endfunction()
+
+        add_apache_test_executable(apache_static_preview)
+        target_compile_definitions(apache_static_preview PRIVATE
+            APACHE_TEST_EXECUTABLE="${APACHE2_EXECUTABLE}"
+            APACHE_TEST_MODULES="${APACHE2_MODULE_DIR}"
+            APACHE_TEST_OPENSSL="${OPENSSL_EXECUTABLE}")
+
         set(apache_network_option)
         if(DC24H_REQUIRE_APACHE_TESTS OR DC24H_REQUIRE_INTEGRATION_TESTS)
             set(apache_network_option --require-network)
         endif()
-        add_test(NAME apache2.https COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/apache_https_tests.py"
+        add_apache_test_executable(apache_https_tests)
+        add_test(NAME apache2.https COMMAND apache_https_tests
             "${APACHE2_EXECUTABLE}" "${APACHE2_MODULE_DIR}"
             "${CMAKE_CURRENT_SOURCE_DIR}/config/apache2-webadmin-https.conf.example"
-            --openssl "${OPENSSL_EXECUTABLE}" ${apache_network_option})
+            "${OPENSSL_EXECUTABLE}" ${apache_network_option})
         set_tests_properties(apache2.https PROPERTIES TIMEOUT 60)
-        if(EXISTS "${APACHE2_MODULE_DIR}/mod_proxy_http.so")
-            add_test(NAME apache2.https.proxy COMMAND "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/apache_https_proxy_tests.py"
+        if(EXISTS "${APACHE2_MODULE_DIR}/mod_proxy.so" AND EXISTS "${APACHE2_MODULE_DIR}/mod_proxy_http.so")
+            add_apache_test_executable(apache_https_proxy_tests)
+            add_test(NAME apache2.https.proxy COMMAND apache_https_proxy_tests
                 "${APACHE2_EXECUTABLE}" "${APACHE2_MODULE_DIR}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/config/apache2-webadmin-https-proxy.conf.example")
+                "${CMAKE_CURRENT_SOURCE_DIR}/config/apache2-webadmin-https-proxy.conf.example"
+                "${OPENSSL_EXECUTABLE}")
             set_tests_properties(apache2.https.proxy PROPERTIES TIMEOUT 90)
             add_test(NAME apache2.remote.gateway COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/apache_remote_gateway_tests.py"
@@ -1510,9 +1533,9 @@ if(BUILD_TESTING)
                 "${CMAKE_CURRENT_SOURCE_DIR}/config/apache2-webadmin-remote.conf.example")
             set_tests_properties(apache2.remote.gateway PROPERTIES TIMEOUT 90)
         elseif(DC24H_REQUIRE_INTEGRATION_TESTS)
-            message(FATAL_ERROR "Required Apache2 mod_proxy_http not found: apache2.https.proxy unavailable")
+            message(FATAL_ERROR "Required Apache2 proxy modules not found: apache2.https.proxy unavailable")
         else()
-            message(STATUS "Apache2 mod_proxy_http not found: apache2.https.proxy unavailable")
+            message(STATUS "Apache2 proxy modules not found: apache2.https.proxy unavailable")
         endif()
     else()
         list(JOIN apache_https_missing ", " apache_https_missing_text)
