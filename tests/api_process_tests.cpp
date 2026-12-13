@@ -41,6 +41,7 @@ struct Programs {
     std::string openssl;
     std::string self;
     std::string sudo;
+    std::string setpriv;
 };
 
 void replace_once(std::string& value, std::string_view from, std::string_view to) {
@@ -992,11 +993,14 @@ void private_files(const Programs& programs) {
     require(!fs::exists(fx.api.endpoint));
 }
 
+constexpr unsigned foreign_id = 65534;
+
 void verify_foreign_uid(const fs::path& endpoint) {
     if (::geteuid() == 0) {
-        require(::setgroups(0, nullptr) == 0 && ::setgid(65534) == 0 && ::setuid(65534) == 0,
+        require(::setgroups(0, nullptr) == 0 && ::setgid(foreign_id) == 0 && ::setuid(foreign_id) == 0,
                 "Cannot demote fixture client");
     }
+    require(::geteuid() == foreign_id && ::getegid() == foreign_id, "Fixture client has the wrong UID or GID");
     const auto socket = connect_api(endpoint);
     const std::string request{std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>()};
     try {
@@ -1021,6 +1025,21 @@ void peer_uid(const Programs& programs) {
     }
     Fixture fx(programs);
     fx.start();
+    std::vector<std::string> arguments{programs.self, "--foreign-uid", fx.api.endpoint.string()};
+    if (::geteuid() != 0) {
+        require(!programs.sudo.empty() && !programs.setpriv.empty(),
+                "Hosted cross-UID fixture requires sudo and setpriv");
+        // The build directory can be private to the runner. Only the packaged
+        // setpriv starts as root and drops privileges before executing the probe.
+        const auto executable = fx.folder / "uid-probe";
+        fs::copy_file(programs.self, executable);
+        fs::permissions(executable, fs::perms::owner_read | fs::perms::owner_exec |
+                        fs::perms::others_read | fs::perms::others_exec);
+        const auto id = std::to_string(foreign_id);
+        arguments = {programs.sudo, "-n", "--", programs.setpriv, "--reuid=" + id, "--regid=" + id,
+                     "--clear-groups", "--no-new-privs", "--", executable.string(), "--foreign-uid",
+                     fx.api.endpoint.string()};
+    }
     fs::permissions(fx.folder, fs::perms::others_exec, fs::perm_options::add);
     const auto private_mode = fs::perms::owner_read | fs::perms::owner_write;
     fs::permissions(fx.api.endpoint, private_mode | fs::perms::group_read | fs::perms::group_write |
@@ -1029,11 +1048,6 @@ void peer_uid(const Programs& programs) {
     write_private_file(entry, api_request_head("GET", health_route, fx.api.token) + "\r\n");
     const Fd input(::open(entry.c_str(), O_RDONLY | O_CLOEXEC));
     const Fd output(::open(fx.cli_log.c_str(), O_CREAT | O_WRONLY | O_CLOEXEC, 0600));
-    std::vector<std::string> arguments{programs.self, "--foreign-uid", fx.api.endpoint.string()};
-    if (::geteuid() != 0) {
-        require(!programs.sudo.empty(), "Hosted cross-UID fixture requires sudo");
-        arguments.insert(arguments.begin(), {programs.sudo, "-n", "-u", "nobody", "--"});
-    }
     Child probe(std::move(arguments), input.get(), output.get(), output.get());
     const auto exit = probe.wait(10s, "cross-UID API probe");
     require(exit == 0, "Cross-UID API probe failed: " + read_file(fx.cli_log));
@@ -1079,10 +1093,11 @@ int main(int argc, char** argv) {
             verify_foreign_uid(argv[2]);
             return 0;
         }
-        require(argc == 4, "Expected hub binary, OpenSSL and sudo");
+        require(argc == 5, "Expected hub binary, OpenSSL, sudo and setpriv");
         require(::signal(SIGPIPE, SIG_IGN) != SIG_ERR, "Cannot ignore SIGPIPE in API test harness");
         const Programs programs{argv[1], argv[2], fs::absolute(argv[0]).string(),
-                                std::string_view(argv[3]) == "-" ? "" : argv[3]};
+                                std::string_view(argv[3]) == "-" ? "" : argv[3],
+                                std::string_view(argv[4]) == "-" ? "" : argv[4]};
         const std::pair<const char*, void (*)(const Programs&)> scenarios[]{
             {"Hub name", hub_name}, {"Editable hub profile", hub_profile}, {"Static hub profile", static_profile},
             {"Private login notice", login_notice}, {"Share limits", share_limits}, {"User limits", user_limits},
