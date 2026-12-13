@@ -555,7 +555,11 @@ if(BUILD_TESTING)
     endfunction()
 
     add_beta_fixture_test(beta.baseline beta_baseline_tests beta_test_support "${CMAKE_CURRENT_SOURCE_DIR}")
-    add_beta_fixture_test(beta.release.gate beta_release_gate_tests beta_test_support "${CMAKE_CURRENT_SOURCE_DIR}")
+    # The Stage IV release gate checks this explicit CTest registration.
+    add_executable(beta_release_gate_tests tests/beta_release_gate_tests.cpp)
+    target_link_libraries(beta_release_gate_tests PRIVATE beta_test_support)
+    dc24h_beta_fixture(beta_release_gate_tests)
+    add_test(NAME beta.release.gate COMMAND beta_release_gate_tests "${CMAKE_CURRENT_SOURCE_DIR}")
     add_beta_fixture_test(beta.04.stage1 beta_04_stage1_tests beta_test_support "${CMAKE_CURRENT_SOURCE_DIR}")
     add_beta_fixture_test(ci.junit.summary ci_junit_summary_tests beta_evidence_support "$<TARGET_FILE:beta_evidence>")
     add_beta_fixture_test(ci.timing.summary ci_timing_summary_tests beta_evidence_support "$<TARGET_FILE:beta_evidence>")

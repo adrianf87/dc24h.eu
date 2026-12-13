@@ -26,7 +26,7 @@ int main(int argc, char** argv) {
         SourceChecks sources(argv[1]);
         const std::string version = "0.9.20-rc.2+build.70";
         sources.check("CMakeLists.txt", {"set(DC24H_VERSION \"" + version + "\")",
-            "add_beta_fixture_test(beta.baseline ", "add_beta_fixture_test(beta.release.gate ",
+            "add_beta_fixture_test(beta.baseline ", "add_test(NAME beta.release.gate COMMAND beta_release_gate_tests ",
             "add_test(NAME remote.gateway.config ", "add_test(NAME remote.pilot.preflight "});
         sources.check("webadmin/src/lib/status.ts", {"WEBADMIN_VERSION = \"" + version + '"'});
         sources.check("webadmin/tests/fixtures.ts", {"version: \"" + version + '"'});
