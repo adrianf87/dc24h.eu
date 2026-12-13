@@ -1,5 +1,10 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 66
+
+- Run the RCM, RES, SCH, STA/QUI, and ADCS transport process suites directly in CTest with C++ executables.
+- Add the Build 66 offline upgrade manifest with hub migration 13 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 65
 
 - Run all six ADC stream-validation scenarios directly in CTest with a native C++ executable.

@@ -177,10 +177,10 @@ std::string random_token() {
 }
 
 void create_loopback_certificate(const std::string& openssl, const fs::path& cert,
-                                 const fs::path& key, const fs::path& log) {
+                                 const fs::path& key, const fs::path& log, std::string_view subject_alt_names) {
     run_command({openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
                  "-subj", "/CN=localhost", "-addext", "basicConstraints=critical,CA:FALSE",
-                 "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1,IP:::1",
+                 "-addext", "subjectAltName=" + std::string(subject_alt_names),
                  "-addext", "keyUsage=digitalSignature,keyEncipherment", "-addext", "extendedKeyUsage=serverAuth",
                  "-keyout", key.string(), "-out", cert.string()}, log, "TLS fixture certificate", 15s);
 }

@@ -4,7 +4,7 @@ import ctypes
 import re
 
 HUB_WELCOME = b'IMSG Welcome\\s<user-login>\\sto\\s<hub-name>'
-HUB_SOFTWARE = b'IMSG Software:\\sdc24h.eu\\s0.9.20-rc.2+build.65'
+HUB_SOFTWARE = b'IMSG Software:\\sdc24h.eu\\s0.9.20-rc.2+build.66'
 ADC_COUNTERS = re.compile(
     rb"ADC stopped; frames=(\d+) unknown_commands=(\d+) invalid_frames=(\d+) keepalives=(\d+)"
 )

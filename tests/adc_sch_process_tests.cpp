@@ -1,0 +1,173 @@
+#include "adc_process_test_hub.hpp"
+
+#include <iostream>
+#include <sstream>
+
+namespace {
+using namespace process_test;
+
+const std::string test_tth = "LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCLNQ";
+
+struct SearchFixture {
+    SearchFixture(const std::string& binary, const std::string& openssl, bool encrypted)
+        : hub(binary, openssl, "dc24h-sch",
+              {.api = true, .log_connections = true, .log_chat = true,
+               .extra_sections = "[security]\nmax_frames_per_second=10000\n[search]\nquery_rate=10000\nquery_burst=10000\n"}),
+          source(hub.connect(encrypted)), observer(hub.connect()) {
+        source->login("SchSource", 1);
+        observer->login("SchObserver", 2);
+        expect_prefix(*source, "BINF " + observer->sid + ' ');
+    }
+
+    void fence() {
+        const auto frame = "BSTA " + source->sid + " 000 SchFence";
+        source->send(frame);
+        expect_line(*source, frame);
+        expect_line(*observer, frame);
+    }
+
+    AdcHub hub;
+    std::unique_ptr<AdcPeer> source;
+    std::unique_ptr<AdcPeer> observer;
+};
+
+void search_and_transfer(const std::string& binary, const std::string& openssl, bool encrypted) {
+    SearchFixture fixture(binary, openssl, encrypted);
+    auto& source = *fixture.source;
+    auto& observer = *fixture.observer;
+    const std::string challenge = "Stage1OpaqueSearchToken";
+    const auto query = "DSCH " + source.sid + ' ' + observer.sid + " ANStage1Search TR" + test_tth + " TO" + challenge;
+    source.send(query);
+    expect_line(observer, query);
+    const auto reply = "DRES " + observer.sid + ' ' + source.sid + " FN/stage1.txt SI12 TR" + test_tth + " TO" + challenge;
+    observer.send(reply);
+    expect_line(source, reply);
+    fixture.fence();
+
+    const auto ctm = "DCTM " + source.sid + ' ' + observer.sid + " ADCS/1.0 1515 Stage1PrivateConnection";
+    source.send(ctm);
+    expect_prefix(source, R"(ISTA 100 CTM\ssender\sis\snot\sTCP\sactive)");
+    fixture.fence();
+    const auto update = "BINF " + source.sid + " SUTCP4 I4127.0.0.1";
+    source.send(update);
+    expect_line(source, update);
+    expect_line(observer, update);
+    source.send(ctm);
+    expect_line(observer, ctm);
+    fixture.fence();
+    source.send("DCTM " + source.sid + " ZZZZ ADCS/1.0 1515 Stage1PrivateConnection");
+    expect_prefix(source, "ISTA 140 ");
+    fixture.fence();
+    expect_private_values_absent(fixture.hub.stop(), {challenge, test_tth, "Stage1PrivateConnection", fixture.hub.secret});
+}
+
+std::string repeat_field(std::string_view field, unsigned count) {
+    std::string fields;
+    for (unsigned index = 0; index < count; ++index) {
+        fields += field;
+    }
+    return fields;
+}
+
+void validation_recovery_and_privacy(const std::string& binary, const std::string& openssl, bool encrypted) {
+    SearchFixture fixture(binary, openssl, encrypted);
+    auto& source = *fixture.source;
+    auto& observer = *fixture.observer;
+    const auto before = fixture.hub.status().at("chat");
+    const auto zero_root = "TR" + std::string(39, 'A');
+    const std::vector<std::string> valid{
+        "ANSchPrivateSecret ANlinux NOgentoo EXISO EXIMG GE0 LE9223372036854775807 EQ0 TY01 TOtoken XXfuture XX",
+        R"(ANSchPrivateSecret\sŻółw\s😀 TOtoken\sŻółw)", "EXiso GE0 TY2", "EXiso", "NOtmp",
+        "GE0", "LE0", "EQ0", "TY1", "TY2", R"(EXŻÓŁW GE0 LE1 TOextension\sŻółw)",
+        zero_root, "ANSchPrivateSecret " + zero_root, "TR" + test_tth,
+        "TR" + test_tth + " ANSchPrivateSecret EXiso GE0 LE1 EQ0 TY1", "ANx" + repeat_field(" EXiso", 20)
+    };
+    for (const std::string_view kind : {"BSCH", "FSCH", "DSCH", "ESCH"}) {
+        auto header = std::string(kind) + ' ' + source.sid;
+        if (kind == "DSCH" || kind == "ESCH") {
+            header += ' ' + observer.sid;
+        } else if (kind == "FSCH") {
+            header += " +TCP4-UDP4";
+        }
+        for (const auto& fields : valid) {
+            auto frame = header;
+            if (kind == "BSCH") {
+                frame += ' ' + fields;
+            } else {
+                std::istringstream input(fields);
+                for (std::string field; input >> field;) {
+                    if (!field.starts_with("TO")) {
+                        frame += ' ' + field;
+                    }
+                }
+            }
+            const auto wire = frame + '\n';
+            source.write(std::string_view(wire).substr(0, 7));
+            source.write(std::string_view(wire).substr(7));
+            if (kind == "BSCH" || kind == "ESCH") {
+                expect_line(source, frame);
+            }
+            if (kind != "FSCH") {
+                expect_line(observer, frame);
+            }
+            fixture.fence();
+        }
+    }
+
+    const std::vector<std::string> invalid{
+        "AN", R"(AN\s)", R"(ANbad\ntext)", "ANx NO", "ANx EX.iso", "ANx EXa/b", "ANx GE-1", "ANx LE+1",
+        "ANx EQ9223372036854775808", "ANx GE2 LE1", "ANx TY0", "ANx TY3", "ANx TY1 TY1", "ANx TO", "ANx TOa TOb",
+        "ANx TRinvalid", "TR" + test_tth + " TR" + test_tth, "TR" + test_tth + '=',
+        "TRlwpnacqdbzryxw3vhjvcj64qbznghohhhzwclnq", "TR" + std::string(38, 'A') + 'B', "AN" + std::string(257, 'x'),
+        "ANx" + repeat_field(" NOx", 32), "ANx" + repeat_field(" EXiso", 21),
+        "ANx XX" + std::string(4092, 'x'), "ANx TO" + std::string(129, 'x')
+    };
+    const auto broadcast = "BSCH " + source.sid;
+    for (const auto& fields : invalid) {
+        source.send(broadcast + ' ' + fields);
+        expect_line(source, R"(ISTA 100 Invalid\ssearch\squery FCBSCH)");
+        require(!source.has_buffered_input(), "Extra data followed invalid search status");
+        fixture.fence();
+    }
+    source.send("FSCH " + source.sid + " +TCP4-TCP4 ANx");
+    expect_line(source, R"(ISTA 100 Invalid\ssearch\squery FCFSCH)");
+    fixture.fence();
+    for (const auto fields : {"", " XXSchPrivateSecret", " TOPrivateSchToken XXopaque"}) {
+        source.send(broadcast + fields);
+        fixture.fence(); // No search criterion means no response or fanout.
+    }
+    for (const auto fields : {R"(ANbad\q)", "ANe\xcc\x81", "AN\xff"}) {
+        source.send(broadcast + ' ' + fields);
+        fixture.fence();
+    }
+    require(fixture.hub.status().at("chat") == before, "SCH changed chat statistics");
+    auto waiting = fixture.hub.connect();
+    waiting->handshake();
+    waiting->send("BSCH " + waiting->sid + " GEbad");
+    require(waiting->drain_until_closed().starts_with("ISTA 244 "), "Expected login-stage SCH rejection");
+    source.send("BSCH " + observer.sid + " GEbad");
+    const auto terminal = source.drain_until_closed();
+    require(terminal.starts_with("ISTA 240 "), "Expected mismatched SCH sender rejection");
+    expect_private_values_absent(terminal, {"GEbad"});
+    expect_line(observer, "IQUI " + source.sid);
+    expect_private_values_absent(fixture.hub.status().dump(), {"SchPrivateSecret", "PrivateSchToken", test_tth});
+    expect_private_values_absent(fixture.hub.stop(), {"SchPrivateSecret", "PrivateSchToken", "GEbad", test_tth, fixture.hub.secret});
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    try {
+        require(argc == 3, "Expected the hub and OpenSSL executables");
+        ::signal(SIGPIPE, SIG_IGN);
+        for (const bool encrypted : {false, true}) {
+            std::cout << (encrypted ? "ADCS" : "ADC") << " search and transfer" << std::endl;
+            search_and_transfer(argv[1], argv[2], encrypted);
+            std::cout << (encrypted ? "ADCS" : "ADC") << " search validation" << std::endl;
+            validation_recovery_and_privacy(argv[1], argv[2], encrypted);
+        }
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

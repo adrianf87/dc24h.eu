@@ -40,8 +40,11 @@ public:
     void write(std::string_view bytes);
     void write_fragmented(std::string_view bytes, std::size_t fragment_size);
     std::string line();
-    std::string drain_until_closed();
+    std::string drain_until_closed(bool allow_reset = true);
     void expect_eof(std::source_location where = std::source_location::current());
+    bool has_buffered_input() const { return !pending_.empty(); }
+    int tls_version() const;
+    void finish_tls();
 
     void handshake(bool fragmented = false);
     std::string identity(const std::string& nick, const AdcIdentity& identity, bool ipv6 = false) const;

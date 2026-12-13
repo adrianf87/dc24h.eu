@@ -1,0 +1,66 @@
+#pragma once
+
+#include "adc_process_test_peer.hpp"
+
+#include <nlohmann/json.hpp>
+#include <initializer_list>
+
+#include <signal.h>
+
+namespace process_test {
+
+bool ipv6_loopback_available();
+bool ipv6_loopback_required();
+
+void expect_line(AdcPeer& peer, std::string_view expected,
+                 std::source_location where = std::source_location::current());
+void expect_prefix(AdcPeer& peer, std::string_view expected,
+                   std::source_location where = std::source_location::current());
+void expect_private_values_absent(std::string_view text, std::initializer_list<std::string_view> values,
+                                  std::source_location where = std::source_location::current());
+void expect_transfer_statistics(const nlohmann::json& snapshot, const nlohmann::json& nonzero,
+                                std::source_location where = std::source_location::current());
+
+struct AdcHubOptions {
+    bool ipv6 = false;
+    bool plain = true;
+    unsigned tls_port = 0;
+    bool api = false;
+    bool log_connections = false;
+    bool log_chat = false;
+    bool strict_tls_eof = false;
+    std::string network_settings{};
+    std::string extra_sections{};
+    std::string_view subject_alt_names = loopback_subject_alt_names;
+};
+
+class AdcHub {
+public:
+    AdcHub(const std::string& binary, const std::string& openssl, std::string_view prefix,
+           AdcHubOptions options = {});
+
+    Fd connect_socket(bool encrypted, std::chrono::seconds timeout = 3s) const;
+    std::unique_ptr<AdcPeer> connect(bool encrypted = false) const;
+    nlohmann::json status() const;
+    std::string stop(int signal_number = SIGTERM);
+
+    unsigned tls_port() const { return tls_port_; }
+    const fs::path& cert() const { return cert_; }
+    const fs::path& key() const { return key_; }
+    const std::string secret;
+
+private:
+    const TestDirectory directory_;
+    const fs::path cert_ = directory_.path / "certificate.pem";
+    const fs::path key_ = directory_.path / "private.pem";
+    const fs::path api_ = directory_.path / "admin.sock";
+    const fs::path output_ = directory_.path / "hub.out";
+    const fs::path log_ = directory_.path / "hub.log";
+    const bool ipv6_;
+    TlsContext tls_;
+    std::unique_ptr<Child> child_;
+    unsigned plain_port_ = 0;
+    unsigned tls_port_ = 0;
+};
+
+} // namespace process_test
