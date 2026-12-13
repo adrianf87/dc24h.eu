@@ -7,8 +7,6 @@
 
 namespace process_test {
 
-void send_all(int socket, std::string_view bytes);
-
 struct AdcIdentity {
     std::string pid;
     std::string cid;

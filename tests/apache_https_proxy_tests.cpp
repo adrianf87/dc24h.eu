@@ -1,8 +1,8 @@
 #include "apache_https_fixture.hpp"
+#include "apache_test_backend.hpp"
 
 #include <openssl/err.h>
 
-#include <poll.h>
 #include <signal.h>
 #include <sys/socket.h>
 
@@ -11,9 +11,7 @@
 #include <cerrno>
 #include <cctype>
 #include <iostream>
-#include <mutex>
 #include <sstream>
-#include <thread>
 
 namespace {
 using namespace process_test;
@@ -30,122 +28,6 @@ const std::string grant = [] {
 }();
 const std::string session_id(32, 'c');
 const std::string csrf(64, 'e');
-
-struct UpstreamRequest {
-    std::string method;
-    std::string path;
-    HttpHeaders headers;
-    std::string body;
-};
-
-class Backend {
-public:
-    Backend() : listener_(reserve_apache_port()) {
-        require(::listen(listener_.get(), 8) == 0, "Cannot listen on the proxy fixture");
-    }
-
-    unsigned port() const { return socket_port(listener_); }
-
-    void start() {
-        worker_ = std::jthread([this](std::stop_token stopped) {
-            try {
-                while (!stopped.stop_requested()) {
-                    pollfd ready{listener_.get(), POLLIN, 0};
-                    const auto status = ::poll(&ready, 1, 100);
-                    if (status < 0 && errno == EINTR) {
-                        continue;
-                    }
-                    require(status >= 0, "Upstream poll failed");
-                    if (status > 0) {
-                        serve();
-                    }
-                }
-            } catch (const std::exception& exception) {
-                const std::lock_guard lock(mutex_);
-                failure_ = exception.what();
-            }
-        });
-    }
-
-    std::vector<UpstreamRequest> since(std::size_t offset) const {
-        const std::lock_guard lock(mutex_);
-        require(failure_.empty(), failure_);
-        return {seen_.begin() + static_cast<std::ptrdiff_t>(offset), seen_.end()};
-    }
-
-    std::size_t count() const {
-        const std::lock_guard lock(mutex_);
-        require(failure_.empty(), failure_);
-        return seen_.size();
-    }
-
-private:
-    void serve() {
-        const Fd peer(::accept4(listener_.get(), nullptr, nullptr, SOCK_CLOEXEC));
-        require(peer.get() >= 0, "Cannot accept upstream connection");
-        const timeval timeout{3, 0};
-        require(::setsockopt(peer.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0 &&
-                ::setsockopt(peer.get(), SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) == 0,
-                "Cannot set upstream socket timeouts");
-        std::string wire;
-        const auto receive = [&] {
-            std::array<char, 4096> bytes{};
-            const auto count = ::recv(peer.get(), bytes.data(), bytes.size(), 0);
-            require(count > 0, "Incomplete fixture upstream request");
-            wire.append(bytes.data(), static_cast<std::size_t>(count));
-            require(wire.size() <= 65536, "Fixture upstream request exceeded its bound");
-        };
-        auto header_end = wire.find("\r\n\r\n");
-        while (header_end == wire.npos) {
-            receive();
-            header_end = wire.find("\r\n\r\n");
-        }
-        UpstreamRequest request;
-        std::istringstream input(wire.substr(0, header_end));
-        std::string line;
-        std::getline(input, line);
-        std::istringstream first_line(line);
-        require(static_cast<bool>(first_line >> request.method >> request.path), "Invalid fixture upstream request line");
-        while (std::getline(input, line)) {
-            const auto colon = line.find(':');
-            require(colon != line.npos, "Invalid fixture upstream header");
-            auto name = line.substr(0, colon);
-            std::transform(name.begin(), name.end(), name.begin(), [](unsigned char ch) {
-                return static_cast<char>(std::tolower(ch));
-            });
-            const auto first = line.find_first_not_of(" \t", colon + 1);
-            const auto last = line.find_last_not_of("\r \t");
-            request.headers[name] = first == line.npos || first > last ? "" : line.substr(first, last - first + 1);
-        }
-        const auto body_start = header_end + 4;
-        const auto length = request.headers.contains("content-length")
-            ? std::stoul(request.headers.at("content-length")) : 0UL;
-        while (wire.size() - body_start < length) {
-            receive();
-        }
-        request.body = wire.substr(body_start, length);
-        {
-            const std::lock_guard lock(mutex_);
-            seen_.push_back(std::move(request));
-        }
-        constexpr std::string_view payload = R"({"ok":true,"marker":"UPSTREAM_MARKER"})";
-        const std::string response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: private\r\n"
-                                     "Connection: close\r\nContent-Length: " + std::to_string(payload.size()) +
-                                     "\r\n\r\n" + std::string(payload);
-        std::string_view pending(response);
-        while (!pending.empty()) {
-            const auto sent = ::send(peer.get(), pending.data(), pending.size(), MSG_NOSIGNAL);
-            require(sent > 0, "Cannot write fixture upstream response");
-            pending.remove_prefix(static_cast<std::size_t>(sent));
-        }
-    }
-
-    Fd listener_;
-    mutable std::mutex mutex_;
-    std::vector<UpstreamRequest> seen_;
-    std::string failure_;
-    std::jthread worker_;
-};
 
 struct Exchange {
     HttpResponse response;
@@ -189,7 +71,7 @@ void check_mismatched_key(ApacheOptions options, const std::string& openssl, con
 
 class ProxyChecks {
 public:
-    ProxyChecks(const ApacheFixture& server, const Backend& backend, fs::path ca)
+    ProxyChecks(const ApacheFixture& server, const ApacheBackend& backend, fs::path ca)
         : server_(server), backend_(backend), ca_(std::move(ca)),
           upstream_host_("127.0.0.1:" + std::to_string(backend.port())), upstream_origin_("http://" + upstream_host_) {}
 
@@ -206,7 +88,7 @@ private:
     void denied(const HttpRequest& request) const;
 
     const ApacheFixture& server_;
-    const Backend& backend_;
+    const ApacheBackend& backend_;
     const fs::path ca_;
     const std::string upstream_host_;
     const std::string upstream_origin_;
@@ -436,7 +318,7 @@ void run(const std::string& apache, const fs::path& modules, const fs::path& exa
     publish(outside, "PRIVATE_FIXTURE_NOT_FOR_HTTP");
     fs::create_symlink(outside, assets / "link.txt");
 
-    Backend backend;
+    ApacheBackend backend(R"({"ok":true,"marker":"UPSTREAM_MARKER"})", true);
     const auto credentials = make_preview_certificate(directory.path, openssl);
     const ApacheOptions options{apache, modules, example, assets, credentials, false, {}, backend.port()};
     check_mismatched_key(options, openssl, directory.path);

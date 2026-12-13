@@ -33,17 +33,6 @@ void append_escaped(std::string& wire, std::string_view text) {
 
 } // namespace
 
-void send_all(int socket, std::string_view bytes) {
-    while (!bytes.empty()) {
-        const auto size = ::send(socket, bytes.data(), bytes.size(), MSG_NOSIGNAL);
-        if (size < 0 && errno == EINTR) {
-            continue;
-        }
-        require(size > 0, "Fixture socket write failed");
-        bytes.remove_prefix(static_cast<std::size_t>(size));
-    }
-}
-
 AdcIdentity adc_identity(unsigned seed) {
     dc24h::adc::TigerDigest pid{};
     for (std::size_t i = 0; i < pid.size(); ++i) {

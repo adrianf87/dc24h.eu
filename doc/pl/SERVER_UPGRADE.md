@@ -1,10 +1,11 @@
-# Aktualizacja offline — RC.2 Build 67
+# Aktualizacja offline — RC.2 Build 68
 
-**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Ten tryb jest odrębny od resetu i świeżej instalacji. CMake i WebAdmin podają nazwę dc24h.eu RC.2 Build 67. Każda baza ma osobną wersję migracji.
+**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Ten tryb jest odrębny od resetu i świeżej instalacji. CMake i WebAdmin podają nazwę dc24h.eu RC.2 Build 68. Każda baza ma osobną wersję migracji.
 
-## Metadane i ścieżka aktualizacji do Build 67
+## Metadane i ścieżka aktualizacji do Build 68
 
-- Manifest kreatora WWW ustala wersję docelową huba i WebAdmina na `0.9.20-rc.2+build.67`. Akceptuje buildy 20–41 RC.1 oraz buildy 42–67 RC.2 ze zgodnym inwentarzem instalacji i historią migracji. Build 66 można zaktualizować bezpośrednio przy migracji natywnej 13 i migracji WebAdmina 11. [Manifest Build 67](../../config/upgrades/0.9.20-rc.2+build.67.json)
+- Manifest kreatora WWW ustala wersję docelową huba i WebAdmina na `0.9.20-rc.2+build.68`. Akceptuje buildy 20–41 RC.1 oraz buildy 42–68 RC.2 ze zgodnym inwentarzem instalacji i historią migracji. Build 67 można zaktualizować bezpośrednio przy migracji natywnej 13 i migracji WebAdmina 11. [Manifest Build 68](../../config/upgrades/0.9.20-rc.2+build.68.json)
+- CTest uruchamia w C++ testy prywatnego API Unix, zdalnej bramy Apache i bramki pomiarowej uwierzytelnionych żądań. Test z odizolowaną bazą MariaDB sprawdza egzekwowanie zapisanych banów za pomocą programu w C++.
 - CTest uruchamia bezpośrednio w C++ testy `adcs.crypto`, `adcs.reload`, `chat.anti_flood.process`, `apache2.https` i `apache2.https.proxy`. Test przeglądarkowy zainstalowanego WebAdmina korzysta z tej samej odizolowanej instancji testowej Apache.
 - CTest uruchamia w C++ testy procesowe RCM, RES, SCH, STA/QUI i transportu ADCS. Testy używają OpenSSL i `nlohmann-json3-dev`. Ustaw `DC24H_REQUIRE_IPV6_LOOPBACK=1`, aby wymagać pokrycia IPv6 w testach RCM i ADCS.
 - `ctest -R '^adc\.process$'` uruchamia sześć przypadków walidacji strumienia ADC w C++. Obejmują fragmentację i łączenie ramek, odbiór po błędach składni i przekroczeniu rozmiaru ramki, niezależność buforów klientów oraz poufność dzienników.
@@ -14,7 +15,7 @@
 - Instalator wymienia zapisany w inwentarzu `dc24h.eu.service` lub wycofuje zapisane w inwentarzu osobne jednostki ze starszych instalacji. Kreator WWW uruchamia `dc24h.eu.service` po konfiguracji, a przy wycofaniu aktualizacji odtwarza poprzednie pliki usług i stan ich włączenia.
 - Jeśli korzystasz ze statycznej witryny Apache HTTPS, zastosuj szablon Build 58 z dotychczasową domeną, katalogiem zasobów i ścieżkami certyfikatu. Sprawdź konfigurację przed przeładowaniem Apache. [Apache2 HTTPS](APACHE2_HTTPS.md)
 - Aktualizacja korzysta z katalogu domowego zapisanego w `/etc/dc24h/installer.json`. Starsze instalacje zachowują dotychczasowe ścieżki. Kopia plików obejmuje `hub/` i `webadmin/` w instalacjach z zapisanym katalogiem domowym.
-- Na kopii testowej sprawdź istniejący INI za pomocą huba Build 67 z opcją `--check-config`. Użyj tej samej wartości `DC24H_CONNECTION_LOG` co przy uruchomieniu. Przed startem Build 67 zmień niepoprawne nazwy UTF-8 i odwołania do tych nazw. [Konfiguracja](CONFIGURATION.md)
+- Na kopii testowej sprawdź istniejący INI za pomocą huba Build 68 z opcją `--check-config`. Użyj tej samej wartości `DC24H_CONNECTION_LOG` co przy uruchomieniu. Przed startem Build 68 zmień niepoprawne nazwy UTF-8 i odwołania do tych nazw. [Konfiguracja](CONFIGURATION.md)
 - Build 58 odzyskuje własne gniazda po nieplanowanym zatrzymaniu. Jeśli wcześniejszy proces pozostawił gniazdo, zweryfikuj, że jest nieaktywne, i usuń je przed startem API. [Własność gniazda i odzyskiwanie](API.md#własność-zatrzymywanie-i-błędy)
 - Sprawdź pliki hasła bazy, tokena API i klucza ADC. Ścieżki muszą prowadzić przez zaufane katalogi bez dowiązań symbolicznych. Potwierdź historię poleceniem `--database-status` na kopii bazy. Pole `timeout` ogranicza całe wykonanie migracji. [Baza danych](DATABASE.md) · [Odzyskiwanie historii](DATABASE_MIGRATIONS.md#odzyskiwanie-historii)
 - W kreatorze WWW wybierz tę samą bazę albo kopię do pustej bazy, aby zachować konta, role, hasła, e-maile, istniejące mapowania, poświadczenia i klucz ADC, konfigurację SMTP, historię i bany. Konta bez poświadczenia ADC wymagają ustawienia hasła ADC. Wariant świeżej bazy tworzy jedno nowe wspólne konto Ownera.

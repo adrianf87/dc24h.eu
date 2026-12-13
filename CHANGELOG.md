@@ -1,5 +1,11 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 68
+
+- Run the private Unix API, remote Apache gateway, persisted ban admission, and authenticated workload gate checks in C++.
+- Share the native Unix API test client with existing fixture runners.
+- Add the Build 68 offline upgrade manifest with hub migration 13 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 67
 
 - Run the ADCS transport unit and live certificate reload tests and the ADC/ADCS chat anti-flood process tests in C++.
