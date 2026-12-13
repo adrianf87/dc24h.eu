@@ -1,12 +1,18 @@
 #include "adc_process_test_peer.hpp"
 
+#include <curl/curl.h>
+#include <nlohmann/json.hpp>
+
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netinet/tcp.h>
 #include <signal.h>
 
+#include <algorithm>
 #include <iostream>
+#include <regex>
 #include <thread>
+#include <utility>
 
 namespace {
 using namespace process_test;
@@ -14,15 +20,22 @@ using Clock = std::chrono::steady_clock;
 
 class Hub {
 public:
-    Hub(const std::string& binary, const std::string& openssl) {
+    Hub(const std::string& binary, const std::string& openssl, std::string config_suffix = {},
+        bool enable_api = false) {
         const auto ini = directory_.path / "hub.ini";
         const auto cert = directory_.path / "certificate.pem";
         create_loopback_certificate(openssl, cert, directory_.path / "private.pem", directory_.path / "openssl.log");
         tls_ = trust_loopback_certificate(cert);
         SSL_CTX_set_options(tls_.get(), SSL_OP_IGNORE_UNEXPECTED_EOF);
 
+        if (enable_api) {
+            const auto token = directory_.path / "admin.token";
+            api_token_ = random_token();
+            write_private_file(token, api_token_ + '\n');
+            config_suffix += "\n[api]\nenabled=on\nsocket=" + api_.string() + "\ntoken_file=" + token.string() + '\n';
+        }
         write_private_file(ini, "[network]\nlisten=127.0.0.1:0\nadcs_listen=127.0.0.1:0\n"
-                                "[tls]\ncertificate=certificate.pem\nprivate_key=private.pem\n");
+                                "[tls]\ncertificate=certificate.pem\nprivate_key=private.pem\n" + config_suffix);
         const Fd input(::open("/dev/null", O_RDONLY | O_CLOEXEC));
         const Fd output(::open(output_.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
         const Fd log(::open(log_.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
@@ -37,7 +50,8 @@ public:
             const auto logs = read_file(log_);
             require(!child_->poll(), "MSG fixture hub exited during startup\n" + logs);
             std::smatch plain, secure;
-            if (std::regex_search(logs, plain, adc) && std::regex_search(logs, secure, adcs)) {
+            if (std::regex_search(logs, plain, adc) && std::regex_search(logs, secure, adcs) &&
+                (!enable_api || logs.find("Local API listening") != logs.npos)) {
                 adc_port_ = parse_port(plain);
                 adcs_port_ = parse_port(secure);
                 return;
@@ -49,6 +63,46 @@ public:
 
     AdcPeer peer(bool encrypted) const {
         return AdcPeer(connect_socket(encrypted ? adcs_port_ : adc_port_), encrypted ? &tls_ : nullptr);
+    }
+
+    nlohmann::json status() const {
+        require(!api_token_.empty(), "Fixture API is disabled");
+        const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
+        require(curl != nullptr, "Cannot initialize fixture API client");
+        const auto set = [&](CURLoption option, auto value) {
+            require(curl_easy_setopt(curl.get(), option, value) == CURLE_OK, "Cannot configure fixture API client");
+        };
+        std::string body;
+        const auto collect = [](char* bytes, std::size_t size, std::size_t count, void* output) -> std::size_t {
+            auto& response = *static_cast<std::string*>(output);
+            const auto length = size * count;
+            if (length > 1024 * 1024 - response.size()) {
+                return 0;
+            }
+            try {
+                response.append(bytes, length);
+                return length;
+            } catch (...) {
+                return 0;
+            }
+        };
+        set(CURLOPT_UNIX_SOCKET_PATH, api_.c_str());
+        set(CURLOPT_URL, "http://local/api/v1/status");
+        set(CURLOPT_PROXY, "");
+        set(CURLOPT_HTTPAUTH, static_cast<long>(CURLAUTH_BEARER));
+        set(CURLOPT_XOAUTH2_BEARER, api_token_.c_str());
+        set(CURLOPT_TIMEOUT_MS, 3000L);
+        set(CURLOPT_NOSIGNAL, 1L);
+        set(CURLOPT_WRITEFUNCTION, +collect);
+        set(CURLOPT_WRITEDATA, &body);
+        require(curl_easy_perform(curl.get()) == CURLE_OK, "Cannot read fixture API status");
+        long code = 0;
+        require(curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &code) == CURLE_OK,
+                "Missing fixture API response code");
+        require(code == 200, "Unexpected fixture API response code " + std::to_string(code));
+        const auto snapshot = nlohmann::json::parse(body, nullptr, false);
+        require(snapshot.is_object(), "Invalid JSON status snapshot");
+        return snapshot;
     }
 
     std::string stop() {
@@ -94,10 +148,12 @@ private:
     }
 
     const TestDirectory directory_{"dc24h-msg"};
+    const fs::path api_ = directory_.path / "admin.sock";
     const fs::path output_ = directory_.path / "hub.out";
     const fs::path log_ = directory_.path / "hub.log";
     TlsContext tls_{nullptr, SSL_CTX_free};
     std::unique_ptr<Child> child_;
+    std::string api_token_;
     std::uint16_t adc_port_ = 0;
     std::uint16_t adcs_port_ = 0;
 };
@@ -197,12 +253,118 @@ void invalid_flags_source_and_readiness(const std::string& binary, const std::st
     const auto logs = hub.stop();
     require(logs.find("Private") == logs.npos, "Hub logs exposed rejected message text");
 }
+
+void check_welcome_privacy(std::string_view text) {
+    require(text.find("SystemSpoofSecret") == text.npos && text.find("Welcome SystemUser to") == text.npos,
+            "Hub exposed welcome or rejected message text");
+}
+
+void welcome_order_and_reconnect(const std::string& binary, const std::string& openssl) {
+    Hub hub(binary, openssl, {}, true);
+    auto watcher = hub.peer(false);
+    watcher.login("SystemObserver", 1);
+    constexpr std::string_view expected = R"(IMSG Welcome\sSystemUser\sto\sdc24h.eu)";
+    for (const bool encrypted : {false, true}) {
+        auto peer = hub.peer(encrypted);
+        peer.handshake(true);
+        peer.send(peer.identity("SystemUser", adc_identity(2)));
+        const auto roster = peer.read_roster();
+        for (std::size_t i = 1; i < roster.size(); ++i) {
+            require(roster[i].starts_with("BINF "), "Welcome interrupted the roster");
+        }
+        require(peer.read_welcome("SystemUser").front() == expected, "Invalid system welcome");
+        expect_prefix(watcher, "BINF " + peer.sid + ' ');
+        const auto fence = "BMSG " + peer.sid + " SystemFence";
+        peer.send(fence);
+        expect_line(peer, fence);
+        expect_line(watcher, fence);
+
+        peer.send("IMSG SystemSpoofSecret PM" + peer.sid + " ME1");
+        const auto terminal = peer.drain_until_closed();
+        require(terminal.starts_with("ISTA 240 "), "Hub accepted a client-origin IMSG");
+        check_welcome_privacy(terminal);
+        expect_line(watcher, "IQUI " + peer.sid);
+
+        std::string replacement_sid;
+        {
+            auto replacement = hub.peer(encrypted);
+            const auto frames = replacement.login("SystemUser", 2);
+            require(frames[frames.size() - 5] == expected && std::count(frames.begin(), frames.end(), expected) == 1,
+                    "Expected one welcome after reconnecting");
+            require(peer.sid != replacement.sid, "Reconnect reused the old SID");
+            replacement_sid = replacement.sid;
+            expect_prefix(watcher, "BINF " + replacement_sid + ' ');
+        }
+        expect_line(watcher, "IQUI " + replacement_sid);
+    }
+    check_welcome_privacy(hub.status().dump());
+    check_welcome_privacy(hub.stop());
+}
+
+void welcome_hub_name_and_share(const std::string& binary, const std::string& openssl) {
+    constexpr std::string_view hub_name = "Europe Północ";
+    Hub hub(binary, openssl, "[hub]\nname=" + std::string(hub_name) + '\n');
+    auto first = hub.peer(false);
+    auto frames = first.login("FirstShare", 1, {.hub_name = hub_name, .share = 512});
+    require(frames.front().find(R"( NIEurope\sPółnoc )") != std::string::npos, "Hub INF lacks the configured name");
+    require(frames[frames.size() - 2] == R"(IMSG Users:\s1)" && frames.back() == R"(IMSG Share:\s512\sB)",
+            "Unexpected summary for the first peer");
+
+    std::this_thread::sleep_for(1100ms);
+    std::string second_sid;
+    {
+        auto second = hub.peer(true);
+        frames = second.login("SecondShare", 2, {.fragmented = true, .hub_name = hub_name, .share = 1536});
+        require(frames[frames.size() - 3] != R"(IMSG Uptime:\s0\sseconds)", "Hub uptime did not advance");
+        require(frames[frames.size() - 2] == R"(IMSG Users:\s2)" && frames.back() == R"(IMSG Share:\s2.00\sKiB)",
+                "Unexpected summary after the second peer joined");
+        second_sid = second.sid;
+        expect_prefix(first, "BINF " + second_sid + ' ');
+        const auto update = "BINF " + first.sid + " SS2048";
+        first.send(update);
+        expect_line(first, update);
+        expect_line(second, update);
+    }
+    expect_line(first, "IQUI " + second_sid);
+
+    auto third = hub.peer(false);
+    frames = third.login("ThirdShare", 3, {.hub_name = hub_name, .share = 1024});
+    require(frames[frames.size() - 2] == R"(IMSG Users:\s2)" && frames.back() == R"(IMSG Share:\s3.00\sKiB)",
+            "Unexpected summary after share update and disconnect");
+    third.send("DMSG " + third.sid + ' ' + third.bot_sid() + " !hubinfo");
+    require(third.bot_reply().starts_with(R"(Hub:\sEurope\sPółnoc)"), "Unexpected hub bot reply");
+    hub.stop();
+}
+
+void welcome_custom_and_disabled(const std::string& binary, const std::string& openssl) {
+    const auto login_and_check = [&](std::string config, std::optional<std::string_view> expected) {
+        Hub hub(binary, openssl, std::move(config));
+        auto peer = hub.peer(true);
+        const auto frames = peer.login("Configured", 4, {.welcome = expected});
+        if (!expected) {
+            require(frames.back().starts_with("BINF " + peer.sid + ' '), "Expected roster without a welcome");
+        }
+        const auto fence = "BMSG " + peer.sid + " WelcomeFence";
+        peer.send(fence);
+        expect_line(peer, fence);
+        hub.stop();
+    };
+    login_and_check("[chat]\nwelcome_message=Custom welcome.\n", R"(IMSG Custom\swelcome.)");
+    login_and_check("[chat]\nwelcome_enabled=off\nwelcome_message=\n", std::nullopt);
+}
 } // namespace
 
 int main(int argc, char** argv) {
     try {
-        require(argc == 3, "Expected the hub and OpenSSL executables");
+        const bool hub_messages = argc == 4 && std::string_view(argv[3]) == "--hub-messages";
+        require(argc == 3 || hub_messages, "Expected the hub and OpenSSL executables, optionally with --hub-messages");
         ::signal(SIGPIPE, SIG_IGN);
+        if (hub_messages) {
+            welcome_order_and_reconnect(argv[1], argv[2]);
+            welcome_hub_name_and_share(argv[1], argv[2]);
+            welcome_custom_and_disabled(argv[1], argv[2]);
+            return 0;
+        }
         valid_frames_and_syntax_recovery(argv[1], argv[2]);
         invalid_flags_source_and_readiness(argv[1], argv[2]);
         return 0;
