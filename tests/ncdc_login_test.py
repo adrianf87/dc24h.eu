@@ -22,8 +22,7 @@ import unittest
 from ncdc_ports import reserve_active_port
 from network_process_tests import Hub
 from api_support import enable_api, fetch_status
-from adc_process_tests import counters
-from adc_process_test_peer import Peer, pair
+from adc_process_test_peer import Peer, counters, pair
 from tls_support import credentials, TLS_READY, connect_tls
 
 DATABASE_CONFIG = None

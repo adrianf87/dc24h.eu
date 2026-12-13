@@ -1,5 +1,10 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 65
+
+- Run all six ADC stream-validation scenarios directly in CTest with a native C++ executable.
+- Add the Build 65 offline upgrade manifest with hub migration 13 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 64
 
 - Share the native ADC/ADCS test peer across the C++ process suites and run the hub welcome, roster and share-summary process checks directly in C++.
