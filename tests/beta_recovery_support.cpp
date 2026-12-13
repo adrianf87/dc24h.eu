@@ -5,6 +5,7 @@
 #include <openssl/crypto.h>
 
 #include <array>
+#include <cerrno>
 #include <charconv>
 #include <csignal>
 #include <fcntl.h>
@@ -116,64 +117,6 @@ std::string private_contents(const fs::path& path, std::size_t max, bool allow_e
     return read_private(directory.get(), path.filename(), max, allow_empty);
 }
 
-void verify_sql_history(const std::string& dump, const fs::path& migrations, int version) {
-    const auto catalog = Json::parse(read_file(migrations / "manifest.json")).at("migrations");
-    require(catalog.is_array() && catalog.size() >= static_cast<std::size_t>(version), "Missing trusted migration catalog");
-    std::map<int, std::pair<std::string, std::string>> expected;
-    for (int i = 1; i <= version; ++i) {
-        const auto& row = catalog.at(static_cast<std::size_t>(i - 1));
-        require(row.at("version") == i, "Invalid trusted migration catalog");
-        const auto& files = row.at("files");
-        require(files.is_array() && !files.empty(), "Invalid trusted migration catalog");
-        std::string payload;
-        for (const auto& file : files) {
-            const auto name = file.get<std::string>();
-            require(fs::path(name).filename() == name && fs::path(name).extension() == ".sql",
-                    "Invalid migration filename");
-            const auto sql = read_file(migrations / name);
-            require(!sql.empty() && sql.size() <= 65536, "Invalid migration source");
-            if (files.size() > 1) {
-                payload += std::to_string(sql.size()) + ':';
-            }
-            payload += sql;
-        }
-        expected.emplace(i, std::pair{row.at("name").get<std::string>(), sha256(payload)});
-    }
-
-    const std::regex prefix(R"(^INSERT INTO `dc24h_schema_migrations` VALUES\b)");
-    const std::regex entry(R"(\(\s*([1-9][0-9]*)\s*,\s*'([a-z0-9_]+)'\s*,\s*'([0-9a-f]{64})'\s*,\s*'[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?'\s*,\s*'applied'\s*\))");
-    std::istringstream sql(dump);
-    int declarations = 0;
-    for (std::string line; std::getline(sql, line);) {
-        line = trim(line);
-        declarations += line.starts_with("CREATE TABLE `dc24h_schema_migrations` (");
-        std::smatch instruction;
-        if (!std::regex_search(line, instruction, prefix)) {
-            continue;
-        }
-        auto values = trim(instruction.suffix().str());
-        while (!values.ends_with(';')) {
-            require(std::getline(sql, line) && values.size() + line.size() <= 65535,
-                    "Incomplete migration SQL export");
-            values += ' ' + trim(line);
-        }
-        require(values.size() <= 65536, "Oversized migration SQL export");
-        std::size_t cursor = 0;
-        for (std::sregex_iterator it(values.begin(), values.end(), entry), end; it != end; ++it) {
-            const auto offset = static_cast<std::size_t>(it->position());
-            require(trim(std::string_view(values).substr(cursor, offset - cursor)) == (cursor == 0 ? "" : ","),
-                    "Malformed migration SQL separator");
-            const auto identity = expected.find(std::stoi((*it)[1].str()));
-            require(identity != expected.end() && identity->second == std::pair{(*it)[2].str(), (*it)[3].str()},
-                    "Unexpected or duplicate migration identity");
-            expected.erase(identity);
-            cursor = offset + static_cast<std::size_t>(it->length());
-        }
-        require(cursor > 0 && trim(std::string_view(values).substr(cursor)) == ";", "Malformed migration SQL export");
-    }
-    require(declarations == 1 && expected.empty(), "Incomplete matched schema migration export");
-}
-
 } // namespace
 
 Session::Session(std::vector<std::string> args, const std::vector<std::string>& env, const fs::path& cwd,
@@ -265,6 +208,32 @@ std::string hex_bytes(std::string_view input) {
     return bytes;
 }
 
+void locked_offline_capture(bool database_ready, std::vector<std::string> client,
+                            const std::function<void()>& capture, std::chrono::seconds timeout) {
+    require(database_ready, "Isolated MariaDB is not available for capture");
+    Session lock(std::move(client), {}, {}, true);
+    lock.send("FLUSH TABLES WITH READ LOCK;\nSELECT 'CI_LOCKED';\n");
+    std::string marker;
+    try {
+        marker = lock.receive(timeout);
+    } catch (const std::runtime_error&) {
+        throw std::runtime_error("Cannot confirm isolated MariaDB read lock");
+    }
+    require(marker == "CI_LOCKED" && !lock.child().poll(), "Cannot acquire isolated MariaDB read lock");
+    capture();
+    require(!lock.child().poll(), "MariaDB read lock expired before offline capture completed");
+    lock.send("UNLOCK TABLES;\nquit\n");
+    require(lock.child().wait(5s, "MariaDB read lock release") == 0, "Cannot release MariaDB snapshot lock");
+}
+
+void record_offline_pair(const fs::path& manifest, const fs::path& dump, const fs::path& snapshot,
+                         std::string_view sha, int version) {
+    require(hex_string(sha, 40) && version >= 11 && version <= 13, "Exact recovery identity required");
+    save(manifest, {{"schema", 1}, {"commit_sha", sha}, {"migration_rows", version},
+                    {"mariadb_dump", describe(private_contents(dump, max_dump))},
+                    {"private_files", inspect_stores(snapshot)}});
+}
+
 RecoveryPair::RecoveryPair(const fs::path& root, const MariaDb& database, const fs::path& gateway,
                            const fs::path& migrations, std::string sha, int version)
     : dump_(root / "checkpoint.sql"), snapshot_(root / "snapshot"), manifest_(root / "recovery-pair.json"),
@@ -272,25 +241,69 @@ RecoveryPair::RecoveryPair(const fs::path& root, const MariaDb& database, const 
     require(hex_string(source_sha_, 40), "Exact source SHA required");
     auto client = sql_client(database, "mariadb");
     client.insert(client.end(), {"--batch", "--skip-column-names", "--unbuffered"});
-    Session lock(std::move(client), {}, {}, true);
-    lock.send("FLUSH TABLES WITH READ LOCK;\nSELECT 'CI_LOCKED';\n");
-    require(lock.receive(10s) == "CI_LOCKED" && !lock.child().poll(), "Cannot acquire isolated MariaDB read lock");
-    const auto before = inspect_stores(gateway);
-    auto dump = sql_client(database, "mariadb-dump");
-    dump.insert(dump.end(), {"--single-transaction", "--quick", "--skip-lock-tables", "--hex-blob", "dc24h"});
-    checked(std::move(dump), 45s, {}, {}, dump_);
-    const auto payload = private_contents(dump_, max_dump);
-    verify_sql_history(payload, migrations, version_);
-    private_directory(snapshot_);
-    const auto snapshot = inspect_stores(gateway, snapshot_);
-    require(before == snapshot && inspect_stores(gateway) == before,
-            "Private files changed during the stopped-writer capture");
-    captured_ = {{"schema", 1}, {"commit_sha", source_sha_}, {"migration_rows", version_},
-                 {"mariadb_dump", describe(payload)}, {"private_files", snapshot}};
-    save(manifest_, captured_);
+    locked_offline_capture(database.running(), std::move(client), [&] {
+        const auto before = inspect_stores(gateway);
+        auto dump = sql_client(database, "mariadb-dump");
+        dump.insert(dump.end(), {"--single-transaction", "--quick", "--skip-lock-tables", "--hex-blob", "dc24h"});
+        checked(std::move(dump), 45s, {}, {}, dump_);
+        private_directory(snapshot_);
+        const auto snapshot = inspect_stores(gateway, snapshot_);
+        require(before == snapshot && inspect_stores(gateway) == before,
+                "Private files changed during the stopped-writer capture");
+        record_offline_pair(manifest_, dump_, snapshot_, source_sha_, version_);
+        captured_ = Json::parse(private_contents(manifest_, 4096));
+        const auto rows = sql_migration_rows(private_contents(dump_, max_dump), migration_identities(migrations));
+        require(rows == version_, "Unexpected matched schema migration version");
+        verify_pair();
+    });
+}
+
+RecoveryPair::RecoveryPair(const fs::path& manifest, const fs::path& dump, const fs::path& snapshot, std::string sha)
+    : dump_(dump), snapshot_(snapshot), manifest_(manifest), authentication_(manifest.parent_path() / "recovery-auth.json"),
+      captured_(Json::parse(private_contents(manifest_, 4096))), source_sha_(std::move(sha)),
+      version_(member(captured_, "migration_rows").get<int>()) {
+    require(hex_string(source_sha_, 40) && member(captured_, "commit_sha") == source_sha_,
+            "Recovery pair belongs to a different source commit");
+    require(captured_.is_object() && captured_.size() == 5 && member(captured_, "schema") == 1 &&
+            member(captured_, "migration_rows").is_number_integer() && member(captured_, "migration_rows") == version_ &&
+            version_ >= 11 && version_ <= 13,
+            "Malformed paired recovery manifest");
+}
+
+Json RecoveryPair::preflight(const fs::path& migrations, const fs::path& sql_target, const fs::path& private_target,
+                             const std::function<void()>& after_sql_check) const {
+    const auto within = [](const fs::path& path, const fs::path& parent) {
+        const auto relative = path.lexically_relative(parent);
+        return !relative.empty() && *relative.begin() != "..";
+    };
+    for (const auto& target : {sql_target, private_target}) {
+        require(target.is_absolute() && target.has_filename() && target.filename() != "." && target.filename() != "..",
+                "Absolute fresh recovery path required");
+        const auto resolved = fs::weakly_canonical(target);
+        for (const auto& source : {dump_, snapshot_, manifest_.parent_path()}) {
+            require(source.is_absolute() && !within(resolved, fs::canonical(source)), "Recovery target overlaps original evidence");
+        }
+        const auto parent = open_private_directory(target.parent_path());
+        struct stat existing{};
+        require(::fstatat(parent.get(), target.filename().c_str(), &existing, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT,
+                "Recovery target already exists or could not be verified");
+    }
+    const auto sql = fs::weakly_canonical(sql_target);
+    const auto state = fs::weakly_canonical(private_target);
+    require(!within(sql, state) && !within(state, sql), "Recovery destinations overlap");
+
     verify_pair();
-    lock.send("UNLOCK TABLES;\nquit\n");
-    require(lock.child().wait(5s, "MariaDB read lock release") == 0, "Cannot release MariaDB snapshot lock");
+    const auto rows = sql_migration_rows(private_contents(dump_, max_dump), migration_identities(migrations));
+    require(rows == version_, "Unexpected matched schema migration version");
+    if (after_sql_check) {
+        after_sql_check();
+    }
+    verify_pair();
+    return {{"schema", 1}, {"source_sha", source_sha_}, {"verified_components", stores.size() + 1},
+            {"pair_sha256", sha256(private_contents(manifest_, 4096))}, {"fresh_targets_checked", 2},
+            {"sql_export_applied_migration_rows", rows}, {"sql_export_shape_checked", true},
+            {"sql_export_migration_identity_checked", true}, {"schema_v11_verified_after_import", false},
+            {"writers_quiescent_verified", false}, {"restore_performed", false}, {"destructive_changes", false}};
 }
 
 void RecoveryPair::verify_pair() const {
@@ -331,7 +344,8 @@ void RecoveryPair::authenticate(const fs::path& trust) {
                             {"pair_sha256", sha256(raw)}, {"mac", hmac_sha256(key, domain + raw)}});
 }
 
-void RecoveryPair::accept(const fs::path& trust, bool consume) const {
+void RecoveryPair::accept(const fs::path& trust, bool consume,
+                          const std::function<void(bool appended)>& ledger_checkpoint) const {
     verify_pair();
     const auto key = private_contents(trust / "key", 32);
     const auto pair = private_contents(manifest_, 4096);
@@ -358,13 +372,22 @@ void RecoveryPair::accept(const fs::path& trust, bool consume) const {
         require(hex_string(entry, 64) && seen.insert(entry).second, "Invalid recovery acceptance ledger");
     }
     require(!seen.contains(digest), "Recovery pair already accepted");
-    require(::fstatat(directory.get(), "accepted", &current, AT_SYMLINK_NOFOLLOW) == 0 &&
-            current.st_ino == pinned.st_ino && current.st_dev == pinned.st_dev,
-            "Recovery acceptance ledger changed");
+    const auto same_ledger = [&] {
+        return ::fstatat(directory.get(), "accepted", &current, AT_SYMLINK_NOFOLLOW) == 0 &&
+               current.st_ino == pinned.st_ino && current.st_dev == pinned.st_dev;
+    };
+    if (ledger_checkpoint) {
+        ledger_checkpoint(false);
+    }
+    require(same_ledger(), "Recovery acceptance ledger replaced");
     if (consume) {
         require(raw.size() + 65 <= 1048576, "Recovery acceptance ledger is full");
         write_all(ledger.get(), digest + '\n');
+        if (ledger_checkpoint) {
+            ledger_checkpoint(true);
+        }
         require(::fsync(ledger.get()) == 0, "Could not sync recovery acceptance ledger");
+        require(same_ledger(), "Recovery acceptance ledger replaced during append");
     }
 }
 

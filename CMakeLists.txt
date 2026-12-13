@@ -430,21 +430,6 @@ if(BUILD_TESTING)
     add_test(NAME beta.05.stage1.recovery.pair COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage1_recovery_bundle_tests.py")
     set_tests_properties(beta.05.stage1.recovery.pair PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.07.recovery.preflight COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta07_recovery_preflight_tests.py")
-    set_tests_properties(beta.07.recovery.preflight PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.07.recovery.offline.capture COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta07_offline_capture_tests.py")
-    set_tests_properties(beta.07.recovery.offline.capture PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.07.supply.chain COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta07_supply_chain_tests.py")
-    set_tests_properties(beta.07.supply.chain PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.07.ubuntu.perf.matrix COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta07_ubuntu_perf_matrix_tests.py")
-    set_tests_properties(beta.07.ubuntu.perf.matrix PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.07.stage1.completion.gate COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta07_stage1_completion_gate_tests.py")
-    set_tests_properties(beta.07.stage1.completion.gate PROPERTIES TIMEOUT 15)
     add_test(NAME integration.ncdc_ports COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_ports_tests.py")
     set_tests_properties(integration.ncdc_ports PROPERTIES TIMEOUT 15)
@@ -593,6 +578,24 @@ if(BUILD_TESTING)
     add_beta_fixture_test(beta.07.client.evidence beta07_client_evidence_tests beta_evidence_support)
     add_beta_fixture_test(beta.07.codeql.sarif beta07_codeql_sarif_gate_tests beta_evidence_support
         "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_library(beta_qualification_support STATIC scripts/beta_npm_evidence.cpp scripts/beta_qualification.cpp)
+    target_link_libraries(beta_qualification_support PUBLIC beta_test_support)
+    dc24h_beta_fixture(beta_qualification_support)
+    add_beta_fixture_test(beta.07.npm.audit.gate beta07_npm_audit_gate_tests beta_qualification_support)
+    add_beta_fixture_test(beta.07.release.candidate.gate beta07_release_candidate_gate_tests beta_qualification_support)
+    add_beta_fixture_test(beta.07.stage1.completion.gate beta07_stage1_completion_gate_tests beta_qualification_support)
+    add_beta_fixture_test(beta.07.supply.chain beta07_supply_chain_tests beta_qualification_support
+        "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_beta_fixture_test(beta.07.ubuntu.perf.matrix beta07_ubuntu_perf_matrix_tests beta_qualification_support
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/beta07-transport-windows.json")
+    add_beta_fixture_test(beta.08.build.chain.audit beta08_build_chain_audit_tests beta_qualification_support)
+    add_library(beta_fuzz_support STATIC scripts/beta_fuzz_smoke.cpp)
+    target_link_libraries(beta_fuzz_support PUBLIC beta_test_support)
+    dc24h_beta_fixture(beta_fuzz_support)
+    add_executable(beta08_fuzz_smoke scripts/beta08_fuzz_smoke.cpp)
+    target_link_libraries(beta08_fuzz_smoke PRIVATE beta_fuzz_support)
+    dc24h_beta_fixture(beta08_fuzz_smoke)
+    add_beta_fixture_test(beta.08.fuzz.smoke beta08_fuzz_smoke_tests beta_fuzz_support)
 
 
     add_library(adc_process_test_peer STATIC tests/adc_process_test_peer.cpp)
@@ -1630,9 +1633,19 @@ if(BUILD_TESTING)
         endif()
         message(STATUS "apache2.https unavailable. Missing: ${apache_https_missing_text}")
     endif()
-    add_library(beta_recovery_support STATIC tests/beta_recovery_support.cpp)
+    add_library(beta_recovery_support STATIC tests/beta_recovery_support.cpp tests/beta_sql_history.cpp)
     target_link_libraries(beta_recovery_support PUBLIC beta_test_support)
     dc24h_beta_fixture(beta_recovery_support)
+
+    add_executable(beta07_recovery_preflight scripts/beta07_recovery_preflight.cpp)
+    target_link_libraries(beta07_recovery_preflight PRIVATE beta_recovery_support)
+    dc24h_beta_fixture(beta07_recovery_preflight)
+    add_beta_fixture_test(beta.07.recovery.preflight beta07_recovery_preflight_tests beta_recovery_support
+        "${CMAKE_CURRENT_SOURCE_DIR}/database/migrations" $<TARGET_FILE:beta07_recovery_preflight>)
+    add_dependencies(beta07_recovery_preflight_tests beta07_recovery_preflight)
+    add_beta_fixture_test(beta.07.recovery.offline.capture beta07_offline_capture_tests beta_recovery_support)
+    add_beta_fixture_test(beta.08.fix.pass3 beta08_fix_pass3_tests beta_recovery_support
+        "${CMAKE_CURRENT_SOURCE_DIR}/database/migrations")
 
     add_executable(beta06_previous_version_rollback tests/beta06_previous_version_rollback.cpp)
     target_link_libraries(beta06_previous_version_rollback PRIVATE beta_recovery_support)

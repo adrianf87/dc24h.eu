@@ -3,7 +3,9 @@
 ## dc24h.eu RC.2 Build 69
 
 - Run the beta 0.6/0.7 evidence gates, offline token rotation, authenticated HTTPS, and rollback fixture tests in C++.
+- Port ten additional beta 0.7/0.8 test suites to C++20 and use the native bounded smoke runner in Ubuntu CI.
 - Add the Build 69 offline upgrade manifest with hub migration 13 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 68
 
 - Run the private Unix API, remote Apache gateway, persisted ban admission, and authenticated workload gate checks in C++.

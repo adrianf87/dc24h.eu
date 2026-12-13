@@ -35,14 +35,27 @@ void verify_checkout(const fs::path& historical);
 void report_if_requested(std::string_view name, const Json& value);
 std::string hex_bytes(std::string_view input);
 
+using MigrationIdentities = std::map<int, std::pair<std::string, std::string>>;
+MigrationIdentities migration_identities(const fs::path& migrations);
+int sql_migration_rows(std::string_view dump, const MigrationIdentities& expected);
+std::string redacted_row_shape(std::string_view values);
+void locked_offline_capture(bool database_ready, std::vector<std::string> client,
+                            const std::function<void()>& capture, std::chrono::seconds timeout = 10s);
+void record_offline_pair(const fs::path& manifest, const fs::path& dump, const fs::path& snapshot,
+                         std::string_view sha, int version);
+
 class RecoveryPair {
 public:
     RecoveryPair(const fs::path& root, const MariaDb& database, const fs::path& gateway,
                  const fs::path& migrations, std::string sha, int version);
+    RecoveryPair(const fs::path& manifest, const fs::path& dump, const fs::path& snapshot, std::string sha);
+    Json preflight(const fs::path& migrations, const fs::path& sql_target, const fs::path& private_target,
+                   const std::function<void()>& after_sql_check = {}) const;
     void restore(const MariaDb& database, const fs::path& destination) const;
     void verify(const fs::path& directory) const;
     void authenticate(const fs::path& trust);
-    void accept(const fs::path& trust, bool consume) const;
+    void accept(const fs::path& trust, bool consume,
+                const std::function<void(bool appended)>& ledger_checkpoint = {}) const;
 
 private:
     void verify_pair() const;

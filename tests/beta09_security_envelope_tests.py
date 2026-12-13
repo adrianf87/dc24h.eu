@@ -10,11 +10,12 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import beta09_security_envelope as gate
 import beta08_transport_evidence as transport
-from beta07_ubuntu_perf_matrix_tests import data, SHA, OS
+TRANSPORT_FIXTURE = Path(__file__).with_name("fixtures") / "beta07-transport-windows.json"
+SHA, OS = "a" * 40, "ubuntu-24.04"
 
 
 def fixture():
-    adc, https = data()
+    adc, https = json.loads(TRANSPORT_FIXTURE.read_text(encoding="utf-8"))
     summary = gate.matrix.evaluate(SHA, OS, adc, https)
     locked = transport.evaluate(SHA, OS, json.dumps(adc).encode(), json.dumps(https).encode(),
                                 summary, "13.3.0", "v22.14.0", "b" * 64)

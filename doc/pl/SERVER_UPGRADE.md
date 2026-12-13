@@ -5,6 +5,7 @@
 ## Metadane i ścieżka aktualizacji do Build 69
 
 - Manifest kreatora WWW ustala wersję docelową huba i WebAdmina na `0.9.20-rc.2+build.69`. Akceptuje buildy 20–41 RC.1 oraz buildy 42–69 RC.2 ze zgodnym inwentarzem instalacji i historią migracji. Build 68 można zaktualizować bezpośrednio przy migracji natywnej 13 i migracji WebAdmina 11. [Manifest Build 69](../../config/upgrades/0.9.20-rc.2+build.69.json)
+- Natywne testy CTest i narzędzia CI są celami testowymi CMake. Instalator aktualizacji buduje i instaluje hub oraz WebAdmin z tego samego checkoutu Build 69, korzystając z inwentarza instalacji Stage IV.
 - Natywne testy raportów CI parsują JUnit za pomocą Expat. Do kompilacji testów na Debianie lub Ubuntu potrzebny jest pakiet `libexpat1-dev`.
 - CTest uruchamia w C++ testy prywatnego API Unix, zdalnej bramy Apache i bramki pomiarowej uwierzytelnionych żądań. Test z odizolowaną bazą MariaDB sprawdza egzekwowanie zapisanych banów za pomocą programu w C++.
 - CTest uruchamia bezpośrednio w C++ testy `adcs.crypto`, `adcs.reload`, `chat.anti_flood.process`, `apache2.https` i `apache2.https.proxy`. Test przeglądarkowy zainstalowanego WebAdmina korzysta z tej samej odizolowanej instancji testowej Apache.

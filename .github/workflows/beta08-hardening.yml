@@ -105,31 +105,32 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake clang python3 libutf8proc-dev libgcrypt20-dev \
-            libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev
+            libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev
       - name: Build coverage-instrumented standalone parsers
         run: |
           cmake -S . -B "$RUNNER_TEMP/beta08-fuzz" -DCMAKE_BUILD_TYPE=Debug \
-            -DCMAKE_CXX_COMPILER=clang++ -DBUILD_TESTING=OFF \
+            -DCMAKE_CXX_COMPILER=clang++ -DBUILD_TESTING=ON \
             -DDC24H_ENABLE_LIBFUZZER=ON
           cmake --build "$RUNNER_TEMP/beta08-fuzz" \
-            --target adc_parser_fuzzer adc_fragment_fuzzer api_http_fuzzer --parallel "$(nproc)"
+            --target adc_parser_fuzzer adc_fragment_fuzzer api_http_fuzzer beta08_fuzz_smoke beta08_fuzz_smoke_tests \
+            --parallel "$(nproc)"
       - name: Execute two distinct seed-pinned fuzz targets with bounded memory and time
         run: |
           mkdir -p "$RUNNER_TEMP/beta08-evidence"
-          python3 -m unittest discover -s tests -p beta08_fuzz_smoke_tests.py
+          ctest --test-dir "$RUNNER_TEMP/beta08-fuzz" --output-on-failure -R '^beta\.08\.fuzz\.smoke$'
           python3 -m unittest discover -s tests -p beta08_github_evidence_tests.py
           python3 -m unittest discover -s tests -p beta08_release_candidate_gate_tests.py
           python3 -m unittest discover -s tests -p beta09_artifact_evidence_tests.py
           python3 -m unittest discover -s tests -p beta09_fuzz_envelope_tests.py
           python3 -m unittest discover -s tests -p beta09_release_candidate_gate_tests.py
-          python3 scripts/beta08_fuzz_smoke.py \
+          "$RUNNER_TEMP/beta08-fuzz/beta08_fuzz_smoke" \
             --root "$GITHUB_WORKSPACE" \
             --binary "$RUNNER_TEMP/beta08-fuzz/adc_parser_fuzzer" \
             --corpus "$RUNNER_TEMP/beta08-fuzz/adc-corpus" \
             --sha "$SOURCE_SHA" --os-image '${{ matrix.os }}' \
             --profile adc_parser \
             --output "$RUNNER_TEMP/beta08-evidence/fuzz-smoke.json"
-          python3 scripts/beta08_fuzz_smoke.py \
+          "$RUNNER_TEMP/beta08-fuzz/beta08_fuzz_smoke" \
             --root "$GITHUB_WORKSPACE" \
             --binary "$RUNNER_TEMP/beta08-fuzz/adc_fragment_fuzzer" \
             --corpus "$RUNNER_TEMP/beta08-fuzz/adc_fragments-corpus" \
@@ -142,7 +143,7 @@ jobs:
             --output "$RUNNER_TEMP/beta08-evidence/beta09-fuzz-envelope.json"
       - name: Check HTTP parser fragmentation with ASan and UBSan
         run: |
-          python3 scripts/beta08_fuzz_smoke.py \
+          "$RUNNER_TEMP/beta08-fuzz/beta08_fuzz_smoke" \
             --root "$GITHUB_WORKSPACE" --sha "$SOURCE_SHA" --os-image '${{ matrix.os }}' \
             --binary "$RUNNER_TEMP/beta08-fuzz/api_http_fuzzer" \
             --corpus "$RUNNER_TEMP/beta08-fuzz/api-http-corpus" --profile api_http \

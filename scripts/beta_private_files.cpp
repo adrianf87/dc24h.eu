@@ -58,7 +58,8 @@ void private_directory(const fs::path& path) {
     require(::mkdir(path.c_str(), 0700) == 0, "Cannot create private fixture directory");
 }
 
-std::string read_private(int directory, const fs::path& filename, std::size_t maximum, bool allow_empty) {
+std::string read_private(int directory, const fs::path& filename, std::size_t maximum, bool allow_empty,
+                         const std::function<void()>& after_read) {
     check_name(filename);
     const Fd fd(::openat(directory, filename.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
     struct stat before{};
@@ -80,13 +81,16 @@ std::string read_private(int directory, const fs::path& filename, std::size_t ma
         return result;
     };
     auto result = read_exact();
+    if (after_read) {
+        after_read();
+    }
+    require(result == read_exact(), "Private source contents changed while reading");
     struct stat after{};
-    require(result == read_exact() &&
-            ::fstatat(directory, filename.c_str(), &after, AT_SYMLINK_NOFOLLOW) == 0 &&
+    require(::fstatat(directory, filename.c_str(), &after, AT_SYMLINK_NOFOLLOW) == 0 &&
             before.st_dev == after.st_dev && before.st_ino == after.st_ino && before.st_size == after.st_size &&
             before.st_mode == after.st_mode && before.st_uid == after.st_uid && before.st_nlink == after.st_nlink &&
             before.st_ctim.tv_sec == after.st_ctim.tv_sec && before.st_ctim.tv_nsec == after.st_ctim.tv_nsec,
-            "Private source changed while reading");
+            "Private source identity changed while reading");
     return result;
 }
 

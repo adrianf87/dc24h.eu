@@ -16,7 +16,7 @@
 ## Regression commands and protected gates
 
 ```sh
-python3 -m unittest discover -s tests -p beta08_fix_pass3_tests.py
+ctest --test-dir build --output-on-failure -R '^beta[.]08[.]fix[.]pass3$'
 python3 -m unittest discover -s tests -p stage4_private_recovery_tests.py
 python3 -m unittest discover -s tests -p stage1_recovery_bundle_tests.py
 python3 -m unittest discover -s tests -p beta08_recovery_auth_tests.py

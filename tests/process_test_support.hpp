@@ -109,6 +109,7 @@ public:
     std::string sql(const std::string& statement) const;
     void start();
     void stop();
+    bool running() const { return database_ && !database_->poll(); }
     std::string config() const;
 
     const TestDirectory directory;

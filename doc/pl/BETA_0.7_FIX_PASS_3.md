@@ -23,7 +23,7 @@ Nowe przypadki negatywne odrzucają symlink w ścieżce źródła, symlink w kat
 | Patch | Pliki i przypadki | Granica dowodu |
 | --- | --- | --- |
 | 0.7.9 | `stage1_recovery_bundle.py`, `stage4_private_recovery_drill.py`, `stage1_recovery_bundle_tests.py`: sześć hashy źródłowych, zgodny manifest, uprawnienia owner-only, niepełne i zmienione kopie | Bezczynność writerów jest deklaracją operatora, nie dowodem kryptograficznym |
-| 0.7.10 | `beta07_recovery_preflight.py`, `beta07_recovery_preflight_tests.py`: izolacja celu, błędny SHA, brakujące/częściowe pliki, pliki z różnych generacji, kształt rekordów migracji i redagowane błędy | Read-only preflight; dopiero rzeczywisty import i C++ database-status na świeżej MariaDB potwierdzają semantykę schematu |
+| 0.7.10 | `beta07_recovery_preflight.py`, `beta07_recovery_preflight_tests.cpp`: izolacja celu, błędny SHA, brakujące/częściowe pliki, pliki z różnych generacji, kształt rekordów migracji i redagowane błędy | Read-only preflight; dopiero rzeczywisty import i C++ database-status na świeżej MariaDB potwierdzają semantykę schematu |
 | 0.7.11 | `beta07_ci_deb.py`, `beta07_ci_deb_tests.cpp`: stała testowa nazwa/wersja, dokładne pochodzenie binarium, nieaktywna jednostka systemd, brak standardowych maintainer scripts, odmowa nadpisania archiwum | Nie jest produkcyjnym pakietem |
 | 0.7.12 | `beta07_dpkg_process_tests.cpp`: hashe i wersje poprzedniego/bieżącego binarium, rzeczywista odmowa dpkg preinst, uszkodzone archiwum, stan pakietu po awarii, ponowna instalacja poprzedniej wersji i zgodny restore v11/pięciu plików po restarcie MariaDB | Wymaga hosted Ubuntu VM; nie jest symulacją dowolnej awarii post-install ani żywej usługi |
 

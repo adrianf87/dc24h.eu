@@ -24,7 +24,7 @@
 ## Polecenia regresji
 
 ```sh
-python3 -m unittest discover -s tests -p beta08_fix_pass3_tests.py
+ctest --test-dir build --output-on-failure -R '^beta[.]08[.]fix[.]pass3$'
 python3 -m unittest discover -s tests -p stage4_private_recovery_tests.py
 python3 -m unittest discover -s tests -p stage1_recovery_bundle_tests.py
 python3 -m unittest discover -s tests -p beta08_recovery_auth_tests.py
@@ -46,6 +46,6 @@ Pełny rollback pakietu C++/Node/Apache/MariaDB v11 i smoke skompilowanego gatew
 
 ## Kontrola i przekazanie
 
-Nowe testy negatywne: `tests/beta08_fix_pass3_tests.py` i `webadmin/tests/remote-private-init.test.ts`. Uruchamiaj wyłącznie GitHub-hosted Ubuntu **22.04/24.04/26.04** dla pełnej macierzy C++/Node/Apache/MariaDB/pakiet/Chromium/CodeQL. Dokładny commit SHA i odnośnik do nowego CI trafiają do PR #241. `pending` ani anulowany poprzedni przebieg nie oznacza sukcesu. Po push i potwierdzeniu uruchomienia CI zakończyć bez oczekiwania. Bez Debian, prywatnych runnerów, Xeon, merge, tagu, publikacji pakietu i wdrożenia.
+Nowe testy negatywne: `tests/beta08_fix_pass3_tests.cpp` i `webadmin/tests/remote-private-init.test.ts`. Uruchamiaj wyłącznie GitHub-hosted Ubuntu **22.04/24.04/26.04** dla pełnej macierzy C++/Node/Apache/MariaDB/pakiet/Chromium/CodeQL. Dokładny commit SHA i odnośnik do nowego CI trafiają do PR #241. `pending` ani anulowany poprzedni przebieg nie oznacza sukcesu. Po push i potwierdzeniu uruchomienia CI zakończyć bez oczekiwania. Bez Debian, prywatnych runnerów, Xeon, merge, tagu, publikacji pakietu i wdrożenia.
 
 Kontrole deskryptorowe Python nie zapewniają atomowego kernel walk Node `openat2(RESOLVE_NO_SYMLINKS)`; nie odtwarzać przy wrogich równoległych zmianach katalogu. HMAC dowodzi znajomości wspólnego klucza, nie niezaprzeczalnej tożsamości podpisującego. Utrata lub korupcja zewnętrznego rejestru anti-reuse blokuje przyjęcie, nie wolno go automatycznie inicjalizować ponownie. Nie używać kluczy produkcyjnych. [Oryginał EN/US](../us/BETA_0.8_FIX_PASS_III.md).

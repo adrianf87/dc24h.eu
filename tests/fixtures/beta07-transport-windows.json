@@ -1,0 +1,242 @@
+[
+  {
+    "schema": 1,
+    "source_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "os_image": "ubuntu-24.04",
+    "windows": {
+      "adc": [
+        {
+          "schema": 1,
+          "profile": "adc",
+          "target": "127.0.0.1 only",
+          "requests": 32,
+          "success": 32,
+          "failure": 0,
+          "capacity_claim": false,
+          "concurrency": 4,
+          "configured_rate_per_second": 8,
+          "p50_ms": 4,
+          "p95_ms": 10,
+          "p99_ms": 12,
+          "latency_samples_ms": [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 12],
+          "elapsed_seconds": 4,
+          "successful_requests_per_second": 8,
+          "target_rss_before_kib": 1000,
+          "target_rss_after_kib": 1050,
+          "target_cpu_mean_percent_one_core": 15,
+          "error_kinds": {}
+        },
+        {
+          "schema": 1,
+          "profile": "adc",
+          "target": "127.0.0.1 only",
+          "requests": 32,
+          "success": 32,
+          "failure": 0,
+          "capacity_claim": false,
+          "concurrency": 4,
+          "configured_rate_per_second": 8,
+          "p50_ms": 4,
+          "p95_ms": 10,
+          "p99_ms": 12,
+          "latency_samples_ms": [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 12],
+          "elapsed_seconds": 4,
+          "successful_requests_per_second": 8,
+          "target_rss_before_kib": 1000,
+          "target_rss_after_kib": 1050,
+          "target_cpu_mean_percent_one_core": 15,
+          "error_kinds": {}
+        },
+        {
+          "schema": 1,
+          "profile": "adc",
+          "target": "127.0.0.1 only",
+          "requests": 32,
+          "success": 32,
+          "failure": 0,
+          "capacity_claim": false,
+          "concurrency": 4,
+          "configured_rate_per_second": 8,
+          "p50_ms": 4,
+          "p95_ms": 10,
+          "p99_ms": 12,
+          "latency_samples_ms": [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 12],
+          "elapsed_seconds": 4,
+          "successful_requests_per_second": 8,
+          "target_rss_before_kib": 1000,
+          "target_rss_after_kib": 1050,
+          "target_cpu_mean_percent_one_core": 15,
+          "error_kinds": {}
+        }
+      ],
+      "adcs": [
+        {
+          "schema": 1,
+          "profile": "adcs",
+          "target": "127.0.0.1 only",
+          "requests": 32,
+          "success": 32,
+          "failure": 0,
+          "capacity_claim": false,
+          "concurrency": 4,
+          "configured_rate_per_second": 8,
+          "p50_ms": 4,
+          "p95_ms": 10,
+          "p99_ms": 12,
+          "latency_samples_ms": [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 12],
+          "elapsed_seconds": 4,
+          "successful_requests_per_second": 8,
+          "target_rss_before_kib": 1000,
+          "target_rss_after_kib": 1050,
+          "target_cpu_mean_percent_one_core": 15,
+          "error_kinds": {}
+        },
+        {
+          "schema": 1,
+          "profile": "adcs",
+          "target": "127.0.0.1 only",
+          "requests": 32,
+          "success": 32,
+          "failure": 0,
+          "capacity_claim": false,
+          "concurrency": 4,
+          "configured_rate_per_second": 8,
+          "p50_ms": 4,
+          "p95_ms": 10,
+          "p99_ms": 12,
+          "latency_samples_ms": [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 12],
+          "elapsed_seconds": 4,
+          "successful_requests_per_second": 8,
+          "target_rss_before_kib": 1000,
+          "target_rss_after_kib": 1050,
+          "target_cpu_mean_percent_one_core": 15,
+          "error_kinds": {}
+        },
+        {
+          "schema": 1,
+          "profile": "adcs",
+          "target": "127.0.0.1 only",
+          "requests": 32,
+          "success": 32,
+          "failure": 0,
+          "capacity_claim": false,
+          "concurrency": 4,
+          "configured_rate_per_second": 8,
+          "p50_ms": 4,
+          "p95_ms": 10,
+          "p99_ms": 12,
+          "latency_samples_ms": [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 12],
+          "elapsed_seconds": 4,
+          "successful_requests_per_second": 8,
+          "target_rss_before_kib": 1000,
+          "target_rss_after_kib": 1050,
+          "target_cpu_mean_percent_one_core": 15,
+          "error_kinds": {}
+        }
+      ]
+    }
+  },
+  {
+    "schema": 1,
+    "source_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "os_image": "ubuntu-24.04",
+    "beta07_three_windows": [
+      {
+        "schema": 1,
+        "window": 1,
+        "requests": 8,
+        "success": 8,
+        "failure": 0,
+        "concurrency": 2,
+        "rate_limit_safe_batch_spacing_ms": 2200,
+        "p50_ms": 20,
+        "p95_ms": 40,
+        "p99_ms": 40,
+        "latency_samples_ms": [20, 20, 20, 20, 30, 30, 30, 40],
+        "elapsed_seconds": 8,
+        "successful_requests_per_second": 1,
+        "rss_before_kib": {
+          "account_admin": 1000,
+          "gateway": 2000,
+          "apache": 3000
+        },
+        "rss_after_kib": {
+          "account_admin": 1100,
+          "gateway": 2100,
+          "apache": 3100
+        },
+        "cpu_mean_percent_one_core": 20,
+        "production_sla_claim": false,
+        "cpu_mean_percent_one_core_by_process": {
+          "account_admin": 8,
+          "gateway": 7,
+          "apache": 5
+        }
+      },
+      {
+        "schema": 1,
+        "window": 2,
+        "requests": 8,
+        "success": 8,
+        "failure": 0,
+        "concurrency": 2,
+        "rate_limit_safe_batch_spacing_ms": 2200,
+        "p50_ms": 20,
+        "p95_ms": 40,
+        "p99_ms": 40,
+        "latency_samples_ms": [20, 20, 20, 20, 30, 30, 30, 40],
+        "elapsed_seconds": 8,
+        "successful_requests_per_second": 1,
+        "rss_before_kib": {
+          "account_admin": 1000,
+          "gateway": 2000,
+          "apache": 3000
+        },
+        "rss_after_kib": {
+          "account_admin": 1100,
+          "gateway": 2100,
+          "apache": 3100
+        },
+        "cpu_mean_percent_one_core": 20,
+        "production_sla_claim": false,
+        "cpu_mean_percent_one_core_by_process": {
+          "account_admin": 8,
+          "gateway": 7,
+          "apache": 5
+        }
+      },
+      {
+        "schema": 1,
+        "window": 3,
+        "requests": 8,
+        "success": 8,
+        "failure": 0,
+        "concurrency": 2,
+        "rate_limit_safe_batch_spacing_ms": 2200,
+        "p50_ms": 20,
+        "p95_ms": 40,
+        "p99_ms": 40,
+        "latency_samples_ms": [20, 20, 20, 20, 30, 30, 30, 40],
+        "elapsed_seconds": 8,
+        "successful_requests_per_second": 1,
+        "rss_before_kib": {
+          "account_admin": 1000,
+          "gateway": 2000,
+          "apache": 3000
+        },
+        "rss_after_kib": {
+          "account_admin": 1100,
+          "gateway": 2100,
+          "apache": 3100
+        },
+        "cpu_mean_percent_one_core": 20,
+        "production_sla_claim": false,
+        "cpu_mean_percent_one_core_by_process": {
+          "account_admin": 8,
+          "gateway": 7,
+          "apache": 5
+        }
+      }
+    ]
+  }
+]

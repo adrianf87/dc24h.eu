@@ -9,12 +9,13 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import beta07_ubuntu_perf_matrix as old
 import beta08_transport_evidence as gate
-from beta07_ubuntu_perf_matrix_tests import data, SHA, OS
+TRANSPORT_FIXTURE = Path(__file__).with_name("fixtures") / "beta07-transport-windows.json"
+SHA, OS = "a" * 40, "ubuntu-24.04"
 
 
 class TransportEvidenceTests(unittest.TestCase):
     def prepare(self):
-        adc, https = data()
+        adc, https = json.loads(TRANSPORT_FIXTURE.read_text(encoding="utf-8"))
         return json.dumps(adc).encode(), json.dumps(https).encode(), old.evaluate(SHA, OS, adc, https)
 
     def test_recomputed_samples_and_toolchain_identity(self):
