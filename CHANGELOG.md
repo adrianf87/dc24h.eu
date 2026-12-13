@@ -1,5 +1,10 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 61
+
+- Run the ADC/ADCS CTM routing, recovery and privacy process test in C++ over IPv4 and IPv6.
+- Add the Build 61 offline upgrade manifest with hub migration 13 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 60
 
 - Run the ADC/ADCS close-deadline process test in C++, covering blocked output, incomplete TLS handshakes and bounded shutdown.
