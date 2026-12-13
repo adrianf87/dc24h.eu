@@ -62,9 +62,9 @@ std::string hub_welcome(std::string_view nick, std::string_view hub_name) {
     return wire;
 }
 
-AdcPeer::AdcPeer(Fd socket, const TlsContext* context) : socket_(std::move(socket)) {
+AdcPeer::AdcPeer(Fd socket, const TlsContext* context, const char* hostname) : socket_(std::move(socket)) {
     if (context != nullptr) {
-        tls_ = connect_loopback_tls(*context, socket_.get());
+        tls_ = connect_loopback_tls(*context, socket_.get(), hostname);
     }
 }
 

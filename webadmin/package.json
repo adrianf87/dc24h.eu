@@ -19,7 +19,7 @@
     "remote:local": "node --import tsx server/remote-main.ts",
     "test": "node --import tsx --test tests/*.test.ts",
     "test:e2e": "playwright test",
-    "test:static-preview": "python3 tests/static-preview.py",
+    "test:static-preview": "node tests/installed-static-preview.mjs",
     "test:integration": "python3 tests/live_process_test.py"
   },
   "dependencies": {

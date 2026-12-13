@@ -1,0 +1,102 @@
+#include "adc_process_test_hub.hpp"
+
+#include <openssl/pem.h>
+
+#include <iostream>
+
+namespace {
+using namespace process_test;
+using Json = nlohmann::json;
+
+using Certificate = std::unique_ptr<X509, decltype(&X509_free)>;
+
+Certificate read_certificate(const fs::path& path) {
+    const std::unique_ptr<BIO, decltype(&BIO_free)> file(BIO_new_file(path.c_str(), "rb"), BIO_free);
+    require(file != nullptr, "Cannot open generated certificate");
+    Certificate cert(PEM_read_bio_X509(file.get(), nullptr, nullptr, nullptr), X509_free);
+    require(cert != nullptr, "Cannot read generated certificate");
+    return cert;
+}
+
+void expect_serving(const AdcHub& hub, const TlsContext& context, const Certificate& expected) {
+    const auto socket = hub.connect_socket(true);
+    const auto session = connect_loopback_tls(context, socket.get(), "tls.test");
+    const Certificate served(SSL_get1_peer_certificate(session.get()), X509_free);
+    require(served && X509_cmp(served.get(), expected.get()) == 0, "Incorrect TLS certificate served");
+}
+
+void test_reload(const std::string& binary, const std::string& openssl) {
+    constexpr auto hostname = "tls.test";
+    constexpr auto endpoint = "/api/v1/tls/reload";
+    const TestDirectory directory("dc24h-adcs-reload");
+    const TlsTestCredentials certificates(openssl, directory.path);
+    const auto trusted = certificates.authority("trusted", "Trusted reload CA");
+    const auto foreign = certificates.authority("foreign", "Foreign reload CA");
+    const auto original = certificates.server("old", trusted, hostname);
+    const auto replacement = certificates.server("new", trusted, hostname);
+    const auto wrong = certificates.server("wrong", trusted, "foreign.test");
+    const auto expired = certificates.server("expired", trusted, hostname, false, true);
+    const auto untrusted = certificates.server("untrusted", foreign, hostname);
+    const auto bogus = directory.path / "bogus.pem";
+    write_private_file(bogus, "damaged certificate\n");
+
+    AdcHub hub(binary, openssl, "dc24h-reload-hub",
+               {.api = true, .network_settings = "idle_timeout=95\nmax_connections=8\n",
+                .extra_sections = "[database]\nenabled=off\n[authentication]\nenabled=off\n",
+                .reload_tls = AdcHubOptions::ReloadTls{original, trusted.cert, hostname}});
+    const auto pid = hub.pid();
+    const auto status = hub.api_request("GET", endpoint, hub.secret);
+    const Json expected{{"schema", 1}, {"hostname", hostname}, {"certificate_chain", hub.cert().string()},
+                        {"private_key_path", hub.key().string()}};
+    require(status.status == 200 && Json::parse(status.body) == expected, "Unexpected TLS reload metadata");
+
+    const auto context = trust_loopback_certificate(trusted.cert);
+    const auto old_cert = read_certificate(original.cert);
+    const auto new_cert = read_certificate(replacement.cert);
+    expect_serving(hub, context, old_cert);
+    {
+        const auto secure = hub.connect(true);
+        secure->login("BeforeTLS", 1);
+        const auto plain = hub.connect();
+        plain->login("BeforeADC", 2);
+        expect_prefix(*secure, "BINF " + plain->sid + ' ');
+
+        hub.select_credentials(replacement);
+        require(hub.api_request("POST", endpoint, std::string(64, 'c')).status == 401, "Reload accepted invalid token");
+        expect_serving(hub, context, old_cert);
+        const auto reload = hub.api_request("POST", endpoint, hub.secret);
+        require(reload.status == 200 && Json::parse(reload.body) == Json{{"status", "reloaded"}}, "Reload failed");
+        expect_serving(hub, context, new_cert);
+
+        for (const auto& invalid : {TlsCredentials{bogus, original.key}, TlsCredentials{replacement.cert, original.key},
+                                    wrong, expired, untrusted}) {
+            hub.select_credentials(invalid);
+            require(hub.api_request("POST", endpoint, hub.secret).status == 503,
+                    "Reload accepted invalid credentials: " + invalid.cert.parent_path().filename().string());
+            expect_serving(hub, context, new_cert);
+        }
+
+        const auto secure_chat = "BMSG " + secure->sid + " Reload-kept-session";
+        secure->send(secure_chat);
+        expect_line(*secure, secure_chat);
+        expect_line(*plain, secure_chat);
+        const auto plain_chat = "BMSG " + plain->sid + " Reload-kept-session";
+        plain->send(plain_chat);
+        expect_line(*plain, plain_chat);
+        expect_line(*secure, plain_chat);
+        require(hub.running() && hub.pid() == pid, "Reload replaced the hub process");
+    }
+    expect_private_values_absent(hub.stop(), {"PRIVATE KEY"});
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    try {
+        require(argc == 3, "Expected hub and OpenSSL executables");
+        ::signal(SIGPIPE, SIG_IGN);
+        test_reload(argv[1], argv[2]);
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

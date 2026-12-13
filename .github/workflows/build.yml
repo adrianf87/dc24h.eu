@@ -126,7 +126,7 @@ jobs:
         run: |
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake python3 libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev \
-            libmaxminddb-dev libmariadb-dev apache2 openssl
+            libmaxminddb-dev libmariadb-dev nlohmann-json3-dev apache2 openssl
       - name: Build, audit and test the installed static preview
         working-directory: webadmin
         run: |

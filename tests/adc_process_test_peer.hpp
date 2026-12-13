@@ -29,7 +29,7 @@ struct AdcLoginOptions {
 
 class AdcPeer {
 public:
-    explicit AdcPeer(Fd socket, const TlsContext* context = nullptr);
+    explicit AdcPeer(Fd socket, const TlsContext* context = nullptr, const char* hostname = "localhost");
 
     std::string sid;
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "adc_process_test_peer.hpp"
+#include "tls_test_credentials.hpp"
 
 #include <nlohmann/json.hpp>
 #include <initializer_list>
@@ -22,6 +23,12 @@ void expect_transfer_statistics(const nlohmann::json& snapshot, const nlohmann::
                                 std::source_location where = std::source_location::current());
 
 struct AdcHubOptions {
+    struct ReloadTls {
+        TlsCredentials initial;
+        fs::path trust;
+        std::string hostname;
+    };
+
     bool ipv6 = false;
     bool plain = true;
     unsigned tls_port = 0;
@@ -32,6 +39,12 @@ struct AdcHubOptions {
     std::string network_settings{};
     std::string extra_sections{};
     std::string_view subject_alt_names = loopback_subject_alt_names;
+    std::optional<ReloadTls> reload_tls{};
+};
+
+struct AdcApiResponse {
+    unsigned status;
+    std::string body;
 };
 
 class AdcHub {
@@ -41,8 +54,12 @@ public:
 
     Fd connect_socket(bool encrypted, std::chrono::seconds timeout = 3s) const;
     std::unique_ptr<AdcPeer> connect(bool encrypted = false) const;
+    AdcApiResponse api_request(std::string_view method, std::string_view path, std::string_view token) const;
     nlohmann::json status() const;
     std::string stop(int signal_number = SIGTERM);
+    void select_credentials(const TlsCredentials& credentials) const;
+    pid_t pid() const { return child_->pid(); }
+    bool running() const { return !child_->poll(); }
 
     unsigned tls_port() const { return tls_port_; }
     const fs::path& cert() const { return cert_; }
@@ -57,6 +74,7 @@ private:
     const fs::path output_ = directory_.path / "hub.out";
     const fs::path log_ = directory_.path / "hub.log";
     const bool ipv6_;
+    const std::string hostname_;
     TlsContext tls_;
     std::unique_ptr<Child> child_;
     unsigned plain_port_ = 0;

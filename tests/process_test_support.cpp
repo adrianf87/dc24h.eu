@@ -177,9 +177,10 @@ std::string random_token() {
 }
 
 void create_loopback_certificate(const std::string& openssl, const fs::path& cert,
-                                 const fs::path& key, const fs::path& log, std::string_view subject_alt_names) {
+                                 const fs::path& key, const fs::path& log, std::string_view subject_alt_names,
+                                 std::string_view common_name) {
     run_command({openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-                 "-subj", "/CN=localhost", "-addext", "basicConstraints=critical,CA:FALSE",
+                 "-subj", "/CN=" + std::string(common_name), "-addext", "basicConstraints=critical,CA:FALSE",
                  "-addext", "subjectAltName=" + std::string(subject_alt_names),
                  "-addext", "keyUsage=digitalSignature,keyEncipherment", "-addext", "extendedKeyUsage=serverAuth",
                  "-keyout", key.string(), "-out", cert.string()}, log, "TLS fixture certificate", 15s);
@@ -194,11 +195,11 @@ TlsContext trust_loopback_certificate(const fs::path& cert) {
     return context;
 }
 
-TlsSession connect_loopback_tls(const TlsContext& context, int socket) {
+TlsSession connect_loopback_tls(const TlsContext& context, int socket, const char* hostname) {
     TlsSession session(SSL_new(context.get()), SSL_free);
     require(session && SSL_set_fd(session.get(), socket) == 1 &&
-            SSL_set_tlsext_host_name(session.get(), "localhost") == 1 &&
-            SSL_set1_host(session.get(), "localhost") == 1 && SSL_connect(session.get()) == 1,
+            SSL_set_tlsext_host_name(session.get(), hostname) == 1 &&
+            SSL_set1_host(session.get(), hostname) == 1 && SSL_connect(session.get()) == 1,
             "Fixture TLS handshake failed");
     return session;
 }
