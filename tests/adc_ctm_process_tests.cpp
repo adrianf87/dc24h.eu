@@ -7,10 +7,12 @@
 #include <signal.h>
 #include <sys/un.h>
 
+#include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
 #include <iostream>
+#include <regex>
 #include <thread>
 
 namespace {
