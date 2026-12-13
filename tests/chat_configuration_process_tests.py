@@ -4,7 +4,7 @@ import pathlib
 import tempfile
 import unittest
 
-from adc_login_process_tests import Peer
+from adc_process_test_peer import Peer
 from api_support import enable_api, fetch_status
 from network_process_tests import Hub, drain_until_eof
 from tls_support import credentials, connect_tls
@@ -70,7 +70,7 @@ class ChatConfigurationProcessTests(unittest.TestCase):
                 hub.stop(); self.assertNotIn(b'CFGSecret',hub.log)
 
     def test_stock_welcome_templates(self):
-        from adc_login_process_tests import HUB_WELCOME
+        from adc_process_test_peer import HUB_WELCOME
         for text in ('Welcome to dc24h.eu. Guest access is enabled.',
                      'Welcome to dc24h.eu. Version: <version>.',
                      'Welcome <user-login> to <version>.',

@@ -14,7 +14,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from adc_login_process_tests import Peer
+from adc_process_test_peer import Peer
 from api_support import enable_api, fetch_status
 from network_process_tests import BINARY, drain_until_eof
 from tls_support import credentials, secure_client_context

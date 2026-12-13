@@ -15,7 +15,7 @@ import unittest
 
 from network_process_tests import BINARY, Hub, drain_until_eof
 from adc_process_tests import counters
-from adc_login_process_tests import Peer, pair
+from adc_process_test_peer import Peer, pair
 from api_support import enable_api, fetch_status
 from tls_support import credentials, connect_tls, finish_tls, tls_endpoint, assert_fatal_tls_alert_or_eof
 
@@ -200,7 +200,7 @@ class LoggingProcessTests(unittest.TestCase):
         hub.stop(signal.SIGINT)
         self.assertEqual(counters(self, hub), (2, 0, 1, 0))
         log = bytes(hub.log)
-        self.assertIn(b"[INFO] Starting dc24h.eu RC.2 Build 61 (0.9.20-rc.2+build.61)", log)
+        self.assertIn(b"[INFO] Starting dc24h.eu RC.2 Build 62 (0.9.20-rc.2+build.62)", log)
         self.assertIn(b"Startup settings: adc_listeners=", log)
         self.assertRegex(log, rb"Connection id=\d+ transport=ADC event=accepted")
         self.assertRegex(log, rb"Connection id=\d+ transport=ADC event=login_rejected")
@@ -483,7 +483,7 @@ class LoggingProcessTests(unittest.TestCase):
             self.assertEqual((stdout, stderr), (b'', b''))
             data = logfile.read_bytes()
             self.assertTrue(data.startswith(b'kept\n'), data)
-            self.assertIn(b'[INFO] Starting dc24h.eu RC.2 Build 61 (0.9.20-rc.2+build.61)', data)
+            self.assertIn(b'[INFO] Starting dc24h.eu RC.2 Build 62 (0.9.20-rc.2+build.62)', data)
             self.assertIn(b'[WARN] Security record=partial_frame_timeout', data)
             self.assertNotIn(b'Connection id=', data)
             self.assertNotIn(b'PRIVATE_PARTIAL_DO_NOT_LOG', data)

@@ -26,7 +26,7 @@ source, binary, NCDC = map(str, sys.argv[1:4])
 sys.argv[1:] = [binary, *sys.argv[4:]]
 sys.path.insert(0, str(Path(source) / 'tests'))
 
-from adc_login_process_tests import Peer
+from adc_process_test_peer import Peer
 from network_process_tests import Hub
 from api_support import enable_api, fetch_status
 from stage4_perf_probe import process_cpu_seconds

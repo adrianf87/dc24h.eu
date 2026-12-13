@@ -60,7 +60,7 @@ class TwilightStageThreeBrandingTests(unittest.TestCase):
         version = re.search(r'^set\(DC24H_VERSION "([^"]+)"\)$', source("CMakeLists.txt"), re.MULTILINE)
         self.assertIsNotNone(version)
         expected = f"IMSG Software:\\sdc24h.eu\\s{version.group(1)}".encode("ascii")
-        self.assertIn(f"HUB_SOFTWARE = {expected!r}", source("tests/adc_login_process_tests.py"))
+        self.assertIn(f"HUB_SOFTWARE = {expected!r}", source("tests/adc_process_test_peer.py"))
         for path in (
             "tests/private_chat_process_tests.py",
             "tests/message_routing_process_tests.py",
