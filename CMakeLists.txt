@@ -38,8 +38,8 @@ else()
 endif()
 
 # The VERSION tuple above is the package number; operators see the RC build identity.
-set(DC24H_VERSION "0.9.20-rc.2+build.69")
-set(DC24H_RELEASE_NAME "RC.2 Build 69")
+set(DC24H_VERSION "0.9.20-rc.2+build.70")
+set(DC24H_RELEASE_NAME "RC.2 Build 70")
 configure_file(cmake/version.hpp.in generated/dc24h/version.hpp @ONLY)
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
@@ -598,6 +598,24 @@ if(BUILD_TESTING)
     add_beta_fixture_test(beta.08.release.candidate.gate beta08_release_candidate_gate_tests beta08_stage_support)
     add_beta_fixture_test(beta.08.transport.evidence beta08_transport_evidence_tests beta08_stage_support
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/beta07-transport-windows.json")
+
+    add_library(beta09_stage_support STATIC scripts/beta09_stage_evidence.cpp scripts/beta09_release_candidate_gate.cpp)
+    target_link_libraries(beta09_stage_support PUBLIC beta08_stage_support)
+    dc24h_beta_fixture(beta09_stage_support)
+    target_link_libraries(beta_evidence PRIVATE beta09_stage_support)
+    add_beta_fixture_test(beta.09.os.provenance beta09_os_provenance_tests beta09_stage_support
+        "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_beta_fixture_test(beta.09.release.candidate.gate beta09_release_candidate_gate_tests beta09_stage_support)
+    add_beta_fixture_test(beta.09.security.envelope beta09_security_envelope_tests beta09_stage_support
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/beta07-transport-windows.json")
+    add_beta_fixture_test(beta.09.stage1.gate beta09_stage1_gate_tests beta09_stage_support)
+    add_beta_fixture_test(beta.09.stage3.gate beta09_stage3_gate_tests beta09_stage_support)
+    add_beta_fixture_test(beta.09.stage2.auth.proposal beta09_stage2_auth_proposal_tests beta_test_support)
+    target_sources(beta09_stage2_auth_proposal_tests PRIVATE scripts/beta09_stage2_auth_proposal.cpp)
+    add_library(beta09_systemd_cpp_service STATIC tests/beta09_systemd_cpp_service.cpp)
+    target_link_libraries(beta09_systemd_cpp_service PUBLIC beta_test_support PRIVATE api_test_support Threads::Threads)
+    dc24h_beta_fixture(beta09_systemd_cpp_service)
+    add_beta_fixture_test(beta.09.systemd.cpp.service beta09_systemd_cpp_service_tests beta09_systemd_cpp_service)
 
     add_library(beta_fuzz_support STATIC scripts/beta_fuzz_smoke.cpp scripts/beta09_fuzz_report.cpp)
     target_link_libraries(beta_fuzz_support PUBLIC beta_test_support)
@@ -1662,6 +1680,10 @@ if(BUILD_TESTING)
     add_library(beta_recovery_support STATIC tests/beta_recovery_support.cpp tests/beta_sql_history.cpp)
     target_link_libraries(beta_recovery_support PUBLIC beta_test_support)
     dc24h_beta_fixture(beta_recovery_support)
+    add_beta_fixture_test(beta.09.stage2.cold.start beta09_stage2_cold_start_tests beta_recovery_support
+        "${CMAKE_CURRENT_SOURCE_DIR}/database/migrations")
+    add_beta_fixture_test(beta.09.stage3.recovery beta09_stage3_recovery_tests beta_recovery_support
+        "${CMAKE_CURRENT_SOURCE_DIR}/database/migrations")
 
     add_executable(beta07_recovery_preflight scripts/beta07_recovery_preflight.cpp)
     target_link_libraries(beta07_recovery_preflight PRIVATE beta_recovery_support)
@@ -1699,7 +1721,7 @@ if(BUILD_TESTING)
         dc24h_beta_fixture(beta06_authenticated_api_process_tests)
 
         add_executable(beta07_dpkg_process_tests tests/beta07_dpkg_process_tests.cpp)
-        target_link_libraries(beta07_dpkg_process_tests PRIVATE beta_authenticated_fixture api_test_support)
+        target_link_libraries(beta07_dpkg_process_tests PRIVATE beta_authenticated_fixture beta09_systemd_cpp_service)
         dc24h_beta_fixture(beta07_dpkg_process_tests)
     endif()
     find_program(SYSTEMD_ANALYZE_EXECUTABLE systemd-analyze)

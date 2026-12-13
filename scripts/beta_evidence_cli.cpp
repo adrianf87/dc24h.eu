@@ -1,5 +1,6 @@
 #include "beta_evidence.hpp"
 #include "beta08_stage_evidence.hpp"
+#include "beta09_stage_evidence.hpp"
 
 using namespace beta_test;
 
@@ -24,6 +25,20 @@ int main(int argc, char** argv) {
             return;
         }
         const fs::path output = options.at("--output");
+        const auto git_head = [](const fs::path& root) {
+            return trim(checked({"git", "-C", root.string(), "rev-parse", "HEAD"}, 10s));
+        };
+        if (gate == "beta09-candidate") {
+            require(options.size() == (options.contains("--github") ? 5 : 4), "Unexpected candidate options");
+            const fs::path root = options.at("--root");
+            std::optional<Json> github;
+            if (options.contains("--github")) {
+                github = read_beta09_report(options.at("--github"));
+            }
+            save(output, beta09_candidate(root, git_head(root), options.at("--reports"), options.at("--hardening"), github));
+            std::cout << "Historical beta-0.9.20 candidate consistency verified. Status NO-GO.\n";
+            return;
+        }
         if (gate == "beta08-candidate") {
             require(options.size() == 4, "Expected candidate root, reports, hardening and output");
             const fs::path root = options.at("--root");
@@ -33,7 +48,43 @@ int main(int argc, char** argv) {
         }
         const auto& sha = options.at("--sha");
         const auto& image = options.at("--os-image");
-        if (gate == "ci-provenance") {
+        if (gate == "beta09-os-provenance") {
+            require(options.size() == 4 && hosted_image() == image, "Unexpected hosted Ubuntu runner or options");
+            const fs::path root = options.at("--root");
+            const auto head = git_head(root);
+            require(head == sha, "Wrong provenance checkout");
+            const auto run = [](std::vector<std::string> args) {
+                auto result = checked(std::move(args), 20s);
+                require(result.size() <= 1024 * 1024, "Unbounded host provenance process output");
+                return result;
+            };
+            const auto apt = run({"dpkg-query", "-W", "--showformat=${binary:Package}\\t${Version}\\n"});
+            const auto cmake = run({"cmake", "--version"});
+            constexpr std::string_view prefix = "cmake version ";
+            require(cmake.starts_with(prefix), "Unexpected CMake version output");
+            const ToolchainVersions versions{trim(run({"g++", "-dumpfullversion", "-dumpversion"})),
+                trim(run({"node", "--version"})), trim(run({"npm", "--version"})),
+                cmake.substr(prefix.size(), cmake.find('\n') - prefix.size())};
+            const Json runner{{"GITHUB_ACTIONS", environment("GITHUB_ACTIONS")},
+                {"RUNNER_ENVIRONMENT", environment("RUNNER_ENVIRONMENT")}, {"RUNNER_OS", environment("RUNNER_OS")}};
+            save(output, beta09_os_provenance(root, sha, head, image, os_release_value("VERSION_ID"), runner, apt, versions));
+        } else if (gate == "beta09-security-envelope") {
+            require(options.size() == 9 && git_head(options.at("--root")) == sha, "Wrong envelope checkout or options");
+            const auto report = [&](const char* option) { return read_beta09_report(options.at(option)); };
+            save(output, beta09_security_envelope(sha, image, report("--adc"), report("--https"),
+                report("--transport"), report("--fault"), report("--provenance")));
+        } else if (gate == "beta09-stage1") {
+            require(options.size() == 6 && hosted_image() == image, "Unexpected Stage I runner or options");
+            require(git_head(options.at("--root")) == sha, "Wrong Stage I checkout");
+            const auto report = beta09_stage1(options.at("--junit"), read_beta09_report(options.at("--ncdc-report")), sha, image);
+            if (output.has_parent_path()) {
+                fs::create_directories(output.parent_path());
+            }
+            save(output, report);
+        } else if (gate == "beta09-stage3") {
+            require(options.size() == 5, "Unexpected Stage III options");
+            save(output, beta09_stage3(options.at("--dpkg"), options.at("--systemd-node"), sha, image));
+        } else if (gate == "ci-provenance") {
             require(options.size() == 5 && hosted_image() == image, "Unexpected CI suite or runner");
             const fs::path summary = options.at("--summary");
             require(fs::is_regular_file(summary) && fs::file_size(summary) <= 8192,

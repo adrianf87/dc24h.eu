@@ -51,7 +51,7 @@ Weryfikator:
 
 Testy negatywne: `tests/beta08_github_evidence_tests.cpp`,
 `tests/beta09_artifact_evidence_tests.cpp` oraz
-`tests/beta09_release_candidate_gate_tests.py`. Liczba zabezpieczonych
+`tests/beta09_release_candidate_gate_tests.cpp`. Liczba zabezpieczonych
 warunków `github.repository` wynosi **8** w **5** plikach workflow; pilnuje
 ich `tests/beta_baseline_tests.py`.
 

@@ -1,11 +1,9 @@
 #include "beta_recovery_support.hpp"
 #include "beta_private_files.hpp"
 #include "beta07_ci_deb.hpp"
-#include "api_support.hpp"
+#include "beta09_systemd_cpp_service.hpp"
 
 #include <csignal>
-#include <pwd.h>
-#include <thread>
 #include <unistd.h>
 
 namespace {
@@ -46,60 +44,6 @@ private:
     std::string name_;
     bool armed_ = true;
 };
-
-void rehearse_systemd(const fs::path& installed, const fs::path& config, const fs::path& directory) {
-    require(installed == fs::path("/") / deb::layout().admin, "Installed CI maintenance authority required");
-    const auto api = enable_api(config, directory);
-    const auto unit = "dc24h-beta09-cpp-" + std::to_string(::getpid()) + ".service";
-    const auto* user = ::getpwuid(::geteuid());
-    require(user, "Cannot identify fixture service user");
-    const std::string runner = user->pw_name;
-    const auto systemctl = [&](const std::string& verb) {
-        checked({"sudo", "-n", "systemctl", verb, unit}, 25s);
-    };
-    const auto active = [&] {
-        return command({"systemctl", "is-active", "--quiet", unit}, 25s).status == 0;
-    };
-    try {
-        checked({"sudo", "-n", "systemd-run", "--collect", "--unit=" + unit, "--property=Type=exec",
-                 "--property=User=" + runner, "--property=PrivateNetwork=yes", "--property=NoNewPrivileges=yes",
-                 "--property=ProtectSystem=strict", "--property=ProtectHome=yes", "--property=ProtectKernelTunables=yes",
-                 "--property=ProtectControlGroups=yes", "--property=CapabilityBoundingSet=",
-                 "--property=RestrictAddressFamilies=AF_UNIX", "--property=ReadWritePaths=" + directory.string(),
-                 installed.string(), "--config", config.string()}, 25s);
-        for (const int cycle : {0, 1}) {
-            const auto deadline = std::chrono::steady_clock::now() + 20s;
-            for (;;) {
-                require(std::chrono::steady_clock::now() < deadline && active(),
-                        "Old C++ systemd maintenance service did not reach readiness");
-                try {
-                    require(fetch_status(api.endpoint, api.token).at("server").at("core_running") == false,
-                            "Old C++ maintenance unexpectedly started the hub");
-                    break;
-                } catch (const std::system_error&) {
-                    std::this_thread::sleep_for(100ms);
-                }
-            }
-            const std::map<std::string, std::string> protections{{"User", runner}, {"PrivateNetwork", "yes"},
-                {"NoNewPrivileges", "yes"}, {"ProtectSystem", "strict"}, {"ProtectHome", "yes"},
-                {"ProtectKernelTunables", "yes"}, {"ProtectControlGroups", "yes"},
-                {"RestrictAddressFamilies", "AF_UNIX"}};
-            for (const auto& [property, value] : protections) {
-                require(trim(checked({"systemctl", "show", "--property=" + property, "--value", unit}, 25s)) == value,
-                        "Ineffective systemd sandbox property " + property);
-            }
-            if (cycle == 0) {
-                systemctl("restart");
-            }
-        }
-        systemctl("stop");
-        require(!active(), "Transient C++ service remained active after stop");
-    } catch (...) {
-        (void)command({"sudo", "-n", "systemctl", "stop", unit}, 25s);
-        (void)command({"sudo", "-n", "systemctl", "reset-failed", unit}, 25s);
-        throw;
-    }
-}
 
 void run_dpkg(const fs::path& root, const fs::path& current, const fs::path& historical, const fs::path& checkout,
               const fs::path& current_admin, const fs::path& previous_admin, const fs::path& seeder) {

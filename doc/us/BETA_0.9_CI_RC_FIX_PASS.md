@@ -16,8 +16,8 @@
   --root . --sha <exact_40_character_SHA> --mode fix-pass \
   --output <private_GitHub_report.json>
 
-python3 scripts/beta09_release_candidate_gate.py \
-  --root . --reports <verified_Ubuntu_report_directories> \
+/path/to/build/beta_evidence beta09-candidate \
+  --root /path/to/historical-beta-0.9.20 --reports <verified_Ubuntu_report_directories> \
   --hardening <verified_TSAN_fuzz_directories> \
   --github <private_GitHub_report.json> \
   --output <private_NO_GO_report.json>

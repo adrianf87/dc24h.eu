@@ -271,7 +271,8 @@ RecoveryPair::RecoveryPair(const fs::path& manifest, const fs::path& dump, const
 }
 
 Json RecoveryPair::preflight(const fs::path& migrations, const fs::path& sql_target, const fs::path& private_target,
-                             const std::function<void()>& after_sql_check) const {
+                             const std::function<void()>& after_sql_check,
+                             const std::function<void()>& during_sql_read) const {
     const auto within = [](const fs::path& path, const fs::path& parent) {
         const auto relative = path.lexically_relative(parent);
         return !relative.empty() && *relative.begin() != "..";
@@ -293,7 +294,9 @@ Json RecoveryPair::preflight(const fs::path& migrations, const fs::path& sql_tar
     require(!within(sql, state) && !within(state, sql), "Recovery destinations overlap");
 
     verify_pair();
-    const auto rows = sql_migration_rows(private_contents(dump_, max_dump), migration_identities(migrations));
+    const auto source = open_private_directory(dump_.parent_path());
+    const auto dump = read_private(source.get(), dump_.filename(), max_dump, false, during_sql_read);
+    const auto rows = sql_migration_rows(dump, migration_identities(migrations));
     require(rows == version_, "Unexpected matched schema migration version");
     if (after_sql_check) {
         after_sql_check();
@@ -317,12 +320,16 @@ void RecoveryPair::verify(const fs::path& directory) const {
     require(inspect_stores(directory) == captured_.at("private_files"), "Recovered gateway files differ from capture");
 }
 
-void RecoveryPair::restore(const MariaDb& database, const fs::path& destination) const {
-    require(database.sql("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='dc24h'") == "0",
-            "Matched recovery requires an empty database");
+void RecoveryPair::restore_private(const fs::path& destination) const {
     verify_pair();
     private_directory(destination);
     require(inspect_stores(snapshot_, destination) == captured_.at("private_files"), "Matched private restore lost state");
+}
+
+void RecoveryPair::restore(const MariaDb& database, const fs::path& destination) const {
+    require(database.sql("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='dc24h'") == "0",
+            "Matched recovery requires an empty database");
+    restore_private(destination);
     auto client = sql_client(database, "mariadb");
     client.push_back("dc24h");
     checked(std::move(client), 45s, {}, dump_);

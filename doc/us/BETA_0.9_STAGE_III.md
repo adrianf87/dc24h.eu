@@ -75,7 +75,7 @@ stopped/reset on failure; no production unit is installed, enabled or changed.
 ## Evidence and strict operator boundary
 
 - GitHub VM workflow `.github/workflows/stage4-ubuntu-vm-validation.yml`
-  requires all existing regressions plus new Python recovery/gate cases,
+  requires all existing regressions plus native C++ recovery and evidence gate cases,
   TypeScript dirfd unit cases and real Node/C++ systemd rehearsals.
 - `beta07-dpkg-rollback.json` attests installed old maintenance binary,
   historical authentication, independent recovery and real C++ systemd proof.

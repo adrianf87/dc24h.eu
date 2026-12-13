@@ -13,7 +13,7 @@ Zadanie [#242](https://github.com/adrianf87/dc24h.eu-high-starter/issues/242), g
 
 ## Szczegółowy kontrakt 0.9.5 — wyłącznie propozycja
 
-`scripts/beta09_stage2_auth_proposal.py` działa wyłącznie w pamięci: nie otwiera/zapisuje prywatnych plików, nie przechowuje klucza, nie podpisuje zainstalowanego gatewaya, nie rotuje prawdziwego klucza ani nie zatwierdza backupu. Syntetyczne testy dowodzą jedynie arytmetyki modelu i warunków odmowy.
+`scripts/beta09_stage2_auth_proposal.cpp` działa wyłącznie w pamięci: nie otwiera/zapisuje prywatnych plików, nie przechowuje klucza, nie podpisuje zainstalowanego gatewaya, nie rotuje prawdziwego klucza ani nie zatwierdza backupu. Syntetyczne testy dowodzą jedynie arytmetyki modelu i warunków odmowy.
 
 - Wiąże dokładnie pięć magazynów: `audit.jsonl`, `mfa.json`, `passkeys.json`, `rate-limits.json`, `replay.jsonl` wraz z dokładną liczbą bajtów i SHA-256 każdego, plus odrębny digest dopasowanej pary MariaDB-v11/private recovery. mtime, inode i hash w pamięci procesu nie zastępują trwałego korzenia zaufania.
 - Proponowane kanoniczne, rozdzielone domenowo metadane HMAC-SHA256: schema `2`, ograniczona monotoniczna `generation`, detached `key_id`, `previous_mac`, pair digest, pięć per-file digestów i `mac`. Niezależny checkpoint Ownera przypina `(generation, mac)`; wszystkie pięć treści musi odpowiadać pinowi po cold start. Następny kandydat wymaga dokładnie `generation + 1` i przypiętego predecessor MAC. Stary poprawny manifest nie przechodzi względem nowszego checkpointu.
@@ -23,7 +23,7 @@ Zadanie [#242](https://github.com/adrianf87/dc24h.eu-high-starter/issues/242), g
 
 ## 0.9.6 — granica istniejącego cold-start
 
-`tests/beta09_stage2_cold_start_tests.py` wykonuje istniejący opcjonalny stopped-writer `scripts/beta08_recovery_auth.py` z oddzielnym jednorazowym kluczem HMAC/checkpointem. Przepisuje każdy z pięciu syntetycznych plików snapshot na inną wartość tej samej długości i przywraca mtime; świeży verify odrzuca każdą zmianę dopasowanej kopii. Nie dowodzi to egzekwowania offline MAC przy runtime startup. Zachowane Node tests: one-use TOTP przez normalne restarty, odmowa brakującego replay ledger, brak resetu quota po czystym restarcie limitera, clock rollback refusal i in-process fingerprint invalidation.
+`tests/beta09_stage2_cold_start_tests.cpp` wykonuje istniejący opcjonalny stopped-writer `beta08_recovery_auth` z oddzielnym jednorazowym kluczem HMAC/checkpointem. Przepisuje każdy z pięciu syntetycznych plików snapshot na inną wartość tej samej długości i przywraca mtime; świeży verify odrzuca każdą zmianę dopasowanej kopii. Nie dowodzi to egzekwowania offline MAC przy runtime startup. Zachowane Node tests: one-use TOTP przez normalne restarty, odmowa brakującego replay ledger, brak resetu quota po czystym restarcie limitera, clock rollback refusal i in-process fingerprint invalidation.
 
 Aktywne schema-1 mfa/replay/rate-limits/passkey nie mają niezależnego trwałego checkpointu runtime. Prawidłowo ukształtowana całkowicie offline podmiana przed cold restart pozostaje nieodróżnialna od autoryzowanego stanu. Brak bezwarunkowej deklaracji cold-start-tamper, anti-rollback, hardware passkey lub 429 po wrogiej podmianie. Model jawnie emituje `runtime_authenticity_activated: false`.
 

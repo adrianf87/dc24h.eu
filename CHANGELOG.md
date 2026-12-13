@@ -1,5 +1,11 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 70
+
+- Run the beta 0.9 Ubuntu provenance, release candidate, transport and fault envelope, Stage I and III evidence, recovery authentication and systemd sandbox suites through CTest in C++20.
+- Share the native historical systemd rehearsal with the installed-package rollback fixture.
+- Add the Build 70 upgrade manifest with hub migration 13 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 69
 
 - Run the beta 0.6/0.7 evidence gates, offline token rotation, authenticated HTTPS, and rollback fixture tests in C++.

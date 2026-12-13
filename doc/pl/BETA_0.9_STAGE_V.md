@@ -25,7 +25,7 @@ C++/WebAdmin, izolowane Ubuntu VM, CodeQL i TSAN/fuzz mają push: main; dopiero 
 
 ### 0.9.18 — pochodzenie APT/build/npm
 
-`scripts/beta09_os_provenance.py` kanonizuje ograniczony pełny inwentarz `dpkg-query` i jego SHA-256, osiem krytycznych pakietów C++/TLS/ncdc, digest i liczność przypiętych referencji Actions, npm-lock SHA-256 i wersje GCC/CMake/Node/npm. Bramka porównuje zgodne SHA, lock, kompilator/Node i digest APT w pomiarach tego samego zadania. Audyt produkcyjny i dev/build-chain npm, high/critical i inwentarz przypiętych Actions pozostają obowiązkowe.
+`beta_evidence beta09-os-provenance` kanonizuje ograniczony pełny inwentarz `dpkg-query` i jego SHA-256, osiem krytycznych pakietów C++/TLS/ncdc, digest i liczność przypiętych referencji Actions, npm-lock SHA-256 i wersje GCC/CMake/Node/npm. Bramka porównuje zgodne SHA, lock, kompilator/Node i digest APT w pomiarach tego samego zadania. Audyt produkcyjny i dev/build-chain npm, high/critical i inwentarz przypiętych Actions pozostają obowiązkowe.
 
 Digest jednorazowego obrazu nie jest snapshotem mirror APT, inwentarzem hashy .deb, poświadczeniem podpisów, odtwarzalnym binarium kompilatora ani pełnym SBOM OS. Aktualizacje bezpieczeństwa i obrazy GitHub mogą zmieniać wersje; bramka odrzuca brakujące/niejednoznaczne wartości i rozbieżności, nie deklaruje pełnej reprodukowalności.
 
@@ -38,7 +38,7 @@ Digest jednorazowego obrazu nie jest snapshotem mirror APT, inwentarzem hashy .d
 
 ### 0.9.20 — bramka kandydata
 
-C++ binary/API/controller, React/Node, npm package+lock, aktywne testy, README/changelog i przykładowa konfiguracja wskazują historyczne beta-0.9.20. `beta_evidence beta08-candidate` i legacy fixture zachowują własne stare wersje. `scripts/beta09_release_candidate_gate.py` sprawdza metadane, cztery kategorie raportów na obraz Ubuntu i dwa rekordy TSAN/fuzz Ubuntu 24.04. Nawet przy zweryfikowanych ZIP zwraca `status: NO-GO`, `merge_authorized: false`, `production_deployment_authorized: false`.
+C++ binary/API/controller, React/Node, npm package+lock, aktywne testy, README/changelog i przykładowa konfiguracja wskazują historyczne beta-0.9.20. `beta_evidence beta08-candidate` i legacy fixture zachowują własne stare wersje. `beta_evidence beta09-candidate` sprawdza metadane, sześć zanonimizowanych raportów na obraz Ubuntu i dwa rekordy TSAN/fuzz Ubuntu 24.04. Nawet przy zweryfikowanych ZIP zwraca `status: NO-GO`, `merge_authorized: false`, `production_deployment_authorized: false`.
 
 ## Bezpieczne przekazanie / przyszły rollback
 
@@ -47,7 +47,7 @@ C++ binary/API/controller, React/Node, npm package+lock, aktywne testy, README/c
 3. Po zakończeniu workflow, z tokenem tylko do odczytu i tymczasowym katalogiem wyników:
    - `./build/beta_github_evidence artifact --root . --sha <full-branch-sha> --mode pr --output <private-report>`
    - Po osobno zatwierdzonym merge przyszły przegląd main używa `--mode main`.
-   - Zebrać zanonimizowane raporty z potwierdzonych ZIP według obrazu Ubuntu: `python3 scripts/beta09_release_candidate_gate.py --root . --reports <isolated-ubuntu-reports> --hardening <isolated-hardening-reports> --github <private-report> --output <private-NO-GO-report>`. Bramka offline nie jest poleceniem merge.
+   - Zebrać zanonimizowane raporty z potwierdzonych ZIP według obrazu Ubuntu: `/path/to/build/beta_evidence beta09-candidate --root /path/to/historical-beta-0.9.20 --reports <isolated-ubuntu-reports> --hardening <isolated-hardening-reports> --github <private-report> --output <private-NO-GO-report>`. Bramka offline nie jest poleceniem merge.
 4. Rollback wymaga zatrzymania **wszystkich** procesów zapisujących; zachować zgodną parę SQL MariaDB v11 i pięć plików prywatnych (`mfa.json`, `replay.jsonl`, `audit.jsonl`, `passkeys.json`, `rate-limits.json`) z pełnym łańcuchem audytu. Sprawdzić manifest, HMAC/ledger jeśli zatwierdzone oraz prawa własności w **nowym pustym katalogu**. Nie nadpisywać oryginałów, nie resetować licznika MFA ani audytu.
 5. Przed jakąkolwiek zmianą produkcyjną sprawdzić role/granty C++, wycofane konta po kontrolowanym restarcie, uwierzytelnianie TOTP/passkey, niezgodność starszej binarki i utrzymanie dziennika. Tymczasowy pakiet `.deb` i lokalny serwis nie dowodzą RPO/RTO ani gotowości produkcyjnej.
 

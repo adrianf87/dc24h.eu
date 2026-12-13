@@ -121,13 +121,13 @@ jobs:
           cmake --build "$RUNNER_TEMP/beta08-smoke" \
             --target beta08_fuzz_smoke beta08_fuzz_smoke_tests beta09_fuzz_envelope beta09_fuzz_envelope_tests \
                      beta08_github_evidence_tests beta08_release_candidate_gate_tests beta09_artifact_evidence_tests \
+                     beta09_release_candidate_gate_tests \
             --parallel "$(nproc)"
           ctest --test-dir "$RUNNER_TEMP/beta08-smoke" --output-on-failure \
-            -R '^beta\.(08\.(fuzz\.smoke|github\.evidence|release\.candidate\.gate)|09\.(artifact\.evidence|fuzz\.envelope))$'
+            -R '^beta\.(08\.(fuzz\.smoke|github\.evidence|release\.candidate\.gate)|09\.(artifact\.evidence|fuzz\.envelope|release\.candidate\.gate))$'
       - name: Execute two distinct seed-pinned fuzz targets with bounded memory and time
         run: |
           mkdir -p "$RUNNER_TEMP/beta08-evidence"
-          python3 -m unittest discover -s tests -p beta09_release_candidate_gate_tests.py
           "$RUNNER_TEMP/beta08-smoke/beta08_fuzz_smoke" \
             --root "$GITHUB_WORKSPACE" \
             --binary "$RUNNER_TEMP/beta08-fuzz/adc_parser_fuzzer" \

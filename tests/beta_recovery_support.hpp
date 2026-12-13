@@ -52,7 +52,9 @@ public:
                  const fs::path& migrations, std::string sha, int version);
     RecoveryPair(const fs::path& manifest, const fs::path& dump, const fs::path& snapshot, std::string sha);
     Json preflight(const fs::path& migrations, const fs::path& sql_target, const fs::path& private_target,
-                   const std::function<void()>& after_sql_check = {}) const;
+                   const std::function<void()>& after_sql_check = {},
+                   const std::function<void()>& during_sql_read = {}) const;
+    void restore_private(const fs::path& destination) const;
     void restore(const MariaDb& database, const fs::path& destination) const;
     void verify(const fs::path& directory) const;
     void authenticate(const fs::path& trust);
