@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-test("live passkey helper releases an open Python command pipe on failure", async () => {
+test("live passkey helper releases an open harness command pipe on failure", async () => {
   const executable = fileURLToPath(new URL("./beta07-live-passkey-client.mjs", import.meta.url));
   const child = spawn(process.execPath, [executable], {
     stdio: ["pipe", "pipe", "ignore"],
@@ -12,7 +12,7 @@ test("live passkey helper releases an open Python command pipe on failure", asyn
   child.stdout.setEncoding("utf8");
   child.stdout.on("data", (chunk: string) => { stdout += chunk; });
   try {
-    // Keep stdin open exactly as the Python harness does when it waits for
+    // Keep stdin open exactly as the C++ harness does when it waits for
     // the completed helper. A leaked readline handle would time out here.
     child.stdin.write("{}\n");
     const code = await new Promise<number | null>((resolve, reject) => {

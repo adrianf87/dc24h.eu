@@ -1,7 +1,7 @@
 /**
  * Disposable Chromium client for the hosted C++ -> Node -> Apache recovery test.
  *
- * The Python harness owns every service and the stopped-writer SQL/five-store
+ * The C++ harness owns every service and the stopped-writer SQL/five-store
  * checkpoint. Keep this Chromium process (and its virtual authenticator) alive
  * across that checkpoint, so the restored verifier must accept the *same*
  * independently held private credential through the real HTTP gateway.
@@ -24,7 +24,7 @@ const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const lines = input[Symbol.asyncIterator]();
 function closeCommandInput() {
   // Returning the async iterator does not close readline's live stdin handle.
-  // The Python harness deliberately keeps its command pipe open while it
+  // The C++ harness deliberately keeps its command pipe open while it
   // waits for this child to exit. Release both handles on success and error.
   input.close();
   process.stdin.pause();

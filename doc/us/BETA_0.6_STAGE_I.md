@@ -13,10 +13,10 @@ Development branch: `beta-0.6.x-stage-full` · [Issue #236](https://github.com/a
 
 | Range | What changed | Acceptance source | Known evidence limit |
 | --- | --- | --- | --- |
-| 0.6.1–0.6.4 | Provenance, real authenticated HTTPS, diagnostic IDs and numeric workload | `scripts/beta06_ci_provenance.py`, `tests/beta06_authenticated_api_process_tests.py`, `beta06_auth_gate`, Ubuntu CI artifacts | 24 TOTP-authenticated synthetic requests, not an SLA or browser passkey measurement |
-| 0.6.5–0.6.8 | Capture cleanup, fresh-state authentication, older binary rollback and offline token cutover | `tests/stage4_private_recovery_tests.py`, `tests/beta06_previous_version_rollback.py`, `tests/beta06_gateway_token_rotation_tests.py` | No online MariaDB/file atomicity, actual browser WebAuthn restore or distro-package downgrade |
+| 0.6.1–0.6.4 | Provenance, real authenticated HTTPS, diagnostic IDs and numeric workload | `beta_evidence ci-provenance`, `tests/beta06_authenticated_api_process_tests.cpp`, `beta06_auth_gate`, Ubuntu CI artifacts | 24 TOTP-authenticated synthetic requests, not an SLA or browser passkey measurement |
+| 0.6.5–0.6.8 | Capture cleanup, fresh-state authentication, older binary rollback and offline token cutover | `tests/stage4_private_recovery_tests.py`, `tests/beta06_previous_version_rollback.cpp`, `tests/beta06_gateway_token_rotation_tests.cpp` | No online MariaDB/file atomicity, actual browser WebAuthn restore or distro-package downgrade |
 | 0.6.9–0.6.12 | Wire corpus, slow-peer fairness, cert cutover and bounded shutdown | `tests/beta06_adc_compatibility_corpus.json`, `tests/adc_login_process_tests.py`, `tests/tls_security_process_tests.py`, `tests/adc_close_process_tests.cpp` | Loopback deterministic clients only; no third-party DC++/AirDC++ certification |
-| 0.6.13–0.6.16 | Read-only incident UI, local keyboard acknowledgment, fault/endurance gate and version/docs | `webadmin/tests/remote-gateway.spec.ts`, `scripts/beta06_integrated_chaos_gate.py`, GitHub-hosted workflow | Synthetic independent fault windows, not production RPO/RTO or simultaneous fleet chaos |
+| 0.6.13–0.6.16 | Read-only incident UI, local keyboard acknowledgment, fault/endurance gate and version/docs | `webadmin/tests/remote-gateway.spec.ts`, `beta_evidence integrated-chaos`, GitHub-hosted workflow | Synthetic independent fault windows, not production RPO/RTO or simultaneous fleet chaos |
 
 ## Numerical conditions and reporting
 
@@ -39,6 +39,6 @@ Development branch: `beta-0.6.x-stage-full` · [Issue #236](https://github.com/a
 
 ## Rollback and operator handoff
 
-Use the [Polish operator/recovery runbook](../pl/BETA_0.6_STAGE_I.md) for isolated preflight, offline capture, token rollback, certificate restart and stop/go checks. The `beta06_previous_version_rollback.py` fixture is intentionally source-pinned to immutable beta-0.5.16; update neither its old source SHA nor its expected old runtime version when updating current release metadata.
+Use the [Polish operator/recovery runbook](../pl/BETA_0.6_STAGE_I.md) for isolated preflight, offline capture, token rollback, certificate restart and stop/go checks. The `beta06_previous_version_rollback.cpp` fixture is intentionally source-pinned to immutable beta-0.5.16; update neither its old source SHA nor its expected old runtime version when updating current release metadata.
 
 **Go/no-go:** NO-GO for production. Stage I completed with exact-head hosted CI; the draft PR stays draft until the consolidated Stage II and final gate pass at the new head. A normal protected `main` merge and issue close can follow only after both work units and final checks; no deployment follows automatically.

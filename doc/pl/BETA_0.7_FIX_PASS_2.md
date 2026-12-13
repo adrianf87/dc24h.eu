@@ -21,7 +21,7 @@ Test w `webadmin/tests/remote-passkey-gateway.test.ts` wstrzymuje rzeczywisty as
 
 | Patch | Sprawdzone źródła | Granica / wynik |
 | --- | --- | --- |
-| 0.7.5 | `remote-webauthn.ts`, `beta07-webauthn-restore.spec.ts`, `remote-webauthn.test.ts`, hosted integration `beta06_authenticated_api_process_tests.py` | Zachowane rzeczywiste ES256, Origin/RP/challenge i jednokrotne użycie; przeglądarkowe restore wymaga hosted Chromium i dopasowanego SQL v11 + pięciu plików |
+| 0.7.5 | `remote-webauthn.ts`, `beta07-webauthn-restore.spec.ts`, `remote-webauthn.test.ts`, hosted integration `beta06_authenticated_api_process_tests.cpp` | Zachowane rzeczywiste ES256, Origin/RP/challenge i jednokrotne użycie; przeglądarkowe restore wymaga hosted Chromium i dopasowanego SQL v11 + pięciu plików |
 | 0.7.6 | `remote-passkeys.ts`, `remote-passkeys.test.ts`, `remote-passkey-gateway.test.ts` | Zachowane liczniki trwałe, stała backup eligibility, izolacja kont, odwołanie urządzeń, epoch/sesje i testy pozostałego urządzenia; lokalnie PASS, bez innej potwierdzonej wady |
 | 0.7.7 | `remote-mfa.ts`, `remote-mfa.test.ts`, `remote-passkey-recovery.test.ts`, kontrole replay/limiter | Zachowany ledger zużytych kroków, przerwany append, rollback, rotacja przy zatrzymanych writerach, odtworzona historia, ścisłe pliki prywatne i audyt; lokalnie PASS |
 | 0.7.8 | `remote-gateway.ts`, `remote-gateway-auth.test.ts`, `remote-passkey-gateway.test.ts` | Naprawiono grant-revocation race dla streamed rename/revoke. Zachowano regresje wielu sesji, rotowanego CSRF, jednorazowych challenge, opóźnionych odpowiedzi i logout; lokalnie PASS |

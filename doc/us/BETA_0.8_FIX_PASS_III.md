@@ -20,7 +20,7 @@ python3 -m unittest discover -s tests -p beta08_fix_pass3_tests.py
 python3 -m unittest discover -s tests -p stage4_private_recovery_tests.py
 python3 -m unittest discover -s tests -p stage1_recovery_bundle_tests.py
 python3 -m unittest discover -s tests -p beta08_recovery_auth_tests.py
-python3 -m unittest discover -s tests -p beta07_ci_deb_tests.py
+ctest --test-dir build -R "^beta\.07\.ci\.deb\.prototype$" --output-on-failure
 cd webadmin
 node --import tsx --test tests/remote-private-init.test.ts
 npm run typecheck

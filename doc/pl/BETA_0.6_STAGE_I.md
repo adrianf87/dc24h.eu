@@ -10,10 +10,10 @@ C++20 jest jedynym autorytetem kont, haseł i grantów. Zdalny WebAdmin to uwier
 
 | Zakres | Zmiana | Źródło akceptacji | Granica dowodu |
 | --- | --- | --- | --- |
-| 0.6.1–0.6.4 | Pochodzenie, rzeczywiste uwierzytelnione HTTPS, identyfikatory diagnostyczne i liczbowe obciążenie | `scripts/beta06_ci_provenance.py`, `tests/beta06_authenticated_api_process_tests.py`, `beta06_auth_gate`, artefakty Ubuntu CI | 24 syntetyczne żądania hasło+TOTP, nie SLA ani pomiar passkey w przeglądarce |
-| 0.6.5–0.6.8 | Sprzątanie kopii, świeże logowanie po restore, rollback starego binarium i offline token cutover | `tests/stage4_private_recovery_tests.py`, `tests/beta06_previous_version_rollback.py`, `tests/beta06_gateway_token_rotation_tests.py` | Brak atomowości online SQL/plików, pełnego WebAuthn restore i downgrade pakietu dystrybucji |
+| 0.6.1–0.6.4 | Pochodzenie, rzeczywiste uwierzytelnione HTTPS, identyfikatory diagnostyczne i liczbowe obciążenie | `beta_evidence ci-provenance`, `tests/beta06_authenticated_api_process_tests.cpp`, `beta06_auth_gate`, artefakty Ubuntu CI | 24 syntetyczne żądania hasło+TOTP, nie SLA ani pomiar passkey w przeglądarce |
+| 0.6.5–0.6.8 | Sprzątanie kopii, świeże logowanie po restore, rollback starego binarium i offline token cutover | `tests/stage4_private_recovery_tests.py`, `tests/beta06_previous_version_rollback.cpp`, `tests/beta06_gateway_token_rotation_tests.cpp` | Brak atomowości online SQL/plików, pełnego WebAuthn restore i downgrade pakietu dystrybucji |
 | 0.6.9–0.6.12 | Korpus protokołu, sprawiedliwość dla wolnych peerów, wymiana certyfikatu, ograniczone zamykanie | `tests/beta06_adc_compatibility_corpus.json`, `tests/adc_login_process_tests.py`, `tests/tls_security_process_tests.py`, `tests/adc_close_process_tests.cpp` | Deterministyczne klienty loopback; bez certyfikacji DC++/AirDC++ |
-| 0.6.13–0.6.16 | UI incydentów read-only, lokalne potwierdzenie klawiaturą, bramka awarii/endurance, wersje i dokumentacja | `webadmin/tests/remote-gateway.spec.ts`, `scripts/beta06_integrated_chaos_gate.py`, GitHub-hosted workflow | Niezależne syntetyczne okna awarii, nie RPO/RTO produkcji ani jednoczesny chaos całej floty |
+| 0.6.13–0.6.16 | UI incydentów read-only, lokalne potwierdzenie klawiaturą, bramka awarii/endurance, wersje i dokumentacja | `webadmin/tests/remote-gateway.spec.ts`, `beta_evidence integrated-chaos`, GitHub-hosted workflow | Niezależne syntetyczne okna awarii, nie RPO/RTO produkcji ani jednoczesny chaos całej floty |
 
 ## Przed jakąkolwiek operacją
 
@@ -29,7 +29,7 @@ C++20 jest jedynym autorytetem kont, haseł i grantów. Zdalny WebAdmin to uwier
 
 ## Rotacja tokenu i certyfikatu
 
-- Rotacja tokenu API: najpierw zatrzymaj zapisy, odczekaj ponad 60 s od końca ostatniego wiadra limitera i sprawdź integralność `rate-limits.json`. Skrypt `scripts/beta06_gateway_token_rotation.py` wymaga `--ack-stopped --ack-isolated`, jawnych bezwzględnych ścieżek `--token`, `--candidate`, `--backup`, `--rate-limits` i akcji `prepare`, następnie `commit`; po restarcie testuj uwierzytelniony, prywatny odczyt. W razie błędu ponownie zatrzymaj usługi i użyj `rollback`, o ile kopia poprzedniego tokenu jest prawidłowa. **Nie** zapisuj sekretu, cookie, TOTP ani hasła do logów/PR/Issue.
+- Rotacja tokenu API: najpierw zatrzymaj zapisy, odczekaj ponad 60 s od końca ostatniego wiadra limitera i sprawdź integralność `rate-limits.json`. Program C++ `beta06_gateway_token_rotation` (cel CMake przy `BUILD_TESTING=ON`) wymaga `--ack-stopped --ack-isolated`, jawnych bezwzględnych ścieżek `--token`, `--candidate`, `--backup`, `--rate-limits` i akcji `prepare`, następnie `commit`; po restarcie testuj uwierzytelniony, prywatny odczyt. W razie błędu ponownie zatrzymaj usługi i użyj `rollback`, o ile kopia poprzedniego tokenu jest prawidłowa. **Nie** zapisuj sekretu, cookie, TOTP ani hasła do logów/PR/Issue.
 - Certyfikat ADCS i prywatnego Apache: wygeneruj poprawny certyfikat i klucz do testowej nazwy hosta; sprawdź okres ważności, łańcuch, nazwę i zgodność klucza. Zachowaj poprzedni komplet poza katalogiem wdrożenia; wymień go wyłącznie w izolacji i wykonaj kontrolowany restart. Żądaj weryfikacji nowego certyfikatu i odmowy starego zaufania, nie pozwalaj na downgrade do HTTP ani publiczne nasłuchiwanie.
 - **Utrata tajnego tokenu lub katalogu MFA/replay/audit/passkeys/limitera:** nie generuj automatycznie pustych plików i nie omijaj limitów. Utrzymaj usługę wyłączoną, odtwórz kompletną, poprawną kopię i ponownie uwierzytelnij administratora.
 
@@ -55,7 +55,7 @@ WebAdmin udostępnia jedynie zweryfikowane liczniki zbiorcze, informację czy hu
 | Utrata danych | Snapshot tylko przy zatrzymanych writerach; odrzucić symlinki, rozbieżny manifest, częściowy restore i zły audit/replay | Brak wspólnej transakcji online MariaDB i pięciu plików; RPO/RTO syntetyczne |
 | Interoperacyjność ADC | Przypięty korpus wire, ścisły TLS i reconnect, zachować gramatykę oraz CID/PID | Brak zewnętrznej matrycy DC++/AirDC++ |
 
-Fixture `beta06_previous_version_rollback.py` pozostaje przypięty do niezmiennego źródła beta-0.5.16. Nie aktualizować jego starego SHA ani oczekiwanej starej wersji runtime przy aktualizacji metadanych bieżącego wydania.
+Fixture `beta06_previous_version_rollback.cpp` pozostaje przypięty do niezmiennego źródła beta-0.5.16. Nie aktualizować jego starego SHA ani oczekiwanej starej wersji runtime przy aktualizacji metadanych bieżącego wydania.
 
 ## Kryterium NO-GO / GO dla prac programistycznych
 

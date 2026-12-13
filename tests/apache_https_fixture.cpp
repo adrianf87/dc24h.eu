@@ -116,17 +116,22 @@ std::string lower(std::string_view text) {
 }
 
 std::size_t add_header(char* data, std::size_t size, std::size_t count, void* context) {
-    auto& headers = *static_cast<HttpHeaders*>(context);
+    auto& response = *static_cast<HttpResponse*>(context);
     const std::string_view header(data, size * count);
     if (header.starts_with("HTTP/")) {
-        headers.clear();
+        response.headers.clear();
+        response.cookies.clear();
     }
     const auto colon = header.find(':');
     if (colon != header.npos) {
         auto value = header.substr(colon + 1);
         value.remove_prefix(std::min(value.find_first_not_of(" \t"), value.size()));
         value = value.substr(0, value.find_last_not_of("\r\n \t") + 1);
-        headers.insert_or_assign(lower(header.substr(0, colon)), value);
+        const auto key = lower(header.substr(0, colon));
+        response.headers.insert_or_assign(key, value);
+        if (key == "set-cookie") {
+            response.cookies.emplace_back(value);
+        }
     }
     return header.size();
 }
@@ -248,7 +253,7 @@ HttpResponse apache_request(unsigned port, const HttpRequest& request, const fs:
     curl_easy_setopt(curl.get(), CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl.get(), CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);
     curl_easy_setopt(curl.get(), CURLOPT_HEADERFUNCTION, add_header);
-    curl_easy_setopt(curl.get(), CURLOPT_HEADERDATA, &result.headers);
+    curl_easy_setopt(curl.get(), CURLOPT_HEADERDATA, &result);
     curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, add_body);
     curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &result.body);
     if (!request.body.empty()) {

@@ -44,14 +44,14 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake python3 libutf8proc-dev libgcrypt20-dev \
-            libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev nlohmann-json3-dev openssl
+            libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev openssl
       - name: Compile TSAN-instrumented core, parser, routing, network and security
         run: |
           cmake -S . -B "$RUNNER_TEMP/beta08-tsan" -DCMAKE_BUILD_TYPE=Debug \
             -DBUILD_TESTING=ON -DDC24H_SANITIZER=thread
           cmake --build "$RUNNER_TEMP/beta08-tsan" \
             --target dc24h core_tests core_startup_test_hub api_test_client logging_tests adc_tests adc_syntax_tests network_tests adc_security_tests adc_sch_tests \
-                     adc_rcm_tests adc_ctm_tests protocol_negotiation_tests \
+                     adc_rcm_tests adc_ctm_tests protocol_negotiation_tests beta_evidence \
                      transfer_token_tests --parallel "$(nproc)"
       - name: Execute bounded TSAN regressions (incompatible runtime fails closed)
         run: |
@@ -63,7 +63,7 @@ jobs:
             --junit "$RUNNER_TEMP/beta08-tsan.xml" \
             --suite beta08-tsan --sha "$SOURCE_SHA" \
             --output "$RUNNER_TEMP/beta08-evidence/tsan-summary.json"
-          python3 scripts/beta06_ci_provenance.py \
+          "$RUNNER_TEMP/beta08-tsan/beta_evidence" ci-provenance \
             --summary "$RUNNER_TEMP/beta08-evidence/tsan-summary.json" \
             --sha "$SOURCE_SHA" --suite beta08-tsan --os-image '${{ matrix.os }}' \
             --output "$RUNNER_TEMP/beta08-evidence/tsan-provenance.json"

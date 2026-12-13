@@ -17,7 +17,7 @@ wersji, aktualizację, nieudaną aktualizację przed i po rozpakowaniu oraz
 Po odtworzeniu osobnej MariaDB v11 i pięciu prywatnych plików (para sześciu
 składników, manifest, niezależny HMAC, księga jednokrotnego użycia) wykonujemy
 **drugi, niezależny test odtworzenia**. Wykorzystuje on program
-`dc24h-account-admin` *wprost z katalogu zainstalowanej starej paczki* (`/usr/lib/dc24h-high-starter-ci-fixture/dc24h-account-admin`) w `tests/beta06_authenticated_api_process_tests.py`,
+`dc24h-account-admin` *wprost z katalogu zainstalowanej starej paczki* (`/usr/lib/dc24h-high-starter-ci-fixture/dc24h-account-admin`) w `tests/beta06_authenticated_api_process_tests.cpp`,
 rzeczywisty Node, HTTPS/Apache i Chromium z wirtualnym WebAuthn. Weryfikuje
 logowanie hasło+TOTP, hasło+passkey, granty, odmowę starej sesji, ponowne
 logowanie po restore i odmowę cofniętego klucza po restarcie. Aktualny C++ hub tylko seeduje i udostępnia read-only status. Nie zastępujemy

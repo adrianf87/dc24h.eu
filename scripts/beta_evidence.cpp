@@ -1,0 +1,369 @@
+#include "beta_evidence.hpp"
+#include "beta06_auth_gate.hpp"
+
+#include <expat.h>
+
+#include <cmath>
+#include <exception>
+#include <fstream>
+#include <regex>
+#include <set>
+#include <type_traits>
+
+namespace beta_test {
+namespace {
+
+bool integer(const Json& object, std::string_view key, int expected) {
+    const auto& value = member(object, key);
+    return value.is_number_integer() && value == expected;
+}
+
+double decimal(const Json& value) {
+    if (value.is_number()) {
+        return value.get<double>();
+    }
+    if (value.is_string()) {
+        const auto text = trim(value.get_ref<const std::string&>());
+        static const std::regex syntax(R"([+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?)");
+        if (std::regex_match(text, syntax)) {
+            try {
+                return std::stod(text);
+            } catch (const std::out_of_range&) {
+            }
+        }
+    }
+    return NAN;
+}
+
+struct Case {
+    std::string status = "run";
+    std::string time;
+    bool passed = true;
+};
+
+struct Junit {
+    XML_Parser parser;
+    std::map<std::string, Case> cases;
+    std::size_t depth = 0;
+    std::map<std::size_t, Case*> active;
+    std::exception_ptr failure;
+};
+
+void xml_start(void* data, const char* name, const char** attributes) noexcept {
+    auto& xml = *static_cast<Junit*>(data);
+    try {
+        ++xml.depth;
+        const std::string_view tag(name);
+        if (const auto parent = xml.active.find(xml.depth - 1); parent != xml.active.end() &&
+            (tag == "skipped" || tag == "error" || tag == "failure")) {
+            parent->second->passed = false;
+        }
+        if (tag != "testcase" || xml.depth == 1) {
+            return;
+        }
+        std::string identity;
+        Case item;
+        for (; *attributes; attributes += 2) {
+            const std::string_view key(*attributes);
+            if (key == "name") {
+                identity = attributes[1];
+            } else if (key == "status") {
+                item.status = attributes[1];
+            } else if (key == "time") {
+                item.time = attributes[1];
+            }
+        }
+        auto [it, inserted] = xml.cases.emplace(std::move(identity), std::move(item));
+        require(inserted, "Duplicate CTest test case");
+        xml.active.emplace(xml.depth, &it->second);
+    } catch (...) {
+        xml.failure = std::current_exception();
+        XML_StopParser(xml.parser, XML_FALSE);
+    }
+}
+
+void xml_end(void* data, const char*) noexcept {
+    auto& xml = *static_cast<Junit*>(data);
+    xml.active.erase(xml.depth--);
+}
+
+void xml_doctype(void* data, const char*, const char*, const char*, int) noexcept {
+    XML_StopParser(static_cast<Junit*>(data)->parser, XML_FALSE);
+}
+
+std::map<std::string, Case> junit_cases(const fs::path& path) {
+    require(fs::is_regular_file(path), "Missing CTest JUnit");
+    std::ifstream input(path, std::ios::binary);
+    require(input.good(), "Cannot read CTest JUnit");
+    std::unique_ptr<std::remove_pointer_t<XML_Parser>, decltype(&XML_ParserFree)>
+        parser(XML_ParserCreateNS(nullptr, '|'), XML_ParserFree);
+    require(parser != nullptr, "Cannot initialize JUnit parser");
+    Junit xml{parser.get(), {}, 0, {}, {}};
+    XML_SetUserData(parser.get(), &xml);
+    XML_SetElementHandler(parser.get(), xml_start, xml_end);
+    XML_SetStartDoctypeDeclHandler(parser.get(), xml_doctype);
+    std::array<char, 8192> block{};
+    do {
+        input.read(block.data(), block.size());
+        require(!input.bad(), "Cannot read CTest JUnit");
+        const auto result = XML_Parse(parser.get(), block.data(), static_cast<int>(input.gcount()), input.eof());
+        if (xml.failure) {
+            std::rethrow_exception(xml.failure);
+        }
+        require(result == XML_STATUS_OK, "Invalid CTest JUnit");
+    } while (!input.eof());
+    return xml.cases;
+}
+
+} // namespace
+
+Json ci_provenance(const Json& report, std::string_view sha, std::string_view suite,
+                   std::string_view image, std::string_view runner, std::string_view release) {
+    require(beta06::valid_source_sha(sha), "Exact nonzero source SHA is required");
+    static const std::regex suite_name("[A-Za-z0-9_.-]{1,80}");
+    require(std::regex_match(suite.begin(), suite.end(), suite_name), "Invalid CI suite");
+    require(ubuntu_image(image) && image.substr(7) == release, "Required Ubuntu image does not match the running OS");
+    require(runner == "github-hosted", "Expected GitHub-hosted Ubuntu evidence");
+    require(report.is_object() && report.size() == 7, "Incomplete or unreviewed CI result shape");
+    require(integer(report, "schema", 1) && member(report, "commit_sha") == sha &&
+            member(report, "suite") == suite && member(report, "state") == "passed" &&
+            member(report, "tests").is_number_integer() && report.at("tests") > 0 &&
+            integer(report, "failures", 0) && integer(report, "skipped", 0),
+            "Wrong-head, skipped or failed CI evidence");
+    return {{"schema", 1}, {"source_sha", sha}, {"os_image", image}, {"suite", suite},
+            {"result", "passed"}, {"tests", report.at("tests")}, {"production_attestation", false}};
+}
+
+Json sarif_gate(const std::vector<fs::path>& paths) {
+    const std::set<std::string> expected{"cpp", "javascript-typescript"};
+    require(!paths.empty(), "Missing CodeQL SARIF results");
+    std::set<std::string> languages;
+    std::size_t total = 0, high = 0, errors = 0;
+    for (const auto& path : paths) {
+        const auto doc = Json::parse(read_file(path));
+        const auto& runs = member(doc, "runs");
+        require(member(doc, "version") == "2.1.0" && runs.is_array() && !runs.empty(), "Malformed CodeQL SARIF");
+        auto name = path.filename().string();
+        std::transform(name.begin(), name.end(), name.begin(),
+                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        if (name.ends_with(".sarif.json")) {
+            name.resize(name.size() - 5);
+        }
+        for (const auto& run : runs) {
+            const auto& driver = member(member(run, "tool"), "driver");
+            require(member(driver, "name") == "CodeQL", "Unexpected SARIF analyzer");
+            const auto& properties = member(run, "properties");
+            auto language = member(properties, "semmle.formatSpecifier");
+            if (language.is_null() || language == "") {
+                language = member(properties, "language");
+            }
+            if (language.is_string() && expected.contains(language.get<std::string>())) {
+                languages.insert(language.get<std::string>());
+            }
+            if (name == "cpp.sarif") {
+                languages.insert("cpp");
+            } else if (name == "javascript.sarif" || name == "javascript-typescript.sarif") {
+                languages.insert("javascript-typescript");
+            }
+            const auto& definitions = member(driver, "rules");
+            require(definitions.is_null() || definitions.is_array(), "Malformed CodeQL rules");
+            std::map<std::string, Json> rules;
+            for (const auto& rule : definitions) {
+                if (member(rule, "id").is_string()) {
+                    rules[rule.at("id").get<std::string>()] = rule;
+                }
+            }
+            const auto& results = member(run, "results");
+            require(results.is_array() || (run.is_object() && !run.contains("results")), "Malformed CodeQL results");
+            for (const auto& result : results) {
+                require(result.is_object(), "Malformed CodeQL finding");
+                ++total;
+                const auto& rule_id = member(result, "ruleId");
+                const auto& rule = rules[rule_id.is_string() ? rule_id.get<std::string>() : ""];
+                const auto level = result.value("level", member(member(rule, "defaultConfiguration"), "level"));
+                errors += level == "error";
+                const auto& props = member(result, "properties");
+                const auto& score = props.contains("security-severity") ? props.at("security-severity") :
+                    member(member(rule, "properties"), "security-severity");
+                if (!score.is_null()) {
+                    const auto severity = decimal(score);
+                    require(std::isfinite(severity) && severity >= 0 && severity <= 10,
+                            "Invalid CodeQL security severity");
+                    high += severity >= 7;
+                }
+            }
+        }
+    }
+    require(languages == expected, "Incomplete C++ and TypeScript CodeQL languages");
+    require(high == 0 && errors == 0, "CodeQL blocking findings: high_security=" +
+            std::to_string(high) + ", errors=" + std::to_string(errors));
+    return {{"sarif_files", paths.size()}, {"languages", languages}, {"findings_total", total},
+            {"high_security", high}, {"errors", errors}};
+}
+
+Json bounded_faults(const fs::path& junit, std::string_view sha, std::string_view image) {
+    require(hex_string(sha, 40) && ubuntu_image(image), "Wrong-head or unapproved runner");
+    const auto cases = junit_cases(junit);
+    Json durations = Json::object();
+    for (const auto* name : bounded_cases) {
+        require(cases.contains(name), "Missing required fault test");
+        const auto& item = cases.at(name);
+        require(item.passed, "Required bounded fault test did not pass");
+        const auto duration = decimal(item.time);
+        require(std::isfinite(duration) && duration >= 0 && duration <= 240, "Fault test exceeded terminal bound");
+        durations[name] = std::round(duration * 1000) / 1000;
+    }
+    return {{"schema", 1}, {"source_sha", sha}, {"os_image", image}, {"required_cases", bounded_cases},
+            {"case_seconds", durations}, {"case_terminal_bound_seconds", 240.0},
+            {"all_required_fault_cases_passed", true}, {"read_only_aggregate_evidence", true},
+            {"production_sla_claim", false}};
+}
+
+Json integrated_chaos(const fs::path& directory, const fs::path& junit, std::string_view sha,
+                      std::string_view image) {
+    require(hex_string(sha, 40) && ubuntu_image(image), "Wrong-head or unapproved runner");
+    std::array<Json, evidence_files.size()> rows;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const auto path = directory / evidence_files[i];
+        require(fs::is_regular_file(path) && fs::file_size(path) <= 65536, "Missing or oversized CI evidence");
+        rows[i] = Json::parse(read_file(path));
+        require(integer(rows[i], "schema", 1), "Invalid CI schema");
+        if (i < 3 || i == 5) {
+            require(member(rows[i], "source_sha") == sha && member(rows[i], "os_image") == image,
+                    "Stale/wrong-head evidence");
+        }
+    }
+    const auto& [auth, restore, rollback, endurance, probe, gate] = rows;
+    require(member(endurance, "source_sha") == sha && member(endurance, "os") == image &&
+            member(endurance, "ci_regression_gate_passed") == true &&
+            member(endurance, "production_capacity_claim") == false, "Endurance regression or wrong provenance");
+    const auto number = [&](std::string_view key) {
+        const auto& value = member(auth, key);
+        return value.is_number() ? value.get<double>() : NAN;
+    };
+    require(integer(auth, "requests", 24) && integer(auth, "success", 24) && integer(auth, "failure", 0) &&
+            member(auth, "request_spacing_ms") == 1100 && member(auth, "batch_spacing_ms") == 2200 &&
+            member(auth, "evidence") == "real-account-admin-node-apache-authenticated-totp" &&
+            member(auth, "maintenance_mode") == true && member(auth, "hub_readonly_boundary_verified") == true &&
+            member(auth, "capacity_claim") == false && member(auth, "synthetic_credentials_only") == true &&
+            number("p99_ms") >= 0 && number("p99_ms") <= number("max_ci_p99_ms") &&
+            number("successful_requests_per_second") > 0 && number("cpu_mean_percent_one_core") >= 0 &&
+            number("cpu_mean_percent_one_core") <= 400, "Invalid authenticated workload evidence");
+    for (const auto* key : {"account_admin", "gateway", "apache"}) {
+        const auto& rss = member(member(auth, "rss_after_kib"), key);
+        require(rss.is_number_integer() && rss > 0 && rss <= 524288, "Missing or implausible process RSS");
+    }
+    for (const auto* key : {"fresh_password_totp_login_accepted", "old_browser_cookie_refused",
+                            "revoked_passkey_login_options_refused", "real_browser_webauthn_exercised",
+                            "restored_browser_password_passkey_accepted", "restored_browser_summary_accepted",
+                            "restored_browser_assertion_replay_refused", "restored_browser_revoke_invalidated_session",
+                            "revoked_passkey_persisted_after_restart"}) {
+        require(member(restore, key) == true, "Failed post-restore private authentication");
+    }
+    require(member(restore, "production_recovery_claim") == false &&
+            member(rollback, "historical_binary_distinct") == true &&
+            member(rollback, "previous_binary_database_status_accepted") == true &&
+            member(rollback, "fresh_mariadb_v11_and_five_private_files_restored") == true &&
+            member(rollback, "production_rollback_claim") == false &&
+            member(rollback, "previous_version").is_string() && member(rollback, "current_version").is_string() &&
+            member(rollback, "previous_version") != member(rollback, "current_version"),
+            "Rollback is not distinct/fresh/matched");
+    const auto& profiles = member(probe, "profiles");
+    require(member(probe, "evidence") == "isolated-ubuntu-vm-only" && profiles.is_object() && profiles.size() == 2,
+            "Missing ADC/ADCS real process sample");
+    for (const auto* profile : {"adc", "adcs"}) {
+        const auto& sample = member(profiles, profile);
+        require(member(sample, "profile") == profile && integer(sample, "requests", 12) &&
+                integer(sample, "success", 12) && integer(sample, "failure", 0) &&
+                member(sample, "capacity_claim") == false, "Invalid equivalent ADC/ADCS smoke workload");
+    }
+    require(member(gate, "ci_regression_gate_passed") == true, "Authenticated baseline gate failed");
+    const auto cases = junit_cases(junit);
+    for (const auto* name : fault_cases) {
+        require(cases.contains(name) && cases.at(name).passed, "Missing/failed required fault test");
+    }
+    return {{"schema", 1}, {"source_sha", sha}, {"os_image", image},
+            {"evidence", "bounded-disposable-chaos-with-independent-aggregate-gates"},
+            {"required_fault_cases", fault_cases}, {"evidence_files", evidence_files},
+            {"authenticated_requests", 24}, {"adc_adcs_smoke_each", 12},
+            {"ci_regression_gate_passed", true}, {"production_claim", false},
+            {"limitations", {"Separate synthetic fault windows; no atomic cross-process chaos transaction",
+                "No production capacity/RPO/RTO; browser ceremony is disposable only",
+                "No DC++/AirDC++ interoperability guarantee"}}};
+}
+
+const std::map<std::string, std::string> client_pins{
+    {"ubuntu-22.04", "1.22.1-3"}, {"ubuntu-24.04", "1.23.1-1build2"}, {"ubuntu-26.04", "1.23.1-1.1"}};
+
+const std::map<std::string, std::string> client_capabilities{
+    {"adc_guest_login", "adc.ncdc"},
+    {"adcs_guest_login", "adcs.ncdc"},
+    {"adc_adcs_registered_password", "accounts.adc_authentication.process"},
+    {"adc_tth_search", "adc.tth.ncdc"},
+    {"adcs_tth_search", "adcs.tth.ncdc"},
+    {"adc_active_passive", "adc.activepassive.ncdc"},
+    {"adcs_active_passive", "adcs.activepassive.ncdc"},
+    {"adc_capability_negotiation", "adc.capabilities.ncdc"},
+    {"adcs_capability_negotiation", "adcs.capabilities.ncdc"},
+    {"adc_ctm", "adc.ctm.ncdc"},
+    {"adcs_ctm", "adcs.ctm.ncdc"},
+    {"adc_rcm", "adc.rcm.ncdc"},
+    {"adcs_rcm", "adcs.rcm.ncdc"},
+    {"adc_ctm_tls_peer", "adc.ctm.adcs.ncdc"},
+    {"adcs_ctm_tls_peer", "adcs.ctm.adcs.ncdc"},
+    {"adc_rcm_tls_peer", "adc.rcm.adcs.ncdc"},
+    {"adcs_rcm_tls_peer", "adcs.rcm.adcs.ncdc"},
+    {"adc_search_permission_refusal", "adc.searchsecurity.ncdc"},
+    {"adcs_search_permission_refusal", "adcs.searchsecurity.ncdc"},
+    {"adc_transfer_token_scope", "adc.tokens.ncdc"},
+    {"adcs_transfer_token_scope", "adcs.tokens.ncdc"},
+    {"adc_transfer_limit_refusal", "adc.transferlimits.ncdc"},
+    {"adcs_transfer_limit_refusal", "adcs.transferlimits.ncdc"},
+    {"adc_transfer_error_recovery", "adc.transfererrors.ncdc"},
+    {"adcs_transfer_error_recovery", "adcs.transfererrors.ncdc"},
+};
+
+ClientStates client_tests(const fs::path& junit) {
+    const auto cases = junit_cases(junit);
+    ClientStates states;
+    for (const auto& [_, name] : client_capabilities) {
+        if (const auto it = cases.find(name); it != cases.end()) {
+            const auto& item = it->second;
+            const auto seconds = decimal(item.time);
+            states[name] = item.passed && (item.status == "run" || item.status == "passed") &&
+                std::isfinite(seconds) && seconds >= 0 ? "passed" : "failed";
+        }
+    }
+    return states;
+}
+
+void require_client_runner(std::string_view image, const Json& env, std::string_view version) {
+    require(member(env, "GITHUB_ACTIONS") == "true" && member(env, "RUNNER_ENVIRONMENT") == "github-hosted" &&
+            member(env, "RUNNER_OS") == "Linux" && ubuntu_image(image) && image.substr(7) == version,
+            "External client evidence requires matching GitHub-hosted Ubuntu");
+}
+
+Json client_evidence(const Json& client, const ClientStates& states, std::string_view image,
+                     std::string_view sha, std::string_view checkout) {
+    require(hex_string(sha, 40) && hex_string(checkout, 40) && sha == checkout,
+            "Wrong-head or invalid source SHA");
+    const auto pin = client_pins.find(std::string(image));
+    require(pin != client_pins.end() && member(client, "package") == "ncdc" &&
+            member(client, "version") == pin->second, "Unverified client package/version identity");
+    for (const auto* key : {"package_sha256", "executable_sha256"}) {
+        const auto& digest = member(client, key);
+        require(digest.is_string() && hex_string(digest.get_ref<const std::string&>(), 64),
+                "No verified client package/executable digest");
+    }
+    const Json untested{{"state", "untested"}, {"reason", "no executable client fixture"}};
+    Json matrix{{"DC++", untested}, {"AirDC++", untested}, {"ncdc", Json::object()}};
+    for (const auto& [capability, test] : client_capabilities) {
+        const auto state = states.find(test);
+        require(state != states.end() && state->second == "passed", "Required real ncdc process evidence is incomplete");
+        matrix["ncdc"][capability] = {{"state", state->second}, {"test", test}};
+    }
+    return {{"schema", 1}, {"source_sha", sha}, {"os_image", image}, {"git_checkout_head_verified", true},
+            {"client", client}, {"capabilities", matrix}, {"result", "passed"},
+            {"scope", "synthetic hosted Ubuntu; not third-party interoperability certification"}};
+}
+} // namespace beta_test

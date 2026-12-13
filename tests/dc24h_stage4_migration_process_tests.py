@@ -20,7 +20,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import beta07_ci_deb as deb
-import beta06_previous_version_rollback as previous
+import dc24h_stage4_migration_gate as previous
 
 
 def command(args, *, expected=True, timeout=30):
@@ -51,9 +51,9 @@ def require_host_and_source(current, historical, checkout):
         raise AssertionError("Current source differs from the tested head")
     if command(["git", "-C", str(checkout), "rev-parse", "HEAD"]).stdout.decode().strip() != previous.PREVIOUS_SHA:
         raise AssertionError("Unexpected historical source")
-    if previous.execute(historical, "--version") != previous.PREVIOUS_VERSION:
+    if command([str(historical), "--version"]).stdout.decode().strip() != previous.PREVIOUS_VERSION:
         raise AssertionError("Historical executable identity mismatch")
-    if previous.execute(current, "--version") != "dc24h.eu-twilight beta-0.9.20":
+    if command([str(current), "--version"]).stdout.decode().strip() != "dc24h.eu-twilight beta-0.9.20":
         raise AssertionError("Current executable identity mismatch")
     if command(["dpkg", "--print-architecture"]).stdout.strip() != b"amd64":
         raise AssertionError("Only pinned amd64 fixtures allowed")

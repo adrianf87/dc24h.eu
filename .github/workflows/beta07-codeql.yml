@@ -51,7 +51,7 @@ jobs:
         run: |
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake python3 libutf8proc-dev libgcrypt20-dev \
-            libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev
+            libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev
 
       - name: Build traced C++20 translation units
         run: |
@@ -59,8 +59,8 @@ jobs:
           # CMake emits compiler_depend.ts files which are *not* TypeScript.
           # Keep all generated files outside the checkout so the JavaScript/
           # TypeScript analyzer measures source, not CMake internals.
-          cmake -S . -B "$RUNNER_TEMP/beta07-codeql-build" -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=OFF
-          cmake --build "$RUNNER_TEMP/beta07-codeql-build" --parallel "$(nproc)"
+          cmake -S . -B "$RUNNER_TEMP/beta07-codeql-build" -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
+          cmake --build "$RUNNER_TEMP/beta07-codeql-build" --target dc24h dc24h-account-admin dc24h-owner dc24h-service-controller beta_evidence --parallel "$(nproc)"
 
       - name: Analyze C++ and TypeScript at the exact source head
         uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4
@@ -72,5 +72,5 @@ jobs:
 
       - name: Qualify local CodeQL SARIF without competing with default setup
         run: |
-          python3 scripts/beta07_codeql_sarif_gate.py \
+          "$RUNNER_TEMP/beta07-codeql-build/beta_evidence" sarif \
             --input "${{ runner.temp }}/beta07-codeql-sarif"

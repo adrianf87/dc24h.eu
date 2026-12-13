@@ -1,0 +1,69 @@
+#pragma once
+
+#include "beta_test_support.hpp"
+
+namespace beta_test {
+inline constexpr auto previous_sha = "5cd7b571fd974cbb7d59d8e4478185ff819e248a";
+inline constexpr auto previous_version = "dc24h.eu beta-0.5.16";
+inline constexpr auto previous_status_blob = "7bd1abc9c38d8f9f62f990fa0aec12c6f992bfab";
+
+class Session {
+public:
+    Session(std::vector<std::string> args, const std::vector<std::string>& env = {},
+            const fs::path& cwd = {}, bool interactive = false);
+    ~Session();
+    Session(const Session&) = delete;
+    Session& operator=(const Session&) = delete;
+
+    void send(std::string_view input);
+    std::string receive(std::chrono::seconds timeout);
+    Child& child() { return *child_; }
+
+private:
+    Fd input_;
+    Fd output_;
+    std::unique_ptr<Child> child_;
+    pid_t group_ = -1;
+};
+
+MariaDbTools recovery_database_tools();
+fs::path database_config(const MariaDb& database);
+void migrate(const fs::path& binary, const fs::path& config);
+void verify_database_status(const fs::path& binary, const fs::path& config, int version);
+std::string program_version(const fs::path& binary);
+std::string current_version();
+void verify_checkout(const fs::path& historical);
+void report_if_requested(std::string_view name, const Json& value);
+std::string hex_bytes(std::string_view input);
+
+class RecoveryPair {
+public:
+    RecoveryPair(const fs::path& root, const MariaDb& database, const fs::path& gateway,
+                 const fs::path& migrations, std::string sha, int version);
+    void restore(const MariaDb& database, const fs::path& destination) const;
+    void verify(const fs::path& directory) const;
+    void authenticate(const fs::path& trust);
+    void accept(const fs::path& trust, bool consume) const;
+
+private:
+    void verify_pair() const;
+
+    fs::path dump_;
+    fs::path snapshot_;
+    fs::path manifest_;
+    fs::path authentication_;
+    Json captured_;
+    std::string source_sha_;
+    int version_;
+    std::string key_id_;
+};
+
+void make_gateway_fixture(const fs::path& directory);
+void seed_rollback_account(const MariaDb& database, std::string_view name);
+void verify_rollback(const MariaDb& database, const fs::path& restored, const RecoveryPair& pair,
+                     const fs::path& binary, const fs::path& config);
+void run_authenticated_process(const fs::path& root, const fs::path& binary, const fs::path& seeder,
+                               const fs::path& admin, const fs::path& previous = {}, bool publish_reports = true);
+std::chrono::milliseconds restored_login_budget(const Json& catalog, std::string_view token,
+                                                std::string_view actor, std::int64_t now);
+} // namespace beta_test

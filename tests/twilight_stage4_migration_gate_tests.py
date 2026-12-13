@@ -10,7 +10,6 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import beta07_ci_deb as deb
-import beta06_previous_version_rollback as previous
 import dc24h_stage4_migration_gate as gate
 
 
@@ -19,7 +18,7 @@ IMAGE = "ubuntu-24.04"
 
 
 def valid_record():
-    record = {"schema": 1, "source_sha": SHA, "previous_sha": previous.PREVIOUS_SHA,
+    record = {"schema": 1, "source_sha": SHA, "previous_sha": gate.PREVIOUS_SHA,
               "os_image": IMAGE, "legacy_package": deb.LEGACY_PACKAGE,
               "twilight_package": deb.PACKAGE, "legacy_hub_sha256": "c" * 64,
               "twilight_hub_sha256": "d" * 64,

@@ -21,6 +21,7 @@ using HttpHeaders = std::map<std::string, std::string>;
 struct HttpResponse {
     long status = 0;
     HttpHeaders headers;
+    std::vector<std::string> cookies;
     std::string body;
 
     std::string_view header(std::string_view name) const;

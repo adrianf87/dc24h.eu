@@ -62,7 +62,9 @@ on:
       - 'src/api/accounts.cpp'
       - 'src/main.cpp'
       - 'tests/account_webadmin_tests.cpp'
-      - 'tests/beta06_authenticated_api_process_tests.py'
+      - 'tests/beta06_authenticated_api_process_tests.cpp'
+      - 'tests/beta_recovery_support.*'
+      - 'tests/beta06_authenticated_api_main.cpp'
       - 'tests/stage4_vps_preflight_tests.py'
       - 'scripts/stage4_vps_preflight.py'
       - 'CMakeLists.txt'
@@ -227,7 +229,7 @@ jobs:
         run: |
           bash .github/scripts/install-ci-deps.sh \
             cmake g++ libssl-dev libcurl4-openssl-dev libmaxminddb-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev \
-            nlohmann-json3-dev mariadb-server apache2 msmtp
+            nlohmann-json3-dev libexpat1-dev mariadb-server apache2 msmtp
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'

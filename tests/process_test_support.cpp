@@ -312,10 +312,24 @@ MariaDb::MariaDb(MariaDbTools tools)
     const auto run_as = std::string("--user=") + user->pw_name;
     const auto datadir = "--datadir=" + (folder / "data").string();
     const auto tmpdir = "--tmpdir=" + sql_tmp.string();
-    const auto socket_arg = "--socket=" + socket.string();
-
     run_command({tools_.install, "--no-defaults", datadir, tmpdir, "--auth-root-authentication-method=normal",
                  "--skip-test-db", run_as}, log_, "MariaDB fixture initialization");
+    start();
+    (void)sql("CREATE DATABASE dc24h CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+              "CREATE USER 'dc24h'@'localhost' IDENTIFIED BY 'disposable-db-fixture';"
+              "GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP ON dc24h.* TO 'dc24h'@'localhost';");
+    write_private_file(password_file, "disposable-db-fixture\n");
+}
+
+void MariaDb::start() {
+    require(!database_, "MariaDB fixture is already running");
+    const auto& folder = directory.path;
+    const auto* user = ::getpwuid(::geteuid());
+    require(user != nullptr, "Cannot identify MariaDB fixture user");
+    const auto run_as = std::string("--user=") + user->pw_name;
+    const auto datadir = "--datadir=" + (folder / "data").string();
+    const auto tmpdir = "--tmpdir=" + (folder / "sql-tmp").string();
+    const auto socket_arg = "--socket=" + socket.string();
     database_ = std::make_unique<Child>(
         std::vector<std::string>{tools_.daemon, "--no-defaults", run_as, datadir, socket_arg, tmpdir,
                                  "--pid-file=" + (folder / "db.pid").string(),
@@ -337,10 +351,6 @@ MariaDb::MariaDb(MariaDbTools tools)
         require(std::chrono::steady_clock::now() < deadline, "Disposable MariaDB startup timed out");
         std::this_thread::sleep_for(50ms);
     }
-    (void)sql("CREATE DATABASE dc24h CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
-              "CREATE USER 'dc24h'@'localhost' IDENTIFIED BY 'disposable-db-fixture';"
-              "GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP ON dc24h.* TO 'dc24h'@'localhost';");
-    write_private_file(password_file, "disposable-db-fixture\n");
 }
 
 MariaDb::~MariaDb() = default;
@@ -363,7 +373,10 @@ std::string MariaDb::config() const {
 }
 
 void MariaDb::stop() {
-    database_->stop("Disposable MariaDB");
+    if (database_) {
+        database_->stop("Disposable MariaDB");
+        database_.reset();
+    }
 }
 
 } // namespace process_test

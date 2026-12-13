@@ -107,6 +107,7 @@ public:
     explicit MariaDb(MariaDbTools tools);
     ~MariaDb();
     std::string sql(const std::string& statement) const;
+    void start();
     void stop();
     std::string config() const;
 

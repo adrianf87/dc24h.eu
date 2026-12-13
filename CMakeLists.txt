@@ -38,8 +38,8 @@ else()
 endif()
 
 # The VERSION tuple above is the package number; operators see the RC build identity.
-set(DC24H_VERSION "0.9.20-rc.2+build.68")
-set(DC24H_RELEASE_NAME "RC.2 Build 68")
+set(DC24H_VERSION "0.9.20-rc.2+build.69")
+set(DC24H_RELEASE_NAME "RC.2 Build 69")
 configure_file(cmake/version.hpp.in generated/dc24h/version.hpp @ONLY)
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
@@ -418,12 +418,6 @@ if(BUILD_TESTING)
     add_test(NAME ci.junit.summary COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/ci_junit_summary_tests.py")
     set_tests_properties(ci.junit.summary PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.06.ci.provenance COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta06_ci_provenance_tests.py")
-    set_tests_properties(beta.06.ci.provenance PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.06.token.rotation COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta06_gateway_token_rotation_tests.py")
-    set_tests_properties(beta.06.token.rotation PROPERTIES TIMEOUT 15)
     add_test(NAME ci.timing.summary COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/ci_timing_summary_tests.py")
     set_tests_properties(ci.timing.summary PROPERTIES TIMEOUT 15)
@@ -442,9 +436,6 @@ if(BUILD_TESTING)
     add_test(NAME beta.07.recovery.offline.capture COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta07_offline_capture_tests.py")
     set_tests_properties(beta.07.recovery.offline.capture PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.07.ci.deb.prototype COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta07_ci_deb_tests.py")
-    set_tests_properties(beta.07.ci.deb.prototype PROPERTIES TIMEOUT 15)
     add_test(NAME beta.07.supply.chain COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta07_supply_chain_tests.py")
     set_tests_properties(beta.07.supply.chain PROPERTIES TIMEOUT 15)
@@ -562,6 +553,47 @@ if(BUILD_TESTING)
     target_include_directories(beta06_auth_gate_tests PRIVATE scripts)
     add_test(NAME beta.06.auth.gate COMMAND beta06_auth_gate_tests)
     set_tests_properties(beta.06.auth.gate PROPERTIES TIMEOUT 15)
+    find_package(EXPAT REQUIRED)
+    function(dc24h_beta_fixture target)
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+        target_include_directories(${target} PRIVATE tests scripts "${CMAKE_CURRENT_BINARY_DIR}/generated")
+        set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
+    endfunction()
+
+    add_library(beta_test_support STATIC tests/beta_test_support.cpp
+        scripts/beta_private_files.cpp scripts/beta07_ci_deb.cpp)
+    target_include_directories(beta_test_support PUBLIC tests)
+    target_link_libraries(beta_test_support PUBLIC process_test_support nlohmann_json::nlohmann_json)
+    dc24h_beta_fixture(beta_test_support)
+    add_executable(beta06_gateway_token_rotation scripts/beta06_gateway_token_rotation.cpp)
+    target_link_libraries(beta06_gateway_token_rotation PRIVATE beta_test_support)
+    dc24h_beta_fixture(beta06_gateway_token_rotation)
+
+    add_library(beta_evidence_support STATIC scripts/beta_evidence.cpp)
+    target_link_libraries(beta_evidence_support PUBLIC beta_test_support PRIVATE EXPAT::EXPAT)
+    dc24h_beta_fixture(beta_evidence_support)
+    add_executable(beta_evidence scripts/beta_evidence_cli.cpp)
+    target_link_libraries(beta_evidence PRIVATE beta_evidence_support)
+    dc24h_beta_fixture(beta_evidence)
+
+    function(add_beta_fixture_test name target library)
+        add_executable(${target} tests/${target}.cpp)
+        target_link_libraries(${target} PRIVATE ${library})
+        dc24h_beta_fixture(${target})
+        add_test(NAME ${name} COMMAND ${target} ${ARGN})
+        set_tests_properties(${name} PROPERTIES TIMEOUT 25)
+    endfunction()
+
+    add_beta_fixture_test(beta.06.ci.provenance beta06_ci_provenance_tests beta_evidence_support)
+    add_beta_fixture_test(beta.06.token.rotation beta06_gateway_token_rotation_tests beta_test_support)
+    add_beta_fixture_test(beta.06.integrated.chaos beta06_integrated_chaos_gate_tests beta_evidence_support)
+    add_beta_fixture_test(beta.07.bounded.fault beta07_bounded_fault_gate_tests beta_evidence_support)
+    add_beta_fixture_test(beta.07.ci.deb.prototype beta07_ci_deb_tests beta_test_support)
+    set_tests_properties(beta.07.ci.deb.prototype PROPERTIES SKIP_RETURN_CODE 77)
+    add_beta_fixture_test(beta.07.client.evidence beta07_client_evidence_tests beta_evidence_support)
+    add_beta_fixture_test(beta.07.codeql.sarif beta07_codeql_sarif_gate_tests beta_evidence_support
+        "${CMAKE_CURRENT_SOURCE_DIR}")
+
 
     add_library(adc_process_test_peer STATIC tests/adc_process_test_peer.cpp)
     target_include_directories(adc_process_test_peer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -1597,6 +1629,30 @@ if(BUILD_TESTING)
             message(FATAL_ERROR "apache2.https requires: ${apache_https_missing_text}")
         endif()
         message(STATUS "apache2.https unavailable. Missing: ${apache_https_missing_text}")
+    endif()
+    add_library(beta_recovery_support STATIC tests/beta_recovery_support.cpp)
+    target_link_libraries(beta_recovery_support PUBLIC beta_test_support)
+    dc24h_beta_fixture(beta_recovery_support)
+
+    add_executable(beta06_previous_version_rollback tests/beta06_previous_version_rollback.cpp)
+    target_link_libraries(beta06_previous_version_rollback PRIVATE beta_recovery_support)
+    dc24h_beta_fixture(beta06_previous_version_rollback)
+
+    add_beta_fixture_test(beta.08.restored.login.budget beta08_restored_login_budget_tests beta_recovery_support)
+    if(TARGET apache_https_fixture AND EXISTS "${APACHE2_MODULE_DIR}/mod_proxy.so" AND
+       EXISTS "${APACHE2_MODULE_DIR}/mod_proxy_http.so" AND EXISTS "${APACHE2_MODULE_DIR}/mod_rewrite.so")
+        add_library(beta_authenticated_fixture STATIC tests/beta06_authenticated_api_process_tests.cpp)
+        target_link_libraries(beta_authenticated_fixture PUBLIC beta_recovery_support
+            PRIVATE apache_https_fixture api_test_support CURL::libcurl Threads::Threads)
+        dc24h_beta_fixture(beta_authenticated_fixture)
+
+        add_executable(beta06_authenticated_api_process_tests tests/beta06_authenticated_api_main.cpp)
+        target_link_libraries(beta06_authenticated_api_process_tests PRIVATE beta_authenticated_fixture)
+        dc24h_beta_fixture(beta06_authenticated_api_process_tests)
+
+        add_executable(beta07_dpkg_process_tests tests/beta07_dpkg_process_tests.cpp)
+        target_link_libraries(beta07_dpkg_process_tests PRIVATE beta_authenticated_fixture api_test_support)
+        dc24h_beta_fixture(beta07_dpkg_process_tests)
     endif()
     find_program(SYSTEMD_ANALYZE_EXECUTABLE systemd-analyze)
     find_program(SYSTEMD_RUN_EXECUTABLE systemd-run)

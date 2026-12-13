@@ -8,15 +8,10 @@ import argparse
 import json
 from pathlib import Path
 import re
-import sys
 
 import beta07_ci_deb as deb
-# The pinned beta-0.5.16 identity lives in tests/, whereas this gate is also
-# executed as a standalone scripts/ CLI in the hosted VM workflow. Resolve the
-# repository-local test module explicitly; unit-test discovery adds it for us,
-# but `python3 scripts/dc24h_stage4_migration_gate.py` does not.
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
-import beta06_previous_version_rollback as previous
+PREVIOUS_SHA = "5cd7b571fd974cbb7d59d8e4478185ff819e248a"
+PREVIOUS_VERSION = "dc24h.eu beta-0.5.16"
 
 
 PROOFS = (
@@ -43,7 +38,7 @@ def evaluate(report_path, sha, os_image):
     if type(report) is not dict or any((
         report.get("schema") != 1,
         report.get("source_sha") != sha,
-        report.get("previous_sha") != previous.PREVIOUS_SHA,
+        report.get("previous_sha") != PREVIOUS_SHA,
         report.get("os_image") != os_image,
         report.get("legacy_package") != deb.LEGACY_PACKAGE,
         report.get("twilight_package") != deb.PACKAGE,
@@ -57,7 +52,7 @@ def evaluate(report_path, sha, os_image):
             raise ValueError("Stage IV binary hash missing")
     if report["legacy_hub_sha256"] == report["twilight_hub_sha256"]:
         raise ValueError("Stage IV old/new binary identities must differ")
-    return {"schema": 1, "source_sha": sha, "previous_sha": previous.PREVIOUS_SHA,
+    return {"schema": 1, "source_sha": sha, "previous_sha": PREVIOUS_SHA,
             "os_image": os_image, "two_distinct_package_names_transition_verified": True,
             "negative_and_failed_transition_refused_without_silent_replacement": True,
             "actual_old_new_old_package_and_unit_rehearsal_verified": True,
