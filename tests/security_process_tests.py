@@ -9,7 +9,7 @@ import time
 import unittest
 
 from network_process_tests import BINARY, Hub, drain_until_eof
-from adc_process_tests import counters
+from adc_process_test_peer import counters
 from tls_support import credentials, connect_tls, finish_tls, tls_endpoint
 
 

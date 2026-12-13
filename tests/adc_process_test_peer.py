@@ -1,9 +1,19 @@
 """Shared ADC client fixture for the remaining process tests."""
 import base64
 import ctypes
+import re
 
 HUB_WELCOME = b'IMSG Welcome\\s<user-login>\\sto\\s<hub-name>'
-HUB_SOFTWARE = b'IMSG Software:\\sdc24h.eu\\s0.9.20-rc.2+build.64'
+HUB_SOFTWARE = b'IMSG Software:\\sdc24h.eu\\s0.9.20-rc.2+build.65'
+ADC_COUNTERS = re.compile(
+    rb"ADC stopped; frames=(\d+) unknown_commands=(\d+) invalid_frames=(\d+) keepalives=(\d+)"
+)
+
+
+def counters(case, hub):
+    match = ADC_COUNTERS.search(hub.log)
+    case.assertIsNotNone(match, hub.log.decode(errors="replace"))
+    return tuple(map(int, match.groups()))
 
 
 def hub_welcome(nick, hub_name):
