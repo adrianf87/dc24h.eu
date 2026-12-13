@@ -34,10 +34,11 @@ struct AdcHubOptions {
     unsigned tls_port = 0;
     bool api = false;
     bool log_connections = false;
-    bool log_chat = false;
+    std::optional<bool> log_chat{};
     bool strict_tls_eof = false;
     std::string network_settings{};
     std::string extra_sections{};
+    std::optional<std::string> motd{};
     std::string_view subject_alt_names = loopback_subject_alt_names;
     std::optional<ReloadTls> reload_tls{};
 };

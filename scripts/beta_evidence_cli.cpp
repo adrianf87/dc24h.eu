@@ -5,7 +5,8 @@
 using namespace beta_test;
 
 int main(int argc, char** argv) {
-    return test_main([&] {
+    bool passed = true;
+    const auto exit_status = test_main([&] {
         require(argc >= 2 && argc % 2 == 0, "Usage: beta_evidence GATE --option value ...");
         const std::string_view gate(argv[1]);
         std::map<std::string, std::string> options;
@@ -25,6 +26,36 @@ int main(int argc, char** argv) {
             return;
         }
         const fs::path output = options.at("--output");
+        if (gate == "ci-junit-summary" || gate == "ci-timing-summary") {
+            const auto save_summary = [&](const Json& report) {
+                if (output.has_parent_path()) {
+                    std::error_code error;
+                    fs::create_directories(output.parent_path(), error);
+                    require(!error, "Cannot create CI summary directory");
+                }
+                save(output, report);
+            };
+            const auto& sha = options.at("--sha");
+            if (gate == "ci-junit-summary") {
+                require(options.size() == 4, "Unexpected CI JUnit summary options");
+                const auto report = ci_junit_summary(options.at("--junit"), options.at("--suite"), sha);
+                save_summary(report);
+                passed = report.at("state") == "passed";
+                std::cout << report.at("suite").get<std::string>() << ": " << report.at("state").get<std::string>()
+                          << " (" << report.at("tests") << " tests, " << report.at("failures") << " failures, "
+                          << report.at("skipped") << " skipped)\n";
+            } else {
+                require(options.size() == 5, "Unexpected CI timing summary options");
+                const auto report = ci_timing_summary(options.at("--ctest"), options.at("--browser"), options.at("--os"), sha);
+                save_summary(report);
+                const auto& ctest = report.at("ctest").at("state").get_ref<const std::string&>();
+                const auto& browser = report.at("browser").at("state").get_ref<const std::string&>();
+                passed = ctest == "passed" && browser == "passed";
+                std::cout << "Ubuntu CI timing summary saved: CTest " << ctest << ", browser " << browser
+                          << "; no capacity claim\n";
+            }
+            return;
+        }
         const auto git_head = [](const fs::path& root) {
             return trim(checked({"git", "-C", root.string(), "rev-parse", "HEAD"}, 10s));
         };
@@ -170,4 +201,5 @@ int main(int argc, char** argv) {
             require(false, "Unknown evidence gate");
         }
     });
+    return exit_status == 0 && passed ? 0 : 1;
 }

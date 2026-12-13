@@ -51,9 +51,8 @@ The verifier:
 
 Negative tests: `tests/beta08_github_evidence_tests.cpp`,
 `tests/beta09_artifact_evidence_tests.cpp` and
-`tests/beta09_release_candidate_gate_tests.cpp`. Exactly **8**
-`github.repository` conditions across **5** workflow files are protected by
-`tests/beta_baseline_tests.py`.
+`tests/beta09_release_candidate_gate_tests.cpp`. The `beta.baseline` CTest suite checks **9**
+`github.repository` conditions across **6** workflow files.
 
 ## `main` protection and acceptance
 

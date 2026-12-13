@@ -2,6 +2,10 @@
 
 ## dc24h.eu RC.2 Build 70
 
+- Run the chat, client capability, beta baseline and release guard checks in C++20.
+- Generate redacted JUnit and test timing summaries with the native `beta_evidence` command.
+- Verify the direct Build 69 upgrade path and the two migration levels in the release gate.
+- Fix a LeakSanitizer failure when the beta 0.9 authenticity fixture rejects missing stores on Ubuntu 22.04.
 - Run the beta 0.9 Ubuntu provenance, release candidate, transport and fault envelope, Stage I and III evidence, recovery authentication and systemd sandbox suites through CTest in C++20.
 - Share the native historical systemd rehearsal with the installed-package rollback fixture.
 - Add the Build 70 upgrade manifest with hub migration 13 and WebAdmin migration 11.

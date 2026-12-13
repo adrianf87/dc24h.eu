@@ -71,8 +71,10 @@ Json inspect(const Json& candidate, const Stores& files, std::string_view key, c
     require(CRYPTO_memcmp(actual.data(), expected.data(), expected.size()) == 0, "Unauthenticated detached manifest");
     require(candidate.at("mac") == checkpoint.at("mac") && member(candidate, "generation") == checkpoint.at("generation"),
             "Rollback or unpinned manifest refused");
+    // Validate stores before constructing the JSON initializer list so GCC 11 can unwind safely.
+    auto expected_stores = stores(files);
     require(body == Json{{"schema", 2}, {"generation", checkpoint.at("generation")}, {"key_id", sha256(key).substr(0, 32)},
-        {"pair_sha256", pair_hash}, {"previous_mac", candidate.at("previous_mac")}, {"stores", stores(files)}},
+        {"pair_sha256", pair_hash}, {"previous_mac", candidate.at("previous_mac")}, {"stores", std::move(expected_stores)}},
         "Torn or changed five-store pair/generation");
     return {{"schema", 1}, {"design_only", true}, {"files_matched", 5}, {"runtime_authenticity_activated", false}};
 }

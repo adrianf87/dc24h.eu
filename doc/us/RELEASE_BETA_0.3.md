@@ -30,8 +30,7 @@ been deployed. Keep the PR as Draft until a separate explicit review decision.
    production npm advisory check, ASan and UBSan. A prior commit's green
    checks do not clear the new candidate. Review skipped or cancelled jobs.
 2. **Static release gate:** after configuring the CMake build, run
-   `ctest --test-dir build --output-on-failure -R '^(beta[.]release[.]gate|remote[.]gateway[.]config)$'`,
-   `python3 tests/beta_baseline_tests.py`,
+   `ctest --test-dir build --output-on-failure -R '^(beta[.]baseline|beta[.]release[.]gate|remote[.]gateway[.]config)$'`,
    `python3 tests/project_checks.py`, and the Node tests. Verify the final
    version is `beta-0.3.12` across hub/API/controller/WebAdmin/fixtures.
 3. **Scope audit:** inspect the exact five read-only `/remote/v1` routes,

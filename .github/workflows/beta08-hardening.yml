@@ -59,7 +59,7 @@ jobs:
             --output-junit "$RUNNER_TEMP/beta08-tsan.xml" --timeout 60 \
             -R '^(core\.(lifecycle|process|shutdown\.process)|logging\.unit|adc\.(parser|syntax|security|sch|rcm|ctm)|network\.unit|transfers\.(protocol|tokens))$'
           mkdir -p "$RUNNER_TEMP/beta08-evidence"
-          python3 scripts/ci_junit_summary.py \
+          "$RUNNER_TEMP/beta08-tsan/beta_evidence" ci-junit-summary \
             --junit "$RUNNER_TEMP/beta08-tsan.xml" \
             --suite beta08-tsan --sha "$SOURCE_SHA" \
             --output "$RUNNER_TEMP/beta08-evidence/tsan-summary.json"

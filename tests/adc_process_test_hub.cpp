@@ -116,6 +116,9 @@ AdcHub::AdcHub(const std::string& binary, const std::string& openssl, std::strin
         config += "[api]\nenabled=on\nsocket=" + api_.string() + "\ntoken_file=" + token.string() + '\n';
     }
     write_private_file(ini, config);
+    if (options.motd) {
+        write_private_file(directory_.path / "motd", *options.motd);
+    }
 
     const Fd input(::open("/dev/null", O_RDONLY | O_CLOEXEC));
     const Fd output(::open(output_.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
@@ -125,7 +128,7 @@ AdcHub::AdcHub(const std::string& binary, const std::string& openssl, std::strin
         arguments.insert(arguments.end(), {"--log-connections", "on"});
     }
     if (options.log_chat) {
-        arguments.insert(arguments.end(), {"--log-chat", "on"});
+        arguments.insert(arguments.end(), {"--log-chat", *options.log_chat ? "on" : "off"});
     }
     child_ = std::make_unique<Child>(std::move(arguments), input.get(), output.get(), log.get(), environment);
 

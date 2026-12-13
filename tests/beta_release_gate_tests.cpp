@@ -1,0 +1,63 @@
+#include "beta_source_checks.hpp"
+
+#include <algorithm>
+
+namespace {
+using namespace beta_test;
+
+void check_upgrade(SourceChecks& sources, const std::string& version) {
+    const auto manifest = Json::parse(sources.check("config/upgrades/" + version + ".json"));
+    const auto& from = manifest.at("from");
+    sources.expect(manifest.at("version") == version && manifest.at("files") == "stage4-install-inventory",
+                   "Build 70 upgrade manifest does not match the shipped installer contract");
+    sources.expect(from.is_array() && std::find(from.begin(), from.end(), "0.9.20-rc.2+build.69") != from.end(),
+                   "Build 70 is missing a direct upgrade from Build 69");
+    sources.expect(manifest.at("hub_migration") == 13 && sources.sql_file_count("database/migrations") == 13,
+                   "Build 70 native migration level differs from its manifest");
+    sources.expect(manifest.at("webadmin_migration") == 11 && sources.sql_file_count("database/stage4") == 11,
+                   "Build 70 WebAdmin migration level differs from its manifest");
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    using namespace beta_test;
+    return test_main([&] {
+        require(argc == 2, "Expected the project source directory");
+        SourceChecks sources(argv[1]);
+        const std::string version = "0.9.20-rc.2+build.70";
+        sources.check("CMakeLists.txt", {"set(DC24H_VERSION \"" + version + "\")",
+            "add_beta_fixture_test(beta.baseline ", "add_beta_fixture_test(beta.release.gate ",
+            "add_test(NAME remote.gateway.config ", "add_test(NAME remote.pilot.preflight "});
+        sources.check("webadmin/src/lib/status.ts", {"WEBADMIN_VERSION = \"" + version + '"'});
+        sources.check("webadmin/tests/fixtures.ts", {"version: \"" + version + '"'});
+        sources.check("README.md", {"Current code version: " + version,
+            "Release and production activation require Owner approval", "High Starter v0.9.20-rc.1 pre-release"});
+        sources.check(".github/workflows/build.yml",
+            {"ctest --test-dir", "npm test", "npm run test:e2e", "npm run test:integration",
+             "npm run test:static-preview", "DC24H_REQUIRE_APACHE_TESTS=ON",
+             "npm audit --omit=dev --audit-level=high", "sanitizer: [address, undefined]",
+             "needs: [application, sanitizers, webadmin-static-preview]", R"(test "$STATIC_PREVIEW_RESULT" = success)"});
+        sources.check("webadmin/server/remote-gateway.ts",
+            {R"(new Set(["challenge", "login", "session", "summary", "logout", "passkey/devices", ...passkeyPost]))",
+             "mfaVerified !== true"},
+            {R"("/api/v1/management/configuration/write")", R"("/api/v1/management/hub/start")"});
+        sources.check("webadmin/server/remote-main.ts",
+            {R"(app.listen(port, "127.0.0.1")", "Public remote gateway is disabled", "mfaVerify: mfa.verify",
+             "remoteAuditRecord(event, Date.now())"});
+        sources.check("config/apache2-webadmin-remote.conf.example",
+            {"Listen 127.0.0.1:8443", "ProxyRequests Off", "Require local"}, {"0.0.0.0:8443"});
+        sources.check("config/apache2-webadmin-https.conf.example", {}, {"/remote/v1/", "ProxyPass /remote"});
+        sources.check("webadmin/server/remote-mfa.ts", {"openPrivateLeaf", "0o600", "fsyncSync", "lastUsed", "timingSafeEqual"});
+        sources.check("webadmin/server/remote-private-path.ts",
+            {"flags | constants.O_NOFOLLOW", "constants.O_DIRECTORY | constants.O_NOFOLLOW"});
+        sources.check("webadmin/server/remote-audit.ts",
+            {R"("login_ok")", R"("login_refused")", R"("mfa_ok")", R"("mfa_refused")", R"("logout")",
+             R"("session_revoked")", R"("route_refused")", R"("api_unavailable")", R"(component: "remote-gateway")"},
+            {"actor_id:", "password:"});
+        sources.check("doc/us/RELEASE_BETA_0.3.md", {"beta-0.3.12", "CI", "MFA", "rollback", "manual"});
+        sources.check("doc/pl/RELEASE_BETA_0.3.md", {"beta-0.3.12", "CI", "MFA", "wycofanie", "ręczna"});
+        sources.check("scripts/remote_pilot_check.py", {"--ca-file"});
+        check_upgrade(sources, version);
+        sources.finish();
+    });
+}

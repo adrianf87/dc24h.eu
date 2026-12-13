@@ -3,7 +3,10 @@
 
 #include <expat.h>
 
+#include <algorithm>
+#include <charconv>
 #include <cmath>
+#include <numeric>
 #include <exception>
 #include <fstream>
 #include <regex>
@@ -36,17 +39,22 @@ double decimal(const Json& value) {
 }
 
 struct Case {
+    std::string name;
     std::string status = "run";
     std::string time;
-    bool passed = true;
+    bool failed = false;
+    bool skipped = false;
+
+    bool passed() const { return !failed && !skipped; }
 };
 
 struct Junit {
     XML_Parser parser;
-    std::map<std::string, Case> cases;
+    std::vector<Case> cases;
     const std::set<std::string>* required;
     std::size_t depth = 0;
-    std::map<std::size_t, Case*> active;
+    bool summary;
+    std::map<std::size_t, std::size_t> active;
     std::exception_ptr failure;
 };
 
@@ -55,31 +63,33 @@ void xml_start(void* data, const char* name, const char** attributes) noexcept {
     try {
         ++xml.depth;
         const std::string_view tag(name);
-        if (const auto parent = xml.active.find(xml.depth - 1); parent != xml.active.end() &&
-            (tag == "skipped" || tag == "error" || tag == "failure")) {
-            parent->second->passed = false;
+        if (xml.summary && xml.depth == 1) {
+            require(tag == "testsuite" || tag == "testsuites", "Unexpected JUnit root");
+        }
+        if (const auto parent = xml.active.find(xml.depth - 1); parent != xml.active.end()) {
+            auto& item = xml.cases[parent->second];
+            item.skipped |= tag == "skipped";
+            item.failed |= tag == "error" || tag == "failure";
         }
         if (tag != "testcase" || xml.depth == 1) {
             return;
         }
-        std::string identity;
         Case item;
         for (; *attributes; attributes += 2) {
             const std::string_view key(*attributes);
             if (key == "name") {
-                identity = attributes[1];
+                item.name = attributes[1];
             } else if (key == "status") {
                 item.status = attributes[1];
             } else if (key == "time") {
                 item.time = attributes[1];
             }
         }
-        if (xml.required && !xml.required->contains(identity)) {
+        if (xml.required && !xml.required->contains(item.name)) {
             return;
         }
-        auto [it, inserted] = xml.cases.emplace(std::move(identity), std::move(item));
-        require(inserted, "Duplicate CTest test case");
-        xml.active.emplace(xml.depth, &it->second);
+        xml.active.emplace(xml.depth, xml.cases.size());
+        xml.cases.push_back(std::move(item));
     } catch (...) {
         xml.failure = std::current_exception();
         XML_StopParser(xml.parser, XML_FALSE);
@@ -95,31 +105,114 @@ void xml_doctype(void* data, const char*, const char*, const char*, int) noexcep
     XML_StopParser(static_cast<Junit*>(data)->parser, XML_FALSE);
 }
 
-std::map<std::string, Case> junit_cases(const fs::path& path, const std::set<std::string>* required = nullptr) {
+std::vector<Case> read_junit_cases(const fs::path& path, const std::set<std::string>* required, bool summary) {
     require(fs::is_regular_file(path), "Missing CTest JUnit");
     std::ifstream input(path, std::ios::binary);
     require(input.good(), "Cannot read CTest JUnit");
     std::unique_ptr<std::remove_pointer_t<XML_Parser>, decltype(&XML_ParserFree)>
         parser(XML_ParserCreateNS(nullptr, '|'), XML_ParserFree);
     require(parser != nullptr, "Cannot initialize JUnit parser");
-    Junit xml{parser.get(), {}, required, 0, {}, {}};
+    Junit xml{parser.get(), {}, required, 0, summary, {}, {}};
     XML_SetUserData(parser.get(), &xml);
     XML_SetElementHandler(parser.get(), xml_start, xml_end);
     XML_SetStartDoctypeDeclHandler(parser.get(), xml_doctype);
     std::array<char, 8192> block{};
+    std::size_t bytes = 0;
     do {
         input.read(block.data(), block.size());
         require(!input.bad(), "Cannot read CTest JUnit");
+        bytes += static_cast<std::size_t>(input.gcount());
+        require(!summary || bytes <= 10 * 1024 * 1024, "JUnit evidence exceeds the safe size limit");
         const auto result = XML_Parse(parser.get(), block.data(), static_cast<int>(input.gcount()), input.eof());
         if (xml.failure) {
             std::rethrow_exception(xml.failure);
         }
         require(result == XML_STATUS_OK, "Invalid CTest JUnit");
     } while (!input.eof());
-    return xml.cases;
+    return std::move(xml.cases);
+}
+
+std::map<std::string, Case> junit_cases(const fs::path& path, const std::set<std::string>* required = nullptr) {
+    std::map<std::string, Case> indexed;
+    for (auto& item : read_junit_cases(path, required, false)) {
+        const auto name = item.name;
+        require(indexed.emplace(name, std::move(item)).second, "Duplicate CTest test case");
+    }
+    return indexed;
+}
+
+enum class DurationGroups { none, ctest, browser };
+
+double round_report_duration(double value) {
+    std::array<char, 32> buffer{};
+    const auto [end, error] = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value,
+                                           std::chars_format::fixed, 3);
+    require(error == std::errc{}, "Cannot format test duration");
+    double rounded = 0;
+    require(std::from_chars(buffer.data(), end, rounded).ec == std::errc{}, "Cannot round test duration");
+    return rounded;
+}
+
+Json suite_summary(const fs::path& path, DurationGroups mode) {
+    const bool present = fs::is_regular_file(path);
+    auto cases = present ? read_junit_cases(path, nullptr, true) : std::vector<Case>{};
+    require(!present || !cases.empty(), "JUnit report contains no tests");
+    std::size_t failed = 0, skipped = 0;
+    std::map<std::string, std::vector<double>> durations;
+    for (const auto& item : cases) {
+        failed += item.failed;
+        skipped += item.skipped;
+        if (mode == DurationGroups::none) {
+            continue;
+        }
+        const auto seconds = decimal(item.time);
+        require(std::isfinite(seconds) && seconds >= 0 && seconds <= 7200, "Invalid or missing test duration");
+        static const std::set<std::string_view> groups{"database", "apache2", "api", "adc", "adcs", "systemd", "remote", "beta"};
+        const auto prefix = std::string_view(item.name).substr(0, item.name.find('.'));
+        const auto group = mode == DurationGroups::browser ? "browser" : groups.contains(prefix) ? prefix : "other";
+        durations[std::string(group)].push_back(seconds);
+    }
+    const auto state = !present ? "not-run" : (failed || skipped) ? "failed" : "passed";
+    Json report{{"state", state}, {"tests", cases.size()}, {"failures", failed}, {"skipped", skipped}};
+    if (mode == DurationGroups::none) {
+        return report;
+    }
+    Json groups = Json::object();
+    for (auto& [group, values] : durations) {
+        const auto total = std::accumulate(values.begin(), values.end(), 0.0);
+        std::sort(values.begin(), values.end());
+        const auto percentile = [&](std::size_t percent) {
+            const auto rank = (values.size() * percent + 99) / 100;
+            return round_report_duration(values[rank - 1] * 1000);
+        };
+        groups[group] = {{"count", values.size()}, {"p50_test_ms", percentile(50)}, {"p95_test_ms", percentile(95)},
+            {"p99_test_ms", percentile(99)}, {"total_test_seconds", round_report_duration(total)}};
+    }
+    report["groups"] = std::move(groups);
+    return report;
 }
 
 } // namespace
+
+Json ci_junit_summary(const fs::path& junit, std::string_view suite, std::string_view sha) {
+    static const std::regex suite_name("[A-Za-z0-9_.-]{1,80}");
+    require(std::regex_match(suite.begin(), suite.end(), suite_name), "Invalid suite identifier");
+    require(hex_string(sha, 40), "Exact source commit SHA is required");
+    auto report = suite_summary(junit, DurationGroups::none);
+    report.update(Json{{"schema", 1}, {"suite", suite}, {"commit_sha", sha}});
+    return report;
+}
+
+Json ci_timing_summary(const fs::path& ctest, const fs::path& browser, std::string_view image, std::string_view sha) {
+    require(ubuntu_image(image), "Only hosted Ubuntu CI environments are supported");
+    require(hex_string(sha, 40), "Exact source commit SHA is required");
+    auto ctest_report = suite_summary(ctest, DurationGroups::ctest);
+    auto browser_report = suite_summary(browser, DurationGroups::browser);
+    return {{"schema", 1}, {"os", image}, {"commit_sha", sha},
+        {"evidence", "hosted-ubuntu-test-duration-only"}, {"ctest", std::move(ctest_report)},
+        {"browser", std::move(browser_report)}, {"capacity_claim", false},
+        {"target_hardware_accepted", false}};
+}
 
 Json ci_provenance(const Json& report, std::string_view sha, std::string_view suite,
                    std::string_view image, std::string_view runner, std::string_view release) {
@@ -212,7 +305,7 @@ Json bounded_faults(const fs::path& junit, std::string_view sha, std::string_vie
     for (const auto* name : bounded_cases) {
         require(cases.contains(name), "Missing required fault test");
         const auto& item = cases.at(name);
-        require(item.passed, "Required bounded fault test did not pass");
+        require(item.passed(), "Required bounded fault test did not pass");
         const auto duration = decimal(item.time);
         require(std::isfinite(duration) && duration >= 0 && duration <= 240, "Fault test exceeded terminal bound");
         durations[name] = std::round(duration * 1000) / 1000;
@@ -284,7 +377,7 @@ Json integrated_chaos(const fs::path& directory, const fs::path& junit, std::str
     require(member(gate, "ci_regression_gate_passed") == true, "Authenticated baseline gate failed");
     const auto cases = junit_cases(junit);
     for (const auto* name : fault_cases) {
-        require(cases.contains(name) && cases.at(name).passed, "Missing/failed required fault test");
+        require(cases.contains(name) && cases.at(name).passed(), "Missing/failed required fault test");
     }
     return {{"schema", 1}, {"source_sha", sha}, {"os_image", image},
             {"evidence", "bounded-disposable-chaos-with-independent-aggregate-gates"},
@@ -334,7 +427,7 @@ ClientStates junit_states(const fs::path& junit, const std::set<std::string>& re
         const auto seconds = decimal(item.time);
         const auto status_ok = browser || item.status == "run" || item.status == "passed";
         const auto duration_ok = std::isfinite(seconds) && (browser ? seconds > 0 : seconds >= 0);
-        states.emplace(name, item.passed && status_ok && duration_ok ? "passed" : "failed");
+        states.emplace(name, item.passed() && status_ok && duration_ok ? "passed" : "failed");
     }
     return states;
 }
@@ -346,7 +439,7 @@ ClientStates client_tests(const fs::path& junit) {
         if (const auto it = cases.find(name); it != cases.end()) {
             const auto& item = it->second;
             const auto seconds = decimal(item.time);
-            states[name] = item.passed && (item.status == "run" || item.status == "passed") &&
+            states[name] = item.passed() && (item.status == "run" || item.status == "passed") &&
                 std::isfinite(seconds) && seconds >= 0 ? "passed" : "failed";
         }
     }

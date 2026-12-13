@@ -415,12 +415,6 @@ if(DC24H_REQUIRE_APACHE_TESTS AND NOT BUILD_TESTING)
 endif()
 if(BUILD_TESTING)
     find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
-    add_test(NAME ci.junit.summary COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/ci_junit_summary_tests.py")
-    set_tests_properties(ci.junit.summary PROPERTIES TIMEOUT 15)
-    add_test(NAME ci.timing.summary COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/ci_timing_summary_tests.py")
-    set_tests_properties(ci.timing.summary PROPERTIES TIMEOUT 15)
     add_test(NAME beta.05.stage1.perf.gate COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage1_perf_gate_tests.py")
     set_tests_properties(beta.05.stage1.perf.gate PROPERTIES TIMEOUT 15)
@@ -470,17 +464,11 @@ if(BUILD_TESTING)
     add_test(NAME security.threat_model COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/threat_model_tests.py")
     set_tests_properties(security.threat_model PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.baseline COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta_baseline_tests.py")
     add_test(NAME remote.gateway.config COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/remote_gateway_config_tests.py")
     add_test(NAME remote.pilot.preflight COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/remote_pilot_tests.py")
     set_tests_properties(remote.pilot.preflight PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.release.gate COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta_release_gate_tests.py")
-    add_test(NAME beta.04.stage1 COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/beta_04_stage1_tests.py")
     add_test(NAME beta.04.stage4.perf.command COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_perf_probe_tests.py")
     add_test(NAME beta.04.stage4.recovery COMMAND "${Python3_EXECUTABLE}"
@@ -490,13 +478,10 @@ if(BUILD_TESTING)
     add_test(NAME beta.04.stage4.vm.probe COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_ubuntu_vm_probe_tests.py"
         "$<TARGET_FILE:dc24h>")
-    set_tests_properties(beta.04.stage1 PROPERTIES TIMEOUT 15)
     set_tests_properties(beta.04.stage4.perf.command PROPERTIES TIMEOUT 15)
     set_tests_properties(beta.04.stage4.recovery PROPERTIES TIMEOUT 15)
     set_tests_properties(beta.04.stage4.release PROPERTIES TIMEOUT 15)
     set_tests_properties(beta.04.stage4.vm.probe PROPERTIES TIMEOUT 150)
-    set_tests_properties(beta.release.gate PROPERTIES TIMEOUT 15)
-    set_tests_properties(beta.baseline PROPERTIES TIMEOUT 15)
     add_test(NAME service.controller.process COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/service_controller_process_tests.py"
         "$<TARGET_FILE:dc24h-service-controller>")
@@ -568,6 +553,16 @@ if(BUILD_TESTING)
         add_test(NAME ${name} COMMAND ${target} ${ARGN})
         set_tests_properties(${name} PROPERTIES TIMEOUT 25)
     endfunction()
+
+    add_beta_fixture_test(beta.baseline beta_baseline_tests beta_test_support "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_beta_fixture_test(beta.release.gate beta_release_gate_tests beta_test_support "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_beta_fixture_test(beta.04.stage1 beta_04_stage1_tests beta_test_support "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_beta_fixture_test(ci.junit.summary ci_junit_summary_tests beta_evidence_support "$<TARGET_FILE:beta_evidence>")
+    add_beta_fixture_test(ci.timing.summary ci_timing_summary_tests beta_evidence_support "$<TARGET_FILE:beta_evidence>")
+    add_dependencies(ci_junit_summary_tests beta_evidence)
+    add_dependencies(ci_timing_summary_tests beta_evidence)
+    set_tests_properties(beta.baseline beta.release.gate beta.04.stage1 ci.junit.summary ci.timing.summary
+        PROPERTIES TIMEOUT 15)
 
     add_beta_fixture_test(beta.06.ci.provenance beta06_ci_provenance_tests beta_evidence_support)
     add_beta_fixture_test(beta.06.token.rotation beta06_gateway_token_rotation_tests beta_test_support)
@@ -681,6 +676,11 @@ if(BUILD_TESTING)
         # Keep the live reload test independent of concurrent sanitizer processes.
         set_tests_properties(adcs.reload PROPERTIES RUN_SERIAL TRUE)
         add_adc_tls_process_test(anti_flood_process_tests chat.anti_flood.process 30)
+        add_adc_tls_process_test(chat_configuration_process_tests chat.configuration.process 60)
+        add_adc_tls_process_test(chat_logging_process_tests chat.logging.process 45)
+        add_adc_tls_process_test(chat_process_tests chat.process 30)
+        add_adc_tls_process_test(chat_validation_process_tests chat.validation.process 30)
+        add_adc_tls_process_test(client_capabilities_process_tests transfers.capabilities.process 45)
     endif()
 
     add_executable(core_tests tests/core_tests.cpp)
@@ -815,9 +815,7 @@ if(BUILD_TESTING)
     target_compile_options(client_capabilities_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(client_capabilities_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME transfers.capabilities COMMAND client_capabilities_tests)
-    add_test(NAME transfers.capabilities.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/client_capabilities_process_tests.py" "$<TARGET_FILE:dc24h>")
-    set_tests_properties(transfers.capabilities transfers.capabilities.process PROPERTIES TIMEOUT 45)
+    set_tests_properties(transfers.capabilities PROPERTIES TIMEOUT 45)
     target_link_libraries(protocol_negotiation_tests PRIVATE dc24h_adc)
     target_compile_options(protocol_negotiation_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(protocol_negotiation_tests PROPERTIES CXX_EXTENSIONS OFF)
@@ -905,17 +903,13 @@ if(BUILD_TESTING)
     target_compile_options(chat_logging_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(chat_logging_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME chat.logging COMMAND chat_logging_tests)
-    add_test(NAME chat.logging.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/chat_logging_process_tests.py" "$<TARGET_FILE:dc24h>")
-    set_tests_properties(chat.logging chat.logging.process PROPERTIES TIMEOUT 45)
+    set_tests_properties(chat.logging PROPERTIES TIMEOUT 45)
     add_executable(chat_configuration_tests tests/chat_configuration_tests.cpp)
     target_link_libraries(chat_configuration_tests PRIVATE dc24h_adc)
     target_compile_options(chat_configuration_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(chat_configuration_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME chat.configuration COMMAND chat_configuration_tests)
-    add_test(NAME chat.configuration.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/chat_configuration_process_tests.py" "$<TARGET_FILE:dc24h>")
-    set_tests_properties(chat.configuration chat.configuration.process PROPERTIES TIMEOUT 30)
+    set_tests_properties(chat.configuration PROPERTIES TIMEOUT 30)
     add_executable(anti_flood_tests tests/anti_flood_tests.cpp)
     target_link_libraries(anti_flood_tests PRIVATE dc24h_adc)
     target_compile_options(anti_flood_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
@@ -935,9 +929,7 @@ if(BUILD_TESTING)
     target_compile_options(chat_validation_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(chat_validation_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME chat.validation COMMAND chat_validation_tests)
-    add_test(NAME chat.validation.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/chat_validation_process_tests.py" "$<TARGET_FILE:dc24h>")
-    set_tests_properties(chat.validation chat.validation.process PROPERTIES TIMEOUT 30)
+    set_tests_properties(chat.validation PROPERTIES TIMEOUT 30)
     add_executable(hub_messages_tests tests/hub_messages_tests.cpp)
     target_link_libraries(hub_messages_tests PRIVATE dc24h_adc)
     target_compile_options(hub_messages_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
@@ -987,9 +979,7 @@ if(BUILD_TESTING)
     target_compile_options(chat_core_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(chat_core_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME chat.core COMMAND chat_core_tests)
-    add_test(NAME chat.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/chat_process_tests.py" "$<TARGET_FILE:dc24h>")
-    set_tests_properties(chat.core chat.process PROPERTIES TIMEOUT 30)
+    set_tests_properties(chat.core PROPERTIES TIMEOUT 30)
     add_executable(adc_msg_tests tests/adc_msg_tests.cpp)
     target_link_libraries(adc_msg_tests PRIVATE dc24h_adc)
     target_compile_options(adc_msg_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
