@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 from dc24h_home import install_paths
-from dc24h_service import MANAGED_UNITS, UNIT, units_for_release
+from dc24h_service import MANAGED_UNITS, UNIT, programs_for_release, units_for_release
 
 UNIT_DIRECTORY = Path("/etc/systemd/system")
 TARGET = Path("/opt/dc24h")
@@ -151,7 +151,7 @@ def planned_manifest(source: Path, node: Path) -> list[dict[str, object]]:
         *(
             {"component": "hub", "installed_path": str(TARGET / "bin" / program),
              "source_path": f"build/{program}", "is_secret": False}
-            for program in ("dc24h", "dc24h-owner", "dc24h-account-admin")
+            for program in programs_for_release(source)
         ),
         {"component": "script", "installed_path": "/usr/local/sbin/dc24h-stage4-init",
          "source_path": "scripts/dc24h_stage4_init.py", "is_secret": False},
@@ -183,8 +183,9 @@ def planned_manifest(source: Path, node: Path) -> list[dict[str, object]]:
          "source_path": "config/apache2-webadmin-public.conf.example", "is_secret": False},
     ]
     if units == (UNIT,):
-        manifest.append({"component": "script", "installed_path": str(TARGET / "scripts/dc24h_service.py"),
-                         "source_path": "scripts/dc24h_service.py", "is_secret": False})
+        if "dc24h-service" not in programs_for_release(source):
+            manifest.append({"component": "script", "installed_path": str(TARGET / "scripts/dc24h_service.py"),
+                             "source_path": "scripts/dc24h_service.py", "is_secret": False})
         if (source / "scripts/dc24h_certificates.py").is_file():
             manifest.append({"component": "script", "installed_path": str(TARGET / "scripts/dc24h_certificates.py"),
                              "source_path": "scripts/dc24h_certificates.py", "is_secret": False})
@@ -279,7 +280,7 @@ def main(argv: list[str] | None = None) -> int:
         "/etc/sysusers.d",
     ])
     run_checked(["install", "-m", "0755", str(node), str(TARGET / "node24" / "bin" / "node")])
-    for program in ("dc24h", "dc24h-owner", "dc24h-account-admin"):
+    for program in programs_for_release(source):
         run_checked(["install", "-m", "0755", str(build / program), str(TARGET / "bin" / program)])
 
     run_checked([
@@ -295,7 +296,6 @@ def main(argv: list[str] | None = None) -> int:
         "0644",
         str(source / "scripts" / "stage4_webadmin_bridge.py"),
         str(source / "scripts" / "stage4_maxminddb.py"),
-        str(source / "scripts" / "dc24h_service.py"),
         str(source / "scripts" / "dc24h_certificates.py"),
         f"{TARGET / 'scripts'}/",
     ])

@@ -1,5 +1,6 @@
 #include "beta09_artifact_evidence.hpp"
 
+#include "beta07_ci_deb.hpp"
 #include "beta08_stage_evidence.hpp"
 #include "beta_qualification.hpp"
 
@@ -163,8 +164,9 @@ void verify_artifact_report(std::string_view name, const Json& report) {
                 "actual_new_to_old_name_rollback", "binary_and_account_admin_hashes_verified",
                 "inert_package_units_not_enabled_or_active", "systemd_owner_marker_required",
                 "systemd_conflict_stopped_old_without_parallel_activation", "synthetic_systemd_rollback_restored_old"}) &&
-                member(report, "legacy_package") == "dc24h-high-starter-ci-fixture" &&
-                member(report, "twilight_package") == "dc24h-twilight-ci-fixture" &&
+                member(report, "legacy_package") == deb::legacy_package &&
+                (member(report, "twilight_package") == deb::package ||
+                 member(report, "twilight_package") == "dc24h-twilight-ci-fixture") &&
                 member(report, "production_deployment_or_migration_claim") == false &&
                 hex_field(report, "legacy_hub_sha256") && hex_field(report, "twilight_hub_sha256") &&
                 report["legacy_hub_sha256"] != report["twilight_hub_sha256"], "Unreviewed Stage IV name transition evidence");

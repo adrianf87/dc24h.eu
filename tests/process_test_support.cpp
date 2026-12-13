@@ -51,16 +51,16 @@ TestDirectory::~TestDirectory() {
 Child::Child(std::vector<std::string> arguments, const fs::path& output) {
     const Fd log(::open(output.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600));
     const Fd input(::open("/dev/null", O_RDONLY | O_CLOEXEC));
-    start(std::move(arguments), input.get(), log.get(), log.get(), {}, false);
+    start(std::move(arguments), input.get(), log.get(), log.get(), {}, false, {});
 }
 
 Child::Child(std::vector<std::string> arguments, int input, int output, int error,
-             const std::vector<std::string>& environment, bool new_session) {
-    start(std::move(arguments), input, output, error, environment, new_session);
+             const std::vector<std::string>& environment, bool new_session, const fs::path& cwd) {
+    start(std::move(arguments), input, output, error, environment, new_session, cwd);
 }
 
 void Child::start(std::vector<std::string> arguments, int input, int output, int error,
-                  const std::vector<std::string>& environment, bool new_session) {
+                  const std::vector<std::string>& environment, bool new_session, const fs::path& cwd) {
     require(input >= 0 && output >= 0 && error >= 0, "Cannot open child process streams");
     std::vector<char*> argv;
     for (auto& argument : arguments) {
@@ -72,7 +72,8 @@ void Child::start(std::vector<std::string> arguments, int input, int output, int
     require(pid_ >= 0, "Cannot fork test process");
     if (pid_ == 0) {
         ::signal(SIGPIPE, SIG_DFL);
-        if ((new_session && ::setsid() < 0) || ::dup2(input, STDIN_FILENO) < 0 ||
+        if ((!cwd.empty() && ::chdir(cwd.c_str()) != 0) ||
+            (new_session && ::setsid() < 0) || ::dup2(input, STDIN_FILENO) < 0 ||
             ::dup2(output, STDOUT_FILENO) < 0 || ::dup2(error, STDERR_FILENO) < 0) {
             ::_exit(126);
         }
@@ -321,7 +322,7 @@ MariaDb::MariaDb(MariaDbTools tools)
     write_private_file(password_file, "disposable-db-fixture\n");
 }
 
-void MariaDb::start() {
+void MariaDb::start(unsigned tcp_port) {
     require(!database_, "MariaDB fixture is already running");
     const auto& folder = directory.path;
     const auto* user = ::getpwuid(::geteuid());
@@ -330,13 +331,16 @@ void MariaDb::start() {
     const auto datadir = "--datadir=" + (folder / "data").string();
     const auto tmpdir = "--tmpdir=" + (folder / "sql-tmp").string();
     const auto socket_arg = "--socket=" + socket.string();
-    database_ = std::make_unique<Child>(
-        std::vector<std::string>{tools_.daemon, "--no-defaults", run_as, datadir, socket_arg, tmpdir,
-                                 "--pid-file=" + (folder / "db.pid").string(),
-                                 "--log-error=" + (folder / "database.log").string(),
-                                 "--skip-networking", "--skip-name-resolve", "--skip-ssl",
-                                 "--innodb-buffer-pool-size=32M", "--innodb-log-file-size=8M"},
-        folder / "database-process.log");
+    std::vector<std::string> arguments{tools_.daemon, "--no-defaults", run_as, datadir, socket_arg, tmpdir,
+        "--pid-file=" + (folder / "db.pid").string(), "--log-error=" + (folder / "database.log").string(),
+        "--skip-name-resolve", "--skip-ssl", "--innodb-buffer-pool-size=32M", "--innodb-log-file-size=8M"};
+    if (tcp_port == 0) {
+        arguments.emplace_back("--skip-networking");
+    } else {
+        arguments.insert(arguments.end(), {"--skip-networking=0", "--bind-address=127.0.0.1",
+                                           "--port=" + std::to_string(tcp_port)});
+    }
+    database_ = std::make_unique<Child>(std::move(arguments), folder / "database-process.log");
 
     const auto deadline = std::chrono::steady_clock::now() + 20s;
     for (;;) {

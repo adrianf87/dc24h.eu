@@ -211,7 +211,7 @@ void check_archives() {
         {"actual_new_to_old_name_rollback", true}, {"binary_and_account_admin_hashes_verified", true},
         {"inert_package_units_not_enabled_or_active", true}, {"systemd_owner_marker_required", true},
         {"systemd_conflict_stopped_old_without_parallel_activation", true}, {"synthetic_systemd_rollback_restored_old", true},
-        {"legacy_package", "dc24h-high-starter-ci-fixture"}, {"twilight_package", "dc24h-twilight-ci-fixture"},
+        {"legacy_package", "dc24h-high-starter-ci-fixture"}, {"twilight_package", "dc24h-ci-fixture"},
         {"legacy_hub_sha256", std::string(64, 'c')}, {"twilight_hub_sha256", std::string(64, 'd')},
         {"production_deployment_or_migration_claim", false}});
     Json gate = base;

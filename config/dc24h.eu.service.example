@@ -13,7 +13,7 @@ StartLimitBurst=5
 Type=notify
 NotifyAccess=main
 SupplementaryGroups=dc24h-webadmin
-ExecStart=/usr/bin/python3 -I /opt/dc24h/scripts/dc24h_service.py
+ExecStart=/opt/dc24h/bin/dc24h-service
 EnvironmentFile=@WEBADMIN_CONFIG@/stage4-activation.env
 Environment=DC24H_TLS_RELOAD_HOSTNAME=@HUB_HOSTNAME@
 Environment=DC24H_HUB_BIND_LOW_PORT=@HUB_BIND_LOW_PORT@

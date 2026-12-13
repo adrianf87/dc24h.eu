@@ -25,7 +25,7 @@ from dc24h_home import (
     DEFAULT_HUB_NAME, HOME_BASE, MAX_HUB_NAME_BYTES, default_hub_home,
     default_hub_name, install_paths, valid_hub_home, valid_hub_name,
 )
-from dc24h_service import MANAGED_UNITS, units_for_release, webadmin_ready
+from dc24h_service import MANAGED_UNITS, programs_for_release, units_for_release, webadmin_ready
 from dc24h_web_setup import SetupServer
 from dc24h_web_upgrade import DatabaseSettings, SchemaDatabase, approved_checkout, backup_database, release_for
 from stage4_install import planned_manifest
@@ -556,7 +556,7 @@ def checked_upgrade_files(i, release, node, inventory):
 def build_release(i, release, web, build):
     i.run("cmake", "-S", str(release.source), "-B", str(build), "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=OFF")
     i.run("cmake", "--build", str(build), "--parallel", web.jobs,
-          "--target", "dc24h", "dc24h-owner", "dc24h-account-admin")
+          "--target", *programs_for_release(release.source))
 
 
 def publish_release(i, release, web, endpoint, build, paths):

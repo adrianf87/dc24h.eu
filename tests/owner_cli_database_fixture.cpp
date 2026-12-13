@@ -1,0 +1,206 @@
+#include "owner_cli_database_fixture.hpp"
+#include "process_test_command.hpp"
+
+#include <regex>
+
+namespace process_test {
+namespace {
+
+std::string owner_id(std::string_view output) {
+    std::match_results<std::string_view::const_iterator> match;
+    require(std::regex_search(output.begin(), output.end(), match, std::regex(R"(owner_id=(\d+) owner_revision=1)")),
+            "Missing newly created owner ID");
+    return match[1].str();
+}
+
+constexpr auto private_mode = fs::perms::owner_read | fs::perms::owner_write;
+constexpr auto public_mode = private_mode | fs::perms::group_read | fs::perms::others_read;
+
+class OwnerFixture {
+public:
+    OwnerFixture(const std::string& binary, const fs::path& config, const MariaDb& db)
+        : database(db), base{binary, "--config", config.string()} {
+        write_private_file(proof, "Owner CLI private password 42!\n");
+        write_private_file(wrong, "Wrong CLI private password 42!\n");
+        write_private_file(key, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n");
+    }
+
+    std::string call(const Arguments& args, bool success = false) const {
+        const auto result = capture(append(base, args), 20s);
+        require((result.status == 0) == success && result.status < 126, "Unexpected owner CLI exit");
+        for (const std::string& secret : {std::string("Owner CLI private password"),
+                std::string("Wrong CLI private password"), std::string("WebAdmin Owner separate password"),
+                std::string("$dc24h-scrypt$"), proof.string()}) {
+            excludes(result.out + result.err, secret);
+        }
+        return result.out;
+    }
+
+    std::string stopped(const Arguments& args, bool success = false) const {
+        return call(append(args, {"--confirm-stopped"}), success);
+    }
+
+    const MariaDb& database;
+    const Arguments base;
+    const fs::path proof = database.directory.path / "owner-account.password";
+    const fs::path wrong = database.directory.path / "owner-wrong.password";
+    const fs::path key = database.directory.path / "adc.key";
+};
+
+std::string bootstrap_hub_owner(const OwnerFixture& f) {
+    const auto proof = f.proof.string();
+    const Arguments bootstrap{"--bootstrap", "HubOwnerCLI", "--password-file", proof};
+    f.call(bootstrap);
+    fs::permissions(f.proof, public_mode);
+    f.stopped(bootstrap);
+    fs::permissions(f.proof, private_mode);
+    const auto link = f.database.directory.path / "owner-linked.password";
+    fs::create_symlink(f.proof, link);
+    f.stopped({"--bootstrap", "HubOwnerCLI", "--password-file", link.string()});
+    f.stopped(append(bootstrap, {"--revision", "1"}));
+    require(f.database.sql("SELECT COUNT(*) FROM dc24h.dc24h_accounts WHERE role='owner'") == "0");
+    const auto owner = owner_id(f.stopped(bootstrap, true));
+    f.stopped(bootstrap);
+    require(f.database.sql("SELECT COUNT(*) FROM dc24h.dc24h_accounts WHERE role='owner'") == "1");
+
+    const std::string cid = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFA";
+    const Arguments enroll{"--hub-enroll-owner", "HubOwnerCLI", "--nickname", "HubOwnerCLI", "--cid", cid,
+                           "--adc-key-file", f.key.string(), "--password-file", proof};
+    f.call(enroll);
+    auto invalid = enroll;
+    invalid[1] = "OwnerCLISuccessor";
+    f.stopped(invalid);
+    invalid = enroll;
+    invalid.back() = f.wrong.string();
+    f.stopped(invalid);
+    fs::permissions(f.key, public_mode);
+    f.stopped(enroll);
+    fs::permissions(f.key, private_mode);
+    require(f.database.sql("SELECT COUNT(*) FROM dc24h.dc24h_account_adc_credentials") == "0");
+    contains(f.stopped(enroll, true), "owner_id=" + owner + " owner_revision=1");
+    require(f.database.sql("SELECT COUNT(*) FROM dc24h.dc24h_account_adc_credentials") == "1");
+    require(f.database.sql("SELECT CONCAT(nickname,':',cid) FROM dc24h.dc24h_account_identities WHERE account_id=" +
+                           owner) == "HubOwnerCLI:" + cid);
+    require(f.database.sql("SELECT LEFT(secret,9) FROM dc24h.dc24h_account_adc_credentials WHERE account_id=" +
+                           owner) == "DC24HADC1");
+    f.stopped(enroll);
+    return owner;
+}
+
+void transfer_hub_owner(const OwnerFixture& f, const std::string& owner) {
+    const auto& db = f.database;
+    db.sql("INSERT INTO dc24h.dc24h_accounts(name,role,status,created_at,updated_at) "
+           "SELECT 'OwnerCLISuccessor','administrator','active',created_at,updated_at FROM dc24h.dc24h_accounts WHERE id=" +
+           owner + ';');
+    const auto target = db.sql("SELECT id FROM dc24h.dc24h_accounts WHERE name='OwnerCLISuccessor'");
+    db.sql("INSERT INTO dc24h.dc24h_account_credentials(account_id,verifier,created_at) SELECT " +
+           target + ",verifier,created_at FROM dc24h.dc24h_account_credentials WHERE account_id=" + owner + ';');
+    Arguments transfer{"--transfer", owner, "--revision", "1", "--to", target, "--to-revision", "1",
+                       "--password-file", f.proof.string(), "--target-password-file", f.wrong.string()};
+    f.stopped(transfer);
+    require(db.sql("SELECT role FROM dc24h.dc24h_accounts WHERE id=" + owner) == "owner");
+    transfer.back() = f.proof.string();
+    const auto result = f.stopped(transfer, true);
+    contains(result, "former_owner_id=" + owner + " former_owner_revision=2");
+    contains(result, "owner_id=" + target + " owner_revision=2");
+    const std::string role = "SELECT CONCAT(role,':',status) FROM dc24h.dc24h_accounts WHERE id=";
+    require(db.sql(role + owner) == "administrator:disabled");
+    require(db.sql(role + target) == "owner:active");
+    f.stopped(transfer);
+    require(db.sql("SELECT COUNT(*) FROM dc24h.dc24h_account_adc_credentials") == "0");
+    require(db.sql("SELECT COUNT(*) FROM dc24h.dc24h_accounts WHERE role='owner' AND status='active'") == "1");
+}
+
+void shared_web_owner(const OwnerFixture& f, const fs::path& source) {
+    const auto& db = f.database;
+    db.sql("CREATE TABLE dc24h.dc24h_emails (account_id BIGINT NOT NULL PRIMARY KEY,"
+           "email VARCHAR(254) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,"
+           "initial_owner TINYINT NULL UNIQUE,verified_at BIGINT NULL,"
+           "FOREIGN KEY (account_id) REFERENCES dc24h.dc24h_accounts(id)) ENGINE=InnoDB");
+    const auto proof = (db.directory.path / "web-owner.password").string();
+    const auto email = (db.directory.path / "web-owner.email").string();
+    write_private_file(proof, "WebAdmin Owner separate password 99!\n");
+    write_private_file(email, "webowner@example.test\n");
+    const auto owner = owner_id(f.stopped({"--stage4-bootstrap", "WebPanelOwner", "--password-file", proof,
+                                         "--email-file", email}, true));
+    require(db.sql("SELECT CONCAT(name,':',role,':',status) FROM dc24h.dc24h_accounts WHERE id=" + owner) ==
+            "WebPanelOwner:owner:disabled");
+    require(db.sql("SELECT CONCAT(email,':',initial_owner) FROM dc24h.dc24h_emails WHERE account_id=" + owner) ==
+            "webowner@example.test:1");
+    f.stopped({"--stage4-bootstrap", "SecondWebOwner", "--password-file", proof, "--email-file", email});
+    f.stopped({"--bootstrap", "SecondHubOwner", "--password-file", f.proof.string()});
+    const std::string cid = "BBCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFI";
+    const auto enroll = [&](const std::string& name, const std::string& password) -> Arguments {
+        return {"--hub-enroll-owner", name, "--nickname", name, "--cid", cid, "--adc-key-file",
+                f.key.string(), "--password-file", password};
+    };
+    f.stopped(enroll("WebPanelOwner", proof));
+    f.stopped(enroll("OwnerCLISuccessor", proof));
+    f.stopped(enroll("OwnerCLISuccessor", f.proof.string()), true);
+    require(db.sql("SELECT COUNT(*) FROM dc24h.dc24h_account_adc_credentials") == "1");
+    require(db.sql("SELECT COUNT(*) FROM dc24h.dc24h_accounts WHERE role='owner'") == "2");
+
+    const Arguments session{"--hub-enroll-owner", "WebPanelOwner", "--session-cid", "--adc-key-file",
+                           f.key.string(), "--password-file", proof};
+    f.stopped(session);
+    auto invalid = session;
+    invalid.back() = f.wrong.string();
+    f.stopped(append(invalid, {"--share-webadmin-owner"}));
+    const auto identities = "SELECT COUNT(*) FROM dc24h.dc24h_account_identities WHERE account_id=" + owner;
+    const auto state = "SELECT CONCAT(status,':',revision) FROM dc24h.dc24h_accounts WHERE id=" + owner;
+    const auto credential = "SELECT LEFT(secret,9) FROM dc24h.dc24h_account_adc_credentials WHERE account_id=" + owner;
+    const auto unverified = "SELECT verified_at IS NULL FROM dc24h.dc24h_emails WHERE account_id=" + owner;
+    require(db.sql(identities) == "0" && db.sql(state) == "disabled:1");
+    const auto shared = append(session, {"--share-webadmin-owner"});
+    contains(f.stopped(shared, true), "owner_id=" + owner + " owner_revision=2");
+    require(db.sql(credential) == "DC24HADC2" && db.sql(identities) == "0");
+    require(db.sql(state) == "active:2" && db.sql(unverified) == "1");
+    f.stopped(shared);
+    f.stopped(append(enroll("WebPanelOwner", proof), {"--share-webadmin-owner"}));
+    require(db.sql(identities) == "0");
+
+    const auto migration = read_file(source / "database/stage4/0007_shared_owner_hub_login.sql");
+    const auto separator = migration.find("\n@@\n");
+    require(separator != migration.npos, "Missing Stage IV SQL delimiter");
+    db.sql("USE dc24h;\nDELIMITER //\n" + migration.substr(0, separator) + "//\nDELIMITER ;\n");
+    const auto backfill = "USE dc24h;\n" + migration.substr(separator + 4) + ';';
+    db.sql("UPDATE dc24h.dc24h_accounts SET status='disabled' WHERE id=" + owner);
+    db.sql(backfill);
+    require(db.sql(state) == "disabled:2");
+    db.sql("UPDATE dc24h.dc24h_accounts SET revision=1,updated_at=created_at WHERE id=" + owner);
+    db.sql(backfill);
+    db.sql(backfill);
+    require(db.sql(state) == "active:2" && db.sql(unverified) == "1" && db.sql(credential) == "DC24HADC2");
+    db.sql("CALL dc24h.stage4_confirm_owner(" + owner + ",2,UNIX_TIMESTAMP() * 1000)");
+    require(db.sql(state) == "active:3" && db.sql(unverified) == "0");
+    db.sql("DROP TABLE dc24h.dc24h_emails");
+}
+
+void enroll_pinger(const OwnerFixture& f, const std::string& owner) {
+    const auto& db = f.database;
+    db.sql("INSERT INTO dc24h.dc24h_accounts(name,role,status,created_at,updated_at) "
+           "SELECT 'MonitorCLI','pinger','active',created_at,updated_at FROM dc24h.dc24h_accounts WHERE id=" + owner + ';');
+    const auto pinger = db.sql("SELECT id FROM dc24h.dc24h_accounts WHERE name='MonitorCLI'");
+    db.sql("INSERT INTO dc24h.dc24h_account_credentials(account_id,verifier,created_at) SELECT " +
+           pinger + ",verifier,created_at FROM dc24h.dc24h_account_credentials WHERE account_id=" + owner + ';');
+    const Arguments enroll{"--hub-enroll-pinger", "MonitorCLI", "--adc-key-file", f.key.string(),
+                           "--password-file", f.proof.string(), "--adc-password-file", f.wrong.string()};
+    f.call(enroll);
+    auto invalid = enroll;
+    invalid[1] = "OwnerCLISuccessor";
+    f.stopped(invalid);
+    contains(f.stopped(enroll, true), "pinger_id=" + pinger + " pinger_revision=1");
+    require(db.sql("SELECT COUNT(*) FROM dc24h.dc24h_account_adc_credentials WHERE account_id=" + pinger) == "1");
+    require(db.sql("SELECT COUNT(*) FROM dc24h.dc24h_schema_migrations") == "13");
+}
+} // namespace
+
+void exercise_owner_cli(const std::string& binary, const fs::path& config, const MariaDb& database,
+                        const fs::path& source) {
+    const OwnerFixture fixture(binary, config, database);
+    const auto owner = bootstrap_hub_owner(fixture);
+    transfer_hub_owner(fixture, owner);
+    shared_web_owner(fixture, source);
+    enroll_pinger(fixture, owner);
+}
+} // namespace process_test

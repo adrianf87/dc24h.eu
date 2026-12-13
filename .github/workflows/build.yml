@@ -68,7 +68,7 @@ jobs:
         run: |
           cmake -S . -B "$RUNNER_TEMP/dc24h-no-database" -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=ON -DDC24H_ENABLE_DATABASE=OFF -DCMAKE_IGNORE_PATH=/usr/include/mariadb
-          cmake --build "$RUNNER_TEMP/dc24h-no-database" --parallel "$(nproc)" --target dc24h
+          cmake --build "$RUNNER_TEMP/dc24h-no-database" --parallel "$(nproc)" --target dc24h database_disabled_tests
           ctest --test-dir "$RUNNER_TEMP/dc24h-no-database" --parallel "$(nproc)" --output-on-failure -R '^database\.disabled$'
       - name: Qualify TLS renewal with a disposable CA and systemd
         run: |

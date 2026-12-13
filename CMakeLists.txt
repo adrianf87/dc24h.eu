@@ -44,6 +44,30 @@ configure_file(cmake/version.hpp.in generated/dc24h/version.hpp @ONLY)
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
 find_package(CURL 7.68 REQUIRED)
+find_package(nlohmann_json 3.10 REQUIRED)
+
+add_library(dc24h_service_supervisor STATIC src/service/supervisor.cpp)
+target_include_directories(dc24h_service_supervisor PUBLIC src/service PRIVATE include)
+target_compile_features(dc24h_service_supervisor PUBLIC cxx_std_20)
+target_compile_options(dc24h_service_supervisor PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+target_link_libraries(dc24h_service_supervisor PRIVATE Threads::Threads)
+set_target_properties(dc24h_service_supervisor PROPERTIES CXX_EXTENSIONS OFF)
+add_executable(dc24h-service src/service/main.cpp)
+target_include_directories(dc24h-service PRIVATE include)
+target_compile_options(dc24h-service PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+target_link_libraries(dc24h-service PRIVATE dc24h_service_supervisor CURL::libcurl nlohmann_json::nlohmann_json)
+set_target_properties(dc24h-service PROPERTIES CXX_EXTENSIONS OFF)
+add_library(dc24h_upgrade_support STATIC src/upgrade/upgrade.cpp)
+target_include_directories(dc24h_upgrade_support PUBLIC src/upgrade PRIVATE include)
+target_compile_features(dc24h_upgrade_support PUBLIC cxx_std_20)
+target_compile_options(dc24h_upgrade_support PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+target_link_libraries(dc24h_upgrade_support PUBLIC nlohmann_json::nlohmann_json PRIVATE OpenSSL::Crypto)
+set_target_properties(dc24h_upgrade_support PROPERTIES CXX_EXTENSIONS OFF)
+add_executable(dc24h-upgrade-core src/upgrade/main.cpp)
+target_include_directories(dc24h-upgrade-core PRIVATE include)
+target_compile_options(dc24h-upgrade-core PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+target_link_libraries(dc24h-upgrade-core PRIVATE dc24h_upgrade_support)
+set_target_properties(dc24h-upgrade-core PROPERTIES CXX_EXTENSIONS OFF)
 
 add_library(dc24h_i18n src/i18n/messages.cpp)
 target_compile_features(dc24h_i18n PUBLIC cxx_std_20)
@@ -377,7 +401,8 @@ foreach(target dc24h_transfers dc24h_text dc24h_search dc24h_chat dc24h_users dc
 endforeach()
 
 include(GNUInstallDirs)
-install(TARGETS dc24h dc24h-account-admin dc24h-owner dc24h-service-controller RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(TARGETS dc24h dc24h-account-admin dc24h-owner dc24h-service-controller dc24h-service
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES config/dc24h.ini.example config/adc-accounts.ini.example config/apache2-webadmin-https-proxy.conf.example config/apache2-webadmin-remote.conf.example config/dc24h-remote-gateway.service.example config/dc24h.service.example config/dc24h.sysusers.example config/dc24h-control.service.example config/dc24h-control.sysusers.example config/49-dc24h-control.rules.example DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/dc24h)
 
 install(FILES ${DC24H_MIGRATION_FILES} DESTINATION ${CMAKE_INSTALL_DATADIR}/dc24h/migrations)
@@ -427,15 +452,9 @@ if(BUILD_TESTING)
     add_test(NAME integration.ncdc_ports COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_ports_tests.py")
     set_tests_properties(integration.ncdc_ports PROPERTIES TIMEOUT 15)
-    add_test(NAME installer.upgrade COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc24h_upgrade_tests.py")
-    set_tests_properties(installer.upgrade PROPERTIES TIMEOUT 30)
     add_test(NAME installer.browser COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc24h_web_install_tests.py")
     set_tests_properties(installer.browser PROPERTIES TIMEOUT 20)
-    add_test(NAME systemd.unified_service COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc24h_service_tests.py")
-    set_tests_properties(systemd.unified_service PROPERTIES TIMEOUT 25)
     add_test(NAME project.metadata COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/project_checks.py")
     set_tests_properties(project.metadata PROPERTIES TIMEOUT 15)
@@ -486,9 +505,6 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/service_controller_process_tests.py"
         "$<TARGET_FILE:dc24h-service-controller>")
     set_tests_properties(service.controller.process PROPERTIES TIMEOUT 25)
-    add_test(NAME configuration.policy.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/configuration_policy_process_tests.py" "$<TARGET_FILE:dc24h>")
-    set_tests_properties(configuration.policy.process PROPERTIES TIMEOUT 30)
     add_test(NAME database.catalog COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/migration_catalog_tests.py")
     set_tests_properties(database.catalog PROPERTIES TIMEOUT 30)
@@ -496,7 +512,6 @@ if(BUILD_TESTING)
     if(DC24H_REQUIRE_INTEGRATION_TESTS AND NOT OPENSSL_EXECUTABLE)
         message(FATAL_ERROR "Required integration-test tool missing: openssl")
     endif()
-    find_package(nlohmann_json 3.10 REQUIRED)
     add_library(process_test_support STATIC tests/process_test_support.cpp)
     target_compile_features(process_test_support PUBLIC cxx_std_20)
     set_target_properties(process_test_support PROPERTIES CXX_EXTENSIONS OFF)
@@ -534,6 +549,11 @@ if(BUILD_TESTING)
         scripts/beta_private_files.cpp scripts/beta07_ci_deb.cpp)
     target_include_directories(beta_test_support PUBLIC tests)
     target_link_libraries(beta_test_support PUBLIC process_test_support nlohmann_json::nlohmann_json)
+    add_executable(configuration_policy_process_tests tests/configuration_policy_process_tests.cpp)
+    target_link_libraries(configuration_policy_process_tests PRIVATE beta_test_support)
+    dc24h_beta_fixture(configuration_policy_process_tests)
+    add_test(NAME configuration.policy.process COMMAND configuration_policy_process_tests "$<TARGET_FILE:dc24h>")
+    set_tests_properties(configuration.policy.process PROPERTIES TIMEOUT 30)
     dc24h_beta_fixture(beta_test_support)
     add_executable(beta06_gateway_token_rotation scripts/beta06_gateway_token_rotation.cpp)
     target_link_libraries(beta06_gateway_token_rotation PRIVATE beta_test_support)
@@ -553,6 +573,11 @@ if(BUILD_TESTING)
         add_test(NAME ${name} COMMAND ${target} ${ARGN})
         set_tests_properties(${name} PROPERTIES TIMEOUT 25)
     endfunction()
+    add_beta_fixture_test(systemd.unified_service dc24h_service_tests beta_test_support)
+    target_link_libraries(dc24h_service_tests PRIVATE dc24h_service_supervisor)
+    add_beta_fixture_test(installer.upgrade dc24h_upgrade_tests dc24h_upgrade_support
+        "$<TARGET_FILE:dc24h-upgrade-core>")
+    target_link_libraries(dc24h_upgrade_tests PRIVATE beta_test_support)
 
     add_beta_fixture_test(beta.baseline beta_baseline_tests beta_test_support "${CMAKE_CURRENT_SOURCE_DIR}")
     # The Stage IV release gate checks this explicit CTest registration.
@@ -685,6 +710,12 @@ if(BUILD_TESTING)
         add_adc_tls_process_test(chat_process_tests chat.process 30)
         add_adc_tls_process_test(chat_validation_process_tests chat.validation.process 30)
         add_adc_tls_process_test(client_capabilities_process_tests transfers.capabilities.process 45)
+        add_adc_tls_process_test(connection_routing_process_tests transfers.routing.process 45)
+        target_link_libraries(connection_routing_process_tests PRIVATE beta_test_support)
+        add_adc_tls_process_test(connection_security_process_tests transfers.security.process 60)
+        target_link_libraries(connection_security_process_tests PRIVATE beta_test_support)
+        add_adc_tls_process_test(configuration_process_tests configuration.process 45)
+        target_link_libraries(configuration_process_tests PRIVATE beta_test_support)
     endif()
 
     add_executable(core_tests tests/core_tests.cpp)
@@ -762,9 +793,7 @@ if(BUILD_TESTING)
     target_compile_options(connection_routing_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(connection_routing_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME transfers.routing COMMAND connection_routing_tests)
-    add_test(NAME transfers.routing.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/connection_routing_process_tests.py" "$<TARGET_FILE:dc24h>")
-    set_tests_properties(transfers.routing transfers.routing.process PROPERTIES TIMEOUT 45)
+    set_tests_properties(transfers.routing PROPERTIES TIMEOUT 45)
     add_executable(transfer_configuration_tests tests/transfer_configuration_tests.cpp)
     target_link_libraries(transfer_configuration_tests PRIVATE dc24h_adc dc24h_configuration)
     target_compile_options(transfer_configuration_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
@@ -802,9 +831,7 @@ if(BUILD_TESTING)
     target_compile_options(connection_security_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(connection_security_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME transfers.security COMMAND connection_security_tests)
-    add_test(NAME transfers.security.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/connection_security_process_tests.py" "$<TARGET_FILE:dc24h>")
-    set_tests_properties(transfers.security transfers.security.process PROPERTIES TIMEOUT 60)
+    set_tests_properties(transfers.security PROPERTIES TIMEOUT 60)
     add_executable(protocol_negotiation_tests tests/protocol_negotiation_tests.cpp)
     add_executable(transfer_token_tests tests/transfer_token_tests.cpp)
     target_link_libraries(transfer_token_tests PRIVATE dc24h_adc)
@@ -1274,9 +1301,7 @@ if(BUILD_TESTING)
     set_target_properties(configuration_write_tests PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(configuration_write_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     add_test(NAME configuration.write COMMAND configuration_write_tests)
-    add_test(NAME configuration.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/configuration_process_tests.py" "$<TARGET_FILE:dc24h>")
-    set_tests_properties(configuration.unit configuration.review configuration.write configuration.process PROPERTIES TIMEOUT 45)
+    set_tests_properties(configuration.unit configuration.review configuration.write PROPERTIES TIMEOUT 45)
     add_executable(logging_tests tests/logging_tests.cpp)
     target_link_libraries(logging_tests PRIVATE dc24h_logging UTF8Proc::UTF8Proc)
     target_link_options(logging_tests PRIVATE -Wl,--wrap=write -Wl,--wrap=openat)
@@ -1424,8 +1449,11 @@ if(BUILD_TESTING)
         endif()
     endif()
     if(NOT DC24H_ENABLE_DATABASE)
-        add_test(NAME database.disabled COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/database_disabled_tests.py" "$<TARGET_FILE:dc24h>")
+        find_program(LDD_EXECUTABLE ldd REQUIRED)
+        add_executable(database_disabled_tests tests/database_disabled_tests.cpp)
+        target_link_libraries(database_disabled_tests PRIVATE beta_test_support)
+        dc24h_beta_fixture(database_disabled_tests)
+        add_test(NAME database.disabled COMMAND database_disabled_tests "$<TARGET_FILE:dc24h>" "${LDD_EXECUTABLE}")
         set_tests_properties(database.disabled PROPERTIES TIMEOUT 15)
     elseif(MARIADBD_EXECUTABLE AND MARIADB_INSTALL_DB_EXECUTABLE AND MARIADB_CLIENT_EXECUTABLE AND MARIADB_ADMIN_EXECUTABLE)
         if(MARIADB_DUMP_EXECUTABLE)
@@ -1450,45 +1478,39 @@ if(BUILD_TESTING)
             "${MARIADB_CLIENT_EXECUTABLE}" "${MARIADB_ADMIN_EXECUTABLE}")
         set_tests_properties(bans.admission.process PROPERTIES TIMEOUT 60
             ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
-        add_test(NAME bans.process COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/database_process_tests.py"
-            "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:database_tests>"
+        add_executable(database_process_tests tests/database_process_tests.cpp
+            tests/database_fault_proxy.cpp tests/owner_cli_database_fixture.cpp)
+        target_link_libraries(database_process_tests PRIVATE
+            adc_process_test_peer api_test_support beta_test_support Threads::Threads)
+        dc24h_beta_fixture(database_process_tests)
+        set(database_process_arguments "${CMAKE_CURRENT_SOURCE_DIR}" "$<TARGET_FILE:dc24h>"
+            "$<TARGET_FILE:database_tests>" "${MARIADB_INSTALL_DB_EXECUTABLE}" "${MARIADBD_EXECUTABLE}"
+            "${MARIADB_CLIENT_EXECUTABLE}" "${MARIADB_ADMIN_EXECUTABLE}")
+        add_test(NAME bans.process COMMAND database_process_tests ${database_process_arguments}
             --bans-test "$<TARGET_FILE:bans_tests>")
         set_tests_properties(bans.process PROPERTIES TIMEOUT 150
             ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
-        add_test(NAME admin.core.process COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/database_process_tests.py"
-            "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:database_tests>"
+        add_test(NAME admin.core.process COMMAND database_process_tests ${database_process_arguments}
             --admin-core-test "$<TARGET_FILE:admin_core_tests>")
         set_tests_properties(admin.core.process PROPERTIES TIMEOUT 120
             ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
-        add_test(NAME accounts.owner_cli.process COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/database_process_tests.py"
-            "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:database_tests>"
+        add_test(NAME accounts.owner_cli.process COMMAND database_process_tests ${database_process_arguments}
             --owner-cli-test "$<TARGET_FILE:dc24h-owner>")
         set_tests_properties(accounts.owner_cli.process PROPERTIES TIMEOUT 120
             ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
-        add_test(NAME accounts.password_security.process COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/database_process_tests.py"
-            "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:database_tests>"
+        add_test(NAME accounts.password_security.process COMMAND database_process_tests ${database_process_arguments}
             --password-test "$<TARGET_FILE:password_security_tests>")
         set_tests_properties(accounts.password_security.process PROPERTIES TIMEOUT 120
             ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
-        add_test(NAME accounts.identity_mapping.process COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/database_process_tests.py"
-            "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:database_tests>"
+        add_test(NAME accounts.identity_mapping.process COMMAND database_process_tests ${database_process_arguments}
             --identity-test "$<TARGET_FILE:identity_mapping_tests>")
         set_tests_properties(accounts.identity_mapping.process PROPERTIES TIMEOUT 120
             ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
-        add_test(NAME accounts.registration.process COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/database_process_tests.py"
-            "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:database_tests>"
+        add_test(NAME accounts.registration.process COMMAND database_process_tests ${database_process_arguments}
             --registration-test "$<TARGET_FILE:registration_tests>")
         set_tests_properties(accounts.registration.process PROPERTIES TIMEOUT 120
             ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
-        add_test(NAME accounts.repository.process COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/database_process_tests.py"
-            "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:database_tests>"
+        add_test(NAME accounts.repository.process COMMAND database_process_tests ${database_process_arguments}
             --account-test "$<TARGET_FILE:account_repository_tests>")
         set_tests_properties(accounts.repository.process PROPERTIES TIMEOUT 120
             ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
@@ -1542,21 +1564,13 @@ if(BUILD_TESTING)
             "${MARIADB_CLIENT_EXECUTABLE}" "${MARIADB_ADMIN_EXECUTABLE}")
         set_tests_properties(accounts.webadmin.process PROPERTIES TIMEOUT 180
             ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
-        add_test(NAME database.process COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/database_process_tests.py"
-            "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:database_tests>")
-        add_test(NAME database.core.process COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/database_process_tests.py"
-            "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:database_tests>" "$<TARGET_FILE:database_core_tests>")
-        add_test(NAME database.resilience.process COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/database_process_tests.py"
-            "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:database_tests>"
+        add_test(NAME database.process COMMAND database_process_tests ${database_process_arguments})
+        add_test(NAME database.core.process COMMAND database_process_tests ${database_process_arguments} --core-test "$<TARGET_FILE:database_core_tests>")
+        add_test(NAME database.resilience.process COMMAND database_process_tests ${database_process_arguments}
             --resilience-test "$<TARGET_FILE:database_resilience_tests>")
         set_tests_properties(database.resilience.process PROPERTIES TIMEOUT 150
             ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
-        add_test(NAME database.migrations.process COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/database_process_tests.py"
-            "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:database_tests>"
+        add_test(NAME database.migrations.process COMMAND database_process_tests ${database_process_arguments}
             --migration-test "$<TARGET_FILE:database_migrations_tests>")
         set_tests_properties(database.migrations.process PROPERTIES TIMEOUT 120
             ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
@@ -1692,6 +1706,9 @@ if(BUILD_TESTING)
     add_executable(beta06_previous_version_rollback tests/beta06_previous_version_rollback.cpp)
     target_link_libraries(beta06_previous_version_rollback PRIVATE beta_recovery_support)
     dc24h_beta_fixture(beta06_previous_version_rollback)
+    add_executable(dc24h_stage4_migration_process_tests tests/dc24h_stage4_migration_process_tests.cpp)
+    target_link_libraries(dc24h_stage4_migration_process_tests PRIVATE beta_recovery_support)
+    dc24h_beta_fixture(dc24h_stage4_migration_process_tests)
 
     add_beta_fixture_test(beta.08.restored.login.budget beta08_restored_login_budget_tests beta_recovery_support)
     add_executable(beta08_recovery_auth scripts/beta08_recovery_auth.cpp)
@@ -1734,11 +1751,11 @@ if(BUILD_TESTING)
         message(STATUS "systemd tools missing: systemd.sandbox unavailable")
     endif()
     if(NCDC_EXECUTABLE)
-        if(DC24H_ENABLE_DATABASE AND MARIADBD_EXECUTABLE AND MARIADB_INSTALL_DB_EXECUTABLE AND MARIADB_CLIENT_EXECUTABLE AND MARIADB_ADMIN_EXECUTABLE)
-            add_test(NAME database.ncdc.process COMMAND "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/database_process_tests.py"
-                "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:database_tests>" "$<TARGET_FILE:database_core_tests>"
-                "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>")
+        if(TARGET database_process_tests AND OPENSSL_EXECUTABLE)
+            target_compile_definitions(database_process_tests PRIVATE DC24H_DATABASE_NCDC)
+            target_link_libraries(database_process_tests PRIVATE adc_process_test_hub util)
+            add_test(NAME database.ncdc.process COMMAND database_process_tests ${database_process_arguments} --core-test "$<TARGET_FILE:database_core_tests>"
+                --ncdc "${NCDC_EXECUTABLE}" --openssl "${OPENSSL_EXECUTABLE}")
             set_tests_properties(database.ncdc.process PROPERTIES TIMEOUT 120
                 ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
         endif()

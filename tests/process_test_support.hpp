@@ -53,7 +53,8 @@ class Child {
 public:
     Child(std::vector<std::string> arguments, const fs::path& output);
     Child(std::vector<std::string> arguments, int input, int output, int error,
-          const std::vector<std::string>& environment = {}, bool new_session = false);
+          const std::vector<std::string>& environment = {}, bool new_session = false,
+          const fs::path& cwd = {});
     ~Child();
     Child(const Child&) = delete;
     Child& operator=(const Child&) = delete;
@@ -66,7 +67,7 @@ public:
 
 private:
     void start(std::vector<std::string> arguments, int input, int output, int error,
-               const std::vector<std::string>& environment, bool new_session);
+               const std::vector<std::string>& environment, bool new_session, const fs::path& cwd);
     pid_t pid_ = -1;
     std::optional<int> status_;
 };
@@ -107,7 +108,7 @@ public:
     explicit MariaDb(MariaDbTools tools);
     ~MariaDb();
     std::string sql(const std::string& statement) const;
-    void start();
+    void start(unsigned tcp_port = 0);
     void stop();
     bool running() const { return database_ && !database_->poll(); }
     std::string config() const;

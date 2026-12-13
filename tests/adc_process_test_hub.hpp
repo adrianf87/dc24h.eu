@@ -62,6 +62,7 @@ public:
     pid_t pid() const { return child_->pid(); }
     bool running() const { return !child_->poll(); }
 
+    unsigned plain_port() const { return plain_port_; }
     unsigned tls_port() const { return tls_port_; }
     const fs::path& cert() const { return cert_; }
     const fs::path& key() const { return key_; }

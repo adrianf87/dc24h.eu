@@ -29,6 +29,7 @@ on:
       - 'config/stage4-webadmin-bootstrap.env.example'
       - 'config/dc24h.eu.service.example'
       - 'scripts/dc24h_service.py'
+      - 'src/service/**'
       - 'scripts/dc24h_stage4_init.py'
       - 'scripts/stage4_install.py'
       - 'scripts/stage4_test_install.py'
@@ -241,7 +242,7 @@ jobs:
       - name: Compile the native account executables
         run: |
           cmake -S . -B "$RUNNER_TEMP/stage4-build" -DCMAKE_BUILD_TYPE=Release
-          cmake --build "$RUNNER_TEMP/stage4-build" --parallel "$(nproc)" --target dc24h dc24h-owner dc24h-account-admin
+          cmake --build "$RUNNER_TEMP/stage4-build" --parallel "$(nproc)" --target dc24h dc24h-owner dc24h-account-admin dc24h-service
       - name: Verify Stage IV install, reinstall, refusal and rollback on disposable Ubuntu
         env:
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}

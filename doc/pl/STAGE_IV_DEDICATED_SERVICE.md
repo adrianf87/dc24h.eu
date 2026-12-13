@@ -82,9 +82,9 @@ instalację w konsoli dostawcy, jako root.
 ```sh
 apt-get update
 apt-get install cmake g++ libssl-dev libcurl4-openssl-dev libmaxminddb-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev \
-  mariadb-server mariadb-client msmtp apache2 ca-certificates
+  nlohmann-json3-dev mariadb-server mariadb-client msmtp apache2 ca-certificates
 cmake -S . -B build-stage4 -DCMAKE_BUILD_TYPE=Release
-cmake --build build-stage4 --parallel "$(nproc)" --target dc24h dc24h-owner dc24h-account-admin
+cmake --build build-stage4 --parallel "$(nproc)" --target dc24h dc24h-owner dc24h-account-admin dc24h-service
 public_port=7178 # Dla zatwierdzonego historycznego Debiana wybierz 7278.
 ./scripts/stage4_install.py /opt/node24-release build-stage4 "$public_port"
 ```

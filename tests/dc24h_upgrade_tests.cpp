@@ -1,0 +1,244 @@
+#include "beta_test_support.hpp"
+#include "process_test_command.hpp"
+#include "upgrade.hpp"
+
+#include <algorithm>
+#include <csignal>
+
+namespace {
+using namespace beta_test;
+namespace upgrade = dc24h::upgrade;
+using upgrade::Strings;
+
+Json entry(const std::string& path, bool secret = false, const char* component = "hub") {
+    return {{"installed_path", path}, {"is_secret", secret}, {"component", component}};
+}
+
+upgrade::Strings units(const fs::path& directory) {
+    upgrade::Strings paths;
+    for (const auto* unit : {"dc24h.eu.service", "dc24h-stage3-adcs.service", "dc24h-stage4-auth.service",
+                             "dc24h-stage4-bridge.service", "dc24h-stage4-webadmin.service"}) {
+        paths.push_back((directory / unit).string());
+    }
+    return paths;
+}
+
+Json engine(const std::string& binary, std::string operation, const Json& request, int expected = 0) {
+    const TestDirectory directory("dc24h-upgrade-command");
+    const auto input = directory.path / "request.json";
+    write_private_file(input, request.dump() + '\n');
+    const CommandStreams output(input);
+    Child child({binary, std::move(operation)}, output.in.get(), output.out.get(), output.err.get());
+    const auto result = output.wait(child, 5s);
+    result.expect(expected);
+    if (expected == 0) {
+        require(result.err.empty());
+        return Json::parse(result.out);
+    }
+    require(!result.err.empty() && result.out.empty());
+    return nullptr;
+}
+
+void file_plan(const std::string& binary) {
+    const Json prior = Json::array({entry("/opt/dc24h/bin/old"), entry("/opt/dc24h/bin/keep"),
+        entry("/opt/dc24h/bin/secret", true), entry("/etc/passwd"),
+        entry("/opt/dc24h/bin/../config/key"), entry("/opt/dc24h/bin-other/old"),
+        entry("/opt/dc24h/bin/config", false, "config")});
+    const auto installed_units = units("/etc/systemd/system");
+    const auto plan = engine(binary, "plan", {{"old", prior}, {"new", {"/opt/dc24h/bin/keep", "/opt/dc24h/bin/new"}},
+                                            {"units", installed_units}});
+    require(plan.at("retire") == Json::array({"/opt/dc24h/bin/old"}));
+    require(plan.at("new") == Json::array({"/opt/dc24h/bin/new"}));
+    require(plan.at("preserve").size() == 5);
+    engine(binary, "plan", {{"old", Json::array({prior.at(0), prior.at(0)})},
+                            {"new", Json::array()}, {"units", installed_units}}, 1);
+
+    Json old = Json::array();
+    auto split = upgrade::Strings(installed_units.begin() + 1, installed_units.end());
+    for (const auto& unit : split) {
+        old.push_back(entry(unit, false, "systemd"));
+    }
+    std::ranges::sort(split);
+    require(upgrade::plan_files(old, {installed_units.front()}, installed_units).at("retire") == Json(split));
+}
+
+void retire_units() {
+    const TestDirectory directory("dc24h-upgrade-units");
+    const auto paths = units(directory.path);
+    const auto first = paths.begin() + 1;
+    const auto end = paths.end();
+    Json indexed = Json::object();
+    for (auto path = first; path != end; ++path) {
+        write_private_file(*path, "");
+        indexed[*path] = entry(*path, false, "systemd");
+    }
+    const auto verify = [](const Json& value) { return fs::path(value.at("installed_path").get<std::string>()); };
+    const auto present = [&] {
+        return std::all_of(first, end, [](const auto& path) { return fs::is_regular_file(path); });
+    };
+    const upgrade::Strings target{fs::path(paths.front()).filename().string()};
+    int disabled = 0;
+    const auto disable = [&](const upgrade::Strings& names) {
+        ++disabled;
+        require(present(), "Service files were removed before disablement");
+        upgrade::Strings expected;
+        for (auto path = first; path != end; ++path) {
+            expected.push_back(fs::path(*path).filename().string());
+        }
+        require(names == expected);
+    };
+    rejects([&] { upgrade::remove_managed_units(paths, {{*first, indexed.at(*first)}}, target, verify, disable); },
+            "missing from the installed inventory");
+    require(disabled == 0 && present());
+    upgrade::remove_managed_units(paths, indexed, target, verify, disable);
+    require(disabled == 1 && std::none_of(first, end, [](const auto& path) { return fs::exists(path); }));
+}
+
+void paths_and_journal(const std::string& binary) {
+    const TestDirectory directory("dc24h-upgrade-paths");
+    const auto actual = directory.path / "actual";
+    fs::create_directory(actual);
+    write_private_file(actual / "file", "data");
+    const auto link = directory.path / "link";
+    fs::create_directory_symlink(actual, link);
+    rejects([&] { upgrade::canonical_path((link / "file").string()); }, "symlink");
+    engine(binary, "check-publish", {{"paths", {(link / "new").string()}}}, 1);
+
+    engine(binary, "journal", {{"folder", directory.path.string()}, {"phase", "backed-up"},
+                               {"fields", {{"original_sha256", "hash"}}}});
+    engine(binary, "journal", {{"folder", directory.path.string()}, {"phase", "qualified"},
+                               {"fields", {{"prepared_sha256", "other"}}}});
+    const auto data = Json::parse(read_file(directory.path / "upgrade.json"));
+    require(data.at("original_sha256") == "hash" && data.at("prepared_sha256") == "other" &&
+            data.at("phase") == "qualified");
+}
+
+void sql_metadata() {
+    constexpr char tick = 96;
+    require(upgrade::identifier("dc24h_db") == tick + std::string("dc24h_db") + tick);
+    for (const auto& value : {std::string("mysql;DROP"), std::string("a.b"), std::string{}, std::string(65, 'a')}) {
+        rejects([&] { upgrade::identifier(value); }, "Unsafe SQL identifier");
+    }
+
+    const TestDirectory directory("dc24h-upgrade-schema");
+    const auto a = directory.path / "a";
+    const auto b = directory.path / "b";
+    write_private_file(a, "CREATE TABLE t (x INT\n) ENGINE=InnoDB AUTO_INCREMENT=2");
+    write_private_file(b, "CREATE TABLE t (x INT\n) ENGINE=InnoDB AUTO_INCREMENT=9");
+    require(upgrade::normalized_schema(a) == upgrade::normalized_schema(b));
+    write_private_file(b, "CREATE TABLE t (x BIGINT\n) ENGINE=InnoDB AUTO_INCREMENT=9");
+    require(upgrade::normalized_schema(a) != upgrade::normalized_schema(b));
+    for (const auto& tables : {
+            Json::array({{{"name", "a"}, {"type", "VIEW"}, {"engine", nullptr}}}),
+            Json::array({{{"name", "a"}, {"type", "BASE TABLE"}, {"engine", "MyISAM"}}})}) {
+        rejects([&] { upgrade::check_tables(tables); }, "non-InnoDB table or view");
+    }
+}
+
+class FakeDatabase : public upgrade::Database {
+public:
+    FakeDatabase(fs::path root, Strings& trace, bool source = false)
+        : datadir(std::move(root)), events(trace), is_source(source) {}
+
+    Json info() override {
+        return {{"datadir", datadir.string()}, {"version", "11"}, {"network", 1}, {"binlog", 0}, {"events", "OFF"}};
+    }
+
+    std::set<std::string> schemas() override { return restored ? std::set<std::string>{"dc24h"} : std::set<std::string>{}; }
+    void idle() override {}
+    void drop(const std::string&) override { events.push_back(is_source ? "drop-source" : "drop-scratch"); }
+    void create(const std::string&) override { events.push_back("create-clean"); }
+
+    void restore(const fs::path& path, const std::string&, const std::string&) override {
+        if (fail_restore) {
+            throw upgrade::Error("restore failed");
+        }
+        restored = true;
+        events.push_back("restore:" + path.filename().string());
+    }
+
+    std::string dump(const std::string&, const fs::path& path, std::string_view kind) override {
+        const auto name = path.filename().string();
+        if (is_source) {
+            events.push_back("source-data");
+            return "original";
+        }
+        events.push_back("dump:" + name);
+        if (kind == "schema") {
+            write_private_file(path, "CREATE TABLE accounts (id INT)");
+        }
+        const std::map<std::string, std::string> digests{{"restored-data.sql", bad_restore_hash ? "different" : "original"},
+            {"migrated-data.sql", "migrated"}, {"clean-data.sql", "migrated"}, {"prepared.sql", "prepared"}};
+        return digests.contains(name) ? digests.at(name) : "schema";
+    }
+
+    Json tables(const std::string&) override {
+        return Json::array({{{"name", "accounts"}, {"type", "BASE TABLE"}, {"engine", "InnoDB"}, {"next", nullptr}}});
+    }
+    Json rows(const std::string&, const std::string&) override { return Json::array(); }
+    Strings sql(const std::string&, const std::string&) override {
+        events.push_back("sql");
+        return {"0"};
+    }
+
+    fs::path datadir;
+    Strings& events;
+    bool is_source, fail_restore = false, bad_restore_hash = false, restored = false;
+};
+
+void rebuild_cases() {
+    const TestDirectory directory("dc24h-upgrade-rebuild");
+    const auto source_root = directory.path / "production";
+    const auto scratch_root = directory.path / "scratch";
+    fs::create_directory(source_root);
+    fs::create_directory(scratch_root);
+    Strings events;
+    FakeDatabase source(source_root, events, true);
+    FakeDatabase scratch(source_root, events);
+    rejects([&] { upgrade::assert_scratch(source, scratch, "dc24h", true); }, "distinct datadir");
+    scratch.datadir = scratch_root;
+    const auto migrate = [&] { events.push_back("migrate"); };
+    const auto rebuild = [&] {
+        return upgrade::rebuild_database(source, scratch, "dc24h", directory.path, migrate,
+                                         directory.path / "original.sql", "backup");
+    };
+    const auto has = [&](std::string_view name) {
+        return std::ranges::find(events, name) != events.end();
+    };
+    scratch.fail_restore = true;
+    rejects(rebuild, "restore failed");
+    require(!has("drop-scratch") && !has("drop-source"));
+    scratch.fail_restore = false;
+
+    scratch.bad_restore_hash = true;
+    rejects(rebuild, "differs from the source database");
+    require(!has("drop-scratch") && !has("drop-source") && !has("migrate"));
+    scratch.bad_restore_hash = false;
+    scratch.restored = false;
+    events.clear();
+
+    const auto result = rebuild();
+    require(result.prepared == directory.path / "prepared.sql" &&
+            result.prepared_hash == "prepared" && result.data_hash == "migrated");
+    const auto order = [&](std::string_view first, std::string_view next) {
+        require(has(first) && has(next) && std::ranges::find(events, first) < std::ranges::find(events, next),
+                "Incorrect database rebuild operation order");
+    };
+    order("restore:original.sql", "drop-scratch");
+    order("dump:migrated-data.sql", "drop-scratch");
+    order("create-clean", "restore:migrated-data.sql");
+    order("dump:clean-data.sql", "dump:prepared.sql");
+    require(std::ranges::count(events, "migrate") == 2 && !has("drop-source"));
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    return beta_test::test_main([&] {
+        process_test::require(argc == 2, "Usage: dc24h_upgrade_tests UPGRADE-CORE");
+        file_plan(argv[1]);
+        retire_units();
+        paths_and_journal(argv[1]);
+        sql_metadata();
+        rebuild_cases();
+    });
+}

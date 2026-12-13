@@ -30,7 +30,7 @@ from dc24h_home import (
     DEFAULT_HUB_DESCRIPTION, DEFAULT_HUB_NAME, default_hub_home, default_hub_name, install_paths,
     supports_hub_language, supports_hub_name, supports_hub_profile, valid_hub_home, valid_hub_name,
 )
-from dc24h_service import MANAGED_UNITS, SPLIT_UNITS, UNIT, units_for_release
+from dc24h_service import MANAGED_UNITS, SPLIT_UNITS, UNIT, programs_for_release, units_for_release
 
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -51,7 +51,8 @@ PACKAGE_GROUPS = {
     "MariaDB": ("mariadb-server", "mariadb-client"),
     "Build and runtime dependencies": (
         "build-essential", "cmake", "libssl-dev", "libgcrypt20-dev", "libutf8proc-dev",
-        "libmariadb-dev", "libcurl4-openssl-dev", "libmaxminddb-dev", "python3-maxminddb", "msmtp", "ca-certificates", "openssl", "iproute2",
+        "libmariadb-dev", "libcurl4-openssl-dev", "nlohmann-json3-dev", "libmaxminddb-dev", "python3-maxminddb",
+        "msmtp", "ca-certificates", "openssl", "iproute2",
     ),
 }
 ACCOUNT_LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
@@ -1591,7 +1592,7 @@ def install(config_path=None, reset_install=False):
         with tempfile.TemporaryDirectory(prefix="dc24h-build-", dir="/var/tmp") as build:
             manifest_path = Path(build) / "installed-files.json"
             run("cmake", "-S", str(SOURCE), "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=OFF")
-            run("cmake", "--build", build, "--parallel", jobs, "--target", "dc24h", "dc24h-owner", "dc24h-account-admin")
+            run("cmake", "--build", build, "--parallel", jobs, "--target", *programs_for_release(SOURCE))
             run(sys.executable, str(SOURCE / "scripts/stage4_install.py"),
                 "--manifest-out", str(manifest_path),
                 *(("--hub-home", hub_home) if hub_home else ()),
