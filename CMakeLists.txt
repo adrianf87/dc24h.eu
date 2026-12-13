@@ -1571,6 +1571,8 @@ if(BUILD_TESTING)
                 ${adc_auth_test_arguments} "$<TARGET_FILE:account_management_tests>" management)
             set_tests_properties(accounts.adc_authentication.process accounts.management.process PROPERTIES
                 TIMEOUT 240 ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
+            # The management fixture runs two password derivations concurrently.
+            set_tests_properties(accounts.management.process PROPERTIES PROCESSORS 2)
         endif()
 
         add_executable(account_webadmin_process_tests

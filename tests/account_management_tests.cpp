@@ -134,10 +134,13 @@ void ownership(const Options& options, const std::string& key_path) {
     // one creates an Owner, even before any account row exists to lock.
     std::barrier gate(2); int wins[2]{},denials[2]{}; std::exception_ptr errors[2];
     const auto run = [&](int i) {
-        try { Connection db(options); after_kdf = [&]{ gate.arrive_and_wait(); };
+        bool reached_kdf = false;
+        try { Connection db(options); after_kdf = [&]{ reached_kdf = true; gate.arrive_and_wait(); };
             try { (void)AccountManagementService(db).bootstrap_owner("BootstrapOwner"+std::to_string(i),original,10); wins[i]=1; }
             catch (const ManagementError& e) { require(e.kind()==ManagementErrorKind::stale || e.kind()==ManagementErrorKind::unauthorized); denials[i]=1; }
-        } catch (...) { errors[i]=std::current_exception(); gate.arrive_and_drop(); }
+            require(reached_kdf);
+        } catch (...) { errors[i]=std::current_exception(); }
+        if (!reached_kdf) { gate.arrive_and_drop(); }
     };
     std::jthread first(run,0),second(run,1); first.join(); second.join();
     for (auto error : errors) { if (error) { std::rethrow_exception(error); } }
@@ -300,10 +303,13 @@ void integration(const Options& options,const std::string& key_path) {
     std::barrier gate(2); int wins[2]{},stales[2]{};std::exception_ptr errors[2];
     const auto concurrent=create(c,"ManagementConcurrent");
     const auto run=[&](int index) {
-        try { Connection db(options); after_kdf=[&]{ gate.arrive_and_wait(); };
+        bool reached_kdf = false;
+        try { Connection db(options); after_kdf=[&]{ reached_kdf = true; gate.arrive_and_wait(); };
           try { (void)AccountManagementService(db).reset_password(admin,original,concurrent,reset,20);wins[index]=1; }
           catch (const ManagementError& error) { require(error.kind()==ManagementErrorKind::stale);stales[index]=1; }
-        } catch (...) { errors[index]=std::current_exception();gate.arrive_and_drop(); }
+          require(reached_kdf);
+        } catch (...) { errors[index]=std::current_exception(); }
+        if (!reached_kdf) { gate.arrive_and_drop(); }
     };
     std::jthread first(run,0),second(run,1);first.join();second.join();
     for (auto error : errors) { if (error) { std::rethrow_exception(error); } }

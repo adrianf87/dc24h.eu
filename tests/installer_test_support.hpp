@@ -10,14 +10,26 @@
 #include <iostream>
 
 #if defined(DC24H_SANITIZE_ADDRESS)
-// The system CPython datetime module retains type allocations after Py_FinalizeEx.
-extern "C" const char* __lsan_default_suppressions() {
-    return "leak:PyInit__datetime\n";
-}
+#include <sanitizer/lsan_interface.h>
 #endif
 
 namespace installer_test {
 using namespace process_test;
+
+// System CPython can retain runtime and module allocations after finalization.
+// Ignore those imports and initialization while tracking allocations made by the tests.
+struct InterpreterStartup {
+    InterpreterStartup() {
+#if defined(DC24H_SANITIZE_ADDRESS)
+        __lsan_disable();
+#endif
+    }
+    ~InterpreterStartup() {
+#if defined(DC24H_SANITIZE_ADDRESS)
+        __lsan_enable();
+#endif
+    }
+};
 
 class PythonError : public std::runtime_error {
 public:
@@ -153,7 +165,12 @@ inline Object call(const Object& function, std::initializer_list<Object> args = 
 }
 
 inline Object module(const char* name) {
-    return Object::take(PyImport_ImportModule(name));
+    PyObject* imported;
+    {
+        const InterpreterStartup startup;
+        imported = PyImport_ImportModule(name);
+    }
+    return Object::take(imported);
 }
 
 inline Object path(const fs::path& value) {
@@ -218,12 +235,15 @@ inline void rejects(auto action, std::string_view reason = {},
 inline int run_installer_tests(int argc, char** argv, auto test) {
     try {
         require(argc == 2 || argc == 3, "Expected the source tree and optional OpenSSL executable");
-        PyConfig config;
-        PyConfig_InitIsolatedConfig(&config);
-        config.write_bytecode = 0;
-        const auto status = Py_InitializeFromConfig(&config);
-        PyConfig_Clear(&config);
-        require(!PyStatus_Exception(status), "Cannot initialize installer runtime");
+        {
+            const InterpreterStartup startup;
+            PyConfig config;
+            PyConfig_InitIsolatedConfig(&config);
+            config.write_bytecode = 0;
+            const auto status = Py_InitializeFromConfig(&config);
+            PyConfig_Clear(&config);
+            require(!PyStatus_Exception(status), "Cannot initialize installer runtime");
+        }
         try {
             const fs::path root = argv[1];
             checked(PyList_Insert(module("sys").attr("path").get(), 0, Object((root / "scripts").string()).get()));

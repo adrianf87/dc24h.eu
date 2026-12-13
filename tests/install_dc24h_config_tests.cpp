@@ -77,12 +77,22 @@ void ConfigTests::load_and_summarize() const {
     equals(credentials.item("hub_db"), db_password);
     equals(credentials.item("smtp"), smtp_password);
 
-    const auto saved = call(installer_.attr("write_credentials_file"), {
-        settings.item("credentials_output"), call(installer_.attr("release_metadata")), settings.item("web"), settings.item("hub"),
-        settings.item("db_host"), settings.item("db_port"), settings.item("db_socket"), settings.item("database"),
-        settings.item("hub_user"), settings.item("webadmin_owner"), settings.item("admin_email"), settings.item("hub_owner"),
-        settings.item("hub_owner_cid"), credentials, settings.item("smtp")});
-    equals(saved, summary.string());
+    {
+        // Verify the requested root ownership without granting the fixture extra privileges.
+        const auto ownership = mock();
+        const Patch chown(installer_.attr("os"), "fchown", ownership);
+        const auto saved = call(installer_.attr("write_credentials_file"), {
+            settings.item("credentials_output"), call(installer_.attr("release_metadata")), settings.item("web"), settings.item("hub"),
+            settings.item("db_host"), settings.item("db_port"), settings.item("db_socket"), settings.item("database"),
+            settings.item("hub_user"), settings.item("webadmin_owner"), settings.item("admin_email"), settings.item("hub_owner"),
+            settings.item("hub_owner_cid"), credentials, settings.item("smtp")});
+        equals(saved, summary.string());
+        call(ownership.attr("assert_called_once"));
+        const auto args = ownership.attr("call_args").attr("args").sequence();
+        require(args.size() == 3, "Expected descriptor, UID, and GID");
+        equals(args[1], 0);
+        equals(args[2], 0);
+    }
     require(fs::status(summary).permissions() == private_mode);
     const auto body = read_file(summary);
     for (const auto* expected : {panel_password, hub_password, db_password, "adc://hub.example.test:1511",
