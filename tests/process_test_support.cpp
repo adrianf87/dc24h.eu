@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <sstream>
 #include <thread>
 #include <utility>
 
@@ -138,6 +139,21 @@ std::string read_file(const fs::path& path) {
     std::ifstream input(path, std::ios::binary);
     require(input.is_open(), "Cannot read test file " + path.filename().string());
     return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+long rss_kib(pid_t pid) {
+    std::ifstream status("/proc/" + std::to_string(pid) + "/status");
+    require(status.is_open(), "Cannot read fixture /proc status");
+    for (std::string row; std::getline(status, row);) {
+        if (row.starts_with("VmRSS:")) {
+            std::istringstream value(row.substr(6));
+            long kib = 0;
+            std::string unit;
+            require((value >> kib >> unit) && unit == "kB", "Invalid fixture VmRSS");
+            return kib;
+        }
+    }
+    throw std::runtime_error("Fixture /proc status has no VmRSS");
 }
 
 void write_private_file(const fs::path& path, std::string_view content) {

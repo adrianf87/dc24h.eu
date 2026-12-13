@@ -13,7 +13,7 @@ import time
 import unittest
 
 from network_process_tests import Hub
-from adc_login_process_tests import Peer,pair
+from adc_process_test_peer import Peer,pair
 from tls_support import credentials,tls_endpoint
 
 NCDC=sys.argv.pop(1)

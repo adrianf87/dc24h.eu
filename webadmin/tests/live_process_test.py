@@ -17,7 +17,7 @@ import unittest
 binary = str(Path(sys.argv[1]).resolve())
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root.parent / 'tests'))
-from adc_login_process_tests import Peer
+from adc_process_test_peer import Peer
 
 class UnixHttp(http.client.HTTPConnection):
     def __init__(self, endpoint):

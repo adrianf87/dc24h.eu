@@ -5,10 +5,8 @@
 #include <signal.h>
 #include <sys/socket.h>
 
-#include <fstream>
 #include <iostream>
 #include <regex>
-#include <sstream>
 #include <thread>
 
 namespace {
@@ -122,21 +120,6 @@ Fd connect_tcp(unsigned port, std::chrono::seconds timeout = 3s, bool small_rece
     require(::connect(fd.get(), reinterpret_cast<const sockaddr*>(&endpoint), sizeof(endpoint)) == 0,
             "Cannot connect to fixture loopback listener");
     return fd;
-}
-
-long rss_kib(pid_t pid) {
-    std::ifstream status("/proc/" + std::to_string(pid) + "/status");
-    require(status.is_open(), "Cannot read fixture /proc status");
-    for (std::string row; std::getline(status, row);) {
-        if (row.starts_with("VmRSS:")) {
-            std::istringstream value(row.substr(6));
-            long kib = 0;
-            std::string unit;
-            require((value >> kib >> unit) && unit == "kB", "Invalid fixture VmRSS");
-            return kib;
-        }
-    }
-    throw std::runtime_error("Fixture /proc status has no VmRSS");
 }
 
 void half_open_tls(const std::string& runner, const std::string& openssl) {

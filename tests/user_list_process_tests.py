@@ -3,7 +3,7 @@ import pathlib
 import tempfile
 import unittest
 
-from adc_login_process_tests import Peer, pair
+from adc_process_test_peer import Peer, pair
 from network_process_tests import Hub
 from tls_support import credentials, connect_tls
 

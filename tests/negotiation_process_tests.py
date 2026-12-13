@@ -7,7 +7,7 @@ import time
 import unittest
 
 from network_process_tests import Hub,drain_until_eof
-from adc_login_process_tests import Peer,pair
+from adc_process_test_peer import Peer,pair
 from tls_support import credentials,tls_endpoint
 
 class NegotiationProcessTests(unittest.TestCase):

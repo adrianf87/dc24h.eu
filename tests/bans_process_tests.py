@@ -5,7 +5,7 @@ import socket
 import subprocess
 import time
 from pathlib import Path
-from adc_login_process_tests import Peer, pair
+from adc_process_test_peer import Peer, pair
 import unittest
 
 

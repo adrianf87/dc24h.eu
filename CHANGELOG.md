@@ -1,5 +1,10 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 62
+
+- Run the ADC/ADCS guest-login process suite directly in C++, covering presence, rejection, TLS deadlines and slow-reader fairness.
+- Add the Build 62 offline upgrade manifest with hub migration 13 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 61
 
 - Run the ADC/ADCS CTM routing, recovery and privacy process test in C++ over IPv4 and IPv6.

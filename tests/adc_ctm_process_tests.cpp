@@ -201,7 +201,7 @@ void routing_recovery_and_privacy(const std::string& binary, const std::string& 
     Hub hub(binary, openssl, ipv6);
     auto login = [&](unsigned seed, std::initializer_list<AdcPeer*> observers) {
         auto peer = hub.connect(encrypted);
-        peer->login("CtmUser" + std::to_string(seed), seed, ipv6);
+        peer->login("CtmUser" + std::to_string(seed), seed, {.ipv6 = ipv6});
         for (auto* observer : observers) {
             expect_prefix(*observer, "BINF " + peer->sid + ' ');
         }

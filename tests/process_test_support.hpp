@@ -75,6 +75,7 @@ void run_command(std::vector<std::string> arguments, const fs::path& log,
                  std::string_view description, std::chrono::seconds timeout = 30s);
 std::string read_file(const fs::path& path);
 void write_private_file(const fs::path& path, std::string_view content);
+long rss_kib(pid_t pid);
 std::string random_token();
 
 void create_loopback_certificate(const std::string& openssl, const fs::path& cert,

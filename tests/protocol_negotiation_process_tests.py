@@ -3,7 +3,7 @@ import json
 import pathlib
 import tempfile
 import unittest
-from adc_login_process_tests import Peer, pair
+from adc_process_test_peer import Peer, pair
 from transfer_statistics_support import assert_statistics
 from api_support import enable_api, fetch_status
 from network_process_tests import Hub, drain_until_eof

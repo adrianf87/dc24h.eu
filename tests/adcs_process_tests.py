@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 from network_process_tests import BINARY, Hub, drain_until_eof
-from adc_login_process_tests import Peer
+from adc_process_test_peer import Peer
 from adc_process_tests import counters
 from ipv6_loopback_support import ipv6_loopback_available
 from tls_support import credentials, connect_tls, tls_endpoint, finish_tls, TLS_READY

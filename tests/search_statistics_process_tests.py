@@ -5,7 +5,7 @@ import tempfile
 import time
 import unittest
 
-from adc_login_process_tests import Peer
+from adc_process_test_peer import Peer
 from api_support import enable_api, fetch_status
 from network_process_tests import Hub
 from tls_support import credentials, connect_tls

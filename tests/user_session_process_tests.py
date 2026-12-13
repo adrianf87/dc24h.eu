@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from network_process_tests import Hub,drain_until_eof
-from adc_login_process_tests import Peer
+from adc_process_test_peer import Peer
 from tls_support import credentials,connect_tls,tls_endpoint
 
 RECORD=re.compile(rb'Connection id=(\d+) transport=(ADC|ADCS) event=([a-z_]+)')
