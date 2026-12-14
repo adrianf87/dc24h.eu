@@ -65,12 +65,14 @@ public:
 
     unsigned plain_port() const { return plain_port_; }
     unsigned tls_port() const { return tls_port_; }
+    const fs::path& config_path() const { return ini_; }
     const fs::path& cert() const { return cert_; }
     const fs::path& key() const { return key_; }
     const std::string secret;
 
 private:
     const TestDirectory directory_;
+    const fs::path ini_ = directory_.path / "hub.ini";
     const fs::path cert_ = directory_.path / "certificate.pem";
     const fs::path key_ = directory_.path / "private.pem";
     const fs::path api_ = directory_.path / "admin.sock";

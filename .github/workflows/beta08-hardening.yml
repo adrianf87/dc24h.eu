@@ -50,7 +50,7 @@ jobs:
           cmake -S . -B "$RUNNER_TEMP/beta08-tsan" -DCMAKE_BUILD_TYPE=Debug \
             -DBUILD_TESTING=ON -DDC24H_SANITIZER=thread
           cmake --build "$RUNNER_TEMP/beta08-tsan" \
-            --target dc24h core_tests process_tests core_startup_test_hub api_test_client logging_tests adc_tests adc_syntax_tests network_tests adc_security_tests adc_sch_tests \
+            --target dc24h core_tests process_tests shutdown_process_tests api_test_client logging_tests adc_tests adc_syntax_tests network_tests adc_security_tests adc_sch_tests \
                      adc_rcm_tests adc_ctm_tests protocol_negotiation_tests beta_evidence \
                      transfer_token_tests --parallel "$(nproc)"
       - name: Execute bounded TSAN regressions (incompatible runtime fails closed)

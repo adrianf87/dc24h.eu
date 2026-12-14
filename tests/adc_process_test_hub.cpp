@@ -86,7 +86,6 @@ AdcHub::AdcHub(const std::string& binary, const std::string& openssl, std::strin
     }
 
     const std::string host = ipv6_ ? "[::1]" : "127.0.0.1";
-    const auto ini = directory_.path / "hub.ini";
     auto config = "[network]\nlisten=" + (options.plain ? host + ":0" : "none") + '\n' +
                   (options.adcs ? "adcs_listen=" + host + ':' + std::to_string(options.tls_port) + '\n' : "") +
                   options.network_settings +
@@ -97,7 +96,7 @@ AdcHub::AdcHub(const std::string& binary, const std::string& openssl, std::strin
         write_private_file(token, secret + '\n');
         config += "[api]\nenabled=on\nsocket=" + api_.string() + "\ntoken_file=" + token.string() + '\n';
     }
-    write_private_file(ini, config);
+    write_private_file(ini_, config);
     if (options.motd) {
         write_private_file(directory_.path / "motd", *options.motd);
     }
@@ -105,7 +104,7 @@ AdcHub::AdcHub(const std::string& binary, const std::string& openssl, std::strin
     const Fd input(::open("/dev/null", O_RDONLY | O_CLOEXEC));
     const Fd output(::open(output_.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
     const Fd log(::open(log_.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
-    std::vector<std::string> arguments{binary, "--config", ini.string()};
+    std::vector<std::string> arguments{binary, "--config", ini_.string()};
     if (options.log_connections) {
         arguments.insert(arguments.end(), {"--log-connections", "on"});
     }

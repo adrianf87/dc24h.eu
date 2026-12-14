@@ -80,6 +80,7 @@ long rss_kib(pid_t pid);
 std::string random_token();
 std::string os_release_value(std::string_view key);
 Fd bind_ipv4_loopback();
+Fd listen_unix(const fs::path& path);
 unsigned ipv4_socket_port(const Fd& socket);
 Fd connect_ipv4_loopback(unsigned port, std::chrono::seconds timeout = 3s,
                          const char* source = nullptr);

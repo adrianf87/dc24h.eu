@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <pwd.h>
 #include <signal.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -13,6 +14,7 @@
 #include <cerrno>
 #include <charconv>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <sstream>
@@ -169,6 +171,18 @@ Fd bind_ipv4_loopback() {
     require(socket.get() >= 0 &&
             ::bind(socket.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0,
             "Cannot reserve IPv4 loopback port");
+    return socket;
+}
+
+Fd listen_unix(const fs::path& path) {
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    require(path.native().size() < sizeof(address.sun_path), "Fixture Unix socket path is too long");
+    std::memcpy(address.sun_path, path.c_str(), path.native().size() + 1);
+    Fd socket(::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
+    require(socket.get() >= 0 &&
+            ::bind(socket.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0 &&
+            ::listen(socket.get(), 1) == 0, "Cannot listen on fixture Unix socket");
     return socket;
 }
 
