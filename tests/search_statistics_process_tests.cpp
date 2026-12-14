@@ -74,17 +74,9 @@ void search_statistics(const char* binary, const char* openssl, bool encrypted) 
              3s, "Disconnect did not clear the tracked search");
     expect_private_values_absent(hub.stop(), {"StatsPrivate", hub.secret});
 
-    const TestDirectory directory("dc24h-search-restart");
-    const auto log = directory.path / "hub.log";
-    Child restarted({binary, "--config", hub.config_path().string()}, log);
-    wait_for([&] {
-        require(!restarted.poll(), "Restarted search fixture exited");
-        return read_file(log).find("Core running") != std::string::npos;
-    }, 5s, "Restarted search fixture did not become ready");
-    const auto fresh = hub.status().at("search");
+    const auto fresh = hub.status_after_restart(binary).at("search");
     require(fresh.at("statistics") == zero, "Search counters persisted across restart");
     require(fresh.at("configuration") == configuration, "Restart changed search settings");
-    restarted.stop("restarted search fixture");
 }
 } // namespace
 

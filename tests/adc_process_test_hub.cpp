@@ -1,5 +1,6 @@
 #include "adc_process_test_hub.hpp"
 #include "api_support.hpp"
+#include "process_test_command.hpp"
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -167,6 +168,20 @@ Json AdcHub::status() const {
     require(response.status == 200, "Unexpected fixture API status");
     const auto snapshot = Json::parse(response.body, nullptr, false);
     require(snapshot.is_object(), "Invalid JSON status snapshot");
+    return snapshot;
+}
+
+Json AdcHub::status_after_restart(const std::string& binary) const {
+    require(!running(), "Stop the fixture hub before restarting it with the same configuration");
+    const TestDirectory directory("dc24h-hub-restart");
+    const auto log = directory.path / "hub.log";
+    Child restarted({binary, "--config", ini_.string()}, log);
+    wait_for([&] {
+        require(!restarted.poll(), "Restarted fixture hub exited");
+        return read_file(log).find("Core running") != std::string::npos;
+    }, 5s, "Restarted fixture hub did not become ready");
+    const auto snapshot = status();
+    restarted.stop("restarted fixture hub");
     return snapshot;
 }
 

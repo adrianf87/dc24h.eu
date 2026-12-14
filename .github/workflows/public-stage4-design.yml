@@ -215,7 +215,7 @@ jobs:
             --property=PrivateNetwork=yes --property=ProtectSystem=strict \
             --property=TemporaryFileSystem=/tmp:rw,mode=1777 \
             --property="WorkingDirectory=$fixture" \
-            /usr/bin/python3 -B -m unittest discover -s tests -p 'stage4_webadmin_bridge_tests.py' -v
+            "$fixture/stage4_webadmin_bridge_tests" "$fixture"
 
   mariadb-qualification:
     name: Disposable Stage IV MariaDB and C++ authentication / ${{ matrix.os }}

@@ -34,6 +34,8 @@ add_dc24h_source_policy_test(project_language_policy_tests project.metadata.lang
 add_dc24h_source_policy_test(public_stage4_boundary_tests public.stage4.boundary "${dc24h_source_root}")
 add_dc24h_source_policy_test(remote_gateway_config_tests remote.gateway.config "${dc24h_source_root}")
 add_dc24h_source_policy_test(threat_model_tests security.threat_model "${dc24h_source_root}")
+add_dc24h_source_policy_test(twilight_stage3_branding_tests twilight.stage3.branding "${dc24h_source_root}")
+set_tests_properties(twilight.stage3.branding PROPERTIES TIMEOUT 15)
 
 option(DC24H_BUILD_STAGE4_SCRIPT_TESTS "Build Stage IV fixtures for the installed operational scripts" OFF)
 if(DC24H_BUILD_STAGE4_SCRIPT_TESTS AND NOT TARGET Python3::Python)

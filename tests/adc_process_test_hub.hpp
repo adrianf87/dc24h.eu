@@ -57,6 +57,7 @@ public:
     std::unique_ptr<AdcPeer> connect(bool encrypted = false, const char* ipv4_source = nullptr) const;
     AdcApiResponse api_request(std::string_view method, std::string_view path, std::string_view token) const;
     nlohmann::json status() const;
+    nlohmann::json status_after_restart(const std::string& binary) const;
     std::string stop(int signal_number = SIGTERM);
     std::string log() const { return read_file(log_); }
     void select_credentials(const TlsCredentials& credentials) const;
