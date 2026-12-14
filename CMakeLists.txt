@@ -245,7 +245,24 @@ set_target_properties(MaxMindDB::MaxMindDB PROPERTIES
     IMPORTED_LOCATION "${MAXMINDDB_LIBRARY}"
     INTERFACE_INCLUDE_DIRECTORIES "${MAXMINDDB_INCLUDE_DIR}")
 
-add_library(dc24h_network src/network/tcp_server.cpp src/network/maxmind_location.cpp)
+add_library(dc24h_network src/network/tcp_server.cpp
+    src/network/tcp_server/admission.cpp
+    src/network/tcp_server/connection.cpp
+    src/network/tcp_server/control.cpp
+    src/network/tcp_server/deadlines.cpp
+    src/network/tcp_server/diagnostics.cpp
+    src/network/tcp_server/events.cpp
+    src/network/tcp_server/input.cpp
+    src/network/tcp_server/listener.cpp
+    src/network/tcp_server/live_settings.cpp
+    src/network/tcp_server/output.cpp
+    src/network/tcp_server/reactor.cpp
+    src/network/tcp_server/shutdown.cpp
+    src/network/tcp_server/socket.cpp
+    src/network/tcp_server/statistics.cpp
+    src/network/tcp_server/tls.cpp
+    src/network/maxmind_location.cpp
+)
 target_compile_features(dc24h_network PUBLIC cxx_std_20)
 set_target_properties(dc24h_network PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_network PUBLIC include)
