@@ -423,7 +423,24 @@ set_target_properties(dc24h_admin PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_admin PUBLIC include)
 target_link_libraries(dc24h_admin PUBLIC dc24h_bans dc24h_audit PRIVATE OpenSSL::Crypto)
 target_compile_options(dc24h_admin PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-add_library(dc24h_account_api src/api/accounts.cpp src/api/webadmin.cpp)
+add_library(dc24h_account_api
+    src/api/accounts.cpp
+    src/api/accounts/bans.cpp
+    src/api/accounts/certificates.cpp
+    src/api/accounts/configuration.cpp
+    src/api/accounts/form.cpp
+    src/api/accounts/host.cpp
+    src/api/accounts/hub_profile.cpp
+    src/api/accounts/hublist.cpp
+    src/api/accounts/kick.cpp
+    src/api/accounts/maintenance.cpp
+    src/api/accounts/management.cpp
+    src/api/accounts/service.cpp
+    src/api/accounts/session.cpp
+    src/api/accounts/stage4_account.cpp
+    src/api/accounts/stage4_admin.cpp
+    src/api/webadmin.cpp
+)
 target_compile_features(dc24h_account_api PUBLIC cxx_std_20)
 target_include_directories(dc24h_account_api PUBLIC include)
 target_link_libraries(dc24h_account_api PUBLIC dc24h_api dc24h_admin dc24h_configuration)

@@ -58,7 +58,7 @@ class StageIVTechnicalIdentityTests(unittest.TestCase):
         self.assertIn('unit: "dc24h-twilight.service"', source("webadmin/tests/hub-service.test.ts"))
         self.assertIn("assert.throws(() => parseHubServiceStatus(wrong))",
                       source("webadmin/tests/hub-service.test.ts"))
-        self.assertIn("dc24h.service", source("src/api/accounts.cpp"))
+        self.assertIn("dc24h.service", source("src/api/accounts/service.cpp"))
 
     def test_npm_package_manifest_matches_lockfile(self):
         manifest = json.loads(source("webadmin/package.json"))
