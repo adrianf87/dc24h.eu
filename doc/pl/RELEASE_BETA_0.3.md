@@ -30,7 +30,7 @@ Draft do osobnej decyzji po przeglądzie.
    kontrolę zależności npm oraz ASan/UBSan. Sprawdź zadania pominięte.
 2. **Brama kontroli wydania:** po skonfigurowaniu kompilacji CMake uruchom
    `ctest --test-dir build --output-on-failure -R '^(beta[.]baseline|beta[.]release[.]gate|remote[.]gateway[.]config)$'`,
-   `python3 tests/project_checks.py` i testy Node. Wersja huba, API,
+   `ctest --test-dir build -R '^project\.metadata$'` i testy Node. Wersja huba, API,
    kontrolera, WebAdmin i fixtures musi wynosić `beta-0.3.12`.
 3. **Zakres bezpieczeństwa:** pięć tras `/remote/v1` tylko do odczytu,
    bieżąca kontrola uprawnień C++, brak zdalnych operacji zapisu, brak
@@ -44,7 +44,7 @@ Draft do osobnej decyzji po przeglądzie.
    (SAN, ważność, zaufanie), szyfry TLS, nagłówki, systemd i gniazdo C++.
    Jeśli operator uruchomi prywatny pilotaż, zweryfikuj klucz SSH i
    certyfikat HTTPS, wykonaj
-   `python3 scripts/remote_pilot_check.py --ca-file ...` oraz sprawdź,
+   `./build/dc24h-remote-pilot-check --ca-file ...` oraz sprawdź,
    że lokalny tunel na stacji słucha tylko na `127.0.0.1`.
 6. **Audyt operacyjny:** zapewnij uprawnienia dostępu, trwały journald,
    retencję, alerty i kopie poza hostem. Obecne wpisy nie przypisują

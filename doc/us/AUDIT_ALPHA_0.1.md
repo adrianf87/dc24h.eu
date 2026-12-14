@@ -14,7 +14,7 @@ This is a source/configuration review and reproducible regression audit, includi
 
 | Area | Verified implementation and evidence | Boundary still to implement |
 | --- | --- | --- |
-| Core | Lifecycle, synchronous signals, stop/wakeup and startup rollback; `src/core/`, `tests/process_tests.py` | Separate transport/session readiness; health presently means API responsiveness |
+| Core | Lifecycle, synchronous signals, stop/wakeup and startup rollback; `src/core/`, `tests/process_tests.cpp` | Separate transport/session readiness; health presently means API responsiveness |
 | Network | Nonblocking epoll, IPv4/IPv6, RAII ownership, bounded reads/accepts, quotas and deadlines; `src/network/tcp_server.cpp`, network/security process suites | Outbound buffers, partial writes, backpressure and slow-reader policy |
 | ADC | LF framing, bounds, UTF-8/NFC, escapes, headers and unknown command representation; `src/adc/parser.cpp`, ADC suites | Serializer, SUP/hash negotiation, SID allocation, state/identity validation and dispatch |
 | ADCS | Nonblocking OpenSSL receive/handshake, TLS 1.2 minimum, credentials checked; `src/adcs/tls.cpp`, ADCS and ncdc suites | Send/retry semantics, bounded close_notify, certificate reload; cipher defaults depend on installed OpenSSL policy |
@@ -57,7 +57,7 @@ Final stage checks are recorded in [CHANGELOG.md](../../CHANGELOG.md). Reproduce
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DDC24H_REQUIRE_INTEGRATION_TESTS=ON
 cmake --build build --parallel 2
 ctest --test-dir build --output-on-failure
-python3 tests/project_checks.py
+ctest --test-dir build -R '^project\.metadata$'
 npm --prefix webadmin ci
 npm --prefix webadmin run build
 npm --prefix webadmin test

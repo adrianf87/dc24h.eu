@@ -1,0 +1,86 @@
+#include "beta_source_checks.hpp"
+#include "process_test_command.hpp"
+#include "remote_pilot_check.hpp"
+
+namespace {
+using namespace beta_test;
+using namespace dc24h::remote_pilot;
+
+struct PilotFixture {
+    std::vector<std::string> seen;
+    std::map<std::string, long> statuses{{"/remote.html", 200}, {"/remote/v1/session", 401}, {"/remote/v1/summary", 401},
+                                        {"/admin-api", 403}, {"/index.html", 403}};
+    std::optional<Response> reply;
+
+    Response request(const Request& request) {
+        require(request.host == "localhost" && request.port == 8443 && request.timeout_seconds == 4,
+                "Pilot escaped the fixed loopback HTTPS origin");
+        require(request.method == "GET" && request.accept == "text/html, application/json",
+                "Pilot did not send a read-only request");
+        const auto path = std::string(request.path);
+        seen.push_back(path);
+        if (reply) {
+            return *reply;
+        }
+        Response result{statuses.at(path), {{"Cache-Control", "no-store"}, {"X-Content-Type-Options", "nosniff"}}};
+        if (path == "/remote.html") {
+            result.headers["Content-Type"] = "text/html; charset=utf-8";
+        }
+        return result;
+    }
+
+    std::size_t check() {
+        return check_endpoints([&](const Request& read) { return request(read); });
+    }
+};
+
+void pilot_contract() {
+    PilotFixture good;
+    require(good.check() == 5, "Expected five pilot reads");
+    require(good.seen == Arguments{"/remote.html", "/remote/v1/session", "/remote/v1/summary", "/admin-api", "/index.html"},
+            "Pilot request path or order changed");
+    for (const auto path : {"/admin-api", "/index.html"}) {
+        PilotFixture hidden;
+        hidden.statuses[path] = 404;
+        require(hidden.check() == 5, "Expected 404 to be accepted for unavailable private routes");
+    }
+
+    for (const auto& [path, status] : {std::pair{"/remote/v1/session", 302}, {"/admin-api", 200}, {"/remote/v1/summary", 200}}) {
+        PilotFixture denied;
+        denied.statuses[path] = status;
+        rejects([&] { denied.check(); }, "unexpected HTTP status");
+        require(denied.seen.back() == path, "Pilot continued probing after unexpected HTTP status");
+    }
+
+    PilotFixture bad_cache;
+    bad_cache.reply = Response{200, {{"Cache-Control", "private"}, {"X-Content-Type-Options", "nosniff"}}};
+    rejects([&] { bad_cache.check(); }, "missing no-store");
+    PilotFixture bad_nosniff;
+    bad_nosniff.reply = Response{200, {{"Cache-Control", "no-store"}}};
+    rejects([&] { bad_nosniff.check(); }, "missing nosniff");
+
+    for (const auto type : {"application/json", "text/html-malformed", "", "text/plain"}) {
+        PilotFixture wrong_media;
+        wrong_media.reply = Response{200, {{"Cache-Control", "no-store"}, {"X-Content-Type-Options", "nosniff"},
+                                           {"Content-Type", type}}};
+        rejects([&] { wrong_media.check(); }, "expected HTML");
+    }
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    return beta_test::test_main([&] {
+        require(argc == 3, "Expected the source tree and pilot executable");
+        pilot_contract();
+        const TestDirectory directory("dc24h-pilot");
+        const auto missing_ca = (directory.path / "missing-ca.pem").string();
+        capture({argv[2], "--ca-file", missing_ca}).expect(2);
+        capture({argv[2], "--ca-file", missing_ca, "--host", "example.invalid"}).expect(2);
+        SourceChecks sources(argv[1]);
+        sources.check("src/operations/remote_pilot_check.cpp",
+            {R"(CURLOPT_PROXY, "")", "CURLOPT_SSL_VERIFYPEER, 1L", "CURLOPT_SSL_VERIFYHOST, 2L",
+             "CURL_SSLVERSION_TLSv1_2", "CURLOPT_CAINFO, ca.c_str()", "CURLOPT_RESOLVE", "127.0.0.1"},
+            {"https://0.0.0.0"});
+        sources.finish();
+    });
+}

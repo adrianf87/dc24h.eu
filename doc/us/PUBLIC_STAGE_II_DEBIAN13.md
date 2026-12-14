@@ -22,12 +22,14 @@ Stage I's isolated Debian 13/ncdc evidence and OWNER acceptance are recorded in 
 
 ## 1. Safe host inventory: the first deliverable
 
-`scripts/public_stage2_preflight.py` is **read-only** and prints a bounded JSON document to stdout. Run it only on a host the OWNER has authorized for inventory, with a pinned, previously reviewed checkout. Complete process and metadata visibility requires root privileges; non-root inventory fails closed:
+`dc24h-public-stage2-preflight` is **read-only** and prints a bounded JSON document to stdout. Run it only on a host the OWNER has authorized for inventory, with a pinned, previously reviewed checkout. Complete process and metadata visibility requires root privileges; non-root inventory fails closed:
 
 ```sh
 stage2_sha="<exact-40-character-review-sha>"
 test "$(git rev-parse HEAD)" = "$stage2_sha" || exit 2
-sudo python3 scripts/public_stage2_preflight.py --source-dir . --expected-sha "$stage2_sha"
+cmake -S . -B build -DBUILD_TESTING=OFF
+cmake --build build --target dc24h-public-stage2-preflight
+sudo ./build/dc24h-public-stage2-preflight --source-dir . --expected-sha "$stage2_sha"
 ```
 
 The script does **not** write files, install packages, start/stop services, query private databases, read secrets, create approval markers or change listeners. It captures:

@@ -57,10 +57,12 @@ client or deliberate forwarding to an untrusted host remains a threat.
    workstation (from this repository):
 
    ```sh
-   python3 scripts/remote_pilot_check.py --ca-file /secure/path/remote-ca.pem
+   cmake -S . -B build -DBUILD_TESTING=OFF
+   cmake --build build --target dc24h-remote-pilot-check
+   ./build/dc24h-remote-pilot-check --ca-file /secure/path/remote-ca.pem
    ```
 
-   The checker uses Python's verifying TLS client, always connects to
+   The checker uses libcurl with TLS certificate and hostname verification, always connects to
    `localhost:8443`, and sends five **unauthenticated GETs** only. It verifies
    the portal is available, session/summary reject unauthenticated access,
    the local admin shell and `/admin-api` remain unavailable, and all checks

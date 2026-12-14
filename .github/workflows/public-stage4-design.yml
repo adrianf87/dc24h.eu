@@ -11,7 +11,13 @@ on:
       - 'doc/us/PUBLIC_STAGE_IV_WEBADMIN_IMPLEMENTATION.md'
       - 'doc/pl/PUBLIC_STAGE_IV_WEBADMIN_IMPLEMENTATION.md'
       - 'doc/pl/PUBLIC_STAGE_IV_WEBADMIN_DESIGN.md'
-      - 'tests/public_stage4_boundary_tests.py'
+      - 'tests/public_stage4_boundary_tests.cpp'
+      - 'tests/project_checks.*'
+      - 'tests/project_language_policy_tests.cpp'
+      - 'tests/process_test_*'
+      - 'tests/beta_test_support.hpp'
+      - 'tests/beta_source_checks.hpp'
+      - 'cmake/source-policy/**'
       - 'webadmin/server/remote-main.ts'
       - 'webadmin/server/public-email-code.ts'
       - 'webadmin/server/public-email-enrollment.ts'
@@ -86,7 +92,7 @@ jobs:
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Verify GitHub-hosted Ubuntu image
         shell: bash
@@ -100,13 +106,15 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Install native source policy test dependencies
+        run: bash .github/scripts/install-ci-deps.sh build-essential cmake libssl-dev nlohmann-json3-dev
       - name: Verify design boundaries without network or sudo
         run: |
-          python3 -m unittest discover -s tests -p 'public_stage4_boundary_tests.py' -v
+          cmake -S cmake/source-policy -B "$RUNNER_TEMP/dc24h-source-policy" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/dc24h-source-policy" --parallel "$(nproc)"
+          ctest --test-dir "$RUNNER_TEMP/dc24h-source-policy" --output-on-failure
           python3 -m unittest discover -s tests -p 'stage4_vps_preflight_tests.py' -v
           python3 -m unittest discover -s tests -p 'stage4_webadmin_bridge_tests.py' -v
-          python3 tests/project_checks.py
-          python3 tests/project_language_policy_tests.py
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'

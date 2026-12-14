@@ -22,11 +22,15 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: webadmin/package-lock.json
+      - name: Install native source policy test dependencies
+        run: bash .github/scripts/install-ci-deps.sh build-essential cmake libssl-dev nlohmann-json3-dev
       - name: Build a verified WebAdmin archive and CycloneDX dependency SBOM
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python3 tests/project_checks.py
+          cmake -S cmake/source-policy -B "$RUNNER_TEMP/dc24h-source-policy" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/dc24h-source-policy" --parallel "$(nproc)" --target project_checks
+          ctest --test-dir "$RUNNER_TEMP/dc24h-source-policy" --output-on-failure -R '^project\.metadata$'
           npm --prefix webadmin ci --no-audit --no-fund
           npm --prefix webadmin run build
           version=$(sed -nE 's/^set\(DC24H_VERSION "([^"]+)"\)$/\1/p' CMakeLists.txt)

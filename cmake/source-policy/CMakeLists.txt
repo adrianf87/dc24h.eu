@@ -1,0 +1,35 @@
+cmake_minimum_required(VERSION 3.22)
+
+# The documentation and offline boundary jobs can build these tests on their own.
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    project(dc24h_source_policy LANGUAGES CXX)
+    include(CTest)
+    find_package(Threads REQUIRED)
+    find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
+    find_package(nlohmann_json 3.10 REQUIRED)
+endif()
+
+get_filename_component(dc24h_source_root "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+set(dc24h_test_sources "${dc24h_source_root}/tests")
+
+if(NOT TARGET process_test_support)
+    add_library(process_test_support STATIC "${dc24h_test_sources}/process_test_support.cpp")
+    target_compile_features(process_test_support PUBLIC cxx_std_20)
+    target_link_libraries(process_test_support PUBLIC OpenSSL::SSL PRIVATE OpenSSL::Crypto Threads::Threads)
+    target_compile_options(process_test_support PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+    set_target_properties(process_test_support PROPERTIES CXX_EXTENSIONS OFF)
+endif()
+
+function(add_dc24h_source_policy_test target name)
+    add_executable(${target} "${dc24h_test_sources}/${target}.cpp")
+    target_link_libraries(${target} PRIVATE process_test_support nlohmann_json::nlohmann_json)
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+    set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME ${name} COMMAND ${target} ${ARGN})
+    set_tests_properties(${name} PROPERTIES TIMEOUT 30)
+endfunction()
+
+add_dc24h_source_policy_test(project_checks project.metadata "${dc24h_source_root}")
+add_dc24h_source_policy_test(project_language_policy_tests project.metadata.language_policy)
+add_dc24h_source_policy_test(public_stage4_boundary_tests public.stage4.boundary "${dc24h_source_root}")
+add_dc24h_source_policy_test(remote_gateway_config_tests remote.gateway.config "${dc24h_source_root}")

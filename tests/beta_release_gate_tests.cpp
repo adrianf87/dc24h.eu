@@ -27,7 +27,9 @@ int main(int argc, char** argv) {
         const std::string version = "0.9.20-rc.2+build.71";
         sources.check("CMakeLists.txt", {"set(DC24H_VERSION \"" + version + "\")",
             "add_beta_fixture_test(beta.baseline ", "add_test(NAME beta.release.gate COMMAND beta_release_gate_tests ",
-            "add_test(NAME remote.gateway.config ", "add_test(NAME remote.pilot.preflight "});
+            "add_subdirectory(cmake/source-policy)", "add_test(NAME remote.pilot.preflight "});
+        sources.check("cmake/source-policy/CMakeLists.txt",
+            {"add_dc24h_source_policy_test(remote_gateway_config_tests remote.gateway.config"});
         sources.check("webadmin/src/lib/status.ts", {"WEBADMIN_VERSION = \"" + version + '"'});
         sources.check("webadmin/tests/fixtures.ts", {"version: \"" + version + '"'});
         sources.check("README.md", {"Current code version: " + version,
@@ -56,7 +58,7 @@ int main(int argc, char** argv) {
             {"actor_id:", "password:"});
         sources.check("doc/us/RELEASE_BETA_0.3.md", {"beta-0.3.12", "CI", "MFA", "rollback", "manual"});
         sources.check("doc/pl/RELEASE_BETA_0.3.md", {"beta-0.3.12", "CI", "MFA", "wycofanie", "ręczna"});
-        sources.check("scripts/remote_pilot_check.py", {"--ca-file"});
+        sources.check("src/operations/remote_pilot_main.cpp", {"--ca-file"});
         check_upgrade(sources, version);
         sources.finish();
     });

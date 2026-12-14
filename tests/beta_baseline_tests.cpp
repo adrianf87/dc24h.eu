@@ -239,8 +239,8 @@ void check_remote_access(SourceChecks& sources) {
         {"beta-0.3.10", "127.0.0.1:8443", "ssh -N -T", "--ca-file"});
     sources.check("doc/us/RELEASE_BETA_0.3.md", {"beta-0.3.12", "CI", "MFA", "rollback"});
     sources.check("doc/pl/RELEASE_BETA_0.3.md", {"beta-0.3.12", "CI", "MFA", "wycofanie"});
-    sources.check("scripts/remote_pilot_check.py",
-        {"ssl.create_default_context", R"("localhost", 8443)", "CERT_REQUIRED"});
+    sources.check("src/operations/remote_pilot_check.cpp",
+        {"CURLOPT_CAINFO", R"("localhost", 8443)", "CURLOPT_SSL_VERIFYPEER, 1L", "CURLOPT_SSL_VERIFYHOST, 2L"});
     sources.check("config/apache2-webadmin-remote.conf.example",
         {"SSLHonorCipherOrder On", "SSLCipherSuite", "Listen 127.0.0.1:8443"});
     sources.check("CMakeLists.txt", {"remote.pilot.preflight"});

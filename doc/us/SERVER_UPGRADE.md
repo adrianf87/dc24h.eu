@@ -6,6 +6,7 @@
 
 - The browser upgrade manifest targets `0.9.20-rc.2+build.71` for both the hub and WebAdmin. It accepts RC.1 Builds 20–41 and RC.2 Builds 42–71 with compatible installation inventory and migration history. Build 70 can upgrade directly with native migration 13 and WebAdmin migration 11. [Build 71 manifest](../../config/upgrades/0.9.20-rc.2+build.71.json)
 - The native CTest suites and CI evidence tools build as test targets. The upgrade installer still builds and publishes the hub and WebAdmin from the same Build 71 checkout using the Stage IV installation inventory.
+- Build 71 provides the optional `dc24h-public-stage2-preflight` and `dc24h-remote-pilot-check` targets with `BUILD_TESTING=OFF`. CMake installs them for standalone use. The Stage IV upgrade continues to use its managed service inventory.
 - The native CI tests parse JUnit with Expat and check GitHub ZIP reports with libzip. Install `libexpat1-dev`, `libzip-dev` and `pkg-config` when building tests on Debian or Ubuntu. The offline upgrade build uses `BUILD_TESTING=OFF`.
 - `ctest --test-dir build --output-on-failure -R '^beta\.(08\.|09\.)'` runs the Build 71 evidence and recovery suites. The WebAdmin rollback test needs Node.js and the dependencies from `npm ci` in `webadmin/`.
 - CTest runs the private Unix API, remote Apache gateway, and authenticated workload gate suites in C++. The disposable MariaDB suite runs persisted ban admission checks with a native executable.

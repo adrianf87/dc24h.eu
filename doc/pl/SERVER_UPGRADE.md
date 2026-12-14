@@ -5,6 +5,7 @@
 ## Metadane i ścieżka aktualizacji do Build 71
 
 - Manifest kreatora WWW ustala wersję docelową huba i WebAdmina na `0.9.20-rc.2+build.71`. Akceptuje buildy 20–41 RC.1 oraz buildy 42–71 RC.2 ze zgodnym inwentarzem instalacji i historią migracji. Build 70 można zaktualizować bezpośrednio przy migracji natywnej 13 i migracji WebAdmina 11. [Manifest Build 71](../../config/upgrades/0.9.20-rc.2+build.71.json)
+- Build 71 udostępnia opcjonalne cele `dc24h-public-stage2-preflight` i `dc24h-remote-pilot-check` z `BUILD_TESTING=OFF`. CMake instaluje je do samodzielnego użytku. Aktualizacja Stage IV korzysta z inwentarza zarządzanych plików usługi.
 - Natywne testy CTest i narzędzia CI są celami testowymi CMake. Instalator aktualizacji buduje i instaluje hub oraz WebAdmin z tego samego checkoutu Build 71, korzystając z inwentarza instalacji Stage IV.
 - Natywne testy CI odczytują JUnit przez Expat i weryfikują archiwa ZIP GitHuba przez libzip. Do kompilacji testów na Debianie lub Ubuntu potrzebne są pakiety `libexpat1-dev`, `libzip-dev` i `pkg-config`. Instalator aktualizacji offline kompiluje z opcją `BUILD_TESTING=OFF`.
 - `ctest --test-dir build --output-on-failure -R '^beta\.(08\.|09\.)'` uruchamia testy raportów i odzyskiwania dla Build 71. Test odtworzenia stanu WebAdmina wymaga Node.js i zależności zainstalowanych przez `npm ci` w katalogu `webadmin/`.

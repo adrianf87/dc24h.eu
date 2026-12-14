@@ -31,7 +31,7 @@ been deployed. Keep the PR as Draft until a separate explicit review decision.
    checks do not clear the new candidate. Review skipped or cancelled jobs.
 2. **Static release gate:** after configuring the CMake build, run
    `ctest --test-dir build --output-on-failure -R '^(beta[.]baseline|beta[.]release[.]gate|remote[.]gateway[.]config)$'`,
-   `python3 tests/project_checks.py`, and the Node tests. Verify the final
+   `ctest --test-dir build -R '^project\.metadata$'`, and the Node tests. Verify the final
    version is `beta-0.3.12` across hub/API/controller/WebAdmin/fixtures.
 3. **Scope audit:** inspect the exact five read-only `/remote/v1` routes,
    C++ permission rechecks, no new remote writes, unchanged public Apache,
@@ -46,7 +46,7 @@ been deployed. Keep the PR as Draft until a separate explicit review decision.
    1.2/1.3 negotiation, certificate SAN/expiry/trust, cipher suites, strict
    headers, service isolation and C++ socket/token availability. If explicitly
    testing private access, verify the SSH host key and HTTPS certificate,
-   run `python3 scripts/remote_pilot_check.py --ca-file ...`, and confirm
+   run `./build/dc24h-remote-pilot-check --ca-file ...`, and confirm
    the workstation SSH tunnel listens only on `127.0.0.1`.
 6. **Operational audit:** arrange restricted persistent journald storage,
    retention, review/alerting and off-host backups. The current event stream
