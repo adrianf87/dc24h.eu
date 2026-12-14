@@ -295,7 +295,17 @@ if(DC24H_ENABLE_DATABASE)
     set_target_properties(MariaDB::ConnectorC PROPERTIES
         IMPORTED_LOCATION "${MARIADB_LIBRARY}"
         INTERFACE_INCLUDE_DIRECTORIES "${MARIADB_INCLUDE_DIR}")
-    target_sources(dc24h_database PRIVATE src/database/connection.cpp)
+    target_sources(dc24h_database PRIVATE
+        src/database/connection.cpp
+        src/database/connection/deadline.cpp
+        src/database/connection/errors.cpp
+        src/database/connection/query.cpp
+        src/database/connection/sql.cpp
+        src/database/connection/state.cpp
+        src/database/connection/statement.cpp
+        src/database/connection/transaction.cpp
+        src/database/connection/transport.cpp
+    )
     target_link_libraries(dc24h_database PRIVATE MariaDB::ConnectorC)
 else()
     target_sources(dc24h_database PRIVATE src/database/connection_disabled.cpp)

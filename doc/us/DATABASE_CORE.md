@@ -8,7 +8,7 @@ Based directly on main `85a2d155270ff7f218ec336a7013fc65a6471275` after alpha-0.
 
 ## Connection ownership and transport
 
-Build with MariaDB Connector/C 3.x (`libmariadb-dev` on the supported Debian/Ubuntu systems). Connector headers/handles remain private to `src/database/connection.cpp`; public callers include `dc24h/database/database.hpp`. Configuration, private password handling and the immutable migration baseline remain in `database.cpp`.
+Build with MariaDB Connector/C 3.x (`libmariadb-dev` on the supported Debian/Ubuntu systems). Connector headers/handles remain private to `src/database/connection.cpp` and its modules in `src/database/connection/`; public callers include `dc24h/database/database.hpp`. Configuration, private password handling and the immutable migration baseline remain in `database.cpp`.
 
 `Connection` is noncopyable/nonmovable and records its constructing thread. Calls from another thread fail before touching Connector/C or owner-thread mutable state. Create separate connections inside future database worker threads and join those workers before process/static teardown. This stage supplies no worker pool, asynchronous SQL dispatch or SQL on the Network reactor. Normal enabled startup still connects/pings before opening listeners, retains the connection until shutdown and applies no migrations automatically.
 
