@@ -71,6 +71,7 @@ class TwilightStageSixPreflightTests(unittest.TestCase):
     def test_missing_current_brand_and_old_brand_are_rejected(self):
         for filename, marker, replacement in (
                 ("src/main.cpp", "dc24h.eu", "old-server"),
+                ("src/main/hub.cpp", "dc24h.eu", "old-server"),
                 ("webadmin/index.html", "dc24h.eu", "old-name"),
                 ("webadmin/src/App.tsx", "{PRODUCT_NAME}", "dc24h.eu High Starter"),
                 ("include/dc24h/text/public_text.hpp", 'default_hub_name = "dc24h.eu"',

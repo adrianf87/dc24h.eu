@@ -1,0 +1,39 @@
+#include "internal.hpp"
+
+namespace dc24h::main_detail {
+
+int run_database_command(const dc24h::configuration::CommandLine& parsed, Language language,
+    dc24h::core::ShutdownController& shutdown) {
+    try {
+        shutdown.phase("MariaDB command");
+        auto options = parsed.settings.database;
+        options.shutdown = shutdown.termination();
+        options.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(options.timeout);
+        dc24h::database::Connection database(options);
+        if (parsed.migrate_database) {
+            const auto applied = dc24h::database::migrate(database);
+            std::cout << dc24h::i18n::translate("Database migrations applied=", language) << applied << '\n';
+        } else if (!parsed.backup_database.empty()) {
+            const auto report = dc24h::database::backup(database, parsed.backup_database);
+            std::cout << dc24h::i18n::translate("Database backup written bytes=", language) << report.bytes << '\n';
+        } else if (!parsed.restore_database.empty()) {
+            const auto report = dc24h::database::restore(database, parsed.restore_database);
+            std::cout << dc24h::i18n::translate("Database backup restored rows=", language) << report.rows << '\n';
+        } else if (parsed.database_status) {
+            const auto status = dc24h::database::inspect_migrations(database);
+            std::cout << dc24h::i18n::translate("Database schema version=", language) << status.current_version
+                      << " latest=" << status.latest_version << " pending=" << status.pending
+                      << " dirty=" << (status.dirty ? "yes" : "no") << '\n';
+            return status.dirty ? EXIT_FAILURE : EXIT_SUCCESS;
+        } else {
+            database.ping();
+            std::cout << dc24h::i18n::translate("Database connection OK\n", language);
+        }
+        return EXIT_SUCCESS;
+    } catch (const std::exception& error) {
+        report_fatal_exception(language, {}, error);
+        return EXIT_FAILURE;
+    }
+}
+
+} // namespace dc24h::main_detail
