@@ -1,0 +1,87 @@
+#pragma once
+
+#include "dc24h/configuration/configuration.hpp"
+#include "dc24h/text/configuration_text.hpp"
+
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <openssl/crypto.h>
+#include <openssl/hmac.h>
+#include <openssl/rand.h>
+
+#include <algorithm>
+#include <array>
+#include <ranges>
+#include <cerrno>
+#include <charconv>
+#include <climits>
+#include <filesystem>
+#include <initializer_list>
+#include <map>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+
+namespace dc24h::configuration::detail {
+
+namespace fs = std::filesystem;
+inline constexpr std::size_t max_file_bytes = 65536;
+
+
+struct ListenerList {
+    bool seen{false};
+    bool disabled{false};
+    void add(Settings& settings, std::vector<network::Endpoint>& listeners, std::string_view value) {
+        if (settings.implicit_plain_listener) {
+            settings.network.listeners.clear();
+            settings.implicit_plain_listener = false;
+        }
+        if (!seen) { listeners.clear(); seen = true; }
+        if (value == "none") {
+            if (!listeners.empty() || disabled) {
+                throw std::invalid_argument("none cannot be combined with listener addresses");
+            }
+            disabled = true;
+        } else {
+            if (disabled || listeners.size() == 16) { throw std::invalid_argument("Invalid listener list"); }
+            listeners.push_back(network::parse_endpoint(value));
+        }
+    }
+};
+
+std::string trim(std::string_view value);
+unsigned int bounded_number(std::string_view value, unsigned int minimum, unsigned int maximum);
+unsigned int positive_number(std::string_view value, unsigned int maximum);
+std::chrono::seconds idle_timeout(std::string_view value);
+logging::Level level(std::string_view value);
+bool connection_logging(std::string_view value);
+void read_security_setting(security::Limits& limits, std::string_view key, std::string_view value);
+bool transfer_switch(std::string_view value);
+bool send_user_info_value(std::string_view value);
+
+void path_text(std::string_view value);
+void file_path_text(std::string_view value);
+std::string resolve_path(std::string_view value, const fs::path& base);
+std::string resolve_file_path(std::string_view value, const fs::path& base);
+void reject_alias(std::string_view target, std::initializer_list<std::string_view> paths, const char* message);
+std::string lock_name(const fs::path& path);
+const std::string& hub_profile_path(const Settings& settings);
+std::array<std::string_view, 13> configuration_paths(const Settings& settings);
+std::vector<std::string> editor_paths(const Settings& settings);
+void validate_file_destinations(const Settings& settings);
+
+bool unchanged(const struct stat& a, const struct stat& b) noexcept;
+std::string read_fd(int fd);
+std::string read_file(const std::string& filename, bool allow_missing = false);
+fs::path resolved_ini_path(const std::string& filename);
+std::string read_motd(const std::string& filename);
+
+Settings parse_file_data(const fs::path& path, const std::string& data, bool hublist_only = false);
+Settings load_ini(const std::string& filename, bool hublist_only);
+
+} // namespace dc24h::configuration::detail

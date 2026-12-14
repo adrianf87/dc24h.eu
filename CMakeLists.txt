@@ -382,7 +382,18 @@ if(DC24H_ENABLE_LIBFUZZER)
         CONTENT "POST /api/v1/hub/name HTTP/1.1\r\nHost: [::1]:80\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 8\r\n\r\nname=Hub")
 endif()
 
-add_library(dc24h_configuration src/configuration/configuration.cpp)
+add_library(dc24h_configuration
+    src/configuration/configuration.cpp
+    src/configuration/cli.cpp
+    src/configuration/file_io.cpp
+    src/configuration/hub_profile.cpp
+    src/configuration/hublist.cpp
+    src/configuration/ini.cpp
+    src/configuration/paths.cpp
+    src/configuration/review.cpp
+    src/configuration/storage.cpp
+    src/configuration/values.cpp
+)
 target_compile_features(dc24h_configuration PUBLIC cxx_std_20)
 set_target_properties(dc24h_configuration PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_configuration PUBLIC include)
