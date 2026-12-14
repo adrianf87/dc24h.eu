@@ -8,7 +8,7 @@ Etap oparty bezpośrednio na main `85a2d155270ff7f218ec336a7013fc65a6471275` po 
 
 ## Własność połączenia i transport
 
-Budowanie wymaga MariaDB Connector/C 3.x (`libmariadb-dev` we wspieranych Debian/Ubuntu). Nagłówki/uchwyty biblioteki są prywatne w `src/database/connection.cpp`; interfejs publiczny to `dc24h/database/database.hpp`. Konfiguracja, prywatne hasło i niezmieniona migracja podstawowa pozostają w `database.cpp`.
+Budowanie wymaga MariaDB Connector/C 3.x (`libmariadb-dev` we wspieranych Debian/Ubuntu). Nagłówki/uchwyty biblioteki są prywatne w `src/database/connection.cpp` i modułach w `src/database/connection/`; interfejs publiczny to `dc24h/database/database.hpp`. Konfiguracja, prywatne hasło i niezmieniona migracja podstawowa pozostają w `database.cpp`.
 
 `Connection` nie można kopiować/przenosić; zapisuje wątek utworzenia. Wywołanie z innego wątku kończy się błędem przed dostępem do Connector/C i zmiennego stanu właściciela. Przyszłe wątki bazy powinny tworzyć własne połączenia i zakończyć pracę przed zamykaniem procesu/obiektów statycznych. Etap nie dodaje puli, asynchronicznego SQL ani operacji bazy w reaktorze Network. Włączony start nadal łączy/sprawdza bazę przed nasłuchem, zachowuje połączenie do wyłączenia i sam nie stosuje migracji.
 
