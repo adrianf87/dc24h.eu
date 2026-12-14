@@ -168,7 +168,7 @@ void check_management(SourceChecks& sources) {
          "configuration.restore", "hub.status", "hub.start", "hub.stop", "hub.restart", "not_implemented"});
     sources.check("src/api/accounts.cpp",
         {R"("/api/v1/management/configuration")", "configuration_review_request"});
-    sources.check("src/configuration/configuration.cpp",
+    sources.check("src/configuration/review.cpp",
         {"Review::read() const", "Review::validate_candidate", "HMAC(EVP_sha256()", "StaleReview()"});
     sources.check("doc/us/CONFIGURATION_REVIEW.md",
         {"beta-0.1.2", "hub_active_available", "written"});
