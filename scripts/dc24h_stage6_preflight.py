@@ -21,6 +21,7 @@ IMAGES = ("ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 ACTIVE_DISPLAY = {
     "src/main.cpp": (BRAND,),
+    "src/main/hub.cpp": (BRAND,),
     "src/adc/login/welcome.cpp": (
         'welcome_packet(message_field(profile, "Software", "dc24h.eu " + std::string(dc24h::version)))',
     ),
@@ -91,7 +92,8 @@ def evaluate(root, sha, os_image):
             "ADC versioned welcome")
     # The visible version/banner and HTML metadata/title must *both* retain
     # the reviewed identity; a single remaining mention is not sufficient.
-    if (read(root, "src/main.cpp").count(BRAND) != 2 or
+    if (read(root, "src/main.cpp").count(BRAND) != 1 or
+            read(root, "src/main/hub.cpp").count(BRAND) != 1 or
             read(root, "webadmin/index.html").count(BRAND) != 2):
         raise ValueError("Incomplete C++ operator or WebAdmin page rebranding")
     for path in ("webadmin/src/App.tsx", "webadmin/src/remote/RemoteApp.tsx"):

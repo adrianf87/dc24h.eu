@@ -424,7 +424,19 @@ target_include_directories(dc24h_core PUBLIC include "${CMAKE_CURRENT_BINARY_DIR
 target_link_libraries(dc24h_core PUBLIC Threads::Threads dc24h_network dc24h_logging dc24h_transfers)
 target_compile_definitions(dc24h_core PRIVATE _POSIX_C_SOURCE=200809L)
 
+set(dc24h_main_sources
+    src/main/api.cpp
+    src/main/ban_refresh.cpp
+    src/main/configuration.cpp
+    src/main/database.cpp
+    src/main/diagnostics.cpp
+    src/main/hub.cpp
+    src/main/hub_commands.cpp
+    src/main/moderation.cpp
+    src/main/restart.cpp
+)
 add_executable(dc24h src/main.cpp)
+target_sources(dc24h PRIVATE ${dc24h_main_sources})
 add_library(dc24h_bans src/bans/repository.cpp)
 target_compile_features(dc24h_bans PUBLIC cxx_std_20)
 set_target_properties(dc24h_bans PROPERTIES CXX_EXTENSIONS OFF)
@@ -881,6 +893,7 @@ if(BUILD_TESTING)
     add_test(NAME core.process COMMAND process_tests "$<TARGET_FILE:dc24h>")
     set_tests_properties(core.process PROPERTIES TIMEOUT 30)
     add_executable(core_startup_test_hub src/main.cpp tests/core_startup_test_hub.cpp)
+    target_sources(core_startup_test_hub PRIVATE ${dc24h_main_sources})
     target_link_libraries(core_startup_test_hub PRIVATE ${dc24h_hub_libraries})
     set_target_properties(core_startup_test_hub PROPERTIES CXX_EXTENSIONS OFF)
     target_link_options(core_startup_test_hub PRIVATE -Wl,--wrap=SSL_CTX_use_certificate

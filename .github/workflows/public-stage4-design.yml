@@ -69,6 +69,7 @@ on:
       - 'src/api/accounts.cpp'
       - 'src/api/accounts/**'
       - 'src/main.cpp'
+      - 'src/main/**'
       - 'tests/account_webadmin_tests.cpp'
       - 'tests/beta06_authenticated_api_process_tests.cpp'
       - 'tests/beta_recovery_support.*'

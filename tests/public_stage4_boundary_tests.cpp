@@ -72,10 +72,12 @@ void private_authentication(SourceChecks& sources) {
         {"public_account_access_handler", R"(request.method == "POST" && request.target == "/api/v1/admin/access")",
          R"(request.method == "GET" && request.target == "/api/v1/management")",
          R"code(return response(404, "{\"error\":\"not_found\"}"))code"});
-    const auto main = sources.check("src/main.cpp", {"DC24H_STAGE4_PRIVATE_AUTH_ACK"});
+    const auto main = sources.check("src/main/hub.cpp", {"DC24H_STAGE4_PRIVATE_AUTH_ACK",
+        "make_api(logger, settings, database_options, database_enabled, stage4_private_auth"});
+    const auto api = sources.check("src/main/api.cpp", {"dc24h::api::public_account_access_handler(database_options)"});
     sources.expect(std::regex_search(main, std::regex(R"(\bdatabase_enabled\s*=\s*settings\.database\.enabled\s*;)")),
                    "Hub does not read the database policy from settings");
-    sources.expect(std::regex_search(main, std::regex(
+    sources.expect(std::regex_search(api, std::regex(
         R"(\bdatabase_enabled\s*&&\s*stage4_private_auth\s*\?\s*)"
         R"(dc24h::api::public_account_access_handler\(database_options\)\s*:\s*dc24h::api::AccountHandler\{\})")),
         "Private auth requires both configuration guards");

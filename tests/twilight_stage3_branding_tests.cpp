@@ -8,7 +8,8 @@ int main(int argc, char** argv) {
     return test_main([&] {
         require(argc == 2, "Expected the project source directory");
         SourceChecks sources(argv[1]);
-        sources.check("src/main.cpp", {R"(std::cout << "dc24h.eu ")", R"(std::string("Starting dc24h.eu "))"});
+        sources.check("src/main.cpp", {R"(std::cout << "dc24h.eu ")"});
+        sources.check("src/main/hub.cpp", {R"(std::string("Starting dc24h.eu "))"});
         for (const std::string language : {"us", "pl"}) {
             sources.check("languages/" + language + "/messages.hpp",
                           {"dc24h.eu", "dc24h [--language us|pl] --help | --version"});
