@@ -89,7 +89,17 @@ target_compile_features(dc24h_i18n PUBLIC cxx_std_20)
 set_target_properties(dc24h_i18n PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_i18n PUBLIC include PRIVATE languages)
 
-add_library(dc24h_logging src/logging/logger.cpp src/logging/log_writer.cpp src/logging/stderr_sink.cpp)
+add_library(dc24h_logging
+    src/logging/logger.cpp
+    src/logging/logger/events.cpp
+    src/logging/logger/format.cpp
+    src/logging/logger/json.cpp
+    src/logging/logger/queue.cpp
+    src/logging/logger/text.cpp
+    src/logging/logger/writer.cpp
+    src/logging/log_writer.cpp
+    src/logging/stderr_sink.cpp
+)
 target_compile_features(dc24h_logging PUBLIC cxx_std_20)
 set_target_properties(dc24h_logging PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_logging PUBLIC include)
