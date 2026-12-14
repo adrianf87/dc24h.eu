@@ -16,7 +16,7 @@ int main(int argc, char** argv) {
         for (const std::string name : {"dc24h", "dc24h-control", "dc24h-remote-gateway"}) {
             sources.check("config/" + name + ".service.example", {"Description=dc24h.eu"});
         }
-        sources.check("src/api/server.cpp", {R"(\"name\":\"dc24h.eu\")", R"(\"product_id\":\"dc24h\")"});
+        sources.check("src/api/server/status.cpp", {R"(\"name\":\"dc24h.eu\")", R"(\"product_id\":\"dc24h\")"});
         const auto status = sources.check("webadmin/src/lib/status.ts",
             {"server.product_id === PRODUCT_ID && server.name === PRODUCT_NAME"});
         sources.expect(count_text(status, "!hasStatusIdentity(root, server)") == 2,

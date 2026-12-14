@@ -85,7 +85,7 @@ class StageIVTechnicalIdentityTests(unittest.TestCase):
         self.assertNotIn("self-hosted", workflow)
 
     def test_status_api_dns_origin_passkey_and_sysusers_are_stable(self):
-        self.assertIn(r'\"name\":\"dc24h.eu\"', source("src/api/server.cpp"))
+        self.assertIn(r'\"name\":\"dc24h.eu\"', source("src/api/server/status.cpp"))
         self.assertIn('rpName: PRODUCT_NAME, rpID',
                       source("webadmin/server/remote-webauthn.ts"))
         self.assertIn("ServerName dc24h.eu", source("config/apache2-webadmin-https.conf.example"))

@@ -104,7 +104,7 @@ def evaluate(root, sha, os_image):
     require(read(root, "webadmin/src/languages/us/index.ts"),
             ('footer: `Built for ${PRODUCT_NAME}`',), "EN WebAdmin footer")
 
-    api = read(root, "src/api/server.cpp")
+    api = read(root, "src/api/server/status.cpp")
     status = read(root, "webadmin/src/lib/status.ts")
     require(api, (r'\"product_id\":\"dc24h\"', r'\"name\":\"dc24h.eu\"'), "C++ API identity")
     require(status, ('const PRODUCT_ID = "dc24h";', 'const STATUS_API_VERSION = "v1";',
