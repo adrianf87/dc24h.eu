@@ -87,9 +87,10 @@ AdcHub::AdcHub(const std::string& binary, const std::string& openssl, std::strin
 
     const std::string host = ipv6_ ? "[::1]" : "127.0.0.1";
     const auto ini = directory_.path / "hub.ini";
-    auto config = "[network]\nlisten=" + (options.plain ? host + ":0" : "none") +
-                  "\nadcs_listen=" + host + ':' + std::to_string(options.tls_port) + '\n' +
-                  options.network_settings + "[tls]\ncertificate=certificate.pem\nprivate_key=private.pem\n" +
+    auto config = "[network]\nlisten=" + (options.plain ? host + ":0" : "none") + '\n' +
+                  (options.adcs ? "adcs_listen=" + host + ':' + std::to_string(options.tls_port) + '\n' : "") +
+                  options.network_settings +
+                  (options.adcs ? "[tls]\ncertificate=certificate.pem\nprivate_key=private.pem\n" : "") +
                   options.extra_sections;
     if (options.api) {
         const auto token = directory_.path / "admin.token";
@@ -121,12 +122,15 @@ AdcHub::AdcHub(const std::string& binary, const std::string& openssl, std::strin
         require(!child_->poll(), "Fixture hub exited during startup");
         const auto logs = read_file(log_);
         std::smatch plain, secure;
-        if ((!options.plain || std::regex_search(logs, plain, adc)) && std::regex_search(logs, secure, adcs) &&
+        if ((!options.plain || std::regex_search(logs, plain, adc)) &&
+            (!options.adcs || std::regex_search(logs, secure, adcs)) &&
             (!options.api || logs.find("Local API listening") != logs.npos)) {
             if (options.plain) {
                 plain_port_ = parse_port(plain);
             }
-            tls_port_ = parse_port(secure);
+            if (options.adcs) {
+                tls_port_ = parse_port(secure);
+            }
             return;
         }
         std::this_thread::sleep_for(10ms);
@@ -134,21 +138,19 @@ AdcHub::AdcHub(const std::string& binary, const std::string& openssl, std::strin
     throw std::runtime_error("Fixture listeners did not start");
 }
 
-Fd AdcHub::connect_socket(bool encrypted, std::chrono::seconds timeout) const {
+Fd AdcHub::connect_socket(bool encrypted, std::chrono::seconds timeout, const char* ipv4_source) const {
     const auto port = encrypted ? tls_port_ : plain_port_;
     require(port > 0, "Fixture listener is disabled");
     if (ipv6_) {
+        require(ipv4_source == nullptr, "IPv4 source requested for IPv6 fixture");
         return connect_endpoint(ipv6_endpoint(port), AF_INET6, timeout);
     }
-    sockaddr_in endpoint{};
-    endpoint.sin_family = AF_INET;
-    endpoint.sin_port = htons(static_cast<std::uint16_t>(port));
-    endpoint.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    return connect_endpoint(endpoint, AF_INET, timeout);
+    return connect_ipv4_loopback(port, timeout, ipv4_source);
 }
 
-std::unique_ptr<AdcPeer> AdcHub::connect(bool encrypted) const {
-    return std::make_unique<AdcPeer>(connect_socket(encrypted), encrypted ? &tls_ : nullptr, hostname_.c_str());
+std::unique_ptr<AdcPeer> AdcHub::connect(bool encrypted, const char* ipv4_source) const {
+    return std::make_unique<AdcPeer>(connect_socket(encrypted, 3s, ipv4_source),
+                                     encrypted ? &tls_ : nullptr, hostname_.c_str());
 }
 
 void AdcHub::select_credentials(const TlsCredentials& credentials) const {

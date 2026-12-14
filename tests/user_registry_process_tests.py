@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 from adc_process_test_peer import Peer, pair
-from network_process_tests import Hub, drain_until_eof
+from network_test_support import Hub, drain_until_eof
 from tls_support import credentials, connect_tls
 
 

@@ -17,7 +17,7 @@ import time
 import unittest
 from urllib.request import urlopen
 
-from network_process_tests import Hub
+from network_test_support import Hub
 from tls_support import TLS_READY, tls_endpoint
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))

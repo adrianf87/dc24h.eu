@@ -11,6 +11,7 @@
 #include <utility>
 
 #include <poll.h>
+#include <fcntl.h>
 #include <sys/socket.h>
 
 namespace process_test {
@@ -78,8 +79,11 @@ void AdcPeer::write_fragmented(std::string_view bytes, std::size_t fragment_size
     }
 }
 
-std::string AdcPeer::line() {
+std::string AdcPeer::line() { return line({}); }
+
+std::string AdcPeer::line(const std::function<void()>& pump) {
     std::array<char, 4096> buffer{};
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
     for (;;) {
         const auto end = pending_.find('\n');
         if (end != pending_.npos) {
@@ -87,11 +91,56 @@ std::string AdcPeer::line() {
             pending_.erase(0, end + 1);
             return frame;
         }
+        if (pump) {
+            do {
+                pump();
+                require(std::chrono::steady_clock::now() < deadline, "ADC reply timed out while reading terminal");
+            } while (!input_ready(20ms));
+        }
         const auto size = receive(buffer);
         require(size > 0, "Hub closed before sending a complete ADC reply");
         pending_.append(buffer.data(), size);
         require(pending_.size() <= 256 * 1024, "ADC reply exceeded its bound");
     }
+}
+
+bool AdcPeer::input_ready(std::chrono::milliseconds timeout) const {
+    if (!pending_.empty() && pending_.find('\n') != pending_.npos) {
+        return true;
+    }
+    if (!tls_) {
+        pollfd input{socket_.get(), POLLIN, 0};
+        const int ready = ::poll(&input, 1, static_cast<int>(timeout.count()));
+        require(ready >= 0 || errno == EINTR, "Cannot poll ADC peer");
+        return ready > 0;
+    }
+    // TLS post-handshake records can wake poll without carrying application data.
+    const int fd = socket_.get();
+    const int flags = ::fcntl(fd, F_GETFL);
+    require(flags >= 0 && ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0, "Cannot configure TLS readiness probe");
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    int result = 0;
+    for (;;) {
+        char byte;
+        const int size = SSL_peek(tls_.get(), &byte, 1);
+        const int error = SSL_get_error(tls_.get(), size);
+        if (error != SSL_ERROR_WANT_READ && error != SSL_ERROR_WANT_WRITE) {
+            result = 1;
+            break;
+        }
+        const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+        if (remaining <= 0ms) {
+            break;
+        }
+        pollfd input{fd, static_cast<short>(error == SSL_ERROR_WANT_READ ? POLLIN : POLLOUT), 0};
+        const int ready = ::poll(&input, 1, static_cast<int>(remaining.count()));
+        if (ready <= 0 && (ready == 0 || errno != EINTR)) {
+            result = ready;
+            break;
+        }
+    }
+    require(::fcntl(fd, F_SETFL, flags) == 0 && result >= 0, "Cannot poll TLS peer");
+    return result > 0;
 }
 
 std::string AdcPeer::drain_until_closed(bool allow_reset) {

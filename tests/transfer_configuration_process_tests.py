@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from api_support import fetch_status
-from network_process_tests import Hub, BINARY
+from network_test_support import Hub, BINARY
 from transfer_limits_process_tests import TransferLimitsProcessTests
 
 

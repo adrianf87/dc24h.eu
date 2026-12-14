@@ -8,7 +8,7 @@ import unittest
 from api_support import fetch_status
 import transfer_limits_process_tests as limits_support
 from transfer_statistics_support import NAMES
-from network_process_tests import Hub
+from network_test_support import Hub
 
 
 

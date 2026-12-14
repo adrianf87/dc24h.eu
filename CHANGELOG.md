@@ -3,6 +3,7 @@
 ## dc24h.eu RC.2 Build 71
 
 - Run the installer, dependency audit, SQL catalog, loopback policy, logging, INF and message process tests through CTest in C++20.
+- Run the ncdc interoperability and port reservation tests, plus the network, negotiation, nickname and presence process suites, in C++20.
 - Add the Build 71 upgrade manifest with hub migration 13 and WebAdmin migration 11. Build 70 can upgrade directly.
 
 ## dc24h.eu RC.2 Build 70

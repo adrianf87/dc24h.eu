@@ -7,7 +7,7 @@ import unittest
 
 from adc_process_test_peer import Peer
 from api_support import enable_api, fetch_status
-from network_process_tests import Hub
+from network_test_support import Hub
 from tls_support import credentials, connect_tls
 
 NAMES = ('queries_received queries_routed queries_rejected queries_rate_limited queries_ignored query_errors '

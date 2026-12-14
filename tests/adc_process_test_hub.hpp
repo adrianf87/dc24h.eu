@@ -30,6 +30,7 @@ struct AdcHubOptions {
 
     bool ipv6 = false;
     bool plain = true;
+    bool adcs = true;
     unsigned tls_port = 0;
     bool api = false;
     bool log_connections = false;
@@ -52,11 +53,12 @@ public:
     AdcHub(const std::string& binary, const std::string& openssl, std::string_view prefix,
            AdcHubOptions options = {});
 
-    Fd connect_socket(bool encrypted, std::chrono::seconds timeout = 3s) const;
-    std::unique_ptr<AdcPeer> connect(bool encrypted = false) const;
+    Fd connect_socket(bool encrypted, std::chrono::seconds timeout = 3s, const char* ipv4_source = nullptr) const;
+    std::unique_ptr<AdcPeer> connect(bool encrypted = false, const char* ipv4_source = nullptr) const;
     AdcApiResponse api_request(std::string_view method, std::string_view path, std::string_view token) const;
     nlohmann::json status() const;
     std::string stop(int signal_number = SIGTERM);
+    std::string log() const { return read_file(log_); }
     void select_credentials(const TlsCredentials& credentials) const;
     pid_t pid() const { return child_->pid(); }
     bool running() const { return !child_->poll(); }
