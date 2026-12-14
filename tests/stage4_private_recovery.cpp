@@ -488,9 +488,12 @@ Json create_recovery_pair(const fs::path& dump, const fs::path& snapshot, const 
     separate_destination(snapshot, directory);
     (void)verify_private_snapshot(snapshot);
     const auto output = open_private_directory(directory);
-    const Json pair{{"schema", 1}, {"created_utc", utc_now()}, {"commit_sha", sha},
-                    {"mariadb_dump", hashed_private_file(dump, max_dump)},
-                    {"private_manifest", hashed_private_file(snapshot / private_manifest, 4096)}};
+    // Finish input validation before constructing JSON, including refusal paths on Ubuntu 22.04.
+    const auto sql_hash = hashed_private_file(dump, max_dump);
+    const auto snapshot_hash = hashed_private_file(snapshot / private_manifest, 4096);
+    const auto created_at = utc_now();
+    const Json pair{{"schema", 1}, {"created_utc", created_at}, {"commit_sha", sha},
+                    {"mariadb_dump", sql_hash}, {"private_manifest", snapshot_hash}};
     create_private(output.get(), recovery_pair_manifest, pair.dump() + '\n');
     require(::fsync(output.get()) == 0, "Cannot sync recovery pair manifest");
     return verify_recovery_pair(dump, snapshot, directory / recovery_pair_manifest, sha);
