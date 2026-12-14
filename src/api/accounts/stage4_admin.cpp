@@ -1,0 +1,135 @@
+#include "internal.hpp"
+
+namespace dc24h::api::accounts_detail {
+using namespace accounts;
+
+std::string stage4_admin(const Request& request, const database::Options& options, admin::Engine& engine) {
+    if (request.method != "POST") { throw HttpError{405,"method_not_allowed"}; }
+    Fields fields;
+    form(request.body, fields);
+    const auto operation = fields.get("operation");
+    database::Connection connection(options);
+    const auto now = stage4_now();
+    const auto actor = stage4_actor(connection, fields.get("session_digest"), now, operation != "accounts.password");
+    if (operation == "maxminddb.status" || operation == "maxminddb.install") {
+        fields.exact({"operation","session_digest"});
+        if (operation == "maxminddb.install" && actor.role != Role::owner) { throw HttpError{403,"forbidden"}; }
+        return response(200, "{\"authorized\":true}");
+    }
+    if (operation == "certificates.status") {
+        fields.exact({"operation","session_digest"});
+        return response(200, certificate_control("status\n", false));
+    }
+    if (operation == "certificates.set") { return stage4_certificate_selection(fields, connection, actor); }
+    const auto require = [&](security::Permission permission) {
+        if (!security::allows(actor.role, permission)) { throw HttpError{403,"forbidden"}; }
+    };
+    if (operation == "session.idle.get" || operation == "session.idle.set") {
+        require(security::Permission::manage_configuration);
+        if (operation == "session.idle.set") {
+            fields.exact({"operation","session_digest","seconds"});
+            set_session_idle_seconds(connection, actor.account.id, fields.get("seconds"));
+        } else {
+            fields.exact({"operation","session_digest"});
+        }
+        return response(200, "{\"seconds\":" + session_idle_seconds(connection) + "}");
+    }
+    if (operation == "accounts.password") {
+        require(security::Permission::change_own_password);
+        fields.exact({"operation","session_digest","password"});
+        admin::Command command;
+        command.action = admin::Action::password;
+        command.target = actor.account;
+        command.password = fields.get("password");
+        command.time = now / 1000;
+        (void)engine.execute(command);
+        return response(200, "{\"changed\":true}");
+    }
+    if (operation == "management" || operation == "admin") {
+        fields.exact({"operation","session_digest"});
+        return operation == "management" ? management_json(actor.role) : administration(engine);
+    }
+    if (operation == "audit.list") {
+        require(security::Permission::read_audit);
+        fields.exact({"operation","session_digest","after"});
+        return audit_page(engine.audit_list(actor.account.id, {},
+            number(fields.get("after"),true), actor.account.revision));
+    }
+    if (operation == "accounts.list" || operation == "accounts.staff" || operation == "accounts.detail" || operation == "bans.list") {
+        Request read;
+        read.method = "GET";
+        bool written = false;
+        if (operation == "bans.list") {
+            require(security::Permission::ban_users);
+            fields.exact({"operation","session_digest","after","state"});
+            const auto state = fields.get("state");
+            if (!bans::parse_filter(state)) { bad(); }
+            read.target = "/api/v1/bans?after=" + std::to_string(number(fields.get("after"),true)) + "&state=" + std::string(state);
+        } else {
+            require(security::Permission::manage_accounts);
+            if (operation == "accounts.detail") {
+                fields.exact({"operation","session_digest","id"});
+                read.target = "/api/v1/accounts/" + std::to_string(number(fields.get("id")));
+            } else {
+                fields.exact({"operation","session_digest","after"});
+                read.target = operation == "accounts.staff" ? "/api/v1/accounts?staff_after=" : "/api/v1/accounts?after=";
+                read.target += std::to_string(number(fields.get("after"),true));
+            }
+        }
+        return serve(read, engine, written);
+    }
+
+    const auto action = admin::parse_action(operation);
+    if (!action || *action == admin::Action::password || !admin::available(*action, engine.origin())) {
+        throw HttpError{404,"not_found"};
+    }
+    admin::Command command;
+    command.action = *action;
+    command.actor = actor.account;
+    command.time = now / 1000;
+    if (*action == admin::Action::ban_create || *action == admin::Action::ban_revoke) {
+        require(security::Permission::ban_users);
+        require(security::Permission::manage_blocks);
+        if (*action == admin::Action::ban_create) {
+            fields.exact({"operation","session_digest","kind","subject","reason","expiry"});
+            const auto kind = bans::parse_kind(fields.get("kind"));
+            if (!kind) { bad(); }
+            command.ban_kind = *kind;
+            command.subject = fields.get("subject");
+            command.reason = fields.get("reason");
+            const auto expiry = fields.get("expiry");
+            if (expiry.starts_with("duration:")) { command.duration_seconds = number(expiry.substr(9)); }
+            else if (expiry.starts_with("until:")) { command.expires_at = static_cast<bans::Timestamp>(number(expiry.substr(6))); }
+            else if (expiry != "permanent") { bad(); }
+        } else {
+            fields.exact({"operation","session_digest","id","revision"});
+            command.target = {number(fields.get("id")),number(fields.get("revision"))};
+        }
+        const auto result = engine.execute(command);
+        return response(200,"{\"maintenance\":true,\"restart_required\":true,\"ban\":"+ban_json(std::get<bans::Record>(result))+"}");
+    }
+    require(security::Permission::manage_accounts);
+    if (*action == admin::Action::create) {
+        fields.exact({"operation","session_digest","name","password"});
+        command.name = fields.get("name");
+        command.password = fields.get("password");
+    } else {
+        command.target = {number(fields.get("id")), number(fields.get("revision"))};
+        if (*action == admin::Action::reset) {
+            fields.exact({"operation","session_digest","id","revision","password"});
+            command.password = fields.get("password");
+        } else if (*action == admin::Action::role) {
+            require(security::Permission::manage_roles);
+            fields.exact({"operation","session_digest","id","revision","role"});
+            const auto role = parse_role(fields.get("role"));
+            if (!role || *role == Role::owner || !account_role(*role)) { bad(); }
+            command.role = *role;
+        } else {
+            fields.exact({"operation","session_digest","id","revision"});
+        }
+    }
+    const auto result = engine.execute(command);
+    return response(200,"{\"account\":"+json(std::get<StoredAccount>(result))+",\"maintenance\":true}");
+}
+
+} // namespace dc24h::api::accounts_detail

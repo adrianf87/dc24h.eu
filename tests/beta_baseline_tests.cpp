@@ -163,7 +163,7 @@ void check_release_history(SourceChecks& sources) {
 }
 
 void check_management(SourceChecks& sources) {
-    sources.check("src/api/accounts.cpp",
+    sources.check("src/api/accounts/management.cpp",
         {R"(schema\":2)", "configuration.read", "configuration.validate", "configuration.write",
          "configuration.restore", "hub.status", "hub.start", "hub.stop", "hub.restart", "not_implemented"});
     sources.check("src/api/accounts.cpp",
@@ -188,8 +188,9 @@ void check_management(SourceChecks& sources) {
          "dc24h-maintenance"});
     sources.check("src/api/accounts.cpp",
         {R"("/api/v1/management/hub/start")", R"("/api/v1/management/hub/stop")",
-         R"("/api/v1/management/hub/restart")", R"("/api/v1/management/hub/status")", "confirm",
-         "begin_service", "finish_service", "SO_PEERCRED", "dc24h-maintenance"});
+         R"("/api/v1/management/hub/restart")", R"("/api/v1/management/hub/status")"});
+    sources.check("src/api/accounts/service.cpp",
+        {"confirm", "begin_service", "finish_service", "SO_PEERCRED", "dc24h-maintenance"});
     sources.check("doc/us/SERVICE_OPERATIONS.md",
         {"beta-0.1.6", "Owner", "started", "outcome_unknown", "Polkit"});
     sources.check("doc/pl/SERVICE_OPERATIONS.md",
