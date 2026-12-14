@@ -14,7 +14,7 @@ To przegląd źródeł/konfiguracji i odtwarzalny audyt regresji z prawdziwym nc
 
 | Obszar | Sprawdzona implementacja i dowody | Zakres nadal do wykonania |
 | --- | --- | --- |
-| Core | Cykl życia, synchroniczne sygnały, zatrzymywanie i cofanie nieudanego startu; `src/core/`, `tests/process_tests.py` | Osobna gotowość transportu/sesji; health oznacza obecnie odpowiedź API |
+| Core | Cykl życia, synchroniczne sygnały, zatrzymywanie i cofanie nieudanego startu; `src/core/`, `tests/process_tests.cpp` | Osobna gotowość transportu/sesji; health oznacza obecnie odpowiedź API |
 | Network | Nieblokujący epoll, IPv4/IPv6, RAII, ograniczone odczyty/przyjęcia, limity i terminy; `src/network/tcp_server.cpp`, testy network/security | Bufory wyjściowe, częściowe zapisy, backpressure i polityka wolnych odbiorców |
 | ADC | Ramki LF, limity, UTF-8/NFC, escape, nagłówki i reprezentacja nieznanych komend; `src/adc/parser.cpp`, testy ADC | Serializer, negocjacja SUP/hash, SID, walidacja stanu/tożsamości i przekazywanie komend |
 | ADCS | Nieblokujący handshake/odczyt OpenSSL, minimum TLS 1.2, weryfikacja pary klucza; `src/adcs/tls.cpp`, testy ADCS/ncdc | Zapis/retry, ograniczone close_notify i reload certyfikatów; domyślne szyfry zależą od lokalnej polityki OpenSSL |
@@ -57,7 +57,7 @@ Końcowe sprawdzenia etapu zapisano w [CHANGELOG.md](../../CHANGELOG.md). Odtwor
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DDC24H_REQUIRE_INTEGRATION_TESTS=ON
 cmake --build build --parallel 2
 ctest --test-dir build --output-on-failure
-python3 tests/project_checks.py
+ctest --test-dir build -R '^project\.metadata$'
 npm --prefix webadmin ci
 npm --prefix webadmin run build
 npm --prefix webadmin test

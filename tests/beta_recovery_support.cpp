@@ -448,7 +448,8 @@ void make_gateway_fixture(const fs::path& directory) {
 }
 
 void seed_rollback_account(const MariaDb& database, std::string_view name) {
-    require(name == "ci-prior-version" || name == "ci-dpkg", "Unsupported rollback fixture account");
+    require(name == "ci-prior-version" || name == "ci-dpkg" || name == "ci-recovery" || name == "ci-rollback",
+            "Unsupported rollback fixture account");
     database.sql("INSERT INTO dc24h.dc24h_accounts (id,name,role,status,created_at,updated_at,revision) "
                  "VALUES (7,'" + std::string(name) + "','owner','active',1,2,2);"
                  "INSERT INTO dc24h.dc24h_account_credentials (account_id,verifier,created_at) "
@@ -456,13 +457,13 @@ void seed_rollback_account(const MariaDb& database, std::string_view name) {
 }
 
 void verify_rollback(const MariaDb& database, const fs::path& restored, const RecoveryPair& pair,
-                     const fs::path& binary, const fs::path& config) {
+                     const fs::path& binary, const fs::path& config, int version) {
     require(database.sql("SELECT HEX(c.verifier),a.role,a.status,a.revision FROM dc24h.dc24h_accounts a "
                          "JOIN dc24h.dc24h_account_credentials c ON c.account_id=a.id WHERE a.id=7") ==
             "00FF61\towner\tactive\t2", "Recovered credential and grant state mismatch");
-    require(database.sql("SELECT MAX(version) FROM dc24h.dc24h_schema_migrations") == "11",
+    require(database.sql("SELECT MAX(version) FROM dc24h.dc24h_schema_migrations") == std::to_string(version),
             "Recovered DB migration version mismatch");
-    verify_database_status(binary, config, 11);
+    verify_database_status(binary, config, version);
     pair.verify(restored);
     const auto passkeys = Json::parse(private_contents(restored / "passkeys.json", 1024 * 1024));
     require(passkeys.at("users").at(0).at("epoch") == 2 &&

@@ -16,13 +16,16 @@ namespace process_test {
 
 class TerminalClient {
 public:
-    TerminalClient(const std::string& ncdc, const fs::path& folder) {
+    TerminalClient(const std::string& ncdc, const fs::path& folder, unsigned short columns = 140) {
         int master = -1;
         int slave = -1;
-        const winsize window{30, 140, 0, 0};
+        const winsize window{30, columns, 0, 0};
         require(::openpty(&master, &slave, nullptr, nullptr, &window) == 0, "Cannot open ncdc pseudo-terminal");
         master_ = Fd(master);
         const Fd terminal(slave);
+        std::array<char, 128> path{};
+        require(::ttyname_r(slave, path.data(), path.size()) == 0, "Cannot find ncdc pseudo-terminal");
+        terminal_path_ = path.data();
         require(::fcntl(master, F_SETFD, FD_CLOEXEC) == 0 && ::fcntl(slave, F_SETFD, FD_CLOEXEC) == 0,
                 "Cannot configure ncdc pseudo-terminal");
         child_ = std::make_unique<Child>(std::vector<std::string>{ncdc, "-c", folder.string(), "-n"},
@@ -32,10 +35,15 @@ public:
     }
 
     std::size_t mark() const { return screen_.size(); }
+    const std::string& screen() const { return screen_; }
+    void clear() { screen_.clear(); }
+    bool running() { return !child_->poll(); }
 
     void command(const std::string& command) {
-        const auto line = command + '\r';
-        std::string_view remaining(line);
+        input(command + '\r');
+    }
+
+    void input(std::string_view remaining) {
         while (!remaining.empty()) {
             const auto sent = ::write(master_.get(), remaining.data(), remaining.size());
             if (sent < 0 && errno == EINTR) {
@@ -46,9 +54,9 @@ public:
         }
     }
 
-    void poll() {
+    void poll(std::chrono::milliseconds timeout = 30ms) {
         pollfd input{master_.get(), POLLIN, 0};
-        const int ready = ::poll(&input, 1, 30);
+        const int ready = ::poll(&input, 1, static_cast<int>(timeout.count()));
         require(ready >= 0 || errno == EINTR, "Cannot poll ncdc pseudo-terminal");
         if (ready > 0 && (input.revents & POLLIN) != 0) {
             std::array<char, 8192> chunk{};
@@ -61,11 +69,12 @@ public:
         require(screen_.size() < 4 * 1024 * 1024, "ncdc screen exceeded its bound");
     }
 
-    void wait(const std::function<bool()>& condition) {
-        const auto deadline = std::chrono::steady_clock::now() + 8s;
+    void wait(const std::function<bool()>& condition, std::chrono::milliseconds timeout = 8s,
+              std::string_view description = "ncdc did not reach its expected state") {
+        const auto deadline = std::chrono::steady_clock::now() + timeout;
         while (!condition()) {
             require(!child_->poll(), "ncdc exited before its expected state");
-            require(std::chrono::steady_clock::now() < deadline, "ncdc did not reach its expected state");
+            require(std::chrono::steady_clock::now() < deadline, description);
             // Terminal output may contain passwords typed into the fixture.
             poll();
         }
@@ -78,18 +87,43 @@ public:
                 return static_cast<char>(std::tolower(ch));
             });
             return text.find(marker) != text.npos;
-        });
+        }, 8s, "ncdc did not display: " + std::string(marker));
+    }
+
+    void expect_text(std::string_view marker, std::size_t from = 0) {
+        wait([&] { return screen_.find(marker, from) != screen_.npos; }, 6s,
+             "ncdc did not display: " + std::string(marker));
+    }
+
+    void fill_output() const {
+        const Fd terminal(::open(terminal_path_.c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY));
+        require(terminal.get() >= 0, "Cannot open ncdc output for terminal-pressure fixture");
+        const std::string filler(4096, '.');
+        for (unsigned attempt = 0; attempt < 64; ++attempt) {
+            if (::write(terminal.get(), filler.data(), filler.size()) < 0) {
+                if (errno == EAGAIN) {
+                    return;
+                }
+                require(errno == EINTR, "Cannot fill ncdc output");
+            }
+        }
+        throw std::runtime_error("Could not saturate ncdc terminal output");
     }
 
     void quit() {
         command("/quit");
-        require(child_->wait(3s, "ncdc quit") == 0, "ncdc did not exit cleanly");
+        const auto deadline = std::chrono::steady_clock::now() + 4s;
+        while (running() && std::chrono::steady_clock::now() < deadline) {
+            poll();
+        }
+        require(child_->wait(2s, "ncdc quit") == 0, "ncdc did not exit cleanly");
     }
 
 private:
     Fd master_;
     std::unique_ptr<Child> child_;
     std::string screen_;
+    fs::path terminal_path_;
 };
 
 } // namespace process_test

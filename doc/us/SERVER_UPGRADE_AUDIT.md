@@ -63,6 +63,6 @@ WHERE r.is_current = TRUE ORDER BY f.installed_path;
 - Isolated real MariaDB restoration into a clean target schema, preserving every supported data class (Owners, credentials, ADC, bans, audit, inventory), counts and references; unexpected loss/conflict fails.
 - Fault injection at dump, restore, disk-full, hash mismatch, incomplete manifest, DDL, file publication and switch boundaries; no destructive step before qualification and matched recovery after failure.
 - A/B file inventory upgrade: verify replacements and retirement only of approved stale code; reject symlink and out-of-root paths, preserve secrets and local modifications.
-- Real rollback of matched SQL/private state/code and ADC/ADCS/WebAdmin verification. Existing [installer tests](../../tests/install_dc24h_config_tests.py) and [inventory tests](../../webadmin/tests/stage4-inventory.test.ts) are a starting point, not proof of full upgrade.
+- Real rollback of matched SQL/private state/code and ADC/ADCS/WebAdmin verification. Existing [installer tests](../../tests/install_dc24h_config_tests.cpp) and [inventory tests](../../webadmin/tests/stage4-inventory.test.ts) are a starting point, not proof of full upgrade.
 
 Implementation and isolated qualification remain outstanding. This audit performs no reset, migration, upgrade or deployment.

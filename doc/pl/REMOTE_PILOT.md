@@ -55,10 +55,12 @@ może doprowadzić do naruszenia bezpieczeństwa.
    roboczą uruchom z katalogu repozytorium:
 
    ```sh
-   python3 scripts/remote_pilot_check.py --ca-file /secure/path/remote-ca.pem
+   cmake -S . -B build -DBUILD_TESTING=OFF
+   cmake --build build --target dc24h-remote-pilot-check
+   ./build/dc24h-remote-pilot-check --ca-file /secure/path/remote-ca.pem
    ```
 
-   Skrypt zawsze łączy się z `localhost:8443` przez HTTPS z kontrolą
+   Narzędzie zawsze łączy się z `localhost:8443` przez HTTPS z kontrolą
    certyfikatu. Wysyła pięć **nieuwierzytelnionych GET** i sprawdza, że
    portal działa, dane bez sesji oraz panel administracji pozostają
    zablokowane, a odpowiedzi mają no-store i nosniff; portal musi zwracać

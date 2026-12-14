@@ -5,7 +5,7 @@ import socket
 import tempfile
 import unittest
 
-from network_process_tests import Hub,drain_until_eof
+from network_test_support import Hub,drain_until_eof
 from adc_process_test_peer import Peer
 from tls_support import credentials,connect_tls,tls_endpoint
 

@@ -8,7 +8,7 @@ import unittest
 
 from adc_process_test_peer import Peer
 from api_support import enable_api, fetch_status
-from network_process_tests import Hub, BINARY
+from network_test_support import Hub, BINARY
 from tls_support import credentials, connect_tls
 
 

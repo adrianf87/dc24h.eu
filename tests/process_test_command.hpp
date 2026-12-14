@@ -4,6 +4,7 @@
 
 #include <fcntl.h>
 #include <initializer_list>
+#include <thread>
 #include <utility>
 
 namespace process_test {
@@ -65,6 +66,24 @@ inline void contains(std::string_view text, std::string_view part,
 inline void excludes(std::string_view text, std::string_view part,
                      std::source_location where = std::source_location::current()) {
     require(text.find(part) == text.npos, "Unexpected text in output", where);
+}
+
+inline std::size_t count_text(std::string_view text, std::string_view marker) {
+    require(!marker.empty(), "Cannot count empty text");
+    std::size_t count = 0;
+    for (auto offset = text.find(marker); offset != text.npos; offset = text.find(marker, offset + marker.size())) {
+        ++count;
+    }
+    return count;
+}
+
+inline void wait_for(const auto& condition, std::chrono::milliseconds timeout, std::string_view message,
+                     std::source_location where = std::source_location::current()) {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (!condition()) {
+        require(std::chrono::steady_clock::now() < deadline, message, where);
+        std::this_thread::sleep_for(10ms);
+    }
 }
 
 } // namespace process_test

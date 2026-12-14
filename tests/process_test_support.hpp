@@ -4,6 +4,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <source_location>
@@ -49,6 +50,11 @@ public:
     fs::path path;
 };
 
+class ChildTimeout : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
 class Child {
 public:
     Child(std::vector<std::string> arguments, const fs::path& output);
@@ -80,6 +86,7 @@ long rss_kib(pid_t pid);
 std::string random_token();
 std::string os_release_value(std::string_view key);
 Fd bind_ipv4_loopback();
+Fd listen_unix(const fs::path& path);
 unsigned ipv4_socket_port(const Fd& socket);
 Fd connect_ipv4_loopback(unsigned port, std::chrono::seconds timeout = 3s,
                          const char* source = nullptr);
@@ -103,9 +110,13 @@ struct MariaDbTools {
     std::string admin;
 };
 
+void await_mariadb_readiness(const std::function<bool()>& running, const std::function<bool()>& probe);
+
 class MariaDb {
 public:
-    explicit MariaDb(MariaDbTools tools);
+    enum class Initialization { immediate, deferred };
+    explicit MariaDb(MariaDbTools tools, Initialization initialization = Initialization::immediate);
+    void initialize();
     ~MariaDb();
     std::string sql(const std::string& statement) const;
     void start(unsigned tcp_port = 0);

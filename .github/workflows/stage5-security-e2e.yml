@@ -61,7 +61,7 @@ jobs:
         run: |
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake libssl-dev libcurl4-openssl-dev libmaxminddb-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev \
-            nlohmann-json3-dev libexpat1-dev libzip-dev pkg-config mariadb-server apache2 msmtp openssl ncdc libsqlite3-dev
+            nlohmann-json3-dev libexpat1-dev libzip-dev python3-dev pkg-config mariadb-server apache2 msmtp openssl ncdc libsqlite3-dev
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         id: node_setup
         with:
@@ -91,7 +91,7 @@ jobs:
           DC24H_REQUIRE_SYSTEMD_HOST: '1'
         run: |
           filter='^(adc|adcs)\.(ncdc|ctm\.ncdc|rcm\.ncdc|feature\.ncdc|activepassive\.ncdc|process|login\.process|ctm\.process|rcm\.process|close\.process|sch\.process|tls_security\.process|tls_security|crypto)$'
-          filter+='|^(accounts\.(account_security|password_security|management\.process|adc_authentication\.process|webadmin\.process|owner_cli\.process)|beta\.05\.stage(1\.matched\.recovery|4\.rollback)|chat\.(public|private|anti_flood)\.process|network\.process|transfers\.limits\.process|stage1\.ipv6_loopback_policy|systemd\.sandbox)$'
+          filter+='|^(accounts\.(account_security|password_security|management\.process|adc_authentication\.process|webadmin\.process|owner_cli\.process)|beta\.05\.stage(1\.matched\.recovery|4\.rollback)|chat\.(public|private|anti_flood)\.process|network\.(dual_stack\.)?process|transfers\.limits\.process|stage1\.ipv6_loopback_policy|systemd\.sandbox)$'
           ctest --test-dir "$STAGE5_BUILD" --no-tests=error --parallel "$(nproc)" -R "$filter" \
             --output-junit "$STAGE5_RAW/native.xml" >"$STAGE5_RAW/native.log" 2>&1
       - name: Qualify matching and different ncdc certificate pins
@@ -106,7 +106,7 @@ jobs:
         env:
           DC24H_VM_REPORT_DIR: ${{ runner.temp }}/stage5-report
         run: |
-          python3 tests/stage4_ubuntu_vm_probe_tests.py "$STAGE5_BUILD/dc24h" \
+          ctest --test-dir "$STAGE5_BUILD" --no-tests=error --output-on-failure -R '^beta\.04\.stage4\.vm\.probe$' \
             >"$STAGE5_RAW/loopback-endurance.log" 2>&1
       - name: Run WebAdmin boundary regressions
         id: node
@@ -140,7 +140,8 @@ jobs:
           sudo -n env "${fixture_env[@]}" python3 scripts/stage4_install.py "$node_prefix" "$STAGE5_BUILD" 7178 \
             >"$STAGE5_RAW/database.log" 2>&1
           sudo -n env "${fixture_env[@]}" python3 scripts/stage4_test_database.py 7178 >>"$STAGE5_RAW/database.log" 2>&1
-          python3 tests/stage4_msmtp_process.py -v >>"$STAGE5_RAW/database.log" 2>&1
+          ctest --test-dir "$STAGE5_BUILD" --no-tests=error --output-on-failure -R '^beta\.04\.stage4\.msmtp$' \
+            >>"$STAGE5_RAW/database.log" 2>&1
       - name: Export redacted JUnit, log and SHA-256 manifest
         if: always()
         env:

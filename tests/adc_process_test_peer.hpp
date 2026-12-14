@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 
 namespace process_test {
 
@@ -38,6 +39,8 @@ public:
     void write(std::string_view bytes);
     void write_fragmented(std::string_view bytes, std::size_t fragment_size);
     std::string line();
+    std::string line(const std::function<void()>& pump);
+    bool input_ready(std::chrono::milliseconds timeout) const;
     std::string drain_until_closed(bool allow_reset = true);
     void expect_eof(std::source_location where = std::source_location::current());
     bool has_buffered_input() const { return !pending_.empty(); }

@@ -11,7 +11,13 @@ on:
       - 'doc/us/PUBLIC_STAGE_IV_WEBADMIN_IMPLEMENTATION.md'
       - 'doc/pl/PUBLIC_STAGE_IV_WEBADMIN_IMPLEMENTATION.md'
       - 'doc/pl/PUBLIC_STAGE_IV_WEBADMIN_DESIGN.md'
-      - 'tests/public_stage4_boundary_tests.py'
+      - 'tests/public_stage4_boundary_tests.cpp'
+      - 'tests/project_checks.*'
+      - 'tests/project_language_policy_tests.cpp'
+      - 'tests/process_test_*'
+      - 'tests/beta_test_support.hpp'
+      - 'tests/beta_source_checks.hpp'
+      - 'cmake/source-policy/**'
       - 'webadmin/server/remote-main.ts'
       - 'webadmin/server/public-email-code.ts'
       - 'webadmin/server/public-email-enrollment.ts'
@@ -34,7 +40,7 @@ on:
       - 'scripts/stage4_install.py'
       - 'scripts/stage4_test_install.py'
       - 'scripts/stage4_test_database.py'
-      - 'tests/stage4_msmtp_process.py'
+      - 'tests/stage4_msmtp_process.cpp'
       - 'src/account_admin.cpp'
       - 'src/owner_admin.cpp'
       - 'src/accounts/management.cpp'
@@ -86,7 +92,7 @@ jobs:
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Verify GitHub-hosted Ubuntu image
         shell: bash
@@ -100,13 +106,15 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Install native source policy test dependencies
+        run: bash .github/scripts/install-ci-deps.sh build-essential cmake libssl-dev nlohmann-json3-dev
       - name: Verify design boundaries without network or sudo
         run: |
-          python3 -m unittest discover -s tests -p 'public_stage4_boundary_tests.py' -v
+          cmake -S cmake/source-policy -B "$RUNNER_TEMP/dc24h-source-policy" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/dc24h-source-policy" --parallel "$(nproc)"
+          ctest --test-dir "$RUNNER_TEMP/dc24h-source-policy" --output-on-failure
           python3 -m unittest discover -s tests -p 'stage4_vps_preflight_tests.py' -v
           python3 -m unittest discover -s tests -p 'stage4_webadmin_bridge_tests.py' -v
-          python3 tests/project_checks.py
-          python3 tests/project_language_policy_tests.py
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
@@ -230,7 +238,7 @@ jobs:
         run: |
           bash .github/scripts/install-ci-deps.sh \
             cmake g++ libssl-dev libcurl4-openssl-dev libmaxminddb-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev \
-            nlohmann-json3-dev libexpat1-dev libzip-dev pkg-config mariadb-server apache2 msmtp
+            nlohmann-json3-dev libexpat1-dev libzip-dev python3-dev pkg-config mariadb-server apache2 msmtp openssl
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
@@ -242,7 +250,8 @@ jobs:
       - name: Compile the native account executables
         run: |
           cmake -S . -B "$RUNNER_TEMP/stage4-build" -DCMAKE_BUILD_TYPE=Release
-          cmake --build "$RUNNER_TEMP/stage4-build" --parallel "$(nproc)" --target dc24h dc24h-owner dc24h-account-admin dc24h-service
+          cmake --build "$RUNNER_TEMP/stage4-build" --parallel "$(nproc)" \
+            --target dc24h dc24h-owner dc24h-account-admin dc24h-service stage4_msmtp_process
       - name: Verify Stage IV install, reinstall, refusal and rollback on disposable Ubuntu
         env:
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -262,4 +271,4 @@ jobs:
           sudo -n env "PATH=$node_dir/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/bin" \
             "GITHUB_ACTIONS=$GITHUB_ACTIONS" "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT" \
             python3 ./scripts/stage4_test_database.py 7178
-          python3 tests/stage4_msmtp_process.py -v
+          ctest --test-dir "$RUNNER_TEMP/stage4-build" --no-tests=error --output-on-failure -R '^beta\.04\.stage4\.msmtp$'

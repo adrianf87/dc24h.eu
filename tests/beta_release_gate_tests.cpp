@@ -9,13 +9,13 @@ void check_upgrade(SourceChecks& sources, const std::string& version) {
     const auto manifest = Json::parse(sources.check("config/upgrades/" + version + ".json"));
     const auto& from = manifest.at("from");
     sources.expect(manifest.at("version") == version && manifest.at("files") == "stage4-install-inventory",
-                   "Build 70 upgrade manifest does not match the shipped installer contract");
-    sources.expect(from.is_array() && std::find(from.begin(), from.end(), "0.9.20-rc.2+build.69") != from.end(),
-                   "Build 70 is missing a direct upgrade from Build 69");
+                   "Build 71 upgrade manifest does not match the shipped installer contract");
+    sources.expect(from.is_array() && std::find(from.begin(), from.end(), "0.9.20-rc.2+build.70") != from.end(),
+                   "Build 71 is missing a direct upgrade from Build 70");
     sources.expect(manifest.at("hub_migration") == 13 && sources.sql_file_count("database/migrations") == 13,
-                   "Build 70 native migration level differs from its manifest");
+                   "Build 71 native migration level differs from its manifest");
     sources.expect(manifest.at("webadmin_migration") == 11 && sources.sql_file_count("database/stage4") == 11,
-                   "Build 70 WebAdmin migration level differs from its manifest");
+                   "Build 71 WebAdmin migration level differs from its manifest");
 }
 } // namespace
 
@@ -24,10 +24,12 @@ int main(int argc, char** argv) {
     return test_main([&] {
         require(argc == 2, "Expected the project source directory");
         SourceChecks sources(argv[1]);
-        const std::string version = "0.9.20-rc.2+build.70";
+        const std::string version = "0.9.20-rc.2+build.71";
         sources.check("CMakeLists.txt", {"set(DC24H_VERSION \"" + version + "\")",
             "add_beta_fixture_test(beta.baseline ", "add_test(NAME beta.release.gate COMMAND beta_release_gate_tests ",
-            "add_test(NAME remote.gateway.config ", "add_test(NAME remote.pilot.preflight "});
+            "add_subdirectory(cmake/source-policy)", "add_test(NAME remote.pilot.preflight "});
+        sources.check("cmake/source-policy/CMakeLists.txt",
+            {"add_dc24h_source_policy_test(remote_gateway_config_tests remote.gateway.config"});
         sources.check("webadmin/src/lib/status.ts", {"WEBADMIN_VERSION = \"" + version + '"'});
         sources.check("webadmin/tests/fixtures.ts", {"version: \"" + version + '"'});
         sources.check("README.md", {"Current code version: " + version,
@@ -56,7 +58,7 @@ int main(int argc, char** argv) {
             {"actor_id:", "password:"});
         sources.check("doc/us/RELEASE_BETA_0.3.md", {"beta-0.3.12", "CI", "MFA", "rollback", "manual"});
         sources.check("doc/pl/RELEASE_BETA_0.3.md", {"beta-0.3.12", "CI", "MFA", "wycofanie", "ręczna"});
-        sources.check("scripts/remote_pilot_check.py", {"--ca-file"});
+        sources.check("src/operations/remote_pilot_main.cpp", {"--ca-file"});
         check_upgrade(sources, version);
         sources.finish();
     });

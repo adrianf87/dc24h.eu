@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 from adc_process_test_peer import Peer
-from network_process_tests import BINARY, Hub
+from network_test_support import BINARY, Hub
 from tls_support import (TLS_READY, assert_fatal_tls_alert_or_eof,
                          connect_tls, credentials, secure_client_context, tls_endpoint)
 

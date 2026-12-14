@@ -44,13 +44,13 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake python3 libutf8proc-dev libgcrypt20-dev \
-            libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev pkg-config openssl
+            libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev python3-dev pkg-config openssl
       - name: Compile TSAN-instrumented core, parser, routing, network and security
         run: |
           cmake -S . -B "$RUNNER_TEMP/beta08-tsan" -DCMAKE_BUILD_TYPE=Debug \
             -DBUILD_TESTING=ON -DDC24H_SANITIZER=thread
           cmake --build "$RUNNER_TEMP/beta08-tsan" \
-            --target dc24h core_tests core_startup_test_hub api_test_client logging_tests adc_tests adc_syntax_tests network_tests adc_security_tests adc_sch_tests \
+            --target dc24h core_tests process_tests shutdown_process_tests api_test_client logging_tests adc_tests adc_syntax_tests network_tests adc_security_tests adc_sch_tests \
                      adc_rcm_tests adc_ctm_tests protocol_negotiation_tests beta_evidence \
                      transfer_token_tests --parallel "$(nproc)"
       - name: Execute bounded TSAN regressions (incompatible runtime fails closed)
@@ -105,7 +105,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake clang python3 libutf8proc-dev libgcrypt20-dev \
-            libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev pkg-config
+            libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev python3-dev pkg-config
       - name: Build coverage-instrumented standalone parsers
         run: |
           cmake -S . -B "$RUNNER_TEMP/beta08-fuzz" -DCMAKE_BUILD_TYPE=Debug \

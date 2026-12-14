@@ -62,12 +62,12 @@ class TwilightStageThreeBrandingTests(unittest.TestCase):
         expected = f"IMSG Software:\\sdc24h.eu\\s{version.group(1)}".encode("ascii")
         self.assertIn(f"HUB_SOFTWARE = {expected!r}", source("tests/adc_process_test_peer.py"))
         for path in (
-            "tests/private_chat_process_tests.py",
-            "tests/message_routing_process_tests.py",
             "tests/user_session_process_tests.py",
             "tests/user_list_process_tests.py",
         ):
             self.assertIn(".read_welcome(", source(path), path)
+        self.assertIn("->read_welcome(", source("tests/message_routing_process_tests.cpp"))
+        self.assertIn("->read_welcome(", source("tests/private_chat_process_tests.cpp"))
 
 
 

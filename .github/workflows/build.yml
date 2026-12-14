@@ -45,7 +45,7 @@ jobs:
         run: |
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake python3 libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev libmaxminddb-dev \
-            libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev pkg-config mariadb-server apache2 openssl ncdc libsqlite3-dev msmtp certbot pebble iproute2
+            libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev python3-dev pkg-config mariadb-server apache2 openssl ncdc libsqlite3-dev msmtp certbot pebble iproute2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
@@ -95,11 +95,8 @@ jobs:
           npx playwright install chromium
           npm run test:e2e
           npm run test:integration -- "$RUNNER_TEMP/dc24h-build/dc24h"
-      - name: Run Python source and Stage IV policy tests
+      - name: Run remaining Stage IV policy tests
         run: |
-          python3 tests/project_checks.py
-          python3 tests/project_language_policy_tests.py
-          python3 -m unittest discover -s tests -p 'public_stage4_boundary_tests.py' -v
           python3 -m unittest discover -s tests -p 'stage4_vps_preflight_tests.py' -v
           python3 -m unittest discover -s tests -p 'stage4_webadmin_bridge_tests.py' -v
 
@@ -118,15 +115,17 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: webadmin/package-lock.json
-      - name: Check release-specific EN and PL documentation
-        run: |
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          python3 tests/project_checks.py
       - name: Install Apache2, OpenSSL and CMake configuration dependencies
         run: |
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake python3 libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev \
-            libmaxminddb-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev pkg-config apache2 openssl
+            libmaxminddb-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev python3-dev pkg-config apache2 openssl
+      - name: Check release-specific EN and PL documentation
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          cmake -S cmake/source-policy -B "$RUNNER_TEMP/dc24h-source-policy" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/dc24h-source-policy" --parallel "$(nproc)" --target project_checks
+          ctest --test-dir "$RUNNER_TEMP/dc24h-source-policy" --output-on-failure -R '^project\.metadata$'
       - name: Build, audit and test the installed static preview
         working-directory: webadmin
         run: |
@@ -162,7 +161,7 @@ jobs:
         run: |
           bash .github/scripts/install-ci-deps.sh \
             build-essential cmake python3 libutf8proc-dev libgcrypt20-dev \
-            libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev pkg-config
+            libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev python3-dev pkg-config
       - name: Compile and test under sanitizer
         run: |
           cmake -S . -B "$RUNNER_TEMP/dc24h-sanitizer" -DCMAKE_BUILD_TYPE=Debug \

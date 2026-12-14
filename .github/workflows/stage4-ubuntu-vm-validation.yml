@@ -33,16 +33,14 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = github-hosted
           . /etc/os-release
           test "$ID" = ubuntu && test "$VERSION_ID" = "${EXPECTED_IMAGE#ubuntu-}"
-      - name: Run Stage IV Python boundary tests
+      - name: Run Stage IV bridge and VPS preflight tests
         run: |
-          python3 -m unittest discover -s tests -p 'public_stage4_boundary_tests.py' -v
           python3 -m unittest discover -s tests -p 'stage4_webadmin_bridge_tests.py' -v
           python3 -m unittest discover -s tests -p 'stage4_vps_preflight_tests.py' -v
-          python3 tests/project_checks.py
       - name: Compile isolated Stage IV hub on Ubuntu
         run: |
           bash .github/scripts/install-ci-deps.sh \
-            build-essential cmake libssl-dev libcurl4-openssl-dev libmaxminddb-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev pkg-config mariadb-server apache2 openssl
+            build-essential cmake libssl-dev libcurl4-openssl-dev libmaxminddb-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev python3-dev pkg-config mariadb-server apache2 openssl
           cmake -S . -B build/Stage4VM -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
           cmake --build build/Stage4VM --target dc24h dc24h-account-admin account_webadmin_tests \
               beta06_authenticated_api_process_tests beta06_previous_version_rollback beta07_dpkg_process_tests \
@@ -50,7 +48,12 @@ jobs:
               beta08_recovery_auth_tests beta08_postrollback_state_tests beta08_restored_login_budget_tests \
               beta09_stage2_auth_proposal_tests beta09_stage2_cold_start_tests beta09_stage3_gate_tests \
               beta09_stage3_recovery_tests beta09_systemd_cpp_service_tests dc24h_stage4_migration_process_tests \
+              project_checks public_stage4_boundary_tests stage4_ubuntu_vm_probe_tests \
+              stage1_matched_recovery_tests stage4_rollback_process_tests \
               --parallel "$(nproc)"
+      - name: Check project metadata and offline Stage IV boundaries
+        run: |
+          ctest --test-dir build/Stage4VM --output-on-failure -R '^(project\.metadata|public\.stage4\.boundary)$'
       - name: Check offline recovery prerequisites
         run: |
           ctest --test-dir build/Stage4VM --output-on-failure \
@@ -61,7 +64,14 @@ jobs:
           DC24H_VM_REPORT_DIR: ${{ runner.temp }}/stage4-ubuntu-evidence
         run: |
           mkdir -p "$DC24H_VM_REPORT_DIR"
-          python3 tests/stage4_ubuntu_vm_probe_tests.py build/Stage4VM/dc24h
+          ctest --test-dir build/Stage4VM --no-tests=error --output-on-failure -R '^beta\.04\.stage4\.vm\.probe$'
+      - name: Rehearse matched recovery and rollback
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          DC24H_VM_REPORT_DIR: ${{ runner.temp }}/stage4-ubuntu-evidence
+        run: |
+          ctest --test-dir build/Stage4VM --no-tests=error --output-on-failure \
+            -R '^beta\.05\.stage(1\.matched\.recovery|4\.rollback)$'
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'

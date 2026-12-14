@@ -80,7 +80,7 @@ private:
 void make_gateway_fixture(const fs::path& directory);
 void seed_rollback_account(const MariaDb& database, std::string_view name);
 void verify_rollback(const MariaDb& database, const fs::path& restored, const RecoveryPair& pair,
-                     const fs::path& binary, const fs::path& config);
+                     const fs::path& binary, const fs::path& config, int version = 11);
 void run_authenticated_process(const fs::path& root, const fs::path& binary, const fs::path& seeder,
                                const fs::path& admin, const fs::path& previous = {}, bool publish_reports = true);
 std::chrono::milliseconds restored_login_budget(const Json& catalog, std::string_view token,

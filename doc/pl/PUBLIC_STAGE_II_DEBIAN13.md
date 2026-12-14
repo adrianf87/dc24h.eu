@@ -12,12 +12,14 @@ Dowody izolowanych testów Debian 13/ncdc i odbiór etapu I przez OWNER zawiera 
 
 ## 1. Bezpieczna inwentaryzacja hosta
 
-`scripts/public_stage2_preflight.py` działa wyłącznie do odczytu i wypisuje ograniczony JSON na stdout. Uruchamiać jedynie na hoście zatwierdzonym przez OWNER, z przypiętym i przejrzanym SHA. Pełna widoczność procesów i metadanych wymaga root; bez niego inwentaryzacja kończy się odmową.
+`dc24h-public-stage2-preflight` działa wyłącznie do odczytu i wypisuje ograniczony JSON na stdout. Uruchamiać jedynie na hoście zatwierdzonym przez OWNER, z przypiętym i przejrzanym SHA. Pełna widoczność procesów i metadanych wymaga root; bez niego inwentaryzacja kończy się odmową.
 
 ```sh
 stage2_sha="<exact-40-character-review-sha>"
 test "$(git rev-parse HEAD)" = "$stage2_sha" || exit 2
-sudo python3 scripts/public_stage2_preflight.py --source-dir . --expected-sha "$stage2_sha"
+cmake -S . -B build -DBUILD_TESTING=OFF
+cmake --build build --target dc24h-public-stage2-preflight
+sudo ./build/dc24h-public-stage2-preflight --source-dir . --expected-sha "$stage2_sha"
 ```
 
 

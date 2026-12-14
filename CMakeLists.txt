@@ -38,8 +38,8 @@ else()
 endif()
 
 # The VERSION tuple above is the package number; operators see the RC build identity.
-set(DC24H_VERSION "0.9.20-rc.2+build.70")
-set(DC24H_RELEASE_NAME "RC.2 Build 70")
+set(DC24H_VERSION "0.9.20-rc.2+build.71")
+set(DC24H_RELEASE_NAME "RC.2 Build 71")
 configure_file(cmake/version.hpp.in generated/dc24h/version.hpp @ONLY)
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
@@ -68,6 +68,21 @@ target_include_directories(dc24h-upgrade-core PRIVATE include)
 target_compile_options(dc24h-upgrade-core PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 target_link_libraries(dc24h-upgrade-core PRIVATE dc24h_upgrade_support)
 set_target_properties(dc24h-upgrade-core PROPERTIES CXX_EXTENSIONS OFF)
+
+add_library(dc24h_stage2_preflight STATIC src/operations/public_stage2_preflight.cpp)
+target_link_libraries(dc24h_stage2_preflight PUBLIC nlohmann_json::nlohmann_json)
+add_executable(dc24h-public-stage2-preflight src/operations/public_stage2_main.cpp)
+target_link_libraries(dc24h-public-stage2-preflight PRIVATE dc24h_stage2_preflight)
+add_library(dc24h_remote_pilot STATIC src/operations/remote_pilot_check.cpp)
+target_link_libraries(dc24h_remote_pilot PRIVATE CURL::libcurl)
+add_executable(dc24h-remote-pilot-check src/operations/remote_pilot_main.cpp)
+target_link_libraries(dc24h-remote-pilot-check PRIVATE dc24h_remote_pilot)
+foreach(target dc24h_stage2_preflight dc24h-public-stage2-preflight dc24h_remote_pilot dc24h-remote-pilot-check)
+    target_include_directories(${target} PRIVATE src/operations)
+    target_compile_features(${target} PRIVATE cxx_std_20)
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+    set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
+endforeach()
 
 add_library(dc24h_i18n src/i18n/messages.cpp)
 target_compile_features(dc24h_i18n PUBLIC cxx_std_20)
@@ -402,6 +417,7 @@ endforeach()
 
 include(GNUInstallDirs)
 install(TARGETS dc24h dc24h-account-admin dc24h-owner dc24h-service-controller dc24h-service
+    dc24h-public-stage2-preflight dc24h-remote-pilot-check
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES config/dc24h.ini.example config/adc-accounts.ini.example config/apache2-webadmin-https-proxy.conf.example config/apache2-webadmin-remote.conf.example config/dc24h-remote-gateway.service.example config/dc24h.service.example config/dc24h.sysusers.example config/dc24h-control.service.example config/dc24h-control.sysusers.example config/49-dc24h-control.rules.example DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/dc24h)
 
@@ -439,89 +455,48 @@ if(DC24H_REQUIRE_APACHE_TESTS AND NOT BUILD_TESTING)
     message(FATAL_ERROR "DC24H_REQUIRE_APACHE_TESTS requires BUILD_TESTING=ON")
 endif()
 if(BUILD_TESTING)
-    find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
-    add_test(NAME beta.05.stage1.perf.gate COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage1_perf_gate_tests.py")
-    set_tests_properties(beta.05.stage1.perf.gate PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.05.stage4.endurance.gate COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_endurance_gate_tests.py")
-    set_tests_properties(beta.05.stage4.endurance.gate PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.05.stage1.recovery.pair COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage1_recovery_bundle_tests.py")
-    set_tests_properties(beta.05.stage1.recovery.pair PROPERTIES TIMEOUT 15)
-    add_test(NAME integration.ncdc_ports COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_ports_tests.py")
-    set_tests_properties(integration.ncdc_ports PROPERTIES TIMEOUT 15)
-    add_test(NAME installer.browser COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc24h_web_install_tests.py")
-    set_tests_properties(installer.browser PROPERTIES TIMEOUT 20)
-    add_test(NAME project.metadata COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/project_checks.py")
-    set_tests_properties(project.metadata PROPERTIES TIMEOUT 15)
+    find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter Development.Embed)
     add_test(NAME webadmin.install COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/webadmin_install_tests.py")
     set_tests_properties(webadmin.install PROPERTIES TIMEOUT 30)
-    add_test(NAME project.metadata.language_policy COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/project_language_policy_tests.py")
-    set_tests_properties(project.metadata.language_policy PROPERTIES TIMEOUT 15)
     add_test(NAME twilight.stage3.branding COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/twilight_stage3_branding_tests.py")
     set_tests_properties(twilight.stage3.branding PROPERTIES TIMEOUT 15)
     add_test(NAME twilight.stage4.technical_identity COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/twilight_stage4_identity_tests.py")
     set_tests_properties(twilight.stage4.technical_identity PROPERTIES TIMEOUT 15)
-    add_test(NAME public.stage2.debian13_preflight COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/public_stage2_preflight_tests.py")
-    set_tests_properties(public.stage2.debian13_preflight PROPERTIES TIMEOUT 15)
-    add_test(NAME dependencies.audit COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/dependency_audit_tests.py"
-        "${CMAKE_BINARY_DIR}"
-        "$<TARGET_FILE:dc24h>"
-        "$<TARGET_FILE:dc24h-owner>"
-        "$<TARGET_FILE:dc24h-account-admin>")
-    set_tests_properties(dependencies.audit PROPERTIES TIMEOUT 30)
     add_test(NAME security.threat_model COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/threat_model_tests.py")
     set_tests_properties(security.threat_model PROPERTIES TIMEOUT 15)
-    add_test(NAME remote.gateway.config COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/remote_gateway_config_tests.py")
-    add_test(NAME remote.pilot.preflight COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/remote_pilot_tests.py")
-    set_tests_properties(remote.pilot.preflight PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.04.stage4.perf.command COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_perf_probe_tests.py")
-    add_test(NAME beta.04.stage4.recovery COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_private_recovery_tests.py")
-    add_test(NAME beta.04.stage4.release COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_release_gate_tests.py")
-    add_test(NAME beta.04.stage4.vm.probe COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_ubuntu_vm_probe_tests.py"
-        "$<TARGET_FILE:dc24h>")
-    set_tests_properties(beta.04.stage4.perf.command PROPERTIES TIMEOUT 15)
-    set_tests_properties(beta.04.stage4.recovery PROPERTIES TIMEOUT 15)
-    set_tests_properties(beta.04.stage4.release PROPERTIES TIMEOUT 15)
-    set_tests_properties(beta.04.stage4.vm.probe PROPERTIES TIMEOUT 150)
-    add_test(NAME service.controller.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/service_controller_process_tests.py"
-        "$<TARGET_FILE:dc24h-service-controller>")
-    set_tests_properties(service.controller.process PROPERTIES TIMEOUT 25)
-    add_test(NAME database.catalog COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/migration_catalog_tests.py")
-    set_tests_properties(database.catalog PROPERTIES TIMEOUT 30)
     find_program(OPENSSL_EXECUTABLE openssl)
     if(DC24H_REQUIRE_INTEGRATION_TESTS AND NOT OPENSSL_EXECUTABLE)
         message(FATAL_ERROR "Required integration-test tool missing: openssl")
     endif()
-    add_library(process_test_support STATIC tests/process_test_support.cpp)
+    set(dc24h_test_openssl "${OPENSSL_EXECUTABLE}")
+    if(NOT OPENSSL_EXECUTABLE)
+        set(dc24h_test_openssl openssl)
+    endif()
+    add_library(process_test_support STATIC tests/process_test_support.cpp tests/ipv6_loopback_support.cpp)
     target_compile_features(process_test_support PUBLIC cxx_std_20)
     set_target_properties(process_test_support PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(process_test_support PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     target_link_libraries(process_test_support PUBLIC OpenSSL::SSL PRIVATE OpenSSL::Crypto Threads::Threads)
+    add_subdirectory(cmake/source-policy)
 
     add_library(api_test_support STATIC tests/api_support.cpp)
     target_link_libraries(api_test_support PUBLIC process_test_support nlohmann_json::nlohmann_json)
     target_compile_options(api_test_support PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(api_test_support PROPERTIES CXX_EXTENSIONS OFF)
+
+    add_executable(service_controller_process_tests tests/service_controller_process_tests.cpp)
+    target_link_libraries(service_controller_process_tests PRIVATE api_test_support Threads::Threads)
+    target_include_directories(service_controller_process_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    target_compile_options(service_controller_process_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+    set_target_properties(service_controller_process_tests PROPERTIES CXX_EXTENSIONS OFF)
+    add_dependencies(service_controller_process_tests dc24h-service-controller)
+    add_test(NAME service.controller.process COMMAND service_controller_process_tests "$<TARGET_FILE:dc24h-service-controller>")
+    set_tests_properties(service.controller.process PROPERTIES TIMEOUT 25)
+
     add_executable(api_test_client tests/api_test_client.cpp)
     target_link_libraries(api_test_client PRIVATE api_test_support)
     target_compile_options(api_test_client PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
@@ -545,10 +520,62 @@ if(BUILD_TESTING)
         set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
     endfunction()
 
+    foreach(target public_stage2_preflight_tests remote_pilot_tests)
+        add_executable(${target} tests/${target}.cpp)
+        target_include_directories(${target} PRIVATE src/operations)
+        target_link_libraries(${target} PRIVATE process_test_support nlohmann_json::nlohmann_json)
+        dc24h_beta_fixture(${target})
+    endforeach()
+    target_link_libraries(public_stage2_preflight_tests PRIVATE dc24h_stage2_preflight)
+    target_link_libraries(remote_pilot_tests PRIVATE dc24h_remote_pilot)
+    add_dependencies(public_stage2_preflight_tests dc24h-public-stage2-preflight)
+    add_dependencies(remote_pilot_tests dc24h-remote-pilot-check)
+    add_test(NAME public.stage2.debian13_preflight COMMAND public_stage2_preflight_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" "$<TARGET_FILE:dc24h-public-stage2-preflight>")
+    add_test(NAME remote.pilot.preflight COMMAND remote_pilot_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" "$<TARGET_FILE:dc24h-remote-pilot-check>")
+    set_tests_properties(public.stage2.debian13_preflight remote.pilot.preflight PROPERTIES TIMEOUT 15)
+
+    add_library(ncdc_ports STATIC tests/ncdc_ports.cpp)
+    target_link_libraries(ncdc_ports PUBLIC process_test_support)
+    dc24h_beta_fixture(ncdc_ports)
+    add_executable(ncdc_ports_tests tests/ncdc_ports_tests.cpp)
+    target_link_libraries(ncdc_ports_tests PRIVATE ncdc_ports)
+    dc24h_beta_fixture(ncdc_ports_tests)
+    add_test(NAME integration.ncdc_ports COMMAND ncdc_ports_tests)
+    set_tests_properties(integration.ncdc_ports PROPERTIES TIMEOUT 15)
+
     add_library(beta_test_support STATIC tests/beta_test_support.cpp
         scripts/beta_private_files.cpp scripts/beta07_ci_deb.cpp)
     target_include_directories(beta_test_support PUBLIC tests)
     target_link_libraries(beta_test_support PUBLIC process_test_support nlohmann_json::nlohmann_json)
+    add_executable(install_dc24h_config_tests tests/install_dc24h_config_tests.cpp)
+    target_link_libraries(install_dc24h_config_tests PRIVATE process_test_support Python3::Python)
+    dc24h_beta_fixture(install_dc24h_config_tests)
+    add_test(NAME installer.config COMMAND install_dc24h_config_tests "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(installer.config PROPERTIES TIMEOUT 20)
+    add_executable(dc24h_web_install_tests tests/dc24h_web_install_tests.cpp)
+    target_link_libraries(dc24h_web_install_tests PRIVATE api_test_support beta_test_support Python3::Python)
+    dc24h_beta_fixture(dc24h_web_install_tests)
+    add_test(NAME installer.browser COMMAND dc24h_web_install_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" "${dc24h_test_openssl}")
+    set_tests_properties(installer.browser PROPERTIES TIMEOUT 20)
+
+    add_executable(migration_catalog_tests tests/migration_catalog_tests.cpp)
+    target_link_libraries(migration_catalog_tests PRIVATE beta_test_support)
+    dc24h_beta_fixture(migration_catalog_tests)
+    add_test(NAME database.catalog COMMAND migration_catalog_tests "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_COMMAND}")
+    set_tests_properties(database.catalog PROPERTIES TIMEOUT 30)
+
+    add_executable(dependency_audit_tests tests/dependency_audit_tests.cpp)
+    target_link_libraries(dependency_audit_tests PRIVATE beta_test_support)
+    dc24h_beta_fixture(dependency_audit_tests)
+    add_dependencies(dependency_audit_tests dc24h dc24h-owner dc24h-account-admin)
+    add_test(NAME dependencies.audit COMMAND dependency_audit_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_BINARY_DIR}" "${CMAKE_CTEST_COMMAND}" "${CMAKE_READELF}"
+        "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:dc24h-owner>" "$<TARGET_FILE:dc24h-account-admin>")
+    set_tests_properties(dependencies.audit PROPERTIES TIMEOUT 30)
+
     add_executable(configuration_policy_process_tests tests/configuration_policy_process_tests.cpp)
     target_link_libraries(configuration_policy_process_tests PRIVATE beta_test_support)
     dc24h_beta_fixture(configuration_policy_process_tests)
@@ -573,6 +600,37 @@ if(BUILD_TESTING)
         add_test(NAME ${name} COMMAND ${target} ${ARGN})
         set_tests_properties(${name} PROPERTIES TIMEOUT 25)
     endfunction()
+
+    add_library(stage4_performance_support STATIC tests/stage4_performance.cpp tests/stage4_performance_gates.cpp)
+    target_link_libraries(stage4_performance_support PUBLIC beta_test_support PRIVATE CURL::libcurl Threads::Threads)
+    dc24h_beta_fixture(stage4_performance_support)
+    add_library(stage4_private_recovery_support STATIC tests/stage4_private_recovery.cpp)
+    target_link_libraries(stage4_private_recovery_support PUBLIC beta_test_support PRIVATE OpenSSL::Crypto)
+    dc24h_beta_fixture(stage4_private_recovery_support)
+
+    set(stage1_loopback_reference "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/stage1_ubuntu_loopback_reference.json")
+    add_beta_fixture_test(beta.05.stage1.perf.gate stage1_perf_gate_tests stage4_performance_support)
+    add_beta_fixture_test(beta.05.stage4.endurance.gate stage4_endurance_gate_tests stage4_performance_support
+        "${stage1_loopback_reference}")
+    add_beta_fixture_test(beta.05.stage1.recovery.pair stage1_recovery_bundle_tests stage4_private_recovery_support)
+    add_beta_fixture_test(beta.04.stage4.perf.command stage4_perf_probe_tests stage4_performance_support)
+    add_beta_fixture_test(beta.04.stage4.recovery stage4_private_recovery_tests stage4_private_recovery_support
+        "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_beta_fixture_test(beta.04.stage4.release stage4_release_gate_tests beta_test_support "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_beta_fixture_test(beta.04.stage4.vm.probe stage4_ubuntu_vm_probe_tests stage4_performance_support
+        "$<TARGET_FILE:dc24h>" "${dc24h_test_openssl}" "${stage1_loopback_reference}")
+    add_dependencies(stage4_ubuntu_vm_probe_tests dc24h)
+    set_tests_properties(beta.04.stage4.vm.probe PROPERTIES TIMEOUT 150)
+    set_tests_properties(beta.05.stage1.perf.gate beta.05.stage4.endurance.gate beta.05.stage1.recovery.pair
+        beta.04.stage4.perf.command beta.04.stage4.recovery beta.04.stage4.release PROPERTIES TIMEOUT 15)
+
+    find_program(MSMTP_EXECUTABLE msmtp)
+    if(MSMTP_EXECUTABLE AND OPENSSL_EXECUTABLE)
+        add_beta_fixture_test(beta.04.stage4.msmtp stage4_msmtp_process beta_test_support
+            "${OPENSSL_EXECUTABLE}" "${MSMTP_EXECUTABLE}")
+        target_link_libraries(stage4_msmtp_process PRIVATE Threads::Threads OpenSSL::Crypto)
+    endif()
+
     add_beta_fixture_test(systemd.unified_service dc24h_service_tests beta_test_support)
     target_link_libraries(dc24h_service_tests PRIVATE dc24h_service_supervisor)
     add_beta_fixture_test(installer.upgrade dc24h_upgrade_tests dc24h_upgrade_support
@@ -580,7 +638,6 @@ if(BUILD_TESTING)
     target_link_libraries(dc24h_upgrade_tests PRIVATE beta_test_support)
 
     add_beta_fixture_test(beta.baseline beta_baseline_tests beta_test_support "${CMAKE_CURRENT_SOURCE_DIR}")
-    # The Stage IV release gate checks this explicit CTest registration.
     add_executable(beta_release_gate_tests tests/beta_release_gate_tests.cpp)
     target_link_libraries(beta_release_gate_tests PRIVATE beta_test_support)
     dc24h_beta_fixture(beta_release_gate_tests)
@@ -672,27 +729,34 @@ if(BUILD_TESTING)
     target_compile_options(adc_process_test_peer PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(adc_process_test_peer PROPERTIES CXX_EXTENSIONS OFF)
 
+    add_library(adc_process_test_hub STATIC tests/adc_process_test_hub.cpp)
+    target_link_libraries(adc_process_test_hub PUBLIC adc_process_test_peer PRIVATE api_test_support)
+    target_link_libraries(adc_process_test_hub PUBLIC nlohmann_json::nlohmann_json)
+    target_compile_options(adc_process_test_hub PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+    set_target_properties(adc_process_test_hub PROPERTIES CXX_EXTENSIONS OFF)
+
+    function(add_adc_tls_process_test target test_name timeout)
+        add_executable(${target} tests/${target}.cpp)
+        target_link_libraries(${target} PRIVATE adc_process_test_hub Threads::Threads)
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+        set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
+        add_dependencies(${target} dc24h)
+        add_test(NAME ${test_name} COMMAND ${target} "$<TARGET_FILE:dc24h>" "${dc24h_test_openssl}")
+        set_tests_properties(${test_name} PROPERTIES TIMEOUT ${timeout})
+    endfunction()
+
+    add_adc_tls_process_test(inf_updates_process_tests users.inf_updates.process 30)
+    add_adc_tls_process_test(message_flags_process_tests adc.msg.flags.process 45)
+    add_adc_tls_process_test(message_routing_process_tests chat.routing.process 30)
+    add_adc_tls_process_test(logging_process_tests logging.process 45)
+    target_link_libraries(logging_process_tests PRIVATE api_test_support)
+    target_include_directories(logging_process_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+
     if(OPENSSL_EXECUTABLE)
         add_library(tls_test_credentials STATIC tests/tls_test_credentials.cpp)
         target_link_libraries(tls_test_credentials PUBLIC process_test_support)
         target_compile_options(tls_test_credentials PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
         set_target_properties(tls_test_credentials PROPERTIES CXX_EXTENSIONS OFF)
-
-        add_library(adc_process_test_hub STATIC tests/adc_process_test_hub.cpp)
-        target_link_libraries(adc_process_test_hub PUBLIC adc_process_test_peer PRIVATE api_test_support)
-        target_link_libraries(adc_process_test_hub PUBLIC nlohmann_json::nlohmann_json)
-        target_compile_options(adc_process_test_hub PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-        set_target_properties(adc_process_test_hub PROPERTIES CXX_EXTENSIONS OFF)
-
-        function(add_adc_tls_process_test target test_name timeout)
-            add_executable(${target} tests/${target}.cpp)
-            target_link_libraries(${target} PRIVATE adc_process_test_hub Threads::Threads)
-            target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-            set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
-            add_dependencies(${target} dc24h)
-            add_test(NAME ${test_name} COMMAND ${target} "$<TARGET_FILE:dc24h>" "${OPENSSL_EXECUTABLE}")
-            set_tests_properties(${test_name} PROPERTIES TIMEOUT ${timeout})
-        endfunction()
 
         add_adc_tls_process_test(adc_ctm_process_tests adc.ctm.process 45)
         add_adc_tls_process_test(adc_rcm_process_tests adc.rcm.process 45)
@@ -718,21 +782,42 @@ if(BUILD_TESTING)
         target_link_libraries(configuration_process_tests PRIVATE beta_test_support)
     endif()
 
+    add_executable(ipv6_loopback_support_tests tests/ipv6_loopback_support_tests.cpp)
+    target_link_libraries(ipv6_loopback_support_tests PRIVATE adc_process_test_peer)
+    dc24h_beta_fixture(ipv6_loopback_support_tests)
+    add_dependencies(ipv6_loopback_support_tests dc24h)
+    add_test(NAME stage1.ipv6_loopback_policy COMMAND ipv6_loopback_support_tests)
+    add_test(NAME network.dual_stack.process COMMAND ipv6_loopback_support_tests "$<TARGET_FILE:dc24h>")
+    set_tests_properties(stage1.ipv6_loopback_policy network.dual_stack.process PROPERTIES TIMEOUT 15)
+
     add_executable(core_tests tests/core_tests.cpp)
     target_link_libraries(core_tests PRIVATE dc24h_core)
     set_target_properties(core_tests PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(core_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     add_test(NAME core.lifecycle COMMAND core_tests)
-    add_test(NAME core.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/process_tests.py" "$<TARGET_FILE:dc24h>")
+    add_executable(process_tests tests/process_tests.cpp)
+    target_link_libraries(process_tests PRIVATE process_test_support)
+    dc24h_beta_fixture(process_tests)
+    add_dependencies(process_tests dc24h)
+    add_test(NAME core.process COMMAND process_tests "$<TARGET_FILE:dc24h>")
+    set_tests_properties(core.process PROPERTIES TIMEOUT 30)
     add_executable(core_startup_test_hub src/main.cpp tests/core_startup_test_hub.cpp)
     target_link_libraries(core_startup_test_hub PRIVATE ${dc24h_hub_libraries})
     set_target_properties(core_startup_test_hub PROPERTIES CXX_EXTENSIONS OFF)
     target_link_options(core_startup_test_hub PRIVATE -Wl,--wrap=SSL_CTX_use_certificate
         -Wl,--wrap=linkat -Wl,--wrap=SSL_shutdown -Wl,--wrap=send -Wl,--wrap=renameat2 -Wl,--wrap=accept4
         -Wl,--wrap=close -Wl,--wrap=openat -Wl,--wrap=write)
-    add_test(NAME core.shutdown.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/shutdown_process_tests.py" "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:core_startup_test_hub>")
+
+    add_executable(shutdown_process_tests tests/shutdown_process_tests.cpp)
+    target_link_libraries(shutdown_process_tests PRIVATE adc_process_test_peer api_test_support Threads::Threads)
+    dc24h_beta_fixture(shutdown_process_tests)
+    add_dependencies(shutdown_process_tests dc24h core_startup_test_hub)
+    set(shutdown_test_openssl "")
+    if(OPENSSL_EXECUTABLE)
+        set(shutdown_test_openssl "${OPENSSL_EXECUTABLE}")
+    endif()
+    add_test(NAME core.shutdown.process COMMAND shutdown_process_tests
+        "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:core_startup_test_hub>" "${shutdown_test_openssl}")
     set_tests_properties(core.shutdown.process PROPERTIES TIMEOUT 65)
     add_executable(network_tests tests/network_tests.cpp)
     target_link_libraries(network_tests PRIVATE dc24h_core)
@@ -740,8 +825,11 @@ if(BUILD_TESTING)
     set_target_properties(network_tests PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(network_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     add_test(NAME network.unit COMMAND network_tests)
-    add_test(NAME network.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/network_process_tests.py" "$<TARGET_FILE:dc24h>")
+    add_executable(network_process_tests tests/network_process_tests.cpp)
+    target_link_libraries(network_process_tests PRIVATE adc_process_test_peer Threads::Threads)
+    dc24h_beta_fixture(network_process_tests)
+    add_dependencies(network_process_tests dc24h)
+    add_test(NAME network.process COMMAND network_process_tests "$<TARGET_FILE:dc24h>")
     add_executable(adc_tests tests/adc_tests.cpp)
     target_link_libraries(adc_tests PRIVATE dc24h_adc)
     set_target_properties(adc_tests PROPERTIES CXX_EXTENSIONS OFF)
@@ -769,25 +857,22 @@ if(BUILD_TESTING)
     target_compile_options(result_routing_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(result_routing_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME search.results COMMAND result_routing_tests)
-    add_test(NAME search.results.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/result_routing_process_tests.py" "$<TARGET_FILE:dc24h>")
-    set_tests_properties(search.results search.results.process PROPERTIES TIMEOUT 45)
+    add_adc_tls_process_test(result_routing_process_tests search.results.process 45)
+    set_tests_properties(search.results PROPERTIES TIMEOUT 45)
     add_executable(search_connectivity_tests tests/search_connectivity_tests.cpp)
     target_link_libraries(search_connectivity_tests PRIVATE dc24h_adc)
     target_compile_options(search_connectivity_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(search_connectivity_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME search.connectivity COMMAND search_connectivity_tests)
-    add_test(NAME search.connectivity.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/search_connectivity_process_tests.py" "$<TARGET_FILE:dc24h>")
-    set_tests_properties(search.connectivity search.connectivity.process PROPERTIES TIMEOUT 45)
+    add_adc_tls_process_test(search_connectivity_process_tests search.connectivity.process 45)
+    set_tests_properties(search.connectivity PROPERTIES TIMEOUT 45)
     add_executable(search_security_tests tests/search_security_tests.cpp)
     target_link_libraries(search_security_tests PRIVATE dc24h_adc)
     target_compile_options(search_security_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(search_security_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME search.security COMMAND search_security_tests)
-    add_test(NAME search.security.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/search_security_process_tests.py" "$<TARGET_FILE:dc24h>")
-    set_tests_properties(search.security search.security.process PROPERTIES TIMEOUT 60)
+    add_adc_tls_process_test(search_security_process_tests search.security.process 60)
+    set_tests_properties(search.security PROPERTIES TIMEOUT 60)
     add_executable(connection_routing_tests tests/connection_routing_tests.cpp)
     target_link_libraries(connection_routing_tests PRIVATE dc24h_adc)
     target_compile_options(connection_routing_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
@@ -851,18 +936,16 @@ if(BUILD_TESTING)
     target_compile_options(protocol_negotiation_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(protocol_negotiation_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME transfers.protocol COMMAND protocol_negotiation_tests)
-    add_test(NAME transfers.protocol.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/protocol_negotiation_process_tests.py" "$<TARGET_FILE:dc24h>")
-    set_tests_properties(transfers.protocol transfers.protocol.process PROPERTIES TIMEOUT 45)
+    add_adc_tls_process_test(protocol_negotiation_process_tests transfers.protocol.process 45)
+    target_compile_definitions(protocol_negotiation_process_tests PRIVATE
+        DC24H_ADC_COMPATIBILITY_CORPUS="${CMAKE_CURRENT_SOURCE_DIR}/tests/beta06_adc_compatibility_corpus.json")
+    set_tests_properties(transfers.protocol PROPERTIES TIMEOUT 45)
     add_executable(adc_rcm_tests tests/adc_rcm_tests.cpp)
     target_link_libraries(adc_rcm_tests PRIVATE dc24h_adc)
     target_compile_options(adc_rcm_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(adc_rcm_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME adc.rcm COMMAND adc_rcm_tests)
     set_tests_properties(adc.rcm PROPERTIES TIMEOUT 45)
-    add_test(NAME stage1.ipv6_loopback_policy COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/ipv6_loopback_support_tests.py")
-    set_tests_properties(stage1.ipv6_loopback_policy PROPERTIES TIMEOUT 15)
     add_executable(adc_ctm_tests tests/adc_ctm_tests.cpp)
     target_link_libraries(adc_ctm_tests PRIVATE dc24h_adc)
     target_compile_options(adc_ctm_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
@@ -882,17 +965,15 @@ if(BUILD_TESTING)
     target_compile_options(search_statistics_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(search_statistics_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME search.statistics COMMAND search_statistics_tests)
-    add_test(NAME search.statistics.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/search_statistics_process_tests.py" "$<TARGET_FILE:dc24h>")
-    set_tests_properties(search.statistics search.statistics.process PROPERTIES TIMEOUT 45)
+    add_adc_tls_process_test(search_statistics_process_tests search.statistics.process 45)
+    set_tests_properties(search.statistics PROPERTIES TIMEOUT 45)
     add_executable(search_core_tests tests/search_core_tests.cpp)
     target_link_libraries(search_core_tests PRIVATE dc24h_search)
     target_compile_options(search_core_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(search_core_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME search.core COMMAND search_core_tests)
-    add_test(NAME search.core.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/search_core_process_tests.py" "$<TARGET_FILE:dc24h>")
-    set_tests_properties(search.core search.core.process PROPERTIES TIMEOUT 30)
+    add_adc_tls_process_test(search_core_process_tests search.core.process 30)
+    set_tests_properties(search.core PROPERTIES TIMEOUT 30)
     add_executable(search_filters_tests tests/search_filters_tests.cpp)
     target_link_libraries(search_filters_tests PRIVATE dc24h_adc)
     target_compile_options(search_filters_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
@@ -910,25 +991,22 @@ if(BUILD_TESTING)
     target_compile_options(search_tokens_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(search_tokens_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME search.tokens COMMAND search_tokens_tests)
-    add_test(NAME search.tokens.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/search_tokens_process_tests.py" "$<TARGET_FILE:dc24h>")
-    set_tests_properties(search.tokens search.tokens.process PROPERTIES TIMEOUT 30)
+    add_adc_tls_process_test(search_tokens_process_tests search.tokens.process 30)
+    set_tests_properties(search.tokens PROPERTIES TIMEOUT 30)
     add_executable(search_features_tests tests/search_features_tests.cpp)
     target_link_libraries(search_features_tests PRIVATE dc24h_adc)
     target_compile_options(search_features_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(search_features_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME search.features COMMAND search_features_tests)
-    add_test(NAME search.features.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/search_features_process_tests.py" "$<TARGET_FILE:dc24h>")
-    set_tests_properties(search.features search.features.process PROPERTIES TIMEOUT 45)
+    add_adc_tls_process_test(search_features_process_tests search.features.process 45)
+    set_tests_properties(search.features PROPERTIES TIMEOUT 45)
     add_executable(search_routing_tests tests/search_routing_tests.cpp)
     target_link_libraries(search_routing_tests PRIVATE dc24h_adc)
     target_compile_options(search_routing_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(search_routing_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME search.routing COMMAND search_routing_tests)
-    add_test(NAME search.routing.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/search_routing_process_tests.py" "$<TARGET_FILE:dc24h>")
-    set_tests_properties(search.routing search.routing.process PROPERTIES TIMEOUT 45)
+    add_adc_tls_process_test(search_routing_process_tests search.routing.process 45)
+    set_tests_properties(search.routing PROPERTIES TIMEOUT 45)
     add_executable(chat_logging_tests tests/chat_logging_tests.cpp)
     target_link_libraries(chat_logging_tests PRIVATE dc24h_adc)
     target_compile_options(chat_logging_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
@@ -952,8 +1030,7 @@ if(BUILD_TESTING)
     target_compile_options(presence_flood_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(presence_flood_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME adc.presence COMMAND presence_flood_tests)
-    add_test(NAME adc.presence.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/presence_flood_process_tests.py" "$<TARGET_FILE:dc24h>")
+    add_adc_tls_process_test(presence_flood_process_tests adc.presence.process 30)
     set_tests_properties(adc.presence adc.presence.process PROPERTIES TIMEOUT 30)
     add_executable(chat_validation_tests tests/chat_validation_tests.cpp)
     target_link_libraries(chat_validation_tests PRIVATE dc24h_adc)
@@ -972,33 +1049,27 @@ if(BUILD_TESTING)
     target_compile_options(message_flags_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(message_flags_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME adc.msg.flags COMMAND message_flags_tests)
-    add_test(NAME adc.msg.flags.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/message_flags_process_tests.py" "$<TARGET_FILE:dc24h>")
-    set_tests_properties(adc.msg.flags adc.msg.flags.process PROPERTIES TIMEOUT 30)
+    set_tests_properties(adc.msg.flags PROPERTIES TIMEOUT 30)
     add_executable(message_routing_tests tests/message_routing_tests.cpp)
     target_link_libraries(message_routing_tests PRIVATE dc24h_adc)
     target_compile_options(message_routing_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(message_routing_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME chat.routing COMMAND message_routing_tests)
-    add_test(NAME chat.routing.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/message_routing_process_tests.py" "$<TARGET_FILE:dc24h>")
-    set_tests_properties(chat.routing chat.routing.process PROPERTIES TIMEOUT 30)
+    set_tests_properties(chat.routing PROPERTIES TIMEOUT 30)
     add_executable(private_chat_tests tests/private_chat_tests.cpp)
     target_link_libraries(private_chat_tests PRIVATE dc24h_adc)
     target_compile_options(private_chat_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(private_chat_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME chat.private COMMAND private_chat_tests)
-    add_test(NAME chat.private.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/private_chat_process_tests.py" "$<TARGET_FILE:dc24h>")
-    set_tests_properties(chat.private chat.private.process PROPERTIES TIMEOUT 30)
+    add_adc_tls_process_test(private_chat_process_tests chat.private.process 30)
+    set_tests_properties(chat.private PROPERTIES TIMEOUT 30)
     add_executable(public_chat_tests tests/public_chat_tests.cpp)
     target_link_libraries(public_chat_tests PRIVATE dc24h_adc)
     target_compile_options(public_chat_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(public_chat_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME chat.public COMMAND public_chat_tests)
-    add_test(NAME chat.public.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/public_chat_process_tests.py" "$<TARGET_FILE:dc24h>")
-    set_tests_properties(chat.public chat.public.process PROPERTIES TIMEOUT 30)
+    add_adc_tls_process_test(public_chat_process_tests chat.public.process 30)
+    set_tests_properties(chat.public PROPERTIES TIMEOUT 30)
     add_executable(chat_adc_tests tests/chat_adc_tests.cpp)
     target_link_libraries(chat_adc_tests PRIVATE dc24h_adc)
     target_compile_options(chat_adc_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
@@ -1105,9 +1176,7 @@ if(BUILD_TESTING)
     target_compile_options(inf_updates_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(inf_updates_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME users.inf_updates COMMAND inf_updates_tests)
-    add_test(NAME users.inf_updates.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/inf_updates_process_tests.py" "$<TARGET_FILE:dc24h>")
-    set_tests_properties(users.inf_updates users.inf_updates.process PROPERTIES TIMEOUT 30)
+    set_tests_properties(users.inf_updates PROPERTIES TIMEOUT 30)
     add_executable(user_list_tests tests/user_list_tests.cpp)
     target_link_libraries(user_list_tests PRIVATE dc24h_adc)
     target_compile_options(user_list_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
@@ -1137,8 +1206,7 @@ if(BUILD_TESTING)
     target_compile_options(nick_manager_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(nick_manager_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME users.nicknames COMMAND nick_manager_tests)
-    add_test(NAME users.nicknames.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/nick_manager_process_tests.py" "$<TARGET_FILE:dc24h>")
+    add_adc_tls_process_test(nick_manager_process_tests users.nicknames.process 30)
     set_tests_properties(users.nicknames users.nicknames.process PROPERTIES TIMEOUT 30)
     add_executable(account_model_tests tests/account_model_tests.cpp)
     target_link_libraries(account_model_tests PRIVATE dc24h_accounts)
@@ -1333,24 +1401,26 @@ if(BUILD_TESTING)
     set_target_properties(monitoring_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME monitoring.unit COMMAND monitoring_tests)
     add_test(NAME logging.unit COMMAND logging_tests)
-    add_test(NAME logging.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/logging_process_tests.py" "$<TARGET_FILE:dc24h>")
-    set_tests_properties(logging.unit logging.process PROPERTIES TIMEOUT 45)
+    set_tests_properties(logging.unit PROPERTIES TIMEOUT 45)
     add_executable(negotiation_tests tests/negotiation_tests.cpp)
     target_link_libraries(negotiation_tests PRIVATE dc24h_security)
     target_compile_options(negotiation_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(negotiation_tests PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME security.negotiation COMMAND negotiation_tests)
-    add_test(NAME security.negotiation.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/negotiation_process_tests.py" "$<TARGET_FILE:dc24h>")
+    add_adc_tls_process_test(negotiation_process_tests security.negotiation.process 45)
     set_tests_properties(security.negotiation security.negotiation.process PROPERTIES TIMEOUT 45)
     add_executable(security_tests tests/security_tests.cpp)
     target_link_libraries(security_tests PRIVATE dc24h_security)
     set_target_properties(security_tests PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(security_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     add_test(NAME security.unit COMMAND security_tests)
-    add_test(NAME security.process COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/security_process_tests.py" "$<TARGET_FILE:dc24h>")
+
+    add_executable(security_process_tests tests/security_process_tests.cpp)
+    target_link_libraries(security_process_tests PRIVATE adc_process_test_hub Threads::Threads)
+    dc24h_beta_fixture(security_process_tests)
+    add_dependencies(security_process_tests dc24h)
+    add_test(NAME security.process COMMAND security_process_tests
+        "$<TARGET_FILE:dc24h>" "${dc24h_test_openssl}" "${CMAKE_CURRENT_SOURCE_DIR}/config/dc24h.ini.example")
     set_tests_properties(security.unit security.process PROPERTIES TIMEOUT 45)
     add_executable(account_webadmin_tests tests/account_webadmin_tests.cpp)
     set_target_properties(account_webadmin_tests PROPERTIES CXX_EXTENSIONS OFF)
@@ -1438,6 +1508,9 @@ if(BUILD_TESTING)
     add_test(NAME accounts.registration COMMAND registration_tests)
     set_tests_properties(accounts.registration PROPERTIES TIMEOUT 30)
     find_program(NCDC_EXECUTABLE ncdc)
+    if(NCDC_EXECUTABLE)
+        find_package(SQLite3 QUIET)
+    endif()
     if(DC24H_ENABLE_DATABASE)
         find_program(MARIADBD_EXECUTABLE mariadbd PATHS /usr/sbin)
         find_program(MARIADB_INSTALL_DB_EXECUTABLE mariadb-install-db)
@@ -1457,12 +1530,15 @@ if(BUILD_TESTING)
         set_tests_properties(database.disabled PROPERTIES TIMEOUT 15)
     elseif(MARIADBD_EXECUTABLE AND MARIADB_INSTALL_DB_EXECUTABLE AND MARIADB_CLIENT_EXECUTABLE AND MARIADB_ADMIN_EXECUTABLE)
         if(MARIADB_DUMP_EXECUTABLE)
-            add_test(NAME beta.05.stage1.matched.recovery COMMAND "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage1_matched_recovery_tests.py"
-                "$<TARGET_FILE:dc24h>")
-            add_test(NAME beta.05.stage4.rollback COMMAND "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_rollback_process_tests.py"
-                "$<TARGET_FILE:dc24h>")
+            add_beta_fixture_test(beta.05.stage1.matched.recovery stage1_matched_recovery_tests beta_recovery_support
+                "$<TARGET_FILE:dc24h>" "${CMAKE_CURRENT_SOURCE_DIR}/database/migrations")
+            add_beta_fixture_test(beta.05.stage4.rollback stage4_rollback_process_tests beta_recovery_support
+                "$<TARGET_FILE:dc24h>" "${CMAKE_CURRENT_SOURCE_DIR}/database/migrations")
+            foreach(target stage1_matched_recovery_tests stage4_rollback_process_tests)
+                target_link_libraries(${target} PRIVATE stage4_private_recovery_support stage4_performance_support Threads::Threads)
+                add_dependencies(${target} dc24h)
+            endforeach()
+            set_tests_properties(beta.05.stage4.rollback PROPERTIES SKIP_RETURN_CODE 77)
             # Measure both MariaDB recovery rehearsals without competing CTest workloads.
             set_tests_properties(beta.05.stage1.matched.recovery beta.05.stage4.rollback
                 PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE
@@ -1525,7 +1601,6 @@ if(BUILD_TESTING)
 
             set(ADC_AUTH_TEST_NCDC "-")
             if(NCDC_EXECUTABLE)
-                find_package(SQLite3 QUIET)
                 if(SQLite3_FOUND)
                     target_compile_definitions(adc_authentication_process_tests PRIVATE DC24H_TEST_NCDC)
                     target_link_libraries(adc_authentication_process_tests PRIVATE SQLite::SQLite3 util)
@@ -1549,6 +1624,8 @@ if(BUILD_TESTING)
                 ${adc_auth_test_arguments} "$<TARGET_FILE:account_management_tests>" management)
             set_tests_properties(accounts.adc_authentication.process accounts.management.process PROPERTIES
                 TIMEOUT 240 ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
+            # The management fixture runs two password derivations concurrently.
+            set_tests_properties(accounts.management.process PROPERTIES PROCESSORS 2)
         endif()
 
         add_executable(account_webadmin_process_tests
@@ -1751,6 +1828,14 @@ if(BUILD_TESTING)
         message(STATUS "systemd tools missing: systemd.sandbox unavailable")
     endif()
     if(NCDC_EXECUTABLE)
+        foreach(target ncdc_negotiation_test ncdc_status_test ncdc_sup_test)
+            add_executable(${target} tests/${target}.cpp)
+            target_link_libraries(${target} PRIVATE adc_process_test_hub util)
+            dc24h_beta_fixture(${target})
+        endforeach()
+        add_dependencies(ncdc_negotiation_test dc24h)
+        add_dependencies(ncdc_status_test dc24h)
+        add_dependencies(ncdc_sup_test adc_identity_tests adc_inf_tests adc_sid_tests adc_sup_tests)
         if(TARGET database_process_tests AND OPENSSL_EXECUTABLE)
             target_compile_definitions(database_process_tests PRIVATE DC24H_DATABASE_NCDC)
             target_link_libraries(database_process_tests PRIVATE adc_process_test_hub util)
@@ -1759,128 +1844,80 @@ if(BUILD_TESTING)
             set_tests_properties(database.ncdc.process PROPERTIES TIMEOUT 120
                 ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
         endif()
-        add_test(NAME adc.security.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_negotiation_test.py"
-            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}")
-        add_test(NAME adcs.security.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_negotiation_test.py"
-            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" --tls)
+        add_test(NAME adc.security.ncdc COMMAND ncdc_negotiation_test
+            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "${dc24h_test_openssl}")
+        add_test(NAME adcs.security.ncdc COMMAND ncdc_negotiation_test
+            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "${dc24h_test_openssl}" --tls)
         set_tests_properties(adc.security.ncdc adcs.security.ncdc PROPERTIES TIMEOUT 30)
-        add_test(NAME adc.status.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_status_test.py"
-            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}")
-        add_test(NAME adcs.status.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_status_test.py"
-            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" --tls)
+        add_test(NAME adc.status.ncdc COMMAND ncdc_status_test
+            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "${dc24h_test_openssl}")
+        add_test(NAME adcs.status.ncdc COMMAND ncdc_status_test
+            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "${dc24h_test_openssl}" --tls)
         set_tests_properties(adc.status.ncdc adcs.status.ncdc PROPERTIES TIMEOUT 30)
-        add_test(NAME adc.identity.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_sup_test.py"
-            "$<TARGET_FILE:adc_identity_tests>" "${NCDC_EXECUTABLE}" --identity)
+        add_test(NAME adc.identity.ncdc COMMAND ncdc_sup_test
+            "$<TARGET_FILE:adc_identity_tests>" "${NCDC_EXECUTABLE}" "${dc24h_test_openssl}" --identity)
         set_tests_properties(adc.identity.ncdc PROPERTIES TIMEOUT 30)
-        add_test(NAME adc.inf.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_sup_test.py"
-            "$<TARGET_FILE:adc_inf_tests>" "${NCDC_EXECUTABLE}" --inf)
+        add_test(NAME adc.inf.ncdc COMMAND ncdc_sup_test
+            "$<TARGET_FILE:adc_inf_tests>" "${NCDC_EXECUTABLE}" "${dc24h_test_openssl}" --inf)
         set_tests_properties(adc.inf.ncdc PROPERTIES TIMEOUT 30)
-        add_test(NAME adc.sid.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_sup_test.py"
-            "$<TARGET_FILE:adc_sid_tests>" "${NCDC_EXECUTABLE}" --sid)
+        add_test(NAME adc.sid.ncdc COMMAND ncdc_sup_test
+            "$<TARGET_FILE:adc_sid_tests>" "${NCDC_EXECUTABLE}" "${dc24h_test_openssl}" --sid)
         set_tests_properties(adc.sid.ncdc PROPERTIES TIMEOUT 30)
-        add_test(NAME adc.sup.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_sup_test.py"
-            "$<TARGET_FILE:adc_sup_tests>" "${NCDC_EXECUTABLE}")
+        add_test(NAME adc.sup.ncdc COMMAND ncdc_sup_test
+            "$<TARGET_FILE:adc_sup_tests>" "${NCDC_EXECUTABLE}" "${dc24h_test_openssl}")
         set_tests_properties(adc.sup.ncdc PROPERTIES TIMEOUT 30)
-        add_test(NAME adc.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>")
-        add_test(NAME adcs.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>" --tls)
+    endif()
+    if(NCDC_EXECUTABLE AND SQLite3_FOUND)
+        add_executable(ncdc_login_test tests/ncdc_login_test.cpp)
+        target_link_libraries(ncdc_login_test PRIVATE adc_process_test_hub ncdc_ports SQLite::SQLite3 Threads::Threads util)
+        dc24h_beta_fixture(ncdc_login_test)
+        add_dependencies(ncdc_login_test dc24h adc_msg_tests)
+        function(add_ncdc_login_test name)
+            add_test(NAME "${name}" COMMAND ncdc_login_test
+                "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>" "${dc24h_test_openssl}" ${ARGN})
+        endfunction()
+        add_ncdc_login_test(adc.ncdc)
+        add_ncdc_login_test(adcs.ncdc --tls)
         set_tests_properties(adc.ncdc adcs.ncdc PROPERTIES TIMEOUT 30)
-        add_test(NAME adc.tth.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>" --tth)
-        add_test(NAME adcs.tth.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>" --tth --tls)
+        add_ncdc_login_test(adc.tth.ncdc --tth)
+        add_ncdc_login_test(adcs.tth.ncdc --tth --tls)
         set_tests_properties(adc.tth.ncdc adcs.tth.ncdc PROPERTIES TIMEOUT 30)
-        add_test(NAME adc.feature.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>" --feature)
-        add_test(NAME adcs.feature.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>" --feature --tls)
+        add_ncdc_login_test(adc.feature.ncdc --feature)
+        add_ncdc_login_test(adcs.feature.ncdc --feature --tls)
         set_tests_properties(adc.feature.ncdc adcs.feature.ncdc PROPERTIES TIMEOUT 45)
-        add_test(NAME adc.activepassive.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>" --active-passive)
-        add_test(NAME adcs.activepassive.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>" --active-passive --tls)
+        add_ncdc_login_test(adc.activepassive.ncdc --active-passive)
+        add_ncdc_login_test(adcs.activepassive.ncdc --active-passive --tls)
         set_tests_properties(adc.activepassive.ncdc adcs.activepassive.ncdc PROPERTIES TIMEOUT 60)
-        add_test(NAME adcs.activepassive.bindscope.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>"
-            --active-passive --tls --port-scope-conflict)
-        add_test(NAME adcs.capabilities.bindscope.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>"
-            --client-capabilities --peer-tls --tls --port-scope-conflict)
+        add_ncdc_login_test(adcs.activepassive.bindscope.ncdc --active-passive --tls --port-scope-conflict)
+        add_ncdc_login_test(adcs.capabilities.bindscope.ncdc --client-capabilities --peer-tls --tls --port-scope-conflict)
         set_tests_properties(adcs.activepassive.bindscope.ncdc adcs.capabilities.bindscope.ncdc PROPERTIES TIMEOUT 60)
-        add_test(NAME adc.searchsecurity.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>" --search-security)
-        add_test(NAME adcs.searchsecurity.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>" --search-security --tls)
+        add_ncdc_login_test(adc.searchsecurity.ncdc --search-security)
+        add_ncdc_login_test(adcs.searchsecurity.ncdc --search-security --tls)
         set_tests_properties(adc.searchsecurity.ncdc adcs.searchsecurity.ncdc PROPERTIES TIMEOUT 45)
-        add_test(NAME adc.transfercore.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>" --transfer-core)
-        add_test(NAME adcs.transfercore.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>" --transfer-core --tls)
+        add_ncdc_login_test(adc.transfercore.ncdc --transfer-core)
+        add_ncdc_login_test(adcs.transfercore.ncdc --transfer-core --tls)
         set_tests_properties(adc.transfercore.ncdc adcs.transfercore.ncdc PROPERTIES TIMEOUT 45)
-        add_test(NAME adc.ctm.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>" --ctm)
-        add_test(NAME adcs.ctm.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>" --ctm --tls)
+        add_ncdc_login_test(adc.ctm.ncdc --ctm)
+        add_ncdc_login_test(adcs.ctm.ncdc --ctm --tls)
         set_tests_properties(adc.ctm.ncdc adcs.ctm.ncdc PROPERTIES TIMEOUT 45)
         foreach(hub_transport adc adcs)
             set(configuration_hub_flags)
             if(hub_transport STREQUAL "adcs")
                 list(APPEND configuration_hub_flags --tls)
             endif()
-            add_test(NAME ${hub_transport}.transferconfiguration.ncdc COMMAND "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-                "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>"
-                --ctm --transfer-configuration ${configuration_hub_flags})
-            add_test(NAME ${hub_transport}.transferconfiguration.adcs.ncdc COMMAND "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-                "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>"
-                --rcm --peer-tls --transfer-configuration ${configuration_hub_flags})
+            add_ncdc_login_test(${hub_transport}.transferconfiguration.ncdc --ctm --transfer-configuration ${configuration_hub_flags})
+            add_ncdc_login_test(${hub_transport}.transferconfiguration.adcs.ncdc --rcm --peer-tls --transfer-configuration ${configuration_hub_flags})
             set_tests_properties(${hub_transport}.transferconfiguration.ncdc ${hub_transport}.transferconfiguration.adcs.ncdc PROPERTIES TIMEOUT 60)
         endforeach()
 
-        add_test(NAME adc.rcm.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>" --rcm)
-        add_test(NAME adcs.rcm.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>" --rcm --tls)
+        add_ncdc_login_test(adc.rcm.ncdc --rcm)
+        add_ncdc_login_test(adcs.rcm.ncdc --rcm --tls)
         set_tests_properties(adc.rcm.ncdc adcs.rcm.ncdc PROPERTIES TIMEOUT 45)
-        add_test(NAME adcs.rcm.terminal.ncdc COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-            "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>" --rcm --tls --terminal-pressure)
+        add_ncdc_login_test(adcs.rcm.terminal.ncdc --rcm --tls --terminal-pressure)
         set_tests_properties(adcs.rcm.terminal.ncdc PROPERTIES TIMEOUT 45)
         foreach(command ctm rcm)
-            add_test(NAME adc.${command}.adcs.ncdc COMMAND "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-                "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>" --${command} --peer-tls)
-            add_test(NAME adcs.${command}.adcs.ncdc COMMAND "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-                "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>" --${command} --peer-tls --tls)
+            add_ncdc_login_test(adc.${command}.adcs.ncdc --${command} --peer-tls)
+            add_ncdc_login_test(adcs.${command}.adcs.ncdc --${command} --peer-tls --tls)
             set_tests_properties(adc.${command}.adcs.ncdc adcs.${command}.adcs.ncdc PROPERTIES TIMEOUT 45)
         endforeach()
         foreach(transport adc adcs)
@@ -1888,52 +1925,25 @@ if(BUILD_TESTING)
             if(transport STREQUAL "adcs")
                 set(capability_transport_args --tls)
             endif()
-            add_test(NAME ${transport}.capabilities.ncdc COMMAND "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-                "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>"
-                --client-capabilities ${capability_transport_args})
-            add_test(NAME ${transport}.capabilities.adcs.ncdc COMMAND "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-                "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>"
-                --client-capabilities --peer-tls ${capability_transport_args})
+            add_ncdc_login_test(${transport}.capabilities.ncdc --client-capabilities ${capability_transport_args})
+            add_ncdc_login_test(${transport}.capabilities.adcs.ncdc --client-capabilities --peer-tls ${capability_transport_args})
             set_tests_properties(${transport}.capabilities.ncdc ${transport}.capabilities.adcs.ncdc PROPERTIES TIMEOUT 45)
-            add_test(NAME ${transport}.tokens.ncdc COMMAND "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-                "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>"
-                --transfer-tokens ${capability_transport_args})
-            add_test(NAME ${transport}.tokens.adcs.ncdc COMMAND "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-                "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>"
-                --transfer-tokens --peer-tls ${capability_transport_args})
+            add_ncdc_login_test(${transport}.tokens.ncdc --transfer-tokens ${capability_transport_args})
+            add_ncdc_login_test(${transport}.tokens.adcs.ncdc --transfer-tokens --peer-tls ${capability_transport_args})
             set_tests_properties(${transport}.tokens.ncdc ${transport}.tokens.adcs.ncdc PROPERTIES TIMEOUT 45)
-            add_test(NAME ${transport}.connectionsecurity.ncdc COMMAND "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-                "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>"
-                --connection-security ${capability_transport_args})
-            add_test(NAME ${transport}.connectionsecurity.active.ncdc COMMAND "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-                "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>"
-                --connection-security-active ${capability_transport_args})
+            add_ncdc_login_test(${transport}.connectionsecurity.ncdc --connection-security ${capability_transport_args})
+            add_ncdc_login_test(${transport}.connectionsecurity.active.ncdc --connection-security-active ${capability_transport_args})
             set_tests_properties(${transport}.connectionsecurity.ncdc ${transport}.connectionsecurity.active.ncdc PROPERTIES TIMEOUT 45)
-            add_test(NAME ${transport}.transferlimits.ncdc COMMAND "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-                "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>"
-                --transfer-limits ${capability_transport_args})
+            add_ncdc_login_test(${transport}.transferlimits.ncdc --transfer-limits ${capability_transport_args})
             set_tests_properties(${transport}.transferlimits.ncdc PROPERTIES TIMEOUT 45)
-            add_test(NAME ${transport}.transfererrors.ncdc COMMAND "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-                "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>"
-                --transfer-errors ${capability_transport_args})
-            add_test(NAME ${transport}.transfererrors.adcs.ncdc COMMAND "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/ncdc_login_test.py"
-                "$<TARGET_FILE:dc24h>" "${NCDC_EXECUTABLE}" "$<TARGET_FILE:adc_msg_tests>"
-                --transfer-errors --peer-tls ${capability_transport_args})
+            add_ncdc_login_test(${transport}.transfererrors.ncdc --transfer-errors ${capability_transport_args})
+            add_ncdc_login_test(${transport}.transfererrors.adcs.ncdc --transfer-errors --peer-tls ${capability_transport_args})
             set_tests_properties(${transport}.transfererrors.ncdc ${transport}.transfererrors.adcs.ncdc PROPERTIES TIMEOUT 45)
         endforeach()
     elseif(DC24H_REQUIRE_INTEGRATION_TESTS)
-        message(FATAL_ERROR "Required ncdc not found: adc.ncdc and adcs.ncdc smoke tests are unavailable")
+        message(FATAL_ERROR "ncdc and SQLite development files are required for the ADC/ADCS ncdc login scenarios")
     else()
-        message(STATUS "ncdc not found: adc.ncdc and adcs.ncdc smoke tests are unavailable")
+        message(STATUS "ncdc or SQLite development files missing: omitting ADC/ADCS ncdc login scenarios")
     endif()
     set_tests_properties(adc.parser adc.syntax adc.process adc.security PROPERTIES TIMEOUT 30)
     set_tests_properties(core.lifecycle core.process network.unit PROPERTIES TIMEOUT 30)

@@ -69,10 +69,10 @@ std::string api_request_head(std::string_view method, std::string_view target, s
     return head;
 }
 
-ApiResponse parse_api_reply(std::string_view reply) {
+ApiResponse parse_api_reply(std::string_view reply, std::string_view protocol) {
     const auto boundary = reply.find("\r\n\r\n");
     const auto status_line_end = reply.find("\r\n");
-    require(boundary != reply.npos && status_line_end >= 13 && reply.starts_with("HTTP/1.1 ") &&
+    require(boundary != reply.npos && status_line_end >= 13 && reply.starts_with(protocol) && reply[8] == ' ' &&
             reply[12] == ' ', "Invalid fixture API response");
     ApiResponse response{};
     const auto result = std::from_chars(reply.data() + 9, reply.data() + 12, response.status);

@@ -1,0 +1,93 @@
+#include "process_test_command.hpp"
+#include "search_process_test_support.hpp"
+
+namespace {
+using namespace search_process_test;
+using Json = nlohmann::json;
+
+Json zero_counters() {
+    Json counters = Json::object();
+    for (const auto* key : {
+        "queries_received", "queries_routed", "queries_rejected", "queries_rate_limited", "queries_ignored",
+        "query_errors", "query_queued", "query_unavailable", "query_refused", "query_canceled",
+        "results_received", "results_routed", "results_rejected", "results_rate_limited", "results_recipient_limited",
+        "result_errors", "result_queued", "result_unavailable", "result_refused", "tracked_searches"}) {
+        counters[key] = 0;
+    }
+    return counters;
+}
+
+void search_statistics(const char* binary, const char* openssl, bool encrypted) {
+    AdcHub hub(binary, openssl, "dc24h-search-stats", options(
+        "[search]\nquery_rate=100\nquery_burst=50\nmax_active_searches=2\n"
+        "max_active_per_user=1\nrequire_result_token=on\n"));
+    const Json configuration = {
+        {"queries_enabled", true}, {"results_enabled", true}, {"guest_queries", true}, {"guest_results", true},
+        {"require_result_token", true}, {"max_active_searches", 2}, {"max_active_per_user", 1},
+        {"search_lifetime_seconds", 60}, {"query_rate", 100}, {"query_burst", 50}, {"query_byte_rate", 32768},
+        {"query_byte_burst", 131072}, {"result_rate", 64}, {"result_burst", 128}, {"result_byte_rate", 262144},
+        {"result_byte_burst", 1048576}};
+    const auto zero = zero_counters();
+    const auto initial = hub.status().at("search");
+    require(initial.at("statistics") == zero, "Unexpected initial search counters");
+    require(initial.at("configuration") == configuration, "Unexpected effective search settings");
+
+    auto source = hub.connect(encrypted);
+    login(*source, "StatsSource", 1, {});
+    auto target = hub.connect();
+    login(*target, "StatsTarget", 2, {source.get()});
+    const auto chat_before = hub.status().at("chat");
+    const auto query = "DSCH " + source->sid + ' ' + target->sid + " ANStatsPrivate TOStatsPrivateToken";
+    source->send(query);
+    expect_line(*target, query);
+    const auto result = "DRES " + target->sid + ' ' + source->sid + " FN/StatsPrivate SI0 TR" +
+                        tth + " TOStatsPrivateToken";
+    target->send(result);
+    expect_line(*source, result);
+    source->send(query);
+    expect_prefix(*source, R"(ISTA 100 Search\stoken)");
+    source->send("BSCH " + source->sid + " TOignored");
+    fence(*source, "StatsFence", {source.get(), target.get()});
+    target->send("DRES " + target->sid + ' ' + source->sid + " FNbad SI-1 TOStatsPrivateToken");
+    expect_line(*target, R"(ISTA 100 Invalid\ssearch\sresult FCDRES)");
+
+    auto expected = zero;
+    expected.update(Json{{"queries_received", 3}, {"queries_routed", 1}, {"queries_rejected", 1},
+                          {"queries_ignored", 1}, {"query_queued", 1}, {"results_received", 2},
+                          {"results_routed", 1}, {"results_rejected", 1}, {"result_queued", 1},
+                          {"tracked_searches", 1}});
+    Json snapshot;
+    wait_for([&] {
+        snapshot = hub.status();
+        return snapshot.at("search").at("statistics") == expected;
+    }, 3s, "Unexpected search counters after processing search traffic");
+    require(snapshot.at("search").at("configuration") == configuration, "Search settings changed");
+    require(snapshot.at("chat") == chat_before, "Search traffic changed chat counters");
+    expect_private_values_absent(snapshot.dump(),
+        {"StatsPrivate", "StatsSource", "StatsTarget", hub.secret, hub.config_path().string()});
+
+    const auto old_sid = source->sid;
+    source.reset();
+    expect_line(*target, "IQUI " + old_sid);
+    expected["tracked_searches"] = 0;
+    wait_for([&] { return hub.status().at("search").at("statistics") == expected; },
+             3s, "Disconnect did not clear the tracked search");
+    expect_private_values_absent(hub.stop(), {"StatsPrivate", hub.secret});
+
+    const TestDirectory directory("dc24h-search-restart");
+    const auto log = directory.path / "hub.log";
+    Child restarted({binary, "--config", hub.config_path().string()}, log);
+    wait_for([&] {
+        require(!restarted.poll(), "Restarted search fixture exited");
+        return read_file(log).find("Core running") != std::string::npos;
+    }, 5s, "Restarted search fixture did not become ready");
+    const auto fresh = hub.status().at("search");
+    require(fresh.at("statistics") == zero, "Search counters persisted across restart");
+    require(fresh.at("configuration") == configuration, "Restart changed search settings");
+    restarted.stop("restarted search fixture");
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    return search_process_test::run(argc, argv, search_statistics);
+}

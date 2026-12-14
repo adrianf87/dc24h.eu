@@ -1,5 +1,7 @@
 # Testing
 
+The Build 71 ncdc login suite runs through native CTest executables. Install `ncdc`, `openssl` and `libsqlite3-dev` on Debian or Ubuntu to enable the full suite. The fixture uses SQLite to verify that ncdc indexed its test share. Run the client and port reservation cases with `ctest --test-dir build --output-on-failure -R ncdc`.
+
 **beta-0.1 Beta baseline:** [Release channel](BETA.md) reports `beta-0.1` and keeps the alpha-0.9.17 behavior. Schema v9 is unchanged.
 **alpha-0.9.17 Dependencies:** [Library control and security tests](DEPENDENCIES.md) checks the hub binaries, the WebAdmin lockfile and the registered security tests. Schema v9 is unchanged.
 **alpha-0.9.16 Stress testing:** [Overload and sustained operation](STRESS.md) repeats the existing frame, peer, login, chat and session limits for a fixed number of rounds. Refusals stay on. Occupancy returns to zero. Schema v9 is unchanged.

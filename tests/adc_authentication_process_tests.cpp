@@ -2085,9 +2085,17 @@ void ncdc(const Suite& suite, NcdcScenario scenario) {
 #endif
 }
 
+std::string fixture_database_password(const MariaDb& database) {
+    auto value = read_file(database.password_file);
+    require(value.size() == 65 && value.find_first_not_of("0123456789abcdef") == 64 && value.back() == '\n',
+            "Invalid fixture database credential");
+    value.pop_back();
+    return value;
+}
+
 void run_adc(const Suite& suite, const std::string& seeder) {
-    suite.database.sql(R"SQL(
-        CREATE USER 'adc_runtime'@'localhost' IDENTIFIED BY 'disposable-db-fixture';
+    const auto db_password = fixture_database_password(suite.database);
+    suite.database.sql("CREATE USER 'adc_runtime'@'localhost' IDENTIFIED BY '" + db_password + "';" R"SQL(
         GRANT SELECT,INSERT,UPDATE ON dc24h.dc24h_bans TO 'adc_runtime'@'localhost';
         GRANT SELECT,INSERT,UPDATE ON dc24h.dc24h_audit_events TO 'adc_runtime'@'localhost';
         GRANT SELECT ON dc24h.dc24h_schema_migrations TO 'adc_runtime'@'localhost';
@@ -2098,7 +2106,7 @@ void run_adc(const Suite& suite, const std::string& seeder) {
     const auto log = suite.database.directory.path / "seed.log";
     run_command({seeder, suite.database.socket.string(), suite.database.password_file.string(), suite.key.string()},
                 log, "ADC credential fixture seeding", 45s);
-    excludes(read_file(log), {password, owner_password, "disposable-db-fixture", "Access denied"});
+    excludes(read_file(log), {password, owner_password, db_password, "Access denied"});
     seed_web_sessions(suite);
     // Keep case names in CTest output without logging wire data or the terminal transcript.
     for (const auto& [name, test] : {std::pair{"raw challenges", &raw_challenges},
@@ -2123,8 +2131,8 @@ void run_adc(const Suite& suite, const std::string& seeder) {
 }
 
 void run_management(const Suite& suite, const std::string& seeder) {
-    suite.database.sql(R"SQL(
-        CREATE USER 'management_limited'@'localhost' IDENTIFIED BY 'disposable-db-fixture';
+    const auto db_password = fixture_database_password(suite.database);
+    suite.database.sql("CREATE USER 'management_limited'@'localhost' IDENTIFIED BY '" + db_password + "';" R"SQL(
         GRANT SELECT ON dc24h.* TO 'management_limited'@'localhost';
         GRANT UPDATE ON dc24h.dc24h_accounts TO 'management_limited'@'localhost';
         GRANT INSERT,UPDATE ON dc24h.dc24h_account_credentials TO 'management_limited'@'localhost';
@@ -2133,7 +2141,7 @@ void run_management(const Suite& suite, const std::string& seeder) {
     run_command({seeder, suite.database.socket.string(), suite.database.password_file.string(), suite.key.string()},
                 log, "Account management fixture", 150s);
     excludes(read_file(log), {"Management original password", "Management replacement password", "Management reset password",
-                              "$dc24h-scrypt$", "disposable-db-fixture", "Access denied", suite.database.directory.path.string()});
+                              "$dc24h-scrypt$", db_password, "Access denied", suite.database.directory.path.string()});
     ncdc(suite, NcdcScenario::login);
 }
 

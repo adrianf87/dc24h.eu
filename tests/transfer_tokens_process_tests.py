@@ -7,7 +7,7 @@ import unittest
 from adc_process_test_peer import Peer
 from transfer_statistics_support import assert_statistics
 from api_support import enable_api, fetch_status
-from network_process_tests import Hub, drain_until_eof
+from network_test_support import Hub, drain_until_eof
 from tls_support import credentials, connect_tls
 
 

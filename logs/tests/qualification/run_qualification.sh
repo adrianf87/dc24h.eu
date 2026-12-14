@@ -30,7 +30,7 @@ run_ctest() {
 DC24H_REQUIRE_SYSTEMD_HOST=1 ctest --test-dir "$build" --verbose     --output-junit "$out/ctest-systemd.raw.xml" -R '^systemd\.sandbox$'     >"$out/ctest-systemd.raw.log" 2>&1
 python3 "$out/systemd_mount_probe.py" >"$out/systemd-probe.log" 2>&1
 DC24H_REQUIRE_IPV6_LOOPBACK=1 run_ctest dual full -E '^systemd\.sandbox$'
-DC24H_REQUIRE_IPV6_LOOPBACK=1 run_ctest dual ipv6-strict     -R '^(network.process|adc.ctm.process|adc.rcm.process|stage1.ipv6_loopback_policy)$'
+DC24H_REQUIRE_IPV6_LOOPBACK=1 run_ctest dual ipv6-strict     -R '^(network\.(dual_stack\.)?process|adc\.ctm\.process|adc\.rcm\.process|stage1\.ipv6_loopback_policy)$'
 run_ctest ipv4 ipv4 -R '^(adc.ctm.process|adc.rcm.process|stage1.ipv6_loopback_policy)$'
 expected=0
 DC24H_REQUIRE_IPV6_LOOPBACK=1 run_ctest ipv4 ipv4-strict-negative     -R '^adc\.(ctm|rcm)\.process$' || expected=$?
