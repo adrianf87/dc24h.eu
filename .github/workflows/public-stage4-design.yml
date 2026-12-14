@@ -40,7 +40,7 @@ on:
       - 'scripts/stage4_install.py'
       - 'scripts/stage4_test_install.py'
       - 'scripts/stage4_test_database.py'
-      - 'tests/stage4_msmtp_process.py'
+      - 'tests/stage4_msmtp_process.cpp'
       - 'src/account_admin.cpp'
       - 'src/owner_admin.cpp'
       - 'src/accounts/management.cpp'
@@ -238,7 +238,7 @@ jobs:
         run: |
           bash .github/scripts/install-ci-deps.sh \
             cmake g++ libssl-dev libcurl4-openssl-dev libmaxminddb-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev \
-            nlohmann-json3-dev libexpat1-dev libzip-dev python3-dev pkg-config mariadb-server apache2 msmtp
+            nlohmann-json3-dev libexpat1-dev libzip-dev python3-dev pkg-config mariadb-server apache2 msmtp openssl
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
@@ -250,7 +250,8 @@ jobs:
       - name: Compile the native account executables
         run: |
           cmake -S . -B "$RUNNER_TEMP/stage4-build" -DCMAKE_BUILD_TYPE=Release
-          cmake --build "$RUNNER_TEMP/stage4-build" --parallel "$(nproc)" --target dc24h dc24h-owner dc24h-account-admin dc24h-service
+          cmake --build "$RUNNER_TEMP/stage4-build" --parallel "$(nproc)" \
+            --target dc24h dc24h-owner dc24h-account-admin dc24h-service stage4_msmtp_process
       - name: Verify Stage IV install, reinstall, refusal and rollback on disposable Ubuntu
         env:
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -270,4 +271,4 @@ jobs:
           sudo -n env "PATH=$node_dir/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/bin" \
             "GITHUB_ACTIONS=$GITHUB_ACTIONS" "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT" \
             python3 ./scripts/stage4_test_database.py 7178
-          python3 tests/stage4_msmtp_process.py -v
+          ctest --test-dir "$RUNNER_TEMP/stage4-build" --no-tests=error --output-on-failure -R '^beta\.04\.stage4\.msmtp$'

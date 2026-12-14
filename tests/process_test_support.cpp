@@ -126,7 +126,7 @@ int Child::wait(std::chrono::milliseconds timeout, std::string_view description)
         }
         std::this_thread::sleep_for(20ms);
     } while (std::chrono::steady_clock::now() < deadline);
-    throw std::runtime_error(std::string(description) + " timed out");
+    throw ChildTimeout(std::string(description) + " timed out");
 }
 
 void Child::stop(std::string_view description) {
@@ -314,10 +314,16 @@ TlsSession connect_loopback_tls(const TlsContext& context, int socket, const cha
     return session;
 }
 
-MariaDb::MariaDb(MariaDbTools tools)
+MariaDb::MariaDb(MariaDbTools tools, Initialization initialization)
     : directory("dc24h-db"), socket(directory.path / "db.sock"),
       password_file(directory.path / "db.password"), tools_(std::move(tools)),
       log_(directory.path / "db-command.log") {
+    if (initialization == Initialization::immediate) {
+        initialize();
+    }
+}
+
+void MariaDb::initialize() {
     const auto& folder = directory.path;
     const auto sql_tmp = folder / "sql-tmp";
     fs::create_directory(sql_tmp);
@@ -330,10 +336,11 @@ MariaDb::MariaDb(MariaDbTools tools)
     run_command({tools_.install, "--no-defaults", datadir, tmpdir, "--auth-root-authentication-method=normal",
                  "--skip-test-db", run_as}, log_, "MariaDB fixture initialization");
     start();
+    const auto password = random_token();
     (void)sql("CREATE DATABASE dc24h CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
-              "CREATE USER 'dc24h'@'localhost' IDENTIFIED BY 'disposable-db-fixture';"
+              "CREATE USER 'dc24h'@'localhost' IDENTIFIED BY '" + password + "';"
               "GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP ON dc24h.* TO 'dc24h'@'localhost';");
-    write_private_file(password_file, "disposable-db-fixture\n");
+    write_private_file(password_file, password + "\n");
 }
 
 void MariaDb::start(unsigned tcp_port) {
@@ -356,19 +363,30 @@ void MariaDb::start(unsigned tcp_port) {
     }
     database_ = std::make_unique<Child>(std::move(arguments), folder / "database-process.log");
 
-    const auto deadline = std::chrono::steady_clock::now() + 20s;
-    for (;;) {
-        require(!database_->poll(), "Disposable MariaDB exited during startup");
-        if (fs::is_socket(socket)) {
-            Child ping({tools_.admin, "--no-defaults", "--skip-ssl", "--protocol=socket", socket_arg,
-                        "--user=root", "--connect-timeout=2", "ping"}, log_);
-            if (ping.wait(3s, "MariaDB ping") == 0) {
-                break;
-            }
+    await_mariadb_readiness([&] { return !database_->poll(); }, [&] {
+        if (!fs::is_socket(socket)) {
+            return false;
         }
-        require(std::chrono::steady_clock::now() < deadline, "Disposable MariaDB startup timed out");
+        Child ping({tools_.admin, "--no-defaults", "--skip-ssl", "--protocol=socket", socket_arg,
+                    "--user=root", "--connect-timeout=2", "ping"}, log_);
+        return ping.wait(3s, "MariaDB ping") == 0;
+    });
+}
+
+void await_mariadb_readiness(const std::function<bool()>& running, const std::function<bool()>& probe) {
+    const auto deadline = std::chrono::steady_clock::now() + 20s;
+    do {
+        require(running(), "Disposable MariaDB exited during startup");
+        try {
+            if (probe()) {
+                return;
+            }
+        } catch (const ChildTimeout&) {
+            // Retry a bounded readiness probe while the disposable daemon is still running.
+        }
         std::this_thread::sleep_for(50ms);
-    }
+    } while (std::chrono::steady_clock::now() < deadline);
+    throw ChildTimeout("Disposable MariaDB startup timed out");
 }
 
 MariaDb::~MariaDb() = default;

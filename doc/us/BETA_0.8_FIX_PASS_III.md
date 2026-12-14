@@ -17,8 +17,8 @@
 
 ```sh
 ctest --test-dir build --output-on-failure -R '^beta[.]08[.]fix[.]pass3$'
-python3 -m unittest discover -s tests -p stage4_private_recovery_tests.py
-python3 -m unittest discover -s tests -p stage1_recovery_bundle_tests.py
+ctest --test-dir build --output-on-failure -R '^beta\.04\.stage4\.recovery$'
+ctest --test-dir build --output-on-failure -R '^beta\.05\.stage1\.recovery\.pair$'
 ctest --test-dir build --output-on-failure -R '^beta[.]08[.]recovery[.]auth$'
 ctest --test-dir build -R "^beta\.07\.ci\.deb\.prototype$" --output-on-failure
 cd webadmin

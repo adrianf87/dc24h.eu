@@ -456,15 +456,6 @@ if(DC24H_REQUIRE_APACHE_TESTS AND NOT BUILD_TESTING)
 endif()
 if(BUILD_TESTING)
     find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter Development.Embed)
-    add_test(NAME beta.05.stage1.perf.gate COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage1_perf_gate_tests.py")
-    set_tests_properties(beta.05.stage1.perf.gate PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.05.stage4.endurance.gate COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_endurance_gate_tests.py")
-    set_tests_properties(beta.05.stage4.endurance.gate PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.05.stage1.recovery.pair COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage1_recovery_bundle_tests.py")
-    set_tests_properties(beta.05.stage1.recovery.pair PROPERTIES TIMEOUT 15)
     add_test(NAME webadmin.install COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/webadmin_install_tests.py")
     set_tests_properties(webadmin.install PROPERTIES TIMEOUT 30)
@@ -477,19 +468,6 @@ if(BUILD_TESTING)
     add_test(NAME security.threat_model COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/threat_model_tests.py")
     set_tests_properties(security.threat_model PROPERTIES TIMEOUT 15)
-    add_test(NAME beta.04.stage4.perf.command COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_perf_probe_tests.py")
-    add_test(NAME beta.04.stage4.recovery COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_private_recovery_tests.py")
-    add_test(NAME beta.04.stage4.release COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_release_gate_tests.py")
-    add_test(NAME beta.04.stage4.vm.probe COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_ubuntu_vm_probe_tests.py"
-        "$<TARGET_FILE:dc24h>")
-    set_tests_properties(beta.04.stage4.perf.command PROPERTIES TIMEOUT 15)
-    set_tests_properties(beta.04.stage4.recovery PROPERTIES TIMEOUT 15)
-    set_tests_properties(beta.04.stage4.release PROPERTIES TIMEOUT 15)
-    set_tests_properties(beta.04.stage4.vm.probe PROPERTIES TIMEOUT 150)
     find_program(OPENSSL_EXECUTABLE openssl)
     if(DC24H_REQUIRE_INTEGRATION_TESTS AND NOT OPENSSL_EXECUTABLE)
         message(FATAL_ERROR "Required integration-test tool missing: openssl")
@@ -622,6 +600,37 @@ if(BUILD_TESTING)
         add_test(NAME ${name} COMMAND ${target} ${ARGN})
         set_tests_properties(${name} PROPERTIES TIMEOUT 25)
     endfunction()
+
+    add_library(stage4_performance_support STATIC tests/stage4_performance.cpp tests/stage4_performance_gates.cpp)
+    target_link_libraries(stage4_performance_support PUBLIC beta_test_support PRIVATE CURL::libcurl Threads::Threads)
+    dc24h_beta_fixture(stage4_performance_support)
+    add_library(stage4_private_recovery_support STATIC tests/stage4_private_recovery.cpp)
+    target_link_libraries(stage4_private_recovery_support PUBLIC beta_test_support PRIVATE OpenSSL::Crypto)
+    dc24h_beta_fixture(stage4_private_recovery_support)
+
+    set(stage1_loopback_reference "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/stage1_ubuntu_loopback_reference.json")
+    add_beta_fixture_test(beta.05.stage1.perf.gate stage1_perf_gate_tests stage4_performance_support)
+    add_beta_fixture_test(beta.05.stage4.endurance.gate stage4_endurance_gate_tests stage4_performance_support
+        "${stage1_loopback_reference}")
+    add_beta_fixture_test(beta.05.stage1.recovery.pair stage1_recovery_bundle_tests stage4_private_recovery_support)
+    add_beta_fixture_test(beta.04.stage4.perf.command stage4_perf_probe_tests stage4_performance_support)
+    add_beta_fixture_test(beta.04.stage4.recovery stage4_private_recovery_tests stage4_private_recovery_support
+        "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_beta_fixture_test(beta.04.stage4.release stage4_release_gate_tests beta_test_support "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_beta_fixture_test(beta.04.stage4.vm.probe stage4_ubuntu_vm_probe_tests stage4_performance_support
+        "$<TARGET_FILE:dc24h>" "${dc24h_test_openssl}" "${stage1_loopback_reference}")
+    add_dependencies(stage4_ubuntu_vm_probe_tests dc24h)
+    set_tests_properties(beta.04.stage4.vm.probe PROPERTIES TIMEOUT 150)
+    set_tests_properties(beta.05.stage1.perf.gate beta.05.stage4.endurance.gate beta.05.stage1.recovery.pair
+        beta.04.stage4.perf.command beta.04.stage4.recovery beta.04.stage4.release PROPERTIES TIMEOUT 15)
+
+    find_program(MSMTP_EXECUTABLE msmtp)
+    if(MSMTP_EXECUTABLE AND OPENSSL_EXECUTABLE)
+        add_beta_fixture_test(beta.04.stage4.msmtp stage4_msmtp_process beta_test_support
+            "${OPENSSL_EXECUTABLE}" "${MSMTP_EXECUTABLE}")
+        target_link_libraries(stage4_msmtp_process PRIVATE Threads::Threads OpenSSL::Crypto)
+    endif()
+
     add_beta_fixture_test(systemd.unified_service dc24h_service_tests beta_test_support)
     target_link_libraries(dc24h_service_tests PRIVATE dc24h_service_supervisor)
     add_beta_fixture_test(installer.upgrade dc24h_upgrade_tests dc24h_upgrade_support
@@ -629,7 +638,6 @@ if(BUILD_TESTING)
     target_link_libraries(dc24h_upgrade_tests PRIVATE beta_test_support)
 
     add_beta_fixture_test(beta.baseline beta_baseline_tests beta_test_support "${CMAKE_CURRENT_SOURCE_DIR}")
-    # The Stage IV release gate checks this explicit CTest registration.
     add_executable(beta_release_gate_tests tests/beta_release_gate_tests.cpp)
     target_link_libraries(beta_release_gate_tests PRIVATE beta_test_support)
     dc24h_beta_fixture(beta_release_gate_tests)
@@ -1522,12 +1530,15 @@ if(BUILD_TESTING)
         set_tests_properties(database.disabled PROPERTIES TIMEOUT 15)
     elseif(MARIADBD_EXECUTABLE AND MARIADB_INSTALL_DB_EXECUTABLE AND MARIADB_CLIENT_EXECUTABLE AND MARIADB_ADMIN_EXECUTABLE)
         if(MARIADB_DUMP_EXECUTABLE)
-            add_test(NAME beta.05.stage1.matched.recovery COMMAND "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage1_matched_recovery_tests.py"
-                "$<TARGET_FILE:dc24h>")
-            add_test(NAME beta.05.stage4.rollback COMMAND "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage4_rollback_process_tests.py"
-                "$<TARGET_FILE:dc24h>")
+            add_beta_fixture_test(beta.05.stage1.matched.recovery stage1_matched_recovery_tests beta_recovery_support
+                "$<TARGET_FILE:dc24h>" "${CMAKE_CURRENT_SOURCE_DIR}/database/migrations")
+            add_beta_fixture_test(beta.05.stage4.rollback stage4_rollback_process_tests beta_recovery_support
+                "$<TARGET_FILE:dc24h>" "${CMAKE_CURRENT_SOURCE_DIR}/database/migrations")
+            foreach(target stage1_matched_recovery_tests stage4_rollback_process_tests)
+                target_link_libraries(${target} PRIVATE stage4_private_recovery_support stage4_performance_support Threads::Threads)
+                add_dependencies(${target} dc24h)
+            endforeach()
+            set_tests_properties(beta.05.stage4.rollback PROPERTIES SKIP_RETURN_CODE 77)
             # Measure both MariaDB recovery rehearsals without competing CTest workloads.
             set_tests_properties(beta.05.stage1.matched.recovery beta.05.stage4.rollback
                 PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE

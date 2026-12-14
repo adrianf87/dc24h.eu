@@ -15,7 +15,7 @@
 - `ctest --test-dir build -R "^beta\.07\.bounded\.fault$" --output-on-failure`
 - `ctest --test-dir build -R '^beta\.07\.supply\.chain$' --output-on-failure`
 - `ctest --test-dir build -R '^beta\.07\.release\.candidate\.gate$' --output-on-failure`
-- `python3 -m unittest discover -s tests -p stage4_perf_probe_tests.py`
+- `ctest --test-dir build --output-on-failure -R '^beta\.04\.stage4\.perf\.command$'`
 - `git diff --check`
 
 W historycznym przekazaniu wszystkie wymienione kontrole syntetyczne/offline przeszły przed commitem. Nie zastępują wykonania C++/browser/ADC/ADCS na hostowanych Ubuntu, sanitizerów, CodeQL, downgrade pakietu i zgodnego odtworzenia SQL + pięciu plików. Nie przypisuje się tutaj wyniku nowemu head.

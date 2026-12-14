@@ -106,7 +106,7 @@ jobs:
         env:
           DC24H_VM_REPORT_DIR: ${{ runner.temp }}/stage5-report
         run: |
-          python3 tests/stage4_ubuntu_vm_probe_tests.py "$STAGE5_BUILD/dc24h" \
+          ctest --test-dir "$STAGE5_BUILD" --no-tests=error --output-on-failure -R '^beta\.04\.stage4\.vm\.probe$' \
             >"$STAGE5_RAW/loopback-endurance.log" 2>&1
       - name: Run WebAdmin boundary regressions
         id: node
@@ -140,7 +140,8 @@ jobs:
           sudo -n env "${fixture_env[@]}" python3 scripts/stage4_install.py "$node_prefix" "$STAGE5_BUILD" 7178 \
             >"$STAGE5_RAW/database.log" 2>&1
           sudo -n env "${fixture_env[@]}" python3 scripts/stage4_test_database.py 7178 >>"$STAGE5_RAW/database.log" 2>&1
-          python3 tests/stage4_msmtp_process.py -v >>"$STAGE5_RAW/database.log" 2>&1
+          ctest --test-dir "$STAGE5_BUILD" --no-tests=error --output-on-failure -R '^beta\.04\.stage4\.msmtp$' \
+            >>"$STAGE5_RAW/database.log" 2>&1
       - name: Export redacted JUnit, log and SHA-256 manifest
         if: always()
         env:

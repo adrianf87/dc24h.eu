@@ -17,7 +17,7 @@
 - `ctest --test-dir build -R "^beta\.07\.bounded\.fault$" --output-on-failure`
 - `ctest --test-dir build -R '^beta\.07\.supply\.chain$' --output-on-failure`
 - `ctest --test-dir build -R '^beta\.07\.release\.candidate\.gate$' --output-on-failure`
-- `python3 -m unittest discover -s tests -p stage4_perf_probe_tests.py`
+- `ctest --test-dir build --output-on-failure -R '^beta\.04\.stage4\.perf\.command$'`
 - `git diff --check`
 
 All listed synthetic/offline checks passed before the handoff commit. They do **not** replace executing C++/browser/ADC/ADCS on the Ubuntu hosts, sanitizers, CodeQL, package downgrade or matched SQL+five-store recovery. Those remain exact-final-head GitHub Actions checks, with no result inferred here.

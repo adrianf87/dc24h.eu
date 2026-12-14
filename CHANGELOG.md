@@ -6,6 +6,7 @@
 - Run the ncdc interoperability and port reservation tests, plus the network, negotiation, nickname and presence process suites, in C++20.
 - Run the hub lifecycle, public and private chat, protocol negotiation, search result routing, documentation and WebAdmin policy suites in C++20.
 - Run the search connectivity, core, feature, routing, security, statistics and token suites, plus transport security, service controller and hub shutdown process tests, in C++20.
+- Run the Stage I performance and matched MariaDB recovery tests and the Stage IV endurance, recovery, release, rollback, SMTP and Ubuntu VM tests in C++20.
 - Build the Debian 13 inventory and local HTTPS pilot checks as native operator commands.
 - Add the Build 71 upgrade manifest with hub migration 13 and WebAdmin migration 11. Build 70 can upgrade directly.
 
