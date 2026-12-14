@@ -1,0 +1,42 @@
+#include "reactor.hpp"
+
+namespace dc24h::network {
+using namespace tcp_detail;
+
+void TcpServer::Reactor::update_running_hub() {
+    if (server.options_.current_live_settings) {
+        auto settings = server.options_.current_live_settings();
+        if (settings && settings != active_settings) {
+            if (settings->idle_timeout != active_settings->idle_timeout) {
+                // This is a configuration change, not part of the steady-state loop.
+                for (auto& [id, connection] : connections) { modified.push(connection.modified); }
+            }
+            login.update_chat(settings->chat_policy, settings->welcome, settings->motd);
+            active_settings = std::move(settings);
+        }
+    }
+    login.poll_moderation();
+    std::shared_ptr<KickJob> job;
+    {
+        std::lock_guard lock(server.kick_mu_);
+        job=std::move(server.kick_job_);
+    }
+    if(job){
+        std::lock_guard lock(job->mutex);
+        if(!job->cancelled){
+            job->result=login.kick_verified(job->actor,job->target,job->reason);
+            job->done.notify_one();
+        }
+    }
+    if(auto policy=std::atomic_load(&server.pending_bans_);policy!=current_bans){
+        const auto closed=static_cast<std::uint64_t>(login.replace_bans(policy));
+        current_bans=std::move(policy);
+        if(server.ban_applied_.load()!=std::numeric_limits<std::uint64_t>::max()){server.ban_applied_.fetch_add(1);}
+        const auto before=server.ban_closed_.load();
+        server.ban_closed_.store(before+std::min(closed,std::numeric_limits<std::uint64_t>::max()-before));
+        if (closed != 0) { server.logger_.event_json(JsonCategory::admin, "ban_policy_enforced", {{"connections_closed", closed}}); }
+    }
+    if (server.listener_state_.load() == ListenerState::cooldown && Clock::now() >= resume_accepting) { rearm_listeners(); }
+}
+
+} // namespace dc24h::network

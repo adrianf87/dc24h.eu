@@ -178,6 +178,7 @@ public:
 private:
     bool restart_requested_{};
     struct KickJob;
+    struct Reactor;
     std::mutex kick_mu_;
     std::shared_ptr<KickJob> kick_job_;
     logging::Logger& logger_;

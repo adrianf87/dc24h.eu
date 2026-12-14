@@ -245,7 +245,24 @@ set_target_properties(MaxMindDB::MaxMindDB PROPERTIES
     IMPORTED_LOCATION "${MAXMINDDB_LIBRARY}"
     INTERFACE_INCLUDE_DIRECTORIES "${MAXMINDDB_INCLUDE_DIR}")
 
-add_library(dc24h_network src/network/tcp_server.cpp src/network/maxmind_location.cpp)
+add_library(dc24h_network src/network/tcp_server.cpp
+    src/network/tcp_server/admission.cpp
+    src/network/tcp_server/connection.cpp
+    src/network/tcp_server/control.cpp
+    src/network/tcp_server/deadlines.cpp
+    src/network/tcp_server/diagnostics.cpp
+    src/network/tcp_server/events.cpp
+    src/network/tcp_server/input.cpp
+    src/network/tcp_server/listener.cpp
+    src/network/tcp_server/live_settings.cpp
+    src/network/tcp_server/output.cpp
+    src/network/tcp_server/reactor.cpp
+    src/network/tcp_server/shutdown.cpp
+    src/network/tcp_server/socket.cpp
+    src/network/tcp_server/statistics.cpp
+    src/network/tcp_server/tls.cpp
+    src/network/maxmind_location.cpp
+)
 target_compile_features(dc24h_network PUBLIC cxx_std_20)
 set_target_properties(dc24h_network PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_network PUBLIC include)
@@ -409,6 +426,16 @@ add_executable(dc24h-account-admin src/account_admin.cpp)
 target_include_directories(dc24h-account-admin PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(dc24h-account-admin PRIVATE dc24h_account_api dc24h_configuration dc24h_core)
 target_compile_options(dc24h-account-admin PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+# Preserve the audited DT_NEEDED entries of the installed admin tools.
+# Reactor modularization allows static archive extraction to omit GeoIP and
+# TLS transport objects. Retain these two shared libraries explicitly, while
+# keeping the linker's previous --as-needed state for all other libraries.
+foreach(target dc24h-owner dc24h-account-admin)
+    target_link_libraries(${target} PRIVATE
+        "-Wl,--push-state,--no-as-needed"
+        MaxMindDB::MaxMindDB OpenSSL::SSL
+        "-Wl,--pop-state")
+endforeach()
 set_target_properties(dc24h_account_api dc24h-account-admin PROPERTIES CXX_EXTENSIONS OFF)
 add_executable(dc24h-service-controller src/service_control/controller.cpp)
 target_include_directories(dc24h-service-controller PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
