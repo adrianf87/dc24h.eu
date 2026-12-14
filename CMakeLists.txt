@@ -426,6 +426,13 @@ add_executable(dc24h-account-admin src/account_admin.cpp)
 target_include_directories(dc24h-account-admin PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(dc24h-account-admin PRIVATE dc24h_account_api dc24h_configuration dc24h_core)
 target_compile_options(dc24h-account-admin PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+# The ELF dependency audit requires MaxMindDB in both installed admin tools.
+# Splitting the reactor lets static archive extraction omit its GeoIP objects.
+# Retain just this SONAME explicitly, without disabling --as-needed globally.
+foreach(target dc24h-owner dc24h-account-admin)
+    target_link_libraries(${target} PRIVATE
+        "-Wl,--push-state,--no-as-needed" MaxMindDB::MaxMindDB "-Wl,--pop-state")
+endforeach()
 set_target_properties(dc24h_account_api dc24h-account-admin PROPERTIES CXX_EXTENSIONS OFF)
 add_executable(dc24h-service-controller src/service_control/controller.cpp)
 target_include_directories(dc24h-service-controller PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
