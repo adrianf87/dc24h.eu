@@ -180,7 +180,21 @@ target_link_libraries(dc24h_hublist PRIVATE dc24h_text)
 target_compile_options(dc24h_hublist PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 
 add_library(dc24h_adc src/adc/authentication.cpp src/adc/hublist.cpp src/adc/connection_errors.cpp src/adc/status_routing.cpp src/adc/parser.cpp src/adc/protocol_control.cpp src/adc/state.cpp src/adc/sup.cpp src/adc/sid.cpp src/adc/sid_session.cpp
-    src/adc/inf.cpp src/adc/serializer.cpp src/adc/login.cpp src/adc/status.cpp src/adc/msg.cpp src/adc/sch.cpp src/adc/res.cpp src/adc/connection_routing.cpp src/adc/ctm.cpp src/adc/ctm_routing.cpp src/adc/rcm.cpp src/adc/rcm_routing.cpp src/adc/result_routing.cpp src/adc/search_routing.cpp src/adc/msg_flags.cpp src/adc/chat_validation.cpp src/adc/public_chat.cpp src/adc/private_chat.cpp src/adc/message_routing.cpp src/adc/hub_messages.cpp src/adc/user.cpp src/adc/user_login.cpp src/adc/user_list.cpp src/adc/inf_updates.cpp src/adc/user_disconnect.cpp src/adc/presence_flood.cpp)
+    src/adc/inf.cpp src/adc/serializer.cpp src/adc/login.cpp
+    src/adc/login/authentication.cpp
+    src/adc/login/chat.cpp
+    src/adc/login/command_help.cpp
+    src/adc/login/commands.cpp
+    src/adc/login/diagnostics.cpp
+    src/adc/login/dispatch.cpp
+    src/adc/login/moderation.cpp
+    src/adc/login/output.cpp
+    src/adc/login/presence.cpp
+    src/adc/login/search.cpp
+    src/adc/login/session.cpp
+    src/adc/login/transfers.cpp
+    src/adc/login/welcome.cpp
+    src/adc/status.cpp src/adc/msg.cpp src/adc/sch.cpp src/adc/res.cpp src/adc/connection_routing.cpp src/adc/ctm.cpp src/adc/ctm_routing.cpp src/adc/rcm.cpp src/adc/rcm_routing.cpp src/adc/result_routing.cpp src/adc/search_routing.cpp src/adc/msg_flags.cpp src/adc/chat_validation.cpp src/adc/public_chat.cpp src/adc/private_chat.cpp src/adc/message_routing.cpp src/adc/hub_messages.cpp src/adc/user.cpp src/adc/user_login.cpp src/adc/user_list.cpp src/adc/inf_updates.cpp src/adc/user_disconnect.cpp src/adc/presence_flood.cpp)
 target_compile_features(dc24h_adc PUBLIC cxx_std_20)
 set_target_properties(dc24h_adc PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_adc PUBLIC include)

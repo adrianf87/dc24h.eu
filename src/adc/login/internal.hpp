@@ -1,0 +1,162 @@
+#pragma once
+
+#include "dc24h/adc/login.hpp"
+#include "dc24h/adc/hublist.hpp"
+#include "dc24h/adc/sch.hpp"
+#include "dc24h/adc/res.hpp"
+#include "dc24h/adc/serializer.hpp"
+#include "dc24h/adc/status.hpp"
+#include "dc24h/adc/presence_flood.hpp"
+#include "dc24h/adc/connection_errors.hpp"
+#include "dc24h/adc/msg.hpp"
+#include "dc24h/logging/logger.hpp"
+#include "dc24h/security/moderation.hpp"
+#include "dc24h/text/public_text.hpp"
+#include "dc24h/transfers/protocol.hpp"
+
+#include <openssl/rand.h>
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <deque>
+#include <iomanip>
+#include <limits>
+#include <locale>
+#include <new>
+#include <sstream>
+#include <stdexcept>
+#include <type_traits>
+#include <utility>
+
+namespace dc24h::adc {
+
+struct LoginHub::ReceiveAttempts {
+    chat::Attempt chat;
+    search::Attempt search;
+    transfers::Attempt transfer;
+    std::string_view outcome{};
+};
+
+struct LoginHub::Peer {
+    struct Frame {
+        struct Owned { Message message; std::string wire; };
+        std::variant<Owned,SharedPublicChatFrame,SharedPrivateChatFrame,SharedHubMessageFrame,SharedSearchFrame,SharedResultFrame,SharedConnectionFrame,SharedStatusFrame> content;
+        Completion completion;
+        [[nodiscard]] const Message& message() const noexcept {
+            return std::visit([](const auto& frame) -> const Message& {
+                if constexpr (std::is_same_v<std::decay_t<decltype(frame)>, Owned>) { return frame.message; }
+                else { return frame->message(); }
+            }, content);
+        }
+        [[nodiscard]] std::string_view wire() const noexcept {
+            return std::visit([](const auto& frame) -> std::string_view {
+                if constexpr (std::is_same_v<std::decay_t<decltype(frame)>, Owned>) { return frame.wire; }
+                else { return frame->wire(); }
+            }, content);
+        }
+    };
+    static security::AuthenticationAddress address_key(std::string_view address) {
+        const auto key = security::AuthenticationAddress::parse(address);
+        if (!key) { throw std::invalid_argument("Invalid authentication peer address"); }
+        return *key;
+    }
+    Peer(std::shared_ptr<SidPool> pool, std::string_view address, const users::Session& model,
+         const std::optional<chat::FloodLimits>& limits, const search::SecuritySettings& search_settings,
+         const transfers::SecuritySettings& transfer_settings, bool ping)
+        : session(std::move(pool), address, ping ? SupportPolicy{{"BASE", "TIGR", "PING"}} : SupportPolicy{}),
+          peer_address(address_key(address)), numeric_address(address), lifecycle(model),
+          search_guard(search_settings), search_permissions(search_settings.guests),
+          transfer_permissions(transfer_settings.guests), transfer_guard(transfer_settings.flood) { if (limits) { anti_flood.emplace(*limits); } }
+    ClientSession session;
+    security::AuthenticationAddress peer_address;
+    std::string numeric_address, tls_version;
+    PasswordChallenge authentication;
+    std::optional<std::uint64_t> pending_account;
+    std::optional<accounts::AccountId> verified_account;
+    accounts::Role authentication_role{accounts::Role::registered};
+    const users::Session& lifecycle;
+    std::deque<Frame> output;
+    std::size_t offset{0};
+    std::size_t queued{0};
+    bool quit_queued{false};
+    bool hub_info_sent{};
+    unsigned rejection_status{};
+    std::optional<chat::FloodGuard> anti_flood;
+    search::SearchGuard search_guard;
+    search::Permissions search_permissions;
+    transfers::Permissions transfer_permissions;
+    transfers::TransferGuard transfer_guard;
+    PresenceGuard presence{};
+};
+
+struct LoginHub::CommandBot {
+    // Its protocol SID is outside the pool used for real connections.
+    static constexpr auto sid_value = max_sid_value;
+    const Sid sid = *Sid::from_value(sid_value);
+    const std::string cid;
+    std::string nickname;
+    std::string description;
+
+    explicit CommandBot(const hub::Profile& profile)
+        : cid(new_cid()), nickname(profile.bot_nickname), description(profile.bot_description) {}
+
+    [[nodiscard]] Message information() const {
+        return command_bot_information(sid, cid, nickname, description);
+    }
+
+    [[nodiscard]] Message private_message(std::string_view target, std::string text) const {
+        const auto source = sid.str();
+        return {MessageType::direct, "MSG", Command::msg, source, std::string(target), {},
+            {std::move(text), "PM" + source}, 1};
+    }
+
+private:
+    static std::string new_cid() {
+        TigerDigest bytes{};
+        if (RAND_bytes(bytes.data(), static_cast<int>(bytes.size())) != 1) {
+            throw std::runtime_error("Command bot CID generation failed");
+        }
+        return tiger_base32(bytes);
+    }
+};
+
+namespace login_detail {
+inline std::string_view take_word(std::string_view& text) noexcept {
+    const auto space=text.find(' ');
+    const auto word=text.substr(0,space);
+    text=space==std::string_view::npos?std::string_view{}:text.substr(space+1);
+    return word;
+}
+
+inline std::string share_denial(users::ShareRange range, users::ShareViolation violation) {
+    const bool below = violation == users::ShareViolation::below_minimum;
+    const auto bound = below ? range.minimum : range.maximum;
+    return (below ? "Share size is below the minimum of " : "Share size exceeds the maximum of ") +
+        std::to_string(bound) + " bytes";
+}
+
+inline std::size_t message_bytes(const Message& message) noexcept {
+    constexpr auto cap = max_frame_bytes + 1;
+    if (message.parameters.size() > max_parameters || message.features.size() > max_feature_selectors) { return std::numeric_limits<std::size_t>::max(); }
+    std::size_t bytes = 4;
+    const auto add = [&](std::size_t size) { bytes = size >= cap - bytes ? cap : bytes + size; };
+    if (message.source) { add(1); add(message.source->size()); }
+    if (message.target) { add(1); add(message.target->size()); }
+    if (!message.features.empty()) { add(1); }
+    for (const auto& feature : message.features) { add(1); add(feature.name.size()); }
+    for (const auto& field : message.parameters) { add(1); add(field.size()); }
+    return bytes == cap ? std::numeric_limits<std::size_t>::max() : bytes;
+}
+
+inline void check_model(users::MutationResult result) {
+    if (result) { throw std::logic_error("Session lifecycle transition rejected"); }
+}
+inline bool public_member(const users::Session& model) noexcept {
+    return model.phase()==users::Phase::identified || model.phase()==users::Phase::ready;
+}
+
+inline void kick_increment(std::uint64_t& value) noexcept { if(value!=std::numeric_limits<std::uint64_t>::max()){++value;} }
+} // namespace login_detail
+
+} // namespace dc24h::adc

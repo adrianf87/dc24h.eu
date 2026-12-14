@@ -21,7 +21,7 @@ IMAGES = ("ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 ACTIVE_DISPLAY = {
     "src/main.cpp": (BRAND,),
-    "src/adc/login.cpp": (
+    "src/adc/login/welcome.cpp": (
         'welcome_packet(message_field(profile, "Software", "dc24h.eu " + std::string(dc24h::version)))',
     ),
     "src/adc/user_list.cpp": ('emplace_back("NI").append(profile.name)', 'emplace_back("DE").append(profile.description)'),
