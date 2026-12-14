@@ -363,7 +363,21 @@ target_compile_features(dc24h_monitoring PUBLIC cxx_std_20)
 set_target_properties(dc24h_monitoring PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_monitoring PUBLIC include)
 
-add_library(dc24h_api src/api/http.cpp src/api/server.cpp src/api/unix_listener.cpp src/api/configuration.cpp)
+add_library(dc24h_api
+    src/api/http.cpp
+    src/api/server.cpp
+    src/api/server/admission.cpp
+    src/api/server/connection.cpp
+    src/api/server/dashboard.cpp
+    src/api/server/dispatch.cpp
+    src/api/server/json.cpp
+    src/api/server/status.cpp
+    src/api/server/token.cpp
+    src/api/server/users.cpp
+    src/api/server/worker.cpp
+    src/api/unix_listener.cpp
+    src/api/configuration.cpp
+)
 target_compile_features(dc24h_api PUBLIC cxx_std_20)
 set_target_properties(dc24h_api PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_api PUBLIC include PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")

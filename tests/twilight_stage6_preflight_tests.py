@@ -19,7 +19,7 @@ import dc24h_stage6_preflight as stage6
 SHA = "a" * 40
 FILES = set(stage6.ACTIVE_DISPLAY) | {
     "cmake/version.hpp.in",
-    "src/api/server.cpp", "webadmin/src/lib/status.ts", "webadmin/src/App.tsx",
+    "src/api/server/status.cpp", "webadmin/src/lib/status.ts", "webadmin/src/App.tsx",
     "webadmin/src/remote/RemoteApp.tsx", "webadmin/src/languages/us/index.ts", "webadmin/src/languages/pl/index.ts",
     "webadmin/server/remote-webauthn.ts",
     "webadmin/server/remote-gateway.ts",
@@ -94,7 +94,7 @@ class TwilightStageSixPreflightTests(unittest.TestCase):
 
     def test_strict_status_api_and_passkey_origin_cannot_be_relaxed(self):
         for filename, old, replacement in (
-                ("src/api/server.cpp", "dc24h.eu", "dc24h.eu-twilight"),
+                ("src/api/server/status.cpp", "dc24h.eu", "dc24h.eu-twilight"),
                 ("webadmin/src/lib/status.ts", 'server.product_id === PRODUCT_ID && server.name === PRODUCT_NAME',
                  'server.name === PRODUCT_NAME'),
                 ("webadmin/server/remote-webauthn.ts", "expectedRPID: rpID", "expectedRPID: 'other'"),
