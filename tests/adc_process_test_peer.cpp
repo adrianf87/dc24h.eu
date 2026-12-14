@@ -163,6 +163,12 @@ int AdcPeer::tls_version() const {
     return SSL_version(tls_.get());
 }
 
+void AdcPeer::reset_on_close() const {
+    const linger reset{1, 0};
+    require(::setsockopt(socket_.get(), SOL_SOCKET, SO_LINGER, &reset, sizeof(reset)) == 0,
+            "Cannot configure fixture socket reset");
+}
+
 void AdcPeer::finish_tls() {
     require(tls_ != nullptr, "Expected a TLS peer");
     // Let any queued application replies arrive before exchanging close_notify.

@@ -98,7 +98,7 @@ jobs:
         id: ncdc_pin
         if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
         run: |
-          python3 tests/stage5_ncdc_keyprint_tests.py "$STAGE5_BUILD/dc24h" -v \
+          ctest --test-dir "$STAGE5_BUILD" --no-tests=error --output-on-failure -R '^adcs\.keyprint\.ncdc$' \
             >"$STAGE5_RAW/ncdc-pin.log" 2>&1
       - name: Measure bounded ADC and ADCS loopback endurance
         id: endurance

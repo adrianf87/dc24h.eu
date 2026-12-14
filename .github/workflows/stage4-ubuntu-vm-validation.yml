@@ -33,10 +33,6 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = github-hosted
           . /etc/os-release
           test "$ID" = ubuntu && test "$VERSION_ID" = "${EXPECTED_IMAGE#ubuntu-}"
-      - name: Run Stage IV bridge and VPS preflight tests
-        run: |
-          python3 -m unittest discover -s tests -p 'stage4_webadmin_bridge_tests.py' -v
-          python3 -m unittest discover -s tests -p 'stage4_vps_preflight_tests.py' -v
       - name: Compile isolated Stage IV hub on Ubuntu
         run: |
           bash .github/scripts/install-ci-deps.sh \
@@ -49,11 +45,12 @@ jobs:
               beta09_stage2_auth_proposal_tests beta09_stage2_cold_start_tests beta09_stage3_gate_tests \
               beta09_stage3_recovery_tests beta09_systemd_cpp_service_tests dc24h_stage4_migration_process_tests \
               project_checks public_stage4_boundary_tests stage4_ubuntu_vm_probe_tests \
+              stage4_webadmin_bridge_tests stage4_vps_preflight_tests \
               stage1_matched_recovery_tests stage4_rollback_process_tests \
               --parallel "$(nproc)"
       - name: Check project metadata and offline Stage IV boundaries
         run: |
-          ctest --test-dir build/Stage4VM --output-on-failure -R '^(project\.metadata|public\.stage4\.boundary)$'
+          ctest --test-dir build/Stage4VM --output-on-failure -R '^(project\.metadata|public\.stage4\.(boundary|vps_preflight|webadmin_bridge))$'
       - name: Check offline recovery prerequisites
         run: |
           ctest --test-dir build/Stage4VM --output-on-failure \

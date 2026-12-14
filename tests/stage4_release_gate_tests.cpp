@@ -23,8 +23,8 @@ int main(int argc, char** argv) {
         const auto& from = member(upgrade, "from");
         checks.expect(member(upgrade, "version") == version && member(upgrade, "hub_migration") == 13 &&
                       member(upgrade, "webadmin_migration") == 11 && from.is_array() &&
-                      std::find(from.begin(), from.end(), "0.9.20-rc.2+build.70") != from.end(),
-                      "Build 71 upgrade manifest must accept Build 70 and pin both schema levels");
+                      std::find(from.begin(), from.end(), "0.9.20-rc.2+build.71") != from.end(),
+                      "Build 72 upgrade manifest must accept Build 71 and pin both schema levels");
         checks.check(".github/workflows/build.yml", {"feature/stage4-webadmin-dedicated-service", "runs-on: ubuntu-22.04",
             "sanitizer: [address, undefined]", "needs: [application, sanitizers, webadmin-static-preview]"});
         checks.expect(checks.sql_file_count("database/migrations") == 13, "Unexpected native migration catalog size");
