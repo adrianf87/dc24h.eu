@@ -73,10 +73,10 @@ jobs:
       - name: Qualify TLS renewal with a disposable CA and systemd
         run: |
           sudo -n systemctl disable --now certbot.timer
-          sudo -n unshare --mount --net --propagation private -- /usr/bin/python3 \
-            tests/tls_renewal_acme_tests.py "$RUNNER_TEMP/dc24h-build/dc24h" /usr/bin/pebble
+          sudo -n unshare --mount --net --propagation private -- \
+            "$RUNNER_TEMP/dc24h-build/tls_renewal_acme_tests" "$PWD" "$RUNNER_TEMP/dc24h-build/dc24h" /usr/bin/pebble
           sudo -n env "GITHUB_ACTIONS=$GITHUB_ACTIONS" "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT" \
-            /usr/bin/python3 tests/tls_renewal_systemd_tests.py
+            "$RUNNER_TEMP/dc24h-build/tls_renewal_systemd_tests" "$PWD"
       - name: Build and test WebAdmin including Stage IV
         working-directory: webadmin
         run: |
@@ -95,10 +95,6 @@ jobs:
           npx playwright install chromium
           npm run test:e2e
           npm run test:integration -- "$RUNNER_TEMP/dc24h-build/dc24h"
-      - name: Run remaining Stage IV policy tests
-        run: |
-          python3 -m unittest discover -s tests -p 'stage4_vps_preflight_tests.py' -v
-          python3 -m unittest discover -s tests -p 'stage4_webadmin_bridge_tests.py' -v
 
   webadmin-static-preview:
     name: webadmin-static-preview

@@ -46,6 +46,7 @@ public:
     bool has_buffered_input() const { return !pending_.empty(); }
     int tls_version() const;
     void finish_tls();
+    void reset_on_close() const;
 
     void handshake(bool fragmented = false);
     std::string identity(const std::string& nick, const AdcIdentity& identity, bool ipv6 = false) const;

@@ -30,7 +30,8 @@ from adc_process_test_peer import Peer
 from network_test_support import Hub
 from api_support import enable_api, fetch_status
 from stage4_perf_probe import process_cpu_seconds
-from tls_support import TLS_READY
+
+TLS_READY = re.compile(rb"ADCS listening on (\[[^\]]+\]|[^ :]+):([0-9]+)")
 
 WELCOME = b'stage one ready.'
 MAX_CLIENT_WAIT = 6

@@ -1,6 +1,6 @@
 # Testowanie
 
-W Build 71 CTest uruchamia testy logowania ncdc jako programy C++20. Na Debianie lub Ubuntu pełny zestaw wymaga pakietów `ncdc`, `openssl` i `libsqlite3-dev`. Test korzysta z SQLite, by potwierdzić, że ncdc zindeksował udostępniony plik. Testy klienta i rezerwacji portów można uruchomić poleceniem `ctest --test-dir build --output-on-failure -R ncdc`.
+W Build 72 CTest uruchamia testy logowania ncdc jako programy C++20. Na Debianie lub Ubuntu pełny zestaw wymaga pakietów `ncdc`, `openssl` i `libsqlite3-dev`. Test korzysta z SQLite, by potwierdzić, że ncdc zindeksował udostępniony plik. Testy klienta i rezerwacji portów można uruchomić poleceniem `ctest --test-dir build --output-on-failure -R ncdc`.
 
 **beta-0.1 Linia beta:** [Kanał wydania](BETA.md) zgłasza `beta-0.1` i zachowuje zachowanie alpha-0.9.17. Schemat v9 pozostaje bez zmian.
 **alpha-0.9.17 Zależności:** [Kontrola bibliotek i testy bezpieczeństwa](DEPENDENCIES.md) sprawdza pliki wykonywalne huba, lockfile WebAdmin i zarejestrowane testy bezpieczeństwa. Schemat v9 pozostaje bez zmian.

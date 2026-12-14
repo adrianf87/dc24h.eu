@@ -1,5 +1,11 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 72
+
+- Run the Stage IV bridge and preflight, ncdc pins, statistics, systemd sandbox, threat model, ACME renewal and TLS security test suites in C++20.
+- Share native TLS fixtures with the live transfer, user registration, roster, session, disconnect and capacity tests.
+- Add the Build 72 upgrade manifest. Build 71 can upgrade directly with hub migration 13 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 71
 
 - Run the installer, dependency audit, SQL catalog, loopback policy, logging, INF and message process tests through CTest in C++20.
