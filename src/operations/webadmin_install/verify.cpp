@@ -62,11 +62,14 @@ Json verify_tree(const fs::path& directory, bool installed) {
     if (!files.is_object() || !std::ranges::all_of(entry_files, [&](auto name) { return files.contains(name); })) {
         throw std::runtime_error("the manifest is missing WebAdmin entry files");
     }
-    for (const std::string_view extension : {".css", ".js"}) {
-        const auto entries = files.items();
-        if (!std::ranges::any_of(entries, [&](const auto& entry) { return entry.key().ends_with(extension); })) {
-            throw std::runtime_error("the manifest is missing bundled CSS or JavaScript");
-        }
+    bool has_css = false;
+    bool has_js = false;
+    for (const auto& entry : files.items()) {
+        has_css |= entry.key().ends_with(".css");
+        has_js |= entry.key().ends_with(".js");
+    }
+    if (!has_css || !has_js) {
+        throw std::runtime_error("the manifest is missing bundled CSS or JavaScript");
     }
     const auto assets = directory / "assets";
     if (!fs::is_directory(fs::symlink_status(assets))) {
