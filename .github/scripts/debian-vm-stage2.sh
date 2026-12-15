@@ -64,7 +64,7 @@ import time
 build, work = map(pathlib.Path, sys.argv[1:])
 profiles = [
     ("adc_parser", "adc_parser_fuzzer", "adc-corpus", 32768),
-    ("adc_fragments", "adc_fragment_fuzzer", "adc-fragments-corpus", 32768),
+    ("adc_fragments", "adc_fragment_fuzzer", "adc_fragments-corpus", 32768),
     ("api_http", "api_http_fuzzer", "api-http-corpus", 4096),
 ]
 results = []

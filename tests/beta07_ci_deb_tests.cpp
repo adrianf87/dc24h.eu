@@ -1,5 +1,7 @@
 #include "beta07_ci_deb.hpp"
 
+#include <sys/stat.h>
+
 using namespace beta_test;
 
 int main() {
@@ -7,6 +9,8 @@ int main() {
         std::cout << "Requires amd64 Debian dpkg tools\n";
         return 77;
     }
+    // Reproduce the restrictive umask of disposable Debian VM CI.
+    ::umask(0077);
     return test_main([] {
         const TestDirectory root("dc24h-ci-deb");
         const auto old = root.path / "old";
@@ -46,6 +50,19 @@ int main() {
             require(!contains(scripts, "preinst") && !contains(scripts, "postinst") && !contains(scripts, "#!/bin/sh"));
             const auto extracted = root.path / (paths.name + "-extract");
             checked({"dpkg-deb", "--extract", archive.string(), extracted.string()});
+            constexpr auto directory_mode = fs::perms::owner_all | fs::perms::group_read |
+                fs::perms::group_exec | fs::perms::others_read | fs::perms::others_exec;
+            constexpr auto access_mask = fs::perms::all;
+            require((fs::status(root.path).permissions() & access_mask) == fs::perms::owner_all,
+                    "Fixture parent must remain private");
+            require((fs::status(root.path / (paths.name + "-stage")).permissions() & access_mask) ==
+                    fs::perms::owner_all, "Staging root must become private again");
+            for (const auto& entry : fs::recursive_directory_iterator(extracted)) {
+                if (fs::is_directory(entry.symlink_status())) {
+                    require((entry.status().permissions() & access_mask) == directory_mode,
+                            "DEB payload directories must be 0755 independent of umask");
+                }
+            }
             require(read_file(extracted / paths.binary) == read_file(binary));
             require(read_file(extracted / paths.admin) == read_file(binary));
             const auto unit = read_file(extracted / paths.service);
