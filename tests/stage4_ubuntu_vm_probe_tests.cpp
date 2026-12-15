@@ -9,10 +9,11 @@ int main(int argc, char** argv) {
         require(argc == 4 && fs::is_regular_file(argv[1]), "Pass the built hub, OpenSSL and the Stage I baseline");
         std::signal(SIGPIPE, SIG_IGN);
         const bool hosted = environment("GITHUB_ACTIONS") == "true";
+        const bool debian = environment("DC24H_DEBIAN_STAGE4") == "1";
         std::string image;
         std::string sha;
-        if (hosted) {
-            image = hosted_image(true);
+        if (hosted || debian) {
+            image = disposable_fixture_image(true);
             sha = required_source_sha(environment("SOURCE_SHA"));
         }
         TestDirectory root("dc24h-ubuntu-vm");
@@ -37,7 +38,7 @@ int main(int argc, char** argv) {
             smoke[profile] = report;
             std::cout << profile << ": 12/12 successful, p95=" << report.at("p95_ms") << " ms (isolated VM)\n";
         }
-        if (hosted) {
+        if (hosted || debian) {
             for (const auto& [profile, port] : {std::pair{"adc", adc}, std::pair{"adcs", adcs}}) {
                 ProbeOptions options{profile, port, endurance_requests, 8, 4, 3, certificate, {}, hub.pid()};
                 windows[profile] = Json::array();
@@ -48,16 +49,22 @@ int main(int argc, char** argv) {
                     windows[profile].push_back(report);
                 }
             }
-            endurance = compare_stage4_endurance(image, windows, Json::parse(read_file(argv[3])));
-            require(endurance.at("ci_regression_gate_passed") == true, "Hosted Ubuntu endurance exceeded regression limits");
-            endurance["source_sha"] = sha;
+            if (hosted) {
+                endurance = compare_stage4_endurance(image, windows, Json::parse(read_file(argv[3])));
+                require(endurance.at("ci_regression_gate_passed") == true, "Hosted Ubuntu endurance exceeded regression limits");
+                endurance["source_sha"] = sha;
+            }
         }
         const auto destination = environment("DC24H_VM_REPORT_DIR");
         if (!destination.empty()) {
             const fs::path directory(destination);
             require(fs::is_directory(directory), "Report directory must exist");
             save(directory / "loopback-probes.json",
-                 {{"schema", 1}, {"evidence", "isolated-ubuntu-vm-only"}, {"profiles", smoke}});
+                 {{"schema", 1}, {"evidence", debian ? "isolated-debian-kvm-only" : "isolated-ubuntu-vm-only"}, {"profiles", smoke}});
+            if (debian) {
+                save(directory / "debian-kvm-adc-adcs-windows.json",
+                     {{"schema", 1}, {"source_sha", sha}, {"os_image", image}, {"windows", windows}});
+            }
             if (hosted) {
                 save(directory / "stage4-endurance.json", endurance);
                 save(directory / "beta07-adc-adcs-windows.json",

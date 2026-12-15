@@ -1,0 +1,75 @@
+name: Debian Stage V full qualification
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: debian-full-qualification-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  infrastructure:
+    uses: ./.github/workflows/debian-vm-pilot.yml
+  cpp:
+    uses: ./.github/workflows/debian-vm-stage2.yml
+  integration:
+    uses: ./.github/workflows/debian-vm-stage3.yml
+  security:
+    uses: ./.github/workflows/debian-vm-stage4.yml
+  qualify:
+    name: Debian ${{ matrix.version }} QEMU/KVM - Full Qualification
+    needs: [infrastructure, cpp, integration, security]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['12', '13']
+    env:
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      DEBIAN_VERSION: ${{ matrix.version }}
+    steps:
+      - name: Require all constituent workflows
+        env:
+          INFRASTRUCTURE: ${{ needs.infrastructure.result }}
+          CPP: ${{ needs.cpp.result }}
+          INTEGRATION: ${{ needs.integration.result }}
+          SECURITY: ${{ needs.security.result }}
+        run: |
+          test "$INFRASTRUCTURE" = success
+          test "$CPP" = success
+          test "$INTEGRATION" = success
+          test "$SECURITY" = success
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          pattern: debian-*-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/debian-evidence
+          merge-multiple: false
+      - name: Verify exact-head same-attempt evidence and publish qualification
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          . /etc/os-release
+          test "$ID" = ubuntu && test "$VERSION_ID" = 24.04
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          python3 .github/scripts/debian-stage5-verify.py --self-test
+          python3 .github/scripts/debian-stage5-verify.py \
+            --input "$RUNNER_TEMP/debian-evidence" --output "$RUNNER_TEMP/debian-final" \
+            --sha "$SOURCE_SHA" --version "$DEBIAN_VERSION" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: debian-full-qualification-${{ matrix.version }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/debian-final/
+          if-no-files-found: error
+          retention-days: 30

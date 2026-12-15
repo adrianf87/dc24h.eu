@@ -9,3 +9,11 @@ Zadanie aplikacji kompiluje C++ Release, uruchamia pełny CTest wraz z testami s
 Workflow bezpieczeństwa i testów end-to-end Etapu V obejmuje izolowane testy C++, WebAdminu, Chromium i publicznej bramy z MariaDB na wszystkich trzech obrazach Ubuntu. PR-y zmieniające kod, konfigurację lub testy sprawdzają commit gałęzi PR. Push do `main` sprawdza wynikowy commit tej gałęzi. Raporty zawierają SHA źródła oraz manifest SHA-256. [Workflow Etapu V](../../.github/workflows/stage5-security-e2e.yml)
 
 Jedna grupa współbieżności na workflow i ref ma `cancel-in-progress: false`. Zadanie aplikacji ma limit 120 minut, a sanitizery 90 minut. Każdy przebieg potwierdza zapisany w nim SHA źródła. [Bieżące wyniki GitHub Actions](https://github.com/adrianf87/dc24h.eu/actions)
+
+## Debian 12 i 13 — kwalifikacja QEMU/KVM
+
+[Stage V](../../.github/workflows/debian-vm-stage5.yml) wywołuje etapy I–IV w jednym przebiegu (16 maszyn testowych), dodając testy granic bezpieczeństwa, pinów ncdc i trzy okna ADC oraz ADCS po 32 żądania na profil. Wszystkie VM wykorzystują KVM i dostępne vCPU (nproc). Wcześniejsze workflow Debian pozostają uruchamialne ręcznie; Ubuntu pozostaje niezależne.
+
+Bramki `Debian 12 QEMU/KVM - Full Qualification` i `Debian 13 QEMU/KVM - Full Qualification` wymagają sukcesu wszystkich etapów, ośmiu raportów na dystrybucję z identycznego SHA, ID przebiegu i numeru próby. Po błędzie należy ponowić cały workflow. Raport JSON ma manifest SHA-256. Obrazy z oficjalnego kanału latest muszą odpowiadać SHA-512 w `.github/debian-cloud-images.json`; rotacja blokuje CI do przeglądu locka. Nie oznacza to niezależnej weryfikacji podpisu ani archiwalnego URL.
+
+Początkowe limity izolowanego endurance: ADC p99 ≤ 200 ms, ADCS ≤ 500 ms, minimum 3,2 udanych żądań/s i wzrost RSS ≤ 32 MiB. To pomiar referencyjny Debiana, nie deklaracja wydajności produkcyjnej. Dodaj checks do Rulesetu po zaliczeniu Stage V i scaleniu workflow. Kwalifikacja CI nie zatwierdza wydania ani wdrożenia na VPS.
