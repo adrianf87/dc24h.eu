@@ -69,6 +69,8 @@ on:
       - 'include/dc24h/api/accounts.hpp'
       - 'src/api/accounts.cpp'
       - 'src/api/accounts/**'
+      - 'src/api/webadmin.cpp'
+      - 'src/api/webadmin/**'
       - 'src/main.cpp'
       - 'src/main/**'
       - 'tests/account_webadmin_tests.cpp'

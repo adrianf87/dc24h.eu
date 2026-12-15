@@ -508,6 +508,9 @@ add_library(dc24h_account_api
     src/api/accounts/stage4_account.cpp
     src/api/accounts/stage4_admin.cpp
     src/api/webadmin.cpp
+    src/api/webadmin/host.cpp
+    src/api/webadmin/hublist.cpp
+    src/api/webadmin/settings.cpp
 )
 target_compile_features(dc24h_account_api PUBLIC cxx_std_20)
 target_include_directories(dc24h_account_api PUBLIC include)
