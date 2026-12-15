@@ -2,19 +2,39 @@
 # Experimental compatibility pilot, not release qualification.
 set -Eeuo pipefail
 umask 077
+fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+trap 'rc=$?; printf "Pilot failed at line %s (exit %s)\n" "$LINENO" "$rc" >&2' ERR
 case "$DEBIAN_VERSION:$DEBIAN_SUITE" in
   12:bookworm|13:trixie) ;;
   *) echo "Unsupported guest" >&2; exit 2 ;;
 esac
-[[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
-test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-test "$GITHUB_ACTIONS" = true
-test "$RUNNER_ENVIRONMENT" = github-hosted
-test -c /dev/kvm && test -w /dev/kvm
+[[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid source SHA"
+actual_sha=$(git rev-parse HEAD)
+test "$actual_sha" = "$SOURCE_SHA" || fail "Checkout SHA mismatch: $actual_sha != $SOURCE_SHA"
+test "${GITHUB_ACTIONS:-}" = true || fail "Not running in GitHub Actions"
+test "${RUNNER_ENVIRONMENT:-}" = github-hosted || fail "Not a GitHub-hosted runner"
+. /etc/os-release
+test "$ID" = ubuntu && test "$VERSION_ID" = 24.04 || fail "Expected Ubuntu 24.04 host"
+test -c /dev/kvm || fail "KVM device unavailable"
+# Package post-install/udev may reset the ACL between workflow steps.
+sudo -n setfacl -m "u:$(id -u):rw" /dev/kvm
+test -r /dev/kvm && test -w /dev/kvm || fail "Cannot access /dev/kvm"
+vcpus=$(nproc)
+[[ "$vcpus" =~ ^[1-9][0-9]*$ ]] || fail "Invalid available CPU count"
+# Keep 2 GiB available to the Ubuntu host and QEMU overhead.
+available_mib=$(awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo)
+[[ "$available_mib" =~ ^[0-9]+$ ]] || fail "Cannot determine available host memory"
+guest_mib=$((available_mib - 2048))
+(( guest_mib >= 4096 )) || fail "Insufficient available RAM for Debian VM"
+printf 'Host verified: SHA=%s, vCPUs=%s, guest RAM=%s MiB\n' "$actual_sha" "$vcpus" "$guest_mib"
 
 dir=$(mktemp -d "$RUNNER_TEMP/debian-vm.XXXXXX")
 pid=
 cleanup() {
+  local rc=$?
+  if (( rc != 0 )); then
+    printf 'Debian VM pilot failed (exit %s); inspect the preceding stage diagnostics.\n' "$rc" >&2
+  fi
   if [[ -n "$pid" ]]; then
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
@@ -31,6 +51,7 @@ trap 'exit 143' TERM
 image=debian-$DEBIAN_VERSION-generic-amd64.qcow2
 base=https://cloud.debian.org/images/cloud/$DEBIAN_SUITE/latest
 curl_opts=(--fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 20 --max-time 600)
+printf 'Downloading Debian %s checksum and cloud image\n' "$DEBIAN_VERSION"
 curl "${curl_opts[@]}" "$base/SHA512SUMS" -o "$dir/SHA512SUMS"
 curl "${curl_opts[@]}" "$base/$image" -o "$dir/$image"
 (
@@ -70,7 +91,10 @@ printf 'instance-id: dc24h-%s\nlocal-hostname: dc24h-debian-ci\n' "$GITHUB_RUN_I
 cloud-localds "$dir/seed.img" "$dir/user-data" "$dir/meta-data"
 printf '[127.0.0.1]:2222 %s\n' "$(cat "$dir/host.pub")" > "$dir/known_hosts"
 
-qemu-system-x86_64 -accel kvm -cpu host -smp 2 -m 4096 \
+printf 'Starting Debian guest with %s vCPUs and %s MiB RAM\n' "$vcpus" "$guest_mib"
+# Refresh ACL immediately before QEMU startup; never run QEMU as root.
+sudo -n setfacl -m "u:$(id -u):rw" /dev/kvm
+qemu-system-x86_64 -accel kvm -cpu host -smp "$vcpus" -m "$guest_mib" \
   -drive "file=$dir/$image,format=qcow2,if=virtio" \
   -drive "file=$dir/seed.img,format=raw,if=virtio,readonly=on" \
   -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22 \
@@ -84,23 +108,26 @@ ssh_opts=(-i "$dir/client" -o IdentitiesOnly=yes -o BatchMode=yes
 guest=ci@127.0.0.1
 ready=0
 for attempt in $(seq 1 90); do
-  kill -0 "$pid"
+  kill -0 "$pid" || fail "QEMU terminated before guest SSH became ready"
   if ssh "${ssh_opts[@]}" -p 2222 "$guest" true >/dev/null 2>&1; then
     ready=1
     break
   fi
   sleep 5
 done
-test "$ready" = 1 || { echo "Guest SSH did not become ready" >&2; exit 1; }
+test "$ready" = 1 || fail "Guest SSH did not become ready"
+echo "Guest SSH ready; waiting for cloud-init"
 ssh "${ssh_opts[@]}" -p 2222 "$guest" 'timeout 180 cloud-init status --wait'
 
 # Bundle only committed source/history; no credentials or local worktree files.
 git bundle create "$dir/source.bundle" HEAD
 scp "${ssh_opts[@]}" -P 2222 "$dir/source.bundle" "$guest:source.bundle"
-ssh "${ssh_opts[@]}" -p 2222 "$guest" bash -s -- "$SOURCE_SHA" "$DEBIAN_VERSION" <<'GUEST'
+ssh "${ssh_opts[@]}" -p 2222 "$guest" bash -s -- "$SOURCE_SHA" "$DEBIAN_VERSION" "$vcpus" <<'GUEST'
 set -Eeuo pipefail
 expected_sha=$1
 expected_version=$2
+expected_vcpus=$3
+trap 'rc=$?; printf "Guest failed at line %s (exit %s)\n" "$LINENO" "$rc" >&2' ERR
 . /etc/os-release
 test "$ID" = debian && test "$VERSION_ID" = "$expected_version"
 test "$(uname -m)" = x86_64
@@ -111,6 +138,10 @@ sudo -n true
 cat /etc/os-release
 uname -a
 systemctl --version
+jobs=$(nproc)
+[[ "$jobs" =~ ^[1-9][0-9]*$ ]]
+test "$jobs" = "$expected_vcpus" || { echo "Guest CPU allocation mismatch: $jobs != $expected_vcpus" >&2; exit 1; }
+printf 'Guest available build threads: %s\n' "$jobs"
 
 # Do not impersonate a GitHub-hosted Ubuntu runner. Installation is scoped
 # to this disposable Debian guest, not the production VPS.
@@ -129,7 +160,7 @@ c++ --version
 cmake --version
 openssl version
 cmake -S . -B "$HOME/dc24h-build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
-cmake --build "$HOME/dc24h-build" --parallel 2 --target dc24h
+cmake --build "$HOME/dc24h-build" --parallel "$(nproc)" --target dc24h
 test -x "$HOME/dc24h-build/dc24h"
 echo "Pilot native build succeeded for Debian $expected_version at $expected_sha"
 GUEST
