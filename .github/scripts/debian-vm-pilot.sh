@@ -74,7 +74,10 @@ disable_root: true
 ssh_pwauth: false
 ssh_quiet_keygen: true
 ssh_deletekeys: true
-ssh_genkeytypes: []
+apt:
+  preserve_sources_list: true
+runcmd:
+  - [touch, /run/dc24h-cloud-init-complete]
 users:
   - name: ci
     shell: /bin/bash
@@ -117,7 +120,70 @@ for attempt in $(seq 1 90); do
 done
 test "$ready" = 1 || fail "Guest SSH did not become ready"
 echo "Guest SSH ready; waiting for cloud-init"
-ssh "${ssh_opts[@]}" -p 2222 "$guest" 'timeout 180 cloud-init status --wait'
+# Newer cloud-init (Debian 13) reports warnings as exit 2 even when done.
+# Never ignore that exit blindly: only warning/deprecation-only completion
+# is acceptable for this pilot, and all required provisioning checks must pass.
+ssh "${ssh_opts[@]}" -p 2222 "$guest" bash -s <<'CLOUD_WAIT'
+set -Eeuo pipefail
+rc=0
+timeout 180 cloud-init status --wait || rc=$?
+case "$rc" in
+  0) ;;
+  2)
+    python3 - <<'PY'
+import json
+import subprocess
+import sys
+
+result = subprocess.run(
+    ["cloud-init", "status", "--format", "json"],
+    capture_output=True, text=True, timeout=30,
+)
+if result.returncode != 2:
+    sys.exit("Unexpected cloud-init status on diagnostic query")
+try:
+    status = json.loads(result.stdout)
+except (ValueError, TypeError):
+    sys.exit("Could not parse cloud-init status")
+if status.get("status") != "done" or status.get("extended_status") != "degraded done":
+    sys.exit("Cloud-init did not finish in a warning-only degraded state")
+stages = ("init-local", "init", "config", "final", "modules-config", "modules-final")
+counts = {}
+for name, record in [("aggregate", status)] + [(s, status[s]) for s in stages if s in status]:
+    if not isinstance(record, dict) or record.get("errors") or record.get("error"):
+        sys.exit(f"Cloud-init reports a provisioning error in {name}")
+    errors = record.get("recoverable_errors", {})
+    if not isinstance(errors, dict):
+        sys.exit(f"Invalid cloud-init recoverable error data in {name}")
+    for level, messages in errors.items():
+        if not isinstance(messages, list) or not all(isinstance(m, str) for m in messages):
+            sys.exit(f"Invalid cloud-init diagnostic in {name}")
+        # Do not log raw messages: cloud-config contains a disposable SSH host key.
+        print(f"cloud-init {name}: {level} count={len(messages)}")
+        if messages and level not in {"WARNING", "DEPRECATED"}:
+            sys.exit(f"Cloud-init reports a non-warning error in {name}")
+        if name == "aggregate":
+            counts[level] = len(messages)
+if not any(counts.values()):
+    sys.exit("Cloud-init exit 2 had no classified warning")
+print("Cloud-init completed with warnings only; validating provisioning")
+PY
+    # Validate submitted config without printing it or private key material.
+    sudo -n cloud-init schema --system >/dev/null 2>&1 || {
+      echo "Cloud-init configuration schema validation failed" >&2
+      exit 1
+    }
+    ;;
+  *) echo "Cloud-init failed or timed out (exit $rc)" >&2; exit "$rc" ;;
+esac
+test -f /run/dc24h-cloud-init-complete
+test "$(id -un)" = ci
+test "$(id -u)" != 0
+sudo -n true
+test "$(ps -p 1 -o comm=)" = systemd
+sudo -n /usr/sbin/sshd -T | grep -Fx 'passwordauthentication no'
+echo "Cloud-init provisioning checks passed"
+CLOUD_WAIT
 
 # Bundle only committed source/history; no credentials or local worktree files.
 git bundle create "$dir/source.bundle" HEAD
