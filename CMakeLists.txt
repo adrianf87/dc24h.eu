@@ -57,7 +57,14 @@ target_include_directories(dc24h-service PRIVATE include)
 target_compile_options(dc24h-service PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 target_link_libraries(dc24h-service PRIVATE dc24h_service_supervisor CURL::libcurl nlohmann_json::nlohmann_json)
 set_target_properties(dc24h-service PROPERTIES CXX_EXTENSIONS OFF)
-add_library(dc24h_upgrade_support STATIC src/upgrade/upgrade.cpp)
+add_library(dc24h_upgrade_support STATIC
+    src/upgrade/upgrade.cpp
+    src/upgrade/upgrade/inventory.cpp
+    src/upgrade/upgrade/journal.cpp
+    src/upgrade/upgrade/paths.cpp
+    src/upgrade/upgrade/rebuild.cpp
+    src/upgrade/upgrade/schema.cpp
+)
 target_include_directories(dc24h_upgrade_support PUBLIC src/upgrade PRIVATE include)
 target_compile_features(dc24h_upgrade_support PUBLIC cxx_std_20)
 target_compile_options(dc24h_upgrade_support PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
@@ -69,7 +76,10 @@ target_compile_options(dc24h-upgrade-core PRIVATE -Wall -Wextra -Wpedantic -Wcon
 target_link_libraries(dc24h-upgrade-core PRIVATE dc24h_upgrade_support)
 set_target_properties(dc24h-upgrade-core PROPERTIES CXX_EXTENSIONS OFF)
 
-add_library(dc24h_stage2_preflight STATIC src/operations/public_stage2_preflight.cpp)
+add_library(dc24h_stage2_preflight STATIC
+    src/operations/public_stage2_preflight.cpp
+    src/operations/public_stage2_preflight/host_inventory.cpp
+)
 target_link_libraries(dc24h_stage2_preflight PUBLIC nlohmann_json::nlohmann_json)
 add_executable(dc24h-public-stage2-preflight src/operations/public_stage2_main.cpp)
 target_link_libraries(dc24h-public-stage2-preflight PRIVATE dc24h_stage2_preflight)
@@ -283,7 +293,16 @@ option(DC24H_ENABLE_DATABASE "Build native MariaDB support" ON)
 include(cmake/Migrations.cmake)
 dc24h_generate_migrations("${CMAKE_CURRENT_SOURCE_DIR}/database/migrations"
     "${CMAKE_CURRENT_BINARY_DIR}/generated/dc24h/database/migrations.hpp")
-add_library(dc24h_database src/database/database.cpp src/database/migrations.cpp src/database/backup.cpp)
+add_library(dc24h_database
+    src/database/database.cpp
+    src/database/migrations.cpp
+    src/database/backup.cpp
+    src/database/backup/decode.cpp
+    src/database/backup/encode.cpp
+    src/database/backup/file.cpp
+    src/database/backup/restore.cpp
+    src/database/backup/tables.cpp
+)
 target_compile_features(dc24h_database PUBLIC cxx_std_20)
 set_target_properties(dc24h_database PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_database PUBLIC include PRIVATE src/database "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -353,7 +372,10 @@ target_include_directories(dc24h_account_authentication PUBLIC include PRIVATE s
 target_link_libraries(dc24h_account_authentication PUBLIC dc24h_identity_mapping dc24h_password_security PRIVATE OpenSSL::Crypto dc24h_security)
 target_compile_options(dc24h_account_authentication PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 
-add_library(dc24h_account_management src/accounts/management.cpp)
+add_library(dc24h_account_management
+    src/accounts/management.cpp
+    src/accounts/management/ownership.cpp
+)
 target_compile_features(dc24h_account_management PUBLIC cxx_std_20)
 set_target_properties(dc24h_account_management PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_account_management PUBLIC include PRIVATE src/accounts)
@@ -486,6 +508,9 @@ add_library(dc24h_account_api
     src/api/accounts/stage4_account.cpp
     src/api/accounts/stage4_admin.cpp
     src/api/webadmin.cpp
+    src/api/webadmin/host.cpp
+    src/api/webadmin/hublist.cpp
+    src/api/webadmin/settings.cpp
 )
 target_compile_features(dc24h_account_api PUBLIC cxx_std_20)
 target_include_directories(dc24h_account_api PUBLIC include)
