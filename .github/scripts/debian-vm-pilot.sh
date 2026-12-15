@@ -4,6 +4,8 @@ set -Eeuo pipefail
 umask 077
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 trap 'rc=$?; printf "Pilot failed at line %s (exit %s)\n" "$LINENO" "$rc" >&2' ERR
+mode=${DEBIAN_TEST_MODE:-pilot}
+case "$mode" in pilot|release|address|undefined|thread|fuzz) ;; *) fail "Invalid test mode" ;; esac
 case "$DEBIAN_VERSION:$DEBIAN_SUITE" in
   12:bookworm|13:trixie) ;;
   *) echo "Unsupported guest" >&2; exit 2 ;;
@@ -58,7 +60,8 @@ curl "${curl_opts[@]}" "$base/$image" -o "$dir/$image"
   cd "$dir"
   awk -v name="$image" '$2 == name || $2 == "*"name {print; n++} END {if(n!=1) exit 1}' SHA512SUMS > image.sha512
   sha512sum --check --strict image.sha512
-  sha512sum "$image"
+  sha512sum "$image" > "$dir/image.digest"
+  cat "$dir/image.digest"
 )
 qemu-img resize -f qcow2 "$dir/$image" 24G
 qemu-system-x86_64 --version
@@ -188,11 +191,19 @@ CLOUD_WAIT
 # Bundle only committed source/history; no credentials or local worktree files.
 git bundle create "$dir/source.bundle" HEAD
 scp "${ssh_opts[@]}" -P 2222 "$dir/source.bundle" "$guest:source.bundle"
-ssh "${ssh_opts[@]}" -p 2222 "$guest" bash -s -- "$SOURCE_SHA" "$DEBIAN_VERSION" "$vcpus" <<'GUEST'
+if [[ "$mode" == release ]]; then
+  node_home=$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")
+  case "$node_home" in "$RUNNER_TOOL_CACHE"/node/*/x64) ;; *) fail "Unexpected Node toolcache location" ;; esac
+  test "$(node -p 'process.versions.node.split(".")[0]')" = 24
+  tar -czf "$dir/node24.tar.gz" -C "$node_home" .
+  scp "${ssh_opts[@]}" -P 2222 "$dir/node24.tar.gz" "$guest:node24.tar.gz"
+fi
+ssh "${ssh_opts[@]}" -p 2222 "$guest" bash -s -- "$SOURCE_SHA" "$DEBIAN_VERSION" "$vcpus" "$mode" <<'GUEST'
 set -Eeuo pipefail
 expected_sha=$1
 expected_version=$2
 expected_vcpus=$3
+mode=$4
 trap 'rc=$?; printf "Guest failed at line %s (exit %s)\n" "$LINENO" "$rc" >&2' ERR
 . /etc/os-release
 test "$ID" = debian && test "$VERSION_ID" = "$expected_version"
@@ -218,6 +229,9 @@ cd source
 git fetch "$HOME/source.bundle" HEAD
 git checkout --detach FETCH_HEAD
 test "$(git rev-parse HEAD)" = "$expected_sha"
+if [[ "$mode" != pilot ]]; then
+  exec bash .github/scripts/debian-vm-stage2.sh "$mode" "$expected_sha" "$expected_version" "$expected_vcpus"
+fi
 bash .github/scripts/install-ci-deps.sh \
   build-essential cmake python3 libutf8proc-dev libgcrypt20-dev libssl-dev \
   libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev nlohmann-json3-dev \
@@ -230,3 +244,26 @@ cmake --build "$HOME/dc24h-build" --parallel "$(nproc)" --target dc24h
 test -x "$HOME/dc24h-build/dc24h"
 echo "Pilot native build succeeded for Debian $expected_version at $expected_sha"
 GUEST
+
+if [[ "$mode" != pilot ]]; then
+  mkdir -p "$RUNNER_TEMP/debian-stage2-evidence"
+  scp "${ssh_opts[@]}" -P 2222 "$guest:stage2-summary.json" "$dir/summary.json"
+  python3 - "$dir" "$RUNNER_TEMP/debian-stage2-evidence" "$SOURCE_SHA" "$DEBIAN_VERSION" "$mode" "$vcpus" <<'PY'
+import json
+import os
+import pathlib
+import sys
+
+directory, output, sha, version, mode, vcpus = sys.argv[1:]
+directory = pathlib.Path(directory)
+summary = json.loads((directory / "summary.json").read_text())
+expected = {"source_sha": sha, "guest_os": "debian", "guest_version": version,
+            "mode": mode, "guest_vcpus": int(vcpus), "virtualization": "kvm"}
+if any(summary.get(k) != v for k, v in expected.items()):
+    sys.exit("Guest summary identity mismatch")
+summary.update({"host_os": "ubuntu-24.04", "host_runner": "github-hosted",
+                "run_id": os.environ["GITHUB_RUN_ID"], "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+                "cloud_image_sha512": (directory / "image.digest").read_text().split()[0]})
+(pathlib.Path(output) / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+PY
+fi
