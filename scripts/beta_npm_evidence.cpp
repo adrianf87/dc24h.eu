@@ -96,8 +96,12 @@ Json supply_inventory(const fs::path& root, std::string_view sha, std::string_vi
         components.push_back({{"package", name.substr(modules.size())}, {"version", entry.at("version")},
                               {"integrity_sha256", sha256(digest.get_ref<const std::string&>())}});
     }
-    static const std::regex uses(R"(^\s*-?\s*uses:\s*(\S+))");
-    std::set<std::string> actions;
+    // A job-level local reusable workflow is resolved by GitHub at the
+    // caller's own commit, not at a mutable tag. It must remain in this
+    // workflow directory and all its external actions are audited below.
+    static const std::regex uses(R"(^\s*(-?)\s*uses:\s*(\S+))");
+    static const std::regex local_workflow(R"(\./\.github/workflows/[A-Za-z0-9][A-Za-z0-9_.-]*\.ya?ml)");
+    std::set<std::string> actions, same_head_workflows;
     for (const auto& workflow : fs::directory_iterator(root / ".github/workflows")) {
         const auto extension = workflow.path().extension();
         if (extension != ".yml" && extension != ".yaml") {
@@ -107,8 +111,16 @@ Json supply_inventory(const fs::path& root, std::string_view sha, std::string_vi
         for (std::string line; std::getline(input, line);) {
             std::smatch match;
             if (std::regex_search(line, match, uses)) {
-                require(action_pin(match[1].str()), "Unpinned GitHub Action");
-                actions.insert(match[1].str());
+                const auto reference = match[2].str();
+                if (match[1].str().empty() && std::regex_match(reference, local_workflow)) {
+                    const auto target = root / reference;
+                    require(fs::is_regular_file(target) && !fs::is_symlink(target),
+                            "Missing or non-regular same-head reusable workflow");
+                    same_head_workflows.insert(reference);
+                } else {
+                    require(action_pin(reference), "Unpinned GitHub Action");
+                    actions.insert(reference);
+                }
             }
         }
     }
@@ -117,7 +129,8 @@ Json supply_inventory(const fs::path& root, std::string_view sha, std::string_vi
             {"npm_direct_dependencies", direct}, {"npm_transitive_locked_packages", components.size()},
             {"npm_registry_integrity_entries", components.size()},
             {"sbom_format", "npm-lockfile-v3-public-package-inventory-v1"},
-            {"sbom_components", components}, {"pinned_actions", actions}, {"npm_advisories_checked_separately", true},
+            {"sbom_components", components}, {"pinned_actions", actions},
+            {"same_head_workflows", same_head_workflows}, {"npm_advisories_checked_separately", true},
             {"codeql_checked_separately", true}, {"production_release_approved", false}};
 }
 

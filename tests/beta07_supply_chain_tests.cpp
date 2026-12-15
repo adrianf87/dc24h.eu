@@ -42,6 +42,38 @@ int main(int argc, char** argv) {
         rejects([&] { (void)gate("ubuntu-22.04"); }, "Unpinned");
         fs::remove(workflows / "unpinned.yml");
         write_private_file(workflows / "pinned.yml", "steps:\n  - uses: actions/checkout@" + fixture_sha + "\n");
+        // A local reusable workflow shares the exact caller commit.
+        // Keep external actions pinned and inspect the callee's own actions.
+        const auto caller = workflows / "caller.yml";
+        const auto callee = workflows / "callee.yaml";
+        const std::string reference = "./.github/workflows/callee.yaml";
+        const auto call = [&](const std::string& ref) {
+            write_private_file(caller, "jobs:\n  qualify:\n    uses: " + ref + "\n");
+        };
+        write_private_file(callee, "on: workflow_call\njobs:\n  audit:\n    steps:\n      - uses: actions/checkout@" +
+                                  fixture_sha + "\n");
+        call(reference);
+        const auto reusable = gate();
+        require(reusable.at("same_head_workflows") == Json::array({reference}) &&
+                reusable.at("pinned_actions") == Json::array({"actions/checkout@" + fixture_sha}),
+                "Local workflow must be distinguished from external pinned actions");
+        call("./.github/workflows/missing.yml");
+        rejects([&] { (void)gate(); }, "Missing or non-regular");
+        call(reference + "@main");
+        rejects([&] { (void)gate(); }, "Unpinned");
+        call("./.github/workflows/../callee.yaml");
+        rejects([&] { (void)gate(); }, "Unpinned");
+        write_private_file(caller, "steps:\n  - uses: " + reference + "\n");
+        rejects([&] { (void)gate(); }, "Unpinned");
+        call(reference);
+        fs::remove(callee);
+        fs::create_symlink(workflows / "pinned.yml", callee);
+        rejects([&] { (void)gate(); }, "Missing or non-regular");
+        fs::remove(callee);
+        write_private_file(callee, "on: workflow_call\njobs:\n  audit:\n    steps:\n      - uses: actions/cache@v4\n");
+        rejects([&] { (void)gate(); }, "Unpinned");
+        fs::remove(callee);
+        fs::remove(caller);
         auto lock = Json::parse(original);
         auto& packages = lock.at("packages");
         for (auto& [name, entry] : packages.items()) {

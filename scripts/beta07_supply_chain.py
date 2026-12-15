@@ -16,6 +16,7 @@ import subprocess
 
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 PIN = re.compile(r"([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+){1,2})@([0-9a-f]{40})\Z")
+LOCAL_WORKFLOW = re.compile(r"\./\.github/workflows/[A-Za-z0-9][A-Za-z0-9_.-]*\.ya?ml\Z")
 SEMVER = re.compile(r"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?\Z")
 IMAGES = {"ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04"}
 
@@ -65,6 +66,7 @@ def inventory(root: Path, source_sha: str, os_image: str, checked_out_sha: str):
                            "version": entry["version"],
                            "integrity_sha256": hashlib.sha256(entry["integrity"].encode("ascii")).hexdigest()})
     actions = set()
+    same_head_workflows = set()
     # Both GitHub-supported workflow extensions must be scanned. Otherwise an
     # unpinned action in a newly added .yaml workflow would evade the gate.
     workflow_dir = root / ".github/workflows"
@@ -73,12 +75,21 @@ def inventory(root: Path, source_sha: str, os_image: str, checked_out_sha: str):
         raise ValueError("No reviewable workflows")
     for workflow in workflows:
         for line in workflow.read_text(encoding="utf8").splitlines():
-            m = re.match(r"^\s*-?\s*uses:\s*(\S+)", line)
+            m = re.match(r"^\s*(-?)\s*uses:\s*(\S+)", line)
             if not m:
                 continue
-            if not PIN.fullmatch(m.group(1)):
+            reference = m.group(2)
+            # Job-level local calls are resolved at the caller's commit;
+            # the target workflow is audited by this same directory scan.
+            if not m.group(1) and LOCAL_WORKFLOW.fullmatch(reference):
+                target = root / reference
+                if not target.is_file() or target.is_symlink():
+                    raise ValueError("Missing or non-regular same-head reusable workflow")
+                same_head_workflows.add(reference)
+            elif PIN.fullmatch(reference):
+                actions.add(reference)
+            else:
                 raise ValueError("Unpinned GitHub Action")
-            actions.add(m.group(1))
     if not actions or not resolved:
         raise ValueError("Missing verifiable dependency inventory")
     return {"schema": 1, "source_sha": source_sha, "os_image": os_image,
@@ -89,6 +100,7 @@ def inventory(root: Path, source_sha: str, os_image: str, checked_out_sha: str):
             "sbom_format": "npm-lockfile-v3-public-package-inventory-v1",
             "sbom_components": sorted(components, key=lambda item: item["package"]),
             "pinned_actions": sorted(actions),
+            "same_head_workflows": sorted(same_head_workflows),
             "npm_advisories_checked_separately": True,
             "codeql_checked_separately": True, "production_release_approved": False}
 
