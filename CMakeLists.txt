@@ -283,7 +283,16 @@ option(DC24H_ENABLE_DATABASE "Build native MariaDB support" ON)
 include(cmake/Migrations.cmake)
 dc24h_generate_migrations("${CMAKE_CURRENT_SOURCE_DIR}/database/migrations"
     "${CMAKE_CURRENT_BINARY_DIR}/generated/dc24h/database/migrations.hpp")
-add_library(dc24h_database src/database/database.cpp src/database/migrations.cpp src/database/backup.cpp)
+add_library(dc24h_database
+    src/database/database.cpp
+    src/database/migrations.cpp
+    src/database/backup.cpp
+    src/database/backup/decode.cpp
+    src/database/backup/encode.cpp
+    src/database/backup/file.cpp
+    src/database/backup/restore.cpp
+    src/database/backup/tables.cpp
+)
 target_compile_features(dc24h_database PUBLIC cxx_std_20)
 set_target_properties(dc24h_database PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_database PUBLIC include PRIVATE src/database "${CMAKE_CURRENT_BINARY_DIR}/generated")
