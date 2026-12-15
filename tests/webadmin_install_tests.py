@@ -61,6 +61,20 @@ class PublicationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not match the files"):
             installer.verify_tree(self.destination)
 
+    def test_retention_ignores_equal_directory_timestamps_and_clock_reversal(self):
+        # A guest filesystem can return identical mtimes for rapid
+        # publications. Force ties and a backwards wall clock deliberately.
+        timestamp = 1_700_000_000_000_000_000
+        for number in range(1, 6):
+            with patch.object(installer.time, "time_ns", return_value=timestamp - number):
+                self.publish(self.build(number))
+            for work, _ in self.backups():
+                os.utime(work, ns=(timestamp, timestamp))
+        self.assert_active(5, (3, 4))
+        self.assertEqual([release["version"] for _, release in self.backups()], ["4", "3"])
+        orders = [installer.backup_order(work, work.lstat()) for work, _ in self.backups()]
+        self.assertGreater(orders[0], orders[1])
+
     def test_reused_asset_name_aborts_before_swap(self):
         self.publish(self.build(1, "shared"))
         with self.assertRaisesRegex(ValueError, "reused for different content"):

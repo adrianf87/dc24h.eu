@@ -8,7 +8,8 @@
 using namespace beta_test;
 
 int main(int argc, char** argv) {
-    const bool hosted = environment("GITHUB_ACTIONS") == "true";
+    const bool guest = environment("DC24H_DEBIAN_STAGE4") == "1";
+    const bool hosted = environment("GITHUB_ACTIONS") == "true" || guest;
     const bool local = argc == 4 && std::string_view(argv[3]) == "--local-rehearsal";
     if (!hosted && !local && argc == 3) {
         std::cout << "Stage IV recovery measurements run only on hosted Ubuntu CI\n";
@@ -21,7 +22,7 @@ int main(int argc, char** argv) {
         const auto migrations = fs::canonical(argv[2]);
         std::string sha(40, '0');
         if (hosted) {
-            (void)hosted_image();
+            (void)disposable_fixture_image();
             sha = required_source_sha(environment("SOURCE_SHA"));
         }
 
@@ -100,7 +101,7 @@ int main(int argc, char** argv) {
 
         if (hosted) {
             report_if_requested("stage4-failure-rollback.json", {{"schema", 1},
-                {"evidence", "disposable-hosted-ubuntu-package-config-db-state"}, {"source_sha", sha},
+                {"evidence", guest ? "disposable-debian-kvm-package-config-db-state" : "disposable-hosted-ubuntu-package-config-db-state"}, {"source_sha", sha},
                 {"os", os_release_value("PRETTY_NAME")}, {"service_socket_outage_observed", true},
                 {"corrupted_package_and_config_rejected", true}, {"package_and_config_restored_byte_exact", true},
                 {"mariadb_schema", recovery_schema},

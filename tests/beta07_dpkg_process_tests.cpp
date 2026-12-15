@@ -47,7 +47,7 @@ private:
 
 void run_dpkg(const fs::path& root, const fs::path& current, const fs::path& historical, const fs::path& checkout,
               const fs::path& current_admin, const fs::path& previous_admin, const fs::path& seeder) {
-    const auto image = hosted_image(true);
+    const auto image = disposable_fixture_image(true);
     require(!tool("sudo").empty(), "Hosted package fixture requires sudo");
     const auto sha = environment("SOURCE_SHA");
     require(hex_string(sha, 40), "Exact source SHA required");

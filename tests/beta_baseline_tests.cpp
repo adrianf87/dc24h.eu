@@ -96,7 +96,9 @@ void check_build(SourceChecks& sources) {
         {"GITHUB_ACTIONS:-", "RUNNER_ENVIRONMENT:-", "/etc/apt/sources.list.d/ubuntu.sources", "/etc/apt/sources.list",
          "Dir::Etc::sourcelist=", "Dir::Etc::sourceparts=-",
          R"(apt-get "${apt_network_options[@]}" -o APT::Update::Error-Mode=any update)", "for attempt in 1 2; do",
-         R"(exit "$update_status")", R"(apt-get "${apt_network_options[@]}" install -y --no-install-recommends)"},
+         R"(exit "$update_status")", R"(apt-get "${apt_network_options[@]}" install -y --no-install-recommends)",
+         "for attempt in 1 2 3; do", R"(apt-get "${apt_network_options[@]}" --download-only install -y --no-install-recommends)",
+         R"(exit "$download_status")", "apt_network_options+=(--no-download)"},
         {"--allow-unauthenticated", "Acquire::AllowInsecureRepositories", "APT::Get::AllowUnauthenticated", "|| true"});
     check_repository_guards(sources);
     check_runner_policy(sources);

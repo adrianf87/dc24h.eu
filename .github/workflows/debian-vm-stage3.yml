@@ -1,0 +1,75 @@
+name: Debian Stage III integration
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: debian-stage3-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  integration:
+    name: Debian ${{ matrix.version }} QEMU/KVM - Stage III Integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '12'
+            suite: bookworm
+          - version: '13'
+            suite: trixie
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Validate host and install virtualization tools
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          . /etc/os-release
+          test "$ID" = ubuntu && test "$VERSION_ID" = 24.04
+          test "$(uname -m)" = x86_64
+          test -c /dev/kvm
+          bash -n .github/scripts/debian-vm-pilot.sh
+          bash -n .github/scripts/debian-vm-stage2.sh
+          bash -n .github/scripts/debian-vm-stage3.sh
+          bash .github/scripts/install-ci-deps.sh qemu-system-x86 qemu-utils cloud-image-utils acl
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Execute isolated guest integration suite
+        env:
+          DEBIAN_VERSION: ${{ matrix.version }}
+          DEBIAN_SUITE: ${{ matrix.suite }}
+          DEBIAN_TEST_MODE: integration
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: bash .github/scripts/debian-vm-pilot.sh
+      - name: Upload sanitized exact-head integration report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: debian-stage3-${{ matrix.version }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/debian-stage3-evidence/summary.json
+          if-no-files-found: error
+          retention-days: 7
+
+  stage3:
+    name: Debian 12 and 13 QEMU/KVM - Stage III Integration
+    needs: integration
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require both guest integration jobs to succeed
+        env:
+          MATRIX_RESULT: ${{ needs.integration.result }}
+        run: test "$MATRIX_RESULT" = success

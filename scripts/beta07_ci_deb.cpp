@@ -75,6 +75,14 @@ fs::path build(const fs::path& binary, const fs::path& stage, std::string_view v
     write(stage / files.provenance, "synthetic-test-only\nsource-sha=" + std::string(sha) +
           "\nbinary-sha256=" + file_sha256(binary) + "\n" +
           (admin.empty() ? "" : "account-admin-sha256=" + file_sha256(admin) + "\n"), public_file);
+    // Package payload directories (including DEBIAN) must be 0755 regardless
+    // of the invoking process's umask. The fixture's enclosing directory
+    // remains private; only the explicitly synthetic package tree is affected.
+    for (const auto& entry : fs::recursive_directory_iterator(stage)) {
+        if (fs::is_directory(entry.symlink_status())) {
+            fs::permissions(entry.path(), executable);
+        }
+    }
     // dpkg-deb may replace its output. Build inside the private stage, then
     // publish with a no-replace hard link on the same filesystem.
     const auto staging_archive = stage.parent_path() / (stage.filename().string() + ".archive");
@@ -82,10 +90,16 @@ fs::path build(const fs::path& binary, const fs::path& stage, std::string_view v
     fs::permissions(staging_archive, fs::perms::owner_all);
     try {
         const auto temporary = staging_archive / "fixture.deb";
+        // The archive records the staging root as "./". Do not ship mode
+        // 0700 for the package root. Restore private staging after building.
+        fs::permissions(stage, executable);
         checked({"dpkg-deb", "--build", "--root-owner-group", stage.string(), temporary.string()}, 30s);
+        fs::permissions(stage, fs::perms::owner_all);
         fs::create_hard_link(temporary, archive);
         fs::remove_all(staging_archive);
     } catch (...) {
+        std::error_code permissions_error;
+        fs::permissions(stage, fs::perms::owner_all, permissions_error);
         fs::remove_all(staging_archive);
         throw;
     }

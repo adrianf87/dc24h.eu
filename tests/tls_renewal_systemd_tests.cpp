@@ -1,4 +1,5 @@
 #include "script_test_support.hpp"
+#include "debian_guest_fixture.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -133,7 +134,8 @@ void exercise(const fs::path& source, const char*) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (::geteuid() != 0 || !env_is("GITHUB_ACTIONS", "true") || !env_is("RUNNER_ENVIRONMENT", "github-hosted")) {
+    const bool native = env_is("GITHUB_ACTIONS", "true") && env_is("RUNNER_ENVIRONMENT", "github-hosted");
+    if (::geteuid() != 0 || (!native && !debian_guest_fixture::authorized())) {
         std::cerr << "Run the persistent timer fixture on a disposable GitHub-hosted VM\n";
         return 1;
     }

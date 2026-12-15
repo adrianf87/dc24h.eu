@@ -14,8 +14,8 @@ inline bool valid_source_sha(std::string_view sha) {
            sha.find_first_not_of('0') != sha.npos;
 }
 
-inline nlohmann::json validate_auth_report(const nlohmann::json& report, std::string_view sha,
-                                           std::string_view image) {
+inline nlohmann::json validate_auth_report_impl(const nlohmann::json& report, std::string_view sha,
+                                           std::string_view image, bool debian_guest) {
     using Json = nlohmann::json;
     const auto member = [](const Json& object, std::string_view name) -> const Json& {
         static const Json missing;
@@ -30,7 +30,8 @@ inline nlohmann::json validate_auth_report(const nlohmann::json& report, std::st
     const Json workload = {{"requests", 24}, {"concurrency", 2}, {"max_ci_p99_ms", 2000},
                            {"request_spacing_ms", 1100}, {"batch_spacing_ms", 2200}};
     check(valid_source_sha(sha), "Invalid source SHA");
-    check((image == "ubuntu-22.04" || image == "ubuntu-24.04" || image == "ubuntu-26.04") &&
+    check((debian_guest ? (image == "debian-12" || image == "debian-13") :
+          (image == "ubuntu-22.04" || image == "ubuntu-24.04" || image == "ubuntu-26.04")) &&
           member(report, "schema") == 1 && member(report, "source_sha") == sha &&
           member(report, "os_image") == image &&
           member(report, "evidence") == "real-account-admin-node-apache-authenticated-totp" &&
@@ -71,6 +72,16 @@ inline nlohmann::json validate_auth_report(const nlohmann::json& report, std::st
     return {{"schema", 1}, {"os_image", image}, {"source_sha", sha}, {"workload", workload},
             {"ci_regression_gate_passed", true}, {"baseline_kind", "beta06-equivalent-real-auth-workload"},
             {"production_capacity_claim", false}};
+}
+
+inline nlohmann::json validate_auth_report(const nlohmann::json& report, std::string_view sha,
+                                         std::string_view image) {
+    return validate_auth_report_impl(report, sha, image, false);
+}
+
+inline nlohmann::json validate_debian_auth_report(const nlohmann::json& report, std::string_view sha,
+                                                std::string_view image) {
+    return validate_auth_report_impl(report, sha, image, true);
 }
 
 } // namespace beta06

@@ -25,6 +25,18 @@ int main() {
         if (result.at("ci_regression_gate_passed") != true || result.at("production_capacity_claim") != false) {
             throw std::runtime_error("Valid observations did not produce the expected gate result");
         }
+        auto guest = report;
+        guest["os_image"] = "debian-13";
+        if (beta06::validate_debian_auth_report(guest, sha, "debian-13").at("ci_regression_gate_passed") != true) {
+            throw std::runtime_error("Valid Debian guest evidence refused");
+        }
+        bool refused = false;
+        try {
+            (void)beta06::validate_auth_report(guest, sha, "debian-13");
+        } catch (const std::invalid_argument&) {
+            refused = true;
+        }
+        if (!refused) throw std::runtime_error("Debian evidence accepted as native Ubuntu");
         const std::pair<const char*, Json> invalid[] = {
             {"source_sha", std::string(40, 'c')}, {"os_image", "ubuntu-24.04"},
             {"evidence", "synthetic-upstream-only"}, {"capacity_claim", true},
