@@ -21,7 +21,10 @@ void require_sandbox_properties(std::string_view unit, std::string_view runner,
     }
 }
 void rehearse_systemd(const fs::path& installed, const fs::path& config, const fs::path& directory) {
-    (void)hosted_image(true);
+    // This historical maintenance fixture is also executed inside the
+    // separately authorized disposable Debian KVM Stage IV guest.
+    // Native Ubuntu evidence gates continue to use hosted_image().
+    (void)disposable_fixture_image(true);
     require(!tool("sudo").empty() && !tool("systemd-run").empty(), "Hosted systemd fixture tools required");
     const auto binary = fs::canonical(installed);
     const auto ini = fs::canonical(config);

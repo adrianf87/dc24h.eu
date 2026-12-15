@@ -96,15 +96,23 @@ JS
 # Use the separate Debian authorization; do not set hosted Ubuntu variables.
 (
   umask 022
+  echo "Stage IV: current authenticated HTTPS and WebAuthn recovery"
   "$build/beta06_authenticated_api_process_tests" "$PWD" "$build/dc24h" \
     "$build/account_webadmin_tests" "$build/dc24h-account-admin"
+  echo "PASS Stage IV current authenticated HTTPS and WebAuthn recovery"
+  echo "Stage IV: pinned historical executable rollback"
   "$build/beta06_previous_version_rollback" "$PWD" "$build/dc24h" \
     "$previous/dc24h" "$historical"
+  echo "PASS Stage IV pinned historical executable rollback"
+  echo "Stage IV: dpkg upgrade/downgrade and historical systemd maintenance"
   "$build/beta07_dpkg_process_tests" "$PWD" "$build/dc24h" \
     "$previous/dc24h" "$historical" "$build/dc24h-account-admin" \
     "$previous/dc24h-account-admin" "$build/account_webadmin_tests"
+  echo "PASS Stage IV dpkg upgrade/downgrade and historical systemd maintenance"
+  echo "Stage IV: two-package migration and systemd rollback"
   "$build/dc24h_stage4_migration_process_tests" "$PWD" "$build/dc24h" \
     "$previous/dc24h" "$historical" "$build/dc24h-account-admin" "$previous/dc24h-account-admin"
+  echo "PASS Stage IV two-package migration and systemd rollback"
 )
 
 (
