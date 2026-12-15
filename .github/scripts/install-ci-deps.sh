@@ -115,6 +115,34 @@ if (( update_status != 0 )); then
   exit "$update_status"
 fi
 
+# In Debian, separate network acquisition from the dpkg transaction.
+# A connection reset must not cause a retry of partially executed maintainer
+# scripts. Use the same signed indexes and package request on every attempt.
+install_options=()
+if (
+  . /etc/os-release
+  [[ "$ID" == debian && ( "$VERSION_ID" == 12 || "$VERSION_ID" == 13 ) ]]
+); then
+  download_status=0
+  for attempt in 1 2 3; do
+    echo "Debian APT archive download: attempt $attempt/3 (600s deadline)" >&2
+    if "${as_root[@]}" env DEBIAN_FRONTEND=noninteractive \
+        timeout --signal=TERM --kill-after=10s 600s \
+        apt-get "${apt_network_options[@]}" --download-only install -y --no-install-recommends "$@"; then
+      download_status=0
+      break
+    else
+      download_status=$?
+    fi
+    echo "APT archive acquisition failed (exit $download_status)" >&2
+    if (( attempt < 3 )); then sleep "$((attempt * 5))"; fi
+  done
+  if (( download_status != 0 )); then
+    echo "APT archive download attempts exhausted; refusing installation" >&2
+    exit "$download_status"
+  fi
+  install_options+=(--no-download)
+fi
 "${as_root[@]}" env DEBIAN_FRONTEND=noninteractive \
   timeout --signal=TERM --kill-after=10s 1200s \
-  apt-get "${apt_network_options[@]}" install -y --no-install-recommends "$@"
+  apt-get "${apt_network_options[@]}" "${install_options[@]}" install -y --no-install-recommends "$@"

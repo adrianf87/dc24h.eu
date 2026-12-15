@@ -25,6 +25,15 @@ int main(int argc, char** argv) {
         const TestDirectory temp("beta08-postrollback");
         const auto restored = temp.path / "restored";
         make_gateway_fixture(restored);
+        // Reject unprovisioned guests before consuming any synthetic TOTP.
+        const auto initial_replay = read_file(restored / "replay.jsonl");
+        require(command({"/usr/bin/env", "-u", "GITHUB_ACTIONS", "-u", "RUNNER_ENVIRONMENT",
+                         "-u", "RUNNER_OS", "CI=true", "DC24H_DEBIAN_STAGE4=1",
+                         "SOURCE_SHA=0000000000000000000000000000000000000000", node, "--import", "tsx",
+                         "tests/beta08-postrollback-state.ts", restored.string()}, 15s, webadmin).status != 0,
+                "Unprovisioned Debian guest was accepted");
+        require(read_file(restored / "replay.jsonl") == initial_replay,
+                "Refused guest must not mutate replay state");
         require(execute(restored) == 0, "Restored TOTP, passkey, audit and rate limit state should reopen");
         const auto ledger = restored / "replay.jsonl";
         const auto replay = read_file(ledger);
