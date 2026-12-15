@@ -76,7 +76,10 @@ target_compile_options(dc24h-upgrade-core PRIVATE -Wall -Wextra -Wpedantic -Wcon
 target_link_libraries(dc24h-upgrade-core PRIVATE dc24h_upgrade_support)
 set_target_properties(dc24h-upgrade-core PROPERTIES CXX_EXTENSIONS OFF)
 
-add_library(dc24h_stage2_preflight STATIC src/operations/public_stage2_preflight.cpp)
+add_library(dc24h_stage2_preflight STATIC
+    src/operations/public_stage2_preflight.cpp
+    src/operations/public_stage2_preflight/host_inventory.cpp
+)
 target_link_libraries(dc24h_stage2_preflight PUBLIC nlohmann_json::nlohmann_json)
 add_executable(dc24h-public-stage2-preflight src/operations/public_stage2_main.cpp)
 target_link_libraries(dc24h-public-stage2-preflight PRIVATE dc24h_stage2_preflight)
@@ -369,7 +372,10 @@ target_include_directories(dc24h_account_authentication PUBLIC include PRIVATE s
 target_link_libraries(dc24h_account_authentication PUBLIC dc24h_identity_mapping dc24h_password_security PRIVATE OpenSSL::Crypto dc24h_security)
 target_compile_options(dc24h_account_authentication PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 
-add_library(dc24h_account_management src/accounts/management.cpp)
+add_library(dc24h_account_management
+    src/accounts/management.cpp
+    src/accounts/management/ownership.cpp
+)
 target_compile_features(dc24h_account_management PUBLIC cxx_std_20)
 set_target_properties(dc24h_account_management PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_account_management PUBLIC include PRIVATE src/accounts)
