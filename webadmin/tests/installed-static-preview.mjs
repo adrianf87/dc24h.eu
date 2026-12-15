@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, chmodSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -23,7 +23,7 @@ function install(folder) {
     ...(process.env.APACHE2_MODULE_DIR ? ["-DAPACHE2_MODULE_DIR=" + process.env.APACHE2_MODULE_DIR] : []),
   ];
   run("cmake", ["-S", root, "-B", build, "-DBUILD_TESTING=ON", "-DDC24H_INSTALL_WEBADMIN=ON", ...apacheOptions]);
-  run("cmake", ["--build", build, "--target", "apache_static_preview", "--parallel", "2"]);
+  run("cmake", ["--build", build, "--target", "apache_static_preview", "--parallel", String(availableParallelism())]);
   const assets = join(prefix, "share/dc24h/webadmin");
   mkdirSync(assets, { recursive: true });
   writeFileSync(join(assets, "stale.css"), "old asset");
