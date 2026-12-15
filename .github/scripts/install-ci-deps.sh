@@ -118,7 +118,6 @@ fi
 # In Debian, separate network acquisition from the dpkg transaction.
 # A connection reset must not cause a retry of partially executed maintainer
 # scripts. Use the same signed indexes and package request on every attempt.
-install_options=()
 if (
   . /etc/os-release
   [[ "$ID" == debian && ( "$VERSION_ID" == 12 || "$VERSION_ID" == 13 ) ]]
@@ -141,8 +140,9 @@ if (
     echo "APT archive download attempts exhausted; refusing installation" >&2
     exit "$download_status"
   fi
-  install_options+=(--no-download)
+  # Acquisition is complete; dpkg must run only from the verified cache.
+  apt_network_options+=(--no-download)
 fi
 "${as_root[@]}" env DEBIAN_FRONTEND=noninteractive \
   timeout --signal=TERM --kill-after=10s 1200s \
-  apt-get "${apt_network_options[@]}" "${install_options[@]}" install -y --no-install-recommends "$@"
+  apt-get "${apt_network_options[@]}" install -y --no-install-recommends "$@"
