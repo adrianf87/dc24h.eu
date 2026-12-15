@@ -20,20 +20,29 @@ mkdir -p "$work"
 # Reuse the qualified Release suite for mandatory MariaDB, Apache,
 # ADC/ADCS, IPv4/IPv6, ncdc and TLS process fixtures on this exact guest.
 bash .github/scripts/debian-vm-stage2.sh release "$SOURCE_SHA" "$expected_version" "$expected_vcpus"
-export PATH="$HOME/node24/bin:$PATH"
+# Debian non-login SSH shells may omit the system administration directories.
+# Use the actual Debian executables; do not modify sudo or system-wide PATH.
+export PATH="$HOME/node24/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 test "$(node -p 'process.versions.node.split(".")[0]')" = 24
 test -x "$build/dc24h"
 test -x "$build/tls_renewal_acme_tests"
 for tool in mariadbd apache2 ncdc msmtp certbot pebble ip; do
-  command -v "$tool" >/dev/null || { echo "Missing native integration tool: $tool" >&2; exit 1; }
+  resolved=$(command -v "$tool") || { echo "Missing native integration tool: $tool (PATH=$PATH)" >&2; exit 1; }
+  test -x "$resolved"
+  printf 'Native integration tool: %s -> %s\n' "$tool" "$resolved"
 done
 dpkg-query -W mariadb-server apache2 ncdc msmtp certbot pebble
 # The ACME fixture itself requires root and fresh private mount/network
 # namespaces. It verifies loopback-only networking, not a public CA.
 # The separate hosted-Ubuntu-only persistent systemd timer test is Stage IV.
 sudo -n systemctl disable --now certbot.timer
-sudo -n unshare --mount --net --propagation private -- \
-  "$build/tls_renewal_acme_tests" "$PWD" "$build/dc24h" "$(command -v pebble)"
+# The disposable Apache document root must be traversable by its worker.
+# Private keys and state are protected explicitly by the ACME fixture.
+(
+  umask 022
+  sudo -n unshare --mount --net --propagation private -- \
+    "$build/tls_renewal_acme_tests" "$PWD" "$build/dc24h" "$(command -v pebble)"
+)
 
 # Use the same WebAdmin build commands and production audit as native CI.
 (
@@ -51,7 +60,9 @@ sudo -n unshare --mount --net --propagation private -- \
   PLAYWRIGHT_JSON_OUTPUT_FILE="$work/playwright.json" \
     npm run test:e2e -- --workers="$jobs" --reporter=list,json
   npm run test:integration -- "$build/dc24h"
-  npm run test:static-preview
+  # The fixture publishes only synthetic static assets to a temporary
+  # Apache document root. Keep the surrounding CI reports private.
+  (umask 022; npm run test:static-preview)
 )
 
 # MariaDB-optional build is also exercised by the existing native Ubuntu CI.
