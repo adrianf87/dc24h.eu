@@ -60,9 +60,10 @@ sudo -n systemctl disable --now certbot.timer
   PLAYWRIGHT_JSON_OUTPUT_FILE="$work/playwright.json" \
     npm run test:e2e -- --workers="$jobs" --reporter=list,json
   npm run test:integration -- "$build/dc24h"
-  # The fixture publishes only synthetic static assets to a temporary
-  # Apache document root. Keep the surrounding CI reports private.
-  (umask 022; npm run test:static-preview)
+  # Server build variants append .mjs files to dist after the static
+  # release manifest was generated. Rebuild the static-only Vite output
+  # from this exact checkout before the strict installation test.
+  (umask 022; npm run build; npm run test:static-preview)
 )
 
 # MariaDB-optional build is also exercised by the existing native Ubuntu CI.

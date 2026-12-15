@@ -12,6 +12,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import time
 
 
 MANIFEST = ".dc24h-build.json"
@@ -20,6 +21,7 @@ ENTRY_FILES = {"index.html", "preview.html", "remote.html", "favicon.svg"}
 ASSET_PATH = re.compile(r"assets/[\w.-]+\.(?:css|js)", re.ASCII)
 WORK_DIRECTORY = re.compile(r"\.webadmin-(publish-)?[a-z0-9_]{8}")
 BACKUP_LIMIT = 2
+PUBLICATION_ORDER = "publication-order"
 
 
 def verify_tree(directory, *, installed=False):
@@ -100,6 +102,21 @@ def installed_release(path):
         return None
 
 
+def backup_order(work, info):
+    # Older snapshots have no sequence marker. Keep compatibility with
+    # their timestamp-based order, but never let directory mtime ties or
+    # subsequent renames reorder newly published snapshots.
+    marker = work / PUBLICATION_ORDER
+    if not os.path.lexists(marker):
+        return info.st_mtime_ns
+    if not stat.S_ISREG(marker.lstat().st_mode):
+        raise ValueError("the WebAdmin publication order must be a regular file")
+    value = marker.read_text(encoding="ascii")
+    if not re.fullmatch(r"[0-9]{1,30}\n", value):
+        raise ValueError("invalid WebAdmin publication order")
+    return int(value)
+
+
 def inspect_backups(parent):
     abandoned, backups = [], []
     for work in parent.iterdir():
@@ -119,7 +136,7 @@ def inspect_backups(parent):
                 continue
         elif not snapshot.is_dir() or snapshot.is_symlink() or set(work.iterdir()) != {snapshot}:
             continue
-        backups.append((info.st_mtime_ns, work, installed_release(snapshot)))
+        backups.append((backup_order(work, info), work, installed_release(snapshot)))
     backups.sort(reverse=True)
     return abandoned, [(work, release) for _, work, release in backups]
 
@@ -182,6 +199,12 @@ def publish_locked(dist, release, destination):
         return
 
     keep = retained_assets(destination, prior, backups, release)
+    # Under the existing parent-directory flock, reserve a monotonic order
+    # before the atomic exchange. It remains valid even after a crash or a
+    # backwards wall-clock adjustment. Legacy backups participate in the
+    # same ordering through their directory timestamps.
+    latest = max((backup_order(work, work.lstat()) for work, _ in backups), default=0)
+    order = max(time.time_ns(), latest + 1)
     work = Path(tempfile.mkdtemp(prefix=".webadmin-publish-", dir=destination.parent))
     staged = work / "webadmin"
     exchanged = False
@@ -205,7 +228,10 @@ def publish_locked(dist, release, destination):
 
         marker = work / "candidate-inode"
         marker.write_text(str(staged.stat().st_ino))
-        files = [marker, *(path for path in staged.iterdir() if path.is_file()), *(staged / "assets").iterdir()]
+        order_marker = work / PUBLICATION_ORDER
+        order_marker.write_text(str(order) + "\n", encoding="ascii")
+        order_marker.chmod(0o600)
+        files = [marker, order_marker, *(path for path in staged.iterdir() if path.is_file()), *(staged / "assets").iterdir()]
         for path in files:
             with path.open("rb") as stream:
                 os.fsync(stream.fileno())
