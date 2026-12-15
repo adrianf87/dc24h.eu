@@ -32,6 +32,7 @@ std::string file_sha256(const fs::path& path);
 std::string hmac_sha256(std::string_view key, std::string_view bytes);
 bool ubuntu_image(std::string_view image);
 std::string hosted_image(bool require_ci = false);
+std::string disposable_fixture_image(bool require_ci = false);
 void write_all(int fd, std::string_view data);
 std::string read_line(int fd, std::chrono::seconds timeout);
 const Json& member(const Json& value, std::string_view name);

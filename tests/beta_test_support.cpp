@@ -1,4 +1,5 @@
 #include "beta_test_support.hpp"
+#include "debian_guest_fixture.hpp"
 
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
@@ -151,6 +152,15 @@ std::string hosted_image(bool require_ci) {
             ubuntu_image(image) && (!require_ci || environment("CI") == "true"),
             "Fixture requires disposable GitHub-hosted Ubuntu");
     return image;
+}
+
+std::string disposable_fixture_image(bool require_ci) {
+    if (environment("DC24H_DEBIAN_STAGE4") == "1") {
+        require(debian_guest_fixture::authorized() && (!require_ci || environment("CI") == "true"),
+                "Invalid disposable Debian KVM fixture identity");
+        return "debian-" + os_release_value("VERSION_ID");
+    }
+    return hosted_image(require_ci);
 }
 
 void write_all(int fd, std::string_view data) {

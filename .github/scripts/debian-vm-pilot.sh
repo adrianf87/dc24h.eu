@@ -5,7 +5,7 @@ umask 077
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 trap 'rc=$?; printf "Pilot failed at line %s (exit %s)\n" "$LINENO" "$rc" >&2' ERR
 mode=${DEBIAN_TEST_MODE:-pilot}
-case "$mode" in pilot|release|address|undefined|thread|fuzz|integration) ;; *) fail "Invalid test mode" ;; esac
+case "$mode" in pilot|release|address|undefined|thread|fuzz|integration|security) ;; *) fail "Invalid test mode" ;; esac
 case "$DEBIAN_VERSION:$DEBIAN_SUITE" in
   12:bookworm|13:trixie) ;;
   *) echo "Unsupported guest" >&2; exit 2 ;;
@@ -92,6 +92,9 @@ CLOUD
   printf 'ssh_keys:\n  ed25519_private: |\n'
   sed 's/^/    /' "$dir/host"
   printf '  ed25519_public: %s\n' "$(cat "$dir/host.pub")"
+  if [[ "$mode" == security ]]; then
+    printf 'write_files:\n  - path: /run/dc24h-debian-stage4\n    owner: root:root\n    permissions: "0444"\n    content: "%s"\n' "$SOURCE_SHA"
+  fi
 } > "$dir/user-data"
 printf 'instance-id: dc24h-%s\nlocal-hostname: dc24h-debian-ci\n' "$GITHUB_RUN_ID" > "$dir/meta-data"
 cloud-localds "$dir/seed.img" "$dir/user-data" "$dir/meta-data"
@@ -191,7 +194,7 @@ CLOUD_WAIT
 # Bundle only committed source/history; no credentials or local worktree files.
 git bundle create "$dir/source.bundle" HEAD
 scp "${ssh_opts[@]}" -P 2222 "$dir/source.bundle" "$guest:source.bundle"
-if [[ "$mode" == release || "$mode" == integration ]]; then
+if [[ "$mode" == release || "$mode" == integration || "$mode" == security ]]; then
   node_home=$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")
   case "$node_home" in "$RUNNER_TOOL_CACHE"/node/*/x64) ;; *) fail "Unexpected Node toolcache location" ;; esac
   test "$(node -p 'process.versions.node.split(".")[0]')" = 24
@@ -229,6 +232,9 @@ cd source
 git fetch "$HOME/source.bundle" HEAD
 git checkout --detach FETCH_HEAD
 test "$(git rev-parse HEAD)" = "$expected_sha"
+if [[ "$mode" == security ]]; then
+  exec bash .github/scripts/debian-vm-stage4.sh "$expected_sha" "$expected_version" "$expected_vcpus"
+fi
 if [[ "$mode" == integration ]]; then
   exec bash .github/scripts/debian-vm-stage3.sh "$expected_sha" "$expected_version" "$expected_vcpus"
 fi
@@ -251,6 +257,7 @@ GUEST
 if [[ "$mode" != pilot ]]; then
   stage=stage2
   if [[ "$mode" == integration ]]; then stage=stage3; fi
+  if [[ "$mode" == security ]]; then stage=stage4; fi
   output="$RUNNER_TEMP/debian-$stage-evidence"
   mkdir -p "$output"
   scp "${ssh_opts[@]}" -P 2222 "$guest:$stage-summary.json" "$dir/summary.json"

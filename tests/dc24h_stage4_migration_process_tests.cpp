@@ -144,7 +144,7 @@ void prove_systemd_conflict(const fs::path& directory) {
 
 void run(const fs::path& root, const fs::path& hub, const fs::path& historical, const fs::path& checkout,
          const fs::path& admin, const fs::path& previous_admin) {
-    const auto image = hosted_image(true);
+    const auto image = disposable_fixture_image(true);
     require(::geteuid() != 0 && fs::is_directory("/run/systemd/system") && !tool("sudo").empty() &&
             !tool("systemctl").empty(), "Migration requires an unprivileged GitHub-hosted systemd runner");
     const auto sha = environment("SOURCE_SHA");
@@ -217,7 +217,7 @@ void run(const fs::path& root, const fs::path& hub, const fs::path& historical, 
     auto gate = provenance;
     gate.update(Json{{"two_distinct_package_names_transition_verified", true},
         {"negative_and_failed_transition_refused_without_silent_replacement", true},
-        {"actual_old_new_old_package_and_unit_rehearsal_verified", true}, {"github_hosted_ci_only", true},
+        {"actual_old_new_old_package_and_unit_rehearsal_verified", true}, {"github_hosted_ci_only", !image.starts_with("debian-")}, {"debian_kvm_guest_only", image.starts_with("debian-")},
         {"production_upgrade_or_migration_authorized", false}});
     save(fs::path(report_dir) / "twilight-stage4-migration-gate.json", gate);
     std::cout << "GitHub-hosted two-package transition and synthetic systemd rollback passed\n";

@@ -361,7 +361,7 @@ void require_login(const HttpResponse& response, std::string_view failure) {
 
 void run_authenticated_process(const fs::path& root, const fs::path& binary, const fs::path& seeder,
                                const fs::path& admin, const fs::path& previous, bool publish_reports) {
-    const auto image = hosted_image();
+    const auto image = disposable_fixture_image();
     const auto sha = environment("SOURCE_SHA");
     require(beta06::valid_source_sha(sha), "Exact source SHA required");
     require(fs::is_regular_file(binary) && fs::is_regular_file(seeder) && fs::is_regular_file(admin),
@@ -433,7 +433,11 @@ void run_authenticated_process(const fs::path& root, const fs::path& binary, con
     require_login(login, "Real synthetic TOTP login refused");
     const auto report = measure(client, cookie(login),
         {{"account_admin", cpp->child().pid()}, {"gateway", node->child().pid()}, {"apache", apache.pid()}}, sha, image);
-    (void)beta06::validate_auth_report(report, sha, image);
+    if (image.starts_with("debian-")) {
+        (void)beta06::validate_debian_auth_report(report, sha, image);
+    } else {
+        (void)beta06::validate_auth_report(report, sha, image);
+    }
     if (publish_reports) {
         report_if_requested("beta06-authenticated-https.json", report);
     }

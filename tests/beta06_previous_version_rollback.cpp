@@ -10,7 +10,7 @@ int main(int argc, char** argv) {
     ::signal(SIGPIPE, SIG_IGN);
     return test_main([&] {
         require(argc == 5, "Usage: beta06_previous_version_rollback ROOT CURRENT PREVIOUS PREVIOUS_CHECKOUT");
-        const auto image = hosted_image();
+        const auto image = disposable_fixture_image();
         const auto sha = environment("SOURCE_SHA");
         require(beta06::valid_source_sha(sha), "Exact source SHA required");
         const auto root = fs::canonical(argv[1]);
