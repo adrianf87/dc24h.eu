@@ -96,9 +96,10 @@ Dla commita dokumentującego wyniki `756e173664ec73b4bf257314fdabc33b1bafa7db`, 
 ## Polecenia i dowody
 
 Klon i weryfikacja refów poleceniami `git ls-remote`, `git clone --single-branch --branch public/stage-i-debian13-ncdc-adcs` oraz `git rev-parse HEAD`. Po wysłaniu poprawki zweryfikowano SHA i drzewo przez `git fetch`, `git rev-parse 'FETCH_HEAD^{tree}'` i `git write-tree`. Proces kwalifikacji był uruchomiony jako root na VPS.
+Archiwalny `stage1_live.py` korzysta z modułów testowych z tego samego historycznego checkoutu.
 
 ```bash
-# Z katalogu zweryfikowanego klonu
+# Z katalogu klonu przypiętego do zakwalifikowanego SHA z tego raportu.
 umask 022
 source_dir=$PWD
 work=/root/dc24h-stage1-work

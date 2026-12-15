@@ -1,4 +1,4 @@
-# WebAdmin — 0.9.20-rc.2+build.72
+# WebAdmin — 0.9.20-rc.2+build.73
 
 The language switch opens the corresponding guide from the Git revision used
 to build the UI. See the [WebAdmin development history](WEBADMIN_HISTORY.md)
@@ -72,6 +72,10 @@ the signing workflow. After verification and extraction, start with the CMake
 configuration step above. [GitHub attestation verification](https://cli.github.com/manual/gh_attestation_verify)
 
 ## Test
+
+Build `webadmin_live_process_tests` in the CMake test build and run
+`npm --prefix webadmin run test:integration -- ../build/dc24h` from the repository root.
+The test starts an isolated hub and exercises WebAdmin in Playwright Chromium.
 
 `npm --prefix webadmin test` exercises the TypeScript suites. Use
 `npm --prefix webadmin run test:static-preview` after building in a clean

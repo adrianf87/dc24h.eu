@@ -1,4 +1,4 @@
-# WebAdmin — 0.9.20-rc.2+build.72
+# WebAdmin — 0.9.20-rc.2+build.73
 
 Przełącznik języka otwiera odpowiednią instrukcję z rewizji Git, z której
 zbudowano interfejs. [Historia WebAdmina](WEBADMIN_HISTORY.md) opisuje zakres
@@ -68,6 +68,10 @@ workflow. Po weryfikacji i rozpakowaniu zacznij od kroku konfiguracji CMake
 powyżej. [Weryfikacja atestacji w GitHub CLI](https://cli.github.com/manual/gh_attestation_verify)
 
 ## Testy
+
+Zbuduj cel `webadmin_live_process_tests` w katalogu kompilacji testów CMake i uruchom
+`npm --prefix webadmin run test:integration -- ../build/dc24h` z katalogu repozytorium.
+Test uruchamia izolowany hub i sprawdza WebAdmin w Chromium przez Playwright.
 
 `npm --prefix webadmin test` uruchamia testy TypeScript. Po zbudowaniu UI
 z czystego checkoutu i zainstalowaniu Chromium przez Playwright uruchom

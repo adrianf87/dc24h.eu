@@ -29,12 +29,12 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           cmake -S cmake/source-policy -B "$RUNNER_TEMP/dc24h-source-policy" -DCMAKE_BUILD_TYPE=Release
-          cmake --build "$RUNNER_TEMP/dc24h-source-policy" --parallel "$(nproc)" --target project_checks
+          cmake --build "$RUNNER_TEMP/dc24h-source-policy" --parallel "$(nproc)" --target project_checks dc24h-webadmin-install
           ctest --test-dir "$RUNNER_TEMP/dc24h-source-policy" --output-on-failure -R '^project\.metadata$'
           npm --prefix webadmin ci --no-audit --no-fund
           npm --prefix webadmin run build
           version=$(sed -nE 's/^set\(DC24H_VERSION "([^"]+)"\)$/\1/p' CMakeLists.txt)
-          python3 cmake/install-webadmin.py "$GITHUB_WORKSPACE" "$version"
+          "$RUNNER_TEMP/dc24h-source-policy/dc24h-webadmin-install" "$GITHUB_WORKSPACE" "$version"
           npm --prefix webadmin sbom --package-lock-only --sbom-format cyclonedx \
             > "$RUNNER_TEMP/webadmin.cdx.json"
           tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \

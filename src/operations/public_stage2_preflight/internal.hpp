@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../public_stage2_preflight.hpp"
+#include "../command.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -27,7 +28,7 @@ namespace fs = std::filesystem;
 
 std::string trim(std::string_view value);
 std::optional<std::string> read_text(const fs::path& path);
-std::optional<std::string> command(std::vector<std::string> args);
+using operations::command;
 Json process_counts();
 Json properties(const std::string& text);
 Json systemd_unit(const char* name);

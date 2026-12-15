@@ -38,8 +38,8 @@ else()
 endif()
 
 # The VERSION tuple above is the package number; operators see the RC build identity.
-set(DC24H_VERSION "0.9.20-rc.2+build.72")
-set(DC24H_RELEASE_NAME "RC.2 Build 72")
+set(DC24H_VERSION "0.9.20-rc.2+build.73")
+set(DC24H_RELEASE_NAME "RC.2 Build 73")
 configure_file(cmake/version.hpp.in generated/dc24h/version.hpp @ONLY)
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
@@ -78,6 +78,7 @@ set_target_properties(dc24h-upgrade-core PROPERTIES CXX_EXTENSIONS OFF)
 
 add_library(dc24h_stage2_preflight STATIC
     src/operations/public_stage2_preflight.cpp
+    src/operations/command.cpp
     src/operations/public_stage2_preflight/host_inventory.cpp
 )
 target_link_libraries(dc24h_stage2_preflight PUBLIC nlohmann_json::nlohmann_json)
@@ -565,9 +566,22 @@ install(FILES ${DC24H_MIGRATION_FILES} DESTINATION ${CMAKE_INSTALL_DATADIR}/dc24
 
 option(DC24H_INSTALL_WEBADMIN "Install prebuilt WebAdmin assets (run npm ci and npm run build first)" OFF)
 if(DC24H_INSTALL_WEBADMIN)
-    find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
-    set(webadmin_install "${CMAKE_CURRENT_SOURCE_DIR}/cmake/install-webadmin.py")
-    execute_process(COMMAND "${Python3_EXECUTABLE}" "${webadmin_install}"
+    include(cmake/WebAdminInstall.cmake)
+    # Verify both at configure time and during a component-only install.
+    set(webadmin_configure_tool "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/dc24h-webadmin-install")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        ${webadmin_install_sources} "${webadmin_install_main}"
+        "${webadmin_operations}/webadmin_install/install.hpp"
+        "${webadmin_operations}/command.hpp")
+    try_compile(webadmin_compiled "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/webadmin-install"
+        SOURCES ${webadmin_install_sources} "${webadmin_install_main}"
+        LINK_LIBRARIES ${webadmin_install_libraries}
+        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
+        COPY_FILE "${webadmin_configure_tool}" OUTPUT_VARIABLE webadmin_compiler_output)
+    if(NOT webadmin_compiled)
+        message(FATAL_ERROR "Could not build the WebAdmin verifier:\n${webadmin_compiler_output}")
+    endif()
+    execute_process(COMMAND "${webadmin_configure_tool}"
         "${CMAKE_CURRENT_SOURCE_DIR}" "${DC24H_VERSION}" COMMAND_ERROR_IS_FATAL ANY)
     if(IS_ABSOLUTE "${CMAKE_INSTALL_DATADIR}")
         set(webadmin_destination "${CMAKE_INSTALL_DATADIR}/dc24h/webadmin")
@@ -575,7 +589,7 @@ if(DC24H_INSTALL_WEBADMIN)
         set(webadmin_destination "\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_DATADIR}/dc24h/webadmin")
     endif()
     install(CODE "
-        execute_process(COMMAND \"${Python3_EXECUTABLE}\" \"${webadmin_install}\"
+        execute_process(COMMAND \"${webadmin_configure_tool}\"
             \"${CMAKE_CURRENT_SOURCE_DIR}\" \"${DC24H_VERSION}\"
             --install \"\$ENV{DESTDIR}${webadmin_destination}\" COMMAND_ERROR_IS_FATAL ANY)
     " COMPONENT WebAdmin)
@@ -595,13 +609,7 @@ if(DC24H_REQUIRE_APACHE_TESTS AND NOT BUILD_TESTING)
     message(FATAL_ERROR "DC24H_REQUIRE_APACHE_TESTS requires BUILD_TESTING=ON")
 endif()
 if(BUILD_TESTING)
-    find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter Development.Embed)
-    add_test(NAME webadmin.install COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/webadmin_install_tests.py")
-    set_tests_properties(webadmin.install PROPERTIES TIMEOUT 30)
-    add_test(NAME twilight.stage4.technical_identity COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/twilight_stage4_identity_tests.py")
-    set_tests_properties(twilight.stage4.technical_identity PROPERTIES TIMEOUT 15)
+    find_package(Python3 3.8 REQUIRED COMPONENTS Development.Embed)
     find_program(OPENSSL_EXECUTABLE openssl)
     if(DC24H_REQUIRE_INTEGRATION_TESTS AND NOT OPENSSL_EXECUTABLE)
         message(FATAL_ERROR "Required integration-test tool missing: openssl")
@@ -868,6 +876,11 @@ if(BUILD_TESTING)
     target_link_libraries(adc_process_test_hub PUBLIC nlohmann_json::nlohmann_json)
     target_compile_options(adc_process_test_hub PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(adc_process_test_hub PROPERTIES CXX_EXTENSIONS OFF)
+    add_executable(webadmin_live_process_tests tests/webadmin_live_process_tests.cpp)
+    target_link_libraries(webadmin_live_process_tests PRIVATE adc_process_test_hub api_test_support CURL::libcurl)
+    target_compile_options(webadmin_live_process_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+    set_target_properties(webadmin_live_process_tests PROPERTIES CXX_EXTENSIONS OFF)
+    add_dependencies(webadmin_live_process_tests dc24h)
 
     function(add_adc_tls_process_test target test_name timeout)
         add_executable(${target} tests/${target}.cpp)

@@ -10,6 +10,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 
 get_filename_component(dc24h_source_root "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+include("${dc24h_source_root}/cmake/WebAdminInstall.cmake")
 set(dc24h_test_sources "${dc24h_source_root}/tests")
 
 if(NOT TARGET process_test_support)
@@ -36,6 +37,10 @@ add_dc24h_source_policy_test(remote_gateway_config_tests remote.gateway.config "
 add_dc24h_source_policy_test(threat_model_tests security.threat_model "${dc24h_source_root}")
 add_dc24h_source_policy_test(twilight_stage3_branding_tests twilight.stage3.branding "${dc24h_source_root}")
 set_tests_properties(twilight.stage3.branding PROPERTIES TIMEOUT 15)
+add_dc24h_source_policy_test(twilight_stage4_identity_tests twilight.stage4.technical_identity "${dc24h_source_root}")
+set_tests_properties(twilight.stage4.technical_identity PROPERTIES TIMEOUT 15)
+add_dc24h_source_policy_test(webadmin_install_tests webadmin.install)
+target_link_libraries(webadmin_install_tests PRIVATE dc24h_webadmin_install)
 
 option(DC24H_BUILD_STAGE4_SCRIPT_TESTS "Build Stage IV fixtures for the installed operational scripts" OFF)
 if(DC24H_BUILD_STAGE4_SCRIPT_TESTS AND NOT TARGET Python3::Python)
@@ -48,3 +53,27 @@ if(TARGET Python3::Python)
     target_link_libraries(stage4_webadmin_bridge_tests PRIVATE Python3::Python Threads::Threads)
     set_tests_properties(public.stage4.webadmin_bridge PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
 endif()
+
+set(twilight_scripts "${dc24h_source_root}/scripts")
+add_library(twilight_evidence STATIC "${twilight_scripts}/twilight_evidence.cpp" "${twilight_scripts}/twilight_preflight.cpp")
+target_link_libraries(twilight_evidence PUBLIC nlohmann_json::nlohmann_json)
+add_executable(dc24h_stage4_migration_gate "${twilight_scripts}/dc24h_stage4_migration_gate.cpp")
+add_executable(dc24h_stage6_preflight "${twilight_scripts}/dc24h_stage6_preflight.cpp"
+    "${dc24h_source_root}/src/operations/command.cpp")
+target_link_libraries(dc24h_stage4_migration_gate PRIVATE twilight_evidence)
+target_link_libraries(dc24h_stage6_preflight PRIVATE twilight_evidence)
+foreach(target twilight_evidence dc24h_stage4_migration_gate dc24h_stage6_preflight)
+    target_compile_features(${target} PUBLIC cxx_std_20)
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+    set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
+endforeach()
+
+add_dc24h_source_policy_test(twilight_stage4_migration_gate_tests twilight.stage4.migration_gate
+    "$<TARGET_FILE:dc24h_stage4_migration_gate>")
+target_link_libraries(twilight_stage4_migration_gate_tests PRIVATE twilight_evidence)
+add_dependencies(twilight_stage4_migration_gate_tests dc24h_stage4_migration_gate)
+add_dc24h_source_policy_test(twilight_stage5_docs_tests twilight.stage5.docs "${dc24h_source_root}")
+add_dc24h_source_policy_test(twilight_stage6_preflight_tests twilight.stage6.preflight
+    "${dc24h_source_root}" "$<TARGET_FILE:dc24h_stage6_preflight>")
+target_link_libraries(twilight_stage6_preflight_tests PRIVATE twilight_evidence)
+add_dependencies(twilight_stage6_preflight_tests dc24h_stage6_preflight)

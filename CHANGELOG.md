@@ -1,5 +1,11 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 73
+
+- Run the Stage IV identity and migration evidence, Stage V documentation, Stage VI preflight, and WebAdmin installation and live browser integration tests with C++20 fixtures.
+- Verify and atomically publish optional prebuilt WebAdmin assets with a native CMake helper.
+- Add the Build 73 upgrade manifest. Build 72 can upgrade directly with hub migration 13 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 72
 
 - Run the Stage IV bridge and preflight, ncdc pins, statistics, systemd sandbox, threat model, ACME renewal and TLS security test suites in C++20.

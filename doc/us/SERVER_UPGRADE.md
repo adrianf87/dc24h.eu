@@ -1,14 +1,14 @@
-# Offline upgrade — RC.2 Build 72
+# Offline upgrade — RC.2 Build 73
 
-**Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). This is separate from fresh install and reset. The schema label is derived from CMake and WebAdmin (dc24h.eu RC.2 Build 72 for this build); numeric migration versions remain independent.
+**Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). This is separate from fresh install and reset. The schema label is derived from CMake and WebAdmin (dc24h.eu RC.2 Build 73 for this build); numeric migration versions remain independent.
 
-## Build 72 upgrade metadata and path
+## Build 73 upgrade metadata and path
 
-- The browser upgrade manifest targets `0.9.20-rc.2+build.72` for both the hub and WebAdmin. It accepts RC.1 Builds 20–41 and RC.2 Builds 42–72 with compatible installation inventory and migration history. Build 71 can upgrade directly with native migration 13 and WebAdmin migration 11. [Build 72 manifest](../../config/upgrades/0.9.20-rc.2+build.72.json)
-- The native CTest suites and CI evidence tools build as test targets. The upgrade installer still builds and publishes the hub and WebAdmin from the same Build 72 checkout using the Stage IV installation inventory.
-- Build 72 provides the optional `dc24h-public-stage2-preflight` and `dc24h-remote-pilot-check` targets with `BUILD_TESTING=OFF`. CMake installs them for standalone use. The Stage IV upgrade continues to use its managed service inventory.
+- The browser upgrade manifest targets `0.9.20-rc.2+build.73` for both the hub and WebAdmin. It accepts RC.1 Builds 20–41 and RC.2 Builds 42–73 with compatible installation inventory and migration history. Build 72 can upgrade directly with native migration 13 and WebAdmin migration 11. [Build 73 manifest](../../config/upgrades/0.9.20-rc.2+build.73.json)
+- The native CTest suites and CI evidence tools build as test targets. The upgrade installer still builds and publishes the hub and WebAdmin from the same Build 73 checkout using the Stage IV installation inventory.
+- Build 73 provides the optional `dc24h-public-stage2-preflight` and `dc24h-remote-pilot-check` targets with `BUILD_TESTING=OFF`. CMake installs them for standalone use. The Stage IV upgrade continues to use its managed service inventory.
 - The native CI tests parse JUnit with Expat and check GitHub ZIP reports with libzip. Install `libexpat1-dev`, `libzip-dev` and `pkg-config` when building tests on Debian or Ubuntu. The offline upgrade build uses `BUILD_TESTING=OFF`.
-- `ctest --test-dir build --output-on-failure -R '^beta\.(08\.|09\.)'` runs the Build 72 evidence and recovery suites. The WebAdmin rollback test needs Node.js and the dependencies from `npm ci` in `webadmin/`.
+- `ctest --test-dir build --output-on-failure -R '^beta\.(08\.|09\.)'` runs the Build 73 evidence and recovery suites. The WebAdmin rollback test needs Node.js and the dependencies from `npm ci` in `webadmin/`.
 - `ctest --test-dir build --output-on-failure -R '^beta\.(04\.stage4\.|05\.stage(1|4)\.)'` runs the native Stage I and IV qualification suites. The matched recovery and rollback fixtures need MariaDB server and client tools. The SMTP fixture needs `msmtp` and `openssl`. Extended endurance and published rollback measurements run on GitHub-hosted Ubuntu.
 - CTest runs the private Unix API, remote Apache gateway, and authenticated workload gate suites in C++. The disposable MariaDB suite runs persisted ban admission checks with a native executable.
 - CTest runs `adcs.crypto`, `adcs.reload`, `chat.anti_flood.process`, `apache2.https` and `apache2.https.proxy` directly in C++. The installed WebAdmin browser test uses the same isolated Apache fixture.
@@ -21,7 +21,7 @@
 - Systemd starts the C++ supervisor at `/opt/dc24h/bin/dc24h-service`. The installation inventory records this executable and the upgrade retires the previously inventoried supervisor script. The offline installer builds `dc24h-upgrade-core` in its temporary build directory for the file plan and scratch database rehearsal.
 - If you use the static Apache HTTPS site, apply the Build 58 template to the site configuration with your existing hostname, asset directory and certificate paths. Validate the site before reloading Apache. [Apache2 HTTPS](APACHE2_HTTPS.md)
 - Upgrades use the hub home saved in `/etc/dc24h/installer.json`. Earlier installations keep their original data paths. The file backup includes `hub/` and `webadmin/` for installations with a recorded home.
-- Check the existing INI with the Build 72 hub and `--check-config` on the test copy. Supply the same `DC24H_CONNECTION_LOG` value used at startup. Rename files that have invalid UTF-8 paths, and update any references to them, before starting Build 72. [Configuration](CONFIGURATION.md)
+- Check the existing INI with the Build 73 hub and `--check-config` on the test copy. Supply the same `DC24H_CONNECTION_LOG` value used at startup. Rename files that have invalid UTF-8 paths, and update any references to them, before starting Build 73. [Configuration](CONFIGURATION.md)
 - Build 58 can recover its own sockets after an unclean stop. If an earlier process left an orphaned socket, verify it is stale and remove it before starting the API. [API socket ownership and recovery](API.md#ownership-shutdown-and-failures)
 - Verify the database password, API token and ADC key paths use trusted directories without symlinks. Check the database copy with `--database-status`. The `timeout` setting limits the whole migration run. [Database](DATABASE.md) · [History recovery](DATABASE_MIGRATIONS.md#recovering-migration-history)
 - The hub reserves a `.1` path for each managed log. Check existing backups for mode `0600`, correct ownership and a single link, and move any unrelated files out of the reserved paths before the upgrade. The service sends stderr to journald. [Log retention](LOGGING.md#file-retention)
