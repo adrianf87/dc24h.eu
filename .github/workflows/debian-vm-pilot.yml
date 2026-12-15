@@ -1,0 +1,51 @@
+name: Debian VM compatibility pilot
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pilot:
+    name: Debian ${{ matrix.version }} QEMU/KVM - Pilot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '12'
+            suite: bookworm
+          - version: '13'
+            suite: trixie
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check host and install virtualization tools
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          . /etc/os-release
+          test "$ID" = ubuntu && test "$VERSION_ID" = 24.04
+          test "$(uname -m)" = x86_64
+          test -c /dev/kvm
+          bash .github/scripts/install-ci-deps.sh qemu-system-x86 qemu-utils cloud-image-utils acl
+          sudo setfacl -m "u:$(id -u):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          rc=0
+          timeout 8s qemu-system-x86_64 -accel kvm -cpu host -m 256 \
+            -nodefaults -display none -S || rc=$?
+          test "$rc" = 124
+      - name: Boot Debian and build exact source inside guest
+        env:
+          DEBIAN_VERSION: ${{ matrix.version }}
+          DEBIAN_SUITE: ${{ matrix.suite }}
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: bash .github/scripts/debian-vm-pilot.sh
