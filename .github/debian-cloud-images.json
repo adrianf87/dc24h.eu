@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "reviewed_source_sha": "77cadcd2b4e4ee7048ad9c411eeb9b4a5e5927b7",
+  "observed_workflow_run": 49619883392,
+  "images": {
+    "12": {
+      "suite": "bookworm",
+      "sha512": "8798aa4d5fcda63ffe818fd6bc3b8ee5d8837fe2a7346bebc3bf21fc7ee3935094417e649bb08a5678fb9303b30b2bf18d147da56c2447563f2a21471c5a6adf"
+    },
+    "13": {
+      "suite": "trixie",
+      "sha512": "57c43b80ddfa1d097bbc97d4cade1b13e6804bbd292e529354a5abe492e43a4f9b215f38ec6229cd517621caa2970fba7905a3df5b7869de26faa42e5ad77795"
+    }
+  }
+}

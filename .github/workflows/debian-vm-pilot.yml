@@ -1,10 +1,7 @@
 name: Debian VM compatibility pilot
 
 on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -49,3 +46,10 @@ jobs:
           DEBIAN_SUITE: ${{ matrix.suite }}
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: bash .github/scripts/debian-vm-pilot.sh
+      - name: Upload sanitized exact-head pilot evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: debian-stage1-${{ matrix.version }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/debian-stage1-evidence/summary.json
+          if-no-files-found: error
+          retention-days: 7

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Experimental compatibility pilot, not release qualification.
+# Disposable Debian KVM guest runner for compatibility and qualification.
 set -Eeuo pipefail
 umask 077
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -47,9 +47,20 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# Debian's current official cloud images use HTTPS-delivered SHA512SUMS.
-# This is a rolling image for the pilot; pin a reviewed image and digest
-# before converting this job into a mandatory release qualification.
+# Upstream latest is rolling, but only the image observed in reviewed CI
+# is accepted. Rotation fails closed until the image lock is reviewed.
+expected_image_digest=$(python3 - "$DEBIAN_VERSION" "$DEBIAN_SUITE" <<'PY'
+import json
+import re
+import sys
+with open(".github/debian-cloud-images.json") as stream:
+    lock = json.load(stream)
+image = lock["images"][sys.argv[1]]
+if lock["schema"] != 1 or image["suite"] != sys.argv[2] or not re.fullmatch(r"[a-f0-9]{128}", image["sha512"]):
+    sys.exit("Invalid Debian image lock")
+print(image["sha512"])
+PY
+)
 image=debian-$DEBIAN_VERSION-generic-amd64.qcow2
 base=https://cloud.debian.org/images/cloud/$DEBIAN_SUITE/latest
 curl_opts=(--fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 20 --max-time 600)
@@ -61,6 +72,7 @@ curl "${curl_opts[@]}" "$base/$image" -o "$dir/$image"
   awk -v name="$image" '$2 == name || $2 == "*"name {print; n++} END {if(n!=1) exit 1}' SHA512SUMS > image.sha512
   sha512sum --check --strict image.sha512
   sha512sum "$image" > "$dir/image.digest"
+  test "$(awk '{print $1}' "$dir/image.digest")" = "$expected_image_digest" || fail "Pinned Debian image digest changed; review upstream rotation"
   cat "$dir/image.digest"
 )
 qemu-img resize -f qcow2 "$dir/$image" 24G
@@ -252,10 +264,24 @@ cmake -S . -B "$HOME/dc24h-build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 cmake --build "$HOME/dc24h-build" --parallel "$(nproc)" --target dc24h
 test -x "$HOME/dc24h-build/dc24h"
 echo "Pilot native build succeeded for Debian $expected_version at $expected_sha"
+python3 - "$expected_sha" "$expected_version" "$jobs" <<'PY'
+import json
+import pathlib
+import platform
+import sys
+sha, version, jobs = sys.argv[1:]
+summary = {"schema": 1, "scope": "stage1-infrastructure", "mode": "pilot",
+           "source_sha": sha, "guest_os": "debian", "guest_version": version,
+           "guest_kernel": platform.release(), "architecture": platform.machine(),
+           "virtualization": "kvm", "guest_vcpus": int(jobs),
+           "native_build": True, "systemd_pid1": True}
+(pathlib.Path.home() / "stage1-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+PY
 GUEST
 
-if [[ "$mode" != pilot ]]; then
+(
   stage=stage2
+  if [[ "$mode" == pilot ]]; then stage=stage1; fi
   if [[ "$mode" == integration ]]; then stage=stage3; fi
   if [[ "$mode" == security ]]; then stage=stage4; fi
   output="$RUNNER_TEMP/debian-$stage-evidence"
@@ -279,4 +305,4 @@ summary.update({"host_os": "ubuntu-24.04", "host_runner": "github-hosted",
                 "cloud_image_sha512": (directory / "image.digest").read_text().split()[0]})
 (pathlib.Path(output) / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 PY
-fi
+)
