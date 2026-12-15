@@ -57,7 +57,14 @@ target_include_directories(dc24h-service PRIVATE include)
 target_compile_options(dc24h-service PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 target_link_libraries(dc24h-service PRIVATE dc24h_service_supervisor CURL::libcurl nlohmann_json::nlohmann_json)
 set_target_properties(dc24h-service PROPERTIES CXX_EXTENSIONS OFF)
-add_library(dc24h_upgrade_support STATIC src/upgrade/upgrade.cpp)
+add_library(dc24h_upgrade_support STATIC
+    src/upgrade/upgrade.cpp
+    src/upgrade/upgrade/inventory.cpp
+    src/upgrade/upgrade/journal.cpp
+    src/upgrade/upgrade/paths.cpp
+    src/upgrade/upgrade/rebuild.cpp
+    src/upgrade/upgrade/schema.cpp
+)
 target_include_directories(dc24h_upgrade_support PUBLIC src/upgrade PRIVATE include)
 target_compile_features(dc24h_upgrade_support PUBLIC cxx_std_20)
 target_compile_options(dc24h_upgrade_support PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
