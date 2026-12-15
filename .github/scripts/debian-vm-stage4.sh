@@ -65,6 +65,33 @@ cmake -S "$historical" -B "$previous" -DCMAKE_BUILD_TYPE=Release
 cmake --build "$previous" --parallel "$(nproc)" \
   --target dc24h dc24h-account-admin account_webadmin_tests
 
+# Authenticated HTTPS recovery also launches a real Chromium WebAuthn client
+# (including the historical rollback fixture). Provision the pinned browser
+# and native guest libraries BEFORE any of these fixtures, not after them.
+(
+  cd webadmin
+  npx playwright install --with-deps chromium
+  timeout 60s node --input-type=module <<'JS'
+import assert from "node:assert/strict";
+import { chromium } from "@playwright/test";
+const browser = await chromium.launch({ headless: true });
+try {
+  const page = await browser.newPage();
+  await page.setContent("<title>Debian Chromium preflight</title>");
+  assert.equal(await page.title(), "Debian Chromium preflight");
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", { options: {
+    protocol: "ctap2", transport: "internal", hasResidentKey: true,
+    hasUserVerification: true, isUserVerified: true,
+  } });
+  console.log("PASS Chromium launch and virtual WebAuthn authenticator preflight");
+} finally {
+  await browser.close();
+}
+JS
+)
+
 # Each fixture keeps its original negative assertions and workload budget.
 # Use the separate Debian authorization; do not set hosted Ubuntu variables.
 (
@@ -106,7 +133,6 @@ cmake --build "$previous" --parallel "$(nproc)" \
     tests/beta09-storage-fault.test.ts | tee "$work/storage.tap"
   cleanup_fault
   trap - EXIT
-  npx playwright install --with-deps chromium
   npx playwright test tests/public-stage4.spec.ts --workers="$(nproc)"
 )
 
