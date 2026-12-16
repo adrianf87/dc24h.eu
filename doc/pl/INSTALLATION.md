@@ -23,7 +23,7 @@ Przed aktualizacją instalator sprawdza istniejący rekord i inwentarz oraz zapi
 
 Dla nowej wersji dołącz migracje do `database/migrations/` lub `database/stage4/` oraz zaktualizuj inwentarz w `scripts/stage4_install.py`, jeśli zmienia się lista instalowanych plików. Wygeneruj manifest poleceniem `python3 scripts/dc24h_web_upgrade.py --from-version WERSJA`. Parametr `--from-version` można powtórzyć dla każdej obsługiwanej wersji źródłowej.
 
-## Instalacja huba ADC/ADCS i WebAdmin (RC.2 Build 73)
+## Instalacja huba ADC/ADCS i WebAdmin (RC.2 Build 74)
 
 Instalator przygotowuje instalację testową na świeżym Debianie lub Ubuntu z systemd. Wymaga uprawnień root, sprawdzonego checkoutu, Node.js 24 LTS z npm (domyślnie /opt/node24-release), certyfikatów TLS z kluczami, dostępu do MariaDB i działającego konta SMTP. Dla istniejącej instalacji stosuj [procedurę migracji i wycofania](REBRAND_MIGRATION.md).
 
@@ -38,7 +38,7 @@ sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf --check-
 sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf
 ```
 
-Skopiuj [przykład konfiguracji](../../config/install-dc24h.conf.example) do nowego prywatnego pliku; nie nadpisuj istniejących poświadczeń. Format UTF-8: KEY=value, bez ekspansji powłoki i otaczających cudzysłowów. Puste wiersze i komentarze rozpoczynające się od # są dozwolone. Nieznane i powtórzone klucze są odrzucane. Plik musi być zwykłym plikiem należącym do root, bez dowiązania symbolicznego, nie większym niż 64 KiB; instalator ogranicza zbyt szerokie uprawnienia do 0600. Nie dodawaj go do Git. Przed automatycznym wykrywaniem IPv4 zapewnij Git, Python 3 i iproute2. Tryb `--check-config` sprawdza ustawienia, wersję Node 24, metadane wydania i kolizje endpointów bez instalacji pakietów, kompilacji, resetu ani połączeń z SQL/SMTP. Może ograniczyć prawa pliku do 0600; nie sprawdza zaufania TLS, dostępności nasłuchu ani usług zewnętrznych.
+Skopiuj [przykład konfiguracji](../../config/install-dc24h.conf.example) do nowego prywatnego pliku; nie nadpisuj istniejących poświadczeń. Format UTF-8: KEY=value, bez ekspansji powłoki i otaczających cudzysłowów. Puste wiersze i komentarze rozpoczynające się od # są dozwolone. Nieznane i powtórzone klucze są odrzucane. Plik musi być zwykłym plikiem należącym do root, bez dowiązania symbolicznego, nie większym niż 64 KiB; instalator ogranicza zbyt szerokie uprawnienia do 0600. Nie dodawaj go do Git. Przed automatycznym wykrywaniem IPv4 zapewnij Git, Python 3 i iproute2. Tryb `--check-config` sprawdza ustawienia, wersję Node 24, metadane wydania i kolizje endpointów bez instalacji pakietów, kompilacji serwera, resetu ani połączeń z SQL/SMTP. Może skompilować natywne narzędzie instalatora w katalogu tymczasowym. Może ograniczyć prawa pliku do 0600; nie sprawdza zaufania TLS, dostępności nasłuchu ani usług zewnętrznych.
 
 ### Ustawienia instalatora
 
@@ -123,7 +123,7 @@ Użyj wypisanego adresu `adc://` dla gości, `adcs://` dla połączeń TLS i kon
 
 ## Budowanie do lokalnych testów
 
-Zbuduj 0.9.20-rc.2+build.73 do lokalnych testów i uruchom hub na adresie loopback. Przy aktualizacji z Twilight lub zastanej instalacji systemd skorzystaj z [instrukcji migracji i wycofania](REBRAND_MIGRATION.md).
+Zbuduj 0.9.20-rc.2+build.74 do lokalnych testów i uruchom hub na adresie loopback. Przy aktualizacji z Twilight lub zastanej instalacji systemd skorzystaj z [instrukcji migracji i wycofania](REBRAND_MIGRATION.md).
 
 **alpha-0.8.5 Ban Core:** [Trwałe blokady wejścia kont/CID/IP](BAN_CORE.md) dodają jawny schemat v8, dodawanie/cofanie z hasłem, egzekwowanie ze startu i wygaśnięcie. Admin Core ma dziesięć poleceń; users.ban/blocks.manage działają. Zastępuje wcześniejsze opisy v7/planowanych banów.
 

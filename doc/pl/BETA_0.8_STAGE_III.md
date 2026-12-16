@@ -12,7 +12,7 @@ Późniejszy przegląd: [Fix Pass 3 — ustalenia i ograniczenia](BETA_0.8_FIX_P
 
 ## 0.8.10 — dodatkowy podpis HMAC i ochrona przed ponownym użyciem
 
-Historyczny `recovery-pair.json` i jego sumy SHA-256 dowodzą spójności, **nie tożsamości autora**. Nowy opcjonalny `scripts/beta08_recovery_auth.py` przyjmuje oddzielny losowy 32-bajtowy klucz HMAC-SHA256 i niezależnie przypięty identyfikator oparty na SHA-256. Opcjonalny detached HMAC i oddzielny owner-only anti-reuse ledger są dystrybuowane niezależnym offline trust channel i zachowywane również przez rollback. Tworzy plik `recovery-auth.json`, sprawdza manifest i prowadzi osobny rejestr już zatwierdzonych kopii. Klucz i rejestr trzymaj **poza backupem, repozytorium, artefaktami CI i katalogiem przywracanym**. Nie używaj klucza przeglądarki, TOTP, tokenu API ani poświadczeń C++ jako klucza HMAC.
+Historyczny `recovery-pair.json` i jego sumy SHA-256 dowodzą spójności, **nie tożsamości autora**. Nowy opcjonalny `beta08_recovery_auth` przyjmuje oddzielny losowy 32-bajtowy klucz HMAC-SHA256 i niezależnie przypięty identyfikator oparty na SHA-256. Opcjonalny detached HMAC i oddzielny owner-only anti-reuse ledger są dystrybuowane niezależnym offline trust channel i zachowywane również przez rollback. Tworzy plik `recovery-auth.json`, sprawdza manifest i prowadzi osobny rejestr już zatwierdzonych kopii. Klucz i rejestr trzymaj **poza backupem, repozytorium, artefaktami CI i katalogiem przywracanym**. Nie używaj klucza przeglądarki, TOTP, tokenu API ani poświadczeń C++ jako klucza HMAC.
 
 Kolejność operatora na odizolowanym hoście:
 
@@ -26,9 +26,10 @@ Kolejność operatora na odizolowanym hoście:
 ```sh
 # Each of /secure/trust and /secure/auth must already exist, owner-only (0700).
 # /secure/trust/key is an independently provisioned 32-byte file (0600).
-python3 scripts/beta08_recovery_auth.py init-ledger --ledger /secure/trust/accepted-pairs --ack-isolated --ack-stopped
-python3 scripts/beta08_recovery_auth.py sign --pair-directory /secure/offline/pair --auth-directory /secure/auth --trusted-key /secure/trust/key --ack-isolated --ack-stopped
-python3 scripts/beta08_recovery_auth.py verify --mariadb-dump /secure/offline/state.sql --private-snapshot /secure/offline/snapshot --pair-directory /secure/offline/pair --auth-directory /secure/auth --trusted-key /secure/trust/key --expected-key-id INDEPENDENTLY_PINNED_32_HEX_KEY_ID --commit-sha EXACT_40_HEX_SHA --ledger /secure/trust/accepted-pairs --ack-isolated
+cmake --build build --target beta08_recovery_auth
+./build/beta08_recovery_auth init-ledger --ledger /secure/trust/accepted-pairs --ack-isolated --ack-stopped
+./build/beta08_recovery_auth sign --pair-directory /secure/offline/pair --auth-directory /secure/auth --trusted-key /secure/trust/key --ack-isolated --ack-stopped
+./build/beta08_recovery_auth verify --mariadb-dump /secure/offline/state.sql --private-snapshot /secure/offline/snapshot --pair-directory /secure/offline/pair --auth-directory /secure/auth --trusted-key /secure/trust/key --expected-key-id INDEPENDENTLY_PINNED_32_HEX_KEY_ID --commit-sha EXACT_40_HEX_SHA --ledger /secure/trust/accepted-pairs --ack-isolated
 # Only after independent Owner approval, use 'accept' with --ack-stopped
 # immediately before a fresh isolated restore; this consumes the pair once.
 ```

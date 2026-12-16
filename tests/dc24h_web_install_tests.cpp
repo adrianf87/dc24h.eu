@@ -1,5 +1,7 @@
 #include "api_support.hpp"
 #include "beta_test_support.hpp"
+#include "certificates.hpp"
+#include "support.hpp"
 #include "installer_test_support.hpp"
 #include "ipv6_loopback_support.hpp"
 
@@ -114,7 +116,6 @@ private:
     const Object installer_ = module("install_dc24h");
     const Object browser_ = module("dc24h_web_install");
     const Object upgrade_ = module("dc24h_web_upgrade");
-    const Object certs_ = module("dc24h_certificates");
     const Object release_;
     const Object releases_;
     const Object web_;
@@ -213,16 +214,23 @@ void BrowserTests::certificates() const {
     contains(vhost, "Listen 127.0.0.1:17178 https");
     contains(vhost, "SSLCertificateFile \"" + chain.string() + '"');
     excludes(call(render, {web_, "/run/setup.sock", "17178"}).str(), "SSLEngine");
-    fs::rename(chain, directory.path / "fullchain.pem");
-    const auto verify = certs_.attr("verify_files");
-    call(verify, {path(directory.path), panel_domain}, {{"public_trust", false}});
-    rejects([&] { call(verify, {path(directory.path), "wrong.example.test"}, {{"public_trust", false}}); });
+    using dc24h::installer::CertificateError;
+    using dc24h::installer::CertificateStore;
+    const auto rejects_certificate = [](const auto& operation) {
+        try {
+            operation();
+        } catch (const CertificateError&) {
+            return;
+        }
+        throw std::runtime_error("Expected native certificate rejection");
+    };
 
-    const auto uid = static_cast<int>(::geteuid());
-    const Patch ownership(certs_, "_TRUSTED_OWNER_UID", uid);
-    const auto store = call(certs_.attr("CertificateStore"), {path(directory.path / "ssl")});
-    const auto domains = dict({{"hub", hub_domain}, {"webadmin", panel_domain}});
-    std::map<std::string, fs::path> inputs;
+    const auto uid = ::geteuid();
+    const auto live = directory.path / "letsencrypt/live";
+    const auto archive = directory.path / "letsencrypt/archive";
+    const auto panel_input = directory.path / "webadmin/fullchain.pem";
+    const CertificateStore store(directory.path / "ssl", uid, live, archive, panel_input);
+    const Json domains{{"hub", hub_domain}, {"webadmin", panel_domain}};
     for (const auto& [target, domain] : {std::pair{"hub", hub_domain}, {"webadmin", panel_domain}}) {
         const auto source = directory.path / target;
         fs::create_directory(source);
@@ -230,54 +238,50 @@ void BrowserTests::certificates() const {
         const auto fullchain = source / "fullchain.pem";
         const auto private_key = source / "privkey.pem";
         certificate(fullchain, private_key, domain);
-        inputs.emplace(target, source);
-        call(store.attr("import_files"), {target, domain, fullchain.string(), private_key.string(), "custom"});
+        store.import_files(target, domain, fullchain, private_key, "custom");
     }
-    call(store.attr("save_domains"), {domains});
-    const auto status = call(store.attr("status"));
-    equals(status.item("hub").item("domain"), hub_domain);
-    equals(status.item("webadmin").item("domain"), panel_domain);
-    {
-        const Patch rejected_owner(certs_, "_TRUSTED_OWNER_UID", uid + 1);
-        rejects([&] { call(store.attr("status")); }, "Unsafe certificate directory");
-    }
-    const fs::path hub_current = call(store.attr("current"), {"hub"}).str();
-    const fs::path panel_current = call(store.attr("current"), {"webadmin"}).str();
-    require(read_file(hub_current / "fullchain.pem") == read_file(inputs.at("hub") / "fullchain.pem"));
-    require(read_file(panel_current / "fullchain.pem") == read_file(inputs.at("webadmin") / "fullchain.pem"));
+    store.save_domains(domains);
+    const auto status = store.status();
+    require(status.at("hub").at("domain") == hub_domain && status.at("webadmin").at("domain") == panel_domain);
+    require(status.at("hub").at("mode") == "custom");
+    const CertificateStore wrong_owner(directory.path / "ssl", uid + 1);
+    rejects_certificate([&] { (void)wrong_owner.status(); });
+
+    const fs::path hub_current = status.at("hub").at("directory").get<std::string>();
+    const fs::path panel_current = status.at("webadmin").at("directory").get<std::string>();
+    require(read_file(hub_current / "fullchain.pem") == read_file(directory.path / "hub/fullchain.pem"));
+    require(read_file(panel_current / "fullchain.pem") == read_file(panel_input));
     require(fs::status(hub_current / "privkey.pem").permissions() == (fs::perms::owner_read | fs::perms::owner_write));
-    const fs::path staged = status.item("hub").item("staged_directory").str();
-    write_private_file(staged / "privkey.pem", read_file(inputs.at("webadmin") / "privkey.pem"));
     const auto previous = fs::read_symlink(hub_current);
-    rejects([&] { call(store.attr("select"), {"hub", hub_domain, "custom"}); });
+    rejects_certificate([&] { store.select("hub", "wrong.example.test", "custom"); });
+    const fs::path staged = status.at("hub").at("staged_directory").get<std::string>();
+    write_private_file(staged / "privkey.pem", read_file(directory.path / "webadmin/privkey.pem"));
+    rejects_certificate([&] { store.select("hub", hub_domain, "custom"); });
     require(fs::read_symlink(hub_current) == previous);
 
-    const auto live = directory.path / "letsencrypt/live";
-    const auto archive = directory.path / "letsencrypt/archive";
     const auto lineage = live / "panel.example.test-0001";
     const auto archived = archive / lineage.filename();
     fs::create_directories(lineage);
     fs::create_directories(archived);
     for (const auto& [name, version] : {std::pair{"fullchain.pem", "fullchain1.pem"}, {"privkey.pem", "privkey1.pem"}}) {
-        fs::copy_file(inputs.at("webadmin") / name, archived / version);
+        fs::copy_file(directory.path / "webadmin" / name, archived / version);
         fs::create_symlink(fs::path("../../archive") / lineage.filename() / version, lineage / name);
     }
-    const Patch certbot_live(certs_, "LIVE", path(live));
-    const Patch certbot_archive(certs_, "ARCHIVE", path(archive));
-    auto files = call(certs_.attr("certbot_files"), {path(lineage)}).sequence();
-    require(files.size() == 2);
-    require(files[0].str() == read_file(inputs.at("webadmin") / "fullchain.pem"));
-    require(files[1].str() == read_file(inputs.at("webadmin") / "privkey.pem"));
-    const auto trust = mock();
-    {
-        const Patch fixture_trust(certs_, "verify_files", trust);
-        call(store.attr("select"), {"webadmin", panel_domain, "letsencrypt", lineage.string()});
-    }
-    equals(trust.attr("call_args").attr("kwargs").item("public_trust"), true);
-    call(verify, {path(panel_current), panel_domain}, {{"public_trust", false}});
-    equals(call(store.attr("status")).item("webadmin").item("directory"), lineage.string());
+    store.select("webadmin", panel_domain, "letsencrypt", lineage.string());
+    require(store.status().at("webadmin").at("directory") == lineage.string());
+    require(read_file(panel_current / "fullchain.pem") == read_file(panel_input));
     require(fs::read_symlink(hub_current) == previous);
-    rejects([&] { call(store.attr("select"), {"webadmin", panel_domain, "letsencrypt", (live / "../archive").string()}); });
+    rejects_certificate([&] { store.select("webadmin", panel_domain, "letsencrypt", (live / "../archive").string()); });
+    fs::rename(archived / "privkey1.pem", archived / "privkey2.pem");
+    fs::remove(lineage / "privkey.pem");
+    fs::create_symlink(fs::path("../../archive") / lineage.filename() / "privkey2.pem", lineage / "privkey.pem");
+    rejects_certificate([&] { store.select("webadmin", panel_domain, "letsencrypt", lineage.string()); });
+
+    require(dc24h::installer::default_hub_home("Łódź ＤＣ") == "/var/lib/dc24h.eu/lodz-dc");
+    require(dc24h::installer::default_hub_home("東京") == "/var/lib/dc24h.eu/hub-130016b2599b");
+    require(dc24h::installer::valid_hub_home("/srv/dc24h.eu") &&
+            !dc24h::installer::valid_hub_home("/srv/./dc24h.eu") &&
+            !dc24h::installer::valid_hub_home("/var/lib/dc24h-stage3/nested"));
 
     constexpr auto web_chain = "/etc/letsencrypt/live/panel.example.test/fullchain.pem";
     constexpr auto custom_chain = "/srv/input/hub/fullchain.pem";
@@ -463,6 +467,16 @@ void BrowserTests::manifests() const {
     std::smatch parsed;
     require(std::regex_match(version, parsed, current));
     const auto build = std::stoi(parsed[1]);
+    const auto stage4 = module("stage4_install");
+    const auto manifest = call(stage4.attr("planned_manifest"), {path(root_), path("/opt/node24/bin/node")}).sequence();
+    const auto has_path = [&](std::string_view expected_path) {
+        return std::ranges::any_of(manifest, [&](const auto& entry) {
+            return entry.item("installed_path").str() == expected_path;
+        });
+    };
+    require(has_path("/opt/dc24h/bin/dc24h-install-support") &&
+            !has_path("/opt/dc24h/scripts/dc24h_certificates.py"),
+            "Build 74 inventory must replace the certificate controller");
     equals(release_.attr("version"), version);
     equals(meta.item("webadmin_version"), version);
     equals(meta.item("db_schema_version"), "dc24h.eu RC.2 Build " + std::to_string(build));

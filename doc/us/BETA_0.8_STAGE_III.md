@@ -12,16 +12,17 @@ Later review: [Fix Pass 3 EN/US evidence and residuals](BETA_0.8_FIX_PASS_III.md
 
 ## 0.8.10 — optional, independently pinned manifest authenticity
 
-The historical `recovery-pair.json` hashes establish **integrity only**, not authorship. `scripts/beta08_recovery_auth.py` adds an **opt-in detached HMAC-SHA256** envelope (`recovery-auth.json`) and a separate, owner-only anti-reuse ledger. The 32-byte random HMAC key, its expected SHA-256-based ID and the consumed-pair ledger must be distributed through an independently controlled offline trust channel, kept **outside the backup, repository, CI artifacts and restored directory**, and retained across rollbacks. Never reuse a key intended for browser, TOTP, service token or C++ credentials.
+The historical `recovery-pair.json` hashes establish **integrity only**, not authorship. `beta08_recovery_auth` adds an **opt-in detached HMAC-SHA256** envelope (`recovery-auth.json`) and a separate, owner-only anti-reuse ledger. The 32-byte random HMAC key, its expected SHA-256-based ID and the consumed-pair ledger must be distributed through an independently controlled offline trust channel, kept **outside the backup, repository, CI artifacts and restored directory**, and retained across rollbacks. Never reuse a key intended for browser, TOTP, service token or C++ credentials.
 
 Isolated example after the standard snapshot and `stage1_recovery_bundle.py pair`:
 
 ```sh
 # Each of /secure/trust and /secure/auth must already exist, owner-only (0700).
 # /secure/trust/key is an independently provisioned 32-byte file (0600).
-python3 scripts/beta08_recovery_auth.py init-ledger --ledger /secure/trust/accepted-pairs --ack-isolated --ack-stopped
-python3 scripts/beta08_recovery_auth.py sign --pair-directory /secure/offline/pair --auth-directory /secure/auth --trusted-key /secure/trust/key --ack-isolated --ack-stopped
-python3 scripts/beta08_recovery_auth.py verify --mariadb-dump /secure/offline/state.sql --private-snapshot /secure/offline/snapshot --pair-directory /secure/offline/pair --auth-directory /secure/auth --trusted-key /secure/trust/key --expected-key-id INDEPENDENTLY_PINNED_32_HEX_KEY_ID --commit-sha EXACT_40_HEX_SHA --ledger /secure/trust/accepted-pairs --ack-isolated
+cmake --build build --target beta08_recovery_auth
+./build/beta08_recovery_auth init-ledger --ledger /secure/trust/accepted-pairs --ack-isolated --ack-stopped
+./build/beta08_recovery_auth sign --pair-directory /secure/offline/pair --auth-directory /secure/auth --trusted-key /secure/trust/key --ack-isolated --ack-stopped
+./build/beta08_recovery_auth verify --mariadb-dump /secure/offline/state.sql --private-snapshot /secure/offline/snapshot --pair-directory /secure/offline/pair --auth-directory /secure/auth --trusted-key /secure/trust/key --expected-key-id INDEPENDENTLY_PINNED_32_HEX_KEY_ID --commit-sha EXACT_40_HEX_SHA --ledger /secure/trust/accepted-pairs --ack-isolated
 # Only after independent Owner approval, use 'accept' with --ack-stopped
 # immediately before a fresh isolated restore; this consumes the pair once.
 ```

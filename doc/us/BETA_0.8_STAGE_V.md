@@ -20,7 +20,7 @@ Keep the existing predeclared three windows on each GitHub-hosted Ubuntu 22.04/2
 | ADCS verified TLS | 32 | 4 | 1000 ms | 2.0 |
 | Private HTTPS password+TOTP | 8 | 2 | 2000 ms | 0.2 |
 
-`beta08_transport_evidence.py` independently recomputes p50/p95/p99 and throughput from the original numeric sample windows via the existing strict beta-0.7 gate, then requires equality with the stored summary. It binds the source SHA, Ubuntu image, Release build, compiler/Node version, lockfile SHA-256, hashed inputs and predeclared policy digest. Missing, non-finite or altered values fail. Private credentials, actor/IP identifiers and raw HTTP responses do not enter the artifact. **ADC, ADCS and HTTPS workloads are not throughput-equivalent.** GitHub-hosted results are regression envelopes, not certified production capacity or SLA.
+`beta_evidence beta08-transport` independently recomputes p50/p95/p99 and throughput from the original numeric sample windows via the existing strict beta-0.7 gate, then requires equality with the stored summary. It binds the source SHA, Ubuntu image, Release build, compiler/Node version, lockfile SHA-256, hashed inputs and predeclared policy digest. Missing, non-finite or altered values fail. Private credentials, actor/IP identifiers and raw HTTP responses do not enter the artifact. **ADC, ADCS and HTTPS workloads are not throughput-equivalent.** GitHub-hosted results are regression envelopes, not certified production capacity or SLA.
 
 ## 0.8.19 — bounded resource, parser and sanitizer evidence
 

@@ -34,7 +34,7 @@ on:
       - 'database/stage4/**'
       - 'config/stage4-webadmin-bootstrap.env.example'
       - 'config/dc24h.eu.service.example'
-      - 'scripts/dc24h_service.py'
+      - 'src/operations/installer/**'
       - 'src/service/**'
       - 'scripts/dc24h_stage4_init.py'
       - 'scripts/stage4_install.py'

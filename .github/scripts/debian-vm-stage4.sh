@@ -141,7 +141,7 @@ JS
   sudo -n mount -t tmpfs -o size=4m,nosuid,nodev,noexec,mode=0700 tmpfs "$fault_mount"
   sudo -n chown "$(id -u):$(id -g)" "$fault_mount"
   printf 'dc24h-beta09-disposable\n' > "$fault_mount/.dc24h-beta09-disposable"
-  python3 ../scripts/beta09_fail_fsync.py "$work/fsync-fault.so"
+  "${CXX:-c++}" -std=c++20 -shared -fPIC -O2 -Wall -Wextra ../scripts/beta09_fail_fsync.cpp -ldl -o "$work/fsync-fault.so"
   export DC24H_BETA09_DISPOSABLE_TMPFS="$fault_mount" DC24H_BETA09_FSYNC_SHIM="$work/fsync-fault.so"
   node --import tsx --test --test-concurrency="$(nproc)" --test-reporter=tap \
     tests/beta09-storage-fault.test.ts | tee "$work/storage.tap"

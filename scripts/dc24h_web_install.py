@@ -20,15 +20,13 @@ from pathlib import Path
 from typing import Optional
 
 import dc24h_upgrade as recovery
-from dc24h_certificates import LIVE as CERTBOT_LIVE, CertificateError, lineage_path
-from dc24h_home import (
-    DEFAULT_HUB_NAME, HOME_BASE, MAX_HUB_NAME_BYTES, default_hub_home,
-    default_hub_name, install_paths, valid_hub_home, valid_hub_name,
+from stage4_install import (
+    CERTBOT_LIVE, CertificateError, DEFAULT_HUB_NAME, HOME_BASE, MAX_HUB_NAME_BYTES, MANAGED_UNITS,
+    default_hub_home, default_hub_name, install_paths, lineage_path, planned_manifest, programs_for_release,
+    release_features, support_binary, units_for_release, valid_hub_home, valid_hub_name, webadmin_ready,
 )
-from dc24h_service import MANAGED_UNITS, programs_for_release, units_for_release, webadmin_ready
 from dc24h_web_setup import SetupServer
 from dc24h_web_upgrade import DatabaseSettings, SchemaDatabase, approved_checkout, backup_database, release_for
-from stage4_install import planned_manifest
 
 
 HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}")
@@ -170,7 +168,7 @@ def form_settings(i, web, installed, releases, values):
         hub_home = installed["plan"].get("hub_home")
         recovery.require(not requested_home or requested_home == hub_home,
                          "Aktualizacja używa katalogu zapisanego podczas instalacji")
-        recovery.require(not hub_home or (releases[release].source / "scripts/dc24h_home.py").is_file(),
+        recovery.require(not hub_home or release_features(releases[release].source)["home"],
                          "Wybrana wersja nie obsługuje zapisanego katalogu domowego huba")
     else:
         hub_name = values.get("hub_name", "") or default_hub_name(hub_domain)
@@ -787,12 +785,13 @@ def run_web_install(i, additional_sources, setup_port=None):
         release = release_for(i, source)
         recovery.require(release.version not in releases, "Ta sama wersja występuje w kilku katalogach")
         releases[release.version] = release
-    web = terminal_settings(i)
     with install_lock(), ExitStack() as stack:
         packages = i.missing_packages(auto_install=True)
         if packages:
             i.run("apt-get", "update", umask=0o022)
             i.run("apt-get", "install", "-y", "--no-install-recommends", *packages, umask=0o022)
+        support_binary()
+        web = terminal_settings(i)
         saved = i.read_owned(i.INSTALL_RECORD)
         installed = json.loads(saved) if saved is not None else None
         options = {

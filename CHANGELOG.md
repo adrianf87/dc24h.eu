@@ -1,5 +1,11 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 74
+
+- Run Beta 07 qualification, Beta 08 interoperability and authenticated recovery, and the Beta 09 storage fixture in C++20.
+- Build and install the native certificate controller, hub home validation and service readiness tool. Stage IV upgrades replace the inventoried certificate script with `dc24h-install-support`.
+- Add the Build 74 upgrade manifest. Build 73 can upgrade directly with hub migration 13 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 73
 
 - Run the Stage III qualification matrix, loopback and OWNER-dispatch checks, and exact-commit reporting with the C++20 qualification driver.
@@ -470,7 +476,7 @@
 - **0.8.2 — Negotiation and account-revocation boundary:** Extend the disposable real MariaDB/C++ process tests to disable a registered account, stop the hub, prove all old sessions are disconnected and reject fresh ADC/ADCS login until explicit re-enable/restart. Live SQL status edits are **not** a hot-reload guarantee.
 - **0.8.3 — Search-to-transfer continuity:** Add real TCP and TLS directed TTH search/RES/CTM tests across denied passive requests, a permitted INF active update and unknown-recipient refusal. Existing IPv4/IPv6, NAT scope, token and transfer limits remain mandatory.
 - **0.8.4 — TLS trust renewal:** Add independent TLS 1.2/1.3 certificate cutover, old-CA rejection, new-CA acceptance and no-plaintext-fallback on the ADCS listener. Retain expired-leaf, weak-cipher, hostname, wrong-key and downgrade negatives.
-- **Stage I gate and boundary:** `scripts/beta08_stage1_gate.py`, negative unit tests, hosted Ubuntu 22.04/24.04/26.04 C++ matrix and [EN/US ledger](doc/us/BETA_0.8_STAGE_I.md) / [PL operator notes](doc/pl/BETA_0.8_STAGE_I.md). Only four planned patches; Stage II–V and Fix Pass 1 remain separate requests. Stop after push/CI trigger **without waiting**. Product identifiers remain `beta-0.7.20` until the planned beta-0.8.20 synchronization; no release, deployment or merge is implied.
+- **Stage I gate and boundary:** `beta_evidence beta08-stage1`, negative unit tests, hosted Ubuntu 22.04/24.04/26.04 C++ matrix and [EN/US ledger](doc/us/BETA_0.8_STAGE_I.md) / [PL operator notes](doc/pl/BETA_0.8_STAGE_I.md). Only four planned patches; Stage II–V and Fix Pass 1 remain separate requests. Stop after push/CI trigger **without waiting**. Product identifiers remain `beta-0.7.20` until the planned beta-0.8.20 synchronization; no release, deployment or merge is implied.
 
 ## beta-0.7.1–beta-0.7.4 Fix Pass 1 — 2026-11-24 (draft PR #239; exact-head CI pending)
 

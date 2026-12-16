@@ -21,7 +21,7 @@ Wymagane workflow: C++/WebAdmin/sanitizer na 3 Ubuntu, izolowany VM na 3 Ubuntu,
 | ADCS zweryfikowany TLS | 32 | 4 | 1000 ms | 2.0 |
 | Prywatny HTTPS hasło+TOTP | 8 | 2 | 2000 ms | 0.2 |
 
-Po trzy okna na każdy obraz. `beta08_transport_evidence.py` przelicza percentyle i throughput z pierwotnych liczbowych okien przez ścisłą bramkę beta-0.7 i wymaga równości z podsumowaniem. Wiąże źródłowy SHA, obraz Ubuntu, build Release, wersję kompilatora/Node, SHA-256 lockfile, hashe wejść i digest uprzednio ustalonej polityki. Brakujące, niefinitywne lub zmienione wartości odpadają. Artefakt nie zawiera poświadczeń, actor/IP ani surowych odpowiedzi HTTP.
+Po trzy okna na każdy obraz. `beta_evidence beta08-transport` przelicza percentyle i throughput z pierwotnych liczbowych okien przez ścisłą bramkę beta-0.7 i wymaga równości z podsumowaniem. Wiąże źródłowy SHA, obraz Ubuntu, build Release, wersję kompilatora/Node, SHA-256 lockfile, hashe wejść i digest uprzednio ustalonej polityki. Brakujące, niefinitywne lub zmienione wartości odpadają. Artefakt nie zawiera poświadczeń, actor/IP ani surowych odpowiedzi HTTP.
 
 ### 0.8.19 — ograniczone zasoby i sanitizery
 

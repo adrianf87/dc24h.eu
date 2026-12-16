@@ -25,12 +25,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from dc24h_certificates import CertificateError, CertificateStore, FILES as CERTIFICATE_FILES, TARGETS as CERTIFICATE_TARGETS
-from dc24h_home import (
-    DEFAULT_HUB_DESCRIPTION, DEFAULT_HUB_NAME, default_hub_home, default_hub_name, install_paths,
-    supports_hub_language, supports_hub_name, supports_hub_profile, valid_hub_home, valid_hub_name,
+from stage4_install import (
+    CERTIFICATE_FILES, CERTIFICATE_TARGETS, CertificateError, CertificateStore, DEFAULT_HUB_DESCRIPTION,
+    DEFAULT_HUB_NAME, MANAGED_UNITS, SPLIT_UNITS, UNIT, default_hub_home, default_hub_name,
+    install_paths, programs_for_release, release_features, units_for_release, valid_hub_home, valid_hub_name,
 )
-from dc24h_service import MANAGED_UNITS, SPLIT_UNITS, UNIT, programs_for_release, units_for_release
 
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -403,7 +402,7 @@ def verify_endpoints(web, hub, *, custom_certificates=()):
 
 def certificate_store(paths, source=None):
     source = SOURCE if source is None else source
-    if paths.ssl and (source / "scripts/dc24h_certificates.py").is_file():
+    if paths.ssl and release_features(source)["certificates"]:
         return CertificateStore(paths.ssl)
     return None
 
@@ -782,13 +781,14 @@ def record_inventory(record, db_host, db_port, db_socket, database, root_user, r
     if paths.home:
         extra_entries.append({"component": "config", "installed_path": str(paths.hub / "motd"),
                               "source_path": "generated:motd", "is_secret": False})
-    if supports_hub_profile(selected_source):
+    features = release_features(selected_source)
+    if features["profile"]:
         extra_entries.append({"component": "config", "installed_path": str(paths.hub_profile_file),
                               "source_path": "generated:hub-profile", "is_secret": False})
-    elif supports_hub_name(selected_source):
+    elif features["name"]:
         extra_entries.append({"component": "config", "installed_path": str(paths.hub_name_file),
                               "source_path": "generated:hub-name", "is_secret": False})
-    if supports_hub_language(selected_source):
+    if features["language"]:
         for code in ("us", "pl"):
             extra_entries.append({"component": "config", "installed_path": str(paths.hub_language / code / "messages.tsv"),
                                   "source_path": f"languages/{code}/messages.tsv", "is_secret": False})
@@ -1027,7 +1027,8 @@ require_tls = on
         motd = paths.hub / "motd"
         if not os.path.lexists(motd):
             publish(motd, read_owned(paths.hub / "motd.txt", 0o644) or b"", 0o644)
-    if supports_hub_profile(source):
+    features = release_features(source)
+    if features["profile"]:
         if read_owned(paths.hub_profile_file, uid=uid, gid=gid) is None:
             legacy = read_owned(paths.hub_name_file, uid=uid, gid=gid)
             name = legacy.decode("utf-8").removesuffix("\n").removesuffix("\r") if legacy is not None else hub_name
@@ -1036,7 +1037,7 @@ require_tls = on
             profile = f"name={name}\ndescription={DEFAULT_HUB_DESCRIPTION}\ntopic=\n"
             publish(paths.hub_profile_file, profile.encode("utf-8"), uid=uid, gid=gid)
         config += f"\n[hub]\nprofile_file = {paths.hub_profile_file}\n"
-        if supports_hub_language(source):
+        if features["language"]:
             config += "language_directory = language\n"
             directory(paths.hub_language, 0o755)
             for code in ("us", "pl"):
@@ -1045,7 +1046,7 @@ require_tls = on
                 catalog = pack / "messages.tsv"
                 if not os.path.lexists(catalog):
                     publish(catalog, (source / "languages" / code / catalog.name).read_bytes(), 0o644)
-    elif supports_hub_name(source):
+    elif features["name"]:
         if not valid_hub_name(hub_name):
             raise InstallationError("Invalid HUB_NAME")
         if read_owned(paths.hub_name_file, uid=uid, gid=gid) is None:
@@ -1395,7 +1396,7 @@ def validate_node_version(node_dir):
 
 
 def check_installer_config(config_path):
-    """Validate settings without installing, resetting, building, or connecting to SQL/SMTP."""
+    """Validate settings without installing, resetting, or connecting to SQL/SMTP."""
     if os.geteuid() != 0:
         raise InstallationError("Run installer configuration checks as root.")
     if platform_id() not in {"debian", "ubuntu"}:
@@ -1424,10 +1425,16 @@ def install(config_path=None, reset_install=False):
     meta = release_metadata()
     print(f"Installing {meta['release_name']} (hub {meta['hub_version']}, WebAdmin {meta['webadmin_version']}).")
 
+    config = parse_config_file(config_path) if config_path is not None else None
+    auto_install = parse_bool(config.get("INSTALL_MISSING_PACKAGES", "true"), "INSTALL_MISSING_PACKAGES") if config is not None else None
+    packages = missing_packages(auto_install=auto_install)
+    if packages:
+        run("apt-get", "update", umask=0o022)
+        run("apt-get", "install", "-y", "--no-install-recommends", *packages, umask=0o022)
+
     if config_path is not None:
         settings = load_install_settings_from_config(config_path, detected, require_tls_inputs=False)
         reset_install = reset_install or settings["reset_existing_install"]
-        packages = missing_packages(auto_install=settings["auto_install_packages"])
         node_dir = settings["node_dir"]
         jobs = settings["jobs"]
         web = settings["web"]
@@ -1451,7 +1458,6 @@ def install(config_path=None, reset_install=False):
         credentials = settings["credentials"]
         credentials_output = settings["credentials_output"]
     else:
-        packages = missing_packages()
         node_dir = ask("Verified Node.js 24 LTS installation directory", lambda value:
                        value.startswith("/") and (Path(value) / "bin/node").is_file()
                        and (Path(value) / "bin/npm").is_file(), default_node_dir())
@@ -1580,9 +1586,6 @@ def install(config_path=None, reset_install=False):
         paths.check_home()
         if hub_home:
             plan["hub_home"] = hub_home
-        if packages:
-            run("apt-get", "update", umask=0o022)
-            run("apt-get", "install", "-y", "--no-install-recommends", *packages, umask=0o022)
         check_install_endpoints(web, hub, install_paths() if reset_install else paths)
         record = installation_record(plan, reset_install=reset_install)
         web, hub = configure_certificates(web, hub, paths)

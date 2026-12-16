@@ -1,0 +1,68 @@
+#include "support.hpp"
+
+#include <curl/curl.h>
+
+#include <array>
+#include <memory>
+
+namespace dc24h::installer {
+namespace {
+constexpr std::array split_units{"dc24h-stage3-adcs.service", "dc24h-stage4-auth.service",
+    "dc24h-stage4-bridge.service", "dc24h-stage4-webadmin.service"};
+constexpr std::size_t response_limit = 8192;
+
+std::size_t receive(char* data, std::size_t size, std::size_t count, void* context) noexcept {
+    auto& body = *static_cast<std::string*>(context);
+    const auto bytes = size * count;
+    if (bytes > response_limit - body.size()) {
+        return 0;
+    }
+    body.append(data, bytes);
+    return bytes;
+}
+} // namespace
+
+nlohmann::json release_services(const std::filesystem::path& source) {
+    using nlohmann::json;
+    json programs = {"dc24h", "dc24h-owner", "dc24h-account-admin"};
+    if (std::filesystem::is_regular_file(source / "src/service/main.cpp")) {
+        programs.push_back("dc24h-service");
+    }
+    if (std::filesystem::is_regular_file(source / "src/operations/installer/main.cpp")) {
+        programs.push_back("dc24h-install-support");
+    }
+    auto managed = json::array({unified_unit});
+    for (const auto* unit : split_units) {
+        managed.push_back(unit);
+    }
+    const bool unified = std::filesystem::is_regular_file(source / "config/dc24h.eu.service.example");
+    return {{"programs", programs}, {"units", unified ? json::array({unified_unit}) : json(split_units)},
+            {"managed_units", managed}};
+}
+
+bool webadmin_ready() {
+    const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
+    const std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)>
+        headers(curl_slist_append(nullptr, "X-DC24H-Stage4-IP: 127.0.0.1"), curl_slist_free_all);
+    if (!curl || !headers) {
+        return false;
+    }
+    std::string body;
+    body.reserve(response_limit);
+    long response = 0;
+    if (curl_easy_setopt(curl.get(), CURLOPT_URL, "http://127.0.0.1:4278/stage4/v1/challenge") != CURLE_OK ||
+        curl_easy_setopt(curl.get(), CURLOPT_PROXY, "") != CURLE_OK ||
+        curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT_MS, 1000L) != CURLE_OK ||
+        curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L) != CURLE_OK ||
+        curl_easy_setopt(curl.get(), CURLOPT_HTTPHEADER, headers.get()) != CURLE_OK ||
+        curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, receive) != CURLE_OK ||
+        curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &body) != CURLE_OK ||
+        curl_easy_perform(curl.get()) != CURLE_OK ||
+        curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &response) != CURLE_OK || response != 200) {
+        return false;
+    }
+    const auto parsed = nlohmann::json::parse(body, nullptr, false);
+    return parsed.is_object() && parsed.contains("schema") && parsed.at("schema") == 1;
+}
+
+} // namespace dc24h::installer

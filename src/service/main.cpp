@@ -2,8 +2,7 @@
 
 #include "dc24h/storage/file.hpp"
 
-#include <curl/curl.h>
-#include <nlohmann/json.hpp>
+#include "support.hpp"
 
 #include <array>
 #include <cerrno>
@@ -11,7 +10,6 @@
 #include <cstring>
 #include <fcntl.h>
 #include <iostream>
-#include <memory>
 #include <pwd.h>
 #include <stdexcept>
 #include <sys/socket.h>
@@ -125,8 +123,9 @@ std::vector<Program> prepare_programs() {
     private_runtime(web_runtime, web.uid, web.gid, 0700, {"stage4-runtime.json"});
 
     const fs::path home = setting("DC24H_HUB_HOME");
-    const auto hub_directory = home.empty() ? fs::path("/etc/dc24h-stage3") : home / "hub";
-    const auto auth_directory = home.empty() ? fs::path("/var/lib/dc24h-stage4-auth") : home / "webadmin/auth";
+    const auto paths = dc24h::installer::install_paths(home.empty() ? std::nullopt : std::optional(home.string()));
+    const fs::path hub_directory = paths.at("hub").get<std::string>();
+    const fs::path auth_directory = paths.at("web_auth").get<std::string>();
     auto data_env = base_env;
     if (!home.empty()) {
         data_env.push_back("DC24H_HUB_HOME=" + home.string());
@@ -164,8 +163,8 @@ std::vector<Program> prepare_programs() {
     if (std::string_view(setting("DC24H_MANAGED_CERTIFICATES")) == "yes") {
         checked(!home.empty(), "Managed certificates require a hub home");
         private_runtime(auth_pid.parent_path(), 0, hub.gid, 0710);
-        programs.push_back({"certificates", {"/usr/bin/python3", "-I",
-            (install / "scripts/dc24h_certificates.py").string(), (home / "ssl").string(), std::to_string(hub.uid),
+        programs.push_back({"certificates", {(install / "bin/dc24h-install-support").string(), "serve-certificates",
+            paths.at("ssl").get<std::string>(), std::to_string(hub.uid),
             std::to_string(hub.gid)}, install, base_env});
     }
 
@@ -199,41 +198,6 @@ bool bridge_ready() {
            (status.st_mode & 07777U) == 0660;
 }
 
-std::size_t receive(char* data, std::size_t size, std::size_t count, void* context) noexcept {
-    auto& body = *static_cast<std::string*>(context);
-    const auto bytes = size * count;
-    if (bytes > 8192U - body.size()) {
-        return 0;
-    }
-    // webadmin_ready reserves the complete response budget before invoking curl.
-    body.append(data, bytes);
-    return bytes;
-}
-
-bool webadmin_ready() {
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-    std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)>
-        headers(curl_slist_append(nullptr, "X-DC24H-Stage4-IP: 127.0.0.1"), curl_slist_free_all);
-    if (!curl || !headers) {
-        return false;
-    }
-    std::string body;
-    body.reserve(8192);
-    long response = 0;
-    if (curl_easy_setopt(curl.get(), CURLOPT_URL, "http://127.0.0.1:4278/stage4/v1/challenge") != CURLE_OK ||
-        curl_easy_setopt(curl.get(), CURLOPT_PROXY, "") != CURLE_OK ||
-        curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT_MS, 1000L) != CURLE_OK ||
-        curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L) != CURLE_OK ||
-        curl_easy_setopt(curl.get(), CURLOPT_HTTPHEADER, headers.get()) != CURLE_OK ||
-        curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, receive) != CURLE_OK ||
-        curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &body) != CURLE_OK ||
-        curl_easy_perform(curl.get()) != CURLE_OK ||
-        curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &response) != CURLE_OK || response != 200) {
-        return false;
-    }
-    const auto parsed = nlohmann::json::parse(body, nullptr, false);
-    return parsed.is_object() && parsed.contains("schema") && parsed.at("schema") == 1;
-}
 } // namespace
 
 int main() {
@@ -241,7 +205,7 @@ int main() {
         return 2;
     }
     try {
-        dc24h::service::supervise(prepare_programs(), auth_pid, {bridge_ready, webadmin_ready, notify});
+        dc24h::service::supervise(prepare_programs(), auth_pid, {bridge_ready, dc24h::installer::webadmin_ready, notify});
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "dc24h.eu service failed: " << error.what() << '\n';

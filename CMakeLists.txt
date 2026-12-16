@@ -38,8 +38,8 @@ else()
 endif()
 
 # The VERSION tuple above is the package number; operators see the RC build identity.
-set(DC24H_VERSION "0.9.20-rc.2+build.73")
-set(DC24H_RELEASE_NAME "RC.2 Build 73")
+set(DC24H_VERSION "0.9.20-rc.2+build.74")
+set(DC24H_RELEASE_NAME "RC.2 Build 74")
 configure_file(cmake/version.hpp.in generated/dc24h/version.hpp @ONLY)
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
@@ -55,7 +55,7 @@ set_target_properties(dc24h_service_supervisor PROPERTIES CXX_EXTENSIONS OFF)
 add_executable(dc24h-service src/service/main.cpp)
 target_include_directories(dc24h-service PRIVATE include)
 target_compile_options(dc24h-service PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-target_link_libraries(dc24h-service PRIVATE dc24h_service_supervisor CURL::libcurl nlohmann_json::nlohmann_json)
+target_link_libraries(dc24h-service PRIVATE dc24h_service_supervisor)
 set_target_properties(dc24h-service PROPERTIES CXX_EXTENSIONS OFF)
 add_library(dc24h_upgrade_support STATIC
     src/upgrade/upgrade.cpp
@@ -135,6 +135,9 @@ set_target_properties(dc24h_text PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_text PUBLIC include)
 target_link_libraries(dc24h_text PRIVATE UTF8Proc::UTF8Proc)
 target_link_libraries(dc24h_logging PRIVATE dc24h_text)
+add_subdirectory(src/operations/installer)
+target_link_libraries(dc24h-service PRIVATE dc24h_install_support)
+add_dependencies(dc24h-service dc24h-install-support)
 
 # Detached persistent account metadata; deliberately independent of ADC/SQL.
 add_library(dc24h_accounts src/accounts/account.cpp)
@@ -557,7 +560,7 @@ foreach(target dc24h_transfers dc24h_text dc24h_search dc24h_chat dc24h_users dc
 endforeach()
 
 include(GNUInstallDirs)
-install(TARGETS dc24h dc24h-account-admin dc24h-owner dc24h-service-controller dc24h-service
+install(TARGETS dc24h dc24h-account-admin dc24h-owner dc24h-service-controller dc24h-service dc24h-install-support
     dc24h-public-stage2-preflight dc24h-remote-pilot-check
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES config/dc24h.ini.example config/adc-accounts.ini.example config/apache2-webadmin-https-proxy.conf.example config/apache2-webadmin-remote.conf.example config/dc24h-remote-gateway.service.example config/dc24h.service.example config/dc24h.sysusers.example config/dc24h-control.service.example config/dc24h-control.sysusers.example config/49-dc24h-control.rules.example DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/dc24h)
@@ -695,13 +698,17 @@ if(BUILD_TESTING)
     target_link_libraries(install_dc24h_config_tests PRIVATE process_test_support Python3::Python)
     dc24h_beta_fixture(install_dc24h_config_tests)
     add_test(NAME installer.config COMMAND install_dc24h_config_tests "${CMAKE_CURRENT_SOURCE_DIR}")
-    set_tests_properties(installer.config PROPERTIES TIMEOUT 20)
+    add_dependencies(install_dc24h_config_tests dc24h-install-support)
+    set_tests_properties(installer.config PROPERTIES TIMEOUT 20
+        ENVIRONMENT "DC24H_INSTALL_SUPPORT=$<TARGET_FILE:dc24h-install-support>")
     add_executable(dc24h_web_install_tests tests/dc24h_web_install_tests.cpp)
-    target_link_libraries(dc24h_web_install_tests PRIVATE api_test_support beta_test_support Python3::Python)
+    target_link_libraries(dc24h_web_install_tests PRIVATE api_test_support beta_test_support Python3::Python dc24h_install_support)
     dc24h_beta_fixture(dc24h_web_install_tests)
     add_test(NAME installer.browser COMMAND dc24h_web_install_tests
         "${CMAKE_CURRENT_SOURCE_DIR}" "${dc24h_test_openssl}")
-    set_tests_properties(installer.browser PROPERTIES TIMEOUT 20)
+    add_dependencies(dc24h_web_install_tests dc24h-install-support)
+    set_tests_properties(installer.browser PROPERTIES TIMEOUT 20
+        ENVIRONMENT "DC24H_INSTALL_SUPPORT=$<TARGET_FILE:dc24h-install-support>")
 
     add_executable(migration_catalog_tests tests/migration_catalog_tests.cpp)
     target_link_libraries(migration_catalog_tests PRIVATE beta_test_support)

@@ -17,8 +17,7 @@ import subprocess
 import sys
 import tempfile
 
-from dc24h_home import DEFAULT_HUB_NAME, install_paths
-from dc24h_service import MANAGED_UNITS, programs_for_release, units_for_release
+from stage4_install import DEFAULT_HUB_NAME, MANAGED_UNITS, install_paths, programs_for_release, units_for_release
 
 
 class UpgradeError(ValueError):

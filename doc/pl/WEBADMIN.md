@@ -1,4 +1,4 @@
-# WebAdmin — 0.9.20-rc.2+build.73
+# WebAdmin — 0.9.20-rc.2+build.74
 
 Przełącznik języka otwiera odpowiednią instrukcję z rewizji Git, z której
 zbudowano interfejs. [Historia WebAdmina](WEBADMIN_HISTORY.md) opisuje zakres
