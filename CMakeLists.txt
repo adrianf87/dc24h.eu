@@ -1757,10 +1757,9 @@ if(BUILD_TESTING)
                 ${adc_auth_test_arguments} "$<TARGET_FILE:adc_credential_tests>" adc)
             add_test(NAME accounts.management.process COMMAND adc_authentication_process_tests
                 ${adc_auth_test_arguments} "$<TARGET_FILE:account_management_tests>" management)
+            # Keep login deadlines and concurrent password derivations independent of other fixtures.
             set_tests_properties(accounts.adc_authentication.process accounts.management.process PROPERTIES
-                TIMEOUT 240 ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
-            # The management fixture runs two password derivations concurrently.
-            set_tests_properties(accounts.management.process PROPERTIES PROCESSORS 2)
+                RUN_SERIAL TRUE TIMEOUT 240 ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
         endif()
 
         add_executable(account_webadmin_process_tests
@@ -1774,7 +1773,8 @@ if(BUILD_TESTING)
             "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:dc24h-account-admin>" "$<TARGET_FILE:account_webadmin_tests>"
             "${MARIADB_INSTALL_DB_EXECUTABLE}" "${MARIADBD_EXECUTABLE}"
             "${MARIADB_CLIENT_EXECUTABLE}" "${MARIADB_ADMIN_EXECUTABLE}")
-        set_tests_properties(accounts.webadmin.process PROPERTIES TIMEOUT 180
+        # This fixture makes real scrypt requests inside short mutation and expiry windows.
+        set_tests_properties(accounts.webadmin.process PROPERTIES RUN_SERIAL TRUE TIMEOUT 180
             ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
         add_test(NAME database.process COMMAND database_process_tests ${database_process_arguments})
         add_test(NAME database.core.process COMMAND database_process_tests ${database_process_arguments} --core-test "$<TARGET_FILE:database_core_tests>")

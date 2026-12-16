@@ -371,7 +371,12 @@ Json verify_bundle(const fs::path& path, std::string_view group, std::string_vie
     const Json identity{{"source_sha", sha}, {"runner_image", image}, {"runner_os", "Linux"},
                         {"run_id", run_id}, {"run_attempt", attempt}};
     const auto matches = [&](const Json& row) {
-        return std::ranges::all_of(identity.items(), [&](const auto& field) { return row.at(field.key()) == field.value(); });
+        for (const auto& [key, value] : identity.items()) {
+            if (row.at(key) != value) {
+                return false;
+            }
+        }
+        return true;
     };
     require(data.at("schema") == 1 && data.at("group") == group && matches(data), "Qualification bundle identity mismatch");
     const auto& rows = data.at("results");
