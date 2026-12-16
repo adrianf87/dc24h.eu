@@ -2,6 +2,8 @@
 
 ## dc24h.eu RC.2 Build 73
 
+- Run the Stage III qualification matrix, loopback and OWNER-dispatch checks, and exact-commit reporting with the C++20 qualification driver.
+- Use native commands for Beta 07 fault, package, dependency, recovery and release-candidate evidence. Recovery preflight accepts existing private archive manifests and streams SQL migration history.
 - Run the Stage IV identity and migration evidence, Stage V documentation, Stage VI preflight, and WebAdmin installation and live browser integration tests with C++20 fixtures.
 - Verify and atomically publish optional prebuilt WebAdmin assets with a native CMake helper.
 - Add the Build 73 upgrade manifest. Build 72 can upgrade directly with hub migration 13 and WebAdmin migration 11.

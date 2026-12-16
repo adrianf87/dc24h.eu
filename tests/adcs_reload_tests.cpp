@@ -35,7 +35,7 @@ void test_reload(const std::string& binary, const std::string& openssl) {
     const auto original = certificates.server("old", trusted, hostname);
     const auto replacement = certificates.server("new", trusted, hostname);
     const auto wrong = certificates.server("wrong", trusted, "foreign.test");
-    const auto expired = certificates.server("expired", trusted, hostname, false, true);
+    const auto expired = certificates.server("expired", trusted, hostname, false, process_test::CertificateValidity::expired);
     const auto untrusted = certificates.server("untrusted", foreign, hostname);
     const auto bogus = directory.path / "bogus.pem";
     write_private_file(bogus, "damaged certificate\n");

@@ -15,7 +15,7 @@ Status: **OWNER approved the technical naming policy on 2026-11-25; the code-onl
 | Service users/groups | `dc24h`, `dc24h-control`, `dc24h-maintenance`, `dc24h-admin`; `config/*.sysusers.example` | **Keep** existing identities, UID/GID and permissions absent a separate account-migration decision. |
 | Installation/state paths | `/etc/dc24h`, `/var/lib/dc24h`, `/run/dc24h`, `/var/log/dc24h`, `/opt/dc24h/webadmin`, `/usr/local/share/dc24h/webadmin` | **Keep** until a separately authorized backed-up state migration/rollback. Never create two active writers. |
 | Internal/protocol identities | `DC24H_*`, C++ `dc24h` namespace and `include/dc24h`, MariaDB `dc24h` schema, ADC/ADCS | **Keep**; branding does not imply protocol, database or API-key migration. |
-| CI-only `.deb` | `dc24h-high-starter-ci-fixture` and inert service, in `scripts/beta07_ci_deb.py` | Proposed `dc24h-twilight-ci-fixture`; a different Debian `Package:` is **not** an in-place upgrade. Require dedicated transition, conflict and downgrade tests. |
+| CI-only `.deb` | `dc24h-high-starter-ci-fixture` and inert service, in `beta_evidence deb-fixture` | Proposed `dc24h-twilight-ci-fixture`; a different Debian `Package:` is **not** an in-place upgrade. Require dedicated transition, conflict and downgrade tests. |
 | Trust and public networking | `dc24h.eu` example hosts/Origin, TLS/certificates, WebAuthn `rpID` | **Keep**; requires separate infrastructure authority. |
 
 ## OWNER-approved P1 naming decision
@@ -35,7 +35,7 @@ Status: **OWNER approved the technical naming policy on 2026-11-25; the code-onl
 
 ## Dedicated name-transition rehearsal — GitHub-hosted CI only
 
-- `beta07_ci_deb.py` builds two distinct, inert `dc24h-high-starter-ci-fixture` and `dc24h-twilight-ci-fixture` packages with symmetric `Conflicts`, without `Replaces`, maintainer scripts on normal fixtures or auto-activation. Their payloads use exact historical and current built C++ binaries.
+- `beta_evidence deb-fixture` builds two distinct, inert `dc24h-high-starter-ci-fixture` and `dc24h-twilight-ci-fixture` packages with symmetric `Conflicts`, without `Replaces`, maintainer scripts on normal fixtures or auto-activation. Their payloads use exact historical and current built C++ binaries.
 - `dc24h_stage4_migration_process_tests.cpp` requires a clean old-name install; rejects the new package until the old one is explicitly purged; rehearses injected pre-install failure and recovery of the old name; explicitly switches to the new name, rejects accidental legacy reinstall and actually rolls back to the old name. It checks dpkg ownership, installed SHA-256 and dormant non-enabled fixture units.
 - Unique synthetic, non-network `sleep` units validate systemd's operator marker, `Conflicts` stopping the old unit and old-unit restart after the new unit stops. They never touch the actual hub units, state, or `/etc/dc24h` approval marker.
 - `dc24h_stage4_migration_gate` refuses wrong source/OS, missing positive or negative proofs, inconsistent executable hashes and any production authorization. Evidence is attached to the existing Ubuntu VM artifacts at the exact tested SHA.

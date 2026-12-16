@@ -12,9 +12,11 @@ PR do main i push do main uruchamiają tę samą izolowaną matrycę. Raport ozn
 
 Zadanie dowodowe pobiera niezmienne artefakty Actions i publikuje `stage3-qualification-report-<attempt>` z sumami. Pobrać artefakty tej samej próby i sprawdzić wewnętrzne manifesty z ich katalogów poleceniem `sha256sum -c SHA256SUMS`. Pełna kolejna próba wymaga ponownego pełnego workflow.
 
+Workflow kompilują program `stage3_qualification` w C++20 z `cmake/stage3`. Podpolecenia `run` i `report` tworzą dowody i weryfikują matrycę. Test CTest `public.stage3.qualification` sprawdza offline spójność dowodów i warunki uruchomienia przez OWNER.
+
 ## Historyczna rozszerzona stabilność publiczna OWNER
 
-Z konta OWNER w Actions wybierano `debian13-stage3-full-qualification.yml` zarejestrowany na chronionym main, zatwierdzoną gałąź i pełny zweryfikowany SHA. Historyczny czas 32–35 minut plus kolejka; timeout 40 minut, maksymalnie dwóch syntetycznych gości i ograniczony harmonogram połączeń.
+Z konta OWNER w Actions wybierano `debian13-stage3-full-qualification.yml` zarejestrowany na chronionym main, zatwierdzoną gałąź i pełny zweryfikowany SHA. Próba trwa około 32–35 minut po zbudowaniu programu, a limit zadania wynosi 50 minut. Obejmuje maksymalnie dwóch syntetycznych gości i ograniczony harmonogram połączeń.
 
 ```bash
 gh workflow run debian13-stage3-full-qualification.yml \

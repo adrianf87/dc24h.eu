@@ -311,7 +311,7 @@ std::size_t copy_private_state(const fs::path& source, const fs::path& destinati
     return private_recovery_files.size();
 }
 
-Json hashed_private_file(const fs::path& path, std::uint64_t maximum) {
+Json hashed_private_file(const fs::path& path, std::uint64_t maximum, const std::function<void(int)>& scan = {}) {
     const auto directory = open_private_directory(path.parent_path());
     const auto leaf = path.filename();
     require(leaf != "." && leaf != ".." && !leaf.empty(), "Invalid recovery input name");
@@ -349,6 +349,9 @@ Json hashed_private_file(const fs::path& path, std::uint64_t maximum) {
         return hex;
     };
     const auto hash = digest();
+    if (scan) {
+        scan(file.get());
+    }
     struct stat current{};
     require(hash == digest() && ::fstatat(directory.get(), leaf.c_str(), &current, AT_SYMLINK_NOFOLLOW) == 0 &&
             private_type(current, false) && same_inode(before, current) && current.st_size == before.st_size &&
@@ -457,7 +460,7 @@ Json private_recovery_command(const std::vector<std::string>& arguments) {
 }
 
 Json verify_recovery_pair(const fs::path& dump, const fs::path& snapshot, const fs::path& manifest,
-                          std::optional<std::string_view> sha) {
+                          std::optional<std::string_view> sha, const std::function<void(int)>& scan_dump) {
     const auto pair_directory = open_private_directory(manifest.parent_path());
     const auto raw = read_private(pair_directory.get(), manifest.filename(), 4096);
     const auto pair = Json::parse(raw);
@@ -474,10 +477,11 @@ Json verify_recovery_pair(const fs::path& dump, const fs::path& snapshot, const 
     }
     const auto snapshot_manifest = snapshot / private_manifest;
     const auto before = hashed_private_file(snapshot_manifest, 4096);
-    require(before == pair.at("private_manifest") && hashed_private_file(dump, max_dump) == pair.at("mariadb_dump"),
+    require(before == pair.at("private_manifest") && hashed_private_file(dump, max_dump, scan_dump) == pair.at("mariadb_dump"),
             "MariaDB/private-state recovery pair mismatch");
     (void)verify_private_snapshot(snapshot);
-    require(hashed_private_file(snapshot_manifest, 4096) == before, "Private snapshot manifest changed during verification");
+    require(hashed_private_file(snapshot_manifest, 4096) == before &&
+            read_private(pair_directory.get(), manifest.filename(), 4096) == raw, "Recovery manifest changed during verification");
     return {{"schema", 1}, {"verified_files", private_recovery_files.size() + 1}, {"commit_sha", pair.at("commit_sha")},
             {"pair_hash", sha256(raw)}, {"mariadb_restored", false}, {"rpo_rto_measured", false}};
 }

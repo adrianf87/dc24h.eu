@@ -146,7 +146,7 @@ void invalid_leaf_roles(const char* binary, const char* openssl) {
     const TestDirectory directory("dc24h-tls-invalid-leaves");
     const TlsTestCredentials certs(openssl, directory.path);
     const auto issuer = certs.authority("issuer", "Disposable TLS Policy CA");
-    const auto expired = certs.server("expired", issuer, "localhost", false, true);
+    const auto expired = certs.server("expired", issuer, "localhost", false, process_test::CertificateValidity::expired);
     const auto checked = check(binary, expired, false, true);
     checked.expect(2);
     contains(checked.err, "Certyfikat TLS nie jest ważny w chwili uruchomienia");

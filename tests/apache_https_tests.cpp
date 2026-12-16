@@ -246,7 +246,7 @@ void run(const std::string& apache, const fs::path& modules, const fs::path& exa
 
     options.ipv6 = false;
     const auto ecdsa = fixture.server("ecdsa", issuer, apache_hostname, true);
-    const auto expired = fixture.server("expired", issuer, apache_hostname, false, true);
+    const auto expired = fixture.server("expired", issuer, apache_hostname, false, process_test::CertificateValidity::expired);
     options.tls = fullchain(ecdsa, issuer);
     {
         const ApacheFixture server(options);

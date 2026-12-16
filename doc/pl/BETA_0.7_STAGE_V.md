@@ -10,7 +10,7 @@ Wyłącznie GitHub-hosted Ubuntu 22.04/24.04/26.04. Trzy okna w każdym profilu:
 
 ## 0.7.18 — przeciążenie i zakończenie pracy
 
-Izolowane testy procesu sprawdzają półotwarte TLS, powolne czytanie ADC/ADCS, zaległy bufor, odmowy i limity kolejek, równoległego zdrowego klienta, reconnect oraz SIGTERM/drain. Dodatkowa bramka `beta07_bounded_fault_gate.py` wymaga przejścia pięciu zestawów CTest w limicie **240 sekund na przypadek**. Wewnętrzne testy mają własne ostrzejsze granice kolejek, pamięci i zamknięcia. ASan/UBSan nadal są obowiązkowe. Raport zawiera tylko stałe nazwy przypadków i czas — nigdy surowe logi ani dane klientów.
+Izolowane testy procesu sprawdzają półotwarte TLS, powolne czytanie ADC/ADCS, zaległy bufor, odmowy i limity kolejek, równoległego zdrowego klienta, reconnect oraz SIGTERM/drain. Dodatkowa bramka `beta_evidence bounded-faults` wymaga przejścia pięciu zestawów CTest w limicie **240 sekund na przypadek**. Wewnętrzne testy mają własne ostrzejsze granice kolejek, pamięci i zamknięcia. ASan/UBSan nadal są obowiązkowe. Raport zawiera tylko stałe nazwy przypadków i czas — nigdy surowe logi ani dane klientów.
 
 ## 0.7.19 — zależności i pochodzenie kodu
 
@@ -22,7 +22,7 @@ Izolowane testy procesu sprawdzają półotwarte TLS, powolne czytanie ADC/ADCS,
 
 C++ (hub, API, kontroler), Node/React WebAdmin, testy, CMake, npm manifest/lockfile, README i changelog wskazują `beta-0.7.20`. **To nie jest zgoda na wydanie, tag ani wdrożenie.** MariaDB pozostaje przy schemacie v11; WebAdmin zdalny jest lokalny, tylko do odczytu danych zbiorczych, bez zdalnej zmiany uprawnień, uruchamiania huba czy logowania bez hasła.
 
-Bramka `beta07_stage1_completion_gate.py` sprawdza deklaracje 20 patchy, **17 wymaganych zakończonych sukcesem zadań CI** i dziesięciu kategorii dowodów na jednym SHA. Nowa `beta07_release_candidate_gate.py` dodatkowo odmawia przy braku lub niespójności **21 raportów** (7 typów × 3 Ubuntu): SBOM, npm audit, pomiary, awarie, dpkg, MariaDB+5 plików i chaos.
+Bramka `beta07_stage1_completion_gate.py` sprawdza deklaracje 20 patchy, **17 wymaganych zakończonych sukcesem zadań CI** i dziesięciu kategorii dowodów na jednym SHA. Nowa `beta_evidence beta07-candidate` dodatkowo odmawia przy braku lub niespójności **21 raportów** (7 typów × 3 Ubuntu): SBOM, npm audit, pomiary, awarie, dpkg, MariaDB+5 plików i chaos.
 
 **Ważne:** bramka offline nie potwierdza samodzielnie autentyczności deklaracji z GitHub Actions. Owner/operator musi osobno porównać prawdziwe wyniki API GitHub, nazwy zadań, run ID/attempt, SHA i pochodzenie artefaktów. Nawet pozytywny test struktury raportów zwraca `merge_authorized=false`. Gdy CI jest w toku, status pozostaje `NO-GO`.
 
@@ -30,7 +30,7 @@ Bramka `beta07_stage1_completion_gate.py` sprawdza deklaracje 20 patchy, **17 wy
 
 1. Po osobnej zgodzie i wyłącznie na odizolowanym hoście zatrzymaj wszystkich autorów zapisu MariaDB i WebAdmin. Blokada SQL nie zastępuje zatrzymania zapisu pięciu plików.
 2. Zabezpiecz jeden sparowany zestaw: eksport SQL v11, `mfa.json`, `replay.jsonl`, `audit.jsonl`, `passkeys.json`, `rate-limits.json`, manifest prywatny i `recovery-pair.json`. Zapis wyłącznie dla właściciela, bez dowiązań i częściowych kopii. Nie publikuj kopii ani sekretów.
-3. Zweryfikuj SHA źródła i wszystkie sumy, schematy prywatne oraz 11 migracji narzędziem `beta07_recovery_preflight.py`, wskazując **nieistniejące jeszcze** katalogi docelowe. Przy odmowie zachowaj oryginały bez zmian.
+3. Zweryfikuj SHA źródła i wszystkie sumy, schematy prywatne oraz 11 migracji narzędziem `beta07_recovery_preflight`, wskazując **nieistniejące jeszcze** katalogi docelowe. Przy odmowie zachowaj oryginały bez zmian.
 4. Wykonaj import SQL do **świeżej, testowej** instancji MariaDB i odtworzenie pięciu plików do nowego prywatnego katalogu. Sprawdź `--database-status`, rolę i uprawnienia kont, weryfikatory, cofnięte passkeys i epoch, audyt, replay oraz limity prób. W razie niezgodności nie uruchamiaj usług.
 5. W teście pakietów `.deb` potwierdź instalację poprzedniej i nowej wersji, odmowę uszkodzonego pakietu i celowo nieudanego `preinst`, zachowanie stanu dpkg, **rzeczywisty downgrade** i ponowną kontrolę zestawu po restarcie MariaDB. Pakiet CI nie jest pakietem produkcyjnym; jego jednostka systemd ma nieaktywny warunek.
 6. Odtworzenie produkcyjne, rzeczywisty czas niedostępności/RPO/RTO i zarządzanie usługami wymagają odrębnej zgody i próby operacyjnej Ownera. Nie przenoś wniosków ze środowiska CI na działający hub.

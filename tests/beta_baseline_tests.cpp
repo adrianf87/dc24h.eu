@@ -44,15 +44,17 @@ void check_runner_policy(SourceChecks& sources) {
     sources.check(".github/workflows/public-stage3-qualification.yml",
         {"  pull_request:", "  push:", "os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04]",
          "runs-on: ${{ matrix.os }}", "sudo -n id -u", "group: [two-client, tls-fixtures, stability]",
-         "needs: [offline, sandbox, loopback]", "contents: read", R"(test "$RUNNER_ENVIRONMENT" = github-hosted)"},
+         "needs: [offline, sandbox, loopback]", "contents: read", "stage3_qualification\" run offline",
+         "stage3_qualification\" report", R"(test "$RUNNER_ENVIRONMENT" = github-hosted)"},
         {"systemctl restart", "sudo -n python3", "premerge-host:", "RUN_STAGE3_PUBLIC_QUALIFICATION",
-         "self-hosted", "ssh ", "tls-public", "exposure", "two-client-public", "stage3.run run ncdc"});
+         "self-hosted", "ssh ", "tls-public", "exposure", "two-client-public", "stage3_qualification\" run ncdc",
+         "python3 -m stage3"});
     sources.check(".github/workflows/debian13-stage3-full-qualification.yml",
-        {"  workflow_dispatch:", "RUN_STAGE3_PUBLIC_EXTENDED_STABILITY", "stage3.run run extended",
+        {"  workflow_dispatch:", "RUN_STAGE3_PUBLIC_EXTENDED_STABILITY", "stage3_qualification\" run extended",
          "inputs.production_restarts_ack == false", "bash .github/scripts/install-ci-deps.sh ncdc",
          "contents: read", R"(test "$RUNNER_ENVIRONMENT" = github-hosted)"},
         {"systemctl restart", "sudo -n python3", "premerge-host:", "RUN_STAGE3_PUBLIC_QUALIFICATION",
-         "self-hosted", "ssh "});
+         "self-hosted", "ssh ", "python3 -m stage3"});
     sources.expect(!fs::exists(sources.root() / ".github/actionlint.yaml"), "Retired custom-runner actionlint shim remains");
 }
 

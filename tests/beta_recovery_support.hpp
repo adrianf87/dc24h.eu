@@ -38,6 +38,9 @@ std::string hex_bytes(std::string_view input);
 using MigrationIdentities = std::map<int, std::pair<std::string, std::string>>;
 MigrationIdentities migration_identities(const fs::path& migrations);
 int sql_migration_rows(std::string_view dump, const MigrationIdentities& expected);
+int sql_migration_rows(int dump_fd, const MigrationIdentities& expected);
+void check_recovery_destinations(const std::array<fs::path, 3>& sources, const fs::path& sql_target,
+                                 const fs::path& private_target);
 std::string redacted_row_shape(std::string_view values);
 void locked_offline_capture(bool database_ready, std::vector<std::string> client,
                             const std::function<void()>& capture, std::chrono::seconds timeout = 10s);

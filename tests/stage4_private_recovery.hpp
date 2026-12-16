@@ -29,5 +29,6 @@ Json private_recovery_command(const std::vector<std::string>& arguments);
 Json create_recovery_pair(const fs::path& dump, const fs::path& snapshot, const fs::path& directory,
                           std::string_view sha);
 Json verify_recovery_pair(const fs::path& dump, const fs::path& snapshot, const fs::path& manifest,
-                          std::optional<std::string_view> sha = {});
+                          std::optional<std::string_view> sha = {},
+                          const std::function<void(int)>& scan_dump = {});
 } // namespace beta_test

@@ -16,7 +16,8 @@ namespace process_test {
 
 class TerminalClient {
 public:
-    TerminalClient(const std::string& ncdc, const fs::path& folder, unsigned short columns = 140) {
+    TerminalClient(const std::string& ncdc, const fs::path& folder, unsigned short columns = 140,
+                   bool isolated_environment = false) {
         int master = -1;
         int slave = -1;
         const winsize window{30, columns, 0, 0};
@@ -28,7 +29,15 @@ public:
         terminal_path_ = path.data();
         require(::fcntl(master, F_SETFD, FD_CLOEXEC) == 0 && ::fcntl(slave, F_SETFD, FD_CLOEXEC) == 0,
                 "Cannot configure ncdc pseudo-terminal");
-        child_ = std::make_unique<Child>(std::vector<std::string>{ncdc, "-c", folder.string(), "-n"},
+        const auto flags = ::fcntl(master, F_GETFL);
+        require(flags >= 0 && ::fcntl(master, F_SETFL, flags | O_NONBLOCK) == 0,
+                "Cannot configure nonblocking ncdc terminal");
+        std::vector<std::string> arguments{ncdc, "-c", folder.string(), "-n"};
+        if (isolated_environment) {
+            arguments.insert(arguments.begin(), {"/usr/bin/env", "-i", "HOME=" + folder.string(),
+                              "PATH=/usr/bin:/bin", "TERM=xterm", "LC_ALL=C.UTF-8"});
+        }
+        child_ = std::make_unique<Child>(std::move(arguments),
                                          slave, slave, slave,
                                          std::vector<std::string>{"TERM=xterm", "LC_ALL=C.UTF-8"}, true);
         wait_text("welcome");
@@ -44,9 +53,18 @@ public:
     }
 
     void input(std::string_view remaining) {
+        const auto deadline = std::chrono::steady_clock::now() + 2s;
         while (!remaining.empty()) {
+            const auto time = std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+            require(time > 0ms, "ncdc pseudo-terminal write timed out");
+            pollfd output{master_.get(), POLLOUT, 0};
+            const auto ready = ::poll(&output, 1, static_cast<int>(time.count()));
+            if (ready < 0 && errno == EINTR) {
+                continue;
+            }
+            require(ready > 0 && (output.revents & POLLOUT) != 0, "ncdc pseudo-terminal is not writable");
             const auto sent = ::write(master_.get(), remaining.data(), remaining.size());
-            if (sent < 0 && errno == EINTR) {
+            if (sent < 0 && (errno == EINTR || errno == EAGAIN)) {
                 continue;
             }
             require(sent > 0, "Cannot write to ncdc pseudo-terminal");
@@ -61,7 +79,7 @@ public:
         if (ready > 0 && (input.revents & POLLIN) != 0) {
             std::array<char, 8192> chunk{};
             const auto size = ::read(master_.get(), chunk.data(), chunk.size());
-            require(size >= 0 || errno == EIO || errno == EINTR, "Cannot read ncdc pseudo-terminal");
+            require(size >= 0 || errno == EIO || errno == EINTR || errno == EAGAIN, "Cannot read ncdc pseudo-terminal");
             if (size > 0) {
                 screen_.append(chunk.data(), static_cast<std::size_t>(size));
             }

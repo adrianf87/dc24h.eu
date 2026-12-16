@@ -5,6 +5,7 @@
 ## Metadane i ścieżka aktualizacji do Build 73
 
 - Manifest kreatora WWW ustala wersję docelową huba i WebAdmina na `0.9.20-rc.2+build.73`. Akceptuje buildy 20–41 RC.1 oraz buildy 42–73 RC.2 ze zgodnym inwentarzem instalacji i historią migracji. Build 72 można zaktualizować bezpośrednio przy migracji natywnej 13 i migracji WebAdmina 11. [Manifest Build 73](../../config/upgrades/0.9.20-rc.2+build.73.json)
+- Rekord aktualizacji identyfikuje rewizję źródeł Build 73 pełnym SHA Git. Program kwalifikacji Stage III, polecenia dowodowe Beta i preflight odzyskiwania w C++20 są celami testowymi CMake. Aktualizacja offline kompiluje hub i WebAdmin z `BUILD_TESTING=OFF`.
 - Build 73 udostępnia opcjonalne cele `dc24h-public-stage2-preflight` i `dc24h-remote-pilot-check` z `BUILD_TESTING=OFF`. CMake instaluje je do samodzielnego użytku. Aktualizacja Stage IV korzysta z inwentarza zarządzanych plików usługi.
 - Natywne testy CTest i narzędzia CI są celami testowymi CMake. Instalator aktualizacji buduje i instaluje hub oraz WebAdmin z tego samego checkoutu Build 73, korzystając z inwentarza instalacji Stage IV.
 - Natywne testy CI odczytują JUnit przez Expat i weryfikują archiwa ZIP GitHuba przez libzip. Do kompilacji testów na Debianie lub Ubuntu potrzebne są pakiety `libexpat1-dev`, `libzip-dev` i `pkg-config`. Instalator aktualizacji offline kompiluje z opcją `BUILD_TESTING=OFF`.
