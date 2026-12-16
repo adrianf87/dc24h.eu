@@ -24,7 +24,7 @@ jobs:
   security:
     uses: ./.github/workflows/debian-vm-stage4.yml
   qualify:
-    name: Debian ${{ matrix.version }} QEMU/KVM - Full Qualification
+    name: Debian ${{ matrix.version }} QEMU/KVM — Full Qualification
     needs: [infrastructure, cpp, integration, security]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
