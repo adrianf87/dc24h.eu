@@ -1,5 +1,12 @@
 #include "certificates.hpp"
+#include "hub_config.hpp"
 #include "support.hpp"
+#include "release.hpp"
+#include "recovery.hpp"
+#include "stage4.hpp"
+#include "web_setup.hpp"
+#include "web_form.hpp"
+#include "web_database.hpp"
 
 #include "dc24h/text/public_text.hpp"
 
@@ -58,6 +65,9 @@ json execute(std::string_view operation, const json& args) {
     if (operation == "valid-hub-home") {
         return valid_hub_home(args.at(0).get<std::string>());
     }
+    if (operation == "render-hub-config") {
+        return render_hub_config(args.at(0));
+    }
     if (operation == "install-paths") {
         return install_paths(args.at(0).is_null() ? std::nullopt
                                                : std::optional(args.at(0).get<std::string>()));
@@ -65,6 +75,34 @@ json execute(std::string_view operation, const json& args) {
     if (operation == "check-home") {
         check_home(args.at(0).get<std::string>(), args.at(1).get<bool>());
         return nullptr;
+    }
+    if (operation == "planned-manifest") {
+        return planned_manifest(args.at(0).get<std::string>(), args.at(1).get<std::string>());
+    }
+    if (operation == "release-metadata") {
+        return release_metadata(args.at(0).get<std::string>());
+    }
+    if (operation == "read-upgrade-manifest") {
+        return read_upgrade_manifest(args.at(0).get<std::string>());
+    }
+    if (operation == "require-upgrade-path") {
+        require_upgrade_path(args.at(0), args.at(1));
+        return nullptr;
+    }
+    if (operation == "approved-checkout") {
+        return approved_checkout(args.at(0).get<std::string>()).string();
+    }
+    if (operation.starts_with("recovery-")) {
+        return recovery_operation(operation, args);
+    }
+    if (operation == "web-form") {
+        return web_form(args.at(0), args.at(1));
+    }
+    if (operation == "web-database") {
+        return web_database(args);
+    }
+    if (operation == "shipped-procedures") {
+        return shipped_procedures(args.at(0).get<std::string>(), args.at(1));
     }
     if (operation == "release-features") {
         return release_features(args.at(0).get<std::string>());
@@ -81,6 +119,15 @@ json execute(std::string_view operation, const json& args) {
 
 int main(int argc, char** argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "web-setup") {
+            return web_setup();
+        }
+        if (argc >= 2 && std::string_view(argv[1]) == "upgrade-manifest") {
+            return upgrade_manifest_command(std::span(argv + 2, static_cast<std::size_t>(argc - 2)));
+        }
+        if (argc >= 2 && std::string_view(argv[1]) == "stage4-install") {
+            return stage4_install(std::span(argv + 2, static_cast<std::size_t>(argc - 2)));
+        }
         if (argc == 5 && std::string_view(argv[1]) == "serve-certificates" && ::geteuid() == 0) {
             serve_certificates(CertificateStore(argv[2]), id<uid_t>(argv[3]), id<gid_t>(argv[4]));
             return 0;

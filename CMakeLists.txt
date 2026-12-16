@@ -57,24 +57,7 @@ target_include_directories(dc24h-service PRIVATE include)
 target_compile_options(dc24h-service PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 target_link_libraries(dc24h-service PRIVATE dc24h_service_supervisor)
 set_target_properties(dc24h-service PROPERTIES CXX_EXTENSIONS OFF)
-add_library(dc24h_upgrade_support STATIC
-    src/upgrade/upgrade.cpp
-    src/upgrade/upgrade/inventory.cpp
-    src/upgrade/upgrade/journal.cpp
-    src/upgrade/upgrade/paths.cpp
-    src/upgrade/upgrade/rebuild.cpp
-    src/upgrade/upgrade/schema.cpp
-)
-target_include_directories(dc24h_upgrade_support PUBLIC src/upgrade PRIVATE include)
-target_compile_features(dc24h_upgrade_support PUBLIC cxx_std_20)
-target_compile_options(dc24h_upgrade_support PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-target_link_libraries(dc24h_upgrade_support PUBLIC nlohmann_json::nlohmann_json PRIVATE OpenSSL::Crypto)
-set_target_properties(dc24h_upgrade_support PROPERTIES CXX_EXTENSIONS OFF)
-add_executable(dc24h-upgrade-core src/upgrade/main.cpp)
-target_include_directories(dc24h-upgrade-core PRIVATE include)
-target_compile_options(dc24h-upgrade-core PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-target_link_libraries(dc24h-upgrade-core PRIVATE dc24h_upgrade_support)
-set_target_properties(dc24h-upgrade-core PROPERTIES CXX_EXTENSIONS OFF)
+add_subdirectory(src/upgrade)
 
 add_library(dc24h_stage2_preflight STATIC
     src/operations/public_stage2_preflight.cpp
@@ -756,6 +739,12 @@ if(BUILD_TESTING)
     add_library(stage4_private_recovery_support STATIC tests/stage4_private_recovery.cpp)
     target_link_libraries(stage4_private_recovery_support PUBLIC beta_test_support PRIVATE OpenSSL::Crypto)
     dc24h_beta_fixture(stage4_private_recovery_support)
+    add_executable(stage1_perf_gate scripts/stage1_perf_gate.cpp)
+    target_link_libraries(stage1_perf_gate PRIVATE stage4_performance_support)
+    dc24h_beta_fixture(stage1_perf_gate)
+    add_executable(stage1_recovery_bundle scripts/stage1_recovery_bundle.cpp)
+    target_link_libraries(stage1_recovery_bundle PRIVATE stage4_private_recovery_support)
+    dc24h_beta_fixture(stage1_recovery_bundle)
 
     set(stage1_loopback_reference "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/stage1_ubuntu_loopback_reference.json")
     add_beta_fixture_test(beta.05.stage1.perf.gate stage1_perf_gate_tests stage4_performance_support)

@@ -4,6 +4,8 @@
 
 - Run Beta 07 qualification, Beta 08 interoperability and authenticated recovery, and the Beta 09 storage fixture in C++20.
 - Build and install the native certificate controller, hub home validation and service readiness tool. Stage IV upgrades replace the inventoried certificate script with `dc24h-install-support`.
+- Use C++20 for the Stage IV program and asset deployment, database bootstrap launcher, Unix setup service, setup form validation, release manifests and recovery file inventory, and hub and systemd configuration rendering. The existing upgrade keeps the same bootstrap path and replaces its contents through the recorded inventory.
+- Expose the native Stage I performance and recovery checks as CLI commands and use the native Stage IV endurance checks.
 - Add the Build 74 upgrade manifest. Build 73 can upgrade directly with hub migration 13 and WebAdmin migration 11.
 
 ## dc24h.eu RC.2 Build 73

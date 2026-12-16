@@ -144,7 +144,7 @@ jobs:
           node_prefix=$(dirname "$(dirname "$(command -v node)")")
           fixture_env=("PATH=$node_prefix/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/bin"
                        "GITHUB_ACTIONS=$GITHUB_ACTIONS" "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT")
-          sudo -n env "${fixture_env[@]}" python3 scripts/stage4_install.py "$node_prefix" "$STAGE5_BUILD" 7178 \
+          sudo -n env "${fixture_env[@]}" "$STAGE5_BUILD/dc24h-install-support" stage4-install --source "$PWD" "$node_prefix" "$STAGE5_BUILD" 7178 \
             >"$STAGE5_RAW/database.log" 2>&1
           sudo -n env "${fixture_env[@]}" python3 scripts/stage4_test_database.py 7178 >>"$STAGE5_RAW/database.log" 2>&1
           ctest --test-dir "$STAGE5_BUILD" --no-tests=error --output-on-failure -R '^beta\.04\.stage4\.msmtp$' \

@@ -6,7 +6,6 @@ empty, socket-only, have events/binlog disabled, and use a different datadir.
 No service is started or enabled by this module.
 """
 import fcntl
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,7 +16,8 @@ import subprocess
 import sys
 import tempfile
 
-from stage4_install import DEFAULT_HUB_NAME, MANAGED_UNITS, install_paths, programs_for_release, units_for_release
+from installer_support import (DEFAULT_HUB_NAME, MANAGED_UNITS, install_paths, installer_call,
+                               programs_for_release, units_for_release)
 
 
 class UpgradeError(ValueError):
@@ -25,20 +25,8 @@ class UpgradeError(ValueError):
 
 
 SYSTEM_SCHEMAS = {"mysql", "information_schema", "performance_schema", "sys"}
-CODE_ROOTS = (
-    "/opt/dc24h/bin", "/opt/dc24h/scripts", "/opt/dc24h/database/stage4",
-    "/opt/dc24h/webadmin/dist", "/usr/local/share/dc24h/stage4",
-)
-NPM_ROOT = "/opt/dc24h/webadmin/node_modules"
 UNITS = tuple(f"/etc/systemd/system/{unit}" for unit in MANAGED_UNITS)
 SITE = "/etc/apache2/sites-available/dc24h-stage4-webadmin.conf"
-SNAPSHOT = (
-    "/etc/dc24h", "/etc/dc24h-stage3", "/var/lib/dc24h-stage3",
-    "/var/lib/dc24h-stage4", "/var/lib/dc24h-stage4-auth",
-    "/opt/dc24h", "/usr/local/share/dc24h/stage4",
-    "/usr/local/sbin/dc24h-stage4-init", "/etc/sysusers.d/dc24h-stage4-webadmin.conf",
-    SITE, *UNITS, "/etc/apparmor.d/local/usr.bin.msmtp",
-)
 
 
 def require(ok, message):
@@ -46,44 +34,29 @@ def require(ok, message):
         raise UpgradeError(message)
 
 
+def native(operation, *args):
+    try:
+        return installer_call("recovery-" + operation, *args, timeout=None)
+    except ValueError as error:
+        raise UpgradeError(str(error)) from None
+
+
 def digest(path):
-    h = hashlib.sha256()
-    with Path(path).open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
+    return native("digest", str(path))
 
 
 def sync_directory(path):
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+    native("sync-directory", str(path))
 
 
 def journal(folder, phase, **fields):
-    target = folder / "upgrade.json"
-    previous = json.loads(target.read_text()) if target.exists() else {}
-    previous.update(phase=phase, **fields)
-    fd, temporary = tempfile.mkstemp(prefix=".upgrade-", dir=folder)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as out:
-            json.dump(previous, out, indent=2)
-            out.write("\n")
-            out.flush()
-            os.fsync(out.fileno())
-        os.replace(temporary, target)
-        sync_directory(folder)
-    finally:
-        if os.path.lexists(temporary):
-            os.unlink(temporary)
+    native("journal", str(folder), phase, fields)
 
 
 def recovery_journal(folder, phase, **fields):
     try:
         journal(folder, phase, **fields)
-    except OSError:
+    except (OSError, UpgradeError):
         print("Cannot update recovery journal: " + phase, file=sys.stderr)
 
 
@@ -93,264 +66,76 @@ def identifier(name):
     return chr(96) + name + chr(96)
 
 
-def inside(path, roots):
-    p = Path(path)
-    return p.is_absolute() and ".." not in p.parts and any(
-        p == Path(root) or Path(root) in p.parents for root in roots)
-
-
-def canonical_path(path, leaf_may_be_link=False):
-    p = Path(path)
-    require(p.is_absolute() and str(p) == str(path) and ".." not in p.parts,
-            "Noncanonical inventory path")
-    check = p.parent if leaf_may_be_link else p
-    require(check.resolve(strict=True) == check, "Symlink in managed path: " + str(p))
-    return p
-
-
-def check_root_parents(path):
-    for parent in path.parents:
-        info = parent.lstat()
-        require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0
-                and not info.st_mode & 0o022, "Untrusted managed directory: " + str(parent))
-
-
 def check_publish_path(value):
-    p = Path(value)
-    require(p.is_absolute() and str(p) == value and ".." not in p.parts,
-            "Noncanonical destination")
-    for parent in p.parents:
-        if not os.path.lexists(parent):
-            continue
-        info = parent.lstat()
-        require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0
-                and not info.st_mode & 0o022, "Untrusted destination parent: " + str(parent))
-    if os.path.lexists(p):
-        canonical_path(value)
+    native("check-publish", value)
 
 
 def safe_retire_candidates(old, new_paths):
-    """Only paths recorded in the previous release, absent in the new manifest,
-    and within dedicated immutable code roots can be retired."""
-    return [entry for entry in old
-            if entry["installed_path"] not in new_paths
-            and not entry["is_secret"] and inside(entry["installed_path"], CODE_ROOTS)
-            and entry.get("component") in {"hub", "script", "database", "webadmin"}]
+    retired = set(native("retire", old, sorted(new_paths)))
+    return [entry for entry in old if entry["installed_path"] in retired]
 
 
 def verify_managed_file(entry):
-    p = canonical_path(entry["installed_path"])
-    check_root_parents(p)
-    info = p.lstat()
-    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == 0,
-            "Not an immutable root-owned regular file: " + str(p))
-    require(re.fullmatch(r"[0-9a-f]{64}", entry.get("sha256") or "")
-            and digest(p) == entry["sha256"]
-            and info.st_size == entry["file_size"]
-            and f"{stat.S_IMODE(info.st_mode):04o}" == entry["file_mode"],
-            "Locally modified file; review before upgrade: " + str(p))
-    return p
+    return Path(native("verify-file", entry))
 
 
-def remove_managed_units(i, indexed, target_units):
-    paths = []
-    for value in UNITS:
-        if os.path.lexists(value):
-            require(value in indexed, "Unit is missing from the installed inventory: " + value)
-            paths.append(verify_managed_file(indexed[value]))
-    retired = [path.name for path in paths if path.name not in target_units]
-    if retired:
-        i.run("systemctl", "disable", *retired)
-    for path in paths:
-        path.unlink()
+def remove_managed_units(_installer, indexed, target_units):
+    native("remove-units", indexed, target_units)
 
 
 class Client:
     def __init__(self, socket):
         self.socket = str(socket)
-        require(re.fullmatch(r"/run/(?:[a-zA-Z0-9_-]+/)+[a-zA-Z0-9_.-]+\.sock", self.socket),
-                "Use an absolute local MariaDB socket under /run")
-        path = canonical_path(self.socket)
-        require(stat.S_ISSOCK(path.lstat().st_mode), "MariaDB socket is not a socket")
+        self.call("check")
 
-    def options(self):
-        return ["--no-defaults", "--protocol=socket", "--socket=" + self.socket,
-                "--user=root"]
+    def call(self, operation, database="", *args):
+        return native("database", operation, self.socket, database, *args)
 
     def sql(self, sql, database=None):
-        command = ["mariadb", *self.options(), "--connect-timeout=5", "--local-infile=0",
-                   "--batch", "--skip-column-names", "--raw"]
-        if database:
-            command += ["--database=" + database]
-        # Never put SQL or credentials into the error returned to the caller.
-        result = subprocess.run(command, input=sql.encode(), stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, check=False)
-        require(result.returncode == 0, "MariaDB query failed")
-        return result.stdout.decode("utf-8").splitlines()
+        return self.call("sql", database or "", sql)
 
     def rows(self, sql, database=None):
-        return [json.loads(row) for row in self.sql(sql, database)]
+        return self.call("rows", database or "", sql)
 
     def dump(self, database, target, kind="full"):
-        identifier(database)
-        command = ["mariadb-dump", *self.options(), "--single-transaction",
-                   "--skip-lock-tables", "--hex-blob", "--order-by-primary",
-                   "--skip-comments", "--skip-dump-date"]
-        if kind == "full":
-            command += ["--routines", "--events", "--triggers", "--databases", database]
-        elif kind == "schema":
-            command += ["--no-data", "--routines", "--events", "--triggers", database]
-        elif kind == "data":
-            command += ["--no-create-info", "--skip-triggers", "--skip-add-locks",
-                        "--skip-disable-keys", "--skip-extended-insert", "--complete-insert", database]
-        elif kind == "tables":
-            # A schema account can dump its tables without server-wide privileges.
-            command += ["--no-tablespaces", "--skip-routines", "--skip-events", "--skip-triggers",
-                        "--skip-add-locks", database]
-        else:
-            raise UpgradeError("Unknown dump type")
-        with Path(target).open("xb") as out:
-            result = subprocess.run(command, stdout=out, stderr=subprocess.DEVNULL, check=False)
-            require(result.returncode == 0, "MariaDB dump failed")
-            out.flush()
-            os.fsync(out.fileno())
-        require(Path(target).stat().st_size > 0, "Empty SQL dump")
-        return digest(target)
+        return self.call("dump", database, str(target), kind)
 
     def restore(self, path, expected, database=None):
-        require(digest(path) == expected, "SQL backup checksum mismatch")
-        command = ["mariadb", *self.options(), "--connect-timeout=5", "--local-infile=0", "--binary-mode", "--batch"]
-        if database:
-            command += ["--database=" + database]
-        with Path(path).open("rb") as stream:
-            result = subprocess.run(command, stdin=stream, stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL, check=False)
-        require(result.returncode == 0, "MariaDB restore failed")
-
-    def info(self):
-        rows = self.rows("SELECT JSON_OBJECT('datadir',@@datadir,'socket',@@socket,"
-                         "'network',IF(@@skip_networking,1,0),'events',CAST(@@event_scheduler AS CHAR),"
-                         "'binlog',IF(@@log_bin,1,0),'version',@@version);")
-        require(len(rows) == 1 and os.path.samefile(rows[0]["socket"], self.socket),
-                "MariaDB endpoint identity mismatch")
-        return rows[0]
+        self.call("restore", database or "", str(path), expected)
 
     def schemas(self):
-        return set(self.sql("SELECT SCHEMA_NAME FROM information_schema.SCHEMATA;"))
+        return set(self.call("schemas"))
 
     def idle(self):
-        require(self.sql("SELECT COUNT(*) FROM information_schema.PROCESSLIST "
-                         "WHERE ID<>CONNECTION_ID();") == ["0"],
-                "MariaDB has other clients; quiesce all writers first")
-        require(str(self.info()["events"]).upper() in {"OFF", "DISABLED", "0"},
-                "Disable the MariaDB event scheduler during upgrade")
-        require(str(self.info()["network"]) == "1" and str(self.info()["binlog"]) == "0",
-                "Disable network access and binary logging for offline upgrade")
-        require(not self.sql("SHOW ALL SLAVES STATUS;"), "Replication is not supported by this upgrade")
-        wsrep = self.sql("SHOW VARIABLES LIKE 'wsrep_on';")
-        require(not wsrep or wsrep == ["wsrep_on\tOFF"], "Galera is not supported by this upgrade")
+        self.call("idle")
 
     def drop(self, name):
-        self.sql("DROP DATABASE " + identifier(name) + ";")
+        self.call("drop", name)
 
     def create(self, name):
-        self.sql("CREATE DATABASE " + identifier(name) +
-                 " CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;")
-
-    def tables(self, name):
-        return self.rows("SELECT JSON_OBJECT('name',TABLE_NAME,'type',TABLE_TYPE,"
-                         "'engine',ENGINE,'next',AUTO_INCREMENT) FROM information_schema.TABLES "
-                         "WHERE TABLE_SCHEMA=DATABASE() ORDER BY TABLE_NAME;", name)
+        self.call("create", name)
 
     def release(self, name):
-        rows = self.rows("SELECT JSON_OBJECT('id',id,'installation_id',installation_id,"
-                         "'release_name',release_name,'git_commit',git_commit,"
-                         "'db_schema_version',db_schema_version,"
-                         "'native_migration_version',native_migration_version,"
-                         "'webadmin_migration_version',webadmin_migration_version) "
-                         "FROM dc24h_installed_releases WHERE is_current=TRUE;", name)
-        require(len(rows) == 1, "Exactly one current installed release is required")
-        return rows[0]
+        return self.call("current-release", name)
 
     def inventory(self, name):
-        rows = self.rows("SELECT JSON_OBJECT('installed_path',f.installed_path,"
-                         "'component',f.component,'sha256',f.sha256,'file_size',f.file_size,"
-                         "'file_mode',f.file_mode,'is_secret',f.is_secret,"
-                         "'source_path',f.source_path) "
-                         "FROM dc24h_installed_files f JOIN dc24h_installed_releases r "
-                         "ON r.id=f.release_id WHERE r.is_current=TRUE ORDER BY f.installed_path;", name)
-        require(bool(rows), "Previous file inventory is missing")
-        return rows
+        return self.call("current-inventory", name)
 
     def verify_installation(self, name, installation_id):
-        require(self.sql("SELECT id FROM dc24h_installation;", name) == [installation_id],
-                "Database does not belong to this installation")
-
-
-def snapshot_paths(hub_home):
-    paths = install_paths(hub_home)
-    paths.check_home()
-    return (*SNAPSHOT, *map(str, paths.managed_trees), *((str(paths.ssl),) if paths.ssl else ()))
+        self.call("verify-installation", name, installation_id)
 
 
 def snapshot_files(folder, *, require_installation=True, hub_home=None):
-    present = []
-    for value in snapshot_paths(hub_home):
-        p = Path(value)
-        if not os.path.lexists(p):
-            continue
-        canonical_path(value)
-        check_root_parents(p)
-        require(not p.is_mount(), "Mounted installation path requires manual recovery: " + value)
-        present.append(value.lstrip("/"))
-    require(not require_installation or "opt/dc24h" in present and "etc/dc24h" in present,
-            "Existing managed installation is incomplete")
-    # Refuse nested mounts, not just mount points at the listed roots.
-    for line in Path("/proc/self/mountinfo").read_text().splitlines():
-        mount = line.split()[4]
-        mount = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), mount)
-        require(not any(inside(mount, ("/" + item,)) for item in present),
-                "Nested mount in installation snapshot: " + mount)
-    target = folder / "files.tar"
-    command = ["tar", "--acls", "--xattrs", "--numeric-owner", "-C", "/"]
-    files = ["--", *present] if present else ["--files-from=/dev/null"]
-    subprocess.run([*command, "-cf", str(target), *files], check=True)
-    os.chmod(target, 0o600)
-    with target.open("rb") as stream:
-        os.fsync(stream.fileno())
-    subprocess.run([*command, "-df", str(target)], check=True)
-    return target, digest(target)
+    archive, checksum = native("snapshot", str(folder), hub_home, require_installation)
+    return Path(archive), checksum
 
 
 def restore_files(folder, archive, expected, *, hub_home=None):
-    require(digest(archive) == expected, "File backup checksum mismatch")
-    # Never recursively delete a failed deployment. Quarantine each dedicated
-    # tree/fixed file on its own filesystem, then restore the verified snapshot.
-    quarantine = []
-    for value in snapshot_paths(hub_home):
-        p = Path(value)
-        if not os.path.lexists(p):
-            continue
-        canonical_path(value)
-        check_root_parents(p)
-        require(not p.is_mount(), "Cannot quarantine mounted installation")
-        target = Path(tempfile.mkdtemp(prefix=".dc24h-failed-", dir=p.parent)) / p.name
-        os.rename(p, target)
-        quarantine.append(str(target))
-        recovery_journal(folder, "rollback-files", quarantine=quarantine)
-    subprocess.run(["tar", "--acls", "--xattrs", "--numeric-owner", "--same-owner",
-                    "--same-permissions", "-C", "/", "-xf", str(archive)], check=True)
-    subprocess.run(["tar", "--acls", "--xattrs", "--numeric-owner", "-C", "/",
-                    "-df", str(archive)], check=True)
+    native("restore", str(folder), str(archive), expected, hub_home)
 
 
-def check_stopped(i):
-    require(not os.path.lexists(i.APACHE_ENABLED), "Disable the Stage IV Apache site first")
-    for unit in (*MANAGED_UNITS, *i.LEGACY_SERVICES):
-        state = i.run("systemctl", "show", "--property=ActiveState,DropInPaths", unit,
-                      capture_output=True, text=True).stdout.splitlines()
-        require("ActiveState=inactive" in state and "DropInPaths=" in state,
-                "Stop services and review drop-ins: " + unit)
+def check_stopped(_installer):
+    native("check-stopped")
 
 
 def clean_source(i, expected):
@@ -360,77 +145,16 @@ def clean_source(i, expected):
             "Use an unchanged, committed source checkout")
 
 
-
 def validate_npm_tree(old, allow_legacy):
-    root = Path(NPM_ROOT)
-    canonical_path(str(root))
-    check_root_parents(root)
-    require(root.is_dir(), "npm dependency tree missing")
-    previous = {entry["installed_path"]: entry for entry in old
-                if inside(entry["installed_path"], (NPM_ROOT,))}
-    observed = set()
-    for folder, dirs, names in os.walk(root, followlinks=False):
-        for name in names + [d for d in dirs if (Path(folder) / d).is_symlink()]:
-            path = Path(folder) / name
-            observed.add(str(path))
-            if path.is_symlink():
-                canonical_path(str(path), leaf_may_be_link=True)
-                check_root_parents(path)
-                target = os.readlink(path)
-                require(not Path(target).is_absolute() and root in path.resolve(strict=True).parents,
-                        "Unsafe npm symlink: " + str(path))
-                info = path.lstat()
-                require(info.st_uid == 0, "Unexpected npm symlink owner")
-                if str(path) in previous:
-                    entry = previous[str(path)]
-                    require(entry["source_path"] == "generated:npm-ci-link" and
-                            entry["sha256"] == hashlib.sha256(os.fsencode(target)).hexdigest() and
-                            entry["file_size"] == info.st_size,
-                            "Locally modified npm symlink: " + str(path))
-            else:
-                canonical_path(str(path))
-                check_root_parents(path)
-                info = path.lstat()
-                require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1,
-                        "Unexpected npm file: " + str(path))
-                if str(path) in previous:
-                    verify_managed_file(previous[str(path)])
-    require(set(previous) <= observed, "Previous npm inventory contains missing files")
-    if set(previous) != observed:
-        # Legacy Build 5 recorded only the hidden lockfile. No other unknown
-        # files may be silently replaced once complete inventory is available.
-        require(allow_legacy and set(previous) == {str(root / ".package-lock.json")},
-                "Incomplete npm inventory; legacy lockfile-only upgrade requires explicit acknowledgement")
-
+    native("validate-npm", old, allow_legacy)
 
 
 def capture_grants(prod, name, record, hub_user):
-    web_user = "dc24h_" + record["id"][:8] + "_production"
-    accounts = {}
-    for user in (web_user, web_user + "_auth", hub_user):
-        require(re.fullmatch(r"[a-z][a-z0-9_]{0,63}", user), "Unsafe service SQL account")
-        require(prod.sql("SELECT Host FROM mysql.user WHERE User='" + user + "';") == ["localhost"],
-                "Upgrade requires existing local-only service SQL accounts")
-        account = "'" + user + "'@'localhost'"
-        grants = prod.sql("SHOW GRANTS FOR " + account + ";")
-        require(bool(grants) and all(line.startswith("GRANT ") and
-                (" ON *.* TO " in line and line.startswith("GRANT USAGE ") or
-                 " ON " + identifier(name) + "." in line or
-                 " ON PROCEDURE " + identifier(name) + "." in line) and
-                "WITH GRANT OPTION" not in line.upper() for line in grants),
-                "Unexpected external SQL grant; audited migration required")
-        accounts[account] = grants
-    return accounts
+    return prod.call("capture-grants", name, record["id"], hub_user)
 
 
 def restore_grants(prod, saved):
-    # Only the three pre-existing, verified local service accounts are affected.
-    for account, grants in saved.items():
-        if sorted(prod.sql("SHOW GRANTS FOR " + account + ";")) != sorted(grants):
-            prod.sql("REVOKE ALL PRIVILEGES, GRANT OPTION FROM " + account + ";")
-            prod.sql("\n".join(line.rstrip(";") + ";" for line in grants))
-        require(sorted(prod.sql("SHOW GRANTS FOR " + account + ";")) == sorted(grants),
-                "SQL grant rollback verification failed")
+    prod.call("restore-grants", "", saved)
 
 
 class UpgradeEngine:
@@ -461,7 +185,7 @@ def run_upgrade(i, args):
 
 def run_upgrade_build(i, args, build):
     from dataclasses import asdict
-    from stage4_install import planned_manifest
+    from installer_support import planned_manifest
 
     require(os.geteuid() == 0 and i.platform_id() in {"debian", "ubuntu"},
             "Upgrade requires root on Debian/Ubuntu")
@@ -643,7 +367,7 @@ def run_upgrade_build(i, args, build):
             i.run("systemctl", "daemon-reload")
             web, hub = i.configure_certificates(cfg["web"], cfg["hub"], paths)
             manifest_path = Path(build) / "installed-files.json"
-            i.run(sys.executable, str(i.SOURCE / "scripts/stage4_install.py"),
+            i.run(str(Path(build) / "dc24h-install-support"), "stage4-install", "--source", str(i.SOURCE),
                   "--manifest-out", str(manifest_path),
                   *(("--hub-home", hub_home) if hub_home else ()), cfg["node_dir"], build,
                   web.port, web.domain, web.bind_ipv4, web.fullchain, web.private_key, umask=0o022)

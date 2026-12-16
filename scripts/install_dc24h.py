@@ -25,10 +25,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from stage4_install import (
+from installer_support import (
     CERTIFICATE_FILES, CERTIFICATE_TARGETS, CertificateError, CertificateStore, DEFAULT_HUB_DESCRIPTION,
     DEFAULT_HUB_NAME, MANAGED_UNITS, SPLIT_UNITS, UNIT, default_hub_home, default_hub_name,
-    install_paths, programs_for_release, release_features, units_for_release, valid_hub_home, valid_hub_name,
+    install_paths, installer_call, programs_for_release, release_features, units_for_release, valid_hub_home, valid_hub_name,
 )
 
 
@@ -675,73 +675,7 @@ def bootstrap(record, web, database, hub_user, root_user, db_host, db_port, db_s
 
 
 def release_metadata(source=None):
-    """Read the hub and WebAdmin release name and versions from the checked-out source tree."""
-    source = SOURCE if source is None else source
-    cmake_text = (source / "CMakeLists.txt").read_text(encoding="utf-8")
-    status_text = (source / "webadmin/src/lib/status.ts").read_text(encoding="utf-8")
-    hub_ver = re.search(r'set\(DC24H_VERSION\s+"([^"]+)"\)', cmake_text)
-    rel_name = re.search(r'set\(DC24H_RELEASE_NAME\s+"([^"]+)"\)', cmake_text)
-    web_ver = re.search(r'export const WEBADMIN_VERSION\s*=\s*"([^"]+)"', status_text)
-    web_name = re.search(r'export const WEBADMIN_RELEASE_NAME\s*=\s*"([^"]+)"', status_text)
-    if not hub_ver or not rel_name or not web_ver or not web_name:
-        raise InstallationError("Cannot determine hub or WebAdmin release version from source tree.")
-    if hub_ver.group(1) != web_ver.group(1) or rel_name.group(1) != web_name.group(1):
-        raise InstallationError("Hub and WebAdmin release metadata differ.")
-    release_name = f"dc24h.eu {rel_name.group(1)}"
-    git_commit = None
-    git_res = subprocess.run(["git", "-C", str(source), "rev-parse", "HEAD"],
-                             env=COMMAND_ENV, capture_output=True, text=True)
-    if git_res.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", git_res.stdout.strip()):
-        git_commit = git_res.stdout.strip()
-    return {
-        "release_name": release_name,
-        "hub_version": hub_ver.group(1),
-        "webadmin_version": web_ver.group(1),
-        "db_schema_version": release_name,
-        "git_commit": git_commit,
-    }
-
-
-def describe_installed_file(component, path_str, source_path, is_secret):
-    """Inspect an installed regular file on disk and return its DB inventory record."""
-    info = os.lstat(path_str)
-    npm_link = (stat.S_ISLNK(info.st_mode) and source_path == "generated:npm-ci-link"
-                and Path("/opt/dc24h/webadmin/node_modules") in Path(path_str).parents)
-    if not stat.S_ISREG(info.st_mode) and not npm_link:
-        raise InstallationError(f"Expected regular installed file: {path_str}")
-    digest = None
-    if npm_link:
-        # The database stores a link-target digest, never dereferences the link.
-        target = os.readlink(path_str)
-        if Path(target).is_absolute() or not Path(path_str).resolve(strict=True).is_relative_to(
-                Path("/opt/dc24h/webadmin/node_modules")):
-            raise InstallationError("Unsafe npm dependency symlink")
-        digest = hashlib.sha256(os.fsencode(target)).hexdigest()
-    elif not is_secret:
-        hasher = hashlib.sha256()
-        with open(path_str, "rb") as stream:
-            for chunk in iter(lambda: stream.read(65536), b""):
-                hasher.update(chunk)
-        digest = hasher.hexdigest()
-    try:
-        owner_user = pwd.getpwuid(info.st_uid).pw_name
-    except KeyError:
-        owner_user = str(info.st_uid)
-    try:
-        owner_group = grp.getgrgid(info.st_gid).gr_name
-    except KeyError:
-        owner_group = str(info.st_gid)
-    return {
-        "component": component,
-        "installed_path": path_str,
-        "source_path": source_path,
-        "sha256": digest,
-        "file_size": info.st_size,
-        "file_mode": f"{stat.S_IMODE(info.st_mode):04o}",
-        "owner_user": owner_user,
-        "owner_group": owner_group,
-        "is_secret": bool(is_secret),
-    }
+    return installer_call("release-metadata", str(SOURCE if source is None else source))
 
 
 def record_inventory(record, db_host, db_port, db_socket, database, root_user, root_password, manifest_entries,
@@ -795,15 +729,7 @@ def record_inventory(record, db_host, db_port, db_socket, database, root_user, r
     if (selected_source / "include/dc24h/configuration/hublist.hpp").is_file():
         extra_entries.append({"component": "config", "installed_path": str(paths.hub_state / "hublist.ini"),
                               "source_path": "generated:hublist", "is_secret": False})
-    seen = set()
-    files = []
-    for entry in (*manifest_entries, *extra_entries):
-        path_str = entry["installed_path"]
-        if path_str in seen or not os.path.lexists(path_str):
-            raise InstallationError(f"Missing or duplicate required installed file: {path_str}")
-        seen.add(path_str)
-        files.append(describe_installed_file(
-            entry["component"], path_str, entry.get("source_path"), entry.get("is_secret", False)))
+    files = installer_call("recovery-describe-files", [*manifest_entries, *extra_entries], timeout=None)
     meta = release_metadata(source) if source is not None else release_metadata()
     payload = {
         "database": {
@@ -988,46 +914,17 @@ def install_hub(hub, database, user, db_host, db_port, db_socket, *,
     uid, gid = hub_identity()
     paths = install_paths(hub_home)
     source = SOURCE if source is None else source
-    unit_file = SYSTEMD_DIR / units_for_release(source)[0]
-    tls_directory = "/run/dc24h-stage3-api" if unit_file == HUB_UNIT else f"/run/credentials/{unit_file.name}"
-    db_location = f"socket = {db_socket}" if db_socket else f"socket =\nhost = {db_host}\nport = {db_port}"
-    bind_addresses = hub.bind_addresses()
-    adc_listeners = "listen = none"
-    if hub.adc_port != "none":
-        adc_listeners = "\n".join(f"listen = {listener_address(address, hub.adc_port)}" for address in bind_addresses)
-    adcs_listeners = "\n".join(f"adcs_listen = {listener_address(address, hub.port)}" for address in bind_addresses)
-    config = f"""[network]
-{adc_listeners}
-{adcs_listeners}
-
-[tls]
-certificate = {tls_directory}/adcs-chain.pem
-private_key = {tls_directory}/adcs-key.pem
-
-[database]
-enabled = on
-{db_location}
-name = {database}
-user = {user}
-password_file = {paths.hub_state}/database.password
-
-[api]
-enabled = on
-socket = /run/dc24h-stage3-api/hub.sock
-token_file = {paths.hub_state}/api.token
-
-[authentication]
-enabled = on
-key_file = {paths.hub_state}/adc.key
-max_accounts = 1024
-require_tls = on
-"""
+    rendered = installer_call("render-hub-config", {
+        "source": str(source), "home": hub_home, "hub": asdict(hub),
+        "database": database, "user": user, "db_host": db_host, "db_port": db_port, "db_socket": db_socket or "",
+        "trusted_certificate": trusted_certificate,
+    })
+    unit_file = SYSTEMD_DIR / rendered["unit_name"]
     if paths.home:
-        config += "\n[chat]\nmotd_file = motd\n"
         motd = paths.hub / "motd"
         if not os.path.lexists(motd):
             publish(motd, read_owned(paths.hub / "motd.txt", 0o644) or b"", 0o644)
-    features = release_features(source)
+    features = rendered["features"]
     if features["profile"]:
         if read_owned(paths.hub_profile_file, uid=uid, gid=gid) is None:
             legacy = read_owned(paths.hub_name_file, uid=uid, gid=gid)
@@ -1036,9 +933,7 @@ require_tls = on
                 raise InstallationError("Invalid HUB_NAME")
             profile = f"name={name}\ndescription={DEFAULT_HUB_DESCRIPTION}\ntopic=\n"
             publish(paths.hub_profile_file, profile.encode("utf-8"), uid=uid, gid=gid)
-        config += f"\n[hub]\nprofile_file = {paths.hub_profile_file}\n"
         if features["language"]:
-            config += "language_directory = language\n"
             directory(paths.hub_language, 0o755)
             for code in ("us", "pl"):
                 pack = paths.hub_language / code
@@ -1051,38 +946,15 @@ require_tls = on
             raise InstallationError("Invalid HUB_NAME")
         if read_owned(paths.hub_name_file, uid=uid, gid=gid) is None:
             publish(paths.hub_name_file, (hub_name + "\n").encode("utf-8"), uid=uid, gid=gid)
-        config += f"\n[hub]\nname_file = {paths.hub_name_file}\n"
     if (source / "include/dc24h/configuration/hublist.hpp").is_file():
         hublist = paths.hub_state / "hublist.ini"
         if read_owned(hublist, uid=uid, gid=gid) is None:
             data = f"[hublist]\nenabled = off\n\n[hublist.identity]\naddress = adcs://{hub.domain}:{hub.port}\n"
             publish(hublist, data.encode("ascii"), uid=uid, gid=gid)
-        config += f"\n[hublist]\nsettings_file = {hublist}\n"
-    publish(paths.hub / "dc24h.ini", config.encode(), 0o640, gid=gid, replace=replace)
-    unit = (source / "config" / f"{unit_file.name}.example").read_text(encoding="utf-8")
-    needs_bind_capability = any(int(tcp_port) < 1024 for _, tcp_port in hub.listener_ports())
-    store = certificate_store(paths, source)
-    managed_tls = store and Path(hub.fullchain).parent == store.current("hub")
-    write_paths = (paths.hub_state, paths.web_auth, paths.web_mail, *((paths.ssl,) if managed_tls else ()))
+    publish(paths.hub / "dc24h.ini", rendered["config"].encode(), 0o640, gid=gid, replace=replace)
     if paths.home and unit_file == HUB_UNIT:
-        logs = paths.home / "logs"
-        directory(logs, 0o700, uid, gid)
-        write_paths += (logs,)
-    replacements = {
-        "@HUB_HOSTNAME@": hub.domain if trusted_certificate else "",
-        "@HUB_FULLCHAIN@": hub.fullchain, "@HUB_KEY@": hub.private_key,
-        "@HUB_CAPABILITY@": "CAP_NET_BIND_SERVICE" if needs_bind_capability else "",
-        "@HUB_BIND_LOW_PORT@": "yes" if needs_bind_capability else "no",
-        "@HUB_HOME@": str(paths.home or ""),
-        "@MANAGED_CERTIFICATES@": "yes" if managed_tls else "no",
-        "@WEBADMIN_CONFIG@": str(paths.web_config),
-        "@DATA_WRITE_PATHS@": " ".join(map(str, write_paths)),
-    }
-    for field, value in replacements.items():
-        unit = unit.replace(field, value)
-    if paths.home and paths.home.is_relative_to("/home"):
-        unit = unit.replace("ProtectHome=true", f"ProtectHome=tmpfs\nBindPaths={paths.home}")
-    publish(unit_file, unit.encode(), 0o644, replace=replace)
+        directory(paths.home / "logs", 0o700, uid, gid)
+    publish(unit_file, rendered["unit"].encode(), 0o644, replace=replace)
     help_text = run("systemd-analyze", "--help", capture_output=True, text=True).stdout
     verify_args = ["--recursive-errors=no"] if "--recursive-errors=" in help_text else []
     run("systemd-analyze", *verify_args, "verify", str(unit_file))
@@ -1422,15 +1294,15 @@ def install(config_path=None, reset_install=False):
     os.umask(0o077)
 
     detected = run("nproc", capture_output=True, text=True).stdout.strip()
-    meta = release_metadata()
-    print(f"Installing {meta['release_name']} (hub {meta['hub_version']}, WebAdmin {meta['webadmin_version']}).")
-
     config = parse_config_file(config_path) if config_path is not None else None
     auto_install = parse_bool(config.get("INSTALL_MISSING_PACKAGES", "true"), "INSTALL_MISSING_PACKAGES") if config is not None else None
     packages = missing_packages(auto_install=auto_install)
     if packages:
         run("apt-get", "update", umask=0o022)
         run("apt-get", "install", "-y", "--no-install-recommends", *packages, umask=0o022)
+
+    meta = release_metadata()
+    print(f"Installing {meta['release_name']} (hub {meta['hub_version']}, WebAdmin {meta['webadmin_version']}).")
 
     if config_path is not None:
         settings = load_install_settings_from_config(config_path, detected, require_tls_inputs=False)
@@ -1596,7 +1468,7 @@ def install(config_path=None, reset_install=False):
             manifest_path = Path(build) / "installed-files.json"
             run("cmake", "-S", str(SOURCE), "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=OFF")
             run("cmake", "--build", build, "--parallel", jobs, "--target", *programs_for_release(SOURCE))
-            run(sys.executable, str(SOURCE / "scripts/stage4_install.py"),
+            run(str(Path(build) / "dc24h-install-support"), "stage4-install", "--source", str(SOURCE),
                 "--manifest-out", str(manifest_path),
                 *(("--hub-home", hub_home) if hub_home else ()),
                 node_dir, build, web.port, web.domain, web.bind_ipv4,

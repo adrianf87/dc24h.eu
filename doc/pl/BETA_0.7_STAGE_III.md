@@ -7,7 +7,7 @@ Zakres: Etap III [#238](https://github.com/adrianf87/dc24h.eu-high-starter/issue
 1. Zatrzymaj wszystkie procesy mogące zapisywać do MariaDB i katalogu WebAdmin. Blokada odczytu MariaDB **nie zatrzymuje** zapisów do plików.
 2. Na zatwierdzonym, odizolowanym hoście utrzymaj blokadę odczytu MariaDB przez cały eksport SQL (`mariadb-dump`) i kopię prywatnych plików.
 3. Skopiuj **razem** bazę ze schematem v11 i komplet: `mfa.json`, `replay.jsonl`, `audit.jsonl`, `passkeys.json`, `rate-limits.json`. Wszystkie pliki i katalogi zawierające kopie muszą należeć do wykonującego użytkownika i nie udostępniać danych grupie ani innym użytkownikom; nie akceptuj dowiązań symbolicznych ani częściowych zapisów.
-4. Uruchom `scripts/stage4_private_recovery_drill.py snapshot` na świeżym katalogu, następnie `scripts/stage1_recovery_bundle.py pair` z **dokładnym SHA commita**. Manifest `recovery-pair.json` wiąże skróty SHA-256 eksportu SQL i prywatnego manifestu; manifest prywatny wiąże pięć plików. Nie modyfikuj zestawu po sparowaniu.
+4. Uruchom `scripts/stage4_private_recovery_drill.py snapshot` na świeżym katalogu, następnie `./build/stage1_recovery_bundle pair` z **dokładnym SHA commita**. Manifest `recovery-pair.json` wiąże skróty SHA-256 eksportu SQL i prywatnego manifestu; manifest prywatny wiąże pięć plików. Nie modyfikuj zestawu po sparowaniu.
 
 Potwierdzenie zatrzymania zapisów pozostaje odpowiedzialnością operatora: sam manifest nie dowodzi wspólnej generacji danych. Nie publikuj eksportu ani plików prywatnych jako artefaktów CI.
 

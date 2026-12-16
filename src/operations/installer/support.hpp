@@ -4,6 +4,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -17,6 +18,8 @@ bool valid_hub_home(std::string_view value);
 nlohmann::json install_paths(const std::optional<std::string>& home);
 void check_home(const std::filesystem::path& home, bool create);
 nlohmann::json release_services(const std::filesystem::path& source);
+std::vector<std::string> managed_units();
+std::vector<std::string> installation_units();
 nlohmann::json release_features(const std::filesystem::path& source);
 bool webadmin_ready();
 

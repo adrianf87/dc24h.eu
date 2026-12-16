@@ -7,7 +7,7 @@ Scope: Stage III of [#238](https://github.com/adrianf87/dc24h.eu-high-starter/is
 1. Stop **all** MariaDB and WebAdmin/private-state writers. A MariaDB read lock alone cannot stop file writers.
 2. Hold the disposable MariaDB read lock over both the SQL dump and the snapshot of all five private stores: `mfa.json`, `replay.jsonl`, `audit.jsonl`, `passkeys.json`, `rate-limits.json`.
 3. Use private owner-only files and directories, refuse symlinks and incomplete copies. Create the private snapshot through `scripts/stage4_private_recovery_drill.py snapshot` in a fresh destination.
-4. Use `scripts/stage1_recovery_bundle.py pair` with the **exact source commit SHA**. The `recovery-pair.json` file binds the SQL export hash and private manifest hash; the private manifest binds the five stores. Keep all six sources immutable after pairing.
+4. Use `./build/stage1_recovery_bundle pair` with the **exact source commit SHA**. The `recovery-pair.json` file binds the SQL export hash and private manifest hash; the private manifest binds the five stores. Keep all six sources immutable after pairing.
 
 Operators must independently establish stopped writers: hashes alone cannot prove that the SQL and private files were captured from one generation. Never upload the SQL or private data as CI artifacts.
 

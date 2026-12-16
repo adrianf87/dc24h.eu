@@ -97,14 +97,12 @@ void private_authentication(SourceChecks& sources) {
 
 void hosted_job_boundaries(SourceChecks& sources) {
     constexpr auto hosted = R"(os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted")";
-    constexpr auto reload = R"code(["apparmor_parser", "-r", str(profile)])code";
-    const auto installer = sources.check("scripts/stage4_install.py",
-        {R"(os.environ.get("GITHUB_ACTIONS") == "true")", hosted, reload,
-         R"code(elif profile.is_file() and shutil.which("apparmor_parser"):)code", R"("/etc/apparmor.d/local")"});
-    const auto command = installer.find(reload);
-    sources.expect(command != installer.npos && installer.find("sys.exit(1)", command) != installer.npos,
-                   "Installer does not fail on AppArmor reload refusal");
-    sources.expect(installer.find(hosted) < installer.find(R"("/etc/apparmor.d/local")"),
+    const auto installer = sources.check("src/operations/installer/stage4.cpp",
+        {R"code(env_equals("GITHUB_ACTIONS", "true") && env_equals("RUNNER_ENVIRONMENT", "github-hosted"))code",
+         R"code(run({parser, "-r", profile}))code", R"("/etc/apparmor.d/local")", "return error.status"});
+    const auto configure = installer.find("void configure_msmtp_apparmor");
+    sources.expect(configure != installer.npos &&
+                   installer.find(R"("github-hosted")", configure) < installer.find(R"("/etc/apparmor.d/local")", configure),
                    "Hosted exception must precede changes to AppArmor policy");
     sources.check(stage4_workflow,
         {R"("GITHUB_ACTIONS=$GITHUB_ACTIONS")", R"("RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT")",

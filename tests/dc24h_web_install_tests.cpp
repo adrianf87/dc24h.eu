@@ -115,7 +115,7 @@ private:
     const std::string openssl_;
     const Object installer_ = module("install_dc24h");
     const Object browser_ = module("dc24h_web_install");
-    const Object upgrade_ = module("dc24h_web_upgrade");
+    const Object upgrade_ = module("web_upgrade_support");
     const Object release_;
     const Object releases_;
     const Object web_;
@@ -467,7 +467,7 @@ void BrowserTests::manifests() const {
     std::smatch parsed;
     require(std::regex_match(version, parsed, current));
     const auto build = std::stoi(parsed[1]);
-    const auto stage4 = module("stage4_install");
+    const auto stage4 = module("installer_support");
     const auto manifest = call(stage4.attr("planned_manifest"), {path(root_), path("/opt/node24/bin/node")}).sequence();
     const auto has_path = [&](std::string_view expected_path) {
         return std::ranges::any_of(manifest, [&](const auto& entry) {
@@ -477,6 +477,10 @@ void BrowserTests::manifests() const {
     require(has_path("/opt/dc24h/bin/dc24h-install-support") &&
             !has_path("/opt/dc24h/scripts/dc24h_certificates.py"),
             "Build 74 inventory must replace the certificate controller");
+    require(std::ranges::any_of(manifest, [](const auto& entry) {
+        return entry.item("installed_path").str() == "/usr/local/sbin/dc24h-stage4-init" &&
+               entry.item("source_path").str() == "build/dc24h-stage4-init";
+    }), "The bootstrap path must remain in the upgrade inventory");
     equals(release_.attr("version"), version);
     equals(meta.item("webadmin_version"), version);
     equals(meta.item("db_schema_version"), "dc24h.eu RC.2 Build " + std::to_string(build));
@@ -539,10 +543,9 @@ void BrowserTests::setup_http() const {
     const auto socket = directory.path / "setup.sock";
     constexpr auto origin = "http://panel.example.test:17178";
     constexpr auto token = "fixture-token";
-    const auto validate = call(module("functools").attr("partial"),
-                               {browser_.attr("form_settings"), installer_, web_, none(), releases_});
-    const auto server = call(module("dc24h_web_setup").attr("SetupServer"),
-                             {path(socket), token, dict({{"versions", tuple({release_.attr("version")})}}), validate});
+    const auto context = call(browser_.attr("form_context"), {web_, none(), releases_});
+    const auto server = call(browser_.attr("SetupServer"),
+                             {path(socket), token, dict({{"versions", tuple({release_.attr("version")})}}), context});
     server.set_attr("origin", origin);
     call(server.attr("run"));
     try {
@@ -583,8 +586,9 @@ void BrowserTests::setup_http() const {
         const auto jobs = server.attr("jobs");
         equals(call(jobs.attr("empty")), true);
         require(request("POST", "/install", R"({"action":[]})", origin, token).status == 400);
+        require(request("POST", "/install", R"({"action":"new","action":"upgrade"})", origin, token).status == 400);
         require(request("POST", "/install", body, origin, token).status == 202);
-        equals(call(jobs.attr("get_nowait")).attr("target").attr("name"), values_.item("db_name"));
+        equals(call(jobs.attr("get"), {}, {{"timeout", 2}}).attr("target").attr("name"), values_.item("db_name"));
         require(request("POST", "/install", "", origin, token, body.size()).status == 409);
         equals(call(jobs.attr("empty")), true);
         const auto status = request("GET", "/status", "", origin, token);

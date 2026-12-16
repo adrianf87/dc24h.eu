@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <csignal>
+#include <cstdlib>
+#include <unistd.h>
 
 namespace {
 using namespace beta_test;
@@ -230,6 +232,42 @@ void rebuild_cases() {
     order("dump:clean-data.sql", "dump:prepared.sql");
     require(std::ranges::count(events, "migrate") == 2 && !has("drop-source"));
 }
+void installation_snapshot() {
+    // The operator command requires root and rejects world-writable ancestors.
+    if (::geteuid() != 0 || ::access("/run", W_OK) != 0) {
+        return;
+    }
+    auto name = std::string("/run/dc24h-upgrade-fixture-XXXXXX");
+    require(::mkdtemp(name.data()) != nullptr, "Cannot create isolated snapshot fixture");
+    const fs::path root(name);
+    struct Cleanup {
+        fs::path root;
+        ~Cleanup() {
+            std::error_code error;
+            fs::remove_all(root, error);
+        }
+    } cleanup{root};
+    const auto managed = root / "files";
+    fs::create_directory(managed);
+    const auto config = managed / "service.conf";
+    const auto backup = root / "backup";
+    fs::create_directory(backup);
+    fs::permissions(backup, fs::perms::owner_all);
+    write_private_file(config, "original configuration\n");
+    const Strings paths{managed.string()};
+    const auto snapshot = upgrade::snapshot_files(backup, paths, false);
+    const auto archive = snapshot.at(0).get<std::string>();
+    const auto checksum = snapshot.at(1).get<std::string>();
+    write_private_file(config, "replacement configuration\n");
+    rejects([&] { upgrade::restore_files(backup, archive, std::string(64, '0'), paths); }, "checksum");
+    require(read_file(config) == "replacement configuration\n");
+    upgrade::restore_files(backup, archive, checksum, paths);
+    require(read_file(config) == "original configuration\n");
+    const auto journal = Json::parse(read_file(backup / "upgrade.json"));
+    const fs::path quarantine(journal.at("quarantine").at(0).get<std::string>());
+    require(read_file(quarantine / config.filename()) == "replacement configuration\n");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -238,6 +276,7 @@ int main(int argc, char** argv) {
         file_plan(argv[1]);
         retire_units();
         paths_and_journal(argv[1]);
+        installation_snapshot();
         sql_metadata();
         rebuild_cases();
     });

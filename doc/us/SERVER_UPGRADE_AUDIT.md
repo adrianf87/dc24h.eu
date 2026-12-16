@@ -15,7 +15,7 @@ Static review of [e988d92](https://github.com/adrianf87/dc24h.eu/commit/e988d928
 | Reset | prepare_existing_database() skips an empty database or one with the same installation ID. For a foreign nonempty database it requires confirmation or MARIADB_RESET_EXISTING=true, dumps it, optionally exports non-owner users directly from the old database, then removes database objects. This is reinstall, not full upgrade. |
 | Import | [stage4-db-migration.ts](../../webadmin/server/stage4-db-migration.ts) imports selected accounts, verifiers, emails, nick/CID identities and bans, not the SQL dump. Owner accounts, ADC credentials, audit and installation/schema history are not restored by this route. Conflicts can be skipped and account IDs/ban actors remapped. |
 | Inventory | dc24h_installed_releases and dc24h_installed_files hold release, source SHA, source/destination paths, component, size, mode, owner/group, non-secret digest and secret flag. The catalog is incomplete. |
-| Files | [stage4_install.py](../../scripts/stage4_install.py) overwrites selected artifacts; npm ci manages its own tree. The manifest includes only the node_modules lockfile, not every dependency file. Optional credentials output is written after inventory recording; AppArmor changes and system-package files are not comprehensively tracked. No old/new manifest retirement process exists. |
+| Files | `stage4_install.py` overwrites selected artifacts; npm ci manages its own tree. The manifest includes only the node_modules lockfile, not every dependency file. Optional credentials output is written after inventory recording; AppArmor changes and system-package files are not comprehensively tracked. No old/new manifest retirement process exists. |
 
 ## Risks
 

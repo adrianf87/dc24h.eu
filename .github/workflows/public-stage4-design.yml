@@ -36,8 +36,6 @@ on:
       - 'config/dc24h.eu.service.example'
       - 'src/operations/installer/**'
       - 'src/service/**'
-      - 'scripts/dc24h_stage4_init.py'
-      - 'scripts/stage4_install.py'
       - 'scripts/stage4_test_install.py'
       - 'scripts/stage4_test_database.py'
       - 'tests/stage4_msmtp_process.cpp'

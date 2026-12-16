@@ -22,7 +22,7 @@ Open the printed Apache URL and enter the setup code from the terminal. The temp
 
 Upgrades check the existing installation record and inventory, then save the old database and managed files under `/var/backups/dc24h/`. The browser upgrade supports the dedicated dc24h InnoDB schema with shipped procedures. To offer another trusted checkout with a release manifest, pass `--release-source DIRECTORY`.
 
-For a version bump, add the schema changes under `database/migrations/` or `database/stage4/` and update the installed file inventory in `scripts/stage4_install.py` if needed. Run `python3 scripts/dc24h_web_upgrade.py --from-version VERSION` to write the release manifest. Repeat `--from-version` for every supported source version.
+Build `dc24h-install-support` before generating a manifest. For a version bump, add the schema changes under `database/migrations/` or `database/stage4/` and update the installed file inventory in `src/operations/installer/stage4.cpp` if needed. Run `./build/dc24h-install-support upgrade-manifest --source . --from-version VERSION` to write the release manifest. Repeat `--from-version` for every supported source version.
 
 ## Installing the ADC/ADCS hub and WebAdmin
 

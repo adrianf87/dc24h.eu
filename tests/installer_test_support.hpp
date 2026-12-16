@@ -226,7 +226,7 @@ inline void rejects(auto action, std::string_view reason = {},
         const std::string_view message = error.what();
         require(message.starts_with("InstallationError:") || message.starts_with("UpgradeError:") ||
                 message.starts_with("CertificateError:"), message, where);
-        contains(error.what(), reason, where);
+        require(message.find(reason) != message.npos, message, where);
         return;
     }
     require(false, "Installer accepted an invalid fixture", where);

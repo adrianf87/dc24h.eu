@@ -6,6 +6,7 @@ import grp
 import hashlib
 import json
 import os
+import queue
 import re
 import secrets
 import socket
@@ -17,22 +18,90 @@ import time
 from contextlib import contextmanager, ExitStack
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from threading import Event, Thread
 from typing import Optional
 
 import dc24h_upgrade as recovery
-from stage4_install import (
+from installer_support import (
     CERTBOT_LIVE, CertificateError, DEFAULT_HUB_NAME, HOME_BASE, MAX_HUB_NAME_BYTES, MANAGED_UNITS,
-    default_hub_home, default_hub_name, install_paths, lineage_path, planned_manifest, programs_for_release,
-    release_features, support_binary, units_for_release, valid_hub_home, valid_hub_name, webadmin_ready,
+    install_paths, installer_call, lineage_path, planned_manifest, programs_for_release,
+    release_features, support_binary, units_for_release, webadmin_ready,
 )
-from dc24h_web_setup import SetupServer
-from dc24h_web_upgrade import DatabaseSettings, SchemaDatabase, approved_checkout, backup_database, release_for
+from web_upgrade_support import DatabaseSettings, SchemaDatabase, approved_checkout, backup_database, release_for
 
 
-HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}")
 FILE_PATH = re.compile(r"/[A-Za-z0-9._/-]+")
 APACHE_SETUP_SITE = "dc24h-web-install"
 SETUP_SITE_HEADER = "# Temporary dc24h browser installer\n"
+
+
+class SetupServer:
+    """Connect the existing deployment controller to the native Unix HTTP service."""
+
+    def __init__(self, path, token, options, context):
+        self.origin = None
+        self.jobs = queue.Queue()
+        self.result_read = Event()
+        self.thread = None
+        self.process = subprocess.Popen([str(support_binary()), "web-setup"], stdin=subprocess.PIPE,
+                                        stdout=subprocess.PIPE, text=True, encoding="utf-8")
+        try:
+            self.send({"socket": str(path), "token": token, "options": options, "form_context": context,
+                       "assets": str(Path(__file__).with_name("web-installer"))})
+            if json.loads(self.process.stdout.readline()).get("bound") is not True:
+                raise recovery.UpgradeError("Nie można uruchomić instalatora WWW.")
+        except BaseException:
+            self.__exit__()
+            raise
+
+    def send(self, message):
+        self.process.stdin.write(json.dumps(message, ensure_ascii=False) + "\n")
+        self.process.stdin.flush()
+
+    def dispatch(self):
+        try:
+            for line in self.process.stdout:
+                message = json.loads(line)
+                if "form" in message:
+                    self.jobs.put_nowait(decode_form(message["form"]))
+                elif message.get("result_read"):
+                    self.result_read.set()
+        finally:
+            self.jobs.put_nowait(None)
+            self.result_read.set()
+
+    def run(self):
+        self.send({"origin": self.origin})
+        self.thread = Thread(target=self.dispatch, daemon=True)
+        self.thread.start()
+
+    def update(self, message):
+        self.send({"status": {"state": "running", "message": message}})
+
+    def finish(self, result):
+        if self.process.poll() is None:
+            try:
+                self.send({"status": result})
+                self.result_read.wait(15)
+            except BrokenPipeError:
+                pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exception):
+        if self.process.poll() is None:
+            self.process.terminate()
+        self.process.wait()
+        if self.thread is not None:
+            self.thread.join()
+        try:
+            self.process.stdin.close()
+        except BrokenPipeError:
+            pass
+        self.process.stdout.close()
+
+
 
 
 @dataclass(frozen=True)
@@ -81,138 +150,26 @@ class SetupForm:
         return self.action == "upgrade" and self.database_mode != "fresh"
 
 
-def existing_database(i, values, prefix=""):
-    def read(key, predicate):
-        value = values.get(prefix + key, "")
-        recovery.require(predicate(value), "Nieprawidłowe pole bazy danych " + prefix + key)
-        return value
-
-    return DatabaseSettings(
-        read("db_name", lambda v: i.SQL_IDENTIFIER.fullmatch(v) and v not in i.RESERVED_DATABASES),
-        read("db_host", HOST.fullmatch),
-        read("db_port", i.port),
-        read("db_user", lambda v: i.SQL_IDENTIFIER.fullmatch(v) and v not in i.RESERVED_USERS),
-        read("db_password", lambda v: bool(v) and i.validate_password_value(v)),
-        read("db_socket", lambda v: not v or re.fullmatch(r"/run/(?:[A-Za-z0-9_-]+/)+[A-Za-z0-9_.-]+\.sock", v)) or None,
-    )
+def form_context(web, installed, releases):
+    return {"domain": web.domain, "installed": installed,
+            "releases": [{"version": release.version, "source": str(release.source)}
+                         for release in releases.values()]}
 
 
-def form_settings(i, web, installed, releases, values):
-    recovery.require(isinstance(values, dict) and len(values) <= 35 and all(
-        isinstance(value, str) and len(value) <= 1024 for value in values.values()), "Nieprawidłowy formularz")
+def decode_form(form):
+    form["target"] = DatabaseSettings(**form["target"])
+    if form["database_mode"] == "same":
+        form["source"] = form["target"]
+    elif form["source"] is not None:
+        form["source"] = DatabaseSettings(**form["source"])
+    return SetupForm(**form)
 
-    def pick(key, choices):
-        value = values.get(key, "")
-        recovery.require(value in choices, "Wybierz prawidłową opcję " + key)
-        return value
 
-    def domain(key):
-        value = values.get(key, "").strip().lower()
-        recovery.require(i.dns_name(value), "Wpisz prawidłową domenę")
-        return value
-
-    def account(key):
-        value = values.get(key, "")
-        recovery.require(i.ACCOUNT_LOGIN.fullmatch(value) and value.lower() != "guest", "Wpisz prawidłowy login")
-        return value
-
-    def password(key, minimum, label):
-        value = values.get(key, "")
-        recovery.require(i.validate_password_value(value, minimum),
-                         f"Hasło {label} musi mieć co najmniej {minimum} znaków i osiem różnych znaków")
-        return value
-
-    def mailbox(value):
-        return len(value) <= 254 and ".." not in value and i.MAILBOX.fullmatch(value)
-
-    def smtp_settings():
-        smtp_password = password("smtp_password", 12, "SMTP")
-        smtp_host = values.get("smtp_host", "")
-        smtp_user = values.get("smtp_user", "").strip()
-        smtp_port = values.get("smtp_port", "")
-        smtp_starttls = pick("smtp_starttls", {"true", "false"})
-        recovery.require(HOST.fullmatch(smtp_host) and i.port(smtp_port) and
-                         re.fullmatch(r"[a-zA-Z0-9@._+%-]{1,254}", smtp_user), "Sprawdź dane serwera SMTP")
-        mail_from = values.get("smtp_from", "").strip() or smtp_user
-        recovery.require(mailbox(mail_from),
-                         "Podaj adres nadawcy SMTP, jeżeli login SMTP nie jest adresem e-mail")
-        return smtp_password, {"SMTP_HOST": smtp_host, "SMTP_USERNAME": smtp_user, "SMTP_FROM": mail_from,
-                               "SMTP_PORT": smtp_port, "SMTP_STARTTLS": smtp_starttls}
-
-    action = pick("action", {"new", "upgrade"})
-    target = existing_database(i, values)
-    source = None
-    database_mode = "fresh"
-    if action == "upgrade":
-        recovery.require(installed, "Aktualizacja wymaga instalacji zapisanej na tym serwerze")
-        release = pick("release", releases)
-        database_mode = pick("database_mode", {"same", "copy", "fresh"})
-        source = target if database_mode == "same" else existing_database(i, values, "old_")
-        recovery.require(source.name == installed["plan"]["database"], "Wskaż bazę starej instalacji")
-    else:
-        release = next(iter(releases))
-
-    domain_mode = pick("domain_mode", {"keep", "shared", "split"})
-    if domain_mode == "keep":
-        if action == "upgrade":
-            web_domain = installed["plan"]["webadmin"]["domain"]
-            hub_domain = installed["plan"]["hub"]["domain"]
-        else:
-            web_domain = hub_domain = web.domain
-    else:
-        web_domain = domain("web_domain")
-        hub_domain = web_domain if domain_mode == "shared" else domain("hub_domain")
-    requested_home = values.get("hub_home", "").strip()
-    hub_name = DEFAULT_HUB_NAME
-    if action == "upgrade":
-        hub_home = installed["plan"].get("hub_home")
-        recovery.require(not requested_home or requested_home == hub_home,
-                         "Aktualizacja używa katalogu zapisanego podczas instalacji")
-        recovery.require(not hub_home or release_features(releases[release].source)["home"],
-                         "Wybrana wersja nie obsługuje zapisanego katalogu domowego huba")
-    else:
-        hub_name = values.get("hub_name", "") or default_hub_name(hub_domain)
-        recovery.require(valid_hub_name(hub_name),
-                         f"Podaj nazwę huba w UTF-8 o długości do {MAX_HUB_NAME_BYTES} bajtów")
-        hub_home = requested_home or default_hub_home(hub_name)
-        recovery.require(valid_hub_home(hub_home), "Podaj bezwzględną ścieżkę do katalogu domowego huba")
-    web_certificate_directory = values.get("web_cert_dir", "").strip()
-    hub_certificate_directory = values.get("hub_cert_dir", "").strip()
-    modes = tuple(values.get(key, "auto") for key in ("web_cert_mode", "hub_cert_mode"))
-    recovery.require(all(mode in {"auto", "custom", "letsencrypt"} for mode in modes),
-                     "Wybierz prawidłowe źródło certyfikatu")
-    for path in (web_certificate_directory, hub_certificate_directory):
-        recovery.require(not path or FILE_PATH.fullmatch(path) and ".." not in Path(path).parts,
-                         "Katalog certyfikatu musi mieć ścieżkę bezwzględną")
-
-    if action == "upgrade" and database_mode != "fresh":
-        web_owner, hub_owner = (installed["plan"][key] for key in ("webadmin_owner", "hub_owner"))
-        mode = values.get("smtp_mode", "keep")
-        recovery.require(mode in {"keep", "replace"}, "Wybierz prawidłowy tryb SMTP")
-        smtp_password, smtp = "", {}
-        if mode == "replace":
-            # Older reviewed checkouts do not implement independent SMTP replacement.
-            bootstrap_source = releases[release].source / "webadmin/server/stage4-bootstrap-config.ts"
-            recovery.require('"SMTP_REPLACE"' in bootstrap_source.read_text(encoding="utf-8"),
-                             "Wybrana wersja nie obsługuje zmiany SMTP podczas aktualizacji")
-            smtp_password, smtp = smtp_settings()
-            recovery.require(smtp_password != target.password and smtp_password != source.password,
-                             "Użyj różnych haseł SMTP i MariaDB")
-        return SetupForm(action, database_mode, release, target, source, web_domain, hub_domain, hub_name, hub_home, *modes,
-                         web_certificate_directory, hub_certificate_directory, web_owner, hub_owner, "", "", smtp_password, smtp)
-
-    recovery.require(not any(key in values for key in ("shared_owner", "hub_owner", "hub_password", "owner_cid")),
-                     "Użyj aktualnego formularza z jednym kontem Ownera")
-    web_owner = account("web_owner")
-    owner_password = password("web_password", 15, "Ownera")
-    owner_email = values.get("owner_email", "").lower()
-    recovery.require(mailbox(owner_email), "Wpisz poprawny adres e-mail Ownera")
-    smtp_password, smtp = smtp_settings()
-    distinct = [owner_password, smtp_password, target.password]
-    recovery.require(len(set(distinct)) == len(distinct), "Użyj różnych haseł dla Ownera, SMTP i MariaDB")
-    return SetupForm(action, database_mode, release, target, source, web_domain, hub_domain, hub_name, hub_home, *modes,
-                     web_certificate_directory, hub_certificate_directory, web_owner, None,
-                     owner_email, owner_password, smtp_password, smtp)
+def form_settings(_installer, web, installed, releases, values):
+    try:
+        return decode_form(installer_call("web-form", form_context(web, installed, releases), values))
+    except ValueError as error:
+        raise recovery.UpgradeError(str(error)) from None
 
 
 def check_packages(i):
@@ -559,7 +516,7 @@ def build_release(i, release, web, build):
 
 def publish_release(i, release, web, endpoint, build, paths):
     manifest_path = build / "installed-files.json"
-    i.run(sys.executable, str(release.source / "scripts/stage4_install.py"),
+    i.run(str(support_binary()), "stage4-install", "--source", str(release.source),
           "--manifest-out", str(manifest_path), "--scheme", web.scheme,
           *(("--hub-home", str(paths.home)) if paths.home else ()),
           web.node_dir, str(build), endpoint.port, endpoint.domain, endpoint.bind_ipv4,
@@ -779,18 +736,18 @@ def run_web_install(i, additional_sources, setup_port=None):
     check_packages(i)
     recovery.require(sys.stdin.isatty(), "Uruchom instalator w terminalu, aby wybrać protokół i odbierać status")
     os.umask(0o077)
-    sources = [i.SOURCE, *(approved_checkout(path) for path in additional_sources)]
-    releases = {}
-    for source in sources:
-        release = release_for(i, source)
-        recovery.require(release.version not in releases, "Ta sama wersja występuje w kilku katalogach")
-        releases[release.version] = release
     with install_lock(), ExitStack() as stack:
         packages = i.missing_packages(auto_install=True)
         if packages:
             i.run("apt-get", "update", umask=0o022)
             i.run("apt-get", "install", "-y", "--no-install-recommends", *packages, umask=0o022)
         support_binary()
+        sources = [i.SOURCE, *(approved_checkout(path) for path in additional_sources)]
+        releases = {}
+        for source in sources:
+            release = release_for(i, source)
+            recovery.require(release.version not in releases, "Ta sama wersja występuje w kilku katalogach")
+            releases[release.version] = release
         web = terminal_settings(i)
         saved = i.read_owned(i.INSTALL_RECORD)
         installed = json.loads(saved) if saved is not None else None
@@ -809,7 +766,7 @@ def run_web_install(i, additional_sources, setup_port=None):
         socket_path = workspace / "setup.sock"
         token = secrets.token_urlsafe(32)
         server = stack.enter_context(SetupServer(socket_path, token, options,
-                                                 lambda values: form_settings(i, web, installed, releases, values)))
+                                                 form_context(web, installed, releases)))
         os.chown(socket_path, 0, group)
         socket_path.chmod(0o660)
         server.origin = stack.enter_context(publish_setup_site(i, web, socket_path, setup_port))
@@ -818,6 +775,7 @@ def run_web_install(i, additional_sources, setup_port=None):
         print(f"Kod instalatora {token}", flush=True)
         try:
             form = server.jobs.get()
+            recovery.require(form is not None, "Instalator WWW zakończył działanie.")
             work = stack.enter_context(tempfile.TemporaryDirectory(prefix="dc24h-deploy-", dir="/var/tmp"))
             result = deploy(i, server, web, form, releases[form.release], installed, Path(work))
         except (Exception, KeyboardInterrupt) as error:

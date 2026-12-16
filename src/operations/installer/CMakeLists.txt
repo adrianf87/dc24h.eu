@@ -16,12 +16,26 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
     target_include_directories(dc24h_text PUBLIC ../../../include)
     target_compile_features(dc24h_text PUBLIC cxx_std_20)
     target_link_libraries(dc24h_text PRIVATE UTF8Proc::UTF8Proc)
+    add_subdirectory(../../upgrade "${CMAKE_BINARY_DIR}/upgrade")
 endif()
 
-add_library(dc24h_install_support STATIC home.cpp service.cpp certificates.cpp certificate_control.cpp)
+add_library(dc24h_install_support STATIC
+    home.cpp
+    hub_config.cpp
+    service.cpp
+    certificates.cpp
+    certificate_control.cpp
+    stage4.cpp
+    web_setup.cpp
+    web_form.cpp
+    release.cpp
+    web_database.cpp
+    recovery.cpp
+    ../command.cpp
+)
 target_include_directories(dc24h_install_support PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE ../../../include)
 target_link_libraries(dc24h_install_support PUBLIC nlohmann_json::nlohmann_json
-    PRIVATE dc24h_text CURL::libcurl OpenSSL::Crypto UTF8Proc::UTF8Proc)
+    PRIVATE dc24h_text dc24h_upgrade_support CURL::libcurl OpenSSL::Crypto UTF8Proc::UTF8Proc)
 add_executable(dc24h-install-support main.cpp)
 target_link_libraries(dc24h-install-support PRIVATE dc24h_install_support dc24h_text)
 set_target_properties(dc24h-install-support PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
@@ -31,3 +45,10 @@ foreach(target dc24h_install_support dc24h-install-support)
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
 endforeach()
+
+add_executable(dc24h-stage4-init stage4_init.cpp)
+target_compile_options(dc24h-stage4-init PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+target_compile_features(dc24h-stage4-init PRIVATE cxx_std_20)
+set_target_properties(dc24h-stage4-init PROPERTIES CXX_EXTENSIONS OFF
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+add_dependencies(dc24h-install-support dc24h-stage4-init)

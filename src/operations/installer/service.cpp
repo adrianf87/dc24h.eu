@@ -31,13 +31,24 @@ nlohmann::json release_services(const std::filesystem::path& source) {
     if (std::filesystem::is_regular_file(source / "src/operations/installer/main.cpp")) {
         programs.push_back("dc24h-install-support");
     }
-    auto managed = json::array({unified_unit});
-    for (const auto* unit : split_units) {
-        managed.push_back(unit);
-    }
     const bool unified = std::filesystem::is_regular_file(source / "config/dc24h.eu.service.example");
     return {{"programs", programs}, {"units", unified ? json::array({unified_unit}) : json(split_units)},
-            {"managed_units", managed}};
+            {"managed_units", managed_units()}};
+}
+
+std::vector<std::string> managed_units() {
+    std::vector<std::string> result{unified_unit};
+    result.insert(result.end(), split_units.begin(), split_units.end());
+    return result;
+}
+
+std::vector<std::string> installation_units() {
+    auto result = managed_units();
+    result.insert(result.end(), {"dc24h.service", "dc24h-twilight.service"});
+    for (const std::string_view unit : split_units) {
+        result.emplace_back("dc24h-twilight-" + std::string(unit.substr(6)));
+    }
+    return result;
 }
 
 bool webadmin_ready() {

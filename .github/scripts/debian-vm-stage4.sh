@@ -161,7 +161,7 @@ JS
 # Native packaged installation and actual disposable MariaDB fixture.
 # Run last: the package creates service users and system paths in the guest.
 # No Ubuntu-specific AppArmor exception is requested.
-sudo -n env "PATH=$PATH" python3 scripts/stage4_install.py "$HOME/node24" "$build" 7178
+sudo -n env "PATH=$PATH" "$build/dc24h-install-support" stage4-install --source "$PWD" "$HOME/node24" "$build" 7178
 sudo -n env "PATH=$PATH" python3 scripts/stage4_test_database.py 7178
 ctest --test-dir "$build" --parallel "$(nproc)" --no-tests=error --output-on-failure \
   -R '^beta\.04\.stage4\.msmtp$'

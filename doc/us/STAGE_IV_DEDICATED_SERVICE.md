@@ -87,7 +87,7 @@ apt-get install cmake g++ libssl-dev libcurl4-openssl-dev libmaxminddb-dev libgc
 cmake -S . -B build-stage4 -DCMAKE_BUILD_TYPE=Release
 cmake --build build-stage4 --parallel "$(nproc)" --target dc24h dc24h-owner dc24h-account-admin dc24h-service
 public_port=7178 # Use 7278 for the approved historical Debian deployment.
-./scripts/stage4_install.py /opt/node24-release build-stage4 "$public_port"
+./build-stage4/dc24h-install-support stage4-install --source . /opt/node24-release build-stage4 "$public_port"
 ```
 
 Verify the Node tarball with Node.js's signed `SHASUMS256.txt` using a trusted

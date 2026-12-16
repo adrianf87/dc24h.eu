@@ -5,6 +5,7 @@ No external SMTP or host ports are used.
 """
 import filecmp
 import grp
+import json
 import os
 from pathlib import Path
 import re
@@ -15,7 +16,6 @@ import sys
 import tempfile
 import time
 
-from install_dc24h import release_metadata
 
 
 BOOTSTRAP = Path("/etc/dc24h/stage4-webadmin-bootstrap-ci.env")
@@ -75,7 +75,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     repo = Path(__file__).resolve().parents[1]
-    expected_schema_version = release_metadata(repo)["db_schema_version"]
+    metadata = subprocess.run(
+        ["/opt/dc24h/bin/dc24h-install-support", "release-metadata"],
+        input=json.dumps([str(repo)]), text=True, capture_output=True, check=True,
+    )
+    expected_schema_version = json.loads(metadata.stdout)["db_schema_version"]
     fixture_nonce = secrets.token_hex(8)
     scratch = Path(f"/run/stage4-fixture-{fixture_nonce}")
     mysql_exec: list[str] = []

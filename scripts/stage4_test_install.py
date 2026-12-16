@@ -66,7 +66,7 @@ def install_stage4(
     capture: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, str(repo / "scripts" / "stage4_install.py"), str(node_dir), str(build), port],
+        [str(build / "dc24h-install-support"), "stage4-install", "--source", str(repo), str(node_dir), str(build), port],
         text=True,
         capture_output=capture,
         check=False,
