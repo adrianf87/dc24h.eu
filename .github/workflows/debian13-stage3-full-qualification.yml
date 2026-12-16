@@ -28,10 +28,6 @@ on:
 permissions:
   contents: read
 
-env:
-  PYTHONPATH: scripts
-  PYTHONDONTWRITEBYTECODE: '1'
-
 jobs:
   owner-gate:
     name: Verify OWNER dispatch and candidate SHA
@@ -70,7 +66,7 @@ jobs:
     needs: owner-gate
     if: inputs.confirmation == 'RUN_STAGE3_PUBLIC_EXTENDED_STABILITY' && inputs.production_restarts_ack == false
     runs-on: ubuntu-22.04
-    timeout-minutes: 40
+    timeout-minutes: 50
     concurrency:
       group: stage3-public-guests
       cancel-in-progress: false
@@ -84,6 +80,11 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Build native qualification driver
+        run: |
+          bash .github/scripts/install-ci-deps.sh build-essential cmake pkg-config libgcrypt20-dev libssl-dev libexpat1-dev nlohmann-json3-dev
+          cmake -S cmake/stage3 -B "$RUNNER_TEMP/stage3-native" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake --build "$RUNNER_TEMP/stage3-native" --target stage3_qualification --parallel 2
       - name: Run paced public ADCS cycles and 30-minute observation
         env:
           OWNER_CONFIRMATION: ${{ inputs.confirmation }}
@@ -91,12 +92,12 @@ jobs:
           PREMERGE_PHASE: ${{ inputs.premerge_phase }}
           PREMERGE_CANDIDATE_SHA: ${{ inputs.premerge_candidate_sha }}
         run: |
-          python3 -m stage3.run run extended --sha "$GITHUB_SHA" --image ubuntu-22.04 \
+          "$RUNNER_TEMP/stage3-native/stage3_qualification" run extended --sha "$GITHUB_SHA" --image ubuntu-22.04 \
             --output "$RUNNER_TEMP/bundles/stage3-extended-ubuntu-22.04-$GITHUB_RUN_ATTEMPT"
       - name: Verify and summarize the extended evidence
         if: '!cancelled()'
         run: |
-          python3 -m stage3.run report --mode extended --sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" \
+          "$RUNNER_TEMP/stage3-native/stage3_qualification" report --mode extended --sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" \
             --attempt "$GITHUB_RUN_ATTEMPT" --input "$RUNNER_TEMP/bundles" --output "$RUNNER_TEMP/report"
       - name: Upload checksummed extended evidence
         if: always()
@@ -127,10 +128,13 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Install packaged ncdc
+      - name: Install packaged ncdc and build native qualification driver
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          bash .github/scripts/install-ci-deps.sh ncdc
+          bash .github/scripts/install-ci-deps.sh ncdc openssl build-essential cmake pkg-config \
+            libgcrypt20-dev libssl-dev libexpat1-dev nlohmann-json3-dev
+          cmake -S cmake/stage3 -B "$RUNNER_TEMP/stage3-native" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake --build "$RUNNER_TEMP/stage3-native" --target stage3_qualification --parallel 2
       - name: Record public TLS, exposure, ncdc and two-guest snapshots
         env:
           OWNER_CONFIRMATION: ${{ inputs.confirmation }}
@@ -140,7 +144,7 @@ jobs:
         run: |
           failed=0
           for group in tls-public exposure ncdc two-client-public; do
-            python3 -m stage3.run run "$group" --sha "$GITHUB_SHA" --image ubuntu-22.04 \
+            "$RUNNER_TEMP/stage3-native/stage3_qualification" run "$group" --sha "$GITHUB_SHA" --image ubuntu-22.04 \
               --output "$RUNNER_TEMP/snapshot/$group" || failed=1
           done
           exit "$failed"

@@ -270,9 +270,8 @@ RecoveryPair::RecoveryPair(const fs::path& manifest, const fs::path& dump, const
             "Malformed paired recovery manifest");
 }
 
-Json RecoveryPair::preflight(const fs::path& migrations, const fs::path& sql_target, const fs::path& private_target,
-                             const std::function<void()>& after_sql_check,
-                             const std::function<void()>& during_sql_read) const {
+void check_recovery_destinations(const std::array<fs::path, 3>& sources, const fs::path& sql_target,
+                                 const fs::path& private_target) {
     const auto within = [](const fs::path& path, const fs::path& parent) {
         const auto relative = path.lexically_relative(parent);
         return !relative.empty() && *relative.begin() != "..";
@@ -281,7 +280,7 @@ Json RecoveryPair::preflight(const fs::path& migrations, const fs::path& sql_tar
         require(target.is_absolute() && target.has_filename() && target.filename() != "." && target.filename() != "..",
                 "Absolute fresh recovery path required");
         const auto resolved = fs::weakly_canonical(target);
-        for (const auto& source : {dump_, snapshot_, manifest_.parent_path()}) {
+        for (const auto& source : sources) {
             require(source.is_absolute() && !within(resolved, fs::canonical(source)), "Recovery target overlaps original evidence");
         }
         const auto parent = open_private_directory(target.parent_path());
@@ -292,7 +291,12 @@ Json RecoveryPair::preflight(const fs::path& migrations, const fs::path& sql_tar
     const auto sql = fs::weakly_canonical(sql_target);
     const auto state = fs::weakly_canonical(private_target);
     require(!within(sql, state) && !within(state, sql), "Recovery destinations overlap");
+}
 
+Json RecoveryPair::preflight(const fs::path& migrations, const fs::path& sql_target, const fs::path& private_target,
+                             const std::function<void()>& after_sql_check,
+                             const std::function<void()>& during_sql_read) const {
+    check_recovery_destinations({dump_, snapshot_, manifest_.parent_path()}, sql_target, private_target);
     verify_pair();
     const auto source = open_private_directory(dump_.parent_path());
     const auto dump = read_private(source.get(), dump_.filename(), max_dump, false, during_sql_read);

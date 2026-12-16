@@ -1,6 +1,10 @@
 #include "beta_evidence.hpp"
 #include "beta08_stage_evidence.hpp"
 #include "beta09_stage_evidence.hpp"
+#include "beta07_ci_deb.hpp"
+#include "beta_qualification.hpp"
+
+#include <charconv>
 
 using namespace beta_test;
 
@@ -12,6 +16,18 @@ int main(int argc, char** argv) {
         std::map<std::string, std::string> options;
         for (int i = 2; i < argc; i += 2) {
             require(options.emplace(argv[i], argv[i + 1]).second, "Duplicate gate option");
+        }
+        if (gate == "deb-fixture") {
+            require(options.size() == (options.contains("--account-admin") ? 5 : 4), "Unexpected package fixture options");
+            const auto& variant = options.at("--variant");
+            const std::map<std::string, const char*> versions{{"previous", deb::prior_version}, {"legacy", deb::prior_version},
+                {"current", deb::current_version}, {"preinst", deb::preinst_version}, {"postinst", deb::postinst_version}};
+            const fs::path admin = options.contains("--account-admin") ? options.at("--account-admin") : "";
+            const auto package = deb::build(options.at("--binary"), options.at("--destination"), versions.at(variant),
+                                            options.at("--sha"), admin, variant == "preinst",
+                                            variant == "postinst", variant == "legacy");
+            std::cout << package.string() << '\n';
+            return;
         }
         if (gate == "sarif") {
             require(options.size() == 1, "Usage: beta_evidence sarif --input DIRECTORY");
@@ -59,6 +75,47 @@ int main(int argc, char** argv) {
         const auto git_head = [](const fs::path& root) {
             return trim(checked({"git", "-C", root.string(), "rev-parse", "HEAD"}, 10s));
         };
+        if (gate == "npm-audit" || gate == "beta08-build-chain-audit") {
+            try {
+                const fs::path root = options.at("--root");
+                const auto& sha = options.at("--sha");
+                const auto& image = options.at("--os-image");
+                const auto head = git_head(root);
+                require(hex_string(sha, 40) && sha == head && image == "debian-13", "Invalid npm audit provenance");
+                if (gate == "npm-audit") {
+                    require(options.size() == 6, "Unexpected npm audit options");
+                    const fs::path audit = options.at("--audit");
+                    require(fs::is_regular_file(audit) && fs::file_size(audit) <= max_audit_bytes, "Oversized npm audit");
+                    const auto& raw_status = options.at("--audit-exit");
+                    int status = 0;
+                    const auto parsed = std::from_chars(raw_status.data(), raw_status.data() + raw_status.size(), status);
+                    require(parsed.ec == std::errc{} && parsed.ptr == raw_status.data() + raw_status.size(), "Invalid audit exit status");
+                    save(output, npm_audit(Json::parse(read_file(audit)), sha, head, image, status));
+                } else {
+                    require(options.size() == 4, "Unexpected build-chain audit options");
+                    const auto& lock = root / "webadmin/package-lock.json";
+                    const auto& manifest = root / "webadmin/package.json";
+                    const auto lock_bytes = read_file(lock);
+                    const auto manifest_bytes = read_file(manifest);
+                    const auto [audit, status] = collect_full_audit(root, tool("npm"));
+                    require(read_file(lock) == lock_bytes && read_file(manifest) == manifest_bytes && git_head(root) == head,
+                            "Checkout or npm inputs changed while auditing");
+                    save(output, build_chain_audit(audit, sha, head, image, status, lock_bytes, manifest_bytes));
+                }
+            } catch (const std::exception&) {
+                throw std::runtime_error("npm dependency audit refused; private details suppressed.");
+            }
+            return;
+        }
+        if (gate == "beta07-candidate") {
+            require(options.size() == 4, "Expected candidate root, manifest, reports and output");
+            const fs::path root = options.at("--root");
+            const fs::path manifest = options.at("--manifest");
+            require(fs::is_regular_file(manifest) && fs::file_size(manifest) <= 262144, "Missing or oversized candidate manifest");
+            save(output, release_candidate(Json::parse(read_file(manifest)), git_head(root), options.at("--reports"), root));
+            std::cout << "Offline beta-0.7.20 evidence consistency verified. Owner acceptance remains required.\n";
+            return;
+        }
         if (gate == "beta09-candidate") {
             require(options.size() == (options.contains("--github") ? 5 : 4), "Unexpected candidate options");
             const fs::path root = options.at("--root");

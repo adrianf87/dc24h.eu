@@ -1,4 +1,5 @@
 #include "beta_recovery_fixtures.hpp"
+#include "stage4_private_recovery.hpp"
 
 #include <sys/stat.h>
 
@@ -127,6 +128,28 @@ void check_history(const OfflineRecoveryFixture& fixture, const fs::path& migrat
     require(!fs::exists(sql) && !fs::exists(state), "Migration scan wrote a target");
     write_private_file(fixture.dump, contents);
 }
+
+void check_legacy_archive(const OfflineRecoveryFixture& fixture, const fs::path& cli) {
+    const auto archive = fixture.root / "archive";
+    const auto pair_directory = fixture.root / "archive-pair";
+    private_directory(pair_directory);
+    snapshot_private_state(fixture.snapshot, archive);
+    const auto dump = fixture.root / "archive.sql";
+    write_private_file(dump, "INSERT INTO unrelated VALUES ('" + std::string(2 * 1024 * 1024, 'x') + "');\n" +
+                       fixture_dump(fixture.identities, 13));
+    create_recovery_pair(dump, archive, pair_directory, recovery_sha);
+    const auto sql = fixture.root / "archive-sql-target";
+    const auto state = fixture.root / "archive-state-target";
+    const std::vector<std::string> args{cli.string(), "--mariadb-dump", dump.string(),
+        "--private-snapshot", archive.string(), "--pair-directory", pair_directory.string(), "--commit-sha", recovery_sha,
+        "--fresh-sql-destination", sql.string(), "--fresh-private-destination", state.string(), "--ack-isolated"};
+    const auto result = Json::parse(checked(args, 10s));
+    require(result.at("sql_export_applied_migration_rows") == 13 && result.at("verified_components") == 6 &&
+            result.at("restore_performed") == false && !fs::exists(sql) && !fs::exists(state),
+            "Existing archive preflight lost migration evidence or wrote a destination");
+    write_private_file(dump, fixture_dump(fixture.identities, 12));
+    require(command(args, 10s).status != 0, "Existing archive preflight accepted a different SQL generation");
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -138,6 +161,7 @@ int main(int argc, char** argv) {
         check_paths(fixture, migrations);
         check_integrity(fixture, migrations);
         check_history(fixture, migrations);
+        check_legacy_archive(fixture, argv[2]);
 
         const std::vector<std::string> args{argv[2], "--migrations", migrations.string(),
             "--mariadb-dump", fixture.dump.string(), "--private-snapshot", fixture.snapshot.string(),

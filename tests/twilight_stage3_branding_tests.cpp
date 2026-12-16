@@ -1,7 +1,6 @@
 #include "beta_source_checks.hpp"
 #include "process_test_command.hpp"
 
-#include <regex>
 
 int main(int argc, char** argv) {
     using namespace beta_test;
@@ -35,12 +34,6 @@ int main(int argc, char** argv) {
         sources.check("include/dc24h/chat/settings.hpp", {"default_welcome_message = dc24h::welcome_message;"});
         sources.check("cmake/version.hpp.in", {R"(welcome_message = "Welcome <user-login> to <hub-name>";)"});
         sources.check("config/dc24h.ini.example", {"welcome_message = Welcome <user-login> to <hub-name>"});
-        const auto build = sources.check("CMakeLists.txt");
-        std::smatch version;
-        const std::regex setting(R"version(^set\(DC24H_VERSION "([^"]+)"\)$)version", std::regex::multiline);
-        require(std::regex_search(build, version, setting), "Missing runtime version");
-        const auto legacy_welcome = R"(HUB_SOFTWARE = b'IMSG Software:\\sdc24h.eu\\s)" + version[1].str() + '\'';
-        sources.check("tests/adc_process_test_peer.py", {legacy_welcome});
         sources.check("tests/adc_process_test_peer.cpp", {R"(IMSG Software:\sdc24h.eu\s)", "std::string(dc24h::version)"});
         for (const auto* file : {"tests/user_session_process_tests.cpp", "tests/user_list_process_tests.cpp",
                  "tests/message_routing_process_tests.cpp", "tests/private_chat_process_tests.cpp"}) {

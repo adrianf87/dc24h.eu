@@ -26,6 +26,8 @@ artifacts for the same run attempt and verify the internal SHA-256 manifests
 from their individual directories using `sha256sum -c SHA256SUMS`.
 Run the full workflow again for a complete new attempt.
 
+The workflows build the C++20 `stage3_qualification` driver from `cmake/stage3`. Its `run` and `report` subcommands generate the case bundles and verify the matrix. The `public.stage3.qualification` CTest checks evidence consistency and OWNER dispatch guards offline.
+
 ## OWNER extended public stability
 
 From the OWNER account in GitHub Actions, select the workflow registered
@@ -33,7 +35,7 @@ as `debian13-stage3-full-qualification.yml`, which already exists on protected
 `main`. Select the OWNER-approved source branch and enter its verified full
 SHA. The workflow on the selected branch
 contains the extended tests. The expected duration is 32–35 minutes plus queue
-time, with a 40-minute job timeout. It uses at most two concurrent synthetic
+time, with a 50-minute job timeout. It uses at most two concurrent synthetic
 guests and a bounded connection schedule.
 
 ```bash

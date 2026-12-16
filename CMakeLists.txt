@@ -38,8 +38,8 @@ else()
 endif()
 
 # The VERSION tuple above is the package number; operators see the RC build identity.
-set(DC24H_VERSION "0.9.20-rc.2+build.72")
-set(DC24H_RELEASE_NAME "RC.2 Build 72")
+set(DC24H_VERSION "0.9.20-rc.2+build.73")
+set(DC24H_RELEASE_NAME "RC.2 Build 73")
 configure_file(cmake/version.hpp.in generated/dc24h/version.hpp @ONLY)
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
@@ -78,6 +78,7 @@ set_target_properties(dc24h-upgrade-core PROPERTIES CXX_EXTENSIONS OFF)
 
 add_library(dc24h_stage2_preflight STATIC
     src/operations/public_stage2_preflight.cpp
+    src/operations/command.cpp
     src/operations/public_stage2_preflight/host_inventory.cpp
 )
 target_link_libraries(dc24h_stage2_preflight PUBLIC nlohmann_json::nlohmann_json)
@@ -565,9 +566,22 @@ install(FILES ${DC24H_MIGRATION_FILES} DESTINATION ${CMAKE_INSTALL_DATADIR}/dc24
 
 option(DC24H_INSTALL_WEBADMIN "Install prebuilt WebAdmin assets (run npm ci and npm run build first)" OFF)
 if(DC24H_INSTALL_WEBADMIN)
-    find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
-    set(webadmin_install "${CMAKE_CURRENT_SOURCE_DIR}/cmake/install-webadmin.py")
-    execute_process(COMMAND "${Python3_EXECUTABLE}" "${webadmin_install}"
+    include(cmake/WebAdminInstall.cmake)
+    # Verify both at configure time and during a component-only install.
+    set(webadmin_configure_tool "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/dc24h-webadmin-install")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        ${webadmin_install_sources} "${webadmin_install_main}"
+        "${webadmin_operations}/webadmin_install/install.hpp"
+        "${webadmin_operations}/command.hpp")
+    try_compile(webadmin_compiled "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/webadmin-install"
+        SOURCES ${webadmin_install_sources} "${webadmin_install_main}"
+        LINK_LIBRARIES ${webadmin_install_libraries}
+        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
+        COPY_FILE "${webadmin_configure_tool}" OUTPUT_VARIABLE webadmin_compiler_output)
+    if(NOT webadmin_compiled)
+        message(FATAL_ERROR "Could not build the WebAdmin verifier:\n${webadmin_compiler_output}")
+    endif()
+    execute_process(COMMAND "${webadmin_configure_tool}"
         "${CMAKE_CURRENT_SOURCE_DIR}" "${DC24H_VERSION}" COMMAND_ERROR_IS_FATAL ANY)
     if(IS_ABSOLUTE "${CMAKE_INSTALL_DATADIR}")
         set(webadmin_destination "${CMAKE_INSTALL_DATADIR}/dc24h/webadmin")
@@ -575,7 +589,7 @@ if(DC24H_INSTALL_WEBADMIN)
         set(webadmin_destination "\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_DATADIR}/dc24h/webadmin")
     endif()
     install(CODE "
-        execute_process(COMMAND \"${Python3_EXECUTABLE}\" \"${webadmin_install}\"
+        execute_process(COMMAND \"${webadmin_configure_tool}\"
             \"${CMAKE_CURRENT_SOURCE_DIR}\" \"${DC24H_VERSION}\"
             --install \"\$ENV{DESTDIR}${webadmin_destination}\" COMMAND_ERROR_IS_FATAL ANY)
     " COMPONENT WebAdmin)
@@ -595,13 +609,7 @@ if(DC24H_REQUIRE_APACHE_TESTS AND NOT BUILD_TESTING)
     message(FATAL_ERROR "DC24H_REQUIRE_APACHE_TESTS requires BUILD_TESTING=ON")
 endif()
 if(BUILD_TESTING)
-    find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter Development.Embed)
-    add_test(NAME webadmin.install COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/webadmin_install_tests.py")
-    set_tests_properties(webadmin.install PROPERTIES TIMEOUT 30)
-    add_test(NAME twilight.stage4.technical_identity COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/twilight_stage4_identity_tests.py")
-    set_tests_properties(twilight.stage4.technical_identity PROPERTIES TIMEOUT 15)
+    find_package(Python3 3.8 REQUIRED COMPONENTS Development.Embed)
     find_program(OPENSSL_EXECUTABLE openssl)
     if(DC24H_REQUIRE_INTEGRATION_TESTS AND NOT OPENSSL_EXECUTABLE)
         message(FATAL_ERROR "Required integration-test tool missing: openssl")
@@ -807,7 +815,7 @@ if(BUILD_TESTING)
     add_library(beta08_stage_support STATIC scripts/beta08_stage_evidence.cpp)
     target_link_libraries(beta08_stage_support PUBLIC beta_evidence_support beta_qualification_support)
     dc24h_beta_fixture(beta08_stage_support)
-    target_link_libraries(beta_evidence PRIVATE beta08_stage_support)
+    target_link_libraries(beta_evidence PRIVATE beta08_stage_support beta_qualification_support)
     add_beta_fixture_test(beta.08.stage1.gate beta08_stage1_gate_tests beta08_stage_support)
     add_beta_fixture_test(beta.08.stage2.gate beta08_stage2_gate_tests beta08_stage_support)
     add_beta_fixture_test(beta.08.release.candidate.gate beta08_release_candidate_gate_tests beta08_stage_support)
@@ -868,6 +876,11 @@ if(BUILD_TESTING)
     target_link_libraries(adc_process_test_hub PUBLIC nlohmann_json::nlohmann_json)
     target_compile_options(adc_process_test_hub PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     set_target_properties(adc_process_test_hub PROPERTIES CXX_EXTENSIONS OFF)
+    add_executable(webadmin_live_process_tests tests/webadmin_live_process_tests.cpp)
+    target_link_libraries(webadmin_live_process_tests PRIVATE adc_process_test_hub api_test_support CURL::libcurl)
+    target_compile_options(webadmin_live_process_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+    set_target_properties(webadmin_live_process_tests PROPERTIES CXX_EXTENSIONS OFF)
+    add_dependencies(webadmin_live_process_tests dc24h)
 
     function(add_adc_tls_process_test target test_name timeout)
         add_executable(${target} tests/${target}.cpp)
@@ -1744,10 +1757,9 @@ if(BUILD_TESTING)
                 ${adc_auth_test_arguments} "$<TARGET_FILE:adc_credential_tests>" adc)
             add_test(NAME accounts.management.process COMMAND adc_authentication_process_tests
                 ${adc_auth_test_arguments} "$<TARGET_FILE:account_management_tests>" management)
+            # Keep login deadlines and concurrent password derivations independent of other fixtures.
             set_tests_properties(accounts.adc_authentication.process accounts.management.process PROPERTIES
-                TIMEOUT 240 ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
-            # The management fixture runs two password derivations concurrently.
-            set_tests_properties(accounts.management.process PROPERTIES PROCESSORS 2)
+                RUN_SERIAL TRUE TIMEOUT 240 ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
         endif()
 
         add_executable(account_webadmin_process_tests
@@ -1761,7 +1773,8 @@ if(BUILD_TESTING)
             "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:dc24h-account-admin>" "$<TARGET_FILE:account_webadmin_tests>"
             "${MARIADB_INSTALL_DB_EXECUTABLE}" "${MARIADBD_EXECUTABLE}"
             "${MARIADB_CLIENT_EXECUTABLE}" "${MARIADB_ADMIN_EXECUTABLE}")
-        set_tests_properties(accounts.webadmin.process PROPERTIES TIMEOUT 180
+        # This fixture makes real scrypt requests inside short mutation and expiry windows.
+        set_tests_properties(accounts.webadmin.process PROPERTIES RUN_SERIAL TRUE TIMEOUT 180
             ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
         add_test(NAME database.process COMMAND database_process_tests ${database_process_arguments})
         add_test(NAME database.core.process COMMAND database_process_tests ${database_process_arguments} --core-test "$<TARGET_FILE:database_core_tests>")
@@ -1893,10 +1906,13 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/database/migrations")
 
     add_executable(beta07_recovery_preflight scripts/beta07_recovery_preflight.cpp)
-    target_link_libraries(beta07_recovery_preflight PRIVATE beta_recovery_support)
+    target_link_libraries(beta07_recovery_preflight PRIVATE beta_recovery_support stage4_private_recovery_support)
+    target_compile_definitions(beta07_recovery_preflight PRIVATE
+        DC24H_RECOVERY_MIGRATIONS="${CMAKE_CURRENT_SOURCE_DIR}/database/migrations")
     dc24h_beta_fixture(beta07_recovery_preflight)
     add_beta_fixture_test(beta.07.recovery.preflight beta07_recovery_preflight_tests beta_recovery_support
         "${CMAKE_CURRENT_SOURCE_DIR}/database/migrations" $<TARGET_FILE:beta07_recovery_preflight>)
+    target_link_libraries(beta07_recovery_preflight_tests PRIVATE stage4_private_recovery_support)
     add_dependencies(beta07_recovery_preflight_tests beta07_recovery_preflight)
     add_beta_fixture_test(beta.07.recovery.offline.capture beta07_offline_capture_tests beta_recovery_support)
     add_beta_fixture_test(beta.08.fix.pass3 beta08_fix_pass3_tests beta_recovery_support
@@ -2087,6 +2103,7 @@ if(BUILD_TESTING)
     else()
         message(STATUS "ncdc or SQLite development files missing: omitting ADC/ADCS ncdc login scenarios")
     endif()
+    add_subdirectory(cmake/stage3)
     set_tests_properties(adc.parser adc.syntax adc.process adc.security PROPERTIES TIMEOUT 30)
     set_tests_properties(core.lifecycle core.process network.unit PROPERTIES TIMEOUT 30)
     set_tests_properties(network.process PROPERTIES TIMEOUT 45)

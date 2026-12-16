@@ -13,8 +13,6 @@ permissions:
   contents: read
 
 env:
-  PYTHONPATH: scripts
-  PYTHONDONTWRITEBYTECODE: '1'
   SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
@@ -42,7 +40,7 @@ jobs:
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           bash .github/scripts/install-ci-deps.sh \
-            build-essential cmake python3 libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev \
+            build-essential cmake libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev \
             nlohmann-json3-dev libexpat1-dev libzip-dev python3-dev pkg-config openssl ncdc libsqlite3-dev mariadb-server apache2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -58,7 +56,9 @@ jobs:
           RUNNER_IMAGE: ${{ matrix.os }}
         run: |
           test "$(id -u)" != '0'
-          python3 -m stage3.run run offline --sha "$SOURCE_SHA" --image "$RUNNER_IMAGE" \
+          cmake -S cmake/stage3 -B "$RUNNER_TEMP/stage3-native" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake --build "$RUNNER_TEMP/stage3-native" --target stage3_qualification --parallel 2
+          "$RUNNER_TEMP/stage3-native/stage3_qualification" run offline --sha "$SOURCE_SHA" --image "$RUNNER_IMAGE" \
             --output "$RUNNER_TEMP/results" --parallel "$(nproc)"
       - name: Upload sanitized offline results
         if: always()
@@ -81,7 +81,7 @@ jobs:
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - name: Verify GitHub-hosted Ubuntu runner
         env:
@@ -111,7 +111,10 @@ jobs:
           FIXTURE_OUTCOME: ${{ steps.fixed_fixture.outcome }}
           RUNNER_IMAGE: ${{ matrix.os }}
         run: |
-          python3 -m stage3.run run sandbox --sha "$SOURCE_SHA" --image "$RUNNER_IMAGE" \
+          bash .github/scripts/install-ci-deps.sh build-essential cmake pkg-config libgcrypt20-dev libssl-dev libexpat1-dev nlohmann-json3-dev
+          cmake -S cmake/stage3 -B "$RUNNER_TEMP/stage3-native" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake --build "$RUNNER_TEMP/stage3-native" --target stage3_qualification --parallel 2
+          "$RUNNER_TEMP/stage3-native/stage3_qualification" run sandbox --sha "$SOURCE_SHA" --image "$RUNNER_IMAGE" \
             --output "$RUNNER_TEMP/results" --sudo-result "$FIXTURE_OUTCOME"
       - name: Upload sanitized systemd results
         if: always()
@@ -149,7 +152,8 @@ jobs:
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           bash .github/scripts/install-ci-deps.sh \
-            ncdc openssl libgcrypt20 libutf8proc-dev libmariadb-dev libmaxminddb0
+            ncdc openssl libgcrypt20-dev libutf8proc-dev libmariadb-dev libmaxminddb0 \
+            build-essential cmake pkg-config libssl-dev libexpat1-dev nlohmann-json3-dev
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: stage3-binary-${{ matrix.os }}-${{ github.run_attempt }}
@@ -159,7 +163,9 @@ jobs:
           TEST_GROUP: ${{ matrix.group }}
           RUNNER_IMAGE: ${{ matrix.os }}
         run: |
-          python3 -m stage3.run run "$TEST_GROUP" --sha "$SOURCE_SHA" --image "$RUNNER_IMAGE" \
+          cmake -S cmake/stage3 -B "$RUNNER_TEMP/stage3-native" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake --build "$RUNNER_TEMP/stage3-native" --target stage3_qualification --parallel 2
+          "$RUNNER_TEMP/stage3-native/stage3_qualification" run "$TEST_GROUP" --sha "$SOURCE_SHA" --image "$RUNNER_IMAGE" \
             --binary "$RUNNER_TEMP/binary" --output "$RUNNER_TEMP/results"
       - name: Upload sanitized loopback results
         if: always()
@@ -174,7 +180,7 @@ jobs:
     needs: [offline, sandbox, loopback]
     if: always()
     runs-on: ubuntu-22.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Verify GitHub-hosted Ubuntu 22.04 runner
         run: |
@@ -194,7 +200,10 @@ jobs:
         env:
           REPORT_MODE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected && github.repository == 'adrianf87/dc24h.eu' && 'main' || 'pr' }}
         run: |
-          python3 -m stage3.run report --mode "$REPORT_MODE" --sha "$SOURCE_SHA" --run-id "$GITHUB_RUN_ID" \
+          bash .github/scripts/install-ci-deps.sh build-essential cmake pkg-config libgcrypt20-dev libssl-dev libexpat1-dev nlohmann-json3-dev
+          cmake -S cmake/stage3 -B "$RUNNER_TEMP/stage3-native" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake --build "$RUNNER_TEMP/stage3-native" --target stage3_qualification --parallel 2
+          "$RUNNER_TEMP/stage3-native/stage3_qualification" report --mode "$REPORT_MODE" --sha "$SOURCE_SHA" --run-id "$GITHUB_RUN_ID" \
             --attempt "$GITHUB_RUN_ATTEMPT" --input "$RUNNER_TEMP/bundles" --output "$RUNNER_TEMP/report"
       - name: Publish qualification report
         if: always()

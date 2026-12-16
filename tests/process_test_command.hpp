@@ -35,9 +35,10 @@ public:
           err(::open((directory_.path / "stderr").c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600)) {}
 
     CapturedCommand wait(Child& child, std::chrono::milliseconds timeout) const {
-        return {child.wait(timeout, "Test command"), read_file(directory_.path / "stdout"), errors()};
+        return {child.wait(timeout, "Test command"), output(), errors()};
     }
 
+    std::string output() const { return read_file(directory_.path / "stdout"); }
     std::string errors() const { return read_file(directory_.path / "stderr"); }
     const fs::path& error_path() const { return err_path_; }
 

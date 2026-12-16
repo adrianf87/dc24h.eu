@@ -20,7 +20,7 @@
     "test": "node --import tsx --test tests/*.test.ts",
     "test:e2e": "playwright test",
     "test:static-preview": "node tests/installed-static-preview.mjs",
-    "test:integration": "python3 tests/live_process_test.py"
+    "test:integration": "sh -c 'exec \"$(dirname \"$1\")/webadmin_live_process_tests\" \"$1\" \"$PWD\" \"$(command -v node)\"' --"
   },
   "dependencies": {
     "@simplewebauthn/browser": "14.0.0",
