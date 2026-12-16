@@ -350,7 +350,7 @@ json CertificateStore::select_configured(std::string_view target, std::string_vi
     validate_target(target);
     const auto lock = lock_store(store_, owner_);
     const auto configured = domains();
-    const auto& domain = configured.at(target);
+    const auto& domain = configured.at(std::string(target));
     if (domain.is_null()) {
         return {{"error", "invalid_input"}};
     }

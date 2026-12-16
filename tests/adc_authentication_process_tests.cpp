@@ -1182,7 +1182,10 @@ void reply_to_host_settings(const Socket& listener, const Config& config, std::i
 }
 
 void owner_webadmin(const Suite& suite) {
-    Config config(suite.options, suite.database.config(), suite.key, true, "message_burst=64\n");
+    // Audited mutations do synchronous SQL I/O on the disposable VM disk.
+    // Give that fixture its own budget while keeping the ADC login deadline.
+    Config config(suite.options, suite.database.config() +
+        "connect_timeout=5\nread_timeout=5\nwrite_timeout=5\n", suite.key, true, "message_burst=64\n");
     set_profile(config, "Polska", "Direct Connect Polska");
     set_hublist(config);
     config.enable_api();
@@ -1251,7 +1254,10 @@ void owner_webadmin(const Suite& suite) {
     expect_equal(owner.command("!webadmin"), listed);
     includes(owner.command("!webadmin get config extra"), R"(Use\s!webadmin)");
     expect_equal(owner.command("!webadmin get hub.send_user_info"), "hub.send_user_info=0");
-    expect_equal(owner.command("!webadmin set hub.send_user_info 2"), invalid_value);
+    const auto invalid_reply = owner.command("!webadmin set hub.send_user_info 2");
+    require(invalid_reply != R"(WebAdmin\ssettings\sunavailable)", "Owner WebAdmin settings backend was unavailable");
+    require(invalid_reply == invalid_value, "Owner WebAdmin did not reject a non-binary send_user_info value");
+    expect_equal(config.api(profile_api).at("send_user_info"), 0);
     for (const int value : {1, 0}) {
         expect_equal(owner.command("!webadmin set hub.send_user_info " + std::to_string(value)), R"(Saved\shub.send_user_info)");
         expect_equal(config.api(profile_api).at("send_user_info"), value);
