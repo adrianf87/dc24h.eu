@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <string>
 #include <stdexcept>
 #include <string_view>
 
@@ -15,6 +16,15 @@ inline constexpr auto certbot_archive = "/etc/letsencrypt/archive";
 struct CertificateError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
+
+struct EndpointCertificate {
+    std::filesystem::path chain;
+    std::filesystem::path key;
+    bool public_trust;
+};
+
+void verify_certificate(const EndpointCertificate& certificate, std::string_view domain, bool exact_name);
+std::string certificate_pin(const std::filesystem::path& chain);
 
 class CertificateStore {
 public:

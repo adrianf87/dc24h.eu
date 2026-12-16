@@ -11,6 +11,7 @@
 #include <cerrno>
 #include <fcntl.h>
 #include <memory>
+#include <optional>
 #include <regex>
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -77,12 +78,12 @@ FileDescriptor lock_store(const fs::path& path, uid_t owner) {
     return directory;
 }
 
-std::string read_file(const fs::path& path, uid_t owner, bool private_only = false) {
+std::string read_file(const fs::path& path, std::optional<uid_t> owner, bool private_only = false) {
     const FileDescriptor fd(::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
     struct stat status{};
     require(fd && ::fstat(fd.get(), &status) == 0, "Cannot read certificate file");
-    require(S_ISREG(status.st_mode) && status.st_uid == owner &&
-            (status.st_mode & (private_only ? 0077 : 0022)) == 0, "Unsafe certificate file");
+    require(S_ISREG(status.st_mode) && (!owner || (status.st_uid == *owner &&
+            (status.st_mode & (private_only ? 0077 : 0022)) == 0)), "Unsafe certificate file");
     require(status.st_size > 0 && status.st_size <= static_cast<off_t>(limit), "Invalid certificate file size");
     std::string bytes;
     std::array<char, 8192> buffer{};
@@ -164,7 +165,8 @@ Files acquire_certbot(const fs::path& directory, const fs::path& live, const fs:
     return files;
 }
 
-void verify(const Files& files, std::string_view domain, bool public_trust, const fs::path& ca_file) {
+void verify(const Files& files, std::string_view domain, bool public_trust,
+            const fs::path& ca_file, bool exact_name = false) {
     const auto no_password = [](char* buffer, int size, int, void*) {
         if (size > 0) {
             buffer[0] = '\0';
@@ -213,7 +215,8 @@ void verify(const Files& files, std::string_view domain, bool public_trust, cons
             X509_STORE_CTX_set_purpose(context.get(), X509_PURPOSE_SSL_SERVER) == 1,
             "Cannot initialize certificate validation");
     auto* parameters = X509_STORE_CTX_get0_param(context.get());
-    X509_VERIFY_PARAM_set_hostflags(parameters, X509_CHECK_FLAG_NEVER_CHECK_SUBJECT);
+    X509_VERIFY_PARAM_set_hostflags(parameters, X509_CHECK_FLAG_NEVER_CHECK_SUBJECT |
+        (exact_name ? X509_CHECK_FLAG_NO_WILDCARDS : 0U));
     require(X509_VERIFY_PARAM_set1_host(parameters, domain.data(), domain.size()) == 1 &&
             X509_verify_cert(context.get()) == 1, "Certificate validation failed");
 }
@@ -239,6 +242,40 @@ std::string custom_link(const Files& files) {
     return link;
 }
 } // namespace
+
+void verify_certificate(const EndpointCertificate& certificate, std::string_view domain, bool exact_name) {
+    verify({read_file(fs::canonical(certificate.chain), std::nullopt),
+            read_file(fs::canonical(certificate.key), std::nullopt)},
+            domain, certificate.public_trust, "/etc/ssl/certs/ca-certificates.crt", exact_name);
+}
+
+std::string certificate_pin(const fs::path& chain) {
+    const auto bytes = read_file(fs::canonical(chain), std::nullopt);
+    const std::unique_ptr<BIO, decltype(&BIO_free)>
+        pem(BIO_new_mem_buf(bytes.data(), static_cast<int>(bytes.size())), BIO_free);
+    const std::unique_ptr<X509, decltype(&X509_free)>
+        leaf(pem ? PEM_read_bio_X509(pem.get(), nullptr, nullptr, nullptr) : nullptr, X509_free);
+    std::array<unsigned char, SHA256_DIGEST_LENGTH> digest{};
+    unsigned size{};
+    require(leaf && X509_digest(leaf.get(), EVP_sha256(), digest.data(), &size) == 1 && size == digest.size(),
+            "Cannot calculate ADCS certificate fingerprint");
+    constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    std::string pin;
+    unsigned bits = 0;
+    unsigned available = 0;
+    for (const auto byte : digest) {
+        bits = (bits << 8U) | byte;
+        available += 8;
+        while (available >= 5) {
+            available -= 5;
+            pin += alphabet[(bits >> available) & 31U];
+        }
+    }
+    if (available) {
+        pin += alphabet[(bits << (5U - available)) & 31U];
+    }
+    return pin;
+}
 
 CertificateStore::CertificateStore(fs::path store, uid_t owner, fs::path live, fs::path archive, fs::path ca_file)
     : store_(std::move(store)), owner_(owner), live_(std::move(live)), archive_(std::move(archive)),

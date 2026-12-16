@@ -72,7 +72,7 @@ public:
         require(id.is_number_integer() && id >= 0, "Invalid installed release ID");
         return client_->rows("SELECT JSON_OBJECT('installed_path',installed_path,'component',component,"
             "'is_secret',is_secret,'source_path',source_path,'sha256',sha256,'file_mode',file_mode,'file_size',file_size) "
-            "FROM dc24h_installed_files WHERE release_id=" + id.dump() + ';', name_);
+            "FROM dc24h_installed_files WHERE release_id=" + id.dump() + " ORDER BY installed_path;", name_);
     }
 
     void require_empty() {

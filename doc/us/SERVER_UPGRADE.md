@@ -4,7 +4,7 @@
 
 ## Build 74 upgrade metadata and path
 
-- The browser upgrade manifest targets `0.9.20-rc.2+build.74` for both the hub and WebAdmin. It accepts RC.1 Builds 20–41 and RC.2 Builds 42–74 with compatible installation inventory and migration history. Build 73 can upgrade directly with native migration 13 and WebAdmin migration 11. [Build 74 manifest](../../config/upgrades/0.9.20-rc.2+build.74.json)
+- The browser and offline installers use the Build 74 upgrade manifest for the hub and WebAdmin. It accepts RC.1 Builds 20–41 and RC.2 Builds 42–74 with compatible installation inventory and migration history. Build 73 can upgrade directly with native migration 13 and WebAdmin migration 11. [Build 74 manifest](../../config/upgrades/0.9.20-rc.2+build.74.json)
 - Build 74 source revisions are identified by their exact Git SHA in upgrade records. The C++20 Stage III driver, Beta evidence commands and recovery preflight are CMake test targets. Offline upgrades build the hub and WebAdmin with `BUILD_TESTING=OFF`.
 - The native CTest suites and CI evidence tools build as test targets. The upgrade installer still builds and publishes the hub and WebAdmin from the same Build 74 checkout using the Stage IV installation inventory.
 - Build 74 provides the optional `dc24h-public-stage2-preflight` and `dc24h-remote-pilot-check` targets with `BUILD_TESTING=OFF`. CMake installs them for standalone use. The Stage IV upgrade continues to use its managed service inventory.
@@ -19,7 +19,7 @@
 - CTest runs the CTM routing, recovery and privacy test directly in C++ over ADC and ADCS. Set `DC24H_REQUIRE_IPV6_LOOPBACK=1` to require IPv6 coverage. The CTM test needs OpenSSL and `nlohmann-json3-dev`.
 - `ctest -R '^adc\.login\.process$'` runs the C++ guest-login suite over ADC and ADCS. It covers presence, rejected logins, deadlines and slow-reader handling. The ncdc scenarios require `libsqlite3-dev` on the test machine.
 - The installer replaces the inventoried `dc24h.eu.service` or retires the inventoried separate units from older installations. The browser wizard starts `dc24h.eu.service` after provisioning and restores the previous service files and enablement on rollback.
-- Systemd starts the C++ supervisor at `/opt/dc24h/bin/dc24h-service`. The installation inventory records this executable and the upgrade retires the previously inventoried supervisor script. The offline installer builds `dc24h-upgrade-core` in its temporary build directory for the file plan and scratch database rehearsal. Managed certificates run through `/opt/dc24h/bin/dc24h-install-support`. Build 74 adds that binary to the inventory and retires the previous certificate script from the verified inventory.
+- Systemd starts the C++ supervisor at `/opt/dc24h/bin/dc24h-service`. The installation inventory records this executable and the upgrade retires the previously inventoried supervisor script. The native installer reads the file plan directly and performs the scratch database rehearsal using the same upgrade engine. Managed certificates run through `/opt/dc24h/bin/dc24h-install-support`. Build 74 adds that binary to the inventory and retires the previous certificate script from the verified inventory.
 - If you use the static Apache HTTPS site, apply the Build 58 template to the site configuration with your existing hostname, asset directory and certificate paths. Validate the site before reloading Apache. [Apache2 HTTPS](APACHE2_HTTPS.md)
 - Upgrades use the hub home saved in `/etc/dc24h/installer.json`. Earlier installations keep their original data paths. The file backup includes `hub/` and `webadmin/` for installations with a recorded home.
 - Check the existing INI with the Build 74 hub and `--check-config` on the test copy. Supply the same `DC24H_CONNECTION_LOG` value used at startup. Rename files that have invalid UTF-8 paths, and update any references to them, before starting Build 74. [Configuration](CONFIGURATION.md)
@@ -32,7 +32,7 @@
 
 ## Supported profile
 
-- Dedicated Debian/Ubuntu installation created by install_dc24h.py, with a private installer.json, one current SQL release and file inventory. Supply the original config, endpoints, accounts and hub SQL password; both reset flags must be false. No host/account/config migration or remote DB. The three existing service SQL accounts must be localhost-only with grants limited to the application DB; the instance must be dedicated to dc24h.
+- Dedicated Debian/Ubuntu installation prepared in terminal or configuration-file mode, with a private installer.json, one current SQL release and file inventory. Supply the original config, endpoints, accounts and hub SQL password; both reset flags must be false. No host/account/config migration or remote DB. The three existing service SQL accounts must be localhost-only with grants limited to the application DB; the instance must be dedicated to dc24h.
 - Local root socket authentication under /run. During maintenance disable TCP, binlog, event scheduler and replication; quiesce every SQL client, including local writers. Galera is unsupported. Do not start services or concurrent installers.
 - Provision a separate empty disposable MariaDB instance of the same version with a different datadir, a socket under /run, no TCP/binlog/events, and only system schemas. The installer does not create/start this server. Treat restored data as confidential and securely dispose of the scratch instance under the backup policy.
 - Clean reviewed Git checkout, Node 24 LTS, all OS dependencies already installed, sufficient disk for multiple SQL copies and file archive. Keep a separate off-host backup.
@@ -40,14 +40,14 @@
 
 ## Commands (isolated test host first)
 
-The example socket must be replaced with the operator-provisioned disposable instance.
+Build `dc24h-install` from the target checkout before running these commands. Use the socket of the operator-provisioned disposable instance. [Build the installer](INSTALLATION.md#build-the-installer)
 
 ```sh
-sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf --upgrade-plan
-sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf --upgrade-prepare \
+sudo ./build-installer/dc24h-install --config /root/install-dc24h.conf --upgrade-plan
+sudo ./build-installer/dc24h-install --config /root/install-dc24h.conf --upgrade-prepare \
   --upgrade-scratch-socket /run/dc24h-upgrade-test/mariadb.sock --allow-legacy-inventory
 # Prepare a NEW empty scratch instance before applying.
-sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf --upgrade \
+sudo ./build-installer/dc24h-install --config /root/install-dc24h.conf --upgrade \
   --upgrade-scratch-socket /run/dc24h-upgrade-test/mariadb.sock \
   --allow-legacy-inventory --confirm-upgrade
 ```

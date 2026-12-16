@@ -9,7 +9,7 @@ Static review of [e988d92](https://github.com/adrianf87/dc24h.eu/commit/e988d928
 
 | Area | Finding |
 | --- | --- |
-| Version | release_metadata() in [install_dc24h.py](../../scripts/install_dc24h.py) derives **dc24h.eu RC.1 Build 5** from DC24H_RELEASE_NAME. Hub and WebAdmin are 0.9.20-rc.1+build.5. |
+| Version | release_metadata() in [the installer](../../src/operations/installer/release.cpp) derives **dc24h.eu RC.1 Build 5** from DC24H_RELEASE_NAME. Hub and WebAdmin are 0.9.20-rc.1+build.5. |
 | Schema | [0006_installation_inventory.sql](../../database/stage4/0006_installation_inventory.sql) defines dc24h_schema_versions; syncSchemaVersion() in [stage4-inventory.ts](../../webadmin/server/stage4-inventory.ts) records the release label, component versions, both numeric migration versions and prior label. Release labels are distinct from migration numbers (11 hub and 6 Stage IV migrations in the source catalogs). |
 | Backup | backup_existing_database() uses mariadb-dump with single-transaction, routines, events and triggers; a private SQL file under /var/backups/dc24h/ has a SHA-256 digest. No restore rehearsal or matched private-state/file backup in this path. |
 | Reset | prepare_existing_database() skips an empty database or one with the same installation ID. For a foreign nonempty database it requires confirmation or MARIADB_RESET_EXISTING=true, dumps it, optionally exports non-owner users directly from the old database, then removes database objects. This is reinstall, not full upgrade. |

@@ -9,7 +9,7 @@ Przegląd statyczny źródeł na commicie [e988d92](https://github.com/adrianf87
 
 | Obszar | Stan źródeł |
 | --- | --- |
-| Wersja wydania | `release_metadata()` w [install_dc24h.py](../../scripts/install_dc24h.py) buduje etykietę z DC24H_RELEASE_NAME: **dc24h.eu RC.1 Build 5**. Hub i WebAdmin mają wersję 0.9.20-rc.1+build.5. |
+| Wersja wydania | `release_metadata()` w [instalatorze](../../src/operations/installer/release.cpp) buduje etykietę z DC24H_RELEASE_NAME: **dc24h.eu RC.1 Build 5**. Hub i WebAdmin mają wersję 0.9.20-rc.1+build.5. |
 | Wersja schematu | [0006_installation_inventory.sql](../../database/stage4/0006_installation_inventory.sql) definiuje dc24h_schema_versions; syncSchemaVersion() w [stage4-inventory.ts](../../webadmin/server/stage4-inventory.ts) zapisuje etykietę, wersje komponentów, oba numery migracji oraz poprzednią etykietę. Wartość wersji aplikacji nie zastępuje technicznego numeru migracji. Katalog huba ma 11 migracji, Stage IV 6; faktyczne numery wynikają z rejestrów SQL. |
 | Backup | backup_existing_database() wykonuje mariadb-dump z routines/events/triggers i single-transaction; plik 0600 pod /var/backups/dc24h/ otrzymuje SHA-256. Brak próbnego odtworzenia oraz pełnej skoordynowanej kopii plików i prywatnego stanu w tej ścieżce. |
 | Reset | prepare_existing_database() pomija bazę tego samego identyfikatora instalacji albo pustą. Przy obcej niepustej bazie wymaga potwierdzenia lub MARIADB_RESET_EXISTING=true; potem tworzy dump, opcjonalnie eksportuje użytkowników bez roli owner bezpośrednio z działającej bazy i usuwa jej obiekty. To reinstalacja, nie pełna aktualizacja. |

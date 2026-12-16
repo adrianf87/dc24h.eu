@@ -38,26 +38,13 @@ Json database_operation(const Json& args) {
         return database->rows(args.at(3).get<std::string>(), name);
     }
     if (operation == "current-release") {
-        const auto releases = database->rows(
-            "SELECT JSON_OBJECT('id',id,'installation_id',installation_id,'release_name',release_name,'git_commit',git_commit,"
-            "'db_schema_version',db_schema_version,'native_migration_version',native_migration_version,"
-            "'webadmin_migration_version',webadmin_migration_version) "
-            "FROM dc24h_installed_releases WHERE is_current=TRUE;", name);
-        require(releases.size() == 1, "Exactly one current installed release is required");
-        return releases.at(0);
+        return current_release(*database, name);
     }
     if (operation == "current-inventory") {
-        const auto files = database->rows(
-            "SELECT JSON_OBJECT('installed_path',f.installed_path,'component',f.component,'sha256',f.sha256,"
-            "'file_size',f.file_size,'file_mode',f.file_mode,'is_secret',f.is_secret,'source_path',f.source_path) "
-            "FROM dc24h_installed_files f JOIN dc24h_installed_releases r ON r.id=f.release_id "
-            "WHERE r.is_current=TRUE ORDER BY f.installed_path;", name);
-        require(!files.empty(), "Previous file inventory is missing");
-        return files;
+        return current_inventory(*database, name);
     }
     if (operation == "verify-installation") {
-        require(database->sql("SELECT id FROM dc24h_installation;", name) == Strings{args.at(3).get<std::string>()},
-                "Database does not belong to this installation");
+        verify_installation(*database, name, args.at(3).get<std::string>());
         return nullptr;
     }
     if (operation == "capture-grants") {
@@ -87,7 +74,61 @@ Json database_operation(const Json& args) {
 }
 } // namespace
 
-static Json recovery_paths(const std::optional<std::string>& home) {
+Json current_release(Database& database, const std::string& name) {
+    const auto releases = database.rows(
+        "SELECT JSON_OBJECT('id',id,'installation_id',installation_id,'release_name',release_name,'git_commit',git_commit,"
+        "'hub_version',hub_version,'db_schema_version',db_schema_version,'native_migration_version',native_migration_version,"
+        "'webadmin_migration_version',webadmin_migration_version) "
+        "FROM dc24h_installed_releases WHERE is_current=TRUE;", name);
+    require(releases.size() == 1, "Exactly one current installed release is required");
+    return releases.at(0);
+}
+
+Json current_inventory(Database& database, const std::string& name) {
+    const auto files = database.rows(
+        "SELECT JSON_OBJECT('installed_path',f.installed_path,'component',f.component,'sha256',f.sha256,"
+        "'file_size',f.file_size,'file_mode',f.file_mode,'is_secret',f.is_secret,'source_path',f.source_path) "
+        "FROM dc24h_installed_files f JOIN dc24h_installed_releases r ON r.id=f.release_id "
+        "WHERE r.is_current=TRUE ORDER BY f.installed_path;", name);
+    require(!files.empty(), "Previous file inventory is missing");
+    return files;
+}
+
+void verify_installation(Database& database, const std::string& name, const std::string& id) {
+    require(database.sql("SELECT id FROM dc24h_installation;", name) == Strings{id},
+            "Database does not belong to this installation");
+}
+
+Strings installed_unit_paths() {
+    Strings paths;
+    for (const auto& unit : managed_units()) {
+        paths.push_back("/etc/systemd/system/" + unit);
+    }
+    return paths;
+}
+
+void remove_installed_units(const Json& indexed, const Strings& target_units) {
+    require(::geteuid() == 0, "Managed unit retirement requires root");
+    const FileDescriptor null(::open("/dev/null", O_RDONLY | O_CLOEXEC));
+    remove_managed_units(installed_unit_paths(), indexed, target_units, verify_managed_file,
+        [&](const Strings& retired) {
+            Strings command{"/usr/bin/systemctl", "disable", "--"};
+            command.insert(command.end(), retired.begin(), retired.end());
+            run_command(std::move(command), null.get(), STDERR_FILENO, STDERR_FILENO, "Could not disable retired units");
+        });
+}
+
+void check_stopped() {
+    require(!fs::exists(fs::symlink_status("/etc/apache2/sites-enabled/dc24h-stage4-webadmin.conf")),
+            "Disable the Stage IV Apache site first");
+    for (const auto& unit : installation_units()) {
+        const auto state = operations::command({"/usr/bin/systemctl", "show", "--property=ActiveState,DropInPaths", unit});
+        require(state && (*state == "ActiveState=inactive\nDropInPaths=" || *state == "DropInPaths=\nActiveState=inactive"),
+                "Stop services and review drop-ins: " + unit);
+    }
+}
+
+Strings recovery_paths(const std::optional<std::string>& home) {
     const auto paths = install_paths(home);
     if (home) {
         check_home(*home, false);
@@ -96,9 +137,8 @@ static Json recovery_paths(const std::optional<std::string>& home) {
         "/var/lib/dc24h-stage4", "/var/lib/dc24h-stage4-auth", "/opt/dc24h",
         "/usr/local/share/dc24h/stage4", "/usr/local/sbin/dc24h-stage4-init",
         "/etc/sysusers.d/dc24h-stage4-webadmin.conf", "/etc/apache2/sites-available/dc24h-stage4-webadmin.conf"};
-    for (const auto& unit : managed_units()) {
-        result.push_back("/etc/systemd/system/" + unit);
-    }
+    const auto units = installed_unit_paths();
+    result.insert(result.end(), units.begin(), units.end());
     result.push_back("/etc/apparmor.d/local/usr.bin.msmtp");
     const auto managed = paths.at("managed_trees").get<Strings>();
     result.insert(result.end(), managed.begin(), managed.end());
@@ -120,7 +160,7 @@ Json recovery_operation(std::string_view operation, const Json& args) {
         return nullptr;
     }
     if (operation == "recovery-snapshot") {
-        return snapshot_files(args.at(0).get<std::string>(), recovery_paths(hub_home(args.at(1))).get<Strings>(),
+        return snapshot_files(args.at(0).get<std::string>(), recovery_paths(hub_home(args.at(1))),
                               args.at(2).get<bool>());
     }
     if (operation == "recovery-retire") {
@@ -134,28 +174,11 @@ Json recovery_operation(std::string_view operation, const Json& args) {
         return nullptr;
     }
     if (operation == "recovery-check-stopped") {
-        require(!fs::exists(fs::symlink_status("/etc/apache2/sites-enabled/dc24h-stage4-webadmin.conf")),
-                "Disable the Stage IV Apache site first");
-        for (const auto& unit : installation_units()) {
-            const auto state = operations::command({"/usr/bin/systemctl", "show", "--property=ActiveState,DropInPaths", unit});
-            require(state && (*state == "ActiveState=inactive\nDropInPaths=" || *state == "DropInPaths=\nActiveState=inactive"),
-                    "Stop services and review drop-ins: " + unit);
-        }
+        check_stopped();
         return nullptr;
     }
     if (operation == "recovery-remove-units") {
-        require(::geteuid() == 0, "Managed unit retirement requires root");
-        Strings paths;
-        for (const auto& unit : managed_units()) {
-            paths.push_back("/etc/systemd/system/" + unit);
-        }
-        const FileDescriptor null(::open("/dev/null", O_RDONLY | O_CLOEXEC));
-        remove_managed_units(paths, args.at(0), args.at(1).get<Strings>(), verify_managed_file,
-            [&](const Strings& retired) {
-                Strings command{"/usr/bin/systemctl", "disable", "--"};
-                command.insert(command.end(), retired.begin(), retired.end());
-                run_command(std::move(command), null.get(), STDERR_FILENO, STDERR_FILENO, "Could not disable retired units");
-            });
+        remove_installed_units(args.at(0), args.at(1).get<Strings>());
         return nullptr;
     }
     if (operation == "recovery-database") {
@@ -166,7 +189,7 @@ Json recovery_operation(std::string_view operation, const Json& args) {
         journal(args.at(0).get<std::string>(), args.at(1).get<std::string>(), args.at(2));
     } else if (operation == "recovery-restore") {
         restore_files(args.at(0).get<std::string>(), args.at(1).get<std::string>(), args.at(2).get<std::string>(),
-                      recovery_paths(hub_home(args.at(3))).get<Strings>());
+                      recovery_paths(hub_home(args.at(3))));
     } else if (operation == "recovery-sync-directory") {
         const auto path = args.at(0).get<std::string>();
         const FileDescriptor directory(::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));

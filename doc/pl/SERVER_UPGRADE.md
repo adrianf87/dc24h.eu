@@ -4,7 +4,7 @@
 
 ## Metadane i ścieżka aktualizacji do Build 74
 
-- Manifest kreatora WWW ustala wersję docelową huba i WebAdmina na `0.9.20-rc.2+build.74`. Akceptuje buildy 20–41 RC.1 oraz buildy 42–74 RC.2 ze zgodnym inwentarzem instalacji i historią migracji. Build 73 można zaktualizować bezpośrednio przy migracji natywnej 13 i migracji WebAdmina 11. [Manifest Build 74](../../config/upgrades/0.9.20-rc.2+build.74.json)
+- Kreator WWW i instalator offline korzystają z manifestu Build 74 dla huba i WebAdmina. Akceptuje on buildy 20–41 RC.1 oraz buildy 42–74 RC.2 ze zgodnym inwentarzem instalacji i historią migracji. Build 73 można zaktualizować bezpośrednio przy migracji natywnej 13 i migracji WebAdmina 11. [Manifest Build 74](../../config/upgrades/0.9.20-rc.2+build.74.json)
 - Rekord aktualizacji identyfikuje rewizję źródeł Build 74 pełnym SHA Git. Program kwalifikacji Stage III, polecenia dowodowe Beta i preflight odzyskiwania w C++20 są celami testowymi CMake. Aktualizacja offline kompiluje hub i WebAdmin z `BUILD_TESTING=OFF`.
 - Build 74 udostępnia opcjonalne cele `dc24h-public-stage2-preflight` i `dc24h-remote-pilot-check` z `BUILD_TESTING=OFF`. CMake instaluje je do samodzielnego użytku. Aktualizacja Stage IV korzysta z inwentarza zarządzanych plików usługi.
 - Natywne testy CTest i narzędzia CI są celami testowymi CMake. Instalator aktualizacji buduje i instaluje hub oraz WebAdmin z tego samego checkoutu Build 74, korzystając z inwentarza instalacji Stage IV.
@@ -19,7 +19,7 @@
 - CTest uruchamia bezpośrednio w C++ test routingu CTM, odzyskiwania połączeń i prywatności przez ADC i ADCS. Ustaw `DC24H_REQUIRE_IPV6_LOOPBACK=1`, aby wymagać pokrycia IPv6. Test CTM wymaga OpenSSL i pakietu `nlohmann-json3-dev`.
 - `ctest -R '^adc\.login\.process$'` uruchamia w C++ test logowania gości przez ADC i ADCS. Obejmuje listę użytkowników, odrzucanie logowania, limity czasu i obsługę klientów, którzy wolno odczytują odpowiedzi. Do prób z ncdc potrzebny jest pakiet `libsqlite3-dev`.
 - Instalator wymienia zapisany w inwentarzu `dc24h.eu.service` lub wycofuje zapisane w inwentarzu osobne jednostki ze starszych instalacji. Kreator WWW uruchamia `dc24h.eu.service` po konfiguracji, a przy wycofaniu aktualizacji odtwarza poprzednie pliki usług i stan ich włączenia.
-- Systemd uruchamia program nadzorujący w C++ pod ścieżką `/opt/dc24h/bin/dc24h-service`. Inwentarz instalacji zapisuje plik wykonywalny, a aktualizacja usuwa poprzedni skrypt nadzorujący ujęty w inwentarzu. Instalator offline buduje `dc24h-upgrade-core` w katalogu tymczasowym na potrzeby planu plików i próby odtworzenia bazy w instancji pomocniczej. Certyfikaty obsługuje `/opt/dc24h/bin/dc24h-install-support`. Build 74 dopisuje program do inwentarza i usuwa wcześniejszy skrypt certyfikatów po weryfikacji inwentarza.
+- Systemd uruchamia program nadzorujący w C++ pod ścieżką `/opt/dc24h/bin/dc24h-service`. Inwentarz instalacji zapisuje plik wykonywalny, a aktualizacja usuwa poprzedni skrypt nadzorujący ujęty w inwentarzu. Natywny instalator bezpośrednio odczytuje plan plików i przeprowadza próbę odtworzenia bazy w instancji pomocniczej. Certyfikaty obsługuje `/opt/dc24h/bin/dc24h-install-support`. Build 74 dopisuje program do inwentarza i usuwa wcześniejszy skrypt certyfikatów po weryfikacji inwentarza.
 - Jeśli korzystasz ze statycznej witryny Apache HTTPS, zastosuj szablon Build 58 z dotychczasową domeną, katalogiem zasobów i ścieżkami certyfikatu. Sprawdź konfigurację przed przeładowaniem Apache. [Apache2 HTTPS](APACHE2_HTTPS.md)
 - Aktualizacja korzysta z katalogu domowego zapisanego w `/etc/dc24h/installer.json`. Starsze instalacje zachowują dotychczasowe ścieżki. Kopia plików obejmuje `hub/` i `webadmin/` w instalacjach z zapisanym katalogiem domowym.
 - Na kopii testowej sprawdź istniejący INI za pomocą huba Build 74 z opcją `--check-config`. Użyj tej samej wartości `DC24H_CONNECTION_LOG` co przy uruchomieniu. Przed startem Build 74 zmień niepoprawne nazwy UTF-8 i odwołania do tych nazw. [Konfiguracja](CONFIGURATION.md)
@@ -31,7 +31,7 @@
 
 ## Zakres i wymagania
 
-- Dedykowana instalacja utworzona przez install_dc24h.py na Debian/Ubuntu, z istniejącym prywatnym installer.json, jednym bieżącym rekordem SQL i inwentarzem. Użyj tego samego pliku konfiguracji, domen, portów, kont i hasła SQL. Obie opcje resetu muszą być false. Tryb nie obsługuje zmiany hosta, nazw kont ani zdalnej bazy. Trzy dotychczasowe konta usług SQL muszą mieć wyłącznie host localhost i uprawnienia ograniczone do tej bazy. Baza MariaDB musi być dedykowana dc24h.
+- Dedykowana instalacja na Debianie lub Ubuntu przygotowana w trybie terminalowym lub z plikiem konfiguracji, z istniejącym prywatnym installer.json, jednym bieżącym rekordem SQL i inwentarzem. Użyj tego samego pliku konfiguracji, domen, portów, kont i hasła SQL. Obie opcje resetu muszą być false. Tryb nie obsługuje zmiany hosta, nazw kont ani zdalnej bazy. Trzy dotychczasowe konta usług SQL muszą mieć wyłącznie host localhost i uprawnienia ograniczone do tej bazy. Baza MariaDB musi być dedykowana dc24h.
 - MariaDB z lokalnym uwierzytelnianiem root przez socket pod /run. Na czas aktualizacji wyłącz nasłuch TCP, binlog, scheduler zdarzeń i replikację; zatrzymaj wszystkich klientów SQL, także lokalnych. Klaster Galera nie jest obsługiwany. Nie uruchamiaj usług ani innych instalatorów w trakcie.
 - Przygotuj oddzielną, pustą, jednorazową instancję MariaDB tej samej wersji z innym datadir i socketem pod /run, bez TCP, binlogu i zdarzeń, dostępną wyłącznie lokalnie dla administratora. Może zawierać tylko schematy systemowe. Instalator nie tworzy ani nie uruchamia tej instancji. Dane z backupu w niej są poufne; po zakończeniu bezpiecznie usuń całą instancję testową zgodnie z polityką kopii.
 - Zatwierdzony czysty checkout Git, Node.js 24 LTS, wszystkie wymagane pakiety już zainstalowane oraz miejsce na kilka kopii SQL i archiwum plików. Tryb nie instaluje pakietów apt. Zachowaj dodatkową kopię poza hostem.
@@ -39,14 +39,16 @@
 
 ## Polecenia (najpierw w izolowanym środowisku testowym)
 
+Przed uruchomieniem poleceń skompiluj `dc24h-install` z katalogu wersji docelowej. [Kompilacja instalatora](INSTALLATION.md#kompilacja-instalatora)
+
 Przykładowy socket jest tylko przykładem, operator musi przygotować własną instancję:
 
 ```sh
-sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf --upgrade-plan
-sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf --upgrade-prepare \
+sudo ./build-installer/dc24h-install --config /root/install-dc24h.conf --upgrade-plan
+sudo ./build-installer/dc24h-install --config /root/install-dc24h.conf --upgrade-prepare \
   --upgrade-scratch-socket /run/dc24h-upgrade-test/mariadb.sock --allow-legacy-inventory
 # Po zakończeniu kwalifikacji przygotuj NOWĄ pustą instancję scratch.
-sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf --upgrade \
+sudo ./build-installer/dc24h-install --config /root/install-dc24h.conf --upgrade \
   --upgrade-scratch-socket /run/dc24h-upgrade-test/mariadb.sock \
   --allow-legacy-inventory --confirm-upgrade
 ```

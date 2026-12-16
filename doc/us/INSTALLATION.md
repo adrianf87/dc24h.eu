@@ -2,12 +2,23 @@
 
 For an existing installation with the same record and settings, see the experimental [offline upgrade mode](SERVER_UPGRADE.md). Do not substitute destructive reset for upgrade.
 
+## Build the installer
+
+Run these commands from the reviewed checkout. This builds the C++20 installer and its Stage IV helper before the full server build.
+
+```sh
+sudo apt-get update
+sudo apt-get install git build-essential cmake libssl-dev libcurl4-openssl-dev libutf8proc-dev nlohmann-json3-dev iproute2
+cmake -S src/operations/installer -B build-installer -DCMAKE_BUILD_TYPE=Release
+cmake --build build-installer --parallel --target dc24h-install
+```
+
 ## Browser installer
 
 Install Apache2 and MariaDB before running the wizard on Debian or Ubuntu with systemd. Have Node.js 24 LTS with npm, and create the database and a SQL account with privileges on that database's tables and procedures.
 
 ```sh
-sudo python3 scripts/install_dc24h.py
+sudo ./build-installer/dc24h-install
 ```
 
 In the terminal choose `1` for HTTP or `2` for HTTPS. For HTTPS select `1` for a custom certificate or `2` for Let's Encrypt. Enter the WebAdmin domain and certificate directory. The Let's Encrypt default is `/etc/letsencrypt/live/<domain>` with `fullchain.pem` and `privkey.pem`. A custom directory can contain `cert.pem` or `fullchain.pem` and `privkey.pem`. The certificate must list the domain in a DNS SAN.
@@ -22,7 +33,7 @@ Open the printed Apache URL and enter the setup code from the terminal. The temp
 
 Upgrades check the existing installation record and inventory, then save the old database and managed files under `/var/backups/dc24h/`. The browser upgrade supports the dedicated dc24h InnoDB schema with shipped procedures. To offer another trusted checkout with a release manifest, pass `--release-source DIRECTORY`.
 
-Build `dc24h-install-support` before generating a manifest. For a version bump, add the schema changes under `database/migrations/` or `database/stage4/` and update the installed file inventory in `src/operations/installer/stage4.cpp` if needed. Run `./build/dc24h-install-support upgrade-manifest --source . --from-version VERSION` to write the release manifest. Repeat `--from-version` for every supported source version.
+Build `dc24h-install-support` before generating a manifest. For a version bump, add the schema changes under `database/migrations/` or `database/stage4/` and update the installed file inventory in `src/operations/installer/stage4.cpp` if needed. Run `./build-installer/dc24h-install-support upgrade-manifest --source . --from-version VERSION` to write the release manifest. Repeat `--from-version` for every supported source version.
 
 ## Installing the ADC/ADCS hub and WebAdmin
 
@@ -31,17 +42,17 @@ Follow the [migration and rollback guide](REBRAND_MIGRATION.md) for existing ins
 
 ```sh
 # Interactive terminal installation:
-sudo python3 scripts/install_dc24h.py --terminal
+sudo ./build-installer/dc24h-install --terminal
 
 # Non-interactive installation from a private config file (recommended):
 sudo install -m 600 -o root -g root config/install-dc24h.conf.example /root/install-dc24h.conf
 # Edit /root/install-dc24h.conf, then validate before installing:
 sudoedit /root/install-dc24h.conf
-sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf --check-config
-sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf
+sudo ./build-installer/dc24h-install --config /root/install-dc24h.conf --check-config
+sudo ./build-installer/dc24h-install --config /root/install-dc24h.conf
 ```
 
-Copy the [configuration template](../../config/install-dc24h.conf.example) only to a new private file; do not overwrite existing credentials. Use UTF-8 literal KEY=value lines (no shell expansion or surrounding quotes); blank lines and lines beginning with # are allowed. Unknown/duplicate keys, symlinks, non-regular files and files over 64 KiB are rejected. The root-owned file is tightened to mode 0600 if necessary. Never commit it. Install Git, Python 3 and iproute2 before using automatic IPv4 detection. The check-config mode validates settings, Node 24, release metadata and endpoint collisions, without installing packages, building the server, resetting or connecting to SQL/SMTP. It can build the native installer helper in a temporary directory. It may tighten config permissions to 0600; full TLS/listener and external service checks remain separate.
+Copy the [configuration template](../../config/install-dc24h.conf.example) only to a new private file; do not overwrite existing credentials. Use UTF-8 literal KEY=value lines (no shell expansion or surrounding quotes); blank lines and lines beginning with # are allowed. Unknown/duplicate keys, symlinks, non-regular files and files over 64 KiB are rejected. The root-owned file is tightened to mode 0600 if necessary. Never commit it. Install Git and iproute2 for release identification and automatic interface detection. The check-config mode validates settings, Node 24, release metadata and endpoint collisions, without installing packages, building the server, resetting or connecting to SQL/SMTP. It may tighten config permissions to 0600; full TLS/listener and external service checks remain separate.
 
 - By default, WebAdmin and the hub bind to the server's **WAN** IPv4 interface. Setting `WEBADMIN_BIND_IPV4` or `HUB_BIND_IPV4` to `auto`, `wan` or `0.0.0.0`, or leaving them blank, selects the interface IPv4 automatically. The installer prefers the public IPv4 when assigned directly to the host, or the default-route interface IPv4 behind NAT. An empty `HUB_BIND_IPV4` with `HUB_REUSE_WEBADMIN=true` inherits the WebAdmin bind. Behind NAT set the public IPv4 separately.
 - `HUB_BIND_IPV6=auto` also binds the hub to a stable IPv6 address on an up interface when available. You can enter an assigned IPv6 address without brackets, `::` for all IPv6 interfaces, or `none` for IPv4 only. ADC and ADCS use their configured TCP ports on both families. Point the hub domain's AAAA record at the IPv6 address and allow the hub ports in the IPv6 firewall.

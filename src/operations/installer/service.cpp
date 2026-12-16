@@ -31,6 +31,9 @@ nlohmann::json release_services(const std::filesystem::path& source) {
     if (std::filesystem::is_regular_file(source / "src/operations/installer/main.cpp")) {
         programs.push_back("dc24h-install-support");
     }
+    if (std::filesystem::is_regular_file(source / "src/operations/installer/installer_main.cpp")) {
+        programs.push_back("dc24h-install");
+    }
     const bool unified = std::filesystem::is_regular_file(source / "config/dc24h.eu.service.example");
     return {{"programs", programs}, {"units", unified ? json::array({unified_unit}) : json(split_units)},
             {"managed_units", managed_units()}};

@@ -1,8 +1,8 @@
 # dc24h.eu installer configuration file
 # Copy to a root-only file (e.g. /root/install-dc24h.conf, chmod 600), fill in
 # all required fields and explicit passwords, and run:
-#   sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf --check-config
-#   sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf
+#   sudo ./build-installer/dc24h-install --config /root/install-dc24h.conf --check-config
+#   sudo ./build-installer/dc24h-install --config /root/install-dc24h.conf
 #
 # All passwords (MARIADB_HUB_PASSWORD, WEBADMIN_OWNER_PASSWORD, HUB_OWNER_PASSWORD
 # and SMTP_PASSWORD) must be provided explicitly in this file and must be distinct.

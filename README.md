@@ -23,10 +23,10 @@ The Build 59–64 acceptance checklist tracks installation, recovery and release
 
 [English installation guide](doc/us/INSTALLATION.md) · [Instrukcja po polsku](doc/pl/INSTALLATION.md) · [Offline upgrade / aktualizacja](doc/us/SERVER_UPGRADE.md)
 
-Run the browser installer from a reviewed checkout on Debian or Ubuntu with systemd. It requires installed Apache2 and MariaDB, Node.js 24 LTS with npm, and an existing database with a schema-scoped SQL account.
+Build the installer as shown under [Prerequisites](#1-prerequisites), then run it from the reviewed checkout on Debian or Ubuntu with systemd. Browser mode requires installed Apache2 and MariaDB, Node.js 24 LTS with npm, and an existing database with a schema-scoped SQL account.
 
 ```sh
-sudo python3 scripts/install_dc24h.py
+sudo ./build-installer/dc24h-install
 ```
 
 Choose HTTP or HTTPS in the terminal. For HTTPS select a custom or Let's Encrypt certificate, then enter the WebAdmin domain and certificate directory. Open the temporary Apache URL printed by the script and enter the setup code to install or upgrade. Existing installations can keep their database, copy its data to another empty database, or start with an empty database. [Browser installer guide](doc/us/INSTALLATION.md#browser-installer)
@@ -37,18 +37,20 @@ Choose a public hub name in the browser or terminal installer, or set `HUB_NAME`
 
 ### 1. Prerequisites
 
-- Root access on a fresh Debian/Ubuntu systemd host. Git, Python 3 and iproute2 must be available before running the installer (automatic IPv4 detection uses `ip`).
+- Root access on a fresh Debian/Ubuntu systemd host. Git, a C++20 toolchain and iproute2 must be available before running the installer (automatic IPv4 detection uses `ip`).
 - A verified Node.js **24 LTS** installation with npm, normally `/opt/node24-release`. The installer can install missing apt packages if approved; it does not download Node.js or obtain TLS certificates.
 - DNS names, local and public IPv4 addresses, a hub IPv6 address if you enable IPv6, available ports for ADC, ADCS and WebAdmin HTTPS, and trusted TLS certificates with matching keys. Behind NAT, configure the local bind and the actual public address separately.
 - A dedicated MariaDB database and administrator access (local root socket authentication is recommended), and an existing SMTP account for WebAdmin email codes.
 
 ```sh
 sudo apt-get update
-sudo apt-get install git python3 iproute2
+sudo apt-get install git build-essential cmake libssl-dev libcurl4-openssl-dev libutf8proc-dev nlohmann-json3-dev iproute2
 git clone --branch main https://github.com/adrianf87/dc24h.eu.git
 cd dc24h.eu
 git rev-parse HEAD
-python3 scripts/install_dc24h.py --help
+cmake -S src/operations/installer -B build-installer -DCMAKE_BUILD_TYPE=Release
+cmake --build build-installer --parallel --target dc24h-install
+./build-installer/dc24h-install --help
 ```
 
 Review the checkout and its CI results before running it with root privileges.
@@ -61,7 +63,7 @@ The recommended non-interactive mode uses the [configuration template](config/in
 sudo test ! -e /root/install-dc24h.conf && sudo test ! -L /root/install-dc24h.conf && \
   sudo install -m 600 -o root -g root config/install-dc24h.conf.example /root/install-dc24h.conf
 sudoedit /root/install-dc24h.conf
-sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf --check-config
+sudo ./build-installer/dc24h-install --config /root/install-dc24h.conf --check-config
 ```
 
 | Configuration area | Main settings / defaults |
@@ -83,9 +85,9 @@ The four passwords for WebAdmin Owner, Hub Owner, hub SQL and SMTP must be expli
 ### 3. Prepare the installation
 
 ```sh
-sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf
+sudo ./build-installer/dc24h-install --config /root/install-dc24h.conf
 # Alternatively, interactive mode with hidden password prompts:
-# sudo python3 scripts/install_dc24h.py --terminal
+# sudo ./build-installer/dc24h-install --terminal
 ```
 
 The installer builds the C++ hub and WebAdmin npm assets, prepares private configuration, SQL accounts/schema, two separate Owner accounts, systemd units and the Apache site. It can start local MariaDB during preparation; the public hub and WebAdmin activation is separate. It records release and file inventory in MariaDB and keeps a private installation record at `/etc/dc24h/installer.json`.
