@@ -57,14 +57,20 @@ jobs:
           pattern: debian-*-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/debian-evidence
           merge-multiple: false
-      - name: Verify exact-head same-attempt evidence and publish qualification
+      - name: Build the C++ Stage V verifier
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           . /etc/os-release
           test "$ID" = ubuntu && test "$VERSION_ID" = 24.04
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          python3 .github/scripts/debian-stage5-verify.py --self-test
-          python3 .github/scripts/debian-stage5-verify.py \
+          bash .github/scripts/install-ci-deps.sh build-essential cmake nlohmann-json3-dev libssl-dev
+          cmake -S cmake/source-policy -B "$RUNNER_TEMP/debian-stage5-build" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/debian-stage5-build" --target debian_stage5_verify
+      - name: Verify exact-head same-attempt evidence and publish qualification
+        run: |
+          verifier="$RUNNER_TEMP/debian-stage5-build/debian_stage5_verify"
+          "$verifier" --self-test
+          "$verifier" \
             --input "$RUNNER_TEMP/debian-evidence" --output "$RUNNER_TEMP/debian-final" \
             --sha "$SOURCE_SHA" --version "$DEBIAN_VERSION" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

@@ -1,5 +1,11 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 75
+
+- Build the Debian Stage V qualification verifier in C++20 and use it to validate reports from the same commit, workflow run and attempt.
+- Remove the `logs/` archive from the source tree. Historical documentation links point to the archived reports in Git history.
+- Add the Build 75 upgrade manifest. Build 74 can upgrade directly with hub migration 13 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 74
 
 - Run Beta 07 qualification, Beta 08 interoperability and authenticated recovery, and the Beta 09 storage fixture in C++20.

@@ -18,7 +18,7 @@
 
 ## Incoming evidence, not independently reproduced here
 
-The redacted [Debian 13 + ncdc report](../../logs/tests/2026-11-26-debian13-ncdc-1f2ce42.redacted.log) was supplied by OWNER for the earlier `main` source `1f2ce425e192a71c6ca2499e9c613e5d8d14ba78`.
+The redacted [Debian 13 + ncdc report](https://github.com/adrianf87/dc24h.eu/blob/cca619f3830e2ba723eb2ed37d7c5a3989b72fa0/logs/tests/2026-11-26-debian13-ncdc-1f2ce42.redacted.log) was supplied by OWNER for the earlier `main` source `1f2ce425e192a71c6ca2499e9c613e5d8d14ba78`.
 
 | Area | Reported outcome | Qualification meaning |
 | --- | --- | --- |
@@ -69,6 +69,6 @@ ctest --test-dir build --output-on-failure -R '^adcs\.process$'
 | Invalid/expired/future certificate, bad key, weak TLS | Fail closed | Existing server tests; rerun pending |
 | Incorrect password, reconnect, two users, chat, SCH/CTM/RCM, stability | Expected allowed/refused results | Incoming local evidence; real-host rerun pending |
 
-**Additional Stage I report, 2026-11-26:** the [sanitized Debian 13.8 / ncdc 1.23.1 retest summary](../../logs/tests/2026-11-26-debian13-ncdc-stage-i-1bbcd54.summary.md) and [redacted log](../../logs/tests/2026-11-26-debian13-ncdc-stage-i-1bbcd54.redacted.log) report PASS for CA+SAN, strict IPv6 and correctly/wrongly pinned ncdc. A broad CTest attempt yielded **256 PASS / 4 FAIL** at umask 077; all four failed cases later passed individually at umask 022. Full identical CTest rerun and isolated `systemd.sandbox` remain outstanding. **STAGE I BLOCKED / PUBLIC NO-GO**.
+**Additional Stage I report, 2026-11-26:** the [sanitized Debian 13.8 / ncdc 1.23.1 retest summary](https://github.com/adrianf87/dc24h.eu/blob/cca619f3830e2ba723eb2ed37d7c5a3989b72fa0/logs/tests/2026-11-26-debian13-ncdc-stage-i-1bbcd54.summary.md) and [redacted log](https://github.com/adrianf87/dc24h.eu/blob/cca619f3830e2ba723eb2ed37d7c5a3989b72fa0/logs/tests/2026-11-26-debian13-ncdc-stage-i-1bbcd54.redacted.log) report PASS for CA+SAN, strict IPv6 and correctly/wrongly pinned ncdc. A broad CTest attempt yielded **256 PASS / 4 FAIL** at umask 077; all four failed cases later passed individually at umask 022. Full identical CTest rerun and isolated `systemd.sandbox` remain outstanding. **STAGE I BLOCKED / PUBLIC NO-GO**.
 
 **Closure criteria:** record final source SHA, exact Debian/kernel/OpenSSL/ncdc versions, full prompt and redacted raw logs/CTest XML, SHA-256 digests, accepted trust policy, complete negative outcomes, and real-host repetition. CI success on Ubuntu does not certify Debian 13. Any public hub/WebAdmin activation requires separate OWNER GO.
