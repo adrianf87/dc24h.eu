@@ -344,13 +344,25 @@ void manifests(const BrowserFixture& fixture) {
     const auto files = dc24h::installer::inventory_paths(manifest);
     require(files.contains("/opt/dc24h/bin/dc24h-install"));
     require(files.contains("/opt/dc24h/bin/dc24h-install-support") && !files.contains("/opt/dc24h/scripts/dc24h_certificates.py"));
+    for (const auto* binary : {"dc24h-stage4-webadmin-bridge", "dc24h-stage4-vps-preflight",
+                               "dc24h-tls-renewal", "dc24h-tls-certbot-deploy-hook"}) {
+        require(std::ranges::any_of(manifest, [binary](const auto& file) {
+            return file.at("installed_path") == std::string("/opt/dc24h/bin/") + binary &&
+                   file.at("source_path") == std::string("build/") + binary;
+        }), "Native Stage IV executable missing from the upgrade inventory");
+    }
     require(std::ranges::any_of(manifest, [](const auto& file) {
         return file.at("installed_path") == "/usr/local/sbin/dc24h-stage4-init" && file.at("source_path") == "build/dc24h-stage4-init";
     }));
-    const Json old = Json::array({{{"installed_path", "/opt/dc24h/scripts/dc24h_certificates.py"}, {"component", "script"},
-        {"is_secret", false}}, {{"installed_path", "/usr/local/sbin/dc24h-stage4-init"}, {"component", "script"}, {"is_secret", false}}});
+    const auto retired = {"/opt/dc24h/scripts/dc24h_certificates.py", "/opt/dc24h/scripts/stage4_maxminddb.py",
+                          "/opt/dc24h/scripts/stage4_webadmin_bridge.py"};
+    Json old = Json::array({{{"installed_path", "/usr/local/sbin/dc24h-stage4-init"}, {"component", "script"},
+                            {"is_secret", false}}});
+    for (const auto* path : retired) {
+        old.push_back({{"installed_path", path}, {"component", "script"}, {"is_secret", false}});
+    }
     const auto changes = dc24h::upgrade::plan_files(old, files, {});
-    require(changes.at("retire") == Json::array({"/opt/dc24h/scripts/dc24h_certificates.py"}));
+    require(changes.at("retire") == Json(retired));
     require(changes.at("existing") == Json::array({"/usr/local/sbin/dc24h-stage4-init"}));
     require(metadata.at("hub_version") == fixture.version && metadata.at("webadmin_version") == fixture.version);
     require(metadata.at("release_name") == metadata.at("db_schema_version"));

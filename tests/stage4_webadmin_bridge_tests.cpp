@@ -1,4 +1,6 @@
-#include "script_test_support.hpp"
+#include "process_test_command.hpp"
+#include "webadmin_bridge.hpp"
+#include "../src/operations/private_files.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -13,10 +15,16 @@
 #include <sstream>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
+#include <iostream>
 #include <unistd.h>
 
 namespace {
-using namespace script_test;
+using namespace process_test;
+using dc24h::stage4::BridgePaths;
+using dc24h::stage4::BridgeServer;
+using dc24h::stage4::checked_hub_credentials;
+using Fields = std::map<std::string, std::string>;
 using Json = nlohmann::json;
 
 const std::string auth_token(64, 'd');
@@ -149,32 +157,63 @@ struct Reply {
 
 class Fixture {
 public:
-    Fixture()
-        : bridge(module("stage4_webadmin_bridge")), maxmind(bridge.attr("maxmind")),
-          upstream(make_socket_path("hub")), token_file(root.path / "hub/api.token"),
-          bridge_socket(root.path / "bridge.sock"), patched_live_token(bridge, "LIVE_TOKEN", path(token_file)),
-          server(open_bridge()), thread(start()) {}
-
-    ~Fixture() {
-        try {
-            call(server.attr("shutdown"));
-            call(thread.attr("join"), {10});
-            call(server.attr("server_close"));
-        } catch (const std::exception& error) {
-            std::cerr << "Bridge fixture cleanup failed: " << error.what() << '\n';
-        }
-    }
+    explicit Fixture(uid_t peer = ::geteuid())
+        : paths{root.path / "bridge.sock", {make_socket_path("hub"), root.path / "hub/api.token"},
+                {make_socket_path("live"), root.path / "live/api.token"}},
+          upstream(paths.authority.socket), token_file(paths.authority.token), bridge_socket(paths.socket),
+          server(paths, peer, authority()), thread([&](std::stop_token stop) { server.run(stop, false); }) {}
 
     Reply request(const char* method, std::string_view target, Fields headers = {}, std::string_view body = {}) const {
-        const auto connection = call(bridge.attr("HubConnection"), {bridge_socket.string()}, {{"timeout", 10}});
-        try {
-            call(connection.attr("request"), {method, target, body.empty() ? none() : bytes(body), dict(headers)});
-            const auto response = call(connection.attr("getresponse"));
-            return {static_cast<int>(integer(response.attr("status"))), call(response.attr("read")).str()};
-        } catch (...) {
-            call(connection.attr("close"));
-            throw;
+        const Fd socket(::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
+        sockaddr_un address{};
+        address.sun_family = AF_UNIX;
+        const auto& file = bridge_socket.native();
+        require(file.size() < sizeof(address.sun_path), "Bridge fixture socket path is too long");
+        std::copy(file.begin(), file.end(), address.sun_path);
+        if (::connect(socket.get(), reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
+            return {0, {}};
         }
+        const timeval timeout{10, 0};
+        require(::setsockopt(socket.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0,
+                "Cannot set bridge fixture socket timeout");
+        auto wire = std::string(method) + " " + std::string(target) + " HTTP/1.1\r\nHost: localhost\r\n";
+        if (!body.empty() && !headers.contains("Content-Length")) {
+            headers.emplace("Content-Length", std::to_string(body.size()));
+        }
+        for (const auto& [key, value] : headers) {
+            wire += key + ": " + value + "\r\n";
+        }
+        wire += "\r\n";
+        wire += body;
+        for (std::size_t offset = 0; offset < wire.size();) {
+            const auto sent = ::send(socket.get(), wire.data() + offset, wire.size() - offset, MSG_NOSIGNAL);
+            if (sent <= 0) {
+                break;
+            }
+            offset += static_cast<std::size_t>(sent);
+        }
+        (void)::shutdown(socket.get(), SHUT_WR);
+        std::string response;
+        for (std::array<char, 4096> block{};;) {
+            const auto size = ::recv(socket.get(), block.data(), block.size(), 0);
+            if (size <= 0) {
+                if (size < 0 && errno != ECONNRESET) {
+                    throw std::runtime_error("Bridge fixture I/O failed");
+                }
+                break;
+            }
+            response.append(block.data(), static_cast<std::size_t>(size));
+            require(response.size() <= 65536 + 4096, "Oversized bridge fixture response");
+        }
+        if (response.empty()) {
+            return {0, {}};
+        }
+        std::istringstream first(response);
+        std::string version;
+        int status = 0;
+        const auto end = response.find("\r\n\r\n");
+        require((first >> version >> status) && end != response.npos, "Malformed bridge fixture response");
+        return {status, response.substr(end + 4)};
     }
 
     void expect(std::string_view target, int status, const char* method = "GET",
@@ -183,13 +222,8 @@ public:
     }
 
     void early_denial(std::string_view target, int status, Fields headers, std::string_view body) const {
-        try {
-            expect(target, status, "POST", headers, body);
-        } catch (const PythonError& error) {
-            const std::string_view text = error.what();
-            require(text.starts_with("BrokenPipeError:") || text.starts_with("ConnectionResetError:") ||
-                    text.starts_with("RemoteDisconnected:"), text);
-        }
+        const auto response = request("POST", target, headers, body);
+        require(response.status == status || response.status == 0, "Early bridge refusal returned an unexpected status");
     }
 
     Reply install(long long epoch, bool wrong_city = false, const std::string& who = owner) const;
@@ -198,13 +232,10 @@ public:
     }
 
     const TestDirectory root{"dc24h-stage4-bridge"};
-    const Object bridge;
-    const Object maxmind;
+    const BridgePaths paths;
     const Upstream upstream;
     const fs::path token_file;
     const fs::path bridge_socket;
-    const Patch patched_live_token;
-    const Object server;
 
 private:
     fs::path make_socket_path(const char* name) {
@@ -214,23 +245,13 @@ private:
         return directory / "api.sock";
     }
 
-    Object open_bridge() const {
+    std::string authority() const {
         write_private_file(token_file, auth_token + '\n');
-        const auto hub = path(root.path / "hub/api.sock");
-        const auto uid = number(::geteuid());
-        const auto token = call(bridge.attr("checked_hub_credentials"), {hub, path(token_file), uid});
-        return call(bridge.attr("BridgeServer"), {path(bridge_socket), uid, hub, token});
+        return checked_hub_credentials(paths.authority, ::geteuid());
     }
 
-    Object start() const {
-        const auto worker = call(module("threading").attr("Thread"), {},
-            {{"target", server.attr("serve_forever")}, {"kwargs", dict({{"poll_interval", Object::take(PyFloat_FromDouble(0.02))}})},
-             {"daemon", true}});
-        call(worker.attr("start"));
-        return worker;
-    }
-
-    const Object thread;
+    BridgeServer server;
+    const std::jthread thread;
 };
 
 void check_request(const Request& request, std::string_view method, std::string_view path, const std::string& token) {
@@ -281,15 +302,9 @@ void framing() {
 
 void live_routes() {
     const Fixture fixture;
-    const auto live = fixture.root.path / "live";
-    fs::create_directory(live);
-    require(::chmod(live.c_str(), 0700) == 0, "Cannot protect live fixture directory");
-    const auto socket = live / "hub.sock";
-    const auto token = live / "api.token";
+    const auto& [socket, token] = fixture.paths.live;
     write_private_file(token, live_token + '\n');
     const Upstream upstream(socket);
-    const Patch redirect(fixture.bridge, "LIVE_SOCKET", path(socket));
-    const Patch redirect_token(fixture.bridge, "LIVE_TOKEN", path(token));
     for (const std::string probe : {"status", "users", "health", "ready"}) {
         fixture.expect("/api/v1/stage4/hub/" + probe, 200);
         check_request(upstream.seen().back(), "GET", "/api/v1/" + probe, live_token);
@@ -314,31 +329,54 @@ void live_routes() {
 }
 
 void peer_and_credentials() {
-    const Fixture fixture;
-    fixture.server.set_attr("expected_uid", number(::geteuid() + 1));
-    try {
-        fixture.request("GET", "/api/v1/status");
-        throw std::runtime_error("Bridge accepted an unexpected Unix peer");
-    } catch (const PythonError& error) {
-        const std::string_view text = error.what();
-        require(text.starts_with("RemoteDisconnected:") || text.starts_with("ConnectionResetError:") ||
-                text.starts_with("BrokenPipeError:"), text);
-    }
+    const Fixture fixture(::geteuid() + 1);
+    require(fixture.request("GET", "/api/v1/status").status == 0, "Bridge accepted an unexpected Unix peer");
     require(fixture.upstream.seen().empty(), "Wrong Unix peer reached upstream");
-    const auto credentials = fixture.bridge.attr("checked_hub_credentials");
-    const auto socket = fixture.root.path / "hub/api.sock";
-    const auto check = [&] { call(credentials, {path(socket), path(fixture.token_file), number(::geteuid())}); };
+    const auto refused = [&] {
+        try {
+            (void)checked_hub_credentials(fixture.paths.authority, ::geteuid());
+        } catch (const std::exception&) {
+            return true;
+        }
+        return false;
+    };
     require(::chmod(fixture.token_file.c_str(), 0644) == 0, "Cannot set unsafe fixture token mode");
-    rejects_with(check, "ValueError:");
+    require(refused(), "Bridge accepted an exposed token");
     fs::remove(fixture.token_file);
-    fs::create_symlink(socket, fixture.token_file);
-    try {
-        check();
-        throw std::runtime_error("Bridge followed a token symlink");
-    } catch (const PythonError& error) {
-        const std::string_view text = error.what();
-        require(text.starts_with("OSError:") || text.starts_with("ValueError:"), text);
-    }
+    fs::create_symlink(fixture.paths.authority.socket, fixture.token_file);
+    require(refused(), "Bridge followed a token symlink");
+}
+
+std::string fixture_database(const std::string& edition, std::uint64_t epoch) {
+    // One 24-bit node points to the empty-record marker on both branches.
+    std::string data("\0\0\1\0\0\1", 6);
+    data.append(16, '\0');
+    data += "\xab\xcd\xefMaxMind.com";
+    data += static_cast<char>((7U << 5U) | 9U); // Metadata map.
+    const auto text = [&](std::string_view value) {
+        require(value.size() <= 28, "Unexpected fixture metadata string");
+        data += static_cast<char>((2U << 5U) | value.size());
+        data += value;
+    };
+    const auto integer = [&](unsigned type, std::uint64_t value, unsigned width) {
+        data += static_cast<char>((type < 8 ? type << 5U : 0U) | width);
+        if (type >= 8) {
+            data += static_cast<char>(type - 7);
+        }
+        for (unsigned index = width; index != 0; --index) {
+            data += static_cast<char>((value >> (8U * (index - 1))) & 255U);
+        }
+    };
+    text("node_count"); integer(6, 1, 1);
+    text("record_size"); integer(5, 24, 1);
+    text("ip_version"); integer(5, 4, 1);
+    text("database_type"); text(edition);
+    text("languages"); integer(11, 0, 0);
+    text("binary_format_major_version"); integer(5, 2, 1);
+    text("binary_format_minor_version"); integer(5, 0, 0);
+    text("build_epoch"); integer(9, epoch, 8);
+    text("description"); integer(7, 0, 0);
+    return data;
 }
 
 std::string archive(const std::string& edition, long long epoch, std::string_view inner = {}) {
@@ -346,7 +384,7 @@ std::string archive(const std::string& edition, long long epoch, std::string_vie
     const auto name = edition + "_20261204";
     fs::create_directory(directory.path / name);
     const auto member = name + '/' + (inner.empty() ? edition : std::string(inner)) + ".mmdb";
-    write_private_file(directory.path / member, std::to_string(epoch));
+    write_private_file(directory.path / member, fixture_database(edition, static_cast<std::uint64_t>(epoch)));
     const auto output = directory.path / "fixture.tar.gz";
     const auto result = capture({"/usr/bin/tar", "-czf", output.string(), "-C", directory.path.string(), member});
     require(result.status == 0, result.err);
@@ -366,21 +404,9 @@ Reply Fixture::install(long long epoch, bool wrong_city, const std::string& who)
     return request("POST", databases, {{digest, who}, {"Content-Type", "application/octet-stream"}}, lengths + body);
 }
 
-Object mock_details() {
-    return callback([](const Object& args, const Object&) {
-        const auto fields = args.sequence();
-        const auto file = fs::path(fields.at(0).str());
-        require(permissions(file) == 0600, "MMDB fixture file permissions changed");
-        const auto contents = read_file(file);
-        return dict({{"edition", fields.at(1)}, {"build_epoch", number(std::stoll(contents))},
-                     {"size", number(static_cast<long long>(contents.size()))}});
-    });
-}
-
 void manual_mmdb() {
     const Fixture fixture;
-    const Patch fake_database(fixture.maxmind, "maxmind_database_details", mock_details());
-    const auto root = fixture.token_file.parent_path() / "maxminddb";
+    const auto root = fixture.paths.live.token.parent_path() / "maxminddb";
     const auto status = [&] { return fixture.request("GET", databases, {{digest, staff}}); };
     const auto initial = status();
     require(initial.status == 200 && initial.json().at("databases") == Json::array() &&
@@ -421,71 +447,47 @@ struct Download {
     std::string authorization;
 };
 
-std::string http_date(std::time_t epoch) {
-    std::tm utc{};
-    std::array<char, 64> date{};
-    require(::gmtime_r(&epoch, &utc) && std::strftime(date.data(), date.size(), "%a, %d %b %Y %H:%M:%S GMT", &utc),
-            "Cannot format MMDB fixture timestamp");
-    return date.data();
-}
-
 void automatic_mmdb() {
+    using namespace dc24h::stage4::maxmind;
     const Fixture fixture;
-    const auto root = fs::path(fixture.server.attr("maxmind").attr("root").str());
+    const auto root = fixture.paths.live.token.parent_path() / "maxminddb";
     const auto saved = root / "automatic.json";
-    const auto primary = fixture.maxmind.attr("DOWNLOAD_HOST").str();
-    const auto storage = fixture.maxmind.attr("DOWNLOAD_STORAGE_HOST").str();
+    const std::string primary = "download.maxmind.com";
+    const std::string storage = "mm-prod-geoip-databases.a2649acb697e2c09b632799562c076f2.r2.cloudflarestorage.com";
     std::map<std::string, long long> epochs;
     for (const auto* edition : editions) {
         epochs.emplace(edition, 1796428800);
     }
     std::vector<Download> calls;
     bool bad_archive = false, foreign_redirect = false, disable_during_download = false;
-    const auto BytesIO = module("io").attr("BytesIO");
-    const auto fake_https = callback([&](const Object& args, const Object&) {
-        const auto host = args.sequence().front().str();
-        auto request = std::make_shared<Download>();
-        const auto receive = callback([&, host, request](const Object& parameters, const Object& fields) {
-            const auto values = parameters.sequence();
-            const auto target = values.at(1).str();
-            const auto header = call(fields.item("headers").attr("get"), {"Authorization", ""}).str();
-            *request = {host, values.at(0).str(), target.substr(0, target.find('?')), header};
-            calls.push_back(*request);
-            return none();
-        });
-        const auto reply = callback([&, host, request](const Object&, const Object&) {
-            std::string body;
-            auto headers = dict();
-            int status = 200;
-            if (host == primary) {
-                constexpr std::string_view prefix = "/geoip/databases/";
-                require(request->path.starts_with(prefix), "Unexpected MaxMind download path");
-                const auto edition = request->path.substr(prefix.size(), request->path.rfind('/') - prefix.size());
-                status = 302;
-                headers.set("Location", "https://" + (foreign_redirect ? "foreign.example.test" : storage) + '/' + edition + "?fixture");
-            } else {
-                require(host == storage && request->path.starts_with('/'), "Unexpected MaxMind storage host");
-                const auto edition = request->path.substr(1);
-                const auto epoch = epochs.at(edition);
-                headers.set("Last-Modified", http_date(static_cast<std::time_t>(epoch)));
-                if (request->method == "GET") {
-                    if (disable_during_download) {
-                        require(fixture.configure("action=disable").status == 200, "Could not disable during download");
-                    }
-                    body = bad_archive ? "invalid archive" : archive(edition, epoch);
-                }
-            }
-            const auto response = call(BytesIO, {bytes(body)});
-            response.set_attr("status", status);
-            response.set_attr("length", number(static_cast<long long>(body.size())));
-            response.set_attr("getheader", headers.attr("get"));
-            return response;
-        });
-        return response({{"request", receive}, {"getresponse", reply},
-                         {"close", callback([](const Object&, const Object&) { return none(); })}});
+    Databases reopened(root, [&](const std::string& address, const std::string& credentials, bool head,
+                                 int output, std::chrono::seconds, std::size_t limit, const Check& check) -> DownloadReply {
+        check();
+        const auto slash = address.find('/', 8);
+        const auto host = address.substr(8, slash - 8);
+        const auto path = address.substr(slash, address.find('?') - slash);
+        calls.push_back({host, head ? "HEAD" : "GET", path, credentials});
+        if (host == primary) {
+            constexpr std::string_view prefix = "/geoip/databases/";
+            require(path.starts_with(prefix), "Unexpected MaxMind download path");
+            const auto edition = path.substr(prefix.size(), path.rfind('/') - prefix.size());
+            return {302, "https://" + (foreign_redirect ? "foreign.example.test" : storage) + '/' + edition + "?fixture", 0, 0};
+        }
+        require(host == storage && path.starts_with('/'), "Unexpected MaxMind storage host");
+        const auto edition = path.substr(1);
+        const auto epoch = epochs.at(edition);
+        if (head) {
+            return {200, {}, epoch, 0};
+        }
+        if (disable_during_download) {
+            require(fixture.configure("action=disable").status == 200, "Could not disable during download");
+            check();
+        }
+        const auto body = bad_archive ? "invalid archive" : archive(edition, epoch);
+        require(body.size() <= limit, "Fixture archive size limit exceeded");
+        dc24h::operations::write_all(output, body);
+        return {200, {}, epoch, body.size()};
     });
-    const Patch fake_database(fixture.maxmind, "maxmind_database_details", mock_details());
-    const Patch substitute_https(fixture.maxmind, "HTTPSConnection", fake_https);
     constexpr std::string_view license = "Fixture_Only_mmk";
     const auto command = "action=save&account_id=42&license_key=" + std::string(license);
     require(fixture.configure(command, staff).status == 403, "Staff configured MaxMind downloads");
@@ -498,34 +500,29 @@ void automatic_mmdb() {
             "MaxMind update was not queued securely");
     excludes(queued.body, license);
 
-    const auto reopened = call(fixture.maxmind.attr("MaxMindDatabases"), {path(root)});
-    const auto update = [&] { call(reopened.attr("check_for_updates")); };
-    const auto status = [&] { return Json::parse(call(module("json").attr("dumps"), {call(reopened.attr("status"))}).str()); };
+    const auto update = [&] { reopened.check_updates(); };
+    const auto status = [&] { return reopened.status(); };
     update();
     const auto first = status();
     const auto& schedule = first.at("automatic");
     const auto next = schedule.at("next_check_at").get<long long>();
     require(schedule.at("result") == "updated" && next - schedule.at("last_checked_at").get<long long>() ==
-            integer(fixture.maxmind.attr("UPDATE_INTERVAL")), "Automatic MaxMind update did not persist its schedule");
+            6 * 60 * 60, "Automatic MaxMind update did not persist its schedule");
     require(first.at("databases").size() == editions.size(), "Automatic installation did not install all editions");
     for (std::size_t i = 0; i < editions.size(); ++i) {
         require(first.at("databases").at(i).at("edition") == editions[i], "Unexpected automatically installed edition");
     }
     require(std::ranges::count(calls, std::string("GET"), &Download::method) == 6, "Unexpected first download count");
     for (const auto& call : calls) {
-        require(call.host == primary ? call.authorization.starts_with("Basic ") : call.authorization.empty(),
+        require(call.host == primary ? call.authorization == "42:Fixture_Only_mmk" : call.authorization.empty(),
                 "MaxMind Basic credentials crossed the storage boundary");
     }
     const auto previous = fs::read_symlink(root / "current");
     calls.clear();
     update();
     require(calls.empty(), "MaxMind checked ahead of its scheduled time");
-    {
-        const Patch future(fixture.maxmind.attr("time"), "time", callback([next](const Object&, const Object&) {
-            return number(next + 1);
-        }));
-        update();
-    }
+    require(fixture.configure("action=check").status == 200, "Could not request an immediate update");
+    update();
     require(!calls.empty() && std::ranges::all_of(calls, [](const auto& call) { return call.method == "HEAD"; }) &&
             status().at("automatic").at("result") == "up_to_date" && fs::read_symlink(root / "current") == previous,
             "MaxMind redownloaded an unchanged edition");
@@ -567,14 +564,14 @@ void automatic_mmdb() {
 }
 } // namespace
 
-int main(int argc, char** argv) {
+int main() {
     if (::geteuid() == 0) {
         const auto* runner = std::getenv("RUNNER_ENVIRONMENT");
         std::cerr << "The bridge rejects UID 0. Run the fixture with an unprivileged user.\n";
         return runner && std::string_view(runner) == "github-hosted" ? 1 : 77;
     }
     ::signal(SIGPIPE, SIG_IGN);
-    return run_installer_tests(argc, argv, [](const fs::path&, const char*) {
+    try {
         tls_routes();
         allowlist();
         framing();
@@ -582,5 +579,9 @@ int main(int argc, char** argv) {
         automatic_mmdb();
         live_routes();
         peer_and_credentials();
-    });
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
 }

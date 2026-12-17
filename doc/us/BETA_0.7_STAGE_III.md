@@ -6,7 +6,7 @@ Scope: Stage III of [#238](https://github.com/adrianf87/dc24h.eu-high-starter/is
 
 1. Stop **all** MariaDB and WebAdmin/private-state writers. A MariaDB read lock alone cannot stop file writers.
 2. Hold the disposable MariaDB read lock over both the SQL dump and the snapshot of all five private stores: `mfa.json`, `replay.jsonl`, `audit.jsonl`, `passkeys.json`, `rate-limits.json`.
-3. Use private owner-only files and directories, refuse symlinks and incomplete copies. Create the private snapshot through `scripts/stage4_private_recovery_drill.py snapshot` in a fresh destination.
+3. Use private owner-only files and directories, refuse symlinks and incomplete copies. Create the private snapshot through `./build/stage4_private_recovery_drill snapshot` in a fresh destination.
 4. Use `./build/stage1_recovery_bundle pair` with the **exact source commit SHA**. The `recovery-pair.json` file binds the SQL export hash and private manifest hash; the private manifest binds the five stores. Keep all six sources immutable after pairing.
 
 Operators must independently establish stopped writers: hashes alone cannot prove that the SQL and private files were captured from one generation. Never upload the SQL or private data as CI artifacts.
@@ -28,7 +28,7 @@ build/beta07_recovery_preflight \
 
 Preflight **does not import SQL or restore files**. It rejects the wrong SHA, mismatched hashes, missing/extra files, malformed MFA/passkey/replay/rate-limit formats, broken audit chain, missing applied schema-v11 migration rows, unsafe ownership/modes/links, a changed SQL input, and existing or overlapping destinations. Diagnostics exclude SQL contents, secrets, accounts and absolute paths. `schema_v11_verified_after_import=false` is intentional: only a subsequent fresh MariaDB import plus the C++ `--database-status` check can establish the restored schema.
 
-Restore only into *new disposable* SQL and private-state destinations, using `stage4_private_recovery_drill.py restore` for the private stores. Before any service is made accessible, check C++ account authority/grants, schema v11, passkey revocation and epochs, replay, audit integrity and rate-limit state. On any refusal, leave existing destinations untouched; never synthesize empty replacement files.
+Restore only into *new disposable* SQL and private-state destinations, using `./build/stage4_private_recovery_drill restore` for the private stores. Before any service is made accessible, check C++ account authority/grants, schema v11, passkey revocation and epochs, replay, audit integrity and rate-limit state. On any refusal, leave existing destinations untouched; never synthesize empty replacement files.
 
 ## 0.7.11–0.7.12 — package transitions and recovery
 

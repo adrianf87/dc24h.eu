@@ -255,8 +255,8 @@ if [[ "$mode" != pilot ]]; then
 fi
 bash .github/scripts/install-ci-deps.sh \
   build-essential cmake python3 libutf8proc-dev libgcrypt20-dev libssl-dev \
-  libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev nlohmann-json3-dev \
-  libexpat1-dev libzip-dev python3-dev pkg-config
+  libcurl4-openssl-dev libmaxminddb-dev libarchive-dev zlib1g-dev libmariadb-dev nlohmann-json3-dev \
+  libexpat1-dev libzip-dev pkg-config
 c++ --version
 cmake --version
 openssl version

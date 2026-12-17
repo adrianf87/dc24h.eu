@@ -251,6 +251,9 @@ add_library(MaxMindDB::MaxMindDB UNKNOWN IMPORTED)
 set_target_properties(MaxMindDB::MaxMindDB PROPERTIES
     IMPORTED_LOCATION "${MAXMINDDB_LIBRARY}"
     INTERFACE_INCLUDE_DIRECTORIES "${MAXMINDDB_INCLUDE_DIR}")
+add_subdirectory(src/operations/stage4)
+add_subdirectory(src/operations/tls_renewal)
+add_dependencies(dc24h-service dc24h-stage4-webadmin-bridge)
 
 add_library(dc24h_network src/network/tcp_server.cpp
     src/network/tcp_server/admission.cpp
@@ -544,7 +547,8 @@ endforeach()
 
 include(GNUInstallDirs)
 install(TARGETS dc24h dc24h-account-admin dc24h-owner dc24h-service-controller dc24h-service dc24h-install-support dc24h-install
-    dc24h-public-stage2-preflight dc24h-remote-pilot-check
+    dc24h-public-stage2-preflight dc24h-remote-pilot-check dc24h-stage4-webadmin-bridge dc24h-stage4-vps-preflight
+    dc24h-tls-renewal dc24h-tls-certbot-deploy-hook
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES config/dc24h.ini.example config/adc-accounts.ini.example config/apache2-webadmin-https-proxy.conf.example config/apache2-webadmin-remote.conf.example config/dc24h-remote-gateway.service.example config/dc24h.service.example config/dc24h.sysusers.example config/dc24h-control.service.example config/dc24h-control.sysusers.example config/49-dc24h-control.rules.example DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/dc24h)
 
@@ -595,10 +599,6 @@ if(DC24H_REQUIRE_APACHE_TESTS AND NOT BUILD_TESTING)
     message(FATAL_ERROR "DC24H_REQUIRE_APACHE_TESTS requires BUILD_TESTING=ON")
 endif()
 if(BUILD_TESTING)
-    option(DC24H_BUILD_PYTHON_SCRIPT_TESTS "Build the remaining fixtures for Python operations scripts" ON)
-    if(DC24H_BUILD_PYTHON_SCRIPT_TESTS)
-        find_package(Python3 3.8 REQUIRED COMPONENTS Development.Embed)
-    endif()
     find_program(OPENSSL_EXECUTABLE openssl)
     if(DC24H_REQUIRE_INTEGRATION_TESTS AND NOT OPENSSL_EXECUTABLE)
         message(FATAL_ERROR "Required integration-test tool missing: openssl")
@@ -725,6 +725,9 @@ if(BUILD_TESTING)
     add_executable(beta_evidence scripts/beta_evidence_cli.cpp)
     target_link_libraries(beta_evidence PRIVATE beta_evidence_support)
     dc24h_beta_fixture(beta_evidence)
+    add_executable(stage5_qualification_evidence scripts/stage5_qualification_evidence.cpp)
+    target_link_libraries(stage5_qualification_evidence PRIVATE beta_evidence_support)
+    dc24h_beta_fixture(stage5_qualification_evidence)
 
     function(add_beta_fixture_test name target library)
         add_executable(${target} tests/${target}.cpp)
@@ -746,6 +749,17 @@ if(BUILD_TESTING)
     add_executable(stage1_recovery_bundle scripts/stage1_recovery_bundle.cpp)
     target_link_libraries(stage1_recovery_bundle PRIVATE stage4_private_recovery_support)
     dc24h_beta_fixture(stage1_recovery_bundle)
+    add_executable(stage4_perf_probe scripts/stage4_perf_probe.cpp)
+    target_link_libraries(stage4_perf_probe PRIVATE stage4_performance_support)
+    dc24h_beta_fixture(stage4_perf_probe)
+    add_executable(stage4_private_recovery_drill scripts/stage4_private_recovery_drill.cpp)
+    target_link_libraries(stage4_private_recovery_drill PRIVATE stage4_private_recovery_support)
+    dc24h_beta_fixture(stage4_private_recovery_drill)
+    foreach(target stage4_test_install stage4_test_database)
+        add_executable(${target} scripts/${target}.cpp)
+        target_link_libraries(${target} PRIVATE beta_test_support)
+        dc24h_beta_fixture(${target})
+    endforeach()
 
     set(stage1_loopback_reference "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/stage1_ubuntu_loopback_reference.json")
     add_beta_fixture_test(beta.05.stage1.perf.gate stage1_perf_gate_tests stage4_performance_support)
@@ -1948,17 +1962,16 @@ if(BUILD_TESTING)
         target_link_libraries(beta07_dpkg_process_tests PRIVATE beta_authenticated_fixture beta09_systemd_cpp_service)
         dc24h_beta_fixture(beta07_dpkg_process_tests)
     endif()
-    if(DC24H_BUILD_PYTHON_SCRIPT_TESTS)
-        # These fixtures are invoked explicitly by the hosted VM workflow.
-        add_executable(tls_renewal_systemd_tests tests/tls_renewal_systemd_tests.cpp)
-        target_link_libraries(tls_renewal_systemd_tests PRIVATE process_test_support Python3::Python)
-        dc24h_beta_fixture(tls_renewal_systemd_tests)
-        if(TARGET tls_test_credentials)
-            add_executable(tls_renewal_acme_tests tests/tls_renewal_acme_tests.cpp)
-            target_link_libraries(tls_renewal_acme_tests PRIVATE tls_test_credentials Python3::Python
-                CURL::libcurl nlohmann_json::nlohmann_json Threads::Threads)
-            dc24h_beta_fixture(tls_renewal_acme_tests)
-        endif()
+    # These fixtures are invoked explicitly by the hosted VM workflow.
+    add_executable(tls_renewal_systemd_tests tests/tls_renewal_systemd_tests.cpp)
+    target_link_libraries(tls_renewal_systemd_tests PRIVATE process_test_support dc24h_tls_renewal)
+    add_dependencies(tls_renewal_systemd_tests dc24h-tls-renewal)
+    dc24h_beta_fixture(tls_renewal_systemd_tests)
+    if(TARGET tls_test_credentials)
+        add_executable(tls_renewal_acme_tests tests/tls_renewal_acme_tests.cpp)
+        target_link_libraries(tls_renewal_acme_tests PRIVATE tls_test_credentials dc24h_tls_renewal dc24h_stage4_bridge
+            CURL::libcurl nlohmann_json::nlohmann_json Threads::Threads)
+        dc24h_beta_fixture(tls_renewal_acme_tests)
     endif()
     find_program(SYSTEMD_ANALYZE_EXECUTABLE systemd-analyze)
     find_program(SYSTEMD_RUN_EXECUTABLE systemd-run)

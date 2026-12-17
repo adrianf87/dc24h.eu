@@ -34,6 +34,14 @@ nlohmann::json release_services(const std::filesystem::path& source) {
     if (std::filesystem::is_regular_file(source / "src/operations/installer/installer_main.cpp")) {
         programs.push_back("dc24h-install");
     }
+    if (std::filesystem::is_regular_file(source / "src/operations/stage4/bridge_main.cpp")) {
+        programs.push_back("dc24h-stage4-webadmin-bridge");
+        programs.push_back("dc24h-stage4-vps-preflight");
+    }
+    if (std::filesystem::is_regular_file(source / "src/operations/tls_renewal/main.cpp")) {
+        programs.push_back("dc24h-tls-renewal");
+        programs.push_back("dc24h-tls-certbot-deploy-hook");
+    }
     const bool unified = std::filesystem::is_regular_file(source / "config/dc24h.eu.service.example");
     return {{"programs", programs}, {"units", unified ? json::array({unified_unit}) : json(split_units)},
             {"managed_units", managed_units()}};

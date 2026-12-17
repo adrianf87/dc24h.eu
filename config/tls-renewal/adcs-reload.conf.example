@@ -3,4 +3,4 @@
 [Service]
 EnvironmentFile=/etc/dc24h-tls/hub.env
 ExecReload=
-ExecReload=/usr/bin/setpriv --reuid=dc24h-stage3 --regid=dc24h-stage3 --clear-groups --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all -- /usr/bin/python3 -I /opt/dc24h/scripts/stage4_webadmin_bridge.py tls-reload
+ExecReload=/usr/bin/setpriv --reuid=dc24h-stage3 --regid=dc24h-stage3 --clear-groups --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all -- /opt/dc24h/bin/dc24h-stage4-webadmin-bridge tls-reload

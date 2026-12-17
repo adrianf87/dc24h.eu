@@ -490,7 +490,7 @@ The historical milestones above describe their original scope. For current capab
 The following commands build the hub for local evaluation. For a fresh Debian or Ubuntu systemd host, follow the installer instructions. [Quick start](#install-dc24heu--quick-start) · [Detailed installer guide](doc/us/INSTALLATION.md#installing-the-adcadcs-hub-and-webadmin)
 
 ```sh
-sudo apt-get install build-essential cmake libutf8proc-dev libgcrypt20-dev libssl-dev openssl python3 python3-dev ncdc libmariadb-dev
+sudo apt-get install build-essential cmake libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev libmaxminddb-dev libarchive-dev zlib1g-dev openssl ncdc libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev pkg-config
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel 2
 ctest --test-dir build --output-on-failure

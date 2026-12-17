@@ -1,4 +1,5 @@
-#include "script_test_support.hpp"
+#include "process_test_command.hpp"
+#include "renewal.hpp"
 #include "debian_guest_fixture.hpp"
 
 #include <algorithm>
@@ -9,7 +10,8 @@
 #include <unistd.h>
 
 namespace {
-using namespace script_test;
+using namespace process_test;
+namespace tls = dc24h::tls_renewal;
 
 bool env_is(const char* key, std::string_view expected) {
     const auto* value = std::getenv(key);
@@ -31,14 +33,36 @@ void write_unit(const fs::path& target, std::string_view body) {
     }
 }
 
-void exercise(const fs::path& source, const char*) {
-    const auto tls = module("tls_renewal");
+struct TimerHost : tls::Host {
+    std::string timer_name;
+
+    std::string systemctl(tls::Arguments args, bool capture, std::chrono::seconds timeout) const override {
+        for (auto& arg : args) {
+            if (arg == tls::timer) {
+                arg = timer_name;
+            }
+        }
+        return Host::systemctl(std::move(args), capture, timeout);
+    }
+};
+
+void exercise(const fs::path& source) {
     const auto templates = source / "config/tls-renewal";
+    const TestDirectory staged("dc24h-ci-tls-units");
+    const auto worker = fs::canonical("/proc/self/exe").parent_path() / "dc24h-tls-renewal";
+    require(fs::is_regular_file(worker), "Build the native TLS renewal worker before verifying units");
     Arguments verify{"/usr/bin/systemd-analyze", "verify"};
     for (const auto& entry : fs::directory_iterator(templates)) {
-        if (entry.path().filename().string().starts_with("dc24h-")) {
-            verify.push_back(entry.path().string());
+        const auto name = entry.path().filename();
+        if (!name.native().starts_with("dc24h-")) {
+            continue;
         }
+        auto unit = read_file(entry.path());
+        for (auto offset = unit.find(tls::worker); offset != unit.npos; offset = unit.find(tls::worker, offset + worker.native().size())) {
+            unit.replace(offset, std::string_view(tls::worker).size(), worker.native());
+        }
+        write_unit(staged.path / name, unit);
+        verify.push_back((staged.path / name).string());
     }
     std::sort(verify.begin() + 2, verify.end());
     const auto verified = capture(verify, 15s);
@@ -49,35 +73,22 @@ void exercise(const fs::path& source, const char*) {
     const auto timer = fs::path("/etc/systemd/system") / (name + ".timer");
     const auto service = fs::path("/etc/systemd/system") / (name + ".service");
     const auto fired = directory.path / "fired";
-    const auto template_timer = tls.attr("TIMER").str();
-    auto data = read_file(templates / template_timer);
+    auto data = read_file(templates / tls::timer);
     replace(data, "dc24h-tls-renewal.service", service.filename().string());
     replace(data, "OnCalendar=*-*-* 03,15:00:00 UTC", "OnCalendar=*-*-* *:*:00/3 UTC");
     replace(data, "RandomizedDelaySec=30min", "RandomizedDelaySec=0\nAccuracySec=1s");
     contains(data, "Persistent=true");
 
-    const auto host = call(tls.attr("Host"));
-    const auto original_systemctl = host.attr("systemctl");
-    const auto timer_name = timer.filename().string();
-    host.set_attr("state_dir", path(directory.path));
-    host.set_attr("systemctl", callback([&](const Object& args, const Object& kwargs) {
-        const auto entries = args.sequence();
-        const auto translated = Object::take(PyTuple_New(static_cast<Py_ssize_t>(entries.size())));
-        for (std::size_t i = 0; i < entries.size(); ++i) {
-            const auto arg = entries[i].str() == template_timer ? Object(timer_name) : entries[i];
-            Py_INCREF(arg.get());
-            PyTuple_SET_ITEM(translated.get(), static_cast<Py_ssize_t>(i), arg.get());
-        }
-        return Object::take(PyObject_Call(original_systemctl.get(), translated.get(), kwargs.get()));
-    }));
-    const auto systemctl = host.attr("systemctl");
+    TimerHost host;
+    host.state_dir = directory.path;
+    host.timer_name = timer.filename().native();
     bool installed_service = false;
     bool installed_timer = false;
     const auto cleanup = [&] {
         try {
             if (installed_timer) {
-                call(systemctl, {"disable", "--now", template_timer}, {{"timeout", 10}});
-                call(systemctl, {"clean", "--what=state", template_timer}, {{"timeout", 10}});
+                host.systemctl({"disable", "--now", tls::timer}, false, 10s);
+                host.systemctl({"clean", "--what=state", tls::timer}, false, 10s);
             }
         } catch (const std::exception& error) {
             std::cerr << "Systemd timer cleanup: " << error.what() << '\n';
@@ -88,7 +99,7 @@ void exercise(const fs::path& source, const char*) {
         if (installed_service) {
             fs::remove(service);
         }
-        call(systemctl, {"daemon-reload"}, {{"timeout", 10}});
+        host.systemctl({"daemon-reload"}, false, 10s);
     };
     try {
         write_unit(service, "[Service]\nType=oneshot\nExecStart=/usr/bin/touch " + fired.string() +
@@ -96,33 +107,26 @@ void exercise(const fs::path& source, const char*) {
         installed_service = true;
         write_unit(timer, data);
         installed_timer = true;
-        call(systemctl, {"daemon-reload"}, {{"timeout", 10}});
-        const auto renewal = call(tls.attr("Renewal"), {host});
-        const auto schedule = renewal.attr("schedule");
-        const auto set_schedule = renewal.attr("set_schedule");
-        equals(call(schedule), tuple({"disabled", none()}));
-        call(set_schedule, {"enable"});
-        call(set_schedule, {"enable"});
+        host.systemctl({"daemon-reload"}, false, 10s);
+        const tls::Renewal renewal(host);
+        const auto disabled = std::pair<std::string, std::optional<std::int64_t>>{"disabled", std::nullopt};
+        require(renewal.schedule() == disabled, "Fixture timer should start disabled");
+        renewal.set_schedule("enable");
+        renewal.set_schedule("enable");
         const auto link = timer.parent_path() / "timers.target.wants" / timer.filename();
         require(fs::is_symlink(link) && fs::canonical(link) == timer, "Timer was not persistently enabled");
 
-        try {
-            wait_for([&] {
-                const auto state = call(schedule).sequence();
-                if (state.at(0).str() == "active" && PyLong_Check(state.at(1).get()) && fs::exists(fired)) {
-                    return true;
-                }
-                std::this_thread::sleep_for(250ms);
-                return false;
-            }, 15s, "Timer did not fire and settle");
-        } catch (const std::exception&) {
-            const auto status = call(host.attr("show"), {template_timer, "LoadState", "ActiveState", "SubState",
-                "UnitFileState", "NextElapseUSecRealtime", "LastTriggerUSec"});
-            throw std::runtime_error("Timer did not fire and settle: " + status.str());
-        }
-        call(set_schedule, {"disable"});
-        call(set_schedule, {"disable"});
-        equals(call(schedule), tuple({"disabled", none()}));
+        wait_for([&] {
+            const auto [state, due] = renewal.schedule();
+            if (state == "active" && due && fs::exists(fired)) {
+                return true;
+            }
+            std::this_thread::sleep_for(250ms);
+            return false;
+        }, 15s, "Timer did not fire and settle");
+        renewal.set_schedule("disable");
+        renewal.set_schedule("disable");
+        require(renewal.schedule() == disabled, "Fixture timer remained active");
         require(!fs::is_symlink(link), "Timer remained persistently enabled");
     } catch (...) {
         cleanup();
@@ -139,5 +143,14 @@ int main(int argc, char** argv) {
         std::cerr << "Run the persistent timer fixture on a disposable GitHub-hosted VM\n";
         return 1;
     }
-    return run_installer_tests(argc, argv, exercise);
+    if (argc != 2) {
+        return 2;
+    }
+    try {
+        exercise(argv[1]);
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
 }

@@ -427,25 +427,31 @@ std::size_t restore_private_state(const fs::path& source, const fs::path& destin
 }
 
 Json private_recovery_command(const std::vector<std::string>& arguments) {
-    require(!arguments.empty(), "Expected snapshot, verify or restore");
+    const auto require_argument = [](bool condition, const char* message) {
+        if (!condition) {
+            throw std::invalid_argument(message);
+        }
+    };
+    require_argument(!arguments.empty(), "Expected snapshot, verify or restore");
     const auto& action = arguments.front();
-    require(action == "snapshot" || action == "verify" || action == "restore", "Invalid private recovery action");
+    require_argument(action == "snapshot" || action == "verify" || action == "restore", "Invalid private recovery action");
     std::set<std::string> flags;
     std::map<std::string, fs::path> paths;
     for (auto next = arguments.begin() + 1; next != arguments.end();) {
         const auto name = *next++;
         if (name == "--source" || name == "--destination") {
-            require(next != arguments.end() && paths.emplace(name, *next).second, "Invalid recovery path option");
+            require_argument(next != arguments.end() && !next->empty() && paths.emplace(name, *next).second,
+                             "Invalid recovery path option");
             ++next;
         } else {
-            require((name == "--ack-isolated" || name == "--ack-stopped") && flags.insert(name).second,
-                    "Invalid private recovery option");
+            require_argument((name == "--ack-isolated" || name == "--ack-stopped") && flags.insert(name).second,
+                             "Invalid private recovery option");
         }
     }
-    require(flags.contains("--ack-isolated") && (action == "verify" || flags.contains("--ack-stopped")),
-            "Explicit isolated pilot and stopped gateway acknowledgment required");
-    require(paths.contains("--source") && (action != "verify") == paths.contains("--destination"),
-            "A source is required; snapshot and restore also require a destination");
+    require_argument(flags.contains("--ack-isolated") && (action == "verify" || flags.contains("--ack-stopped")),
+                     "Explicit isolated pilot and stopped gateway acknowledgment required");
+    require_argument(paths.contains("--source") && (action != "verify") == paths.contains("--destination"),
+                     "A source is required; snapshot and restore also require a destination");
     const auto started = std::chrono::steady_clock::now();
     if (action == "snapshot") {
         snapshot_private_state(paths.at("--source"), paths.at("--destination"));

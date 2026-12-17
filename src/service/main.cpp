@@ -157,8 +157,8 @@ std::vector<Program> prepare_programs() {
             home.empty() ? install : hub_directory, std::move(hub_env)},
         {"account-admin", unprivileged(hub.uid, hub.gid, {(install / "bin/dc24h-account-admin").string(),
             "--config", (auth_directory / "auth.ini").string(), "--stage4-serving"}), install, base_env},
-        {"bridge", unprivileged(hub.uid, web.gid, {"/usr/bin/python3", "-I",
-            (install / "scripts/stage4_webadmin_bridge.py").string()}), install, std::move(data_env)},
+        {"bridge", unprivileged(hub.uid, web.gid, {
+            (install / "bin/dc24h-stage4-webadmin-bridge").string()}), install, std::move(data_env)},
     };
     if (std::string_view(setting("DC24H_MANAGED_CERTIFICATES")) == "yes") {
         checked(!home.empty(), "Managed certificates require a hub home");

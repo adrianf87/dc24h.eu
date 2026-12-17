@@ -12,10 +12,10 @@ To instrukcja **ręcznych pomiarów na odizolowanej instalacji**, nie deklaracja
 Przykładowe polecenia na **odizolowanym serwerze docelowym**, z katalogu głównego repozytorium, z zatwierdzonym certyfikatem CA i rzeczywistymi lokalnymi portami:
 
 ```sh
-python3 scripts/stage4_perf_probe.py --profile adc --port 411 --requests 100 --rate 5 --concurrency 2 --ack-isolated
-python3 scripts/stage4_perf_probe.py --profile adcs --port 1511 --ca-file /private/localhost-ca.pem --requests 100 --rate 5 --concurrency 2 --ack-isolated
-python3 scripts/stage4_perf_probe.py --profile webadmin --port 8443 --ca-file /private/localhost-ca.pem --requests 100 --rate 5 --concurrency 2 --ack-isolated
-python3 scripts/stage4_perf_probe.py --profile api --port 8443 --ca-file /private/localhost-ca.pem --cookie-file /private/session-cookie --requests 50 --rate 2 --concurrency 2 --ack-isolated
+./build/stage4_perf_probe --profile adc --port 411 --requests 100 --rate 5 --concurrency 2 --ack-isolated
+./build/stage4_perf_probe --profile adcs --port 1511 --ca-file /private/localhost-ca.pem --requests 100 --rate 5 --concurrency 2 --ack-isolated
+./build/stage4_perf_probe --profile webadmin --port 8443 --ca-file /private/localhost-ca.pem --requests 100 --rate 5 --concurrency 2 --ack-isolated
+./build/stage4_perf_probe --profile api --port 8443 --ca-file /private/localhost-ca.pem --cookie-file /private/session-cookie --requests 50 --rate 2 --concurrency 2 --ack-isolated
 ```
 
 Narzędzie dopuszcza wyłącznie `localhost`/`127.0.0.1`, wymaga `--ack-isolated`, ogranicza liczbę prób do 1000, tempo do 20/s, współbieżność do 8 i timeout do 5 s. ADC/ADCS wysyła wyłącznie początkowe `HSUP ADBASE ADTIGR` i wymaga poprawnej, kompletnej odpowiedzi `ISUP` z `ADBASE` (komunikat błędu ADC nie jest sukcesem); HTTPS pobiera stronę `/remote.html` o typie HTML, a API tylko autoryzowany, **odczytowy** `/remote/v1/summary` ze schematem JSON 1. Odmowa lub przeterminowana sesja to błąd, nie sukces. Walidacji TLS nie wolno wyłączać przez `--insecure`.

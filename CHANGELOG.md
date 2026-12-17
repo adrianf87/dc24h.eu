@@ -7,6 +7,8 @@
 - Use C++20 for the Stage IV program and asset deployment, database bootstrap launcher, Unix setup service, setup form validation, release manifests and recovery file inventory, and hub and systemd configuration rendering. The existing upgrade keeps the same bootstrap path and replaces its contents through the recorded inventory.
 - Run browser and terminal installations, configuration checks and offline upgrades through the C++20 `dc24h-install` executable. Record the executable in the Stage IV upgrade inventory and run the installer fixtures directly in C++.
 - Expose the native Stage I performance and recovery checks as CLI commands and use the native Stage IV endurance checks.
+- Run the Stage IV bridge, GeoLite2 updates, VPS checks, hosted installer and database fixtures, performance probe, private recovery, Stage V evidence export and TLS renewal in C++20. Publish the native service programs through the Stage IV upgrade inventory.
+- Update the WebAdmin build to Vite 8.4.4 (CVE-2026-140097).
 - Add the Build 74 upgrade manifest. Build 73 can upgrade directly with hub migration 13 and WebAdmin migration 11.
 
 ## dc24h.eu RC.2 Build 73

@@ -20,9 +20,9 @@ export CMAKE_BUILD_PARALLEL_LEVEL="$jobs" CTEST_PARALLEL_LEVEL="$jobs"
 build="$HOME/stage2-build"
 work="$HOME/stage2-private"
 mkdir -p "$work"
-common=(build-essential cmake python3 python3-dev pkg-config
+common=(build-essential cmake python3 pkg-config
   libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev
-  libmaxminddb-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev openssl)
+  libmaxminddb-dev libarchive-dev zlib1g-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev openssl)
 extra=()
 case "$mode" in
   release) extra=(mariadb-server apache2 ncdc libsqlite3-dev msmtp certbot pebble iproute2) ;;

@@ -301,10 +301,12 @@ json planned_manifest(const fs::path& source, const fs::path& node) {
     const bool native = fs::is_regular_file(source / "src/operations/installer/stage4_init.cpp");
     add_file(manifest, native ? "hub" : "script", bootstrap,
              native ? "build/dc24h-stage4-init" : "scripts/dc24h_stage4_init.py");
-    for (const auto* script : compatibility_scripts) {
-        const auto path = fs::path("scripts") / script;
-        if (native || fs::is_regular_file(source / path)) {
-            add_file(manifest, "script", target / path, path);
+    if (!fs::is_regular_file(source / "src/operations/stage4/bridge_main.cpp")) {
+        for (const auto* script : compatibility_scripts) {
+            const auto path = fs::path("scripts") / script;
+            if (fs::is_regular_file(source / path)) {
+                add_file(manifest, "script", target / path, path);
+            }
         }
     }
     const auto migrations = stage4_migrations(source);

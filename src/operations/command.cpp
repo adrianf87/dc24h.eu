@@ -64,7 +64,10 @@ private:
 };
 } // namespace
 
-std::optional<std::string> command(std::vector<std::string> args) {
+std::optional<std::string> command(std::vector<std::string> args, CommandOptions options) {
+    if (args.empty()) {
+        return std::nullopt;
+    }
     int pipe[2];
     if (::pipe2(pipe, O_CLOEXEC) != 0) {
         return std::nullopt;
@@ -76,6 +79,15 @@ std::optional<std::string> command(std::vector<std::string> args) {
         argv.push_back(arg.data());
     }
     argv.push_back(nullptr);
+    auto* environment = environ;
+    std::vector<char*> env;
+    if (options.environment) {
+        for (auto& entry : *options.environment) {
+            env.push_back(entry.data());
+        }
+        env.push_back(nullptr);
+        environment = env.data();
+    }
 
     posix_spawn_file_actions_t actions;
     if (::posix_spawn_file_actions_init(&actions) != 0) {
@@ -89,11 +101,12 @@ std::optional<std::string> command(std::vector<std::string> args) {
     pid_t pid = 0;
     const bool spawned =
         ::posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0) == 0 &&
-        ::posix_spawn_file_actions_adddup2(&actions, output.get(), STDOUT_FILENO) == 0 &&
+        (options.capture ? ::posix_spawn_file_actions_adddup2(&actions, output.get(), STDOUT_FILENO) :
+         ::posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0)) == 0 &&
         ::posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0) == 0 &&
         ::posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP) == 0 &&
         ::posix_spawnattr_setpgroup(&attributes, 0) == 0 &&
-        ::posix_spawnp(&pid, argv.front(), &actions, &attributes, argv.data(), environ) == 0;
+        ::posix_spawnp(&pid, argv.front(), &actions, &attributes, argv.data(), environment) == 0;
     ::posix_spawnattr_destroy(&attributes);
     ::posix_spawn_file_actions_destroy(&actions);
     if (!spawned) {
@@ -101,7 +114,7 @@ std::optional<std::string> command(std::vector<std::string> args) {
     }
     Child child(pid);
     output.close();
-    const auto deadline = steady_clock::now() + seconds(5);
+    const auto deadline = steady_clock::now() + options.timeout;
     std::string result;
     for (bool eof = false; steady_clock::now() < deadline;) {
         if (eof) {

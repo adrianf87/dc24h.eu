@@ -3,7 +3,7 @@ Description=Handle a private dc24h TLS renewal request
 
 [Service]
 Type=exec
-ExecStart=/usr/bin/python3 -I /usr/local/libexec/dc24h-tls/tls_renewal.py control
+ExecStart=/opt/dc24h/bin/dc24h-tls-renewal control
 StandardInput=socket
 StandardOutput=null
 StandardError=journal

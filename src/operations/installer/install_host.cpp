@@ -374,7 +374,7 @@ Strings missing_packages(std::optional<bool> auto_install) {
         {"MariaDB", {"mariadb-server", "mariadb-client"}},
         {"Build and runtime dependencies", {"build-essential", "cmake", "libssl-dev", "libgcrypt20-dev",
             "libutf8proc-dev", "libmariadb-dev", "libcurl4-openssl-dev", "nlohmann-json3-dev",
-            "libmaxminddb-dev", "python3-maxminddb", "msmtp", "ca-certificates", "openssl", "iproute2"}}
+            "libmaxminddb-dev", "libarchive-dev", "zlib1g-dev", "msmtp", "ca-certificates", "openssl", "iproute2"}}
     };
     Strings approved;
     for (const auto& [group, packages] : groups) {
