@@ -232,6 +232,14 @@ std::vector<SessionId> SessionManager::public_users(std::uint64_t after, std::si
     }
     return result;
 }
+const Session* SessionManager::next_public_user(std::uint64_t after) const noexcept {
+    for (auto it = sessions_.upper_bound(after); it != sessions_.end(); ++it) {
+        if (it->second->phase() == Phase::identified || it->second->phase() == Phase::ready) {
+            return it->second.get();
+        }
+    }
+    return nullptr;
+}
 void SessionManager::export_presence(PresenceDirectory& out) const noexcept {
     out = {};
     for (const auto& entry : sessions_) {

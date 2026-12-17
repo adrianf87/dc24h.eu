@@ -147,7 +147,8 @@ void queues_and_welcome() {
     require(std::get<chat::DispatchReport>(aggregate.send_hub_message(std::string(200,'x'))) == chat::DispatchReport{2,0,0} &&
         aggregate.queued_bytes() == 412, "Shared system packets did not charge each recipient");
     require(std::get<chat::DispatchReport>(aggregate.send_hub_message(std::string(100,'y'),id(1))) == chat::DispatchReport{0,0,1} &&
-        aggregate.overloaded(1) && aggregate.ready(2), "Global system output limit not enforced");
+        aggregate.ready(1) && aggregate.ready(2) && aggregate.queued_bytes() == 412,
+        "Global system output limit disturbed existing deliveries or closed a recipient");
     aggregate.disconnect(1,false); require(aggregate.queued_bytes() == 206, "Global cancellation charge differs");
     (void)drain(aggregate,2); aggregate.disconnect(2,false); require(aggregate.queued_bytes() == 0, "Global cleanup leaked charges");
 }

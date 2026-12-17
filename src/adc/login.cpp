@@ -11,7 +11,7 @@ LoginHub::LoginHub(LoginLimits limits, logging::Logger* logger, TransportObserve
     transport_changed_(std::move(transport_changed)),
     sessions_(limits.users.bounded_by(limits.connections), transport_changed_), kick_core_(sessions_,limits.roles), mute_core_(sessions_,limits.roles), search_(sessions_,limits.search.tokens), search_router_(search_), result_router_(search_), transfers_(sessions_,limits.transfers,this), connection_router_(transfers_), status_router_(sessions_), chat_(sessions_), message_router_(chat_,limits.chat), hub_messages_(sessions_),
     welcome_message_(default_welcome(limits.welcome_text) ? SharedHubMessageFrame{} : welcome_packet(limits.welcome_text)), motd_message_(welcome_packet(limits.motd_text)),
-    topic_message_(topic_packet(limits.hub_profile)), user_login_(sessions_), user_list_(sessions_), inf_updates_(sessions_), user_disconnect_(sessions_) {
+    topic_message_(topic_packet(limits.hub_profile)), user_login_(sessions_), inf_updates_(sessions_), user_disconnect_(sessions_) {
     security::validate(limits.roles);
     search::validate_security(limits.search);
     transfers::validate_limits(limits.transfers.flood);

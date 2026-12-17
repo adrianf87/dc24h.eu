@@ -25,7 +25,7 @@ void LoginHub::update_hub_profile(const hub::Profile& profile) {
         (void)id;
         if (!public_member(peer->lifecycle)) { continue; }
         try {
-            if (info && !enqueue(*peer, *info)) { continue; }
+            if (info && !enqueue(*peer, *info, Completion::observe, OutputPolicy::presence)) { continue; }
             if (changed_topic) { (void)enqueue_shared(*peer, announcement); }
         }
         catch (const std::bad_alloc&) {
@@ -64,9 +64,27 @@ hublist::Statistics LoginHub::hublist_statistics(users::TimePoint now) noexcept 
     return result;
 }
 
-void LoginHub::relay(Id except, const Message& message) {
+bool LoginHub::needs_presence(const Peer& recipient, Id subject, std::uint64_t publication) const noexcept {
+    if (!public_member(recipient.lifecycle)) { return false; }
+    if (const auto& welcome = recipient.welcome) {
+        // Before the cursor, the snapshot is already queued. Beyond it, a
+        // live snapshot will reflect the change or omit the departed member.
+        // New admissions always follow the recipient's own INF.
+        return publication > welcome->cutoff || subject <= welcome->cursor ||
+            welcome->stage > Peer::Welcome::Stage::roster;
+    }
+    return true;
+}
+
+void LoginHub::relay(Peer& source, const Message& message, bool include_source) {
+    const auto subject = source.lifecycle.id().value();
     for (auto& [id, peer] : peers_) {
-        if (id != except && public_member(peer->lifecycle)) { (void)enqueue(*peer, message); }
+        if ((id != subject || include_source) && needs_presence(*peer, subject, source.publication)) {
+            try { (void)enqueue(*peer, message, Completion::observe, OutputPolicy::presence); }
+            catch (const std::bad_alloc&) {
+                check_model(sessions_.force_close(peer->lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));
+            }
+        }
     }
 }
 

@@ -25,8 +25,9 @@ std::string_view inf_update_status(const InfUpdateFailure& error) noexcept {
     },error);
 }
 InfUpdateResult InfUpdates::apply(users::SessionId id, ClientSession& client,
-        const Message& input, users::TimePoint now, const users::ShareLimits& share_limits) {
+        const Message& input, users::TimePoint now, const users::ShareLimits& share_limits, InfFieldFailure* failure) {
     static_assert(std::is_nothrow_move_constructible_v<InfUpdateResult>);
+    if (failure) { *failure = {}; }
     const auto* model = sessions_.find(id);
     if (!model) { return InfUpdateFailure{users::RegistryError::missing}; }
     if (!model->ready() || client.state() != ConnectionState::normal) {
@@ -38,7 +39,7 @@ InfUpdateResult InfUpdates::apply(users::SessionId id, ClientSession& client,
     if (!previous_user || !model->user() || *previous_user != *model->user()) {
         return InfUpdateFailure{InfUpdateError::identity_mismatch};
     }
-    auto prepared = client.prepare_update(input);
+    auto prepared = client.prepare_update(input, failure);
     if (const auto* error = std::get_if<ClientSessionError>(&prepared)) { return InfUpdateFailure{*error}; }
     auto candidate = std::get<ClientInfo>(std::move(prepared));
     auto user = user_from_info(candidate,*sid);

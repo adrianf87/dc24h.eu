@@ -38,24 +38,36 @@ struct LoginHub::ReceiveAttempts {
     std::string_view outcome{};
 };
 
+struct LoginHub::OutputFrame {
+    struct Owned { Message message; std::string wire; };
+    std::variant<Owned,SharedPublicChatFrame,SharedPrivateChatFrame,SharedHubMessageFrame,SharedSearchFrame,SharedResultFrame,SharedConnectionFrame,SharedStatusFrame> content;
+    Completion completion;
+    bool checked{false};
+    [[nodiscard]] const Message& message() const noexcept {
+        return std::visit([](const auto& frame) -> const Message& {
+            if constexpr (std::is_same_v<std::decay_t<decltype(frame)>, Owned>) { return frame.message; }
+            else { return frame->message(); }
+        }, content);
+    }
+    [[nodiscard]] std::string_view wire() const noexcept {
+        return std::visit([](const auto& frame) -> std::string_view {
+            if constexpr (std::is_same_v<std::decay_t<decltype(frame)>, Owned>) { return frame.wire; }
+            else { return frame->wire(); }
+        }, content);
+    }
+};
+
 struct LoginHub::Peer {
-    struct Frame {
-        struct Owned { Message message; std::string wire; };
-        std::variant<Owned,SharedPublicChatFrame,SharedPrivateChatFrame,SharedHubMessageFrame,SharedSearchFrame,SharedResultFrame,SharedConnectionFrame,SharedStatusFrame> content;
-        Completion completion;
-        bool checked{false};
-        [[nodiscard]] const Message& message() const noexcept {
-            return std::visit([](const auto& frame) -> const Message& {
-                if constexpr (std::is_same_v<std::decay_t<decltype(frame)>, Owned>) { return frame.message; }
-                else { return frame->message(); }
-            }, content);
-        }
-        [[nodiscard]] std::string_view wire() const noexcept {
-            return std::visit([](const auto& frame) -> std::string_view {
-                if constexpr (std::is_same_v<std::decay_t<decltype(frame)>, Owned>) { return frame.wire; }
-                else { return frame->wire(); }
-            }, content);
-        }
+    struct Welcome {
+        enum class Stage { hub, roster, bot, own, notices };
+        Stage stage{Stage::hub};
+        std::uint64_t cutoff{};
+        Id cursor{};
+        std::size_t online_users{1};
+        long double shared_bytes{};
+        bool summary{};
+        std::array<SharedHubMessageFrame, 8> notices{};
+        std::size_t next_notice{};
     };
     static security::AuthenticationAddress address_key(std::string_view address) {
         const auto key = security::AuthenticationAddress::parse(address);
@@ -77,7 +89,9 @@ struct LoginHub::Peer {
     std::optional<accounts::AccountId> verified_account;
     accounts::Role authentication_role{accounts::Role::registered};
     const users::Session& lifecycle;
-    std::deque<Frame> output;
+    std::deque<OutputFrame> output;
+    std::optional<Welcome> welcome;
+    std::uint64_t publication{};
     std::size_t offset{0};
     std::size_t queued{0};
     bool quit_queued{false};

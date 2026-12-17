@@ -32,6 +32,8 @@ Local fatal responses use fixed English descriptions and the existing INF/SUP/SI
 
 State-valid unimplemented NORMAL commands, including unknown extensions, return recoverable 125 with FC instead of pretending to execute them. Existing chat/search/transfer handlers remain planned. Invalid syntactic frames continue to be ignored under the existing invalid-frame budget, without one error reply per bad frame. Reaching frame/invalid quotas triggers one fixed fatal protocol resource-limit notice, subject to output availability.
 
+For INF error 243, the hub sends `FM` for a missing field or `FB` for an invalid field when validation identifies a specific field. Error 246 returns the connection's canonical peer address in `I4` or `I6` to the affected client.
+
 ## Terminal sequence and ownership
 
 For a local rejection or live login/idle/partial-frame/quota expiry:

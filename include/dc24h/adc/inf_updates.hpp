@@ -26,7 +26,8 @@ public:
     InfUpdates(InfUpdates&&) = delete;
     InfUpdates& operator=(InfUpdates&&) = delete;
     [[nodiscard]] InfUpdateResult apply(users::SessionId id, ClientSession& client,
-        const Message& input, users::TimePoint now, const users::ShareLimits& share_limits = {});
+        const Message& input, users::TimePoint now, const users::ShareLimits& share_limits = {},
+        InfFieldFailure* failure = nullptr);
 private:
     users::SessionManager& sessions_;
 };

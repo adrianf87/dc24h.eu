@@ -155,7 +155,12 @@ InfValidator::InfValidator(std::string_view peer_address) : family_(AF_INET) {
 }
 
 std::variant<ClientInfo, InfError> InfValidator::validate(const Message& message, Sid source,
-    SessionHash hash, const ClientInfo* previous) const {
+    SessionHash hash, const ClientInfo* previous, InfFieldFailure* failure) const {
+    if (failure) { *failure = {}; }
+    const auto fail_field = [failure](InfError error, std::string_view name) {
+        if (failure) { *failure = {{name[0], name[1]}, error == InfError::missing_identity}; }
+        return error;
+    };
     if (message.command != "INF" || message.kind != Command::inf || message.type != MessageType::broadcast ||
         message.target || !message.features.empty() || message.parameters.size() > max_parameters) {
         return InfError::invalid_message;
@@ -172,22 +177,22 @@ std::variant<ClientInfo, InfError> InfValidator::validate(const Message& message
         const auto [name, value] = *parameter;
         const auto second = name[1] >= 'A' ? name[1]-'A' : name[1]-'0'+26;
         const auto index = static_cast<std::size_t>((name[0]-'A')*36+second);
-        if (seen.test(index)) { return InfError::duplicate_field; }
+        if (seen.test(index)) { return fail_field(InfError::duplicate_field, name); }
         seen.set(index);
         if (name == "PD") {
-            if (previous) { return InfError::unexpected_pid; }
+            if (previous) { return fail_field(InfError::unexpected_pid, name); }
             pid = value; // Borrow only; never insert into public metadata.
             continue;
         }
         if (name == "ID") {
-            if (!TigerCid::parse(value)) { return InfError::invalid_cid; }
-            if (previous && previous->field("ID") != value) { return InfError::immutable_identity; }
+            if (!TigerCid::parse(value)) { return fail_field(InfError::invalid_cid, name); }
+            if (previous && previous->field("ID") != value) { return fail_field(InfError::immutable_identity, name); }
         } else if (numeric_field(name)) {
             if (!value.empty()) {
                 const auto number = parse_integer(value);
                 if (!number || *number < 0 || ((name == "U4" || name == "U6") && *number > 65535) ||
-                    (name == "AW" && *number > 2)) { return InfError::invalid_integer; }
-                if (name == "CT" && *number > bot_type) { return InfError::privilege_claim; }
+                    (name == "AW" && *number > 2)) { return fail_field(InfError::invalid_integer, name); }
+                if (name == "CT" && *number > bot_type) { return fail_field(InfError::privilege_claim, name); }
             }
         } else if (name == "I4" || name == "I6") {
             if (!value.empty()) {
@@ -204,33 +209,41 @@ std::variant<ClientInfo, InfError> InfValidator::validate(const Message& message
                 char normalized[INET6_ADDRSTRLEN]{};
                 if (!inet_ntop(family, address_.data(), normalized, sizeof(normalized))) { return InfError::invalid_ip; }
                 candidate.fields_[std::string(name)] = normalized;
-                if (candidate.bytes() > max_info_bytes) { return InfError::field_limit; }
                 continue;
             }
         } else if (name == "SU") {
             if (!value.empty() && (value.size() > max_support_features*5-1 || !valid_features(value))) {
-                return InfError::invalid_features;
+                return fail_field(InfError::invalid_features, name);
             }
         } else {
             const auto limit = text_limit(name);
             if (limit == 0) { continue; } // Unknown fields are ignored, never forwarded.
-            if (value.size() > limit) { return InfError::field_limit; }
+            if (value.size() > limit) { return fail_field(InfError::field_limit, name); }
             if (!value.empty() && !text::valid_public_text(value, name == "NI")) {
-                return name == "NI" ? InfError::invalid_nick : InfError::invalid_text;
+                return fail_field(name == "NI" ? InfError::invalid_nick : InfError::invalid_text, name);
             }
         }
         if (value.empty()) { candidate.fields_.erase(std::string(name)); }
         else { candidate.fields_[std::string(name)] = value; }
-        if (candidate.bytes() > max_info_bytes) { return InfError::field_limit; }
     }
-    if (!candidate.field("ID") || !candidate.field("NI")) { return InfError::missing_identity; }
+    if (candidate.bytes() > max_info_bytes) { return InfError::field_limit; }
+    if (!candidate.field("ID")) { return fail_field(InfError::missing_identity, "ID"); }
+    if (!candidate.field("NI")) { return fail_field(InfError::missing_identity, "NI"); }
     if (!previous) {
-        if (pid.empty()) { return InfError::missing_identity; }
+        if (pid.empty()) { return fail_field(InfError::missing_identity, "PD"); }
         const auto identity = verify_tiger_identity(*candidate.field("ID"), pid, hash);
         if (const auto* error = std::get_if<IdentityError>(&identity)) { return inf_identity_error(*error); }
         candidate.identity_ = std::get<VerifiedIdentity>(identity);
     }
     return candidate;
+}
+
+std::string InfValidator::peer_ip_parameter() const {
+    char normalized[INET6_ADDRSTRLEN]{};
+    if (!inet_ntop(family_, address_.data(), normalized, sizeof(normalized))) {
+        throw std::logic_error("Invalid normalized INF peer address");
+    }
+    return std::string(family_ == AF_INET ? "I4" : "I6").append(normalized);
 }
 
 ClientSession::ClientSession(std::shared_ptr<SidPool> pool, std::string_view peer_address, SupportPolicy policy)
@@ -257,8 +270,9 @@ ClientSessionResult ClientSession::check_outbound(const Message& message) const 
     return std::nullopt;
 }
 
-ClientSessionResult ClientSession::observe(Direction direction, const Message& message) {
+ClientSessionResult ClientSession::observe(Direction direction, const Message& message, InfFieldFailure* failure) {
     static_assert(std::is_nothrow_move_assignable_v<std::optional<ClientInfo>>);
+    if (failure) { *failure = {}; }
     if (session_.state() == ConnectionState::disconnected) { return ClientSessionError{StateError::disconnected}; }
     if (direction == Direction::to_client) {
         if (const auto error = check_public_inf(state(), message)) { return error; }
@@ -269,7 +283,7 @@ ClientSessionResult ClientSession::observe(Direction direction, const Message& m
             return ClientSessionError{StateError::invalid_state};
         }
         const auto candidate = validator_.validate(message, *Sid::parse(session_.sid()),
-                                                   *support().selected_hash(), info_ ? &*info_ : nullptr);
+                                                   *support().selected_hash(), info_ ? &*info_ : nullptr, failure);
         if (const auto* error = std::get_if<InfError>(&candidate)) { return ClientSessionError{*error}; }
         // Copy before state mutation; memory failure leaves both unchanged.
         std::optional<ClientInfo> owned{std::get<ClientInfo>(candidate)};
@@ -285,13 +299,13 @@ ClientSessionResult ClientSession::observe(Direction direction, const Message& m
     if (session_.state() == ConnectionState::disconnected) { info_.reset(); }
     return std::nullopt;
 }
-std::variant<ClientInfo, ClientSessionError> ClientSession::prepare_update(const Message& message) const {
+std::variant<ClientInfo, ClientSessionError> ClientSession::prepare_update(const Message& message, InfFieldFailure* failure) const {
     if (state() != ConnectionState::normal) { return ClientSessionError{StateError::invalid_state}; }
     if (!info_) { return ClientSessionError{InfError::missing_identity}; }
     const auto sid = Sid::parse(session_.sid());
     const auto hash = support().selected_hash();
     if (!sid || !hash) { return ClientSessionError{StateError::invalid_sequence}; }
-    auto candidate = validator_.validate(message,*sid,*hash,&*info_);
+    auto candidate = validator_.validate(message,*sid,*hash,&*info_,failure);
     if (const auto* error = std::get_if<InfError>(&candidate)) { return ClientSessionError{*error}; }
     return std::get<ClientInfo>(std::move(candidate));
 }

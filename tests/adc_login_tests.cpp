@@ -26,8 +26,8 @@ std::vector<std::string> drain(LoginHub& hub, LoginHub::Id id, bool bytewise = f
     }
     return lines;
 }
-std::string handshake(LoginHub& hub, LoginHub::Id id) {
-    hub.connect(id, "127.0.0.1");
+std::string handshake(LoginHub& hub, LoginHub::Id id, std::string_view address = "127.0.0.1") {
+    hub.connect(id, address);
     hub.receive(id, parse("HSUP ADBASE ADTIGR"));
     const auto reply = hub.output_for_write(id);
     require(reply == "ISUP ADBASE ADTIGR\n", "SUP output");
@@ -153,19 +153,145 @@ void rejection() {
     drain(hub,7); require(!hub.ready(7), "Pipeline became ready"); hub.disconnect(7);
 }
 void output_limits() {
-    LoginHub hub({8,128,256});
-    auto sid=handshake(hub,1); hub.receive(1,identity(sid,1,"Limit"));
+    LoginLimits limits;
+    limits.output_per_client = 128;
+    limits.output_total = 256;
+    LoginHub hub(limits);
+    const auto sid=handshake(hub,1);
+    auto info = identity(sid, 1, "Limit");
+    info.parameters[4] = "DE" + std::string(120, 'x');
+    hub.receive(1, info);
     require(hub.must_close(1) && hub.queued_bytes()<=128, "Per-client queue bound"); hub.disconnect(1);
     require(hub.queued_bytes()==0 && hub.users()==0, "Overflow cleanup");
-    LoginHub total({8,256,256});
-    const auto one=handshake(total,1), two=handshake(total,2);
-    total.receive(1,identity(one,1,"First"));
-    total.receive(2,identity(two,2,"Second"));
-    require(total.queued_bytes()<=256 && (total.must_close(1)||total.must_close(2)), "Aggregate queue bound");
-    total.disconnect(1); total.disconnect(2); require(total.queued_bytes()==0, "Aggregate accounting leak");
+}
+
+void streamed_roster() {
+    LoginLimits limits;
+    limits.output_per_client = 384;
+    limits.output_total = 4096;
+    limits.welcome_text.reset();
+    LoginHub hub(limits);
+    const auto late = handshake(hub, 1);
+    std::vector<std::string> sids;
+    for (LoginHub::Id id = 2; id <= 8; ++id) {
+        sids.push_back(handshake(hub, id));
+        auto info = identity(sids.back(), static_cast<unsigned>(id), "User" + std::to_string(id));
+        info.parameters[4] = "DE" + std::string(72, 'x');
+        hub.receive(id, info);
+        for (LoginHub::Id observer = 2; observer <= id; ++observer) { drain(hub, observer); }
+        require(hub.ready(id), "A roster larger than the queue blocked a valid login");
+    }
+
+    const auto joining = handshake(hub, 9);
+    hub.receive(9, identity(joining, 9, "Joining"));
+    const auto hub_info = hub.output_for_write(9);
+    require(hub_info.starts_with("IINF ") && !hub.consume(9, hub_info.size()), "Hub INF ended synchronization");
+    const auto staged = hub.output_for_write(9);
+    require(staged.starts_with("BINF " + sids[0] + " "), "First roster entry is missing");
+    const auto* address = staged.data();
+    const std::string original(staged);
+    hub.receive(2, parse("BINF " + sids[0] + " DEStaged"));
+    hub.receive(4, parse("BINF " + sids[2] + " DELive"));
+    hub.disconnect(3);
+    hub.receive(1, identity(late, 1, "Late"));
+    require(hub.output_for_write(9).data() == address && hub.output(9) == original,
+            "Presence update changed the staged write");
+
+    std::vector<std::string> lines;
+    for (auto frame = hub.output_for_write(9); !frame.empty(); frame = hub.output_for_write(9)) {
+        require(hub.queued_bytes() <= limits.output_total, "Roster exceeded the aggregate queue cap");
+        lines.emplace_back(frame);
+        const bool own = lines.back().starts_with("BINF " + joining + " ");
+        require(hub.consume(9, frame.size()) == own, "Only the final own INF can finish synchronization");
+    }
+    require(hub.ready(9) && lines.size() == 9, "Streaming lost roster entries or emitted duplicates");
+    require(lines[0].starts_with("BINF " + sids[0] + " ") &&
+        lines[1].starts_with("BINF " + sids[2] + " ") && lines[1].find(" DELive") != std::string::npos &&
+        lines[6].starts_with("BINF " + joining + " ") &&
+        lines[7] == "BINF " + sids[0] + " DEStaged\n" && lines[8].starts_with("BINF " + late + " "),
+        "Changed, departed or newly admitted users crossed the own-INF boundary");
+    drain(hub, 1);
+    require(hub.ready(1), "Concurrent admission did not finish");
+}
+
+void global_output_pressure() {
+    LoginLimits limits;
+    limits.output_per_client = 512;
+    limits.output_total = 512;
+    limits.welcome_text.reset();
+    LoginHub hub(limits);
+    const auto first = handshake(hub, 1);
+    const auto second = handshake(hub, 2);
+    const auto third = handshake(hub, 3);
+    hub.receive(1, identity(first, 1, "First"));
+    drain(hub, 1);
+    hub.receive(2, identity(second, 2, "Second"));
+    drain(hub, 2);
+    hub.receive(3, identity(third, 3, "Third"));
+    for (LoginHub::Id id = 1; id <= 3; ++id) {
+        drain(hub, id);
+        require(hub.ready(id), "Pressure fixture login failed");
+    }
+    const auto congested = dc24h::users::SessionId::from_value(2);
+    const auto healthy = dc24h::users::SessionId::from_value(3);
+    const auto queued = std::get<dc24h::chat::DispatchReport>(hub.send_hub_message(std::string(500, 'x'), congested));
+    const auto refused = std::get<dc24h::chat::DispatchReport>(hub.send_hub_message("Optional notice", healthy));
+    require(queued.queued == 1 && refused.queued == 0 && hub.ready(3) && hub.output(3).empty(),
+            "Aggregate pressure on ordinary output closed a healthy recipient");
+    hub.receive(1, parse("BINF " + first + " DEUpdated"));
+    require(hub.overloaded(2) && hub.must_close(2) && hub.ready(1) && hub.ready(3) &&
+            hub.queued_bytes() <= limits.output_total, "Presence overflow did not reclaim the congested queue");
+    hub.disconnect(2);
+    for (const auto id : {1U, 3U}) {
+        require(drain(hub, id) == std::vector<std::string>{"BINF " + first + " DEUpdated\n", "IQUI " + second + "\n"},
+                "Presence update and departure did not reach a healthy client in order");
+    }
+    hub.disconnect(1, false);
+    hub.disconnect(3, false);
+    require(hub.queued_bytes() == 0, "Aggregate output accounting leaked");
+}
+
+void inf_diagnostics() {
+    LoginHub hub;
+    const auto expect = [&](LoginHub::Id id, std::string_view code, std::string_view field) {
+        const auto frames = drain(hub, id);
+        require(frames.size() == 2 && frames.back().starts_with("IQUI "), "INF diagnostic lost terminal ordering");
+        const auto status = parse(std::string_view(frames.front()).substr(0, frames.front().size() - 1));
+        require(status.kind == Command::sta && status.parameters.size() == 3 &&
+                status.parameters[0] == code && status.parameters[2] == field, "Wrong INF status or diagnostic field");
+        hub.disconnect(id, false);
+    };
+    const auto missing = handshake(hub, 1);
+    hub.receive(1, parse("BINF " + missing + " NIMissing"));
+    expect(1, "243", "FMID");
+
+    const auto invalid = handshake(hub, 2);
+    auto invalid_info = identity(invalid, 2, "Guest");
+    invalid_info.parameters.push_back("U4unknown");
+    hub.receive(2, invalid_info);
+    expect(2, "243", "FBU4");
+
+    const auto mapped = handshake(hub, 3, "::ffff:127.0.0.1");
+    auto mapped_info = identity(mapped, 3, "Mapped");
+    mapped_info.parameters[3] = "I4127.0.0.2";
+    hub.receive(3, mapped_info);
+    expect(3, "246", "I4127.0.0.1");
+
+    const auto v6 = handshake(hub, 4, "2001:0DB8:0:0:0:0:0:1");
+    auto v6_info = identity(v6, 4, "IPv6");
+    v6_info.parameters[3] = "I6::";
+    hub.receive(4, v6_info);
+    drain(hub, 4);
+    require(hub.ready(4), "IPv6 login fixture failed");
+    hub.receive(4, parse("BINF " + v6 + " I62001:db8::2"));
+    expect(4, "246", "I62001:db8::1");
 }
 }
 int main() {
-    try { serialization(); guests(); partial_roster(); rejection(); output_limits(); std::cout << "PASS: bounded serializer, ordered guest login, registry, updates, rejection and cleanup\n"; }
+    try {
+        serialization(); guests(); partial_roster(); rejection(); output_limits();
+        streamed_roster(); global_output_pressure(); inf_diagnostics();
+        std::cout << "PASS: streamed guest login, queue bounds, registry and INF diagnostics\n";
+    }
     catch (const std::exception& error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
 }

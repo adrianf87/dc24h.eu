@@ -110,15 +110,16 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             return;
         }
         std::optional<InfUpdateResult> update;
+        InfFieldFailure failure;
         try {
             update.emplace(inf_updates_.apply(peer.lifecycle.id(), peer.session, message, users::Clock::now(),
-                limits_.hub_profile.share_limits));
+                limits_.hub_profile.share_limits, &failure));
             if (const auto* error = std::get_if<InfUpdateFailure>(&*update)) {
                 if (const auto* violation = std::get_if<users::ShareViolation>(error)) {
                     const auto range = limits_.hub_profile.share_limits.effective(peer.session.info()->authenticated_role());
                     reject(peer, inf_update_status(*error), offending, share_denial(range, *violation));
                 } else {
-                    reject(peer, inf_update_status(*error), offending);
+                    reject_inf(peer, inf_update_status(*error), offending, failure);
                 }
                 return;
             }
@@ -136,12 +137,13 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
                     {"changed_fields", delta->parameters.size()},
                 });
             }
-            relay(0, *delta);
+            relay(peer, *delta, true);
         } else { outcome = "unchanged"; }
         return;
     }
     ClientSessionResult observation;
-    try { observation=peer.session.observe(Direction::from_client,message); }
+    InfFieldFailure failure;
+    try { observation=peer.session.observe(Direction::from_client,message,&failure); }
     catch (const std::bad_alloc&) {
         if (message.kind==Command::sch || message.kind==Command::res) {
             search_attempt.outcome(search::Outcome::error);
@@ -164,6 +166,10 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             return;
         }
         const auto code = error_status(*error);
+        if (std::holds_alternative<InfError>(*error)) {
+            reject_inf(peer, code, offending, failure);
+            return;
+        }
         const auto* support_error = std::get_if<SupportError>(&*error);
         const auto feature = support_error && *support_error == SupportError::session_hash_removed ? "TIGR" : "BASE";
         reject(peer, code, code == "245" ? std::optional<std::string_view>{feature} : std::optional<std::string_view>{offending});
@@ -173,7 +179,7 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
         check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::peer_status,users::Clock::now())); return;
     }
     if (before == ConnectionState::protocol && message.kind == Command::sup) {
-        (void)enqueue(peer, *peer.session.support().initial_reply(), Completion::support);
+        (void)enqueue(peer, *peer.session.support().initial_reply(), Completion::support, OutputPolicy::required);
     } else if (before == ConnectionState::verify && message.kind == Command::pas) {
         if (!peer.pending_account || peer.authentication.verify(message)) { reject(peer,"223"); return; }
         if (peer.session.approve_password(peer.authentication_role)) { reject(peer,"244"); return; }
@@ -181,7 +187,8 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             peer.pending_account.reset();
             static const hublist::Settings default_hublist;
             const auto& settings = limits_.hublist ? *limits_.hublist : default_hublist;
-            if (enqueue(peer, hublist_information(limits_.hub_profile, settings, hublist_statistics()))) {
+            if (enqueue(peer, hublist_information(limits_.hub_profile, settings, hublist_statistics()),
+                        Completion::observe, OutputPolicy::required)) {
                 check_model(sessions_.begin_close(peer.lifecycle.id(), users::CloseCause::pinger_complete, users::Clock::now()));
             }
             return;
@@ -235,7 +242,7 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
                         if (!peer.authentication.pending() || peer.session.approve_identity(IdentityMode::password_required)) { reject(peer,"210"); return; }
                         peer.pending_account = required->account_id;
                         peer.authentication_role = required->role;
-                        (void)enqueue(peer,std::move(required->challenge),Completion::authentication);
+                        (void)enqueue(peer, std::move(required->challenge), Completion::authentication, OutputPolicy::required);
                         return;
                     }
                 } catch (const std::bad_alloc&) {

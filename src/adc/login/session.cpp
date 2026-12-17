@@ -57,14 +57,13 @@ void LoginHub::close(Id id, CloseReason reason, users::TimePoint now) {
         case CloseReason::identity_limit: reject(peer, "240", {}, "Identity verification rate limit exceeded", users::CloseCause::identity_limit, now); break;
         case CloseReason::shutdown:
             peer.authentication.cancel();
+            if (peer.welcome && !peer.lifecycle.was_ready()) { discard_output(peer, true); }
             check_model(sessions_.begin_close(peer.lifecycle.id(), users::CloseCause::shutdown, now));
             break;
         case CloseReason::tls_closed:
             check_model(sessions_.begin_close(peer.lifecycle.id(), users::CloseCause::tls_closed, now));
             peer.authentication.cancel();
-            queued_ -= peer.queued;
-            peer.output.clear();
-            peer.queued = peer.offset = 0;
+            discard_output(peer, false);
             break;
         }
     } catch (const std::bad_alloc&) {
@@ -80,15 +79,19 @@ void LoginHub::disconnect(Id id, bool announce, users::CloseCause cause, users::
     const auto* departure = std::get_if<Departure>(&result);
     if (!departure) { throw std::logic_error("User disconnect lifecycle rejected"); }
     (void)search_.forget_searches(peer.lifecycle.id());
+    const auto publication = peer.publication;
     // Reclaim all source resources before any allocating public notification.
     // This also releases global queue capacity for the surviving peers' QUI.
     queued_ -= peer.queued;
     peer.session.disconnect();
     peers_.erase(found); // Drop protocol/output references before deleting the model.
     if (user_disconnect_.release(departure->id)) { throw std::logic_error("User disconnect cleanup failed"); }
-    if (announce && departure->first) { announce_departure(*departure); }
+    if (announce && departure->first) { announce_departure(*departure, publication); }
 }
-void LoginHub::announce_departure(const Departure& departure) {
+void LoginHub::announce_departure(const Departure& departure, std::uint64_t publication) {
+    const auto notify = [&](const Peer& peer) {
+        return needs_presence(peer, departure.id.value(), publication);
+    };
     const auto fail_recipient = [this](Peer& peer) {
         check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
     };
@@ -100,16 +103,16 @@ void LoginHub::announce_departure(const Departure& departure) {
             // stale list. Do not allocate another frame under memory pressure.
             for (auto& [id,peer] : peers_) {
                 (void)id;
-                if (public_member(peer->lifecycle)) { fail_recipient(*peer); }
+                if (notify(*peer)) { fail_recipient(*peer); }
             }
             return;
         }
     } else if (!departure.invalid_public_sid) { return; } // Anonymous connection.
     for (auto& [id,peer] : peers_) {
         (void)id;
-        if (!public_member(peer->lifecycle)) { continue; }
+        if (!notify(*peer)) { continue; }
         if (!notice) { fail_recipient(*peer); continue; }
-        try { (void)enqueue(*peer,*notice); }
+        try { (void)enqueue(*peer, *notice, Completion::observe, OutputPolicy::presence); }
         catch (const std::bad_alloc&) { fail_recipient(*peer); }
     }
 }
