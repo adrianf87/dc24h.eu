@@ -40,6 +40,7 @@ void normal(SidSession& session) {
     identified(session);
     accept(session, in, "BINF " + std::string(session.sid()) + " NIalice");
     require(!session.approve_identity(IdentityMode::guest), "Fixture identity approval");
+    accept(session, out, "BINF " + std::string(session.sid()) + " NIalice");
 }
 
 void codec() {
@@ -171,7 +172,9 @@ void session_order_and_errors() {
     require(session.prepare_sid() == SidError::invalid_sequence && pool->size() == 1, "No duplicate reservation");
     require(session.sid_reply_line() == "ISID AAAB\n", "Exact owned reply encoding");
     for (const char* wrong : {"ISID AAAA", "ISID AAAC", "ISID AAAB XXextra", "HSID AAAB"}) {
-        require(session.observe(out, parse(wrong)) == SidSessionError{SidError::reply_mismatch}, "Wrong SID reply accepted");
+        const auto message = parse(wrong);
+        require(session.check_outbound(message) == SidSessionError{SidError::reply_mismatch} &&
+                session.observe(out, message) == SidSessionError{SidError::reply_mismatch}, "Wrong SID reply accepted");
         require(session.state() == ConnectionState::protocol && pool->size() == 1, "Wrong reply changed reservation/state");
     }
     auto reply = *session.sid_reply();
@@ -187,12 +190,14 @@ void session_order_and_errors() {
     accept(session, out, "IGPA challenge");
     accept(session, in, "HPAS response");
     require(!session.approve_password() && pool->size() == 1, "VERIFY retains reservation");
+    accept(session, out, "BINF AAAB NIalice");
     require(session.observe(in, parse("HSUP RMTIGR")) == SidSessionError{SupportError::session_hash_removed}, "SUP gate lost");
     accept(session, out, "IQUI AAAC");
     require(pool->size() == 1, "Other-user QUI released this SID");
     accept(session, out, "IQUI AAAB");
-    require(session.state() == ConnectionState::disconnected && pool->size() == 0 && !session.reserved_sid(), "Own QUI cleanup");
+    require(session.state() == ConnectionState::disconnected && pool->size() == 1, "SID reusable before transport cleanup");
     session.disconnect();
+    require(pool->size() == 0 && !session.reserved_sid(), "Own QUI cleanup");
     require(session.prepare_sid() == SidError::invalid_state && !session.sid_reply(), "No closed-session reuse");
     require(session.observe(in, parse("HSUP ADBASE ADTIGR")) == SidSessionError{StateError::disconnected}, "Terminal gate");
     require(sid_status_code(SidError::exhausted) == "211" && sid_status_code(SidError::reply_mismatch) == "240",
@@ -224,8 +229,16 @@ void shared_sessions_and_cleanup() {
             require(!session.approve_identity(IdentityMode::password_required), "VERIFY fixture");
         } else { normal(session); }
         require(pool->size() == 1, "Live lease missing");
-        accept(session, phase % 2 == 0 ? in : out, phase % 2 == 0 ? "HSTA 200 rejected" : "ISTA 200 rejected");
-        require(pool->size() == 0 && session.state() == ConnectionState::disconnected, "Fatal status cleanup");
+        if (phase % 2 == 0) {
+            accept(session, in, "HSTA 200 rejected");
+        } else {
+            accept(session, out, "ISTA 200 rejected");
+            require(session.state() == ConnectionState::closing && pool->size() == 1, "Fatal ISTA lost its SID");
+            accept(session, out, "IQUI " + std::string(session.sid()));
+        }
+        require(pool->size() == 1 && session.state() == ConnectionState::disconnected, "Terminal lease released early");
+        session.disconnect();
+        require(pool->size() == 0, "Fatal status cleanup");
     }
     {
         SidSession startup_failure(pool);

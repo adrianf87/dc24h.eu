@@ -38,7 +38,7 @@ void adapter() {
     hub.receive(1,info(sid));
     const auto identified=*hub.snapshot(1);
     require(identified.phase==users::Phase::identified && identified.identity->sid()==sid && !identified.timeline.ready &&
-            hub.state(1)==adc::ConnectionState::normal && !hub.ready(1),"Protocol NORMAL conflated with application readiness");
+            hub.state(1)==adc::ConnectionState::synchronizing && !hub.ready(1),"Session ready before synchronization");
     require(drain(hub,1)==1 && hub.ready(1) && hub.session_model(1).was_ready(),"Exactly-once welcome signal");
     const auto ready=*hub.snapshot(1);
     hub.receive(1,parse("BINF "+sid+" NIRenamed"));require(drain(hub,1)==0,"Ordinary update duplicated readiness");

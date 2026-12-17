@@ -20,13 +20,22 @@ Message parse(std::string_view text) {
     return std::get<Message>(std::move(result));
 }
 void accept(ConnectionStateMachine& machine, Direction direction, std::string_view text) {
-    require(!machine.observe(direction, parse(text)), "Expected accepted message");
+    const auto message = parse(text);
+    if (direction == out) {
+        const auto previous = machine.state();
+        const std::string sid(machine.sid());
+        require(!machine.check_outbound(message) && !machine.check_outbound(message), "Outbound preflight rejected a valid frame");
+        require(machine.state() == previous && machine.sid() == sid, "Outbound preflight changed state/SID");
+    }
+    require(!machine.observe(direction, message), "Expected accepted message");
 }
 void reject(ConnectionStateMachine& machine, Direction direction, std::string_view text,
             StateError error) {
     const auto previous = machine.state();
     const std::string sid(machine.sid());
-    require(machine.observe(direction, parse(text)) == error, "Unexpected rejection reason");
+    const auto message = parse(text);
+    if (direction == out) { require(machine.check_outbound(message) == error, "Unexpected preflight error"); }
+    require(machine.observe(direction, message) == error, "Unexpected rejection reason");
     require(machine.state() == previous && machine.sid() == sid, "Rejection changed state/SID");
 }
 void identify(ConnectionStateMachine& machine) {
@@ -41,6 +50,20 @@ void normal(ConnectionStateMachine& machine) {
     identify(machine);
     accept(machine, in, "BINF ABCD IDTEST PDprivate NIalice");
     require(!machine.approve_identity(IdentityMode::guest), "Guest approval");
+    accept(machine, out, "BINF ABCD NIalice");
+}
+
+void complete_sync(ConnectionStateMachine& machine, std::string_view nickname) {
+    require(machine.state() == ConnectionState::synchronizing, "Approval bypassed synchronization");
+    accept(machine, out, "IINF CT32");
+    accept(machine, out, "BINF EFGH NIother");
+    for (const auto* wire : {"BINF ABCD DEearly", "BMSG ABCD early", "BSCH ABCD ANearly", "HSUP ADTCP4"}) {
+        reject(machine, in, wire, StateError::invalid_state);
+    }
+    reject(machine, out, "IMSG early", StateError::invalid_state);
+    accept(machine, out, "BINF ABCD NI" + std::string(nickname));
+    require(machine.state() == ConnectionState::normal, "Own INF did not complete synchronization");
+    accept(machine, in, "BMSG ABCD hello");
 }
 
 void guest_and_password() {
@@ -55,11 +78,8 @@ void guest_and_password() {
     reject(guest, in, "BINF ABCD NIreplay", StateError::invalid_sequence);
     reject(guest, in, "BMSG ABCD premature", StateError::invalid_state);
     require(!guest.approve_identity(IdentityMode::guest), "Guest approval");
-    require(guest.state() == ConnectionState::normal, "Guest must reach NORMAL");
-    accept(guest, out, "BINF EFGH NIother");
-    accept(guest, out, "BINF ABCD NIalice");
+    complete_sync(guest, "alice");
     accept(guest, in, "BINF ABCD DEupdated");
-    accept(guest, in, "BMSG ABCD hello");
     require(guest.approve_identity(IdentityMode::guest) == StateError::invalid_state, "No approval replay");
 
     ConnectionStateMachine registered;
@@ -77,7 +97,7 @@ void guest_and_password() {
     reject(registered, in, "HPAS replay", StateError::invalid_sequence);
     reject(registered, in, "BMSG ABCD premature", StateError::invalid_state);
     require(!registered.approve_password(), "Validated password approval");
-    require(registered.state() == ConnectionState::normal, "Password approval reaches NORMAL");
+    complete_sync(registered, "registered");
 }
 
 void handshake_order() {
@@ -117,60 +137,102 @@ void handshake_order() {
     require(machine.sid() == "ABCD" && separate.sid() == "EFGH", "Per-connection isolation");
 }
 
-// Independent command/state matrix. Check both directions and all BASE kinds;
-// valid normal routing forms need no command execution or live network.
-struct Fixture { const char* incoming; const char* outgoing; unsigned states; };
-constexpr unsigned protocol = 1, identifying = 2, verifying = 4, active = 8;
-constexpr std::array fixtures{
-    Fixture{"HSTA 100 ok", "ISTA 100 ok", protocol | identifying | verifying | active},
-    Fixture{"HSUP ADBASE", "ISUP ADBASE", protocol | active},
-    Fixture{"HSID ABCD", "ISID ABCD", protocol},
-    Fixture{"BINF ABCD NIalice", "IINF CT32", identifying | active},
-    Fixture{"HMSG text", "IMSG text", active},
-    Fixture{"BSCH ABCD ANfile", "BSCH EFGH ANfile", active},
-    Fixture{"DRES ABCD EFGH FNfile", "DRES EFGH ABCD FNfile", active},
-    Fixture{"DCTM ABCD EFGH ADC/1.0 1511 token", "DCTM EFGH ABCD ADC/1.0 1511 token", active},
-    Fixture{"DRCM ABCD EFGH ADC/1.0 token", "DRCM EFGH ABCD ADC/1.0 token", active},
-    Fixture{"HGPA challenge", "IGPA challenge", verifying},
-    Fixture{"HPAS secret", "IPAS secret", verifying},
-    Fixture{"HQUI EFGH", "IQUI EFGH", identifying | verifying | active},
-    Fixture{"HGET file / 0 1", "IGET file / 0 1", 0},
-    Fixture{"HGFI file /", "IGFI file /", 0},
-    Fixture{"HSND file / 0 1", "ISND file / 0 1", 0},
-    Fixture{"HXYZ opaque", "IXYZ opaque", 0}
+// Exercise the complete parser header alphabet against the hub command profile.
+struct Fixture {
+    std::string_view command, arguments, incoming_types, outgoing_types;
+    unsigned states;
 };
+constexpr unsigned protocol = 1, identifying = 2, verifying = 4, syncing = 8, active = 16;
+constexpr std::array fixtures{
+    Fixture{"STA", "100 ok", "BDEFH", "BDEFI", protocol | identifying | verifying | syncing | active},
+    Fixture{"SUP", "ADBASE", "H", "I", protocol | active},
+    Fixture{"SID", "ABCD", "", "I", protocol},
+    Fixture{"INF", "NIalice", "B", "BI", identifying | syncing | active},
+    Fixture{"MSG", "text", "BDEFH", "BDEFI", active},
+    Fixture{"SCH", "ANfile", "BDEF", "BDEF", active},
+    Fixture{"RES", "FNfile", "BDEF", "BDEF", active},
+    Fixture{"CTM", "ADC/1.0 1511 token", "BDEF", "BDEF", active},
+    Fixture{"RCM", "ADC/1.0 token", "BDEF", "BDEF", active},
+    Fixture{"GPA", "challenge", "", "I", verifying},
+    Fixture{"PAS", "secret", "H", "", verifying},
+    Fixture{"QUI", "EFGH", "", "I", identifying | verifying | syncing | active},
+    Fixture{"GET", "file / 0 1", "", "", 0},
+    Fixture{"GFI", "file /", "", "", 0},
+    Fixture{"SND", "file / 0 1", "", "", 0},
+    Fixture{"XYZ", "opaque", "", "", 0}
+};
+std::string wire_for(const Fixture& fixture, Direction direction, char type) {
+    std::string wire(1, type);
+    wire += fixture.command;
+    if (std::string_view("BDEF").find(type) != std::string_view::npos) {
+        wire += direction == in ? " ABCD" : " EFGH";
+    }
+    if (type == 'D' || type == 'E') { wire += direction == in ? " EFGH" : " ABCD"; }
+    if (type == 'F') { wire += " +TCP4-UDP4"; }
+    if (type == 'U') { wire += ' '; wire.append(39, 'A'); }
+    wire += ' ';
+    wire += fixture.arguments;
+    return wire;
+}
+
+StateResult expected_error(const Fixture& fixture, unsigned phase, Direction direction, char type) {
+    if (fixture.states == 0) { return StateError::unsupported_command; }
+    const auto types = direction == in ? fixture.incoming_types : fixture.outgoing_types;
+    if (types.find(type) == types.npos) { return StateError::invalid_type; }
+    if ((fixture.states & phase) == 0 || (phase == syncing && fixture.command == "INF" && direction == in)) {
+        return StateError::invalid_state;
+    }
+    if (fixture.command == "STA" && phase != active && std::string_view("BDEF").find(type) != types.npos) {
+        if (phase == protocol && direction == in) { return StateError::wrong_source; }
+        return StateError::invalid_type;
+    }
+    if (phase == identifying && fixture.command == "INF" && direction == out && type == 'B') {
+        return StateError::invalid_sequence;
+    }
+    return std::nullopt;
+}
+
+void prepare_matrix_peer(ConnectionStateMachine& machine, unsigned phase, Direction direction, Command command) {
+    if (phase != protocol) { identify(machine); }
+    if (phase == verifying || phase == syncing || phase == active) {
+        accept(machine, in, "BINF ABCD NIalice");
+        require(!machine.approve_identity(phase == verifying ? IdentityMode::password_required :
+                                         IdentityMode::guest), "Matrix approval");
+    }
+    if (phase == active) { accept(machine, out, "BINF ABCD NIalice"); }
+    if (phase == protocol && direction == out && (command == Command::sup || command == Command::sid)) {
+        accept(machine, in, "HSUP ADBASE");
+        require(!machine.approve_protocol(), "Matrix protocol approval");
+        if (command == Command::sid) { accept(machine, out, "ISUP ADBASE"); }
+    }
+    if (phase == verifying && direction == in && command == Command::pas) {
+        accept(machine, out, "IGPA challenge");
+    }
+}
+
 void command_matrix() {
-    for (const unsigned phase : {protocol, identifying, verifying, active}) {
+    for (const unsigned phase : {protocol, identifying, verifying, syncing, active}) {
         for (const auto direction : {in, out}) {
             for (const auto& fixture : fixtures) {
-                ConnectionStateMachine machine;
-                if (phase != protocol) { identify(machine); }
-                if (phase == verifying || phase == active) {
-                    accept(machine, in, "BINF ABCD NIalice");
-                    require(!machine.approve_identity(phase == verifying ? IdentityMode::password_required :
-                                                     IdentityMode::guest), "Matrix approval");
+                for (const char type : std::string_view("BCDEFHIU")) {
+                    const auto wire = wire_for(fixture, direction, type);
+                    const auto message = parse(wire);
+                    ConnectionStateMachine machine;
+                    prepare_matrix_peer(machine, phase, direction, message.kind);
+                    const auto expected = expected_error(fixture, phase, direction, type);
+                    const auto old_state = machine.state();
+                    const std::string old_sid(machine.sid());
+                    if (direction == out && machine.check_outbound(message) != expected) {
+                        throw std::runtime_error("Matrix preflight mismatch for " + wire + ", phase " + std::to_string(phase));
+                    }
+                    require(machine.state() == old_state && machine.sid() == old_sid, "Matrix preflight mutated state");
+                    if (machine.observe(direction, message) != expected) {
+                        throw std::runtime_error("Matrix observation mismatch for " + wire + ", phase " + std::to_string(phase));
+                    }
+                    if (expected) {
+                        require(machine.state() == old_state && machine.sid() == old_sid, "Matrix rejection mutated state");
+                    }
                 }
-                const auto message = parse(direction == in ? fixture.incoming : fixture.outgoing);
-                // Supply handshake/challenge prerequisites, separately tested above.
-                if (phase == protocol && direction == out &&
-                    (message.kind == Command::sup || message.kind == Command::sid)) {
-                    accept(machine, in, "HSUP ADBASE");
-                    require(!machine.approve_protocol(), "Matrix protocol approval");
-                    if (message.kind == Command::sid) { accept(machine, out, "ISUP ADBASE"); }
-                }
-                if (phase == verifying && direction == in && message.kind == Command::pas) {
-                    accept(machine, out, "IGPA challenge");
-                }
-                const bool directional = !((direction == in && (message.kind == Command::sid ||
-                    message.kind == Command::gpa || message.kind == Command::qui)) ||
-                    (direction == out && message.kind == Command::pas));
-                const auto old_state = machine.state();
-                const bool allowed = directional && (fixture.states & phase) != 0;
-                const auto result = machine.observe(direction, message);
-                if (allowed != !result) {
-                    throw std::runtime_error(std::string("Matrix mismatch: ") + fixture.incoming);
-                }
-                if (!allowed) { require(machine.state() == old_state, "Matrix rejection mutated state"); }
             }
         }
     }
@@ -195,13 +257,18 @@ void sources_and_transports() {
     // The syntax parser still preserves unknown extensions; policy does not execute them.
     require(parse("HXYZ PDprivate").kind == Command::unknown, "Opaque parser extensions preserved");
     accept(machine, out, "BMSG EFGH from_other_user");
+    reject(machine, out, "DMSG ABCD EFGH wrong_recipient", StateError::wrong_target);
+    reject(machine, out, "EMSG EFGH IJKL wrong_recipient", StateError::wrong_target);
+    accept(machine, out, "DMSG EFGH ABCD direct");
+    accept(machine, out, "EMSG EFGH ABCD target");
+    accept(machine, out, "EMSG ABCD EFGH echo");
     accept(machine, in, "ESTA ABCD EFGH 241 Unsupported");
     accept(machine, out, "DSTA EFGH ABCD 241 Unsupported");
     require(machine.state() == ConnectionState::normal, "Forwarded fatal STA must not close observer");
 }
 
 void closure_and_keepalive() {
-    for (unsigned phase = 0; phase != 4; ++phase) {
+    for (unsigned phase = 0; phase != 5; ++phase) {
         ConnectionStateMachine machine;
         if (phase > 0) { identify(machine); }
         if (phase > 1) {
@@ -209,6 +276,7 @@ void closure_and_keepalive() {
             require(!machine.approve_identity(phase == 2 ? IdentityMode::password_required :
                                              IdentityMode::guest), "Closure approval");
         }
+        if (phase == 4) { accept(machine, out, "BINF ABCD NIalice"); }
         const auto previous = machine.state();
         require(!machine.keepalive() && machine.state() == previous, "Keepalive changed phase");
         accept(machine, in, "HSTA 100 recoverable");
@@ -217,6 +285,10 @@ void closure_and_keepalive() {
         if (phase > 0) {
             accept(machine, out, "IQUI EFGH");
             require(machine.state() == previous, "Other-user QUI closed this client");
+            accept(machine, out, "ISTA 299 closing");
+            require(machine.state() == ConnectionState::closing, "Fatal status skipped terminal IQUI");
+            reject(machine, out, "IQUI EFGH", StateError::wrong_target);
+            reject(machine, out, "ISTA 000 trailing", StateError::disconnected);
             accept(machine, out, "IQUI ABCD");
         } else { accept(machine, out, "ISTA 211 Hub\\sfull"); }
         require(machine.state() == ConnectionState::disconnected, "Terminal response");
@@ -226,8 +298,8 @@ void closure_and_keepalive() {
         require(machine.approve_identity(IdentityMode::guest) == StateError::disconnected, "Closed identity approval");
         require(machine.approve_password() == StateError::disconnected, "Closed password approval");
         for (const auto& fixture : fixtures) {
-            reject(machine, in, fixture.incoming, StateError::disconnected);
-            reject(machine, out, fixture.outgoing, StateError::disconnected);
+            reject(machine, in, wire_for(fixture, in, 'H'), StateError::disconnected);
+            reject(machine, out, wire_for(fixture, out, 'I'), StateError::disconnected);
         }
     }
     ConnectionStateMachine failed_auth;
@@ -264,6 +336,7 @@ void stream_order() {
     for (const char byte : frame) { decoder.feed(std::string_view(&byte, 1), sink); }
     require(accepted == 2 && machine.state() == ConnectionState::identify, "Fragmented INF needs approval");
     require(!machine.approve_identity(IdentityMode::guest), "Stream identity approval");
+    accept(machine, out, "BINF ABCD NIzażółć");
     decoder.feed("BMSG EFGH spoof\nBMSG ABCD hello\n", sink);
     require(accepted == 3 && rejected == 3 && !decoder.finish(), "Stream source enforcement/recovery");
 }

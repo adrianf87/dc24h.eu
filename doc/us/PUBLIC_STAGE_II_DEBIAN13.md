@@ -18,7 +18,7 @@ separate OWNER-operated access to an isolated disposable machine. The original
 hub units, private MariaDB recovery, historical-version rollback, power loss
 and production RPO/RTO remain outside the GitHub Ubuntu test scope.
 
-Stage I's isolated Debian 13/ncdc evidence and OWNER acceptance are recorded in [the acceptance report](../../logs/tests/DEBIAN13-STAGE-I-FINAL-ACCEPTANCE.md). Stage II is a **separate** operating-system installation and recovery qualification; green CI and an inert `.deb` fixture do not certify an existing Debian host.
+Stage I's isolated Debian 13/ncdc evidence and OWNER acceptance are recorded in [the acceptance report](https://github.com/adrianf87/dc24h.eu/blob/cca619f3830e2ba723eb2ed37d7c5a3989b72fa0/logs/tests/DEBIAN13-STAGE-I-FINAL-ACCEPTANCE.md). Stage II is a **separate** operating-system installation and recovery qualification; green CI and an inert `.deb` fixture do not certify an existing Debian host.
 
 ## 1. Safe host inventory: the first deliverable
 

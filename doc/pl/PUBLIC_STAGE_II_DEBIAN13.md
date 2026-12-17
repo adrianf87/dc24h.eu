@@ -8,7 +8,7 @@ Dawny samodzielny runner Debian 13, jego katalog konfiguracji, uprzywilejowany w
 
 Raporty historyczne dokumentują wcześniejszą kwalifikację, a nie aktualną ścieżkę automatyzacji. Nowe testy systemu Debian 13 wymagają osobnego dostępu OWNER do izolowanej jednorazowej maszyny. Oryginalne jednostki huba, odtwarzanie prywatnej MariaDB, rollback wersji historycznych, utrata zasilania oraz produkcyjne RPO/RTO pozostają poza zakresem Ubuntu CI.
 
-Dowody izolowanych testów Debian 13/ncdc i odbiór etapu I przez OWNER zawiera [raport odbioru](../../logs/tests/DEBIAN13-STAGE-I-FINAL-ACCEPTANCE.md). Etap II to osobna kwalifikacja instalacji i odzyskiwania systemu; zielone CI i nieaktywny pakiet .deb nie certyfikują istniejącego hosta Debian.
+Dowody izolowanych testów Debian 13/ncdc i odbiór etapu I przez OWNER zawiera [raport odbioru](https://github.com/adrianf87/dc24h.eu/blob/cca619f3830e2ba723eb2ed37d7c5a3989b72fa0/logs/tests/DEBIAN13-STAGE-I-FINAL-ACCEPTANCE.md). Etap II to osobna kwalifikacja instalacji i odzyskiwania systemu; zielone CI i nieaktywny pakiet .deb nie certyfikują istniejącego hosta Debian.
 
 ## 1. Bezpieczna inwentaryzacja hosta
 

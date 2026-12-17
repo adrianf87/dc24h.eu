@@ -75,9 +75,12 @@ void audiences_and_ownership(){
 void stale_and_reentrant(){
     users::SessionManager s(8);add(s,1,"AAAA",true);add(s,2,"BBBB");add(s,3,"CCCC",true);StatusRouter router(s);
     auto stale=std::get<StatusDelivery>(router.prepare(id(1),parse("DSTA AAAA BBBB 242 Old TOTransferPrivate")));
+    auto stale_echo=std::get<StatusDelivery>(router.prepare(id(1),parse("ESTA AAAA BBBB 242 Old TOTransferPrivate")));
     remove(s,2);add(s,4,"BBBB");unsigned calls=0;
     const StatusRouter::Sink sink=[&](auto,const auto&){++calls;return true;};
     require(std::get<StatusDispatchReport>(router.dispatch(stale,sink)).canceled==1&&!calls,"STA retargeted reused SID");
+    require(std::get<StatusDispatchReport>(router.dispatch(stale_echo,sink))==StatusDispatchReport{0,0,2}&&!calls,
+        "STA echoed after the intended target disconnected");
     auto filtered=std::get<StatusDelivery>(router.prepare(id(1),parse("FSTA AAAA +TCP4 100 Filter")));
     update(s,3,false);update(s,4,true);
     require(std::get<StatusDispatchReport>(router.dispatch(filtered,sink))==StatusDispatchReport{1,0,1}&&calls==1,"FSTA expanded audience after INF change");
@@ -125,7 +128,8 @@ void live_allocation_isolation(){
     require(hub.must_close(1)&&hub.ready(3)&&hub.output(1).data()==address&&hub.output(1)==pinned,"Terminal OOM changed pinned frame or stopped another peer");
     for(unsigned n=1;n<=3;++n){hub.disconnect(n,false);}require(hub.queued_bytes()==0,"Terminal fault leaked queue charges");
     LoginHub invalid;const auto offender=join(invalid,1);(void)join(invalid,2);(void)drain(invalid,1);(void)offender;
-    const auto bad=parse("HSTA 999 PrivateMalformed");fail_after=0;invalid.receive(1,bad);fail_after=-1;
+    auto bad=parse("HSTA 000 PrivateMalformed");bad.parameters[0]="999";
+    fail_after=0;invalid.receive(1,bad);fail_after=-1;
     require(invalid.must_close(1)&&invalid.ready(2),"Malformed STA diagnostic allocation escaped source isolation");
     for(bool reverse:{false,true}){
         LoginHub rejected;const auto source=join(rejected,1),other=join(rejected,2);(void)drain(rejected,1);
@@ -133,6 +137,18 @@ void live_allocation_isolation(){
         fail_after=0;rejected.receive(1,forged);fail_after=-1;
         require(rejected.must_close(1)&&rejected.ready(2),"CTM/RCM fatal diagnostic allocation escaped source isolation");
     }
+}
+void preflight_allocation_isolation(){
+    LoginHub hub;
+    const auto source=join(hub,1),target=join(hub,2);
+    hub.receive(1,parse("DSTA "+source+" "+target+" 142 "+std::string(128,'P')));
+    const auto queued=hub.output(2);
+    require(!queued.empty(),"STA not queued for preflight");
+    fail_after=0;
+    const auto write_buffer=hub.output_for_write(2);
+    fail_after=-1;
+    require(write_buffer.empty() && hub.must_close(2) && hub.ready(1) && hub.output(2)==queued,
+        "Failed preflight exposed bytes or affected the sender");
 }
 void queue_refusal_isolation(){
     LoginLimits limits;limits.output_per_client=2048;limits.output_total=8192;
@@ -146,4 +162,4 @@ void queue_refusal_isolation(){
     for(unsigned n=1;n<=3;++n){hub.disconnect(n,false);}require(hub.queued_bytes()==0,"Queue refusal leaked charges");
 }
 }
-int main(){try{error_policy();audiences_and_ownership();stale_and_reentrant();live_allocation_isolation();queue_refusal_isolation();std::cout<<"Transfer error handling checks passed\n";}catch(const std::exception& e){fail_after=-1;std::cerr<<e.what()<<'\n';return 1;}}
+int main(){try{error_policy();audiences_and_ownership();stale_and_reentrant();live_allocation_isolation();preflight_allocation_isolation();queue_refusal_isolation();std::cout<<"Transfer error handling checks passed\n";}catch(const std::exception& e){fail_after=-1;std::cerr<<e.what()<<'\n';return 1;}}

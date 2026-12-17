@@ -105,7 +105,10 @@ struct Source final : AuthenticationSource {
 };
 std::string drain(LoginHub& hub,std::uint64_t id) {
     std::string output;
-    while (!hub.output(id).empty()) { const auto wire = hub.output(id); output += wire; (void)hub.consume(id,wire.size()); }
+    for (auto wire = hub.output_for_write(id); !wire.empty(); wire = hub.output_for_write(id)) {
+        output += wire;
+        (void)hub.consume(id,wire.size());
+    }
     return output;
 }
 std::string identify(LoginHub& hub,std::uint64_t id,dc24h::users::Transport transport) {
@@ -122,23 +125,31 @@ void login() {
     LoginLimits limits; limits.authentication = std::make_shared<Source>();
     { LoginHub hub(limits); const auto sid = identify(hub,1,dc24h::users::Transport::adcs);
       require(hub.state(1) == ConnectionState::verify && hub.users() == 0 && !hub.authenticated_account(1));
-      const auto wire = hub.output(1); require(wire.starts_with("IGPA "));
+      const auto wire = hub.output_for_write(1); require(wire.starts_with("IGPA "));
       (void)hub.consume(1,wire.size()-1); hub.receive(1,parse("HPAS "+std::string(response)));
       require(hub.closing(1) && hub.users() == 0); require(drain(hub,1).find("IQUI "+sid) != std::string::npos); }
     { LoginHub hub(limits); const auto sid = identify(hub,1,dc24h::users::Transport::adcs);
       require(drain(hub,1).starts_with("IGPA "));
       hub.receive(1,parse("HPAS "+std::string(response)));
-      require(!hub.ready(1) && !hub.authenticated_account(1) && !hub.snapshot(1)->authentication);
-      require(hub.output(1).starts_with("IINF ")); (void)hub.consume(1,hub.output(1).size());
-      require(hub.output(1).starts_with("BINF "+sid));
-      (void)hub.consume(1,hub.output(1).size()-1); require(!hub.authenticated_account(1));
-      require(hub.consume(1,1) && hub.authenticated_account(1) == 42); (void)drain(hub,1);
+      require(hub.state(1) == ConnectionState::synchronizing && !hub.ready(1) &&
+              !hub.authenticated_account(1) && !hub.snapshot(1)->authentication);
+      const auto hub_info = hub.output_for_write(1);
+      require(hub_info.starts_with("IINF ")); (void)hub.consume(1,hub_info.size());
+      const auto own = hub.output_for_write(1);
+      require(own.starts_with("BINF "+sid));
+      require(!hub.consume(1,own.size()-1) && hub.state(1) == ConnectionState::synchronizing && !hub.authenticated_account(1));
+      require(hub.consume(1,1) && hub.state(1) == ConnectionState::normal && hub.authenticated_account(1) == 42); (void)drain(hub,1);
       const auto auth = hub.authenticated_session(1);
       require(auth && auth->session_id.value() == 1 && auth->account_id.value() == 42 &&
               auth->transport == dc24h::users::Transport::adcs);
       require(hub.snapshot(1)->authentication == auth && hub.session_model(1).timeline().ready == auth->established_at);
       hub.receive(1,parse("BINF "+sid+" NIRenamed")); require(hub.closing(1));
       require(!hub.authenticated_session(1) && !hub.snapshot(1)->authentication); }
+    { LoginHub hub(limits); const auto sid = identify(hub,1,dc24h::users::Transport::adcs); (void)drain(hub,1);
+      hub.receive(1,parse("HPAS "+std::string(response)));
+      hub.receive(1,parse("BSCH "+sid+" ANEarlySearch"));
+      require(hub.closing(1) && drain(hub,1).find("ISTA 244 ") != std::string::npos &&
+              !hub.ready(1) && !hub.authenticated_account(1)); }
     { LoginHub hub(limits); (void)identify(hub,1,dc24h::users::Transport::adcs); (void)drain(hub,1);
       hub.receive(1,parse("HPAS "+std::string(39,'A'))); require(hub.closing(1) && hub.users() == 0);
       const auto terminal = drain(hub,1); require(terminal.find("ISTA 223 ") != std::string::npos);

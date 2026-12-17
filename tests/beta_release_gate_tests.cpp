@@ -9,13 +9,13 @@ void check_upgrade(SourceChecks& sources, const std::string& version) {
     const auto manifest = Json::parse(sources.check("config/upgrades/" + version + ".json"));
     const auto& from = manifest.at("from");
     sources.expect(manifest.at("version") == version && manifest.at("files") == "stage4-install-inventory",
-                   "Build 74 upgrade manifest does not match the shipped installer contract");
-    sources.expect(from.is_array() && std::find(from.begin(), from.end(), "0.9.20-rc.2+build.73") != from.end(),
-                   "Build 74 is missing a direct upgrade from Build 73");
+                   "Build 75 upgrade manifest does not match the shipped installer contract");
+    sources.expect(from.is_array() && std::find(from.begin(), from.end(), "0.9.20-rc.2+build.74") != from.end(),
+                   "Build 75 is missing a direct upgrade from Build 74");
     sources.expect(manifest.at("hub_migration") == 13 && sources.sql_file_count("database/migrations") == 13,
-                   "Build 74 native migration level differs from its manifest");
+                   "Build 75 native migration level differs from its manifest");
     sources.expect(manifest.at("webadmin_migration") == 11 && sources.sql_file_count("database/stage4") == 11,
-                   "Build 74 WebAdmin migration level differs from its manifest");
+                   "Build 75 WebAdmin migration level differs from its manifest");
 }
 } // namespace
 
@@ -24,7 +24,7 @@ int main(int argc, char** argv) {
     return test_main([&] {
         require(argc == 2, "Expected the project source directory");
         SourceChecks sources(argv[1]);
-        const std::string version = "0.9.20-rc.2+build.74";
+        const std::string version = "0.9.20-rc.2+build.75";
         sources.check("CMakeLists.txt", {"set(DC24H_VERSION \"" + version + "\")",
             "add_beta_fixture_test(beta.baseline ", "add_test(NAME beta.release.gate COMMAND beta_release_gate_tests ",
             "add_subdirectory(cmake/source-policy)", "add_test(NAME remote.pilot.preflight "});

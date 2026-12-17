@@ -104,6 +104,9 @@ public:
     // Borrowed immutable front until consume/disconnect, including across queue
     // appends. A TLS WANT retry must use the same address and remaining length.
     [[nodiscard]] std::string_view output(Id id) const;
+    // Transport entry point. Returns the same buffer after validating the front
+    // before its first write. A rejected frame closes the connection.
+    [[nodiscard]] std::string_view output_for_write(Id id);
     // Bytes actually accepted by transport. Commits state only at the final LF.
     // True only on the first completed welcome: caller releases pending admission
     // and emits readiness once. Partial/terminal/ordinary sends return false.
@@ -176,7 +179,7 @@ private:
     [[nodiscard]] std::optional<transfers::Permissions> connection_permissions(users::SessionId id) const noexcept override;
     struct Peer;
     struct ReceiveAttempts;
-    enum class Completion { observe, support, authentication, welcome };
+    enum class Completion { observe, support, authentication };
     void complete_login(Peer& peer);
     void send_user_info(Peer& peer);
     void limit_authentication(Peer& peer);

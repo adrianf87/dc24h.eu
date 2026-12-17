@@ -11,7 +11,7 @@ void check_cli(const std::string& hub) {
 
     const auto version = cli({"--version"});
     version.expect(0);
-    require(version.out == "dc24h.eu RC.2 Build 74 (0.9.20-rc.2+build.74)\n", "Unexpected CLI version");
+    require(version.out == "dc24h.eu RC.2 Build 75 (0.9.20-rc.2+build.75)\n", "Unexpected CLI version");
     require(version.err.empty(), "Version wrote to stderr");
 
     const auto help = cli({"--help"});

@@ -47,22 +47,24 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# Upstream latest is rolling, but only the image observed in reviewed CI
-# is accepted. Rotation fails closed until the image lock is reviewed.
-expected_image_digest=$(python3 - "$DEBIAN_VERSION" "$DEBIAN_SUITE" <<'PY'
+# Use the dated build so all jobs download the same image during upstream rotations.
+image_lock=$(python3 - "$DEBIAN_VERSION" "$DEBIAN_SUITE" <<'PY'
 import json
 import re
 import sys
 with open(".github/debian-cloud-images.json") as stream:
     lock = json.load(stream)
 image = lock["images"][sys.argv[1]]
-if lock["schema"] != 1 or image["suite"] != sys.argv[2] or not re.fullmatch(r"[a-f0-9]{128}", image["sha512"]):
+if (lock["schema"] != 1 or image["suite"] != sys.argv[2]
+        or not re.fullmatch(r"[0-9]{8}-[0-9]+", image["build"])
+        or not re.fullmatch(r"[a-f0-9]{128}", image["sha512"])):
     sys.exit("Invalid Debian image lock")
-print(image["sha512"])
+print(image["build"], image["sha512"])
 PY
 )
-image=debian-$DEBIAN_VERSION-generic-amd64.qcow2
-base=https://cloud.debian.org/images/cloud/$DEBIAN_SUITE/latest
+read -r image_build expected_image_digest <<< "$image_lock"
+image=debian-$DEBIAN_VERSION-generic-amd64-$image_build.qcow2
+base=https://cloud.debian.org/images/cloud/$DEBIAN_SUITE/$image_build
 curl_opts=(--fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 20 --max-time 600)
 printf 'Downloading Debian %s checksum and cloud image\n' "$DEBIAN_VERSION"
 curl "${curl_opts[@]}" "$base/SHA512SUMS" -o "$dir/SHA512SUMS"
@@ -72,7 +74,7 @@ curl "${curl_opts[@]}" "$base/$image" -o "$dir/$image"
   awk -v name="$image" '$2 == name || $2 == "*"name {print; n++} END {if(n!=1) exit 1}' SHA512SUMS > image.sha512
   sha512sum --check --strict image.sha512
   sha512sum "$image" > "$dir/image.digest"
-  test "$(awk '{print $1}' "$dir/image.digest")" = "$expected_image_digest" || fail "Pinned Debian image digest changed; review upstream rotation"
+  test "$(awk '{print $1}' "$dir/image.digest")" = "$expected_image_digest" || fail "Debian image digest does not match the image lock"
   cat "$dir/image.digest"
 )
 qemu-img resize -f qcow2 "$dir/$image" 24G

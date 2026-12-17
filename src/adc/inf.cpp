@@ -236,30 +236,48 @@ std::variant<ClientInfo, InfError> InfValidator::validate(const Message& message
 ClientSession::ClientSession(std::shared_ptr<SidPool> pool, std::string_view peer_address, SupportPolicy policy)
     : session_(std::move(pool), std::move(policy)), validator_(peer_address) {}
 
+namespace {
+ClientSessionResult check_public_inf(ConnectionState state, const Message& message) {
+    if (state == ConnectionState::disconnected) { return ClientSessionError{StateError::disconnected}; }
+    if (message.kind != Command::inf || message.command != "INF") { return std::nullopt; }
+    if (state == ConnectionState::closing) { return ClientSessionError{StateError::disconnected}; }
+    for (const auto& token : message.parameters) {
+        const auto field = parse_named_parameter(token);
+        if (field && field->name == "PD") { return ClientSessionError{InfError::unexpected_pid}; }
+    }
+    return std::nullopt;
+}
+} // namespace
+
+ClientSessionResult ClientSession::check_outbound(const Message& message) const {
+    if (const auto error = check_public_inf(state(), message)) { return error; }
+    if (const auto error = session_.check_outbound(message)) {
+        return std::visit([](auto value) -> ClientSessionError { return value; }, *error);
+    }
+    return std::nullopt;
+}
+
 ClientSessionResult ClientSession::observe(Direction direction, const Message& message) {
     static_assert(std::is_nothrow_move_assignable_v<std::optional<ClientInfo>>);
     if (session_.state() == ConnectionState::disconnected) { return ClientSessionError{StateError::disconnected}; }
-    if (message.kind == Command::inf && message.command == "INF") {
-        if (direction == Direction::from_client) {
-            const auto phase = state();
-            if (phase != ConnectionState::identify && phase != ConnectionState::normal) {
-                return ClientSessionError{StateError::invalid_state};
-            }
-            const auto candidate = validator_.validate(message, *Sid::parse(session_.sid()),
-                                                       *support().selected_hash(), info_ ? &*info_ : nullptr);
-            if (const auto* error = std::get_if<InfError>(&candidate)) { return ClientSessionError{*error}; }
-            // Copy before state mutation; memory failure leaves both unchanged.
-            std::optional<ClientInfo> owned{std::get<ClientInfo>(candidate)};
-            if (const auto error = session_.observe(direction, message)) {
-                return std::visit([](auto value) -> ClientSessionError { return value; }, *error);
-            }
-            info_ = std::move(owned);
-            return std::nullopt;
+    if (direction == Direction::to_client) {
+        if (const auto error = check_public_inf(state(), message)) { return error; }
+    } else if (message.kind == Command::inf && message.command == "INF") {
+        const auto phase = state();
+        if (phase == ConnectionState::closing) { return ClientSessionError{StateError::disconnected}; }
+        if (phase != ConnectionState::identify && phase != ConnectionState::normal) {
+            return ClientSessionError{StateError::invalid_state};
         }
-        for (const auto& token : message.parameters) {
-            const auto field = parse_named_parameter(token);
-            if (field && field->name == "PD") { return ClientSessionError{InfError::unexpected_pid}; }
+        const auto candidate = validator_.validate(message, *Sid::parse(session_.sid()),
+                                                   *support().selected_hash(), info_ ? &*info_ : nullptr);
+        if (const auto* error = std::get_if<InfError>(&candidate)) { return ClientSessionError{*error}; }
+        // Copy before state mutation; memory failure leaves both unchanged.
+        std::optional<ClientInfo> owned{std::get<ClientInfo>(candidate)};
+        if (const auto error = session_.observe(direction, message)) {
+            return std::visit([](auto value) -> ClientSessionError { return value; }, *error);
         }
+        info_ = std::move(owned);
+        return std::nullopt;
     }
     if (const auto error = session_.observe(direction, message)) {
         return std::visit([](auto value) -> ClientSessionError { return value; }, *error);

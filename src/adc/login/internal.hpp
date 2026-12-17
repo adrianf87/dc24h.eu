@@ -43,6 +43,7 @@ struct LoginHub::Peer {
         struct Owned { Message message; std::string wire; };
         std::variant<Owned,SharedPublicChatFrame,SharedPrivateChatFrame,SharedHubMessageFrame,SharedSearchFrame,SharedResultFrame,SharedConnectionFrame,SharedStatusFrame> content;
         Completion completion;
+        bool checked{false};
         [[nodiscard]] const Message& message() const noexcept {
             return std::visit([](const auto& frame) -> const Message& {
                 if constexpr (std::is_same_v<std::decay_t<decltype(frame)>, Owned>) { return frame.message; }

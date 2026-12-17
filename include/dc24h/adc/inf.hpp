@@ -72,6 +72,7 @@ public:
     ClientSession& operator=(const ClientSession&) = delete;
     ClientSession(ClientSession&&) = delete;
     ClientSession& operator=(ClientSession&&) = delete;
+    [[nodiscard]] ClientSessionResult check_outbound(const Message& message) const;
     [[nodiscard]] ClientSessionResult observe(Direction direction, const Message& message);
     [[nodiscard]] ClientSessionResult approve_identity(IdentityMode mode) noexcept;
     // The caller verifies PAS and supplies the authorized account role.

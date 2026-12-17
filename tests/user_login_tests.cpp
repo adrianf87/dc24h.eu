@@ -48,6 +48,10 @@ void approve(adc::ClientSession& client, unsigned seed, std::string_view nicknam
     require(!client.observe(adc::Direction::from_client,identity(client.sid(),seed,nickname)), "Valid INF rejected");
     require(!client.approve_identity(adc::IdentityMode::guest), "Guest approval rejected");
 }
+void send_own_inf(adc::ClientSession& client) {
+    require(!client.observe(adc::Direction::to_client, client.info()->public_message(*adc::Sid::parse(client.sid()))),
+            "Own INF rejected");
+}
 void add(users::SessionManager& sessions, std::uint64_t value) {
     require(std::holds_alternative<const users::Session*>(sessions.add(id(value),users::Transport::adc,{})), "Session add failed");
     require(!sessions.start_negotiation(id(value),users::TimePoint{}+1ms), "Negotiation failed");
@@ -76,7 +80,11 @@ void gates_and_completion() {
         sessions.user_by_sid(client.sid()) == sessions.user_by_cid(cid) && !client.info()->field("PD"), "Admission exposed wrong readiness/public identity");
     require(error(login.register_guest(id(1),client,users::TimePoint{}+3ms),users::SessionError::invalid_state) &&
         sessions.snapshot(id(1)) == admitted, "Repeated registration changed the model");
+    require(error(login.complete_welcome(id(1),client,users::TimePoint{}+3ms),adc::UserLoginError::invalid_protocol_state),
+            "Application login completed before own INF");
+    send_own_inf(client);
     adc::ClientSession other(pool,"127.0.0.1"); approve(other,2,"Other");
+    send_own_inf(other);
     require(error(login.complete_welcome(id(1),other,users::TimePoint{}+3ms),adc::UserLoginError::identity_mismatch) &&
         sessions.snapshot(id(1)) == admitted, "Unrelated protocol session completed welcome");
     require(!client.observe(adc::Direction::from_client,parse("BINF " + std::string(client.sid()) + " NIChanged")), "Fixture update failed");
@@ -127,9 +135,10 @@ void allocation_failures() {
         } catch (const std::bad_alloc&) { allocation_budget = -1;
             require(sessions.snapshot(id(1)) == before && sessions.identified_users() == 0 && !sessions.by_sid(sid) &&
                 !sessions.by_cid(cid) && !sessions.by_nickname("AllocationGuest") && *client.info() == info &&
-                client.state() == adc::ConnectionState::normal, "Projection/registration allocation left partial login state");
+                client.state() == adc::ConnectionState::synchronizing, "Projection/registration allocation left partial login state");
             require(!login.register_guest(id(1),client,users::TimePoint{}+2ms), "Allocation failure blocked retry");
         }
+        send_own_inf(client);
         require(sessions.identified_users() == 1 && !sessions.find(id(1))->ready() &&
             !login.complete_welcome(id(1),client,users::TimePoint{}+3ms), "Recovered login did not complete");
     }

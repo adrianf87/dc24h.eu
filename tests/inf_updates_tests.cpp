@@ -48,7 +48,10 @@ struct Fixture {
             " ID"+adc::tiger_base32(*adc::tiger192(pid))+" PD"+adc::tiger_base32(pid)+
             " DEOriginal EMold@example.test SS1 SF2 SL3 SUTCP4 I40.0.0.0")) &&
             !client->approve_identity(adc::IdentityMode::guest) && !login.register_guest(id(number),*client,users::TimePoint{}+1ms),"Admission failed");
-        if (ready) { require(!login.complete_welcome(id(number),*client,users::TimePoint{}+2ms),"Ready failed"); }
+        if (ready) {
+            require(!client->observe(adc::Direction::to_client,client->info()->public_message(*adc::Sid::parse(client->sid()))) &&
+                    !login.complete_welcome(id(number),*client,users::TimePoint{}+2ms),"Ready failed");
+        }
         auto* result=client.get();clients.emplace(number,std::move(client));return *result;
     }
     adc::InfUpdateResult apply(std::string_view fields, users::TimePoint now = users::TimePoint{}+3ms) {

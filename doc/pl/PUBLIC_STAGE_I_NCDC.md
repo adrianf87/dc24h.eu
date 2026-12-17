@@ -18,7 +18,7 @@
 
 ## Materiał wejściowy
 
-[Oczyszczony raport Debian 13 + ncdc](../../logs/tests/2026-11-26-debian13-ncdc-1f2ce42.redacted.log) dotyczy wcześniejszego commita `1f2ce425e192a71c6ca2499e9c613e5d8d14ba78`.
+[Oczyszczony raport Debian 13 + ncdc](https://github.com/adrianf87/dc24h.eu/blob/cca619f3830e2ba723eb2ed37d7c5a3989b72fa0/logs/tests/2026-11-26-debian13-ncdc-1f2ce42.redacted.log) dotyczy wcześniejszego commita `1f2ce425e192a71c6ca2499e9c613e5d8d14ba78`.
 
 - Kompilacja Release, ADC, dwa profile ncdc i stabilność: **PASS** w raporcie, tylko lokalne IPv4.
 - CTest: **40 PASS, 2 FAIL**, a 218 testów nie włączono do wybranego podzbioru. `adc.ctm.process` i `adc.rcm.process` próbowały nasłuchu na IPv6 `::1` w izolowanym środowisku wyłącznie IPv4.
@@ -56,7 +56,7 @@ ctest --test-dir build --output-on-failure -R '^adcs\.process$'
 
 ## Powtórka Debian 13.8 — materiały Etapu I
 
-[Podsumowanie testów Debian 13.8 i ncdc 1.23.1](../../logs/tests/2026-11-26-debian13-ncdc-stage-i-1bbcd54.summary.md) oraz [zanonimizowany log](../../logs/tests/2026-11-26-debian13-ncdc-stage-i-1bbcd54.redacted.log) dokumentują PASS dla CA+SAN, KEYP poprawnego i błędnego, IPv6 strict oraz dwóch klientów ncdc. Szeroki CTest uzyskał **256 PASS / 4 FAIL** przy `umask 077`; cztery przypadki osobno przeszły przy `umask 022`, ale **nie zastępuje to pełnej powtórki** w jednakowych warunkach. `systemd.sandbox` jest nadal **BLOCKED/NOT RUN**. **ETAP I: BLOCKED; PUBLIC NO-GO**.
+[Podsumowanie testów Debian 13.8 i ncdc 1.23.1](https://github.com/adrianf87/dc24h.eu/blob/cca619f3830e2ba723eb2ed37d7c5a3989b72fa0/logs/tests/2026-11-26-debian13-ncdc-stage-i-1bbcd54.summary.md) oraz [zanonimizowany log](https://github.com/adrianf87/dc24h.eu/blob/cca619f3830e2ba723eb2ed37d7c5a3989b72fa0/logs/tests/2026-11-26-debian13-ncdc-stage-i-1bbcd54.redacted.log) dokumentują PASS dla CA+SAN, KEYP poprawnego i błędnego, IPv6 strict oraz dwóch klientów ncdc. Szeroki CTest uzyskał **256 PASS / 4 FAIL** przy `umask 077`; cztery przypadki osobno przeszły przy `umask 022`, ale **nie zastępuje to pełnej powtórki** w jednakowych warunkach. `systemd.sandbox` jest nadal **BLOCKED/NOT RUN**. **ETAP I: BLOCKED; PUBLIC NO-GO**.
 
 ## Kryteria odbioru Etapu I (otwarte)
 

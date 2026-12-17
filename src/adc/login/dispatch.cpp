@@ -78,14 +78,13 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
     const auto before = peer.session.state();
     const std::string fourcc(1, static_cast<char>(message.type));
     const std::string offending = fourcc + message.command;
-    if (before == ConnectionState::normal && !peer.lifecycle.ready()) { reject(peer, "244", offending); return; }
-    if (before != ConnectionState::identify && message.kind == Command::inf && message.type == MessageType::broadcast) {
+    if (before == ConnectionState::normal && message.kind == Command::inf && message.type == MessageType::broadcast) {
         // Check prospective nickname before the session commits a live update.
         // Initial BINF must pass CID/PID verification before any nickname lookup.
         for (const auto& token : message.parameters) {
             const auto field = parse_named_parameter(token);
             if (field && field->name == "NI") {
-                if (before == ConnectionState::normal && limits_.authentication &&
+                if (limits_.authentication &&
                     !limits_.authentication->allows_identity(field->value,*peer.session.info()->field("ID"),authenticated_account(id))) {
                     reject(peer,"223"); return;
                 }

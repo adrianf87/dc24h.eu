@@ -45,7 +45,9 @@ void rejections_and_foreign_quit(const std::string& binary, const std::string& o
         auto bad = hub.connect(encrypted);
         bad->handshake();
         bad->send("HSTA 999 UntrustedStatus PDPrivateStatus");
-        terminal(*bad, "240", true, "HSTA");
+        bad->send("HSTA 001 InvalidSuccess");
+        bad->send("BMSG " + bad->sid + " BeforeLogin");
+        terminal(*bad, "244", true, "BMSG");
     }
     owner->send("BINF " + owner->sid + " DEStillHere");
     require(owner->line().find("DEStillHere") != std::string::npos, "Owner session did not survive invalid reports");

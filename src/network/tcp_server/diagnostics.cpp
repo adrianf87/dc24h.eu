@@ -86,7 +86,9 @@ void TcpServer::Reactor::log_peer(std::string_view event, std::uint64_t id, cons
         case adc::ConnectionState::protocol: d.adc_state = "protocol"; break;
         case adc::ConnectionState::identify: d.adc_state = "identify"; break;
         case adc::ConnectionState::verify: d.adc_state = "verify"; break;
+        case adc::ConnectionState::synchronizing: d.adc_state = "synchronizing"; break;
         case adc::ConnectionState::normal: d.adc_state = "normal"; break;
+        case adc::ConnectionState::closing: d.adc_state = "closing"; break;
         case adc::ConnectionState::disconnected: d.adc_state = "disconnected"; break;
         }
         d.tls_ready = d.secure && connection.tls_ready;

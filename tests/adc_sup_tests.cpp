@@ -27,7 +27,9 @@ void support_error(ProtocolConnection& connection, Direction direction, std::str
     const auto features = connection.support().peer_features();
     const auto hash = connection.support().selected_hash();
     const std::string sid(connection.sid());
-    require(connection.observe(direction, parse(text)) == ProtocolError{expected}, "Wrong SUP error");
+    const auto message = parse(text);
+    if (direction == out) { require(connection.check_outbound(message) == ProtocolError{expected}, "Wrong SUP preflight error"); }
+    require(connection.observe(direction, message) == ProtocolError{expected}, "Wrong SUP error");
     require(connection.state() == phase && connection.sid() == sid &&
             connection.support().peer_features() == features && connection.support().selected_hash() == hash,
             "Rejected SUP mutated connection");
@@ -39,6 +41,7 @@ void normal(ProtocolConnection& connection) {
     accept(connection, out, "ISID ABCD");
     accept(connection, in, "BINF ABCD NIalice");
     require(!connection.approve_identity(IdentityMode::guest), "Fixture identity decision");
+    accept(connection, out, "BINF ABCD NIalice");
 }
 std::string feature(unsigned value) {
     std::string result = "Q000";
@@ -199,6 +202,7 @@ void state_composition() {
     accept(connection, out, "IGPA challenge");
     accept(connection, in, "HPAS response");
     require(!connection.approve_password(), "Password outcome");
+    accept(connection, out, "BINF ABCD NIregistered");
     accept(connection, in, "HSUP ADTCP6");
     require(connection.observe(in, parse("BMSG EFGH spoof")) == ProtocolError{StateError::wrong_source},
             "Composition must preserve source gate");

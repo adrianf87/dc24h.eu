@@ -18,8 +18,7 @@ Message parse(std::string_view body) {
 std::vector<std::string> drain(LoginHub& hub, LoginHub::Id id, bool bytewise=false) {
     std::vector<std::string> lines;
     std::string line;
-    while (!hub.output(id).empty() && !hub.must_close(id)) {
-        const auto bytes=hub.output(id);
+    for (auto bytes=hub.output_for_write(id); !bytes.empty(); bytes=hub.output_for_write(id)) {
         const auto size=bytewise ? 1U : bytes.size();
         line.append(bytes.substr(0,size)); hub.consume(id,size);
         if (line.back()=='\n') { lines.push_back(std::move(line)); line.clear(); }
@@ -44,6 +43,12 @@ void codes_and_fields() {
         const auto code=StatusCode::parse(text);
         const bool valid=i==0 || (i>=100 && i<300);
         require(code.has_value()==valid, "Status severity/success domain");
+        const auto parsed=parse_line("HSTA "+text+" Description");
+        auto owned=parse("ISTA 000 Description");
+        owned.parameters[0]=text;
+        require(std::holds_alternative<std::string>(serialize(owned))==valid, "STA serializer code domain");
+        require(valid ? std::get<StatusView>(validate_status(std::get<Message>(parsed))).description=="Description" :
+                        std::get<ParseError>(parsed)==ParseError::invalid_status_code, "STA parser code domain/description");
         if (code) { require(code->str()==text && code->error()==i%100, "Status round trip"); }
     }
     for (const auto* text : {"", "00", "0000", "2A0", "+20", "200\n"}) { require(!StatusCode::parse(text), "Invalid code accepted"); }
@@ -51,7 +56,7 @@ void codes_and_fields() {
                             "ISTA 243 Bad FMNI FBID", "ISTA 246 Bad I4127.0.0.1 I6::1", "ISTA 232 Wait TL9223372036854775807"}) {
         require(std::holds_alternative<StatusView>(validate_status(parse(text))), "Valid STA rejected");
     }
-    for (const auto* text : {"HSTA 001 Bad", "HSTA 999 Bad", "HSTA 200 Bad FChsup", "HSTA 200 Bad FC",
+    for (const auto* text : {"HSTA 200 Bad FChsup", "HSTA 200 Bad FC",
                             "HSTA 200 Bad FCHMSG FCHSUP", "HSTA 200 Bad TL-1", "HSTA 200 Bad TL9223372036854775808",
                             "HSTA 200 Bad FMNIXX", "HSTA 200 Bad I4127.0.0.1:80", "HSTA 200 Bad I6garbage",
                             "HSTA 200 Bad PRADC\\s1.0"}) {
@@ -83,7 +88,9 @@ void quit_fields() {
     require(!state.observe(Direction::from_client,parse("HSUP ADBASE")) && !state.approve_protocol(), "Protocol fixture");
     require(!state.observe(Direction::to_client,parse("ISUP ADBASE")) &&
             !state.observe(Direction::to_client,parse("ISID AAAB")), "Identify fixture");
-    require(state.observe(Direction::from_client,parse("HSTA 001 Bad"))==StateError::invalid_message &&
+    auto invalid=parse("HSTA 000 Bad");
+    invalid.parameters[0]="001";
+    require(state.observe(Direction::from_client,invalid)==StateError::invalid_message &&
             state.state()==ConnectionState::identify, "Malformed status changed state");
     require(!state.observe(Direction::from_client,parse("HSTA 000 OK")) && state.state()==ConnectionState::identify,
             "Success bypassed identity approval");
@@ -127,15 +134,22 @@ void terminal_ordering() {
 }
 void routing_and_peer_status() {
     LoginHub hub;
-    const auto one=login(hub,1,1,"BASE,TCP4"), two=login(hub,2,2), three=login(hub,3,3,"BASE,TCP4");
+    const auto one=login(hub,1,1,"BASE,TCP4"), two=login(hub,2,2), three=login(hub,3,3,"BASE,TCP4,UDP4");
     drain(hub,1); drain(hub,2);
     hub.receive(1,parse("DSTA "+one+" "+two+" 299 Future FCDMSG XXprivate"));
     require(drain(hub,2)==std::vector<std::string>{"DSTA "+one+" "+two+" 299 Future FCDMSG\n"} &&
             hub.ready(1) && hub.ready(2) && hub.output(1).empty() && hub.output(3).empty(), "Fatal direct status killed hub session/leaked fields");
     hub.receive(1,parse("ESTA "+one+" "+one+" 100 Self")); require(drain(hub,1).size()==1, "Echo self duplicated");
-    hub.receive(1,parse("ESTA "+one+" "+two+" 100 Echo")); require(drain(hub,1)==drain(hub,2), "Echo recipients");
+    const auto echo="ESTA "+one+" "+two+" 100 Echo";
+    hub.receive(1,parse(echo));
+    const std::vector<std::string> echo_wire{echo+'\n'};
+    require(drain(hub,1)==echo_wire && drain(hub,2)==echo_wire && hub.output(3).empty(), "Echo recipients");
     hub.receive(1,parse("FSTA "+one+" +TCP4 100 Feature"));
     require(drain(hub,1).size()==1 && drain(hub,3).size()==1 && hub.output(2).empty(), "Feature selection uses wrong capability set");
+    const auto filtered="FSTA "+one+" +TCP4-UDP4 199 Future";
+    hub.receive(1,parse(filtered));
+    require(drain(hub,1)==std::vector<std::string>{filtered+'\n'} && hub.output(2).empty() && hub.output(3).empty(),
+            "Combined selectors reached a nonmatching recipient");
     hub.receive(1,parse("BSTA "+one+" 100 Broadcast"));
     require(drain(hub,1).size()==1 && drain(hub,2).size()==1 && drain(hub,3).size()==1, "Broadcast recipients");
     hub.receive(1,parse("DSTA "+one+" AAAA 100 Missing"));
@@ -144,7 +158,15 @@ void routing_and_peer_status() {
     hub.receive(1,parse("HSTA 299 PrivatePeerReason")); require(hub.must_close(1) && hub.peer_fatal(1) && hub.output(1).empty(), "Peer fatal not terminal");
     hub.disconnect(1); require(drain(hub,2)==std::vector<std::string>{"IQUI "+one+'\n'} &&
                               drain(hub,3)==std::vector<std::string>{"IQUI "+one+'\n'}, "Peer description leaked into presence");
-    hub.receive(2,parse("HSTA 999 Invalid")); auto lines=drain(hub,2);
+    for (const auto* type : {"DSTA", "ESTA"}) {
+        hub.receive(2,parse(std::string(type)+" "+two+" "+one+" 199 Departed"));
+        const auto replies=drain(hub,2);
+        require(replies.size()==1 && replies.front().starts_with("ISTA 140 ") && hub.output(3).empty(),
+                "Status leaked or echoed after the target disconnected");
+    }
+    auto invalid=parse("HSTA 000 Invalid");
+    invalid.parameters[0]="999";
+    hub.receive(2,invalid); auto lines=drain(hub,2);
     require(lines.size()==2 && lines[0].starts_with("ISTA 240 ") && lines[1].starts_with("IQUI "+two), "Invalid severity ignored");
     hub.disconnect(2); hub.disconnect(3);
     require(hub.queued_bytes()==0 && hub.users()==0, "Status cleanup leak");

@@ -85,11 +85,18 @@ void lifetime_features_and_tokens() {
     add(sessions,3,3,{"TCP4"});
     require(std::get<search::DispatchReport>(router.dispatch(feature,[](auto,const auto&){return true;},{}))==search::DispatchReport{1,1,0,0},"Changed features or late join ignored snapshot lifetimes");
     auto directed=prepared(router,"DSCH AAAB AAAC ANx TOtarget");
+    auto echoed=prepared(router,"ESCH AAAB AAAC ANx TOecho");
+    auto tokenless=prepared(router,"ESCH AAAB AAAC ANx");
     require(!sessions.finish_close(id(2),users::CloseCause::peer_closed,{}) && !sessions.remove(id(2)),"Target cleanup failed");
     add(sessions,4,3,{},"AAAC"); std::size_t calls=0;
     require(std::get<search::DispatchReport>(router.dispatch(directed,[&](auto,const auto&){++calls;return true;},{}))==search::DispatchReport{0,1,0,0} && calls==0,
         "Reused SID replaced the selected lifetime");
     require(!core.find_search(id(1),"target",{}),"No-delivery search retained its token");
+    for (const auto* plan : {&echoed, &tokenless}) {
+        require(std::get<search::DispatchReport>(router.dispatch(*plan,[&](auto,const auto&){++calls;return true;},{}))==
+                search::DispatchReport{0,2,0,0} && calls==0, "SCH echoed after its target disconnected");
+    }
+    require(!core.find_search(id(1),"echo",{}),"Canceled echo retained its token");
     auto active=prepared(router,"BSCH AAAB ANx TOopaque");
     require(std::get<SearchRoutingError>(router.prepare(id(1),parse("BSCH AAAB ANx TOopaque"),{}))==SearchRoutingError::duplicate_token,"Duplicate active token forwarded");
     require(router.cancel(active),"Cancellation failed");

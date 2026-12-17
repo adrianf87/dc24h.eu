@@ -10,7 +10,7 @@ This increment adds typed status/quit validation, protocol diagnostics, status r
 
 ## Status values and validation
 
-`adc/status.hpp` defines StatusCode with independent severity and error number. Severity 0 is success and requires error 00 (`000`); severity 1 is recoverable; severity 2 is fatal. Unknown error numbers in the latter two classes are retained, including 199 and 299. Values such as 001, 300 and 999 are syntactically parseable three-digit tokens but fail semantic validation. The syntax parser remains a syntax boundary; the state machine applies these semantic checks before any change.
+`adc/status.hpp` defines StatusCode with independent severity and error number. Severity 0 confirms success and requires error 00 (`000`). Severity 1 is recoverable and severity 2 is fatal. The parser, serializer and state machine use this definition. Invalid codes such as 001, 300 and 999 count toward the invalid-frame quota. Unknown error numbers in the recoverable and fatal classes, including 199 and 299, retain their descriptions.
 
 `validate_status` and `validate_quit` return borrowed views or fixed StatusError categories. They validate the shared serializer/parser grammar, text/NFC and encoded frame limit, command/kind and parameter shape, duplicate field names and known flag domains. Status descriptions are limited to 2048 decoded UTF-8 bytes, individual STA flag values to 1024 and QUI flag values to 2048; the encoded body still cannot exceed 16384 bytes or 128 parameters. These are explicit local alpha limits, not wire specification limits.
 
@@ -39,7 +39,7 @@ For a local rejection or live login/idle/partial-frame/quota expiry:
 1. Admission closes once; subsequent commands cannot change state/metadata or restart closing.
 2. The output queue preserves its first frame, which may already be partially sent or pinned by an SSL WANT retry. Later ordinary frames are cancelled with exact byte accounting.
 3. The hub appends fatal ISTA and, when the recipient has an assigned SID, a final own IQUI with fixed MS description. If the preserved front is a pending ISID, that ISID completes before STA/QUI. A peer that has not received and will not receive a SID gets ISTA only.
-4. A fully sent own QUI is the final application frame. No welcome completion, extra response or relay can enqueue data behind it. The original session stays reserved while terminal bytes drain; closing frames intentionally do not run the ordinary fatal-STA observer, which would release SID too early.
+4. After the fatal ISTA completes, the state machine permits only that client's own IQUI. The final LF of IQUI ends application output. The connection keeps its SID reservation throughout the terminal drain.
 5. Actual transport cleanup announces one bare IQUI to other admitted peers, removes owned nickname/CID/SID indexes, cancels remaining output and releases the SID lease. Repeated cleanup is harmless; per-recipient FIFO orders old INF, removal and a later replacement.
 
 The existing 256 KiB/client and 16 MiB/hub wire-byte caps apply to terminal output too. If even the notification cannot fit, a pinned front is not rewritten and the affected connection closes immediately. EOF/reset, failed writes, stalled output, incomplete/failed TLS and process shutdown may also cancel notices; delivery cannot be promised on an unusable transport. Shutdown continues to skip presence fan-out and does not wait for peers. A drained ADCS session sends `close_notify` within the terminal deadline. [ADCS transport](ADCS_TLS.md)

@@ -21,7 +21,7 @@ UserListResult UserList::prepare(users::SessionId joining, const ClientSession& 
         const InfoLookup& lookup, std::size_t budget, const hub::Profile& profile, bool include_hub_info,
         std::optional<Message> bot) const {
     const auto* model = sessions_.find(joining);
-    if (!model || model->phase() != users::Phase::negotiating || client.state() != ConnectionState::normal) {
+    if (!model || model->phase() != users::Phase::negotiating || client.state() != ConnectionState::synchronizing) {
         return UserListError::invalid_state;
     }
     const auto own_sid = Sid::parse(client.sid());

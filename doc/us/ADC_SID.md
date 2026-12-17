@@ -43,11 +43,12 @@ SidSession requires a non-null shared_ptr<SidPool> and optional SupportPolicy. I
 | `sid_reply()` / `sid_reply_line()` | Return owning ISID Message / LF line for that reservation; no transition |
 | Observe completed matching ISID | Bind the reserved SID and enter IDENTIFY |
 | Identity/password application decisions | Preserve reservation through IDENTIFY/VERIFY/NORMAL |
-| Own-SID IQUI, peer/hub fatal STA, explicit disconnect or destruction | Release reservation exactly once |
+| Own-SID IQUI or fatal STA | Retain reservation through the terminal sequence |
+| Explicit disconnect or destruction | Release reservation exactly once |
 
 `prepare_sid() noexcept` returns optional SidError. Calling before the completed ISUP, or with an existing lease, is invalid_sequence; outside PROTOCOL it is invalid_state. Exhaustion returns exhausted with unchanged state/pool/session. The owner may close with a bounded hub-full response or retry only under its own bounded policy. Another session's release may make a slot available. No automatic wait queue or retry loop exists.
 
-`reserved_sid()` exposes the current optional value; `sid()` exposes the protocol's bound string, empty until the ISID send completes. The terminal lower-level state may retain its historical bound string after release, but every subsequent protocol event is rejected. A new connection requires a new session. SID replies are copies; allocating their strings/messages can throw without losing the owned reservation. The initial ISID profile is exactly I/SID, one reserved positional SID and no routing/features/extra parameters. Its wire encoding is exactly ten bytes including LF. Returned copies remain available while the lease exists, but a repeated send is rejected after binding.
+`reserved_sid()` exposes the current optional reservation. `sid()` exposes the protocol's bound string after the ISID send completes. A new connection requires a new session. SID replies are copies. The initial ISID contains one reserved positional SID and uses exactly ten wire bytes including LF. The state machine rejects repeated sends after binding.
 
 `observe` returns optional `variant<StateError, SupportError, SidError>`. Wrong/unreserved ISID cannot change state or consume another slot. Incoming spoofed B/D/E/F sources are still rejected by the state gate. Other-user IQUI and routed status do not release this session. `disconnect()` is terminal and idempotent. `sid_status_code()` suggests fatal 211 for exhausted and 240 for other SID errors; it sends no bytes and includes no peer input. Identity/password validation remains an explicit external service, not a side effect of owning a SID.
 

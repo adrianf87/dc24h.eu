@@ -132,7 +132,8 @@ void state_gates() {
     require(observe(Direction::from_client,"HMSG early")==StateError::invalid_state,"MSG before NORMAL accepted");
     require(!observe(Direction::from_client,"HSUP ADBASE ADTIGR") && !state.approve_protocol() &&
         !observe(Direction::to_client,"ISUP ADBASE ADTIGR") && !observe(Direction::to_client,"ISID BBBB") &&
-        !observe(Direction::from_client,"BINF BBBB NIuser") && !state.approve_identity(IdentityMode::guest),"State fixture failed");
+        !observe(Direction::from_client,"BINF BBBB NIuser") && !state.approve_identity(IdentityMode::guest) &&
+        !observe(Direction::to_client,"BINF BBBB NIuser"),"State fixture failed");
     require(observe(Direction::from_client,"BMSG CCCC text ME2")==StateError::wrong_source,"Source gate precedence changed");
     require(observe(Direction::from_client,"BMSG BBBB text ME2")==StateError::invalid_message && state.state()==ConnectionState::normal,"Invalid MSG changed state");
     require(!observe(Direction::from_client,"EMSG BBBB CCCC hi PMBBBB ME1") &&

@@ -10,7 +10,7 @@ Etap dodaje typowaną walidację statusów/rozłączeń, diagnostykę protokołu
 
 ## Statusy i walidacja
 
-`adc/status.hpp` definiuje StatusCode z niezależnym poziomem i numerem błędu. Poziom 0 oznacza sukces i wymaga numeru 00 (`000`); 1 oznacza błąd odwracalny, 2 fatalny. Nieznane numery w dwóch ostatnich grupach są zachowywane, np. 199 i 299. Wartości 001, 300 czy 999 są składniowo trzema cyframi, ale nie przechodzą walidacji semantycznej. Parser nadal sprawdza składnię; automat stosuje semantykę przed zmianą stanu.
+`adc/status.hpp` definiuje StatusCode z niezależnym poziomem i numerem błędu. Poziom 0 potwierdza sukces i wymaga numeru 00 (`000`). Poziom 1 oznacza błąd odwracalny, a 2 fatalny. Z tej definicji korzystają parser, serializator i automat. Nieprawidłowe kody, takie jak 001, 300 i 999, wliczają się do limitu błędnych ramek. Nieznane numery błędów odwracalnych i fatalnych, w tym 199 i 299, zachowują opis.
 
 `validate_status` i `validate_quit` zwracają pożyczone widoki lub stałe StatusError. Sprawdzają wspólną składnię parsera/serializera, tekst/NFC i zakodowaną długość, command/kind, parametry, powtarzające się nazwy oraz dziedziny znanych flag. Opis STA ma limit 2048 zdekodowanych bajtów UTF-8, wartość flagi STA 1024, QUI 2048; nadal maksymalnie 16384 bajty zakodowanej treści i 128 parametrów. To lokalne limity alpha, nie limity specyfikacji sieciowej.
 
@@ -39,7 +39,7 @@ Przy lokalnym odrzuceniu lub upływie terminu logowania/bezczynności/ramki/limi
 1. Dopuszczanie zamyka się raz; dalsze komendy nie zmieniają stanu/metadanych ani nie odnawiają kończenia.
 2. Kolejka zachowuje pierwszą ramkę, która może być częściowo wysłana lub przypięta przez SSL WANT. Późniejsze zwykłe ramki są anulowane z dokładnym odjęciem bajtów.
 3. Hub dopisuje fatalne ISTA, a przy przypisanym SID końcowe własne IQUI ze stałym MS. Jeżeli zachowany początek to oczekujące ISID, zostaje wysłane przed STA/QUI. Klient bez otrzymanego i oczekującego SID dostaje tylko ISTA.
-4. Pełne własne QUI jest ostatnią ramką aplikacyjną. Żadne dokończenie powitania, odpowiedź ani relay nie dopisze za nim danych. Rezerwacja sesji trwa podczas opróżniania; ramki końcowe celowo nie uruchamiają zwykłego obserwatora fatalnego STA, który zbyt wcześnie zwolniłby SID.
+4. Po ukończeniu fatalnego ISTA automat dopuszcza wyłącznie własne IQUI klienta. Końcowy LF IQUI zamyka możliwość wysyłania ramek aplikacyjnych. Rezerwacja SID trwa do sprzątania połączenia.
 5. Faktyczne sprzątanie transportu ogłasza jedno samo IQUI pozostałym przyjętym osobom, usuwa należące do sesji indeksy nick/CID/SID, anuluje resztę wyjścia i zwalnia dzierżawę SID. Powtórne sprzątanie jest bezpieczne; FIFO zachowuje stare INF, usunięcie i późniejszą nową obecność.
 
 Limity 256 KiB/klient i 16 MiB/hub obejmują także powiadomienia końcowe. Jeżeli nawet one się nie mieszczą, przypięty początek nie jest przepisywany, a połączenie zamyka się natychmiast. EOF/reset, błędy zapisu, zatrzymane wyjście, nieukończony/błędny TLS i zatrzymanie procesu także mogą anulować powiadomienia: dostarczenie na niesprawnym transporcie nie jest gwarantowane. Shutdown nadal pomija rozsyłanie obecności i nie czeka na klientów. Hub wysyła alert `close_notify` na sprawnym gnieździe ADCS po opróżnieniu kolejki w terminie zamknięcia. [Transport ADCS](ADCS_TLS.md)
