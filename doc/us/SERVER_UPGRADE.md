@@ -5,6 +5,7 @@
 ## Build 75 upgrade metadata and path
 
 - The browser and offline installers use the Build 75 upgrade manifest for the hub and WebAdmin. It accepts RC.1 Builds 20–41 and RC.2 Builds 42–75 with compatible installation inventory and migration history. Build 74 can upgrade directly with native migration 13 and WebAdmin migration 11. [Build 75 manifest](../../config/upgrades/0.9.20-rc.2+build.75.json)
+- The ADC state fixes ship in the rebuilt `dc24h` executable at `/opt/dc24h/bin/dc24h` through the Stage IV file inventory. The Build 75 upgrade path uses hub migration 13 and WebAdmin migration 11 for this revision. [ADC State](ADC_STATE.md)
 - Build 75 source revisions are identified by their exact Git SHA in upgrade records. The C++20 Stage III driver, Beta evidence commands and recovery preflight are CMake test targets. Offline upgrades build the hub and WebAdmin with `BUILD_TESTING=OFF`.
 - The native CTest suites and CI evidence tools build as test targets. The upgrade installer still builds and publishes the hub and WebAdmin from the same Build 75 checkout using the Stage IV installation inventory.
 - Build 75 provides the optional `dc24h-public-stage2-preflight` and `dc24h-remote-pilot-check` targets with `BUILD_TESTING=OFF`. CMake installs them for standalone use. The Stage IV upgrade continues to use its managed service inventory.

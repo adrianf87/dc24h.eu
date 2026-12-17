@@ -38,13 +38,13 @@ Since alpha-0.2.5, [ADC SID](ADC_SID.md) supplies a shared hub pool and SidSessi
 
 Since alpha-0.2.4, [ADC SUP](ADC_SUP.md) supplies `ProtocolConnection`, composing this low-level machine with feature/hash negotiation and automatic protocol approval only after valid SUP. Identity/password decisions remain external. This document describes the original standalone state API; Network attachment still requires ordered output.
 
-## Scope and ownership
+## Scope and ownership in RC.2 Build 75
 
-`dc24h/adc/state.hpp` adds an independent hub-side `ConnectionStateMachine` to `dc24h_adc`. It consumes parsed messages and explicit application decisions. It does not send bytes, allocate global SIDs, negotiate hashes, validate identities or authenticate passwords. Network still invokes only the parser: no live login or new wire behavior is delivered by this stage. Existing real ncdc ADC/ADCS tests remain initial-HSUP transport checks.
+`dc24h/adc/state.hpp` defines the hub-side `ConnectionStateMachine`. It consumes parsed messages and explicit application decisions. The TCP/TLS reactor uses it through `LoginHub` and `ClientSession`. The latter composes the state machine with SID reservation, feature negotiation and client identity validation.
 
-The model follows the hub login ordering in [ADC 1.0.4, sections 5.1 and 6.1](https://adc.sourceforge.io/ADC.html). BASE hub connections have no DATA state; client-to-client binary transfers and hub-transfer extensions are outside this profile. `disconnected` is an additional local terminal state for transport/application failures.
+The model follows hub login ordering in ADC 1.0.4. The local `synchronizing` phase represents the initial roster delivery described at the start of NORMAL. The local `closing` phase permits one final own IQUI after a hub fatal status on a connection with an assigned SID. [ADC 1.0.4 §5.1](https://adc.sourceforge.io/ADC.html#_state_management)
 
-Use one noncopyable, nonmovable instance per future connection, on its owning reactor thread. There are no sockets, locks, callbacks, loggers, clocks or database dependencies. Storage is one initially empty/finally four-character SID and six fixed flags. No command payload, PID, password response, nickname or feature set is retained. `sid()` returns a borrowed view; do not retain it beyond the instance lifetime or SID assignment. It is a local binding, not proof of global SID uniqueness.
+Each connection owns a noncopyable, nonmovable instance on the reactor thread. It stores a phase, a SID and negotiation flags. `sid()` returns a borrowed view tied to the instance and SID assignment.
 
 ## Ordered transitions
 
@@ -55,13 +55,16 @@ Use one noncopyable, nonmovable instance per future connection, on its owning re
 | PROTOCOL | Completed hub ISUP, then completed ISID | Bind SID and enter IDENTIFY |
 | IDENTIFY | Optional hub IINF | Remain IDENTIFY |
 | IDENTIFY | Client BINF with this SID | Mark identity pending; remain IDENTIFY |
-| IDENTIFY | `approve_identity(guest)` | Enter NORMAL |
+| IDENTIFY | `approve_identity(guest)` | Enter SYNCHRONIZING |
 | IDENTIFY | `approve_identity(password_required)` | Enter VERIFY |
 | VERIFY | Completed hub IGPA, then client HPAS | Mark password pending; remain VERIFY |
-| VERIFY | `approve_password()` after successful external verification | Enter NORMAL |
+| VERIFY | `approve_password()` after successful external verification | Enter SYNCHRONIZING |
+| SYNCHRONIZING | Hub IINF and roster BINF describing other users | Remain SYNCHRONIZING |
+| SYNCHRONIZING | Completed BINF with this connection's SID | Enter NORMAL and publish application readiness |
 | Live state | Keepalive or nonfatal peer/hub STA | Remain in current state |
-| IDENTIFY / VERIFY / NORMAL | Completed IQUI naming this connection's SID | Enter DISCONNECTED |
-| Live state | Peer/hub fatal HSTA/ISTA, or `disconnect()` | Enter DISCONNECTED |
+| Live state with SID | Completed fatal ISTA | Enter CLOSING |
+| IDENTIFY / VERIFY / SYNCHRONIZING / NORMAL / CLOSING | Completed IQUI naming this connection's SID | Enter DISCONNECTED |
+| Live state | Fatal HSTA, fatal ISTA before SID assignment, or `disconnect()` | Enter DISCONNECTED |
 
 Approvals are trusted application decisions, not validators. The caller must check feature/hash compatibility before protocol approval, PID/CID and required fields/IP/nickname/CID uniqueness before identity approval, and the challenge response against the selected account before password approval. No test approval is an implemented authentication service. Reject failed checks with a sanitized response when output is available, then disconnect. There is no reject-to-NORMAL path, timeout renewal, automatic retry or reset. A new connection needs a new instance.
 
@@ -69,14 +72,16 @@ SUP, approval, reply, initial INF, challenge and password replays are rejected w
 
 ## Supported command profile
 
-`observe(Direction, const Message&)` returns `StateResult` (`optional<StateError>`). Empty means accepted; errors are fixed categories: disconnected, invalid_message, invalid_type, invalid_state, invalid_sequence, wrong_source and unsupported_command. Errors leave all stored state unchanged, allowing the owner to choose error reporting/closure. This is not a recommendation to continue indefinitely after malicious input. In allocation failure, ISID storage is assigned before changing the state; allocation exceptions propagate.
+`check_outbound(const Message&)` and `observe(Direction, const Message&)` return `StateResult` (`optional<StateError>`). An empty result means accepted. Error values include `invalid_type`, `invalid_state`, `invalid_sequence`, `wrong_source` and `wrong_target`. Rejections leave state and SID intact.
 
 | State | Commands |
 | --- | --- |
 | PROTOCOL | STA, SUP, outbound SID |
 | IDENTIFY | STA, INF, outbound QUI |
 | VERIFY | STA, outbound GPA, inbound PAS, outbound QUI |
+| SYNCHRONIZING | HSTA, ISTA, outbound INF and QUI |
 | NORMAL | STA, SUP, INF, MSG, SCH, RES, CTM, RCM, outbound QUI |
+| CLOSING | Own outbound IQUI |
 | DISCONNECTED | None, including keepalives and approvals |
 
 Direction/type policy is an explicit BASE hub subset, not complete extension authorization:
@@ -84,18 +89,16 @@ Direction/type policy is an explicit BASE hub subset, not complete extension aut
 - Inbound SUP/PAS use H; outbound SUP uses I. SID/GPA/QUI are outbound I only; PAS is inbound only.
 - Inbound INF uses B; outbound INF uses I or B. Before identity approval only outbound IINF is permitted.
 - STA/MSG accept B/D/E/F and H inbound or I outbound. Before NORMAL status uses HSTA/ISTA only.
-- SCH/RES/CTM/RCM accept B/D/E/F; permission to route, target existence, active/passive policy and per-field semantics remain the future dispatcher's responsibility. Passing the gate does not execute a command.
-- Every inbound B/D/E/F source must equal this connection's assigned SID. Outbound relays may name other users. Client-to-client C, UDP U and inbound hub I types are rejected.
+- SCH/RES/CTM/RCM admit B/D/E/F at the command-profile layer. Dispatchers enforce supported routing forms, permissions, availability and command semantics.
+- The state machine binds every inbound B/D/E/F source to the connection's assigned SID. An outbound D frame requires the receiving SID to match the target. An outbound E frame requires it to match the target or source. Dispatchers select ready session lifetimes and apply F selectors to each recipient's INF SU features.
 - Unknown commands and GET/GFI/SND return unsupported_command without side effects. The parser still preserves their syntax; negotiated extension dispatch and binary framing require separate design.
 
-Only parser-produced messages are valid inputs. The module additionally guards command/kind mismatch and SID/STA/QUI positional accesses, but does not revalidate all text or arguments of hand-built `Message` objects. Pass `KeepAlive` to `keepalive()`; handle `ParseError` through the existing invalid-frame policy without calling `observe`. A keepalive never authorizes or advances login.
+The receive path supplies parser-produced messages. The send path supplies serialized messages. The module additionally guards command/kind mismatch and SID/STA/QUI positional accesses. Pass `KeepAlive` to `keepalive()` and handle `ParseError` through the invalid-frame policy.
 
-## Future transport integration
+## Ordered TCP and TLS output
 
-`to_client` represents a completed ordered send, not queue insertion. Before sending, the future dispatcher must validate outbound messages against the state and enforce bounded output. Commit state events in send order; disconnect after partial-send failure. Never observe ISID/GPA/QUI when merely enqueued. Process inbound results and send completions serially to avoid moving past an incomplete reply; early pipelined commands must not skip gates. This release provides no output preflight API or transport adapter.
-
-Integration also requires a unique SID allocator, feature/hash and identity services, password design, PD removal before forwarding, bounded client lists, handshake deadlines, dispatch and output queues. The existing receive-only transport cannot correctly complete these transitions, so attaching an enforcing state object to it is deferred. API counters continue to mean accepted syntax, not authorized commands or logged-in users.
+`LoginHub::output_for_write` checks the next serialized frame at the head of the queue before exposing bytes to TCP or TLS. It uses the same state and sequence rules as `observe(Direction::to_client, ...)`. The reactor keeps the frame and byte range stable for a TLS retry and commits the transition after sending the terminating LF. A rejected preflight or failed transport write closes the connection. The SID stays reserved through terminal output and is released during connection cleanup.
 
 ## Verification
 
-`adc.state` uses release-active checks for both login paths, a command/state/direction matrix for all 15 BASE commands plus an unknown extension, premature/repeated approvals and replies, wrong sources across B/D/E/F, per-instance isolation, status/QUI effects, terminal rejection and parser-to-state stream order. It covers early pipelining, malformed syntax recovery and bytewise UTF-8 INF. Existing ncdc tests exercise the actual receive-only server separately; they do not demonstrate the state machine attached to Network or full ncdc login. See [TESTING.md](TESTING.md).
+`adc.state` checks every parser header type for all 15 BASE commands and an unknown command in both directions. It asserts the specific error for rejected frames and checks both outbound preflight and send completion. Login tests cover guest and password approvals, partial own BINF, and readiness after its LF. The process tests exercise partial-write failure, TCP/TLS ordering and ncdc login. [Test guide](TESTING.md)

@@ -84,6 +84,23 @@ std::string_view LoginHub::output(Id id) const {
     const auto& peer = *peers_.at(id);
     return peer.output.empty() ? std::string_view{} : peer.output.front().wire().substr(peer.offset);
 }
+std::string_view LoginHub::output_for_write(Id id) {
+    auto& peer = *peers_.at(id);
+    if (peer.lifecycle.immediate() || peer.output.empty()) { return {}; }
+    auto& frame = peer.output.front();
+    if (!frame.checked) {
+        try {
+            frame.checked = !peer.session.check_outbound(frame.message());
+        } catch (const std::bad_alloc&) {
+            // Preserve a peer-local failure if message validation runs out of memory.
+        }
+        if (!frame.checked) {
+            check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));
+            return {};
+        }
+    }
+    return frame.wire().substr(peer.offset);
+}
 bool LoginHub::consume(Id id, std::size_t bytes) {
     auto& peer = *peers_.at(id);
     if (peer.output.empty() || bytes == 0 || bytes > peer.output.front().wire().size() - peer.offset) {
@@ -99,15 +116,19 @@ bool LoginHub::consume(Id id, std::size_t bytes) {
     if (logger_ && logger_->connection_json_enabled()) {
         log_frame(*logger_, "adc_sent", id, peer.lifecycle.transport(), frame.message(), frame.wire().size());
     }
-    if (peer.lifecycle.closing()) { return false; }
+    const auto before = peer.session.state();
     ClientSessionResult observed;
     try { observed = peer.session.observe(Direction::to_client, frame.message()); }
     catch (const std::bad_alloc&) {
-        if (frame.message().kind != Command::sta) { throw; }
         check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now())); return false;
     }
     if (observed) {
         check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now())); return false;
+    }
+    if (peer.lifecycle.closing()) { return false; }
+    if (peer.session.state() == ConnectionState::disconnected || peer.session.state() == ConnectionState::closing) {
+        check_model(sessions_.begin_close(peer.lifecycle.id(),users::CloseCause::protocol_rejected,users::Clock::now()));
+        return false;
     }
     if (frame.completion == Completion::support) {
         if (const auto error = peer.session.prepare_sid()) { reject(peer, sid_status_code(*error)); return false; }
@@ -122,7 +143,7 @@ bool LoginHub::consume(Id id, std::size_t bytes) {
         if (!peer.authentication.sent()) {
             check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
         }
-    } else if (frame.completion == Completion::welcome) {
+    } else if (before == ConnectionState::synchronizing && peer.session.state() == ConnectionState::normal) {
         if (user_login_.complete_welcome(peer.lifecycle.id(), peer.session, users::Clock::now(), peer.verified_account, peer.authentication_role)) {
             check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
             return false;

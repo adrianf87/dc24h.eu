@@ -82,7 +82,7 @@ void base_layouts() {
     // Syntax does not validate identities, state, hash lengths, field values or routing policy.
     require(valid("HINF IDopaque PDopaque SSnot-a-number").parameters.size() == 3, "Field semantics leaked into syntax");
     require(valid("HSID AAAA").positional_count == 1, "Parser enforced a command/type policy");
-    require(valid("CSTA 999 Future\\scode").positional_count == 2, "Unknown status semantics rejected");
+    require(valid("CSTA 199 Future\\scode").positional_count == 2, "Unknown error code rejected");
 }
 
 void nfc_reference() {
@@ -158,7 +158,7 @@ void scalar_syntax() {
         invalid(line, ParseError::invalid_transfer_type);
     }
     for (const auto* line : {"ISID BAD", "IQUI ABC0 MSbye"}) { invalid(line, ParseError::invalid_sid); }
-    for (const auto* line : {"ISTA 24 no", "CSTA ABC no", "ISTA 2450 no"}) {
+    for (const auto* line : {"ISTA 24 no", "CSTA ABC no", "ISTA 2450 no", "HSTA 001 no", "ISTA 300 no", "DSTA ABCD EFGH 999 no"}) {
         invalid(line, ParseError::invalid_status_code);
     }
     // Numeric ranges/meanings belong to the consumer, including port and transfer policy.

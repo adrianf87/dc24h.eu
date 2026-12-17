@@ -56,12 +56,19 @@ std::variant<StatusDispatchReport, StatusRoutingError> StatusRouter::dispatch(co
     const auto data = delivery.data_;
     const auto attempt = delivery.attempt_;
     attempt->started = true;
-    if (const auto error = sender_error(data->sender, data->frame->message())) { return *error; }
+    const auto& message = data->frame->message();
+    if (const auto error = sender_error(data->sender, message)) { return *error; }
     StatusDispatchReport report;
+    if (message.target) {
+        const auto* target = sessions_.find(data->recipients.front());
+        if (!target || !matches(*target, message) || target->identity()->sid() != *message.target) {
+            report.canceled = data->recipients.size();
+            return report;
+        }
+    }
     for (const auto id : data->recipients) {
         const auto* target = sessions_.find(id);
-        if (sender_error(data->sender, data->frame->message()) || !target || !matches(*target, data->frame->message()) ||
-            (data->frame->message().target && id != data->sender && target->identity()->sid() != *data->frame->message().target)) {
+        if (sender_error(data->sender, message) || !target || !matches(*target, message)) {
             ++report.canceled; continue;
         }
         if (sink(id, data->frame)) { ++report.queued; } else { ++report.refused; }

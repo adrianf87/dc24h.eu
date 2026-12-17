@@ -38,13 +38,13 @@ Od alpha-0.2.5 [ADC SID](ADC_SID.md) udostępnia wspólną pulę huba i SidSessi
 
 Od alpha-0.2.4 [ADC SUP](ADC_SUP.md) udostępnia `ProtocolConnection`, łączący ten automat z negocjacją funkcji/hash i automatycznym zatwierdzeniem protokołu wyłącznie po poprawnym SUP. Tożsamość/hasło nadal wymagają zewnętrznych decyzji. Ten dokument opisuje pierwotne API automatu; podłączenie Network nadal wymaga uporządkowanego wyjścia.
 
-## Zakres i własność
+## Zakres i własność w RC.2 Build 75
 
-`dc24h/adc/state.hpp` dodaje niezależny `ConnectionStateMachine` po stronie huba do `dc24h_adc`. Odbiera sparsowane wiadomości i jawne decyzje aplikacji. Nie wysyła bajtów, nie przydziela globalnych SID, nie negocjuje hash, nie sprawdza tożsamości ani haseł. Network nadal wywołuje wyłącznie parser: ten etap nie dodaje działającego logowania ani nowego zachowania sieciowego. Dotychczasowe testy prawdziwego ncdc ADC/ADCS nadal sprawdzają początkowy HSUP i transport.
+`dc24h/adc/state.hpp` definiuje automat `ConnectionStateMachine` po stronie huba. Przyjmuje sparsowane wiadomości i jawne decyzje aplikacji. Reaktor TCP/TLS korzysta z niego przez `LoginHub` i `ClientSession`. Ten ostatni łączy automat z rezerwacją SID, negocjacją funkcji i walidacją tożsamości klienta.
 
-Model bazuje na kolejności logowania huba w [ADC 1.0.4, rozdziały 5.1 i 6.1](https://adc.sourceforge.io/ADC.html). Połączenie z hubem w BASE nie ma stanu DATA; binarne transfery klient–klient i rozszerzenia transferów z hubem są poza profilem. `disconnected` to dodatkowy lokalny stan terminalny dla błędów transportu/aplikacji.
+Model zachowuje kolejność logowania huba z ADC 1.0.4. Lokalna faza `synchronizing` obejmuje wysłanie pierwszej listy klientów opisanej na początku NORMAL. Lokalna faza `closing` pozwala wysłać jedno końcowe własne IQUI po fatalnym statusie huba dla połączenia z przydzielonym SID. [ADC 1.0.4 §5.1](https://adc.sourceforge.io/ADC.html#_state_management)
 
-Przyszłe połączenie powinno posiadać jedną niekopiowalną i nieprzenoszalną instancję na swoim wątku reaktora. Brak gniazd, blokad, callbacków, loggerów, zegarów i zależności od bazy. Pamięć zawiera początkowo pusty/docelowo czteroznakowy SID i sześć stałych flag. Nie zachowuje parametrów, PID, odpowiedzi hasłowej, nicku ani zestawu funkcji. `sid()` zwraca pożyczony widok; nie zachowywać go po końcu życia instancji ani przypisaniu SID. To lokalne powiązanie, nie gwarancja globalnej unikalności SID.
+Każde połączenie ma jedną niekopiowalną i nieprzenoszalną instancję na wątku reaktora. Przechowuje fazę, SID i flagi negocjacji. `sid()` zwraca widok powiązany z czasem życia instancji i przypisaniem SID.
 
 ## Uporządkowane przejścia
 
@@ -55,13 +55,16 @@ Przyszłe połączenie powinno posiadać jedną niekopiowalną i nieprzenoszaln�
 | PROTOCOL | Ukończone wysłanie ISUP, następnie ISID | Powiązanie SID i przejście do IDENTIFY |
 | IDENTIFY | Opcjonalny IINF huba | Nadal IDENTIFY |
 | IDENTIFY | BINF klienta z przypisanym SID | Oczekiwanie na zatwierdzenie tożsamości; nadal IDENTIFY |
-| IDENTIFY | `approve_identity(guest)` | Przejście do NORMAL |
+| IDENTIFY | `approve_identity(guest)` | Przejście do SYNCHRONIZING |
 | IDENTIFY | `approve_identity(password_required)` | Przejście do VERIFY |
 | VERIFY | Ukończone wysłanie IGPA, następnie HPAS klienta | Oczekiwanie na wynik sprawdzenia hasła; nadal VERIFY |
-| VERIFY | `approve_password()` po poprawnej zewnętrznej weryfikacji | Przejście do NORMAL |
+| VERIFY | `approve_password()` po poprawnej zewnętrznej weryfikacji | Przejście do SYNCHRONIZING |
+| SYNCHRONIZING | IINF huba i BINF pozostałych klientów | Nadal SYNCHRONIZING |
+| SYNCHRONIZING | Ukończone BINF z własnym SID | Przejście do NORMAL i udostępnienie sesji do routingu |
 | Stan aktywny | Keepalive albo niefatalny STA huba/klienta | Bez zmiany stanu |
-| IDENTIFY / VERIFY / NORMAL | Ukończony IQUI wskazujący SID tego połączenia | Przejście do DISCONNECTED |
-| Stan aktywny | Fatalny HSTA/ISTA albo `disconnect()` | Przejście do DISCONNECTED |
+| Stan aktywny z SID | Ukończone fatalne ISTA | Przejście do CLOSING |
+| IDENTIFY / VERIFY / SYNCHRONIZING / NORMAL / CLOSING | Ukończony IQUI wskazujący SID tego połączenia | Przejście do DISCONNECTED |
+| Stan aktywny | Fatalny HSTA, fatalne ISTA przed przypisaniem SID albo `disconnect()` | Przejście do DISCONNECTED |
 
 Zatwierdzenia to zaufane decyzje aplikacji, nie walidatory. Wywołujący musi sprawdzić zgodność funkcji/hash przed zatwierdzeniem protokołu, PID/CID, wymagane pola/IP i unikalność nicku/CID przed tożsamością oraz odpowiedź na wyzwanie względem wybranego konta przed zatwierdzeniem hasła. Zatwierdzenie w teście nie jest usługą uwierzytelniania. Błędne sprawdzenie wymaga oczyszczonej odpowiedzi, gdy wyjście będzie dostępne, i rozłączenia. Brak ścieżki od odrzucenia do NORMAL, odnawiania terminów, automatycznego ponawiania i resetu. Nowe połączenie wymaga nowej instancji.
 
@@ -69,14 +72,16 @@ Powtórzenia SUP, zatwierdzenia, odpowiedzi, pierwszego INF, wyzwania i hasła s
 
 ## Obsługiwany profil komend
 
-`observe(Direction, const Message&)` zwraca `StateResult` (`optional<StateError>`). Pusty wynik oznacza przyjęcie; stałe błędy to disconnected, invalid_message, invalid_type, invalid_state, invalid_sequence, wrong_source i unsupported_command. Błąd nie zmienia zapisanych danych; właściciel wybiera odpowiedź/zamknięcie. Nie oznacza to zalecenia bezterminowego kontynuowania po złośliwym wejściu. ISID przypisuje pamięć SID przed zmianą stanu; wyjątki alokacji propagują się.
+`check_outbound(const Message&)` i `observe(Direction, const Message&)` zwracają `StateResult` (`optional<StateError>`). Pusty wynik oznacza przyjęcie. Kody błędów obejmują m.in. `invalid_type`, `invalid_state`, `invalid_sequence`, `wrong_source` i `wrong_target`. Po odrzuceniu ramki automat zachowuje dotychczasowy stan i SID.
 
 | Stan | Komendy |
 | --- | --- |
 | PROTOCOL | STA, SUP, wychodzący SID |
 | IDENTIFY | STA, INF, wychodzący QUI |
 | VERIFY | STA, wychodzący GPA, przychodzący PAS, wychodzący QUI |
+| SYNCHRONIZING | HSTA, ISTA, wychodzące INF i QUI |
 | NORMAL | STA, SUP, INF, MSG, SCH, RES, CTM, RCM, wychodzący QUI |
+| CLOSING | Tylko własne wychodzące IQUI |
 | DISCONNECTED | Żadne, także keepalive i zatwierdzenia |
 
 Polityka kierunków/typów jest jawnym podzbiorem huba BASE, nie pełną autoryzacją rozszerzeń:
@@ -84,18 +89,16 @@ Polityka kierunków/typów jest jawnym podzbiorem huba BASE, nie pełną autoryz
 - Przychodzące SUP/PAS używają H; wychodzący SUP używa I. SID/GPA/QUI są wyłącznie wychodzące I; PAS wyłącznie przychodzący.
 - Przychodzący INF używa B; wychodzący I lub B. Przed zatwierdzeniem tożsamości dozwolony jest jedynie wychodzący IINF.
 - STA/MSG dopuszczają B/D/E/F oraz H przychodzący lub I wychodzący. Przed NORMAL status używa jedynie HSTA/ISTA.
-- SCH/RES/CTM/RCM dopuszczają B/D/E/F; uprawnienia routingu, istnienie celu, aktywność/pasywność i semantyka pól należą do przyszłego dispatchera. Przyjęcie nie wykonuje komendy.
-- Każdy przychodzący B/D/E/F musi mieć źródło równe przypisanemu SID. Wychodzący relay może wskazywać inne osoby. Typy C klient–klient, UDP U i przychodzący hubowy I są odrzucane.
+- Profil komend SCH/RES/CTM/RCM dopuszcza B/D/E/F. Dispatcher egzekwuje obsługiwane formy routingu, uprawnienia, dostępność odbiorców i reguły danej komendy.
+- Automat wiąże źródło przychodzącego B/D/E/F z SID połączenia. D wysyła tylko do wskazanego SID, a E do wskazanego SID i do źródła. Dispatcher wybiera gotowe sesje i dopasowuje selektory F do pola SU z INF każdego odbiorcy.
 - Nieznane komendy i GET/GFI/SND zwracają unsupported_command bez skutków ubocznych. Parser nadal zachowuje ich składnię; obsługa negocjowanych rozszerzeń i ramek binarnych wymaga osobnego projektu.
 
-Poprawnym wejściem jest wyłącznie wiadomość z parsera. Moduł dodatkowo sprawdza zgodność nazwy/kind i dostęp do pozycyjnych SID/STA/QUI, ale nie waliduje ponownie całej składni ręcznie tworzonych obiektów `Message`. `KeepAlive` kierować do `keepalive()`; `ParseError` obsługiwać przez dotychczasową politykę błędnych ramek bez `observe`. Keepalive nigdy nie zatwierdza ani nie awansuje logowania.
+Ścieżka odbioru przekazuje do automatu wiadomości z parsera. Ścieżka wysyłki przekazuje zakodowane wiadomości. Automat dodatkowo sprawdza zgodność nazwy z typem komendy i parametry pozycyjne SID, STA oraz QUI. `KeepAlive` trafia do `keepalive()`, a `ParseError` do obsługi błędnych ramek.
 
-## Przyszła integracja transportu
+## Kolejność zapisu TCP i TLS
 
-`to_client` oznacza ukończone uporządkowane wysłanie, nie dodanie do kolejki. Przed wysłaniem przyszły dispatcher musi sprawdzić wiadomość względem stanu i ograniczyć wyjście. Zdarzenia zatwierdzać w kolejności ukończenia wysyłki; po błędzie częściowego wysłania rozłączyć. Nie wywoływać obserwacji ISID/GPA/QUI po samym zakolejkowaniu. Szeregować wyniki odbioru i ukończenia wysyłek, aby nie awansować przed odpowiedzią; przedwczesny pipeline nie może pomijać bramek. Wydanie nie udostępnia API kontroli przed wysłaniem ani adaptera transportu.
-
-Integracja wymaga też alokatora unikalnych SID, usług funkcji/hash i tożsamości, projektu haseł, usuwania PD przed przekazaniem, ograniczonej listy klientów, terminów handshake, dispatchera i kolejek wyjścia. Dotychczasowy odbiorczy transport nie może poprawnie ukończyć tych przejść, więc podłączenie egzekwującego automatu pozostaje kolejnym etapem. Liczniki API nadal oznaczają zaakceptowaną składnię, nie autoryzowane komendy ani zalogowane osoby.
+`LoginHub::output_for_write` sprawdza pierwszą zakodowaną ramkę z kolejki przed przekazaniem bajtów do TCP lub TLS. Używa tych samych reguł stanu i kolejności co `observe(Direction::to_client, ...)`. Reaktor zachowuje ramkę i zakres bajtów podczas ponowienia TLS. Zatwierdza przejście po wysłaniu końcowego LF. Po odrzuceniu ramki lub błędzie zapisu zamyka połączenie. Rezerwację SID zwalnia podczas sprzątania połączenia.
 
 ## Weryfikacja
 
-`adc.state` używa sprawdzeń aktywnych w Release dla obu ścieżek logowania, macierzy komenda/stan/kierunek obejmującej 15 komend BASE i nieznane rozszerzenie, przedwczesnych/powtórzonych zatwierdzeń i odpowiedzi, podszytych źródeł B/D/E/F, izolacji instancji, statusów/QUI, stanu terminalnego i kolejności parser → automat. Obejmuje przedwczesny pipeline, odzyskanie po błędnej składni i INF UTF-8 podawany bajtowo. Dotychczasowy ncdc osobno testuje rzeczywisty serwer odbiorczy; nie dowodzi podłączenia automatu do Network ani pełnego logowania. Zobacz [TESTING.md](TESTING.md).
+`adc.state` sprawdza każdy typ nagłówka parsera dla 15 komend BASE i nieznanej komendy w obu kierunkach. Porównuje konkretne kody błędów przed wysyłką i przy zatwierdzeniu zapisu. Testy logowania pokrywają ścieżki gościa i hasła, częściowe własne BINF oraz gotowość po jego LF. Testy procesowe obejmują awarię po częściowym zapisie, kolejność TCP/TLS i logowanie ncdc. [Instrukcja testów](TESTING.md)

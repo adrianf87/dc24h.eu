@@ -1,5 +1,6 @@
 #include "dc24h/adc/parser.hpp"
 #include "dc24h/adc/feature_code.hpp"
+#include "dc24h/adc/status.hpp"
 #include "dc24h/text/nfc.hpp"
 #include "wire_syntax.hpp"
 
@@ -53,8 +54,7 @@ std::optional<ParseError> wire::validate_arguments(Command command, const std::v
     if ((command == Command::sid || command == Command::qui) && !sid(values[0])) {
         return ParseError::invalid_sid;
     }
-    if (command == Command::sta && (values[0].size() != 3 ||
-        !std::all_of(values[0].begin(), values[0].end(), [](char c) { return c >= '0' && c <= '9'; }))) {
+    if (command == Command::sta && !StatusCode::parse(values[0])) {
         return ParseError::invalid_status_code;
     }
     if (command == Command::ctm && !parse_integer(values[1])) { return ParseError::invalid_integer; }

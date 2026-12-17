@@ -10,17 +10,17 @@ namespace dc24h::adc {
 
 // Hub side of one ADC/ADCS connection; unrelated to the Core lifecycle.
 // BASE hub connections have no DATA state (binary transfers require an extension).
-enum class ConnectionState { protocol, identify, verify, normal, disconnected };
+enum class ConnectionState { protocol, identify, verify, synchronizing, normal, closing, disconnected };
 enum class Direction { from_client, to_client };
 enum class IdentityMode { guest, password_required };
 enum class StateError {
     disconnected, invalid_message, invalid_type, invalid_state,
-    invalid_sequence, wrong_source, unsupported_command
+    invalid_sequence, wrong_source, wrong_target, unsupported_command
 };
 using StateResult = std::optional<StateError>; // nullopt = accepted
 
 // Transport-independent, single-owner/thread, noncopyable and nonmovable.
-// Only parsed messages may enter observe(). The stateless command profile is
+// Accepts parsed or prepared messages. The stateless command profile is
 // control_message(), applied before state and sequence checks. No payloads,
 // PID/PAS, capabilities, users or credentials are retained. Rejection leaves
 // all state unchanged.
@@ -34,8 +34,9 @@ public:
 
     [[nodiscard]] ConnectionState state() const noexcept { return state_; }
     [[nodiscard]] std::string_view sid() const noexcept { return sid_; }
-    // to_client means a complete, ordered send, NOT merely an enqueued reply.
-    // Preflight outbound syntax/permissions in the future dispatcher before I/O.
+    // Check the next serialized frame at the head of the queue, before I/O.
+    [[nodiscard]] StateResult check_outbound(const Message& message) const;
+    // to_client commits a complete ordered send, including the final LF.
     [[nodiscard]] StateResult observe(Direction direction, const Message& message);
     [[nodiscard]] StateResult keepalive() const noexcept;
 
@@ -48,6 +49,9 @@ public:
     void disconnect() noexcept;
 
 private:
+    enum class Change { none, client_sup, hub_sup, bind_sid, identity_pending,
+                        challenge_sent, password_pending, normal, closing, disconnect };
+    [[nodiscard]] std::variant<Change, StateError> assess(Direction direction, const Message& message) const;
     ConnectionState state_{ConnectionState::protocol};
     std::string sid_;
     bool client_sup_{false};

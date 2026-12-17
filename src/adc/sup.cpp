@@ -101,41 +101,57 @@ std::optional<std::string> SupportNegotiation::initial_reply_line() const {
 
 ProtocolConnection::ProtocolConnection(SupportPolicy policy) : support_(std::move(policy)) {}
 
+ProtocolResult ProtocolConnection::check_support_reply(const Message& message) const {
+    if (message.kind != Command::sup || message.command != "SUP") { return std::nullopt; }
+    if (state_.state() == ConnectionState::normal) { return ProtocolError{SupportError::local_update_unsupported}; }
+    if (state_.state() == ConnectionState::closing || state_.state() == ConnectionState::disconnected) {
+        return ProtocolError{StateError::disconnected};
+    }
+    if (state_.state() != ConnectionState::protocol) { return ProtocolError{StateError::invalid_state}; }
+    const auto reply = support_.initial_reply();
+    if (!reply || message.type != reply->type || message.source || message.target ||
+        !message.features.empty() || message.parameters != reply->parameters) {
+        return ProtocolError{SupportError::reply_mismatch};
+    }
+    return std::nullopt;
+}
+
+ProtocolResult ProtocolConnection::check_outbound(const Message& message) const {
+    if (const auto error = check_support_reply(message)) { return error; }
+    if (const auto error = state_.check_outbound(message)) { return ProtocolError{*error}; }
+    return std::nullopt;
+}
+
 ProtocolResult ProtocolConnection::observe(Direction direction, const Message& message) {
     static_assert(std::is_nothrow_move_assignable_v<SupportNegotiation>);
-    if (state_.state() == ConnectionState::disconnected) { return ProtocolError{StateError::disconnected}; }
+    if (direction == Direction::to_client) {
+        if (const auto error = check_support_reply(message)) { return error; }
+        if (const auto error = state_.observe(direction, message)) { return ProtocolError{*error}; }
+        return std::nullopt;
+    }
     if (message.kind != Command::sup || message.command != "SUP") {
         if (const auto error = state_.observe(direction, message)) { return ProtocolError{*error}; }
         return std::nullopt;
     }
     const auto phase = state_.state();
+    if (phase == ConnectionState::closing || phase == ConnectionState::disconnected) {
+        return ProtocolError{StateError::disconnected};
+    }
     if (phase != ConnectionState::protocol && phase != ConnectionState::normal) {
         return ProtocolError{StateError::invalid_state};
     }
-    if (direction == Direction::from_client) {
-        auto candidate = support_;
-        const auto support_error = phase == ConnectionState::protocol ? candidate.accept_initial(message) :
-                                                                      candidate.update_peer(message);
-        if (support_error) { return ProtocolError{*support_error}; }
-        if (const auto error = state_.observe(direction, message)) { return ProtocolError{*error}; }
-        if (phase == ConnectionState::protocol) {
-            // The owned machine has just accepted its first HSUP; approval is
-            // guaranteed here. No semantic validation is deferred to the caller.
-            const auto error = state_.approve_protocol();
-            assert(!error);
-            (void)error;
-        }
-        support_ = std::move(candidate);
-    } else {
-        if (phase == ConnectionState::normal) { return ProtocolError{SupportError::local_update_unsupported}; }
-        const auto reply = support_.initial_reply();
-        if (!reply || message.type != reply->type || message.source || message.target ||
-            !message.features.empty() || message.parameters != reply->parameters) {
-            return ProtocolError{SupportError::reply_mismatch};
-        }
-        // State advances only when the owner reports a completed ordered send.
-        if (const auto error = state_.observe(direction, message)) { return ProtocolError{*error}; }
+    auto candidate = support_;
+    const auto support_error = phase == ConnectionState::protocol ? candidate.accept_initial(message) :
+                                                                  candidate.update_peer(message);
+    if (support_error) { return ProtocolError{*support_error}; }
+    if (const auto error = state_.observe(direction, message)) { return ProtocolError{*error}; }
+    if (phase == ConnectionState::protocol) {
+        // The owned machine has just accepted its first HSUP; approval is guaranteed.
+        const auto error = state_.approve_protocol();
+        assert(!error);
+        (void)error;
     }
+    support_ = std::move(candidate);
     return std::nullopt;
 }
 

@@ -43,11 +43,9 @@ std::optional<unsigned> bound_port(const std::string& log, const std::regex& for
 
 class Hub {
 public:
-    Hub(const std::string& runner, const Credentials& credentials, bool idle_off = false) {
+    Hub(const std::string& runner, const Credentials& credentials, std::string_view mode = {}) {
         std::vector<std::string> arguments{runner, credentials.cert.string(), credentials.key.string()};
-        if (idle_off) {
-            arguments.emplace_back("--idle-off");
-        }
+        if (!mode.empty()) { arguments.emplace_back(mode); }
         const Fd input(::open("/dev/null", O_RDONLY | O_CLOEXEC));
         const Fd output(::open(output_.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
         const Fd log(::open(log_.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
@@ -171,7 +169,7 @@ void reconnect_three_lifetimes(const std::string& runner, const std::string& ope
 void blocked_output(const std::string& runner, const std::string& openssl, bool idle_off) {
     const Credentials credentials(openssl);
     const auto tls = trust_loopback_certificate(credentials.cert);
-    Hub hub(runner, credentials, idle_off);
+    Hub hub(runner, credentials, idle_off ? "--idle-off" : "");
     AdcPeer producer(connect_tcp(hub.port()));
     producer.login("Producer", 1);
 
@@ -208,6 +206,23 @@ void blocked_output(const std::string& runner, const std::string& openssl, bool 
     require(occurrences(log, "event=close_timeout") == drain_count, "Unexpected number of terminal close deadlines");
     require(log.find(std::string(30, 'x')) == log.npos, "Fixture hub logged private ADC payload");
 }
+void partial_write_failure(const std::string& runner, const std::string& openssl) {
+    const Credentials credentials(openssl);
+    Hub hub(runner, credentials, "--partial-write-failure");
+    AdcPeer failed(connect_tcp(hub.port()));
+    failed.handshake();
+    failed.send(failed.identity("WriteFailure", adc_identity(5)));
+    require(failed.line().starts_with("IINF "), "Missing hub INF before the failed roster");
+    require(failed.line().starts_with("BINF 7777 "), "Missing bot INF before the failed own INF");
+    require(failed.drain_until_closed() == "BINF ", "Hub continued the stream after a failed partial write");
+
+    AdcPeer fresh(connect_tcp(hub.port()));
+    fresh.login("AfterWriteFailure", 5); // Same CID must be available after cleanup.
+    hub.stop();
+    const auto log = hub.log();
+    require(occurrences(log, "event=write_error") == 1 && log.find("successful_logins=1") != log.npos,
+            "Partial write produced readiness or lacked transport cleanup");
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -224,6 +239,8 @@ int main(int argc, char** argv) {
         half_open_tls(runner, openssl);
         std::cout << "Bounded shutdown across three lifetimes\n";
         reconnect_three_lifetimes(runner, openssl);
+        std::cout << "Failed write after a partial own BINF\n";
+        partial_write_failure(runner, openssl);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

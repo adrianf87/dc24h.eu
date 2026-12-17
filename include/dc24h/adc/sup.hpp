@@ -65,6 +65,7 @@ public:
     ProtocolConnection(ProtocolConnection&&) = delete;
     ProtocolConnection& operator=(ProtocolConnection&&) = delete;
 
+    [[nodiscard]] ProtocolResult check_outbound(const Message& message) const;
     [[nodiscard]] ProtocolResult observe(Direction direction, const Message& message);
     [[nodiscard]] ConnectionState state() const noexcept { return state_.state(); }
     [[nodiscard]] std::string_view sid() const noexcept { return state_.sid(); }
@@ -76,6 +77,7 @@ public:
     void disconnect() noexcept { state_.disconnect(); }
 
 private:
+    [[nodiscard]] ProtocolResult check_support_reply(const Message& message) const;
     ConnectionStateMachine state_;
     SupportNegotiation support_;
 };

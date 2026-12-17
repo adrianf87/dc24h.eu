@@ -197,16 +197,19 @@ void sessions() {
             guest.state()==ConnectionState::identify,"Invalid INF changed state");
     require(!guest.observe(in,for_session(guest)) && guest.info() && guest.state()==ConnectionState::identify,
             "Validation must wait for external admission");
-    require(!guest.approve_identity(IdentityMode::guest) && guest.state()==ConnectionState::normal,"Guest admission");
+    require(!guest.approve_identity(IdentityMode::guest) && guest.state()==ConnectionState::synchronizing,"Guest admission");
+    const auto public_inf = guest.info()->public_message(*Sid::parse(guest.sid()));
+    auto leaked = public_inf; leaked.parameters.push_back("PDsecret");
+    require(guest.check_outbound(leaked)==ClientSessionError{InfError::unexpected_pid} &&
+            guest.observe(out,leaked)==ClientSessionError{InfError::unexpected_pid},"Outbound PID leak");
+    require(!guest.check_outbound(public_inf) && guest.state()==ConnectionState::synchronizing &&
+            !guest.observe(out,public_inf) && guest.state()==ConnectionState::normal,"Safe public export");
     const auto old=*guest.info();
     auto update=parse("BINF AAAB DEupdated SS-1"); update.source=std::string(guest.sid());
     require(guest.observe(in,update)==ClientSessionError{InfError::invalid_integer} && *guest.info()==old,
             "Failed update committed partial fields");
     update=parse("BINF AAAB DEupdated SS2"); update.source=std::string(guest.sid());
     require(!guest.observe(in,update) && guest.info()->field("DE")=="updated", "Normal update");
-    auto leaked=guest.info()->public_message(*Sid::parse(guest.sid())); leaked.parameters.push_back("PDsecret");
-    require(guest.observe(out,leaked)==ClientSessionError{InfError::unexpected_pid},"Outbound PID leak");
-    require(!guest.observe(out,guest.info()->public_message(*Sid::parse(guest.sid()))),"Safe public export");
 
     ClientSession registered(pool,"127.0.0.1"); identify(registered);
     require(!registered.observe(in,for_session(registered)),"Registered INF");
@@ -215,8 +218,9 @@ void sessions() {
     require(!registered.observe(out,parse("IGPA challenge")) && !registered.observe(in,parse("HPAS response")),"Password sequence");
     require(!registered.approve_password(),"Fixture password approval");
     require(!guest.observe(out,parse("IQUI "+std::string(guest.sid()))),"Own QUI");
-    require(!guest.info() && pool->size()==1 && guest.approve_identity(IdentityMode::guest)==
+    require(!guest.info() && pool->size()==2 && guest.approve_identity(IdentityMode::guest)==
             ClientSessionError{StateError::disconnected},"Terminal cleanup");
+    guest.disconnect();
     registered.disconnect(); require(pool->size()==0 && !registered.info(),"Disconnect cleanup");
 }
 void stream_fragmentation() {
@@ -234,6 +238,8 @@ void stream_fragmentation() {
                     ++accepted;
                     if (session.state()==ConnectionState::identify) {
                         require(!session.approve_identity(IdentityMode::guest),"Stream fixture admission");
+                        require(!session.observe(out, session.info()->public_message(*Sid::parse(session.sid()))),
+                                "Stream fixture own INF");
                     }
                 }
             } else if (std::holds_alternative<ParseError>(result)) { ++invalid; }

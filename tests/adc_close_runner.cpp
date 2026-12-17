@@ -17,6 +17,27 @@
 // kernel timeout is independent of the application idle setting.
 extern "C" int __real_accept4(int, sockaddr*, socklen_t*, int);
 extern "C" int __real_setsockopt(int, int, int, const void*, socklen_t);
+extern "C" ssize_t __real_send(int, const void*, size_t, int);
+namespace {
+bool fail_roster_write = false;
+int partial_roster_socket = -1;
+}
+extern "C" ssize_t __wrap_send(int fd, const void* data, size_t length, int flags) {
+    if (fd == partial_roster_socket) {
+        partial_roster_socket = -1;
+        errno = EPIPE;
+        return -1;
+    }
+    if (fail_roster_write) {
+        const std::string_view frame(static_cast<const char*>(data), length);
+        if (frame.starts_with("BINF ") && frame.find(" NIWriteFailure") != frame.npos) {
+            const auto sent = __real_send(fd, data, 5, flags);
+            if (sent > 0) { partial_roster_socket = fd; }
+            return sent;
+        }
+    }
+    return __real_send(fd, data, length, flags);
+}
 extern "C" int __wrap_setsockopt(int fd, int level, int name, const void* value, socklen_t length) {
     if (level == SOL_SOCKET && name == SO_SNDBUF) {
         const int capacity = 1024;
@@ -39,8 +60,10 @@ extern "C" int __wrap_accept4(int fd, sockaddr* address, socklen_t* length, int 
 }
 int main(int argc, char** argv) {
     try {
-        const bool idle_off = argc == 4 && std::string_view(argv[3]) == "--idle-off";
-        if (argc != 3 && !idle_off) { throw std::invalid_argument("Expected TLS certificate/key and optional --idle-off"); }
+        const auto mode = argc == 4 ? std::string_view(argv[3]) : std::string_view{};
+        const bool idle_off = mode == "--idle-off";
+        fail_roster_write = mode == "--partial-write-failure";
+        if (argc != 3 && !idle_off && !fail_roster_write) { throw std::invalid_argument("Expected TLS certificate/key and optional fixture mode"); }
         ::signal(SIGPIPE,SIG_IGN);
         const dc24h::core::TerminationSignals signals;
         dc24h::logging::Options logs; logs.connections=true;

@@ -11,8 +11,8 @@ void TcpServer::Reactor::flush_output(Iterator found, std::uint64_t token, const
     for (int batch = 0; batch < budget && processing(); ++batch) {
         if (connection.tls &&
             !ClientInterest::ready(event.events, connection.write_wait != adcs::IoStatus::want_read)) { break; }
-        const auto output = login.output(token);
-        if (output.empty() || session.immediate()) { break; }
+        const auto output = login.output_for_write(token);
+        if (output.empty()) { break; }
         std::size_t sent = 0;
         if (connection.tls) {
             const auto result = connection.tls->send(output.data(), output.size());

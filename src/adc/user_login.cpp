@@ -52,9 +52,8 @@ UserLoginResult UserLogin::register_approved(users::SessionId id, const ClientSe
     const auto* model = sessions_.find(id);
     if (!model) { return users::RegistryError::missing; }
     if (model->phase() != users::Phase::negotiating) { return users::SessionError::invalid_state; }
-    // NORMAL records explicit guest approval or successful password approval;
-    // it does not mean the welcome has been sent or the managed user is ready.
-    if (client.state() != ConnectionState::normal) { return UserLoginError::invalid_protocol_state; }
+    // Reserve identity while the welcome is still queued.
+    if (client.state() != ConnectionState::synchronizing) { return UserLoginError::invalid_protocol_state; }
     if (!verified(client)) { return UserLoginError::unverified_identity; }
     const auto sid = Sid::parse(client.sid());
     if (!sid || sid->value() == 0) { return UserLoginError::unverified_identity; }

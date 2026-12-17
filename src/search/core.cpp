@@ -41,7 +41,7 @@ Preparation Core::prepare(users::SessionId sender, std::string_view source, cons
         if (audience.scope == Scope::echo && sender != *audience.target && eligible(*sessions_.find(sender),features)) {
             recipients.push_back(sender);
         }
-        return Plan(domain_,sender,source,std::get<Query>(std::move(query)),std::move(features),std::move(recipients),*paths);
+        return Plan(domain_,sender,source,std::get<Query>(std::move(query)),std::move(features),std::move(recipients),*paths,audience.target);
     }
     recipients.reserve(sessions_.statistics().online());
     std::uint64_t after = 0;
@@ -56,11 +56,20 @@ Preparation Core::prepare(users::SessionId sender, std::string_view source, cons
     }
     return Plan(domain_, sender, source, std::get<Query>(std::move(query)), std::move(features), std::move(recipients), *paths);
 }
+bool Core::target_available(const Plan& plan) const noexcept {
+    if (!plan.target_) { return true; }
+    const auto* target = sessions_.find(*plan.target_);
+    return target && eligible(*target, plan.features_);
+}
 std::variant<DispatchReport, Error> Core::dispatch(const Plan& plan, const Sink& sink) const {
     if (plan.domain_ != domain_) { return Error::foreign_plan; }
     if (const auto error = validate_sender(plan.sender(), plan.source())) { return *error; }
     if (!sink) { return Error::missing_sink; }
     DispatchReport report;
+    if (!target_available(plan)) {
+        report.unavailable = plan.recipients().size();
+        return report;
+    }
     for (std::size_t i = 0; i < plan.recipients().size(); ++i) {
         if (validate_sender(plan.sender(), plan.source())) { report.canceled = plan.recipients().size()-i; break; }
         const auto recipient = plan.recipients()[i];
@@ -89,6 +98,10 @@ std::variant<DispatchReport, Error, TokenError> Core::dispatch(const ActivePlan&
     if (!tokens_.active(search.handle(),now)) { return TokenError::inactive_search; }
     if (!sink) { return Error::missing_sink; }
     DispatchReport report;
+    if (!target_available(plan)) {
+        report.unavailable = plan.recipients().size();
+        return report;
+    }
     for (std::size_t i = 0; i < plan.recipients().size(); ++i) {
         if (validate_sender(plan.sender(),plan.source()) || !tokens_.active(search.handle(),now)) {
             report.canceled = plan.recipients().size()-i; break;

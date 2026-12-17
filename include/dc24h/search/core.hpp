@@ -31,9 +31,10 @@ public:
 private:
     friend class Core;
     Plan(std::shared_ptr<const detail::Domain> domain, users::SessionId sender, std::string_view source,
-         Query query, FeatureFilter features, std::vector<users::SessionId> recipients, ReplyPaths paths)
+         Query query, FeatureFilter features, std::vector<users::SessionId> recipients, ReplyPaths paths,
+         std::optional<users::SessionId> target = {})
         : domain_(std::move(domain)), sender_(sender), source_(source), query_(std::move(query)),
-          features_(std::move(features)), recipients_(std::move(recipients)), reply_paths_(paths) {}
+          features_(std::move(features)), recipients_(std::move(recipients)), reply_paths_(paths), target_(target) {}
     std::shared_ptr<const detail::Domain> domain_;
     users::SessionId sender_;
     std::string source_;
@@ -41,6 +42,7 @@ private:
     FeatureFilter features_;
     std::vector<users::SessionId> recipients_;
     ReplyPaths reply_paths_;
+    std::optional<users::SessionId> target_;
 };
 struct DispatchReport {
     std::size_t queued{}, unavailable{}, refused{}, canceled{};
@@ -96,6 +98,7 @@ public:
     std::size_t prune_searches(users::TimePoint now) noexcept { return tokens_.prune(now); }
     std::size_t forget_searches(users::SessionId owner) noexcept { return tokens_.forget(owner); }
 private:
+    [[nodiscard]] bool target_available(const Plan& plan) const noexcept;
     const users::SessionManager& sessions_;
     Tokens tokens_;
     const std::shared_ptr<const detail::Domain> domain_{std::make_shared<const detail::Domain>()};

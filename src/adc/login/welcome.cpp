@@ -137,9 +137,8 @@ void LoginHub::complete_login(Peer& peer) {
         }
         auto prepared = std::move(user_list).release();
         published = prepared.back().message;
-        for (std::size_t i = 0; i < prepared.size(); ++i) {
-            if (!enqueue_prepared(peer, prepared[i].message, std::move(prepared[i].wire),
-                    i + 1 == prepared.size() ? Completion::welcome : Completion::observe)) { return; }
+        for (auto& frame : prepared) {
+            if (!enqueue_prepared(peer, frame.message, std::move(frame.wire), Completion::observe)) { return; }
         }
         // Client sees its own INF before system chat. Queue before the
         // registry commit/publication; readiness still ends at own INF.

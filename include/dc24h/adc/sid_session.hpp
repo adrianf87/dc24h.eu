@@ -20,6 +20,7 @@ public:
     SidSession& operator=(const SidSession&) = delete;
     SidSession(SidSession&&) = delete;
     SidSession& operator=(SidSession&&) = delete;
+    [[nodiscard]] SidSessionResult check_outbound(const Message& message) const;
     [[nodiscard]] SidSessionResult observe(Direction direction, const Message& message);
     // Call after completed ISUP, before preparing/sending ISID. Exhaustion has
     // no side effects; no state transition occurs until the ISID send completes.
@@ -33,8 +34,10 @@ public:
     [[nodiscard]] StateResult keepalive() const noexcept { return protocol_.keepalive(); }
     [[nodiscard]] StateResult approve_identity(IdentityMode mode) noexcept { return protocol_.approve_identity(mode); }
     [[nodiscard]] StateResult approve_password() noexcept { return protocol_.approve_password(); }
+    // Keep the SID reserved through terminal writes and transport cleanup.
     void disconnect() noexcept;
 private:
+    [[nodiscard]] SidSessionResult check_sid_reply(const Message& message) const;
     std::shared_ptr<SidPool> pool_;
     ProtocolConnection protocol_;
     SidLease lease_;

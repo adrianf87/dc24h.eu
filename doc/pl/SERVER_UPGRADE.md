@@ -5,6 +5,7 @@
 ## Metadane i ścieżka aktualizacji do Build 75
 
 - Kreator WWW i instalator offline korzystają z manifestu Build 75 dla huba i WebAdmina. Akceptuje on buildy 20–41 RC.1 oraz buildy 42–75 RC.2 ze zgodnym inwentarzem instalacji i historią migracji. Build 74 można zaktualizować bezpośrednio przy migracji natywnej 13 i migracji WebAdmina 11. [Manifest Build 75](../../config/upgrades/0.9.20-rc.2+build.75.json)
+- Aktualizacja dostarcza poprawki automatu ADC w nowo skompilowanym programie `/opt/dc24h/bin/dc24h` przez inwentarz plików Stage IV. Dla tej rewizji Build 75 stosuje migrację huba 13 i migrację WebAdmina 11. [Stan ADC](ADC_STATE.md)
 - Rekord aktualizacji identyfikuje rewizję źródeł Build 75 pełnym SHA Git. Program kwalifikacji Stage III, polecenia dowodowe Beta i preflight odzyskiwania w C++20 są celami testowymi CMake. Aktualizacja offline kompiluje hub i WebAdmin z `BUILD_TESTING=OFF`.
 - Build 75 udostępnia opcjonalne cele `dc24h-public-stage2-preflight` i `dc24h-remote-pilot-check` z `BUILD_TESTING=OFF`. CMake instaluje je do samodzielnego użytku. Aktualizacja Stage IV korzysta z inwentarza zarządzanych plików usługi.
 - Natywne testy CTest i narzędzia CI są celami testowymi CMake. Instalator aktualizacji buduje i instaluje hub oraz WebAdmin z tego samego checkoutu Build 75, korzystając z inwentarza instalacji Stage IV.

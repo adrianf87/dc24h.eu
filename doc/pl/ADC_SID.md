@@ -43,11 +43,12 @@ SidSession wymaga niepustego shared_ptr<SidPool> i opcjonalnej SupportPolicy. Ut
 | `sid_reply()` / `sid_reply_line()` | Własny Message ISID / linia LF dla rezerwacji; bez przejścia |
 | Obserwacja ukończonego zgodnego ISID | Powiązanie SID i wejście do IDENTIFY |
 | Decyzje aplikacji o tożsamości/haśle | Rezerwacja trwa przez IDENTIFY/VERIFY/NORMAL |
-| IQUI własnego SID, fatalny STA huba/klienta, disconnect lub destrukcja | Zwolnienie rezerwacji dokładnie raz |
+| Własny IQUI lub fatalny STA | Zachowanie rezerwacji podczas zamykania |
+| Jawne rozłączenie lub destrukcja | Zwolnienie rezerwacji dokładnie raz |
 
 `prepare_sid() noexcept` zwraca opcjonalny SidError. Przed ukończonym ISUP lub z istniejącą rezerwacją daje invalid_sequence; poza PROTOCOL — invalid_state. Wyczerpanie daje exhausted bez zmian stanu/puli/sesji. Właściciel może zamknąć po ograniczonej odpowiedzi hub-full lub ponowić zgodnie z własną ograniczoną polityką. Zwolnienie przez inną sesję może udostępnić slot. Brak automatycznej kolejki oczekiwania i pętli ponowień.
 
-`reserved_sid()` pokazuje opcjonalną rezerwację; `sid()` powiązany string protokołu, pusty do ukończenia ISID. Terminalny automat może zachować historyczny string po zwolnieniu, ale odrzuca wszystkie dalsze zdarzenia. Nowe połączenie wymaga nowej sesji. Odpowiedzi SID są kopiami; alokacja string/Message może rzucić bez utraty posiadanej rezerwacji. Pierwszy ISID ma dokładnie I/SID, jeden zarezerwowany parametr pozycyjny i brak routingu/funkcji/dodatkowych parametrów. Linia sieciowa ma dokładnie dziesięć bajtów z LF. Kopie odpowiedzi są dostępne podczas życia rezerwacji, lecz powtórne wysłanie po powiązaniu jest odrzucane.
+`reserved_sid()` pokazuje opcjonalną rezerwację. `sid()` udostępnia przypisany SID po ukończeniu wysyłki ISID. Nowe połączenie wymaga nowej sesji. Odpowiedzi SID są kopiami. Pierwszy ISID zawiera jeden zarezerwowany parametr pozycyjny i zajmuje dokładnie dziesięć bajtów z LF. Po przypisaniu SID automat odrzuca ponowne wysłanie.
 
 `observe` zwraca opcjonalny `variant<StateError, SupportError, SidError>`. Błędny/niezarezerwowany ISID nie zmienia stanu ani nie zużywa kolejnego slotu. Podszyte źródła przychodzących B/D/E/F nadal odrzuca automat. IQUI innej osoby i przekazywany status nie zwalniają tej sesji. `disconnect()` jest terminalny i idempotentny. `sid_status_code()` proponuje fatalne 211 dla exhausted i 240 dla pozostałych błędów; nie wysyła bajtów i nie zawiera wejścia klienta. Tożsamość/hasło nadal wymagają jawnej zewnętrznej usługi; posiadanie SID ich nie zatwierdza.
 

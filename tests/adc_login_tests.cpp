@@ -18,8 +18,7 @@ Message parse(std::string_view text) {
 std::vector<std::string> drain(LoginHub& hub, LoginHub::Id id, bool bytewise = false) {
     std::vector<std::string> lines;
     std::string current;
-    while (!hub.output(id).empty() && !hub.must_close(id)) {
-        const auto view = hub.output(id);
+    for (auto view = hub.output_for_write(id); !view.empty(); view = hub.output_for_write(id)) {
         const auto size = bytewise ? 1U : view.size();
         current.append(view.substr(0, size));
         hub.consume(id, size);
@@ -30,12 +29,12 @@ std::vector<std::string> drain(LoginHub& hub, LoginHub::Id id, bool bytewise = f
 std::string handshake(LoginHub& hub, LoginHub::Id id) {
     hub.connect(id, "127.0.0.1");
     hub.receive(id, parse("HSUP ADBASE ADTIGR"));
-    const auto reply = hub.output(id);
+    const auto reply = hub.output_for_write(id);
     require(reply == "ISUP ADBASE ADTIGR\n", "SUP output");
     hub.consume(id, reply.size()-1);
     require(hub.state(id) == ConnectionState::protocol, "Partial SUP advanced state");
     hub.consume(id, 1);
-    const std::string sid_line(hub.output(id));
+    const std::string sid_line(hub.output_for_write(id));
     require(sid_line.starts_with("ISID "), "Missing managed SID");
     hub.consume(id, sid_line.size()-1);
     require(hub.state(id) == ConnectionState::protocol, "Partial SID advanced state");
@@ -75,7 +74,7 @@ void guests() {
     const auto one = handshake(hub,1), two = handshake(hub,2);
     require(one != two, "SID collision");
     hub.receive(1, identity(one,1,"Żółw"));
-    require(hub.state(1) == ConnectionState::normal && !hub.ready(1), "Admission/readiness ordering");
+    require(hub.state(1) == ConnectionState::synchronizing && !hub.ready(1), "Admission/readiness ordering");
     // Both admissions before either welcome completes: no missing user lists.
     hub.receive(2, identity(two,2,"Second"));
     auto first = drain(hub,1,true), second = drain(hub,2,true);
@@ -97,6 +96,26 @@ void guests() {
     require(drain(hub,2)==std::vector<std::string>{"IQUI "+one+'\n'}, "Presence cleanup");
     hub.disconnect(2); hub.disconnect(2);
     require(hub.users()==0 && hub.queued_bytes()==0, "Registry/queue leak");
+}
+void partial_roster() {
+    LoginHub hub;
+    const auto observer = handshake(hub,1);
+    hub.receive(1,identity(observer,1,"Observer")); drain(hub,1);
+    const auto joining = handshake(hub,2);
+    hub.receive(2,identity(joining,2,"Joining")); drain(hub,1);
+    for (const auto& prefix : {std::string("IINF "), "BINF "+observer+" "}) {
+        const auto frame = hub.output_for_write(2);
+        require(frame.starts_with(prefix) && !hub.consume(2,frame.size()), "Roster frame advanced readiness");
+    }
+    const auto own = hub.output_for_write(2);
+    require(own.starts_with("BINF "+joining+" ") && !hub.consume(2,own.size()-1), "Own INF prefix advanced readiness");
+    require(hub.state(2)==ConnectionState::synchronizing && !hub.ready(2), "Missing LF published readiness");
+    hub.receive(2,parse("BMSG "+joining+" EarlyChat"));
+    require(hub.closing(2) && hub.output(1).empty(), "Partial roster allowed chat");
+    const auto terminal = drain(hub,2);
+    require(terminal.size()==3 && terminal[0]=="\n" && terminal[1].starts_with("ISTA 244 ") &&
+            terminal[2].starts_with("IQUI "+joining+" ") && !hub.ready(2) && hub.must_close(2),
+            "Rejected roster reached readiness or sent output after IQUI");
 }
 void rejection() {
     LoginHub hub;
@@ -147,6 +166,6 @@ void output_limits() {
 }
 }
 int main() {
-    try { serialization(); guests(); rejection(); output_limits(); std::cout << "PASS: bounded serializer, ordered guest login, registry, updates, rejection and cleanup\n"; }
+    try { serialization(); guests(); partial_roster(); rejection(); output_limits(); std::cout << "PASS: bounded serializer, ordered guest login, registry, updates, rejection and cleanup\n"; }
     catch (const std::exception& error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
 }
