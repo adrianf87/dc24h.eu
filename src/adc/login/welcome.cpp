@@ -108,10 +108,11 @@ void LoginHub::complete_login(Peer& peer) {
             check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::output_limit, users::Clock::now()));
             return;
         }
-        auto& welcome = peer.welcome.emplace();
-        welcome.cutoff = last_publication_;
-        welcome.shared_bytes = static_cast<long double>(info.integer("SS").value_or(0));
-        welcome.summary = default_welcome(limits_.welcome_text);
+        auto& welcome = peer.welcome.emplace(Peer::Welcome{
+            .cutoff = last_publication_,
+            .shared_bytes = static_cast<long double>(info.integer("SS").value_or(0)),
+            .summary = default_welcome(limits_.welcome_text),
+        });
         welcome.notices[5] = welcome_message_;
         welcome.notices[6] = motd_message_;
         welcome.notices[7] = topic_message_;
