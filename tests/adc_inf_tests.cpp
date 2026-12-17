@@ -154,8 +154,10 @@ void exact_boundaries() {
     require(full.bytes()==max_info_bytes,"Exact cumulative storage bound");
     error(validator,parse("BINF AAAB SS0"),InfError::field_limit,&full);
     error(validator,parse("BINF AAAB I40.0.0.0"),InfError::field_limit,&full);
-    require(validated(validator,parse("BINF AAAB RF I40.0.0.0"),&full).field("I4")=="127.0.0.1",
-            "Cancellation must free storage before IP normalization");
+    const auto cancel_first = validated(validator,parse("BINF AAAB RF I40.0.0.0"),&full);
+    const auto add_first = validated(validator,parse("BINF AAAB I40.0.0.0 RF"),&full);
+    require(cancel_first == add_first && add_first.field("I4")=="127.0.0.1" && !add_first.field("RF"),
+            "Final INF size or address normalization depends on field order");
     message=initial(" I40.0.0.0"); replace(message,"I4",std::string("127.0.0.1\0evil",14));
     error(validator,message,InfError::invalid_ip);
 }

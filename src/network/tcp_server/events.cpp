@@ -21,6 +21,10 @@ void TcpServer::Reactor::process_events(const EventBatch& events, int ready_coun
         }
         const auto found = connections.find(token);
         if (found == connections.end()) { continue; } // stale event from a closed connection
+        if (login.session_model(token).immediate()) {
+            (void)finish_terminal_close(found, event.events);
+            continue;
+        }
         found->second.readiness.observe(event.events);
         found->second.hung_up |= (event.events & EPOLLHUP) != 0;
         found->second.socket_failed |= (event.events & EPOLLERR) != 0;

@@ -103,8 +103,9 @@ admin::KickError LoginHub::kick_impl(std::optional<Id> actor,std::optional<admin
         (void)search_.forget_searches(*destination);
         // Preserve the TLS-pinned/partially-sent front, cancel later traffic.
         // The terminal IQUI is the final frame; normal routing now denies target.
-        while(peer.output.size()>1){queued_-=peer.output.back().wire().size();peer.queued-=peer.output.back().wire().size();peer.output.pop_back();}
-        if(!enqueue(peer,std::move(status))||!enqueue(peer,std::move(quit))){kick_increment(stats[4]);}
+        discard_output(peer, true);
+        if (!enqueue(peer, std::move(status), Completion::observe, OutputPolicy::required) ||
+            !enqueue(peer, std::move(quit), Completion::observe, OutputPolicy::required)) { kick_increment(stats[4]); }
         else{peer.quit_queued=true;}
         return KickError::none;
     }catch(const std::bad_alloc&){

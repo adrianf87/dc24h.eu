@@ -17,6 +17,14 @@ Message hub_information(const hub::Profile& profile) {
     info.parameters.emplace_back("DE").append(profile.description);
     return info;
 }
+std::optional<Message> UserList::public_inf(const users::Session& member, const ClientInfo& info) {
+    const auto* identity = member.identity();
+    if (!identity || !verified(info) || info.field("ID") != identity->cid() ||
+        info.field("NI") != identity->nickname()) { return std::nullopt; }
+    const auto sid = Sid::parse(identity->sid());
+    if (!sid || sid->value() == 0) { return std::nullopt; }
+    return info.public_message(*sid);
+}
 UserListResult UserList::prepare(users::SessionId joining, const ClientSession& client,
         const InfoLookup& lookup, std::size_t budget, const hub::Profile& profile, bool include_hub_info,
         std::optional<Message> bot) const {
@@ -54,16 +62,14 @@ UserListResult UserList::prepare(users::SessionId joining, const ClientSession& 
         for (const auto id : page) {
             const auto* existing = sessions_.find(id);
             const auto* info = lookup ? lookup(id) : nullptr;
-            if (!existing || !existing->identity() || !info || !verified(*info) ||
-                info->field("ID") != existing->identity()->cid() ||
-                info->field("NI") != existing->identity()->nickname()) { return UserListError::inconsistent_source; }
-            const auto sid = Sid::parse(existing->identity()->sid());
-            if (!sid || sid->value() == 0) { return UserListError::inconsistent_source; }
+            if (!existing || !info) { return UserListError::inconsistent_source; }
+            auto message = public_inf(*existing, *info);
+            if (!message) { return UserListError::inconsistent_source; }
             if (existing->ready()) {
                 ++online_users;
                 shared_bytes += static_cast<long double>(info->integer("SS").value_or(0));
             }
-            if (!append(info->public_message(*sid))) { return UserListError::output_limit; }
+            if (!append(std::move(*message))) { return UserListError::output_limit; }
         }
         after = page.back().value();
     }

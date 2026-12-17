@@ -60,7 +60,7 @@ Nieznane nazwy są ignorowane i nieeksportowane. Duplikaty odrzucają cały INF,
 
 Wejściem jest odkodowany BINF z parsera. Dodatkowo sprawdzane są komenda/typ/źródło, brak celu/selektorów F, do 128 parametrów, nazwy, duplikaty i limity tokenów przy ręcznym Message. Walidator nie odtwarza całego ramkowania/escape. Wywołujący przekazuje faktycznie powiązany SID i wynegocjowany SessionHash; nieobsługiwany hash jest odrzucany.
 
-Zachowane nazwy/wartości mają razem do 4096 bajtów, plus ograniczony narzut mapy dla stałego zbioru znanych pól. SU ma do 639 bajtów. Pola mają własne limity; parser utrzymuje granicę ramki 16 KiB. Nieznane wartości nie są kopiowane. Zmiany dotyczą własnego kandydata, z kontrolą łącznego budżetu po każdej zapisanej zmianie. Przy granicy najpierw usunąć stare opcjonalne pole. Błąd nie zmienia poprzedniego snapshotu, także po wcześniejszych poprawnych polach w tej ramce. Wyjątek alokacji propaguje się przed zmianą stanu sesji.
+Zachowane nazwy i wartości mają razem do 4096 bajtów, plus ograniczony narzut mapy dla stałego zbioru znanych pól. SU ma do 639 bajtów. Pola mają własne limity, a parser ogranicza ramkę do 16 KiB. Walidator stosuje komplet zmian do kopii metadanych i wtedy sprawdza łączny rozmiar. Dodanie pola i anulowanie innego w tym samym INF działa w obu kolejnościach. Odrzucenie aktualizacji zachowuje poprzednie metadane.
 
 ID jest stały po pierwszej walidacji. Nowy PID nie zmienia tożsamości w miejscu; potrzebna jest nowa sesja i walidacja początkowa. Sam InfValidator nie zna fazy połączenia. Argument previous musi należeć do tej sesji, nie innego klienta. Globalna unikalność zmian nicku/CID należy do przyszłego rejestru i musi poprzedzać zatwierdzenie/ogłoszenie w hubie.
 

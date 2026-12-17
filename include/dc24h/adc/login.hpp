@@ -101,8 +101,8 @@ public:
     // Hub-initiated notices are bounded by existing output caps. A peer TLS
     // close discards pending ADC output so the transport can send its alert.
     void close(Id id, CloseReason reason, users::TimePoint now = users::Clock::now());
-    // Borrowed immutable front until consume/disconnect, including across queue
-    // appends. A TLS WANT retry must use the same address and remaining length.
+    // Borrowed immutable front until consume, disconnect or an immediate abort
+    // that discards output. A live TLS WANT retry uses the same range.
     [[nodiscard]] std::string_view output(Id id) const;
     // Transport entry point. Returns the same buffer after validating the front
     // before its first write. A rejected frame closes the connection.
@@ -171,26 +171,36 @@ public:
     [[nodiscard]] std::size_t users() const noexcept { return sessions_.identified_users(); }
     // Trusted in-process API, never called with client-supplied text by receive.
     // No target means current ready users; a target is a lifetime ID, not a SID.
-    // Preparation failures leave queues unchanged; per-recipient queue faults
-    // close that recipient only. Allocation before dispatch propagates.
+    // Preparation failures leave queues unchanged. The global budget can
+    // refuse a delivery; an individual queue overflow closes its owner.
     [[nodiscard]] std::variant<chat::DispatchReport, HubMessageError> send_hub_message(
         std::string_view text, std::optional<users::SessionId> target = {});
 private:
     [[nodiscard]] std::optional<transfers::Permissions> connection_permissions(users::SessionId id) const noexcept override;
     struct Peer;
+    struct OutputFrame;
     struct ReceiveAttempts;
-    enum class Completion { observe, support, authentication };
+    enum class Completion { observe, support, authentication, welcome };
+    enum class OutputPolicy { ordinary, required, presence };
     void complete_login(Peer& peer);
+    bool queue_welcome(Peer& peer, bool front);
     void send_user_info(Peer& peer);
     void limit_authentication(Peer& peer);
-    bool enqueue(Peer& peer, Message message, Completion completion = Completion::observe);
-    bool enqueue_prepared(Peer& peer, const Message& message, std::string wire, Completion completion);
+    bool enqueue(Peer& peer, Message message, Completion completion = Completion::observe,
+        OutputPolicy policy = OutputPolicy::ordinary);
+    bool enqueue_prepared(Peer& peer, Message message, std::string wire, Completion completion,
+        OutputPolicy policy = OutputPolicy::ordinary);
     template<class Packet> bool enqueue_shared(Peer& peer, std::shared_ptr<const Packet> frame);
+    bool enqueue_frame(Peer& peer, OutputFrame frame, OutputPolicy policy, bool front = false);
+    void discard_output(Peer& peer, bool keep_front) noexcept;
+    bool make_room_for_presence(Peer& peer, std::size_t bytes);
     [[nodiscard]] Message localized_status(StatusCode code, std::string_view text,
         std::optional<std::string_view> command = {}) const;
     void reject(Peer& peer, std::string_view status, std::optional<std::string_view> command = {},
                 std::string_view description = {}, users::CloseCause cause = users::CloseCause::protocol_rejected,
-                users::TimePoint now = users::Clock::now(), std::optional<std::int64_t> reconnect_after = {});
+                users::TimePoint now = users::Clock::now(), std::optional<std::int64_t> reconnect_after = {},
+                std::string_view status_parameter = {});
+    void reject_inf(Peer& peer, std::string_view status, std::string_view command, const InfFieldFailure& failure);
     bool admit_search(Peer& peer, const Message& message, search::Operation operation, users::TimePoint now, search::Attempt& attempt);
     void receive_result(Id id, const Message& message, users::TimePoint now, search::Attempt& attempt);
     void receive_search(Id id, const Message& message, users::TimePoint now, search::Attempt& attempt);
@@ -209,8 +219,9 @@ private:
     admin::MuteError mute_impl(Id actor, Id target, admin::MuteScope scope, bool enabled, users::TimePoint now);
     [[nodiscard]] bool bot_nickname_reserved(std::string_view nickname) const noexcept;
     void route_chat(Id id, const Message& message, chat::Attempt& attempt);
-    void relay(Id except, const Message& message);
-    void announce_departure(const Departure& departure);
+    void relay(Peer& source, const Message& message, bool include_source);
+    [[nodiscard]] bool needs_presence(const Peer& recipient, Id subject, std::uint64_t publication) const noexcept;
+    void announce_departure(const Departure& departure, std::uint64_t publication);
     LoginLimits limits_;
     logging::Logger* const logger_;
     security::AuthenticationLimiter authentication_limiter_;
@@ -237,10 +248,10 @@ private:
     users::TimePoint next_hublist_sample_{};
     hublist::Statistics hublist_sample_{};
     UserLogin user_login_;
-    UserList user_list_;
     InfUpdates inf_updates_;
     UserDisconnect user_disconnect_;
     std::unordered_map<Id, std::unique_ptr<Peer>> peers_;
+    std::uint64_t last_publication_{0};
     std::size_t queued_{0};
     admin::KickStatistics kick_statistics_{};
     admin::MuteStatistics mute_statistics_{};

@@ -32,6 +32,8 @@ Lokalne fatalne odpowiedzi mają stałe angielskie opisy i dotychczasowe kody IN
 
 Poprawne stanowo niezaimplementowane komendy NORMAL, również nieznane rozszerzenia, dają odwracalne 125 z FC. Obsługa czatu/wyszukiwania/transferów pozostaje planowana. Błędne składniowo ramki nadal są ignorowane w ramach budżetu błędów, bez odpowiedzi na każdą ramkę. Przekroczenie limitu ramek/błędów inicjuje jeden stały fatalny komunikat o limicie zasobów, o ile transport pozwala go wysłać.
 
+W odpowiedzi 243 hub podaje `FM` dla brakującego pola lub `FB` dla wadliwego pola, gdy walidator wskaże konkretną nazwę. W odpowiedzi 246 dany klient dostaje kanoniczny adres swojego połączenia w polu `I4` albo `I6`.
+
 ## Kolejność kończenia i własność
 
 Przy lokalnym odrzuceniu lub upływie terminu logowania/bezczynności/ramki/limitu:

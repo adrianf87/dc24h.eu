@@ -58,7 +58,7 @@ bool default_welcome(const std::optional<std::string>& welcome) noexcept {
 }
 
 std::array<SharedHubMessageFrame, 5> welcome_summary(std::string_view nickname, const hub::Profile& profile,
-        std::chrono::seconds elapsed, const InitialUserList& users) {
+        std::chrono::seconds elapsed, std::size_t online_users, long double shared_bytes) {
     auto greeting = profile.message(chat::default_welcome_message);
     std::string personalized;
     while (!greeting.empty()) {
@@ -79,8 +79,8 @@ std::array<SharedHubMessageFrame, 5> welcome_summary(std::string_view nickname, 
     summary[0] = welcome_packet(std::move(personalized));
     summary[1] = welcome_packet(message_field(profile, "Software", "dc24h.eu " + std::string(dc24h::version)));
     summary[2] = welcome_packet(message_field(profile, "Uptime", format_uptime(elapsed, profile)));
-    summary[3] = welcome_packet(message_field(profile, "Users", std::to_string(users.online_users())));
-    summary[4] = welcome_packet(message_field(profile, "Share", format_share(users.shared_bytes())));
+    summary[3] = welcome_packet(message_field(profile, "Users", std::to_string(online_users)));
+    summary[4] = welcome_packet(message_field(profile, "Share", format_share(shared_bytes)));
     return summary;
 }
 } // namespace login_detail
@@ -101,65 +101,100 @@ void LoginHub::complete_login(Peer& peer) {
             reject(peer, "225", "BINF", share_denial(share, *violation));
             return;
         }
-        const auto available = std::min(limits_.output_per_client - peer.queued, limits_.output_total - queued_);
-        const auto fixed_bytes = (welcome_message_ ? welcome_message_->wire().size() : 0) +
-            (motd_message_ ? motd_message_->wire().size() : 0) +
-            (topic_message_ ? topic_message_->wire().size() : 0);
-        if (fixed_bytes > available) {
-            check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::output_limit,users::Clock::now()));
+        published = info.public_message(*Sid::parse(peer.session.sid()));
+        const auto own = serialize(*published);
+        const auto* wire = std::get_if<std::string>(&own);
+        if (!wire || wire->size() > limits_.output_per_client) {
+            check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::output_limit, users::Clock::now()));
             return;
         }
-        auto result = user_list_.prepare(peer.lifecycle.id(), peer.session,
-            [this](users::SessionId owner) -> const ClientInfo* {
-                const auto found = peers_.find(owner.value());
-                return found != peers_.end() && found->second->session.info() ? &*found->second->session.info() : nullptr;
-            }, available - fixed_bytes, limits_.hub_profile, !peer.hub_info_sent,
-            bot_ ? std::optional{bot_->information()} : std::nullopt);
-        if (const auto* error = std::get_if<UserListError>(&result)) {
-            const auto cause = *error == UserListError::output_limit ? users::CloseCause::output_limit : users::CloseCause::internal_error;
-            check_model(sessions_.force_close(peer.lifecycle.id(),cause,users::Clock::now()));
-            return;
-        }
-        auto& user_list = std::get<InitialUserList>(result);
-        std::array<SharedHubMessageFrame, 5> summary{};
-        if (default_welcome(limits_.welcome_text)) {
-            // UserList has verified the nickname and collected only ready users' shares.
-            summary = welcome_summary(*peer.session.info()->field("NI"), limits_.hub_profile,
-                std::chrono::duration_cast<std::chrono::seconds>(users::Clock::now() - started_at_), user_list);
-            auto remaining = available - fixed_bytes - user_list.wire_bytes();
-            for (const auto& frame : summary) {
-                if (frame->wire().size() > remaining) {
-                    check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::output_limit,users::Clock::now()));
-                    return;
-                }
-                remaining -= frame->wire().size();
-            }
-        }
-        auto prepared = std::move(user_list).release();
-        published = prepared.back().message;
-        for (auto& frame : prepared) {
-            if (!enqueue_prepared(peer, frame.message, std::move(frame.wire), Completion::observe)) { return; }
-        }
-        // Client sees its own INF before system chat. Queue before the
-        // registry commit/publication; readiness still ends at own INF.
-        for (const auto& frame : summary) {
-            if (frame && !enqueue_shared(peer, frame)) { return; }
-        }
-        if (welcome_message_ && !enqueue_shared(peer, welcome_message_)) { return; }
-        if (motd_message_ && !enqueue_shared(peer, motd_message_)) { return; }
-        if (topic_message_ && !enqueue_shared(peer, topic_message_)) { return; }
+        auto& welcome = peer.welcome.emplace();
+        welcome.cutoff = last_publication_;
+        welcome.shared_bytes = static_cast<long double>(info.integer("SS").value_or(0));
+        welcome.summary = default_welcome(limits_.welcome_text);
+        welcome.notices[5] = welcome_message_;
+        welcome.notices[6] = motd_message_;
+        welcome.notices[7] = topic_message_;
+        if (!queue_welcome(peer, false)) { return; }
         if (const auto error = user_login_.register_approved(peer.lifecycle.id(), peer.session, users::Clock::now())) {
             reject(peer, user_login_status(*error)); return;
         }
+        peer.publication = ++last_publication_;
     } catch (const std::bad_alloc&) {
         // Welcome planning/queueing and registration failures publish no
         // user. Preserve pinned output until immediate transport cleanup.
         check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
         return;
     }
-    // Publication follows the complete prepared welcome and registry
-    // commit. Subsequent FIFO joins/updates/quits follow own INF.
-    relay(peer.lifecycle.id().value(), *published);
+    relay(peer, *published, false);
+}
+
+bool LoginHub::queue_welcome(Peer& peer, bool front) {
+    using Stage = Peer::Welcome::Stage;
+    auto& welcome = *peer.welcome;
+    const auto emit = [&](Message message) {
+        auto encoded = serialize(message);
+        if (auto* wire = std::get_if<std::string>(&encoded)) {
+            return enqueue_frame(peer, {OutputFrame::Owned{std::move(message), std::move(*wire)}, Completion::welcome},
+                OutputPolicy::required, front);
+        }
+        check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));
+        return false;
+    };
+    try {
+        if (welcome.stage == Stage::hub) {
+            welcome.stage = Stage::roster;
+            if (!peer.hub_info_sent) { return emit(hub_information(limits_.hub_profile)); }
+        }
+        if (welcome.stage == Stage::roster) {
+            while (const auto* member = sessions_.next_public_user(welcome.cursor)) {
+                welcome.cursor = member->id().value();
+                const auto& existing = *peers_.at(welcome.cursor);
+                if (existing.publication > welcome.cutoff) { continue; }
+                if (const auto& info = existing.session.info()) {
+                    if (auto message = UserList::public_inf(*member, *info)) {
+                        if (member->ready()) {
+                            ++welcome.online_users;
+                            welcome.shared_bytes += static_cast<long double>(info->integer("SS").value_or(0));
+                        }
+                        return emit(std::move(*message));
+                    }
+                }
+                check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));
+                return false;
+            }
+            welcome.stage = Stage::bot;
+        }
+        if (welcome.stage == Stage::bot) {
+            welcome.stage = Stage::own;
+            if (bot_) { return emit(bot_->information()); }
+        }
+        if (welcome.stage == Stage::own) {
+            welcome.stage = Stage::notices;
+            return emit(peer.session.info()->public_message(*Sid::parse(peer.session.sid())));
+        }
+        if (welcome.summary) {
+            auto summary = welcome_summary(*peer.session.info()->field("NI"), limits_.hub_profile,
+                std::chrono::duration_cast<std::chrono::seconds>(users::Clock::now() - started_at_),
+                welcome.online_users, welcome.shared_bytes);
+            std::ranges::move(summary, welcome.notices.begin());
+            welcome.summary = false;
+        }
+        while (welcome.next_notice < welcome.notices.size()) {
+            auto notice = std::move(welcome.notices[welcome.next_notice++]);
+            if (notice && notice->wire().size() <= limits_.output_per_client - peer.queued &&
+                          notice->wire().size() <= limits_.output_total - queued_) {
+                return enqueue_frame(peer, {std::move(notice), Completion::welcome}, OutputPolicy::ordinary, front);
+            }
+        }
+        peer.welcome.reset();
+        return true;
+    } catch (const std::bad_alloc&) {
+        peer.welcome.reset();
+        if (peer.lifecycle.ready()) { return true; }
+        check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));
+        return false;
+    }
 }
 
 void LoginHub::send_user_info(Peer& peer) {
@@ -195,7 +230,7 @@ void LoginHub::send_user_info(Peer& peer) {
         auto message = bot_->private_message(peer.session.sid(), std::move(notice));
         auto encoded = serialize_msg(message);
         if (auto* wire = std::get_if<std::string>(&encoded); wire && wire->size() <= available) {
-            (void)enqueue_prepared(peer, message, std::move(*wire), Completion::observe);
+            (void)enqueue_prepared(peer, std::move(message), std::move(*wire), Completion::observe);
         }
     } else {
         const auto prepared = make_hub_message(notice);

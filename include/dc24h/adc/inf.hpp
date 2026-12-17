@@ -18,6 +18,13 @@ enum class InfError {
     immutable_identity, unexpected_pid, unsupported_hash, crypto_unavailable
 };
 [[nodiscard]] std::string_view inf_status_code(InfError error) noexcept;
+struct InfFieldFailure {
+    std::array<char, 2> name{};
+    bool missing{};
+    [[nodiscard]] std::string_view field() const noexcept {
+        return name[0] == '\0' ? std::string_view{} : std::string_view{name.data(), name.size()};
+    }
+};
 // The hub's local command bot uses the same public role flags as an Owner.
 [[nodiscard]] Message command_bot_information(Sid source, std::string_view cid, std::string_view nickname,
                                               std::string_view description);
@@ -55,7 +62,8 @@ public:
     // Parser-produced, decoded BINF only. First snapshot requires ID/PD/NI;
     // later updates forbid PD and keep ID immutable. No mutation on failure.
     [[nodiscard]] std::variant<ClientInfo, InfError> validate(const Message& message, Sid source,
-        SessionHash hash, const ClientInfo* previous = nullptr) const;
+        SessionHash hash, const ClientInfo* previous = nullptr, InfFieldFailure* failure = nullptr) const;
+    [[nodiscard]] std::string peer_ip_parameter() const;
 private:
     int family_;
     std::array<unsigned char, 16> address_{};
@@ -73,7 +81,7 @@ public:
     ClientSession(ClientSession&&) = delete;
     ClientSession& operator=(ClientSession&&) = delete;
     [[nodiscard]] ClientSessionResult check_outbound(const Message& message) const;
-    [[nodiscard]] ClientSessionResult observe(Direction direction, const Message& message);
+    [[nodiscard]] ClientSessionResult observe(Direction direction, const Message& message, InfFieldFailure* failure = nullptr);
     [[nodiscard]] ClientSessionResult approve_identity(IdentityMode mode) noexcept;
     // The caller verifies PAS and supplies the authorized account role.
     [[nodiscard]] StateResult approve_password(accounts::Role role = accounts::Role::registered) noexcept;
@@ -90,7 +98,8 @@ private:
     friend class InfUpdates;
     // Ready-state staging for the transactional live INF updater. These do not
     // expose mutable metadata or bypass the validator's public-field policy.
-    [[nodiscard]] std::variant<ClientInfo, ClientSessionError> prepare_update(const Message& message) const;
+    friend class LoginHub;
+    [[nodiscard]] std::variant<ClientInfo, ClientSessionError> prepare_update(const Message& message, InfFieldFailure* failure) const;
     void commit_update(ClientInfo info) noexcept;
     SidSession session_;
     InfValidator validator_;
