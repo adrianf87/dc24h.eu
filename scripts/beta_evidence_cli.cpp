@@ -75,6 +75,14 @@ int main(int argc, char** argv) {
         const auto git_head = [](const fs::path& root) {
             return trim(checked({"git", "-C", root.string(), "rev-parse", "HEAD"}, 10s));
         };
+        if (gate == "beta07-stage1") {
+            require(options.size() == 3, "Expected Stage I root, manifest and output");
+            const fs::path manifest = options.at("--manifest");
+            require(fs::is_regular_file(manifest) && fs::file_size(manifest) <= 262144,
+                    "Missing or oversized Stage I manifest");
+            save(output, stage1_completion(Json::parse(read_file(manifest)), git_head(options.at("--root"))));
+            return;
+        }
         if (gate == "npm-audit" || gate == "beta08-build-chain-audit") {
             try {
                 const fs::path root = options.at("--root");
@@ -136,7 +144,15 @@ int main(int argc, char** argv) {
         }
         const auto& sha = options.at("--sha");
         const auto& image = options.at("--os-image");
-        if (gate == "beta09-os-provenance") {
+        if (gate == "beta07-supply-chain") {
+            require(options.size() == 4, "Expected supply-chain root, SHA, image and output");
+            const fs::path root = options.at("--root");
+            save(output, supply_inventory(root, sha, image, git_head(root)));
+        } else if (gate == "beta07-ubuntu-perf-matrix") {
+            require(options.size() == 5, "Expected performance inputs, SHA, image and output");
+            save(output, ubuntu_performance(sha, image, Json::parse(read_file(options.at("--adc-windows"))),
+                                            Json::parse(read_file(options.at("--https-report")))));
+        } else if (gate == "beta09-os-provenance") {
             require(options.size() == 4 && hosted_image() == image, "Unexpected hosted Ubuntu runner or options");
             const fs::path root = options.at("--root");
             const auto head = git_head(root);

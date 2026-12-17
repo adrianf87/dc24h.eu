@@ -1,5 +1,7 @@
 #include "beta_recovery_support.hpp"
 
+#include <algorithm>
+
 using namespace beta_test;
 
 int main(int argc, char** argv) {
@@ -33,7 +35,10 @@ int main(int argc, char** argv) {
             const auto authentication = auth_directory / "recovery-auth.json";
             const fs::path key = options.at("--trusted-key");
             if (mode == "sign") {
-                require(options.size() == 3 && !fs::equivalent(pair_directory, auth_directory),
+                const auto source = fs::canonical(pair_directory);
+                const auto destination = fs::canonical(auth_directory);
+                require(options.size() == 3 && auth_directory.is_absolute() &&
+                        std::ranges::mismatch(destination, source).in2 != source.end(),
                         "Separate detached authentication directory required");
                 report = {{"schema", 1}, {"key_id", sign_recovery_pair(manifest, key, authentication)}};
             } else {

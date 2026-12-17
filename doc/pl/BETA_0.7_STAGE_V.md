@@ -22,7 +22,7 @@ Izolowane testy procesu sprawdzają półotwarte TLS, powolne czytanie ADC/ADCS,
 
 C++ (hub, API, kontroler), Node/React WebAdmin, testy, CMake, npm manifest/lockfile, README i changelog wskazują `beta-0.7.20`. **To nie jest zgoda na wydanie, tag ani wdrożenie.** MariaDB pozostaje przy schemacie v11; WebAdmin zdalny jest lokalny, tylko do odczytu danych zbiorczych, bez zdalnej zmiany uprawnień, uruchamiania huba czy logowania bez hasła.
 
-Bramka `beta07_stage1_completion_gate.py` sprawdza deklaracje 20 patchy, **17 wymaganych zakończonych sukcesem zadań CI** i dziesięciu kategorii dowodów na jednym SHA. Nowa `beta_evidence beta07-candidate` dodatkowo odmawia przy braku lub niespójności **21 raportów** (7 typów × 3 Ubuntu): SBOM, npm audit, pomiary, awarie, dpkg, MariaDB+5 plików i chaos.
+Bramka `beta_evidence beta07-stage1` sprawdza deklaracje 20 patchy, **17 wymaganych zakończonych sukcesem zadań CI** i dziesięciu kategorii dowodów na jednym SHA. Nowa `beta_evidence beta07-candidate` dodatkowo odmawia przy braku lub niespójności **21 raportów** (7 typów × 3 Ubuntu): SBOM, npm audit, pomiary, awarie, dpkg, MariaDB+5 plików i chaos.
 
 **Ważne:** bramka offline nie potwierdza samodzielnie autentyczności deklaracji z GitHub Actions. Owner/operator musi osobno porównać prawdziwe wyniki API GitHub, nazwy zadań, run ID/attempt, SHA i pochodzenie artefaktów. Nawet pozytywny test struktury raportów zwraca `merge_authorized=false`. Gdy CI jest w toku, status pozostaje `NO-GO`.
 

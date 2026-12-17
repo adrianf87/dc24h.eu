@@ -2,12 +2,23 @@
 
 Dla istniejącej instalacji z tym samym rekordem i parametrami zobacz eksperymentalny [tryb aktualizacji offline](SERVER_UPGRADE.md). Nie zastępuj go destrukcyjnym resetem.
 
-## Instalator w przeglądarce
+## Kompilacja instalatora
 
-Na Debianie lub Ubuntu z systemd przygotuj Apache2, MariaDB, Node.js 24 LTS z npm oraz konto z uprawnieniami do utworzonej wcześniej bazy MariaDB. Konto SQL potrzebuje uprawnień do tabel i procedur w tej bazie. Uruchom skrypt w terminalu jako root.
+Uruchom poniższe polecenia w sprawdzonym katalogu repozytorium. Zbudują instalator w C++20 i jego narzędzie Stage IV przed kompilacją całego serwera.
 
 ```sh
-sudo python3 scripts/install_dc24h.py
+sudo apt-get update
+sudo apt-get install git build-essential cmake libssl-dev libcurl4-openssl-dev libutf8proc-dev nlohmann-json3-dev iproute2
+cmake -S src/operations/installer -B build-installer -DCMAKE_BUILD_TYPE=Release
+cmake --build build-installer --parallel --target dc24h-install
+```
+
+## Instalator w przeglądarce
+
+Na Debianie lub Ubuntu z systemd przygotuj Apache2, MariaDB, Node.js 24 LTS z npm oraz konto z uprawnieniami do utworzonej wcześniej bazy MariaDB. Konto SQL potrzebuje uprawnień do tabel i procedur w tej bazie. Uruchom instalator w terminalu jako root.
+
+```sh
+sudo ./build-installer/dc24h-install
 ```
 
 Wybierz `1` dla HTTP lub `2` dla HTTPS. Przy HTTPS wybierz `1` dla własnego certyfikatu lub `2` dla Let's Encrypt. Następnie wpisz domenę WebAdmin i katalog certyfikatu. Dla Let's Encrypt domyślny katalog to `/etc/letsencrypt/live/<domena>` z plikami `fullchain.pem` i `privkey.pem`. Dla własnego certyfikatu możesz użyć `cert.pem` albo `fullchain.pem`, oraz `privkey.pem`. Certyfikat musi zawierać domenę w DNS SAN.
@@ -21,24 +32,24 @@ Otwórz wypisany adres tymczasowego kreatora Apache i wprowadź kod z terminala.
 
 Przed aktualizacją instalator sprawdza istniejący rekord i inwentarz oraz zapisuje kopię bazy i zarządzanych plików pod `/var/backups/dc24h/`. Aktualizacja obsługuje dedykowany schemat dc24h z tabelami InnoDB i dostarczonymi procedurami. Menu korzysta z manifestów wydania. Dodatkowe zaufane checkouty możesz przekazać przez `--release-source KATALOG`.
 
-Dla nowej wersji dołącz migracje do `database/migrations/` lub `database/stage4/` oraz zaktualizuj inwentarz w `scripts/stage4_install.py`, jeśli zmienia się lista instalowanych plików. Wygeneruj manifest poleceniem `python3 scripts/dc24h_web_upgrade.py --from-version WERSJA`. Parametr `--from-version` można powtórzyć dla każdej obsługiwanej wersji źródłowej.
+Zbuduj cel `dc24h-install-support` przed wygenerowaniem manifestu. Dla nowej wersji dołącz migracje do `database/migrations/` lub `database/stage4/` oraz zaktualizuj inwentarz w `src/operations/installer/stage4.cpp`, jeśli zmienia się lista instalowanych plików. Wygeneruj manifest poleceniem `./build-installer/dc24h-install-support upgrade-manifest --source . --from-version WERSJA`. Parametr `--from-version` można powtórzyć dla każdej obsługiwanej wersji źródłowej.
 
-## Instalacja huba ADC/ADCS i WebAdmin (RC.2 Build 73)
+## Instalacja huba ADC/ADCS i WebAdmin (RC.2 Build 74)
 
 Instalator przygotowuje instalację testową na świeżym Debianie lub Ubuntu z systemd. Wymaga uprawnień root, sprawdzonego checkoutu, Node.js 24 LTS z npm (domyślnie /opt/node24-release), certyfikatów TLS z kluczami, dostępu do MariaDB i działającego konta SMTP. Dla istniejącej instalacji stosuj [procedurę migracji i wycofania](REBRAND_MIGRATION.md).
 
 ```sh
 # Tryb interaktywny w terminalu
-sudo python3 scripts/install_dc24h.py --terminal
+sudo ./build-installer/dc24h-install --terminal
 
 # Alternatywnie: tryb bez pytań, po ręcznym uzupełnieniu nowego pliku
 sudo install -m 600 -o root -g root config/install-dc24h.conf.example /root/install-dc24h.conf
 sudoedit /root/install-dc24h.conf
-sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf --check-config
-sudo python3 scripts/install_dc24h.py --config /root/install-dc24h.conf
+sudo ./build-installer/dc24h-install --config /root/install-dc24h.conf --check-config
+sudo ./build-installer/dc24h-install --config /root/install-dc24h.conf
 ```
 
-Skopiuj [przykład konfiguracji](../../config/install-dc24h.conf.example) do nowego prywatnego pliku; nie nadpisuj istniejących poświadczeń. Format UTF-8: KEY=value, bez ekspansji powłoki i otaczających cudzysłowów. Puste wiersze i komentarze rozpoczynające się od # są dozwolone. Nieznane i powtórzone klucze są odrzucane. Plik musi być zwykłym plikiem należącym do root, bez dowiązania symbolicznego, nie większym niż 64 KiB; instalator ogranicza zbyt szerokie uprawnienia do 0600. Nie dodawaj go do Git. Przed automatycznym wykrywaniem IPv4 zapewnij Git, Python 3 i iproute2. Tryb `--check-config` sprawdza ustawienia, wersję Node 24, metadane wydania i kolizje endpointów bez instalacji pakietów, kompilacji, resetu ani połączeń z SQL/SMTP. Może ograniczyć prawa pliku do 0600; nie sprawdza zaufania TLS, dostępności nasłuchu ani usług zewnętrznych.
+Skopiuj [przykład konfiguracji](../../config/install-dc24h.conf.example) do nowego prywatnego pliku; nie nadpisuj istniejących poświadczeń. Format UTF-8: KEY=value, bez ekspansji powłoki i otaczających cudzysłowów. Puste wiersze i komentarze rozpoczynające się od # są dozwolone. Nieznane i powtórzone klucze są odrzucane. Plik musi być zwykłym plikiem należącym do root, bez dowiązania symbolicznego, nie większym niż 64 KiB; instalator ogranicza zbyt szerokie uprawnienia do 0600. Nie dodawaj go do Git. Do identyfikacji wydania i automatycznego wykrywania interfejsu używane są Git i iproute2. Tryb `--check-config` sprawdza ustawienia, wersję Node 24, metadane wydania i kolizje endpointów bez instalacji pakietów, kompilacji serwera, resetu ani połączeń z SQL/SMTP. Może ograniczyć prawa pliku do 0600; nie sprawdza zaufania TLS, dostępności nasłuchu ani usług zewnętrznych.
 
 ### Ustawienia instalatora
 
@@ -123,7 +134,7 @@ Użyj wypisanego adresu `adc://` dla gości, `adcs://` dla połączeń TLS i kon
 
 ## Budowanie do lokalnych testów
 
-Zbuduj 0.9.20-rc.2+build.73 do lokalnych testów i uruchom hub na adresie loopback. Przy aktualizacji z Twilight lub zastanej instalacji systemd skorzystaj z [instrukcji migracji i wycofania](REBRAND_MIGRATION.md).
+Zbuduj 0.9.20-rc.2+build.74 do lokalnych testów i uruchom hub na adresie loopback. Przy aktualizacji z Twilight lub zastanej instalacji systemd skorzystaj z [instrukcji migracji i wycofania](REBRAND_MIGRATION.md).
 
 **alpha-0.8.5 Ban Core:** [Trwałe blokady wejścia kont/CID/IP](BAN_CORE.md) dodają jawny schemat v8, dodawanie/cofanie z hasłem, egzekwowanie ze startu i wygaśnięcie. Admin Core ma dziesięć poleceń; users.ban/blocks.manage działają. Zastępuje wcześniejsze opisy v7/planowanych banów.
 
@@ -147,7 +158,7 @@ Systemy docelowe: Debian 12/13 oraz Ubuntu 22.04/24.04/26.04 LTS. Zakres rzeczyw
 
 ```sh
 sudo apt-get update
-sudo apt-get install build-essential cmake git python3 libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev libmaxminddb-dev openssl ncdc libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev python3-dev pkg-config
+sudo apt-get install build-essential cmake git libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev libmaxminddb-dev libarchive-dev zlib1g-dev openssl ncdc libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev pkg-config
 git clone --branch main https://github.com/adrianf87/dc24h.eu.git
 cd dc24h.eu
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release

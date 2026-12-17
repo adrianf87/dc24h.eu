@@ -12,9 +12,9 @@ Instrukcja **próby na odizolowanej instalacji**, nie potwierdzenie poprawnego o
 Przykłady na **zatrzymanej instalacji testowej**; katalogi nadrzędne prywatne `0700`, pliki `0600`, bez dowiązań symbolicznych:
 
 ```sh
-python3 scripts/stage4_private_recovery_drill.py snapshot --source /var/lib/dc24h-remote --destination /var/lib/dc24h-rehearsals/snapshot-001 --ack-stopped --ack-isolated
-python3 scripts/stage4_private_recovery_drill.py verify --source /var/lib/dc24h-rehearsals/snapshot-001 --ack-isolated
-python3 scripts/stage4_private_recovery_drill.py restore --source /var/lib/dc24h-rehearsals/snapshot-001 --destination /var/lib/dc24h-rehearsals/restored-001 --ack-stopped --ack-isolated
+./build/stage4_private_recovery_drill snapshot --source /var/lib/dc24h-remote --destination /var/lib/dc24h-rehearsals/snapshot-001 --ack-stopped --ack-isolated
+./build/stage4_private_recovery_drill verify --source /var/lib/dc24h-rehearsals/snapshot-001 --ack-isolated
+./build/stage4_private_recovery_drill restore --source /var/lib/dc24h-rehearsals/snapshot-001 --destination /var/lib/dc24h-rehearsals/restored-001 --ack-stopped --ack-isolated
 ```
 
 `restore` zapisuje wyłącznie do **nowego, oddzielnego** katalogu; katalogi docelowe nie mogą istnieć wcześniej; katalog docelowy nie może leżeć wewnątrz źródła ani kopii zapasowej. Narzędzie nie zastępuje danych aktywnych usług i niczego nie uruchamia. Manifest zawiera tylko rozmiary, hashe i kanoniczny czas UTC. Po preflight narzędzie ponownie sprawdza wszystkie hashe źródła i odrzuca zmiany po weryfikacji manifestu; sprawdza SHA-256 przy kopiowaniu, porównuje pięć odtworzonych plików z oryginalnym manifestem, kontroluje rozmiary, formaty MFA/passkey/replay/limiter, kanoniczny czas UTC w manifeście i łańcuch haszy audytu. Poprawny format czasu nie dowodzi jego autentyczności. Narzędzie odrzuca kopie zmodyfikowane, ucięte, niespójne i dowiązania. **Po błędzie może pozostać niekompletny katalog docelowy; nie wolno go instalować.** Odtworzony katalog zawiera tylko pięć plików usług, bez manifestu. Manifest ani pliki prywatne nie mogą trafić do artefaktów GitHub CI.

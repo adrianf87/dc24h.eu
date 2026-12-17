@@ -14,15 +14,20 @@ Mechanizm obsługuje jeden publiczny DNS SAN, istniejącą linię Certbota z pak
 
 1. Zapisz zaakceptowany SHA. Wykonaj chronioną kopię konfiguracji, plików wykonywalnych i zasobów WebAdmin, certyfikatu z kluczem, vhosta Apache, jednostek systemd i danych Certbota. Potwierdź dostęp awaryjny i ważność certyfikatu do odtworzenia.
 2. Zweryfikuj linię certyfikatu i globalne `cli.ini`. Zachowaj standalone, właściwy adres IPv4, zatwierdzony urząd certyfikacji i standardowe ścieżki Certbota. Dopuszczalne są ustawienia logów i odnowienia z pakietu Ubuntu oraz stały hook tego projektu. Sprawdź inne timery i zadania Certbota. Przed zmianą wspólnego harmonogramu zaplanuj obsługę innych certyfikatów.
-3. Przygotuj Certbot, ConfigObj i cryptography z pakietów Ubuntu. Zainstaluj [jednostki TLS](../../config/tls-renewal/) z właścicielem root i pozostaw timer odnawiania wyłączony. Umieść `scripts/tls_renewal.py` pod `/usr/local/libexec/dc24h-tls/tls_renewal.py`, a wykonywalny `scripts/tls_certbot_deploy_hook.py` pod `/usr/local/libexec/dc24h-tls/certbot-deploy-hook`. Tylko root może zapisywać te katalogi i pliki.
+3. Zainstaluj Certbot z pakietów Ubuntu oraz [jednostki TLS](../../config/tls-renewal/) z bieżącego wydania. Instalator dc24h umieszcza programy C++ w `/opt/dc24h/bin`. Zachowaj ścieżkę hooka zapisaną w Certbot i skieruj ją na dostarczony plik wykonywalny. Utrzymuj katalog hooka i jednostki systemd z właścicielem root. Pozostaw timer wyłączony.
+
+   ```sh
+   sudo install -d -m 0755 /usr/local/libexec/dc24h-tls
+   sudo ln -sfn /opt/dc24h/bin/dc24h-tls-certbot-deploy-hook /usr/local/libexec/dc24h-tls/certbot-deploy-hook
+   ```
 4. Utwórz należące do roota katalogi `/etc/dc24h-tls` (0755) i `/var/lib/dc24h-tls` (0700). Utwórz `/etc/dc24h-tls/renewal.json` z pliku przykładowego z trybem 0600. Ustaw zatwierdzoną domenę, nazwę linii i IPv4. Po decyzji właściciela i kwalifikacji ACME wpisz w `approval` wartość `OWNER_TLS_HTTP01_ACTIVATION_GO`. Przygotuj aktualny zestaw certyfikatu do pierwszego wdrożenia.
 
    ```sh
-   sudo /usr/bin/python3 -I /usr/local/libexec/dc24h-tls/tls_renewal.py bootstrap
+   sudo /opt/dc24h/bin/dc24h-tls-renewal bootstrap
    ```
 
 5. W zatwierdzonym oknie wdrożenia ustaw `SSLCertificateFile` i `SSLCertificateKeyFile` vhosta `dc24h-stage4-webadmin.conf` na `fullchain.pem` i `privkey.pem` w `/etc/dc24h-tls/served/current`. Zachowaj TCP 7178 w Listen, VirtualHost, regułach Host/Origin i konfiguracji Node. Wprowadź ścisłe reguły proxy z poprawionego przykładu Stage IV. Przed łagodnym przeładowaniem wykonaj `apache2ctl configtest`.
-6. W `[tls]` huba wskaż te same dwa pliki. Włącz prywatne `[api]` pod `/run/dc24h-stage3-api/hub.sock` i użyj istniejącego tokena `hub/state/api.token` w katalogu huba. Starsze instalacje używają `/var/lib/dc24h-stage3/api.token`. Token ma 64 znaki szesnastkowe, należy do `dc24h-stage3` i ma tryb 0600 albo 0400. Do pliku roota `/etc/dc24h-tls/hub.env` wpisz `DC24H_TLS_RELOAD_HOSTNAME=<zatwierdzona domena>`. Zainstaluj `config/tls-renewal/adcs-reload.conf.example` jako drop-in jednostki `dc24h.eu.service`. Użyj programu odnawiania z tego samego wydania Build 29. Jeśli katalog huba znajduje się pod `/home`, w drop-inie `dc24h-tls-renewal.service` ustaw `ProtectHome=tmpfs` i `BindReadOnlyPaths=<katalog-huba>/hub/state`, aby próba odnowienia mogła odczytać token. Rutynowe odnowienie korzysta z `ExecReload`.
+6. W `[tls]` huba wskaż te same dwa pliki. Włącz prywatne `[api]` pod `/run/dc24h-stage3-api/hub.sock` i użyj istniejącego tokena `hub/state/api.token` w katalogu huba. Starsze instalacje używają `/var/lib/dc24h-stage3/api.token`. Token ma 64 znaki szesnastkowe, należy do `dc24h-stage3` i ma tryb 0600 albo 0400. Do pliku roota `/etc/dc24h-tls/hub.env` wpisz `DC24H_TLS_RELOAD_HOSTNAME=<zatwierdzona domena>`. Zainstaluj `config/tls-renewal/adcs-reload.conf.example` jako drop-in jednostki `dc24h.eu.service`. Użyj programu odnawiania z zainstalowanego wydania. Jeśli katalog huba znajduje się pod `/home`, w drop-inie `dc24h-tls-renewal.service` ustaw `ProtectHome=tmpfs` i `BindReadOnlyPaths=<katalog-huba>/hub/state`, aby próba odnowienia mogła odczytać token. Rutynowe odnowienie korzysta z `ExecReload`.
 7. Przeładuj definicje systemd i aktywuj wyłącznie gniazdo zarządzania poleceniem `systemctl enable --now dc24h-tls-control.socket`. Sprawdź prywatne usługi C++, oba punkty TLS i polecenie łagodnego przeładowania Apache. Obie usługi muszą używać przygotowanego certyfikatu. Timer włączy właściciel z panelu.
 
 ## Obsługa i awaria

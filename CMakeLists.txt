@@ -38,8 +38,8 @@ else()
 endif()
 
 # The VERSION tuple above is the package number; operators see the RC build identity.
-set(DC24H_VERSION "0.9.20-rc.2+build.73")
-set(DC24H_RELEASE_NAME "RC.2 Build 73")
+set(DC24H_VERSION "0.9.20-rc.2+build.74")
+set(DC24H_RELEASE_NAME "RC.2 Build 74")
 configure_file(cmake/version.hpp.in generated/dc24h/version.hpp @ONLY)
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
@@ -55,26 +55,9 @@ set_target_properties(dc24h_service_supervisor PROPERTIES CXX_EXTENSIONS OFF)
 add_executable(dc24h-service src/service/main.cpp)
 target_include_directories(dc24h-service PRIVATE include)
 target_compile_options(dc24h-service PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-target_link_libraries(dc24h-service PRIVATE dc24h_service_supervisor CURL::libcurl nlohmann_json::nlohmann_json)
+target_link_libraries(dc24h-service PRIVATE dc24h_service_supervisor)
 set_target_properties(dc24h-service PROPERTIES CXX_EXTENSIONS OFF)
-add_library(dc24h_upgrade_support STATIC
-    src/upgrade/upgrade.cpp
-    src/upgrade/upgrade/inventory.cpp
-    src/upgrade/upgrade/journal.cpp
-    src/upgrade/upgrade/paths.cpp
-    src/upgrade/upgrade/rebuild.cpp
-    src/upgrade/upgrade/schema.cpp
-)
-target_include_directories(dc24h_upgrade_support PUBLIC src/upgrade PRIVATE include)
-target_compile_features(dc24h_upgrade_support PUBLIC cxx_std_20)
-target_compile_options(dc24h_upgrade_support PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-target_link_libraries(dc24h_upgrade_support PUBLIC nlohmann_json::nlohmann_json PRIVATE OpenSSL::Crypto)
-set_target_properties(dc24h_upgrade_support PROPERTIES CXX_EXTENSIONS OFF)
-add_executable(dc24h-upgrade-core src/upgrade/main.cpp)
-target_include_directories(dc24h-upgrade-core PRIVATE include)
-target_compile_options(dc24h-upgrade-core PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-target_link_libraries(dc24h-upgrade-core PRIVATE dc24h_upgrade_support)
-set_target_properties(dc24h-upgrade-core PROPERTIES CXX_EXTENSIONS OFF)
+add_subdirectory(src/upgrade)
 
 add_library(dc24h_stage2_preflight STATIC
     src/operations/public_stage2_preflight.cpp
@@ -135,6 +118,9 @@ set_target_properties(dc24h_text PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_text PUBLIC include)
 target_link_libraries(dc24h_text PRIVATE UTF8Proc::UTF8Proc)
 target_link_libraries(dc24h_logging PRIVATE dc24h_text)
+add_subdirectory(src/operations/installer)
+target_link_libraries(dc24h-service PRIVATE dc24h_install_support)
+add_dependencies(dc24h-service dc24h-install-support)
 
 # Detached persistent account metadata; deliberately independent of ADC/SQL.
 add_library(dc24h_accounts src/accounts/account.cpp)
@@ -265,6 +251,9 @@ add_library(MaxMindDB::MaxMindDB UNKNOWN IMPORTED)
 set_target_properties(MaxMindDB::MaxMindDB PROPERTIES
     IMPORTED_LOCATION "${MAXMINDDB_LIBRARY}"
     INTERFACE_INCLUDE_DIRECTORIES "${MAXMINDDB_INCLUDE_DIR}")
+add_subdirectory(src/operations/stage4)
+add_subdirectory(src/operations/tls_renewal)
+add_dependencies(dc24h-service dc24h-stage4-webadmin-bridge)
 
 add_library(dc24h_network src/network/tcp_server.cpp
     src/network/tcp_server/admission.cpp
@@ -557,8 +546,9 @@ foreach(target dc24h_transfers dc24h_text dc24h_search dc24h_chat dc24h_users dc
 endforeach()
 
 include(GNUInstallDirs)
-install(TARGETS dc24h dc24h-account-admin dc24h-owner dc24h-service-controller dc24h-service
-    dc24h-public-stage2-preflight dc24h-remote-pilot-check
+install(TARGETS dc24h dc24h-account-admin dc24h-owner dc24h-service-controller dc24h-service dc24h-install-support dc24h-install
+    dc24h-public-stage2-preflight dc24h-remote-pilot-check dc24h-stage4-webadmin-bridge dc24h-stage4-vps-preflight
+    dc24h-tls-renewal dc24h-tls-certbot-deploy-hook
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES config/dc24h.ini.example config/adc-accounts.ini.example config/apache2-webadmin-https-proxy.conf.example config/apache2-webadmin-remote.conf.example config/dc24h-remote-gateway.service.example config/dc24h.service.example config/dc24h.sysusers.example config/dc24h-control.service.example config/dc24h-control.sysusers.example config/49-dc24h-control.rules.example DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/dc24h)
 
@@ -609,7 +599,6 @@ if(DC24H_REQUIRE_APACHE_TESTS AND NOT BUILD_TESTING)
     message(FATAL_ERROR "DC24H_REQUIRE_APACHE_TESTS requires BUILD_TESTING=ON")
 endif()
 if(BUILD_TESTING)
-    find_package(Python3 3.8 REQUIRED COMPONENTS Development.Embed)
     find_program(OPENSSL_EXECUTABLE openssl)
     if(DC24H_REQUIRE_INTEGRATION_TESTS AND NOT OPENSSL_EXECUTABLE)
         message(FATAL_ERROR "Required integration-test tool missing: openssl")
@@ -692,16 +681,18 @@ if(BUILD_TESTING)
     target_include_directories(beta_test_support PUBLIC tests)
     target_link_libraries(beta_test_support PUBLIC process_test_support nlohmann_json::nlohmann_json)
     add_executable(install_dc24h_config_tests tests/install_dc24h_config_tests.cpp)
-    target_link_libraries(install_dc24h_config_tests PRIVATE process_test_support Python3::Python)
+    target_link_libraries(install_dc24h_config_tests PRIVATE beta_test_support dc24h_installer)
     dc24h_beta_fixture(install_dc24h_config_tests)
-    add_test(NAME installer.config COMMAND install_dc24h_config_tests "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME installer.config COMMAND install_dc24h_config_tests "${CMAKE_CURRENT_SOURCE_DIR}" "$<TARGET_FILE:dc24h-install>")
+    add_dependencies(install_dc24h_config_tests dc24h-install)
     set_tests_properties(installer.config PROPERTIES TIMEOUT 20)
     add_executable(dc24h_web_install_tests tests/dc24h_web_install_tests.cpp)
-    target_link_libraries(dc24h_web_install_tests PRIVATE api_test_support beta_test_support Python3::Python)
+    target_link_libraries(dc24h_web_install_tests PRIVATE api_test_support beta_test_support dc24h_installer)
     dc24h_beta_fixture(dc24h_web_install_tests)
     add_test(NAME installer.browser COMMAND dc24h_web_install_tests
-        "${CMAKE_CURRENT_SOURCE_DIR}" "${dc24h_test_openssl}")
-    set_tests_properties(installer.browser PROPERTIES TIMEOUT 20)
+        "${CMAKE_CURRENT_SOURCE_DIR}" "${dc24h_test_openssl}" "$<TARGET_FILE:dc24h-install-support>")
+    add_dependencies(dc24h_web_install_tests dc24h-install-support)
+    set_tests_properties(installer.browser PROPERTIES TIMEOUT 25)
 
     add_executable(migration_catalog_tests tests/migration_catalog_tests.cpp)
     target_link_libraries(migration_catalog_tests PRIVATE beta_test_support)
@@ -734,6 +725,9 @@ if(BUILD_TESTING)
     add_executable(beta_evidence scripts/beta_evidence_cli.cpp)
     target_link_libraries(beta_evidence PRIVATE beta_evidence_support)
     dc24h_beta_fixture(beta_evidence)
+    add_executable(stage5_qualification_evidence scripts/stage5_qualification_evidence.cpp)
+    target_link_libraries(stage5_qualification_evidence PRIVATE beta_evidence_support)
+    dc24h_beta_fixture(stage5_qualification_evidence)
 
     function(add_beta_fixture_test name target library)
         add_executable(${target} tests/${target}.cpp)
@@ -749,6 +743,23 @@ if(BUILD_TESTING)
     add_library(stage4_private_recovery_support STATIC tests/stage4_private_recovery.cpp)
     target_link_libraries(stage4_private_recovery_support PUBLIC beta_test_support PRIVATE OpenSSL::Crypto)
     dc24h_beta_fixture(stage4_private_recovery_support)
+    add_executable(stage1_perf_gate scripts/stage1_perf_gate.cpp)
+    target_link_libraries(stage1_perf_gate PRIVATE stage4_performance_support)
+    dc24h_beta_fixture(stage1_perf_gate)
+    add_executable(stage1_recovery_bundle scripts/stage1_recovery_bundle.cpp)
+    target_link_libraries(stage1_recovery_bundle PRIVATE stage4_private_recovery_support)
+    dc24h_beta_fixture(stage1_recovery_bundle)
+    add_executable(stage4_perf_probe scripts/stage4_perf_probe.cpp)
+    target_link_libraries(stage4_perf_probe PRIVATE stage4_performance_support)
+    dc24h_beta_fixture(stage4_perf_probe)
+    add_executable(stage4_private_recovery_drill scripts/stage4_private_recovery_drill.cpp)
+    target_link_libraries(stage4_private_recovery_drill PRIVATE stage4_private_recovery_support)
+    dc24h_beta_fixture(stage4_private_recovery_drill)
+    foreach(target stage4_test_install stage4_test_database)
+        add_executable(${target} scripts/${target}.cpp)
+        target_link_libraries(${target} PRIVATE beta_test_support)
+        dc24h_beta_fixture(${target})
+    endforeach()
 
     set(stage1_loopback_reference "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/stage1_ubuntu_loopback_reference.json")
     add_beta_fixture_test(beta.05.stage1.perf.gate stage1_perf_gate_tests stage4_performance_support)
@@ -778,6 +789,7 @@ if(BUILD_TESTING)
     add_beta_fixture_test(installer.upgrade dc24h_upgrade_tests dc24h_upgrade_support
         "$<TARGET_FILE:dc24h-upgrade-core>")
     target_link_libraries(dc24h_upgrade_tests PRIVATE beta_test_support)
+    add_dependencies(dc24h_upgrade_tests dc24h-upgrade-core)
 
     add_beta_fixture_test(beta.baseline beta_baseline_tests beta_test_support "${CMAKE_CURRENT_SOURCE_DIR}")
     add_executable(beta_release_gate_tests tests/beta_release_gate_tests.cpp)
@@ -1952,11 +1964,12 @@ if(BUILD_TESTING)
     endif()
     # These fixtures are invoked explicitly by the hosted VM workflow.
     add_executable(tls_renewal_systemd_tests tests/tls_renewal_systemd_tests.cpp)
-    target_link_libraries(tls_renewal_systemd_tests PRIVATE process_test_support Python3::Python)
+    target_link_libraries(tls_renewal_systemd_tests PRIVATE process_test_support dc24h_tls_renewal)
+    add_dependencies(tls_renewal_systemd_tests dc24h-tls-renewal)
     dc24h_beta_fixture(tls_renewal_systemd_tests)
     if(TARGET tls_test_credentials)
         add_executable(tls_renewal_acme_tests tests/tls_renewal_acme_tests.cpp)
-        target_link_libraries(tls_renewal_acme_tests PRIVATE tls_test_credentials Python3::Python
+        target_link_libraries(tls_renewal_acme_tests PRIVATE tls_test_credentials dc24h_tls_renewal dc24h_stage4_bridge
             CURL::libcurl nlohmann_json::nlohmann_json Threads::Threads)
         dc24h_beta_fixture(tls_renewal_acme_tests)
     endif()

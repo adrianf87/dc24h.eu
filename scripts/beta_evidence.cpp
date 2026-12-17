@@ -56,7 +56,33 @@ struct Junit {
     bool summary;
     std::map<std::size_t, std::size_t> active;
     std::exception_ptr failure;
+    bool qualification = false;
+    std::size_t transcript_depth = 0;
+    std::string transcript;
 };
+
+bool legacy_skipped(std::string_view transcript) {
+    constexpr std::string_view prefix = "OK (skipped=";
+    while (!transcript.empty()) {
+        const auto newline = transcript.find('\n');
+        auto line = transcript.substr(0, newline);
+        const auto end = line.find_last_not_of(" \t\r\v\f");
+        if (end != line.npos) {
+            line = line.substr(0, end + 1);
+        }
+        if (line.starts_with(prefix) && line.ends_with(')') && line.size() > prefix.size() + 1) {
+            const auto digits = line.substr(prefix.size(), line.size() - prefix.size() - 1);
+            if (digits.front() != '0' && digits.find_first_not_of("0123456789") == digits.npos) {
+                return true;
+            }
+        }
+        if (newline == transcript.npos) {
+            break;
+        }
+        transcript.remove_prefix(newline + 1);
+    }
+    return false;
+}
 
 void xml_start(void* data, const char* name, const char** attributes) noexcept {
     auto& xml = *static_cast<Junit*>(data);
@@ -70,6 +96,10 @@ void xml_start(void* data, const char* name, const char** attributes) noexcept {
             auto& item = xml.cases[parent->second];
             item.skipped |= tag == "skipped";
             item.failed |= tag == "error" || tag == "failure";
+            if (xml.qualification && tag == "system-out") {
+                xml.transcript_depth = xml.depth;
+                xml.transcript.clear();
+            }
         }
         if (tag != "testcase" || xml.depth == 1) {
             return;
@@ -98,24 +128,51 @@ void xml_start(void* data, const char* name, const char** attributes) noexcept {
 
 void xml_end(void* data, const char*) noexcept {
     auto& xml = *static_cast<Junit*>(data);
+    if (xml.transcript_depth == xml.depth && xml.depth != 0) {
+        try {
+            auto& item = xml.cases[xml.active.at(xml.depth - 1)];
+            item.skipped |= legacy_skipped(xml.transcript);
+            xml.transcript.clear();
+            xml.transcript_depth = 0;
+        } catch (...) {
+            xml.failure = std::current_exception();
+            XML_StopParser(xml.parser, XML_FALSE);
+        }
+    }
     xml.active.erase(xml.depth--);
+}
+
+void xml_text(void* data, const char* text, int length) noexcept {
+    auto& xml = *static_cast<Junit*>(data);
+    if (xml.transcript_depth != 0 && xml.transcript_depth == xml.depth) {
+        try {
+            xml.transcript.append(text, static_cast<std::size_t>(length));
+        } catch (...) {
+            xml.failure = std::current_exception();
+            XML_StopParser(xml.parser, XML_FALSE);
+        }
+    }
 }
 
 void xml_doctype(void* data, const char*, const char*, const char*, int) noexcept {
     XML_StopParser(static_cast<Junit*>(data)->parser, XML_FALSE);
 }
 
-std::vector<Case> read_junit_cases(const fs::path& path, const std::set<std::string>* required, bool summary) {
+std::vector<Case> read_junit_cases(const fs::path& path, const std::set<std::string>* required, bool summary,
+                                  bool qualification = false) {
     require(fs::is_regular_file(path), "Missing CTest JUnit");
     std::ifstream input(path, std::ios::binary);
     require(input.good(), "Cannot read CTest JUnit");
     std::unique_ptr<std::remove_pointer_t<XML_Parser>, decltype(&XML_ParserFree)>
         parser(XML_ParserCreateNS(nullptr, '|'), XML_ParserFree);
     require(parser != nullptr, "Cannot initialize JUnit parser");
-    Junit xml{parser.get(), {}, required, 0, summary, {}, {}};
+    Junit xml{parser.get(), {}, required, 0, summary, {}, {}, qualification, 0, {}};
     XML_SetUserData(parser.get(), &xml);
     XML_SetElementHandler(parser.get(), xml_start, xml_end);
     XML_SetStartDoctypeDeclHandler(parser.get(), xml_doctype);
+    if (qualification) {
+        XML_SetCharacterDataHandler(parser.get(), xml_text);
+    }
     std::array<char, 8192> block{};
     std::size_t bytes = 0;
     do {
@@ -193,6 +250,27 @@ Json suite_summary(const fs::path& path, DurationGroups mode) {
 }
 
 } // namespace
+
+QualificationCases qualification_junit(const fs::path& path) {
+    try {
+        if (!fs::is_regular_file(path)) {
+            return {{"report", "NOT TESTED"}};
+        }
+        const auto cases = read_junit_cases(path, nullptr, true, true);
+        require(!cases.empty(), "JUnit report contains no tests");
+        static const std::regex safe_name(R"([a-zA-Z0-9][a-zA-Z0-9 _.,():'/+\-]{0,179})");
+        static const std::regex unexpected_token(R"(\b(?:[a-fA-F0-9]{24,}|[0-9]{8})\b)");
+        QualificationCases result;
+        for (const auto& test : cases) {
+            const auto valid = std::regex_match(test.name, safe_name) && !std::regex_search(test.name, unexpected_token);
+            result.emplace_back(valid ? test.name : "case " + std::to_string(result.size() + 1),
+                                test.failed ? "FAIL" : (test.skipped || test.status == "notrun") ? "SKIP" : "PASS");
+        }
+        return result;
+    } catch (const std::exception&) {
+        return {{"invalid JUnit report", "FAIL"}};
+    }
+}
 
 Json ci_junit_summary(const fs::path& junit, std::string_view suite, std::string_view sha) {
     static const std::regex suite_name("[A-Za-z0-9_.-]{1,80}");

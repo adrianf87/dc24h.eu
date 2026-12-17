@@ -60,8 +60,8 @@ jobs:
       - name: Install native fixture packages
         run: |
           bash .github/scripts/install-ci-deps.sh \
-            build-essential cmake libssl-dev libcurl4-openssl-dev libmaxminddb-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev \
-            nlohmann-json3-dev libexpat1-dev libzip-dev python3-dev pkg-config mariadb-server apache2 msmtp openssl ncdc libsqlite3-dev
+            build-essential cmake libssl-dev libcurl4-openssl-dev libmaxminddb-dev libarchive-dev zlib1g-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev \
+            nlohmann-json3-dev libexpat1-dev libzip-dev pkg-config mariadb-server apache2 msmtp openssl ncdc libsqlite3-dev
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         id: node_setup
         with:
@@ -73,6 +73,7 @@ jobs:
         run: |
           cmake -S . -B "$STAGE5_BUILD" -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=ON -DDC24H_REQUIRE_INTEGRATION_TESTS=ON
+          cmake --build "$STAGE5_BUILD" --target stage5_qualification_evidence --parallel "$(nproc)"
           cmake --build "$STAGE5_BUILD" --parallel "$(nproc)"
       - name: Prepare WebAdmin and Chromium fixtures
         id: web_build
@@ -144,9 +145,9 @@ jobs:
           node_prefix=$(dirname "$(dirname "$(command -v node)")")
           fixture_env=("PATH=$node_prefix/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/bin"
                        "GITHUB_ACTIONS=$GITHUB_ACTIONS" "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT")
-          sudo -n env "${fixture_env[@]}" python3 scripts/stage4_install.py "$node_prefix" "$STAGE5_BUILD" 7178 \
+          sudo -n env "${fixture_env[@]}" "$STAGE5_BUILD/dc24h-install-support" stage4-install --source "$PWD" "$node_prefix" "$STAGE5_BUILD" 7178 \
             >"$STAGE5_RAW/database.log" 2>&1
-          sudo -n env "${fixture_env[@]}" python3 scripts/stage4_test_database.py 7178 >>"$STAGE5_RAW/database.log" 2>&1
+          sudo -n env "${fixture_env[@]}" "$STAGE5_BUILD/stage4_test_database" 7178 >>"$STAGE5_RAW/database.log" 2>&1
           ctest --test-dir "$STAGE5_BUILD" --no-tests=error --output-on-failure -R '^beta\.04\.stage4\.msmtp$' \
             >>"$STAGE5_RAW/database.log" 2>&1
       - name: Export redacted JUnit, log and SHA-256 manifest
@@ -161,8 +162,15 @@ jobs:
           BROWSER_OUTCOME: ${{ steps.browser.outcome }}
           DATABASE_OUTCOME: ${{ steps.database.outcome }}
         run: |
+          evidence_tool="$STAGE5_BUILD/stage5_qualification_evidence"
+          if [[ ! -x "$evidence_tool" ]]; then
+            export_build="$RUNNER_TEMP/stage5-export"
+            cmake -S . -B "$export_build" -DCMAKE_BUILD_TYPE=Release
+            cmake --build "$export_build" --target stage5_qualification_evidence --parallel "$(nproc)"
+            evidence_tool="$export_build/stage5_qualification_evidence"
+          fi
           result=0
-          python3 scripts/stage5_qualification_evidence.py --sha "$SOURCE_SHA" --output "$STAGE5_REPORT" \
+          "$evidence_tool" --sha "$SOURCE_SHA" --output "$STAGE5_REPORT" \
             --junit "native=$STAGE5_RAW/native.xml" --junit "node=$STAGE5_RAW/node.xml" \
             --junit "browser=$STAGE5_RAW/browser.xml" \
             --check "native-build=${NATIVE_BUILD_OUTCOME:-skipped}" --check "web-build=${WEB_BUILD_OUTCOME:-skipped}" \

@@ -7,6 +7,8 @@
 #include <set>
 
 namespace beta_test {
+using QualificationCases = std::vector<std::pair<std::string, std::string>>;
+QualificationCases qualification_junit(const fs::path& path);
 Json ci_junit_summary(const fs::path& junit, std::string_view suite, std::string_view sha);
 Json ci_timing_summary(const fs::path& ctest, const fs::path& browser, std::string_view image, std::string_view sha);
 Json ci_provenance(const Json& report, std::string_view sha, std::string_view suite,

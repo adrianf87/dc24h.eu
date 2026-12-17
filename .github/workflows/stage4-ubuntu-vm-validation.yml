@@ -36,7 +36,7 @@ jobs:
       - name: Compile isolated Stage IV hub on Ubuntu
         run: |
           bash .github/scripts/install-ci-deps.sh \
-            build-essential cmake libssl-dev libcurl4-openssl-dev libmaxminddb-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev python3-dev pkg-config mariadb-server apache2 openssl
+            build-essential cmake libssl-dev libcurl4-openssl-dev libmaxminddb-dev libarchive-dev zlib1g-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev pkg-config mariadb-server apache2 openssl
           cmake -S . -B build/Stage4VM -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
           cmake --build build/Stage4VM --target dc24h dc24h-account-admin account_webadmin_tests \
               beta06_authenticated_api_process_tests beta06_previous_version_rollback beta07_dpkg_process_tests \

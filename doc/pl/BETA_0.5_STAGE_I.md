@@ -28,7 +28,7 @@ Na każdej z trzech wersji Ubuntu workflow zbiera kontrolowane próbki ADC/ADCS 
 Narzędzie czterech profili i walidator danych docelowych pozostają w repozytorium na przyszłość, ale **nie wykonujemy ich** na Debianie ani Xeonie w obecnej jednostce:
 
 ```sh
-python3 scripts/stage1_perf_gate.py --policy /private/stage1-policy.json --evidence /private/stage1-observations.json
+./build/stage1_perf_gate --policy /private/stage1-policy.json --evidence /private/stage1-observations.json
 ```
 
 Ta komenda wymaga osobno przygotowanych danych i **nie jest uruchamiana przez bieżące CI**. Pomiary Ubuntu nie dowodzą wydajności Debiana 13/Xeona ani produkcyjnego RPO/RTO. Raporty zachowują `capacity_claim: false`.
@@ -46,8 +46,8 @@ Na **jednorazowym, autoryzowanym** pilotażu zatrzymaj gateway i wstrzymaj zapis
 Po wykonaniu migawki i przygotowaniu pustego prywatnego katalogu `pair`, powiąż i zweryfikuj pliki (podmień przykładowe ścieżki i tekst SHA na rzeczywiste, dokładnie 40 małych znaków szesnastkowych):
 
 ```sh
-python3 scripts/stage1_recovery_bundle.py pair --mariadb-dump /private/pilot.sql --private-snapshot /private/gateway-snapshot --pair-directory /private/pair --commit-sha FULL40CHARSHa --ack-stopped --ack-isolated
-python3 scripts/stage1_recovery_bundle.py verify --mariadb-dump /private/pilot.sql --private-snapshot /private/gateway-snapshot --pair-directory /private/pair --ack-isolated
+./build/stage1_recovery_bundle pair --mariadb-dump /private/pilot.sql --private-snapshot /private/gateway-snapshot --pair-directory /private/pair --commit-sha FULL40CHARSHa --ack-stopped --ack-isolated
+./build/stage1_recovery_bundle verify --mariadb-dump /private/pilot.sql --private-snapshot /private/gateway-snapshot --pair-directory /private/pair --ack-isolated
 ```
 
 Manifest zawiera wyłącznie hashe, rozmiary, znacznik czasu i SHA; nie jest podpisany i sam nie dowodzi równoczesności kopii. Na świeżej, oddzielnej bazie odtwórz zrzut, sprawdź schemat v11, rekordy i uprawnienia, odtwórz prywatne pliki **do nowego katalogu**, uruchom pilotażowe usługi i sprawdź hasło + TOTP/passkey, odwołanie sesji/uprawnień i ciąg audytu. Zasymuluj awarię, zmierz RPO/RTO oraz wycofanie wersji. Nie importuj zrzutu z `CREATE/DROP DATABASE` do produkcji i nie nadpisuj aktywnego katalogu. Drugi operator musi zweryfikować wyniki.

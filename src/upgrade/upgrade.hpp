@@ -26,7 +26,11 @@ fs::path canonical_path(const std::string& value, bool leaf_may_be_link = false)
 void check_publish_path(const std::string& value);
 std::string digest(const fs::path& path);
 Json plan_files(const Json& old, const std::set<std::string>& new_paths, const Strings& units);
+Json describe_installation_files(const Json& entries);
+void validate_npm_tree(const Json& previous_inventory, bool allow_legacy);
 void journal(const fs::path& folder, std::string_view phase, const Json& fields);
+Json snapshot_files(const fs::path& folder, const Strings& paths, bool require_installation);
+void restore_files(const fs::path& folder, const fs::path& archive, const std::string& expected, const Strings& paths);
 void remove_managed_units(const Strings& units, const Json& indexed, const Strings& target_units,
                           const std::function<fs::path(const Json&)>& verify,
                           const std::function<void(const Strings&)>& disable);
@@ -50,6 +54,8 @@ public:
 void assert_scratch(Database& source, Database& scratch, const std::string& name, bool empty);
 std::string normalized_schema(const fs::path& path);
 void check_tables(const Json& tables);
+Json capture_grants(Database& database, const std::string& name, const std::string& id, const std::string& hub_user);
+void restore_grants(Database& database, const Json& saved);
 
 struct RebuiltDatabase {
     fs::path prepared;

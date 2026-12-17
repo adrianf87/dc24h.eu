@@ -27,7 +27,7 @@ For each GitHub-hosted Ubuntu image, the isolated VM workflow collects bounded l
 The existing standalone four-profile tool and offline validator remain available for a future authorized campaign, but are **not** run against Debian or the Xeon in this unit:
 
 ```sh
-python3 scripts/stage1_perf_gate.py --policy /private/stage1-policy.json --evidence /private/stage1-observations.json
+./build/stage1_perf_gate --policy /private/stage1-policy.json --evidence /private/stage1-observations.json
 ```
 
 This command requires separately prepared evidence and therefore is **not executed by current CI**. No Ubuntu CI value establishes target Debian 13 Xeon throughput or production RPO/RTO. All reports mark `capacity_claim: false`.
@@ -45,8 +45,8 @@ For any separate operator drill on an authorized **disposable** pilot, stop the 
 Bind the two immutable filesets after snapshot verification (paths below are examples only; create an empty `0700` pair directory first):
 
 ```sh
-python3 scripts/stage1_recovery_bundle.py pair --mariadb-dump /private/pilot.sql --private-snapshot /private/gateway-snapshot --pair-directory /private/pair --commit-sha FULL40CHARSHa --ack-stopped --ack-isolated
-python3 scripts/stage1_recovery_bundle.py verify --mariadb-dump /private/pilot.sql --private-snapshot /private/gateway-snapshot --pair-directory /private/pair --ack-isolated
+./build/stage1_recovery_bundle pair --mariadb-dump /private/pilot.sql --private-snapshot /private/gateway-snapshot --pair-directory /private/pair --commit-sha FULL40CHARSHa --ack-stopped --ack-isolated
+./build/stage1_recovery_bundle verify --mariadb-dump /private/pilot.sql --private-snapshot /private/gateway-snapshot --pair-directory /private/pair --ack-isolated
 ```
 
 Replace `FULL40CHARSHa` with the real 40-character lowercase Git SHA. The pairing manifest stores only hashes, sizes, timestamp and SHA, not contents or private paths; it is not signed and cannot prove that the dump and snapshot were taken together. In a fresh separate MariaDB instance, have the operator import that reviewed dump, verify schema v11 and row counts/permission grants, restore five files into a **new** directory, start the disposable services, check password + TOTP/passkey, revoked sessions/grants and audit integrity, inject an outage, and time safe recovery and rollback. Never import a dump with database create/drop statements into live production; never overwrite live private state. A second operator must validate RPO/RTO and the completed checklist.

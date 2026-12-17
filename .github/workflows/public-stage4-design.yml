@@ -34,12 +34,10 @@ on:
       - 'database/stage4/**'
       - 'config/stage4-webadmin-bootstrap.env.example'
       - 'config/dc24h.eu.service.example'
-      - 'scripts/dc24h_service.py'
+      - 'src/operations/installer/**'
       - 'src/service/**'
-      - 'scripts/dc24h_stage4_init.py'
-      - 'scripts/stage4_install.py'
-      - 'scripts/stage4_test_install.py'
-      - 'scripts/stage4_test_database.py'
+      - 'scripts/stage4_test_install.cpp'
+      - 'scripts/stage4_test_database.cpp'
       - 'tests/stage4_msmtp_process.cpp'
       - 'src/account_admin.cpp'
       - 'src/owner_admin.cpp'
@@ -59,8 +57,8 @@ on:
       - 'doc/us/WEBADMIN_API_INTEGRATION_PLAN.md'
       - 'doc/pl/WEBADMIN_API_INTEGRATION_PLAN.md'
       - 'config/dc24h-stage4-webadmin.sysusers.example'
-      - 'scripts/stage4_webadmin_bridge.py'
-      - 'scripts/stage4_maxminddb.py'
+      - 'src/operations/stage4/**'
+      - 'src/operations/private_files.*'
       - 'tests/stage4_webadmin_bridge_tests.cpp'
       - 'doc/us/STAGE_IV_EMAIL_ENROLLMENT.md'
       - 'doc/pl/STAGE_IV_EMAIL_ENROLLMENT.md'
@@ -78,7 +76,7 @@ on:
       - 'tests/beta_recovery_support.*'
       - 'tests/beta06_authenticated_api_main.cpp'
       - 'tests/stage4_vps_preflight_tests.cpp'
-      - 'scripts/stage4_vps_preflight.py'
+      - 'scripts/stage4_vps_preflight.cpp'
       - 'CMakeLists.txt'
       - 'webadmin/package.json'
       - 'webadmin/package-lock.json'
@@ -112,7 +110,9 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Install native source policy test dependencies
-        run: bash .github/scripts/install-ci-deps.sh build-essential cmake libssl-dev nlohmann-json3-dev python3-dev
+        run: |
+          bash .github/scripts/install-ci-deps.sh build-essential cmake libssl-dev nlohmann-json3-dev \
+            libcurl4-openssl-dev libmaxminddb-dev libarchive-dev zlib1g-dev
       - name: Verify design boundaries without network or sudo
         run: |
           cmake -S cmake/source-policy -B "$RUNNER_TEMP/dc24h-source-policy" -DCMAKE_BUILD_TYPE=Release -DDC24H_BUILD_STAGE4_SCRIPT_TESTS=ON
@@ -200,7 +200,8 @@ jobs:
           persist-credentials: false
       - name: Build native Stage IV bridge fixture
         run: |
-          bash .github/scripts/install-ci-deps.sh build-essential cmake libssl-dev nlohmann-json3-dev python3-dev
+          bash .github/scripts/install-ci-deps.sh build-essential cmake libssl-dev nlohmann-json3-dev \
+            libcurl4-openssl-dev libmaxminddb-dev libarchive-dev zlib1g-dev
           cmake -S cmake/source-policy -B "$RUNNER_TEMP/dc24h-bridge-build" -DCMAKE_BUILD_TYPE=Release \
             -DDC24H_BUILD_STAGE4_SCRIPT_TESTS=ON
           cmake --build "$RUNNER_TEMP/dc24h-bridge-build" --target stage4_webadmin_bridge_tests --parallel "$(nproc)"
@@ -210,8 +211,6 @@ jobs:
           # PrivateNetwork isolates this synthetic fixture from the VPS.
           fixture=$(mktemp -d /var/tmp/dc24h-stage4-ci.XXXXXXXX)
           trap 'rm -rf -- "$fixture"' EXIT
-          install -d -m 0755 "$fixture/scripts"
-          install -m 0644 scripts/stage4_webadmin_bridge.py scripts/stage4_maxminddb.py "$fixture/scripts/"
           install -m 0755 "$RUNNER_TEMP/dc24h-bridge-build/stage4_webadmin_bridge_tests" "$fixture/"
           chmod 0755 "$fixture"
           sudo -n -u nobody test -x "$fixture/stage4_webadmin_bridge_tests"
@@ -220,7 +219,7 @@ jobs:
             --property=PrivateNetwork=yes --property=ProtectSystem=strict \
             --property=TemporaryFileSystem=/tmp:rw,mode=1777 \
             --property="WorkingDirectory=$fixture" \
-            "$fixture/stage4_webadmin_bridge_tests" "$fixture"
+            "$fixture/stage4_webadmin_bridge_tests"
 
   mariadb-qualification:
     name: Disposable Stage IV MariaDB and C++ authentication / ${{ matrix.os }}
@@ -246,8 +245,8 @@ jobs:
       - name: Install Ubuntu build and database packages
         run: |
           bash .github/scripts/install-ci-deps.sh \
-            cmake g++ libssl-dev libcurl4-openssl-dev libmaxminddb-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev \
-            nlohmann-json3-dev libexpat1-dev libzip-dev python3-dev pkg-config mariadb-server apache2 msmtp openssl
+            cmake g++ libssl-dev libcurl4-openssl-dev libmaxminddb-dev libarchive-dev zlib1g-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev \
+            nlohmann-json3-dev libexpat1-dev libzip-dev pkg-config mariadb-server apache2 msmtp openssl
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
@@ -260,7 +259,8 @@ jobs:
         run: |
           cmake -S . -B "$RUNNER_TEMP/stage4-build" -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/stage4-build" --parallel "$(nproc)" \
-            --target dc24h dc24h-owner dc24h-account-admin dc24h-service stage4_msmtp_process
+            --target dc24h dc24h-owner dc24h-account-admin dc24h-service dc24h-install dc24h-stage4-vps-preflight \
+              dc24h-tls-renewal dc24h-tls-certbot-deploy-hook stage4_test_install stage4_test_database stage4_msmtp_process
       - name: Verify Stage IV install, reinstall, refusal and rollback on disposable Ubuntu
         env:
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -273,11 +273,11 @@ jobs:
           sudo -n env "PATH=$node_dir/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/bin" \
             "GITHUB_ACTIONS=$GITHUB_ACTIONS" "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT" \
             "npm_config_cache=$installer_cache" "npm_config_offline=true" \
-            python3 ./scripts/stage4_test_install.py "$node_dir" "$RUNNER_TEMP/stage4-build"
+            "$RUNNER_TEMP/stage4-build/stage4_test_install" "$node_dir" "$RUNNER_TEMP/stage4-build"
       - name: Exercise disposable MariaDB and account tests without replacing live WebAdmin
         run: |
           node_dir=$(dirname "$(dirname "$(command -v node)")")
           sudo -n env "PATH=$node_dir/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/bin" \
             "GITHUB_ACTIONS=$GITHUB_ACTIONS" "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT" \
-            python3 ./scripts/stage4_test_database.py 7178
+            "$RUNNER_TEMP/stage4-build/stage4_test_database" 7178
           ctest --test-dir "$RUNNER_TEMP/stage4-build" --no-tests=error --output-on-failure -R '^beta\.04\.stage4\.msmtp$'

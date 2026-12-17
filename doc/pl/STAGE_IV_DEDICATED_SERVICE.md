@@ -37,7 +37,7 @@ Hub przechowuje klucz w prywatnym pliku `maxminddb/automatic.json` z uprawnienia
 2. Zaloguj się jako właściciel i otwórz **Ustawienia → MaxMindDB**. Wskaż po jednym archiwum dla każdej edycji i wybierz **Zainstaluj bazy**. Łączny limit przesyłania to 128 MiB.
 3. Sprawdź datę kompilacji i rozmiar każdej zainstalowanej bazy. Administrator może przeglądać zainstalowany komplet.
 
-WebAdmin sprawdza wszystkie trzy edycje MMDB przed wymianą bieżącego kompletu. Pliki dla obsługiwanego huba są dostępne w `<HUB_HOME>/hub/state/maxminddb/current/` lub w `/var/lib/dc24h-stage3/maxminddb/current/` przy starszej lokalizacji. Kreator WWW instaluje pakiet systemowy `python3-maxminddb`. Przy aktualizacji offline zainstaluj pakiet przed uruchomieniem aktualizacji.
+WebAdmin sprawdza wszystkie trzy edycje MMDB przed wymianą bieżącego kompletu. Pliki dla obsługiwanego huba są dostępne w `<HUB_HOME>/hub/state/maxminddb/current/` lub w `/var/lib/dc24h-stage3/maxminddb/current/` przy starszej lokalizacji. Natywny most weryfikuje archiwa za pomocą libarchive i zlib, a pliki MMDB za pomocą libmaxminddb.
 
 ## Starsza instalacja z osobnymi usługami
 
@@ -81,12 +81,13 @@ instalację w konsoli dostawcy, jako root.
 
 ```sh
 apt-get update
-apt-get install cmake g++ libssl-dev libcurl4-openssl-dev libmaxminddb-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev \
+apt-get install cmake g++ libssl-dev libcurl4-openssl-dev libmaxminddb-dev libarchive-dev zlib1g-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev \
   nlohmann-json3-dev mariadb-server mariadb-client msmtp apache2 ca-certificates
-cmake -S . -B build-stage4 -DCMAKE_BUILD_TYPE=Release
-cmake --build build-stage4 --parallel "$(nproc)" --target dc24h dc24h-owner dc24h-account-admin dc24h-service
+cmake -S . -B build-stage4 -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+cmake --build build-stage4 --parallel "$(nproc)" --target dc24h dc24h-owner dc24h-account-admin dc24h-service dc24h-install \
+  dc24h-stage4-vps-preflight dc24h-tls-renewal dc24h-tls-certbot-deploy-hook
 public_port=7178 # Dla zatwierdzonego historycznego Debiana wybierz 7278.
-./scripts/stage4_install.py /opt/node24-release build-stage4 "$public_port"
+./build-stage4/dc24h-install-support stage4-install --source . /opt/node24-release build-stage4 "$public_port"
 ```
 
 Przed rozpakowaniem Node.js 24 LTS do `/opt/node24-release` sprawdź sumę
@@ -250,9 +251,9 @@ nowsze rejestracje. Zachowaj działający hub ADCS i certyfikat Let's Encrypt.
 
 ## Odbiór
 
-Workflow testowy uruchamia `scripts/stage4_test_install.py` na jednorazowym
+Workflow testowy uruchamia `stage4_test_install` na jednorazowym
 runnerze, żeby sprawdzić zachowanie witryny, ponowną instalację, awarię i
-wycofanie. Test `scripts/stage4_test_database.py 7178` z osobną bazą sprawdza inicjalizację konta, migracje,
+wycofanie. Test `stage4_test_database 7178` z osobną bazą sprawdza inicjalizację konta, migracje,
 C++ i MariaDB, transakcje, rejestrację, kody, symulowane awarie SMTP, restart
 bazy oraz kopię i odtwarzanie w środowisku jednorazowym. CI obejmuje
 GitHub-hosted Ubuntu 22.04, 24.04 i 26.04 dla dokładnego SHA badanego kodu.

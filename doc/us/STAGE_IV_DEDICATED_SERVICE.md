@@ -37,7 +37,7 @@ The hub stores the license in the private `maxminddb/automatic.json` file with m
 2. Sign in as Owner and open **Settings → MaxMindDB**. Select one archive per edition and choose **Install databases**. The combined upload limit is 128 MiB.
 3. Check the build date and size of each installed database in the panel. Administrators can view the installed set.
 
-WebAdmin validates the three MMDB editions before replacing the current set. The files are available under `<HUB_HOME>/hub/state/maxminddb/current/` or `/var/lib/dc24h-stage3/maxminddb/current/` for a legacy hub home. They belong to the hub that WebAdmin manages. The browser installer provides the `python3-maxminddb` system package. Install this package before an offline upgrade.
+WebAdmin validates the three MMDB editions before replacing the current set. The files are available under `<HUB_HOME>/hub/state/maxminddb/current/` or `/var/lib/dc24h-stage3/maxminddb/current/` for a legacy hub home. They belong to the hub that WebAdmin manages. The native bridge validates archives with libarchive and zlib and reads MMDB metadata with libmaxminddb.
 
 ## Legacy split services
 
@@ -82,12 +82,13 @@ Perform the installation from the provider console as root.
 
 ```sh
 apt-get update
-apt-get install cmake g++ libssl-dev libcurl4-openssl-dev libmaxminddb-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev \
+apt-get install cmake g++ libssl-dev libcurl4-openssl-dev libmaxminddb-dev libarchive-dev zlib1g-dev libgcrypt20-dev libutf8proc-dev libmariadb-dev \
   nlohmann-json3-dev mariadb-server mariadb-client msmtp apache2 ca-certificates
-cmake -S . -B build-stage4 -DCMAKE_BUILD_TYPE=Release
-cmake --build build-stage4 --parallel "$(nproc)" --target dc24h dc24h-owner dc24h-account-admin dc24h-service
+cmake -S . -B build-stage4 -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+cmake --build build-stage4 --parallel "$(nproc)" --target dc24h dc24h-owner dc24h-account-admin dc24h-service dc24h-install \
+  dc24h-stage4-vps-preflight dc24h-tls-renewal dc24h-tls-certbot-deploy-hook
 public_port=7178 # Use 7278 for the approved historical Debian deployment.
-./scripts/stage4_install.py /opt/node24-release build-stage4 "$public_port"
+./build-stage4/dc24h-install-support stage4-install --source . /opt/node24-release build-stage4 "$public_port"
 ```
 
 Verify the Node tarball with Node.js's signed `SHASUMS256.txt` using a trusted
@@ -274,9 +275,9 @@ Stage III service in place.
 
 ## Acceptance
 
-The hosted test workflow runs `scripts/stage4_test_install.py` on a disposable
+The hosted test workflow runs `stage4_test_install` on a disposable
 runner for vhost preservation, reinstall, failure, and rollback. It runs
-`scripts/stage4_test_database.py 7178` with a separate local database. The test exercises native SQL migrations, owner initialization,
+`stage4_test_database 7178` with a separate local database. The test exercises native SQL migrations, owner initialization,
 the C++ proof path, session and challenge transactions, signup, SMTP rejection
 with a mock sender, backup/restore and restart of the disposable MariaDB.
 GitHub qualification covers hosted Ubuntu 22.04, 24.04 and 26.04 on the

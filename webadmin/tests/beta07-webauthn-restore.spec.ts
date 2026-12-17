@@ -20,7 +20,8 @@ test("real virtual authenticator authenticates after fresh private-file restore 
   const base = mkdtempSync(join(tmpdir(), "beta07-webauthn-")); chmodSync(base, 0o700);
   const source = join(base, "source"), snapshot = join(base, "snapshot"), restored = join(base, "restored");
   const cert = join(base, "leaf.pem"), key = join(base, "leaf.key");
-  const recoveryScript = fileURLToPath(new URL("../../scripts/stage4_private_recovery_drill.py", import.meta.url));
+  const recoveryBinary = process.env.DC24H_STAGE4_RECOVERY ??
+    fileURLToPath(new URL("../../build/stage4_private_recovery_drill", import.meta.url));
   const generated = spawnSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes",
     "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
     "-keyout", key, "-out", cert], { stdio: "pipe", timeout: 15000 });
@@ -165,7 +166,7 @@ test("real virtual authenticator authenticates after fresh private-file restore 
     // The same recovery tool as the Ubuntu VM tests copies and verifies all
     // five stores, creating fresh directories with owner-only permissions.
     const recovery = (action: "snapshot" | "restore", from: string, to: string) =>
-      spawnSync("python3", [recoveryScript, action, "--source", from,
+      spawnSync(recoveryBinary, [action, "--source", from,
         "--destination", to, "--ack-stopped", "--ack-isolated"],
       { stdio: "pipe", timeout: 15000 });
     if (recovery("snapshot", source, snapshot).status !== 0 ||

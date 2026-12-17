@@ -1,0 +1,13 @@
+add_library(dc24h_tls_renewal STATIC certificate.cpp control.cpp host.cpp lineage.cpp renewal.cpp ../command.cpp)
+target_include_directories(dc24h_tls_renewal PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(dc24h_tls_renewal PUBLIC nlohmann_json::nlohmann_json PRIVATE
+    dc24h_private_files OpenSSL::SSL OpenSSL::Crypto Threads::Threads)
+add_executable(dc24h-tls-renewal main.cpp)
+target_link_libraries(dc24h-tls-renewal PRIVATE dc24h_tls_renewal)
+add_executable(dc24h-tls-certbot-deploy-hook certbot_deploy_hook.cpp)
+target_link_libraries(dc24h-tls-certbot-deploy-hook PRIVATE nlohmann_json::nlohmann_json)
+foreach(target dc24h_tls_renewal dc24h-tls-renewal dc24h-tls-certbot-deploy-hook)
+    target_compile_features(${target} PUBLIC cxx_std_20)
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+    set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+endforeach()

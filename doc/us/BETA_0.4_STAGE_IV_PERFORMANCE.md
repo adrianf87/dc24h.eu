@@ -28,10 +28,10 @@ From the repository root, using actual isolated pilot ports and an approved
 certificate trust anchor (never `--insecure` or TLS verification disabled):
 
 ```sh
-python3 scripts/stage4_perf_probe.py --profile adc --port 411 --requests 100 --rate 5 --concurrency 2 --ack-isolated
-python3 scripts/stage4_perf_probe.py --profile adcs --port 1511 --ca-file /private/localhost-ca.pem --requests 100 --rate 5 --concurrency 2 --ack-isolated
-python3 scripts/stage4_perf_probe.py --profile webadmin --port 8443 --ca-file /private/localhost-ca.pem --requests 100 --rate 5 --concurrency 2 --ack-isolated
-python3 scripts/stage4_perf_probe.py --profile api --port 8443 --ca-file /private/localhost-ca.pem --cookie-file /private/session-cookie --requests 50 --rate 2 --concurrency 2 --ack-isolated
+./build/stage4_perf_probe --profile adc --port 411 --requests 100 --rate 5 --concurrency 2 --ack-isolated
+./build/stage4_perf_probe --profile adcs --port 1511 --ca-file /private/localhost-ca.pem --requests 100 --rate 5 --concurrency 2 --ack-isolated
+./build/stage4_perf_probe --profile webadmin --port 8443 --ca-file /private/localhost-ca.pem --requests 100 --rate 5 --concurrency 2 --ack-isolated
+./build/stage4_perf_probe --profile api --port 8443 --ca-file /private/localhost-ca.pem --cookie-file /private/session-cookie --requests 50 --rate 2 --concurrency 2 --ack-isolated
 ```
 
 The probe connects only to localhost/127.0.0.1, never to an arbitrary host.

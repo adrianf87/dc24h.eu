@@ -26,6 +26,7 @@ export PATH="$HOME/node24/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:
 test "$(node -p 'process.versions.node.split(".")[0]')" = 24
 test -x "$build/dc24h"
 test -x "$build/tls_renewal_acme_tests"
+test -x "$build/stage4_private_recovery_drill"
 for tool in mariadbd apache2 ncdc msmtp certbot pebble ip; do
   resolved=$(command -v "$tool") || { echo "Missing native integration tool: $tool (PATH=$PATH)" >&2; exit 1; }
   test -x "$resolved"
@@ -57,7 +58,8 @@ sudo -n systemctl disable --now certbot.timer
   npm audit --audit-level=high
   # Playwright's pinned package selects the correct guest dependencies and browser.
   npx playwright install --with-deps chromium
-  PLAYWRIGHT_JSON_OUTPUT_FILE="$work/playwright.json" \
+  DC24H_STAGE4_RECOVERY="$build/stage4_private_recovery_drill" \
+    PLAYWRIGHT_JSON_OUTPUT_FILE="$work/playwright.json" \
     npm run test:e2e -- --workers="$jobs" --reporter=list,json
   npm run test:integration -- "$build/dc24h"
   # Server build variants append .mjs files to dist after the static

@@ -89,34 +89,31 @@ void private_authentication(SourceChecks& sources) {
         {"Environment=DC24H_API_TOKEN_FILE", "Environment=DC24H_STAGE4_STARTUP_ACK=", "ExecStart=/usr/bin/sudo"});
     sources.check("src/service/main.cpp",
         {R"("DC24H_STAGE4_BRIDGE_SOCKET=)", R"(unprivileged(web.uid, web.gid, {(install / "node24/bin/node")",
-         R"({"bridge", unprivileged(hub.uid, web.gid,)"});
-    sources.check("scripts/stage4_webadmin_bridge.py", {"socket.SO_PEERCRED", "ROUTES ="});
+         R"({"bridge", unprivileged(hub.uid, web.gid,)", "bin/dc24h-stage4-webadmin-bridge"}, {"python3"});
+    sources.check("src/operations/stage4/webadmin_bridge.cpp", {"SO_PEERCRED", "constexpr std::array routes"});
     sources.check("webadmin/server/public-main.ts", {"publicBridgeCredentials(process.env)"}, {"credentials(process.env)"});
     sources.check("webadmin/server/public-bridge-credentials.ts", {"env.DC24H_API_TOKEN_FILE"});
 }
 
 void hosted_job_boundaries(SourceChecks& sources) {
-    constexpr auto hosted = R"(os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted")";
-    constexpr auto reload = R"code(["apparmor_parser", "-r", str(profile)])code";
-    const auto installer = sources.check("scripts/stage4_install.py",
-        {R"(os.environ.get("GITHUB_ACTIONS") == "true")", hosted, reload,
-         R"code(elif profile.is_file() and shutil.which("apparmor_parser"):)code", R"("/etc/apparmor.d/local")"});
-    const auto command = installer.find(reload);
-    sources.expect(command != installer.npos && installer.find("sys.exit(1)", command) != installer.npos,
-                   "Installer does not fail on AppArmor reload refusal");
-    sources.expect(installer.find(hosted) < installer.find(R"("/etc/apparmor.d/local")"),
+    const auto installer = sources.check("src/operations/installer/stage4.cpp",
+        {R"code(env_equals("GITHUB_ACTIONS", "true") && env_equals("RUNNER_ENVIRONMENT", "github-hosted"))code",
+         R"code(run({parser, "-r", profile}))code", R"("/etc/apparmor.d/local")", "return error.status"});
+    const auto configure = installer.find("void configure_msmtp_apparmor");
+    sources.expect(configure != installer.npos &&
+                   installer.find(R"("github-hosted")", configure) < installer.find(R"("/etc/apparmor.d/local")", configure),
                    "Hosted exception must precede changes to AppArmor policy");
     sources.check(stage4_workflow,
         {R"("GITHUB_ACTIONS=$GITHUB_ACTIONS")", R"("RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT")",
          R"("GITHUB_ACTIONS=$GITHUB_ACTIONS" "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT")"});
-    sources.check("scripts/stage4_test_database.py",
-        {R"(os.environ.get("GITHUB_ACTIONS") == "true")", hosted,
-         R"(os_release.get("ID") == "ubuntu" and os_release.get("VERSION_ID") == "26.04")",
-         R"code(Path(f"/var/lib/mariadb/stage4-fixture-{fixture_nonce}"))code",
-         R"(["setpriv", "--reuid=mysql", "--regid=mysql", "--init-groups"])", "mysql_user_arg = []",
-         R"code(Path(f"/run/mysqld/stage4-fixture-{fixture_nonce}.sock"))code",
-         R"(["install", "-d", "-m", "0755", "-o", "mysql", "-g", "mysql", "/run/mysqld"])",
-         R"("mariadbd")", R"("mariadb-install-db")", "lines[:20]", "lines[-25:]"},
+    sources.check("scripts/stage4_test_database.cpp",
+        {R"(environment("GITHUB_ACTIONS") == "true")", R"(environment("RUNNER_ENVIRONMENT") == "github-hosted")",
+         R"(os_release_value("ID") == "ubuntu" && os_release_value("VERSION_ID") == "26.04")",
+         R"("/var/lib/mariadb")", R"(return root / "stage4-fixture")",
+         R"("--reuid=mysql", "--regid=mysql", "--init-groups")", R"(arguments.emplace_back("--user=mysql"))",
+         R"(fs::path("/run/mysqld") / (scratch_.path.filename().string() + ".sock"))",
+         R"("install", "-d", "-m", "0755", "-o", "mysql", "-g", "mysql", "/run/mysqld")",
+         R"("mariadbd")", R"("mariadb-install-db")", R"("--skip-networking")"},
         {"apparmor_parser", "aa-disable", "aa-complain"});
     sources.check("webadmin/server/stage4-bootstrap-config.ts", {R"(requireField("MARIADB_SOCKET", /^\/run\/)"});
     for (const auto workflow : {".github/workflows/build.yml", ".github/workflows/stage4-ubuntu-vm-validation.yml",

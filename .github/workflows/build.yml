@@ -44,8 +44,8 @@ jobs:
       - name: Install Ubuntu C++ and integration dependencies
         run: |
           bash .github/scripts/install-ci-deps.sh \
-            build-essential cmake python3 libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev libmaxminddb-dev \
-            libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev python3-dev pkg-config mariadb-server apache2 openssl ncdc libsqlite3-dev msmtp certbot pebble iproute2
+            build-essential cmake libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev libmaxminddb-dev libarchive-dev zlib1g-dev \
+            libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev pkg-config mariadb-server apache2 openssl ncdc libsqlite3-dev msmtp certbot pebble iproute2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
@@ -89,6 +89,8 @@ jobs:
           npm audit --omit=dev --audit-level=high
       - name: Test Chromium browser flows
         working-directory: webadmin
+        env:
+          DC24H_STAGE4_RECOVERY: ${{ runner.temp }}/dc24h-build/stage4_private_recovery_drill
         run: |
           # Hosted Ubuntu images already carry browser system libraries. Avoid
           # Playwright's unscoped apt update (third-party feeds can return 403).
@@ -114,8 +116,8 @@ jobs:
       - name: Install Apache2, OpenSSL and CMake configuration dependencies
         run: |
           bash .github/scripts/install-ci-deps.sh \
-            build-essential cmake python3 libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev \
-            libmaxminddb-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev python3-dev pkg-config apache2 openssl
+            build-essential cmake libutf8proc-dev libgcrypt20-dev libssl-dev libcurl4-openssl-dev \
+            libmaxminddb-dev libarchive-dev zlib1g-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev pkg-config apache2 openssl
       - name: Check release-specific EN and PL documentation
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
@@ -156,8 +158,8 @@ jobs:
       - name: Install Ubuntu native dependencies
         run: |
           bash .github/scripts/install-ci-deps.sh \
-            build-essential cmake python3 libutf8proc-dev libgcrypt20-dev \
-            libssl-dev libcurl4-openssl-dev libmaxminddb-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev python3-dev pkg-config
+            build-essential cmake libutf8proc-dev libgcrypt20-dev \
+            libssl-dev libcurl4-openssl-dev libmaxminddb-dev libarchive-dev zlib1g-dev libmariadb-dev nlohmann-json3-dev libexpat1-dev libzip-dev pkg-config
       - name: Compile and test under sanitizer
         run: |
           cmake -S . -B "$RUNNER_TEMP/dc24h-sanitizer" -DCMAKE_BUILD_TYPE=Debug \

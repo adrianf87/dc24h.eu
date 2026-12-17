@@ -28,9 +28,9 @@ Example on a stopped **isolated** pilot (private parent directories must be
 owner-owned `0700`; the script refuses symlinks and non-private files):
 
 ```sh
-python3 scripts/stage4_private_recovery_drill.py snapshot --source /var/lib/dc24h-remote --destination /var/lib/dc24h-rehearsals/snapshot-001 --ack-stopped --ack-isolated
-python3 scripts/stage4_private_recovery_drill.py verify --source /var/lib/dc24h-rehearsals/snapshot-001 --ack-isolated
-python3 scripts/stage4_private_recovery_drill.py restore --source /var/lib/dc24h-rehearsals/snapshot-001 --destination /var/lib/dc24h-rehearsals/restored-001 --ack-stopped --ack-isolated
+./build/stage4_private_recovery_drill snapshot --source /var/lib/dc24h-remote --destination /var/lib/dc24h-rehearsals/snapshot-001 --ack-stopped --ack-isolated
+./build/stage4_private_recovery_drill verify --source /var/lib/dc24h-rehearsals/snapshot-001 --ack-isolated
+./build/stage4_private_recovery_drill restore --source /var/lib/dc24h-rehearsals/snapshot-001 --destination /var/lib/dc24h-rehearsals/restored-001 --ack-stopped --ack-isolated
 ```
 
 The target directories must not exist beforehand and must not be nested

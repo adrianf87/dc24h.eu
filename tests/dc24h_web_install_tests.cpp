@@ -1,21 +1,31 @@
 #include "api_support.hpp"
 #include "beta_test_support.hpp"
-#include "installer_test_support.hpp"
+#include "deployment.hpp"
+#include "install_upgrade.hpp"
 #include "ipv6_loopback_support.hpp"
+#include "release.hpp"
+#include "stage4.hpp"
+#include "support.hpp"
+#include "web_form.hpp"
+#include "web_install.hpp"
 
+#include <algorithm>
 #include <arpa/inet.h>
-
 #include <cerrno>
 #include <cstring>
-#include <map>
-#include <algorithm>
-#include <array>
+#include <future>
 #include <regex>
 #include <sstream>
+#include <sys/socket.h>
+#include <thread>
 
 namespace {
-using namespace installer_test;
-using Json = nlohmann::json;
+using namespace beta_test;
+using dc24h::installer::CertificateStore;
+using dc24h::installer::InstallSettings;
+using dc24h::installer::SetupPortal;
+using dc24h::installer::WebSetupSettings;
+using dc24h::installer::web_form;
 
 constexpr auto panel_domain = "panel.example.test";
 constexpr auto hub_domain = "hub.example.test";
@@ -53,19 +63,19 @@ struct Listener {
         return ::bind(fd.get(), reinterpret_cast<const sockaddr*>(&endpoint), sizeof(endpoint));
     }
 
-    int port() const {
+    unsigned port() const {
         if (family == AF_INET6) {
             sockaddr_in6 endpoint{};
             socklen_t size = sizeof(endpoint);
             require(::getsockname(socket.get(), reinterpret_cast<sockaddr*>(&endpoint), &size) == 0);
             return ntohs(endpoint.sin6_port);
         }
-        return static_cast<int>(ipv4_socket_port(socket));
+        return ipv4_socket_port(socket);
     }
 
     Fd connect() const {
         if (family == AF_INET) {
-            return connect_ipv4_loopback(static_cast<unsigned>(port()));
+            return connect_ipv4_loopback(port());
         }
         Fd client(::socket(AF_INET6, SOCK_STREAM | SOCK_CLOEXEC, 0));
         sockaddr_in6 endpoint{};
@@ -73,526 +83,388 @@ struct Listener {
         require(client.get() >= 0 && ::getsockname(socket.get(), reinterpret_cast<sockaddr*>(&endpoint), &size) == 0);
         const timeval timeout{3, 0};
         require(::setsockopt(client.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
-        require(::connect(client.get(), reinterpret_cast<const sockaddr*>(&endpoint), size) == 0);
+        require(::connect(client.get(), reinterpret_cast<sockaddr*>(&endpoint), size) == 0);
         return client;
     }
 };
 
-class BrowserTests {
-public:
-    BrowserTests(fs::path root, std::string openssl) : root_(std::move(root)), openssl_(std::move(openssl)),
-        release_(call(upgrade_.attr("release_for"), {installer_, path(root_)})),
-        releases_(dict()),
-        web_(call(browser_.attr("WebSettings"), {"http", panel_domain, "80", "127.0.0.1", "", none(), "/opt/node24-release", "2"})),
-        values_(dict({{"action", "new"}, {"db_name", "dc24h_test_install"}, {"db_host", "127.0.0.1"}, {"db_port", "3306"},
-            {"db_user", "dc24h_app"}, {"db_password", database_password}, {"domain_mode", "keep"},
-            {"web_owner", "PanelOwner"}, {"web_password", panel_password}, {"owner_email", "owner@example.test"},
-            {"smtp_host", "smtp.example.test"}, {"smtp_port", "465"}, {"smtp_user", mail_user},
-            {"smtp_password", mail_password}, {"smtp_starttls", "false"}})) {
-        releases_.set(release_.attr("version"), release_);
-    }
-
-    void listeners() const;
-    void terminal_and_packages() const;
-    void certificates() const;
-    void fresh_install_and_smtp() const;
-    void upgrades() const;
-    void manifests() const;
-    void setup_http() const;
-
-private:
-    Object form(const Object& values, const Object& installed = none(), const Object* web = nullptr) const {
-        return call(browser_.attr("form_settings"), {installer_, web ? *web : web_, installed, releases_, values});
-    }
-
-    void certificate(const fs::path& chain, const fs::path& key, const std::string& domain) const {
-        create_loopback_certificate(openssl_, chain, key, chain.parent_path() / "openssl.log", "DNS:" + domain, domain);
-    }
-
-    const fs::path root_;
-    const std::string openssl_;
-    const Object installer_ = module("install_dc24h");
-    const Object browser_ = module("dc24h_web_install");
-    const Object upgrade_ = module("dc24h_web_upgrade");
-    const Object certs_ = module("dc24h_certificates");
-    const Object release_;
-    const Object releases_;
-    const Object web_;
-    const Object values_;
-};
-
-void BrowserTests::listeners() const {
-    const auto probe = installer_.attr("verify_tcp_listener");
+void listeners() {
+    using dc24h::installer::verify_tcp_listener;
     const bool ipv6 = cover_ipv6(ipv6_loopback_available(), ipv6_loopback_required(), std::cerr);
     for (const int family : {AF_INET, AF_INET6}) {
         if (family == AF_INET6 && !ipv6) {
             continue;
         }
         const auto* address = family == AF_INET ? "127.0.0.1" : "::1";
-        int port;
+        std::string number;
         {
             const Listener active(family);
-            port = active.port();
-            const auto named = call(installer_.attr("listener_address"), {address, port}).str();
-            rejects([&] { call(probe, {"ADCS", address, port}); }, "ADCS listener " + named + " is unavailable");
-            rejects([&] { call(probe, {"ADCS", address, port}); }, "[errno " + std::to_string(EADDRINUSE) + ']');
-            rejects([&] { call(probe, {"ADCS", address, port}); }, std::strerror(EADDRINUSE));
+            number = std::to_string(active.port());
+            const auto named = (family == AF_INET ? "127.0.0.1:" : "[::1]:") + number;
+            rejects([&] { verify_tcp_listener("ADCS", address, number); }, "ADCS listener " + named + " is unavailable");
+            rejects([&] { verify_tcp_listener("ADCS", address, number); }, "[errno " + std::to_string(EADDRINUSE) + ']');
         }
-        call(probe, {"ADCS", address, port});
-
+        verify_tcp_listener("ADCS", address, number);
         {
             const Listener active(family);
-            port = active.port();
+            number = std::to_string(active.port());
             const auto client = active.connect();
             const Fd server(::accept4(active.socket.get(), nullptr, nullptr, SOCK_CLOEXEC));
             const timeval timeout{3, 0};
             require(server.get() >= 0 && ::setsockopt(server.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
-            // The first FIN puts the server in TIME_WAIT.
-            char received;
+            char received{};
             require(::shutdown(server.get(), SHUT_WR) == 0 && ::recv(client.get(), &received, 1, 0) == 0);
             require(::shutdown(client.get(), SHUT_WR) == 0 && ::recv(server.get(), &received, 1, 0) == 0);
         }
         const Fd plain_probe(::socket(family, SOCK_STREAM | SOCK_CLOEXEC, 0));
         require(plain_probe.get() >= 0);
-        require(Listener::bind_to(family, plain_probe, static_cast<unsigned>(port)) == -1 && errno == EADDRINUSE);
-        call(probe, {"ADCS", address, port});
+        require(Listener::bind_to(family, plain_probe, static_cast<unsigned>(std::stoi(number))) == -1 && errno == EADDRINUSE);
+        verify_tcp_listener("ADCS", address, number);
     }
     if (ipv6) {
         const Listener ipv4_listener(AF_INET);
-        call(probe, {"ADCS", "::", ipv4_listener.port()});
+        verify_tcp_listener("ADCS", "::", std::to_string(ipv4_listener.port()));
     }
 }
 
-void BrowserTests::terminal_and_packages() const {
-    const auto installed = response({{"returncode", 0}, {"stdout", "installed"}});
-    const auto missing = response({{"returncode", 1}, {"stdout", ""}});
-    const auto package_query = mock({{"side_effect", tuple({missing, installed, missing})}});
-    {
-        const Patch patch(browser_.attr("subprocess"), "run", package_query);
-        rejects([&] { call(browser_.attr("check_packages"), {installer_}); }, "apache2, mariadb-client");
-    }
-    const auto package_calls = package_query.attr("call_args_list").sequence();
-    const std::array packages{"apache2", "mariadb-server", "mariadb-client"};
-    require(package_calls.size() == packages.size());
-    for (std::size_t index = 0; index < packages.size(); ++index) {
-        equals(package_calls[index].attr("args").item(0).item(-1), packages[index]);
+class BrowserFixture {
+public:
+    BrowserFixture(fs::path source, std::string ssl)
+        : root(std::move(source)), openssl(std::move(ssl)), release(dc24h::installer::read_upgrade_manifest(root)),
+          version(release.at("version").get<std::string>()) {}
+
+    Json context(const Json& installed = nullptr) const {
+        return {{"domain", panel_domain}, {"installed", installed},
+                {"releases", Json::array({{{"version", version}, {"source", root.string()}}})}};
     }
 
-    const TestDirectory directory("dc24h-web-terminal");
-    fs::create_directory(directory.path / "bin");
-    write_private_file(directory.path / "bin/node", "");
-    write_private_file(directory.path / "bin/npm", "");
-    constexpr auto lineage = "/etc/letsencrypt/live/panel.example.test";
-    const auto ask = mock({{"side_effect", tuple({"2", "2", panel_domain, lineage, "443"})}});
-    const auto load = mock({{"return_value", "fixture"}});
-    const Patch questions(installer_, "ask", ask);
-    const Patch node(installer_, "default_node_dir", mock({{"return_value", directory.path.string()}}));
-    const Patch check(installer_, "validate_node_version", mock());
-    const Patch wan(installer_, "detect_wan_ipv4", mock({{"return_value", "127.0.0.1"}}));
-    const Patch run(installer_, "run", mock({{"return_value", response({{"stdout", "2\n"}})}}));
-    const Patch cert(browser_, "certificate_from", load);
-    const auto settings = call(browser_.attr("terminal_settings"), {installer_});
-    equals(settings.attr("scheme"), "https");
-    equals(settings.attr("certificate_mode"), "letsencrypt");
-    equals(ask.attr("call_args_list").item(3).attr("args").item(2), lineage);
-    call(load.attr("assert_called_once_with"), {installer_, lineage, panel_domain, "letsencrypt"});
-}
+    Json form(const Json& fields, const Json& installed = nullptr) const {
+        return web_form(context(installed), fields);
+    }
 
-void BrowserTests::certificates() const {
+    void certificate(const fs::path& chain, const fs::path& key, const std::string& domain) const {
+        create_loopback_certificate(openssl, chain, key, chain.parent_path() / "openssl.log", "DNS:" + domain, domain);
+    }
+
+    const fs::path root;
+    const std::string openssl;
+    const Json release;
+    const std::string version;
+    const WebSetupSettings http{"http", panel_domain, "80", "127.0.0.1", "", std::nullopt, "/opt/node24-release", "2"};
+    const Json values{{"action", "new"}, {"db_name", "dc24h_test_install"}, {"db_host", "127.0.0.1"},
+        {"db_port", "3306"}, {"db_user", "dc24h_app"}, {"db_password", database_password}, {"domain_mode", "keep"},
+        {"web_owner", "PanelOwner"}, {"web_password", panel_password}, {"owner_email", "owner@example.test"},
+        {"smtp_host", "smtp.example.test"}, {"smtp_port", "465"}, {"smtp_user", mail_user},
+        {"smtp_password", mail_password}, {"smtp_starttls", "false"}};
+};
+
+void certificates(const BrowserFixture& fixture) {
+    using namespace dc24h::installer;
     const TestDirectory directory("dc24h-web-certs");
     const auto chain = directory.path / "cert.pem";
     const auto key = directory.path / "privkey.pem";
-    certificate(chain, key, panel_domain);
-    const auto from = browser_.attr("certificate_from");
-    const auto cert = call(from, {installer_, directory.path.string(), panel_domain, "custom"});
-    equals(cert.attr("public_trust"), false);
-    rejects([&] { call(from, {installer_, directory.path.string(), "wrong.example.test", "custom"}); });
-    const auto https = call(browser_.attr("WebSettings"), {"https", panel_domain, "443", "127.0.0.1", "custom", cert, "/usr", "1"});
-    const auto render = browser_.attr("setup_apache_config");
-    const auto vhost = call(render, {https, "/run/setup.sock", "17178"}).str();
-    contains(vhost, "Listen 127.0.0.1:17178 https");
-    contains(vhost, "SSLCertificateFile \"" + chain.string() + '"');
-    excludes(call(render, {web_, "/run/setup.sock", "17178"}).str(), "SSLEngine");
-    fs::rename(chain, directory.path / "fullchain.pem");
-    const auto verify = certs_.attr("verify_files");
-    call(verify, {path(directory.path), panel_domain}, {{"public_trust", false}});
-    rejects([&] { call(verify, {path(directory.path), "wrong.example.test"}, {{"public_trust", false}}); });
+    fixture.certificate(chain, key, panel_domain);
+    const auto certificate = certificate_from(directory.path, panel_domain, "custom");
+    process_test::require(!certificate.public_trust && certificate.chain == chain);
+    rejects([&] { (void)certificate_from(directory.path, "wrong.example.test", "custom"); }, "DNS SAN");
+    const WebSetupSettings https{"https", panel_domain, "443", "127.0.0.1", "custom", certificate, "/usr", "1"};
+    const auto vhost = setup_apache_config(https, "/run/setup.sock", "17178");
+    process_test::require(vhost.find("Listen 127.0.0.1:17178 https") != vhost.npos &&
+        vhost.find("SSLCertificateFile \"" + chain.string() + '"') != vhost.npos &&
+        vhost.find("!^panel\\.example\\.test:17178$") != vhost.npos);
+    auto http = setup_apache_config(fixture.http, "/run/setup.sock", reserve_setup_port(fixture.http, ""));
+    process_test::require(http.find("SSLEngine") == http.npos);
+    rejects([&] { (void)reserve_setup_port(https, "443"); }, "Port kreatora");
+    const auto wildcard = directory.path / "wildcard.pem";
+    const auto wildcard_key = directory.path / "wildcard.key";
+    fixture.certificate(wildcard, wildcard_key, "*.example.test");
+    verify_certificate({wildcard, wildcard_key, false}, panel_domain, false);
+    rejects([&] { verify_certificate({wildcard, wildcard_key, false}, panel_domain, true); }, "validation");
 
-    const auto uid = static_cast<int>(::geteuid());
-    const Patch ownership(certs_, "_TRUSTED_OWNER_UID", uid);
-    const auto store = call(certs_.attr("CertificateStore"), {path(directory.path / "ssl")});
-    const auto domains = dict({{"hub", hub_domain}, {"webadmin", panel_domain}});
-    std::map<std::string, fs::path> inputs;
-    for (const auto& [target, domain] : {std::pair{"hub", hub_domain}, {"webadmin", panel_domain}}) {
-        const auto source = directory.path / target;
-        fs::create_directory(source);
-        fs::permissions(source, fs::perms::owner_all);
-        const auto fullchain = source / "fullchain.pem";
-        const auto private_key = source / "privkey.pem";
-        certificate(fullchain, private_key, domain);
-        inputs.emplace(target, source);
-        call(store.attr("import_files"), {target, domain, fullchain.string(), private_key.string(), "custom"});
-    }
-    call(store.attr("save_domains"), {domains});
-    const auto status = call(store.attr("status"));
-    equals(status.item("hub").item("domain"), hub_domain);
-    equals(status.item("webadmin").item("domain"), panel_domain);
-    {
-        const Patch rejected_owner(certs_, "_TRUSTED_OWNER_UID", uid + 1);
-        rejects([&] { call(store.attr("status")); }, "Unsafe certificate directory");
-    }
-    const fs::path hub_current = call(store.attr("current"), {"hub"}).str();
-    const fs::path panel_current = call(store.attr("current"), {"webadmin"}).str();
-    require(read_file(hub_current / "fullchain.pem") == read_file(inputs.at("hub") / "fullchain.pem"));
-    require(read_file(panel_current / "fullchain.pem") == read_file(inputs.at("webadmin") / "fullchain.pem"));
-    require(fs::status(hub_current / "privkey.pem").permissions() == (fs::perms::owner_read | fs::perms::owner_write));
-    const fs::path staged = status.item("hub").item("staged_directory").str();
-    write_private_file(staged / "privkey.pem", read_file(inputs.at("webadmin") / "privkey.pem"));
-    const auto previous = fs::read_symlink(hub_current);
-    rejects([&] { call(store.attr("select"), {"hub", hub_domain, "custom"}); });
-    require(fs::read_symlink(hub_current) == previous);
-
+    const auto uid = ::geteuid();
     const auto live = directory.path / "letsencrypt/live";
     const auto archive = directory.path / "letsencrypt/archive";
+    const auto panel_input = directory.path / "webadmin/fullchain.pem";
+    const CertificateStore store(directory.path / "ssl", uid, live, archive, panel_input);
+    const Json domains{{"hub", hub_domain}, {"webadmin", panel_domain}};
+    for (const auto& [target, domain] : {std::pair{"hub", hub_domain}, {"webadmin", panel_domain}}) {
+        const auto path = directory.path / target;
+        fs::create_directory(path);
+        fs::permissions(path, fs::perms::owner_all);
+        const auto fullchain = path / "fullchain.pem";
+        const auto private_key = path / "privkey.pem";
+        fixture.certificate(fullchain, private_key, domain);
+        store.import_files(target, domain, fullchain, private_key, "custom");
+    }
+    store.save_domains(domains);
+    const auto status = store.status();
+    process_test::require(status.at("hub").at("domain") == hub_domain && status.at("webadmin").at("domain") == panel_domain);
+    process_test::require(status.at("hub").at("mode") == "custom");
+    rejects([&] { (void)CertificateStore(directory.path / "ssl", uid + 1).status(); }, "Unsafe certificate directory");
+    const fs::path hub_current = status.at("hub").at("directory").get<std::string>();
+    const fs::path panel_current = status.at("webadmin").at("directory").get<std::string>();
+    process_test::require(process_test::read_file(hub_current / "fullchain.pem") == process_test::read_file(directory.path / "hub/fullchain.pem"));
+    process_test::require(fs::status(hub_current / "privkey.pem").permissions() == (fs::perms::owner_read | fs::perms::owner_write));
+    const auto previous = fs::read_symlink(hub_current);
+    rejects([&] { store.select("hub", "wrong.example.test", "custom"); }, "validation");
+    const fs::path staged = status.at("hub").at("staged_directory").get<std::string>();
+    write_private_file(staged / "privkey.pem", process_test::read_file(directory.path / "webadmin/privkey.pem"));
+    rejects([&] { store.select("hub", hub_domain, "custom"); }, "matching key");
+    process_test::require(fs::read_symlink(hub_current) == previous);
+
     const auto lineage = live / "panel.example.test-0001";
     const auto archived = archive / lineage.filename();
     fs::create_directories(lineage);
     fs::create_directories(archived);
     for (const auto& [name, version] : {std::pair{"fullchain.pem", "fullchain1.pem"}, {"privkey.pem", "privkey1.pem"}}) {
-        fs::copy_file(inputs.at("webadmin") / name, archived / version);
+        fs::copy_file(directory.path / "webadmin" / name, archived / version);
         fs::create_symlink(fs::path("../../archive") / lineage.filename() / version, lineage / name);
     }
-    const Patch certbot_live(certs_, "LIVE", path(live));
-    const Patch certbot_archive(certs_, "ARCHIVE", path(archive));
-    auto files = call(certs_.attr("certbot_files"), {path(lineage)}).sequence();
-    require(files.size() == 2);
-    require(files[0].str() == read_file(inputs.at("webadmin") / "fullchain.pem"));
-    require(files[1].str() == read_file(inputs.at("webadmin") / "privkey.pem"));
-    const auto trust = mock();
-    {
-        const Patch fixture_trust(certs_, "verify_files", trust);
-        call(store.attr("select"), {"webadmin", panel_domain, "letsencrypt", lineage.string()});
-    }
-    equals(trust.attr("call_args").attr("kwargs").item("public_trust"), true);
-    call(verify, {path(panel_current), panel_domain}, {{"public_trust", false}});
-    equals(call(store.attr("status")).item("webadmin").item("directory"), lineage.string());
-    require(fs::read_symlink(hub_current) == previous);
-    rejects([&] { call(store.attr("select"), {"webadmin", panel_domain, "letsencrypt", (live / "../archive").string()}); });
+    store.select("webadmin", panel_domain, "letsencrypt", lineage.string());
+    process_test::require(store.status().at("webadmin").at("directory") == lineage.string());
+    process_test::require(process_test::read_file(panel_current / "fullchain.pem") == process_test::read_file(panel_input));
+    rejects([&] { store.select("webadmin", panel_domain, "letsencrypt", (live / "../archive").string()); });
+    fs::rename(archived / "privkey1.pem", archived / "privkey2.pem");
+    fs::remove(lineage / "privkey.pem");
+    fs::create_symlink(fs::path("../../archive") / lineage.filename() / "privkey2.pem", lineage / "privkey.pem");
+    rejects([&] { store.select("webadmin", panel_domain, "letsencrypt", lineage.string()); }, "versions differ");
+    process_test::require(default_hub_home("Łódź ＤＣ") == "/var/lib/dc24h.eu/lodz-dc");
+    process_test::require(default_hub_home("東京") == "/var/lib/dc24h.eu/hub-130016b2599b");
 
-    constexpr auto web_chain = "/etc/letsencrypt/live/panel.example.test/fullchain.pem";
-    constexpr auto custom_chain = "/srv/input/hub/fullchain.pem";
-    const auto create = browser_.attr("Certificate");
-    const auto web_cert = call(create, {web_chain, "/etc/letsencrypt/live/panel.example.test/privkey.pem", true});
-    const auto hub_cert = call(create, {custom_chain, "/srv/input/hub/privkey.pem", false});
-    const auto tls = call(browser_.attr("WebSettings"), {"https", panel_domain, "443", "127.0.0.1", "letsencrypt", web_cert, "/usr", "1"});
-    const auto parsed = form(copy(values_, {{"domain_mode", "split"}, {"web_domain", panel_domain}, {"hub_domain", hub_domain},
-        {"web_cert_mode", "letsencrypt"}, {"hub_cert_mode", "custom"}, {"hub_cert_dir", "/srv/input/hub"}}), none(), &tls);
-    const auto load = mock({{"side_effect", tuple({web_cert, hub_cert})}});
-    const Patch load_certs(browser_, "certificate_from", load);
-    const Patch resolve(installer_, "resolve_bind_ipv6", mock({{"return_value", none()}}));
-    const auto endpoints = call(browser_.attr("endpoint_settings"), {installer_, tls, parsed, none()}).sequence();
-    require(endpoints.size() == 4);
-    equals(endpoints[0].attr("fullchain"), web_chain);
-    equals(endpoints[1].attr("fullchain"), custom_chain);
-    equals(endpoints[2], hub_cert);
-    equals(endpoints[3], false);
-    const auto calls = load.attr("call_args_list").sequence();
-    require(calls.size() == 2);
-    equals(calls[0].attr("args"), tuple({installer_, "/etc/letsencrypt/live/panel.example.test", panel_domain, "letsencrypt"}));
-    equals(calls[1].attr("args"), tuple({installer_, "/srv/input/hub", hub_domain, "custom"}));
+    if (has_tool("ip")) {
+        auto split = fixture.values;
+        split.update({{"domain_mode", "split"}, {"web_domain", panel_domain}, {"hub_domain", hub_domain},
+                      {"hub_cert_mode", "custom"}, {"hub_cert_dir", (directory.path / "hub").string()}});
+        const auto endpoints = browser_endpoints(fixture.root, https, fixture.form(split), nullptr);
+        process_test::require(!endpoints.generate_hub_certificate && !endpoints.certificate.public_trust &&
+            endpoints.web.fullchain == chain && endpoints.hub.fullchain == directory.path / "hub/fullchain.pem");
+        InstallSettings settings;
+        settings.web = endpoints.web;
+        settings.hub = endpoints.hub;
+        const auto result = browser_result(settings, false, "https");
+        const auto url = result.at("adcs").get<std::string>();
+        process_test::require(url.starts_with("adcs://hub.example.test:1512/?kp=SHA256/") &&
+            std::regex_match(url.substr(url.rfind('/') + 1), std::regex("[A-Z2-7]{52}")));
+    }
 }
 
-std::map<std::string, std::string> input_fields(const Object& invocation) {
-    std::istringstream input(invocation.attr("kwargs").item("input").str());
-    std::map<std::string, std::string> result;
-    for (std::string line; std::getline(input, line);) {
-        const auto separator = line.find('=');
-        require(separator != line.npos, "Invalid bootstrap field");
-        result.emplace(line.substr(0, separator), line.substr(separator + 1));
-    }
-    return result;
-}
-
-void BrowserTests::fresh_install_and_smtp() const {
-    const auto fresh = form(values_);
-    equals(fresh.attr("web_owner"), values_.item("web_owner"));
-    equals(fresh.attr("previous_hub_owner"), none());
-    equals(fresh.attr("owner_password"), panel_password);
-    equals(fresh.attr("hub_domain"), fresh.attr("web_domain"));
-    equals(fresh.attr("hub_home"), "/var/lib/dc24h.eu/panel.example.test");
-    excludes(Object::take(PyObject_Repr(fresh.get())).str(), panel_password);
-    const auto split = copy(values_, {{"domain_mode", "split"}, {"web_domain", "new-panel.example.test"}, {"hub_domain", hub_domain}});
-    const auto separated = form(split);
-    equals(separated.attr("web_domain"), "new-panel.example.test");
-    equals(separated.attr("hub_domain"), hub_domain);
-    equals(separated.attr("hub_home"), "/var/lib/dc24h.eu/hub.example.test");
-    const auto named = form(copy(split, {{"hub_name", "Polska"}}));
-    equals(named.attr("hub_name"), "Polska");
-    equals(named.attr("hub_home"), "/var/lib/dc24h.eu/polska");
-    const auto custom = copy(split, {{"hub_name", "Europe"}, {"hub_home", "/srv/dc24h/hub-one"}});
-    equals(form(custom).attr("hub_name"), "Europe");
-    equals(form(custom).attr("hub_home"), "/srv/dc24h/hub-one");
-    std::string long_name;
-    for (int index = 0; index < 33; ++index) {
-        long_name += "ą";
-    }
-    for (const auto& invalid : {std::string("Polska\nEurope"), long_name, std::string("..\u200b")}) {
-        rejects([&] { form(copy(custom, {{"hub_name", invalid}})); }, "nazwę huba");
-    }
+void form_and_bootstrap(const BrowserFixture& fixture) {
+    const auto fresh = fixture.form(fixture.values);
+    require(fresh.at("web_owner") == "PanelOwner" && fresh.at("owner_password") == panel_password &&
+        fresh.at("previous_hub_owner").is_null());
+    require(fresh.at("hub_domain") == panel_domain && fresh.at("hub_home") == "/var/lib/dc24h.eu/panel.example.test");
+    require(fresh.at("smtp").at("SMTP_FROM") == mail_user && fresh.at("smtp").at("SMTP_FROM") != fresh.at("owner_email"));
+    auto split = fixture.values;
+    split.update({{"domain_mode", "split"}, {"web_domain", "new-panel.example.test"}, {"hub_domain", hub_domain},
+                  {"hub_name", "Europe"}, {"hub_home", "/srv/dc24h/hub-one"}});
+    const auto separated = fixture.form(split);
+    require(separated.at("web_domain") == "new-panel.example.test" && separated.at("hub_domain") == hub_domain &&
+            separated.at("hub_home") == "/srv/dc24h/hub-one");
     for (const auto* invalid : {"relative/hub", "/srv/../etc/hub", "/var/lib/dc24h-stage3/other", "/srv/hub%d"}) {
-        rejects([&] { form(copy(custom, {{"hub_home", invalid}})); }, "katalogu domowego");
+        split["hub_home"] = invalid;
+        rejects([&] { (void)fixture.form(split); }, "katalogu domowego");
     }
-    for (const auto& [key, value] : {std::pair{"shared_owner", "no"}, {"hub_owner", "OtherOwner"},
-                                    {"hub_password", "Fixture.OtherPassword-44!"}, {"owner_cid", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}}) {
-        rejects([&] { form(copy(values_, {{key, value}})); }, "jednym kontem");
+    split["hub_home"] = "";
+    split["hub_name"] = "Polska\nEurope";
+    rejects([&] { (void)fixture.form(split); }, "nazwę huba");
+    for (const auto* field : {"shared_owner", "hub_owner", "hub_password", "owner_cid"}) {
+        auto invalid = fixture.values;
+        invalid[field] = "fixture";
+        rejects([&] { (void)fixture.form(invalid); }, "jednym kontem");
     }
-    for (const auto* key : {"db_password", "smtp_password"}) {
-        rejects([&] { form(copy(values_, {{key, panel_password}})); }, "różnych haseł");
+    for (const auto* field : {"db_password", "smtp_password"}) {
+        auto invalid = fixture.values;
+        invalid[field] = panel_password;
+        rejects([&] { (void)fixture.form(invalid); }, "różnych haseł");
     }
-    equals(fresh.attr("smtp").item("SMTP_FROM"), mail_user);
-    require(!fresh.attr("smtp").item("SMTP_FROM").equal(fresh.attr("owner_email")));
-    const auto alias = copy(values_, {{"smtp_from", "authorized@example.test"}});
-    equals(form(alias).attr("smtp").item("SMTP_FROM"), "authorized@example.test");
-    rejects([&] { form(copy(values_, {{"smtp_user", "login"}})); }, "adres nadawcy");
-    equals(form(copy(alias, {{"smtp_user", "login"}})).attr("smtp").item("SMTP_FROM"), "authorized@example.test");
+    auto smtp = fixture.values;
+    smtp["smtp_user"] = "login";
+    rejects([&] { (void)fixture.form(smtp); }, "adres nadawcy");
+    smtp["smtp_from"] = "authorized@example.test";
+    require(fixture.form(smtp).at("smtp").at("SMTP_FROM") == "authorized@example.test");
 
-    const auto markup = read_file(root_ / "scripts/web-installer/index.html");
-    const auto script = read_file(root_ / "scripts/web-installer/setup.js");
-    for (const auto* name : {"name=\"web_owner\"", "name=\"web_password\""}) {
-        const auto found = markup.find(name);
-        require(found != markup.npos && markup.find(name, found + 1) == markup.npos);
-    }
-    for (const auto* name : {"shared_owner", "hub_owner", "hub_password", "hub-account", "owner_cid"}) {
-        excludes(markup, name);
-        excludes(script, name);
-    }
+    const Json old{{"plan", {{"database", "previous_hub"}, {"hub", {{"domain", "old-hub.example.test"}}},
+             {"webadmin", {{"domain", "old-panel.example.test"}}}, {"webadmin_owner", "PreviousPanel"},
+             {"hub_owner", "PreviousOwner"}, {"hub_home", "/srv/dc24h/recorded"}}}};
+    auto upgrade = fixture.values;
+    upgrade.update({{"action", "upgrade"}, {"release", fixture.version}, {"database_mode", "same"},
+                    {"db_name", "previous_hub"}});
+    const auto same = fixture.form(upgrade, old);
+    require(same.at("source") == same.at("target") && same.at("web_owner") == "PreviousPanel" &&
+            same.at("previous_hub_owner") == "PreviousOwner" && same.at("owner_password") == "" && same.at("smtp").empty());
+    require(same.at("web_domain") == "old-panel.example.test" && same.at("hub_home") == "/srv/dc24h/recorded");
+    upgrade["hub_home"] = "/srv/dc24h/other";
+    rejects([&] { (void)fixture.form(upgrade, old); }, "katalogu zapisanego");
+    upgrade.erase("hub_home");
+    upgrade["smtp_mode"] = "replace";
+    const auto replaced = fixture.form(upgrade, old);
+    require(replaced.at("smtp").at("SMTP_FROM") == mail_user);
+    upgrade.update({{"old_db_name", "previous_hub"}, {"old_db_host", "old-db.example.test"}, {"old_db_port", "4406"},
+        {"old_db_user", "old_hub"}, {"old_db_password", "Fixture.OldDbPassword42"},
+        {"db_name", "new_hub"}, {"database_mode", "copy"}});
+    const auto copied = fixture.form(upgrade, old);
+    require(copied.at("previous_hub_owner") == "PreviousOwner" && copied.at("source").at("name") == "previous_hub" &&
+            copied.at("target").at("name") == "new_hub");
+    upgrade["database_mode"] = "fresh";
+    const auto replaced_db = fixture.form(upgrade, old);
+    require(replaced_db.at("previous_hub_owner").is_null() && replaced_db.at("owner_password") == panel_password);
+    upgrade["release"] = "/etc";
+    rejects([&] { (void)fixture.form(upgrade, old); }, "release");
 
-    const auto run = mock();
-    const Patch command(installer_, "run", run);
-    const auto db = fresh.attr("target");
-    const auto record = dict({{"id", std::string(64, 'a')}, {"web_password", std::string(64, 'b')},
-                              {"plan", dict({{"hub_home", fresh.attr("hub_home")}})}});
-    const auto web = call(installer_.attr("Endpoint"), {panel_domain, "127.0.0.1", "127.0.0.1", "80", "", ""});
-    const auto credentials = dict({{"webadmin_owner", panel_password}, {"hub_db", database_password},
-                                   {"root", database_password}, {"smtp", mail_password}});
-    call(installer_.attr("bootstrap"), {record, web, db.attr("name"), db.attr("user"), db.attr("user"), db.attr("host"),
-        db.attr("port"), "", fresh.attr("web_owner"), fresh.attr("owner_email"), fresh.attr("previous_hub_owner"),
-        credentials, fresh.attr("smtp")}, {{"web_scheme", "http"}, {"existing_database_account", true}});
-    call(run.attr("assert_called_once"));
-    equals(run.attr("call_args").attr("args"), tuple({"/usr/local/sbin/dc24h-stage4-init", "--stdin"}));
-    const auto fields = input_fields(run.attr("call_args"));
-    require(fields.at("HUB_OWNER_SHARED") == "true" && fields.at("KEEP_OWNERS") == "false");
-    require(fields.at("ADMIN_USERNAME") == "PanelOwner" && fields.at("HUB_OWNER_USERNAME") == fields.at("ADMIN_USERNAME"));
-    require(fields.at("HUB_OWNER_PASSWORD") == fields.at("ADMIN_INITIAL_PASSWORD"));
-    require(fields.at("OWNER_ADC_CID").empty() && fields.at("HUB_HOME") == fresh.attr("hub_home").str());
-
-    const auto smtp = dict({{"SMTP_FROM", mail_user}});
-    const auto verify = browser_.attr("verify_smtp_delivery");
-    call(verify, {installer_, smtp});
-    const auto arguments = run.attr("call_args").attr("args");
-    for (const auto& [index, word] : {std::pair{0, "runuser"}, {1, "-u"}, {2, "dc24h-webadmin"}, {3, "--"}}) {
-        equals(arguments.item(index), word);
-    }
-    contains(run.attr("call_args").attr("kwargs").item("input").str(), "From: mail@example.test\nTo: mail@example.test");
-    call(verify, {installer_, smtp, "/srv/dc24h/hub-one"});
-    equals(run.attr("call_args").attr("args").item(5), "--file=/srv/dc24h/hub-one/webadmin/mail/.msmtprc");
-    run.set_attr("side_effect", call(module("subprocess").attr("CalledProcessError"), {65, "msmtp"}));
-    rejects([&] { call(verify, {installer_, smtp}); }, "Test SMTP");
-}
-
-void BrowserTests::upgrades() const {
-    const auto version = release_.attr("version");
-    const auto plan = dict({{"database", "previous_hub"}, {"hub", dict({{"domain", "old-hub.example.test"}})},
-        {"webadmin", dict({{"domain", "old-panel.example.test"}})}, {"webadmin_owner", "PreviousPanel"},
-        {"hub_owner", "PreviousOwner"}});
-    const auto old = dict({{"plan", plan}});
-    const auto shared = copy(values_, {{"action", "upgrade"}, {"release", version}});
-    const auto same_values = copy(shared, {{"database_mode", "same"}, {"db_name", "previous_hub"}});
-    const auto same = form(same_values, old);
-    require(same.attr("target").is(same.attr("source")));
-    equals(same.attr("web_owner"), "PreviousPanel");
-    equals(same.attr("previous_hub_owner"), "PreviousOwner");
-    equals(same.attr("owner_password"), "");
-    equals(same.attr("web_domain"), "old-panel.example.test");
-    equals(same.attr("hub_domain"), "old-hub.example.test");
-    equals(same.attr("hub_home"), none());
-    require(!same.attr("smtp").truth());
-
-    plan.set("hub_home", "/srv/dc24h/recorded");
-    equals(form(same_values, old).attr("hub_home"), "/srv/dc24h/recorded");
-    rejects([&] { form(copy(same_values, {{"hub_home", "/srv/dc24h/other"}}), old); }, "katalogu zapisanego");
-    const auto replaced = form(copy(same_values, {{"smtp_mode", "replace"}}), old);
-    equals(replaced.attr("preserve_accounts"), true);
-    equals(replaced.attr("web_owner"), "PreviousPanel");
-    equals(replaced.attr("owner_password"), "");
-    equals(replaced.attr("owner_email"), "");
-    equals(replaced.attr("smtp").item("SMTP_FROM"), mail_user);
-    const auto run = mock();
-    const Patch command(installer_, "run", run);
-    const auto db = replaced.attr("target");
-    const auto web = call(installer_.attr("Endpoint"), {panel_domain, "127.0.0.1", "127.0.0.1", "80", "", ""});
-    const auto record = dict({{"id", std::string(64, 'a')}, {"web_password", std::string(64, 'b')}});
-    const auto credentials = dict({{"webadmin_owner", ""}, {"hub_db", db.attr("password")}, {"root", db.attr("password")},
-                                   {"smtp", replaced.attr("smtp_password")}});
-    call(installer_.attr("bootstrap"), {record, web, db.attr("name"), db.attr("user"), db.attr("user"), db.attr("host"),
-        db.attr("port"), "", replaced.attr("web_owner"), "", replaced.attr("previous_hub_owner"), credentials, replaced.attr("smtp")},
-        {{"existing_database_account", true}, {"keep_owners", true}});
-    const auto fields = input_fields(run.attr("call_args"));
-    require(fields.at("SMTP_REPLACE") == "true" && fields.at("KEEP_OWNERS") == "true" && fields.at("SMTP_FROM") == mail_user);
-
-    const auto separate = copy(shared, {{"old_db_name", "previous_hub"}, {"old_db_host", "old-db.example.test"},
-        {"old_db_port", "4406"}, {"old_db_user", "old_hub"}, {"old_db_password", "Fixture.OldDbPassword42"}});
-    const auto copied = form(copy(separate, {{"database_mode", "copy"}}), old);
-    const auto fresh = form(copy(separate, {{"database_mode", "fresh"}}), old);
-    equals(copied.attr("preserve_accounts"), true);
-    equals(copied.attr("previous_hub_owner"), "PreviousOwner");
-    equals(fresh.attr("preserve_accounts"), false);
-    equals(fresh.attr("previous_hub_owner"), none());
-    equals(fresh.attr("owner_password"), panel_password);
-    equals(fresh.attr("web_owner"), "PanelOwner");
-    require(!fresh.attr("target").attr("name").equal(fresh.attr("source").attr("name")));
-    rejects([&] { form(copy(separate, {{"database_mode", "copy"}, {"release", "/etc"}}), old); }, "release");
-}
-
-void BrowserTests::manifests() const {
-    const auto meta = call(installer_.attr("release_metadata"), {path(root_)});
-    const auto version = meta.item("hub_version").str();
-    const std::string rc1 = "0.9.20-rc.1+build.";
-    const std::string rc2 = "0.9.20-rc.2+build.";
-    const std::regex current(R"(0\.9\.20-rc\.2\+build\.([1-9][0-9]*))");
-    std::smatch parsed;
-    require(std::regex_match(version, parsed, current));
-    const auto build = std::stoi(parsed[1]);
-    equals(release_.attr("version"), version);
-    equals(meta.item("webadmin_version"), version);
-    equals(meta.item("db_schema_version"), "dc24h.eu RC.2 Build " + std::to_string(build));
-    equals(meta.item("release_name"), meta.item("db_schema_version"));
-    equals(release_.attr("hub_migration"), 13);
-    equals(release_.attr("webadmin_migration"), 11);
-
-    std::vector<std::string> expected;
-    for (int source = 20; source <= build; ++source) {
-        expected.push_back((source <= 41 ? rc1 : rc2) + std::to_string(source));
-    }
-    const auto accepts = release_.attr("accepts");
-    const auto actual = release_.attr("from_versions").sequence();
-    require(actual.size() == expected.size());
-    const auto installed = [](const std::string& value, int native, int panel) {
-        return dict({{"version", value}, {"native", native}, {"webadmin", panel}});
-    };
-    for (std::size_t index = 0; index < expected.size(); ++index) {
-        equals(actual[index], expected[index]);
-        call(accepts, {installed(expected[index], 12, 7)});
-    }
-    for (int source = 53; source <= build; ++source) {
-        call(accepts, {installed(rc2 + std::to_string(source), 13, 11)});
-    }
-    for (const auto& invalid : {installed(rc2 + std::to_string(build + 1), 12, 7), installed(rc1 + std::to_string(build), 12, 7),
-        installed(expected[expected.size() - 2], 14, 6), installed(expected[expected.size() - 2], 12, 12), installed("0.1.0", 1, 1)}) {
-        rejects([&] { call(accepts, {invalid}); }, "no upgrade path");
-    }
-
-    const auto previous = rc1 + "38";
-    const auto legacy = Json::parse(read_file(root_ / "config/upgrades" / (previous + ".json")));
-    const auto& from = legacy.at("from");
-    require(legacy.at("version") == previous && legacy.at("hub_migration") == 12 && legacy.at("webadmin_migration") == 8);
-    require(std::find(from.begin(), from.end(), version) == from.end());
-
-    const auto directory = root_ / "database/stage4";
-    std::vector<fs::path> sql;
-    for (const auto& entry : fs::directory_iterator(directory)) {
-        if (entry.path().extension() == ".sql") {
-            sql.push_back(entry.path());
+    const auto record = dc24h::installer::new_installation_record(Json::object());
+    for (const auto* form : {&fresh, &replaced}) {
+        InstallSettings settings;
+        settings.web = {panel_domain, "127.0.0.1", "127.0.0.1", "80", "", ""};
+        settings.db = form->at("target").get<dc24h::installer::DatabaseSettings>();
+        settings.webadmin_owner = form->at("web_owner").get<std::string>();
+        settings.hub_owner = dc24h::installer::optional_string(form->at("previous_hub_owner")).value_or(settings.webadmin_owner);
+        settings.webadmin_password = form->at("owner_password").get<std::string>();
+        settings.admin_email = form->at("owner_email").get<std::string>();
+        settings.smtp = form->at("smtp").get<dc24h::installer::Fields>();
+        settings.smtp_password = form->at("smtp_password").get<std::string>();
+        settings.hub_home = dc24h::installer::optional_string(form->at("hub_home"));
+        const bool keep = form == &replaced;
+        const auto body = dc24h::installer::bootstrap_configuration(fixture.root, record, settings,
+            {.scheme = "http", .existing_database_account = true, .keep_owners = keep});
+        require(body.find("SMTP_FROM=mail@example.test\n") != body.npos && body.find("WEBADMIN_HTTPS=false\n") != body.npos);
+        require(body.find("HUB_HOME=" + *settings.hub_home + '\n') != body.npos);
+        if (keep) {
+            require(body.find("KEEP_OWNERS=true\n") != body.npos && body.find("SMTP_REPLACE=true\n") != body.npos);
+            require(body.find("HUB_OWNER_USERNAME=PreviousOwner\n") != body.npos);
+        } else {
+            require(body.find("KEEP_OWNERS=false\n") != body.npos && body.find("HUB_OWNER_SHARED=true\n") != body.npos);
+            require(body.find("HUB_OWNER_PASSWORD=" + std::string(panel_password) + '\n') != body.npos);
         }
     }
-    std::sort(sql.begin(), sql.end());
-    require(!sql.empty());
-    const auto checksums = Object::take(PyList_New(0));
-    for (std::size_t index = 0; index < sql.size(); ++index) {
-        checked(PyList_Append(checksums.get(), list({std::to_string(index + 1), beta_test::file_sha256(sql[index])}).get()));
-    }
-    const auto shipped = upgrade_.attr("shipped_procedures");
-    const auto procedures = call(shipped, {path(directory), checksums}).str();
-    contains(procedures, "DELIMITER //");
-    contains(procedures, "WHERE a.id=aid AND a.role='owner' AND a.revision=expected");
-    contains(procedures, "CREATE OR REPLACE PROCEDURE stage4_confirm_registration");
-    checksums.set(-1, list({std::to_string(sql.size()), std::string(64, 'x')}));
-    rejects([&] { call(shipped, {path(directory), checksums}); }, "ledger");
 }
 
-void BrowserTests::setup_http() const {
+void manifests(const BrowserFixture& fixture) {
+    const auto metadata = dc24h::installer::release_metadata(fixture.root);
+    const auto manifest = dc24h::installer::planned_manifest(fixture.root, "/opt/node24/bin/node");
+    const auto files = dc24h::installer::inventory_paths(manifest);
+    require(files.contains("/opt/dc24h/bin/dc24h-install"));
+    require(files.contains("/opt/dc24h/bin/dc24h-install-support") && !files.contains("/opt/dc24h/scripts/dc24h_certificates.py"));
+    for (const auto* binary : {"dc24h-stage4-webadmin-bridge", "dc24h-stage4-vps-preflight",
+                               "dc24h-tls-renewal", "dc24h-tls-certbot-deploy-hook"}) {
+        require(std::ranges::any_of(manifest, [binary](const auto& file) {
+            return file.at("installed_path") == std::string("/opt/dc24h/bin/") + binary &&
+                   file.at("source_path") == std::string("build/") + binary;
+        }), "Native Stage IV executable missing from the upgrade inventory");
+    }
+    require(std::ranges::any_of(manifest, [](const auto& file) {
+        return file.at("installed_path") == "/usr/local/sbin/dc24h-stage4-init" && file.at("source_path") == "build/dc24h-stage4-init";
+    }));
+    const auto retired = {"/opt/dc24h/scripts/dc24h_certificates.py", "/opt/dc24h/scripts/stage4_maxminddb.py",
+                          "/opt/dc24h/scripts/stage4_webadmin_bridge.py"};
+    Json old = Json::array({{{"installed_path", "/usr/local/sbin/dc24h-stage4-init"}, {"component", "script"},
+                            {"is_secret", false}}});
+    for (const auto* path : retired) {
+        old.push_back({{"installed_path", path}, {"component", "script"}, {"is_secret", false}});
+    }
+    const auto changes = dc24h::upgrade::plan_files(old, files, {});
+    require(changes.at("retire") == Json(retired));
+    require(changes.at("existing") == Json::array({"/usr/local/sbin/dc24h-stage4-init"}));
+    require(metadata.at("hub_version") == fixture.version && metadata.at("webadmin_version") == fixture.version);
+    require(metadata.at("release_name") == metadata.at("db_schema_version"));
+    require(fixture.release.at("hub_migration") == 13 && fixture.release.at("webadmin_migration") == 11);
+    const std::string rc1 = "0.9.20-rc.1+build.";
+    const std::string rc2 = "0.9.20-rc.2+build.";
+    const auto number = std::stoi(fixture.version.substr(rc2.size()));
+    const auto prior = [](const std::string& version, int native, int web) {
+        return Json{{"version", version}, {"native", native}, {"webadmin", web}};
+    };
+    require(fixture.release.at("from").size() == static_cast<std::size_t>(number - 19));
+    for (int build = 20; build <= number; ++build) {
+        const auto version = (build <= 41 ? rc1 : rc2) + std::to_string(build);
+        dc24h::installer::require_upgrade_path(fixture.release, prior(version, build >= 53 ? 13 : 12, build >= 53 ? 11 : 7));
+    }
+    for (const auto& invalid : {prior(rc2 + std::to_string(number + 1), 13, 11),
+                               prior("0.1.0", 1, 1), prior(rc2 + "73", 14, 11), prior(rc2 + "73", 13, 12)}) {
+        rejects([&] { dc24h::installer::require_upgrade_path(fixture.release, invalid); }, "no upgrade path");
+    }
+
+    const auto directory = fixture.root / "database/stage4";
+    const auto sql = dc24h::installer::stage4_migrations(fixture.root);
+    Json checksums = Json::array();
+    for (std::size_t index = 0; index < sql.size(); ++index) {
+        checksums.push_back(Json::array({std::to_string(index + 1), file_sha256(sql[index])}));
+    }
+    const auto procedures = dc24h::installer::shipped_procedures(directory, checksums);
+    require(procedures.find("DELIMITER //") != procedures.npos &&
+            procedures.find("WHERE a.id=aid AND a.role='owner' AND a.revision=expected") != procedures.npos &&
+            procedures.find("CREATE OR REPLACE PROCEDURE stage4_confirm_registration") != procedures.npos);
+    checksums.back()[1] = std::string(64, 'x');
+    rejects([&] { (void)dc24h::installer::shipped_procedures(directory, checksums); }, "ledger");
+}
+
+void setup_http(const BrowserFixture& fixture, const fs::path& support) {
     const TestDirectory directory("dc24h-web-setup");
     const auto socket = directory.path / "setup.sock";
     constexpr auto origin = "http://panel.example.test:17178";
     constexpr auto token = "fixture-token";
-    const auto validate = call(module("functools").attr("partial"),
-                               {browser_.attr("form_settings"), installer_, web_, none(), releases_});
-    const auto server = call(module("dc24h_web_setup").attr("SetupServer"),
-                             {path(socket), token, dict({{"versions", tuple({release_.attr("version")})}}), validate});
-    server.set_attr("origin", origin);
-    call(server.attr("run"));
-    try {
-        const auto request = [&](std::string_view method, std::string_view route, std::string_view body = "",
-                                 std::string_view host = "", std::string_view supplied = "", std::size_t declared = 0) {
-            const auto fd = connect_api(socket);
-            auto text = std::string(method) + " " + std::string(route) + " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n";
-            if (!host.empty()) {
-                text += "Origin: " + std::string(host) + "\r\n";
-            }
-            if (!supplied.empty()) {
-                text += "X-DC24H-Setup-Token: " + std::string(supplied) + "\r\n";
-            }
-            if (method == "POST") {
-                text += "Content-Type: application/json\r\nContent-Length: " + std::to_string(declared ? declared : body.size()) + "\r\n";
-            }
-            text += "\r\n";
-            text += body;
-            // Release the interpreter lock while the Unix HTTP handler executes.
-            auto* thread = PyEval_SaveThread();
-            std::string reply;
-            try {
-                send_all(fd.get(), text);
-                reply = read_api_reply(fd);
-            } catch (...) {
-                PyEval_RestoreThread(thread);
-                throw;
-            }
-            PyEval_RestoreThread(thread);
-            return parse_api_reply(reply, "HTTP/1.0");
-        };
-        const auto body = call(module("json").attr("dumps"), {values_}).str();
-        require(request("GET", "/").status == 200);
-        require(request("GET", "/status").status == 403);
-        require(request("POST", "/install", "", "http://other.test", token, body.size()).status == 403);
-        require(request("POST", "/install", "", origin, "invalid", body.size()).status == 403);
-        require(request("POST", "/install", "", origin, "", body.size()).status == 403);
-        const auto jobs = server.attr("jobs");
-        equals(call(jobs.attr("empty")), true);
-        require(request("POST", "/install", R"({"action":[]})", origin, token).status == 400);
-        require(request("POST", "/install", body, origin, token).status == 202);
-        equals(call(jobs.attr("get_nowait")).attr("target").attr("name"), values_.item("db_name"));
-        require(request("POST", "/install", "", origin, token, body.size()).status == 409);
-        equals(call(jobs.attr("empty")), true);
-        const auto status = request("GET", "/status", "", origin, token);
-        require(status.status == 200);
-        excludes(status.body, database_password);
-    } catch (...) {
-        call(server.attr("__exit__"), {none(), none(), none()});
-        throw;
+    SetupPortal portal(support, socket, fixture.root / "scripts/web-installer", token,
+        {{"versions", Json::array({fixture.version})}}, fixture.context());
+    portal.start(origin);
+    const auto request = [&](std::string_view method, std::string_view route, std::string_view body = "",
+                             std::string_view host = "", std::string_view supplied = "", std::size_t declared = 0) {
+        const auto fd = connect_api(socket);
+        auto text = std::string(method) + " " + std::string(route) + " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n";
+        if (!host.empty()) {
+            text += "Origin: " + std::string(host) + "\r\n";
+        }
+        if (!supplied.empty()) {
+            text += "X-DC24H-Setup-Token: " + std::string(supplied) + "\r\n";
+        }
+        if (method == "POST") {
+            text += "Content-Type: application/json\r\nContent-Length: " + std::to_string(declared ? declared : body.size()) + "\r\n";
+        }
+        text += "\r\n";
+        text += body;
+        send_all(fd.get(), text);
+        return parse_api_reply(read_api_reply(fd), "HTTP/1.0");
+    };
+    const auto body = fixture.values.dump();
+    require(request("GET", "/").status == 200);
+    require(request("GET", "/status").status == 403);
+    require(request("POST", "/install", "", "http://other.test", token, body.size()).status == 403);
+    require(request("POST", "/install", "", origin, "invalid", body.size()).status == 403);
+    require(request("POST", "/install", R"({"action":[]})", origin, token).status == 400);
+    require(request("POST", "/install", R"({"action":"new","action":"upgrade"})", origin, token).status == 400);
+    require(request("POST", "/install", body, origin, token).status == 202);
+    require(portal.wait_for_form().at("target").at("name") == fixture.values.at("db_name"));
+    require(request("POST", "/install", "", origin, token, body.size()).status == 409);
+    portal.update("Native fixture running");
+    const auto status = request("GET", "/status", "", origin, token);
+    require(status.status == 200 && status.body.find(database_password) == status.body.npos);
+    auto completion = std::async(std::launch::async, [&] {
+        portal.finish({{"state", "done"}, {"message", "Fixture succeeded"}});
+    });
+    for (int attempt = 0; attempt < 20; ++attempt) {
+        if (request("GET", "/status", "", origin, token).body.find("Fixture succeeded") != std::string::npos) {
+            completion.get();
+            return;
+        }
+        std::this_thread::sleep_for(20ms);
     }
-    call(server.attr("__exit__"), {none(), none(), none()});
+    require(false, "Browser did not read the installation result");
 }
 } // namespace
 
 int main(int argc, char** argv) {
-    return installer_test::run_installer_tests(argc, argv, [](const auto& root, const auto& openssl) {
-        const BrowserTests tests(root, openssl);
-        tests.listeners();
-        tests.terminal_and_packages();
-        tests.certificates();
-        tests.fresh_install_and_smtp();
-        tests.upgrades();
-        tests.manifests();
-        tests.setup_http();
+    return beta_test::test_main([&] {
+        require(argc == 4, "Usage: dc24h_web_install_tests SOURCE OPENSSL INSTALL-SUPPORT");
+        const BrowserFixture fixture(argv[1], argv[2]);
+        const auto check = [](const char* description, const auto& test) {
+            try {
+                test();
+            } catch (const Json::exception& error) {
+                throw std::runtime_error(std::string(description) + ": " + error.what());
+            }
+        };
+        listeners();
+        check("Certificate and endpoint settings", [&] { certificates(fixture); });
+        check("Setup form and bootstrap configuration", [&] { form_and_bootstrap(fixture); });
+        check("Upgrade manifest and file inventory", [&] { manifests(fixture); });
+        check("Unix browser setup service", [&] { setup_http(fixture, argv[3]); });
     });
 }
