@@ -52,6 +52,12 @@ struct Fixture {
         if (admitted) { require(!login.register_guest(id(number),*client,users::TimePoint{}+1ms), "Admission failed"); }
         auto* result = client.get(); clients.emplace(number,std::move(client)); return *result;
     }
+    void complete_welcome(std::uint64_t number) {
+        auto& client = *clients.at(number);
+        const auto sid = *adc::Sid::parse(client.sid());
+        require(!client.observe(adc::Direction::to_client,client.info()->public_message(sid)), "Own INF failed");
+        require(!login.complete_welcome(id(number),client,users::TimePoint{}+2ms), "Ready failed");
+    }
     const adc::ClientInfo* info(users::SessionId owner) const {
         const auto found = clients.find(owner.value());
         return found != clients.end() && found->second->info() ? &*found->second->info() : nullptr;
@@ -63,7 +69,7 @@ struct Fixture {
 void contract() {
     Fixture fixture;
     fixture.add(1); fixture.add(2); fixture.add(3); fixture.add(4);
-    require(!fixture.sessions.mark_ready(id(2),users::TimePoint{}+2ms), "Ready failed");
+    fixture.complete_welcome(2);
     require(!fixture.sessions.begin_close(id(3),users::CloseCause::shutdown,users::TimePoint{}+2ms) &&
         !fixture.sessions.finish_close(id(4),users::CloseCause::shutdown,users::TimePoint{}+2ms), "Close failed");
     (void)fixture.sessions.add(id(5),users::Transport::adcs,{}); // No TLS/INF/user yet.
@@ -105,6 +111,7 @@ void contract() {
     require(fixture.sessions.snapshot(id(6)) == before && !fixture.sessions.by_sid(joining.sid()), "Planning registered/mutated the joiner");
     require(std::get<adc::UserListError>(fixture.list.prepare(id(6),*fixture.clients.at(1),{},bytes)) ==
         adc::UserListError::invalid_identity, "Already reserved own identity accepted");
+    fixture.complete_welcome(1);
     require(!fixture.clients.at(1)->observe(adc::Direction::from_client,parse("BINF " + std::string(fixture.clients.at(1)->sid()) + " NIRenamed")), "Fixture rename failed");
     require(plan.frames()[1].wire.find("NIUser1") != std::string::npos &&
         std::get<std::string>(adc::serialize(plan.frames()[1].message)).find("NIUser1") != std::string::npos, "Prepared plan borrowed mutable source strings");
