@@ -78,7 +78,11 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
     const auto before = peer.session.state();
     const std::string fourcc(1, static_cast<char>(message.type));
     const std::string offending = fourcc + message.command;
-    if (before == ConnectionState::normal && message.kind == Command::inf && message.type == MessageType::broadcast) {
+    if (before == ConnectionState::normal && message.kind == Command::inf) {
+        if (const auto error = peer.session.check_inbound_inf(message)) {
+            reject_inf(peer, error_status(*error), offending, {});
+            return;
+        }
         // Check prospective nickname before the session commits a live update.
         // Initial BINF must pass CID/PID verification before any nickname lookup.
         for (const auto& token : message.parameters) {
@@ -94,10 +98,6 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
                 }
             }
         }
-    }
-    if (before == ConnectionState::normal && message.kind == Command::inf) {
-        // Nickname collisions already returned. Login INF is not in NORMAL.
-        // Denial does not apply, relay or disconnect. STA stays outside this block.
         const auto decision = peer.presence.admit(chat_now);
         if (!decision.allowed) {
             outcome = "rate_limited";

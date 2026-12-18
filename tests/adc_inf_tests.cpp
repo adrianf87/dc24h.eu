@@ -199,6 +199,9 @@ void sessions() {
             guest.state()==ConnectionState::identify,"Invalid INF changed state");
     require(!guest.observe(in,for_session(guest)) && guest.info() && guest.state()==ConnectionState::identify,
             "Validation must wait for external admission");
+    const auto identified = *guest.info();
+    require(guest.observe(in,bad)==ClientSessionError{StateError::invalid_sequence} && *guest.info()==identified,
+            "Repeated initial INF reached identity validation");
     require(!guest.approve_identity(IdentityMode::guest) && guest.state()==ConnectionState::synchronizing,"Guest admission");
     const auto public_inf = guest.info()->public_message(*Sid::parse(guest.sid()));
     auto leaked = public_inf; leaked.parameters.push_back("PDsecret");

@@ -21,6 +21,9 @@ public:
     SidSession(SidSession&&) = delete;
     SidSession& operator=(SidSession&&) = delete;
     [[nodiscard]] SidSessionResult check_outbound(const Message& message) const;
+    [[nodiscard]] StateResult check_inbound_state(const Message& message) const {
+        return protocol_.check_inbound_state(message);
+    }
     [[nodiscard]] SidSessionResult observe(Direction direction, const Message& message);
     // Call after completed ISUP, before preparing/sending ISID. Exhaustion has
     // no side effects; no state transition occurs until the ISID send completes.

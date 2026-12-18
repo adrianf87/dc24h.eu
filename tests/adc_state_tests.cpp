@@ -21,12 +21,13 @@ Message parse(std::string_view text) {
 }
 void accept(ConnectionStateMachine& machine, Direction direction, std::string_view text) {
     const auto message = parse(text);
+    const auto previous = machine.state();
+    const std::string sid(machine.sid());
+    require(!machine.check(direction, message) && !machine.check(direction, message), "Preflight rejected a valid frame");
     if (direction == out) {
-        const auto previous = machine.state();
-        const std::string sid(machine.sid());
-        require(!machine.check_outbound(message) && !machine.check_outbound(message), "Outbound preflight rejected a valid frame");
-        require(machine.state() == previous && machine.sid() == sid, "Outbound preflight changed state/SID");
+        require(!machine.check_outbound(message), "Outbound preflight rejected a valid frame");
     }
+    require(machine.state() == previous && machine.sid() == sid, "Preflight changed state/SID");
     require(!machine.observe(direction, message), "Expected accepted message");
 }
 void reject(ConnectionStateMachine& machine, Direction direction, std::string_view text,
@@ -34,6 +35,7 @@ void reject(ConnectionStateMachine& machine, Direction direction, std::string_vi
     const auto previous = machine.state();
     const std::string sid(machine.sid());
     const auto message = parse(text);
+    require(machine.check(direction, message) == error, "Unexpected preflight error");
     if (direction == out) { require(machine.check_outbound(message) == error, "Unexpected preflight error"); }
     require(machine.observe(direction, message) == error, "Unexpected rejection reason");
     require(machine.state() == previous && machine.sid() == sid, "Rejection changed state/SID");
@@ -222,7 +224,8 @@ void command_matrix() {
                     const auto expected = expected_error(fixture, phase, direction, type);
                     const auto old_state = machine.state();
                     const std::string old_sid(machine.sid());
-                    if (direction == out && machine.check_outbound(message) != expected) {
+                    if (machine.check(direction, message) != expected ||
+                        (direction == out && machine.check_outbound(message) != expected)) {
                         throw std::runtime_error("Matrix preflight mismatch for " + wire + ", phase " + std::to_string(phase));
                     }
                     require(machine.state() == old_state && machine.sid() == old_sid, "Matrix preflight mutated state");
