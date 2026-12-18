@@ -20,11 +20,6 @@ constexpr std::array close_events{
     std::pair{Cause::authentication_limit,Event::authentication_limit},
     std::pair{Cause::close_timeout,Event::close_timeout}, std::pair{Cause::internal_error,Event::socket_error}
 };
-Cause session_cause(Event event) noexcept {
-    if (event == Event::adc_parser_allocation) { return Cause::internal_error; }
-    for (const auto& [cause,value] : close_events) { if (value==event) { return cause; } }
-    return Cause::internal_error;
-}
 Event session_event(std::optional<Cause> cause) noexcept {
     for (const auto& [value,event] : close_events) { if (cause==value) { return event; } }
     return Event::login_rejected;

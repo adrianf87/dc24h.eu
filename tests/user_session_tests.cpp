@@ -54,6 +54,9 @@ void lifecycle() {
     require(session.rename("Late",start+6ms)==SessionError::invalid_state && session.snapshot()==closing,"Closing identity mutated");
     require(!session.force_close(CloseCause::output_limit,start+7ms) && session.immediate() &&
             session.timeline().closing==start+5ms && session.terminal_cause()==CloseCause::output_limit,"Escalation reset deadline");
+    const auto forced=session.snapshot();
+    require(!session.force_close(CloseCause::write_error,start+9ms) && session.snapshot()==forced,
+            "Repeated escalation changed the close decision");
     require(!session.finish_close(CloseCause::close_timeout,start+8ms),"Final cleanup failed");
     const auto closed=session.snapshot();
     require(closed.phase==Phase::closed && closed.close_cause==CloseCause::idle_timeout &&

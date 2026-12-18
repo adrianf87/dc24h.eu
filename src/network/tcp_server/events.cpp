@@ -34,10 +34,9 @@ void TcpServer::Reactor::process_events(const EventBatch& events, int ready_coun
         const bool trace = server.logger_.connection_json_enabled();
 
         bool removed = false;
-        bool closed = false;
+        std::optional<Cause> failure;
         const bool socket_failed = found->second.socket_failed;
         const bool transport_ending = found->second.hung_up || socket_failed;
-        auto close_reason = Event::peer_closed;
 
         if (found->second.tls && !found->second.tls_ready &&
             ClientInterest::ready(event.events, found->second.input_wants_write)) {
@@ -48,7 +47,7 @@ void TcpServer::Reactor::process_events(const EventBatch& events, int ready_coun
                 // Let OpenSSL handle any bytes still queued before the FIN.
                 char byte;
                 if (::recv(connection.fd.get(), &byte, sizeof(byte), MSG_PEEK) == 0) {
-                    disconnect(found, Event::peer_closed);
+                    disconnect(found, Cause::peer_closed);
                     continue;
                 }
             }
@@ -69,8 +68,7 @@ void TcpServer::Reactor::process_events(const EventBatch& events, int ready_coun
             } else if (result.status == adcs::IoStatus::want_write || result.status == adcs::IoStatus::want_read) {
                 connection.input_wants_write = result.status == adcs::IoStatus::want_write;
             } else {
-                closed = true;
-                close_reason = Event::tls_handshake_failed;
+                failure = Cause::tls_handshake_failed;
                 warn_once(Warning::tls_failure, "ADCS handshake failed; connection closed");
             }
         }
@@ -79,9 +77,11 @@ void TcpServer::Reactor::process_events(const EventBatch& events, int ready_coun
         // the byte range stay unchanged across WANT_READ/WANT_WRITE.
         // Drain readable data that arrived with a hangup or socket error.
         // On hangup, a pinned write still needs its requested readiness.
-        if (!closed && !socket_failed && found->second.tls_ready && !found->second.input_wants_write) {
-            if (!transport_ending) { flush_output(found, token, event, trace, closed, close_reason); }
-            else if (found->second.write_wait == adcs::IoStatus::want_write) { flush_output(found, token, event, trace, closed, close_reason, 1); }
+        if (!failure && !socket_failed && found->second.tls_ready && !found->second.input_wants_write) {
+            if (!transport_ending) {
+                if (flush_output(found, token, event, trace, failure)) { continue; }
+            } else if (found->second.write_wait == adcs::IoStatus::want_write &&
+                       flush_output(found, token, event, trace, failure, 1)) { continue; }
         }
         const bool readable = ClientInterest::ready(event.events, found->second.input_wants_write) ||
             (!found->second.input_wants_write && found->second.tls && found->second.tls->pending());
@@ -91,10 +91,11 @@ void TcpServer::Reactor::process_events(const EventBatch& events, int ready_coun
             !(transport_ending && found->second.write_wait == adcs::IoStatus::want_read);
         bool read_budget_exhausted = false;
 
-        read_input(found, token, readable, write_blocks_read, closed, close_reason, removed, read_budget_exhausted);
+        read_input(found, token, readable, write_blocks_read, failure, removed, read_budget_exhausted);
 
         if (removed) { continue; }
-        if (!transport_ending && !closed && !found->second.write_wait) { flush_output(found, token, event, trace, closed, close_reason); }
+        if (!transport_ending && !failure && !found->second.write_wait &&
+            flush_output(found, token, event, trace, failure)) { continue; }
         const bool drain_input = transport_ending && read_budget_exhausted && !login.closing(token);
         if (socket_failed && !drain_input) {
             auto& connection = found->second;
@@ -109,17 +110,15 @@ void TcpServer::Reactor::process_events(const EventBatch& events, int ready_coun
             }
             warn_once(Warning::peer_io, "Network peer I/O failed; connection closed");
         }
-        if (closed) {
-            const auto reason = login.must_close(token)
-                ? session_event(login.session_model(token).terminal_cause()) : close_reason;
-            disconnect(found, reason);
+        if (failure) {
+            disconnect(found, *failure);
             continue;
         }
         if (login.must_close(token)) {
             if (finish_terminal_close(found, event.events)) { continue; }
         } else if ((transport_ending && !drain_input) ||
                    (found->second.tcp_eof && login.output(token).empty())) {
-            disconnect(found, socket_failed ? Event::socket_error : close_reason);
+            disconnect(found, socket_failed ? Cause::socket_error : Cause::peer_closed);
             continue;
         }
         // Apply this event's mask before waiting again, even if a large

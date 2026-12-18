@@ -3,7 +3,7 @@
 namespace dc24h::network {
 using namespace tcp_detail;
 
-void TcpServer::Reactor::disconnect(Iterator iterator, Event reason) {
+void TcpServer::Reactor::disconnect(Iterator iterator, Cause cause, std::optional<Event> diagnostic) {
     auto& connection = iterator->second;
     if (connection.tls && !connection.tls_ready) {
         server.adcs_incomplete_.fetch_add(1);
@@ -19,16 +19,16 @@ void TcpServer::Reactor::disconnect(Iterator iterator, Event reason) {
         log_adc_input(server.logger_, "adc_invalid_frame", iterator->first, connection, remaining, adc::parse_error_name(*error));
         warn_once(Warning::invalid_frame, "ADC invalid frame rejected; payload omitted");
     }
-    const auto cause = session_cause(reason);
-    log_peer(logging::connection_event_name(reason), iterator->first, connection, cause);
-    server.logger_.connection(reason, iterator->first, static_cast<bool>(connection.tls));
+    const auto event = diagnostic.value_or(session_event(cause));
+    log_peer(logging::connection_event_name(event), iterator->first, connection, cause);
+    server.logger_.connection(event, iterator->first, static_cast<bool>(connection.tls));
     // DEL before close; event tokens are never reused even when the OS reuses an fd.
     ::epoll_ctl(epoll.get(), EPOLL_CTL_DEL, iterator->second.fd.get(), nullptr);
     ClientQueue::erase(connection.modified);
     ClientQueue::erase(connection.buffered);
     deadlines.erase(connection.deadline);
     peer_limiter.release(iterator->second.peer_key, !login.session_model(iterator->first).was_ready());
-    login.disconnect(iterator->first, !drain_deadline && reason != Event::shutdown, cause, Clock::now());
+    login.disconnect(iterator->first, !drain_deadline && cause != Cause::shutdown, cause, Clock::now());
     connections.erase(iterator);
     server.active_.fetch_sub(1);
     server.closed_.fetch_add(1);
@@ -50,7 +50,7 @@ void TcpServer::Reactor::refresh_client(Iterator entry, Clock::time_point now) {
     const bool closing = login.closing(token);
     if (login.must_close(token) && finish_terminal_close(entry, std::nullopt)) { return; }
     if (connection.tcp_eof && !pending && !closing) {
-        disconnect(entry, Event::peer_closed);
+        disconnect(entry, Cause::peer_closed);
         return;
     }
     if (pending && !connection.output_progress) { connection.output_progress = now; }

@@ -55,7 +55,7 @@ struct TcpServer::Reactor {
     void rearm_listeners();
     void log_peer(std::string_view event, std::uint64_t id, const Connection& connection,
                   std::optional<Cause> transport_cause = {}) noexcept;
-    void disconnect(Iterator iterator, Event reason);
+    void disconnect(Iterator iterator, Cause cause, std::optional<Event> diagnostic = {});
     void count_security_close(Connection& connection);
     void begin_close(Iterator iterator, adc::CloseReason reason, Clock::time_point now);
     tcp_detail::ClientDeadlines client_deadlines(const users::Session& session, const Connection& connection);
@@ -69,10 +69,11 @@ struct TcpServer::Reactor {
     void accept_ready(const ListenerEvents& listener_events);
     void record_frame(Iterator found, std::uint64_t token, std::size_t frame_input_bytes, const adc::ParseResult& result);
     void close_on_tls_notify(Iterator found);
-    void flush_output(Iterator found, std::uint64_t token, const epoll_event& event, bool trace,
-                      bool& closed, Event& close_reason, int budget = 8);
+    // Returns true if deadline handling removed the client.
+    bool flush_output(Iterator found, std::uint64_t token, const epoll_event& event, bool trace,
+                      std::optional<Cause>& failure, int budget = 8);
     void read_input(Iterator found, std::uint64_t token, bool readable, bool write_blocks_read,
-                    bool& closed, Event& close_reason, bool& removed, bool& read_budget_exhausted);
+                    std::optional<Cause>& failure, bool& removed, bool& read_budget_exhausted);
     void log_stopped();
 };
 

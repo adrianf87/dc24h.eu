@@ -45,11 +45,11 @@ void TcpServer::Reactor::record_frame(Iterator found, std::uint64_t token, std::
 }
 
 void TcpServer::Reactor::read_input(Iterator found, std::uint64_t token, bool readable, bool write_blocks_read,
-                                  bool& closed, Event& close_reason, bool& removed, bool& read_budget_exhausted) {
+                                  std::optional<Cause>& failure, bool& removed, bool& read_budget_exhausted) {
     std::size_t frame_input_bytes{};
     auto quota_warning = std::pair{Warning::frame_quota,
         std::string_view("Security frame quota reached; connection closed")};
-    if (!closed && found->second.tls_ready && !write_blocks_read &&
+    if (!failure && found->second.tls_ready && !write_blocks_read &&
         (!login.closing(token) || found->second.input_wants_write) && !found->second.tcp_eof && readable) {
         for (int batch = 0; batch < read_budget && processing(); ++batch) {
             if (expire(found, Clock::now())) { removed = true; break; }
@@ -69,8 +69,7 @@ void TcpServer::Reactor::read_input(Iterator found, std::uint64_t token, bool re
                         close_on_tls_notify(found);
                     } else {
                         note_tls_error(found->second, result);
-                        closed = true;
-                        close_reason = Event::tls_read_error;
+                        failure = Cause::tls_read_error;
                         warn_once(Warning::peer_io, "Network peer I/O failed; connection closed");
                     }
                     break;
@@ -88,9 +87,8 @@ void TcpServer::Reactor::read_input(Iterator found, std::uint64_t token, bool re
                 } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
                     break;
                 } else if (errno != EINTR) {
-                    closed = true;
                     found->second.socket_error = errno;
-                    close_reason = Event::tcp_read_error;
+                    failure = Cause::tcp_read_error;
                     warn_once(Warning::peer_io, "Network peer I/O failed; connection closed");
                     break;
                 } else {
@@ -179,7 +177,7 @@ void TcpServer::Reactor::read_input(Iterator found, std::uint64_t token, bool re
                     // Parsing has not dispatched a message into the session model.
                     (void)connection.decoder.finish();
                     warn_once(Warning::parser_memory, "ADC parser allocation failed; connection closed");
-                    disconnect(found, Event::adc_parser_allocation);
+                    disconnect(found, Cause::internal_error, Event::adc_parser_allocation);
                     removed = true;
                     break;
                 }

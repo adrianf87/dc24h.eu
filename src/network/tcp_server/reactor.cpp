@@ -330,7 +330,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         logger_.warning("Network drain deadline exceeded; closing remaining connections");
         logger_.event_json(JsonCategory::hub, "network_drain_timeout", {{"connections", connections.size()}});
     }
-    while (!connections.empty()) { reactor.disconnect(connections.begin(), Event::shutdown); }
+    while (!connections.empty()) { reactor.disconnect(connections.begin(), Cause::shutdown); }
     active_.store(0);
     publish_peer_history();
     publish_users();

@@ -27,13 +27,15 @@ ClientDeadlines TcpServer::Reactor::client_deadlines(const users::Session& sessi
 
 bool TcpServer::Reactor::expire(Iterator iterator, Clock::time_point now) {
     auto& connection = iterator->second;
-    const auto times = client_deadlines(login.session_model(iterator->first), connection);
+    const auto& session = login.session_model(iterator->first);
+    if (session.immediate()) { return false; }
+    const auto times = client_deadlines(session, connection);
     if (now >= times.terminal) {
         // The terminal ADC output and local alert were already delivered.
         // Retain the session's terminal event when only the peer alert is missing.
-        const auto reason = connection.tls_close_sent_at
-            ? session_event(login.session_model(iterator->first).terminal_cause()) : Event::close_timeout;
-        disconnect(iterator, reason);
+        const auto cause = connection.tls_close_sent_at
+            ? session.terminal_cause().value_or(Cause::protocol_rejected) : Cause::close_timeout;
+        disconnect(iterator, cause);
         return true;
     }
     const bool handshake = connection.tls && !connection.tls_ready;
@@ -46,7 +48,7 @@ bool TcpServer::Reactor::expire(Iterator iterator, Clock::time_point now) {
     if (handshake_expired || (handshake && (idle_expired || login_expired))) {
         count_security_close(connection);
         warn_once(Warning::handshake_timeout, "ADCS handshake timed out; connection closed");
-        disconnect(iterator, Event::handshake_timeout);
+        disconnect(iterator, Cause::handshake_timeout);
     } else if (partial_expired) {
         count_security_close(connection);
         warn_once(Warning::partial_frame, "Security partial frame timed out; connection closed");
@@ -54,10 +56,11 @@ bool TcpServer::Reactor::expire(Iterator iterator, Clock::time_point now) {
         return false;
     } else if (login_expired || output_expired) {
         count_security_close(connection);
-        warn_once(login_expired ? Warning::login_timeout : Warning::output_timeout,
-                  login_expired ? "ADC login timed out; connection closed" : "ADC output stalled; connection closed");
-        if (output_expired) { disconnect(iterator, Event::output_timeout); }
-        else {
+        if (output_expired) {
+            warn_once(Warning::output_timeout, "ADC output stalled; connection closed");
+            disconnect(iterator, Cause::output_timeout);
+        } else {
+            warn_once(Warning::login_timeout, "ADC login timed out; connection closed");
             begin_close(iterator, adc::CloseReason::login_timeout, now);
             return false;
         }
