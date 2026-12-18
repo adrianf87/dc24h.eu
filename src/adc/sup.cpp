@@ -13,19 +13,29 @@ bool contains(const std::vector<std::string>& features, std::string_view name) n
     const auto found = std::lower_bound(features.begin(), features.end(), name);
     return found != features.end() && *found == name;
 }
-std::optional<SupportError> apply(std::vector<std::string>& candidate, const Message& message) {
+bool valid_sup_message(const Message& message) noexcept {
     // Recheck this small security boundary even for hand-built Message objects.
     if (message.type != MessageType::hub || message.kind != Command::sup || message.command != "SUP" ||
         message.source || message.target || !message.features.empty() || message.parameters.empty() ||
-        message.parameters.size() > max_parameters) { return SupportError::invalid_message; }
+        message.parameters.size() > max_parameters ||
+        (message.positional_count && *message.positional_count != message.parameters.size())) {
+        return false;
+    }
     for (const auto& token : message.parameters) {
         if (token.size() != 6 || (token.compare(0, 2, "AD") != 0 && token.compare(0, 2, "RM") != 0) ||
-            !valid_feature_code(std::string_view(token).substr(2))) { return SupportError::invalid_message; }
+            !valid_feature_code(std::string_view(token).substr(2))) {
+            return false;
+        }
+    }
+    return true;
+}
+std::optional<SupportError> apply_validated(std::vector<std::string>& candidate, const Message& message) {
+    for (const auto& token : message.parameters) {
         const auto feature = std::string_view(token).substr(2);
         auto position = std::lower_bound(candidate.begin(), candidate.end(), feature);
         const bool present = position != candidate.end() && *position == feature;
         if (token[0] == 'A' && !present) {
-            if (candidate.size() == max_support_features) { return SupportError::feature_limit; }
+            if (candidate.size() >= max_support_features) { return SupportError::feature_limit; }
             candidate.insert(position, std::string(feature));
         } else if (token[0] == 'R' && present) { candidate.erase(position); }
     }
@@ -54,9 +64,10 @@ SupportNegotiation::SupportNegotiation(SupportPolicy policy) : local_(std::move(
 }
 
 std::optional<SupportError> SupportNegotiation::accept_initial(const Message& sup) {
+    if (!valid_sup_message(sup)) { return SupportError::invalid_message; }
     if (hash_) { return SupportError::invalid_sequence; }
     std::vector<std::string> candidate;
-    if (const auto error = apply(candidate, sup)) { return error; }
+    if (const auto error = apply_validated(candidate, sup)) { return error; }
     if (!contains(candidate, "BASE")) { return SupportError::missing_base; }
     // Unknown features are retained, but never inferred to be hash algorithms.
     if (!contains(candidate, "TIGR")) { return SupportError::no_common_hash; }
@@ -66,9 +77,10 @@ std::optional<SupportError> SupportNegotiation::accept_initial(const Message& su
 }
 
 std::optional<SupportError> SupportNegotiation::update_peer(const Message& sup) {
+    if (!valid_sup_message(sup)) { return SupportError::invalid_message; }
     if (!hash_) { return SupportError::invalid_sequence; }
     auto candidate = peer_;
-    if (const auto error = apply(candidate, sup)) { return error; }
+    if (const auto error = apply_validated(candidate, sup)) { return error; }
     if (!contains(candidate, "BASE")) { return SupportError::missing_base; }
     if (!contains(candidate, hash_feature(*hash_))) { return SupportError::session_hash_removed; }
     peer_.swap(candidate); // Session hash never changes during a connection.
@@ -93,7 +105,9 @@ std::optional<Message> SupportNegotiation::initial_reply() const {
 std::optional<std::string> SupportNegotiation::initial_reply_line() const {
     const auto reply = initial_reply();
     if (!reply) { return std::nullopt; }
-    std::string line = "ISUP";
+    std::string line;
+    line.reserve(5 + reply->parameters.size() * 7);
+    line = "ISUP";
     for (const auto& token : reply->parameters) { line += ' '; line += token; }
     line += '\n';
     return line;
@@ -103,14 +117,19 @@ ProtocolConnection::ProtocolConnection(SupportPolicy policy) : support_(std::mov
 
 ProtocolResult ProtocolConnection::check_support_reply(const Message& message) const {
     if (message.kind != Command::sup || message.command != "SUP") { return std::nullopt; }
-    if (state_.state() == ConnectionState::normal) { return ProtocolError{SupportError::local_update_unsupported}; }
-    if (state_.state() == ConnectionState::closing || state_.state() == ConnectionState::disconnected) {
+    const auto phase = state_.state();
+    if (phase == ConnectionState::closing || phase == ConnectionState::disconnected) {
         return ProtocolError{StateError::disconnected};
     }
-    if (state_.state() != ConnectionState::protocol) { return ProtocolError{StateError::invalid_state}; }
+    if (phase != ConnectionState::protocol) {
+        if (message.type != MessageType::info) { return ProtocolError{StateError::invalid_type}; }
+        if (phase == ConnectionState::normal) { return ProtocolError{SupportError::local_update_unsupported}; }
+        return ProtocolError{StateError::invalid_state};
+    }
     const auto reply = support_.initial_reply();
     if (!reply || message.type != reply->type || message.source || message.target ||
-        !message.features.empty() || message.parameters != reply->parameters) {
+        !message.features.empty() || message.parameters != reply->parameters ||
+        (message.positional_count && *message.positional_count != reply->positional_count)) {
         return ProtocolError{SupportError::reply_mismatch};
     }
     return std::nullopt;
@@ -136,6 +155,9 @@ ProtocolResult ProtocolConnection::observe(Direction direction, const Message& m
     const auto phase = state_.state();
     if (phase == ConnectionState::closing || phase == ConnectionState::disconnected) {
         return ProtocolError{StateError::disconnected};
+    }
+    if (!valid_sup_message(message)) {
+        return ProtocolError{SupportError::invalid_message};
     }
     if (phase != ConnectionState::protocol && phase != ConnectionState::normal) {
         return ProtocolError{StateError::invalid_state};

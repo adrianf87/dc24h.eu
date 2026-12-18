@@ -12,7 +12,9 @@ std::string_view error_status(const ClientSessionError& error) {
     return std::visit([](auto value) -> std::string_view {
         using T = decltype(value);
         if constexpr (std::is_same_v<T, InfError>) { return inf_status_code(value); }
-        else if constexpr (std::is_same_v<T, SupportError>) { return support_status_code(value); }
+        else if constexpr (std::is_same_v<T, SupportError>) {
+            return value == SupportError::invalid_sequence ? "244" : support_status_code(value);
+        }
         else if constexpr (std::is_same_v<T, SidError>) { return sid_status_code(value); }
         else { return value == StateError::invalid_state || value == StateError::invalid_sequence ? "244" : "240"; }
     }, error);
@@ -38,7 +40,7 @@ void LoginHub::receive(Id id, const Message& message, chat::FloodClock::time_poi
     };
     try { receive_impl(id, message, chat_now, hub_command, attempts); }
     catch (const std::bad_alloc&) {
-        if (message.kind != Command::sta && !connection_request) { throw; }
+        if (message.kind != Command::sta && message.kind != Command::sup && !connection_request) { throw; }
         // Include validation and terminal diagnostics in source fault isolation.
         attempts.transfer.outcome(transfers::Outcome::error);
         attempts.outcome = "error";
@@ -171,7 +173,9 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             return;
         }
         const auto* support_error = std::get_if<SupportError>(&*error);
-        const auto feature = support_error && *support_error == SupportError::session_hash_removed ? "TIGR" : "BASE";
+        const auto selected = peer.session.support().selected_hash();
+        const auto feature = support_error && *support_error == SupportError::session_hash_removed && selected
+            ? hash_feature(*selected) : std::string_view{"BASE"};
         reject(peer, code, code == "245" ? std::optional<std::string_view>{feature} : std::optional<std::string_view>{offending});
         return;
     }

@@ -1,10 +1,27 @@
 #include "dc24h/adc/sup.hpp"
+#include "dc24h/adc/login.hpp"
+#include "dc24h/adc/serializer.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <iostream>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+
+namespace { long fail_after = -1; unsigned faults = 0; }
+[[gnu::noinline]] void* operator new(std::size_t n) {
+    if (fail_after == 0) { fail_after = -1; ++faults; throw std::bad_alloc(); }
+    if (fail_after > 0) { --fail_after; }
+    if (auto* p = std::malloc(n ? n : 1)) { return p; }
+    throw std::bad_alloc();
+}
+[[gnu::noinline]] void* operator new[](std::size_t n) { return ::operator new(n); }
+[[gnu::noinline]] void operator delete(void* p) noexcept { std::free(p); }
+[[gnu::noinline]] void operator delete[](void* p) noexcept { std::free(p); }
+[[gnu::noinline]] void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+[[gnu::noinline]] void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
 
 namespace {
 using namespace dc24h::adc;
@@ -60,6 +77,8 @@ void negotiation_and_reply() {
     require(support.selected_hash() == SessionHash::tiger192, "Only common registered hash must be chosen");
     require(hash_feature(*support.selected_hash()) == "TIGR" && hash_bytes(*support.selected_hash()) == 24,
             "Tiger metadata");
+    require(hash_feature(static_cast<SessionHash>(99)).empty() && hash_bytes(static_cast<SessionHash>(99)) == 0,
+            "Invalid session hash returned metadata");
     require(support.peer_features() == std::vector<std::string>({"BASE", "TCP4", "TIGR", "X123"}),
             "Canonical owned peer set");
     require(!support.peer_supports("TCP6") && support.peer_supports("X123"), "Peer feature lookup");
@@ -73,13 +92,20 @@ void negotiation_and_reply() {
 
     // Local optional features are advertised independently of peer features;
     // peer-only extensions are never echoed into local capabilities.
-    SupportNegotiation configured({{"ZLIF", "TIGR", "BASE", "BZIP", "BASE"}});
+    SupportNegotiation configured({{"ZLIF", "TIGR", "BASE", "BZIP", "BASE", "AAA0", "C000"}});
     require(!configured.accept_initial(parse("HSUP ADBASE ADTIGR ADUCMD")), "Configured profile");
-    require(configured.initial_reply_line() == "ISUP ADBASE ADTIGR ADBZIP ADZLIF\n", "Deterministic local order");
+    require(configured.initial_reply_line() == "ISUP ADBASE ADTIGR ADAAA0 ADBZIP ADC000 ADZLIF\n", "Deterministic local order");
+    require(std::get<std::string>(serialize(*configured.initial_reply())) == *configured.initial_reply_line(),
+            "ISUP serializer mismatch");
     require(!configured.local_features().empty() && !configured.peer_supports("BZIP"), "Separate advertisements");
     auto owned = *configured.initial_reply();
     owned.parameters.clear();
-    require(configured.initial_reply()->parameters.size() == 4, "Reply must not alias negotiation");
+    require(configured.initial_reply()->parameters.size() == 6, "Reply must not alias negotiation");
+    require(configured.accept_initial(parse("ISUP ADBASE ADTIGR")) == SupportError::invalid_message,
+            "Malformed replay must report invalid_message");
+    SupportNegotiation uninitialized;
+    require(uninitialized.update_peer(parse("ISUP ADTCP4")) == SupportError::invalid_message,
+            "Malformed pre-login update must report invalid_message");
 }
 
 void failures_and_validation() {
@@ -109,7 +135,7 @@ void failures_and_validation() {
             support_status_code(SupportError::feature_limit) == "240", "Fixed status codes");
 
     const auto valid = parse("HSUP ADBASE ADTIGR");
-    for (unsigned mode = 0; mode < 8; ++mode) {
+    for (unsigned mode = 0; mode < 9; ++mode) {
         auto bad = valid;
         switch (mode) {
         case 0: bad.command = "INF"; break;
@@ -119,6 +145,7 @@ void failures_and_validation() {
         case 4: bad.features.push_back({true, "TCP4"}); break;
         case 5: bad.parameters = {"ADBASE", "ADTIGR", "XXTCP4"}; break;
         case 6: bad.parameters.clear(); break;
+        case 7: bad.positional_count = 1; break;
         default: bad.parameters.push_back("ADbad!"); break;
         }
         SupportNegotiation standalone;
@@ -174,6 +201,19 @@ void updates_and_budgets() {
     malformed.parameters.push_back("BAD");
     require(bounded.observe(in, malformed) == ProtocolError{SupportError::invalid_message}, "Invalid final token");
     require(bounded.support().peer_features() == snapshot, "Invalid update must roll back removal");
+    auto over_then_bad = parse("HSUP ADQ998");
+    over_then_bad.parameters.push_back("BAD");
+    require(bounded.observe(in, over_then_bad) == ProtocolError{SupportError::invalid_message},
+            "Malformed token after capacity check must report invalid_message");
+    require(bounded.support().peer_features() == snapshot, "Malformed over-cap update mutated peer features");
+    auto bad_positional = parse("HSUP RMQ001");
+    bad_positional.positional_count = 0;
+    require(bounded.observe(in, bad_positional) == ProtocolError{SupportError::invalid_message},
+            "Mismatched positional_count must be rejected");
+    require(bounded.support().peer_features() == snapshot, "Bad positional_count mutated peer features");
+    require(bounded.check_outbound(parse("HSUP ADUCMD")) == ProtocolError{StateError::invalid_type} &&
+            bounded.observe(out, parse("HSUP ADUCMD")) == ProtocolError{StateError::invalid_type},
+            "Wrong-type outbound SUP in NORMAL must report invalid_type");
 }
 
 void state_composition() {
@@ -184,9 +224,15 @@ void state_composition() {
     require(connection.observe(in, parse("BINF ABCD NIearly")) == ProtocolError{StateError::invalid_state},
             "Early INF bypass");
     support_error(connection, in, "HSUP ADBASE ADTIGR", SupportError::invalid_sequence);
-    for (const char* text : {"ISUP ADTIGR ADBASE", "ISUP ADBASE", "ISUP ADBASE ADTIGR ADX123"}) {
+    support_error(connection, in, "ISUP ADBASE ADTIGR", SupportError::invalid_message);
+    for (const char* text : {"ISUP ADTIGR ADBASE", "ISUP ADBASE", "ISUP ADBASE ADTIGR ADX123", "HSUP ADBASE ADTIGR"}) {
         support_error(connection, out, text, SupportError::reply_mismatch);
     }
+    auto wrong_positional_reply = *connection.support().initial_reply();
+    wrong_positional_reply.positional_count = 1;
+    require(connection.check_outbound(wrong_positional_reply) == ProtocolError{SupportError::reply_mismatch} &&
+            connection.observe(out, wrong_positional_reply) == ProtocolError{SupportError::reply_mismatch},
+            "Mismatched ISUP positional_count accepted");
     accept(connection, out, "ISUP ADBASE ADTIGR");
     require(connection.state() == ConnectionState::protocol, "Still waiting for SID send");
     require(connection.observe(out, parse("ISUP ADBASE ADTIGR")) == ProtocolError{StateError::invalid_sequence},
@@ -195,17 +241,42 @@ void state_composition() {
     require(connection.state() == ConnectionState::identify, "Ordered SID transition");
     require(connection.observe(in, parse("HSUP ADTCP6")) == ProtocolError{StateError::invalid_state},
             "No SUP update in IDENTIFY");
+    support_error(connection, in, "ISUP ADBASE ADTIGR", SupportError::invalid_message);
+    require(connection.check_outbound(parse("ISUP ADBASE ADTIGR")) == ProtocolError{StateError::invalid_state} &&
+            connection.observe(out, parse("ISUP ADBASE ADTIGR")) == ProtocolError{StateError::invalid_state},
+            "No outbound ISUP in IDENTIFY");
+    require(connection.check_outbound(parse("HSUP ADBASE ADTIGR")) == ProtocolError{StateError::invalid_type} &&
+            connection.observe(out, parse("HSUP ADBASE ADTIGR")) == ProtocolError{StateError::invalid_type},
+            "Wrong-type outbound SUP in IDENTIFY");
     accept(connection, in, "BINF ABCD NIregistered");
     require(!connection.approve_identity(IdentityMode::password_required), "Password path approval");
     require(connection.observe(in, parse("HSUP ADTCP6")) == ProtocolError{StateError::invalid_state},
             "No SUP update in VERIFY");
+    support_error(connection, in, "CSUP ADBASE ADTIGR", SupportError::invalid_message);
+    require(connection.check_outbound(parse("HSUP ADTCP6")) == ProtocolError{StateError::invalid_type},
+            "Wrong-type outbound SUP in VERIFY");
     accept(connection, out, "IGPA challenge");
     accept(connection, in, "HPAS response");
     require(!connection.approve_password(), "Password outcome");
+    require(connection.state() == ConnectionState::synchronizing, "Must enter SYNCHRONIZING");
+    require(connection.observe(in, parse("HSUP ADTCP6")) == ProtocolError{StateError::invalid_state},
+            "No SUP update in SYNCHRONIZING");
+    support_error(connection, in, "BSUP ABCD ADBASE ADTIGR", SupportError::invalid_message);
+    require(connection.check_outbound(parse("ISUP ADBASE ADTIGR")) == ProtocolError{StateError::invalid_state} &&
+            connection.check_outbound(parse("HSUP ADBASE ADTIGR")) == ProtocolError{StateError::invalid_type},
+            "Outbound SUP checks in SYNCHRONIZING");
     accept(connection, out, "BINF ABCD NIregistered");
     accept(connection, in, "HSUP ADTCP6");
     require(connection.observe(in, parse("BMSG EFGH spoof")) == ProtocolError{StateError::wrong_source},
             "Composition must preserve source gate");
+    accept(connection, out, "ISTA 245 Required\\sfeature\\smissing FCBASE");
+    require(connection.state() == ConnectionState::closing, "Fatal ISTA must enter CLOSING");
+    require(connection.observe(in, parse("HSUP ADTCP4")) == ProtocolError{StateError::disconnected} &&
+            connection.check_outbound(parse("ISUP ADTCP4")) == ProtocolError{StateError::disconnected} &&
+            connection.observe(out, parse("ISUP ADTCP4")) == ProtocolError{StateError::disconnected} &&
+            connection.keepalive() == StateError::disconnected, "Closing SUP gate");
+    require(connection.observe(out, parse("IQUI EFGH")) == ProtocolError{StateError::wrong_target},
+            "Foreign QUI during closing");
     accept(connection, out, "IQUI ABCD");
     require(connection.observe(in, parse("HSUP ADTCP4")) == ProtocolError{StateError::disconnected}, "Closed SUP");
     require(connection.keepalive() == StateError::disconnected, "Closed keepalive");
@@ -214,6 +285,72 @@ void state_composition() {
     require(!other.support().selected_hash() && other.support().peer_features().empty(), "Instance isolation");
     normal(other);
     require(!other.support().peer_supports("X123"), "Features must not leak across sessions");
+}
+
+void allocation_faults() {
+    const auto initial = parse("HSUP ADBASE ADTIGR ADTCP4 ADUDP4 ADUCMD");
+    for (long step = 0; step < 32; ++step) {
+        ProtocolConnection connection;
+        faults = 0;
+        bool threw = false;
+        try {
+            fail_after = step;
+            require(!connection.observe(in, initial), "Initial SUP fault probe");
+            fail_after = -1;
+        } catch (const std::bad_alloc&) {
+            fail_after = -1;
+            threw = true;
+            require(connection.state() == ConnectionState::protocol &&
+                    !connection.support().selected_hash() &&
+                    connection.support().peer_features().empty(),
+                    "Initial SUP bad_alloc mutated connection");
+        }
+        if (!threw) { break; }
+    }
+    ProtocolConnection live;
+    normal(live);
+    const auto before = live.support().peer_features();
+    const auto update = parse("HSUP ADTCP6 ADUDP4 ADUCMD ADZLIF");
+    for (long step = 0; step < 32; ++step) {
+        faults = 0;
+        bool threw = false;
+        try {
+            fail_after = step;
+            require(!live.observe(in, update), "Update SUP fault probe");
+            fail_after = -1;
+        } catch (const std::bad_alloc&) {
+            fail_after = -1;
+            threw = true;
+            require(live.state() == ConnectionState::normal &&
+                    live.support().peer_features() == before &&
+                    live.support().selected_hash() == SessionHash::tiger192,
+                    "Update SUP bad_alloc mutated connection");
+            continue;
+        }
+        if (!threw) { break; }
+    }
+    // LoginHub isolates SUP receive and completion allocation faults to the offending peer.
+    for (long step = 0; step < 48; ++step) {
+        LoginHub hub;
+        hub.connect(1, "127.0.0.1");
+        hub.connect(2, "127.0.0.1");
+        hub.receive(1, parse("HSUP ADBASE ADTIGR"));
+        fail_after = step;
+        hub.receive(2, initial);
+        fail_after = -1;
+        if (!hub.must_close(2) && !hub.output_for_write(2).empty()) {
+            const auto sup = hub.output_for_write(2);
+            fail_after = 0;
+            (void)hub.consume(2, sup.size());
+            fail_after = -1;
+        }
+        require(!hub.must_close(1) && hub.output_for_write(1) == "ISUP ADBASE ADTIGR\n",
+                "SUP bad_alloc on one peer affected another peer");
+        hub.disconnect(2, false);
+        hub.disconnect(1, false);
+        require(hub.queued_bytes() == 0, "SUP fault left queued bytes");
+    }
+    fail_after = -1;
 }
 
 void every_stream_split() {
@@ -235,17 +372,21 @@ void every_stream_split() {
     }
 }
 
-// Isolated ncdc fixture bridge. Python owns sockets/TLS and reports completion;
+// Isolated ncdc fixture bridge driven by tests/ncdc_sup_test.cpp (C++20/OpenSSL);
 // this is not a production Network adapter or an identity validation service.
 void ncdc_transcript() {
     std::string initial;
     require(static_cast<bool>(std::getline(std::cin, initial)), "Missing client SUP");
     ProtocolConnection connection;
     accept(connection, in, initial);
+    const auto hash = connection.support().selected_hash();
+    require(hash == SessionHash::tiger192 && connection.support().peer_supports("BASE") &&
+            connection.support().peer_supports("TIGR"), "ncdc SUP did not select Tiger");
     std::cout << *connection.support().initial_reply_line() << "ISID ABCD\n" << std::flush;
     std::string completion;
     require(static_cast<bool>(std::getline(std::cin, completion)) && completion == "SENT", "Missing send completion");
-    require(!connection.observe(out, *connection.support().initial_reply()), "Committed ISUP");
+    const auto reply = *connection.support().initial_reply();
+    require(!connection.check_outbound(reply) && !connection.observe(out, reply), "Committed ISUP");
     accept(connection, out, "ISID ABCD");
     std::string inf;
     require(static_cast<bool>(std::getline(std::cin, inf)), "Missing ncdc INF");
@@ -261,7 +402,7 @@ void ncdc_transcript() {
     }
     require(connection.state() == ConnectionState::identify, "No implicit identity approval");
     connection.disconnect();
-    std::cout << "IDENTIFY TIGR 24\n" << std::flush;
+    std::cout << "IDENTIFY " << hash_feature(*hash) << ' ' << hash_bytes(*hash) << '\n' << std::flush;
 }
 } // namespace
 
@@ -276,8 +417,10 @@ int main(int argc, char** argv) {
         updates_and_budgets();
         state_composition();
         every_stream_split();
+        allocation_faults();
         std::cout << "PASS: SUP negotiation, Tiger selection, atomic updates, budgets and state integration\n";
     } catch (const std::exception& error) {
+        fail_after = -1;
         std::cerr << "FAIL: " << error.what() << '\n';
         return 1;
     }

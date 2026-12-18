@@ -12,8 +12,12 @@ namespace dc24h::adc {
 
 inline constexpr std::size_t max_support_features = 128; // Local per-peer/policy bound.
 enum class SessionHash { tiger192 };
-[[nodiscard]] constexpr std::string_view hash_feature(SessionHash) noexcept { return "TIGR"; }
-[[nodiscard]] constexpr std::size_t hash_bytes(SessionHash) noexcept { return 24; }
+[[nodiscard]] constexpr std::string_view hash_feature(SessionHash hash) noexcept {
+    return hash == SessionHash::tiger192 ? std::string_view{"TIGR"} : std::string_view{};
+}
+[[nodiscard]] constexpr std::size_t hash_bytes(SessionHash hash) noexcept {
+    return hash == SessionHash::tiger192 ? 24U : 0U;
+}
 
 enum class SupportError {
     invalid_message, feature_limit, missing_base, no_common_hash,

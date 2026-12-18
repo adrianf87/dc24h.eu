@@ -1,5 +1,12 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 79
+
+- Harden ADC SUP validation and state composition: validate SUP headers, `positional_count` and every AD/RM token before sequence, state or feature-limit checks; report `StateError::invalid_type` on wrong-type outbound SUP outside `PROTOCOL`; guard invalid `SessionHash` enum metadata lookups.
+- Map pipelined duplicate `HSUP` sequence rejections in `LoginHub` to status `244`, derive `245` missing-feature diagnostics from the selected session hash, and isolate `std::bad_alloc` during SUP receive and post-ISUP completion to the offending peer.
+- Handle `EINTR` and short pipe writes in `tests/ncdc_sup_test.cpp`, expand `adc.sup` and `adc.login` regression suites, and align US/PL `ADC_SUP.md` with the current C++20/OpenSSL implementation.
+- Update hub and WebAdmin release metadata to `0.9.20-rc.2+build.79` (`RC.2 Build 79`) and add the Build 79 upgrade manifest (hub migration 13, WebAdmin migration 11, direct upgrades from RC.1 Builds 20–41 and RC.2 Builds 42–79).
+
 ## dc24h.eu RC.2 Build 75
 
 - Build the Debian Stage V qualification verifier in C++20 and use it to validate reports from the same commit, workflow run and attempt.

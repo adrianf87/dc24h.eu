@@ -286,12 +286,85 @@ void inf_diagnostics() {
     hub.receive(4, parse("BINF " + v6 + " I62001:db8::2"));
     expect(4, "246", "I62001:db8::1");
 }
+
+void sup_diagnostics() {
+    LoginHub hub;
+    // Pipelined duplicate HSUP before ISUP completes preserves the pinned front and reports 244.
+    hub.connect(1, "127.0.0.1");
+    hub.receive(1, parse("HSUP ADBASE ADTIGR"));
+    const auto pinned = hub.output_for_write(1);
+    const auto* pointer = pinned.data();
+    hub.receive(1, parse("HSUP ADBASE ADTIGR"));
+    require(hub.closing(1) && hub.output(1).data() == pointer && hub.output(1) == pinned,
+            "Pipelined duplicate SUP mutated pinned output");
+    const auto replay = drain(hub, 1);
+    require(replay.size() == 2 && replay[0] == "ISUP ADBASE ADTIGR\n" &&
+            replay[1].starts_with("ISTA 244 ") && replay[1].find(" FCHSUP\n") != std::string::npos,
+            "Pipelined duplicate SUP did not report 244 FCHSUP");
+    hub.disconnect(1, false);
+
+    // Wrong-type inbound SUP in IDENTIFY and SYNCHRONIZING reports 240, never 244.
+    const auto identify_sid = handshake(hub, 2);
+    hub.receive(2, parse("ISUP ADBASE ADTIGR"));
+    const auto identify_frames = drain(hub, 2);
+    require(identify_frames.size() == 2 && identify_frames[0].starts_with("ISTA 240 ") &&
+            identify_frames[0].find(" FCISUP\n") != std::string::npos &&
+            identify_frames[1].starts_with("IQUI " + identify_sid + ' '),
+            "Wrong-type SUP in IDENTIFY did not report 240 FCISUP");
+    hub.disconnect(2, false);
+
+    const auto sync_bad_type = handshake(hub, 3);
+    hub.receive(3, identity(sync_bad_type, 3, "SyncType"));
+    const auto sync_front = hub.output_for_write(3);
+    require(sync_front.starts_with("IINF "), "Expected hub IINF during SYNCHRONIZING");
+    hub.receive(3, parse("ISUP ADBASE ADTIGR"));
+    const auto sync_type_frames = drain(hub, 3);
+    require(sync_type_frames.size() == 3 && sync_type_frames[1].starts_with("ISTA 240 ") &&
+            sync_type_frames[1].find(" FCISUP\n") != std::string::npos &&
+            sync_type_frames[2].starts_with("IQUI " + sync_bad_type + ' '),
+            "Wrong-type SUP in SYNCHRONIZING did not report 240 FCISUP");
+    hub.disconnect(3, false);
+
+    const auto sync_hsup = handshake(hub, 4);
+    hub.receive(4, identity(sync_hsup, 4, "SyncState"));
+    hub.receive(4, parse("HSUP ADTCP4"));
+    const auto sync_state_frames = drain(hub, 4);
+    require(sync_state_frames.size() == 3 && sync_state_frames[1].starts_with("ISTA 244 ") &&
+            sync_state_frames[1].find(" FCHSUP\n") != std::string::npos &&
+            sync_state_frames[2].starts_with("IQUI " + sync_hsup + ' '),
+            "HSUP in SYNCHRONIZING did not report 244 FCHSUP");
+    hub.disconnect(4, false);
+
+    // NORMAL SUP updates removing BASE or TIGR emit 245 with the exact missing feature code.
+    const auto normal_base = handshake(hub, 5);
+    hub.receive(5, identity(normal_base, 5, "DropBase"));
+    drain(hub, 5);
+    hub.receive(5, parse("HSUP RMBASE"));
+    const auto drop_base = drain(hub, 5);
+    require(drop_base.size() == 2 && drop_base[0].starts_with("ISTA 245 ") &&
+            drop_base[0].find(" FCBASE\n") != std::string::npos &&
+            drop_base[1].starts_with("IQUI " + normal_base + ' '),
+            "RMBASE in NORMAL did not emit 245 FCBASE");
+    hub.disconnect(5, false);
+
+    const auto normal_tigr = handshake(hub, 6);
+    hub.receive(6, identity(normal_tigr, 6, "DropTigr"));
+    drain(hub, 6);
+    hub.receive(6, parse("HSUP RMTIGR"));
+    const auto drop_tigr = drain(hub, 6);
+    require(drop_tigr.size() == 2 && drop_tigr[0].starts_with("ISTA 245 ") &&
+            drop_tigr[0].find(" FCTIGR\n") != std::string::npos &&
+            drop_tigr[1].starts_with("IQUI " + normal_tigr + ' '),
+            "RMTIGR in NORMAL did not emit 245 FCTIGR");
+    hub.disconnect(6, false);
+    require(hub.users() == 0 && hub.queued_bytes() == 0, "SUP diagnostic cleanup leak");
+}
 }
 int main() {
     try {
         serialization(); guests(); partial_roster(); rejection(); output_limits();
-        streamed_roster(); global_output_pressure(); inf_diagnostics();
-        std::cout << "PASS: streamed guest login, queue bounds, registry and INF diagnostics\n";
+        streamed_roster(); global_output_pressure(); inf_diagnostics(); sup_diagnostics();
+        std::cout << "PASS: streamed guest login, queue bounds, registry, INF and SUP diagnostics\n";
     }
     catch (const std::exception& error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
 }

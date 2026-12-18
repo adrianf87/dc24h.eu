@@ -16,9 +16,14 @@ std::array<Fd, 2> pipe_pair() {
 }
 
 void write_probe(const Fd& fd, std::string_view text) {
-    // All probe commands are bounded and fit into one atomic pipe write.
-    require(::write(fd.get(), text.data(), text.size()) == static_cast<ssize_t>(text.size()),
-            "Cannot write to ncdc transcript probe");
+    while (!text.empty()) {
+        const auto written = ::write(fd.get(), text.data(), text.size());
+        if (written < 0 && errno == EINTR) {
+            continue;
+        }
+        require(written > 0, "Cannot write to ncdc transcript probe");
+        text.remove_prefix(static_cast<std::size_t>(written));
+    }
 }
 
 std::string probe_reply(const Fd& fd, unsigned lines) {
@@ -26,11 +31,18 @@ std::string probe_reply(const Fd& fd, unsigned lines) {
     const auto deadline = std::chrono::steady_clock::now() + 5s;
     while (count_text(result, "\n") < lines) {
         const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+        require(remaining > 0ms, "ncdc transcript probe timed out");
         pollfd input{fd.get(), POLLIN, 0};
-        require(remaining > 0ms && ::poll(&input, 1, static_cast<int>(remaining.count())) == 1,
-                "ncdc transcript probe timed out");
+        const auto ready = ::poll(&input, 1, static_cast<int>(remaining.count()));
+        if (ready < 0 && errno == EINTR) {
+            continue;
+        }
+        require(ready == 1, "ncdc transcript probe timed out");
         std::array<char, 1024> chunk{};
         const auto size = ::read(fd.get(), chunk.data(), chunk.size());
+        if (size < 0 && errno == EINTR) {
+            continue;
+        }
         require(size > 0 && result.size() + static_cast<std::size_t>(size) <= chunk.size(),
                 "ncdc transcript probe reply missing or oversized");
         result.append(chunk.data(), static_cast<std::size_t>(size));
