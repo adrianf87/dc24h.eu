@@ -176,7 +176,6 @@ struct ClientAdmission {
     }
 };
 
-Cause session_cause(Event event) noexcept;
 Event session_event(std::optional<Cause> cause) noexcept;
 void log_adc_input(logging::Logger& logger, std::string_view event, std::uint64_t id, const Connection& connection,
                    std::size_t bytes, std::string_view reason = {}) noexcept;

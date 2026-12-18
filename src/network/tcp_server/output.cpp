@@ -3,14 +3,16 @@
 namespace dc24h::network {
 using namespace tcp_detail;
 
-void TcpServer::Reactor::flush_output(Iterator found, std::uint64_t token, const epoll_event& event, bool trace,
-                                    bool& closed, Event& close_reason, int budget) {
+bool TcpServer::Reactor::flush_output(Iterator found, std::uint64_t token, const epoll_event& event, bool trace,
+                                    std::optional<Cause>& failure, int budget) {
     auto& connection = found->second;
-    if (!connection.tls_ready || connection.input_wants_write) { return; }
+    if (!connection.tls_ready || connection.input_wants_write) { return false; }
     const auto& session = login.session_model(token);
     for (int batch = 0; batch < budget && processing(); ++batch) {
         if (connection.tls &&
             !ClientInterest::ready(event.events, connection.write_wait != adcs::IoStatus::want_read)) { break; }
+        if (login.output(token).empty()) { break; }
+        if (expire(found, Clock::now())) { return true; }
         const auto output = login.output_for_write(token);
         if (output.empty()) { break; }
         std::size_t sent = 0;
@@ -25,7 +27,7 @@ void TcpServer::Reactor::flush_output(Iterator found, std::uint64_t token, const
                 if (result.status == adcs::IoStatus::closed) { close_on_tls_notify(found); }
                 else {
                     note_tls_error(connection, result);
-                    closed = true; close_reason = Event::write_error;
+                    failure = Cause::write_error;
                 }
                 break;
             }
@@ -37,17 +39,24 @@ void TcpServer::Reactor::flush_output(Iterator found, std::uint64_t token, const
             else if (result < 0 && errno == EINTR) { continue; }
             else {
                 connection.socket_error = result < 0 ? errno : 0;
-                closed = true; close_reason = Event::write_error; break;
+                failure = Cause::write_error;
+                break;
             }
         }
-        if (sent == 0) { closed = true; close_reason = Event::write_error; break; }
+        if (sent == 0) { failure = Cause::write_error; break; }
+        const auto completed_at = Clock::now();
         server.sent_bytes_.fetch_add(static_cast<std::uint64_t>(sent));
         connection.sent += sent;
         if (sent == output.size()) { ++connection.sent_frames; }
-        const bool became_ready = login.consume(token, sent);
-        connection.output_progress = Clock::now();
+        connection.output_progress = completed_at;
+        // A write can finish after the login deadline. Enter closing before
+        // consuming that completion so the final INF cannot publish readiness.
+        if (!session.was_ready() && !session.closing() &&
+            completed_at >= client_deadlines(session, connection).login &&
+            expire(found, completed_at)) { return true; }
+        const bool became_ready = login.consume(token, sent, completed_at);
         // A client receiving traffic may suppress its keepalives.
-        if (session.ready()) { connection.last_activity = *connection.output_progress; }
+        if (session.ready()) { connection.last_activity = completed_at; }
         if (became_ready) {
             peer_limiter.complete_login(connection.peer_key);
             server.logger_.connection(Event::login_ready, token, static_cast<bool>(connection.tls));
@@ -59,6 +68,7 @@ void TcpServer::Reactor::flush_output(Iterator found, std::uint64_t token, const
         }
     }
     if (login.output(token).empty()) { connection.output_progress.reset(); }
+    return false;
 }
 
 } // namespace dc24h::network

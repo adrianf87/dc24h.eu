@@ -7,11 +7,11 @@ bool TcpServer::Reactor::finish_terminal_close(Iterator iterator, std::optional<
     const auto id = iterator->first;
     auto& connection = iterator->second;
     const auto& session = login.session_model(id);
-    const auto reason = session_event(session.terminal_cause());
-    if (reason == Event::output_limit) { count_security_close(connection); }
+    const auto cause = session.terminal_cause().value_or(Cause::protocol_rejected);
+    if (cause == Cause::output_limit) { count_security_close(connection); }
     if (session.immediate() || !connection.tls || !connection.tls_ready || connection.socket_failed ||
         (connection.hung_up && !connection.tls_close_sent_at)) {
-        disconnect(iterator, reason);
+        disconnect(iterator, cause);
         return true;
     }
     if (connection.write_wait || connection.input_wants_write) { return false; }
@@ -30,7 +30,7 @@ bool TcpServer::Reactor::finish_terminal_close(Iterator iterator, std::optional<
         if (result.status != adcs::IoStatus::complete) {
             if (result.status == adcs::IoStatus::closed) { connection.tls_close_notify_received = true; }
             else { note_tls_error(connection, result); }
-            disconnect(iterator, reason);
+            disconnect(iterator, cause);
             return true;
         }
         connection.tls_close_wait = adcs::IoStatus::want_read;
@@ -59,13 +59,13 @@ bool TcpServer::Reactor::finish_terminal_close(Iterator iterator, std::optional<
             } else {
                 note_tls_error(connection, result);
             }
-            disconnect(iterator, reason);
+            disconnect(iterator, cause);
             return true;
         }
         return false;
     }
     if (connection.hung_up) {
-        disconnect(iterator, reason);
+        disconnect(iterator, cause);
         return true;
     }
     return false;

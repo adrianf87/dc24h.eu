@@ -147,7 +147,7 @@ std::string_view LoginHub::output_for_write(Id id) {
     }
     return frame.wire().substr(peer.offset);
 }
-bool LoginHub::consume(Id id, std::size_t bytes) {
+bool LoginHub::consume(Id id, std::size_t bytes, users::TimePoint completed_at) {
     auto& peer = *peers_.at(id);
     if (peer.output.empty() || bytes == 0 || bytes > peer.output.front().wire().size() - peer.offset) {
         throw std::logic_error("Invalid transport send completion");
@@ -191,7 +191,7 @@ bool LoginHub::consume(Id id, std::size_t bytes) {
             check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
         }
     } else if (before == ConnectionState::synchronizing && peer.session.state() == ConnectionState::normal) {
-        if (user_login_.complete_welcome(peer.lifecycle.id(), peer.session, users::Clock::now(), peer.verified_account, peer.authentication_role)) {
+        if (user_login_.complete_welcome(peer.lifecycle.id(), peer.session, completed_at, peer.verified_account, peer.authentication_role)) {
             check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
             return false;
         }

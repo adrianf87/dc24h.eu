@@ -7,10 +7,10 @@ namespace {
 using namespace dc24h;
 void require(bool value,const char* reason) { if (!value) { throw std::runtime_error(reason); } }
 adc::Message parse(std::string_view line) { return std::get<adc::Message>(adc::parse_line(line)); }
-unsigned drain(adc::LoginHub& hub,std::uint64_t id) {
+unsigned drain(adc::LoginHub& hub,std::uint64_t id,users::TimePoint completed_at = users::Clock::now()) {
     unsigned readiness=0;
     while (!hub.output(id).empty() && !hub.must_close(id)) {
-        if (hub.consume(id,1)) { ++readiness; }
+        if (hub.consume(id,1,completed_at)) { ++readiness; }
     }
     return readiness;
 }
@@ -39,8 +39,10 @@ void adapter() {
     const auto identified=*hub.snapshot(1);
     require(identified.phase==users::Phase::identified && identified.identity->sid()==sid && !identified.timeline.ready &&
             hub.state(1)==adc::ConnectionState::synchronizing && !hub.ready(1),"Session ready before synchronization");
-    require(drain(hub,1)==1 && hub.ready(1) && hub.session_model(1).was_ready(),"Exactly-once welcome signal");
+    const auto completed_at=users::Clock::now();
+    require(drain(hub,1,completed_at)==1 && hub.ready(1) && hub.session_model(1).was_ready(),"Exactly-once welcome signal");
     const auto ready=*hub.snapshot(1);
+    require(ready.timeline.ready==completed_at,"Readiness did not use the transport completion time");
     hub.receive(1,parse("BINF "+sid+" NIRenamed"));require(drain(hub,1)==0,"Ordinary update duplicated readiness");
     require(hub.snapshot(1)->identity->nickname()=="Renamed" && ready.identity->nickname()=="User","Snapshot aliases live nickname");
     hub.close(1,adc::CloseReason::idle_timeout);
@@ -70,6 +72,15 @@ void premature_and_overflow() {
     hub.receive(1,parse("BMSG "+sid+" Early"));
     require(hub.snapshot(1)->phase==users::Phase::closing && !hub.session_model(1).was_ready() && drain(hub,1)==0,
             "Cancelled welcome fabricated readiness");hub.disconnect(1);
+
+    hub.connect(2,"127.0.0.1");
+    hub.receive(2,info(identify(hub,2)));
+    require(hub.state(2)==adc::ConnectionState::synchronizing,"Peer did not enter synchronization");
+    hub.receive(2,parse("HSTA 200 Goodbye"));
+    require(hub.must_close(2) && hub.peer_fatal(2) && !hub.session_model(2).was_ready(),
+            "Fatal status during synchronization did not close the peer immediately");
+    hub.disconnect(2);
+
     adc::LoginHub limited({2,128,256});limited.connect(1,"127.0.0.1");const auto small=identify(limited,1);
     auto oversized=info(small);oversized.parameters.push_back("DE"+std::string(120,'x'));
     limited.receive(1,oversized);

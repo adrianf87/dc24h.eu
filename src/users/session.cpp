@@ -73,10 +73,10 @@ Result Session::begin_close(CloseCause cause, TimePoint now) noexcept {
     close_cause_=cause;timeline_.closing=now;last_=now;phase_=Phase::closing;return {};
 }
 Result Session::force_close(CloseCause cause, TimePoint now) noexcept {
-    if (phase_ == Phase::closed) { return {}; }
+    if (phase_ == Phase::closed || forced_cause_) { return {}; }
     if (!valid_time(now)) { return SessionError::backwards_time; }
     if (const auto error=begin_close(cause,now)) { return error; }
-    if (!forced_cause_) { forced_cause_=cause; }
+    forced_cause_=cause;
     close_mode_=CloseMode::immediate;last_=now;return {};
 }
 Result Session::finish_close(CloseCause cause, TimePoint now) noexcept {

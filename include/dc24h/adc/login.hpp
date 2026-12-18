@@ -110,7 +110,7 @@ public:
     // Bytes actually accepted by transport. Commits state only at the final LF.
     // True only on the first completed welcome: caller releases pending admission
     // and emits readiness once. Partial/terminal/ordinary sends return false.
-    bool consume(Id id, std::size_t bytes);
+    bool consume(Id id, std::size_t bytes, users::TimePoint completed_at = users::Clock::now());
     // Process shutdown can suppress public QUIT broadcasts to other sockets.
     void disconnect(Id id, bool announce = true, users::CloseCause cause = users::CloseCause::peer_closed,
                     users::TimePoint now = users::Clock::now());
