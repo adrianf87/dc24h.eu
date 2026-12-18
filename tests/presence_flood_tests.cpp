@@ -86,11 +86,26 @@ void live_adapter() {
     hub.receive(1, parse("BINF " + owner + " SS10"), now + 1s);
     require(drain(hub, 1) == "BINF " + owner + " SS10\n" && drain(hub, 2) == "BINF " + owner + " SS10\n", "Refill could not resume presence");
 }
+
+void command_gate_precedes_presence_limit() {
+    adc::LoginHub hub;
+    const auto owner = join(hub, 1);
+    const auto now = adc::PresenceClock::time_point{};
+    for (std::uint32_t index = 0; index < adc::presence_update_burst; ++index) {
+        hub.receive(1, parse("BINF " + owner + " SS" + std::to_string(index)), now);
+        (void)drain(hub, 1);
+    }
+    hub.receive(1, parse("HINF DEInvalidType"), now);
+    const auto terminal = drain(hub, 1);
+    require(terminal.starts_with("ISTA 243 ") && terminal.find("\nIQUI " + owner + " ") != std::string::npos &&
+        hub.must_close(1), "Invalid INF type must be rejected even when the presence bucket is empty");
+}
 }
 int main() {
     try {
         buckets();
         live_adapter();
+        command_gate_precedes_presence_limit();
         std::cout << "PASS: presence burst, one notice per second, no disconnect, independent chat\n";
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';

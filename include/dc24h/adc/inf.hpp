@@ -99,6 +99,7 @@ private:
     // Ready-state staging for the transactional live INF updater. These do not
     // expose mutable metadata or bypass the validator's public-field policy.
     friend class LoginHub;
+    [[nodiscard]] ClientSessionResult check_inbound_inf(const Message& message) const;
     [[nodiscard]] std::variant<ClientInfo, ClientSessionError> prepare_update(const Message& message, InfFieldFailure* failure) const;
     void commit_update(ClientInfo info) noexcept;
     SidSession session_;

@@ -270,6 +270,15 @@ ClientSessionResult ClientSession::check_outbound(const Message& message) const 
     return std::nullopt;
 }
 
+ClientSessionResult ClientSession::check_inbound_inf(const Message& message) const {
+    const auto error = session_.check_inbound_state(message);
+    if (!error) { return std::nullopt; }
+    // Keep the INF diagnostics for malformed headers and foreign SIDs.
+    if (*error == StateError::wrong_source) { return ClientSessionError{InfError::wrong_source}; }
+    if (*error == StateError::invalid_type) { return ClientSessionError{InfError::invalid_message}; }
+    return ClientSessionError{*error};
+}
+
 ClientSessionResult ClientSession::observe(Direction direction, const Message& message, InfFieldFailure* failure) {
     static_assert(std::is_nothrow_move_assignable_v<std::optional<ClientInfo>>);
     if (failure) { *failure = {}; }
@@ -277,11 +286,7 @@ ClientSessionResult ClientSession::observe(Direction direction, const Message& m
     if (direction == Direction::to_client) {
         if (const auto error = check_public_inf(state(), message)) { return error; }
     } else if (message.kind == Command::inf && message.command == "INF") {
-        const auto phase = state();
-        if (phase == ConnectionState::closing) { return ClientSessionError{StateError::disconnected}; }
-        if (phase != ConnectionState::identify && phase != ConnectionState::normal) {
-            return ClientSessionError{StateError::invalid_state};
-        }
+        if (const auto error = check_inbound_inf(message)) { return error; }
         const auto candidate = validator_.validate(message, *Sid::parse(session_.sid()),
                                                    *support().selected_hash(), info_ ? &*info_ : nullptr, failure);
         if (const auto* error = std::get_if<InfError>(&candidate)) { return ClientSessionError{*error}; }

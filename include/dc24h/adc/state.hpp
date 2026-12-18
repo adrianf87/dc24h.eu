@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 
 namespace dc24h::adc {
 
@@ -34,6 +35,8 @@ public:
 
     [[nodiscard]] ConnectionState state() const noexcept { return state_; }
     [[nodiscard]] std::string_view sid() const noexcept { return sid_; }
+    // Apply the same state and sequence rules as observe, without committing.
+    [[nodiscard]] StateResult check(Direction direction, const Message& message) const;
     // Check the next serialized frame at the head of the queue, before I/O.
     [[nodiscard]] StateResult check_outbound(const Message& message) const;
     // to_client commits a complete ordered send, including the final LF.

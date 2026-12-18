@@ -66,6 +66,10 @@ public:
     ProtocolConnection& operator=(ProtocolConnection&&) = delete;
 
     [[nodiscard]] ProtocolResult check_outbound(const Message& message) const;
+    // State and SID checks before applying a command's semantic validation.
+    [[nodiscard]] StateResult check_inbound_state(const Message& message) const {
+        return state_.check(Direction::from_client, message);
+    }
     [[nodiscard]] ProtocolResult observe(Direction direction, const Message& message);
     [[nodiscard]] ConnectionState state() const noexcept { return state_.state(); }
     [[nodiscard]] std::string_view sid() const noexcept { return state_.sid(); }

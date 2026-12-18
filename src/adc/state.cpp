@@ -123,10 +123,14 @@ ConnectionStateMachine::assess(Direction direction, const Message& message) cons
     return Change::none;
 }
 
-StateResult ConnectionStateMachine::check_outbound(const Message& message) const {
-    const auto decision = assess(Direction::to_client, message);
+StateResult ConnectionStateMachine::check(Direction direction, const Message& message) const {
+    const auto decision = assess(direction, message);
     if (const auto* error = std::get_if<StateError>(&decision)) { return *error; }
     return std::nullopt;
+}
+
+StateResult ConnectionStateMachine::check_outbound(const Message& message) const {
+    return check(Direction::to_client, message);
 }
 
 StateResult ConnectionStateMachine::observe(Direction direction, const Message& message) {
