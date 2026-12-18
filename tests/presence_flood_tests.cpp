@@ -96,9 +96,11 @@ void command_gate_precedes_presence_limit() {
         (void)drain(hub, 1);
     }
     hub.receive(1, parse("HINF DEInvalidType"), now);
+    require(hub.closing(1), "Invalid INF type must close the session even when the presence bucket is empty");
     const auto terminal = drain(hub, 1);
-    require(terminal.starts_with("ISTA 243 ") && terminal.find("\nIQUI " + owner + " ") != std::string::npos &&
-        hub.must_close(1), "Invalid INF type must be rejected even when the presence bucket is empty");
+    require(terminal.starts_with("ISTA 243 "), "Invalid INF type must receive an INF status");
+    require(terminal.find("\nIQUI " + owner + " ") != std::string::npos, "Invalid INF type must receive its own quit");
+    require(hub.must_close(1), "Invalid INF type left a closing session with pending output");
 }
 }
 int main() {
