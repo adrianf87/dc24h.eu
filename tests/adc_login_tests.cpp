@@ -151,6 +151,16 @@ void rejection() {
     hub.receive(7,parse("BINF AAAB NIearly"));
     require(hub.closing(7) && hub.output(7).data()==pointer && hub.output(7)==pinned, "Pipeline bypass/TLS retry storage mutation");
     drain(hub,7); require(!hub.ready(7), "Pipeline became ready"); hub.disconnect(7);
+
+    hub.connect(8, "127.0.0.1");
+    hub.receive(8, parse("HSUP ADBASE ADTIGR"));
+    hub.receive(8, parse("HSUP ADBASE ADTIGR"));
+    const auto replay = drain(hub, 8);
+    require(replay.size() == 2 && replay[0] == "ISUP ADBASE ADTIGR\n" &&
+            replay[1].starts_with("ISTA 244 ") && replay[1].ends_with(" FCHSUP\n"),
+            "Repeated initial HSUP must report invalid state without assigning a SID");
+    require(hub.must_close(8), "Repeated initial HSUP must close the session");
+    hub.disconnect(8);
 }
 void output_limits() {
     LoginLimits limits;

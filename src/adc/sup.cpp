@@ -1,5 +1,7 @@
 #include "dc24h/adc/sup.hpp"
 #include "dc24h/adc/feature_code.hpp"
+#include "dc24h/adc/serializer.hpp"
+#include "wire_syntax.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -9,18 +11,21 @@
 
 namespace dc24h::adc {
 namespace {
+static_assert(max_support_features <= max_parameters);
+
 bool contains(const std::vector<std::string>& features, std::string_view name) noexcept {
     const auto found = std::lower_bound(features.begin(), features.end(), name);
     return found != features.end() && *found == name;
 }
 std::optional<SupportError> apply(std::vector<std::string>& candidate, const Message& message) {
-    // Recheck this small security boundary even for hand-built Message objects.
+    std::optional<std::size_t> positional_count;
     if (message.type != MessageType::hub || message.kind != Command::sup || message.command != "SUP" ||
-        message.source || message.target || !message.features.empty() || message.parameters.empty() ||
-        message.parameters.size() > max_parameters) { return SupportError::invalid_message; }
+        message.source || message.target || !message.features.empty() || message.parameters.size() > max_parameters ||
+        wire::validate_arguments(Command::sup, message.parameters, positional_count) ||
+        (message.positional_count && message.positional_count != positional_count)) {
+        return SupportError::invalid_message;
+    }
     for (const auto& token : message.parameters) {
-        if (token.size() != 6 || (token.compare(0, 2, "AD") != 0 && token.compare(0, 2, "RM") != 0) ||
-            !valid_feature_code(std::string_view(token).substr(2))) { return SupportError::invalid_message; }
         const auto feature = std::string_view(token).substr(2);
         auto position = std::lower_bound(candidate.begin(), candidate.end(), feature);
         const bool present = position != candidate.end() && *position == feature;
@@ -35,6 +40,7 @@ std::optional<SupportError> apply(std::vector<std::string>& candidate, const Mes
 
 std::string_view support_status_code(SupportError error) noexcept {
     switch (error) {
+    case SupportError::invalid_sequence: return "244";
     case SupportError::missing_base: case SupportError::session_hash_removed: return "245";
     case SupportError::no_common_hash: return "247";
     default: return "240";
@@ -93,10 +99,7 @@ std::optional<Message> SupportNegotiation::initial_reply() const {
 std::optional<std::string> SupportNegotiation::initial_reply_line() const {
     const auto reply = initial_reply();
     if (!reply) { return std::nullopt; }
-    std::string line = "ISUP";
-    for (const auto& token : reply->parameters) { line += ' '; line += token; }
-    line += '\n';
-    return line;
+    return std::get<std::string>(serialize(*reply));
 }
 
 ProtocolConnection::ProtocolConnection(SupportPolicy policy) : support_(std::move(policy)) {}
@@ -110,7 +113,8 @@ ProtocolResult ProtocolConnection::check_support_reply(const Message& message) c
     if (state_.state() != ConnectionState::protocol) { return ProtocolError{StateError::invalid_state}; }
     const auto reply = support_.initial_reply();
     if (!reply || message.type != reply->type || message.source || message.target ||
-        !message.features.empty() || message.parameters != reply->parameters) {
+        !message.features.empty() || message.parameters != reply->parameters ||
+        (message.positional_count && message.positional_count != reply->positional_count)) {
         return ProtocolError{SupportError::reply_mismatch};
     }
     return std::nullopt;
