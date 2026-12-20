@@ -93,14 +93,20 @@ void codec() {
 }
 struct Source final : AuthenticationSource {
     std::string cid;
+    bool bind_cid{true};
     Source() { TigerDigest pid{}; for (std::size_t i = 0; i < pid.size(); ++i) { pid[i] = static_cast<unsigned char>(i+7); } cid = tiger_base32(*tiger192(pid)); }
     AuthenticationPreparation prepare(std::string_view nick,std::string_view supplied,dc24h::users::Transport transport,PasswordChallenge& challenge) const override {
-        if (nick != "RegisteredADC" && supplied != cid) { return GuestAuthentication{}; }
-        if (nick != "RegisteredADC" || supplied != cid || transport != dc24h::users::Transport::adcs) { return DeniedAuthentication{}; }
+        const bool reserved_cid = bind_cid && supplied == cid;
+        if (nick != "RegisteredADC" && !reserved_cid) { return GuestAuthentication{}; }
+        if (nick != "RegisteredADC" || (bind_cid && !reserved_cid) || transport != dc24h::users::Transport::adcs) {
+            return DeniedAuthentication{};
+        }
         return PasswordAuthentication{42,std::get<Message>(challenge.issue(password,SessionHash::tiger192))};
     }
     bool allows_identity(std::string_view nick,std::string_view supplied,std::optional<std::uint64_t> account) const noexcept override {
-        return account ? *account == 42 && nick == "RegisteredADC" && supplied == cid : nick != "RegisteredADC" && supplied != cid;
+        const bool registered = nick == "RegisteredADC";
+        const bool reserved_cid = bind_cid && supplied == cid;
+        return account ? *account == 42 && registered && (!bind_cid || reserved_cid) : !registered && !reserved_cid;
     }
 };
 std::string drain(LoginHub& hub,std::uint64_t id) {
@@ -111,13 +117,13 @@ std::string drain(LoginHub& hub,std::uint64_t id) {
     }
     return output;
 }
-std::string identify(LoginHub& hub,std::uint64_t id,dc24h::users::Transport transport) {
+std::string identify(LoginHub& hub,std::uint64_t id,dc24h::users::Transport transport, unsigned seed = 7) {
     hub.connect(id,"127.0.0.1",transport);
     if (transport == dc24h::users::Transport::adcs) { hub.transport_ready(id); }
     hub.receive(id,parse("HSUP ADBASE ADTIGR")); const auto output = drain(hub,id);
     const auto start = output.find("ISID "); require(start != std::string::npos);
     const auto sid = output.substr(start+5,4);
-    TigerDigest pid{}; for (std::size_t i = 0; i < pid.size(); ++i) { pid[i] = static_cast<unsigned char>(i+7); }
+    TigerDigest pid{}; for (std::size_t i = 0; i < pid.size(); ++i) { pid[i] = static_cast<unsigned char>(i+seed); }
     hub.receive(id,parse("BINF "+sid+" NIRegisteredADC ID"+tiger_base32(*tiger192(pid))+" PD"+tiger_base32(pid)+" I40.0.0.0"));
     return sid;
 }
@@ -157,6 +163,39 @@ void login() {
     { LoginHub hub(limits); (void)identify(hub,1,dc24h::users::Transport::adc);
       require(hub.closing(1) && drain(hub,1).starts_with("ISTA 223 ")); }
     require(scrubbed);
+}
+void duplicate_pending_login(unsigned duplicate_seed, std::string_view expected_status) {
+    using dc24h::users::Transport;
+    LoginLimits limits;
+    const auto source = std::make_shared<Source>();
+    source->bind_cid = false;
+    limits.authentication = source;
+    LoginHub hub(limits);
+    const auto owner = identify(hub,1,Transport::adcs);
+    const auto duplicate = identify(hub,2,Transport::adcs,duplicate_seed);
+    require(drain(hub,1).starts_with("IGPA ") && drain(hub,2).starts_with("IGPA "));
+
+    const auto pas = parse("HPAS "+std::string(response));
+    hub.receive(1,pas);
+    (void)drain(hub,1);
+    require(hub.ready(1));
+    hub.close(1,CloseReason::shutdown);
+    hub.receive(2,pas);
+    const auto terminal = drain(hub,2);
+    require(terminal.starts_with(expected_status) && terminal.find("\nIQUI "+duplicate+" ") != std::string::npos);
+    require(hub.must_close(2) && !hub.session_model(2).identity() && !hub.sessions().by_sid(duplicate));
+    hub.disconnect(2);
+    require(hub.users() == 1 && hub.sessions().by_nickname("RegisteredADC") == &hub.session_model(1) &&
+            hub.sessions().by_cid(source->cid) == &hub.session_model(1) && hub.sessions().by_sid(owner) == &hub.session_model(1));
+
+    hub.disconnect(1);
+    require(hub.users() == 0 && !hub.sessions().by_cid(source->cid) &&
+            !hub.sessions().by_nickname("RegisteredADC") && !hub.sessions().by_sid(owner));
+    (void)identify(hub,3,Transport::adcs);
+    require(drain(hub,3).starts_with("IGPA "));
+    hub.receive(3,pas);
+    (void)drain(hub,3);
+    require(hub.ready(3) && hub.sessions().by_cid(source->cid) == &hub.session_model(3));
 }
 void auth_sessions() {
     LoginLimits limits; limits.authentication = std::make_shared<Source>();
@@ -209,6 +248,12 @@ void auth_sessions() {
 }
 }
 int main() {
-    try { codec(); login(); auth_sessions(); std::cout << "ADC challenge and login checks passed\n"; }
+    try {
+        codec(); login();
+        duplicate_pending_login(7,"ISTA 224 ");
+        duplicate_pending_login(8,"ISTA 222 ");
+        auth_sessions();
+        std::cout << "ADC challenge and login checks passed\n";
+    }
     catch (const std::exception& error) { fail_after = -1; std::cerr << error.what() << '\n'; return 1; }
 }

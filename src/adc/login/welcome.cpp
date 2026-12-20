@@ -95,19 +95,24 @@ std::array<SharedHubMessageFrame, 5> welcome_summary(std::string_view nickname, 
 void LoginHub::complete_login(Peer& peer) {
     std::optional<Message> published;
     try {
-        if (bot_nickname_reserved(*peer.session.info()->field("NI"))) { reject(peer, "222"); return; }
+        const auto& info = *peer.session.info();
+        const auto nickname = *info.field("NI");
+        if (bot_nickname_reserved(nickname)) { reject(peer, "222"); return; }
         // Another client can take the last hub slot while PAS is pending.
         if (sessions_.users_full()) { reject(peer, "211", {}, "Hub user limit reached"); return; }
-        if (sessions_.role_full(peer.session.info()->authenticated_role())) {
+        if (sessions_.role_full(info.authenticated_role())) {
             reject(peer, "211", {}, "Hub user limit for this role reached");
             return;
         }
-        const auto& info = *peer.session.info();
         const auto share = limits_.hub_profile.share_limits.effective(info.authenticated_role());
         if (const auto violation = share.violation(info.integer("SS").value_or(0))) {
             reject(peer, "225", "BINF", share_denial(share, *violation));
             return;
         }
+        // A concurrent login can reserve these keys while PAS is pending.
+        // Check before queueing welcome output, since rejection preserves its front.
+        if (sessions_.by_cid(*info.field("ID"))) { reject(peer, "224"); return; }
+        if (sessions_.by_nickname(nickname)) { reject(peer, "222"); return; }
         published = info.public_message(*Sid::parse(peer.session.sid()));
         const auto own = serialize(*published);
         const auto* wire = std::get_if<std::string>(&own);
