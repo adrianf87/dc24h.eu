@@ -1,4 +1,5 @@
 #include "dc24h/adc/sup.hpp"
+#include "dc24h/adc/serializer.hpp"
 
 #include <algorithm>
 #include <iostream>
@@ -68,6 +69,7 @@ void negotiation_and_reply() {
     require(reply.type == MessageType::info && reply.kind == Command::sup && !reply.source && !reply.target &&
             reply.features.empty() && reply.positional_count == 2, "Owned reply layout");
     const auto wire = *support.initial_reply_line();
+    require(std::get<std::string>(serialize(reply)) == wire, "Fixture and reactor must encode ISUP identically");
     require(parse(std::string_view(wire).substr(0, wire.size()-1)).parameters == reply.parameters, "Reply round trip");
     require(support.accept_initial(parse("HSUP ADBASE ADTIGR")) == SupportError::invalid_sequence, "No renegotiation");
 
@@ -109,7 +111,7 @@ void failures_and_validation() {
             support_status_code(SupportError::feature_limit) == "240", "Fixed status codes");
 
     const auto valid = parse("HSUP ADBASE ADTIGR");
-    for (unsigned mode = 0; mode < 8; ++mode) {
+    for (unsigned mode = 0; mode < 9; ++mode) {
         auto bad = valid;
         switch (mode) {
         case 0: bad.command = "INF"; break;
@@ -119,6 +121,7 @@ void failures_and_validation() {
         case 4: bad.features.push_back({true, "TCP4"}); break;
         case 5: bad.parameters = {"ADBASE", "ADTIGR", "XXTCP4"}; break;
         case 6: bad.parameters.clear(); break;
+        case 7: bad.positional_count = 1; break;
         default: bad.parameters.push_back("ADbad!"); break;
         }
         SupportNegotiation standalone;
@@ -129,6 +132,9 @@ void failures_and_validation() {
     too_many.parameters.resize(129, "ADBASE");
     SupportNegotiation standalone;
     require(standalone.accept_initial(too_many) == SupportError::invalid_message, "Token budget guard");
+    auto inferred_layout = valid;
+    inferred_layout.positional_count.reset();
+    require(!standalone.accept_initial(inferred_layout), "Missing layout may be inferred for a hand-built HSUP");
     accept(connection, in, "HSUP ADBASE ADTIGR"); // Error recovery with no prior mutation.
 }
 
@@ -170,8 +176,13 @@ void updates_and_budgets() {
     accept(bounded, in, "HSUP RMQ000 ADQ999"); // Remove first frees capacity.
     require(!bounded.support().peer_supports("Q000") && bounded.support().peer_supports("Q999"), "Slot reuse");
     const auto snapshot = bounded.support().peer_features();
+    auto wrong_layout = parse("HSUP RMQ001");
+    wrong_layout.positional_count = 0;
+    require(bounded.observe(in, wrong_layout) == ProtocolError{SupportError::invalid_message}, "Invalid update layout");
+    require(bounded.support().peer_features() == snapshot, "Invalid layout must roll back removal");
     auto malformed = parse("HSUP RMQ001");
     malformed.parameters.push_back("BAD");
+    malformed.positional_count = malformed.parameters.size();
     require(bounded.observe(in, malformed) == ProtocolError{SupportError::invalid_message}, "Invalid final token");
     require(bounded.support().peer_features() == snapshot, "Invalid update must roll back removal");
 }
@@ -187,7 +198,14 @@ void state_composition() {
     for (const char* text : {"ISUP ADTIGR ADBASE", "ISUP ADBASE", "ISUP ADBASE ADTIGR ADX123"}) {
         support_error(connection, out, text, SupportError::reply_mismatch);
     }
-    accept(connection, out, "ISUP ADBASE ADTIGR");
+    auto reply = parse("ISUP ADBASE ADTIGR");
+    reply.positional_count = 1;
+    require(connection.check_outbound(reply) == ProtocolError{SupportError::reply_mismatch}, "Wrong ISUP preflight layout");
+    require(connection.observe(out, reply) == ProtocolError{SupportError::reply_mismatch}, "Wrong ISUP completion layout");
+    require(connection.observe(out, parse("ISID ABCD")) == ProtocolError{StateError::invalid_sequence},
+            "Rejected ISUP must not advance send state");
+    reply.positional_count.reset();
+    require(!connection.check_outbound(reply) && !connection.observe(out, reply), "Missing ISUP layout may be inferred");
     require(connection.state() == ConnectionState::protocol, "Still waiting for SID send");
     require(connection.observe(out, parse("ISUP ADBASE ADTIGR")) == ProtocolError{StateError::invalid_sequence},
             "Repeated ISUP");
@@ -235,8 +253,7 @@ void every_stream_split() {
     }
 }
 
-// Isolated ncdc fixture bridge. Python owns sockets/TLS and reports completion;
-// this is not a production Network adapter or an identity validation service.
+// The isolated C++ ncdc fixture owns the sockets and reports send completion.
 void ncdc_transcript() {
     std::string initial;
     require(static_cast<bool>(std::getline(std::cin, initial)), "Missing client SUP");

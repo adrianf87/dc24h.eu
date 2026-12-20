@@ -443,7 +443,7 @@ Historical High Starter development increments (the old bullets describe their t
 
 - **alpha-0.2.5 SID**: typed 20-bit base32 SID codec, bounded shared hub pool, move-only RAII reservations and SidSession composition with SUP/state. Real ncdc fixture uses allocated SIDs; live Network attachment remains planned.
 
-- **alpha-0.2.4 SUP**: bounded feature AD/RM sets, BASE checks, TIGR session-hash selection, deterministic ISUP and composition with ADC State. Tested with real ncdc in an isolated fixture; Network attachment remains planned.
+- **alpha-0.2.4 SUP** introduced bounded AD/RM sets, BASE checks, TIGR session-hash selection and deterministic ISUP in the ADC state machine. An isolated ncdc fixture exercises negotiation. The [alpha-0.2.8 login integration](doc/us/ADC_LOGIN.md) brought SUP to the TCP and TLS reactor.
 
 - **alpha-0.2.3 ADC State**: independent hub connection state machine, explicit validation gates, command/direction checks and source-SID binding. Transport wiring and full login remain planned.
 
