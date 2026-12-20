@@ -177,14 +177,19 @@ bool LoginHub::consume(Id id, std::size_t bytes, users::TimePoint completed_at) 
         return false;
     }
     if (frame.completion == Completion::support) {
-        if (const auto error = peer.session.prepare_sid()) { reject(peer, sid_status_code(*error)); return false; }
-        if (!enqueue(peer, *peer.session.sid_reply(), Completion::observe, OutputPolicy::required)) { return false; }
-        const auto& support = peer.session.support();
-        const auto& local = support.local_features();
-        if (limits_.hublist && limits_.hublist->pings() && support.peer_supports("PING") &&
-            std::binary_search(local.begin(), local.end(), "PING")) {
-            peer.hub_info_sent = enqueue(peer, hublist_information(limits_.hub_profile, *limits_.hublist, hublist_statistics()),
-                Completion::observe, OutputPolicy::required);
+        try {
+            if (const auto error = peer.session.prepare_sid()) { reject(peer, sid_status_code(*error)); return false; }
+            if (!enqueue(peer, *peer.session.sid_reply(), Completion::observe, OutputPolicy::required)) { return false; }
+            const auto& support = peer.session.support();
+            const auto& local = support.local_features();
+            if (limits_.hublist && limits_.hublist->pings() && support.peer_supports("PING") &&
+                std::binary_search(local.begin(), local.end(), "PING")) {
+                peer.hub_info_sent = enqueue(peer, hublist_information(limits_.hub_profile, *limits_.hublist, hublist_statistics()),
+                    Completion::observe, OutputPolicy::required);
+            }
+        } catch (const std::bad_alloc&) {
+            // The reactor will discard pending output and release the SID when this peer closes.
+            check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));
         }
     } else if (frame.completion == Completion::authentication) {
         if (!peer.authentication.sent()) {
