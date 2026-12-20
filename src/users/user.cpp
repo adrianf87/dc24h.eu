@@ -38,8 +38,8 @@ std::optional<Identity> Identity::create(std::string_view sid, std::string_view 
     if (!bounded(sid,max_session_key_bytes) || !bounded(cid,max_client_key_bytes) || !nickname.valid()) { return std::nullopt; }
     return Identity(sid,cid,std::move(nickname));
 }
-Profile::Profile(ProfileData data) : data_(std::move(data)) {}
-std::optional<Profile> Profile::create(ProfileData data) {
+Profile::Profile(const ProfileData& data) : data_(data) {}
+std::optional<Profile> Profile::create(const ProfileData& data) {
     if (!public_text(data.description,2048) || !public_text(data.email,254) ||
         !public_text(data.application,128) || !public_text(data.version,128) || !public_text(data.locale,64) ||
         data.features.size()>max_features) { return std::nullopt; }
@@ -57,7 +57,7 @@ std::optional<Profile> Profile::create(ProfileData data) {
         bytes+=data.features[i].size();
     }
     if (bytes>max_bytes) { return std::nullopt; }
-    return Profile(std::move(data));
+    return Profile(data);
 }
 User::User(Identity identity, Profile profile) : identity_(std::move(identity)), profile_(std::move(profile)) {}
 bool User::valid() const noexcept {
