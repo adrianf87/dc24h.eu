@@ -3,6 +3,7 @@
 #include "dc24h/adc/serializer.hpp"
 
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -334,6 +335,71 @@ void global_output_pressure() {
     require(hub.queued_bytes() == 0, "Aggregate output accounting leaked");
 }
 
+void command_bot_roster() {
+    LoginLimits limits;
+    limits.output_per_client = 512;
+    limits.output_total = 512;
+    limits.command_bot = true;
+    limits.welcome_text.reset();
+    LoginHub hub(limits);
+    const auto first = handshake(hub, 1);
+    hub.receive(1, identity(first, 1, "First"));
+    drain(hub, 1);
+
+    const auto second = handshake(hub, 2);
+    hub.receive(2, identity(second, 2, "Second"));
+    drain(hub, 1);
+    auto profile = limits.hub_profile;
+    profile.bot_nickname = "UpdatedBot";
+    hub.update_hub_profile(profile);
+    hub.poll_command_bot();
+    require(drain(hub, 1) == std::vector<std::string>{"BINF 7777 NIUpdatedBot\n"},
+            "An online user missed the bot rename");
+    for (const auto& prefix : {std::string("IINF "), "BINF " + first + " "}) {
+        const auto frame = hub.output_for_write(2);
+        require(frame.starts_with(prefix) && !hub.consume(2, frame.size()), "Welcome roster lost an earlier entry");
+    }
+    const auto staged = hub.output_for_write(2);
+    require(staged.starts_with("BINF 7777 ID") && staged.find(" NIUpdatedBot ") != std::string_view::npos,
+            "Welcome roster did not use the latest bot nickname");
+    profile.bot_nickname = "StagedBot";
+    hub.update_hub_profile(profile);
+    hub.poll_command_bot();
+    require(hub.output_for_write(2).data() == staged.data(), "Bot rename moved a staged welcome frame");
+    require(drain(hub, 1) == std::vector<std::string>{"BINF 7777 NIStagedBot\n"},
+            "An online user missed the staged bot rename");
+    const auto roster = drain(hub, 2);
+    require(hub.ready(2) && roster.size() == 3 && roster[0].find(" NIUpdatedBot ") != std::string::npos &&
+            roster[1].starts_with("BINF " + second + " ") && roster[2] == "BINF 7777 NIStagedBot\n",
+            "Bot renames duplicated the roster or crossed the own-INF boundary");
+
+    const auto congested = dc24h::users::SessionId::from_value(2);
+    const auto backlog = hub.send_hub_message(std::string(500, 'x'), congested);
+    require(std::get<dc24h::chat::DispatchReport>(backlog).queued == 1, "Bot pressure fixture failed");
+    profile.bot_nickname = "RenamedBot";
+    hub.update_hub_profile(profile);
+    hub.poll_command_bot();
+    require(hub.overloaded(2) && hub.ready(1) && hub.queued_bytes() <= limits.output_total &&
+            drain(hub, 1) == std::vector<std::string>{"BINF 7777 NIRenamedBot\n"},
+            "Aggregate queue pressure left an online client with a stale bot nickname");
+}
+
+void localized_greeting_boundary() {
+    LoginLimits limits;
+    limits.hub_profile.name = "Café";
+    auto language = std::make_shared<dc24h::hub::LanguagePack>();
+    // Both the translation and the nickname are NFC. Their concatenation is not.
+    language->messages.emplace(dc24h::chat::default_welcome_message, "Welcome <user-login>\u0301 to <hub-name>");
+    limits.hub_profile.language_pack = std::move(language);
+    LoginHub hub(limits);
+    const auto sid = handshake(hub, 1);
+    hub.receive(1, identity(sid, 1, "Zoe"));
+    const auto lines = drain(hub, 1);
+    require(hub.ready(1) && lines.size() == 6 && lines[1].starts_with("BINF " + sid) &&
+            lines[2].starts_with("IMSG Software:") && lines.back().starts_with("IMSG Share:"),
+            "An invalid rendered greeting interrupted login or removed the remaining notices");
+}
+
 void inf_diagnostics() {
     LoginHub hub;
     const auto expect = [&](LoginHub::Id id, std::string_view code, std::string_view field) {
@@ -374,7 +440,7 @@ int main() {
     try {
         serialization(); guests(); partial_roster(); rejection(); output_limits();
         updated_roster_limits(); nickname_update_policy();
-        streamed_roster(); global_output_pressure(); inf_diagnostics();
+        streamed_roster(); global_output_pressure(); localized_greeting_boundary(); command_bot_roster(); inf_diagnostics();
         std::cout << "PASS: streamed guest login, queue bounds, registry and INF diagnostics\n";
     }
     catch (const std::exception& error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }

@@ -38,8 +38,9 @@ void LoginHub::receive(Id id, const Message& message, chat::FloodClock::time_poi
     };
     try { receive_impl(id, message, chat_now, hub_command, attempts); }
     catch (const std::bad_alloc&) {
-        if (message.kind != Command::sta && message.kind != Command::inf && !connection_request) { throw; }
-        // Include validation and terminal diagnostics in source fault isolation.
+        if (message.kind != Command::sup && message.kind != Command::inf &&
+            message.kind != Command::sta && !connection_request) { throw; }
+        // Include negotiation, validation and terminal diagnostics in source fault isolation.
         attempts.transfer.outcome(transfers::Outcome::error);
         attempts.outcome = "error";
         if (found != peers_.end()) {

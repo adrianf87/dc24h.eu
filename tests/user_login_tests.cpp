@@ -186,9 +186,41 @@ void live_registration_allocation_failure() {
     }
     require(isolated && success, "Live allocation campaign did not cover both guarded failure and success");
 }
+void support_allocation_failure() {
+    const auto support = parse("HSUP ADBASE ADTIGR");
+    bool isolated = false;
+    bool negotiated = false;
+    for (long budget = 0; budget < 64 && !negotiated; ++budget) {
+        adc::LoginHub hub;
+        hub.connect(1, "127.0.0.1");
+        hub.receive(1, support);
+        const auto waiting = hub.output_for_write(1);
+        require(!waiting.empty(), "Initial SUP did not queue the observer's reply");
+        hub.connect(2, "127.0.0.1");
+        allocation_budget = budget;
+        hub.receive(2, support);
+        allocation_budget = -1;
+
+        negotiated = !hub.must_close(2);
+        if (negotiated) {
+            require(hub.output_for_write(2) == waiting, "Initial SUP did not queue its reply");
+        } else {
+            require(hub.session_model(2).terminal_cause() == users::CloseCause::internal_error &&
+                    hub.output_for_write(2).empty(), "Initial SUP allocation failure left a writable reply");
+            isolated = true;
+        }
+        require(hub.output_for_write(1).data() == waiting.data() && !hub.closing(1),
+                "Initial SUP allocation failure disturbed another peer");
+        hub.disconnect(2, false);
+        hub.disconnect(1, false);
+        require(hub.queued_bytes() == 0 && hub.users() == 0, "Initial SUP cleanup leaked output or a reservation");
+    }
+    require(isolated && negotiated, "Initial SUP allocation campaign did not cover failure and success");
+}
 }
 int main() {
     try { gates_and_completion(); collisions(); allocation_failures(); output_boundary(); live_registration_allocation_failure();
+        support_allocation_failure();
         std::cout << "PASS: verified guest registration, typed rejection, final-LF readiness and allocation rollback\n";
     } catch (const std::exception& error) { allocation_budget = -1; std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
 }

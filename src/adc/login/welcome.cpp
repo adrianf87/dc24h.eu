@@ -73,14 +73,21 @@ std::array<SharedHubMessageFrame, 5> welcome_summary(std::string_view nickname, 
             greeting.remove_prefix(1);
         }
     }
+    // Interpolation can break NFC at a boundary between otherwise valid strings.
+    const auto prepare_notice = [](std::string_view text) -> SharedHubMessageFrame {
+        if (text.size() > chat::max_welcome_bytes) { return {}; }
+        auto prepared = make_hub_message(text);
+        if (auto* frame = std::get_if<SharedHubMessageFrame>(&prepared)) { return std::move(*frame); }
+        return {};
+    };
     // GCC 11 can leak earlier frames when a later initializer throws. Assign
     // into an already constructed array so every frame is cleaned up.
     std::array<SharedHubMessageFrame, 5> summary{};
-    summary[0] = welcome_packet(std::move(personalized));
-    summary[1] = welcome_packet(message_field(profile, "Software", "dc24h.eu " + std::string(dc24h::version)));
-    summary[2] = welcome_packet(message_field(profile, "Uptime", format_uptime(elapsed, profile)));
-    summary[3] = welcome_packet(message_field(profile, "Users", std::to_string(online_users)));
-    summary[4] = welcome_packet(message_field(profile, "Share", format_share(shared_bytes)));
+    summary[0] = prepare_notice(personalized);
+    summary[1] = prepare_notice(message_field(profile, "Software", "dc24h.eu " + std::string(dc24h::version)));
+    summary[2] = prepare_notice(message_field(profile, "Uptime", format_uptime(elapsed, profile)));
+    summary[3] = prepare_notice(message_field(profile, "Users", std::to_string(online_users)));
+    summary[4] = prepare_notice(message_field(profile, "Share", format_share(shared_bytes)));
     return summary;
 }
 } // namespace login_detail
