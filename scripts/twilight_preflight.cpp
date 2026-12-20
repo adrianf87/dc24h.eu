@@ -18,7 +18,7 @@ struct SourceRule {
 const std::vector<SourceRule> display = {
     {"src/main.cpp", {brand}},
     {"src/main/hub.cpp", {brand}},
-    {"src/adc/login/welcome.cpp", {R"(welcome_packet(message_field(profile, "Software", "dc24h.eu " + std::string(dc24h::version)))"}},
+    {"src/adc/login/welcome.cpp", {R"(message_field(profile, "Software", "dc24h.eu " + std::string(dc24h::version)))"}},
     {"src/adc/user_list.cpp", {R"(emplace_back("NI").append(profile.name))", R"(emplace_back("DE").append(profile.description))"}},
     {"include/dc24h/hub/profile.hpp", {R"(default_description = "Direct Connect hub")"}},
     {"include/dc24h/text/public_text.hpp", {R"(default_hub_name = "dc24h.eu")"}},
