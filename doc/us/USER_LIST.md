@@ -28,7 +28,7 @@ Messages/IDs in the standalone plan are bounded by session capacity (at most 655
 
 LoginHub stages the first welcome frame, registers the session through UserLogin and publishes the user's public INF. A per-session cursor stages the remaining initial entries in lifetime-ID order as writes complete. It validates each entry against the current registry and uses the existing per-client and hub queue limits for each frame.
 
-The cursor reads current metadata for entries it has yet to stage. It skips departed members and sends later joins after the recipient's own INF. Updates and departures for staged entries also follow that delimiter. The staged front stays intact across partial writes, and UserLogin marks the session ready only after the own-INF final LF is written.
+The cursor reads current metadata for entries it has yet to stage and skips departed members. Queued joins and updates normally follow the recipient's own INF. If a queued rename or departure releases a nickname during the roster stream, the hub sends pending BINF and IQUI in queue order before staging another live entry. This lets the recipient see the nickname release before its reuse. The staged front stays intact across partial writes, and UserLogin marks the session ready only after the own-INF final LF is written.
 
 No new dependency, SQL migration, API JSON field, WebAdmin feature or runtime translation key is required. EN/US UTF-8 remains the default with existing languages/us and languages/pl catalogs. Accounts, remote list APIs, explicit client resync commands, distributed snapshots and chat/search/transfers remain future work.
 

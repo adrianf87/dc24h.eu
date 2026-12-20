@@ -28,7 +28,7 @@ Komunikaty i ID w samodzielnym planie są ograniczone limitem sesji (najwyżej 6
 
 LoginHub kolejkuje pierwszą ramkę powitania, rejestruje sesję przez UserLogin i publikuje publiczny INF użytkownika. Kursor sesji przygotowuje kolejne wpisy w porządku ID połączeń po zakończeniu poprzednich zapisów. Hub sprawdza każdy wpis względem bieżącego rejestru i stosuje do każdej ramki istniejące limity kolejki klienta i huba.
 
-Kursor odczytuje aktualne metadane wpisów jeszcze niezakolejkowanych. Pomija osoby, które odeszły, a późniejsze dołączenia wysyła po własnym INF odbiorcy. Aktualizacje i odejścia dla zakolejkowanych wpisów też następują po tej ramce. Częściowy zapis zachowuje początek kolejki. UserLogin oznacza gotowość dopiero po zapisaniu końcowego LF własnego INF.
+Kursor odczytuje aktualne metadane wpisów jeszcze niezakolejkowanych i pomija osoby, które odeszły. Zakolejkowane dołączenia i aktualizacje zwykle następują po własnym INF odbiorcy. Jeśli zakolejkowana zmiana nicka lub odejście zwalnia nazwę w trakcie przesyłania listy, hub wysyła oczekujące BINF i IQUI w kolejności ich zakolejkowania przed następnym wpisem z aktualnymi danymi. Dzięki temu odbiorca widzi zwolnienie nicka przed jego ponownym użyciem. Częściowy zapis zachowuje początek kolejki. UserLogin oznacza gotowość dopiero po zapisaniu końcowego LF własnego INF.
 
 Nie dodano zależności, migracji SQL, pól JSON API, funkcji WebAdmin ani tłumaczeń runtime. Domyślny EN/US UTF-8 i istniejące languages/us/languages/pl pozostają. Konta, zdalne API list, polecenia resynchronizacji, rozproszone snapshoty i czat/wyszukiwanie/transfery pozostają planami.
 

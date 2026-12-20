@@ -180,7 +180,7 @@ private:
     struct Peer;
     struct OutputFrame;
     struct ReceiveAttempts;
-    enum class Completion { observe, support, authentication, welcome };
+    enum class Completion { observe, support, authentication, welcome, nickname_release };
     enum class OutputPolicy { ordinary, required, presence };
     void complete_login(Peer& peer);
     bool queue_welcome(Peer& peer, bool front);
@@ -219,7 +219,8 @@ private:
     admin::MuteError mute_impl(Id actor, Id target, admin::MuteScope scope, bool enabled, users::TimePoint now);
     [[nodiscard]] bool bot_nickname_reserved(std::string_view nickname) const noexcept;
     void route_chat(Id id, const Message& message, chat::Attempt& attempt);
-    void relay(Peer& source, const Message& message, bool include_source);
+    void relay(Peer& source, const Message& message, bool include_source,
+        Completion completion = Completion::observe);
     [[nodiscard]] bool needs_presence(const Peer& recipient, Id subject, std::uint64_t publication) const noexcept;
     void announce_departure(const Departure& departure, std::uint64_t publication);
     LoginLimits limits_;

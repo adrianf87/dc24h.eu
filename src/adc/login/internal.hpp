@@ -66,6 +66,7 @@ struct LoginHub::Peer {
         std::size_t online_users{1};
         long double shared_bytes{};
         bool summary{};
+        bool nickname_released{};
         std::array<SharedHubMessageFrame, 8> notices{};
         std::size_t next_notice{};
     };

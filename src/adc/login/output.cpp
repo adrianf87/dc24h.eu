@@ -63,8 +63,10 @@ bool LoginHub::enqueue_frame(Peer& peer, OutputFrame frame, OutputPolicy policy,
     if (policy == OutputPolicy::ordinary && size > limits_.output_total - queued_) { return false; }
     if (policy == OutputPolicy::presence && !make_room_for_presence(peer, size)) { return false; }
     const bool notify = peer.output.empty();
+    const bool nickname_released = frame.completion == Completion::nickname_release;
     if (front) { peer.output.push_front(std::move(frame)); }
     else { peer.output.push_back(std::move(frame)); }
+    if (peer.welcome && nickname_released) { peer.welcome->nickname_released = true; }
     peer.queued += size;
     queued_ += size;
     if (notify && transport_changed_) { transport_changed_(peer.lifecycle.id()); }

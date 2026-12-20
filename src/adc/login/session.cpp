@@ -112,7 +112,7 @@ void LoginHub::announce_departure(const Departure& departure, std::uint64_t publ
         (void)id;
         if (!notify(*peer)) { continue; }
         if (!notice) { fail_recipient(*peer); continue; }
-        try { (void)enqueue(*peer, *notice, Completion::observe, OutputPolicy::presence); }
+        try { (void)enqueue(*peer, *notice, Completion::nickname_release, OutputPolicy::presence); }
         catch (const std::bad_alloc&) { fail_recipient(*peer); }
     }
 }

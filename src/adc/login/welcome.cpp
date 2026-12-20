@@ -1,6 +1,8 @@
 #include "output.hpp"
 #include "welcome.hpp"
 
+#include <iterator>
+
 namespace dc24h::adc {
 using namespace login_detail;
 using admin::HubCommand;
@@ -155,6 +157,18 @@ bool LoginHub::queue_welcome(Peer& peer, bool front) {
         return false;
     };
     try {
+        if (front && welcome.stage <= Stage::bot && std::exchange(welcome.nickname_released, false)) {
+            // The previous write is complete. Deliver queued roster changes in
+            // order before a live entry can show a nickname they release.
+            const auto end = std::stable_partition(peer.output.begin(), peer.output.end(), [](const OutputFrame& frame) {
+                const auto& message = frame.message();
+                return (message.kind == Command::inf && message.type == MessageType::broadcast) || message.kind == Command::qui;
+            });
+            if (end != peer.output.begin()) {
+                std::prev(end)->completion = Completion::welcome;
+                return true;
+            }
+        }
         if (welcome.stage == Stage::hub) {
             welcome.stage = Stage::roster;
             if (!peer.hub_info_sent) { return emit(hub_information(limits_.hub_profile)); }

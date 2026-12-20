@@ -298,6 +298,82 @@ void streamed_roster() {
     require(hub.ready(1), "Concurrent admission did not finish");
 }
 
+void nickname_reuse_during_welcome() {
+    for (const bool disconnect : {false, true}) {
+        LoginLimits limits;
+        limits.welcome_text.reset();
+        LoginHub hub(limits);
+        const auto first = handshake(hub, 1);
+        hub.receive(1, identity(first, 1, "Original"));
+        drain(hub, 1);
+        const auto second = handshake(hub, 2);
+        hub.receive(2, identity(second, 2, "Second"));
+        drain(hub, 2);
+        drain(hub, 1);
+
+        const auto joining = handshake(hub, 3);
+        hub.receive(3, identity(joining, 3, "Joining"));
+        require(!hub.consume(3, hub.output_for_write(3).size()), "Hub INF ended synchronization");
+        const auto staged = hub.output_for_write(3);
+        require(staged.starts_with("BINF " + first + " ") && staged.find(" NIOriginal") != staged.npos,
+                "First roster entry is missing");
+        const auto* remaining_data = staged.data() + 1;
+        const std::string original(staged);
+        require(!hub.consume(3, 1), "Partial roster entry ended synchronization");
+
+        std::string release;
+        if (disconnect) {
+            hub.disconnect(1);
+            release = "IQUI " + first + '\n';
+        } else {
+            release = "BINF " + first + " NIRenamed\n";
+            hub.receive(1, parse(std::string_view(release).substr(0, release.size() - 1)));
+        }
+        hub.receive(2, parse("BINF " + second + " NIOriginal"));
+        const auto remaining = hub.output_for_write(3);
+        require(remaining.data() == remaining_data && remaining == std::string_view(original).substr(1),
+                "Nickname reuse changed a partially written roster entry");
+        require(!hub.consume(3, remaining.size()), "Roster entry ended synchronization");
+        const auto frames = drain(hub, 3);
+        require(hub.ready(3) && frames.size() == 3 && frames[0] == release &&
+                frames[1].starts_with("BINF " + second + " ") && frames[1].find(" NIOriginal") != frames[1].npos &&
+                frames[2].starts_with("BINF " + joining + " "),
+                "Welcome published a reused nickname before releasing its previous owner");
+    }
+}
+
+void late_nickname_reuse_during_welcome() {
+    LoginLimits limits;
+    limits.welcome_text.reset();
+    LoginHub hub(limits);
+    const auto first = handshake(hub, 1);
+    hub.receive(1, identity(first, 1, "First"));
+    drain(hub, 1);
+    const auto second = handshake(hub, 2);
+    hub.receive(2, identity(second, 2, "Second"));
+    drain(hub, 2);
+    drain(hub, 1);
+    const auto joining = handshake(hub, 3);
+    hub.receive(3, identity(joining, 3, "Joining"));
+    require(!hub.consume(3, hub.output_for_write(3).size()), "Hub INF ended synchronization");
+
+    const auto late = handshake(hub, 4);
+    hub.receive(4, identity(late, 4, "Original"));
+    drain(hub, 4);
+    auto profile = limits.hub_profile;
+    profile.topic = "New topic";
+    hub.update_hub_profile(profile);
+    hub.receive(4, parse("BINF " + late + " NIRenamed"));
+    hub.receive(2, parse("BINF " + second + " NIOriginal"));
+
+    const auto frames = drain(hub, 3);
+    require(hub.ready(3) && frames.size() == 6 && frames[0].starts_with("BINF " + first + " ") &&
+            frames[1].starts_with("BINF " + late + " ") && frames[1].find(" NIOriginal") != frames[1].npos &&
+            frames[2] == "BINF " + late + " NIRenamed\n" && frames[3].starts_with("BINF " + second + " ") &&
+            frames[3].find(" NIOriginal") != frames[3].npos && frames[4].starts_with("BINF " + joining + " ") &&
+            frames[5].starts_with("IMSG "), "Welcome reordered a late join, rename, or topic announcement");
+}
+
 void global_output_pressure() {
     LoginLimits limits;
     limits.output_per_client = 512;
@@ -440,7 +516,8 @@ int main() {
     try {
         serialization(); guests(); partial_roster(); rejection(); output_limits();
         updated_roster_limits(); nickname_update_policy();
-        streamed_roster(); global_output_pressure(); localized_greeting_boundary(); command_bot_roster(); inf_diagnostics();
+        streamed_roster(); nickname_reuse_during_welcome(); late_nickname_reuse_during_welcome(); global_output_pressure();
+        localized_greeting_boundary(); command_bot_roster(); inf_diagnostics();
         std::cout << "PASS: streamed guest login, queue bounds, registry and INF diagnostics\n";
     }
     catch (const std::exception& error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }

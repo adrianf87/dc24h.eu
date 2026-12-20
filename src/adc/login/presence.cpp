@@ -69,18 +69,18 @@ bool LoginHub::needs_presence(const Peer& recipient, Id subject, std::uint64_t p
     if (const auto& welcome = recipient.welcome) {
         // Before the cursor, the snapshot is already queued. Beyond it, a
         // live snapshot will reflect the change or omit the departed member.
-        // New admissions always follow the recipient's own INF.
+        // Later admissions need a queued announcement since the roster skips them.
         return publication > welcome->cutoff || subject <= welcome->cursor ||
             welcome->stage > Peer::Welcome::Stage::roster;
     }
     return true;
 }
 
-void LoginHub::relay(Peer& source, const Message& message, bool include_source) {
+void LoginHub::relay(Peer& source, const Message& message, bool include_source, Completion completion) {
     const auto subject = source.lifecycle.id().value();
     for (auto& [id, peer] : peers_) {
         if ((id != subject || include_source) && needs_presence(*peer, subject, source.publication)) {
-            try { (void)enqueue(*peer, message, Completion::observe, OutputPolicy::presence); }
+            try { (void)enqueue(*peer, message, completion, OutputPolicy::presence); }
             catch (const std::bad_alloc&) {
                 check_model(sessions_.force_close(peer->lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));
             }
