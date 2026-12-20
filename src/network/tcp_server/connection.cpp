@@ -4,6 +4,8 @@ namespace dc24h::network {
 using namespace tcp_detail;
 
 void TcpServer::Reactor::disconnect(Iterator iterator, Cause cause, std::optional<Event> diagnostic) {
+    const auto id = iterator->first;
+    const bool was_ready = login.session_model(id).was_ready();
     auto& connection = iterator->second;
     if (connection.tls && !connection.tls_ready) {
         server.adcs_incomplete_.fetch_add(1);
@@ -16,22 +18,24 @@ void TcpServer::Reactor::disconnect(Iterator iterator, Cause cause, std::optiona
     if (const auto error = connection.decoder.finish()) {
         server.adc_invalid_.fetch_add(1);
         ++connection.invalid_frames;
-        log_adc_input(server.logger_, "adc_invalid_frame", iterator->first, connection, remaining, adc::parse_error_name(*error));
+        log_adc_input(server.logger_, "adc_invalid_frame", id, connection, remaining, adc::parse_error_name(*error));
         warn_once(Warning::invalid_frame, "ADC invalid frame rejected; payload omitted");
     }
     const auto event = diagnostic.value_or(session_event(cause));
-    log_peer(logging::connection_event_name(event), iterator->first, connection, cause);
-    server.logger_.connection(event, iterator->first, static_cast<bool>(connection.tls));
+    log_peer(logging::connection_event_name(event), id, connection, cause);
+    server.logger_.connection(event, id, static_cast<bool>(connection.tls));
     // DEL before close; event tokens are never reused even when the OS reuses an fd.
-    ::epoll_ctl(epoll.get(), EPOLL_CTL_DEL, iterator->second.fd.get(), nullptr);
+    ::epoll_ctl(epoll.get(), EPOLL_CTL_DEL, connection.fd.get(), nullptr);
     ClientQueue::erase(connection.modified);
     ClientQueue::erase(connection.buffered);
     deadlines.erase(connection.deadline);
-    peer_limiter.release(iterator->second.peer_key, !login.session_model(iterator->first).was_ready());
-    login.disconnect(iterator->first, !drain_deadline && cause != Cause::shutdown, cause, Clock::now());
+    peer_limiter.release(connection.peer_key, !was_ready);
     connections.erase(iterator);
     server.active_.fetch_sub(1);
     server.closed_.fetch_add(1);
+    // Transport cleanup is already committed when LoginHub announces departure.
+    const bool announce = server.listener_state_.load() != ListenerState::inactive && cause != Cause::shutdown;
+    login.disconnect(id, announce, cause, Clock::now());
 }
 
 void TcpServer::Reactor::count_security_close(Connection& connection) {

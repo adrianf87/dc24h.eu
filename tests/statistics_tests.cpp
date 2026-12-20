@@ -104,6 +104,18 @@ void login_latency() {
     require(stats.login_samples == 2 && stats.login_last_ms == 40 && stats.login_max_ms == 250, "Later login kept the maximum");
     require(manager.mark_ready(id(2), start + std::chrono::milliseconds(999)).has_value() && manager.statistics() == stats,
             "Repeated ready changed the latency sample");
+
+    users::SessionManager wide_range(1);
+    const auto half = std::chrono::duration_cast<std::chrono::milliseconds>(users::Clock::duration::max());
+    const auto accepted = start - half;
+    require(std::holds_alternative<const users::Session*>(wide_range.add(id(1), users::Transport::adcs, accepted)),
+            "Registration at negative time failed");
+    require(!wide_range.start_negotiation(id(1), accepted) && !wide_range.identify(id(1), user(1), accepted) &&
+            !wide_range.mark_ready(id(1), start + half), "Ready across the clock epoch failed");
+    stats = wide_range.statistics();
+    const auto expected = 2 * static_cast<std::uint64_t>(half.count());
+    require(stats.login_samples == 1 && stats.login_last_ms == expected && stats.login_max_ms == expected,
+            "Login latency overflowed the signed clock duration");
 }
 adc::Message parse(std::string_view value) { return std::get<adc::Message>(adc::parse_line(value)); }
 void welcome_boundary() {

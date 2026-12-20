@@ -1,11 +1,12 @@
 #include "dc24h/users/session_manager.hpp"
 #include "dc24h/security/roles.hpp"
 
-#include <cstring>
-
 #include <algorithm>
-#include <stdexcept>
+#include <chrono>
+#include <cstring>
 #include <limits>
+#include <stdexcept>
+#include <type_traits>
 #include <utility>
 
 namespace dc24h::users {
@@ -272,7 +273,8 @@ void SessionManager::export_presence(PresenceDirectory& out) const noexcept {
         ++out.count;
     }
 }
-void SessionManager::record_transition(Phase before, Phase after, std::optional<std::uint64_t> login_ms) noexcept {
+void SessionManager::record_transition(Phase before, const Session& model) noexcept {
+    const auto after = model.phase();
     if (before == after) { return; }
     if (before == Phase::ready || after == Phase::ready) { ++presence_revision_; }
     --phase_count(statistics_.sessions, before);
@@ -280,11 +282,18 @@ void SessionManager::record_transition(Phase before, Phase after, std::optional<
     if (after == Phase::ready) {
         increment(statistics_.successful_logins);
         statistics_.peak_online = std::max(statistics_.peak_online, statistics_.online());
-        if (login_ms) {
-            increment(statistics_.login_samples);
-            statistics_.login_last_ms = *login_ms;
-            if (*login_ms > statistics_.login_max_ms) { statistics_.login_max_ms = *login_ms; }
-        }
+        // The monotonic timeline guarantees ready >= accepted. The distance
+        // can exceed the range of the signed clock representation.
+        using Ticks = std::make_unsigned_t<Clock::duration::rep>;
+        using UnsignedDuration = std::chrono::duration<Ticks, Clock::period>;
+        using UnsignedMilliseconds = std::chrono::duration<std::uint64_t, std::milli>;
+        const auto& timeline = model.timeline();
+        const auto elapsed = UnsignedDuration{static_cast<Ticks>(timeline.ready->time_since_epoch().count()) -
+                                              static_cast<Ticks>(timeline.accepted.time_since_epoch().count())};
+        const auto login_ms = std::chrono::duration_cast<UnsignedMilliseconds>(elapsed).count();
+        increment(statistics_.login_samples);
+        statistics_.login_last_ms = login_ms;
+        statistics_.login_max_ms = std::max(statistics_.login_max_ms, login_ms);
     }
     if (after == Phase::closed) { increment(statistics_.completed_sessions); }
 }

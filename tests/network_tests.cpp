@@ -1,4 +1,5 @@
 #include "dc24h/network/tcp_server.hpp"
+#include "dc24h/adc/identity_hash.hpp"
 #include "dc24h/core/server.hpp"
 #include "dc24h/logging/logger.hpp"
 #include "dc24h/users/session.hpp"
@@ -208,7 +209,7 @@ public:
     void write(std::string_view bytes) const {
         require(::send(fd_, bytes.data(), bytes.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(bytes.size()), "Cannot send fixture input");
     }
-    void negotiate() const {
+    std::string negotiate() const {
         constexpr std::string_view prefix = "ISUP ADBASE ADTIGR\nISID ";
         write("HSUP ADBASE ADTIGR\n");
         std::string reply;
@@ -219,6 +220,7 @@ public:
             reply.append(bytes.data(), static_cast<std::size_t>(used));
         }
         require(reply.starts_with(prefix) && reply.ends_with('\n'), "Incomplete SUP/SID reply");
+        return reply.substr(prefix.size(), 4);
     }
     void expect_closed() const {
         char byte{};
@@ -399,6 +401,48 @@ void global_admission_budget(dc24h::logging::Logger& logger) {
     server.request_stop();
     worker.join();
     if (error) { std::rethrow_exception(error); }
+}
+
+void exceptional_session_cleanup(dc24h::logging::Logger& logger) {
+    FaultFixture fixture{.fault = Fault::none};
+    std::atomic<bool> fail_reactor{};
+    dc24h::network::Options options;
+    options.listeners = {{"127.0.0.1", 0}};
+    options.current_hub_profile = [&]() -> std::shared_ptr<const dc24h::hub::Profile> {
+        if (fail_reactor) { throw std::runtime_error("Reactor fixture failure"); }
+        return {};
+    };
+    dc24h::network::TcpServer server(logger, options);
+    std::exception_ptr error;
+    auto worker = run_with_faults(server, fixture, error);
+    wait_for([&] { return server.listeners_ready(); }, "Cleanup fixture listener never became ready");
+    const LoopbackClient ready(fixture.addresses[0]);
+    const LoopbackClient negotiating(fixture.addresses[0]);
+    const auto sid = ready.negotiate();
+    const dc24h::adc::TigerDigest pid{};
+    const auto digest = dc24h::adc::tiger192(pid);
+    require(digest.has_value(), "Cannot prepare fixture identity");
+    ready.write("BINF " + sid + " NICleanup ID" + dc24h::adc::tiger_base32(*digest) +
+                " PD" + dc24h::adc::tiger_base32(pid) + "\n");
+    wait_for([&] { return server.presence().count == 1 && server.statistics().sessions_negotiating == 1; },
+             "Live ready and negotiating sessions were not published");
+
+    fail_reactor = true;
+    wait_for([&] { return !server.listeners_ready(); }, "Reactor did not exit after the fixture error");
+    worker.join();
+    bool expected_error = false;
+    try { if (error) { std::rethrow_exception(error); } }
+    catch (const std::runtime_error& failure) { expected_error = std::string_view(failure.what()) == "Reactor fixture failure"; }
+    require(expected_error, "Reactor did not preserve the original error");
+    const auto stopped = server.statistics();
+    require(stopped.active == 0 && stopped.closed == 2 && stopped.sessions_created == 2 &&
+            stopped.sessions_completed == 2 && stopped.successful_logins == 1,
+            "Exceptional exit skipped managed session completion");
+    require(stopped.sessions_accepted == 0 && stopped.sessions_negotiating == 0 && stopped.sessions_identified == 0 &&
+            stopped.sessions_ready == 0 && stopped.sessions_closing == 0 && stopped.sessions_closed == 0 &&
+            stopped.online_users == 0 && server.presence().count == 0, "Exceptional exit left live sessions published");
+    negotiating.expect_closed();
+    (void)ready.drain();
 }
 
 void ipv6_prefix_quota(dc24h::logging::Logger& logger) {
@@ -587,6 +631,7 @@ int main() {
         tcp_protection();
         half_close_interest();
         lifecycle_and_rollback(logger);
+        exceptional_session_cleanup(logger);
         for (const auto fault : {Fault::watch, Fault::transport, Fault::session, Fault::protocol}) {
             admission_recovery(logger, fault);
         }

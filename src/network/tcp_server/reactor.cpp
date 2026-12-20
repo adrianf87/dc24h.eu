@@ -41,10 +41,13 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
             listeners.store(ListenerState::inactive);
             if (draining) { draining(); }
         }
-        ~ReactorExit() {
-            if (!begun && std::uncaught_exceptions() > exceptions) {
+        void on_failure() noexcept {
+            if (!begun) {
                 try { begin(); } catch (...) { /* Preserve the reactor error. */ }
             }
+        }
+        ~ReactorExit() {
+            if (std::uncaught_exceptions() > exceptions) { on_failure(); }
             listeners.store(ListenerState::inactive);
         }
     } reactor_exit{listener_state_, draining_callback};
@@ -123,7 +126,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
     });
     auto next_hublist_sample = Clock::time_point{};
     std::uint64_t published_presence{};
-    auto publish_users = [&]() noexcept {
+    auto publish_users = [&](bool final = false) noexcept {
         const auto value = login.sessions().statistics();
         online_users_.store(value.online());
         peak_online_users_.store(value.peak_online);
@@ -154,18 +157,15 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         if (revision != published_presence) {
             users::PresenceDirectory directory;
             login.sessions().export_presence(directory);
-            if (const std::unique_lock lock(presence_mu_, std::try_to_lock); lock.owns_lock()) {
+            std::unique_lock lock(presence_mu_, std::defer_lock);
+            if (final) { lock.lock(); }
+            else { (void)lock.try_lock(); }
+            if (lock.owns_lock()) {
                 presence_ = directory;
                 published_presence = revision;
             }
         }
     };
-    // Publish the final committed model totals before LoginHub destruction,
-    // including an exceptional reactor exit. Never expose models to API threads.
-    struct PublishOnExit {
-        decltype(publish_users)& publish;
-        ~PublishOnExit() { publish(); }
-    } publish_on_exit{publish_users};
     security::PeerLimiter peer_limiter(options_.security, std::min(options_.max_connections, login.sessions().capacity()));
     security::TokenBucket accept_budget(options_.security.accept_attempts);
     security::TokenBucket tls_start_budget(options_.security.tls_starts);
@@ -190,6 +190,23 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         accept_budget, tls_start_budget, parser_budget, tls_errors, tls_handshake_rejections,
         tls_unacknowledged_shutdowns, session_ids, resume_accepting, resource_pause, next_listener,
         drain_deadline};
+
+    const auto abort_reactor = [&]() noexcept {
+        reactor_exit.on_failure();
+        listeners.clear();
+        try {
+            while (!connections.empty()) { reactor.disconnect(connections.begin(), Cause::internal_error); }
+        } catch (...) { /* Keep the original error if a cleanup invariant failed. */ }
+        publish_peer_history();
+        publish_users(true);
+    };
+    struct CloseOnFailure {
+        const decltype(abort_reactor)& abort;
+        int exceptions{std::uncaught_exceptions()};
+        ~CloseOnFailure() {
+            if (std::uncaught_exceptions() > exceptions) { abort(); }
+        }
+    } close_on_failure{abort_reactor};
 
     std::optional<Clock::time_point> busy_from;
 
@@ -333,7 +350,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
     while (!connections.empty()) { reactor.disconnect(connections.begin(), Cause::shutdown); }
     active_.store(0);
     publish_peer_history();
-    publish_users();
+    publish_users(true);
 
     reactor.log_stopped();
 }
