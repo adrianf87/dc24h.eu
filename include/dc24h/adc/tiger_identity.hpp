@@ -10,7 +10,7 @@ class TigerCid final {
 public:
     [[nodiscard]] static std::optional<TigerCid> parse(std::string_view text) noexcept;
     [[nodiscard]] std::string text() const;
-    [[nodiscard]] const TigerDigest& bytes() const noexcept { return bytes_; }
+    [[nodiscard]] TigerDigest bytes() const noexcept { return bytes_; }
     friend bool operator==(const TigerCid&, const TigerCid&) = default;
 private:
     explicit TigerCid(const TigerDigest& bytes) noexcept : bytes_(bytes) {}
@@ -28,7 +28,7 @@ public:
     VerifiedIdentity(VerifiedIdentity&&) noexcept = default;
     VerifiedIdentity& operator=(const VerifiedIdentity&) = default;
     VerifiedIdentity& operator=(VerifiedIdentity&&) noexcept = default;
-    [[nodiscard]] const TigerCid& cid() const noexcept { return cid_; }
+    [[nodiscard]] TigerCid cid() const noexcept { return cid_; }
     friend bool operator==(const VerifiedIdentity&, const VerifiedIdentity&) = default;
 private:
     friend std::variant<VerifiedIdentity, IdentityError> verify_tiger_identity(
