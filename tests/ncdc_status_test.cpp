@@ -12,7 +12,8 @@ int main(int argc, char** argv) try {
     ::signal(SIGPIPE, SIG_IGN);
     const bool encrypted = argc == 5;
     const TestDirectory directory("dc24h-ncdc-status");
-    AdcHub hub(argv[1], argv[3], "dc24h-ncdc-duplicate", {.log_connections = true});
+    AdcHub hub(argv[1], argv[3], "dc24h-ncdc-duplicate",
+               {.log_connections = true, .extra_sections = "[chat]\nmax_text_bytes=24\n"});
     auto owner = hub.connect();
     owner->login("dc24hStatusTest", 17);
     auto observer = hub.connect();
@@ -38,13 +39,17 @@ int main(int argc, char** argv) try {
     const auto joined = observer->line();
     contains(joined, " NIdc24hStatusTest");
     ncdc.expect_text("3 users");
+    const auto checkpoint = ncdc.mark();
+    ncdc.command("RecoverableStatusChatLimit");
+    ncdc.expect_text("Chat text limit exceeded", checkpoint);
     ncdc.command("NormalAfterStatus");
     expect_prefix(*observer, "BMSG " + joined.substr(5, 4) + " NormalAfterStatus");
-    ncdc.expect_text("NormalAfterStatus");
+    ncdc.expect_text("NormalAfterStatus", checkpoint);
     ncdc.quit();
+    expect_line(*observer, "IQUI " + joined.substr(5, 4));
     const auto log = hub.stop();
     require(count_text(log, "event=login_rejected") == 1, "Unexpected nickname rejection count");
-    expect_private_values_absent(log, {"dc24hStatusTest", "NormalAfterStatus"});
+    expect_private_values_absent(log, {"dc24hStatusTest", "RecoverableStatusChatLimit", "NormalAfterStatus"});
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

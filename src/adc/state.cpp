@@ -54,6 +54,10 @@ ConnectionStateMachine::assess(Direction direction, const Message& message) cons
     if (!valid_state(state_, direction, message.kind)) { return StateError::invalid_state; }
     const bool routed = is(message.type, {MessageType::broadcast, MessageType::direct,
                                          MessageType::echo, MessageType::feature});
+    // HSTA/ISTA are valid during login. Relayed STA requires NORMAL.
+    if (message.kind == Command::sta && routed && state_ != ConnectionState::normal) {
+        return StateError::invalid_state;
+    }
     if (incoming && routed && (sid_.empty() || message.source != sid_)) {
         return StateError::wrong_source;
     }
@@ -67,9 +71,7 @@ ConnectionStateMachine::assess(Direction direction, const Message& message) cons
         return StateError::invalid_message;
     }
 
-    // During login only HSTA/ISTA is meaningful; routed status requires NORMAL.
     if (message.kind == Command::sta) {
-        if (state_ != ConnectionState::normal && routed) { return StateError::invalid_type; }
         const auto status = validate_status(message);
         if (!std::holds_alternative<StatusView>(status)) {
             return StateError::invalid_message;

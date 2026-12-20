@@ -84,16 +84,16 @@ std::variant<chat::DispatchReport, HubMessageError> LoginHub::send_hub_message(
         }
     });
 }
-void LoginHub::route_status(Id id, const Message& message) {
+void LoginHub::route_status(Id id, const Message& message, std::string_view command) {
     auto& sender = *peers_.at(id);
     try {
         auto prepared = status_router_.prepare(sender.lifecycle.id(), message);
         if (const auto* error = std::get_if<StatusRoutingError>(&prepared)) {
             if (*error == StatusRoutingError::recipient_unavailable) {
-                (void)enqueue(sender, localized_status(*StatusCode::parse("140"), "Status recipient unavailable"));
-            } else if (*error == StatusRoutingError::wrong_source) { reject(sender, "240"); }
-            else if (*error == StatusRoutingError::invalid_state) { reject(sender, "244"); }
-            else { reject(sender, "240"); }
+                (void)enqueue(sender, localized_status(*StatusCode::parse("140"), "Status recipient unavailable", command));
+            } else {
+                reject(sender, *error == StatusRoutingError::invalid_state ? "244" : "240", command);
+            }
             return;
         }
         const auto& delivery = std::get<StatusDelivery>(prepared);

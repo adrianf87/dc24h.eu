@@ -127,10 +127,18 @@ void live_allocation_isolation(){
     fail_after=0;hub.close(1,CloseReason::idle_timeout);fail_after=-1;
     require(hub.must_close(1)&&hub.ready(3)&&hub.output(1).data()==address&&hub.output(1)==pinned,"Terminal OOM changed pinned frame or stopped another peer");
     for(unsigned n=1;n<=3;++n){hub.disconnect(n,false);}require(hub.queued_bytes()==0,"Terminal fault leaked queue charges");
-    LoginHub invalid;const auto offender=join(invalid,1);(void)join(invalid,2);(void)drain(invalid,1);(void)offender;
-    auto bad=parse("HSTA 000 PrivateMalformed");bad.parameters[0]="999";
-    fail_after=0;invalid.receive(1,bad);fail_after=-1;
-    require(invalid.must_close(1)&&invalid.ready(2),"Malformed STA diagnostic allocation escaped source isolation");
+    for (const bool quit : {false, true}) {
+        LoginHub invalid;
+        (void)join(invalid, 1);
+        const auto observer = join(invalid, 2);
+        (void)drain(invalid, 1);
+        auto bad = quit ? parse("HQUI " + observer) : parse("HSTA 000 PrivateMalformed");
+        if (!quit) { bad.parameters[0] = "999"; }
+        fail_after = 0;
+        invalid.receive(1, bad);
+        fail_after = -1;
+        require(invalid.must_close(1) && invalid.ready(2), "STA/QUI diagnostic allocation escaped source isolation");
+    }
     for(bool reverse:{false,true}){
         LoginHub rejected;const auto source=join(rejected,1),other=join(rejected,2);(void)drain(rejected,1);
         const auto forged=parse(std::string(reverse?"DRCM ":"DCTM ")+other+" "+source+" ADC/1.0 "+(reverse?"":"1515 ")+"TransferPrivate");

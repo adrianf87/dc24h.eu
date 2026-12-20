@@ -1,4 +1,5 @@
 #include "dc24h/adc/sid_session.hpp"
+#include "dc24h/adc/serializer.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -171,6 +172,8 @@ void session_order_and_errors() {
     require(!session.prepare_sid() && pool->size() == 1 && session.sid().empty(), "Reserve without advance");
     require(session.prepare_sid() == SidError::invalid_sequence && pool->size() == 1, "No duplicate reservation");
     require(session.sid_reply_line() == "ISID AAAB\n", "Exact owned reply encoding");
+    require(std::get<std::string>(serialize(*session.sid_reply())) == *session.sid_reply_line(),
+            "SID fixture and reactor encoding differ");
     for (const char* wrong : {"ISID AAAA", "ISID AAAC", "ISID AAAB XXextra", "HSID AAAB"}) {
         const auto message = parse(wrong);
         require(session.check_outbound(message) == SidSessionError{SidError::reply_mismatch} &&
@@ -178,10 +181,21 @@ void session_order_and_errors() {
         require(session.state() == ConnectionState::protocol && pool->size() == 1, "Wrong reply changed reservation/state");
     }
     auto reply = *session.sid_reply();
-    reply.parameters.clear();
-    require(session.observe(out, reply) == SidSessionError{SidError::reply_mismatch}, "Missing SID guard");
-    require(!session.observe(out, *session.sid_reply()), "Completed assigned SID");
+    auto missing = reply;
+    missing.parameters.clear();
+    require(session.observe(out, missing) == SidSessionError{SidError::reply_mismatch}, "Missing SID guard");
+    for (const auto invalid_count : {0U, 2U}) {
+        reply.positional_count = invalid_count;
+        require(session.check_outbound(reply) == SidSessionError{SidError::reply_mismatch}, "ISID layout preflight");
+        require(session.observe(out, reply) == SidSessionError{SidError::reply_mismatch}, "ISID layout completion");
+        require(session.state() == ConnectionState::protocol && session.sid().empty() && pool->size() == 1,
+                "Invalid ISID layout changed reservation or state");
+    }
+    reply.positional_count.reset();
+    require(!session.check_outbound(reply) && !session.observe(out, reply), "Infer omitted ISID layout");
     require(session.state() == ConnectionState::identify && session.sid() == "AAAB", "Assigned SID binding");
+    require(!session.sid_reply() && !session.sid_reply_line() && session.reserved_sid() == Sid::parse("AAAB"),
+            "Completed assignment still advertised an outbound ISID");
     require(session.prepare_sid() == SidError::invalid_state, "No second identity allocation");
     require(session.observe(out, parse("ISID AAAB")) == SidSessionError{SidError::invalid_state}, "No SID replay");
     require(session.observe(in, parse("BINF AAAC NIspoof")) == SidSessionError{StateError::wrong_source}, "Wrong source");

@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <utility>
 
 namespace {
 using namespace dc24h::adc;
@@ -127,6 +128,10 @@ void inf_proof_and_updates() {
     const auto snapshot = std::get<ClientInfo>(std::move(initial));
     require(snapshot.identity() && snapshot.identity()->cid().text() == cid && !snapshot.field("PD"),
             "INF proof missing or private data retained");
+    const auto& public_cid = snapshot.identity()->cid();
+    const auto& public_bytes = TigerCid::parse(cid)->bytes();
+    require(public_cid.text() == cid && public_bytes == public_cid.bytes(),
+            "Public values must outlive temporary identity and CID owners");
     auto updated = validator.validate(parse("BINF AAAB DEchanged"), source, SessionHash::tiger192, &snapshot);
     require(std::holds_alternative<ClientInfo>(updated) &&
             std::get<ClientInfo>(updated).identity() == snapshot.identity(), "Ordinary update changed proof");
@@ -181,6 +186,8 @@ void ncdc_transcript() {
 int main(int argc, char** argv) {
     static_assert(!std::is_default_constructible_v<TigerCid>);
     static_assert(!std::is_default_constructible_v<VerifiedIdentity>);
+    static_assert(std::is_same_v<decltype(std::declval<const TigerCid&>().bytes()), TigerDigest>);
+    static_assert(std::is_same_v<decltype(std::declval<const VerifiedIdentity&>().cid()), TigerCid>);
     try {
         if (argc == 2 && std::string_view(argv[1]) == "--ncdc-transcript") { ncdc_transcript(); return 0; }
         require(argc == 1, "Unexpected identity test arguments");

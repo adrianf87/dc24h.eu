@@ -3,6 +3,7 @@
 #include "dc24h/adc/serializer.hpp"
 
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -175,6 +176,79 @@ void output_limits() {
     require(hub.queued_bytes()==0 && hub.users()==0, "Overflow cleanup");
 }
 
+void updated_roster_limits() {
+    LoginLimits limits;
+    limits.output_per_client = 256;
+    limits.welcome_text.reset();
+    LoginHub hub(limits);
+    const auto sid = handshake(hub, 1);
+    hub.receive(1, identity(sid, 1, "Owner"));
+    const auto original = drain(hub, 1);
+    require(hub.ready(1) && original.size() == 2, "Roster limit fixture failed");
+
+    // The full roster entry fits exactly after escaping its new field.
+    const auto padding = limits.output_per_client - original.back().size() - 3;
+    std::string email;
+    for (std::size_t n = 0; n < padding / 2; ++n) { email += R"(\s)"; }
+    if (padding % 2 != 0) { email += 'x'; }
+    const auto delta = "BINF " + sid + " EM" + email;
+    hub.receive(1, parse(delta));
+    require(drain(hub, 1) == std::vector<std::string>{delta + '\n'}, "Exactly fitting INF was rejected");
+
+    const auto observer = handshake(hub, 2);
+    hub.receive(2, identity(observer, 2, "Observer"));
+    const auto roster = drain(hub, 2);
+    require(hub.ready(2) && roster.size() == 3 && roster[1].size() == limits.output_per_client &&
+            roster[1].starts_with("BINF " + sid + ' '), "Updated INF did not fit in the welcome roster");
+    drain(hub, 1);
+
+    hub.receive(1, parse(delta + 'x'));
+    const auto* model = hub.sessions().find(*dc24h::users::SessionId::from_value(1));
+    require(hub.overloaded(1) && hub.must_close(1) && hub.output(2).empty() && model && model->user() &&
+            model->user()->profile().data().email.size() == padding / 2 + padding % 2,
+            "Over-limit roster entry committed or reached an observer");
+    hub.disconnect(1);
+    require(drain(hub, 2) == std::vector<std::string>{"IQUI " + sid + '\n'}, "Roster departure was not published");
+}
+
+void nickname_update_policy() {
+    using namespace std::chrono_literals;
+    LoginHub hub;
+    const auto owner = handshake(hub, 1);
+    const auto guest = handshake(hub, 2);
+    hub.receive(1, identity(owner, 1, "Owner"));
+    drain(hub, 1);
+    hub.receive(2, identity(guest, 2, "Guest"));
+    drain(hub, 2);
+    drain(hub, 1);
+    const auto now = dc24h::chat::FloodClock::now();
+    hub.receive(2, parse("BINF " + guest + " NIOwner SS-1"), now);
+    const auto invalid = drain(hub, 2);
+    require(invalid.size() == 2 && invalid.front().starts_with("ISTA 243 ") && invalid.front().ends_with(" FBSS\n"),
+            "Nickname policy took precedence over invalid metadata");
+    hub.disconnect(2);
+    drain(hub, 1);
+
+    const auto replacement = handshake(hub, 3);
+    hub.receive(3, identity(replacement, 3, "Guest"));
+    drain(hub, 3);
+    drain(hub, 1);
+    for (unsigned index = 0; index < 8; ++index) {
+        hub.receive(3, parse("BINF " + replacement + " SS" + std::to_string(index)), now);
+    }
+    drain(hub, 3);
+    drain(hub, 1);
+    const auto rename = parse("BINF " + replacement + " NIOwner");
+    hub.receive(3, rename, now);
+    const auto denied = drain(hub, 3);
+    require(denied.size() == 1 && denied.front().starts_with("ISTA 100 ") && hub.ready(3) && hub.output(1).empty(),
+            "Throttled rename reached nickname policy");
+    hub.receive(3, rename, now + 250ms);
+    const auto duplicate = drain(hub, 3);
+    require(duplicate.size() == 2 && duplicate.front().starts_with("ISTA 222 ") && hub.output(1).empty(),
+            "Admitted rename lost duplicate-nickname handling");
+}
+
 void streamed_roster() {
     LoginLimits limits;
     limits.output_per_client = 384;
@@ -261,6 +335,71 @@ void global_output_pressure() {
     require(hub.queued_bytes() == 0, "Aggregate output accounting leaked");
 }
 
+void command_bot_roster() {
+    LoginLimits limits;
+    limits.output_per_client = 512;
+    limits.output_total = 512;
+    limits.command_bot = true;
+    limits.welcome_text.reset();
+    LoginHub hub(limits);
+    const auto first = handshake(hub, 1);
+    hub.receive(1, identity(first, 1, "First"));
+    drain(hub, 1);
+
+    const auto second = handshake(hub, 2);
+    hub.receive(2, identity(second, 2, "Second"));
+    drain(hub, 1);
+    auto profile = limits.hub_profile;
+    profile.bot_nickname = "UpdatedBot";
+    hub.update_hub_profile(profile);
+    hub.poll_command_bot();
+    require(drain(hub, 1) == std::vector<std::string>{"BINF 7777 NIUpdatedBot\n"},
+            "An online user missed the bot rename");
+    for (const auto& prefix : {std::string("IINF "), "BINF " + first + " "}) {
+        const auto frame = hub.output_for_write(2);
+        require(frame.starts_with(prefix) && !hub.consume(2, frame.size()), "Welcome roster lost an earlier entry");
+    }
+    const auto staged = hub.output_for_write(2);
+    require(staged.starts_with("BINF 7777 ID") && staged.find(" NIUpdatedBot ") != std::string_view::npos,
+            "Welcome roster did not use the latest bot nickname");
+    profile.bot_nickname = "StagedBot";
+    hub.update_hub_profile(profile);
+    hub.poll_command_bot();
+    require(hub.output_for_write(2).data() == staged.data(), "Bot rename moved a staged welcome frame");
+    require(drain(hub, 1) == std::vector<std::string>{"BINF 7777 NIStagedBot\n"},
+            "An online user missed the staged bot rename");
+    const auto roster = drain(hub, 2);
+    require(hub.ready(2) && roster.size() == 3 && roster[0].find(" NIUpdatedBot ") != std::string::npos &&
+            roster[1].starts_with("BINF " + second + " ") && roster[2] == "BINF 7777 NIStagedBot\n",
+            "Bot renames duplicated the roster or crossed the own-INF boundary");
+
+    const auto congested = dc24h::users::SessionId::from_value(2);
+    const auto backlog = hub.send_hub_message(std::string(500, 'x'), congested);
+    require(std::get<dc24h::chat::DispatchReport>(backlog).queued == 1, "Bot pressure fixture failed");
+    profile.bot_nickname = "RenamedBot";
+    hub.update_hub_profile(profile);
+    hub.poll_command_bot();
+    require(hub.overloaded(2) && hub.ready(1) && hub.queued_bytes() <= limits.output_total &&
+            drain(hub, 1) == std::vector<std::string>{"BINF 7777 NIRenamedBot\n"},
+            "Aggregate queue pressure left an online client with a stale bot nickname");
+}
+
+void localized_greeting_boundary() {
+    LoginLimits limits;
+    limits.hub_profile.name = "Café";
+    auto language = std::make_shared<dc24h::hub::LanguagePack>();
+    // Both the translation and the nickname are NFC. Their concatenation is not.
+    language->messages.emplace(dc24h::chat::default_welcome_message, "Welcome <user-login>\u0301 to <hub-name>");
+    limits.hub_profile.language_pack = std::move(language);
+    LoginHub hub(limits);
+    const auto sid = handshake(hub, 1);
+    hub.receive(1, identity(sid, 1, "Zoe"));
+    const auto lines = drain(hub, 1);
+    require(hub.ready(1) && lines.size() == 6 && lines[1].starts_with("BINF " + sid) &&
+            lines[2].starts_with("IMSG Software:") && lines.back().starts_with("IMSG Share:"),
+            "An invalid rendered greeting interrupted login or removed the remaining notices");
+}
+
 void inf_diagnostics() {
     LoginHub hub;
     const auto expect = [&](LoginHub::Id id, std::string_view code, std::string_view field) {
@@ -300,7 +439,8 @@ void inf_diagnostics() {
 int main() {
     try {
         serialization(); guests(); partial_roster(); rejection(); output_limits();
-        streamed_roster(); global_output_pressure(); inf_diagnostics();
+        updated_roster_limits(); nickname_update_policy();
+        streamed_roster(); global_output_pressure(); localized_greeting_boundary(); command_bot_roster(); inf_diagnostics();
         std::cout << "PASS: streamed guest login, queue bounds, registry and INF diagnostics\n";
     }
     catch (const std::exception& error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }

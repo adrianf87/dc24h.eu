@@ -23,13 +23,13 @@ std::optional<SidError> SidSession::prepare_sid() noexcept {
 }
 
 std::optional<Message> SidSession::sid_reply() const {
-    if (state() == ConnectionState::closing || state() == ConnectionState::disconnected) { return std::nullopt; }
+    if (state() != ConnectionState::protocol) { return std::nullopt; }
     const auto reserved = lease_.sid();
     if (!reserved) { return std::nullopt; }
     return Message{MessageType::info, "SID", Command::sid, {}, {}, {}, {reserved->str()}, 1};
 }
 std::optional<std::string> SidSession::sid_reply_line() const {
-    if (state() == ConnectionState::closing || state() == ConnectionState::disconnected) { return std::nullopt; }
+    if (state() != ConnectionState::protocol) { return std::nullopt; }
     const auto reserved = lease_.sid();
     if (!reserved) { return std::nullopt; }
     return "ISID " + reserved->str() + '\n';
@@ -44,6 +44,7 @@ SidSessionResult SidSession::check_sid_reply(const Message& message) const {
     if (!lease_) { return SidSessionError{SidError::not_reserved}; }
     const auto expected = lease_.sid()->encode();
     if (message.type != MessageType::info || message.source || message.target || !message.features.empty() ||
+        message.positional_count.value_or(1) != 1 ||
         message.parameters.size() != 1 || message.parameters[0] != std::string_view(expected.data(), expected.size())) {
         return SidSessionError{SidError::reply_mismatch};
     }

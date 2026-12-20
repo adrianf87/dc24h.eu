@@ -68,6 +68,13 @@ void codes_and_fields() {
     status.parameters[1]=std::string(max_status_text_bytes,'x');
     require(std::holds_alternative<StatusView>(validate_status(status)), "Exact description bound");
     status.parameters[1]+='x'; require(std::holds_alternative<StatusError>(validate_status(status)), "Description bound bypass");
+    status=make_status(*StatusCode::parse("100"), "Bounded");
+    const std::string escaped_field(1024, ' ');
+    for (const auto* name : {"XA", "XB", "XC", "XD", "XE", "XF", "XG", "XH"}) {
+        status.parameters.push_back(name + escaped_field);
+    }
+    require(std::get<StatusError>(validate_status(status)) == StatusError::field_limit,
+            "Encoded STA overflow lost its limit error");
     status=parse("DSTA AAAB AAAC 199 Future XXprivate PDprivate FCDMSG");
     const auto safe=public_status(status);
     require(safe.parameters==std::vector<std::string>{"199","Future","FCDMSG"}, "Unknown/private status fields leaked");
@@ -84,6 +91,17 @@ void quit_fields() {
                             "IQUI AAAB RD", "HQUI AAAB", "BQUI AAAC AAAB"}) {
         require(std::holds_alternative<StatusError>(validate_quit(parse(body))), "Invalid QUI accepted");
     }
+    auto invalid_sid = quit;
+    invalid_sid.parameters.front() = "invalid";
+    require(std::get<StatusError>(validate_quit(invalid_sid)) == StatusError::invalid_field,
+            "Invalid QUI SID lost its field error");
+    auto oversized = make_quit(sid);
+    const std::string escaped_value(max_status_text_bytes, ' ');
+    for (const auto* name : {"XA", "XB", "XC", "XD"}) {
+        oversized.parameters.push_back(name + escaped_value);
+    }
+    require(std::get<StatusError>(validate_quit(oversized)) == StatusError::field_limit,
+            "Encoded QUI overflow lost its limit error");
     ConnectionStateMachine state;
     require(!state.observe(Direction::from_client,parse("HSUP ADBASE")) && !state.approve_protocol(), "Protocol fixture");
     require(!state.observe(Direction::to_client,parse("ISUP ADBASE")) &&
@@ -132,6 +150,35 @@ void terminal_ordering() {
     require(lines.size()==3 && lines[0]==sid_line && lines.back().starts_with("IQUI "+sid_line.substr(5,4)), "Pending SID close ordering");
     hub.disconnect(5);
 }
+void terminal_output_budget() {
+    LoginLimits limits;
+    limits.output_per_client = limits.output_total = 2048;
+    for (const bool fits : {true, false}) {
+        LoginHub hub(limits);
+        const auto sid = login(hub, 1, 1);
+        const std::string status = "ISTA 230 Idle\\sconnection\\stimed\\sout\n";
+        const std::string quit = "IQUI " + sid + " MSIdle\\sconnection\\stimed\\sout\n";
+        const auto prefix = "DSTA " + sid + ' ' + sid + " 100 ";
+        const auto text_size = limits.output_per_client - status.size() - quit.size() - prefix.size() - (fits ? 1U : 0U);
+        hub.receive(1, parse(prefix + std::string(text_size, 'a')));
+        hub.consume(1, 1);
+        const auto pinned = hub.output_for_write(1);
+        hub.close(1, CloseReason::idle_timeout);
+        require(hub.queued_bytes() <= limits.output_total && hub.output(1).data() == pinned.data(),
+                "Terminal output exceeded its budget or moved the pinned frame");
+        if (fits) {
+            const std::vector<std::string> expected{std::string(pinned), status, quit};
+            require(drain(hub, 1) == expected,
+                    "Terminal pair did not drain within the exact budget");
+        } else {
+            require(hub.overloaded(1) && hub.output_for_write(1).empty(),
+                    "Insufficient output budget left writable terminal output");
+        }
+        require(hub.must_close(1), "Terminal budget did not lead to transport closure");
+        hub.disconnect(1);
+        require(hub.queued_bytes() == 0, "Terminal budget leaked queue bytes");
+    }
+}
 void routing_and_peer_status() {
     LoginHub hub;
     const auto one=login(hub,1,1,"BASE,TCP4"), two=login(hub,2,2), three=login(hub,3,3,"BASE,TCP4,UDP4");
@@ -153,7 +200,8 @@ void routing_and_peer_status() {
     hub.receive(1,parse("BSTA "+one+" 100 Broadcast"));
     require(drain(hub,1).size()==1 && drain(hub,2).size()==1 && drain(hub,3).size()==1, "Broadcast recipients");
     hub.receive(1,parse("DSTA "+one+" AAAA 100 Missing"));
-    require(drain(hub,1).front().starts_with("ISTA 140 ") && hub.ready(1), "Missing status target disconnects");
+    require(drain(hub,1)==std::vector<std::string>{"ISTA 140 Status\\srecipient\\sunavailable FCDSTA\n"} &&
+            hub.ready(1), "Missing status target lost its command diagnostic");
     hub.receive(1,parse("HSTA 000 Fine")); require(hub.output(1).empty() && hub.ready(1), "Status reply loop");
     hub.receive(1,parse("HSTA 299 PrivatePeerReason")); require(hub.must_close(1) && hub.peer_fatal(1) && hub.output(1).empty(), "Peer fatal not terminal");
     hub.disconnect(1); require(drain(hub,2)==std::vector<std::string>{"IQUI "+one+'\n'} &&
@@ -161,7 +209,8 @@ void routing_and_peer_status() {
     for (const auto* type : {"DSTA", "ESTA"}) {
         hub.receive(2,parse(std::string(type)+" "+two+" "+one+" 199 Departed"));
         const auto replies=drain(hub,2);
-        require(replies.size()==1 && replies.front().starts_with("ISTA 140 ") && hub.output(3).empty(),
+        require(replies==std::vector<std::string>{std::string("ISTA 140 Status\\srecipient\\sunavailable FC")+type+'\n'} &&
+                hub.output(3).empty(),
                 "Status leaked or echoed after the target disconnected");
     }
     auto invalid=parse("HSTA 000 Invalid");
@@ -171,9 +220,22 @@ void routing_and_peer_status() {
     hub.disconnect(2); hub.disconnect(3);
     require(hub.queued_bytes()==0 && hub.users()==0, "Status cleanup leak");
 }
+void malformed_header_diagnostics() {
+    LoginHub hub;
+    for (unsigned id = 1; id <= 2; ++id) {
+        const auto sid = identify(hub, id);
+        auto invalid = id == 1 ? parse("HSTA 100 Bad") : parse("HQUI " + sid);
+        invalid.type = static_cast<MessageType>('?');
+        hub.receive(id, invalid);
+        const auto lines = drain(hub, id);
+        require(lines == std::vector<std::string>{"ISTA 240 Protocol\\serror\n", "IQUI " + sid + " MSProtocol\\serror\n"} &&
+                hub.must_close(id), "Invalid header prevented terminal diagnostic");
+        hub.disconnect(id);
+    }
+}
 }
 int main() {
-    try { codes_and_fields(); quit_fields(); terminal_ordering(); routing_and_peer_status();
+    try { codes_and_fields(); quit_fields(); terminal_ordering(); terminal_output_budget(); routing_and_peer_status(); malformed_header_diagnostics();
         std::cout << "PASS: STA/QUI semantics, terminal ordering, routing and cleanup\n"; }
     catch (const std::exception& error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
 }

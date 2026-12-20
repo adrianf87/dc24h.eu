@@ -48,7 +48,7 @@ void check_errors(const char* binary, const char* openssl, bool ipv6) {
     fixture.remove(*passive);
     fixture.quit(departed);
     const auto missing = "ESTA " + active->sid + ' ' + departed + " 142 Failed TO" + token;
-    fixture.exchange(*active, {missing}, {{active.get(), {R"(ISTA 140 Status\srecipient\sunavailable)"}}});
+    fixture.exchange(*active, {missing}, {{active.get(), {R"(ISTA 140 Status\srecipient\sunavailable FCESTA)"}}});
     const auto replacement = fixture.login("ErrorUser", 2, true);
     require(replacement->sid != departed, "Transfer failure replacement reused a closed SID");
     const auto fresh = "ESTA " + active->sid + ' ' + replacement->sid + " 142 Failed TO" + token;

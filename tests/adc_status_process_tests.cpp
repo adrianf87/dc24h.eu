@@ -46,14 +46,14 @@ void rejections_and_foreign_quit(const std::string& binary, const std::string& o
         bad->handshake();
         bad->send("HSTA 999 UntrustedStatus PDPrivateStatus");
         bad->send("HSTA 001 InvalidSuccess");
-        bad->send("BMSG " + bad->sid + " BeforeLogin");
-        terminal(*bad, "244", true, "BMSG");
+        bad->send("BSTA " + bad->sid + " 100 BeforeLogin");
+        terminal(*bad, "244", true, "BSTA");
     }
     owner->send("BINF " + owner->sid + " DEStillHere");
     require(owner->line().find("DEStillHere") != std::string::npos, "Owner session did not survive invalid reports");
     auto early = hub.connect();
-    early->send("BMSG AAAB Early");
-    terminal(*early, "244", false, "BMSG");
+    early->send("BSTA AAAB 100 Early");
+    terminal(*early, "244", false, "BSTA");
     expect_private_values_absent(hub.stop(),
                                  {"UntrustedReason", "UntrustedStatus", "PrivateStatus", "evil.invalid", adc_identity(1).pid});
 }
@@ -125,7 +125,7 @@ void status_routing(const std::string& binary, const std::string& openssl) {
         expect_prefix(*peer, "BSTA " + first->sid);
     }
     first->send("DSTA " + first->sid + " AAAA 100 Missing");
-    expect_prefix(*first, "ISTA 140 ");
+    expect_line(*first, R"(ISTA 140 Status\srecipient\sunavailable FCDSTA)");
     second->send("DSTA " + first->sid + ' ' + third->sid + " 200 Forged");
     terminal(*second, "240");
     expect_line(*first, "IQUI " + second->sid);

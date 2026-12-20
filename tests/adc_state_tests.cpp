@@ -184,9 +184,8 @@ StateResult expected_error(const Fixture& fixture, unsigned phase, Direction dir
     if ((fixture.states & phase) == 0 || (phase == syncing && fixture.command == "INF" && direction == in)) {
         return StateError::invalid_state;
     }
-    if (fixture.command == "STA" && phase != active && std::string_view("BDEF").find(type) != types.npos) {
-        if (phase == protocol && direction == in) { return StateError::wrong_source; }
-        return StateError::invalid_type;
+    if (fixture.command == "STA" && phase != active && std::string_view("BDEF").find(type) != std::string_view::npos) {
+        return StateError::invalid_state;
     }
     if (phase == identifying && fixture.command == "INF" && direction == out && type == 'B') {
         return StateError::invalid_sequence;

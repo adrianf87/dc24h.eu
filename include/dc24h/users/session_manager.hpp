@@ -7,7 +7,6 @@
 #include "dc24h/users/statistics.hpp"
 
 #include <array>
-#include <chrono>
 #include <functional>
 #include <map>
 #include <memory>
@@ -124,7 +123,7 @@ private:
     [[nodiscard]] Session* mutable_find(SessionId id) noexcept;
     [[nodiscard]] bool rank_full(unsigned rank) const noexcept;
     void erase_identity(SessionId id) noexcept;
-    void record_transition(Phase before, Phase after, std::optional<std::uint64_t> login_ms) noexcept;
+    void record_transition(Phase before, const Session& model) noexcept;
     template<class Operation>
     MutationResult mutate(SessionId id, Operation operation) noexcept {
         auto* model = mutable_find(id);
@@ -132,16 +131,7 @@ private:
         const auto before = model->phase();
         const bool immediate = model->immediate();
         if (const auto error = operation(*model)) { return *error; }
-        std::optional<std::uint64_t> login_ms;
-        if (before != model->phase() && model->phase() == Phase::ready) {
-            const auto& timeline = model->timeline();
-            if (timeline.ready && *timeline.ready >= timeline.accepted) {
-                const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    *timeline.ready - timeline.accepted);
-                if (elapsed.count() >= 0) { login_ms = static_cast<std::uint64_t>(elapsed.count()); }
-            }
-        }
-        record_transition(before, model->phase(), login_ms);
+        record_transition(before, *model);
         if (closing_ && model->closing() && (before != model->phase() || immediate != model->immediate())) {
             closing_(id);
         }

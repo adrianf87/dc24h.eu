@@ -26,7 +26,13 @@ std::string_view inf_update_status(const InfUpdateFailure& error) noexcept {
 }
 InfUpdateResult InfUpdates::apply(users::SessionId id, ClientSession& client,
         const Message& input, users::TimePoint now, const users::ShareLimits& share_limits, InfFieldFailure* failure) {
-    static_assert(std::is_nothrow_move_constructible_v<InfUpdateResult>);
+    auto prepared = prepare(id, client, input, failure);
+    if (const auto* error = std::get_if<InfUpdateFailure>(&prepared)) { return *error; }
+    return commit(id, client, input, std::get<ClientInfo>(std::move(prepared)), now, share_limits);
+}
+
+std::variant<ClientInfo, InfUpdateFailure> InfUpdates::prepare(users::SessionId id, const ClientSession& client,
+        const Message& input, InfFieldFailure* failure) const {
     if (failure) { *failure = {}; }
     const auto* model = sessions_.find(id);
     if (!model) { return InfUpdateFailure{users::RegistryError::missing}; }
@@ -41,11 +47,17 @@ InfUpdateResult InfUpdates::apply(users::SessionId id, ClientSession& client,
     }
     auto prepared = client.prepare_update(input, failure);
     if (const auto* error = std::get_if<ClientSessionError>(&prepared)) { return InfUpdateFailure{*error}; }
-    auto candidate = std::get<ClientInfo>(std::move(prepared));
-    auto user = user_from_info(candidate,*sid);
+    return std::get<ClientInfo>(std::move(prepared));
+}
+
+InfUpdateResult InfUpdates::commit(users::SessionId id, ClientSession& client, const Message& input,
+        ClientInfo candidate, users::TimePoint now, const users::ShareLimits& share_limits) {
+    static_assert(std::is_nothrow_move_constructible_v<InfUpdateResult>);
+    const auto sid = *Sid::parse(client.sid());
+    auto user = user_from_info(candidate, sid);
     if (!user) { return InfUpdateFailure{InfUpdateError::invalid_public_user}; }
 
-    Message delta{MessageType::broadcast,"INF",Command::inf,sid->str(),{},{},{},0};
+    Message delta{MessageType::broadcast,"INF",Command::inf,sid.str(),{},{},{},0};
     for (const auto& token : input.parameters) {
         const auto field = *parse_named_parameter(token); // Validated by prepare_update.
         if (field.name == "SS") {

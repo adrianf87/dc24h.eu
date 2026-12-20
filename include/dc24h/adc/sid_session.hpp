@@ -29,6 +29,7 @@ public:
     // no side effects; no state transition occurs until the ISID send completes.
     [[nodiscard]] std::optional<SidError> prepare_sid() noexcept;
     [[nodiscard]] std::optional<Sid> reserved_sid() const noexcept { return lease_.sid(); }
+    // The reply is available only while the reserved SID is pending assignment.
     [[nodiscard]] std::optional<Message> sid_reply() const;
     [[nodiscard]] std::optional<std::string> sid_reply_line() const;
     [[nodiscard]] ConnectionState state() const noexcept { return protocol_.state(); }

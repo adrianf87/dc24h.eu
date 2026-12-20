@@ -8,7 +8,7 @@ This increment adds cumulative initial-login input budgets, bounded pending admi
 
 ## Limits and configuration
 
-All new settings are optional positive integers in INI `[security]`; defaults apply when omitted. No new CLI switches are introduced.
+These optional `[security]` INI settings accept positive integers. Omitted settings use the defaults below.
 
 | Setting | Default | Accepted range | Scope |
 | --- | --- | --- | --- |
@@ -16,8 +16,10 @@ All new settings are optional positive integers in INI `[security]`; defaults ap
 | max_pending_per_ip | 64 | 1–65535 | Pending sockets for one canonical kernel source IP |
 | max_login_bytes | 65536 | 1–16777216 | Cumulative plaintext input bytes per pending connection |
 | max_login_frames | 64 | 1–65535 | Cumulative decoder results per pending connection |
-| max_identity_checks_per_minute | 64 | 1–100000 | Initial INF attempts per source IP in a fixed minute |
-| max_identity_checks_per_second | 128 | 1–100000 | Initial INF attempts across this hub in a fixed second |
+| max_identity_checks_per_minute | 64 | 1–100000 | Refill rate for initial INF attempts per source IP |
+| max_identity_checks_per_second | 128 | 1–100000 | Refill rate for initial INF attempts across the hub |
+| identity_burst_per_ip | smaller of the per-IP rate and 64 | 1–100000 | Capacity of each source IP's identity bucket |
+| identity_burst | smaller of the hub rate and 128 | 1–100000 | Capacity of the hub-wide identity bucket |
 
 Existing total/per-IP connection and accept limits, per-second frame budgets, invalid-frame caps, absolute TLS/login/partial-frame deadlines, output caps and terminal close deadlines continue to apply. Effective capacity is the minimum of the overlapping limits: a pending cap above max_connections does not expand overall capacity. Limits describe local resource policy, not ADC wire limits or production capacity guarantees.
 
@@ -37,7 +39,7 @@ The library is single-owner/thread. complete_login is called once for each compl
 
 NegotiationBudget has independent byte/frame counters and a sticky failure flag, with overflow-safe arithmetic and no reset/window/clock. Bytes include terminating LF, partial frames, invalid syntax and oversize-discarded input. Each current stream segment is charged before decoder allocation/parsing. A segment exceeding the remainder is rejected without parsing that segment; bytes already read from the socket still count as received transport bytes.
 
-Every delivered decoder result—valid message, invalid frame or keepalive—consumes a frame unit before admission handling. Fragmentation, coalescing, keepalives, waiting for the next rate window or moving from PROTOCOL to IDENTIFY cannot renew these lifetime budgets. The frame-rate limiter remains an independent first gate. Charges end only at completed readiness, not SUP/SID/identity approval. Once closing begins, input cannot advance negotiation; existing bounded terminal processing applies.
+Every delivered decoder result—valid message, invalid frame or keepalive—consumes a frame unit before admission handling. Fragmentation, coalescing, keepalives, waiting for rate credit or moving from PROTOCOL to IDENTIFY cannot renew these lifetime budgets. The frame-rate limiter remains an independent first gate. Charges end when the hub finishes sending the client's own initial INF. If closing begins earlier, any frames already read still use the remaining negotiation budget and the original close reason is preserved.
 
 A live cumulative-limit breach triggers one sanitized fatal ISTA 240 (Negotiation resource limit exceeded), followed by own IQUI when a SID is assigned. Existing immutable-front/queue-byte accounting, no-data-after-own-QUI and close_timeout policy remain. Pending capacity is held through that terminal drain. An unusable/overfull transport may close without delivered notification. No per-byte or per-frame warning flood is added.
 
@@ -47,9 +49,7 @@ LoginHub exposes a transport-independent needs_identity_check predicate: live, n
 
 Credits count attempted initial INF submissions, including malformed identities, bad source/field claims, mismatched Tiger pairs and later nickname/CID rejection; they are not a count of successful hashes or registered-user passwords. The gate intentionally occurs before those semantic checks. Normal INF metadata updates require no new identity credit because their PID is forbidden and CID immutable. Lower-level standalone ADC modules remain reusable validators without a network quota policy; embedders must enforce their own admission policy.
 
-The minute window belongs to the source key, not the socket. It survives failed login, successful readiness, disconnect and reconnect. Pruning retains inactive source entries until both accept and identity windows have expired; expiring an earlier accept window cannot erase a newer identity window. Active entries are retained. The hub second window spans every source and transport. A per-IP denial does not consume global credit; a global denial does not consume a per-IP attempt or start/reset its minute window. The minute starts at the first charged attempt. Denials do not extend an already running window.
-
-These are fixed windows, so traffic near a boundary can burst across two windows. NAT/shared-IP users share their minute quota; tune it deliberately for the deployment. No persistent ban, account/password lockout, identity ownership proof beyond existing CID/PID verification, distributed limiter or external reputation service is introduced.
+Each source IP keeps its identity credit across failed logins, readiness, disconnects and reconnects. Inactive entries expire when their admission, identity and input byte buckets are all full. The hub-wide bucket is shared by all addresses and both transports. A permitted attempt spends one token from each bucket. A denied attempt consumes no token. Clients behind a shared NAT use the same per-IP bucket.
 
 A denied attempt never reaches INF/Tiger work. It triggers one fixed fatal ISTA 240 (Identity verification rate limit exceeded), own IQUI where assigned, and existing bounded cleanup. No PID, claimed identity, source address or response hash enters the message or logs; there is no automatic retry/ban/redirect advice.
 

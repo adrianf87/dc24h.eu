@@ -31,7 +31,7 @@ void check_counters(const char* binary, const char* openssl, bool ipv6) {
     fixture.exchange(*b, {direct}, {{a.get(), {direct}}});
     fixture.exchange(*b, {echo}, {{a.get(), {echo}}, {b.get(), {echo}}});
     const auto missing_report = "DSTA " + c->sid + " ZZZZ 141 Missing PRADC/1.0 TOStatisticsPrivateToken";
-    fixture.exchange(*c, {missing_report}, {{c.get(), {R"(ISTA 140 Status\srecipient\sunavailable)"}}});
+    fixture.exchange(*c, {missing_report}, {{c.get(), {R"(ISTA 140 Status\srecipient\sunavailable FCDSTA)"}}});
 
     const Json expected{{"ctm_received", 3}, {"ctm_routed", 1}, {"ctm_rejected", 2}, {"ctm_queued", 2},
         {"rcm_received", 2}, {"rcm_routed", 1}, {"rcm_rejected", 1}, {"rcm_queued", 1},

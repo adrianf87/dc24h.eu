@@ -85,10 +85,8 @@ void agree(const Message& message, const std::string& label) {
             require(observed == StateError::unsupported_command, label + " unsupported mismatch");
         } else if (code == ControlCode::invalid_type) {
             require(observed == StateError::invalid_type, label + " invalid_type mismatch");
-        } else if (direction == Direction::to_client && routed_status(message)) {
-            // A fresh machine is still in PROTOCOL. Routed STA stays invalid there.
-            // That check remains in the state machine, after the profile.
-            require(observed == StateError::invalid_type, label + " routed STA left PROTOCOL");
+        } else if (routed_status(message)) {
+            require(observed == StateError::invalid_state, label + " routed STA left PROTOCOL");
         } else {
             require(observed != StateError::unsupported_command && observed != StateError::invalid_type,
                     label + " profile accepted a command observe rejected as profile");

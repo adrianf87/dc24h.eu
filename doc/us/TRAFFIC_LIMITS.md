@@ -6,9 +6,9 @@ Chat messages already have a token bucket. Search queries and results have one. 
 
 ## Ready-session INF
 
-Each connection has one fixed `PresenceGuard`. It is not an INI key. The bucket starts full: 8 updates, then 4 updates per second. Login INF is still the identify state and is not charged. A nickname collision is rejected before this charge.
+Each connection has one fixed `PresenceGuard`. It is not an INI key. The bucket starts full: 8 updates, then 4 updates per second. The hub checks the connection state, message type and source SID before charging the bucket. Login INF uses the identify state and a separate admission policy.
 
-Every other INF that reaches the normal state is charged, including an unknown-only update and an update that later fails a field check. Denial does not apply the update, does not relay it, and does not disconnect. The sender receives at most one recoverable `ISTA 100` per second, `Presence update rate limit exceeded`, with the offending fourcc. A repeated denial in that same second is silent. The guard keeps no field text.
+Every ready-state INF that passes those checks is charged, including unknown-only updates. The hub validates admitted fields before checking nickname policy and commits only updates whose full public INF fits in the per-client output limit. A rate-limited update leaves the session connected and changes no public data. The sender receives at most one recoverable `ISTA 100` per second, `Presence update rate limit exceeded`, with the offending fourcc. A repeated denial in that same second is silent. The guard keeps no field text.
 
 STA stays outside this bucket, so a peer can still report a connection result inside the existing frame quota. Keepalives stay on that frame quota. An ordering test that needs many markers uses STA rather than INF.
 

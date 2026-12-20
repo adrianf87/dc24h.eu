@@ -114,6 +114,38 @@ std::string connect(adc::LoginHub& hub,std::uint64_t owner,bool complete=true) {
     if (complete) { (void)drain(hub,owner); }
     return sid;
 }
+void sid_queue_allocation_failure() {
+    bool failed_after_reservation = false;
+    bool success = false;
+    for (long budget = 0; budget < 64 && !success; ++budget) {
+        adc::LoginHub hub;
+        hub.connect(1, "127.0.0.1");
+        hub.receive(1, parse("HSUP ADBASE ADTIGR"));
+        const auto size = hub.output_for_write(1).size();
+        require(size != 0, "Missing initial SUP reply");
+
+        allocation_budget = budget;
+        hub.consume(1, size);
+        allocation_budget = -1;
+
+        if (!hub.must_close(1)) {
+            require(hub.output_for_write(1) == "ISID AAAB\n", "Successful preparation did not queue ISID");
+            success = true;
+            continue;
+        }
+        require(hub.session_model(1).terminal_cause() == users::CloseCause::internal_error &&
+                hub.state(1) == adc::ConnectionState::protocol && hub.output_for_write(1).empty(),
+                "SID preparation failure did not isolate the connection");
+        hub.disconnect(1);
+        require(!hub.snapshot(1) && hub.queued_bytes() == 0, "SID preparation failure left session or queue state");
+
+        const auto next_sid = connect(hub, 2);
+        // The rotating pool advances once even when the reserved ISID fails to queue.
+        failed_after_reservation |= next_sid == "AAAC";
+        require(hub.ready(2), "SID preparation failure prevented a subsequent login");
+    }
+    require(failed_after_reservation && success, "Allocation campaign missed a failure after SID reservation or success");
+}
 void queue_reclamation_and_order() {
     const auto status=std::get<std::string>(adc::serialize(adc::make_status(*adc::StatusCode::parse("125"),"Command not implemented","HMSG")));
     // Allow the new trailing IMSG in login while retaining only eight free
@@ -186,7 +218,7 @@ void allocation_failures() {
 }
 }
 int main() {
-    try { lifecycle();sid_lease_reuse();queue_reclamation_and_order();allocation_failures();
+    try { lifecycle();sid_lease_reuse();sid_queue_allocation_failure();queue_reclamation_and_order();allocation_failures();
         std::cout<<"PASS: allocation-free finalization, resource release, QUI order, capacity reuse and notification failure isolation\n";
     } catch (const std::exception& error) { allocation_budget=-1;std::cerr<<"FAIL: "<<error.what()<<'\n';return 1; }
 }

@@ -1,6 +1,7 @@
 #include "output.hpp"
 #include "commands.hpp"
 #include "diagnostics.hpp"
+#include "../wire_syntax.hpp"
 
 namespace dc24h::adc {
 using namespace login_detail;
@@ -38,8 +39,9 @@ void LoginHub::receive(Id id, const Message& message, chat::FloodClock::time_poi
     };
     try { receive_impl(id, message, chat_now, hub_command, attempts); }
     catch (const std::bad_alloc&) {
-        if (message.kind != Command::sta && !connection_request) { throw; }
-        // Include validation and terminal diagnostics in source fault isolation.
+        if (message.kind != Command::sup && message.kind != Command::inf &&
+            message.kind != Command::sta && message.kind != Command::qui && !connection_request) { throw; }
+        // Include negotiation, validation and terminal diagnostics in source fault isolation.
         attempts.transfer.outcome(transfers::Outcome::error);
         attempts.outcome = "error";
         if (found != peers_.end()) {
@@ -83,51 +85,55 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             reject_inf(peer, error_status(*error), offending, {});
             return;
         }
-        // Check prospective nickname before the session commits a live update.
-        // Initial BINF must pass CID/PID verification before any nickname lookup.
-        for (const auto& token : message.parameters) {
-            const auto field = parse_named_parameter(token);
-            if (field && field->name == "NI") {
-                if (limits_.authentication &&
-                    !limits_.authentication->allows_identity(field->value,*peer.session.info()->field("ID"),authenticated_account(id))) {
-                    reject(peer,"223"); return;
-                }
-                const auto* found = sessions_.by_nickname(field->value);
-                if (found ? found->id().value() != id : bot_nickname_reserved(field->value)) {
-                    reject(peer, "222"); return;
-                }
-            }
-        }
         const auto decision = peer.presence.admit(chat_now);
         if (!decision.allowed) {
             outcome = "rate_limited";
             if (decision.notify) {
-                try { (void)enqueue(peer, localized_status(*StatusCode::parse("100"), "Presence update rate limit exceeded", offending)); }
-                catch (const std::bad_alloc&) {
-                    check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
-                }
+                (void)enqueue(peer, localized_status(*StatusCode::parse("100"), "Presence update rate limit exceeded", offending));
             }
             return;
         }
-        std::optional<InfUpdateResult> update;
         InfFieldFailure failure;
-        try {
-            update.emplace(inf_updates_.apply(peer.lifecycle.id(), peer.session, message, users::Clock::now(),
-                limits_.hub_profile.share_limits, &failure));
-            if (const auto* error = std::get_if<InfUpdateFailure>(&*update)) {
-                if (const auto* violation = std::get_if<users::ShareViolation>(error)) {
-                    const auto range = limits_.hub_profile.share_limits.effective(peer.session.info()->authenticated_role());
-                    reject(peer, inf_update_status(*error), offending, share_denial(range, *violation));
-                } else {
-                    reject_inf(peer, inf_update_status(*error), offending, failure);
-                }
+        auto prepared = inf_updates_.prepare(peer.lifecycle.id(), peer.session, message, &failure);
+        if (const auto* error = std::get_if<InfUpdateFailure>(&prepared)) {
+            reject_inf(peer, inf_update_status(*error), offending, failure);
+            return;
+        }
+        auto candidate = std::get<ClientInfo>(std::move(prepared));
+        if (std::ranges::any_of(message.parameters, [](const auto& token) { return token.starts_with("NI"); })) {
+            const auto nickname = *candidate.field("NI");
+            if (limits_.authentication &&
+                !limits_.authentication->allows_identity(nickname, *candidate.field("ID"), authenticated_account(id))) {
+                reject(peer, "223");
                 return;
             }
-        } catch (const std::bad_alloc&) {
-            check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
+            const auto* found = sessions_.by_nickname(nickname);
+            if (found ? found->id().value() != id : bot_nickname_reserved(nickname)) {
+                reject(peer, "222");
+                return;
+            }
+        }
+        // A small delta can make a full entry too large for a future welcome.
+        if (limits_.output_per_client <= max_frame_bytes) {
+            const auto snapshot = serialize(candidate.public_message(*Sid::parse(peer.session.sid())));
+            const auto* wire = std::get_if<std::string>(&snapshot);
+            if (!wire || wire->size() > limits_.output_per_client) {
+                check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::output_limit, users::Clock::now()));
+                return;
+            }
+        }
+        const auto update = inf_updates_.commit(peer.lifecycle.id(), peer.session, message, std::move(candidate),
+            users::Clock::now(), limits_.hub_profile.share_limits);
+        if (const auto* error = std::get_if<InfUpdateFailure>(&update)) {
+            if (const auto* violation = std::get_if<users::ShareViolation>(error)) {
+                const auto range = limits_.hub_profile.share_limits.effective(peer.session.info()->authenticated_role());
+                reject(peer, inf_update_status(*error), offending, share_denial(range, *violation));
+            } else {
+                reject_inf(peer, inf_update_status(*error), offending, failure);
+            }
             return;
         }
-        if (const auto& delta = std::get<AppliedInfUpdate>(*update).message) {
+        if (const auto& delta = std::get<AppliedInfUpdate>(update).message) {
             outcome = "user_updated";
             if (logger_ && logger_->connection_json_enabled()) {
                 const auto user = connection_diagnostic(id);
@@ -172,7 +178,9 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
         }
         const auto* support_error = std::get_if<SupportError>(&*error);
         const auto feature = support_error && *support_error == SupportError::session_hash_removed ? "TIGR" : "BASE";
-        reject(peer, code, code == "245" ? std::optional<std::string_view>{feature} : std::optional<std::string_view>{offending});
+        const auto offending_command = wire::valid_type(message.type) && wire::command_name(message.command)
+            ? std::optional<std::string_view>{offending} : std::nullopt;
+        reject(peer, code, code == "245" ? std::optional<std::string_view>{feature} : offending_command);
         return;
     }
     if (peer.session.state() == ConnectionState::disconnected) {
@@ -288,7 +296,7 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
     } else if (message.kind == Command::ctm || message.kind == Command::rcm) {
         receive_connection(id, message, chat_now, transfer_attempt);
     } else if (message.kind == Command::sta) {
-        if (message.type != MessageType::hub) { route_status(id, message); }
+        if (message.type != MessageType::hub) { route_status(id, message, offending); }
     } else if (before == ConnectionState::normal && message.kind != Command::sup) {
         // Transfer handlers remain separate.
         outcome = "unsupported";

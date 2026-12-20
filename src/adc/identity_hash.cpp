@@ -68,7 +68,7 @@ bool tiger192_into(std::span<const std::uint8_t> bytes, TigerDigest& destination
     if (gcry_md_open(&raw, GCRY_MD_TIGER1, 0) != 0) { return fail(); }
     const std::unique_ptr<std::remove_pointer_t<gcry_md_hd_t>, decltype(&gcry_md_close)> context(raw, &gcry_md_close);
     if (!bytes.empty()) { gcry_md_write(raw, bytes.data(), bytes.size()); }
-    gcry_md_final(raw);
+    if (gcry_md_final(raw) != 0) { return fail(); }
     const auto* result = gcry_md_read(raw, GCRY_MD_TIGER1);
     if (!result) { return fail(); }
     std::copy_n(result, destination.size(), destination.begin());

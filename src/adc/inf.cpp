@@ -162,7 +162,8 @@ std::variant<ClientInfo, InfError> InfValidator::validate(const Message& message
         return error;
     };
     if (message.command != "INF" || message.kind != Command::inf || message.type != MessageType::broadcast ||
-        message.target || !message.features.empty() || message.parameters.size() > max_parameters) {
+        message.target || !message.features.empty() || message.positional_count.value_or(0) != 0 ||
+        message.parameters.size() > max_parameters) {
         return InfError::invalid_message;
     }
     if (!message.source || Sid::parse(*message.source) != source) { return InfError::wrong_source; }
@@ -280,22 +281,19 @@ ClientSessionResult ClientSession::check_inbound_inf(const Message& message) con
 }
 
 ClientSessionResult ClientSession::observe(Direction direction, const Message& message, InfFieldFailure* failure) {
-    static_assert(std::is_nothrow_move_assignable_v<std::optional<ClientInfo>>);
     if (failure) { *failure = {}; }
     if (session_.state() == ConnectionState::disconnected) { return ClientSessionError{StateError::disconnected}; }
     if (direction == Direction::to_client) {
         if (const auto error = check_public_inf(state(), message)) { return error; }
     } else if (message.kind == Command::inf && message.command == "INF") {
         if (const auto error = check_inbound_inf(message)) { return error; }
-        const auto candidate = validator_.validate(message, *Sid::parse(session_.sid()),
-                                                   *support().selected_hash(), info_ ? &*info_ : nullptr, failure);
+        auto candidate = validator_.validate(message, *Sid::parse(session_.sid()),
+                                             *support().selected_hash(), info_ ? &*info_ : nullptr, failure);
         if (const auto* error = std::get_if<InfError>(&candidate)) { return ClientSessionError{*error}; }
-        // Copy before state mutation; memory failure leaves both unchanged.
-        std::optional<ClientInfo> owned{std::get<ClientInfo>(candidate)};
         if (const auto error = session_.observe(direction, message)) {
             return std::visit([](auto value) -> ClientSessionError { return value; }, *error);
         }
-        info_ = std::move(owned);
+        commit_update(std::get<ClientInfo>(std::move(candidate)));
         return std::nullopt;
     }
     if (const auto error = session_.observe(direction, message)) {

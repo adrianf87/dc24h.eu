@@ -19,7 +19,7 @@ void TcpServer::Reactor::record_frame(Iterator found, std::uint64_t token, std::
         login.receive(token, *message, chat::FloodClock::now(), frame_input_bytes);
         if (!was_closing && login.closing(token)) { log_peer("closing", token, connection); }
         if (!was_closing && login.session_model(token).terminal_cause() == Cause::authentication_limit) {
-            server.security_closed_.fetch_add(1);
+            count_security_close(connection);
             warn_once(Warning::authentication_limit,"Authentication attempt limit reached; connection closed");
         }
         const auto after_chat = login.chat_statistics();
@@ -120,6 +120,9 @@ void TcpServer::Reactor::read_input(Iterator found, std::uint64_t token, bool re
             // after a quota breach rather than parsing the remainder.
             auto input = std::string_view(connection.input.data(), size);
             const auto& session = login.session_model(token);
+            // Buffered frames may still be counted after a terminal command.
+            // Keep the lifetime budget until the session has completed login.
+            const bool pending_login = !session.was_ready();
             const auto session_deadline = [&] {
                 auto times = client_deadlines(session, connection);
                 times.partial = no_deadline;
@@ -138,10 +141,10 @@ void TcpServer::Reactor::read_input(Iterator found, std::uint64_t token, bool re
                 const bool terminated = lf != std::string_view::npos;
                 const auto body = input.substr(0, lf);
                 const auto length = body.size() + (terminated ? 1U : 0U);
-                const bool negotiating = !session.closing() && !session.was_ready();
-                if (negotiating && !connection.negotiation.admit_bytes(length)) {
+                if (pending_login && !connection.negotiation.admit_bytes(length)) {
                     connection.security_violation = connection.negotiation_violation = true;
                     log_adc_input(server.logger_, "adc_frame_dropped", token, connection, length, "negotiation_byte_limit");
+                    (void)connection.decoder.finish();
                     break; // Includes unfinished/discarded bytes, before decoder allocation/work.
                 }
                 const auto body_bytes = connection.decoder.buffered_bytes() + body.size();
@@ -150,7 +153,7 @@ void TcpServer::Reactor::read_input(Iterator found, std::uint64_t token, bool re
                 const bool produces_result = !connection.decoder.discarding() && (terminated || oversized);
                 if (produces_result) {
                     const bool over_rate = !connection.frame_budget.admit(now);
-                    const bool over_negotiation = !over_rate && negotiating && !connection.negotiation.admit_frame();
+                    const bool over_negotiation = !over_rate && pending_login && !connection.negotiation.admit_frame();
                     if (over_rate || over_negotiation) {
                         connection.security_violation = true;
                         connection.negotiation_violation = over_negotiation;
