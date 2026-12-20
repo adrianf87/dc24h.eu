@@ -6,9 +6,9 @@ Wiadomości czatu mają już kubełek żetonów. Zapytania i wyniki wyszukiwania
 
 ## INF gotowej sesji
 
-Każde połączenie ma jeden stały `PresenceGuard`. To nie jest klucz INI. Kubełek startuje pełny: 8 aktualizacji, potem 4 aktualizacje na sekundę. INF logowania pozostaje stanem identify i nie jest naliczany. Kolizja nicku jest odrzucana przed tym naliczeniem.
+Każde połączenie ma jeden stały `PresenceGuard`. To nie jest klucz INI. Kubełek startuje pełny: 8 aktualizacji, potem 4 aktualizacje na sekundę. Hub sprawdza stan połączenia, typ wiadomości i źródłowy SID przed naliczeniem. INF logowania używa stanu identify i podlega odrębnym zasadom przyjęcia.
 
-Każdy inny INF, który dochodzi do stanu normal, jest naliczany, także aktualizacja złożona tylko z nieznanych pól i aktualizacja, która później nie przejdzie sprawdzenia pola. Odmowa nie zapisuje aktualizacji, nie rozsyła jej i nie rozłącza. Nadawca dostaje co najwyżej jeden odzyskiwalny `ISTA 100` na sekundę, `Presence update rate limit exceeded`, wraz z fourcc tego polecenia. Kolejna odmowa w tej samej sekundzie jest cicha. Strażnik nie zachowuje tekstu pól.
+Każdy INF gotowej sesji, który przejdzie te kontrole, jest naliczany, także aktualizacja zawierająca wyłącznie nieznane pola. Hub waliduje pola przed sprawdzeniem zasad dotyczących nicku i zapisuje aktualizację tylko wtedy, gdy pełny publiczny INF mieści się w limicie kolejki klienta. Przekroczenie limitu częstotliwości pozostawia połączenie otwarte i zachowuje dotychczasowe dane publiczne. Nadawca dostaje co najwyżej jedno powiadomienie `ISTA 100` na sekundę, `Presence update rate limit exceeded`, wraz z fourcc polecenia. Kolejna odmowa w tej samej sekundzie jest cicha. Strażnik nie zachowuje tekstu pól.
 
 STA zostaje poza tym kubełkiem, więc peer nadal może zgłosić wynik połączenia w istniejącym limicie ramek. Keepalive zostają na tym limicie ramek. Test porządkujący, który potrzebuje wielu znaczników, używa STA, a nie INF.
 

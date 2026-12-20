@@ -128,6 +128,7 @@ void failures() {
     message=initial(); message.source="AAAC"; error(validator,message,InfError::wrong_source);
     message=initial(); message.type=MessageType::info; error(validator,message,InfError::invalid_message);
     message=initial(); message.target="AAAB"; error(validator,message,InfError::invalid_message);
+    message=initial(); message.positional_count=1; error(validator,message,InfError::invalid_message);
     message=initial(); message.command="MSG"; error(validator,message,InfError::invalid_message);
     message=initial(); message.parameters.push_back("bad"); error(validator,message,InfError::invalid_message);
     message=initial(); message.parameters.resize(129,"XXx"); error(validator,message,InfError::invalid_message);

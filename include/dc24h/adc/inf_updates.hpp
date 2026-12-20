@@ -29,6 +29,13 @@ public:
         const Message& input, users::TimePoint now, const users::ShareLimits& share_limits = {},
         InfFieldFailure* failure = nullptr);
 private:
+    friend class LoginHub;
+    // The hub checks admission policy and the roster frame between these
+    // steps, during the same synchronous dispatch.
+    [[nodiscard]] std::variant<ClientInfo, InfUpdateFailure> prepare(users::SessionId id,
+        const ClientSession& client, const Message& input, InfFieldFailure* failure) const;
+    [[nodiscard]] InfUpdateResult commit(users::SessionId id, ClientSession& client,
+        const Message& input, ClientInfo candidate, users::TimePoint now, const users::ShareLimits& share_limits);
     users::SessionManager& sessions_;
 };
 } // namespace dc24h::adc
