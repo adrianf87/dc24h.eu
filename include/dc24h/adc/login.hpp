@@ -207,7 +207,7 @@ private:
     void receive_connection(Id id, const Message& message, users::TimePoint now, transfers::Attempt& attempt);
     void receive_impl(Id id, const Message& message, chat::FloodClock::time_point chat_now,
                       std::optional<admin::HubCommand> command, ReceiveAttempts& attempts);
-    void route_status(Id id, const Message& message);
+    void route_status(Id id, const Message& message, std::string_view command);
     void route_ban(Id id,const Message& message,users::TimePoint now);
     void route_mute(Id id,const Message& message,users::TimePoint now);
     admin::KickError kick_impl(std::optional<Id> actor,std::optional<admin::VerifiedKickActor> verified,

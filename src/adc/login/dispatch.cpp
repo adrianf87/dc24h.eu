@@ -1,6 +1,7 @@
 #include "output.hpp"
 #include "commands.hpp"
 #include "diagnostics.hpp"
+#include "../wire_syntax.hpp"
 
 namespace dc24h::adc {
 using namespace login_detail;
@@ -39,7 +40,7 @@ void LoginHub::receive(Id id, const Message& message, chat::FloodClock::time_poi
     try { receive_impl(id, message, chat_now, hub_command, attempts); }
     catch (const std::bad_alloc&) {
         if (message.kind != Command::sup && message.kind != Command::inf &&
-            message.kind != Command::sta && !connection_request) { throw; }
+            message.kind != Command::sta && message.kind != Command::qui && !connection_request) { throw; }
         // Include negotiation, validation and terminal diagnostics in source fault isolation.
         attempts.transfer.outcome(transfers::Outcome::error);
         attempts.outcome = "error";
@@ -177,7 +178,9 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
         }
         const auto* support_error = std::get_if<SupportError>(&*error);
         const auto feature = support_error && *support_error == SupportError::session_hash_removed ? "TIGR" : "BASE";
-        reject(peer, code, code == "245" ? std::optional<std::string_view>{feature} : std::optional<std::string_view>{offending});
+        const auto offending_command = wire::valid_type(message.type) && wire::command_name(message.command)
+            ? std::optional<std::string_view>{offending} : std::nullopt;
+        reject(peer, code, code == "245" ? std::optional<std::string_view>{feature} : offending_command);
         return;
     }
     if (peer.session.state() == ConnectionState::disconnected) {
@@ -293,7 +296,7 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
     } else if (message.kind == Command::ctm || message.kind == Command::rcm) {
         receive_connection(id, message, chat_now, transfer_attempt);
     } else if (message.kind == Command::sta) {
-        if (message.type != MessageType::hub) { route_status(id, message); }
+        if (message.type != MessageType::hub) { route_status(id, message, offending); }
     } else if (before == ConnectionState::normal && message.kind != Command::sup) {
         // Transfer handlers remain separate.
         outcome = "unsupported";

@@ -1,4 +1,5 @@
 #include "dc24h/adc/status.hpp"
+#include "dc24h/adc/feature_code.hpp"
 #include "dc24h/adc/serializer.hpp"
 #include "connection_fields.hpp"
 
@@ -9,12 +10,6 @@
 
 namespace dc24h::adc {
 namespace {
-bool fourcc(std::string_view value) noexcept {
-    return value.size() == 4 && value[0] >= 'A' && value[0] <= 'Z' &&
-        std::all_of(value.begin()+1, value.end(), [](char c) {
-            return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
-        });
-}
 bool known_status_field(std::string_view name) noexcept {
     constexpr std::string_view names[]{"FC", "FM", "FB", "TL", "TO", "PR", "I4", "I6"};
     return std::find(std::begin(names), std::end(names), name) != std::end(names);
@@ -31,6 +26,13 @@ bool field_name(std::string_view name) noexcept {
 bool text_atom(std::string_view value) noexcept {
     return !value.empty() && std::all_of(value.begin(), value.end(), [](unsigned char c) { return c > 32 && c < 127; });
 }
+std::optional<StatusError> wire_error(const Message& message) {
+    const auto encoded = serialize(message);
+    if (const auto* error = std::get_if<SerializeError>(&encoded)) {
+        return *error == SerializeError::frame_too_long ? StatusError::field_limit : StatusError::invalid_message;
+    }
+    return std::nullopt;
+}
 } // namespace
 
 std::optional<StatusCode> StatusCode::parse(std::string_view value) noexcept {
@@ -46,18 +48,20 @@ std::string StatusCode::str() const {
 }
 
 std::variant<StatusView, StatusError> validate_status(const Message& message) {
-    if (message.command != "STA" || message.kind != Command::sta || message.parameters.size() < 2 ||
-        message.parameters.size() > max_parameters) { return StatusError::invalid_message; }
+    if (message.command != "STA" || message.kind != Command::sta || message.parameters.size() < 2) {
+        return StatusError::invalid_message;
+    }
+    if (message.parameters.size() > max_parameters) { return StatusError::field_limit; }
     const auto code = StatusCode::parse(message.parameters[0]);
     if (!code) { return StatusError::invalid_code; }
     if (message.parameters[1].size() > max_status_text_bytes) { return StatusError::field_limit; }
-    if (!std::holds_alternative<std::string>(serialize(message))) { return StatusError::invalid_message; }
+    if (const auto error = wire_error(message)) { return *error; }
     std::set<std::string_view> names;
     for (std::size_t i=2; i<message.parameters.size(); ++i) {
         const auto field = *parse_named_parameter(message.parameters[i]);
         if (!names.insert(field.name).second) { return StatusError::duplicate_field; }
         if (field.value.size() > 1024) { return StatusError::field_limit; }
-        if (field.name == "FC" && !fourcc(field.value)) { return StatusError::invalid_field; }
+        if (field.name == "FC" && !valid_feature_code(field.value)) { return StatusError::invalid_field; }
         if ((field.name == "FM" || field.name == "FB") && !field_name(field.value)) { return StatusError::invalid_field; }
         if (field.name == "TL") {
             const auto time = parse_integer(field.value);
@@ -78,10 +82,11 @@ std::variant<StatusView, StatusError> validate_status(const Message& message) {
 }
 std::variant<QuitView, StatusError> validate_quit(const Message& message) {
     if (message.command != "QUI" || message.kind != Command::qui || message.type != MessageType::info ||
-        message.parameters.empty() || message.parameters.size() > max_parameters ||
-        !std::holds_alternative<std::string>(serialize(message))) { return StatusError::invalid_message; }
+        message.parameters.empty()) { return StatusError::invalid_message; }
+    if (message.parameters.size() > max_parameters) { return StatusError::field_limit; }
     const auto sid = Sid::parse(message.parameters[0]);
     if (!sid) { return StatusError::invalid_field; }
+    if (const auto error = wire_error(message)) { return *error; }
     QuitView result{*sid, {}, {}, {}, {}, false};
     std::set<std::string_view> names;
     for (std::size_t i=1; i<message.parameters.size(); ++i) {
@@ -114,7 +119,7 @@ Message public_status(const Message& message) {
     return result;
 }
 Message make_status(StatusCode code, std::string_view description, std::optional<std::string_view> command) {
-    if (description.size() > max_status_text_bytes || (command && !fourcc(*command))) {
+    if (description.size() > max_status_text_bytes || (command && !valid_feature_code(*command))) {
         throw std::invalid_argument("Invalid local status options");
     }
     Message result{MessageType::info, "STA", Command::sta, {}, {}, {}, {code.str(), std::string(description)}, 2};
