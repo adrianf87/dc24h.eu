@@ -8,7 +8,7 @@ Etap dodaje łączne budżety wejścia początkowego logowania, limity oczekują
 
 ## Limity i konfiguracja
 
-Nowe opcje są dodatnimi liczbami całkowitymi w INI `[security]`; brak wpisu oznacza wartość domyślną. Nie dodano przełączników CLI.
+Te opcje w sekcji `[security]` pliku INI przyjmują dodatnie liczby całkowite. Brak wpisu oznacza wartość domyślną z poniższej tabeli.
 
 | Opcja | Domyślnie | Zakres | Zakres działania |
 | --- | --- | --- | --- |
@@ -16,8 +16,10 @@ Nowe opcje są dodatnimi liczbami całkowitymi w INI `[security]`; brak wpisu oz
 | max_pending_per_ip | 64 | 1–65535 | Oczekujące gniazda jednego rzeczywistego kanonicznego IP |
 | max_login_bytes | 65536 | 1–16777216 | Łączne jawne bajty wejścia oczekującego połączenia |
 | max_login_frames | 64 | 1–65535 | Łączne wyniki dekodera oczekującego połączenia |
-| max_identity_checks_per_minute | 64 | 1–100000 | Próby początkowego INF na IP w stałej minucie |
-| max_identity_checks_per_second | 128 | 1–100000 | Próby początkowego INF w całym hubie w stałej sekundzie |
+| max_identity_checks_per_minute | 64 | 1–100000 | Tempo odnawiania puli prób początkowego INF dla adresu IP |
+| max_identity_checks_per_second | 128 | 1–100000 | Tempo odnawiania puli prób początkowego INF dla całego huba |
+| identity_burst_per_ip | mniejsza z wartości tempa per IP i 64 | 1–100000 | Pojemność puli prób dla adresu IP |
+| identity_burst | mniejsza z wartości tempa huba i 128 | 1–100000 | Pojemność puli prób dla całego huba |
 
 Nadal działają dotychczasowe limity połączeń/przyjęć, częstości i błędnych ramek, bezwzględne terminy TLS/logowania/ramki, limity wyjścia i końcowego zamykania. Obowiązuje minimum nakładających się limitów; zwiększenie pending ponad max_connections nie zwiększa całkowitej pojemności. To lokalna polityka zasobów, nie limity ADC ani gwarancja wydajności produkcyjnej.
 
@@ -37,7 +39,7 @@ Biblioteka ma jednego właściciela/wątek. complete_login wywołuje się raz dl
 
 NegotiationBudget ma osobne liczniki bajtów/ramek i trwałą flagę błędu, bez zegara, okna i resetowania, z kontrolą przepełnienia. Bajty obejmują końcowy LF, częściowe ramki, błędną składnię i dane odrzucane po przekroczeniu długości. Bieżący segment jest naliczany przed alokacją/parsowaniem dekodera. Segment ponad pozostały limit nie jest parsowany; już odczytane bajty nadal liczą się jako bajty transportu.
 
-Każdy wynik dekodera — poprawna komenda, błąd lub keepalive — zużywa jednostkę przed obsługą przyjęcia. Fragmentacja, łączenie ramek, keepalive, oczekiwanie na nową sekundę i przejście PROTOCOL→IDENTIFY nie odnawiają budżetu całego logowania. Ogranicznik częstości pozostaje osobną pierwszą bramką. Naliczanie kończy dopiero pełna gotowość, nie zatwierdzenie SUP/SID/tożsamości. Zamykanie nie pozwala dalej negocjować; obowiązuje dotychczasowe ograniczone kończenie.
+Każdy wynik dekodera — poprawna komenda, błąd lub keepalive — zużywa jednostkę przed obsługą przyjęcia. Fragmentacja, łączenie ramek, keepalive, oczekiwanie na tokeny i przejście PROTOCOL→IDENTIFY nie odnawiają budżetu całego logowania. Ogranicznik częstości pozostaje osobną pierwszą bramką. Naliczanie kończy się, gdy hub wyśle cały początkowy INF danego klienta. Jeśli sesja zacznie się zamykać wcześniej, już odczytane ramki nadal zużywają pozostały budżet negocjacji, a pierwotna przyczyna zamknięcia zostaje zachowana.
 
 Przekroczenie budżetu inicjuje jedno stałe fatalne ISTA 240 (Negotiation resource limit exceeded), a przy przypisanym SID własne IQUI. Zachowane są przypięty początek, rachunek kolejki, brak danych po własnym QUI i close_timeout. Miejsce oczekujące jest trzymane do zakończenia zamykania. Niesprawny/przepełniony transport może zamknąć się bez doręczenia. Nie dodano ostrzeżenia na każdy bajt lub ramkę.
 
@@ -47,9 +49,7 @@ LoginHub udostępnia niezależne od transportu needs_identity_check: żywe, niez
 
 Kredyty liczą próby początkowego INF, także błędną tożsamość, źródło/pola, niezgodną parę Tiger i późniejszy konflikt nick/CID; nie liczą wyłącznie udanych hash ani haseł kont. Bramka celowo poprzedza semantykę. Aktualizacja INF w NORMAL nie wymaga nowego kredytu: późniejsze PID jest zabronione, CID niezmienny. Samodzielne niższe moduły ADC nadal są walidatorami bez polityki limitów sieciowych; osadzający musi zapewnić własną kontrolę przyjęć.
 
-Okno minuty należy do IP, nie gniazda. Przeżywa nieudane logowanie, gotowość, rozłączenie i reconnect. Nieaktywny wpis jest usuwany dopiero po wygaśnięciu okna przyjęć i tożsamości; starsze okno przyjęć nie może skasować nowszego okna weryfikacji. Aktywne wpisy są zachowane. Globalna sekunda obejmuje wszystkie IP i transporty. Odmowa IP nie zużywa kredytu globalnego, odmowa globalna nie zużywa próby IP ani nie zaczyna/resetuje jego minuty. Minuta zaczyna się przy pierwszej naliczonej próbie. Odmowy nie przesuwają aktywnego okna.
-
-To stałe okna: ruch przy granicy może wykorzystać dwa sąsiednie okna. Użytkownicy za wspólnym IP/NAT dzielą minutę; wartości trzeba dobrać do wdrożenia. Etap nie dodaje trwałych banów, blokady haseł/kont, dodatkowego dowodu własności tożsamości, limitera rozproszonego ani usługi reputacji.
+Pula prób dla adresu IP zachowuje stan po nieudanym logowaniu, osiągnięciu gotowości, rozłączeniu i ponownym połączeniu. Nieaktywny wpis wygasa, gdy pule przyjęć, prób tożsamości i bajtów są pełne. Pula globalna obejmuje wszystkie adresy IP oraz oba transporty. Dopuszczona próba zużywa po jednym tokenie z obu pul. Odmowa nie zużywa tokenu. Klienci za wspólnym NAT korzystają z tej samej puli IP.
 
 Odmowa nie dociera do pracy INF/Tiger. Powoduje stałe fatalne ISTA 240 (Identity verification rate limit exceeded), własne IQUI przy przypisanym SID i ograniczone sprzątanie. PID, deklarowana tożsamość, IP i hash odpowiedzi nie trafiają do opisu lub logów. Brak automatycznej porady retry/bana/przekierowania.
 

@@ -78,7 +78,9 @@ void cumulative_budgets(const char* binary, const char* openssl, bool encrypted)
         require(!peer->input_ready(50ms), "Exact byte budget was rejected");
         peer->write("x");
         expect_budget_status(*peer);
-        contains(hub.stop(), "event=negotiation_limit");
+        const auto log = hub.stop();
+        contains(log, "event=negotiation_limit");
+        contains(log, "invalid_frames=0");
     }
     {
         auto hub = make_hub(binary, openssl, "max_login_frames=4\n");
@@ -89,6 +91,24 @@ void cumulative_budgets(const char* binary, const char* openssl, bool encrypted)
         peer->write(greeting);
         expect_budget_status(*peer);
         contains(hub.stop(), "event=negotiation_limit");
+    }
+}
+
+void closing_input_stays_bounded(const char* binary, const char* openssl, bool encrypted) {
+    constexpr std::string_view status = "HSTA 299 Login\\scancelled\n";
+    for (const bool limit_frames : {false, true}) {
+        const auto settings = limit_frames ? "max_login_frames=2\n"
+            : "max_login_bytes=" + std::to_string(greeting.size() + status.size() + 1) + '\n';
+        auto hub = make_hub(binary, openssl, settings);
+        auto peer = hub.connect(encrypted);
+        peer->handshake();
+        peer->write(std::string(status) + "\n\n");
+        peer->expect_eof();
+        const auto log = hub.stop();
+        contains(log, "event=peer_status");
+        contains(log, "Security stopped; rejected=0 closed=1\n");
+        contains(log, "ADC stopped; frames=2 unknown_commands=0 invalid_frames=0 keepalives=" +
+                      std::string(limit_frames ? "0\n" : "1\n"));
     }
 }
 
@@ -160,6 +180,8 @@ int main(int argc, char** argv) try {
     tls_slot(argv[1], argv[2]);
     cumulative_budgets(argv[1], argv[2], false);
     cumulative_budgets(argv[1], argv[2], true);
+    closing_input_stays_bounded(argv[1], argv[2], false);
+    closing_input_stays_bounded(argv[1], argv[2], true);
     ready_releases_budget(argv[1], argv[2]);
     identity_budget(argv[1], argv[2]);
     invalid_limits(argv[1]);
