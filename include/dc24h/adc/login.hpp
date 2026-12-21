@@ -101,11 +101,11 @@ public:
     // Hub-initiated notices are bounded by existing output caps. A peer TLS
     // close discards pending ADC output so the transport can send its alert.
     void close(Id id, CloseReason reason, users::TimePoint now = users::Clock::now());
-    // Borrowed immutable front until consume, disconnect or an immediate abort
-    // that discards output. A live TLS WANT retry uses the same range.
+    // Borrowed front for inspection. Closing can discard an unsent welcome.
     [[nodiscard]] std::string_view output(Id id) const;
     // Transport entry point. Returns the same buffer after validating the front
-    // before its first write. A rejected frame closes the connection.
+    // before its first write. A live TLS WANT retry keeps the original range.
+    // A rejected frame closes the connection.
     [[nodiscard]] std::string_view output_for_write(Id id);
     // Bytes actually accepted by transport. Commits state only at the final LF.
     // True only on the first completed welcome: caller releases pending admission
@@ -180,7 +180,7 @@ private:
     struct Peer;
     struct OutputFrame;
     struct ReceiveAttempts;
-    enum class Completion { observe, support, authentication, welcome, nickname_release };
+    enum class Completion { observe, support, authentication, welcome, own_inf, nickname_release };
     enum class OutputPolicy { ordinary, required, presence };
     void complete_login(Peer& peer);
     bool queue_welcome(Peer& peer, bool front);

@@ -131,9 +131,10 @@ void LoginHub::complete_login(Peer& peer) {
         welcome.notices[6] = motd_message_;
         welcome.notices[7] = topic_message_;
         if (!queue_welcome(peer, false)) { return; }
-        if (const auto error = user_login_.register_approved(peer.lifecycle.id(), peer.session, users::Clock::now())) {
-            reject(peer, user_login_status(*error)); return;
-        }
+        const auto now = users::Clock::now();
+        const auto error = peer.verified_account ? user_login_.register_approved(peer.lifecycle.id(), peer.session, now)
+                                                 : user_login_.register_guest(peer.lifecycle.id(), peer.session, now);
+        if (error) { reject(peer, user_login_status(*error)); return; }
         peer.publication = ++last_publication_;
     } catch (const std::bad_alloc&) {
         // Welcome planning/queueing and registration failures publish no
@@ -147,10 +148,10 @@ void LoginHub::complete_login(Peer& peer) {
 bool LoginHub::queue_welcome(Peer& peer, bool front) {
     using Stage = Peer::Welcome::Stage;
     auto& welcome = *peer.welcome;
-    const auto emit = [&](Message message) {
+    const auto emit = [&](Message message, Completion completion = Completion::welcome) {
         auto encoded = serialize(message);
         if (auto* wire = std::get_if<std::string>(&encoded)) {
-            return enqueue_frame(peer, {OutputFrame::Owned{std::move(message), std::move(*wire)}, Completion::welcome},
+            return enqueue_frame(peer, {OutputFrame::Owned{std::move(message), std::move(*wire)}, completion},
                 OutputPolicy::required, front);
         }
         check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));
@@ -198,7 +199,7 @@ bool LoginHub::queue_welcome(Peer& peer, bool front) {
         }
         if (welcome.stage == Stage::own) {
             welcome.stage = Stage::notices;
-            return emit(peer.session.info()->public_message(*Sid::parse(peer.session.sid())));
+            return emit(peer.session.info()->public_message(*Sid::parse(peer.session.sid())), Completion::own_inf);
         }
         if (welcome.summary) {
             auto summary = welcome_summary(*peer.session.info()->field("NI"), limits_.hub_profile,

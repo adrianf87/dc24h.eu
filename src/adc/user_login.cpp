@@ -46,22 +46,28 @@ std::string_view user_login_status(const UserLoginFailure& error) noexcept {
     }, error);
 }
 UserLoginResult UserLogin::register_guest(users::SessionId id, const ClientSession& client, users::TimePoint now) {
-    return register_approved(id,client,now);
+    return register_identity(id, client, now, true);
 }
 UserLoginResult UserLogin::register_approved(users::SessionId id, const ClientSession& client, users::TimePoint now) {
+    return register_identity(id, client, now, false);
+}
+UserLoginResult UserLogin::register_identity(users::SessionId id, const ClientSession& client, users::TimePoint now,
+                                            bool guest_only) {
     const auto* model = sessions_.find(id);
     if (!model) { return users::RegistryError::missing; }
     if (model->phase() != users::Phase::negotiating) { return users::SessionError::invalid_state; }
     // Reserve identity while the welcome is still queued.
     if (client.state() != ConnectionState::synchronizing) { return UserLoginError::invalid_protocol_state; }
     if (!verified(client)) { return UserLoginError::unverified_identity; }
+    const auto role = client.info()->authenticated_role();
+    if (guest_only && role != accounts::Role::guest) { return users::SessionError::invalid_role; }
     const auto sid = Sid::parse(client.sid());
     if (!sid || sid->value() == 0) { return UserLoginError::unverified_identity; }
     auto user = user_from_info(*client.info(), *sid);
     if (!user) { return UserLoginError::unverified_identity; }
     // Projection allocates before mutation. SessionManager stages all public
     // indexes transactionally; failure leaves the model and registry unchanged.
-    return promote(sessions_.identify(id, std::move(*user), now, client.info()->authenticated_role()));
+    return promote(sessions_.identify(id, std::move(*user), now, role));
 }
 UserLoginResult UserLogin::complete_welcome(users::SessionId id, const ClientSession& client, users::TimePoint now, std::optional<accounts::AccountId> account, accounts::Role role) noexcept {
     const auto* model = sessions_.find(id);
@@ -73,6 +79,9 @@ UserLoginResult UserLogin::complete_welcome(users::SessionId id, const ClientSes
     if (!identity || identity->sid() != client.sid() ||
         client.info()->field("ID") != identity->cid() ||
         client.info()->field("NI") != identity->nickname()) { return UserLoginError::identity_mismatch; }
+    if (client.info()->authenticated_role() != (account ? role : accounts::Role::guest)) {
+        return users::SessionError::invalid_role;
+    }
     return promote(account ? sessions_.mark_authenticated_ready(id,*account,now,role) : sessions_.mark_ready(id,now));
 }
 } // namespace dc24h::adc
