@@ -26,7 +26,8 @@ void validate(const Limits& limits);
 struct UserCapacityLimit {
     std::size_t configured{};
     std::optional<std::size_t> saved;
-    [[nodiscard]] std::size_t value() const noexcept { return saved.value_or(configured); }
+    bool configured_is_ceiling{};
+    [[nodiscard]] std::size_t value() const noexcept;
     friend bool operator==(const UserCapacityLimit&, const UserCapacityLimit&) = default;
 };
 

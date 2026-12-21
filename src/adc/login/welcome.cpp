@@ -103,12 +103,14 @@ void LoginHub::complete_login(Peer& peer) {
         const auto nickname = *info.field("NI");
         if (bot_nickname_reserved(nickname)) { reject(peer, "222"); return; }
         // Another client can take the last hub slot while PAS is pending.
-        if (sessions_.users_full()) { reject(peer, "211", {}, "Hub user limit reached"); return; }
-        if (sessions_.role_full(info.authenticated_role())) {
-            reject(peer, "211", {}, "Hub user limit for this role reached");
+        const auto role = info.authenticated_role();
+        if (const auto full = sessions_.user_capacity_error(role)) {
+            const auto description = *full == users::RegistryError::role_capacity_reached ?
+                "Hub user limit for this role reached" : "Hub user limit reached";
+            reject(peer, user_login_status(*full), {}, description);
             return;
         }
-        const auto share = limits_.hub_profile.share_limits.effective(info.authenticated_role());
+        const auto share = limits_.hub_profile.share_limits.effective(role);
         if (const auto violation = share.violation(info.integer("SS").value_or(0))) {
             reject(peer, "225", "BINF", share_denial(share, *violation));
             return;

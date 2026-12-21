@@ -15,7 +15,7 @@ Każde przyjęte połączenie ma jedną sesję i może zająć najwyżej jedno m
 
 Limit sesji to mniejsza z wartości `max_connections` i `max_sessions`. Limit użytkowników to mniejsza z wartości `max_users` i limitu sesji. Każdy z trzech limitów ogólnych wymaga dodatniej wartości. Domyślne efektywne limity sesji i użytkowników wynoszą 1024.
 
-Od Build 34 klucze `max_users_0` do `max_users_6` odpowiadają kolejno rangom Guest, Registered, VIP, Moderator, Operator, Administrator i Owner. Wartość `0` lub pominięcie klucza wyłącza dodatkowy limit danej rangi. Każda ranga, w tym Owner, podlega limitowi ogólnemu i swojemu limitowi, jeśli jest ustawiony. Ustawienia wczytują się po restarcie huba, który można wykonać poleceniem `!restart` jako Owner.
+Od Build 34 klucze `max_users_0` do `max_users_6` odpowiadają kolejno rangom Guest, Registered, VIP, Moderator, Operator, Administrator i Owner. Wartość `0` lub pominięcie klucza wyłącza dodatkowy limit danej rangi. Każda ranga, w tym Owner, podlega limitowi ogólnemu i swojemu limitowi, jeśli jest ustawiony. Zmiany limitów użytkowników przez WebAdmin lub `!reload` obowiązują przy kolejnych przyjęciach. Zmiany limitów połączeń i sesji wymagają restartu huba.
 
 Poniższa konfiguracja pozwala na maksymalnie 200 użytkowników łącznie, w tym do 150 gości i jednego Ownera, przy odpowiednich limitach połączeń i sesji.
 
@@ -28,7 +28,7 @@ max_users_6 = 1
 
 Przykład: max_connections=100, max_sessions=60 i max_users=40 pozwalają utrzymywać najwyżej 60 połączeń/modeli i 40 publicznych rejestracji. Pozostałe miejsca sesji pozwalają negocjować, ale poprawna tożsamość nie omija limitu użytkowników. max_connections=2 z nowymi limitami 65535 nadal oznacza najwyżej dwie sesje/osoby.
 
-Zachowano kolejność domyślne → jawny INI → CLI. Zakresy sprawdzane są przed ograniczeniem pułapów, więc błędna wysoka wartość nie ukryje się za niższym limitem. Programowe limity Network, LoginHub i SessionManager są analogicznie walidowane. Dwujęzyczne `--help`, przykład INI i efektywne wartości logu startowego opisują te ustawienia. Brak dynamicznego przeładowania i zmiany limitów podczas pracy.
+Konfiguracja stosuje kolejność wartości domyślne → INI → CLI. Zapisany profil może ustawić limit użytkowników ponad wartość z INI. Jawne `--max-users` zastępuje wartość z INI i stanowi górny pułap dla zapisanego profilu. Profil może obniżyć działający limit i zachowuje wartość zapisaną na potrzeby uruchomienia bez tej flagi. Każda wartość jest sprawdzana przed ograniczeniem pułapów. Log startowy podaje efektywne wartości.
 
 ## Przyjęcie i zwolnienie
 

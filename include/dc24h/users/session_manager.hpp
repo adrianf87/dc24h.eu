@@ -111,12 +111,14 @@ public:
     [[nodiscard]] Statistics statistics() const noexcept { return statistics_; }
     [[nodiscard]] std::size_t size() const noexcept { return sessions_.size(); }
     [[nodiscard]] std::size_t capacity() const noexcept { return limits_.max_sessions; }
+    [[nodiscard]] bool sessions_full() const noexcept { return size() >= capacity(); }
     // Apply to future admissions while preserving existing session reservations.
     void set_user_capacity(const UserCapacity& capacity);
     [[nodiscard]] std::size_t user_capacity() const noexcept { return limits_.max_users; }
     // Includes identified, ready and closing/closed registrations until remove.
     [[nodiscard]] bool users_full() const noexcept { return identified_users() >= user_capacity(); }
     [[nodiscard]] bool role_full(accounts::Role role) const noexcept;
+    [[nodiscard]] std::optional<RegistryError> user_capacity_error(accounts::Role role) const noexcept;
     [[nodiscard]] std::size_t identified_users() const noexcept { return users_.size(); }
 private:
     [[nodiscard]] Session* mutable_find(SessionId id) noexcept;

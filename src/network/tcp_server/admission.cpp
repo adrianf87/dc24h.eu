@@ -22,7 +22,7 @@ void TcpServer::Reactor::admit_client(Fd& client, const sockaddr_storage& remote
         warn_once(Warning::connection_limit, "Network connection limit reached; excess peer rejected");
         return;
     }
-    if (login.sessions().size() >= login.sessions().capacity()) {
+    if (login.sessions().sessions_full()) {
         reject("session_limit");
         warn_once(Warning::session_limit, "User session limit reached; excess peer rejected");
         return;

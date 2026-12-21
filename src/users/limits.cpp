@@ -29,9 +29,17 @@ UserCapacity::UserCapacity(const Limits& limits) noexcept : global{limits.max_us
     }
 }
 
+std::size_t UserCapacityLimit::value() const noexcept {
+    const auto selected = saved.value_or(configured);
+    return configured_is_ceiling ? std::min(selected, configured) : selected;
+}
+
 bool UserCapacity::valid() const noexcept {
-    return global.value() > 0 && global.value() <= Limits::max_capacity &&
-        std::ranges::all_of(by_rank, [](const auto& limit) { return limit.value() <= Limits::max_capacity; });
+    const auto valid_limit = [](const UserCapacityLimit& limit) {
+        return limit.configured <= Limits::max_capacity && limit.saved.value_or(0) <= Limits::max_capacity;
+    };
+    return global.configured > 0 && global.saved.value_or(global.configured) > 0 && valid_limit(global) &&
+        std::ranges::all_of(by_rank, valid_limit);
 }
 
 std::string UserCapacityKey::name() const {

@@ -38,8 +38,9 @@ struct Settings {
     hublist::Settings hublist;
     std::string hublist_file;
     std::string motd_file;
-    // Parsing provenance, used to preserve TLS-only CLI defaults and protect the INI.
+    // Parsing provenance for CLI overrides and INI file protection.
     bool implicit_plain_listener{true};
+    bool max_users_from_cli{false};
     std::string source_file;
     std::optional<storage::FileIdentity> source_identity;
 };

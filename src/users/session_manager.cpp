@@ -42,7 +42,7 @@ void SessionManager::set_user_capacity(const UserCapacity& capacity) {
 Registration SessionManager::add(SessionId id, Transport transport, TimePoint accepted,
                                  const std::function<void(const Session&)>& prepare) {
     if (id.value() <= greatest_id_) { return RegistryError::stale_id; }
-    if (size() >= capacity()) { return RegistryError::capacity_reached; }
+    if (sessions_full()) { return RegistryError::capacity_reached; }
     // Allocate the node before the callback can commit associated state. Keep
     // it outside the live map until both the session and its peer are ready.
     decltype(sessions_) staged;
@@ -129,6 +129,11 @@ bool SessionManager::role_full(accounts::Role role) const noexcept {
     const auto rank = security::role_rank(role);
     return rank && rank_full(*rank);
 }
+std::optional<RegistryError> SessionManager::user_capacity_error(accounts::Role role) const noexcept {
+    if (users_full()) { return RegistryError::user_capacity_reached; }
+    if (role_full(role)) { return RegistryError::role_capacity_reached; }
+    return {};
+}
 MutationResult SessionManager::identify(SessionId id, User user, TimePoint now, accounts::Role role) {
     auto* model=mutable_find(id);
     if (!model) { return RegistryError::missing; }
@@ -141,8 +146,7 @@ MutationResult SessionManager::identify(SessionId id, User user, TimePoint now, 
     if (users_.by_sid(identity.sid())) { return RegistryError::duplicate_sid; }
     if (users_.by_cid(identity.cid())) { return RegistryError::duplicate_cid; }
     if (nicknames_.owner(identity.nickname())) { return RegistryError::duplicate_nickname; }
-    if (users_full()) { return RegistryError::user_capacity_reached; }
-    if (rank_full(*rank)) { return RegistryError::role_capacity_reached; }
+    if (const auto error = user_capacity_error(role)) { return *error; }
     // Each index rolls back its own failed insertion. Only undo reservations
     // that this admission acquired before the next step failed.
     if (users_.add(id,user)) {

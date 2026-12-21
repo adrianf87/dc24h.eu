@@ -83,7 +83,8 @@ CommandLine parse_arguments(int argc, char* const argv[]) {
         } else if (key == "--max-sessions") {
             result.settings.network.users.max_sessions = positive_number(value, 65535);
         } else if (key == "--max-users") {
-            result.settings.network.users.max_users = positive_number(value, 65535);
+            result.settings.network.users.max_users = positive_number(value, users::Limits::max_capacity);
+            result.settings.max_users_from_cli = true;
         } else if (key == "--idle-timeout") {
             result.settings.network.idle_timeout = idle_timeout(value);
         } else if (key == "--max-per-ip") {
