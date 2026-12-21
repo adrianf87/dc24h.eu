@@ -4,7 +4,10 @@ namespace dc24h::network {
 using namespace tcp_detail;
 
 void TcpServer::Reactor::admit_client(Fd& client, const sockaddr_storage& remote, bool secure) {
+    bool rejected = false;
     const auto reject = [&](std::string_view reason, int error = 0) noexcept {
+        if (rejected || client.get() == -1) { return; }
+        rejected = true;
         server.rejected_.fetch_add(1);
         if (!server.logger_.connection_json_enabled()) { return; }
         try {
@@ -89,7 +92,10 @@ void TcpServer::Reactor::admit_client(Fd& client, const sockaddr_storage& remote
             }
         }
         if (const auto error = add_watch(epoll.get(), client.get(), token, ClientInterest::input)) {
-            if (!watch_resource_error(error)) { throw std::system_error(error, std::generic_category(), "epoll_ctl ADD"); }
+            if (!watch_resource_error(error)) {
+                reject("epoll_watch_failed", error);
+                throw std::system_error(error, std::generic_category(), "epoll_ctl ADD");
+            }
             reject("epoll_resource_limit", error);
             server.logger_.error("TCP epoll watch resource limit; retrying in one second");
             pause_accepting("epoll_resource_limit", error);
@@ -107,9 +113,10 @@ void TcpServer::Reactor::admit_client(Fd& client, const sockaddr_storage& remote
         connection.fd = std::move(client);
         admission.committed = true;
         modified.push(connection.modified);
-        const auto active = server.active_.fetch_add(1) + 1;
+        const auto active = connections.size();
         server.peak_connections_.store(std::max(server.peak_connections_.load(), active));
         server.accepted_.fetch_add(1);
+        server.active_.store(active);
         server.logger_.connection(Event::accepted, token, secure);
         if (server.logger_.connection_json_enabled()) {
             connection.peer_port = peer_port(remote);
@@ -117,9 +124,13 @@ void TcpServer::Reactor::admit_client(Fd& client, const sockaddr_storage& remote
             log_peer("accepted", token, connection);
         }
     } catch (const std::bad_alloc&) {
+        if (rejected || client.get() == -1) { throw; }
         reject("admission_allocation", ENOMEM);
         warn_once(Warning::admission_memory, "TCP admission allocation failed; retrying in one second");
         pause_accepting("admission_allocation", ENOMEM);
+    } catch (...) {
+        reject("admission_failed");
+        throw;
     }
 }
 

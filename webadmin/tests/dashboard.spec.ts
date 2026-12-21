@@ -99,6 +99,31 @@ test("a malformed dashboard clears the snapshot", async ({ page }) => {
   await expect(page.getByTestId("hub-dashboard")).toContainText("does not publish the dashboard summary");
 });
 
+test("Connections displays and exports exact application byte totals in both locales", async ({ page }) => {
+  const received = "9007199254740993";
+  const sent = "18446744073709551615";
+  await page.route("**/admin-api/v1/status", (route) => route.fulfill({
+    json: {
+      ...full,
+      network: { ...base.network, received_bytes: received, sent_bytes: sent },
+      dashboard: { ...dashboard, bytes_received: received, bytes_sent: sent },
+    },
+  }));
+  await page.goto("/#connections");
+  const counters = page.getByTestId("connection-statistics").locator(".metric-value");
+  await expect(counters).toHaveText(["9", "5", "9,007,199,254,740,993", "18,446,744,073,709,551,615"]);
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export snapshot", exact: true }).click();
+  const exported = JSON.parse(await readFile((await (await download).path())!, "utf8"));
+  expect(exported.network.received_bytes).toBe(received);
+  expect(exported.network.sent_bytes).toBe(sent);
+
+  await page.getByRole("combobox").selectOption("pl");
+  await expect(page.getByText("Odebrane bajty", { exact: true })).toBeVisible();
+  await expect(counters.nth(2)).toHaveText(new Intl.NumberFormat("pl-PL").format(BigInt(received)));
+  await expect(counters.nth(3)).toHaveText(new Intl.NumberFormat("pl-PL").format(BigInt(sent)));
+});
+
 const monitoring = {
   available: true,
   cpu_user_ms: "1024", cpu_system_ms: "256", cpu_window_ms: "1000", cpu_delta_ms: "40", rss_bytes: "1048576",

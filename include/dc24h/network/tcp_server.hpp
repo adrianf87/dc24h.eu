@@ -217,7 +217,7 @@ private:
     std::atomic<std::size_t> peak_connections_{0}, online_users_{0}, peak_online_users_{0};
     std::atomic<std::uint64_t> successful_logins_{0};
     std::atomic<std::uint64_t> sessions_accepted_{0}, sessions_negotiating_{0}, sessions_identified_{0};
-    std::atomic<std::uint64_t> sessions_ready_{0}, sessions_closing_{0}, sessions_closed_{0};
+    std::atomic<std::uint64_t> sessions_closing_{0}, sessions_closed_{0};
     std::atomic<std::uint64_t> sessions_created_{0}, sessions_completed_{0};
     std::atomic<std::uint64_t> login_samples_{0}, login_last_ms_{0}, login_max_ms_{0};
     std::atomic<std::uint64_t> reactor_samples_{0}, reactor_last_ms_{0}, reactor_max_ms_{0};

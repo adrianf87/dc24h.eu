@@ -10,11 +10,27 @@ namespace {
 using namespace process_test;
 using Json = nlohmann::json;
 
+void check_gauges(const Json& snapshot) {
+    const auto& network = snapshot.at("network");
+    const auto& users = snapshot.at("users");
+    const auto active = network.at("active_connections").get<std::uint64_t>();
+    const auto online = users.at("online").get<std::uint64_t>();
+    require(active <= network.at("peak_connections").get<std::uint64_t>() &&
+            active <= network.at("accepted_connections").get<std::uint64_t>(),
+            "Active connection gauge exceeded its historical counters");
+    require(online <= users.at("peak_online").get<std::uint64_t>() &&
+            online <= users.at("successful_logins").get<std::uint64_t>(),
+            "Online user gauge exceeded its historical counters");
+    require(snapshot.at("monitoring").at("sessions_ready") == std::to_string(online),
+            "Online users and ready sessions disagree");
+}
+
 Json wait_counters(const AdcHub& hub, const Json& expected) {
     Json snapshot;
     const auto deadline = std::chrono::steady_clock::now() + 4s;
     for (;;) {
         snapshot = hub.status();
+        check_gauges(snapshot);
         auto counters = snapshot.at("network");
         counters.update(snapshot.at("users"));
         bool matches = true;
@@ -95,6 +111,7 @@ void mixed_lifetimes(const char* binary, const char* openssl) {
         reader = std::async(std::launch::async, [&] {
             for (int attempt = 0; attempt < 3; ++attempt) {
                 const auto snapshot = hub.status();
+                check_gauges(snapshot);
                 require(snapshot.at("users") == Json{{"online", 2}, {"peak_online", 2}, {"successful_logins", 2}},
                         "Unexpected counters in concurrent snapshot");
                 expect_private_values_absent(snapshot.dump(), {"Private", hub.secret, identity.pid, identity.cid});

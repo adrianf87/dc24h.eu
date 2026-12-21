@@ -29,7 +29,7 @@
 namespace {
 using namespace std::chrono_literals;
 
-enum class Fault { none, watch, transport, session, protocol, parser, frame_quota, parser_work, byte_rate, decode_deadline, hangup };
+enum class Fault { none, watch, fatal_watch, transport, session, protocol, parser, frame_quota, parser_work, byte_rate, decode_deadline, hangup };
 
 struct FaultFixture {
     std::array<sockaddr_storage, 2> addresses{};
@@ -78,6 +78,7 @@ extern "C" int __wrap_epoll_ctl(int epoll, int operation, int fd, epoll_event* e
     }
     if (operation == EPOLL_CTL_ADD && event->data.u64 > 2 && test->armed.exchange(false)) {
         if (test->fault == Fault::watch) { errno = ENOSPC; return -1; }
+        if (test->fault == Fault::fatal_watch) { errno = EINVAL; return -1; }
         const int result = __real_epoll_ctl(epoll, operation, fd, event);
         if (result == 0) {
             test->fault_fd = fd;
@@ -445,6 +446,33 @@ void exceptional_session_cleanup(dc24h::logging::Logger& logger) {
     (void)ready.drain();
 }
 
+void fatal_admission_accounting(dc24h::logging::Logger& logger) {
+    FaultFixture fixture{.fault = Fault::fatal_watch};
+    dc24h::network::Options options;
+    options.listeners = {{"127.0.0.1", 0}, {"127.0.0.1", 0}};
+    dc24h::network::TcpServer server(logger, options);
+    std::exception_ptr error;
+    auto worker = run_with_faults(server, fixture, error);
+    wait_for([&] { return server.listeners_ready(); }, "Fatal admission fixture never became ready");
+    const LoopbackClient existing(fixture.addresses[0]);
+    existing.negotiate();
+    fixture.armed = true;
+    const LoopbackClient rejected(fixture.addresses[0]);
+    rejected.expect_closed();
+    wait_for([&] { return !server.listeners_started(); }, "Fatal admission did not stop the reactor");
+    worker.join();
+
+    bool expected_error = false;
+    try { if (error) { std::rethrow_exception(error); } }
+    catch (const std::system_error& failure) { expected_error = failure.code().value() == EINVAL; }
+    require(expected_error, "Fatal admission did not preserve the watch error");
+    const auto stopped = server.statistics();
+    require(stopped.active == 0 && stopped.accepted == 1 && stopped.closed == 1 && stopped.rejected == 1 &&
+            stopped.sessions_created == 1 && stopped.sessions_completed == 1,
+            "Fatal admission did not count the rejected socket separately from the admitted socket");
+    existing.expect_closed();
+}
+
 void ipv6_prefix_quota(dc24h::logging::Logger& logger) {
     if (!ipv6_available()) { return; }
     FaultFixture fixture{.fault = Fault::none};
@@ -632,6 +660,7 @@ int main() {
         half_close_interest();
         lifecycle_and_rollback(logger);
         exceptional_session_cleanup(logger);
+        fatal_admission_accounting(logger);
         for (const auto fault : {Fault::watch, Fault::transport, Fault::session, Fault::protocol}) {
             admission_recovery(logger, fault);
         }

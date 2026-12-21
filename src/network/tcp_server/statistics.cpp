@@ -17,6 +17,8 @@ void TcpServer::note_ban_refresh(bool success) noexcept {
 }
 
 Statistics TcpServer::statistics() const noexcept {
+    // Sample each live gauge before its historical totals and peak. The
+    // reactor publishes those historical values before raising the gauge.
     Statistics result{active_.load(), accepted_.load(), rejected_.load(), received_bytes_.load(),
             adc_frames_.load(), adc_unknown_.load(), adc_invalid_.load(), adc_keepalives_.load(),
             adcs_handshakes_.load(), adcs_incomplete_.load(),
@@ -25,7 +27,7 @@ Statistics TcpServer::statistics() const noexcept {
     result.sessions_accepted = sessions_accepted_.load();
     result.sessions_negotiating = sessions_negotiating_.load();
     result.sessions_identified = sessions_identified_.load();
-    result.sessions_ready = sessions_ready_.load();
+    result.sessions_ready = result.online_users;
     result.sessions_closing = sessions_closing_.load();
     result.sessions_closed = sessions_closed_.load();
     result.sessions_created = sessions_created_.load();

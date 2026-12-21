@@ -128,13 +128,12 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
     std::uint64_t published_presence{};
     auto publish_users = [&](bool final = false) noexcept {
         const auto value = login.sessions().statistics();
-        online_users_.store(value.online());
         peak_online_users_.store(value.peak_online);
         successful_logins_.store(value.successful_logins);
+        online_users_.store(value.online());
         sessions_accepted_.store(static_cast<std::uint64_t>(value.sessions.accepted));
         sessions_negotiating_.store(static_cast<std::uint64_t>(value.sessions.negotiating));
         sessions_identified_.store(static_cast<std::uint64_t>(value.sessions.identified));
-        sessions_ready_.store(static_cast<std::uint64_t>(value.sessions.ready));
         sessions_closing_.store(static_cast<std::uint64_t>(value.sessions.closing));
         sessions_closed_.store(static_cast<std::uint64_t>(value.sessions.closed));
         sessions_created_.store(value.created_sessions);

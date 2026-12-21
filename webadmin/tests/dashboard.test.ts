@@ -86,3 +86,24 @@ test("dashboard rejects a bad shape and a summary that disagrees with the snapsh
   assert.throws(() => parseSnapshot({ ...full, kick: { ...kick, succeeded: "1" } }));
   assert.throws(() => parseSnapshot({ ...full, dashboard: { ...dashboard, search_tracked: "2" } }));
 });
+
+test("status preserves exact application byte totals past the safe integer range", () => {
+  const received = "9007199254740993";
+  const sent = "18446744073709551615";
+  const status = {
+    ...full,
+    network: { ...snapshot.network, received_bytes: Number(received), sent_bytes: Number(sent) },
+    dashboard: { ...dashboard, bytes_received: received, bytes_sent: sent },
+  };
+  const normalized = parseSnapshot(status);
+  assert.equal(normalized.network.received_bytes, received);
+  assert.equal(normalized.network.sent_bytes, sent);
+  assert.deepEqual(parseSnapshot(JSON.parse(JSON.stringify(normalized))), normalized);
+
+  assert.throws(() => parseSnapshot({ ...status, dashboard: undefined }));
+  assert.throws(() => parseSnapshot({ ...status, network: { ...status.network, received_bytes: 4096 } }));
+  assert.throws(() => parseSnapshot({
+    ...normalized, network: { ...normalized.network, received_bytes: "9007199254740992" },
+  }));
+  assert.throws(() => parseSnapshot({ ...full, network: { ...snapshot.network, received_bytes: "4096" } }));
+});
