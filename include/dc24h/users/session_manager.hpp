@@ -55,7 +55,7 @@ public:
     SessionManager(SessionManager&&) = delete;
     SessionManager& operator=(SessionManager&&) = delete;
     // Prepare associated state before publishing the model or incrementing counters.
-    // The callback may throw and must not re-enter this registry.
+    // The callback may throw and may read existing state, but must not mutate this registry.
     [[nodiscard]] Registration add(SessionId id, Transport transport, TimePoint accepted,
         const std::function<void(const Session&)>& prepare = {});
     [[nodiscard]] const Session* find(SessionId id) const noexcept;

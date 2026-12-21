@@ -7,6 +7,7 @@
 #include <new>
 #include <stdexcept>
 #include <type_traits>
+#include <vector>
 
 namespace {
 long allocation_budget = -1;
@@ -118,6 +119,42 @@ void managed_users() {
     (void)manager.add(id(2),Transport::adcs,{});
     require(!manager.start_negotiation(id(2),{}) && !manager.identify(id(2),user("S","C"),TimePoint{}+6ms) &&
         manager.by_cid("C")->id() == id(2) && !manager.find(id(1)), "Reconnect resolved the old lifetime");
+    require(manager.remove(id(1)) == RegistryError::missing && manager.identified_users() == 1 &&
+        manager.user_by_sid("S") == &*manager.find(id(2))->user() &&
+        manager.user_by_cid("C") == manager.user_by_sid("S") && manager.by_nickname("Żółw")->id() == id(2),
+        "Stale cleanup touched the replacement's keys");
+}
+void staged_session() {
+    SessionManager manager(2);
+    (void)manager.add(id(1),Transport::adc,{});
+    require(!manager.start_negotiation(id(1),{}) && !manager.identify(id(1),user("S","C"),{}),
+        "Existing user setup failed");
+    const auto* existing = manager.user_by_sid("S");
+    const auto before = manager.statistics();
+    const auto inspect = [&](const Session& preparing) {
+        require(manager.size() == 1 && manager.statistics() == before && !manager.find(preparing.id()),
+            "Preparing session was visible before publication");
+        require(manager.page().size() == 1 && manager.public_users() == std::vector{id(1)} &&
+            manager.user_by_sid("S") == existing && manager.user_by_cid("C") == existing,
+            "Preparing session changed the existing registry view");
+    };
+    bool failed = false;
+    try {
+        (void)manager.add(id(2),Transport::adcs,{},[&](const Session& preparing) {
+            inspect(preparing);
+            throw std::bad_alloc();
+        });
+    } catch (const std::bad_alloc&) { failed = true; }
+    require(failed && manager.size() == 1 && manager.statistics() == before &&
+        std::get<RegistryError>(manager.add(id(2),Transport::adcs,{})) == RegistryError::stale_id,
+        "Failed preparation leaked the session or left its ID reusable");
+    const auto admitted = manager.add(id(3),Transport::adcs,{},[&](const Session& preparing) {
+        inspect(preparing);
+        allocation_budget = 0;
+    });
+    allocation_budget = -1;
+    require(std::get<const Session*>(admitted) == manager.find(id(3)) && manager.size() == 2 &&
+        manager.user_by_cid("C") == existing, "Retry changed the existing user or failed to publish the new session");
 }
 void presence_directory() {
     static_assert(noexcept(std::declval<const SessionManager&>().export_presence(std::declval<PresenceDirectory&>())));
@@ -194,7 +231,7 @@ void allocation_failures() {
 }
 }
 int main() {
-    try { standalone_contract(); managed_users(); presence_directory(); allocation_failures();
+    try { standalone_contract(); managed_users(); staged_session(); presence_directory(); allocation_failures();
         std::cout << "PASS: SID/CID registry, owner uniqueness, lifecycle, bounded lookup, reuse and allocation rollback\n";
     } catch (const std::exception& error) { allocation_budget = -1; std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
 }
