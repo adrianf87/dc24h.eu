@@ -31,8 +31,8 @@ void LoginHub::discard_output(Peer& peer, bool keep_front) noexcept {
         const auto& front = peer.output.front();
         // TLS may pin an exposed buffer before sending any bytes.
         const bool exposed = front.checked || peer.offset != 0;
-        // Cancel untouched public chat and the confirmation of a cancelled login.
-        const bool cancel_unexposed = front.is_public_chat() || front.completion == Completion::own_inf;
+        // Cancel untouched chat and the confirmation of a cancelled login.
+        const bool cancel_unexposed = front.is_shared_chat() || front.completion == Completion::own_inf;
         if (exposed || !cancel_unexposed) {
             remaining = front.wire().size();
         }
@@ -150,10 +150,9 @@ std::string_view LoginHub::output_for_write(Id id) {
     auto& frame = peer.output.front();
     if (!frame.checked) {
         try {
-            // PublicChat validates the immutable broadcast before it is shared.
-            // Only the recipient's current protocol state needs checking here.
-            frame.checked = frame.is_public_chat() ? peer.session.state() == ConnectionState::normal
-                                                  : !peer.session.check_outbound(frame.message());
+            // The chat adapters validate immutable frames before sharing them.
+            frame.checked = frame.is_shared_chat() ? frame.valid_chat_recipient(peer.session)
+                                                   : !peer.session.check_outbound(frame.message());
         } catch (const std::bad_alloc&) {
             // Preserve a peer-local failure if message validation runs out of memory.
         }
@@ -180,9 +179,9 @@ bool LoginHub::consume(Id id, std::size_t bytes, users::TimePoint completed_at) 
         log_frame(*logger_, "adc_sent", id, peer.lifecycle.transport(), frame.message(), frame.wire().size());
     }
     const auto before = peer.session.state();
-    if (frame.is_public_chat()) {
-        // A public MSG leaves the recipient's protocol state unchanged.
-        if (before != ConnectionState::normal) { force_close_for_output(peer, users::CloseCause::internal_error); }
+    if (frame.is_shared_chat()) {
+        // A shared MSG leaves the recipient's protocol state unchanged.
+        if (!frame.valid_chat_recipient(peer.session)) { force_close_for_output(peer, users::CloseCause::internal_error); }
         return false;
     }
     ClientSessionResult observed;

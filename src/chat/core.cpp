@@ -40,10 +40,11 @@ std::variant<Directed, Error> Core::prepare_direct(users::SessionId sender, std:
     return Directed(domain_,sender,model->id(),source,target,text,third_person,echo);
 }
 std::variant<DispatchReport, Error> Core::dispatch(const Directed& message, const DirectedSink& sink) const {
-    if (message.domain_!=domain_) { return Error::foreign_plan; }
+    if (!message.attempt_ || message.attempt_->domain != domain_) { return Error::foreign_plan; }
+    if (!sink) { return Error::missing_sink; }
+    if (std::exchange(message.attempt_->consumed, true)) { return Error::already_consumed; }
     if (const auto error=validate_sender(message.sender(),message.source())) { return *error; }
     if(sessions_.find(message.sender())->chat_mute().private_chat){return Error::muted;}
-    if (!sink) { return Error::missing_sink; }
     const auto* target=sessions_.find(message.target());
     if (!target || !target->ready() || !target->identity() || target->identity()->sid()!=message.target_key()) {
         return Error::recipient_unavailable; // No echo or rerouting to a replacement lifetime.

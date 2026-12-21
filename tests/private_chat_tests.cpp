@@ -75,8 +75,36 @@ void routing_and_lifetimes() {
     auto moved=std::move(current);
     require(std::get<chat::Error>(chat.dispatch(current,sink))==chat::Error::invalid_text,"Moved-from private plan accepted");
     require(!sessions.rename(id(5),"Renamed",{}) && std::get<chat::DispatchReport>(chat.dispatch(moved,sink)).queued==2,"Rename invalidated a live target");
+    const auto pending = prepare(chat, "EMSG AAAB AAAC Pending PMAAAB");
     require(!sessions.begin_close(id(1),users::CloseCause::shutdown,{}),"Sender close failed");calls=0;
-    require(std::get<chat::Error>(chat.dispatch(moved,sink))==chat::Error::sender_not_ready && calls==0,"Closing sender published");
+    require(std::get<chat::Error>(chat.dispatch(pending,sink))==chat::Error::sender_not_ready && calls==0,"Closing sender published");
+}
+void dispatch_once() {
+    users::SessionManager sessions(2);
+    add(sessions, 1, "AAAB");
+    add(sessions, 2, "AAAC");
+    chat::Core core(sessions);
+    adc::PrivateChat chat(core);
+    const auto plan = prepare(chat, "EMSG AAAB AAAC Once PMAAAB");
+    const auto copy = plan;
+    unsigned calls = 0;
+    const adc::PrivateChat::Sink unexpected = [](users::SessionId, const adc::SharedPrivateChatFrame&) {
+        return true;
+    };
+    require(std::get<chat::Error>(chat.dispatch(plan, {})) == chat::Error::missing_sink, "Missing sink accepted");
+    const auto result = chat.dispatch(plan, [&](users::SessionId recipient, const adc::SharedPrivateChatFrame&) {
+        ++calls;
+        if (recipient == id(2)) {
+            require(std::get<chat::Error>(chat.dispatch(copy, unexpected)) == chat::Error::already_consumed,
+                "Recursive copy republished EMSG");
+            return false;
+        }
+        return true;
+    });
+    require(std::get<chat::DispatchReport>(result) == chat::DispatchReport{1, 0, 1} && calls == 2,
+        "Recipient refusal canceled the independent echo");
+    require(std::get<chat::Error>(chat.dispatch(copy, unexpected)) == chat::Error::already_consumed,
+        "Retried copy republished EMSG");
 }
 void bounds_and_preparation_faults() {
     users::SessionManager sessions(2);add(sessions,1,"AAAB");add(sessions,2,"AAAC");chat::Core core(sessions);adc::PrivateChat chat(core);
@@ -106,7 +134,11 @@ std::string login(adc::LoginHub& hub,std::uint64_t owner,bool complete=true) {
     if (complete) { drain(hub,owner); }return sid;
 }
 void queues_and_pending() {
-    adc::LoginHub hub({4,512,4096});const auto source=login(hub,1),target=login(hub,2);login(hub,3);drain(hub,1);drain(hub,2);
+    adc::LoginLimits limits;
+    limits.connections = 4;
+    limits.output_per_client = 512;
+    limits.output_total = 4096;
+    adc::LoginHub hub(limits);const auto source=login(hub,1),target=login(hub,2);login(hub,3);drain(hub,1);drain(hub,2);
     const auto frame="EMSG "+source+" "+target+" Secret PM"+source;
     hub.receive(1,parse(frame));require(hub.output(1).data()==hub.output(2).data() && hub.output(3).empty(),"Echo storage differs or observer received private text");
     hub.consume(1,4);const auto full=std::string(hub.output(2));hub.disconnect(1,false);
@@ -126,6 +158,74 @@ void queues_and_pending() {
     require(drain(pending,1).front().starts_with("ISTA 140 ") && pending.output(2).data()==front_pointer &&
         pending.output(2)==front,"Pending target received private data or changed welcome");
     drain(pending,2);require(pending.output(2).empty(),"Private backlog released after welcome");
+}
+void bot_private_group_policy() {
+    adc::LoginLimits limits;
+    limits.command_bot = true;
+    adc::LoginHub hub(limits);
+    const auto source = login(hub, 1), observer = login(hub, 2);
+    const auto bot = adc::Sid::from_value(adc::max_sid_value)->str();
+    drain(hub, 1);
+
+    hub.receive(1, parse("EMSG " + source + ' ' + bot + " !hubinfo PM" + observer));
+    require(drain(hub, 1) == std::vector<std::string>{"ISTA 125 Command\\snot\\simplemented FCEMSG\n"},
+        "A third-party PM group received a private command reply");
+    hub.receive(1, parse("DMSG " + source + ' ' + bot + " Group PM" + observer));
+    require(drain(hub, 1) == std::vector<std::string>{"ISTA 125 Command\\snot\\simplemented FCDMSG\n"},
+        "A third-party PM group received a private bot notice");
+
+    for (const auto& origin : {source, bot}) {
+        hub.receive(1, parse("EMSG " + source + ' ' + bot + " !hubinfo PM" + origin));
+        const auto output = drain(hub, 1);
+        require(output.size() == 1 && output[0].starts_with("DMSG " + bot + ' ' + source + ' ') &&
+            output[0].ends_with(" PM" + bot + '\n'), "A valid private command lost its bot reply");
+    }
+    require(hub.ready(1) && hub.output(2).empty(), "Bot PM validation closed the sender or reached an unrelated session");
+}
+void shared_unicode_output_without_allocation() {
+    adc::LoginHub hub;
+    const auto source = login(hub, 1), target = login(hub, 2);
+    drain(hub, 1);
+    const auto body = "EMSG " + source + ' ' + target + " Żółw\\n😀 PM" + source;
+    const auto expected = body + '\n';
+    hub.receive(1, parse(body));
+
+    allocation_budget = 0;
+    const auto echo = hub.output_for_write(1);
+    const auto direct = hub.output_for_write(2);
+    const bool shared = echo == expected && echo.data() == direct.data() && direct.size() == echo.size();
+    if (!echo.empty()) { hub.consume(1, echo.size()); }
+    if (!direct.empty()) { hub.consume(2, direct.size()); }
+    allocation_budget = -1;
+
+    require(shared && hub.ready(1) && hub.ready(2) && hub.queued_bytes() == 0,
+        "Sending a validated private Unicode frame allocated or closed a recipient");
+}
+void terminal_close_before_first_byte() {
+    adc::LoginHub hub;
+    const auto source = login(hub, 1), target = login(hub, 2);
+    login(hub, 3);
+    drain(hub, 1);
+    drain(hub, 2);
+    const auto body = "EMSG " + source + ' ' + target;
+    const auto first = body + " First PM" + source;
+    hub.receive(1, parse(first));
+    hub.receive(1, parse(body + " Second PM" + source));
+    const auto pinned = hub.output_for_write(2);
+    require(pinned == first + '\n' && pinned.data() == hub.output(1).data(), "Echo front did not share the private frame");
+
+    hub.close(1, adc::CloseReason::idle_timeout);
+    hub.close(2, adc::CloseReason::idle_timeout);
+    const auto retry = hub.output_for_write(2);
+    require(retry.data() == pinned.data() && retry == first + '\n', "Terminal close changed a zero-progress private write");
+    const auto source_terminal = drain(hub, 1);
+    const auto target_terminal = drain(hub, 2);
+    require(source_terminal.size() == 2 && source_terminal[0].starts_with("ISTA 230 ") &&
+        source_terminal[1].starts_with("IQUI " + source + ' '), "Terminal close retained an untouched echo");
+    require(target_terminal.size() == 3 && target_terminal[0] == first + '\n' &&
+        target_terminal[1].starts_with("ISTA 230 ") && target_terminal[2].starts_with("IQUI " + target + ' '),
+        "Pinned private frame or terminal order was lost");
+    require(hub.queued_bytes() == 0 && hub.output(3).empty(), "Terminal close leaked private output or its queue charge");
 }
 void enqueue_faults() {
     bool preparation=false,isolated=false,success=false;
@@ -153,6 +253,9 @@ void enqueue_faults() {
 }
 }
 int main() {
-    try { routing_and_lifetimes();bounds_and_preparation_faults();queues_and_pending();enqueue_faults();std::cout<<"PASS: Private Chat D/E routing, lifetime privacy, shared queues, wire bounds and allocation isolation\n"; }
+    try { routing_and_lifetimes(); dispatch_once(); bounds_and_preparation_faults(); queues_and_pending();
+        bot_private_group_policy(); shared_unicode_output_without_allocation(); terminal_close_before_first_byte(); enqueue_faults();
+        std::cout << "PASS: Private Chat D/E routing, lifetime privacy, shared queues, wire bounds and allocation isolation\n";
+    }
     catch (const std::exception& error) { allocation_budget=-1;fail_once=false;std::cerr<<"FAIL: "<<error.what()<<'\n';return 1; }
 }

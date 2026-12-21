@@ -275,6 +275,15 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             complete_login(peer);
         }
     } else if (message.kind == Command::msg) {
+        const bool to_bot = addressed_to_bot(message);
+        bool invalid_bot_group = false;
+        if (to_bot) {
+            // State validation has already checked the flags and source. The
+            // bot also accepts its own SID as an established conversation key.
+            const auto flags = std::get<MsgFlags>(parse_msg_flags(std::span(message.parameters).subspan(1)));
+            invalid_bot_group = flags.private_group && flags.private_group != Sid::parse(peer.session.sid()) &&
+                flags.private_group != bot_->sid;
+        }
         if (peer.anti_flood && (message.type == MessageType::broadcast || message.type == MessageType::direct || message.type == MessageType::echo)) {
             // Direction/state/source/known-field checks above take precedence.
             // Denied traffic never constructs a fanout plan or private echo.
@@ -285,7 +294,7 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
                 if (decision.notify) {
                     try {
                         constexpr std::string_view reason = "Chat message rate limit exceeded";
-                        if (command && hub_command_name(*command).starts_with('!')) { (void)reply_to_command(peer, reason); }
+                        if (!invalid_bot_group && command && hub_command_name(*command).starts_with('!')) { (void)reply_to_command(peer, reason); }
                         else { (void)enqueue(peer, localized_status(*StatusCode::parse("100"), reason, offending)); }
                     }
                     catch (const std::bad_alloc&) {
@@ -295,8 +304,13 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
                 return;
             }
         }
+        if (invalid_bot_group) {
+            outcome = "bot_message_refused";
+            (void)enqueue(peer, localized_status(*StatusCode::parse("125"), "Command not implemented", offending));
+            return;
+        }
         if (command) { outcome = "hub_command"; route_hub_command(id, message, *command, chat_now); return; }
-        if (addressed_to_bot(message)) {
+        if (to_bot) {
             outcome = "bot_message_refused";
             (void)reply_to_command(peer, "The bot accepts only hub commands. Use !help.");
             return;

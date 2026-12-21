@@ -58,12 +58,10 @@ void LoginHub::route_hub_command(Id id, const Message& message, HubCommand comma
         const auto name = take_word(input);
         const bool has_arguments = input.find_first_not_of(' ') != std::string_view::npos;
         bool valid_flags = message.parameters.size() == 1;
-        if (!valid_flags && addressed_to_bot(message) && message.source) {
+        if (!valid_flags && addressed_to_bot(message)) {
             const auto checked = parse_msg_flags(std::span<const std::string>(message.parameters).subspan(1));
             if (const auto* flags = std::get_if<MsgFlags>(&checked)) {
-                valid_flags = !flags->third_person.value_or(false) &&
-                    (!flags->private_group || flags->private_group == Sid::parse(*message.source) ||
-                     flags->private_group == bot_->sid);
+                valid_flags = !flags->third_person.value_or(false);
             }
         }
         if (!valid_flags || input.find('\n') != std::string_view::npos ||

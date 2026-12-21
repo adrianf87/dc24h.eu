@@ -44,8 +44,18 @@ struct LoginHub::OutputFrame {
     std::variant<Owned,Shared,SharedPublicChatFrame,SharedPrivateChatFrame,SharedHubMessageFrame,SharedSearchFrame,SharedResultFrame,SharedConnectionFrame,SharedStatusFrame> content;
     Completion completion;
     bool checked{false};
-    [[nodiscard]] bool is_public_chat() const noexcept {
-        return std::holds_alternative<SharedPublicChatFrame>(content);
+    [[nodiscard]] bool is_shared_chat() const noexcept {
+        return std::holds_alternative<SharedPublicChatFrame>(content) ||
+            std::holds_alternative<SharedPrivateChatFrame>(content);
+    }
+    [[nodiscard]] bool valid_chat_recipient(const ClientSession& session) const noexcept {
+        if (session.state() != ConnectionState::normal) { return false; }
+        if (const auto* packet = std::get_if<SharedPrivateChatFrame>(&content)) {
+            const auto& message = (*packet)->message();
+            return message.target == session.sid() ||
+                (message.type == MessageType::echo && message.source == session.sid());
+        }
+        return true;
     }
     [[nodiscard]] const Message& message() const noexcept {
         return std::visit([](const auto& frame) -> const Message& {
