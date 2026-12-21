@@ -174,6 +174,64 @@ void queue_reclamation_and_order() {
     pending.connect(3,"127.0.0.1",users::Transport::adcs);pending.disconnect(3);
     require(pending.output(1).empty(),"Anonymous TLS connection emitted public QUI");pending.disconnect(1,false);
 }
+
+void shared_notice() {
+    adc::LoginHub hub;
+    const auto source = connect(hub, 1);
+    connect(hub, 2);
+    connect(hub, 3);
+    drain(hub, 1);
+    drain(hub, 2);
+    hub.disconnect(1);
+
+    const auto second = hub.output_for_write(2);
+    const auto third = hub.output_for_write(3);
+    require(second == "IQUI " + source + '\n' && second.data() == third.data() &&
+            hub.queued_bytes() == second.size() + third.size(),
+            "Public QUI did not share its wire while charging both queues");
+    hub.consume(2, second.size());
+    require(hub.output_for_write(3).data() == third.data() && hub.queued_bytes() == third.size(),
+            "The first write released another recipient's QUI");
+    hub.consume(3, third.size());
+    require(hub.queued_bytes() == 0, "Public QUI bytes remained charged after both writes");
+}
+
+void quota_failure_isolates_recipient() {
+    adc::LoginLimits limits;
+    limits.output_per_client = limits.output_total = 512;
+    limits.welcome_text.reset();
+    adc::LoginHub hub(limits);
+    const auto source = connect(hub, 1);
+    connect(hub, 2, false);
+    const auto completed_at = users::Clock::now() + 1h;
+    while (!hub.output(2).empty()) {
+        const auto frame = hub.output_for_write(2);
+        require(!frame.empty(), "Observer welcome failed outbound validation");
+        hub.consume(2, frame.size(), completed_at);
+    }
+    require(hub.ready(2), "Observer failed to complete its welcome");
+    hub.close(1, adc::CloseReason::tls_closed);
+    connect(hub, 3); // Admitted after closing, so its roster never included the source.
+    drain(hub, 2);
+    constexpr auto remaining = std::string_view("IQUI AAAB\n").size() - 1;
+    const std::string backlog(limits.output_total - std::string_view("IMSG \n").size() - remaining, 'x');
+    require(std::get<chat::DispatchReport>(hub.send_hub_message(backlog, id(3))).queued == 1 &&
+            hub.queued_bytes() == limits.output_total - remaining, "Expected one byte less than QUI needs");
+    const auto pinned = hub.output_for_write(3);
+
+    hub.disconnect(1);
+    require(!hub.snapshot(1) && !hub.sessions().by_sid(source) && !hub.sessions().by_nickname("User1"),
+            "QUI quota failure retained the departure");
+    const auto routed = hub.send_hub_message("Unavailable", id(2));
+    const auto* error = std::get_if<adc::HubMessageError>(&routed);
+    require(hub.must_close(2) && hub.overloaded(2) && hub.output_for_write(2).empty() &&
+            hub.session_model(2).timeline().closing >= completed_at &&
+            error && *error == adc::HubMessageError::recipient_unavailable,
+            "The observer that missed QUI remained routable or lost its lifecycle ordering");
+    require(hub.ready(3) && hub.output_for_write(3).data() == pinned.data() &&
+            hub.output_for_write(3) == "IMSG " + backlog + '\n', "QUI pressure changed an unrelated peer's pinned output");
+}
+
 void allocation_failures() {
     bool success=false,isolated=false;
     for (long budget=0;budget<64 && !success;++budget) {
@@ -195,30 +253,51 @@ void allocation_failures() {
     require(success && isolated,"QUI allocation campaign did not cover failure and success");
 
     // A transient per-recipient failure must not abort fanout to other peers.
-    bool continued=false;
-    for (long budget=0;budget<64 && !continued;++budget) {
-        adc::LoginHub hub;const auto source=connect(hub,1);connect(hub,2);connect(hub,3);
-        drain(hub,1);drain(hub,2);
-        fail_once=true;allocation_budget=budget;hub.disconnect(1);allocation_budget=-1;fail_once=false;
-        require(!hub.snapshot(1),"Transient notification failure retained departing source");
-        unsigned ready=0,closed=0;
-        for (const auto recipient : {2U,3U}) {
-            if (hub.ready(recipient)) {
-                ++ready;require(drain(hub,recipient)==std::vector<std::string>{"IQUI "+source+"\n"},"Healthy recipient missed departure after transient allocation failure");
-            } else {
-                ++closed;require(hub.must_close(recipient) && hub.session_model(recipient).terminal_cause()==users::CloseCause::internal_error,
-                    "Failed recipient retained usable stale presence");
+    bool continued = false;
+    for (unsigned backlog = 0; backlog < 32 && !continued; ++backlog) {
+        for (long budget = 0; budget < 8 && !continued; ++budget) {
+            adc::LoginHub hub;
+            const auto source = connect(hub, 1);
+            connect(hub, 2);
+            connect(hub, 3);
+            drain(hub, 1);
+            drain(hub, 2);
+            // Find a deque block boundary without fixing the backlog to one library's layout.
+            for (unsigned frame = 0; frame < backlog; ++frame) {
+                require(std::get<chat::DispatchReport>(hub.send_hub_message("Pending", id(2))).queued == 1,
+                        "Could not queue the recipient backlog");
             }
+            fail_once = true;
+            allocation_budget = budget;
+            hub.disconnect(1);
+            allocation_budget = -1;
+            fail_once = false;
+            require(!hub.snapshot(1), "Transient notification failure retained departing source");
+            unsigned ready = 0, closed = 0;
+            for (const auto recipient : {2U, 3U}) {
+                if (hub.ready(recipient)) {
+                    ++ready;
+                    auto expected = std::vector<std::string>(recipient == 2 ? backlog : 0U, "IMSG Pending\n");
+                    expected.push_back("IQUI " + source + '\n');
+                    require(drain(hub, recipient) == expected, "Healthy recipient missed departure after transient allocation failure");
+                } else {
+                    ++closed;
+                    require(hub.must_close(recipient) && hub.session_model(recipient).terminal_cause() == users::CloseCause::internal_error,
+                            "Failed recipient retained usable stale presence");
+                }
+            }
+            continued = ready == 1 && closed == 1;
+            hub.disconnect(2, false);
+            hub.disconnect(3, false);
+            require(hub.users() == 0 && hub.queued_bytes() == 0, "Transient failure retained resources");
         }
-        continued=ready==1 && closed==1;
-        hub.disconnect(2,false);hub.disconnect(3,false);
-        require(hub.users()==0 && hub.queued_bytes()==0,"Transient failure retained resources");
     }
     require(continued,"Allocation campaign did not reach isolated per-recipient fanout failure");
 }
 }
 int main() {
-    try { lifecycle();sid_lease_reuse();sid_queue_allocation_failure();queue_reclamation_and_order();allocation_failures();
+    try { lifecycle();sid_lease_reuse();sid_queue_allocation_failure();queue_reclamation_and_order();shared_notice();
+        quota_failure_isolates_recipient();allocation_failures();
         std::cout<<"PASS: allocation-free finalization, resource release, QUI order, capacity reuse and notification failure isolation\n";
     } catch (const std::exception& error) { allocation_budget=-1;std::cerr<<"FAIL: "<<error.what()<<'\n';return 1; }
 }

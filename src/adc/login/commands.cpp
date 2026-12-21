@@ -29,8 +29,6 @@ void LoginHub::poll_command_bot() {
     for (const auto& [id, peer] : peers_) {
         (void)id;
         if (!public_member(peer->lifecycle)) { continue; }
-        // A welcome that has not staged the bot gets its current full INF.
-        if (peer->welcome && peer->welcome->stage <= Peer::Welcome::Stage::bot) { continue; }
         try { (void)enqueue(*peer, update, Completion::observe, OutputPolicy::presence); }
         catch (const std::bad_alloc&) {
             check_model(sessions_.force_close(peer->lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));

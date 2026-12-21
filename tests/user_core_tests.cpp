@@ -4,6 +4,7 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace {
 using namespace dc24h;
@@ -52,6 +53,28 @@ void model() {
     require(session.update_user(candidate,users::TimePoint{}+6ms)==users::SessionError::invalid_state && session.snapshot()==closing,"Closing user mutated");
     require(!session.finish_close(users::CloseCause::shutdown,users::TimePoint{}+7ms),"Finish failed");
     require(session.user()->identity().nickname()=="Renamed" && saved.profile==maximum,"Closure discarded profile history");
+}
+void profile_owns_its_storage() {
+    users::ProfileData data;
+    data.description = std::string(80, 'D');
+    data.features = {"TCP4", "ADC0"};
+    auto& feature = data.features.front();
+    auto& initial = data.description.front();
+    const auto expected = data;
+
+    auto profile = users::Profile::create(std::move(data));
+    require(profile && profile->data() == expected, "Valid profile data was lost");
+    require(&profile->data().features.front() != &feature && &profile->data().description.front() != &initial,
+        "Profile retained mutable input storage");
+
+    users::Session session(*users::SessionId::from_value(1), users::Transport::adc, {});
+    require(!session.start_negotiation({}) && !session.identify(user("AAAB", "CID", "Guest", std::move(*profile)), {}) &&
+        !session.mark_ready({}), "Profile ownership fixture failed");
+    const auto saved = session.snapshot();
+    feature = "TCP6";
+    initial = 'E';
+    require(session.user()->profile().data() == expected && saved.profile->data() == expected,
+        "Editing input data changed the admitted profile or its snapshot");
 }
 adc::Message parse(std::string_view line) { return std::get<adc::Message>(adc::parse_line(line)); }
 void drain(adc::LoginHub& hub,std::uint64_t id) {
@@ -109,6 +132,6 @@ void adapter() {
 }
 }
 int main() {
-    try { model();adapter();std::cout<<"PASS: public user/profile bounds, lifecycle, atomic updates, INF projection/cancellation and cleanup\n"; }
+    try { model();profile_owns_its_storage();adapter();std::cout<<"PASS: public user/profile bounds, lifecycle, atomic updates, INF projection/cancellation and cleanup\n"; }
     catch (const std::exception& error) { std::cerr<<"FAIL: "<<error.what()<<'\n';return 1; }
 }

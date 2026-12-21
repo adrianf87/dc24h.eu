@@ -15,7 +15,7 @@ Each accepted connection has one session and can occupy one user slot. All ADC a
 
 The session limit is the smaller of `max_connections` and `max_sessions`. The user limit is the smaller of `max_users` and the session limit. All three global settings require positive values. The effective session and user limits default to 1024.
 
-Starting with Build 34, `max_users_0` through `max_users_6` correspond in order to Guest, Registered, VIP, Moderator, Operator, Administrator and Owner. A zero or omitted value disables the additional limit for that role. Every role, including Owner, counts toward the global limit and its own limit when configured. Restart the hub to apply changes. Owner can use `!restart` from hub chat.
+Starting with Build 34, `max_users_0` through `max_users_6` correspond in order to Guest, Registered, VIP, Moderator, Operator, Administrator and Owner. A zero or omitted value disables the additional limit for that role. Every role, including Owner, counts toward the global limit and its own limit when configured. Changes to user limits through WebAdmin or `!reload` apply to subsequent admissions. Connection and session limit changes require a hub restart.
 
 With sufficient connection and session capacity, this configuration allows up to 200 users overall, including up to 150 guests and one Owner.
 
@@ -28,7 +28,7 @@ max_users_6 = 1
 
 For example, max_connections=100, max_sessions=60 and max_users=40 allow at most 60 retained connections/models and 40 public registrations. The remaining session slots can negotiate, but successful identity validation alone cannot bypass the user cap. max_connections=2 with both new values at 65535 remains limited to two sessions/users.
 
-Configuration retains defaults → explicit INI → CLI precedence. Scalar ranges are validated before clamping, so an invalid high value cannot hide behind another smaller cap. Programmatic Network, LoginHub and SessionManager limits receive equivalent validation. The bilingual `--help`, INI example and startup effective-cap fields describe these controls. There is no dynamic reload or runtime limit change.
+Configuration applies defaults, then INI settings, then CLI options. A saved hub profile can set the user limit above the INI value. An explicit `--max-users` replaces the INI value and sets an upper bound on the saved profile limit. The profile can lower the running limit and retains its saved value for launches without the flag. Each value is validated before clamping. The startup log reports the effective limits.
 
 ## Admission and release
 

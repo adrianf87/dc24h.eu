@@ -292,7 +292,8 @@ export default function App({ mode }: { mode: WebAdminMode }) {
   const snapshot = hub.snapshot;
   const formatter = new Intl.NumberFormat(locale);
   const timeFormatter = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-  const number = (value: number | undefined) => value === undefined ? "—" : formatter.format(value);
+  const number = (value: number | string | undefined) =>
+    value === undefined ? "—" : formatter.format(typeof value === "string" ? BigInt(value) : value);
   const documentation = webadminDocumentation(language);
 
   useEffect(() => {

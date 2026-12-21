@@ -96,6 +96,26 @@ void basic_settings(const Fixture& f) {
     require(!fs::exists(f.directory.path / "--hub.log"));
 }
 
+void command_line_user_ceiling(const Fixture& f) {
+    f.config("[network]\nlisten=127.0.0.1:0\nmax_connections=4\n"
+             "[users]\nmax_sessions=3\nmax_users=3\n[hub]\nprofile_file=profile.ini\n");
+    write_private_file(f.directory.path / "profile.ini",
+                       "name=Limits Hub\ndescription=Direct Connect\ntopic=\nusers.max_users=2\n");
+    f.serve({"--config", f.ini.string(), "--max-users", "1"}, [&](Child& hub, const CommandStreams& streams) {
+        const auto port = wait_hub_listener(hub, streams.error_path(), loopback);
+        contains(streams.errors(), "max_connections=4 max_sessions=3 max_users=1 ");
+        AdcPeer member(connect_ipv4_loopback(port));
+        member.login("Member", 1, {.hub_name = "Limits Hub"});
+        AdcPeer rejected(connect_ipv4_loopback(port));
+        rejected.handshake();
+        rejected.send(rejected.identity("Rejected", adc_identity(2)));
+        require(rejected.line() == R"(ISTA 211 Hub\suser\slimit\sreached)", "Expected user capacity refusal before welcome");
+        require(rejected.line().starts_with("IQUI " + rejected.sid + ' '), "Expected own quit after refusal");
+        rejected.expect_eof();
+        hub.stop("User limit configuration fixture");
+    });
+}
+
 void utf8_paths(const Fixture& f) {
     for (const std::string invalid : {"\xf0\x9f\x90", "\xc0\xaf", "\x80", "\x1b", "\u0085", "\u009f",
                                     "\u2028", "\u2029", "\u202e", "\u2066", "\u2069", "\u200b", "\ufeff"}) {
@@ -316,6 +336,7 @@ int main(int argc, char** argv) {
     return beta_test::test_main([&] {
         process_test::require(argc == 3, "Usage: configuration_process_tests HUB OPENSSL");
         basic_settings(Fixture(argv[1], argv[2]));
+        command_line_user_ceiling(Fixture(argv[1], argv[2]));
         utf8_paths(Fixture(argv[1], argv[2]));
         transport_and_logs(Fixture(argv[1], argv[2]));
         tls_and_file_aliases(Fixture(argv[1], argv[2]));

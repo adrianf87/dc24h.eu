@@ -46,8 +46,8 @@ export interface HubSnapshot {
     security_closed: number;
     rejected_connections: number;
     closed_connections: number;
-    received_bytes: number;
-    sent_bytes: number;
+    received_bytes: number | string;
+    sent_bytes: number | string;
     peak_connections: number;
   };
   users: { online: number; peak_online: number; successful_logins: number };
@@ -131,6 +131,15 @@ const counter = (value: unknown): number => {
     throw new Error("Invalid API counter");
   return value;
 };
+function byteCounter(value: unknown, exact?: string): number | string {
+  if (exact === undefined) return counter(value);
+  const numeric = Number(exact);
+  if (Number.isSafeInteger(numeric) && value === numeric) return numeric;
+  // The parsed C++ number may be rounded. The validated dashboard decimal
+  // preserves the exact value through the adapter, browser and JSON export.
+  if (!Number.isSafeInteger(numeric) && (value === numeric || value === exact)) return exact;
+  throw new Error("Inconsistent dashboard");
+}
 export class UnsupportedStatusContract extends Error {}
 
 function validProductVersion(version: unknown): version is string {
@@ -273,8 +282,8 @@ export function parseSnapshot(value: unknown): HubSnapshot {
     security_closed: counter(network.security_closed),
     rejected_connections: counter(network.rejected_connections),
     closed_connections: counter(network.closed_connections),
-    received_bytes: counter(network.received_bytes),
-    sent_bytes: counter(network.sent_bytes),
+    received_bytes: byteCounter(network.received_bytes, dashboard?.bytes_received),
+    sent_bytes: byteCounter(network.sent_bytes, dashboard?.bytes_sent),
     peak_connections: counter(network.peak_connections),
   };
   const userValues = {
@@ -313,8 +322,6 @@ export function parseSnapshot(value: unknown): HubSnapshot {
     agree(dashboard.security_closed, networkValues.security_closed);
     agree(dashboard.adc_frames, networkValues.adc_frames);
     agree(dashboard.adcs_handshakes, networkValues.adcs_handshakes);
-    agree(dashboard.bytes_received, networkValues.received_bytes);
-    agree(dashboard.bytes_sent, networkValues.sent_bytes);
     agree(dashboard.users_online, userValues.online);
     agree(dashboard.users_peak, userValues.peak_online);
     agree(dashboard.users_logins, userValues.successful_logins);

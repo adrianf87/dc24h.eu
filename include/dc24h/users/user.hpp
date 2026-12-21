@@ -61,11 +61,12 @@ public:
     static constexpr std::size_t max_bytes = 4096;
     static constexpr std::size_t max_features = 128;
     Profile() = default;
-    [[nodiscard]] static std::optional<Profile> create(ProfileData data);
+    // Copy validated data into storage independent of mutable input references.
+    [[nodiscard]] static std::optional<Profile> create(const ProfileData& data);
     [[nodiscard]] const ProfileData& data() const noexcept { return data_; }
     friend bool operator==(const Profile&, const Profile&) = default;
 private:
-    explicit Profile(ProfileData data);
+    explicit Profile(const ProfileData& data);
     ProfileData data_;
 };
 

@@ -25,24 +25,37 @@ std::string_view status_description(std::string_view code) noexcept {
 } // namespace
 
 void LoginHub::discard_output(Peer& peer, bool keep_front) noexcept {
-    peer.welcome.reset();
-    const auto remaining = keep_front && !peer.output.empty() ? peer.output.front().wire().size() : 0;
+    peer.welcome_notices.reset();
+    std::size_t remaining = 0;
+    if (keep_front && !peer.output.empty()) {
+        const auto& front = peer.output.front();
+        // A cancelled login must not send its confirmation for the first time.
+        // Once exposed for writing, the same buffer may be pinned by TLS.
+        if (front.completion != Completion::own_inf || front.checked || peer.offset != 0) {
+            remaining = front.wire().size();
+        }
+    }
     queued_ -= peer.queued - remaining;
     peer.queued = remaining;
     if (remaining == 0) { peer.offset = 0; }
     while (peer.output.size() > (remaining == 0 ? 0U : 1U)) { peer.output.pop_back(); }
 }
 
+void LoginHub::force_close_for_output(Peer& peer, users::CloseCause cause) {
+    const auto now = std::max(users::Clock::now(), peer.lifecycle.last_mutation());
+    check_model(sessions_.force_close(peer.lifecycle.id(), cause, now));
+}
+
 bool LoginHub::make_room_for_presence(Peer& peer, std::size_t bytes) {
     while (bytes > limits_.output_total - queued_) {
-        // Reclaim aborted output first, then make room for reliable INF/QUI
+        // Reclaim aborted output first, then make room for presence updates
         // using the largest actual backlog, including the destination's.
         const auto largest = std::ranges::max_element(peers_, {}, [](const auto& entry) {
             const auto& candidate = *entry.second;
             return std::pair{candidate.lifecycle.immediate() && candidate.queued != 0, candidate.queued};
         });
         auto& owner = *largest->second;
-        check_model(sessions_.force_close(owner.lifecycle.id(), users::CloseCause::output_limit, users::Clock::now()));
+        force_close_for_output(owner, users::CloseCause::output_limit);
         // The reactor drops an immediate-close transport without retrying its
         // pending write. Any other client's front remains intact.
         discard_output(owner, false);
@@ -57,7 +70,7 @@ bool LoginHub::enqueue_frame(Peer& peer, OutputFrame frame, OutputPolicy policy,
     const auto size = frame.wire().size();
     if (size > limits_.output_per_client - peer.queued ||
             (policy == OutputPolicy::required && size > limits_.output_total - queued_)) {
-        check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::output_limit, users::Clock::now()));
+        force_close_for_output(peer, users::CloseCause::output_limit);
         return false;
     }
     if (policy == OutputPolicy::ordinary && size > limits_.output_total - queued_) { return false; }
@@ -95,8 +108,7 @@ void LoginHub::reject(Peer& peer, std::string_view status, std::optional<std::st
         peer.rejection_status = static_cast<unsigned>((status[0]-'0')*100 + (status[1]-'0')*10 + status[2]-'0');
     }
     check_model(sessions_.begin_close(peer.lifecycle.id(),cause,now));
-    // Keep a possibly partially sent/TLS-pinned front, cancel all later ordinary
-    // frames. Never mutate the immutable front pointer or its remaining length.
+    // Cancel ordinary output while preserving any partially sent or TLS-pinned front.
     discard_output(peer, true);
     std::optional<Sid> sid = Sid::parse(peer.session.sid());
     if (!sid && !peer.output.empty() && peer.output.front().message().kind == Command::sid) {
@@ -141,7 +153,7 @@ std::string_view LoginHub::output_for_write(Id id) {
             // Preserve a peer-local failure if message validation runs out of memory.
         }
         if (!frame.checked) {
-            check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));
+            force_close_for_output(peer, users::CloseCause::internal_error);
             return {};
         }
     }
@@ -166,10 +178,12 @@ bool LoginHub::consume(Id id, std::size_t bytes, users::TimePoint completed_at) 
     ClientSessionResult observed;
     try { observed = peer.session.observe(Direction::to_client, frame.message()); }
     catch (const std::bad_alloc&) {
-        check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now())); return false;
+        force_close_for_output(peer, users::CloseCause::internal_error);
+        return false;
     }
     if (observed) {
-        check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now())); return false;
+        force_close_for_output(peer, users::CloseCause::internal_error);
+        return false;
     }
     if (peer.lifecycle.closing()) { return false; }
     if (peer.session.state() == ConnectionState::disconnected || peer.session.state() == ConnectionState::closing) {
@@ -195,8 +209,9 @@ bool LoginHub::consume(Id id, std::size_t bytes, users::TimePoint completed_at) 
         if (!peer.authentication.sent()) {
             check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
         }
-    } else if (before == ConnectionState::synchronizing && peer.session.state() == ConnectionState::normal) {
-        if (user_login_.complete_welcome(peer.lifecycle.id(), peer.session, completed_at, peer.verified_account, peer.authentication_role)) {
+    } else if (frame.completion == Completion::own_inf) {
+        if (before != ConnectionState::synchronizing ||
+            user_login_.complete_welcome(peer.lifecycle.id(), peer.session, completed_at, peer.verified_account, peer.authentication_role)) {
             check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
             return false;
         }
@@ -212,10 +227,10 @@ bool LoginHub::consume(Id id, std::size_t bytes, users::TimePoint completed_at) 
             try { send_user_info(peer); }
             catch (const std::bad_alloc&) {}
         }
-        if (peer.welcome) { (void)queue_welcome(peer, true); }
+        queue_welcome_notice(peer);
         return true;
     }
-    if (frame.completion == Completion::welcome && peer.welcome) { (void)queue_welcome(peer, true); }
+    if (frame.completion == Completion::welcome_notice) { queue_welcome_notice(peer); }
     return false;
 }
 

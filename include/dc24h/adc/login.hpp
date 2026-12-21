@@ -101,11 +101,11 @@ public:
     // Hub-initiated notices are bounded by existing output caps. A peer TLS
     // close discards pending ADC output so the transport can send its alert.
     void close(Id id, CloseReason reason, users::TimePoint now = users::Clock::now());
-    // Borrowed immutable front until consume, disconnect or an immediate abort
-    // that discards output. A live TLS WANT retry uses the same range.
+    // Borrowed front for inspection. Closing can discard an unsent welcome.
     [[nodiscard]] std::string_view output(Id id) const;
     // Transport entry point. Returns the same buffer after validating the front
-    // before its first write. A rejected frame closes the connection.
+    // before its first write. A live TLS WANT retry keeps the original range.
+    // A rejected frame closes the connection.
     [[nodiscard]] std::string_view output_for_write(Id id);
     // Bytes actually accepted by transport. Commits state only at the final LF.
     // True only on the first completed welcome: caller releases pending admission
@@ -180,10 +180,10 @@ private:
     struct Peer;
     struct OutputFrame;
     struct ReceiveAttempts;
-    enum class Completion { observe, support, authentication, welcome };
+    enum class Completion { observe, support, authentication, own_inf, welcome_notice };
     enum class OutputPolicy { ordinary, required, presence };
     void complete_login(Peer& peer);
-    bool queue_welcome(Peer& peer, bool front);
+    void queue_welcome_notice(Peer& peer);
     void send_user_info(Peer& peer);
     void limit_authentication(Peer& peer);
     bool enqueue(Peer& peer, Message message, Completion completion = Completion::observe,
@@ -193,6 +193,7 @@ private:
     template<class Packet> bool enqueue_shared(Peer& peer, std::shared_ptr<const Packet> frame);
     bool enqueue_frame(Peer& peer, OutputFrame frame, OutputPolicy policy, bool front = false);
     void discard_output(Peer& peer, bool keep_front) noexcept;
+    void force_close_for_output(Peer& peer, users::CloseCause cause);
     bool make_room_for_presence(Peer& peer, std::size_t bytes);
     [[nodiscard]] Message localized_status(StatusCode code, std::string_view text,
         std::optional<std::string_view> command = {}) const;
@@ -219,9 +220,8 @@ private:
     admin::MuteError mute_impl(Id actor, Id target, admin::MuteScope scope, bool enabled, users::TimePoint now);
     [[nodiscard]] bool bot_nickname_reserved(std::string_view nickname) const noexcept;
     void route_chat(Id id, const Message& message, chat::Attempt& attempt);
-    void relay(Peer& source, const Message& message, bool include_source);
-    [[nodiscard]] bool needs_presence(const Peer& recipient, Id subject, std::uint64_t publication) const noexcept;
-    void announce_departure(const Departure& departure, std::uint64_t publication);
+    void relay(Peer& source, const std::shared_ptr<const PreparedFrame>& frame, bool include_source);
+    void announce_departure(const Departure& departure, std::uint64_t recipient_cutoff);
     LoginLimits limits_;
     logging::Logger* const logger_;
     security::AuthenticationLimiter authentication_limiter_;
@@ -247,6 +247,7 @@ private:
     const users::TimePoint started_at_{users::Clock::now()};
     users::TimePoint next_hublist_sample_{};
     hublist::Statistics hublist_sample_{};
+    UserList user_list_;
     UserLogin user_login_;
     InfUpdates inf_updates_;
     UserDisconnect user_disconnect_;

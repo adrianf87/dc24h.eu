@@ -91,6 +91,9 @@ void gates_and_completion() {
     require(error(login.complete_welcome(id(1),client,users::TimePoint{}+3ms),adc::UserLoginError::identity_mismatch), "Stale nickname completed welcome");
     require(!client.observe(adc::Direction::from_client,parse("BINF " + std::string(client.sid()) + " NIŻółw")), "Fixture restore failed");
     require(error(login.complete_welcome(id(1),client,{}),users::SessionError::backwards_time), "Backwards welcome accepted");
+    const auto account = accounts::AccountId::from_value(1);
+    require(error(login.complete_welcome(id(1),client,users::TimePoint{}+3ms,account),users::SessionError::invalid_role) &&
+        sessions.snapshot(id(1)) == admitted && !sessions.authenticated(id(1)), "Guest welcome bound an account");
     allocation_budget = 0;
     const auto completed = login.complete_welcome(id(1),client,users::TimePoint{}+3ms);
     allocation_budget = -1;
@@ -103,6 +106,34 @@ void gates_and_completion() {
         error(login.complete_welcome(id(1),client,users::TimePoint{}+5ms),users::SessionError::invalid_state), "Closing session logged in");
     require(!sessions.finish_close(id(1),users::CloseCause::shutdown,users::TimePoint{}+5ms) && !sessions.remove(id(1)) &&
         !sessions.by_sid(client.sid()) && !sessions.by_cid(cid), "Cleanup retained login indexes");
+}
+void approved_account_boundary() {
+    users::SessionManager sessions(1);
+    adc::UserLogin login(sessions);
+    adc::ClientSession client(std::make_shared<adc::SidPool>(), "127.0.0.1");
+    add(sessions, 1);
+    handshake(client);
+    require(!client.observe(adc::Direction::from_client, identity(client.sid(), 4, "Registered")) &&
+        !client.approve_identity(adc::IdentityMode::password_required) &&
+        !client.observe(adc::Direction::to_client, parse("IGPA challenge")) &&
+        !client.observe(adc::Direction::from_client, parse("HPAS response")) &&
+        !client.approve_password(accounts::Role::registered), "Registered client fixture failed");
+    const auto admitted_at = users::TimePoint{} + 2ms;
+    const auto before = sessions.snapshot(id(1));
+    require(error(login.register_guest(id(1), client, admitted_at), users::SessionError::invalid_role) &&
+        sessions.snapshot(id(1)) == before && !sessions.by_sid(client.sid()), "Guest registration reserved an account identity");
+    require(!login.register_approved(id(1), client, admitted_at), "Account registration failed");
+    send_own_inf(client);
+    const auto account = *accounts::AccountId::from_value(7);
+    const auto completed_at = admitted_at + 1ms;
+    require(error(login.complete_welcome(id(1), client, completed_at), users::SessionError::invalid_role) &&
+        error(login.complete_welcome(id(1), client, completed_at, account, accounts::Role::operator_), users::SessionError::invalid_role) &&
+        sessions.find(id(1))->phase() == users::Phase::identified && !sessions.authenticated(id(1)),
+        "Welcome completed with a role different from the one approved");
+    require(!login.complete_welcome(id(1), client, completed_at, account), "Approved account welcome failed");
+    const auto authentication = sessions.authenticated(id(1));
+    require(authentication && authentication->account_id == account && sessions.statistics().successful_logins == 1,
+        "Welcome did not publish the approved account once");
 }
 void collisions() {
     users::SessionManager sessions(4); adc::UserLogin login(sessions); auto pool = std::make_shared<adc::SidPool>();
@@ -163,26 +194,74 @@ void output_boundary() {
     require(limited.must_close(1) && !limited.ready(1) && limited.users() == 0 && !limited.session_model(1).identity(), "Output overflow registered a user");
     limited.disconnect(1); require(limited.queued_bytes() == 0, "Overflow output leaked");
 }
+void cancelled_own_inf() {
+    for (const bool exposed_to_transport : {false, true}) {
+        adc::LoginHub hub;
+        hub.connect(1, "127.0.0.1", users::Transport::adcs);
+        hub.transport_ready(1);
+        hub.receive(1, parse("HSUP ADBASE ADTIGR"));
+        hub.consume(1, hub.output_for_write(1).size());
+        const std::string sid_line(hub.output_for_write(1));
+        hub.consume(1, sid_line.size());
+        const auto sid = sid_line.substr(5, 4);
+        hub.receive(1, identity(sid, 7, "TimedOut"));
+        require(hub.output_for_write(1).starts_with("IINF ") &&
+                !hub.consume(1, hub.output(1).size()), "Hub INF did not precede the own INF");
+        const auto own = exposed_to_transport ? hub.output_for_write(1) : hub.output(1);
+        require(own.starts_with("BINF " + sid + " "), "Expected the own INF at the head of the queue");
+
+        hub.close(1, adc::CloseReason::login_timeout);
+        if (exposed_to_transport) {
+            const auto retry = hub.output_for_write(1);
+            require(retry.data() == own.data() && retry == own,
+                    "Cancelling the welcome moved the TLS retry buffer");
+            require(!hub.consume(1, retry.size()), "Completing the retained INF published readiness");
+        }
+        const auto status = hub.output_for_write(1);
+        require(status.starts_with("ISTA 240 "), "Login timeout sent an unstarted own INF before the rejection");
+        require(!hub.consume(1, status.size()), "Login rejection published readiness");
+        const auto quit = hub.output_for_write(1);
+        require(quit.starts_with("IQUI " + sid + " ") && !hub.consume(1, quit.size()) &&
+                hub.must_close(1) && !hub.session_model(1).was_ready() &&
+                hub.sessions().statistics().successful_logins == 0, "Cancelled login completed");
+        hub.disconnect(1);
+        require(hub.queued_bytes() == 0 && !hub.sessions().by_sid(sid), "Cancelled login leaked output or SID");
+    }
+}
 void live_registration_allocation_failure() {
     bool isolated = false, success = false;
-    for (long budget = 0; budget < 256 && !success; ++budget) {
-        adc::LoginHub hub; hub.connect(1,"127.0.0.1"); hub.receive(1,parse("HSUP ADBASE ADTIGR"));
-        hub.consume(1,hub.output(1).size()); const std::string line(hub.output(1)); hub.consume(1,line.size());
-        const auto initial = identity(line.substr(5,4),5,"MemoryGuest");
+    for (long budget = 0; budget < 512 && !success; ++budget) {
+        adc::LoginHub hub;
+        const auto connect = [&](adc::LoginHub::Id owner) {
+            hub.connect(owner, "127.0.0.1");
+            hub.receive(owner, parse("HSUP ADBASE ADTIGR"));
+            hub.consume(owner, hub.output(owner).size());
+            const std::string line(hub.output(owner));
+            hub.consume(owner, line.size());
+            return line.substr(5, 4);
+        };
+        const auto observer = connect(1);
+        hub.receive(1, identity(observer, 1, "Observer"));
+        while (!hub.output(1).empty()) { hub.consume(1, hub.output(1).size()); }
+        require(hub.ready(1), "Allocation fixture observer failed");
+        const auto joining = connect(2);
+        const auto initial = identity(joining, 5, "MemoryGuest");
         allocation_budget = budget;
-        try { hub.receive(1,initial); allocation_budget = -1;
-            if (hub.must_close(1)) {
-                require(hub.session_model(1).terminal_cause() == users::CloseCause::internal_error &&
-                    hub.users() == 0 && !hub.session_model(1).identity() && !hub.ready(1), "Registration allocation published/failed to close a guest");
-                isolated = true;
-            } else { require(hub.users() == 1, "Successful login missing registration"); success = true; }
-        } catch (const std::bad_alloc&) { allocation_budget = -1;
-            // Earlier parser/protocol/welcome allocations are outside the new
-            // registration guard. They must still not publish a public user.
-            require(hub.users() == 0 && !hub.session_model(1).identity(), "Pre-registration allocation published a guest");
+        hub.receive(2, initial);
+        allocation_budget = -1;
+        if (hub.must_close(2)) {
+            require(hub.session_model(2).terminal_cause() == users::CloseCause::internal_error &&
+                hub.users() == 1 && !hub.session_model(2).identity() && hub.ready(1) &&
+                hub.output(1).empty() && hub.output(2).empty() && hub.queued_bytes() == 0,
+                "Registration allocation published a guest or left queued output");
+            isolated = true;
+        } else {
+            require(hub.users() == 2, "Successful login missing registration");
+            success = true;
         }
+        hub.disconnect(2,false);
         hub.disconnect(1,false);
-        require(hub.users() == 0 && hub.queued_bytes() == 0 && !hub.snapshot(1), "Allocation cleanup leaked registration/output");
+        require(hub.users() == 0 && hub.queued_bytes() == 0 && !hub.snapshot(2), "Allocation cleanup leaked registration/output");
     }
     require(isolated && success, "Live allocation campaign did not cover both guarded failure and success");
 }
@@ -219,7 +298,8 @@ void support_allocation_failure() {
 }
 }
 int main() {
-    try { gates_and_completion(); collisions(); allocation_failures(); output_boundary(); live_registration_allocation_failure();
+    try { gates_and_completion(); approved_account_boundary(); collisions(); allocation_failures(); output_boundary(); cancelled_own_inf();
+        live_registration_allocation_failure();
         support_allocation_failure();
         std::cout << "PASS: verified guest registration, typed rejection, final-LF readiness and allocation rollback\n";
     } catch (const std::exception& error) { allocation_budget = -1; std::cerr << "FAIL: " << error.what() << '\n'; return 1; }

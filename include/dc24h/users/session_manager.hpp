@@ -55,7 +55,7 @@ public:
     SessionManager(SessionManager&&) = delete;
     SessionManager& operator=(SessionManager&&) = delete;
     // Prepare associated state before publishing the model or incrementing counters.
-    // The callback may throw and must not re-enter this registry.
+    // The callback may throw and may read existing state, but must not mutate this registry.
     [[nodiscard]] Registration add(SessionId id, Transport transport, TimePoint accepted,
         const std::function<void(const Session&)>& prepare = {});
     [[nodiscard]] const Session* find(SessionId id) const noexcept;
@@ -99,7 +99,6 @@ public:
     // Current identified/ready membership only, ordered by local lifetime ID.
     // No profile copies; the caller stays on the owner thread while resolving.
     [[nodiscard]] std::vector<SessionId> public_users(std::uint64_t after = 0, std::size_t limit = 64) const;
-    [[nodiscard]] const Session* next_public_user(std::uint64_t after) const noexcept;
     // Ready sessions only, in lifetime-id order. Fixed buffers, no allocation.
     // A SID that is not 4 bytes, or a nickname outside 1..64 bytes without
     // controls, is omitted and marks the directory truncated. No CID, address,
@@ -112,12 +111,14 @@ public:
     [[nodiscard]] Statistics statistics() const noexcept { return statistics_; }
     [[nodiscard]] std::size_t size() const noexcept { return sessions_.size(); }
     [[nodiscard]] std::size_t capacity() const noexcept { return limits_.max_sessions; }
+    [[nodiscard]] bool sessions_full() const noexcept { return size() >= capacity(); }
     // Apply to future admissions while preserving existing session reservations.
     void set_user_capacity(const UserCapacity& capacity);
     [[nodiscard]] std::size_t user_capacity() const noexcept { return limits_.max_users; }
     // Includes identified, ready and closing/closed registrations until remove.
     [[nodiscard]] bool users_full() const noexcept { return identified_users() >= user_capacity(); }
     [[nodiscard]] bool role_full(accounts::Role role) const noexcept;
+    [[nodiscard]] std::optional<RegistryError> user_capacity_error(accounts::Role role) const noexcept;
     [[nodiscard]] std::size_t identified_users() const noexcept { return users_.size(); }
 private:
     [[nodiscard]] Session* mutable_find(SessionId id) noexcept;

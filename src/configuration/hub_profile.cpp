@@ -46,6 +46,7 @@ HubProfile::HubProfile(const Settings& settings)
       full_profile_(!settings.hub_profile_file.empty()) {
     auto profile = settings.hub_profile;
     profile.user_capacity.emplace(settings.network.users);
+    profile.user_capacity->global.configured_is_ceiling = settings.max_users_from_cli;
     if (full_profile_) {
         const auto bytes = read_file(filename_);
         std::string_view remaining(bytes);

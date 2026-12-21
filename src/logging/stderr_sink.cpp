@@ -2,6 +2,7 @@
 #include "dc24h/storage/file.hpp"
 #include "record_io.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <fcntl.h>
@@ -15,6 +16,7 @@
 namespace dc24h::logging {
 namespace {
 constexpr std::chrono::milliseconds diagnostic_budget{25};
+constexpr std::chrono::milliseconds diagnostic_worker_budget{100};
 std::atomic_flag diagnostic_active;
 
 void write_diagnostic(const StderrSink& sink, std::string_view line, LogClock::time_point deadline) noexcept {
@@ -35,7 +37,7 @@ void write_diagnostic(const StderrSink& sink, std::string_view line, LogClock::t
 } // namespace
 
 void write_diagnostic_to_stderr(std::string_view line) noexcept {
-    const auto deadline = LogClock::now() + diagnostic_budget;
+    const auto deadline = LogClock::now() + diagnostic_worker_budget;
     if (diagnostic_active.test_and_set()) { return; }
     try {
         storage::FileDescriptor fd(::fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, 3));
@@ -43,7 +45,9 @@ void write_diagnostic_to_stderr(std::string_view line) noexcept {
         std::packaged_task<void()> write([file = std::move(fd), bytes = std::string(line), deadline]() mutable {
             {
                 const StderrSink sink(true, file.get());
-                write_diagnostic(sink, bytes, deadline);
+                // Thread scheduling and sink setup have their own allowance.
+                // Retry writes for at most 25 ms within the caller's deadline.
+                write_diagnostic(sink, bytes, std::min(deadline, LogClock::now() + diagnostic_budget));
             }
             file = storage::FileDescriptor{};
             diagnostic_active.clear();

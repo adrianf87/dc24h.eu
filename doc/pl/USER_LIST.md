@@ -16,19 +16,19 @@ UserList odczytuje strony po 256 ID do wyczerpania, bez ucinania listy na granic
 
 ## Walidacja i limity
 
-`prepare(joining, client, lookup, available_wire_bytes)` wymaga negocjującego modelu, NORMAL po zatwierdzeniu gościa, poprawnego niezerowego SID i zweryfikowanego publicznego CID/nicka. Własny SID/CID/nick nie może być już zarezerwowany. Istniejący wpis musi mieć zwalidowane metadane z CID/nickiem zgodnym z modelem i poprawny protokołowy SID. Brakujące/nieaktualne/obce metadane odrzucają cały plan zamiast cicho usuwać użytkownika z listy.
+`prepare(joining, client, lookup, available_wire_bytes)` wymaga negocjującego modelu, stanu protokołu SYNCHRONIZING po zatwierdzeniu tożsamości, poprawnego niezerowego SID i zweryfikowanego publicznego CID oraz nicka. Własny SID/CID/nick nie może być już zarezerwowany. Źródłowy SID, CID i nick w zwalidowanych metadanych istniejącego wpisu muszą odpowiadać tożsamości w rejestrze. Brakujące, nieaktualne lub obce metadane powodują odrzucenie całego planu.
 
 Publiczne ramki pochodzą z ClientInfo::public_message. Zachowują zwalidowane pola ADC, np. adresy i deklaracje połączeń, a pomijają PID i nieznane pola. Sam profil User utraciłby te dane. Lista nie zawiera surowych buforów, haseł/PAS ani uprawnień kont. Nadal obowiązują limity tekstu/pól i serializacja ADC.
 
-Builder serializuje każdy komunikat, mierząc faktyczne bajty UTF-8 po escapowaniu wraz z LF, i sprawdza odejmowanie przed dodaniem. Budżet obejmuje wszystkie ramki, w tym INF huba i własny INF. Dokładny rozmiar jest akceptowany, o bajt mniejszy odrzucany. Właściciel wyjścia podaje mniejszy pozostały limit klienta/huba, bez nowej opcji konfiguracji. Przygotowanie niczego nie kolejkuje, nie rezerwuje, nie rejestruje i nie zmienia gotowości/modelu. Błędy to invalid_state, invalid_identity, inconsistent_source i output_limit; błąd alokacji przekazuje bad_alloc. Częściowy plan tymczasowy jest niszczony przy błędzie.
+Builder serializuje każdy komunikat i liczy bajty UTF-8 po ucieczce znaków, wraz z LF. Budżet obejmuje cały zestaw ramek INF aż do własnego INF klienta. Obejmuje także INF huba, chyba że trafił do kolejki podczas negocjacji PING, oraz INF bota poleceń, gdy jest włączony. Dokładny rozmiar mieści się w budżecie, a limit o bajt mniejszy powoduje odrzucenie planu. Właściciel wyjścia podaje mniejszą z wartości pozostałego budżetu klienta i huba. Przygotowanie nie zmienia kolejek, rezerwacji ani modeli sesji. Błędy to invalid_state, invalid_identity, inconsistent_source i output_limit. Błąd alokacji przekazuje bad_alloc i niszczy częściowy plan.
 
 Komunikaty i ID w samodzielnym planie są ograniczone limitem sesji (najwyżej 65535) i przekazanym budżetem. Plan zachowuje zmierzone kodowanie. Obiekty, ciągi i wektory zajmują dodatkową pamięć poza zakodowanymi bajtami.
 
 ## Synchronizacja i publikacja
 
-LoginHub kolejkuje pierwszą ramkę powitania, rejestruje sesję przez UserLogin i publikuje publiczny INF użytkownika. Kursor sesji przygotowuje kolejne wpisy w porządku ID połączeń po zakończeniu poprzednich zapisów. Hub sprawdza każdy wpis względem bieżącego rejestru i stosuje do każdej ramki istniejące limity kolejki klienta i huba.
+LoginHub przygotowuje komplet ramek INF powitania z uwzględnieniem pozostałego budżetu wyjścia klienta i huba oraz ramki INF bota, gdy jest włączony. Umieszcza zakodowane ramki w kolejce, rejestruje sesję przez UserLogin, nalicza zajęte bajty i publikuje dołączenie. Przekroczenie budżetu zamyka połączenie przed rejestracją i publikacją. Jeśli zapis do kolejki lub rejestracja się nie powiedzie, hub usuwa dodane ramki.
 
-Kursor odczytuje aktualne metadane wpisów jeszcze niezakolejkowanych. Pomija osoby, które odeszły, a późniejsze dołączenia wysyła po własnym INF odbiorcy. Aktualizacje i odejścia dla zakolejkowanych wpisów też następują po tej ramce. Częściowy zapis zachowuje początek kolejki. UserLogin oznacza gotowość dopiero po zapisaniu końcowego LF własnego INF.
+Dołączenia, aktualizacje i odejścia po przygotowaniu listy trafiają za własny INF odbiorcy w kolejności FIFO. Odbiorca widzi zwolnienie nicka przed jego ponownym użyciem. Lista pomija sesję, która była już w trakcie zamykania w momencie przygotowania. Jej późniejszy IQUI dostają tylko sesje przyjęte wcześniej. Częściowy zapis zachowuje początek kolejki. UserLogin oznacza gotowość po zapisaniu końcowego LF własnego INF. Następnie hub podejmuje próbę wysłania opcjonalnych wiadomości powitalnych.
 
 Nie dodano zależności, migracji SQL, pól JSON API, funkcji WebAdmin ani tłumaczeń runtime. Domyślny EN/US UTF-8 i istniejące languages/us/languages/pl pozostają. Konta, zdalne API list, polecenia resynchronizacji, rozproszone snapshoty i czat/wyszukiwanie/transfery pozostają planami.
 

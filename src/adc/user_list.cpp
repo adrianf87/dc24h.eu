@@ -22,7 +22,7 @@ std::optional<Message> UserList::public_inf(const users::Session& member, const 
     if (!identity || !verified(info) || info.field("ID") != identity->cid() ||
         info.field("NI") != identity->nickname()) { return std::nullopt; }
     const auto sid = Sid::parse(identity->sid());
-    if (!sid || sid->value() == 0) { return std::nullopt; }
+    if (!sid || sid->value() == 0 || info.source() != *sid) { return std::nullopt; }
     return info.public_message(*sid);
 }
 UserListResult UserList::prepare(users::SessionId joining, const ClientSession& client,
@@ -33,7 +33,8 @@ UserListResult UserList::prepare(users::SessionId joining, const ClientSession& 
         return UserListError::invalid_state;
     }
     const auto own_sid = Sid::parse(client.sid());
-    if (!own_sid || own_sid->value() == 0 || !client.info() || !verified(*client.info())) {
+    if (!own_sid || own_sid->value() == 0 || !client.info() || client.info()->source() != *own_sid ||
+        !verified(*client.info())) {
         return UserListError::invalid_identity;
     }
     if (sessions_.by_sid(client.sid()) || sessions_.by_cid(*client.info()->field("ID")) ||

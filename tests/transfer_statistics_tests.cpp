@@ -87,18 +87,39 @@ void limits_permissions_and_errors(){
     }
 }
 void allocation_sweep(){
-    bool saw_error=false,saw_queue_error=false,saw_success=false;
-    for(int failure=0;failure<128;++failure){
-        adc::LoginHub hub;const auto a=join(hub,1),b=join(hub,2);(void)join(hub,3);for(unsigned n=1;n<=3;++n){(void)drain(hub,n);}
-        const auto request=parse("ECTM "+a+" "+b+" ADC/1.0 1515 StatisticsAllocationPrivate");
-        fail_after=failure;hub.receive(1,request);fail_after=-1;
-        const auto stats=hub.transfer_statistics();const auto& v=stats.values;
-        require(v[0]==1&&v[1]+v[2]+v[3]+v[4]+v[5]==1,"Fault path lost or duplicated its terminal outcome");
-        require(v[9]<=v[7]&&v[6]+v[7]+v[8]<=2,"Fault path delivery totals invalid");
-        require(hub.ready(3),"Telemetry fault closed an unrelated user");
-        saw_error=saw_error||v[5]>0;saw_queue_error=saw_queue_error||v[9]>0;saw_success=saw_success||v[6]==2;
+    bool saw_error = false, saw_recipient_queue_error = false, saw_success = false;
+    const auto recipient = *users::SessionId::from_value(2);
+    // An empty deque can have spare slots. Vary the recipient's backlog so
+    // the sweep reaches an insertion that actually allocates queue storage.
+    for (unsigned backlog = 0; backlog < 64 && !saw_recipient_queue_error; ++backlog) {
+        for (int failure = 0; failure < 128; ++failure) {
+            adc::LoginHub hub;
+            const auto a = join(hub, 1), b = join(hub, 2);
+            (void)join(hub, 3);
+            for (unsigned n = 1; n <= 3; ++n) { (void)drain(hub, n); }
+            for (unsigned n = 0; n < backlog; ++n) {
+                const auto report = hub.send_hub_message("Pending message", recipient);
+                require(std::get<chat::DispatchReport>(report).queued == 1, "Recipient queue fixture failed");
+            }
+            const auto request = parse("ECTM " + a + " " + b + " ADC/1.0 1515 StatisticsAllocationPrivate");
+            fail_after = failure;
+            hub.receive(1, request);
+            const bool injected = fail_after == -1;
+            fail_after = -1;
+            const auto stats = hub.transfer_statistics();
+            const auto& v = stats.values;
+            require(v[0] == 1 && v[1]+v[2]+v[3]+v[4]+v[5] == 1, "Fault path lost or duplicated its terminal outcome");
+            require(v[9] <= v[7] && v[6]+v[7]+v[8] <= 2, "Fault path delivery totals invalid");
+            require(hub.ready(3), "Telemetry fault closed an unrelated user");
+            saw_error = saw_error || v[5] > 0;
+            saw_recipient_queue_error = saw_recipient_queue_error || (v[9] > 0 && hub.must_close(2));
+            saw_success = saw_success || v[6] == 2;
+            if (!injected) { break; }
+        }
     }
-    require(saw_error&&saw_queue_error&&saw_success,"Allocation sweep did not reach source/recipient/success paths");
+    require(saw_error, "Allocation sweep did not reach request preparation failure");
+    require(saw_recipient_queue_error, "Allocation sweep did not reach recipient queue growth failure");
+    require(saw_success, "Allocation sweep did not reach successful delivery");
 }
 }
 int main(){try{saturation_and_ownership();exact_lifecycle();limits_permissions_and_errors();allocation_sweep();std::cout<<"Transfer statistics passed\n";}catch(const std::exception& error){deny_allocations=false;fail_after=-1;std::cerr<<error.what()<<'\n';return 1;}}

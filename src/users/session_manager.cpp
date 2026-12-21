@@ -42,24 +42,21 @@ void SessionManager::set_user_capacity(const UserCapacity& capacity) {
 Registration SessionManager::add(SessionId id, Transport transport, TimePoint accepted,
                                  const std::function<void(const Session&)>& prepare) {
     if (id.value() <= greatest_id_) { return RegistryError::stale_id; }
-    if (size() >= capacity()) { return RegistryError::capacity_reached; }
-    auto model = std::make_unique<Session>(id, transport, accepted);
-    auto* result = model.get();
-    const auto entry = sessions_.try_emplace(id.value()).first;
+    if (sessions_full()) { return RegistryError::capacity_reached; }
+    // Allocate the node before the callback can commit associated state. Keep
+    // it outside the live map until both the session and its peer are ready.
+    decltype(sessions_) staged;
+    const auto entry = staged.emplace(id.value(), std::make_unique<Session>(id, transport, accepted)).first;
+    const auto* model = entry->second.get();
     // Associated state can already see this ID during preparation. The ID is
     // consumed even if the staged registration is rolled back.
     greatest_id_ = id.value();
-    try {
-        if (prepare) { prepare(*model); }
-    } catch (...) {
-        sessions_.erase(entry);
-        throw;
-    }
-    entry->second = std::move(model);
+    if (prepare) { prepare(*model); }
+    sessions_.insert(staged.extract(entry));
     ++statistics_.sessions.total;
     ++statistics_.sessions.accepted;
     increment(statistics_.created_sessions);
-    return result;
+    return model;
 }
 Session* SessionManager::mutable_find(SessionId id) noexcept {
     const auto found = sessions_.find(id.value());
@@ -88,11 +85,11 @@ const Session* SessionManager::by_nickname(std::string_view nickname) const noex
 }
 const User* SessionManager::user_by_sid(std::string_view sid) const noexcept {
     const auto* session = by_sid(sid);
-    return session ? &*session->user() : nullptr;
+    return session && session->user() ? &*session->user() : nullptr;
 }
 const User* SessionManager::user_by_cid(std::string_view cid) const noexcept {
     const auto* session = by_cid(cid);
-    return session ? &*session->user() : nullptr;
+    return session && session->user() ? &*session->user() : nullptr;
 }
 MutationResult SessionManager::start_negotiation(SessionId id, TimePoint now) noexcept {
     return mutate(id,[now](Session& model) { return model.start_negotiation(now); });
@@ -132,6 +129,11 @@ bool SessionManager::role_full(accounts::Role role) const noexcept {
     const auto rank = security::role_rank(role);
     return rank && rank_full(*rank);
 }
+std::optional<RegistryError> SessionManager::user_capacity_error(accounts::Role role) const noexcept {
+    if (users_full()) { return RegistryError::user_capacity_reached; }
+    if (role_full(role)) { return RegistryError::role_capacity_reached; }
+    return {};
+}
 MutationResult SessionManager::identify(SessionId id, User user, TimePoint now, accounts::Role role) {
     auto* model=mutable_find(id);
     if (!model) { return RegistryError::missing; }
@@ -141,22 +143,21 @@ MutationResult SessionManager::identify(SessionId id, User user, TimePoint now, 
     const auto rank = security::role_rank(role);
     if (!rank) { return SessionError::invalid_role; }
     const auto& identity=user.identity();
-    if (by_sid(identity.sid())) { return RegistryError::duplicate_sid; }
-    if (by_cid(identity.cid())) { return RegistryError::duplicate_cid; }
-    if (by_nickname(identity.nickname())) { return RegistryError::duplicate_nickname; }
-    if (users_full()) { return RegistryError::user_capacity_reached; }
-    if (rank_full(*rank)) { return RegistryError::role_capacity_reached; }
-    // Stage allocating indexes before the no-throw model commit. Roll back all
-    // successful insertions if any allocation fails; no partial reservations.
+    if (users_.by_sid(identity.sid())) { return RegistryError::duplicate_sid; }
+    if (users_.by_cid(identity.cid())) { return RegistryError::duplicate_cid; }
+    if (nicknames_.owner(identity.nickname())) { return RegistryError::duplicate_nickname; }
+    if (const auto error = user_capacity_error(role)) { return *error; }
+    // Each index rolls back its own failed insertion. Only undo reservations
+    // that this admission acquired before the next step failed.
+    if (users_.add(id,user)) {
+        throw std::logic_error("User registration invariant violated");
+    }
     try {
-        if (users_.add(id,user)) {
-            throw std::logic_error("User registration invariant violated");
-        }
         if (nicknames_.reserve(id,identity.nickname_value())) {
             throw std::logic_error("Nickname reservation invariant violated");
         }
     } catch (...) {
-        erase_identity(id);
+        (void)users_.remove(id);
         throw;
     }
     if (const auto error = mutate(id, [&](Session& session) { return session.identify(std::move(user),now); })) {
@@ -232,14 +233,6 @@ std::vector<SessionId> SessionManager::public_users(std::uint64_t after, std::si
         }
     }
     return result;
-}
-const Session* SessionManager::next_public_user(std::uint64_t after) const noexcept {
-    for (auto it = sessions_.upper_bound(after); it != sessions_.end(); ++it) {
-        if (it->second->phase() == Phase::identified || it->second->phase() == Phase::ready) {
-            return it->second.get();
-        }
-    }
-    return nullptr;
 }
 void SessionManager::export_presence(PresenceDirectory& out) const noexcept {
     out = {};

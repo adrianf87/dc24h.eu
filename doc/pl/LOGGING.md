@@ -79,7 +79,7 @@ Migawka obejmuje `suppressed_total`, `reported_total` i `undelivered_total` osob
 
 Błąd pliku tekstowego jest zgłaszany na stderr. Sprawne wyjście JSONL otrzymuje także zdarzenia stanu tekstowego, w tym przy awarii samego stderr. Po zgłoszonej awarii pierwszy poprawny zapis może wygenerować komunikat o odzyskaniu sprawności. Powiadomienia o awarii pojawiają się w odstępach co najmniej pięciu sekund. Błędy otwarcia i zapisu JSONL są zgłaszane w miarę możliwości na stderr przy każdym poziomie logowania. Komunikaty o stanie wyjść mają stałą treść.
 
-Błąd kończący start lub pracę huba trafia na stderr również przy `off`. Komunikat podaje ograniczoną, zlokalizowaną przyczynę lub numer błędu systemowego. Dla nieznanych wyjątków hub podaje ogólną przyczynę. Zapis awaryjny wznawia krótkie zapisy, ponawia EINTR i obsługuje przejściowy brak gotowości w ramach 25 ms. Wywołujący czeka do tego terminu także wtedy, gdy stderr jest zablokowanym plikiem. Awaria po krótkim zapisie może pozostawić niepełny wiersz. Opcjonalny rekord JSONL `hub_failed` ma oddzielne wyjście.
+Błąd kończący start lub pracę huba trafia na stderr również przy `off`. Komunikat podaje ograniczoną, zlokalizowaną przyczynę lub numer błędu systemowego. Dla nieznanych wyjątków hub podaje ogólną przyczynę. Zapis awaryjny wznawia krótkie zapisy, ponawia EINTR i obsługuje przejściowy brak gotowości przez maksymalnie 25 ms. Wywołujący czeka łącznie do 100 ms, wliczając uruchomienie wątku, przygotowanie wyjścia i ewentualny zablokowany zapis. Awaria po krótkim zapisie może pozostawić niepełny wiersz. Opcjonalny rekord JSONL `hub_failed` ma oddzielne wyjście.
 
 ## Security — alpha-0.1.7
 

@@ -28,6 +28,8 @@ public:
         users::TimePoint now, std::optional<accounts::AccountId> account = {},
         accounts::Role role = accounts::Role::registered) noexcept;
 private:
+    [[nodiscard]] UserLoginResult register_identity(users::SessionId id, const ClientSession& client,
+        users::TimePoint now, bool guest_only);
     users::SessionManager& sessions_;
 };
 } // namespace dc24h::adc

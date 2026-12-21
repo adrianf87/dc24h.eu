@@ -236,6 +236,33 @@ void user_limits() {
     invalid([&] { dc24h::configuration::validate(settings); });
 }
 
+void command_line_user_ceiling() {
+    Fixture fixture;
+    const auto ini = fixture.write("[network]\nmax_connections=8\n[users]\nmax_sessions=6\nmax_users=4\n"
+                                   "[hub]\nprofile_file=profile.ini\n");
+    fixture.write("name=Test Hub\ndescription=Direct Connect\ntopic=\nusers.max_users=5\n"
+                  "users.max_users_0=3\n", "profile.ini");
+    const auto settings = parse({"dc24h", "--config", ini.string(), "--max-users", "2"}).settings;
+    dc24h::configuration::HubProfile profile(settings);
+    auto current = profile.get();
+    require(current->user_capacity->global.value() == 2 && current->user_capacity->global.saved == 5,
+            "Saved profile exceeded the CLI ceiling");
+    require(current->user_capacity->by_rank[0].value() == 3, "CLI global ceiling changed the saved role limit");
+
+    profile.edit([](dc24h::hub::Profile& next) { next.user_capacity->global.saved = 1; });
+    require(profile.get()->user_capacity->global.value() == 1, "A lower live limit did not take effect");
+    invalid([&] { profile.edit([](dc24h::hub::Profile& next) { next.user_capacity->global.saved = 65536; }); });
+    profile.edit([](dc24h::hub::Profile& next) { next.user_capacity->global.saved = 6; });
+    require(profile.get()->user_capacity->global.value() == 2, "A live edit exceeded the CLI ceiling");
+    dc24h::configuration::Hublist hublist(settings);
+    dc24h::configuration::reload_hub_files(settings, profile, hublist);
+    require(profile.get()->user_capacity->global.value() == 2, "Reload lost the CLI ceiling");
+
+    const auto without_cli = parse({"dc24h", "--config", ini.string()}).settings;
+    const dc24h::configuration::HubProfile reopened(without_cli);
+    require(reopened.get()->user_capacity->global.value() == 6, "CLI ceiling overwrote the saved profile limit");
+}
+
 void logger_file() {
     Fixture fx;
     const auto path = fx.dir / "events.log";
@@ -414,6 +441,7 @@ int main() {
         paths_follow_the_resolved_ini_directory();
         unicode_configuration_fields();
         user_limits();
+        command_line_user_ceiling();
         chat_limits();
         chat_welcome_ini_bounds();
         logger_file();

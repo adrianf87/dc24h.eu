@@ -37,6 +37,7 @@ public:
     ClientInfo& operator=(const ClientInfo&) = default;
     ClientInfo& operator=(ClientInfo&&) noexcept = default;
     ~ClientInfo() = default;
+    [[nodiscard]] Sid source() const noexcept { return source_; }
     [[nodiscard]] std::optional<std::string_view> field(std::string_view name) const noexcept;
     [[nodiscard]] std::optional<std::int64_t> integer(std::string_view name) const noexcept;
     [[nodiscard]] std::optional<VerifiedIdentity> identity() const noexcept { return identity_; }
@@ -48,7 +49,8 @@ public:
 private:
     friend class InfValidator;
     friend class ClientSession;
-    ClientInfo() = default;
+    explicit ClientInfo(Sid source) : source_(source) {}
+    Sid source_;
     std::map<std::string, std::string, std::less<>> fields_;
     std::optional<VerifiedIdentity> identity_;
     accounts::Role authenticated_role_{accounts::Role::guest};
@@ -59,8 +61,8 @@ private:
 class InfValidator final {
 public:
     explicit InfValidator(std::string_view peer_address);
-    // Parser-produced, decoded BINF only. First snapshot requires ID/PD/NI;
-    // later updates forbid PD and keep ID immutable. No mutation on failure.
+    // Validate parser-produced, decoded BINF. The first snapshot requires
+    // ID/PD/NI. Updates must use the same source SID and preserve ID.
     [[nodiscard]] std::variant<ClientInfo, InfError> validate(const Message& message, Sid source,
         SessionHash hash, const ClientInfo* previous = nullptr, InfFieldFailure* failure = nullptr) const;
     [[nodiscard]] std::string peer_ip_parameter() const;

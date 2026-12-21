@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dc24h/adc/inf.hpp"
+#include "dc24h/adc/serializer.hpp"
 #include "dc24h/hub/profile.hpp"
 #include "dc24h/users/session_manager.hpp"
 
@@ -14,10 +15,7 @@ enum class UserListError { invalid_state, invalid_identity, inconsistent_source,
 
 // One prepared welcome frame. The wire is the encoding measured for the output
 // budget. Login queues that encoding and does not serialize the message again.
-struct PreparedWelcomeFrame {
-    Message message;
-    std::string wire;
-};
+using PreparedWelcomeFrame = PreparedFrame;
 
 // Owned, preflighted welcome: hub INF, existing users by local SessionId, own
 // INF last. Only the output owner may mark that final frame as a completion.

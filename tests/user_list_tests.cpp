@@ -108,6 +108,12 @@ void contract() {
     require(std::get<adc::UserListError>(missing) == adc::UserListError::inconsistent_source, "Missing metadata silently omitted a public user");
     const auto stale = fixture.list.prepare(id(6),joining,[&](users::SessionId) { return fixture.info(id(1)); },bytes);
     require(std::get<adc::UserListError>(stale) == adc::UserListError::inconsistent_source, "Wrong peer metadata accepted");
+    Fixture other;
+    const auto occupied = other.pool->acquire();
+    auto& reused_identity = other.add(1);
+    require(reused_identity.sid() != fixture.clients.at(1)->sid() &&
+        !adc::UserList::public_inf(*fixture.sessions.find(id(1)), *reused_identity.info()),
+        "Metadata from another SID accepted with matching CID and nickname");
     require(fixture.sessions.snapshot(id(6)) == before && !fixture.sessions.by_sid(joining.sid()), "Planning registered/mutated the joiner");
     require(std::get<adc::UserListError>(fixture.list.prepare(id(6),*fixture.clients.at(1),{},bytes)) ==
         adc::UserListError::invalid_identity, "Already reserved own identity accepted");

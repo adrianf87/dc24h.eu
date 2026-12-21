@@ -39,31 +39,30 @@ struct LoginHub::ReceiveAttempts {
 };
 
 struct LoginHub::OutputFrame {
-    struct Owned { Message message; std::string wire; };
-    std::variant<Owned,SharedPublicChatFrame,SharedPrivateChatFrame,SharedHubMessageFrame,SharedSearchFrame,SharedResultFrame,SharedConnectionFrame,SharedStatusFrame> content;
+    using Owned = PreparedFrame;
+    using Shared = std::shared_ptr<const PreparedFrame>;
+    std::variant<Owned,Shared,SharedPublicChatFrame,SharedPrivateChatFrame,SharedHubMessageFrame,SharedSearchFrame,SharedResultFrame,SharedConnectionFrame,SharedStatusFrame> content;
     Completion completion;
     bool checked{false};
     [[nodiscard]] const Message& message() const noexcept {
         return std::visit([](const auto& frame) -> const Message& {
             if constexpr (std::is_same_v<std::decay_t<decltype(frame)>, Owned>) { return frame.message; }
+            else if constexpr (std::is_same_v<std::decay_t<decltype(frame)>, Shared>) { return frame->message; }
             else { return frame->message(); }
         }, content);
     }
     [[nodiscard]] std::string_view wire() const noexcept {
         return std::visit([](const auto& frame) -> std::string_view {
             if constexpr (std::is_same_v<std::decay_t<decltype(frame)>, Owned>) { return frame.wire; }
+            else if constexpr (std::is_same_v<std::decay_t<decltype(frame)>, Shared>) { return frame->wire; }
             else { return frame->wire(); }
         }, content);
     }
 };
 
 struct LoginHub::Peer {
-    struct Welcome {
-        enum class Stage { hub, roster, bot, own, notices };
-        Stage stage{Stage::hub};
-        std::uint64_t cutoff{};
-        Id cursor{};
-        std::size_t online_users{1};
+    struct WelcomeNotices {
+        std::size_t online_users{};
         long double shared_bytes{};
         bool summary{};
         std::array<SharedHubMessageFrame, 8> notices{};
@@ -90,8 +89,9 @@ struct LoginHub::Peer {
     accounts::Role authentication_role{accounts::Role::registered};
     const users::Session& lifecycle;
     std::deque<OutputFrame> output;
-    std::optional<Welcome> welcome;
+    std::optional<WelcomeNotices> welcome_notices;
     std::uint64_t publication{};
+    std::optional<std::uint64_t> departure_cutoff;
     std::size_t offset{0};
     std::size_t queued{0};
     bool quit_queued{false};
