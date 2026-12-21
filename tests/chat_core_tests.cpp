@@ -48,10 +48,14 @@ void lifecycle_and_dispatch() {
     for (std::uint64_t value=2;value<=270;++value) { add(sessions,value); }
     add(sessions,271,2);add(sessions,272,1);add(sessions,273,0);add(sessions,274);
     require(!sessions.begin_close(id(274),users::CloseCause::shutdown,{}),"Closing fixture failed");
+    // The ready snapshot uses a single allocation even with hundreds of recipients.
+    allocation_budget = 1;
+    const auto snapshot = sessions.ready_users();
+    allocation_budget = -1;
     auto message=prepare(core);
     require(message.sender()==id(1) && message.source()=="SID1" && message.text()=="Hello Żółw\n\\path" &&
         message.third_person()==true && message.recipients().size()==270 && message.recipients().front()==id(1) &&
-        message.recipients().back()==id(270),"Ordered multipage membership includes unready/closing models");
+        message.recipients().back()==id(270) && message.recipients()==snapshot,"Ordered membership includes unready/closing models");
     // Plans are snapshots; later joins are excluded and removed lifetime IDs
     // cannot select a different user even after protocol SID reuse.
     require(!sessions.finish_close(id(2),users::CloseCause::peer_closed,{}) && !sessions.remove(id(2)),"Removal failed");
@@ -99,6 +103,6 @@ void validation_and_faults() {
 }
 }
 int main() {
-    try { lifecycle_and_dispatch();validation_and_faults();std::cout<<"PASS: Chat Core ownership, text/source gates, lifecycle routing, multipage snapshots and allocation isolation\n"; }
+    try { lifecycle_and_dispatch();validation_and_faults();std::cout<<"PASS: Chat Core ownership, text/source gates, lifecycle routing, ordered snapshots and allocation isolation\n"; }
     catch (const std::exception& error) { allocation_budget=-1;std::cerr<<"FAIL: "<<error.what()<<'\n';return 1; }
 }

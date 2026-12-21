@@ -14,19 +14,7 @@ std::variant<Broadcast, Error> Core::prepare(users::SessionId sender, std::strin
     if (const auto error=validate_sender(sender,source)) { return *error; }
     if(sessions_.find(sender)->chat_mute().public_chat){return Error::muted;}
     if (!text::valid_chat_text(text)) { return Error::invalid_text; }
-    std::vector<users::SessionId> recipients;
-    recipients.reserve(sessions_.statistics().online());
-    std::uint64_t after=0;
-    for (;;) {
-        const auto page=sessions_.public_users(after,users::SessionManager::max_page_size);
-        if (page.empty()) { break; }
-        for (const auto id:page) {
-            const auto* model=sessions_.find(id);
-            if (model && model->ready()) { recipients.push_back(id); }
-        }
-        after=page.back().value();
-    }
-    return Broadcast(domain_,sender,source,text,third_person,std::move(recipients));
+    return Broadcast(domain_,sender,source,text,third_person,sessions_.ready_users());
 }
 std::variant<DispatchReport, Error> Core::dispatch(const Broadcast& message, const Sink& sink) const {
     if (message.domain_!=domain_) { return Error::foreign_plan; }

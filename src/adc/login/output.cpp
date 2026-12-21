@@ -148,7 +148,10 @@ std::string_view LoginHub::output_for_write(Id id) {
     auto& frame = peer.output.front();
     if (!frame.checked) {
         try {
-            frame.checked = !peer.session.check_outbound(frame.message());
+            // PublicChat validates the immutable broadcast before it is shared.
+            // Only the recipient's current protocol state needs checking here.
+            frame.checked = frame.is_public_chat() ? peer.session.state() == ConnectionState::normal
+                                                  : !peer.session.check_outbound(frame.message());
         } catch (const std::bad_alloc&) {
             // Preserve a peer-local failure if message validation runs out of memory.
         }
@@ -175,6 +178,11 @@ bool LoginHub::consume(Id id, std::size_t bytes, users::TimePoint completed_at) 
         log_frame(*logger_, "adc_sent", id, peer.lifecycle.transport(), frame.message(), frame.wire().size());
     }
     const auto before = peer.session.state();
+    if (frame.is_public_chat()) {
+        // A public MSG leaves the recipient's protocol state unchanged.
+        if (before != ConnectionState::normal) { force_close_for_output(peer, users::CloseCause::internal_error); }
+        return false;
+    }
     ClientSessionResult observed;
     try { observed = peer.session.observe(Direction::to_client, frame.message()); }
     catch (const std::bad_alloc&) {

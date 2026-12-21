@@ -34,6 +34,9 @@ const HubCommandInfo* find_hub_command(const Message& message, bool to_bot) noex
         message.parameters.empty()) { return nullptr; }
     auto text = std::string_view(message.parameters.front());
     if (text.empty() || (text.front() != '!' && (to_bot || text.front() != '+'))) { return nullptr; }
+    // BMSG with PM is refused by the message router, even for reserved command text.
+    if (!to_bot && std::ranges::any_of(std::span(message.parameters).subspan(1),
+            [](std::string_view field) { return field.starts_with("PM"); })) { return nullptr; }
     const auto name = take_word(text);
     for (const auto& entry : hub_commands) {
         if (entry.name == name) { return &entry; }

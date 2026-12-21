@@ -44,6 +44,9 @@ struct LoginHub::OutputFrame {
     std::variant<Owned,Shared,SharedPublicChatFrame,SharedPrivateChatFrame,SharedHubMessageFrame,SharedSearchFrame,SharedResultFrame,SharedConnectionFrame,SharedStatusFrame> content;
     Completion completion;
     bool checked{false};
+    [[nodiscard]] bool is_public_chat() const noexcept {
+        return std::holds_alternative<SharedPublicChatFrame>(content);
+    }
     [[nodiscard]] const Message& message() const noexcept {
         return std::visit([](const auto& frame) -> const Message& {
             if constexpr (std::is_same_v<std::decay_t<decltype(frame)>, Owned>) { return frame.message; }

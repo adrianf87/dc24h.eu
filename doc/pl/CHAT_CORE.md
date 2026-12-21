@@ -30,7 +30,7 @@ Pierwszy handler dostarcza publiczne BMSG wszystkim aktualnie ready, także nada
 
 Tekst jest niepustym UTF-8/NFC. Odkodowany LF jest dozwolony; inne surowe ASCII controls i DEL są odrzucane. Tekst nie jest przycinany, normalizowany po cichu ani interpretowany jako polecenia. Neutralny limit wynosi 16384 bajty po odkodowaniu; ADC nadal ogranicza całą zakodowaną ramkę z nagłówkiem/separatorami/escaping do 16384 bajtów. `text::valid_chat_text` zachowuje politykę znaków kodeka ADC. LF i backslash są treścią, nie dodatkowymi ramkami.
 
-Broadcast posiada ID życia nadawcy, klucz źródła, tekst, opcjonalny ME i uporządkowaną listę ID życia odbiorców. Nie kopiuje CID, nicka, profilu, adresu, sekretów ani nieznanych pól ADC. Odbiorcy pochodzą ze stron SessionManager po 256 ID, są filtrowani do ready i ograniczeni pojemnością rejestru. Publiczny interfejs planu jest niemutowalny. Dane przetrwają zmianę tekstów wywołującego/usunięcie modeli. Plan jest kopią chwili przyjęcia, nie historią ani zgodą na publikację po zamknięciu źródła.
+Broadcast posiada ID życia nadawcy, klucz źródła, tekst, opcjonalny ME i uporządkowaną listę ID życia odbiorców. Nie kopiuje CID, nicka, profilu, adresu, sekretów ani nieznanych pól ADC. SessionManager zbiera gotowych odbiorców w jednym przejściu, a rozmiar listy ogranicza pojemność rejestru. Publiczny interfejs planu jest niemutowalny. Dane przetrwają zmianę tekstów wywołującego i usunięcie modeli. Przed wysyłką planu silnik sprawdza aktualny stan nadawcy.
 
 ## Dispatch i cykl życia
 
@@ -52,7 +52,7 @@ Treść nie jest logowana, zapisywana w bazie, eksportowana w API ani wyświetla
 
 ## Weryfikacja
 
-`chat.core` sprawdza niezależną od protokołu walidację źródła/tekstu, własność planu, 270 użytkowników i stronicowanie, fazy niegotowe, późniejsze połączenia/usunięcia, odmowę sink, ID życia, rename, stare źródło, wycofanie alokacji i dispatch bez alokacji z istniejącym sink.
+`chat.core` sprawdza niezależną od protokołu walidację źródła i tekstu, własność planu, uporządkowaną listę 270 gotowych użytkowników, fazy niegotowe, późniejsze połączenia i usunięcia, odmowę sink, ID życia, zmianę nicka, nieaktualne źródło, wycofanie alokacji i dispatch bez alokacji z istniejącym sink.
 
 `chat.adc` obejmuje projekcję/prywatność, powitanie i closing, odmowę BMSG z PM, limit wolnego odbiorcy, przypięte wyjście, zwalnianie budżetu oraz awarie alokacji walidacji/przygotowania/pojedynczych kolejek.
 
