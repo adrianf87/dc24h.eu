@@ -87,8 +87,27 @@ void policy_flood_and_faults() {
     queues.receive(1,parse("BMSG "+source+" "+std::string(1000,'x')));
     require(queues.chat_statistics().values==std::array<std::uint64_t,9>{1,1,0,0,0,0,0,0,2},"Queue refusal counted transport delivery or internal failure");
 }
+
+void rejection_allocation_failure() {
+    LoginHub hub;
+    std::string welcome;
+    const auto sender = join(hub, 1, welcome);
+    const auto observer = join(hub, 2, welcome);
+    (void)drain(hub, 1);
+    const auto invalid = parse("BMSG " + sender + " RejectedSecret ME2");
+    fail_allocations = true;
+    hub.receive(1, invalid);
+    fail_allocations = false;
+    require(hub.must_close(1) && hub.ready(2), "MSG rejection allocation failure escaped the sender session");
+    require(hub.output(2).empty(), "Rejected message reached the observer");
+    require(hub.chat_statistics().values == std::array<std::uint64_t, 9>{1, 0, 0, 0, 0, 1, 0, 0, 0},
+            "MSG rejection allocation failure lost its error outcome");
+    const auto recovery = "BMSG " + observer + " StillReady";
+    hub.receive(2, parse(recovery));
+    require(drain(hub, 2) == recovery + '\n', "Observer could not chat after another session's failure");
+}
 }
 int main() {
-    try { saturation(); lifecycle(); policy_flood_and_faults(); std::cout<<"PASS: bounded private chat telemetry, exact outcomes and failure accounting\n"; }
+    try { saturation(); lifecycle(); policy_flood_and_faults(); rejection_allocation_failure(); std::cout<<"PASS: bounded private chat telemetry, exact outcomes and failure accounting\n"; }
     catch (const std::exception& e) { fail_allocations=false; std::cerr<<"FAIL: "<<e.what()<<'\n'; return 1; }
 }

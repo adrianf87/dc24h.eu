@@ -40,8 +40,10 @@ void LoginHub::receive(Id id, const Message& message, chat::FloodClock::time_poi
     try { receive_impl(id, message, chat_now, hub_command, attempts); }
     catch (const std::bad_alloc&) {
         if (message.kind != Command::sup && message.kind != Command::inf &&
-            message.kind != Command::sta && message.kind != Command::qui && !connection_request) { throw; }
+            message.kind != Command::sta && message.kind != Command::qui &&
+            message.kind != Command::msg && !connection_request) { throw; }
         // Include negotiation, validation and terminal diagnostics in source fault isolation.
+        if (message.kind == Command::msg) { attempts.chat.outcome(chat::Event::internal_error); }
         attempts.transfer.outcome(transfers::Outcome::error);
         attempts.outcome = "error";
         if (found != peers_.end()) {
@@ -173,10 +175,7 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             transfer_attempt.outcome(transfers::Outcome::error);
             check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));return;
         }
-        if (message.kind!=Command::msg) { throw; }
-        attempt.outcome(chat::Event::internal_error);
-        check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
-        return;
+        throw;
     }
     if (const auto error = observation) {
         const auto* state_error = std::get_if<StateError>(&*error);

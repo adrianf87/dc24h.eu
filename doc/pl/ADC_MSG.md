@@ -57,7 +57,7 @@ Plik `include/dc24h/adc/msg.hpp` udostępnia:
 - `serialize_msg(message) -> variant<string, MsgError>`: waliduje semantykę i zwraca jedną samodzielną ramkę zakończoną LF. Błąd nie zwraca częściowego wyjścia. Poprawne nagłówki, tekst, nieznane pola i kolejność flag są zachowywane.
 - `make_msg(text, MsgOptions) -> Message`: sprawdzany lokalny builder, domyślnie IMSG. Opcje obejmują typ nagłówka, typowane SID źródła/celu/grupy, ME i selektory funkcji. Błędne opcje powodują invalid_argument; błędy alokacji propagują się. Bez obcinania tekstu i zmian stanu serwera.
 
-Obowiązują istniejące limity aplikacji: 16384 bajty zakodowanej treści ramki bez LF, 128 parametrów z tekstem i 128 selektorów funkcji. Nie są to limity narzucone przez ADC. Nagłówek, separatory i rozwinięte sekwencje escaping wchodzą do budżetu. Wynik ma najwyżej 16385 bajtów z LF. Nie dodano osobnego limitu długości czatu. Walidacja może alokować; wspólny serializator używa parsera do kontroli spójności.
+Obowiązują istniejące limity aplikacji: 16384 bajty zakodowanej treści ramki bez LF, 128 parametrów z tekstem i 128 selektorów funkcji. Nie są to limity narzucone przez ADC. Nagłówek, separatory i rozwinięte sekwencje escaping wchodzą do budżetu. Wynik ma najwyżej 16385 bajtów z LF. Nie dodano osobnego limitu długości czatu. Walidacja liczy zakodowane bajty według tych samych reguł co serializacja, bez budowania ramki. Sprawdza UTF-8 i NFC w odkodowanych parametrach. Sprawdzanie normalizacji Unicode może wymagać alokacji pamięci.
 
 ## Integracja
 

@@ -182,14 +182,6 @@ ParseResult parse_line(std::string_view body) {
         }
     }
     if (count - index > max_parameters) { return ParseError::too_many_parameters; }
-    if (!ascii) {
-        switch (text::check_nfc(body)) {
-        case text::NfcCheck::valid: break;
-        case text::NfcCheck::invalid_utf8: return ParseError::invalid_utf8;
-        case text::NfcCheck::not_normalized: return ParseError::non_normalized_text;
-        }
-    }
-
     Message result{type, std::string(body.substr(1, 3)), recognize_command(body.substr(1, 3)),
                    {}, {}, {}, {}, std::nullopt};
     if (!source.empty()) { result.source.emplace(source); }
@@ -202,6 +194,15 @@ ParseResult parse_line(std::string_view body) {
     for (; index < count; ++index) {
         auto value = unescape(token(index));
         if (!value) { return ParseError::invalid_escape; }
+        if (!ascii) {
+            // Validate decoded text. The 's' and 'n' in escapes are wire
+            // syntax and must never act as bases for Unicode composition.
+            switch (text::check_nfc(*value)) {
+            case text::NfcCheck::valid: break;
+            case text::NfcCheck::invalid_utf8: return ParseError::invalid_utf8;
+            case text::NfcCheck::not_normalized: return ParseError::non_normalized_text;
+            }
+        }
         result.parameters.push_back(std::move(*value));
     }
     if (const auto error = wire::validate_arguments(result.kind, result.parameters, result.positional_count)) {

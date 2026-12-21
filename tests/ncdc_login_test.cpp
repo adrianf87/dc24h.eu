@@ -366,8 +366,8 @@ void LoginScenario::chat_and_reconnect() {
     ncdc_.command("dc24hLoginProbe");
     expect("BMSG " + replacement_sid_ + " dc24hLoginProbe");
     ncdc_.expect_text("dc24hLoginProbe");
-    ncdc_.command(R"(dc24hPublicŻółw 😀 path\folder)");
-    expect("BMSG " + replacement_sid_ + R"( dc24hPublicŻółw\s😀\spath\\folder)");
+    ncdc_.command("dc24hPublicŻółw 😀 \u0301path\\folder");
+    expect("BMSG " + replacement_sid_ + " dc24hPublicŻółw\\s😀\\s\u0301path\\\\folder");
     ncdc_.expect_text("dc24hPublicŻółw");
     echo("BMSG " + observer_->sid + R"( dc24hValidatedŻółw\s😀\nsecond\\line ME0)");
     ncdc_.expect_text("dc24hValidatedŻółw");

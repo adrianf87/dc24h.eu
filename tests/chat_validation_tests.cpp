@@ -114,9 +114,14 @@ void states_and_revalidation() {
         require(std::get<ChatValidationError>(validate_chat(core,id(1),parse(wire))) == ChatValidationError::unsupported_type, "Hub scope became client chat");
     }
     const auto before=sessions.statistics(); bool failed=false, success=false;
+    const auto unicode = parse("BMSG AAAB Żółw");
+    allocation_budget = 0;
+    const auto ascii = validate_chat(core, id(1), message);
+    allocation_budget = -1;
+    require(std::holds_alternative<MsgView>(ascii), "ASCII validation allocated a wire frame");
     for (long budget=0; budget<100 && !success; ++budget) {
         allocation_budget=budget;
-        try { const auto result=validate_chat(core,id(1),message); allocation_budget=-1; require(std::holds_alternative<MsgView>(result), "Fault campaign typed error"); success=true; }
+        try { const auto result=validate_chat(core,id(1),unicode); allocation_budget=-1; require(std::holds_alternative<MsgView>(result), "Fault campaign typed error"); success=true; }
         catch (const std::bad_alloc&) { allocation_budget=-1; failed=true; }
         require(sessions.statistics() == before, "Validation allocated partial session changes");
     }

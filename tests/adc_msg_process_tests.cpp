@@ -183,6 +183,16 @@ void valid_frames_and_syntax_recovery(const std::string& binary, const std::stri
         peer.write_fragmented(echo + '\n', 1);
         expect_line(peer, echo);
 
+        auto exact = broadcast + " LimitPrivate\\s\u0301\\n\u0301";
+        constexpr std::size_t max_body_bytes = 16'384;
+        const std::string_view flags = " ME1";
+        while (exact.size() + flags.size() + 2 <= max_body_bytes) { exact += "\\s"; }
+        exact.append(max_body_bytes - exact.size() - flags.size(), 'x');
+        const auto oversized = exact + 'x' + std::string(flags);
+        exact += flags;
+        peer.write_fragmented(exact + '\n', 1024);
+        expect_line(peer, exact);
+
         struct Frame {
             std::string prefix;
             std::string flags;
@@ -202,7 +212,8 @@ void valid_frames_and_syntax_recovery(const std::string& binary, const std::stri
         }
 
         const auto recovered = broadcast + " ValidAfterSyntax";
-        for (const auto& malformed : {broadcast, broadcast + " Bad\\q", broadcast + " hi bad", std::string(16385, 'x')}) {
+        for (const auto& malformed : {broadcast, broadcast + " Bad\\q", broadcast + " hi bad",
+                                      broadcast + " NonNfc\\se\u0301", oversized}) {
             peer.send(malformed);
             peer.send(recovered);
             expect_line(peer, recovered);
