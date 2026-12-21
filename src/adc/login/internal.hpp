@@ -39,19 +39,22 @@ struct LoginHub::ReceiveAttempts {
 };
 
 struct LoginHub::OutputFrame {
-    using Owned = PreparedWelcomeFrame;
-    std::variant<Owned,SharedPublicChatFrame,SharedPrivateChatFrame,SharedHubMessageFrame,SharedSearchFrame,SharedResultFrame,SharedConnectionFrame,SharedStatusFrame> content;
+    using Owned = PreparedFrame;
+    using Shared = std::shared_ptr<const PreparedFrame>;
+    std::variant<Owned,Shared,SharedPublicChatFrame,SharedPrivateChatFrame,SharedHubMessageFrame,SharedSearchFrame,SharedResultFrame,SharedConnectionFrame,SharedStatusFrame> content;
     Completion completion;
     bool checked{false};
     [[nodiscard]] const Message& message() const noexcept {
         return std::visit([](const auto& frame) -> const Message& {
             if constexpr (std::is_same_v<std::decay_t<decltype(frame)>, Owned>) { return frame.message; }
+            else if constexpr (std::is_same_v<std::decay_t<decltype(frame)>, Shared>) { return frame->message; }
             else { return frame->message(); }
         }, content);
     }
     [[nodiscard]] std::string_view wire() const noexcept {
         return std::visit([](const auto& frame) -> std::string_view {
             if constexpr (std::is_same_v<std::decay_t<decltype(frame)>, Owned>) { return frame.wire; }
+            else if constexpr (std::is_same_v<std::decay_t<decltype(frame)>, Shared>) { return frame->wire; }
             else { return frame->wire(); }
         }, content);
     }

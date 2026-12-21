@@ -64,11 +64,11 @@ hublist::Statistics LoginHub::hublist_statistics(users::TimePoint now) noexcept 
     return result;
 }
 
-void LoginHub::relay(Peer& source, const Message& message, bool include_source) {
+void LoginHub::relay(Peer& source, const std::shared_ptr<const PreparedFrame>& frame, bool include_source) {
     const auto subject = source.lifecycle.id().value();
     for (auto& [id, peer] : peers_) {
         if ((id != subject || include_source) && public_member(peer->lifecycle)) {
-            try { (void)enqueue(*peer, message, Completion::observe, OutputPolicy::presence); }
+            try { (void)enqueue_frame(*peer, {frame, Completion::observe}, OutputPolicy::presence); }
             catch (const std::bad_alloc&) {
                 check_model(sessions_.force_close(peer->lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));
             }

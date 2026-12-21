@@ -219,7 +219,7 @@ private:
     admin::MuteError mute_impl(Id actor, Id target, admin::MuteScope scope, bool enabled, users::TimePoint now);
     [[nodiscard]] bool bot_nickname_reserved(std::string_view nickname) const noexcept;
     void route_chat(Id id, const Message& message, chat::Attempt& attempt);
-    void relay(Peer& source, const Message& message, bool include_source);
+    void relay(Peer& source, const std::shared_ptr<const PreparedFrame>& frame, bool include_source);
     void announce_departure(const Departure& departure, std::uint64_t recipient_cutoff);
     LoginLimits limits_;
     logging::Logger* const logger_;

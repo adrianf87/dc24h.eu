@@ -93,7 +93,7 @@ std::array<SharedHubMessageFrame, 5> welcome_summary(std::string_view nickname, 
 } // namespace login_detail
 
 void LoginHub::complete_login(Peer& peer) {
-    std::optional<Message> published;
+    std::shared_ptr<const PreparedFrame> published;
     const auto previous_frames = peer.output.size();
     const auto rollback = [&] {
         while (peer.output.size() > previous_frames) { peer.output.pop_back(); }
@@ -139,16 +139,17 @@ void LoginHub::complete_login(Peer& peer) {
         notices.notices[5] = welcome_message_;
         notices.notices[6] = motd_message_;
         notices.notices[7] = topic_message_;
-        published = plan.frames().back().message;
         auto frames = std::move(plan).release();
+        published = std::make_shared<const PreparedFrame>(std::move(frames.back()));
+        frames.pop_back();
         // Stage the preflighted batch on the reactor thread. Charge and expose
         // it to the transport only after registration succeeds.
         UserLoginResult error;
         try {
             for (auto& frame : frames) {
-                const auto completion = &frame == &frames.back() ? Completion::own_inf : Completion::observe;
-                peer.output.push_back({std::move(frame), completion});
+                peer.output.push_back({std::move(frame), Completion::observe});
             }
+            peer.output.push_back({published, Completion::own_inf});
             const auto now = users::Clock::now();
             error = peer.verified_account ? user_login_.register_approved(peer.lifecycle.id(), peer.session, now)
                                           : user_login_.register_guest(peer.lifecycle.id(), peer.session, now);
@@ -170,7 +171,7 @@ void LoginHub::complete_login(Peer& peer) {
         return;
     }
     if (previous_frames == 0 && transport_changed_) { transport_changed_(peer.lifecycle.id()); }
-    relay(peer, *published, false);
+    relay(peer, published, false);
 }
 
 void LoginHub::queue_welcome_notice(Peer& peer) {

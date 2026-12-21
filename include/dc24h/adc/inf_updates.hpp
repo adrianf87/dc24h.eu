@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dc24h/adc/inf.hpp"
+#include "dc24h/adc/serializer.hpp"
 #include "dc24h/users/session_manager.hpp"
 
 namespace dc24h::adc {
@@ -30,12 +31,18 @@ public:
         InfFieldFailure* failure = nullptr);
 private:
     friend class LoginHub;
-    // The hub checks admission policy and the roster frame between these
-    // steps, during the same synchronous dispatch.
+    struct StagedUpdate {
+        users::User user;
+        std::optional<PreparedFrame> delta;
+    };
+    // The hub checks policy and stages output during the same synchronous
+    // dispatch, before committing either model.
     [[nodiscard]] std::variant<ClientInfo, InfUpdateFailure> prepare(users::SessionId id,
         const ClientSession& client, const Message& input, InfFieldFailure* failure) const;
-    [[nodiscard]] InfUpdateResult commit(users::SessionId id, ClientSession& client,
-        const Message& input, ClientInfo candidate, users::TimePoint now, const users::ShareLimits& share_limits);
+    [[nodiscard]] static std::variant<StagedUpdate, InfUpdateFailure> stage(const Message& input,
+        const ClientInfo& current, const ClientInfo& candidate, const users::ShareLimits& share_limits);
+    [[nodiscard]] std::optional<InfUpdateFailure> commit(users::SessionId id, ClientSession& client,
+        ClientInfo candidate, users::User user, users::TimePoint now);
     users::SessionManager& sessions_;
 };
 } // namespace dc24h::adc

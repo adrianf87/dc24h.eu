@@ -1,5 +1,4 @@
 #include "dc24h/adc/inf_updates.hpp"
-#include "dc24h/adc/serializer.hpp"
 #include "dc24h/adc/user.hpp"
 #include "dc24h/adc/user_login.hpp"
 
@@ -26,9 +25,15 @@ std::string_view inf_update_status(const InfUpdateFailure& error) noexcept {
 }
 InfUpdateResult InfUpdates::apply(users::SessionId id, ClientSession& client,
         const Message& input, users::TimePoint now, const users::ShareLimits& share_limits, InfFieldFailure* failure) {
+    static_assert(std::is_nothrow_move_constructible_v<InfUpdateResult>);
     auto prepared = prepare(id, client, input, failure);
     if (const auto* error = std::get_if<InfUpdateFailure>(&prepared)) { return *error; }
-    return commit(id, client, input, std::get<ClientInfo>(std::move(prepared)), now, share_limits);
+    auto& candidate = std::get<ClientInfo>(prepared);
+    auto staged = stage(input, *client.info(), candidate, share_limits);
+    if (const auto* error = std::get_if<InfUpdateFailure>(&staged)) { return *error; }
+    auto& [user, delta] = std::get<StagedUpdate>(staged);
+    if (const auto error = commit(id, client, std::move(candidate), std::move(user), now)) { return *error; }
+    return AppliedInfUpdate{delta ? std::optional{std::move(delta->message)} : std::nullopt};
 }
 
 std::variant<ClientInfo, InfUpdateFailure> InfUpdates::prepare(users::SessionId id, const ClientSession& client,
@@ -50,10 +55,9 @@ std::variant<ClientInfo, InfUpdateFailure> InfUpdates::prepare(users::SessionId 
     return std::get<ClientInfo>(std::move(prepared));
 }
 
-InfUpdateResult InfUpdates::commit(users::SessionId id, ClientSession& client, const Message& input,
-        ClientInfo candidate, users::TimePoint now, const users::ShareLimits& share_limits) {
-    static_assert(std::is_nothrow_move_constructible_v<InfUpdateResult>);
-    const auto sid = *Sid::parse(client.sid());
+std::variant<InfUpdates::StagedUpdate, InfUpdateFailure> InfUpdates::stage(const Message& input,
+        const ClientInfo& current, const ClientInfo& candidate, const users::ShareLimits& share_limits) {
+    const auto sid = candidate.source();
     auto user = user_from_info(candidate, sid);
     if (!user) { return InfUpdateFailure{InfUpdateError::invalid_public_user}; }
 
@@ -68,21 +72,27 @@ InfUpdateResult InfUpdates::commit(users::SessionId id, ClientSession& client, c
         }
         if (auto parameter = candidate.public_parameter(field.name)) {
             delta.parameters.push_back(std::move(*parameter));
-        } else if (client.info()->public_parameter(field.name)) {
+        } else if (current.field(field.name)) {
             delta.parameters.emplace_back(field.name); // Explicit cancellation.
         }
     }
-    std::optional<Message> public_delta;
+    std::optional<PreparedFrame> public_delta;
     if (!delta.parameters.empty()) {
-        if (!std::holds_alternative<std::string>(serialize(delta))) { return InfUpdateFailure{InfUpdateError::invalid_output}; }
-        public_delta.emplace(std::move(delta));
+        auto encoded = serialize(delta);
+        auto* wire = std::get_if<std::string>(&encoded);
+        if (!wire) { return InfUpdateFailure{InfUpdateError::invalid_output}; }
+        public_delta.emplace(PreparedFrame{std::move(delta), std::move(*wire)});
     }
-    // All projection/delta allocation precedes the registry's transactional
-    // update. After it succeeds, ClientInfo/result moves cannot throw.
-    if (const auto error = sessions_.update_user(id,std::move(*user),now)) {
-        return std::visit([](auto value) -> InfUpdateResult { return InfUpdateFailure{value}; },*error);
+    return StagedUpdate{std::move(*user), std::move(public_delta)};
+}
+
+std::optional<InfUpdateFailure> InfUpdates::commit(users::SessionId id, ClientSession& client,
+        ClientInfo candidate, users::User user, users::TimePoint now) {
+    // Once the index changes, only nonthrowing moves remain.
+    if (const auto error = sessions_.update_user(id, std::move(user), now)) {
+        return std::visit([](auto value) -> InfUpdateFailure { return value; }, *error);
     }
     client.commit_update(std::move(candidate));
-    return AppliedInfUpdate{std::move(public_delta)};
+    return std::nullopt;
 }
 } // namespace dc24h::adc

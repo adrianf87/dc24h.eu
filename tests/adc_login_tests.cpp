@@ -87,6 +87,11 @@ void guests() {
     }
     require(first[1].find("I4127.0.0.1") != std::string::npos, "Unnormalized peer address");
     hub.receive(1,parse("BINF "+one+" DE NIrenamed XX"));
+    const auto sender_delta = hub.output_for_write(1);
+    const auto observer_delta = hub.output_for_write(2);
+    require(!sender_delta.empty() && sender_delta.data() == observer_delta.data() &&
+            hub.queued_bytes() == sender_delta.size() + observer_delta.size(),
+            "Presence update did not share its encoding or charge each recipient");
     first=drain(hub,1); second=drain(hub,2);
     require(first==second && first.size()==1 && first[0].find(" DE ")!=std::string::npos && first[0].find("XX")==std::string::npos &&
         first[0].find(" ID")==std::string::npos, "Incremental update cancellation/privacy");

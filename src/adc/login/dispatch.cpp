@@ -99,7 +99,7 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             reject_inf(peer, inf_update_status(*error), offending, failure);
             return;
         }
-        auto candidate = std::get<ClientInfo>(std::move(prepared));
+        auto& candidate = std::get<ClientInfo>(prepared);
         if (std::ranges::any_of(message.parameters, [](const auto& token) { return token.starts_with("NI"); })) {
             const auto nickname = *candidate.field("NI");
             if (limits_.authentication &&
@@ -115,35 +115,49 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
         }
         // A small delta can make a full entry too large for a future welcome.
         if (limits_.output_per_client <= max_frame_bytes) {
-            const auto snapshot = serialize(candidate.public_message(*Sid::parse(peer.session.sid())));
+            const auto snapshot = serialize(candidate.public_message(candidate.source()));
             const auto* wire = std::get_if<std::string>(&snapshot);
             if (!wire || wire->size() > limits_.output_per_client) {
                 check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::output_limit, users::Clock::now()));
                 return;
             }
         }
-        const auto update = inf_updates_.commit(peer.lifecycle.id(), peer.session, message, std::move(candidate),
-            users::Clock::now(), limits_.hub_profile.share_limits);
-        if (const auto* error = std::get_if<InfUpdateFailure>(&update)) {
+        auto staged = InfUpdates::stage(message, *peer.session.info(), candidate, limits_.hub_profile.share_limits);
+        if (const auto* error = std::get_if<InfUpdateFailure>(&staged)) {
             if (const auto* violation = std::get_if<users::ShareViolation>(error)) {
-                const auto range = limits_.hub_profile.share_limits.effective(peer.session.info()->authenticated_role());
+                const auto range = limits_.hub_profile.share_limits.effective(candidate.authenticated_role());
                 reject(peer, inf_update_status(*error), offending, share_denial(range, *violation));
             } else {
                 reject_inf(peer, inf_update_status(*error), offending, failure);
             }
             return;
         }
-        if (const auto& delta = std::get<AppliedInfUpdate>(update).message) {
+        auto& [user, delta] = std::get<InfUpdates::StagedUpdate>(staged);
+        std::shared_ptr<const PreparedFrame> frame;
+        if (delta) {
+            // Cancellations take space in the delta but disappear from the snapshot.
+            if (delta->wire.size() > limits_.output_per_client) {
+                check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::output_limit, users::Clock::now()));
+                return;
+            }
+            frame = std::make_shared<const PreparedFrame>(std::move(*delta));
+        }
+        if (const auto error = inf_updates_.commit(peer.lifecycle.id(), peer.session, std::move(candidate),
+                std::move(user), users::Clock::now())) {
+            reject_inf(peer, inf_update_status(*error), offending, failure);
+            return;
+        }
+        if (frame) {
             outcome = "user_updated";
             if (logger_ && logger_->connection_json_enabled()) {
-                const auto user = connection_diagnostic(id);
+                const auto diagnostic = connection_diagnostic(id);
                 logger_->event_json(JsonCategory::adc, "user_updated", {
-                    {"connection_id", id}, {"sid", user.sid}, {"nickname", user.nickname},
-                    {"client", user.client}, {"client_version", user.client_version},
-                    {"changed_fields", delta->parameters.size()},
+                    {"connection_id", id}, {"sid", diagnostic.sid}, {"nickname", diagnostic.nickname},
+                    {"client", diagnostic.client}, {"client_version", diagnostic.client_version},
+                    {"changed_fields", frame->message.parameters.size()},
                 });
             }
-            relay(peer, *delta, true);
+            relay(peer, frame, true);
         } else { outcome = "unchanged"; }
         return;
     }
