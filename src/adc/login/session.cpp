@@ -82,38 +82,44 @@ void LoginHub::disconnect(Id id, bool announce, users::CloseCause cause, users::
     const auto recipient_cutoff = peer.departure_cutoff.value_or(last_publication_);
     // Reclaim all source resources before any allocating public notification.
     // This also releases global queue capacity for the surviving peers' QUI.
-    queued_ -= peer.queued;
+    discard_output(peer, false);
     peer.session.disconnect();
     peers_.erase(found); // Drop protocol/output references before deleting the model.
     if (user_disconnect_.release(departure->id)) { throw std::logic_error("User disconnect cleanup failed"); }
     if (announce && departure->first) { announce_departure(*departure, recipient_cutoff); }
 }
 void LoginHub::announce_departure(const Departure& departure, std::uint64_t recipient_cutoff) {
-    const auto notify = [&](const Peer& peer) {
+    if (!departure.public_sid && !departure.invalid_public_sid) { return; }
+    const auto notify = [recipient_cutoff](const auto& entry) {
+        const auto& peer = *entry.second;
         return public_member(peer.lifecycle) && peer.publication <= recipient_cutoff;
     };
-    const auto fail_recipient = [this](Peer& peer) {
-        check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
-    };
-    std::optional<Message> notice;
+    auto recipient = std::ranges::find_if(peers_, notify);
+    if (recipient == peers_.end()) { return; }
+
+    std::shared_ptr<const PreparedFrame> notice;
     if (departure.public_sid) {
-        try { notice.emplace(make_quit(*departure.public_sid)); }
-        catch (const std::bad_alloc&) {
-            // A client that cannot learn this departure must not keep using a
-            // stale list. Do not allocate another frame under memory pressure.
-            for (auto& [id,peer] : peers_) {
-                (void)id;
-                if (notify(*peer)) { fail_recipient(*peer); }
+        try {
+            auto message = make_quit(*departure.public_sid);
+            auto encoded = serialize(message);
+            if (auto* wire = std::get_if<std::string>(&encoded)) {
+                notice = std::make_shared<const PreparedFrame>(PreparedFrame{std::move(message), std::move(*wire)});
             }
-            return;
+        } catch (const std::bad_alloc&) {
+            // Close affected peers below without attempting another allocation.
         }
-    } else if (!departure.invalid_public_sid) { return; } // Anonymous connection.
-    for (auto& [id,peer] : peers_) {
-        (void)id;
-        if (!notify(*peer)) { continue; }
-        if (!notice) { fail_recipient(*peer); continue; }
-        try { (void)enqueue(*peer, *notice, Completion::observe, OutputPolicy::presence); }
-        catch (const std::bad_alloc&) { fail_recipient(*peer); }
+    }
+    for (; recipient != peers_.end(); ++recipient) {
+        if (!notify(*recipient)) { continue; }
+        auto& peer = *recipient->second;
+        try {
+            // Charge the full wire length per peer. Under pressure, close the
+            // affected recipient without scanning or evicting other queues.
+            if (notice && enqueue_frame(peer, {notice, Completion::observe}, OutputPolicy::required)) { continue; }
+        } catch (const std::bad_alloc&) {
+            // An isolated queue failure leaves the shared notice usable.
+        }
+        if (public_member(peer.lifecycle)) { force_close_for_output(peer, users::CloseCause::internal_error); }
     }
 }
 bool LoginHub::closing(Id id) const { return session_model(id).closing(); }

@@ -193,6 +193,7 @@ private:
     template<class Packet> bool enqueue_shared(Peer& peer, std::shared_ptr<const Packet> frame);
     bool enqueue_frame(Peer& peer, OutputFrame frame, OutputPolicy policy, bool front = false);
     void discard_output(Peer& peer, bool keep_front) noexcept;
+    void force_close_for_output(Peer& peer, users::CloseCause cause);
     bool make_room_for_presence(Peer& peer, std::size_t bytes);
     [[nodiscard]] Message localized_status(StatusCode code, std::string_view text,
         std::optional<std::string_view> command = {}) const;

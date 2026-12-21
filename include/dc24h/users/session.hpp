@@ -108,6 +108,7 @@ public:
     [[nodiscard]] Transport transport() const noexcept { return transport_; }
     [[nodiscard]] Phase phase() const noexcept { return phase_; }
     [[nodiscard]] const Timeline& timeline() const noexcept { return timeline_; }
+    [[nodiscard]] TimePoint last_mutation() const noexcept { return last_; }
     [[nodiscard]] const Identity* identity() const noexcept { return user_ ? &user_->identity() : nullptr; }
     [[nodiscard]] const std::optional<User>& user() const noexcept { return user_; }
     [[nodiscard]] bool was_ready() const noexcept { return timeline_.ready.has_value(); }
