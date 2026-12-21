@@ -176,6 +176,68 @@ void output_limits() {
     require(hub.queued_bytes()==0 && hub.users()==0, "Overflow cleanup");
 }
 
+void welcome_budget() {
+    LoginLimits limits;
+    limits.command_bot = true;
+    limits.welcome_text.reset();
+    LoginHub reference(limits);
+    const auto first = handshake(reference, 1);
+    reference.receive(1, identity(first, 1, "First"));
+    std::size_t first_welcome_bytes = 0;
+    for (const auto& frame : drain(reference, 1)) { first_welcome_bytes += frame.size(); }
+    const auto second = handshake(reference, 2);
+    reference.receive(2, identity(second, 2, "Second"));
+    const auto frames = drain(reference, 2);
+    require(frames.size() == 4 && frames[0].starts_with("IINF ") && frames[2].starts_with("BINF 7777 ") &&
+            frames[3].starts_with("BINF " + second + " "), "Reference welcome order");
+    std::size_t welcome_bytes = 0;
+    for (const auto& frame : frames) { welcome_bytes += frame.size(); }
+
+    auto exact_limits = limits;
+    exact_limits.output_per_client = exact_limits.output_total = first_welcome_bytes;
+    LoginHub exact(exact_limits);
+    const auto accepted = handshake(exact, 1);
+    exact.receive(1, identity(accepted, 1, "First"));
+    require(exact.queued_bytes() == first_welcome_bytes && drain(exact, 1).size() == 3 && exact.ready(1),
+            "Exact hub output budget failed");
+
+    for (const bool fits : {true, false}) {
+        limits.output_per_client = welcome_bytes - (fits ? 0 : 1);
+        LoginHub hub(limits);
+        const auto observer = handshake(hub, 1);
+        hub.receive(1, identity(observer, 1, "First"));
+        drain(hub, 1);
+        const auto joining = handshake(hub, 2);
+        hub.receive(2, identity(joining, 2, "Second"));
+        if (fits) {
+            require(hub.queued_bytes() == welcome_bytes + hub.output(1).size() &&
+                    drain(hub, 2).size() == frames.size() && hub.ready(2), "Exact welcome budget failed");
+        } else {
+            require(hub.overloaded(2) && hub.must_close(2) && !hub.session_model(2).identity() &&
+                    hub.output(1).empty() && hub.output(2).empty() && hub.queued_bytes() == 0,
+                    "One-byte-short welcome published a join or queued a partial list");
+        }
+    }
+
+    const std::string notice(100, 'x');
+    const auto notice_bytes = notice.size() + std::string_view("IMSG \n").size();
+    limits.output_per_client = welcome_bytes;
+    limits.output_total = welcome_bytes + notice_bytes - 1;
+    LoginHub hub(limits);
+    const auto observer = handshake(hub, 1);
+    hub.receive(1, identity(observer, 1, "First"));
+    drain(hub, 1);
+    const auto joining = handshake(hub, 2);
+    const auto recipient = dc24h::users::SessionId::from_value(1);
+    require(std::get<dc24h::chat::DispatchReport>(hub.send_hub_message(notice, recipient)).queued == 1,
+            "Global welcome limit fixture failed");
+    const auto pinned = hub.output_for_write(1);
+    hub.receive(2, identity(joining, 2, "Second"));
+    require(hub.overloaded(2) && !hub.session_model(2).identity() && hub.output(2).empty() &&
+            hub.queued_bytes() == notice_bytes && hub.output_for_write(1).data() == pinned.data(),
+            "Global welcome limit touched existing output or registered the joiner");
+}
+
 void updated_roster_limits() {
     LoginLimits limits;
     limits.output_per_client = 256;
@@ -185,6 +247,11 @@ void updated_roster_limits() {
     hub.receive(1, identity(sid, 1, "Owner"));
     const auto original = drain(hub, 1);
     require(hub.ready(1) && original.size() == 2, "Roster limit fixture failed");
+    const auto observer = handshake(hub, 2);
+    hub.receive(2, identity(observer, 2, "Observer"));
+    drain(hub, 2);
+    drain(hub, 1);
+    require(hub.ready(2), "Observer could not complete its initial roster");
 
     // The full roster entry fits exactly after escaping its new field.
     const auto padding = limits.output_per_client - original.back().size() - 3;
@@ -194,13 +261,12 @@ void updated_roster_limits() {
     const auto delta = "BINF " + sid + " EM" + email;
     hub.receive(1, parse(delta));
     require(drain(hub, 1) == std::vector<std::string>{delta + '\n'}, "Exactly fitting INF was rejected");
+    require(drain(hub, 2) == std::vector<std::string>{delta + '\n'}, "Observer missed the fitting INF delta");
 
-    const auto observer = handshake(hub, 2);
-    hub.receive(2, identity(observer, 2, "Observer"));
-    const auto roster = drain(hub, 2);
-    require(hub.ready(2) && roster.size() == 3 && roster[1].size() == limits.output_per_client &&
-            roster[1].starts_with("BINF " + sid + ' '), "Updated INF did not fit in the welcome roster");
-    drain(hub, 1);
+    const auto joining = handshake(hub, 3);
+    hub.receive(3, identity(joining, 3, "Joining"));
+    require(hub.overloaded(3) && hub.output(3).empty() && hub.users() == 2,
+            "A single fitting INF left room for an oversized welcome");
 
     hub.receive(1, parse(delta + 'x'));
     const auto* model = hub.sessions().find(*dc24h::users::SessionId::from_value(1));
@@ -249,10 +315,9 @@ void nickname_update_policy() {
             "Admitted rename lost duplicate-nickname handling");
 }
 
-void streamed_roster() {
+void snapshot_roster() {
     LoginLimits limits;
-    limits.output_per_client = 384;
-    limits.output_total = 4096;
+    limits.output_per_client = 4096;
     limits.welcome_text.reset();
     LoginHub hub(limits);
     const auto late = handshake(hub, 1);
@@ -263,7 +328,7 @@ void streamed_roster() {
         info.parameters[4] = "DE" + std::string(72, 'x');
         hub.receive(id, info);
         for (LoginHub::Id observer = 2; observer <= id; ++observer) { drain(hub, observer); }
-        require(hub.ready(id), "A roster larger than the queue blocked a valid login");
+        require(hub.ready(id), "Roster fixture login failed");
     }
 
     const auto joining = handshake(hub, 9);
@@ -288,12 +353,16 @@ void streamed_roster() {
         const bool own = lines.back().starts_with("BINF " + joining + " ");
         require(hub.consume(9, frame.size()) == own, "Only the final own INF can finish synchronization");
     }
-    require(hub.ready(9) && lines.size() == 9, "Streaming lost roster entries or emitted duplicates");
-    require(lines[0].starts_with("BINF " + sids[0] + " ") &&
-        lines[1].starts_with("BINF " + sids[2] + " ") && lines[1].find(" DELive") != std::string::npos &&
-        lines[6].starts_with("BINF " + joining + " ") &&
-        lines[7] == "BINF " + sids[0] + " DEStaged\n" && lines[8].starts_with("BINF " + late + " "),
-        "Changed, departed or newly admitted users crossed the own-INF boundary");
+    require(hub.ready(9) && lines.size() == 12, "Snapshot or subsequent presence events were lost");
+    for (std::size_t index = 0; index < sids.size(); ++index) {
+        require(lines[index].starts_with("BINF " + sids[index] + " ") &&
+                lines[index].find(" DE" + std::string(72, 'x')) != std::string::npos,
+                "Initial entries changed after admission or went out of order");
+    }
+    require(lines[7].starts_with("BINF " + joining + " ") &&
+        lines[8] == "BINF " + sids[0] + " DEStaged\n" && lines[9] == "BINF " + sids[2] + " DELive\n" &&
+        lines[10] == "IQUI " + sids[1] + "\n" && lines[11].starts_with("BINF " + late + " "),
+        "Presence updates did not follow the snapshot in FIFO order");
     drain(hub, 1);
     require(hub.ready(1), "Concurrent admission did not finish");
 }
@@ -335,9 +404,10 @@ void nickname_reuse_during_welcome() {
                 "Nickname reuse changed a partially written roster entry");
         require(!hub.consume(3, remaining.size()), "Roster entry ended synchronization");
         const auto frames = drain(hub, 3);
-        require(hub.ready(3) && frames.size() == 3 && frames[0] == release &&
-                frames[1].starts_with("BINF " + second + " ") && frames[1].find(" NIOriginal") != frames[1].npos &&
-                frames[2].starts_with("BINF " + joining + " "),
+        require(hub.ready(3) && frames.size() == 4 &&
+                frames[0].starts_with("BINF " + second + " ") && frames[0].find(" NISecond") != frames[0].npos &&
+                frames[1].starts_with("BINF " + joining + " ") && frames[2] == release &&
+                frames[3] == "BINF " + second + " NIOriginal\n",
                 "Welcome published a reused nickname before releasing its previous owner");
     }
 }
@@ -367,17 +437,42 @@ void late_nickname_reuse_during_welcome() {
     hub.receive(2, parse("BINF " + second + " NIOriginal"));
 
     const auto frames = drain(hub, 3);
-    require(hub.ready(3) && frames.size() == 6 && frames[0].starts_with("BINF " + first + " ") &&
-            frames[1].starts_with("BINF " + late + " ") && frames[1].find(" NIOriginal") != frames[1].npos &&
-            frames[2] == "BINF " + late + " NIRenamed\n" && frames[3].starts_with("BINF " + second + " ") &&
-            frames[3].find(" NIOriginal") != frames[3].npos && frames[4].starts_with("BINF " + joining + " ") &&
-            frames[5].starts_with("IMSG "), "Welcome reordered a late join, rename, or topic announcement");
+    require(hub.ready(3) && frames.size() == 7 && frames[0].starts_with("BINF " + first + " ") &&
+            frames[1].starts_with("BINF " + second + " ") && frames[1].find(" NISecond") != frames[1].npos &&
+            frames[2].starts_with("BINF " + joining + " ") &&
+            frames[3].starts_with("BINF " + late + " ") && frames[3].find(" NIOriginal") != frames[3].npos &&
+            frames[4].starts_with("IMSG ") && frames[5] == "BINF " + late + " NIRenamed\n" &&
+            frames[6] == "BINF " + second + " NIOriginal\n", "Welcome reordered a late join, rename, or topic announcement");
+}
+
+void closing_member() {
+    LoginLimits limits;
+    limits.welcome_text.reset();
+    LoginHub hub(limits);
+    const auto joining = handshake(hub, 1); // Older session ID, later admission.
+    const auto closing = handshake(hub, 2);
+    hub.receive(2, identity(closing, 2, "Closing"));
+    drain(hub, 2);
+    const auto observer = handshake(hub, 3);
+    hub.receive(3, identity(observer, 3, "Observer"));
+    drain(hub, 3);
+    drain(hub, 2);
+
+    hub.close(2, CloseReason::idle_timeout);
+    hub.receive(1, identity(joining, 1, "Joining"));
+    hub.disconnect(2);
+    const auto frames = drain(hub, 1);
+    require(hub.ready(1) && frames.size() == 3 && frames[1].starts_with("BINF " + observer + " ") &&
+            frames.back().starts_with("BINF " + joining + " "), "Closing user appeared in a later roster or sent it a quit");
+    const auto observed = drain(hub, 3);
+    require(observed.size() == 2 && observed[0].starts_with("BINF " + joining + " ") &&
+            observed[1] == "IQUI " + closing + "\n", "Existing observer missed the departure");
 }
 
 void global_output_pressure() {
     LoginLimits limits;
-    limits.output_per_client = 512;
-    limits.output_total = 512;
+    limits.output_per_client = 640;
+    limits.output_total = 640;
     limits.welcome_text.reset();
     LoginHub hub(limits);
     const auto first = handshake(hub, 1);
@@ -394,7 +489,7 @@ void global_output_pressure() {
     }
     const auto congested = dc24h::users::SessionId::from_value(2);
     const auto healthy = dc24h::users::SessionId::from_value(3);
-    const auto queued = std::get<dc24h::chat::DispatchReport>(hub.send_hub_message(std::string(500, 'x'), congested));
+    const auto queued = std::get<dc24h::chat::DispatchReport>(hub.send_hub_message(std::string(628, 'x'), congested));
     const auto refused = std::get<dc24h::chat::DispatchReport>(hub.send_hub_message("Optional notice", healthy));
     require(queued.queued == 1 && refused.queued == 0 && hub.ready(3) && hub.output(3).empty(),
             "Aggregate pressure on ordinary output closed a healthy recipient");
@@ -436,8 +531,8 @@ void command_bot_roster() {
         require(frame.starts_with(prefix) && !hub.consume(2, frame.size()), "Welcome roster lost an earlier entry");
     }
     const auto staged = hub.output_for_write(2);
-    require(staged.starts_with("BINF 7777 ID") && staged.find(" NIUpdatedBot ") != std::string_view::npos,
-            "Welcome roster did not use the latest bot nickname");
+    require(staged.starts_with("BINF 7777 ID") && staged.find(" NIdc24h.eu ") != std::string_view::npos,
+            "Welcome roster did not keep the snapshotted bot nickname");
     profile.bot_nickname = "StagedBot";
     hub.update_hub_profile(profile);
     hub.poll_command_bot();
@@ -445,8 +540,9 @@ void command_bot_roster() {
     require(drain(hub, 1) == std::vector<std::string>{"BINF 7777 NIStagedBot\n"},
             "An online user missed the staged bot rename");
     const auto roster = drain(hub, 2);
-    require(hub.ready(2) && roster.size() == 3 && roster[0].find(" NIUpdatedBot ") != std::string::npos &&
-            roster[1].starts_with("BINF " + second + " ") && roster[2] == "BINF 7777 NIStagedBot\n",
+    require(hub.ready(2) && roster.size() == 4 && roster[0].find(" NIdc24h.eu ") != std::string::npos &&
+            roster[1].starts_with("BINF " + second + " ") && roster[2] == "BINF 7777 NIUpdatedBot\n" &&
+            roster[3] == "BINF 7777 NIStagedBot\n",
             "Bot renames duplicated the roster or crossed the own-INF boundary");
 
     const auto congested = dc24h::users::SessionId::from_value(2);
@@ -514,9 +610,9 @@ void inf_diagnostics() {
 }
 int main() {
     try {
-        serialization(); guests(); partial_roster(); rejection(); output_limits();
+        serialization(); guests(); partial_roster(); rejection(); output_limits(); welcome_budget();
         updated_roster_limits(); nickname_update_policy();
-        streamed_roster(); nickname_reuse_during_welcome(); late_nickname_reuse_during_welcome(); global_output_pressure();
+        snapshot_roster(); nickname_reuse_during_welcome(); late_nickname_reuse_during_welcome(); closing_member(); global_output_pressure();
         localized_greeting_boundary(); command_bot_roster(); inf_diagnostics();
         std::cout << "PASS: streamed guest login, queue bounds, registry and INF diagnostics\n";
     }

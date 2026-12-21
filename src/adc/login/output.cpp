@@ -25,7 +25,7 @@ std::string_view status_description(std::string_view code) noexcept {
 } // namespace
 
 void LoginHub::discard_output(Peer& peer, bool keep_front) noexcept {
-    peer.welcome.reset();
+    peer.welcome_notices.reset();
     std::size_t remaining = 0;
     if (keep_front && !peer.output.empty()) {
         const auto& front = peer.output.front();
@@ -71,10 +71,8 @@ bool LoginHub::enqueue_frame(Peer& peer, OutputFrame frame, OutputPolicy policy,
     if (policy == OutputPolicy::ordinary && size > limits_.output_total - queued_) { return false; }
     if (policy == OutputPolicy::presence && !make_room_for_presence(peer, size)) { return false; }
     const bool notify = peer.output.empty();
-    const bool nickname_released = frame.completion == Completion::nickname_release;
     if (front) { peer.output.push_front(std::move(frame)); }
     else { peer.output.push_back(std::move(frame)); }
-    if (peer.welcome && nickname_released) { peer.welcome->nickname_released = true; }
     peer.queued += size;
     queued_ += size;
     if (notify && transport_changed_) { transport_changed_(peer.lifecycle.id()); }
@@ -222,10 +220,10 @@ bool LoginHub::consume(Id id, std::size_t bytes, users::TimePoint completed_at) 
             try { send_user_info(peer); }
             catch (const std::bad_alloc&) {}
         }
-        if (peer.welcome) { (void)queue_welcome(peer, true); }
+        queue_welcome_notice(peer);
         return true;
     }
-    if (frame.completion == Completion::welcome && peer.welcome) { (void)queue_welcome(peer, true); }
+    if (frame.completion == Completion::welcome_notice) { queue_welcome_notice(peer); }
     return false;
 }
 

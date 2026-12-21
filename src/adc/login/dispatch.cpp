@@ -122,7 +122,6 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
                 return;
             }
         }
-        const bool nickname_changed = candidate.field("NI") != peer.session.info()->field("NI");
         const auto update = inf_updates_.commit(peer.lifecycle.id(), peer.session, message, std::move(candidate),
             users::Clock::now(), limits_.hub_profile.share_limits);
         if (const auto* error = std::get_if<InfUpdateFailure>(&update)) {
@@ -144,7 +143,7 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
                     {"changed_fields", delta->parameters.size()},
                 });
             }
-            relay(peer, *delta, true, nickname_changed ? Completion::nickname_release : Completion::observe);
+            relay(peer, *delta, true);
         } else { outcome = "unchanged"; }
         return;
     }

@@ -230,24 +230,38 @@ void cancelled_own_inf() {
 }
 void live_registration_allocation_failure() {
     bool isolated = false, success = false;
-    for (long budget = 0; budget < 256 && !success; ++budget) {
-        adc::LoginHub hub; hub.connect(1,"127.0.0.1"); hub.receive(1,parse("HSUP ADBASE ADTIGR"));
-        hub.consume(1,hub.output(1).size()); const std::string line(hub.output(1)); hub.consume(1,line.size());
-        const auto initial = identity(line.substr(5,4),5,"MemoryGuest");
+    for (long budget = 0; budget < 512 && !success; ++budget) {
+        adc::LoginHub hub;
+        const auto connect = [&](adc::LoginHub::Id owner) {
+            hub.connect(owner, "127.0.0.1");
+            hub.receive(owner, parse("HSUP ADBASE ADTIGR"));
+            hub.consume(owner, hub.output(owner).size());
+            const std::string line(hub.output(owner));
+            hub.consume(owner, line.size());
+            return line.substr(5, 4);
+        };
+        const auto observer = connect(1);
+        hub.receive(1, identity(observer, 1, "Observer"));
+        while (!hub.output(1).empty()) { hub.consume(1, hub.output(1).size()); }
+        require(hub.ready(1), "Allocation fixture observer failed");
+        const auto joining = connect(2);
+        const auto initial = identity(joining, 5, "MemoryGuest");
         allocation_budget = budget;
-        hub.receive(1, initial);
+        hub.receive(2, initial);
         allocation_budget = -1;
-        if (hub.must_close(1)) {
-            require(hub.session_model(1).terminal_cause() == users::CloseCause::internal_error &&
-                hub.users() == 0 && !hub.session_model(1).identity() && hub.output_for_write(1).empty(),
-                "Registration allocation published a guest or left writable output");
+        if (hub.must_close(2)) {
+            require(hub.session_model(2).terminal_cause() == users::CloseCause::internal_error &&
+                hub.users() == 1 && !hub.session_model(2).identity() && hub.ready(1) &&
+                hub.output(1).empty() && hub.output(2).empty() && hub.queued_bytes() == 0,
+                "Registration allocation published a guest or left queued output");
             isolated = true;
         } else {
-            require(hub.users() == 1, "Successful login missing registration");
+            require(hub.users() == 2, "Successful login missing registration");
             success = true;
         }
+        hub.disconnect(2,false);
         hub.disconnect(1,false);
-        require(hub.users() == 0 && hub.queued_bytes() == 0 && !hub.snapshot(1), "Allocation cleanup leaked registration/output");
+        require(hub.users() == 0 && hub.queued_bytes() == 0 && !hub.snapshot(2), "Allocation cleanup leaked registration/output");
     }
     require(isolated && success, "Live allocation campaign did not cover both guarded failure and success");
 }

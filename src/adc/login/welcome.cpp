@@ -1,8 +1,6 @@
 #include "output.hpp"
 #include "welcome.hpp"
 
-#include <iterator>
-
 namespace dc24h::adc {
 using namespace login_detail;
 using admin::HubCommand;
@@ -96,6 +94,10 @@ std::array<SharedHubMessageFrame, 5> welcome_summary(std::string_view nickname, 
 
 void LoginHub::complete_login(Peer& peer) {
     std::optional<Message> published;
+    const auto previous_frames = peer.output.size();
+    const auto rollback = [&] {
+        while (peer.output.size() > previous_frames) { peer.output.pop_back(); }
+    };
     try {
         const auto& info = *peer.session.info();
         const auto nickname = *info.field("NI");
@@ -115,92 +117,66 @@ void LoginHub::complete_login(Peer& peer) {
         // Check before queueing welcome output, since rejection preserves its front.
         if (sessions_.by_cid(*info.field("ID"))) { reject(peer, "224"); return; }
         if (sessions_.by_nickname(nickname)) { reject(peer, "222"); return; }
-        published = info.public_message(*Sid::parse(peer.session.sid()));
-        const auto own = serialize(*published);
-        const auto* wire = std::get_if<std::string>(&own);
-        if (!wire || wire->size() > limits_.output_per_client) {
-            check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::output_limit, users::Clock::now()));
+        const auto budget = std::min(limits_.output_per_client - peer.queued, limits_.output_total - queued_);
+        auto result = user_list_.prepare(peer.lifecycle.id(), peer.session, [this](users::SessionId id) -> const ClientInfo* {
+            const auto found = peers_.find(id.value());
+            if (found == peers_.end() || !found->second->session.info()) { return nullptr; }
+            return &*found->second->session.info();
+        }, budget, limits_.hub_profile, !peer.hub_info_sent, bot_ ? std::optional(bot_->information()) : std::nullopt);
+        if (const auto* error = std::get_if<UserListError>(&result)) {
+            const auto cause = *error == UserListError::output_limit ? users::CloseCause::output_limit
+                                                                   : users::CloseCause::internal_error;
+            check_model(sessions_.force_close(peer.lifecycle.id(), cause, users::Clock::now()));
             return;
         }
-        auto& welcome = peer.welcome.emplace(Peer::Welcome{
-            .cutoff = last_publication_,
-            .shared_bytes = static_cast<long double>(info.integer("SS").value_or(0)),
+        auto& plan = std::get<InitialUserList>(result);
+        const auto bytes = plan.wire_bytes();
+        Peer::WelcomeNotices notices{
+            .online_users = plan.online_users(),
+            .shared_bytes = plan.shared_bytes(),
             .summary = default_welcome(limits_.welcome_text),
-        });
-        welcome.notices[5] = welcome_message_;
-        welcome.notices[6] = motd_message_;
-        welcome.notices[7] = topic_message_;
-        if (!queue_welcome(peer, false)) { return; }
-        const auto now = users::Clock::now();
-        const auto error = peer.verified_account ? user_login_.register_approved(peer.lifecycle.id(), peer.session, now)
-                                                 : user_login_.register_guest(peer.lifecycle.id(), peer.session, now);
-        if (error) { reject(peer, user_login_status(*error)); return; }
+        };
+        notices.notices[5] = welcome_message_;
+        notices.notices[6] = motd_message_;
+        notices.notices[7] = topic_message_;
+        published = plan.frames().back().message;
+        auto frames = std::move(plan).release();
+        // Stage the preflighted batch on the reactor thread. Charge and expose
+        // it to the transport only after registration succeeds.
+        UserLoginResult error;
+        try {
+            for (auto& frame : frames) {
+                const auto completion = &frame == &frames.back() ? Completion::own_inf : Completion::observe;
+                peer.output.push_back({std::move(frame), completion});
+            }
+            const auto now = users::Clock::now();
+            error = peer.verified_account ? user_login_.register_approved(peer.lifecycle.id(), peer.session, now)
+                                          : user_login_.register_guest(peer.lifecycle.id(), peer.session, now);
+        } catch (const std::bad_alloc&) {
+            rollback();
+            throw;
+        }
+        if (error) {
+            rollback();
+            reject(peer, user_login_status(*error));
+            return;
+        }
+        peer.welcome_notices.emplace(std::move(notices));
+        peer.queued += bytes;
+        queued_ += bytes;
         peer.publication = ++last_publication_;
     } catch (const std::bad_alloc&) {
-        // Welcome planning/queueing and registration failures publish no
-        // user. Preserve pinned output until immediate transport cleanup.
-        check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
+        check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));
         return;
     }
+    if (previous_frames == 0 && transport_changed_) { transport_changed_(peer.lifecycle.id()); }
     relay(peer, *published, false);
 }
 
-bool LoginHub::queue_welcome(Peer& peer, bool front) {
-    using Stage = Peer::Welcome::Stage;
-    auto& welcome = *peer.welcome;
-    const auto emit = [&](Message message, Completion completion = Completion::welcome) {
-        auto encoded = serialize(message);
-        if (auto* wire = std::get_if<std::string>(&encoded)) {
-            return enqueue_frame(peer, {OutputFrame::Owned{std::move(message), std::move(*wire)}, completion},
-                OutputPolicy::required, front);
-        }
-        check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));
-        return false;
-    };
+void LoginHub::queue_welcome_notice(Peer& peer) {
+    if (!peer.welcome_notices) { return; }
+    auto& welcome = *peer.welcome_notices;
     try {
-        if (front && welcome.stage <= Stage::bot && std::exchange(welcome.nickname_released, false)) {
-            // The previous write is complete. Deliver queued roster changes in
-            // order before a live entry can show a nickname they release.
-            const auto end = std::stable_partition(peer.output.begin(), peer.output.end(), [](const OutputFrame& frame) {
-                const auto& message = frame.message();
-                return (message.kind == Command::inf && message.type == MessageType::broadcast) || message.kind == Command::qui;
-            });
-            if (end != peer.output.begin()) {
-                std::prev(end)->completion = Completion::welcome;
-                return true;
-            }
-        }
-        if (welcome.stage == Stage::hub) {
-            welcome.stage = Stage::roster;
-            if (!peer.hub_info_sent) { return emit(hub_information(limits_.hub_profile)); }
-        }
-        if (welcome.stage == Stage::roster) {
-            while (const auto* member = sessions_.next_public_user(welcome.cursor)) {
-                welcome.cursor = member->id().value();
-                const auto& existing = *peers_.at(welcome.cursor);
-                if (existing.publication > welcome.cutoff) { continue; }
-                if (const auto& info = existing.session.info()) {
-                    if (auto message = UserList::public_inf(*member, *info)) {
-                        if (member->ready()) {
-                            ++welcome.online_users;
-                            welcome.shared_bytes += static_cast<long double>(info->integer("SS").value_or(0));
-                        }
-                        return emit(std::move(*message));
-                    }
-                }
-                check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));
-                return false;
-            }
-            welcome.stage = Stage::bot;
-        }
-        if (welcome.stage == Stage::bot) {
-            welcome.stage = Stage::own;
-            if (bot_) { return emit(bot_->information()); }
-        }
-        if (welcome.stage == Stage::own) {
-            welcome.stage = Stage::notices;
-            return emit(peer.session.info()->public_message(*Sid::parse(peer.session.sid())), Completion::own_inf);
-        }
         if (welcome.summary) {
             auto summary = welcome_summary(*peer.session.info()->field("NI"), limits_.hub_profile,
                 std::chrono::duration_cast<std::chrono::seconds>(users::Clock::now() - started_at_),
@@ -212,17 +188,12 @@ bool LoginHub::queue_welcome(Peer& peer, bool front) {
             auto notice = std::move(welcome.notices[welcome.next_notice++]);
             if (notice && notice->wire().size() <= limits_.output_per_client - peer.queued &&
                           notice->wire().size() <= limits_.output_total - queued_) {
-                return enqueue_frame(peer, {std::move(notice), Completion::welcome}, OutputPolicy::ordinary, front);
+                (void)enqueue_frame(peer, {std::move(notice), Completion::welcome_notice}, OutputPolicy::ordinary, true);
+                return;
             }
         }
-        peer.welcome.reset();
-        return true;
-    } catch (const std::bad_alloc&) {
-        peer.welcome.reset();
-        if (peer.lifecycle.ready()) { return true; }
-        check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));
-        return false;
-    }
+    } catch (const std::bad_alloc&) {}
+    peer.welcome_notices.reset();
 }
 
 void LoginHub::send_user_info(Peer& peer) {

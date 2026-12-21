@@ -180,10 +180,10 @@ private:
     struct Peer;
     struct OutputFrame;
     struct ReceiveAttempts;
-    enum class Completion { observe, support, authentication, welcome, own_inf, nickname_release };
+    enum class Completion { observe, support, authentication, own_inf, welcome_notice };
     enum class OutputPolicy { ordinary, required, presence };
     void complete_login(Peer& peer);
-    bool queue_welcome(Peer& peer, bool front);
+    void queue_welcome_notice(Peer& peer);
     void send_user_info(Peer& peer);
     void limit_authentication(Peer& peer);
     bool enqueue(Peer& peer, Message message, Completion completion = Completion::observe,
@@ -219,10 +219,8 @@ private:
     admin::MuteError mute_impl(Id actor, Id target, admin::MuteScope scope, bool enabled, users::TimePoint now);
     [[nodiscard]] bool bot_nickname_reserved(std::string_view nickname) const noexcept;
     void route_chat(Id id, const Message& message, chat::Attempt& attempt);
-    void relay(Peer& source, const Message& message, bool include_source,
-        Completion completion = Completion::observe);
-    [[nodiscard]] bool needs_presence(const Peer& recipient, Id subject, std::uint64_t publication) const noexcept;
-    void announce_departure(const Departure& departure, std::uint64_t publication);
+    void relay(Peer& source, const Message& message, bool include_source);
+    void announce_departure(const Departure& departure, std::uint64_t recipient_cutoff);
     LoginLimits limits_;
     logging::Logger* const logger_;
     security::AuthenticationLimiter authentication_limiter_;
@@ -248,6 +246,7 @@ private:
     const users::TimePoint started_at_{users::Clock::now()};
     users::TimePoint next_hublist_sample_{};
     hublist::Statistics hublist_sample_{};
+    UserList user_list_;
     UserLogin user_login_;
     InfUpdates inf_updates_;
     UserDisconnect user_disconnect_;

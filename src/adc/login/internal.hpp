@@ -39,7 +39,7 @@ struct LoginHub::ReceiveAttempts {
 };
 
 struct LoginHub::OutputFrame {
-    struct Owned { Message message; std::string wire; };
+    using Owned = PreparedWelcomeFrame;
     std::variant<Owned,SharedPublicChatFrame,SharedPrivateChatFrame,SharedHubMessageFrame,SharedSearchFrame,SharedResultFrame,SharedConnectionFrame,SharedStatusFrame> content;
     Completion completion;
     bool checked{false};
@@ -58,15 +58,10 @@ struct LoginHub::OutputFrame {
 };
 
 struct LoginHub::Peer {
-    struct Welcome {
-        enum class Stage { hub, roster, bot, own, notices };
-        Stage stage{Stage::hub};
-        std::uint64_t cutoff{};
-        Id cursor{};
-        std::size_t online_users{1};
+    struct WelcomeNotices {
+        std::size_t online_users{};
         long double shared_bytes{};
         bool summary{};
-        bool nickname_released{};
         std::array<SharedHubMessageFrame, 8> notices{};
         std::size_t next_notice{};
     };
@@ -91,8 +86,9 @@ struct LoginHub::Peer {
     accounts::Role authentication_role{accounts::Role::registered};
     const users::Session& lifecycle;
     std::deque<OutputFrame> output;
-    std::optional<Welcome> welcome;
+    std::optional<WelcomeNotices> welcome_notices;
     std::uint64_t publication{};
+    std::optional<std::uint64_t> departure_cutoff;
     std::size_t offset{0};
     std::size_t queued{0};
     bool quit_queued{false};

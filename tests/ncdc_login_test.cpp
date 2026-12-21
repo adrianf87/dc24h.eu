@@ -112,7 +112,7 @@ struct Options {
             "--tls", "--peer-tls", "--terminal-pressure", "--rcm", "--client-capabilities", "--transfer-tokens",
             "--transfer-errors", "--transfer-configuration", "--transfer-limits", "--ctm", "--transfer-core",
             "--connection-security-active", "--connection-security", "--search-security", "--tth",
-            "--port-scope-conflict", "--active-passive", "--feature"
+            "--port-scope-conflict", "--active-passive", "--feature", "--mixed-roster"
         };
         for (int index = 5; index < argc; ++index) {
             const std::string_view option = argv[index];
@@ -128,6 +128,7 @@ struct Options {
 
     bool has(std::string_view flag) const { return flags.contains(flag); }
     bool encrypted() const { return has("--tls"); }
+    bool observer_encrypted() const { return encrypted() != has("--mixed-roster"); }
     bool peer_tls() const { return has("--peer-tls"); }
     bool features() const { return has("--feature") || has("--active-passive"); }
     bool reverse() const { return has("--rcm") || has("--client-capabilities") || has("--transfer-tokens"); }
@@ -156,7 +157,8 @@ struct Options {
         if (!database.empty()) {
             sections += database_section(database);
         }
-        return {.plain = !encrypted(), .adcs = encrypted(), .api = true, .log_connections = true,
+        return {.plain = !encrypted() || has("--mixed-roster"), .adcs = encrypted() || has("--mixed-roster"),
+                .api = true, .log_connections = true,
                 .log_chat = true, .extra_sections = std::move(sections)};
     }
 
@@ -277,7 +279,7 @@ class LoginScenario {
 public:
     LoginScenario(int argc, char** argv)
         : options_(argc, argv), hub_(argv[1], argv[4], "dc24h-ncdc-login-hub", options_.hub()),
-          observer_(hub_.connect(options_.encrypted())),
+          observer_(hub_.connect(options_.observer_encrypted())),
           ncdc_(argv[2], directory_.path / "session"),
           proxy_(options_.encrypted() ? hub_.tls_port() : hub_.plain_port()),
           msg_codec_(argv[3]), protocol_(options_.protocol()) {}
@@ -430,6 +432,16 @@ void LoginScenario::chat_and_reconnect() {
     expect("BMSG " + replacement_sid_ + " dc24hRenamedProbe");
     ncdc_.expect_text("dc24hRenamedProbe");
     inspect_login_wire(initial_join);
+    if (options_.has("--mixed-roster")) {
+        ncdc_.command("/msg ListObserver dc24hReconnectedRoster");
+        expect(outgoing("EMSG") + "dc24hReconnectedRoster PM" + replacement_sid_);
+        open_hub();
+        echo(presence("NIUpdatedObserver"));
+        echo("BMSG " + observer_->sid + " dc24hRosterUpdateFence");
+        ncdc_.expect_text("dc24hRosterUpdateFence");
+        ncdc_.command("/msg UpdatedObserver dc24hUpdatedRoster");
+        expect(outgoing("EMSG") + "dc24hUpdatedRoster PM" + replacement_sid_);
+    }
 }
 
 void LoginScenario::inspect_login_wire(const std::string& initial_join) {
@@ -935,9 +947,10 @@ void LoginScenario::shutdown() {
     require(accepted.size() == 3 && number(accepted[1]) < number(accepted[2]), "Reconnect reused a local session identity");
     for (const auto& id : accepted) {
         const auto& sequence = events.at(id);
+        const bool encrypted = id == accepted.front() ? options_.observer_encrypted() : options_.encrypted();
         require(std::ranges::count(sequence, "login_ready") == 1 &&
-                std::ranges::count(sequence, "tls_ready") == (options_.encrypted() ? 1 : 0) &&
-                sequence.size() == (options_.encrypted() ? 4 : 3), "Unexpected or missing ncdc connection events");
+                std::ranges::count(sequence, "tls_ready") == (encrypted ? 1 : 0) &&
+                sequence.size() == (encrypted ? 4 : 3), "Unexpected or missing ncdc connection events");
     }
     require(std::regex_search(log, std::regex(R"(ADC stopped; frames=\d+ unknown_commands=\d+ invalid_frames=0 keepalives=\d+)")),
             "Hub logged invalid ADC frames or omitted shutdown counters");
