@@ -30,6 +30,7 @@ struct WriteFaults {
     std::atomic<bool> stall{};
     std::atomic<bool> stalled{};
     std::atomic<bool> fail_text_creation{};
+    std::atomic<bool> delay_diagnostic_setup{};
     dc24h::storage::FileIdentity stall_target{};
     dc24h::storage::FileIdentity write_target{};
     std::atomic<unsigned> next_step{};
@@ -46,6 +47,16 @@ WriteFaults& shared_faults() {
 
 WriteFaults& faults = shared_faults();
 std::atomic<bool> move_credential_before_open{false};
+}
+
+extern "C" int __real_fstat(int fd, struct stat* status);
+extern "C" int __wrap_fstat(int fd, struct stat* status) {
+    const auto result = __real_fstat(fd, status);
+    if (result == 0 && faults.delay_diagnostic_setup.load() &&
+        dc24h::storage::identity(*status) == faults.write_target && faults.delay_diagnostic_setup.exchange(false)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    }
+    return result;
 }
 
 extern "C" ssize_t __real_write(int, const void*, size_t);
@@ -807,8 +818,10 @@ void fatal_diagnostic_retries_short_writes() {
         struct stat status{};
         require(::fstat(target, &status) == 0, "could not inspect diagnostic output");
         inject_write_steps(status, {7, -EINTR, -EAGAIN, 1});
+        faults.delay_diagnostic_setup.store(regular);
         write_diagnostic_to_stderr(expected);
         if (regular) {
+            require(!faults.delay_diagnostic_setup.load(), "diagnostic setup delay was not exercised");
             require(f.contents("stderr.log") == expected, "fatal regular-file writes did not resume at the short-write offset");
         } else {
             char buffer[128]{};

@@ -79,7 +79,7 @@ The snapshot includes `suppressed_total`, `reported_total` and `undelivered_tota
 
 The first text failure is reported via stderr for file logging. A healthy JSONL sink also receives text sink state events, including when stderr itself is failing. A reported text failure can produce one recovery message when writes resume. Failure notifications are at least five seconds apart. JSONL open and write failures receive a best-effort stderr warning at every text log level. Output health reports use fixed messages.
 
-Fatal start and runtime failures go to stderr even at `off`. The hub reports recognized operator causes and system error numbers with bounded, localized messages. It uses a generic cause for unknown exception text. The emergency path retries short writes, EINTR and temporary backpressure within a 25 ms best-effort budget. The caller waits only until that deadline even if stderr is a blocked file. A fault after a short write can leave a partial line. The optional JSONL `hub_failed` record has its own output.
+Fatal start and runtime failures go to stderr even at `off`. The hub reports recognized operator causes and system error numbers with bounded, localized messages. It uses a generic cause for unknown exception text. The emergency path retries short writes, EINTR and temporary backpressure for up to 25 ms. The caller waits up to 100 ms in total, including worker scheduling, sink setup and any blocked write. A fault after a short write can leave a partial line. The optional JSONL `hub_failed` record has its own output.
 
 ## Security — alpha-0.1.7
 

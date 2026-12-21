@@ -2,6 +2,7 @@
 
 #include "dc24h/accounts/account.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -27,7 +28,10 @@ struct UserCapacityLimit {
     std::size_t configured{};
     std::optional<std::size_t> saved;
     bool configured_is_ceiling{};
-    [[nodiscard]] std::size_t value() const noexcept;
+    [[nodiscard]] std::size_t value() const noexcept {
+        const auto selected = saved.value_or(configured);
+        return configured_is_ceiling ? std::min(selected, configured) : selected;
+    }
     friend bool operator==(const UserCapacityLimit&, const UserCapacityLimit&) = default;
 };
 
