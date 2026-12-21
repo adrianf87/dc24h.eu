@@ -81,7 +81,17 @@ void projection() {
     require(data.description=="Zażółć gęślą" && data.email=="public@example.test" && data.application=="Klient" &&
         data.version=="1.0" && data.locale=="pl_PL" && data.shared_bytes==0 && data.shared_files==7 && data.slots==2 &&
         data.features==std::vector<std::string>{"TCP4","ADC0"} && data.ipv4=="127.0.0.1" && data.ipv6.empty() && !data.udp4_port && !data.udp6_port,"Projection changed public fields");
-    require(!adc::user_from_info(info,*adc::Sid::from_value(0)),"Reserved zero SID projected as user");
+    const auto zero_sid = *adc::Sid::from_value(0);
+    require(!adc::user_from_info(info, zero_sid), "Reserved zero SID projected as user");
+    auto zero_source = first;
+    zero_source.source = zero_sid.str();
+    require(validator.validate(zero_source, zero_sid, adc::SessionHash::tiger192) ==
+        std::variant<adc::ClientInfo, adc::InfError>{adc::InfError::wrong_source}, "Reserved zero SID validated as a client source");
+    const auto other_sid = *adc::Sid::parse("AAAC");
+    require(!adc::user_from_info(info, other_sid), "Projection relabeled verified INF with a different SID");
+    const auto unrelated = validator.validate(parse("BINF AAAC DEChanged"), other_sid, adc::SessionHash::tiger192, &info);
+    require(unrelated == std::variant<adc::ClientInfo, adc::InfError>{adc::InfError::wrong_source},
+        "INF update reused a snapshot from a different SID");
     const auto update=validator.validate(parse("BINF AAAB NINowy DE EM AP VE LO SS SF SL SU"),sid,adc::SessionHash::tiger192,&info);
     require(std::holds_alternative<adc::ClientInfo>(update),"Cancellation rejected");
     const auto newer=adc::user_from_info(std::get<adc::ClientInfo>(update),sid);

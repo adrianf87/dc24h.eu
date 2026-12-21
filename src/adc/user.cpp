@@ -4,9 +4,10 @@
 
 namespace dc24h::adc {
 std::optional<users::User> user_from_info(const ClientInfo& info, Sid sid) {
+    if (sid.value() == 0 || info.source() != sid) { return std::nullopt; }
     const auto verified=info.identity();
     const auto nickname=info.field("NI");
-    if (sid.value()==0 || !verified || !nickname) { return std::nullopt; }
+    if (!verified || !nickname) { return std::nullopt; }
     auto identity=users::Identity::create(sid.str(),verified->cid().text(),*nickname);
     users::ProfileData data;
     data.description=info.field("DE").value_or("");

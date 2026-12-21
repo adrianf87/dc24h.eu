@@ -166,9 +166,10 @@ std::variant<ClientInfo, InfError> InfValidator::validate(const Message& message
         message.parameters.size() > max_parameters) {
         return InfError::invalid_message;
     }
-    if (!message.source || Sid::parse(*message.source) != source) { return InfError::wrong_source; }
+    if (source.value() == 0 || !message.source || Sid::parse(*message.source) != source ||
+        (previous && previous->source() != source)) { return InfError::wrong_source; }
     if (hash != SessionHash::tiger192) { return InfError::unsupported_hash; }
-    auto candidate = previous ? *previous : ClientInfo{};
+    auto candidate = previous ? *previous : ClientInfo(source);
     std::bitset<26*36> seen;
     std::string_view pid;
     for (const auto& token : message.parameters) {

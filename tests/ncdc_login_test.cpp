@@ -417,6 +417,7 @@ void LoginScenario::chat_and_reconnect() {
     replacement_join_ = read();
     require(replacement_join_.starts_with("BINF "), "Missing reconnect INF");
     replacement_sid_ = words(replacement_join_).at(1);
+    require(field(replacement_join_, "NI") == renamed, "Public reconnect INF changed the Polish nickname");
     require(initial_sid != replacement_sid_ && field(replacement_join_, "ID") == cid_,
             "ncdc reconnect did not keep its CID and obtain a fresh SID");
     snapshot([](const Json& stats) {
@@ -960,6 +961,7 @@ void LoginScenario::run() {
     wait_logins(2);
     replacement_join_ = read();
     require(replacement_join_.starts_with("BINF "), "Missing ncdc login INF");
+    require(field(replacement_join_, "NI") == nick, "Public login INF changed the Polish nickname");
     replacement_sid_ = words(replacement_join_).at(1);
     cid_ = field(replacement_join_, "ID");
     require(std::regex_match(cid_, tiger_id), "Invalid public ncdc CID");
