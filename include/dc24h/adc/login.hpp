@@ -101,7 +101,7 @@ public:
     // Hub-initiated notices are bounded by existing output caps. A peer TLS
     // close discards pending ADC output so the transport can send its alert.
     void close(Id id, CloseReason reason, users::TimePoint now = users::Clock::now());
-    // Borrowed front for inspection. Closing can discard an unsent welcome.
+    // Borrowed front for inspection. Closing can discard an unexposed frame.
     [[nodiscard]] std::string_view output(Id id) const;
     // Transport entry point. Returns the same buffer after validating the front
     // before its first write. A live TLS WANT retry keeps the original range.

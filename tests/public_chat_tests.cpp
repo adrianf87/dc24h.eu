@@ -112,20 +112,51 @@ void shared_queue_lifetimes() {
     require(one==body+'\n' && one.data()==two.data() && one.data()==three.data(),"Queues do not share public frame storage");
     const auto full_charge=hub.queued_bytes();hub.consume(1,5);
     require(hub.queued_bytes()==full_charge && hub.output(1).data()==one.data()+5 && hub.output(2).data()==two.data(),"Independent offsets/charges differ");
-    hub.disconnect(1,false);require(hub.output(2)==two && hub.output(3)==three,"Source cleanup released another queue's wire");
+    hub.disconnect(1);require(hub.output(2)==two && hub.output(3)==three,"Source cleanup released another queue's wire");
     hub.consume(2,3);const auto pinned=hub.output(2);const auto* pointer=pinned.data();
     hub.receive(2,parse("BMSG "+second+" Bad ME2"));
     require(hub.closing(2) && hub.output(2).data()==pointer && hub.output(2)==pinned && hub.output(3)==three,"Terminal append mutated shared pinned front");
-    require(drain(hub,3)==std::vector<std::string>{body+'\n'},"Independent recipient failed after source/peer close");
+    require(drain(hub,3)==std::vector<std::string>{body+'\n',"IQUI "+source+'\n'},
+        "Source departure overtook its queued public frame");
     const std::string suffix(two.substr(3));
     const auto terminal=drain(hub,2);
     require(terminal.size()==3 && terminal[0]==suffix && terminal[1].starts_with("ISTA 240 ") &&
         terminal[2].starts_with("IQUI "+second+" "),"Pinned suffix/terminal order differs");
     hub.disconnect(2,false);hub.disconnect(3,false);require(hub.queued_bytes()==0,"Logical output charge leaked");
 }
+void terminal_close_before_first_byte() {
+    adc::LoginHub hub;
+    const auto source = login(hub, 1);
+    const auto pinned_sid = login(hub, 2);
+    const auto untouched_sid = login(hub, 3);
+    drain(hub, 1);
+    drain(hub, 2);
+
+    const auto first = "BMSG " + source + " First";
+    const auto second = "BMSG " + source + " Second";
+    hub.receive(1, parse(first));
+    hub.receive(1, parse(second));
+
+    const auto pinned = hub.output_for_write(2);
+    require(pinned == first + '\n' && pinned.data() == hub.output(3).data(), "Public front was not shared");
+    hub.close(2, adc::CloseReason::idle_timeout);
+    hub.close(3, adc::CloseReason::idle_timeout);
+    const auto retry = hub.output_for_write(2);
+    require(retry.data() == pinned.data() && retry.size() == pinned.size(), "Terminal close changed a zero-progress write");
+
+    const auto pinned_terminal = drain(hub, 2);
+    require(pinned_terminal.size() == 3 && pinned_terminal[0] == first + '\n' &&
+        pinned_terminal[1].starts_with("ISTA 230 ") && pinned_terminal[2].starts_with("IQUI " + pinned_sid + ' '),
+        "The pinned frame did not precede the terminal status and quit");
+    const auto untouched_terminal = drain(hub, 3);
+    require(untouched_terminal.size() == 2 && untouched_terminal[0].starts_with("ISTA 230 ") &&
+        untouched_terminal[1].starts_with("IQUI " + untouched_sid + ' '), "Terminal close sent untouched public output");
+    require(drain(hub, 1) == std::vector<std::string>{first + '\n', second + '\n'} && hub.queued_bytes() == 0,
+        "Terminal close changed the surviving queue or leaked logical charges");
+}
 }
 int main() {
-    try { ownership_and_policy();bounds_and_faults();shared_queue_lifetimes();
+    try { ownership_and_policy();bounds_and_faults();shared_queue_lifetimes();terminal_close_before_first_byte();
         std::cout<<"PASS: Public Chat policy, shared frame ownership, wire bounds, lifecycle and allocation rollback\n";
     } catch (const std::exception& error) { allocation_budget=-1;std::cerr<<"FAIL: "<<error.what()<<'\n';return 1; }
 }

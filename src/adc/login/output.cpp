@@ -29,9 +29,11 @@ void LoginHub::discard_output(Peer& peer, bool keep_front) noexcept {
     std::size_t remaining = 0;
     if (keep_front && !peer.output.empty()) {
         const auto& front = peer.output.front();
-        // A cancelled login must not send its confirmation for the first time.
-        // Once exposed for writing, the same buffer may be pinned by TLS.
-        if (front.completion != Completion::own_inf || front.checked || peer.offset != 0) {
+        // TLS may pin an exposed buffer before sending any bytes.
+        const bool exposed = front.checked || peer.offset != 0;
+        // Cancel untouched public chat and the confirmation of a cancelled login.
+        const bool cancel_unexposed = front.is_public_chat() || front.completion == Completion::own_inf;
+        if (exposed || !cancel_unexposed) {
             remaining = front.wire().size();
         }
     }
