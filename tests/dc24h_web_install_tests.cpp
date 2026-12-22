@@ -1,6 +1,7 @@
 #include "api_support.hpp"
 #include "beta_test_support.hpp"
 #include "deployment.hpp"
+#include "install_host.hpp"
 #include "install_upgrade.hpp"
 #include "ipv6_loopback_support.hpp"
 #include "release.hpp"
@@ -14,6 +15,7 @@
 #include <cerrno>
 #include <cstring>
 #include <future>
+#include <iterator>
 #include <regex>
 #include <sstream>
 #include <sys/socket.h>
@@ -157,6 +159,26 @@ public:
         {"smtp_host", "smtp.example.test"}, {"smtp_port", "465"}, {"smtp_user", mail_user},
         {"smtp_password", mail_password}, {"smtp_starttls", "false"}};
 };
+
+void installer_record_publication() {
+    using dc24h::installer::publish;
+    using dc24h::installer::read_owned;
+    const TestDirectory directory("dc24h-installer-record");
+    const auto record = directory.path / "installer.json";
+    const auto uid = ::geteuid();
+    const auto gid = ::getegid();
+    constexpr auto original = "{\"port\":7178}\n";
+    constexpr auto updated = "{\"port\":7278}\n";
+
+    publish(record, original, 0600, uid, gid);
+    rejects([&] { publish(record, updated, 0600, uid, gid); }, "Existing file differs");
+    require(read_owned(record, 0600, uid, gid) == original, "Refused replacement modified the record");
+    publish(record, updated, 0600, uid, gid, true);
+    publish(record, updated, 0600, uid, gid, true);
+    require(read_owned(record, 0600, uid, gid) == updated, "Replacement did not publish the updated private record");
+    require(std::distance(fs::directory_iterator(directory.path), fs::directory_iterator{}) == 1,
+            "Publishing the record left a temporary file");
+}
 
 void certificates(const BrowserFixture& fixture) {
     using namespace dc24h::installer;
@@ -462,6 +484,7 @@ int main(int argc, char** argv) {
             }
         };
         listeners();
+        installer_record_publication();
         check("Certificate and endpoint settings", [&] { certificates(fixture); });
         check("Setup form and bootstrap configuration", [&] { form_and_bootstrap(fixture); });
         check("Upgrade manifest and file inventory", [&] { manifests(fixture); });
