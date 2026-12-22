@@ -106,8 +106,43 @@ void live_adapter() {
     require(terminal.starts_with("ISTA 240 ") && terminal.find("Forged") == std::string::npos && hub.output(2).empty(), "Exhaustion masked fatal source validation");
     hub.disconnect(1); (void)drain(hub,2); hub.disconnect(2,false); require(hub.queued_bytes() == 0, "Flood cleanup leaked charges");
 }
+
+void command_flood_notices() {
+    adc::LoginLimits limits;
+    limits.command_bot = true;
+    limits.anti_flood = chat::FloodLimits{1, 1, 32768, 131072};
+    adc::LoginHub hub(limits);
+    const auto source = join(hub, 1);
+    (void)join(hub, 2);
+    (void)drain(hub, 1);
+    const auto now = chat::FloodClock::time_point{};
+    const auto help = parse("BMSG " + source + " !help");
+
+    hub.receive(1, help, now);
+    const auto reply = drain(hub, 1);
+    require(reply.starts_with("DMSG ") && reply.find("!help") != std::string::npos && hub.output(2).empty(),
+        "Admitted hub command did not reply privately");
+    const auto bot = *parse(std::string_view(reply).substr(0, reply.size() - 1)).source;
+    const auto echo = parse("EMSG " + source + " " + bot + " !help PM" + bot);
+    const auto direct = parse("DMSG " + source + " " + bot + " PlainText");
+
+    hub.receive(1, echo, now);
+    require(drain(hub, 1) == "ISTA 100 Chat\\smessage\\srate\\slimit\\sexceeded FCEMSG\n",
+        "Limited bot command must return a recoverable status without a chat reply or echo");
+    hub.receive(1, help, now);
+    hub.receive(1, direct, now);
+    require(hub.output(1).empty() && hub.output(2).empty(), "Mixed command denials exceeded the notice rate");
+
+    hub.receive(1, help, now + 1s);
+    require(drain(hub, 1).starts_with("DMSG " + bot + " " + source + " "), "Hub command did not recover");
+    hub.receive(1, help, now + 1s);
+    require(drain(hub, 1) == "ISTA 100 Chat\\smessage\\srate\\slimit\\sexceeded FCBMSG\n" &&
+        hub.output(2).empty() && hub.ready(1), "Public command denial sent chat or changed readiness");
+    require(hub.chat_statistics() == chat::Statistics{{4, 0, 0, 0, 4}},
+        "Chat statistics must include all command and bot denials and exclude admitted commands");
+}
 }
 int main() {
-    try { buckets_and_bounds(); live_adapter(); std::cout << "PASS: bounded anti-flood buckets, fractional refill, denial suppression, protocol precedence and private isolation\n"; }
+    try { buckets_and_bounds(); live_adapter(); command_flood_notices(); std::cout << "PASS: bounded anti-flood buckets, fractional refill, denial suppression, protocol precedence and private isolation\n"; }
     catch (const std::exception& error) { deny_allocations=false; std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
 }

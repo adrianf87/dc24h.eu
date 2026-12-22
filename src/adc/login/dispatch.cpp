@@ -293,12 +293,10 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             const auto decision = peer.anti_flood->admit(message.parameters[0].size(), chat_now);
             if (!decision.allowed) {
                 outcome = "rate_limited";
-                attempt.outcome(chat::Event::flood_limited);
+                attempt.flood_limited(chat_statistics_);
                 if (decision.notify) {
                     try {
-                        constexpr std::string_view reason = "Chat message rate limit exceeded";
-                        if (!invalid_bot_group && command && hub_command_name(*command).starts_with('!')) { (void)reply_to_command(peer, reason); }
-                        else { (void)enqueue(peer, localized_status(*StatusCode::parse("100"), reason, offending)); }
+                        (void)enqueue(peer, localized_status(*StatusCode::parse("100"), "Chat message rate limit exceeded", offending));
                     }
                     catch (const std::bad_alloc&) {
                         check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));

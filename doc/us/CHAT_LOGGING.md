@@ -22,7 +22,7 @@ Each logger has a separate budget of 32 chat events in a one-second steady-clock
 
 ## Counter definitions
 
-`LoginHub::chat_statistics()` is a no-allocation reactor-thread snapshot. One RAII attempt records exactly one outcome for each decoded client BMSG/DMSG/EMSG passed into `LoginHub::receive`, after the closing/immediate-close check. It defaults to rejection, so early state/source/flag/policy failures are counted. Failed preparation is an internal error. Fatal rejection is counted once; further input on that closing connection is excluded. Flood refusals count even when their protocol notice is suppressed. Counters use saturating uint64 addition and start at zero for each hub/server instance.
+`LoginHub::chat_statistics()` is a no-allocation reactor-thread snapshot. One RAII attempt records exactly one outcome for each decoded client BMSG/DMSG/EMSG chat attempt after the closing check. Early state, source, flag and policy failures count as rejections. Failed preparation counts as an internal error. Fatal rejection is counted once per connection. Flood refusals count even when the protocol notice is suppressed. Hub commands and messages addressed to the command bot count only when Anti-Flood refuses them. Counters use saturating uint64 addition and start at zero for each hub/server instance.
 
 | API `chat` field | Meaning |
 | --- | --- |

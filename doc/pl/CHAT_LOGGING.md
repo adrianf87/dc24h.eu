@@ -22,7 +22,7 @@ Każdy logger ma odrębny budżet 32 zdarzeń czatu w jednosekundowym oknie zega
 
 ## Znaczenie liczników
 
-`LoginHub::chat_statistics()` kopiuje bez alokacji liczniki wątku reaktora. Obiekt RAII zapisuje dokładnie jeden wynik na odkodowane klienckie BMSG/DMSG/EMSG przekazane do `LoginHub::receive` po sprawdzeniu zamykania/natychmiastowego zamknięcia. Domyślny wynik to odmowa, co obejmuje wcześniejsze błędy stanu/źródła/flag/polityki. Nieudane przygotowanie oznacza błąd wewnętrzny. Fatalna odmowa jest liczona raz; dalsze wejście zamykanego połączenia jest pomijane. Anti-Flood liczy też odmowy bez powiadomienia. Dodawanie uint64 jest nasycane; nowy hub/serwer zaczyna od zera.
+`LoginHub::chat_statistics()` kopiuje bez alokacji liczniki wątku reaktora. Obiekt RAII zapisuje dokładnie jeden wynik na odkodowaną próbę czatu BMSG/DMSG/EMSG po sprawdzeniu stanu zamykania połączenia. Wczesne błędy stanu, źródła, flag i polityki liczą się jako odmowy. Nieudane przygotowanie oznacza błąd wewnętrzny. Fatalna odmowa jest liczona raz na połączenie. Anti-Flood liczy też odmowy bez powiadomienia. Polecenia huba i wiadomości adresowane do bota są uwzględniane wyłącznie w razie odmowy Anti-Flood. Liczniki uint64 nasycają się i zaczynają od zera po uruchomieniu huba.
 
 | Pole API `chat` | Znaczenie |
 | --- | --- |

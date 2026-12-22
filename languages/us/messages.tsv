@@ -127,6 +127,7 @@ Protocol resource limit exceeded	Protocol resource limit exceeded
 Negotiation resource limit exceeded	Negotiation resource limit exceeded
 Identity verification rate limit exceeded	Identity verification rate limit exceeded
 Presence update rate limit exceeded	Presence update rate limit exceeded
+Chat message rate limit exceeded	Chat message rate limit exceeded
 Connection request rate limit exceeded	Connection request rate limit exceeded
 Command not implemented	Command not implemented
 Search result recipient unavailable	Search result recipient unavailable

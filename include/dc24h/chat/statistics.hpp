@@ -21,8 +21,8 @@ inline void add_saturating(std::uint64_t& value, std::uint64_t delta = 1) noexce
     const auto remaining = std::numeric_limits<std::uint64_t>::max() - value;
     value += delta > remaining ? remaining : delta;
 }
-// One reactor-thread attempt per decoded client B/D/E MSG, after closing checks.
-// Every return path commits one outcome, including validation/admission failure.
+// One reactor-thread attempt per decoded client B/D/E chat message, after closing checks.
+// Command and bot messages enter the counters only when the flood guard denies them.
 // Snapshot reads and accounting allocate nothing and never perform logger I/O.
 class Attempt final {
 public:
@@ -36,6 +36,10 @@ public:
     Attempt(const Attempt&) = delete;
     Attempt& operator=(const Attempt&) = delete;
     void outcome(Event event) noexcept { event_ = event; }
+    void flood_limited(Statistics& statistics) noexcept {
+        statistics_ = &statistics;
+        event_ = Event::flood_limited;
+    }
     [[nodiscard]] Event event() const noexcept { return event_; }
     [[nodiscard]] const auto& deliveries() const noexcept { return delivery_; }
     void dispatched(bool public_message, std::uint64_t queued, std::uint64_t unavailable, std::uint64_t refused) noexcept {
