@@ -18,7 +18,8 @@ std::variant<PrivateDelivery, PrivateChatError> PrivateChat::prepare(users::Sess
     }
     if (message.type!=MessageType::direct && message.type!=MessageType::echo) { return PrivateChatError::unsupported_type; }
     if (view->private_group && view->private_group!=Sid::parse(*message.source)) { return PrivateChatError::unsupported_group; }
-    auto prepared=core_.prepare_direct(sender,*message.source,*message.target,view->text,
+    const auto& target = *message.target;
+    auto prepared=core_.prepare_direct(sender,*message.source,target,view->text,
         view->third_person,message.type==MessageType::echo);
     if (const auto* error=std::get_if<chat::Error>(&prepared)) {
         switch (*error) {
@@ -29,6 +30,9 @@ std::variant<PrivateDelivery, PrivateChatError> PrivateChat::prepare(users::Sess
         default: return PrivateChatError::invalid_message;
         }
     }
+    // The ADC SID pool reserves zero. Direct callers can supply a Core backed
+    // by a generic session registry that does not enforce that reservation.
+    if (target == "AAAA") { return PrivateChatError::recipient_unavailable; }
     auto admission=std::get<chat::Directed>(std::move(prepared));
     Message safe{message.type,"MSG",Command::msg,admission.source(),admission.target_key(),{},
         make_msg_parameters(admission.text(), view->flags()),1};
