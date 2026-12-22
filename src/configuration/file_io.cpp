@@ -51,9 +51,6 @@ std::string read_motd(const std::string& filename) {
         if (data[i] == '\r' && i + 1 < data.size() && data[i + 1] == '\n') { continue; }
         message.push_back(data[i]);
     }
-    if (!text::valid_configuration_text(message, text::ConfigurationText::message)) {
-        throw std::invalid_argument("Invalid chat welcome message");
-    }
     chat::validate_welcome(message, false);
     return message;
 }

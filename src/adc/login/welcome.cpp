@@ -64,23 +64,31 @@ SharedHubMessageFrame prepare_notice(std::string_view text) {
     return {};
 }
 
-SharedHubMessageFrame default_greeting(std::string_view nickname, const hub::Profile& profile) {
-    auto greeting = profile.message(chat::default_welcome_message);
+static std::string render_greeting(std::string_view greeting, std::string_view nickname, std::string_view hub_name) {
     std::string personalized;
     while (!greeting.empty()) {
         if (greeting.starts_with("<user-login>")) {
             personalized += nickname;
             greeting.remove_prefix(std::string_view("<user-login>").size());
         } else if (greeting.starts_with("<hub-name>")) {
-            personalized += profile.name;
+            personalized += hub_name;
             greeting.remove_prefix(std::string_view("<hub-name>").size());
         } else {
             personalized += greeting.front();
             greeting.remove_prefix(1);
         }
     }
+    return personalized;
+}
+
+SharedHubMessageFrame default_greeting(std::string_view nickname, const hub::Profile& profile) {
+    const auto greeting = profile.message(chat::default_welcome_message);
+    auto frame = prepare_notice(render_greeting(greeting, nickname, profile.name));
     // Interpolation can break NFC at a boundary between otherwise valid strings.
-    return prepare_notice(personalized);
+    if (!frame && greeting != chat::default_welcome_message) {
+        frame = prepare_notice(render_greeting(chat::default_welcome_message, nickname, profile.name));
+    }
+    return frame;
 }
 
 std::array<SharedHubMessageFrame, 4> welcome_summary(const hub::Profile& profile,

@@ -10,14 +10,15 @@ std::variant<PublicBroadcast, PublicChatError> PublicChat::prepare(users::Sessio
         switch (std::get<ChatValidationError>(validated)) {
         case ChatValidationError::invalid_state: return PublicChatError::invalid_state;
         case ChatValidationError::wrong_source: return PublicChatError::wrong_source;
-        case ChatValidationError::unsupported_type: return PublicChatError::unsupported_type;
+        case ChatValidationError::unsupported_type:
+        case ChatValidationError::unsupported_group: return PublicChatError::unsupported_type;
+        case ChatValidationError::private_broadcast: return PublicChatError::private_message;
         case ChatValidationError::text_limit: return PublicChatError::text_limit;
         case ChatValidationError::disabled: return PublicChatError::disabled;
         default: return PublicChatError::invalid_message;
         }
     }
     if (message.type!=MessageType::broadcast) { return PublicChatError::unsupported_type; }
-    if (view->private_group) { return PublicChatError::private_message; }
     auto prepared=core_.prepare(sender,*message.source,view->text,view->third_person);
     if (const auto* error=std::get_if<chat::Error>(&prepared)) {
         switch (*error) {

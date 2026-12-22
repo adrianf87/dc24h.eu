@@ -18,10 +18,8 @@ ChatValidationResult validate_chat(const chat::Core& core, users::SessionId send
     };
     const bool directed = wire::with_target(message.type);
     const bool routed = directed || message.type == MessageType::broadcast || message.type == MessageType::feature;
-    if (routed) {
-        const auto source = message.source ? Sid::parse(*message.source) : std::nullopt;
-        if (!source || source->value() == 0) { return classify_rejection(ChatValidationError::invalid_sid); }
-    }
+    const auto source = routed && message.source ? Sid::parse(*message.source) : std::nullopt;
+    if (routed && (!source || source->value() == 0)) { return classify_rejection(ChatValidationError::invalid_sid); }
     if (directed && (!message.target || !Sid::parse(*message.target))) {
         return classify_rejection(ChatValidationError::invalid_sid);
     }
@@ -33,6 +31,10 @@ ChatValidationResult validate_chat(const chat::Core& core, users::SessionId send
         return *error == chat::Error::wrong_source ? ChatValidationError::wrong_source : ChatValidationError::invalid_state;
     }
     if (message.type == MessageType::feature) { return ChatValidationError::unsupported_type; }
+    if (view->private_group) {
+        if (!directed) { return ChatValidationError::private_broadcast; }
+        if (view->private_group != source) { return ChatValidationError::unsupported_group; }
+    }
     if (view->text.size() > policy.max_text_bytes) { return ChatValidationError::text_limit; }
     if ((message.type == MessageType::broadcast && !policy.public_enabled) ||
         (directed && !policy.private_enabled) ||

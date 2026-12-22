@@ -572,9 +572,10 @@ void localized_greeting_boundary() {
     const auto sid = handshake(hub, 1);
     hub.receive(1, identity(sid, 1, "Zoe"));
     const auto lines = drain(hub, 1);
-    require(hub.ready(1) && lines.size() == 6 && lines[1].starts_with("BINF " + sid) &&
-            lines[2].starts_with("IMSG Software:") && lines.back().starts_with("IMSG Share:"),
-            "An invalid rendered greeting interrupted login or removed the remaining notices");
+    require(hub.ready(1) && lines.size() == 7 && lines[1].starts_with("BINF " + sid) &&
+            lines[2] == "IMSG Welcome\\sZoe\\sto\\sCafé\n" &&
+            lines[3].starts_with("IMSG Software:") && lines.back().starts_with("IMSG Share:"),
+            "An invalid rendered translation should fall back to the default greeting");
 }
 
 void inf_diagnostics() {

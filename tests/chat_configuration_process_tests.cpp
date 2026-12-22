@@ -138,6 +138,11 @@ void decoded_text_limit(const std::string& binary, const std::string& openssl, b
             fence(*source, {source.get(), target.get(), observer.get()});
         }
     }
+    source->send("BMSG " + source->sid + " abcde PM" + source->sid);
+    expect_line(*source, R"(ISTA 125 Command\snot\simplemented FCBMSG)");
+    source->send("EMSG " + source->sid + ' ' + target->sid + " abcde PM" + target->sid);
+    expect_line(*source, R"(ISTA 125 Command\snot\simplemented FCEMSG)");
+    fence(*source, {source.get(), target.get(), observer.get()});
     const auto recovery = "BMSG " + source->sid + " ok";
     source->send(recovery);
     expect_all(peers, recovery);

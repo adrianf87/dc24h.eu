@@ -1,4 +1,5 @@
 #include "dc24h/chat/settings.hpp"
+#include "dc24h/text/configuration_text.hpp"
 
 #include <stdexcept>
 
@@ -10,7 +11,9 @@ void validate_policy(const Policy& policy) {
 }
 void validate_welcome(std::string_view message, bool enabled) {
     if (message.empty() && !enabled) { return; }
-    if (message.size() > max_welcome_bytes || !text::valid_chat_text(message)) {
+    if (message.size() > max_welcome_bytes ||
+        !text::valid_configuration_text(message, text::ConfigurationText::message) ||
+        !text::valid_chat_text(message)) {
         throw std::invalid_argument("Invalid chat welcome message");
     }
 }

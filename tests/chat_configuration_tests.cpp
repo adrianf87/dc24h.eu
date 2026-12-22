@@ -44,6 +44,8 @@ void settings_and_policy() {
     settings=defaults; settings.welcome_message=""; invalid([&] { chat::validate_settings(settings); });
     settings.welcome_enabled=false; chat::validate_settings(settings);
     settings.welcome_message="e\xcc\x81"; invalid([&] { chat::validate_settings(settings); });
+    settings.welcome_message="Cześć \u202e"; invalid([&] { chat::validate_settings(settings); });
+    settings=defaults; settings.motd="Cześć \u0085"; invalid([&] { chat::validate_settings(settings); });
     settings=defaults; settings.welcome_message=std::string(4096,' '); chat::validate_settings(settings);
     settings.welcome_message+=' '; invalid([&] { chat::validate_settings(settings); });
     users::SessionManager sessions(2); add(sessions,1,"AAAB"); add(sessions,2,"AAAC"); chat::Core core(sessions);
@@ -70,10 +72,18 @@ void settings_and_policy() {
     const PublicChat snapshot(core,policy); policy.public_enabled=false;
     require(std::holds_alternative<PublicBroadcast>(snapshot.prepare(id(1),parse("BMSG AAAB Text"))),"Adapter borrowed mutable startup settings");
     require(std::get<PublicChatError>(PublicChat(core,policy).prepare(id(2),parse("BMSG AAAB Text"))) == PublicChatError::wrong_source,"Policy masked source ownership");
+    policy.max_text_bytes = 4;
+    require(std::get<PublicChatError>(PublicChat(core, policy).prepare(id(1), parse("BMSG AAAB Longer PMAAAB"))) ==
+            PublicChatError::private_message, "Chat policy masked the unsupported public PM flag");
+    require(std::get<PrivateChatError>(PrivateChat(core, policy).prepare(id(1), parse("EMSG AAAB AAAC Longer PMAAAC ME1"))) ==
+            PrivateChatError::unsupported_group, "Chat policy masked the unsupported private PM group");
     policy.max_text_bytes=0; invalid([&] { MessageRouter bad(core,policy); });
 }
 void welcome_and_runtime() {
-    LoginLimits limits{.welcome_text=std::nullopt}; limits.chat.public_enabled=false; limits.chat.private_enabled=false;
+    LoginLimits limits;
+    limits.welcome_text.reset();
+    limits.chat.public_enabled = false;
+    limits.chat.private_enabled = false;
     LoginHub disabled(limits); std::string welcome;
     const auto first=join(disabled,1,welcome);
     require(welcome.starts_with("IINF ") && welcome.find("IMSG ") == std::string::npos && welcome.ends_with("\n"),"Disabled welcome still queued system text");

@@ -10,14 +10,15 @@ std::variant<PrivateDelivery, PrivateChatError> PrivateChat::prepare(users::Sess
         switch (std::get<ChatValidationError>(checked)) {
         case ChatValidationError::invalid_state: return PrivateChatError::invalid_state;
         case ChatValidationError::wrong_source: return PrivateChatError::wrong_source;
-        case ChatValidationError::unsupported_type: return PrivateChatError::unsupported_type;
+        case ChatValidationError::unsupported_type:
+        case ChatValidationError::private_broadcast: return PrivateChatError::unsupported_type;
+        case ChatValidationError::unsupported_group: return PrivateChatError::unsupported_group;
         case ChatValidationError::text_limit: return PrivateChatError::text_limit;
         case ChatValidationError::disabled: return PrivateChatError::disabled;
         default: return PrivateChatError::invalid_message;
         }
     }
     if (message.type!=MessageType::direct && message.type!=MessageType::echo) { return PrivateChatError::unsupported_type; }
-    if (view->private_group && view->private_group!=Sid::parse(*message.source)) { return PrivateChatError::unsupported_group; }
     const auto& target = *message.target;
     auto prepared=core_.prepare_direct(sender,*message.source,target,view->text,
         view->third_person,message.type==MessageType::echo);
