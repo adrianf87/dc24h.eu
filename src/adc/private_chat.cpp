@@ -10,15 +10,17 @@ std::variant<PrivateDelivery, PrivateChatError> PrivateChat::prepare(users::Sess
         switch (std::get<ChatValidationError>(checked)) {
         case ChatValidationError::invalid_state: return PrivateChatError::invalid_state;
         case ChatValidationError::wrong_source: return PrivateChatError::wrong_source;
-        case ChatValidationError::unsupported_type: return PrivateChatError::unsupported_type;
+        case ChatValidationError::unsupported_type:
+        case ChatValidationError::private_broadcast: return PrivateChatError::unsupported_type;
+        case ChatValidationError::unsupported_group: return PrivateChatError::unsupported_group;
         case ChatValidationError::text_limit: return PrivateChatError::text_limit;
         case ChatValidationError::disabled: return PrivateChatError::disabled;
         default: return PrivateChatError::invalid_message;
         }
     }
     if (message.type!=MessageType::direct && message.type!=MessageType::echo) { return PrivateChatError::unsupported_type; }
-    if (view->private_group && view->private_group!=Sid::parse(*message.source)) { return PrivateChatError::unsupported_group; }
-    auto prepared=core_.prepare_direct(sender,*message.source,*message.target,view->text,
+    const auto& target = *message.target;
+    auto prepared=core_.prepare_direct(sender,*message.source,target,view->text,
         view->third_person,message.type==MessageType::echo);
     if (const auto* error=std::get_if<chat::Error>(&prepared)) {
         switch (*error) {
@@ -29,6 +31,9 @@ std::variant<PrivateDelivery, PrivateChatError> PrivateChat::prepare(users::Sess
         default: return PrivateChatError::invalid_message;
         }
     }
+    // The ADC SID pool reserves zero. Direct callers can supply a Core backed
+    // by a generic session registry that does not enforce that reservation.
+    if (target == "AAAA") { return PrivateChatError::recipient_unavailable; }
     auto admission=std::get<chat::Directed>(std::move(prepared));
     Message safe{message.type,"MSG",Command::msg,admission.source(),admission.target_key(),{},
         make_msg_parameters(admission.text(), view->flags()),1};
@@ -41,8 +46,9 @@ std::variant<PrivateDelivery, PrivateChatError> PrivateChat::prepare(users::Sess
 std::variant<chat::DispatchReport, chat::Error> PrivateChat::dispatch(const PrivateDelivery& message, const Sink& sink) const {
     if (!sink) { return chat::Error::missing_sink; }
     if (!message.frame()) { return chat::Error::invalid_text; }
-    return core_.dispatch(message.admission(),[&](users::SessionId recipient,const chat::Directed&) {
+    const auto deliver = [&](users::SessionId recipient,const chat::Directed&) {
         return sink(recipient,message.frame());
-    });
+    };
+    return core_.dispatch(message.admission(),std::cref(deliver));
 }
 } // namespace dc24h::adc

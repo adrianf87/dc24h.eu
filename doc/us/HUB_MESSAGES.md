@@ -16,7 +16,7 @@ Based directly on main `8d0da2516b007466828b00aafd4e7bf7a857b9f3`, after the Mes
 
 ## Selection and dispatch
 
-`HubMessages::prepare(text, optional<SessionId> target)` accepts trusted text, not a client Message or source identity. A target selects one ready session lifetime; no target selects an ordered snapshot of all ready sessions through bounded registry pages. Pending welcomes, anonymous, closing and closed sessions are excluded. Missing/non-ready targets return `recipient_unavailable` before publication. A broadcast with no ready users is a valid empty plan.
+`HubMessages::prepare(text, optional<SessionId> target)` accepts trusted text, not a client Message or source identity. A target selects one ready session lifetime. A broadcast takes a snapshot of ready sessions in ascending lifetime ID order, bounded by the session limit. Pending welcomes, anonymous, closing and closed sessions are excluded. Missing/non-ready targets return `recipient_unavailable` before publication. A broadcast with no ready users is a valid empty plan.
 
 `HubDelivery` owns its frame, recipient IDs and a private service-domain token. The original service rechecks every selected lifetime during dispatch. Removed recipients are unavailable; later joins and reused SIDs do not inherit old plans. Another service, even over the same registry, cannot dispatch the plan. A retained token also prevents a new service at a reused address from accepting it. Moved-from plans have no frame and are rejected.
 
@@ -26,19 +26,19 @@ Dispatch allocates no storage after sink construction. It reports queued, unavai
 
 ## Live welcome
 
-Build 29 sends the following default greeting for a user named `ExampleUser`.
+With the default English settings, a user named `ExampleUser` sees this greeting.
 
 ```text
-Welcome ExampleUser to dc24h.eu Version: 0.9.20-rc.1+build.29.
+Welcome ExampleUser to dc24h.eu
 ```
 
-The hub inserts the approved ADC nickname and compiled runtime version for each guest or authenticated session. It sends custom greetings as configured.
+The hub inserts the approved ADC nickname and the hub name for each guest or authenticated session. The software notice carries the compiled version. The operator can set a custom greeting or disable it.
 
-After valid guest identity approval, the output order is hub IINF, existing public user BINF frames, own BINF, then the greeting IMSG. Any later presence/chat follows in the same FIFO. The greeting is queued before registry commit and public publication; its full wire size is reserved in the aggregate welcome budget. A failed/over-budget welcome does not publish a user or greeting.
+After identity approval, the output order is hub IINF, the public roster, own BINF, then the enabled greeting IMSG. Later presence and chat follow in FIFO order. LoginHub reserves the full encoded greeting, including LF, against both the client and hub output budgets before registration and publication. If the roster and greeting exceed either budget, the hub closes the connection before publishing the join. The software, uptime, users and share lines, MOTD and topic are optional notices sent after readiness as capacity permits.
 
 Own BINF's final LF still marks readiness and releases pending-login capacity, exactly once. The trailing IMSG does not delay or duplicate that transition. A client therefore sees its own identity before system chat. Closing before completion cancels the unsent tail under existing rules. Reconnect receives one fresh greeting; existing users do not receive another user's greeting.
 
-The default greeting uses English wire text for every operator language. US/PL help explains IMSG. Trusted callers are responsible for selecting non-secret system content. The service keeps arbitrary system text out of logs, storage and exports.
+The stock greeting uses the hub's configured language. Trusted callers are responsible for choosing non-secret system content. The service keeps arbitrary system text out of logs, storage and exports.
 
 ## Trust and limits
 
@@ -48,7 +48,7 @@ No new configuration, external dependency, migration, API JSON field or WebAdmin
 
 ## Verification
 
-`chat.hub` covers encoding, text/encoded limits, immutable packets, 270-recipient pagination, pending exclusion, typed missing-target failures, domain isolation, moved/stale plans, late joins, mutation/refusal during callbacks, allocation-free dispatch and preparation rollback. LoginHub checks exercise welcome order, targeted/public system delivery, shared packet addresses, partial pinned output, terminal tail cancellation, cap refusal isolation and charge cleanup. Existing queue allocation and transport suites also exercise the extended output variant.
+`chat.hub` covers encoding, text/encoded limits, immutable packets, a 270-recipient snapshot, pending exclusion, typed missing-target failures, domain isolation, moved/stale plans, late joins, mutation/refusal during callbacks, allocation-free dispatch and allocation failure in preparation and assignment. LoginHub checks exercise welcome order and exact byte limits, targeted and broadcast delivery, shared packet addresses, allocation-free writes, partial pinned output, terminal tail cancellation, cap refusal isolation and charge cleanup.
 
 `chat.hub.process` verifies fragmented login, exact own-INF/IMSG order, single welcome, reconnect, mixed ADC/ADCS, client IMSG impersonation rejection and log/API privacy with an unrelated observer. Shared process helpers assert the greeting explicitly. Real ncdc ADC/ADCS tests display the system welcome while retaining public/private/action/reconnect coverage; plaintext recording checks its actual IMSG frame.
 

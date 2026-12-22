@@ -51,9 +51,34 @@ void pending_and_privacy() {
     require(hub.output(2).empty(),"A pre-ready recipient received historical chat");
     hub.receive(1,parse("BMSG "+sid+" private PM"+sid));
     require(drain(hub,1).front().starts_with("ISTA 125 ") && hub.output(2).empty(),"PM-marked broadcast leaked publicly");
+    hub.receive(1,parse("BMSG "+sid+" !help PM"+sid));
+    const auto refusal = drain(hub,1);
+    require(refusal.size() == 1 && refusal.front().starts_with("ISTA 125 ") && hub.output(2).empty(),
+        "PM-marked command text bypassed the broadcast refusal");
     hub.close(2,adc::CloseReason::idle_timeout);const auto closing=hub.output(2);
     hub.receive(1,parse("BMSG "+sid+" alive"));
     require(drain(hub,1)==std::vector<std::string>{"BMSG "+sid+" alive\n"} && hub.output(2)==closing,"Closing recipient received chat");
+}
+void shared_unicode_output() {
+    adc::LoginHub hub;
+    const auto sid = login(hub,1);
+    login(hub,2);
+    drain(hub,1);
+    const auto body = "BMSG " + sid + R"( Żółw\s😀\nnext\\line ME1)";
+    hub.receive(1,parse(body));
+    const auto bytes = body.size() + 1;
+    require(hub.queued_bytes() == 2 * bytes,"Shared broadcast queue charges differ");
+    for (const auto owner : {1U,2U}) {
+        allocation_budget = 0;
+        const auto wire = hub.output_for_write(owner);
+        allocation_budget = -1;
+        require(wire == body + '\n',"Writing a validated shared frame required an allocation");
+        allocation_budget = 0;
+        hub.consume(owner,bytes);
+        allocation_budget = -1;
+        require(hub.ready(owner) && hub.output(owner).empty(),"Completing a shared frame closed its recipient");
+    }
+    require(hub.queued_bytes() == 0,"Completing shared frames retained logical charges");
 }
 void bounded_slow_recipient() {
     adc::LoginHub hub({4,512,4096});const auto sid=login(hub,1);login(hub,2);login(hub,3);drain(hub,1);drain(hub,2);
@@ -103,6 +128,6 @@ void allocation_failures() {
 }
 }
 int main() {
-    try { pending_and_privacy();bounded_slow_recipient();allocation_failures();std::cout<<"PASS: Chat ADC adapter readiness, privacy, queue limits, pinned output and allocation isolation\n"; }
+    try { pending_and_privacy();shared_unicode_output();bounded_slow_recipient();allocation_failures();std::cout<<"PASS: Chat ADC adapter readiness, privacy, queue limits, pinned output and allocation isolation\n"; }
     catch (const std::exception& error) { allocation_budget=-1;fail_once=false;std::cerr<<"FAIL: "<<error.what()<<'\n';return 1; }
 }

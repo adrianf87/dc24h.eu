@@ -234,6 +234,15 @@ std::vector<SessionId> SessionManager::public_users(std::uint64_t after, std::si
     }
     return result;
 }
+std::vector<SessionId> SessionManager::ready_users() const {
+    std::vector<SessionId> result;
+    result.reserve(statistics_.online());
+    for (const auto& entry : sessions_) {
+        const auto& session = *entry.second;
+        if (session.ready()) { result.push_back(session.id()); }
+    }
+    return result;
+}
 void SessionManager::export_presence(PresenceDirectory& out) const noexcept {
     out = {};
     for (const auto& entry : sessions_) {

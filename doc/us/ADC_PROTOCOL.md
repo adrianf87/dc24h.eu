@@ -22,9 +22,9 @@ commands. Extending the whitelist requires an explicit command layout,
 permitted types and states, source and recipient authorization, budgets,
 and routing tests. SUP and SU advertisements only describe capabilities.
 
-The serializer and parser share header and BASE argument checks. The
-serializer validates manually constructed messages, escapes their text and
-checks NFC on the emitted body. The CI corpus exercises 16,383, 16,384 and
+The serializer and parser share header and BASE argument checks. They check
+UTF-8/NFC on decoded parameters, so the letters in escape sequences cannot
+affect normalization. The CI corpus exercises 16,383, 16,384 and
 16,385 byte frames in both ADC libFuzzer profiles with a 32 KiB input cap.
 CTest checks NFC against utf8proc, wire and search budgets, and continuation
 through NORMAL login and chat over TCP and both TLS versions.

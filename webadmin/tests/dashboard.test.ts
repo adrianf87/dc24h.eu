@@ -107,3 +107,23 @@ test("status preserves exact application byte totals past the safe integer range
   }));
   assert.throws(() => parseSnapshot({ ...full, network: { ...snapshot.network, received_bytes: "4096" } }));
 });
+
+test("status preserves all nine chat counters through uint64 saturation", () => {
+  const maximum = "18446744073709551615";
+  const keys = [
+    ["received", "chat_received"], ["public_dispatches", "chat_public"],
+    ["private_dispatches", "chat_private"], ["rejected", "chat_rejected"],
+    ["flood_limited", "chat_flood_limited"], ["errors", "chat_errors"],
+    ["queued", "chat_queued"], ["unavailable", "chat_unavailable"], ["refused", "chat_refused"],
+  ];
+  const chat = Object.fromEntries(keys.map(([key]) => [key, Number(maximum)]));
+  const exact = Object.fromEntries(keys.map(([, key]) => [key, maximum]));
+  const status = { ...full, chat, dashboard: { ...dashboard, ...exact } };
+  const normalized = parseSnapshot(status);
+  assert.deepEqual(normalized.chat, Object.fromEntries(keys.map(([key]) => [key, maximum])));
+  assert.deepEqual(parseSnapshot(JSON.parse(JSON.stringify(normalized))), normalized);
+
+  for (const chat_queued of [undefined, "18446744073709551616", "0001", "12", "9007199254740993"]) {
+    assert.throws(() => parseSnapshot({ ...status, dashboard: { ...status.dashboard, chat_queued } }));
+  }
+});

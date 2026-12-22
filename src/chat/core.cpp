@@ -14,19 +14,7 @@ std::variant<Broadcast, Error> Core::prepare(users::SessionId sender, std::strin
     if (const auto error=validate_sender(sender,source)) { return *error; }
     if(sessions_.find(sender)->chat_mute().public_chat){return Error::muted;}
     if (!text::valid_chat_text(text)) { return Error::invalid_text; }
-    std::vector<users::SessionId> recipients;
-    recipients.reserve(sessions_.statistics().online());
-    std::uint64_t after=0;
-    for (;;) {
-        const auto page=sessions_.public_users(after,users::SessionManager::max_page_size);
-        if (page.empty()) { break; }
-        for (const auto id:page) {
-            const auto* model=sessions_.find(id);
-            if (model && model->ready()) { recipients.push_back(id); }
-        }
-        after=page.back().value();
-    }
-    return Broadcast(domain_,sender,source,text,third_person,std::move(recipients));
+    return Broadcast(domain_,sender,source,text,third_person,sessions_.ready_users());
 }
 std::variant<DispatchReport, Error> Core::dispatch(const Broadcast& message, const Sink& sink) const {
     if (message.domain_!=domain_) { return Error::foreign_plan; }
@@ -52,10 +40,11 @@ std::variant<Directed, Error> Core::prepare_direct(users::SessionId sender, std:
     return Directed(domain_,sender,model->id(),source,target,text,third_person,echo);
 }
 std::variant<DispatchReport, Error> Core::dispatch(const Directed& message, const DirectedSink& sink) const {
-    if (message.domain_!=domain_) { return Error::foreign_plan; }
+    if (!message.attempt_ || message.attempt_->domain != domain_) { return Error::foreign_plan; }
+    if (!sink) { return Error::missing_sink; }
+    if (std::exchange(message.attempt_->consumed, true)) { return Error::already_consumed; }
     if (const auto error=validate_sender(message.sender(),message.source())) { return *error; }
     if(sessions_.find(message.sender())->chat_mute().private_chat){return Error::muted;}
-    if (!sink) { return Error::missing_sink; }
     const auto* target=sessions_.find(message.target());
     if (!target || !target->ready() || !target->identity() || target->identity()->sid()!=message.target_key()) {
         return Error::recipient_unavailable; // No echo or rerouting to a replacement lifetime.

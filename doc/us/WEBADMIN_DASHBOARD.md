@@ -17,6 +17,7 @@ Schema v9 is unchanged. The summary is not stored in MariaDB. It does not append
 | `adc_frames`, `adcs_handshakes` | accepted ADC frames and completed ADCS handshakes |
 | `bytes_received`, `bytes_sent` | transport byte counters |
 | `chat_received`, `chat_public`, `chat_private`, `chat_rejected`, `chat_flood_limited` | chat attempts and those four outcomes |
+| `chat_errors`, `chat_queued`, `chat_unavailable`, `chat_refused` | internal errors and recipient queue outcomes |
 | `search_queries`, `search_routed`, `search_rejected`, `search_results` | queries received, routed and rejected, and results received |
 | `search_tracked` | stored search-token windows. This is a gauge, not a cumulative event count |
 | `transfers_ctm`, `transfers_rcm` | CTM and RCM requests received |
@@ -34,7 +35,7 @@ Counters are independent samples, as on the rest of the status snapshot. They re
 
 Each group links to the existing detail page: users to Overview, network and transfers to Connections, chat to Chat, search to Search, and moderation to Kick. Those pages keep their own counters.
 
-If `dashboard` is absent, this page says the summary is unavailable and does not invent zeros. The other pages still render the fields they already understand. If `dashboard` is present but malformed, or if any copied field disagrees with its source field, the whole snapshot is rejected. A counter that is already too large for a safe JavaScript number in `network`, `users`, `chat`, `search` or `transfers` still makes the snapshot unavailable; the decimal string does not bypass that existing check. Unknown fields are dropped and are not exported.
+If `dashboard` is absent, this page reports that the summary is unavailable. The other pages still render the fields they already understand. WebAdmin rejects a malformed dashboard or a copied value that disagrees with its source. For network byte totals and all nine chat counters, the panel uses the dashboard decimal string to preserve values above JavaScript's safe integer range. The four fields for internal errors and queue outcomes are optional for older servers with safe numeric totals. Unknown fields are dropped from the snapshot export.
 
 The panel does not list accounts, bans or audit events, and it does not send a maintenance request. Browser-local search and transfer observations stay on their own pages and are not part of this summary.
 

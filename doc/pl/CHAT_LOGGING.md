@@ -22,7 +22,7 @@ Każdy logger ma odrębny budżet 32 zdarzeń czatu w jednosekundowym oknie zega
 
 ## Znaczenie liczników
 
-`LoginHub::chat_statistics()` kopiuje bez alokacji liczniki wątku reaktora. Obiekt RAII zapisuje dokładnie jeden wynik na odkodowane klienckie BMSG/DMSG/EMSG przekazane do `LoginHub::receive` po sprawdzeniu zamykania/natychmiastowego zamknięcia. Domyślny wynik to odmowa, co obejmuje wcześniejsze błędy stanu/źródła/flag/polityki. Nieudane przygotowanie oznacza błąd wewnętrzny. Fatalna odmowa jest liczona raz; dalsze wejście zamykanego połączenia jest pomijane. Anti-Flood liczy też odmowy bez powiadomienia. Dodawanie uint64 jest nasycane; nowy hub/serwer zaczyna od zera.
+`LoginHub::chat_statistics()` kopiuje bez alokacji liczniki wątku reaktora. Obiekt RAII zapisuje dokładnie jeden wynik na odkodowaną próbę czatu BMSG/DMSG/EMSG po sprawdzeniu stanu zamykania połączenia. Wczesne błędy stanu, źródła, flag i polityki liczą się jako odmowy. Nieudane przygotowanie oznacza błąd wewnętrzny. Fatalna odmowa jest liczona raz na połączenie. Anti-Flood liczy też odmowy bez powiadomienia. Polecenia huba i wiadomości adresowane do bota są uwzględniane wyłącznie w razie odmowy Anti-Flood. Liczniki uint64 nasycają się i zaczynają od zera po uruchomieniu huba.
 
 | Pole API `chat` | Znaczenie |
 | --- | --- |
@@ -44,7 +44,7 @@ Nie są liczone surowe ramki odrzucone przez parser, odmowy transportu/bezpiecze
 
 Network publikuje dziewięć sum przez niezależne liczniki atomowe w dotychczasowym cyklu i przy wyjściu. Wątki API nie odczytują zmiennych modeli sesji/czatu. `/api/v1/status` otrzymuje stały obiekt liczbowy `chat`; nadal wymagane są prywatne gniazdo Unix i token bearer. Pola API są próbkowane niezależnie i mogą przejściowo pochodzić z różnych aktualizacji; podana równość nie jest gwarancją transakcyjnej migawki HTTP. Rozłączenia nie zerują sum procesu; restart je zeruje.
 
-WebAdmin waliduje i wybiera dziewięć pól, odrzuca brakujące/ujemne/ułamkowe liczby oraz całkowite poza bezpiecznym zakresem JavaScript, usuwa pola dowolne i eksportuje bezpieczne liczniki. Podgląd pokazuje próby publiczne/prywatne, odmowy i Anti-Flood w US/PL. Przyjęcie do kolejki nie oznacza dostarczenia. Serwer i WebAdmin należy aktualizować razem, ponieważ parser klienta wymaga nowych pól; nie ma nowego endpointu ani zapisu przez API.
+WebAdmin waliduje wszystkie dziewięć pól i zachowuje tylko pola z listy kontraktu. Do granicy bezpiecznych liczb całkowitych JavaScript używa liczb, a dla większych wartości wymaga zgodnych zapisów dziesiętnych z `dashboard`. Panel formatuje te wartości dokładnie aż do `UINT64_MAX` i zachowuje je jako ciągi znaków w eksporcie. Starsze odpowiedzi działają dla bezpiecznych liczb całkowitych. Podgląd pokazuje próby publiczne i prywatne, odmowy oraz Anti-Flood w US/PL. Przyjęcie do kolejki nie oznacza dostarczenia.
 
 Statystyki działają również przy wyłączonym lub niesprawnym logowaniu. Network wysyła stałe zdarzenie tylko po wzroście właściwego licznika wyniku; licznik nasycony na maksimum uint64 nie emituje kolejnych zdarzeń. Hub/Core nie wykonują I/O loggera, plików ani bazy.
 

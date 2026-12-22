@@ -35,13 +35,17 @@ export const DASHBOARD_COUNTERS = [
   "mutes_private_blocked",
 ] as const;
 export type DashboardCounter = (typeof DASHBOARD_COUNTERS)[number];
-export interface DashboardSnapshot extends Record<DashboardCounter, string> {
+const extraChatCounters = ["chat_errors", "chat_queued", "chat_unavailable", "chat_refused"] as const;
+export interface DashboardSnapshot extends Record<DashboardCounter, string>, Partial<Record<(typeof extraChatCounters)[number], string>> {
   schema: 1;
   core_running: boolean;
   database_enabled: boolean;
 }
 const decimal = /^(0|[1-9]\d{0,19})$/;
 const maxUint64 = 18446744073709551615n;
+export function isUint64Decimal(value: unknown): value is string {
+  return typeof value === "string" && decimal.test(value) && BigInt(value) <= maxUint64;
+}
 export function parseDashboard(value: unknown): DashboardSnapshot {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error("Invalid dashboard");
@@ -60,13 +64,13 @@ export function parseDashboard(value: unknown): DashboardSnapshot {
   } as DashboardSnapshot;
   for (const key of DASHBOARD_COUNTERS) {
     const count = data[key];
-    if (
-      typeof count !== "string" ||
-      !decimal.test(count) ||
-      BigInt(count) > maxUint64
-    ) {
-      throw new Error("Invalid dashboard counter");
-    }
+    if (!isUint64Decimal(count)) throw new Error("Invalid dashboard counter");
+    result[key] = count;
+  }
+  for (const key of extraChatCounters) {
+    const count = data[key];
+    if (count === undefined) continue;
+    if (!isUint64Decimal(count)) throw new Error("Invalid dashboard counter");
     result[key] = count;
   }
   return result;

@@ -31,6 +31,14 @@ using SharedHubMessageFrame = std::shared_ptr<const HubMessageFrame>;
 namespace detail { struct HubMessageDomain final {}; }
 class HubDelivery final {
 public:
+    HubDelivery(const HubDelivery&) = default;
+    HubDelivery(HubDelivery&&) noexcept = default;
+    // Keep the frame, domain and recipients together if copying runs out of memory.
+    HubDelivery& operator=(const HubDelivery& other) {
+        if (this != &other) { *this = HubDelivery(other); }
+        return *this;
+    }
+    HubDelivery& operator=(HubDelivery&&) noexcept = default;
     [[nodiscard]] const SharedHubMessageFrame& frame() const noexcept { return frame_; }
     [[nodiscard]] const std::vector<users::SessionId>& recipients() const noexcept { return recipients_; }
 private:

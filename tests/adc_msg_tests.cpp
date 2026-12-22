@@ -98,6 +98,22 @@ void failures() {
     bool failed=false;try { (void)make_msg("hello",bad); } catch (const std::invalid_argument&) { failed=true; }
     require(failed,"Builder accepted incomplete direct header");
 }
+void unicode_after_escapes() {
+    // The standalone acute accents are NFC after a space or newline. The
+    // letters 's' and 'n' in their wire escapes could compose with the accent.
+    constexpr std::string_view decoded = "before \u0301\n\u0301\\after";
+    constexpr std::string_view body = "IMSG before\\s\u0301\\n\u0301\\\\after";
+    const auto message = parsed(body);
+    require(std::get<MsgView>(validate_msg(message)).text == decoded, "Escaping changed decoded NFC text");
+    const auto wire = std::string(body) + '\n';
+    require(std::get<std::string>(serialize_msg(message)) == wire &&
+            std::get<std::string>(serialize_msg(make_msg(decoded))) == wire,
+            "NFC text adjacent to escapes could not be serialized");
+    syntax_error("IMSG before\\se\u0301", ParseError::non_normalized_text);
+    const auto extension = parsed("IMSG text XXbefore\\s\u0301");
+    require(std::get<std::string>(serialize_msg(extension)) == "IMSG text XXbefore\\s\u0301\n",
+            "Escaped unknown MSG field did not round trip");
+}
 void boundaries_and_streams() {
     const auto exact=make_msg(std::string(max_frame_bytes-5,'x'));
     require(std::get<std::string>(serialize_msg(exact)).size()==max_frame_bytes+1,"Exact body/LF bound rejected");
@@ -108,6 +124,8 @@ void boundaries_and_streams() {
     require(std::get<std::string>(serialize_msg(escaped)).size()==max_frame_bytes+1,"Escaped exact wire bound rejected");
     escaped.parameters[0]+=' ';
     require(std::get<MsgError>(serialize_msg(escaped))==MsgError::frame_too_long,"Decoded/encoded bound confused");
+    require(std::get<MsgError>(validate_msg(escaped)) == MsgError::frame_too_long,
+            "MSG validation and serialization disagree on the escaped limit");
     auto fields=parsed("IMSG hello");fields.parameters.resize(max_parameters,"XX");
     require(std::holds_alternative<std::string>(serialize_msg(fields)),"Exact parameter bound rejected");
     fields.parameters.emplace_back("XX");
@@ -156,7 +174,7 @@ int roundtrip_input() {
 }
 int main(int argc,char* argv[]) {
     if (argc==2 && std::string_view(argv[1])=="--roundtrip") { return roundtrip_input(); }
-    try { examples_and_ownership();failures();boundaries_and_streams();state_gates();
+    try { examples_and_ownership();failures();unicode_after_escapes();boundaries_and_streams();state_gates();
         std::cout<<"PASS: ADC MSG parsing, checked flags, escaping, wire bounds, ownership and state gates\n";
     } catch (const std::exception& error) { std::cerr<<"FAIL: "<<error.what()<<'\n';return 1; }
 }

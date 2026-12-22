@@ -79,7 +79,7 @@ std::variant<chat::DispatchReport, HubMessageError> LoginHub::send_hub_message(
         if (found == peers_.end()) { return false; }
         try { return enqueue_shared(*found->second, frame); }
         catch (const std::bad_alloc&) {
-            check_model(sessions_.force_close(recipient,users::CloseCause::internal_error,users::Clock::now()));
+            force_close_for_output(*found->second, users::CloseCause::internal_error);
             return false;
         }
     });

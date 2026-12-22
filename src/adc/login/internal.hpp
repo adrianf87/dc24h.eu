@@ -36,6 +36,7 @@ struct LoginHub::ReceiveAttempts {
     search::Attempt search;
     transfers::Attempt transfer;
     std::string_view outcome{};
+    std::string_view hub_command{};
 };
 
 struct LoginHub::OutputFrame {
@@ -44,6 +45,20 @@ struct LoginHub::OutputFrame {
     std::variant<Owned,Shared,SharedPublicChatFrame,SharedPrivateChatFrame,SharedHubMessageFrame,SharedSearchFrame,SharedResultFrame,SharedConnectionFrame,SharedStatusFrame> content;
     Completion completion;
     bool checked{false};
+    [[nodiscard]] bool is_shared_chat() const noexcept {
+        return std::holds_alternative<SharedPublicChatFrame>(content) ||
+            std::holds_alternative<SharedPrivateChatFrame>(content) ||
+            std::holds_alternative<SharedHubMessageFrame>(content);
+    }
+    [[nodiscard]] bool valid_chat_recipient(const ClientSession& session) const noexcept {
+        if (session.state() != ConnectionState::normal) { return false; }
+        if (const auto* packet = std::get_if<SharedPrivateChatFrame>(&content)) {
+            const auto& message = (*packet)->message();
+            return message.target == session.sid() ||
+                (message.type == MessageType::echo && message.source == session.sid());
+        }
+        return true;
+    }
     [[nodiscard]] const Message& message() const noexcept {
         return std::visit([](const auto& frame) -> const Message& {
             if constexpr (std::is_same_v<std::decay_t<decltype(frame)>, Owned>) { return frame.message; }
@@ -65,7 +80,7 @@ struct LoginHub::Peer {
         std::size_t online_users{};
         long double shared_bytes{};
         bool summary{};
-        std::array<SharedHubMessageFrame, 8> notices{};
+        std::array<SharedHubMessageFrame, 6> notices{};
         std::size_t next_notice{};
     };
     static security::AuthenticationAddress address_key(std::string_view address) {
@@ -120,11 +135,7 @@ struct LoginHub::CommandBot {
         return command_bot_information(sid, cid, nickname, description);
     }
 
-    [[nodiscard]] Message private_message(std::string_view target, std::string text) const {
-        const auto source = sid.str();
-        return {MessageType::direct, "MSG", Command::msg, source, std::string(target), {},
-            {std::move(text), "PM" + source}, 1};
-    }
+    [[nodiscard]] std::optional<PreparedFrame> private_message(std::string_view target, std::string_view text) const;
 
 private:
     static std::string new_cid() {

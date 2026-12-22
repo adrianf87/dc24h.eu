@@ -327,13 +327,17 @@ void parser_and_hangup_recovery(dc24h::logging::Logger& logger, Fault fault) {
         FaultFixture fixture{.fault = fault};
         dc24h::network::Options options;
         options.listeners = {{"127.0.0.1", 0}, {"127.0.0.1", 0}};
-        std::string body = "HMSG Café";
+        constexpr std::string_view header = "HMSG ";
+        std::string body = std::string(header) + "Café";
         const bool full_frame = fault == Fault::parser_work || fault == Fault::byte_rate;
         const bool quota = full_frame || fault == Fault::frame_quota;
         body.resize(full_frame ? 16384 : body.size() + 164, 'a');
         const auto input = fault == Fault::hangup ? std::string(24, '\n') + "HSUP ADBASE ADTIGR\n" :
             (quota ? "\n" : "") + body + '\n';
-        if (fault != Fault::hangup) { fixture.parser_allocation_size = body.size() * sizeof(std::int32_t); }
+        if (fault != Fault::hangup) {
+            // NFC reserves one UTF-32 slot per byte of the decoded parameter.
+            fixture.parser_allocation_size = (body.size() - header.size()) * sizeof(std::int32_t);
+        }
         if (fault == Fault::frame_quota) { options.security.max_frames_per_second = 1; }
         if (fault == Fault::parser_work) { options.security.parser_work = {1, dc24h::security::parser_work_units(16384)}; }
         if (fault == Fault::byte_rate) { options.security.input_per_connection = {1, 16385}; }

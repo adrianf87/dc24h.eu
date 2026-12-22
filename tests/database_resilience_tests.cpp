@@ -1,4 +1,5 @@
 #include "dc24h/database/database.hpp"
+#include "process_test_command.hpp"
 
 #include <sys/stat.h>
 #include <atomic>
@@ -62,7 +63,10 @@ void recover(const Options& options) {
     c.reconnect();
     require(c.scalar("SELECT CONNECTION_ID()") != original);
     require(c.scalar("SELECT @private_session") == std::nullopt);
-    require(observer.scalar("SELECT IS_FREE_LOCK('dc24h_resilience_private')") == "1");
+    // The new connection can be ready before MariaDB finishes closing the old one.
+    process_test::wait_for([&] {
+        return observer.scalar("SELECT IS_FREE_LOCK('dc24h_resilience_private')") == "1";
+    }, std::chrono::seconds(3), "Old MariaDB session retained its named lock after reconnect");
     (void)rejects(ErrorKind::statement, [&] { (void)c.query("SELECT * FROM dc24h_resilience_temporary"); });
     require(c.scalar("SELECT @@autocommit") == "1" && c.scalar("SELECT @@character_set_connection") == "utf8mb4");
     {

@@ -22,7 +22,7 @@ Each logger has a separate budget of 32 chat events in a one-second steady-clock
 
 ## Counter definitions
 
-`LoginHub::chat_statistics()` is a no-allocation reactor-thread snapshot. One RAII attempt records exactly one outcome for each decoded client BMSG/DMSG/EMSG passed into `LoginHub::receive`, after the closing/immediate-close check. It defaults to rejection, so early state/source/flag/policy failures are counted. Failed preparation is an internal error. Fatal rejection is counted once; further input on that closing connection is excluded. Flood refusals count even when their protocol notice is suppressed. Counters use saturating uint64 addition and start at zero for each hub/server instance.
+`LoginHub::chat_statistics()` is a no-allocation reactor-thread snapshot. One RAII attempt records exactly one outcome for each decoded client BMSG/DMSG/EMSG chat attempt after the closing check. Early state, source, flag and policy failures count as rejections. Failed preparation counts as an internal error. Fatal rejection is counted once per connection. Flood refusals count even when the protocol notice is suppressed. Hub commands and messages addressed to the command bot count only when Anti-Flood refuses them. Counters use saturating uint64 addition and start at zero for each hub/server instance.
 
 | API `chat` field | Meaning |
 | --- | --- |
@@ -44,7 +44,7 @@ Parser-rejected raw frames, pre-LoginHub security/transport denials, input ignor
 
 Network copies all nine totals into independent atomic counters on its existing publication cycle and on exit. API threads never access mutable session/chat models. `/api/v1/status` gains the fixed numeric object `chat`; existing local Unix socket and bearer authentication remain required. API snapshots sample fields independently and may transiently straddle an update; the arithmetic identity above is not a transaction guarantee for HTTP samples. Totals survive disconnects within the running process, then reset on restart.
 
-WebAdmin strictly validates and allowlists all nine fields, rejects missing/negative/fractional/unsafe JavaScript integers, strips arbitrary fields and includes the safe counters in exported snapshots. Its overview shows public/private dispatch attempts, rejections and flood refusals in US/PL. Queue acceptance remains distinct from delivery. Server and WebAdmin should be updated together because the new fields are required by the client parser; there is no API mutation or new endpoint.
+WebAdmin validates and allowlists all nine fields. It uses numbers through JavaScript's safe integer limit and requires matching decimal strings from `dashboard` for larger values. The panel formats these values exactly through `UINT64_MAX` and retains them as strings in snapshot exports. Older responses still work with safe integers. The overview shows public/private dispatch attempts, rejections and flood refusals in US/PL. Queue acceptance remains distinct from delivery.
 
 Chat accounting always runs, even when event logging is disabled or fails. Network sends a fixed event to Logger only when the corresponding outcome counter advances; a counter already saturated at uint64 maximum no longer produces that event. The hub/Core perform no logger, filesystem or database I/O.
 

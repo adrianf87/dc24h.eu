@@ -369,11 +369,13 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
   const sessionExpired = (res: ServerResponse) => reply(res, 401, { error: "unauthorized" }, [clear(sessionCookie)]);
   const sessionRenewed = (res: ServerResponse, token: string, idleSeconds: number, data: object) =>
     reply(res, 200, data, [cookie(sessionCookie, token, idleSeconds)]);
-  const renew = async (res: ServerResponse, active: { token: string; identity: Identity }, data: object) => {
+  const renew = async (res: ServerResponse, active: { token: string; identity: Identity }, data: object,
+    background = false) => {
     const verified = await db.session(active.token);
     if (!verified || verified.identity.id !== active.identity.id ||
         verified.identity.revision !== active.identity.revision || verified.identity.role !== active.identity.role)
       return sessionExpired(res);
+    if (background) return reply(res, 200, data);
     const idleSeconds = await db.touch(active.token);
     if (idleSeconds === null) return sessionExpired(res);
     return sessionRenewed(res, active.token, idleSeconds, data);
@@ -612,7 +614,8 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
           }
           return reply(res, 503, { error: input?.writes ? "outcome_unknown" : "unavailable" });
         }
-        return await renew(res, active, { schema: 1, data: result });
+        const background = hubRead === "status" && req.headers["x-dc24h-background-refresh"] === "1";
+        return await renew(res, active, { schema: 1, data: result }, background);
       }
       if (method === "POST" && !db.isCsrf("session", token, supplied))
         return reply(res, 403, { error: "csrf_required" });

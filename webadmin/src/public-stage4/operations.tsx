@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import {
-  Activity, ArrowLeft, ArrowRight, ArrowRightLeft, Ban, ClipboardList, Database, Gavel, Globe2,
+  Activity, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowRightLeft, Ban, ClipboardList, Database, Gavel, Globe2,
   LayoutDashboard, LockKeyhole, MessageSquare, RefreshCw, Search, Server, Settings2, ShieldCheck,
   UserRound, UsersRound,
 } from "lucide-react";
@@ -20,6 +20,7 @@ import { isLimitScope, isShareBytes, isUserLimitCount, LIMIT_SCOPES } from "../l
 import type { LimitScope, ShareLimits, UserLimits } from "../lib/user-limits.ts";
 import { ADMIN_COUNTERS } from "../lib/admin.ts";
 import { BAN_FILTERS, banState } from "../lib/bans.ts";
+import { downloadSnapshot } from "../lib/export-snapshot.ts";
 import { CERTIFICATE_TARGETS, isCertbotDirectory } from "../lib/certificates.ts";
 import type { CertificateMode, CertificateSelection, CertificateTarget } from "../lib/certificates.ts";
 import { isBotNickname, isHubName, isHubProfileField, MAX_HUB_NAME_BYTES, MAX_HUB_PROFILE_FIELD_BYTES } from "../lib/hub-name.ts";
@@ -33,7 +34,10 @@ import {
 import type { MaxMindCommand, MaxMindStatus, MaxMindUpdateResult } from "../lib/maxminddb.ts";
 import { pl } from "../languages/pl/index.ts";
 import { us } from "../languages/us/index.ts";
+import { readBoundedJson } from "../lib/read-bounded-json.ts";
+import { parseSnapshot, UnsupportedStatusContract } from "../lib/status.ts";
 import type { HubSnapshot } from "../lib/status.ts";
+import { useHub } from "../lib/useHub.ts";
 import { parseTlsRenewal } from "../lib/tls-renewal.ts";
 import type { TlsRenewalError, TlsRenewalStatus } from "../lib/tls-renewal.ts";
 import type { PublicAdminInput, PublicAdminOperation, PublicAdminResult } from "../../server/public-admin.ts";
@@ -43,7 +47,8 @@ const local = (english: string, translated: string) => polish ? translated : eng
 const t = polish ? pl : us;
 const locale = polish ? "pl-PL" : "en-US";
 const formatter = new Intl.NumberFormat(locale);
-const number = (value: number | undefined) => value === undefined ? "—" : formatter.format(value);
+const number = (value: number | string | undefined) =>
+  value === undefined ? "—" : formatter.format(typeof value === "string" ? BigInt(value) : value);
 const roleLabel = (role: keyof typeof roleRank) => t[`role_${role}`];
 const roleRank = { pinger: -1, registered: 1, vip: 2, moderator: 3, operator: 4, administrator: 5, owner: 6 };
 
@@ -51,21 +56,44 @@ class ApiError extends Error {
   constructor(readonly status: number, readonly outcomeUnknown: boolean, readonly code = "") { super("API unavailable"); }
 }
 
-async function api<T>(endpoint: string, signal: AbortSignal, csrf?: string, input?: object): Promise<T> {
+async function api<T>(endpoint: string, signal: AbortSignal, csrf?: string, input?: object, background = false): Promise<T> {
   const upload = input instanceof Blob;
   const timeout = upload ? MAXMINDDB_UPLOAD_TIMEOUT + 10_000 : (endpoint.startsWith("tls/") ? 26_000 : 18_000);
   const reply = await fetch("/stage4/v1/" + endpoint, {
     method: input ? "POST" : "GET", credentials: "same-origin", cache: "no-store", redirect: "error",
     signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
     ...(input ? { headers: { "Content-Type": upload ? "application/octet-stream" : "application/json",
-      "X-DC24H-Stage4-Csrf": csrf ?? "" }, body: upload ? input : JSON.stringify(input) } : {}),
+      "X-DC24H-Stage4-Csrf": csrf ?? "" }, body: upload ? input : JSON.stringify(input) }
+      : background ? { headers: { "X-DC24H-Background-Refresh": "1" } } : {}),
   });
   if (reply.status === 401 && !signal.aborted) document.dispatchEvent(new Event("stage4:expired"));
   if (!reply.headers.get("content-type")?.startsWith("application/json")) throw new ApiError(reply.status, !!input);
-  const payload = await reply.json() as { schema?: number; data?: T; error?: string };
-  if (!reply.ok || payload.schema !== 1 || payload.data === undefined)
+  // The gateway's bounded C++ status response gains a small JSON envelope.
+  const raw: unknown = endpoint === "hub/status"
+    ? await readBoundedJson(reply, 65_600).catch(() => { throw new ApiError(reply.status, false); })
+    : await reply.json();
+  const payload = raw as { schema?: number; data?: T; error?: string } | null;
+  if (!reply.ok || payload?.schema !== 1 || payload.data === undefined)
     throw new ApiError(reply.status, payload?.error === "outcome_unknown", payload?.error);
   return payload.data;
+}
+
+async function readChatStatus(signal: AbortSignal, automatic: boolean) {
+  let data: unknown;
+  try {
+    data = await api<unknown>("hub/status", signal, undefined, undefined, automatic);
+  } catch (error) {
+    if (error instanceof ApiError) {
+      if (error.status === 429) return { failure: "busy" } as const;
+      if (error.status < 400) return { failure: "invalid" } as const;
+    }
+    return { failure: "offline" } as const;
+  }
+  try {
+    return { snapshot: parseSnapshot(data) };
+  } catch (error) {
+    return { failure: error instanceof UnsupportedStatusContract ? "incompatible" : "invalid" } as const;
+  }
 }
 
 const labels = {
@@ -774,7 +802,30 @@ function BanRefresh({ stats }: { stats: NonNullable<HubSnapshot["ban_refresh"]> 
   </section>;
 }
 
-type HubMetricsView = "chat" | "search" | "transfers" | "moderation" | "configuration";
+function ChatPanel() {
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const hub = useHub(autoRefresh, true, readChatStatus);
+  const { snapshot, checked, connection, refreshing } = hub;
+  const status = t[connection === "live" ? "connected" : connection];
+  return <div className="view-stack hub-metrics">
+    <div className="view-toolbar chat-toolbar">
+      <label><input type="checkbox" checked={autoRefresh} onChange={event => setAutoRefresh(event.currentTarget.checked)}/>
+        {t.autoRefresh} ({t.everyFive})</label>
+      <button type="button" disabled={!snapshot || checked === null}
+        title={!snapshot ? t.exportHint : hub.isHistorical() ? t.historicalExport : undefined}
+        onClick={() => { if (snapshot && checked !== null) downloadSnapshot(snapshot, checked, hub.isHistorical()); }}>
+        <ArrowDownToLine size={16} aria-hidden="true"/>{t.export}
+      </button>
+      <button type="button" disabled={refreshing} onClick={() => void hub.refresh()}>
+        <RefreshCw size={16} aria-hidden="true"/>{refreshing ? t.refreshing : t.refresh}
+      </button>
+    </div>
+    <p className="operation-notice" role="status">{status}</p>
+    <ChatStatistics snapshot={snapshot} t={t} number={number}/>
+  </div>;
+}
+
+type HubMetricsView = "search" | "transfers" | "moderation" | "configuration";
 
 function HubMetricsPanel({ view }: { view: HubMetricsView }) {
   const { snapshot, refresh, busy, message } = useHubSnapshot();
@@ -784,7 +835,6 @@ function HubMetricsPanel({ view }: { view: HubMetricsView }) {
       <button type="button" disabled={busy} onClick={refresh}><RefreshCw size={16} aria-hidden="true"/>{labels.refresh}</button>
     </div>
     {snapshot && <>
-      {view === "chat" && <ChatStatistics snapshot={snapshot} t={t} number={number}/>}
       {view === "search" && <SearchStatistics snapshot={snapshot} t={t} number={number}/>}
       {view === "transfers" && <>
         <TransferStatistics snapshot={snapshot} t={t} number={number}/>
@@ -1547,7 +1597,8 @@ export function Operations({ csrf, role, overview }: { csrf: string; role: "owne
         {section === "overview" && overview}
         {section === "hub" && <HubPanel/>}
         {section === "users" && <OnlineUsersPanel csrf={csrf} role={role}/>}
-        {(section === "chat" || section === "search" || section === "transfers" ||
+        {section === "chat" && <ChatPanel/>}
+        {(section === "search" || section === "transfers" ||
           section === "moderation" || section === "configuration") && <HubMetricsPanel view={section}/>}
         {section === "accounts" && <AccountsPanel csrf={csrf} role={role}/>}
         {section === "bans" && <BansPanel csrf={csrf}/>}

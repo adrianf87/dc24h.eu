@@ -57,37 +57,49 @@ bool default_welcome(const std::optional<std::string>& welcome) noexcept {
     return welcome && *welcome == chat::default_welcome_message;
 }
 
-std::array<SharedHubMessageFrame, 5> welcome_summary(std::string_view nickname, const hub::Profile& profile,
-        std::chrono::seconds elapsed, std::size_t online_users, long double shared_bytes) {
-    auto greeting = profile.message(chat::default_welcome_message);
+SharedHubMessageFrame prepare_notice(std::string_view text) {
+    if (text.size() > chat::max_welcome_bytes) { return {}; }
+    auto prepared = make_hub_message(text);
+    if (auto* frame = std::get_if<SharedHubMessageFrame>(&prepared)) { return std::move(*frame); }
+    return {};
+}
+
+static std::string render_greeting(std::string_view greeting, std::string_view nickname, std::string_view hub_name) {
     std::string personalized;
     while (!greeting.empty()) {
         if (greeting.starts_with("<user-login>")) {
             personalized += nickname;
             greeting.remove_prefix(std::string_view("<user-login>").size());
         } else if (greeting.starts_with("<hub-name>")) {
-            personalized += profile.name;
+            personalized += hub_name;
             greeting.remove_prefix(std::string_view("<hub-name>").size());
         } else {
             personalized += greeting.front();
             greeting.remove_prefix(1);
         }
     }
+    return personalized;
+}
+
+SharedHubMessageFrame default_greeting(std::string_view nickname, const hub::Profile& profile) {
+    const auto greeting = profile.message(chat::default_welcome_message);
+    auto frame = prepare_notice(render_greeting(greeting, nickname, profile.name));
     // Interpolation can break NFC at a boundary between otherwise valid strings.
-    const auto prepare_notice = [](std::string_view text) -> SharedHubMessageFrame {
-        if (text.size() > chat::max_welcome_bytes) { return {}; }
-        auto prepared = make_hub_message(text);
-        if (auto* frame = std::get_if<SharedHubMessageFrame>(&prepared)) { return std::move(*frame); }
-        return {};
-    };
+    if (!frame && greeting != chat::default_welcome_message) {
+        frame = prepare_notice(render_greeting(chat::default_welcome_message, nickname, profile.name));
+    }
+    return frame;
+}
+
+std::array<SharedHubMessageFrame, 4> welcome_summary(const hub::Profile& profile,
+        std::chrono::seconds elapsed, std::size_t online_users, long double shared_bytes) {
     // GCC 11 can leak earlier frames when a later initializer throws. Assign
     // into an already constructed array so every frame is cleaned up.
-    std::array<SharedHubMessageFrame, 5> summary{};
-    summary[0] = prepare_notice(personalized);
-    summary[1] = prepare_notice(message_field(profile, "Software", "dc24h.eu " + std::string(dc24h::version)));
-    summary[2] = prepare_notice(message_field(profile, "Uptime", format_uptime(elapsed, profile)));
-    summary[3] = prepare_notice(message_field(profile, "Users", std::to_string(online_users)));
-    summary[4] = prepare_notice(message_field(profile, "Share", format_share(shared_bytes)));
+    std::array<SharedHubMessageFrame, 4> summary{};
+    summary[0] = prepare_notice(message_field(profile, "Software", "dc24h.eu " + std::string(dc24h::version)));
+    summary[1] = prepare_notice(message_field(profile, "Uptime", format_uptime(elapsed, profile)));
+    summary[2] = prepare_notice(message_field(profile, "Users", std::to_string(online_users)));
+    summary[3] = prepare_notice(message_field(profile, "Share", format_share(shared_bytes)));
     return summary;
 }
 } // namespace login_detail
@@ -120,11 +132,18 @@ void LoginHub::complete_login(Peer& peer) {
         if (sessions_.by_cid(*info.field("ID"))) { reject(peer, "224"); return; }
         if (sessions_.by_nickname(nickname)) { reject(peer, "222"); return; }
         const auto budget = std::min(limits_.output_per_client - peer.queued, limits_.output_total - queued_);
+        const bool include_summary = default_welcome(limits_.welcome_text);
+        auto greeting = include_summary ? default_greeting(nickname, limits_.hub_profile) : welcome_message_;
+        const auto greeting_bytes = greeting ? greeting->wire().size() : 0;
+        if (greeting_bytes > budget) {
+            force_close_for_output(peer, users::CloseCause::output_limit);
+            return;
+        }
         auto result = user_list_.prepare(peer.lifecycle.id(), peer.session, [this](users::SessionId id) -> const ClientInfo* {
             const auto found = peers_.find(id.value());
             if (found == peers_.end() || !found->second->session.info()) { return nullptr; }
             return &*found->second->session.info();
-        }, budget, limits_.hub_profile, !peer.hub_info_sent, bot_ ? std::optional(bot_->information()) : std::nullopt);
+        }, budget - greeting_bytes, limits_.hub_profile, !peer.hub_info_sent, bot_ ? std::optional(bot_->information()) : std::nullopt);
         if (const auto* error = std::get_if<UserListError>(&result)) {
             const auto cause = *error == UserListError::output_limit ? users::CloseCause::output_limit
                                                                    : users::CloseCause::internal_error;
@@ -132,15 +151,14 @@ void LoginHub::complete_login(Peer& peer) {
             return;
         }
         auto& plan = std::get<InitialUserList>(result);
-        const auto bytes = plan.wire_bytes();
+        const auto bytes = plan.wire_bytes() + greeting_bytes;
         Peer::WelcomeNotices notices{
             .online_users = plan.online_users(),
             .shared_bytes = plan.shared_bytes(),
-            .summary = default_welcome(limits_.welcome_text),
+            .summary = include_summary,
         };
-        notices.notices[5] = welcome_message_;
-        notices.notices[6] = motd_message_;
-        notices.notices[7] = topic_message_;
+        notices.notices[4] = motd_message_;
+        notices.notices[5] = topic_message_;
         auto frames = std::move(plan).release();
         published = std::make_shared<const PreparedFrame>(std::move(frames.back()));
         frames.pop_back();
@@ -152,6 +170,7 @@ void LoginHub::complete_login(Peer& peer) {
                 peer.output.push_back({std::move(frame), Completion::observe});
             }
             peer.output.push_back({published, Completion::own_inf});
+            if (greeting) { peer.output.push_back({std::move(greeting), Completion::welcome_notice}); }
             const auto now = users::Clock::now();
             error = peer.verified_account ? user_login_.register_approved(peer.lifecycle.id(), peer.session, now)
                                           : user_login_.register_guest(peer.lifecycle.id(), peer.session, now);
@@ -181,7 +200,7 @@ void LoginHub::queue_welcome_notice(Peer& peer) {
     auto& welcome = *peer.welcome_notices;
     try {
         if (welcome.summary) {
-            auto summary = welcome_summary(*peer.session.info()->field("NI"), limits_.hub_profile,
+            auto summary = welcome_summary(limits_.hub_profile,
                 std::chrono::duration_cast<std::chrono::seconds>(users::Clock::now() - started_at_),
                 welcome.online_users, welcome.shared_bytes);
             std::ranges::move(summary, welcome.notices.begin());
@@ -229,10 +248,8 @@ void LoginHub::send_user_info(Peer& peer) {
 
     const auto available = std::min(limits_.output_per_client - peer.queued, limits_.output_total - queued_);
     if (bot_) {
-        auto message = bot_->private_message(peer.session.sid(), std::move(notice));
-        auto encoded = serialize_msg(message);
-        if (auto* wire = std::get_if<std::string>(&encoded); wire && wire->size() <= available) {
-            (void)enqueue_prepared(peer, std::move(message), std::move(*wire), Completion::observe);
+        if (auto reply = bot_->private_message(peer.session.sid(), notice); reply && reply->wire.size() <= available) {
+            (void)enqueue_prepared(peer, std::move(reply->message), std::move(reply->wire), Completion::observe);
         }
     } else {
         const auto prepared = make_hub_message(notice);

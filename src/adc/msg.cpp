@@ -1,5 +1,5 @@
 #include "dc24h/adc/msg.hpp"
-#include "dc24h/adc/serializer.hpp"
+#include "wire_syntax.hpp"
 
 #include <stdexcept>
 #include <utility>
@@ -40,8 +40,7 @@ MsgParseResult parse_msg(std::string_view body) {
 std::variant<MsgView, MsgError> validate_msg(const Message& message) {
     const auto result=inspect(message);
     if (std::holds_alternative<MsgError>(result)) { return result; }
-    const auto wire=serialize(message);
-    if (const auto* error=std::get_if<SerializeError>(&wire)) { return wire_error(*error); }
+    if (const auto error = wire::validate_encoding(message)) { return wire_error(*error); }
     return result;
 }
 MsgWireResult serialize_msg(const Message& message) {
@@ -59,7 +58,7 @@ Message make_msg(std::string_view text, MsgOptions options) {
         make_msg_parameters(text, {options.private_group, options.third_person}), 1};
     if (options.source) { message.source=options.source->str(); }
     if (options.target) { message.target=options.target->str(); }
-    if (!std::holds_alternative<std::string>(serialize_msg(message))) {
+    if (!std::holds_alternative<MsgView>(validate_msg(message))) {
         throw std::invalid_argument("Invalid local MSG options");
     }
     return message;

@@ -1,3 +1,5 @@
+import { isUint64Decimal } from "./dashboard.ts";
+
 // Defense in depth for the browser: validate the remote gateway response and
 // construct a fresh allowlisted snapshot before React can render any fields.
 export type Summary = {
@@ -12,7 +14,7 @@ export type Summary = {
   server: { version: string; running: boolean; uptime_seconds: number };
   network: { active_connections: number; accepted_connections: number };
   users: { online: number; peak_online: number };
-  chat: { received: number; rejected: number };
+  chat: { received: number | string; rejected: number | string };
   search?: { queries: number; results: number };
   transfers?: { ctm: number; rcm: number };
 };
@@ -24,6 +26,10 @@ function record(value: unknown): Record<string, unknown> | null {
 
 function counter(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function chatCounter(value: unknown): value is number | string {
+  return counter(value) || (isUint64Decimal(value) && !Number.isSafeInteger(Number(value)));
 }
 
 export function parseRemoteSummaryResponse(value: unknown): Summary | null {
@@ -40,7 +46,7 @@ export function parseRemoteSummaryResponse(value: unknown): Summary | null {
     !counter(server.uptime_seconds) ||
     !counter(network.active_connections) || !counter(network.accepted_connections) ||
     !counter(users.online) || !counter(users.peak_online) ||
-    !counter(chat.received) || !counter(chat.rejected)) return null;
+    !chatCounter(chat.received) || !chatCounter(chat.rejected)) return null;
 
   const result: Summary = {
     schema: 1, mode: "read-only",

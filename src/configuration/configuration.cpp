@@ -64,11 +64,6 @@ void validate(const Settings& settings) {
     security::validate(net.roles);
     users::validate(net.users);
     chat::validate_settings(net.chat);
-    for (const auto* message : {&net.chat.welcome_message, &net.chat.motd}) {
-        if (!text::valid_configuration_text(*message, text::ConfigurationText::message)) {
-            throw std::invalid_argument("Invalid chat welcome message");
-        }
-    }
     for (const auto* value : {&settings.database.host, &settings.database.user, &net.tls_reload_hostname}) {
         if (!text::valid_configuration_text(*value, text::ConfigurationText::technical)) {
             throw std::invalid_argument("Invalid formatting characters in configuration value");

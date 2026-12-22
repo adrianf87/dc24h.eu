@@ -21,9 +21,9 @@ połączenie. Rozszerzenie listy wymaga jawnego układu argumentów, dozwolonych
 typów i stanów, autoryzacji nadawcy i odbiorców, limitów oraz testów
 routingu. Ogłoszenia SUP i SU określają możliwości klienta.
 
-Serializator współdzieli z parserem kontrolę nagłówka i argumentów BASE.
-Sprawdza także ręcznie zbudowane komunikaty, zapisuje sekwencje escape i
-sprawdza NFC kodowanej ramki. Oba profile libFuzzer sprawdzają ramki
+Serializator i parser współdzielą kontrolę nagłówka i argumentów BASE.
+Sprawdzają UTF-8 i NFC w odkodowanych parametrach, dzięki czemu litery
+z sekwencji escape nie wpływają na normalizację. Oba profile libFuzzer sprawdzają ramki
 16 383, 16 384 i 16 385 bajtów przy limicie wejścia 32 KiB. CTest porównuje
 NFC z utf8proc, sprawdza limity oraz potwierdza pełne logowanie i czat
 po błędnej ramce TCP, TLS 1.2 i TLS 1.3.

@@ -61,6 +61,7 @@ import { HubUsers } from "./components/HubUsers";
 import { Management } from "./components/Management";
 import { ApiHealth } from "./components/ApiHealth";
 import { useHub } from "./lib/useHub";
+import { downloadSnapshot } from "./lib/export-snapshot";
 import type { Connection } from "./lib/useHub";
 import { ConnectionChart } from "./components/ConnectionChart";
 import { webadminDocumentation } from "./lib/documentation";
@@ -402,26 +403,7 @@ export default function App({ mode }: { mode: WebAdminMode }) {
   };
   const exportSnapshot = () => {
     if (!snapshot || hub.checked === null) return;
-    const blob = new Blob(
-      [
-        JSON.stringify(
-          {
-            observed_at: new Date(hub.checked).toISOString(),
-            ...(hub.isHistorical() ? { historical: true } : {}),
-            ...snapshot,
-          },
-          null,
-          2,
-        ),
-      ],
-      { type: "application/json" },
-    );
-    const url = URL.createObjectURL(blob),
-      link = document.createElement("a");
-    link.href = url;
-    link.download = "dc24h-snapshot.json";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadSnapshot(snapshot, hub.checked, hub.isHistorical());
   };
   return (
     <div className="app-shell">

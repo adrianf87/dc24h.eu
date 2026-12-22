@@ -30,7 +30,7 @@ This first handler delivers public BMSG to all currently ready users, including 
 
 Text is nonempty already-NFC UTF-8, with decoded LF permitted and other raw ASCII controls/DEL rejected. It is not trimmed, silently normalized or interpreted as commands. The neutral text ceiling is 16384 decoded bytes; ADC retains its stricter 16384-byte encoded whole-frame limit including header/separators/escaping. Shared `text::valid_chat_text` has the same text-character policy as the existing ADC codec. Newlines and backslashes are application content, never extra wire frames.
 
-A Broadcast owns sender lifetime ID, source key, decoded text, optional action flag and an ordered snapshot of recipient lifetime IDs. It copies no CID, nick, profile, peer address, credentials or unknown ADC fields. Recipients are selected from paged SessionManager membership (256 IDs/page), filtered to ready and bounded by registry capacity. A plan is immutable through its public interface and survives caller-string/model removal. It is a point-in-time admission snapshot, not history or permission to publish after the source closes.
+A Broadcast owns sender lifetime ID, source key, decoded text, optional action flag and an ordered snapshot of recipient lifetime IDs. It copies no CID, nick, profile, peer address, credentials or unknown ADC fields. SessionManager builds the ready recipient snapshot in one pass, and the registry capacity bounds its size. A plan is immutable through its public interface and survives caller-string/model removal. Dispatch checks the sender's current state before using the admission snapshot.
 
 ## Dispatch and lifetime safety
 
@@ -52,7 +52,7 @@ Messages are not logged, persisted, exported through the administrative API or s
 
 ## Validation
 
-`chat.core` tests protocol-independent sender/text validation, owned plans, ordered 270-user pagination, every non-ready phase, late joins/removals, callback refusal, immutable lifetime selection, rename, stale source, allocation rollback and allocation-free dispatch with an existing sink.
+`chat.core` tests protocol-independent sender/text validation, owned plans, an ordered snapshot of 270 ready users, every non-ready phase, late joins/removals, callback refusal, immutable lifetime selection, rename, stale source, allocation rollback and allocation-free dispatch with an existing sink.
 
 `chat.adc` tests projection/privacy, pending welcome and closing exclusion, PM-marked broadcast refusal, bounded slow-recipient queues, pinned-output stability, charge cleanup and transient allocation campaigns spanning state validation, preparation and isolated fanout.
 

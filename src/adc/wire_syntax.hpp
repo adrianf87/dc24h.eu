@@ -1,6 +1,6 @@
 #pragma once
 
-#include "dc24h/adc/parser.hpp"
+#include "dc24h/adc/serializer.hpp"
 #include "dc24h/adc/sid.hpp"
 
 #include <algorithm>
@@ -38,5 +38,8 @@ inline bool cid(std::string_view value) noexcept {
 
 std::optional<ParseError> validate_arguments(Command command, const std::vector<std::string>& values,
                                              std::optional<std::size_t>& positional_count);
+
+// Apply the serializer's exact syntax and escaped-size checks without emitting wire bytes.
+std::optional<SerializeError> validate_encoding(const Message& message);
 
 } // namespace dc24h::adc::wire

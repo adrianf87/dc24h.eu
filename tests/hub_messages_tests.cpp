@@ -39,11 +39,20 @@ std::string drain(LoginHub& hub, std::uint64_t owner) {
     }
     return result;
 }
-std::string join(LoginHub& hub, std::uint64_t owner, bool complete = true) {
+std::string handshake(LoginHub& hub, std::uint64_t owner) {
     hub.connect(owner,"127.0.0.1"); hub.receive(owner,parse("HSUP ADBASE ADTIGR"));
     hub.consume(owner,hub.output(owner).size()); const std::string sid(hub.output(owner).substr(5,4));
-    hub.consume(owner,hub.output(owner).size()); TigerDigest pid{}; pid[0] = static_cast<std::uint8_t>(owner);
+    hub.consume(owner,hub.output(owner).size());
+    return sid;
+}
+void identify(LoginHub& hub, std::uint64_t owner, const std::string& sid) {
+    TigerDigest pid{};
+    pid[0] = static_cast<std::uint8_t>(owner);
     hub.receive(owner,parse("BINF "+sid+" NIUser"+std::to_string(owner)+" ID"+tiger_base32(*tiger192(pid))+" PD"+tiger_base32(pid)));
+}
+std::string join(LoginHub& hub, std::uint64_t owner, bool complete = true) {
+    const auto sid = handshake(hub, owner);
+    identify(hub, owner, sid);
     if (complete) {
         const auto welcome = drain(hub,owner);
         const auto greeting = std::get<SharedHubMessageFrame>(
@@ -89,6 +98,16 @@ void codec_and_domains() {
     require(std::get<HubMessageError>(messages.dispatch(plan,{})) == HubMessageError::missing_sink, "Empty sink accepted");
     require(std::get<HubMessageError>(messages.prepare("x",id(271))) == HubMessageError::recipient_unavailable &&
         std::get<HubMessageError>(messages.prepare("x",id(299))) == HubMessageError::recipient_unavailable, "Pending/missing target accepted");
+    auto private_plan = std::get<HubDelivery>(messages.prepare("Targeted", id(1)));
+    const auto original_frame = private_plan.frame();
+    bool copy_failed = false;
+    allocation_budget = 0;
+    try { private_plan = plan; }
+    catch (const std::bad_alloc&) { copy_failed = true; }
+    allocation_budget = -1;
+    require(copy_failed && private_plan.frame() == original_frame &&
+        private_plan.recipients().size() == 1 && private_plan.recipients().front() == id(1),
+        "Failed plan assignment changed the frame or recipient snapshot");
     auto targeted=std::get<HubDelivery>(messages.prepare("Secret",id(2))); auto moved=std::move(targeted);
     require(std::get<HubMessageError>(messages.dispatch(targeted,sink)) == HubMessageError::invalid_plan, "Moved plan delivered");
     require(!sessions.finish_close(id(2),users::CloseCause::peer_closed,{}) && !sessions.remove(id(2)), "Close failed");
@@ -125,9 +144,16 @@ void queues_and_welcome() {
     require(std::get<chat::DispatchReport>(hub.send_hub_message("SystemShared Żółw\n\\path")) == chat::DispatchReport{2,0,0}, "Hub broadcast recipients differ");
     const auto pinned=hub.output(1); const auto* pointer=pinned.data();
     require(hub.output(2).data() == pointer, "Hub queue packets not shared");
-    hub.consume(1,3);
+    allocation_budget = 0;
+    const bool shared_write = hub.output_for_write(1).data() == pointer && hub.output_for_write(2).data() == pointer;
+    if (shared_write) {
+        hub.consume(1,3);
+        hub.consume(2,pinned.size());
+    }
+    allocation_budget = -1;
+    require(shared_write && hub.ready(1) && hub.ready(2), "Validated system frame needed allocation during write");
     require(std::get<chat::DispatchReport>(hub.send_hub_message("TargetOnly",id(1))).queued == 1 && hub.output(1).data() == pointer+3, "Target append moved pinned front");
-    (void)drain(hub,2); hub.disconnect(2);
+    hub.disconnect(2);
     require(hub.output(1) == pinned.substr(3), "Recipient cleanup invalidated pinned packet");
     const std::string remaining(pinned.substr(3));
     hub.close(1,CloseReason::idle_timeout); const auto terminal=drain(hub,1);
@@ -152,8 +178,57 @@ void queues_and_welcome() {
     aggregate.disconnect(1,false); require(aggregate.queued_bytes() == 206, "Global cancellation charge differs");
     (void)drain(aggregate,2); aggregate.disconnect(2,false); require(aggregate.queued_bytes() == 0, "Global cleanup leaked charges");
 }
+
+void preflight_greeting() {
+    LoginLimits limits;
+    LoginHub reference(limits);
+    join(reference, 1, false);
+    const auto default_bytes = reference.queued_bytes();
+    auto default_limits = limits;
+    default_limits.output_per_client = default_limits.output_total = default_bytes;
+    LoginHub exact_default(default_limits);
+    join(exact_default, 1);
+    require(exact_default.queued_bytes() == 0, "Default greeting leaked its queue charge");
+
+    limits.welcome_text = "Welcome to the hub.\nUse !help for commands.";
+    const auto greeting = std::get<SharedHubMessageFrame>(make_hub_message(*limits.welcome_text));
+    LoginHub uncapped(limits);
+    join(uncapped, 1, false);
+    const auto expected = drain(uncapped, 1);
+    require(expected.ends_with(greeting->wire()), "Custom welcome fixture is missing the greeting");
+
+    for (const bool fits : {true, false}) {
+        auto capped = limits;
+        capped.output_per_client = capped.output_total = expected.size() - (fits ? 0 : 1);
+        LoginHub hub(capped);
+        join(hub, 1, false);
+        if (fits) {
+            require(hub.queued_bytes() == expected.size() && drain(hub, 1) == expected &&
+                hub.ready(1) && hub.queued_bytes() == 0, "Exact greeting budget did not deliver the full welcome");
+        } else {
+            require(hub.overloaded(1) && hub.must_close(1) && hub.users() == 0 &&
+                hub.output(1).empty() && hub.queued_bytes() == 0, "Short greeting budget admitted or published a user");
+        }
+    }
+
+    join(uncapped, 2, false);
+    const auto joining_bytes = drain(uncapped, 2).size();
+    limits.output_per_client = limits.output_total = 512;
+    LoginHub busy(limits);
+    join(busy, 1, false);
+    (void)drain(busy, 1);
+    const auto sid = handshake(busy, 2);
+    const auto backlog_bytes = limits.output_total - joining_bytes + 1;
+    require(std::get<chat::DispatchReport>(
+        busy.send_hub_message(std::string(backlog_bytes - std::string_view("IMSG \n").size(), 'x'), id(1))).queued == 1,
+        "Could not fill the global queue before welcome");
+    const auto pinned = busy.output_for_write(1);
+    identify(busy, 2, sid);
+    require(busy.overloaded(2) && busy.users() == 1 && busy.output(2).empty() && busy.queued_bytes() == backlog_bytes &&
+        busy.output_for_write(1).data() == pinned.data(), "Global greeting preflight changed existing output or admitted the joiner");
+}
 } // namespace
 int main() {
-    try { codec_and_domains(); queues_and_welcome(); std::cout << "PASS: IMSG codec, trusted selection, domains, lifetimes, welcome and bounded shared queues\n"; }
+    try { codec_and_domains(); queues_and_welcome(); preflight_greeting(); std::cout << "PASS: IMSG codec, trusted selection, domains, lifetimes, welcome and bounded shared queues\n"; }
     catch (const std::exception& error) { allocation_budget=-1; std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
 }

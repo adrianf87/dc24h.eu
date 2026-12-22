@@ -6,7 +6,8 @@ namespace dc24h::adc {
 std::variant<SharedHubMessageFrame, HubMessageError> make_hub_message(std::string_view text) {
     if (text.size() > max_frame_bytes) { return HubMessageError::frame_too_long; }
     if (!text::valid_chat_text(text)) { return HubMessageError::invalid_text; }
-    Message message{MessageType::info, "MSG", Command::msg, {}, {}, {}, {std::string(text)}, 1};
+    Message message{MessageType::info, "MSG", Command::msg, {}, {}, {}, {}, 1};
+    message.parameters.emplace_back(text);
     auto encoded = serialize_msg(message);
     auto* wire = std::get_if<std::string>(&encoded);
     if (!wire) {
@@ -26,19 +27,7 @@ std::variant<HubDelivery, HubMessageError> HubMessages::prepare(std::string_view
     if (const auto* error = std::get_if<HubMessageError>(&prepared)) { return *error; }
     std::vector<users::SessionId> recipients;
     if (target) { recipients.push_back(*target); }
-    else {
-        recipients.reserve(sessions_.statistics().online());
-        std::uint64_t after = 0;
-        for (;;) {
-            const auto page = sessions_.public_users(after, users::SessionManager::max_page_size);
-            if (page.empty()) { break; }
-            for (const auto id : page) {
-                const auto* model = sessions_.find(id);
-                if (model && model->ready()) { recipients.push_back(id); }
-            }
-            after = page.back().value();
-        }
-    }
+    else { recipients = sessions_.ready_users(); }
     return HubDelivery(domain_, std::get<SharedHubMessageFrame>(std::move(prepared)), std::move(recipients));
 }
 

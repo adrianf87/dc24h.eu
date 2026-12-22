@@ -72,12 +72,16 @@ bool Logger::allow_event(RateKind kind, std::size_t limit, Clock::time_point now
         ++budget.emitted;
         return true;
     }
+    chat::add_saturating(budget.stats.suppressed_total);
+    if (text_status_.state == SinkState::unavailable || stopping_) {
+        chat::add_saturating(budget.stats.undelivered_total);
+        return false;
+    }
     if (budget.pending == 0) {
         budget.report_after = std::max(budget.report_after, budget.window_end);
         text_queue_.notify_one();
     }
     chat::add_saturating(budget.pending);
-    chat::add_saturating(budget.stats.suppressed_total);
     return false;
 }
 

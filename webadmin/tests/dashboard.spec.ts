@@ -124,6 +124,25 @@ test("Connections displays and exports exact application byte totals in both loc
   await expect(counters.nth(3)).toHaveText(new Intl.NumberFormat("pl-PL").format(BigInt(sent)));
 });
 
+test("Chat displays and exports a saturated queue counter in both locales", async ({ page }) => {
+  const queued = "18446744073709551615";
+  await page.route("**/admin-api/v1/status", route => route.fulfill({ json: {
+    ...full,
+    chat: { ...base.chat, queued: Number(queued) },
+    dashboard: { ...dashboard, chat_queued: queued },
+  } }));
+  await page.goto("/#chat");
+  const value = page.getByTestId("chat-queue-statistics").locator(".metric-value").first();
+  await expect(value).toHaveText("18,446,744,073,709,551,615");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export snapshot", exact: true }).click();
+  const exported = JSON.parse(await readFile((await (await download).path())!, "utf8"));
+  expect(exported.chat.queued).toBe(queued);
+
+  await page.getByRole("combobox").selectOption("pl");
+  await expect(value).toHaveText(new Intl.NumberFormat("pl-PL").format(BigInt(queued)));
+});
+
 const monitoring = {
   available: true,
   cpu_user_ms: "1024", cpu_system_ms: "256", cpu_window_ms: "1000", cpu_delta_ms: "40", rss_bytes: "1048576",

@@ -101,7 +101,7 @@ public:
     // Hub-initiated notices are bounded by existing output caps. A peer TLS
     // close discards pending ADC output so the transport can send its alert.
     void close(Id id, CloseReason reason, users::TimePoint now = users::Clock::now());
-    // Borrowed front for inspection. Closing can discard an unsent welcome.
+    // Borrowed front for inspection. Closing can discard an unexposed frame.
     [[nodiscard]] std::string_view output(Id id) const;
     // Transport entry point. Returns the same buffer after validating the front
     // before its first write. A live TLS WANT retry keeps the original range.
@@ -207,14 +207,15 @@ private:
     void receive_search(Id id, const Message& message, users::TimePoint now, search::Attempt& attempt);
     void receive_connection(Id id, const Message& message, users::TimePoint now, transfers::Attempt& attempt);
     void receive_impl(Id id, const Message& message, chat::FloodClock::time_point chat_now,
-                      std::optional<admin::HubCommand> command, ReceiveAttempts& attempts);
+                      bool to_bot, ReceiveAttempts& attempts);
     void route_status(Id id, const Message& message, std::string_view command);
     void route_ban(Id id,const Message& message,users::TimePoint now);
     void route_mute(Id id,const Message& message,users::TimePoint now);
     admin::KickError kick_impl(std::optional<Id> actor,std::optional<admin::VerifiedKickActor> verified,
         Id target,std::string_view reason,users::TimePoint now);
     void route_kick(Id id,const Message& message,users::TimePoint now);
-    void route_hub_command(Id id, const Message& message, admin::HubCommand command, users::TimePoint now);
+    void route_hub_command(Id id, const Message& message, admin::HubCommand command, users::TimePoint now,
+                           bool plain_bot_message);
     [[nodiscard]] bool addressed_to_bot(const Message& message) const noexcept;
     bool reply_to_command(Peer& peer, std::string_view text);
     admin::MuteError mute_impl(Id actor, Id target, admin::MuteScope scope, bool enabled, users::TimePoint now);

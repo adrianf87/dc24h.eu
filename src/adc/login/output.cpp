@@ -29,9 +29,11 @@ void LoginHub::discard_output(Peer& peer, bool keep_front) noexcept {
     std::size_t remaining = 0;
     if (keep_front && !peer.output.empty()) {
         const auto& front = peer.output.front();
-        // A cancelled login must not send its confirmation for the first time.
-        // Once exposed for writing, the same buffer may be pinned by TLS.
-        if (front.completion != Completion::own_inf || front.checked || peer.offset != 0) {
+        // TLS may pin an exposed buffer before sending any bytes.
+        const bool exposed = front.checked || peer.offset != 0;
+        // Cancel untouched chat and the confirmation of a cancelled login.
+        const bool cancel_unexposed = front.message().kind == Command::msg || front.completion == Completion::own_inf;
+        if (exposed || !cancel_unexposed) {
             remaining = front.wire().size();
         }
     }
@@ -148,7 +150,9 @@ std::string_view LoginHub::output_for_write(Id id) {
     auto& frame = peer.output.front();
     if (!frame.checked) {
         try {
-            frame.checked = !peer.session.check_outbound(frame.message());
+            // The chat adapters validate immutable frames before sharing them.
+            frame.checked = frame.is_shared_chat() ? frame.valid_chat_recipient(peer.session)
+                                                   : !peer.session.check_outbound(frame.message());
         } catch (const std::bad_alloc&) {
             // Preserve a peer-local failure if message validation runs out of memory.
         }
@@ -175,15 +179,22 @@ bool LoginHub::consume(Id id, std::size_t bytes, users::TimePoint completed_at) 
         log_frame(*logger_, "adc_sent", id, peer.lifecycle.transport(), frame.message(), frame.wire().size());
     }
     const auto before = peer.session.state();
-    ClientSessionResult observed;
-    try { observed = peer.session.observe(Direction::to_client, frame.message()); }
-    catch (const std::bad_alloc&) {
-        force_close_for_output(peer, users::CloseCause::internal_error);
-        return false;
-    }
-    if (observed) {
-        force_close_for_output(peer, users::CloseCause::internal_error);
-        return false;
+    if (frame.is_shared_chat()) {
+        // Prepared MSG frames leave the recipient's protocol state unchanged.
+        if (!frame.valid_chat_recipient(peer.session)) {
+            force_close_for_output(peer, users::CloseCause::internal_error);
+            return false;
+        }
+    } else {
+        try {
+            if (peer.session.observe(Direction::to_client, frame.message())) {
+                force_close_for_output(peer, users::CloseCause::internal_error);
+                return false;
+            }
+        } catch (const std::bad_alloc&) {
+            force_close_for_output(peer, users::CloseCause::internal_error);
+            return false;
+        }
     }
     if (peer.lifecycle.closing()) { return false; }
     if (peer.session.state() == ConnectionState::disconnected || peer.session.state() == ConnectionState::closing) {
@@ -227,7 +238,10 @@ bool LoginHub::consume(Id id, std::size_t bytes, users::TimePoint completed_at) 
             try { send_user_info(peer); }
             catch (const std::bad_alloc&) {}
         }
-        queue_welcome_notice(peer);
+        // The reserved greeting is already at the front when it is enabled.
+        if (peer.output.empty() || peer.output.front().completion != Completion::welcome_notice) {
+            queue_welcome_notice(peer);
+        }
         return true;
     }
     if (frame.completion == Completion::welcome_notice) { queue_welcome_notice(peer); }

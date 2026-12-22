@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -46,6 +47,7 @@ WriteFaults& shared_faults() {
 }
 
 WriteFaults& faults = shared_faults();
+constexpr int disconnect_writer = std::numeric_limits<int>::min();
 std::atomic<bool> move_credential_before_open{false};
 }
 
@@ -74,6 +76,7 @@ extern "C" ssize_t __wrap_write(int fd, const void* data, size_t bytes) {
             const auto index = faults.next_step.fetch_add(1);
             if (index < count) {
                 const auto step = faults.steps[index];
+                if (step == disconnect_writer) { ::_exit(1); }
                 if (step < 0) { errno = -step; return -1; }
                 if (step == 0) { return 0; }
                 bytes = std::min(bytes, static_cast<std::size_t>(step));
@@ -725,6 +728,32 @@ void write_failure_keeps_suppression_totals() {
         "an ENOSPC summary loss erased or duplicated the suppressed events");
 }
 
+void disconnected_writer_accounts_for_chat_suppression() {
+    using namespace dc24h::logging;
+    Fixture fixture;
+    const auto path = fixture.dir / "chat.log";
+    Logger logger({.file_path = path.string(), .chat = true});
+    const BlockWrites block(path);
+    logger.info("ACTIVE");
+    block.reached();
+    for (int i = 0; i < 33; ++i) { logger.chat_event(dc24h::chat::Event::rejected); }
+    inject_write_steps(path, {disconnect_writer});
+    block.resume();
+    logger.flush();
+    const auto disconnected = logger.sink_snapshot();
+    require(disconnected.text.state == SinkState::unavailable &&
+        disconnected.chat.suppressed_total == 1 && disconnected.chat.undelivered_total == 1,
+        "A permanently disconnected writer retained a pending chat summary");
+
+    for (int i = 0; i < 33; ++i) { logger.chat_event(dc24h::chat::Event::rejected); }
+    const auto degraded = logger.sink_snapshot().chat;
+    require(degraded.suppressed_total > 1 && degraded.undelivered_total == degraded.suppressed_total &&
+        degraded.reported_total == 0, "Chat suppression after disconnection waited for shutdown");
+    logger.stop();
+    require(logger.sink_snapshot().chat.undelivered_total == degraded.undelivered_total,
+        "Shutdown counted a disconnected chat summary again");
+}
+
 void text_writer_survives_blocked_json_and_json_failure() {
     using namespace dc24h::logging;
     Fixture f;
@@ -1049,6 +1078,7 @@ int main() {
         shutdown_accounts_for_pending_records();
         suppression_reports_survive_congestion_and_idle_windows();
         write_failure_keeps_suppression_totals();
+        disconnected_writer_accounts_for_chat_suppression();
         text_writer_survives_blocked_json_and_json_failure();
         text_rotation_reopens_only_owned_paths();
         fatal_diagnostic_retries_short_writes();

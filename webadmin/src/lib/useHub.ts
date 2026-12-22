@@ -13,6 +13,8 @@ export const MAX_SAMPLE_AGE = 15_000;
 type Failure = "offline" | "unconfigured" | "busy" | "unauthorized" | "invalid" | "incompatible" | "timeout";
 type ReadState = "connecting" | "live" | Failure;
 export type Connection = ReadState | "paused" | "stale" | "staticPreview";
+type StatusResult = { snapshot: HubSnapshot } | { failure: Failure };
+type StatusReader = (signal: AbortSignal, automatic: boolean) => Promise<StatusResult>;
 
 export interface Sample {
   time: number;
@@ -43,7 +45,22 @@ async function adapterFailure(response: Response): Promise<Failure> {
   return "offline";
 }
 
-export function useHub(autoRefresh: boolean, enabled: boolean) {
+async function readLocalStatus(signal: AbortSignal): Promise<StatusResult> {
+  const response = await fetch("./admin-api/v1/status", {
+    signal,
+    cache: "no-store",
+    credentials: "same-origin",
+    redirect: "error",
+  });
+  if (!response.ok) return { failure: await adapterFailure(response) };
+  try {
+    return { snapshot: parseSnapshot(await readBoundedJson(response)) };
+  } catch (error) {
+    return { failure: error instanceof UnsupportedStatusContract ? "incompatible" : "invalid" };
+  }
+}
+
+export function useHub(autoRefresh: boolean, enabled: boolean, readStatus: StatusReader = readLocalStatus) {
   const [lastRead, setLastRead] = useState<ReadState>("connecting");
   const [snapshot, setSnapshot] = useState<HubSnapshot | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -63,7 +80,7 @@ export function useHub(autoRefresh: boolean, enabled: boolean) {
       : 0;
   }, []);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (automatic = false) => {
     if (!enabled || active.current) return;
     const controller = new AbortController();
     active.current = controller;
@@ -78,29 +95,17 @@ export function useHub(autoRefresh: boolean, enabled: boolean) {
       setTransferSamples([]);
     };
     try {
-      const response = await fetch("./admin-api/v1/status", {
-        signal: controller.signal,
-        cache: "no-store",
-        credentials: "same-origin",
-        redirect: "error",
-      });
-      if (active.current !== controller) return;
-      if (!response.ok) {
-        fail(await adapterFailure(response));
-        return;
-      }
-      let value: HubSnapshot;
-      try {
-        value = parseSnapshot(await readBoundedJson(response));
-      } catch (error) {
-        fail(error instanceof UnsupportedStatusContract ? "incompatible" : "invalid");
-        return;
-      }
+      const result = await readStatus(controller.signal, automatic);
       if (active.current !== controller) return;
       if (controller.signal.aborted) {
         fail("timeout");
         return;
       }
+      if ("failure" in result) {
+        fail(result.failure);
+        return;
+      }
+      const value = result.snapshot;
       const time = Date.now();
       const monotonic = performance.now();
       const restarted = value.server.uptime_seconds < previousUptime.current;
@@ -126,7 +131,7 @@ export function useHub(autoRefresh: boolean, enabled: boolean) {
         setRefreshing(false);
       }
     }
-  }, [enabled]);
+  }, [enabled, readStatus]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -142,7 +147,7 @@ export function useHub(autoRefresh: boolean, enabled: boolean) {
 
   useEffect(() => {
     if (!enabled || !autoRefresh) return;
-    const timer = setInterval(() => void refresh(), POLL_INTERVAL);
+    const timer = setInterval(() => void refresh(true), POLL_INTERVAL);
     return () => clearInterval(timer);
   }, [enabled, autoRefresh, refresh]);
 

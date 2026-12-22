@@ -107,8 +107,57 @@ void lifetime_and_domain() {
     auto current=prepare(replacement,"EMSG AAAB AAAC Current PMAAAB");auto moved=std::move(current);
     require(std::get<chat::Error>(replacement.dispatch(current,sink))==chat::Error::invalid_text && calls==0,"Moved-from plan delivered");
     require(std::get<chat::DispatchReport>(replacement.dispatch(moved,sink)).queued==2 && calls==2,"Fresh domain could not route");
+    const auto pending = prepare(replacement, "EMSG AAAB AAAC Pending PMAAAB");
     require(!sessions.begin_close(id(1),users::CloseCause::shutdown,{}),"Close failed");calls=0;
-    require(std::get<chat::Error>(replacement.dispatch(moved,sink))==chat::Error::sender_not_ready && calls==0,"Closing sender routed");
+    require(std::get<chat::Error>(replacement.dispatch(pending,sink))==chat::Error::sender_not_ready && calls==0,"Closing sender routed");
+}
+void assignment_preserves_plan_on_failure() {
+    users::SessionManager sessions(3);
+    add(sessions, 1, "AAAB"); add(sessions, 2, "AAAC"); add(sessions, 3, "AAAD");
+    chat::Core original_core(sessions), replacement_core(sessions);
+    adc::MessageRouter original_router(original_core), replacement_router(replacement_core);
+    for (const auto& [first, second] : std::array{
+            std::pair{"BMSG AAAB ", "BMSG AAAB "},
+            std::pair{"DMSG AAAB AAAC ", "DMSG AAAB AAAD "},
+            std::pair{"EMSG AAAB AAAC ", "EMSG AAAB AAAD "}}) {
+        const auto initial_wire = std::string(first) + std::string(80, 'a');
+        const auto replacement_wire = std::string(second) + std::string(160, 'b');
+        const auto replacement = prepare(replacement_router, replacement_wire);
+        bool failed = false, succeeded = false;
+        for (long budget = 0; budget < 10 && !succeeded; ++budget) {
+            auto plan = prepare(original_router, initial_wire);
+            try {
+                allocation_budget = budget;
+                plan = replacement;
+                allocation_budget = -1;
+                succeeded = true;
+            } catch (const std::bad_alloc&) {
+                allocation_budget = -1;
+                failed = true;
+            }
+            const auto& owner = succeeded ? replacement_router : original_router;
+            const auto& other = succeeded ? original_router : replacement_router;
+            const auto expected = (succeeded ? replacement_wire : initial_wire) + '\n';
+            const auto target = succeeded ? id(3) : id(2);
+            const auto scope = std::string_view(first).front();
+            unsigned calls = 0;
+            bool matches = true;
+            const adc::MessageRouter::Sink sink = [&](users::SessionId recipient, const adc::RoutedFrame& frame) {
+                if (scope != 'B') { matches = matches && recipient == (calls == 0 ? target : id(1)); }
+                matches = matches && std::visit([&](const auto& packet) { return packet->wire() == expected; }, frame);
+                ++calls;
+                return true;
+            };
+            const auto refused = other.dispatch(plan, sink);
+            const auto* error = std::get_if<chat::Error>(&refused);
+            require(error && *error == chat::Error::foreign_plan && calls == 0,
+                "Plan assignment changed its routing domain independently of its frame");
+            const auto expected_count = scope == 'B' ? 3U : scope == 'E' ? 2U : 1U;
+            require(std::get<chat::DispatchReport>(owner.dispatch(plan, sink)) == chat::DispatchReport{expected_count, 0, 0} &&
+                calls == expected_count && matches, "Plan assignment changed its delivery independently of its frame");
+        }
+        require(failed && succeeded, "Plan assignment fault sweep missed failure or success");
+    }
 }
 void callback_changes_and_faults() {
     users::SessionManager sessions(8);add(sessions,1,"AAAB");add(sessions,2,"AAAC");add(sessions,3,"AAAD");
@@ -136,6 +185,6 @@ void callback_changes_and_faults() {
 }
 }
 int main() {
-    try { policy_and_projection();lifetime_and_domain();callback_changes_and_faults();std::cout<<"PASS: Message Routing policy, routing domains, lifetime isolation, shared frames and preparation faults\n"; }
+    try { policy_and_projection();lifetime_and_domain();assignment_preserves_plan_on_failure();callback_changes_and_faults();std::cout<<"PASS: Message Routing policy, routing domains, lifetime isolation, shared frames and allocation faults\n"; }
     catch (const std::exception& error) { allocation_budget=-1;std::cerr<<"FAIL: "<<error.what()<<'\n';return 1; }
 }

@@ -46,6 +46,8 @@ void ordered_public_chat(const char* binary, const char* openssl) {
         auto& sender = *peers[owner];
         sender.send("BMSG " + sender.sid + " PrivateIntent PM" + sender.sid);
         expect_prefix(sender, "ISTA 125 ");
+        sender.send("BMSG " + sender.sid + R"( !help\sPrivateIntentCommand PM)" + sender.sid);
+        expect_prefix(sender, "ISTA 125 ");
         const auto fence = "BMSG " + sender.sid + " PublicFence";
         sender.send(fence);
         expect_all(peers, fence);

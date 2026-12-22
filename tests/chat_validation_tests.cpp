@@ -86,6 +86,27 @@ void text_and_objects() {
         std::get<PrivateChatError>(PrivateChat(core).prepare(id(1),direct)) == PrivateChatError::recipient_unavailable, "Syntactically valid missing target confused with ownership");
     direct.target="AAAC"; direct.source="AAAA";
     require(std::get<ChatValidationError>(validate_chat(core,id(1),direct)) == ChatValidationError::invalid_sid, "Reserved hub SID used as client source");
+    direct.parameters[0] = "e\xcc\x81";
+    require(std::get<ChatValidationError>(validate_chat(core,id(1),direct)) == ChatValidationError::invalid_text,
+        "Malformed SID masked invalid text");
+    direct.source = "AAAB";
+    direct.parameters.emplace_back("ME2");
+    require(std::get<ChatValidationError>(validate_chat(core,id(1),direct)) == ChatValidationError::invalid_text,
+        "Malformed flags masked invalid text");
+
+    add(sessions, 3, "AAAA");
+    const PrivateChat private_chat(core);
+    const MessageRouter router(core);
+    for (const auto wire : {"DMSG AAAB AAAA Reserved", "EMSG AAAB AAAA Reserved PMAAAB"}) {
+        const auto reserved = parse(wire);
+        const auto direct_result = private_chat.prepare(id(1), reserved);
+        const auto routed_result = router.prepare(id(1), reserved);
+        const auto* direct_error = std::get_if<PrivateChatError>(&direct_result);
+        const auto* routed_error = std::get_if<RoutingError>(&routed_result);
+        require(direct_error && *direct_error == PrivateChatError::recipient_unavailable &&
+            routed_error && *routed_error == RoutingError::recipient_unavailable,
+            "Reserved hub SID selected as a client recipient");
+    }
 }
 void states_and_revalidation() {
     for (const auto phase : {users::Phase::accepted,users::Phase::negotiating,users::Phase::identified,users::Phase::ready,users::Phase::closing,users::Phase::closed}) {
@@ -114,9 +135,19 @@ void states_and_revalidation() {
         require(std::get<ChatValidationError>(validate_chat(core,id(1),parse(wire))) == ChatValidationError::unsupported_type, "Hub scope became client chat");
     }
     const auto before=sessions.statistics(); bool failed=false, success=false;
+    const auto unicode = parse("BMSG AAAB Żółw");
+    allocation_budget = 0;
+    const auto ascii = validate_chat(core, id(1), message);
+    allocation_budget = -1;
+    require(std::holds_alternative<MsgView>(ascii), "ASCII validation allocated a wire frame");
+    // This short NFC value fits into one normalization buffer.
+    allocation_budget = 1;
+    const auto checked_unicode = validate_chat(core, id(1), unicode);
+    allocation_budget = -1;
+    require(std::holds_alternative<MsgView>(checked_unicode), "Valid Unicode text was rejected");
     for (long budget=0; budget<100 && !success; ++budget) {
         allocation_budget=budget;
-        try { const auto result=validate_chat(core,id(1),message); allocation_budget=-1; require(std::holds_alternative<MsgView>(result), "Fault campaign typed error"); success=true; }
+        try { const auto result=validate_chat(core,id(1),unicode); allocation_budget=-1; require(std::holds_alternative<MsgView>(result), "Fault campaign typed error"); success=true; }
         catch (const std::bad_alloc&) { allocation_budget=-1; failed=true; }
         require(sessions.statistics() == before, "Validation allocated partial session changes");
     }

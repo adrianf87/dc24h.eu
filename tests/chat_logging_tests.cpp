@@ -87,8 +87,44 @@ void policy_flood_and_faults() {
     queues.receive(1,parse("BMSG "+source+" "+std::string(1000,'x')));
     require(queues.chat_statistics().values==std::array<std::uint64_t,9>{1,1,0,0,0,0,0,0,2},"Queue refusal counted transport delivery or internal failure");
 }
+
+void command_classification() {
+    LoginHub negotiating;
+    negotiating.connect(1, "127.0.0.1");
+    negotiating.receive(1, parse("BMSG AAAA !help"));
+    const chat::Statistics rejected{{1, 0, 0, 1}};
+    require(negotiating.chat_statistics() == rejected, "MSG before login bypassed chat rejection accounting");
+
+    LoginHub hub;
+    std::string welcome;
+    const auto source = join(hub, 1, welcome);
+    const auto other = join(hub, 2, welcome);
+    hub.receive(1, parse("BMSG " + source + " !help"));
+    require(hub.chat_statistics() == chat::Statistics{}, "A valid hub command entered chat counters");
+    hub.receive(1, parse("BMSG " + other + " !help"));
+    require(hub.chat_statistics() == rejected, "Rejected source bypassed chat accounting in a command-shaped MSG");
+}
+
+void rejection_allocation_failure() {
+    LoginHub hub;
+    std::string welcome;
+    const auto sender = join(hub, 1, welcome);
+    const auto observer = join(hub, 2, welcome);
+    (void)drain(hub, 1);
+    const auto invalid = parse("BMSG " + sender + " RejectedSecret ME2");
+    fail_allocations = true;
+    hub.receive(1, invalid);
+    fail_allocations = false;
+    require(hub.must_close(1) && hub.ready(2), "MSG rejection allocation failure escaped the sender session");
+    require(hub.output(2).empty(), "Rejected message reached the observer");
+    require(hub.chat_statistics().values == std::array<std::uint64_t, 9>{1, 0, 0, 0, 0, 1, 0, 0, 0},
+            "MSG rejection allocation failure lost its error outcome");
+    const auto recovery = "BMSG " + observer + " StillReady";
+    hub.receive(2, parse(recovery));
+    require(drain(hub, 2) == recovery + '\n', "Observer could not chat after another session's failure");
+}
 }
 int main() {
-    try { saturation(); lifecycle(); policy_flood_and_faults(); std::cout<<"PASS: bounded private chat telemetry, exact outcomes and failure accounting\n"; }
+    try { saturation(); lifecycle(); policy_flood_and_faults(); command_classification(); rejection_allocation_failure(); std::cout<<"PASS: bounded private chat telemetry, exact outcomes and failure accounting\n"; }
     catch (const std::exception& e) { fail_allocations=false; std::cerr<<"FAIL: "<<e.what()<<'\n'; return 1; }
 }

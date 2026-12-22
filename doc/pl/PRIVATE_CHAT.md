@@ -36,7 +36,7 @@ Tekst, Unicode/NFC, spacje, zakodowane LF/backslash i opcjonalne akcje zachowuj�
 
 `Core::dispatch(Directed, DirectedSink)` ponownie sprawdza źródło oraz oryginalne ID życia i klucz celu przed kolejkami. Nowa sesja z tym samym SID nie przejmuje starego planu: recipient_unavailable oznacza brak treści i echa. Rename celu zachowujący SID/ID pozostaje prawidłowy. Każda wybrana sesja jest ponownie sprawdzana przed callbackiem. Core nie zależy od ADC, transportu, TLS, SQL, loggera ani historii.
 
-DispatchReport liczy queued, unavailable i refused. Echo jest kopią dla źródła, nie potwierdzeniem dostarczenia/przeczytania. Po rozpoczęciu poprawnego dispatch odmowa kolejki celu nie anuluje niezależnego echa, a odmowa nadawcy nie cofa już zakolejkowanego celu. Brak atomowości między gniazdami i automatycznych ponowień. Callback musi izolować wyjątki; ponowienie częściowej publikacji może duplikować wyjście.
+DispatchReport liczy queued, unavailable i refused. Echo jest kopią dla źródła, nie potwierdzeniem dostarczenia/przeczytania. Po rozpoczęciu poprawnego dispatch odmowa kolejki celu nie anuluje niezależnego echa, a odmowa nadawcy nie cofa już zakolejkowanego celu. Brak atomowości między gniazdami i automatycznych ponowień. Callback musi izolować wyjątki. Kopie planu prywatnego współdzielą jedną próbę dostarczenia, którą Core oznacza jako wykorzystaną przed pierwszym wywołaniem kolejki.
 
 ## Adapter i błędy
 
@@ -58,6 +58,8 @@ Błędy niedostępności nie odbijają tekstu, adresu, klucza celu, grupy ani se
 LoginHub posiada zwykłe ramki, wspólne publiczne lub wspólne prywatne pakiety. Jeden typowany helper stosuje dotychczasowe limity klienta/globalne, FIFO i reguły przypiętego frontu do obu trybów. Każdy odbiorca obciąża pełny rozmiar ramki, także przy częściowym wysłaniu. DMSG liczy jeden wpis; EMSG jeden lub dwa. Ukończenie, anulowanie ogona i rozłączenie zwalniają obciążenia raz, a pamięć fizyczna trwa do ostatniego właściciela.
 
 Każda kolejka ma własny offset. Rozłączenie źródła nie unieważnia pakietu celu, ponowny SID nie kieruje starej treści do nowego tokenu transportu. Identified/pending nie dostaje zaległych wiadomości prywatnych. Prywatne/publiczne/status/lista zachowują FIFO odbiorcy. Pozostaje kontrola stanu przy ukończeniu wyjścia. Limit treści ramki to 16384 zakodowane bajty bez LF, z nagłówkami/flagami/separatorami/escaping; D/E z PM zostawia mniej miejsca na tekst niż BMSG. Bez nowych limitów, opcji, zależności, migracji SQL, pól JSON API i funkcji WebAdmin.
+
+Przy odrzuceniu kończącym sesję hub usuwa prywatne ramki, których transport jeszcze nie pobrał. Pobrana ramka może zostać dokończona przed końcowym statusem i IQUI, także gdy zapis TLS czeka na ponowienie po wysłaniu zera bajtów. Przy wysyłce hub sprawdza odbiorcę i stan protokołu, korzystając z wcześniej zweryfikowanego tekstu ramki.
 
 Prywatność oznacza routing do wybranych sesji przez hub. Hub przetwarza tekst w pamięci do przekazania. Treść i nieznane pola nie są logowane, utrwalane, kopiowane do obcych kolejek ani eksportowane przez API/WebAdmin. Działają dotychczasowe statystyki liczbowe. Nie deklaruje to pełnej odporności procesu na OOM, zdalnego CI ani wydajności produkcyjnej.
 

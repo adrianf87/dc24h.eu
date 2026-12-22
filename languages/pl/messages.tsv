@@ -127,6 +127,7 @@ Protocol resource limit exceeded	Przekroczono limit zasobów protokołu
 Negotiation resource limit exceeded	Przekroczono limit zasobów negocjacji
 Identity verification rate limit exceeded	Przekroczono limit prób weryfikacji tożsamości
 Presence update rate limit exceeded	Przekroczono limit aktualizacji obecności
+Chat message rate limit exceeded	Przekroczono limit tempa wysyłania wiadomości na czacie
 Connection request rate limit exceeded	Przekroczono limit żądań połączenia
 Command not implemented	Polecenie nie jest obsługiwane
 Search result recipient unavailable	Odbiorca wyniku wyszukiwania jest niedostępny

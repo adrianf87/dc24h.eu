@@ -10,11 +10,19 @@
 
 namespace dc24h::chat {
 namespace detail { struct RoutingDomain final {}; }
-enum class Error { missing_sender, sender_not_ready, wrong_source, invalid_text, missing_sink, recipient_unavailable, foreign_plan, muted };
+enum class Error { missing_sender, sender_not_ready, wrong_source, invalid_text, missing_sink, recipient_unavailable, foreign_plan, muted, already_consumed };
 // Owned immutable admission snapshot. Lifetime IDs, never fd numbers or SIDs,
 // identify recipients; no nicknames, credentials or private metadata are copied.
 class Broadcast final {
 public:
+    Broadcast(const Broadcast&) = default;
+    Broadcast(Broadcast&&) noexcept = default;
+    // Keep the domain and routing snapshot together if a copy cannot allocate.
+    Broadcast& operator=(const Broadcast& other) {
+        if (this != &other) { *this = Broadcast(other); }
+        return *this;
+    }
+    Broadcast& operator=(Broadcast&&) noexcept = default;
     [[nodiscard]] users::SessionId sender() const noexcept { return sender_; }
     [[nodiscard]] const std::string& source() const noexcept { return source_; }
     [[nodiscard]] const std::string& text() const noexcept { return text_; }
@@ -35,6 +43,14 @@ private:
 // Echo selects target then sender, collapsing self-directed messages to one ID.
 class Directed final {
 public:
+    Directed(const Directed&) = default;
+    Directed(Directed&&) noexcept = default;
+    // Publish the shared attempt and recipient snapshot only after the copy succeeds.
+    Directed& operator=(const Directed& other) {
+        if (this != &other) { *this = Directed(other); }
+        return *this;
+    }
+    Directed& operator=(Directed&&) noexcept = default;
     [[nodiscard]] users::SessionId sender() const noexcept { return sender_; }
     [[nodiscard]] users::SessionId target() const noexcept { return recipients_[0]; }
     [[nodiscard]] const std::string& source() const noexcept { return source_; }
@@ -44,11 +60,16 @@ public:
     [[nodiscard]] std::span<const users::SessionId> recipients() const noexcept { return {recipients_.data(),count_}; }
 private:
     friend class Core;
+    struct Attempt {
+        std::shared_ptr<const detail::RoutingDomain> domain;
+        bool consumed{};
+    };
     Directed(std::shared_ptr<const detail::RoutingDomain> domain, users::SessionId sender, users::SessionId target, std::string_view source,
              std::string_view target_key, std::string_view text, std::optional<bool> third_person, bool echo)
-        : domain_(std::move(domain)), sender_(sender), source_(source), target_key_(target_key), text_(text), third_person_(third_person),
+        : attempt_(std::make_shared<Attempt>(Attempt{std::move(domain)})),
+          sender_(sender), source_(source), target_key_(target_key), text_(text), third_person_(third_person),
           recipients_{target,sender}, count_(echo && target!=sender ? 2U : 1U) {}
-    std::shared_ptr<const detail::RoutingDomain> domain_;
+    std::shared_ptr<Attempt> attempt_;
     users::SessionId sender_;
     std::string source_,target_key_,text_;
     std::optional<bool> third_person_;
@@ -80,6 +101,7 @@ public:
     [[nodiscard]] std::variant<Directed, Error> prepare_direct(users::SessionId sender,
         std::string_view source, std::string_view target, std::string_view text,
         std::optional<bool> third_person = {}, bool echo = false) const;
+    // Copies share one attempt. A foreign Core or missing sink cannot consume it.
     [[nodiscard]] std::variant<DispatchReport, Error> dispatch(const Directed& message, const DirectedSink& sink) const;
 private:
     const users::SessionManager& sessions_;

@@ -5,7 +5,6 @@
 
 namespace dc24h::adc {
 using namespace login_detail;
-using admin::HubCommand;
 using logging::JsonCategory;
 
 namespace {
@@ -24,9 +23,7 @@ void LoginHub::receive(Id id, const Message& message, chat::FloodClock::time_poi
     const auto found = peers_.find(id);
     const bool eligible = found != peers_.end() && !found->second->lifecycle.closing() && !found->second->lifecycle.immediate();
     const bool to_bot = addressed_to_bot(message);
-    const auto* command = eligible ? find_hub_command(message, to_bot) : nullptr;
-    const auto hub_command = command ? std::optional(command->command) : std::nullopt;
-    const bool chat_message = !command && !to_bot && message.kind == Command::msg &&
+    const bool chat_message = !to_bot && message.kind == Command::msg &&
         (message.type == MessageType::broadcast || message.type == MessageType::direct || message.type == MessageType::echo);
     const bool search_message = message.kind == Command::sch || message.kind == Command::res;
     const bool connection_request = message.kind == Command::ctm || message.kind == Command::rcm;
@@ -37,11 +34,13 @@ void LoginHub::receive(Id id, const Message& message, chat::FloodClock::time_poi
         transfers::Attempt(eligible && connection_request ? &transfer_statistics_ : nullptr,
             message.kind == Command::ctm ? transfers::Operation::ctm : transfers::Operation::rcm),
     };
-    try { receive_impl(id, message, chat_now, hub_command, attempts); }
+    try { receive_impl(id, message, chat_now, to_bot, attempts); }
     catch (const std::bad_alloc&) {
         if (message.kind != Command::sup && message.kind != Command::inf &&
-            message.kind != Command::sta && message.kind != Command::qui && !connection_request) { throw; }
+            message.kind != Command::sta && message.kind != Command::qui &&
+            message.kind != Command::msg && !connection_request) { throw; }
         // Include negotiation, validation and terminal diagnostics in source fault isolation.
+        if (message.kind == Command::msg) { attempts.chat.outcome(chat::Event::internal_error); }
         attempts.transfer.outcome(transfers::Outcome::error);
         attempts.outcome = "error";
         if (found != peers_.end()) {
@@ -54,7 +53,7 @@ void LoginHub::receive(Id id, const Message& message, chat::FloodClock::time_poi
     FrameReport report{attempts.outcome};
     if (!eligible) {
         report.outcome = "closing";
-    } else if (chat_message) {
+    } else if (chat_message && attempts.hub_command.empty()) {
         const auto& [queued, unavailable, refused] = attempts.chat.deliveries();
         report = {chat::event_names[static_cast<std::size_t>(attempts.chat.event())], queued, unavailable, refused};
     } else if (search_message) {
@@ -66,14 +65,13 @@ void LoginHub::receive(Id id, const Message& message, chat::FloodClock::time_poi
     } else if (report.outcome.empty() && (session.closing() || session.immediate())) {
         report.outcome = "closing";
     }
-    log_frame(*logger_, "adc_received", id, session.transport(), message, frame_bytes, report,
-              command ? command->name : std::string_view{});
+    log_frame(*logger_, "adc_received", id, session.transport(), message, frame_bytes, report, attempts.hub_command);
 }
 void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::time_point chat_now,
-                            std::optional<HubCommand> command, ReceiveAttempts& attempts) {
+                            bool to_bot, ReceiveAttempts& attempts) {
     auto& peer = *peers_.at(id);
     if (peer.lifecycle.closing() || peer.lifecycle.immediate()) { return; }
-    auto& [attempt, search_attempt, transfer_attempt, outcome] = attempts;
+    auto& [attempt, search_attempt, transfer_attempt, outcome, hub_command] = attempts;
     if (peer.lifecycle.phase() == users::Phase::accepted) {
         throw std::logic_error("Application input before transport readiness");
     }
@@ -173,10 +171,7 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             transfer_attempt.outcome(transfers::Outcome::error);
             check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));return;
         }
-        if (message.kind!=Command::msg) { throw; }
-        attempt.outcome(chat::Event::internal_error);
-        check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
-        return;
+        throw;
     }
     if (const auto error = observation) {
         const auto* state_error = std::get_if<StateError>(&*error);
@@ -276,18 +271,32 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             complete_login(peer);
         }
     } else if (message.kind == Command::msg) {
+        bool invalid_bot_group = false;
+        bool plain_bot_message = false;
+        if (to_bot) {
+            // State validation has already checked the flags and source. The
+            // bot also accepts its own SID as an established conversation key.
+            const auto flags = std::get<MsgFlags>(parse_msg_flags(std::span(message.parameters).subspan(1)));
+            invalid_bot_group = flags.private_group && flags.private_group != Sid::parse(peer.session.sid()) &&
+                flags.private_group != bot_->sid;
+            plain_bot_message = !flags.third_person.value_or(false);
+        }
+        const auto* command = invalid_bot_group ? nullptr : find_hub_command(message, to_bot);
+        if (command) {
+            // Only a validated command is exempt. The flood guard can still count a refusal below.
+            attempt.exclude();
+            hub_command = command->name;
+        }
         if (peer.anti_flood && (message.type == MessageType::broadcast || message.type == MessageType::direct || message.type == MessageType::echo)) {
             // Direction/state/source/known-field checks above take precedence.
             // Denied traffic never constructs a fanout plan or private echo.
             const auto decision = peer.anti_flood->admit(message.parameters[0].size(), chat_now);
             if (!decision.allowed) {
                 outcome = "rate_limited";
-                attempt.outcome(chat::Event::flood_limited);
+                attempt.flood_limited(chat_statistics_);
                 if (decision.notify) {
                     try {
-                        constexpr std::string_view reason = "Chat message rate limit exceeded";
-                        if (command && hub_command_name(*command).starts_with('!')) { (void)reply_to_command(peer, reason); }
-                        else { (void)enqueue(peer, localized_status(*StatusCode::parse("100"), reason, offending)); }
+                        (void)enqueue(peer, localized_status(*StatusCode::parse("100"), "Chat message rate limit exceeded", offending));
                     }
                     catch (const std::bad_alloc&) {
                         check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));
@@ -296,8 +305,13 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
                 return;
             }
         }
-        if (command) { outcome = "hub_command"; route_hub_command(id, message, *command, chat_now); return; }
-        if (addressed_to_bot(message)) {
+        if (invalid_bot_group) {
+            outcome = "bot_message_refused";
+            (void)enqueue(peer, localized_status(*StatusCode::parse("125"), "Command not implemented", offending));
+            return;
+        }
+        if (command) { outcome = "hub_command"; route_hub_command(id, message, command->command, chat_now, plain_bot_message); return; }
+        if (to_bot) {
             outcome = "bot_message_refused";
             (void)reply_to_command(peer, "The bot accepts only hub commands. Use !help.");
             return;
