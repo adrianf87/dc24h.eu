@@ -622,6 +622,8 @@ input[type="checkbox"] {
 .audit-form .api-actions button { min-height: 44px; }
 .view-toolbar { justify-content: flex-end; }
 .view-toolbar button { flex: none; }
+.chat-toolbar { flex-wrap: wrap; }
+.chat-toolbar label { display: flex; align-items: center; gap: .45rem; margin-inline-end: auto; }
 .probe-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
 .probe-card {
   display: flex;
