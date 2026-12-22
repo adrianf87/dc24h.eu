@@ -69,13 +69,13 @@ void LoginHub::receive(Id id, const Message& message, chat::FloodClock::time_poi
         report.outcome = "closing";
     }
     log_frame(*logger_, "adc_received", id, session.transport(), message, frame_bytes, report,
-              command ? command->name : std::string_view{});
+              command && attempts.valid_hub_command_scope ? command->name : std::string_view{});
 }
 void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::time_point chat_now,
                             std::optional<HubCommand> command, ReceiveAttempts& attempts) {
     auto& peer = *peers_.at(id);
     if (peer.lifecycle.closing() || peer.lifecycle.immediate()) { return; }
-    auto& [attempt, search_attempt, transfer_attempt, outcome] = attempts;
+    auto& [attempt, search_attempt, transfer_attempt, outcome, valid_hub_command_scope] = attempts;
     if (peer.lifecycle.phase() == users::Phase::accepted) {
         throw std::logic_error("Application input before transport readiness");
     }
@@ -277,13 +277,16 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
     } else if (message.kind == Command::msg) {
         const bool to_bot = addressed_to_bot(message);
         bool invalid_bot_group = false;
+        bool plain_bot_message = false;
         if (to_bot) {
             // State validation has already checked the flags and source. The
             // bot also accepts its own SID as an established conversation key.
             const auto flags = std::get<MsgFlags>(parse_msg_flags(std::span(message.parameters).subspan(1)));
             invalid_bot_group = flags.private_group && flags.private_group != Sid::parse(peer.session.sid()) &&
                 flags.private_group != bot_->sid;
+            plain_bot_message = !flags.third_person.value_or(false);
         }
+        valid_hub_command_scope = !invalid_bot_group;
         if (peer.anti_flood && (message.type == MessageType::broadcast || message.type == MessageType::direct || message.type == MessageType::echo)) {
             // Direction/state/source/known-field checks above take precedence.
             // Denied traffic never constructs a fanout plan or private echo.
@@ -309,7 +312,7 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             (void)enqueue(peer, localized_status(*StatusCode::parse("125"), "Command not implemented", offending));
             return;
         }
-        if (command) { outcome = "hub_command"; route_hub_command(id, message, *command, chat_now); return; }
+        if (command) { outcome = "hub_command"; route_hub_command(id, message, *command, chat_now, plain_bot_message); return; }
         if (to_bot) {
             outcome = "bot_message_refused";
             (void)reply_to_command(peer, "The bot accepts only hub commands. Use !help.");

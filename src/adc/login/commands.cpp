@@ -42,7 +42,8 @@ bool LoginHub::addressed_to_bot(const Message& message) const noexcept {
         message.target && Sid::parse(*message.target) == bot_->sid;
 }
 
-void LoginHub::route_hub_command(Id id, const Message& message, HubCommand command, users::TimePoint now) {
+void LoginHub::route_hub_command(Id id, const Message& message, HubCommand command, users::TimePoint now,
+                                bool plain_bot_message) {
     switch (command) {
     case HubCommand::kick: route_kick(id, message, now); return;
     case HubCommand::mute: case HubCommand::unmute: route_mute(id, message, now); return;
@@ -57,13 +58,7 @@ void LoginHub::route_hub_command(Id id, const Message& message, HubCommand comma
         auto input = std::string_view(message.parameters.front());
         const auto name = take_word(input);
         const bool has_arguments = input.find_first_not_of(' ') != std::string_view::npos;
-        bool valid_flags = message.parameters.size() == 1;
-        if (!valid_flags && addressed_to_bot(message)) {
-            const auto checked = parse_msg_flags(std::span<const std::string>(message.parameters).subspan(1));
-            if (const auto* flags = std::get_if<MsgFlags>(&checked)) {
-                valid_flags = !flags->third_person.value_or(false);
-            }
-        }
+        const bool valid_flags = message.parameters.size() == 1 || plain_bot_message;
         if (!valid_flags || input.find('\n') != std::string_view::npos ||
             ((command == HubCommand::webadmin || command == HubCommand::hublist) && input.size() > hublist::max_bulk_target_bytes + 64) ||
             (command != HubCommand::help && command != HubCommand::webadmin && command != HubCommand::hublist && has_arguments)) {
@@ -122,6 +117,20 @@ void LoginHub::route_hub_command(Id id, const Message& message, HubCommand comma
     }
 }
 
+std::optional<PreparedFrame> LoginHub::CommandBot::private_message(std::string_view target, std::string_view text) const {
+    try {
+        Message message{MessageType::direct, "MSG", Command::msg, sid.str(), std::string(target), {},
+            make_msg_parameters(text, {sid, std::nullopt}), 1};
+        auto encoded = serialize_msg(message);
+        if (auto* wire = std::get_if<std::string>(&encoded)) {
+            return PreparedFrame{std::move(message), std::move(*wire)};
+        }
+    } catch (const std::invalid_argument&) {
+        // Unrepresentable text can be replaced by the caller's fallback.
+    }
+    return std::nullopt;
+}
+
 bool LoginHub::reply_to_command(Peer& peer, std::string_view text) {
     if (!peer.lifecycle.ready()) { return false; }
     text = limits_.hub_profile.message(text);
@@ -130,13 +139,12 @@ bool LoginHub::reply_to_command(Peer& peer, std::string_view text) {
         const auto* frame = std::get_if<SharedHubMessageFrame>(&prepared);
         return frame && enqueue_shared(peer, *frame);
     }
-    auto reply = bot_->private_message(peer.session.sid(), std::string(text));
-    auto encoded = serialize_msg(reply);
-    if (auto* wire = std::get_if<std::string>(&encoded)) {
-        return enqueue_prepared(peer, reply, std::move(*wire), Completion::observe);
+    if (auto reply = bot_->private_message(peer.session.sid(), text)) {
+        return enqueue_prepared(peer, std::move(reply->message), std::move(reply->wire), Completion::observe);
     }
-    reply.parameters.front() = limits_.hub_profile.message("Hub command reply unavailable");
-    (void)enqueue(peer, std::move(reply));
+    if (auto fallback = bot_->private_message(peer.session.sid(), limits_.hub_profile.message("Hub command reply unavailable"))) {
+        (void)enqueue_prepared(peer, std::move(fallback->message), std::move(fallback->wire), Completion::observe);
+    }
     return false;
 }
 

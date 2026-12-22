@@ -177,10 +177,40 @@ void bot_private_group_policy() {
     for (const auto& origin : {source, bot}) {
         hub.receive(1, parse("EMSG " + source + ' ' + bot + " !hubinfo PM" + origin));
         const auto output = drain(hub, 1);
-        require(output.size() == 1 && output[0].starts_with("DMSG " + bot + ' ' + source + ' ') &&
+        require(output.size() == 1 && output[0].starts_with("DMSG " + bot + ' ' + source + " Hub:") &&
             output[0].ends_with(" PM" + bot + '\n'), "A valid private command lost its bot reply");
     }
+    hub.receive(1, parse("EMSG " + source + ' ' + bot + " !hubinfo PM" + bot + " ME01"));
+    require(drain(hub, 1) == std::vector<std::string>{"DMSG " + bot + ' ' + source + " Use\\s!help\\s!hubinfo PM" + bot + '\n'},
+        "A third-person message was handled as a plain bot command");
     require(hub.ready(1) && hub.output(2).empty(), "Bot PM validation closed the sender or reached an unrelated session");
+}
+void bot_reply_on_flag_rejection() {
+    adc::LoginLimits limits;
+    limits.command_bot = true;
+    const auto bot = adc::Sid::from_value(adc::max_sid_value)->str();
+    for (const bool exposed : {false, true}) {
+        adc::LoginHub hub(limits);
+        const auto source = login(hub, 1);
+        const auto header = "EMSG " + source + ' ' + bot;
+        hub.receive(1, parse(header + " !hubinfo ME-0 PM" + source));
+        const auto reply = hub.output(1);
+        require(reply.starts_with("DMSG " + bot + ' ' + source + " Hub:") && reply.ends_with(" PM" + bot + '\n'),
+            "Expected one canonical bot reply without action metadata");
+        const std::string expected(reply);
+        if (exposed) { require(hub.output_for_write(1).data() == reply.data(), "Bot reply was not exposed"); }
+
+        hub.receive(1, parse(header + " !hubinfo ME0 PM" + source + " ME1"));
+        if (exposed) {
+            const auto retry = hub.output_for_write(1);
+            require(retry.data() == reply.data() && retry == expected, "Flag rejection changed an exposed bot reply");
+            hub.consume(1, retry.size());
+        }
+        const auto terminal = drain(hub, 1);
+        require(terminal.size() == 2 && terminal[0].starts_with("ISTA 240 ") &&
+            terminal[1].starts_with("IQUI " + source + ' '), "Flag rejection retained an untouched bot reply or lost the terminal sequence");
+        require(hub.queued_bytes() == 0, "Bot reply or terminal frame left a queue charge");
+    }
 }
 void shared_unicode_output_without_allocation() {
     adc::LoginHub hub;
@@ -254,7 +284,8 @@ void enqueue_faults() {
 }
 int main() {
     try { routing_and_lifetimes(); dispatch_once(); bounds_and_preparation_faults(); queues_and_pending();
-        bot_private_group_policy(); shared_unicode_output_without_allocation(); terminal_close_before_first_byte(); enqueue_faults();
+        bot_private_group_policy(); bot_reply_on_flag_rejection(); shared_unicode_output_without_allocation();
+        terminal_close_before_first_byte(); enqueue_faults();
         std::cout << "PASS: Private Chat D/E routing, lifetime privacy, shared queues, wire bounds and allocation isolation\n";
     }
     catch (const std::exception& error) { allocation_budget=-1;fail_once=false;std::cerr<<"FAIL: "<<error.what()<<'\n';return 1; }

@@ -229,10 +229,8 @@ void LoginHub::send_user_info(Peer& peer) {
 
     const auto available = std::min(limits_.output_per_client - peer.queued, limits_.output_total - queued_);
     if (bot_) {
-        auto message = bot_->private_message(peer.session.sid(), std::move(notice));
-        auto encoded = serialize_msg(message);
-        if (auto* wire = std::get_if<std::string>(&encoded); wire && wire->size() <= available) {
-            (void)enqueue_prepared(peer, std::move(message), std::move(*wire), Completion::observe);
+        if (auto reply = bot_->private_message(peer.session.sid(), notice); reply && reply->wire.size() <= available) {
+            (void)enqueue_prepared(peer, std::move(reply->message), std::move(reply->wire), Completion::observe);
         }
     } else {
         const auto prepared = make_hub_message(notice);

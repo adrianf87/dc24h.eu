@@ -158,11 +158,15 @@ public:
         source.write("\nHMSG PRIVATE_INVALID_MARKER\\q\n");
         source.send("BMSG " + source.sid + " !hubinfo");
         require(source.bot_reply().starts_with("Hub:"));
+        source.send("EMSG " + source.sid + ' ' + source.bot_sid() + " !hubinfo PM" + target.sid + " ME0");
+        expect_prefix(source, "ISTA 125 ");
         source.send("BMSG " + source.sid + " +kick\\sLogTarget\\sPRIVATE_KICK_REASON");
         expect_prefix(source, "ISTA 125 ");
         source.send("HSTA 299 PRIVATE_STATUS_MARKER");
         source.drain_until_closed();
         expect_line(target, "IQUI " + source.sid);
+        target.send("BMSG " + target.sid + " !hubinfo ME0 ME1");
+        require(target.drain_until_closed().starts_with("ISTA 240 "));
         auto partial = hub.peer();
         constexpr std::string_view truncated = "HMSG PRIVATE_TRUNCATED_MARKER";
         partial.write(truncated);
@@ -196,6 +200,10 @@ public:
         event_row(rows, "adc_invalid_frame", {{"connection_id", source_id}, {"reason", "invalid_escape"}});
         event_row(rows, "adc_invalid_frame", {{"reason", "truncated_frame"}, {"frame_bytes", truncated.size()}});
         event_row(rows, "adc_received", {{"hub_command", "!hubinfo"}, {"outcome", "hub_command"}});
+        event_row(rows, "adc_received", {{"connection_id", source_id}, {"message_type", "E"},
+            {"outcome", "bot_message_refused"}, {"hub_command", ""}});
+        event_row(rows, "adc_received", {{"connection_id", target_id}, {"command", "MSG"}, {"message_type", "B"},
+            {"outcome", "rejected"}, {"hub_command", ""}});
         event_row(rows, "kick", {{"category", "admin"}, {"actor_connection_id", source_id},
                                 {"target_connection_id", target_id}, {"outcome", "forbidden"}});
         event_row(rows, "adc_received", {{"command", "STA"}, {"connection_id", source_id}, {"adc_status_code", "299"}});

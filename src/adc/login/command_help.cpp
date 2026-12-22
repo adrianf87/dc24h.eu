@@ -34,14 +34,16 @@ const HubCommandInfo* find_hub_command(const Message& message, bool to_bot) noex
         message.parameters.empty()) { return nullptr; }
     auto text = std::string_view(message.parameters.front());
     if (text.empty() || (text.front() != '!' && (to_bot || text.front() != '+'))) { return nullptr; }
-    // BMSG with PM is refused by the message router, even for reserved command text.
-    if (!to_bot && std::ranges::any_of(std::span(message.parameters).subspan(1),
-            [](std::string_view field) { return field.starts_with("PM"); })) { return nullptr; }
     const auto name = take_word(text);
-    for (const auto& entry : hub_commands) {
-        if (entry.name == name) { return &entry; }
+    const auto entry = std::ranges::find(hub_commands, name, &HubCommandInfo::name);
+    if (entry == std::end(hub_commands)) { return nullptr; }
+    if (!to_bot) {
+        const auto checked = parse_msg_flags(std::span(message.parameters).subspan(1));
+        const auto* flags = std::get_if<MsgFlags>(&checked);
+        // The chat path handles PM-marked broadcasts and malformed flags.
+        if (!flags || flags->private_group) { return nullptr; }
     }
-    return nullptr;
+    return entry;
 }
 
 bool command_visible(HubCommand command, accounts::Role role, const LoginLimits& limits) noexcept {

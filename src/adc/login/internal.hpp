@@ -36,6 +36,7 @@ struct LoginHub::ReceiveAttempts {
     search::Attempt search;
     transfers::Attempt transfer;
     std::string_view outcome{};
+    bool valid_hub_command_scope{};
 };
 
 struct LoginHub::OutputFrame {
@@ -133,11 +134,7 @@ struct LoginHub::CommandBot {
         return command_bot_information(sid, cid, nickname, description);
     }
 
-    [[nodiscard]] Message private_message(std::string_view target, std::string text) const {
-        const auto source = sid.str();
-        return {MessageType::direct, "MSG", Command::msg, source, std::string(target), {},
-            {std::move(text), "PM" + source}, 1};
-    }
+    [[nodiscard]] std::optional<PreparedFrame> private_message(std::string_view target, std::string_view text) const;
 
 private:
     static std::string new_cid() {
