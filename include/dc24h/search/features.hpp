@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -30,15 +31,18 @@ enum class FeatureError { too_many, invalid_name, duplicate, conflict };
 // supplied by the caller; negotiated SUP is deliberately not part of this API.
 class FeatureFilter final {
 public:
+    FeatureFilter(const FeatureFilter&) noexcept = default;
+    FeatureFilter& operator=(const FeatureFilter&) noexcept = default;
     [[nodiscard]] static std::variant<FeatureFilter, FeatureError> create(const Selection& selection);
-    [[nodiscard]] const Selection& selection() const noexcept { return selection_; }
+    [[nodiscard]] const Selection& selection() const noexcept;
     [[nodiscard]] bool matches(std::span<const std::string> advertised) const noexcept;
 private:
-    FeatureFilter(Selection selection, std::array<std::optional<FeatureCode>, max_selectors> rules,
-                  std::size_t required, std::size_t count)
-        : selection_(std::move(selection)), rules_(rules), required_(required), count_(count) {}
-    Selection selection_;
-    std::array<std::optional<FeatureCode>, max_selectors> rules_{};
-    std::size_t required_{}, count_{};
+    struct Data {
+        Selection selection;
+        std::array<std::optional<FeatureCode>, max_selectors> rules;
+        std::size_t required, count;
+    };
+    explicit FeatureFilter(std::shared_ptr<const Data> data) noexcept : data_(std::move(data)) {}
+    std::shared_ptr<const Data> data_;
 };
 } // namespace dc24h::search

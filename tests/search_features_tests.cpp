@@ -103,6 +103,25 @@ void matching_and_ownership() {
     }
     require(failed && succeeded, "Owning compile allocation campaign incomplete");
 }
+void filter_assignment() {
+    const Selection initial{{"BASE"}, {}};
+    auto filter = compile(initial);
+    const Selection alternate{{"TCP4", "UDP4"}, {"TCP6"}};
+    const auto replacement = compile(alternate);
+    const std::vector<std::string> advertised{"BASE"};
+
+    allocation_budget = 1;
+    try { filter = replacement; }
+    catch (const std::bad_alloc&) {
+        allocation_budget = -1;
+        require(filter.selection() == initial && filter.matches(advertised),
+                "Failed assignment separated selection from compiled rules");
+        return;
+    }
+    allocation_budget = -1;
+    require(filter.selection() == alternate && !filter.matches(advertised),
+            "Assignment failed to replace the complete filter");
+}
 users::SessionId id(std::uint64_t n) { return *users::SessionId::from_value(n); }
 void add(users::SessionManager& sessions, std::uint64_t n, std::vector<std::string> features) {
     require(std::holds_alternative<const users::Session*>(sessions.add(id(n),users::Transport::adc,{})), "Add failed");
@@ -142,6 +161,6 @@ void live_rechecks_and_multipage() {
 }
 }
 int main() {
-    try { names_and_validation(); matching_and_ownership(); live_rechecks_and_multipage(); }
+    try { names_and_validation(); matching_and_ownership(); filter_assignment(); live_rechecks_and_multipage(); }
     catch (const std::exception& error) { allocation_budget=-1; std::cerr<<error.what()<<'\n'; return 1; }
 }

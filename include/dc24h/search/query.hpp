@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <variant>
@@ -32,10 +33,12 @@ enum class QueryError { no_criteria, too_many_terms, invalid_text, invalid_exten
 // file access or protocol parsing. Allocation failure propagates to the caller.
 class Query final {
 public:
+    Query(const Query&) noexcept = default;
+    Query& operator=(const Query&) noexcept = default;
     [[nodiscard]] static std::variant<Query, QueryError> create(const QueryData& input);
-    [[nodiscard]] const QueryData& data() const noexcept { return data_; }
+    [[nodiscard]] const QueryData& data() const noexcept { return *data_; }
 private:
-    explicit Query(const QueryData& input) : data_(input) {}
-    QueryData data_;
+    explicit Query(const QueryData& input) : data_(std::make_shared<const QueryData>(input)) {}
+    std::shared_ptr<const QueryData> data_;
 };
 } // namespace dc24h::search

@@ -90,6 +90,23 @@ void query_validation() {
     bad = {}; bad.include = {"x"};
     require(std::holds_alternative<Query>(Query::create(bad)), "Optional fields became required");
 }
+void query_assignment() {
+    QueryData first;
+    first.include = {"original"};
+    auto query = std::get<Query>(Query::create(first));
+    auto second = input();
+    const auto replacement = std::get<Query>(Query::create(second));
+
+    allocation_budget = 1;
+    try { query = replacement; }
+    catch (const std::bad_alloc&) {
+        allocation_budget = -1;
+        require(query.data() == first, "Failed assignment left partially replaced query criteria");
+        return;
+    }
+    allocation_budget = -1;
+    require(query.data() == second, "Assignment failed to replace the complete query");
+}
 void add(users::SessionManager& sessions, std::uint64_t value, int phase = 3,
          std::vector<std::string> features = {}, std::string source = {}) {
     require(std::holds_alternative<const users::Session*>(sessions.add(id(value), users::Transport::adc, {})), "Add failed");
@@ -180,6 +197,51 @@ void cancellation_and_domains() {
     require(std::get<Error>(second->dispatch(old,[](auto,const auto&) { return true; }))==Error::foreign_plan, "Reused Core address accepted old domain");
     second->~Core();
 }
+void dispatch_snapshot() {
+    users::SessionManager sessions(3);
+    for (std::uint64_t value = 1; value <= 3; ++value) { add(sessions, value); }
+    Core core(sessions);
+    const auto original = prepare(core);
+    auto plan = original;
+    auto alternate = input();
+    alternate.include = {"alternate"};
+    const Audience direct{Scope::direct, id(2)};
+    const auto replacement = std::get<Plan>(core.prepare(id(1), "SID1", alternate, {}, direct));
+    std::size_t calls = 0;
+    const Core::Sink sink = [&](users::SessionId recipient, const Plan& snapshot) {
+        if (++calls == 1) { plan = replacement; }
+        require(recipient == id(calls) && snapshot.query().data() == original.query().data() &&
+                snapshot.recipients() == original.recipients(), "Dispatch lost its original plan");
+        return true;
+    };
+    require(std::get<DispatchReport>(core.dispatch(plan, sink)) == DispatchReport{3,0,0,0} && calls == 3,
+            "Replacing the caller's plan changed broadcast dispatch");
+
+    auto active = std::get<ActivePlan>(core.start(id(1), "SID1", input(), {}));
+    const auto started = active;
+    alternate.token = std::string(max_token_bytes, 't');
+    const auto other = std::get<ActivePlan>(core.start(id(1), "SID1", alternate, {}, {}, direct));
+    bool copy_failed = false;
+    allocation_budget = 0;
+    try { active = other; }
+    catch (const std::bad_alloc&) { copy_failed = true; }
+    allocation_budget = -1;
+    require(copy_failed && active.plan().query().data() == original.query().data() &&
+            active.handle().search() == started.handle().search() && active.handle().token() == started.handle().token(),
+            "Failed active-plan assignment changed the snapshot or token generation");
+    calls = 0;
+    const Core::Sink cancel_original = [&](users::SessionId recipient, const Plan& snapshot) {
+        ++calls;
+        active = other;
+        require(recipient == id(1) && snapshot.query().data() == original.query().data(),
+                "Active dispatch lost its original plan");
+        require(core.complete(started), "Could not cancel the original active search");
+        return true;
+    };
+    require(std::get<DispatchReport>(core.dispatch(active, cancel_original, {})) == DispatchReport{1,0,0,2} &&
+            calls == 1 && core.find_search(id(1), *alternate.token, {}).has_value(),
+            "Dispatch stopped tracking the original token generation");
+}
 void fault_campaign() {
     users::SessionManager sessions(300); add(sessions,1); add(sessions,2); Core core(sessions);
     auto data=input(); data.include={std::string(128,'x')}; data.token=std::string(64,'t');
@@ -203,7 +265,8 @@ void fault_campaign() {
 }
 }
 int main() {
-    try { query_validation(); state_and_ownership(); recipients_and_features(); cancellation_and_domains(); fault_campaign();
+    try { query_validation(); query_assignment(); state_and_ownership(); recipients_and_features();
+        cancellation_and_domains(); dispatch_snapshot(); fault_campaign();
         std::cout<<"PASS: bounded search criteria, live recipient plans, domains, cancellation and allocation isolation\n"; }
     catch (const std::exception& error) { allocation_budget=-1; std::cerr<<"FAIL: "<<error.what()<<'\n'; return 1; }
 }
