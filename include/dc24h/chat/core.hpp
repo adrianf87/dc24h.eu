@@ -15,6 +15,14 @@ enum class Error { missing_sender, sender_not_ready, wrong_source, invalid_text,
 // identify recipients; no nicknames, credentials or private metadata are copied.
 class Broadcast final {
 public:
+    Broadcast(const Broadcast&) = default;
+    Broadcast(Broadcast&&) noexcept = default;
+    // Keep the domain and routing snapshot together if a copy cannot allocate.
+    Broadcast& operator=(const Broadcast& other) {
+        if (this != &other) { *this = Broadcast(other); }
+        return *this;
+    }
+    Broadcast& operator=(Broadcast&&) noexcept = default;
     [[nodiscard]] users::SessionId sender() const noexcept { return sender_; }
     [[nodiscard]] const std::string& source() const noexcept { return source_; }
     [[nodiscard]] const std::string& text() const noexcept { return text_; }
@@ -35,6 +43,14 @@ private:
 // Echo selects target then sender, collapsing self-directed messages to one ID.
 class Directed final {
 public:
+    Directed(const Directed&) = default;
+    Directed(Directed&&) noexcept = default;
+    // Publish the shared attempt and recipient snapshot only after the copy succeeds.
+    Directed& operator=(const Directed& other) {
+        if (this != &other) { *this = Directed(other); }
+        return *this;
+    }
+    Directed& operator=(Directed&&) noexcept = default;
     [[nodiscard]] users::SessionId sender() const noexcept { return sender_; }
     [[nodiscard]] users::SessionId target() const noexcept { return recipients_[0]; }
     [[nodiscard]] const std::string& source() const noexcept { return source_; }

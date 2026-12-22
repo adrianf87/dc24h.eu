@@ -41,8 +41,9 @@ std::variant<PrivateDelivery, PrivateChatError> PrivateChat::prepare(users::Sess
 std::variant<chat::DispatchReport, chat::Error> PrivateChat::dispatch(const PrivateDelivery& message, const Sink& sink) const {
     if (!sink) { return chat::Error::missing_sink; }
     if (!message.frame()) { return chat::Error::invalid_text; }
-    return core_.dispatch(message.admission(),[&](users::SessionId recipient,const chat::Directed&) {
+    const auto deliver = [&](users::SessionId recipient,const chat::Directed&) {
         return sink(recipient,message.frame());
-    });
+    };
+    return core_.dispatch(message.admission(),std::cref(deliver));
 }
 } // namespace dc24h::adc

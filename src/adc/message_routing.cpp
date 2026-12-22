@@ -41,8 +41,9 @@ std::variant<chat::DispatchReport, chat::Error> MessageRouter::dispatch(const Ro
     return std::visit([&](const auto& plan) -> std::variant<chat::DispatchReport, chat::Error> {
         const RoutedFrame frame=plan.frame();
         const auto deliver=[&sink,&frame](users::SessionId recipient,const auto&) { return sink(recipient,frame); };
-        if constexpr (std::is_same_v<std::decay_t<decltype(plan)>,PublicBroadcast>) { return public_.dispatch(plan,deliver); }
-        else { return private_.dispatch(plan,deliver); }
+        // std::function can wrap a reference without allocating for the adapter.
+        if constexpr (std::is_same_v<std::decay_t<decltype(plan)>,PublicBroadcast>) { return public_.dispatch(plan,std::cref(deliver)); }
+        else { return private_.dispatch(plan,std::cref(deliver)); }
     },message);
 }
 } // namespace dc24h::adc

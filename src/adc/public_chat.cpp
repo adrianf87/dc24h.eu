@@ -41,8 +41,9 @@ std::variant<PublicBroadcast, PublicChatError> PublicChat::prepare(users::Sessio
 std::variant<chat::DispatchReport, chat::Error> PublicChat::dispatch(const PublicBroadcast& message, const Sink& sink) const {
     if (!sink) { return chat::Error::missing_sink; }
     if (!message.frame()) { return chat::Error::invalid_text; } // Moved-from plan.
-    return core_.dispatch(message.admission(),[&](users::SessionId recipient,const chat::Broadcast&) {
+    const auto deliver = [&](users::SessionId recipient,const chat::Broadcast&) {
         return sink(recipient,message.frame());
-    });
+    };
+    return core_.dispatch(message.admission(),std::cref(deliver));
 }
 } // namespace dc24h::adc
