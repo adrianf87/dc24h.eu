@@ -366,7 +366,7 @@ void manifests(const BrowserFixture& fixture) {
     const auto files = dc24h::installer::inventory_paths(manifest);
     require(files.contains("/opt/dc24h/bin/dc24h-install"));
     require(files.contains("/opt/dc24h/bin/dc24h-install-support") && !files.contains("/opt/dc24h/scripts/dc24h_certificates.py"));
-    for (const auto* binary : {"dc24h-stage4-webadmin-bridge", "dc24h-stage4-vps-preflight",
+    for (const auto* binary : {"dc24h", "dc24h-stage4-webadmin-bridge", "dc24h-stage4-vps-preflight",
                                "dc24h-tls-renewal", "dc24h-tls-certbot-deploy-hook"}) {
         require(std::ranges::any_of(manifest, [binary](const auto& file) {
             return file.at("installed_path") == std::string("/opt/dc24h/bin/") + binary &&

@@ -1,5 +1,10 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 84
+
+- Keep checked descriptors and ADC SCH requests intact when copying runs out of memory. Reject projections from moved-from SCH requests so they cannot lose filters.
+- Add the Build 84 upgrade manifest for the Stage IV installation inventory with hub migration 13 and WebAdmin migration 11. Build 83 can upgrade directly.
+
 ## dc24h.eu RC.2 Build 75
 
 - Build the Debian Stage V qualification verifier in C++20 and use it to validate reports from the same commit, workflow run and attempt.

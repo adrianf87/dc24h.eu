@@ -19,6 +19,9 @@ struct ItemData {
 class Filter;
 class Item final {
 public:
+    Item(const Item&) = default;
+    Item(Item&& other) noexcept;
+    Item& operator=(Item other) noexcept;
     [[nodiscard]] static std::variant<Item, ItemError> create(const ItemData& input);
     [[nodiscard]] const ItemData& data() const noexcept { return data_; }
 private:

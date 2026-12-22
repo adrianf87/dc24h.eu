@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <utility>
 
 namespace dc24h::adc {
 namespace {
@@ -97,6 +98,19 @@ std::variant<Decoded, SchError> decode(const Message& message) {
     return result;
 }
 } // namespace
+SchRequest::SchRequest(SchRequest&& other) noexcept
+    : message_(std::exchange(other.message_, Message{})),
+      criteria_(std::exchange(other.criteria_, search::QueryData{})),
+      selection_(std::exchange(other.selection_, search::Selection{})) {}
+
+SchRequest& SchRequest::operator=(SchRequest other) noexcept {
+    // Replace the wire message and its interpretation only after a complete copy.
+    message_ = std::move(other.message_);
+    criteria_ = std::move(other.criteria_);
+    selection_ = std::move(other.selection_);
+    return *this;
+}
+
 SchParseResult parse_sch(std::string_view body) {
     auto parsed = parse_line(body);
     if (const auto* error = std::get_if<ParseError>(&parsed)) { return *error; }
@@ -119,11 +133,13 @@ std::variant<SchRequest, SchError> validate_sch(const Message& message) {
     return SchRequest(message, std::move(data.criteria), std::move(data.selection));
 }
 std::variant<search::Query, search::QueryError, SchError> SchRequest::to_core_query() const {
+    if (message_.kind != Command::sch) { return SchError::invalid_message; }
     auto result = search::Query::create(criteria_);
     if (auto* query = std::get_if<search::Query>(&result)) { return std::move(*query); }
     return std::get<search::QueryError>(result);
 }
 std::variant<search::Filter, search::QueryError, SchError> SchRequest::to_filter() const {
+    if (message_.kind != Command::sch) { return SchError::invalid_message; }
     auto result = search::Filter::create(criteria_);
     if (auto* filter = std::get_if<search::Filter>(&result)) { return std::move(*filter); }
     return std::get<search::QueryError>(result);

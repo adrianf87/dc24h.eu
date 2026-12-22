@@ -15,9 +15,12 @@ enum class SchError {
     unsupported_hash_query // Legacy projection error; TTH is supported as of alpha-0.5.4.
 };
 // Owns both the original checked ADC fields (including unknown fields and numeric
-// spellings) and their typed interpretation. No borrowed views survive a move.
+// spellings) and their typed interpretation. A moved-from request cannot be projected.
 class SchRequest final {
 public:
+    SchRequest(const SchRequest&) = default;
+    SchRequest(SchRequest&& other) noexcept;
+    SchRequest& operator=(SchRequest other) noexcept;
     [[nodiscard]] const Message& message() const noexcept { return message_; }
     [[nodiscard]] const search::QueryData& criteria() const noexcept { return criteria_; }
     [[nodiscard]] const search::Selection& selection() const noexcept { return selection_; }
