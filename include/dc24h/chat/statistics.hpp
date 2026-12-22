@@ -35,6 +35,7 @@ public:
     }
     Attempt(const Attempt&) = delete;
     Attempt& operator=(const Attempt&) = delete;
+    void exclude() noexcept { statistics_ = nullptr; }
     void outcome(Event event) noexcept { event_ = event; }
     void flood_limited(Statistics& statistics) noexcept {
         statistics_ = &statistics;

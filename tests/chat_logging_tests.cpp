@@ -88,6 +88,23 @@ void policy_flood_and_faults() {
     require(queues.chat_statistics().values==std::array<std::uint64_t,9>{1,1,0,0,0,0,0,0,2},"Queue refusal counted transport delivery or internal failure");
 }
 
+void command_classification() {
+    LoginHub negotiating;
+    negotiating.connect(1, "127.0.0.1");
+    negotiating.receive(1, parse("BMSG AAAA !help"));
+    const chat::Statistics rejected{{1, 0, 0, 1}};
+    require(negotiating.chat_statistics() == rejected, "MSG before login bypassed chat rejection accounting");
+
+    LoginHub hub;
+    std::string welcome;
+    const auto source = join(hub, 1, welcome);
+    const auto other = join(hub, 2, welcome);
+    hub.receive(1, parse("BMSG " + source + " !help"));
+    require(hub.chat_statistics() == chat::Statistics{}, "A valid hub command entered chat counters");
+    hub.receive(1, parse("BMSG " + other + " !help"));
+    require(hub.chat_statistics() == rejected, "Rejected source bypassed chat accounting in a command-shaped MSG");
+}
+
 void rejection_allocation_failure() {
     LoginHub hub;
     std::string welcome;
@@ -108,6 +125,6 @@ void rejection_allocation_failure() {
 }
 }
 int main() {
-    try { saturation(); lifecycle(); policy_flood_and_faults(); rejection_allocation_failure(); std::cout<<"PASS: bounded private chat telemetry, exact outcomes and failure accounting\n"; }
+    try { saturation(); lifecycle(); policy_flood_and_faults(); command_classification(); rejection_allocation_failure(); std::cout<<"PASS: bounded private chat telemetry, exact outcomes and failure accounting\n"; }
     catch (const std::exception& e) { fail_allocations=false; std::cerr<<"FAIL: "<<e.what()<<'\n'; return 1; }
 }

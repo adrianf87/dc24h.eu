@@ -693,6 +693,8 @@ void counters(const Programs& programs) {
         {"connections_active", network.at("active_connections")}, {"bytes_received", network.at("received_bytes")},
         {"bytes_sent", network.at("sent_bytes")}, {"users_online", snapshot.at("users").at("online")},
         {"chat_received", snapshot.at("chat").at("received")}, {"search_queries", search.at("queries_received")},
+        {"chat_errors", snapshot.at("chat").at("errors")}, {"chat_queued", snapshot.at("chat").at("queued")},
+        {"chat_unavailable", snapshot.at("chat").at("unavailable")}, {"chat_refused", snapshot.at("chat").at("refused")},
         {"search_tracked", search.at("tracked_searches")}, {"transfers_ctm", transfers.at("ctm_received")},
         {"transfers_rcm", transfers.at("rcm_received")},
         {"transfers_peer_unsupported", transfers.at("peer_protocol_unsupported")},
@@ -709,7 +711,8 @@ void counters(const Programs& programs) {
         "users_logins", "connections_active", "connections_peak", "connections_accepted", "connections_rejected",
         "connections_closed", "security_rejected", "security_closed", "adc_frames", "adcs_handshakes",
         "bytes_received", "bytes_sent", "chat_received", "chat_public", "chat_private", "chat_rejected",
-        "chat_flood_limited", "search_queries", "search_routed", "search_rejected", "search_results",
+        "chat_flood_limited", "chat_errors", "chat_queued", "chat_unavailable", "chat_refused",
+        "search_queries", "search_routed", "search_rejected", "search_results",
         "search_tracked", "transfers_ctm", "transfers_rcm", "transfers_peer_unsupported", "transfers_peer_failed",
         "kicks_succeeded", "kicks_refused", "mutes_applied", "mutes_public_blocked", "mutes_private_blocked",
     });

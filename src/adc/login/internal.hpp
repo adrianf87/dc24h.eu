@@ -36,7 +36,7 @@ struct LoginHub::ReceiveAttempts {
     search::Attempt search;
     transfers::Attempt transfer;
     std::string_view outcome{};
-    bool valid_hub_command_scope{};
+    std::string_view hub_command{};
 };
 
 struct LoginHub::OutputFrame {

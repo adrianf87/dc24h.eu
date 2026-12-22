@@ -159,6 +159,7 @@ void dashboard_contract() {
         "\"security_closed\":\"0\",\"adc_frames\":\"0\",\"adcs_handshakes\":\"0\","
         "\"bytes_received\":\"0\",\"bytes_sent\":\"0\",\"chat_received\":\"0\",\"chat_public\":\"0\","
         "\"chat_private\":\"0\",\"chat_rejected\":\"0\",\"chat_flood_limited\":\"0\","
+        "\"chat_errors\":\"0\",\"chat_queued\":\"0\",\"chat_unavailable\":\"0\",\"chat_refused\":\"0\","
         "\"search_queries\":\"0\",\"search_routed\":\"0\",\"search_rejected\":\"0\","
         "\"search_results\":\"0\",\"search_tracked\":\"0\",\"transfers_ctm\":\"0\",\"transfers_rcm\":\"0\","
         "\"transfers_peer_unsupported\":\"0\",\"transfers_peer_failed\":\"0\","
@@ -188,6 +189,10 @@ void dashboard_contract() {
     value.chat.values[2] = 3;
     value.chat.values[3] = 2;
     value.chat.values[4] = 1;
+    value.chat.values[5] = 1;
+    value.chat.values[6] = std::numeric_limits<std::uint64_t>::max();
+    value.chat.values[7] = 2;
+    value.chat.values[8] = 3;
     value.search.values[0] = 1;
     value.search.values[1] = 2;
     value.search.values[2] = 3;
@@ -212,6 +217,10 @@ void dashboard_contract() {
     require(json.find("\"chat_received\":\"12\"") != std::string::npos);
     require(json.find("\"chat_public\":\"5\"") != std::string::npos);
     require(json.find("\"chat_flood_limited\":\"1\"") != std::string::npos);
+    require(json.find("\"chat_errors\":\"1\"") != std::string::npos);
+    require(json.find("\"chat_queued\":\"18446744073709551615\"") != std::string::npos);
+    require(json.find("\"chat_unavailable\":\"2\"") != std::string::npos);
+    require(json.find("\"chat_refused\":\"3\"") != std::string::npos);
     require(json.find("\"search_queries\":\"1\"") != std::string::npos);
     require(json.find("\"search_routed\":\"2\"") != std::string::npos);
     require(json.find("\"search_rejected\":\"3\"") != std::string::npos);

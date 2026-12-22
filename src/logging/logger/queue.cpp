@@ -65,10 +65,8 @@ void Logger::discard(Queue& queue, bool json, bool shutdown) noexcept {
         const auto result = shutdown ? RecordResult::shutdown : RecordResult::disconnected;
         for (const auto& record : queue.records) { resolve_summary(record, result); }
         text_overflow_ = {};
-        if (shutdown) {
-            for (auto& budget : budgets_) {
-                chat::add_saturating(budget.stats.undelivered_total, std::exchange(budget.pending, 0));
-            }
+        for (auto& budget : budgets_) {
+            chat::add_saturating(budget.stats.undelivered_total, std::exchange(budget.pending, 0));
         }
     }
     queue.records.clear();

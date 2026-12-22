@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseSnapshot, parseRemoteSummary, duration, UnsupportedStatusContract } from "../src/lib/status.ts";
+import { parseRemoteSummaryResponse } from "../src/lib/remote-status.ts";
 import { snapshot } from "./fixtures.ts";
 test("accepts the C++ status contract and strips unrecognized fields", () => {
   assert.deepEqual(
@@ -227,4 +228,17 @@ test("remote status rejects malformed mandatory aggregates and optional public c
       assert.throws(() => parseRemoteSummary({ ...good, [part]: { ...good[part], [field]: value } }));
     }
   }
+});
+
+test("remote WebAdmin keeps exact chat totals and strips the upstream dashboard", () => {
+  const received = "18446744073709551615";
+  const status = { ...snapshot, chat: { received: Number(received), rejected: 2 },
+    dashboard: { schema: 1, chat_received: received, private: "do-not-forward" } };
+  const projection = parseRemoteSummary(status);
+  assert.deepEqual(projection.chat, { received, rejected: 2 });
+  assert.ok(!JSON.stringify(projection).includes("do-not-forward"));
+  const response = { schema: 1, mode: "read-only", ...projection };
+  assert.deepEqual(parseRemoteSummaryResponse(response)?.chat, projection.chat);
+  assert.equal(parseRemoteSummaryResponse({ ...response, chat: { received: "18446744073709551616", rejected: 2 } }), null);
+  assert.throws(() => parseRemoteSummary({ ...status, dashboard: { ...status.dashboard, chat_received: "7" } }));
 });

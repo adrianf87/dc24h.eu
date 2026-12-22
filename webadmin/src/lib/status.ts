@@ -1,5 +1,5 @@
 import { PRODUCT_NAME } from "./branding.ts";
-import { parseDashboard } from "./dashboard.ts";
+import { isUint64Decimal, parseDashboard } from "./dashboard.ts";
 import type { DashboardSnapshot } from "./dashboard.ts";
 import {parseMute} from "./mute.ts";
 import type {MuteSnapshot} from "./mute.ts";
@@ -18,6 +18,7 @@ const PRODUCT_ID = "dc24h";
 const STATUS_API_VERSION = "v1";
 export const WEBADMIN_VERSION = "0.9.20-rc.2+build.75";
 export const WEBADMIN_RELEASE_NAME = "RC.2 Build 75";
+type ChatCounter = number | string;
 export interface HubSnapshot {
   api_version: typeof STATUS_API_VERSION;
   server: {
@@ -52,15 +53,15 @@ export interface HubSnapshot {
   };
   users: { online: number; peak_online: number; successful_logins: number };
   chat: {
-    received: number;
-    public_dispatches: number;
-    private_dispatches: number;
-    rejected: number;
-    flood_limited: number;
-    errors: number;
-    queued: number;
-    unavailable: number;
-    refused: number;
+    received: ChatCounter;
+    public_dispatches: ChatCounter;
+    private_dispatches: ChatCounter;
+    rejected: ChatCounter;
+    flood_limited: ChatCounter;
+    errors: ChatCounter;
+    queued: ChatCounter;
+    unavailable: ChatCounter;
+    refused: ChatCounter;
   };
   kick?: KickSnapshot;
   ban_refresh?: BanRefreshSnapshot;
@@ -80,7 +81,7 @@ export interface RemoteStatusProjection {
   server: { version: string; running: boolean; uptime_seconds: number };
   network: { active_connections: number; accepted_connections: number; security_rejected?: number };
   users: { online: number; peak_online: number };
-  chat: { received: number; rejected: number };
+  chat: { received: ChatCounter; rejected: ChatCounter };
   search?: { queries: number; results: number };
   transfers?: { ctm: number; rcm: number };
 }
@@ -131,7 +132,7 @@ const counter = (value: unknown): number => {
     throw new Error("Invalid API counter");
   return value;
 };
-function byteCounter(value: unknown, exact?: string): number | string {
+function exactCounter(value: unknown, exact?: string): number | string {
   if (exact === undefined) return counter(value);
   const numeric = Number(exact);
   if (Number.isSafeInteger(numeric) && value === numeric) return numeric;
@@ -164,6 +165,15 @@ export function parseRemoteSummary(value: unknown, receiptUnixMs = Date.now()): 
     !validProductVersion(server.version) ||
     typeof server.core_running !== "boolean") throw new Error("Invalid remote status schema");
 
+  const chatCounter = (value: unknown, key: "chat_received" | "chat_rejected"): ChatCounter => {
+    if (typeof value !== "number") throw new Error("Invalid remote chat counter");
+    if (Number.isSafeInteger(value)) return counter(value);
+    const dashboard = record(root.dashboard);
+    const exact = dashboard[key];
+    if (dashboard.schema !== 1 || !isUint64Decimal(exact)) throw new Error("Invalid remote chat counter");
+    return exactCounter(value, exact);
+  };
+
   // Construct new objects from a fixed whitelist. Unknown upstream fields,
   // even nested or incorrectly typed private sections, are never included.
   const result: RemoteStatusProjection = {
@@ -172,7 +182,7 @@ export function parseRemoteSummary(value: unknown, receiptUnixMs = Date.now()): 
     network: { active_connections: counter(network.active_connections),
       accepted_connections: counter(network.accepted_connections) },
     users: { online: counter(users.online), peak_online: counter(users.peak_online) },
-    chat: { received: counter(chat.received), rejected: counter(chat.rejected) },
+    chat: { received: chatCounter(chat.received, "chat_received"), rejected: chatCounter(chat.rejected, "chat_rejected") },
   };
   if (network.security_rejected !== undefined)
     result.network.security_rejected = counter(network.security_rejected);
@@ -282,8 +292,8 @@ export function parseSnapshot(value: unknown): HubSnapshot {
     security_closed: counter(network.security_closed),
     rejected_connections: counter(network.rejected_connections),
     closed_connections: counter(network.closed_connections),
-    received_bytes: byteCounter(network.received_bytes, dashboard?.bytes_received),
-    sent_bytes: byteCounter(network.sent_bytes, dashboard?.bytes_sent),
+    received_bytes: exactCounter(network.received_bytes, dashboard?.bytes_received),
+    sent_bytes: exactCounter(network.sent_bytes, dashboard?.bytes_sent),
     peak_connections: counter(network.peak_connections),
   };
   const userValues = {
@@ -292,15 +302,15 @@ export function parseSnapshot(value: unknown): HubSnapshot {
     successful_logins: counter(users.successful_logins),
   };
   const chatValues = {
-    received: counter(chat.received),
-    public_dispatches: counter(chat.public_dispatches),
-    private_dispatches: counter(chat.private_dispatches),
-    rejected: counter(chat.rejected),
-    flood_limited: counter(chat.flood_limited),
-    errors: counter(chat.errors),
-    queued: counter(chat.queued),
-    unavailable: counter(chat.unavailable),
-    refused: counter(chat.refused),
+    received: exactCounter(chat.received, dashboard?.chat_received),
+    public_dispatches: exactCounter(chat.public_dispatches, dashboard?.chat_public),
+    private_dispatches: exactCounter(chat.private_dispatches, dashboard?.chat_private),
+    rejected: exactCounter(chat.rejected, dashboard?.chat_rejected),
+    flood_limited: exactCounter(chat.flood_limited, dashboard?.chat_flood_limited),
+    errors: exactCounter(chat.errors, dashboard?.chat_errors),
+    queued: exactCounter(chat.queued, dashboard?.chat_queued),
+    unavailable: exactCounter(chat.unavailable, dashboard?.chat_unavailable),
+    refused: exactCounter(chat.refused, dashboard?.chat_refused),
   };
   if (dashboard) {
     const agree = (decimal: string, value: number) => {
@@ -325,11 +335,6 @@ export function parseSnapshot(value: unknown): HubSnapshot {
     agree(dashboard.users_online, userValues.online);
     agree(dashboard.users_peak, userValues.peak_online);
     agree(dashboard.users_logins, userValues.successful_logins);
-    agree(dashboard.chat_received, chatValues.received);
-    agree(dashboard.chat_public, chatValues.public_dispatches);
-    agree(dashboard.chat_private, chatValues.private_dispatches);
-    agree(dashboard.chat_rejected, chatValues.rejected);
-    agree(dashboard.chat_flood_limited, chatValues.flood_limited);
     if (!kick || !mute || !search || !transfers) throw new Error("Incomplete dashboard");
     if (
       dashboard.kicks_succeeded !== kick.succeeded ||

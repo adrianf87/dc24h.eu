@@ -43,7 +43,8 @@ const local = (english: string, translated: string) => polish ? translated : eng
 const t = polish ? pl : us;
 const locale = polish ? "pl-PL" : "en-US";
 const formatter = new Intl.NumberFormat(locale);
-const number = (value: number | undefined) => value === undefined ? "—" : formatter.format(value);
+const number = (value: number | string | undefined) =>
+  value === undefined ? "—" : formatter.format(typeof value === "string" ? BigInt(value) : value);
 const roleLabel = (role: keyof typeof roleRank) => t[`role_${role}`];
 const roleRank = { pinger: -1, registered: 1, vip: 2, moderator: 3, operator: 4, administrator: 5, owner: 6 };
 

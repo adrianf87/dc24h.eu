@@ -17,6 +17,7 @@ Schemat v9 pozostaje bez zmian. Podsumowanie nie jest zapisywane w MariaDB. Nie 
 | `adc_frames`, `adcs_handshakes` | przyjęte ramki ADC i zakończone negocjacje ADCS |
 | `bytes_received`, `bytes_sent` | liczniki bajtów transportu |
 | `chat_received`, `chat_public`, `chat_private`, `chat_rejected`, `chat_flood_limited` | próby czatu i te cztery wyniki |
+| `chat_errors`, `chat_queued`, `chat_unavailable`, `chat_refused` | błędy wewnętrzne i wyniki kolejkowania u odbiorców |
 | `search_queries`, `search_routed`, `search_rejected`, `search_results` | odebrane, rozesłane i odrzucone zapytania oraz odebrane wyniki |
 | `search_tracked` | przechowywane okna tokenów wyszukiwania. To wskaźnik bieżący, nie łączna liczba zdarzeń |
 | `transfers_ctm`, `transfers_rcm` | odebrane żądania CTM i RCM |
@@ -34,7 +35,7 @@ Liczniki są niezależnymi próbkami, tak jak reszta migawki statusu. Restart pr
 
 Każda grupa prowadzi do istniejącej strony szczegółów: użytkownicy do Przeglądu, sieć i transfery do Połączeń, czat do Czatu, wyszukiwanie do Wyszukiwania, a moderacja do Kick. Tamte strony zachowują własne liczniki.
 
-Gdy brakuje `dashboard`, ta strona mówi, że podsumowanie jest niedostępne, i nie wymyśla zer. Pozostałe strony nadal pokazują pola, które już rozumieją. Gdy `dashboard` jest obecny, ale błędny, albo którekolwiek skopiowane pole nie zgadza się ze źródłem, cała migawka jest odrzucana. Licznik, który już jest za duży dla bezpiecznej liczby JavaScript w `network`, `users`, `chat`, `search` lub `transfers`, nadal uniemożliwia odczyt migawki; zapis dziesiętny tego nie obchodzi. Nieznane pola są usuwane i nie trafiają do eksportu.
+Gdy brakuje `dashboard`, strona informuje o braku podsumowania. Pozostałe widoki nadal pokazują dostępne statystyki. WebAdmin odrzuca błędne podsumowanie lub pole, którego wartość nie zgadza się ze źródłem. Dla sum bajtów sieciowych i wszystkich dziewięciu liczników czatu panel zachowuje dokładność powyżej granicy bezpiecznych liczb całkowitych JavaScript dzięki zapisom dziesiętnym z podsumowania. Cztery pola błędów i wyników kolejkowania są opcjonalne w odpowiedziach starszych serwerów z bezpiecznymi wartościami liczbowymi. Eksport pomija pola spoza kontraktu.
 
 Panel nie wyświetla kont, banów ani zdarzeń audytu i nie wysyła żądania konserwacji. Lokalne obserwacje wyszukiwania i transferów w przeglądarce zostają na swoich stronach i nie wchodzą do tego podsumowania.
 
