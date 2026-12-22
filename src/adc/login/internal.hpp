@@ -47,7 +47,8 @@ struct LoginHub::OutputFrame {
     bool checked{false};
     [[nodiscard]] bool is_shared_chat() const noexcept {
         return std::holds_alternative<SharedPublicChatFrame>(content) ||
-            std::holds_alternative<SharedPrivateChatFrame>(content);
+            std::holds_alternative<SharedPrivateChatFrame>(content) ||
+            std::holds_alternative<SharedHubMessageFrame>(content);
     }
     [[nodiscard]] bool valid_chat_recipient(const ClientSession& session) const noexcept {
         if (session.state() != ConnectionState::normal) { return false; }
@@ -79,7 +80,7 @@ struct LoginHub::Peer {
         std::size_t online_users{};
         long double shared_bytes{};
         bool summary{};
-        std::array<SharedHubMessageFrame, 8> notices{};
+        std::array<SharedHubMessageFrame, 6> notices{};
         std::size_t next_notice{};
     };
     static security::AuthenticationAddress address_key(std::string_view address) {

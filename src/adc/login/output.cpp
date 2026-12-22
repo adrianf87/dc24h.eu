@@ -180,19 +180,21 @@ bool LoginHub::consume(Id id, std::size_t bytes, users::TimePoint completed_at) 
     }
     const auto before = peer.session.state();
     if (frame.is_shared_chat()) {
-        // A shared MSG leaves the recipient's protocol state unchanged.
-        if (!frame.valid_chat_recipient(peer.session)) { force_close_for_output(peer, users::CloseCause::internal_error); }
-        return false;
-    }
-    ClientSessionResult observed;
-    try { observed = peer.session.observe(Direction::to_client, frame.message()); }
-    catch (const std::bad_alloc&) {
-        force_close_for_output(peer, users::CloseCause::internal_error);
-        return false;
-    }
-    if (observed) {
-        force_close_for_output(peer, users::CloseCause::internal_error);
-        return false;
+        // Prepared MSG frames leave the recipient's protocol state unchanged.
+        if (!frame.valid_chat_recipient(peer.session)) {
+            force_close_for_output(peer, users::CloseCause::internal_error);
+            return false;
+        }
+    } else {
+        try {
+            if (peer.session.observe(Direction::to_client, frame.message())) {
+                force_close_for_output(peer, users::CloseCause::internal_error);
+                return false;
+            }
+        } catch (const std::bad_alloc&) {
+            force_close_for_output(peer, users::CloseCause::internal_error);
+            return false;
+        }
     }
     if (peer.lifecycle.closing()) { return false; }
     if (peer.session.state() == ConnectionState::disconnected || peer.session.state() == ConnectionState::closing) {
@@ -236,7 +238,10 @@ bool LoginHub::consume(Id id, std::size_t bytes, users::TimePoint completed_at) 
             try { send_user_info(peer); }
             catch (const std::bad_alloc&) {}
         }
-        queue_welcome_notice(peer);
+        // The reserved greeting is already at the front when it is enabled.
+        if (peer.output.empty() || peer.output.front().completion != Completion::welcome_notice) {
+            queue_welcome_notice(peer);
+        }
         return true;
     }
     if (frame.completion == Completion::welcome_notice) { queue_welcome_notice(peer); }

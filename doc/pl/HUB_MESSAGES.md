@@ -16,7 +16,7 @@ Etap bazuje bezpośrednio na main `8d0da2516b007466828b00aafd4e7bf7a857b9f3`, po
 
 ## Wybór i rozsyłanie
 
-`HubMessages::prepare(text, optional<SessionId> target)` przyjmuje zaufany tekst, nie komunikat klienta ani tożsamość źródła. Cel wybiera jedną gotową sesję według identyfikatora życia; brak celu wybiera uporządkowaną migawkę wszystkich gotowych sesji przez ograniczone strony rejestru. Oczekujące powitania, sesje anonimowe, zamykane i zamknięte są pomijane. Brakujący/niegotowy cel zwraca `recipient_unavailable` przed publikacją. Broadcast bez gotowych użytkowników jest poprawnym pustym planem.
+`HubMessages::prepare(text, optional<SessionId> target)` przyjmuje zaufany tekst, nie komunikat klienta ani tożsamość źródła. Cel wybiera jedną gotową sesję według identyfikatora. Broadcast tworzy migawkę gotowych sesji w kolejności rosnących identyfikatorów, w granicach limitu sesji. Oczekujące powitania, sesje anonimowe, zamykane i zamknięte są pomijane. Brakujący lub niegotowy cel zwraca `recipient_unavailable` przed publikacją. Broadcast bez gotowych użytkowników jest poprawnym pustym planem.
 
 `HubDelivery` posiada ramkę, ID odbiorców i prywatny token domeny usługi. Macierzysta usługa ponownie sprawdza każde życie sesji podczas dispatch. Usunięci odbiorcy są niedostępni; późniejsze logowania i ponownie użyte SID nie dziedziczą planów. Inna usługa, także nad tym samym rejestrem, nie może rozesłać planu. Zachowany token chroni też przed zaakceptowaniem planu przez nową usługę pod ponownie użytym adresem. Plan po przeniesieniu nie ma ramki i jest odrzucany.
 
@@ -26,19 +26,19 @@ Dispatch nie alokuje po utworzeniu callbacka. Zwraca liczniki queued, unavailabl
 
 ## Powitanie w działającym serwerze
 
-Build 29 wysyła następujące domyślne powitanie użytkownikowi `ExampleUser`.
+Przy domyślnych ustawieniach anglojęzycznych użytkownik `ExampleUser` widzi takie powitanie.
 
 ```text
-Welcome ExampleUser to dc24h.eu Version: 0.9.20-rc.1+build.29.
+Welcome ExampleUser to dc24h.eu
 ```
 
-Hub wstawia zatwierdzony nick ADC i skompilowaną wersję dla każdej sesji gościa lub zalogowanego użytkownika. Własne powitania wysyła zgodnie z konfiguracją.
+Hub wstawia zatwierdzony nick ADC i nazwę huba dla każdej sesji gościa lub zalogowanego użytkownika. Wersję kompilacji podaje komunikat o oprogramowaniu. Operator może ustawić własne powitanie lub je wyłączyć.
 
-Po zatwierdzeniu poprawnej tożsamości gościa kolejność wyjścia to IINF huba, BINF obecnych publicznych użytkowników, własne BINF, następnie powitalne IMSG. Kolejne zdarzenia obecności/czatu trafiają dalej w tym samym FIFO. Powitanie jest kolejkowane przed zatwierdzeniem rejestru i publikacją; pełna długość ramki jest rezerwowana w łącznym budżecie powitania. Błąd lub przekroczenie budżetu nie publikuje użytkownika ani komunikatu.
+Po zatwierdzeniu tożsamości hub wysyła IINF, publiczną listę użytkowników, własne BINF klienta i włączone powitalne IMSG. Późniejsze zdarzenia obecności i czatu zachowują kolejność FIFO. LoginHub przed rejestracją i publikacją rezerwuje pełny rozmiar zakodowanego powitania, łącznie z LF, w budżecie klienta i całego huba. Jeśli lista i powitanie przekroczą którykolwiek limit, hub zamyka połączenie przed ogłoszeniem dołączenia. Wersja oprogramowania, czas działania, liczba użytkowników, suma udziałów, MOTD i temat są opcjonalne i trafiają do kolejki po osiągnięciu gotowości, jeśli jest miejsce.
 
 Końcowe LF własnego BINF nadal oznacza gotowość i zwalnia limit oczekujących logowań dokładnie raz. Następujące IMSG nie opóźnia ani nie powtarza tego przejścia. Klient widzi więc własną tożsamość przed czatem systemowym. Zamknięcie przed ukończeniem anuluje niewysłany ogon według dotychczasowych reguł. Reconnect dostaje jedno nowe powitanie; dotychczasowi użytkownicy nie otrzymują powitania innej osoby.
 
-Domyślne powitanie jest angielskim tekstem protokołu dla każdego języka operatora. Pomoc US/PL wyjaśnia IMSG. Zaufany wywołujący odpowiada za dobór treści bez sekretów. Usługa pomija dowolny tekst systemowy w logach, bazie i eksporcie.
+Domyślne powitanie korzysta z języka skonfigurowanego w hubie. Zaufany wywołujący odpowiada za dobór treści bez sekretów. Usługa pomija dowolny tekst systemowy w logach, bazie i eksporcie.
 
 ## Zaufanie i ograniczenia
 
@@ -48,7 +48,7 @@ Nie dodano konfiguracji, zależności, migracji, pól JSON API ani funkcji WebAd
 
 ## Weryfikacja
 
-`chat.hub` obejmuje kodowanie, granice tekstu/zakodowanej ramki, niemutowalne pakiety, stronicowanie 270 odbiorców, pomijanie oczekujących, typowany brak celu, izolację domen, przeniesione/nieaktualne plany, późniejsze logowania, mutację/odmowę callbacka, dispatch bez alokacji i rollback przygotowania. Sprawdzenia LoginHub obejmują kolejność powitania, dostarczanie systemowe do celu i wszystkich gotowych, współdzielenie adresów pakietów, częściowe przypięte wyjście, anulowanie ogona, izolację odmowy limitu i zwalnianie obciążeń. Dotychczasowe testy alokacji kolejek i transportów sprawdzają rozszerzony wariant ramek.
+`chat.hub` obejmuje kodowanie, limity tekstu i ramki, niemutowalne pakiety, migawkę 270 odbiorców, pomijanie oczekujących, typowany brak celu, izolację domen, przeniesione i nieaktualne plany, późniejsze logowania, zmianę stanu lub odmowę w funkcji odbiorcy, rozsyłanie bez alokacji oraz błędy alokacji przy przygotowaniu i przypisaniu planu. Testy LoginHub sprawdzają kolejność i dokładny budżet powitania, dostarczanie systemowe do celu i wszystkich gotowych, współdzielenie pamięci pakietów, zapis bez alokacji, zachowanie częściowo wysłanej ramki, anulowanie ogona kolejki, izolację odmowy limitu i zwalnianie zajętego budżetu.
 
 `chat.hub.process` sprawdza fragmentowane logowanie, dokładną kolejność własnego INF/IMSG, pojedyncze powitanie, reconnect, ADC/ADCS, odmowę podszywania się klienta pod hub i prywatność logów/API z niezwiązanym obserwatorem. Wspólne helpery procesowe jawnie sprawdzają powitanie. Rzeczywisty ncdc ADC/ADCS wyświetla komunikat systemowy przy zachowaniu testów czatu publicznego/prywatnego, akcji i reconnect; nagranie nieszyfrowanego transportu sprawdza rzeczywistą ramkę IMSG.
 
