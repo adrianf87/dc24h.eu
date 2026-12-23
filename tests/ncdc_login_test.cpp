@@ -537,7 +537,10 @@ void LoginScenario::search() {
         require(!std::regex_search(routed, std::regex(" (?:AN|NO|EX|GE|LE|EQ|TY)")),
                 "Observer received extra criteria in a hash-only ncdc search");
     } else {
-        contains(routed, "ANSearchCoreSecret");
+        require(field(routed, "AN") == "SearchCoreSecret" && field(routed, "GE") == "1024",
+                "Observer received different ncdc search terms or minimum size");
+        require(std::regex_search(routed, std::regex(" EX(?:7z|7Z|zip|ZIP)")),
+                "Observer did not receive the ncdc archive extension filter");
     }
     if (options_.features()) {
         const auto token = field(routed, "TO");
@@ -563,14 +566,7 @@ void LoginScenario::search() {
         const std::regex frame("[BF]SCH " + replacement_sid_ + R"( [^\n]*\n)");
         std::smatch found;
         require(std::regex_search(wire, found, frame), "ncdc did not emit a search frame");
-        const std::string sent = found.str();
-        if (tth) {
-            require(sent == routed + '\n', "Hub changed the ncdc TTH search frame");
-        } else {
-            contains(sent, "ANSearchCoreSecret");
-            contains(sent, "GE1024");
-            require(std::regex_search(sent, std::regex(" EX(?:7z|7Z|zip|ZIP)")), "Missing archive extension filter");
-        }
+        require(found.str() == routed + '\n', "Observer received a changed ncdc search frame");
     }
     if (options_.features()) {
         feature_search();

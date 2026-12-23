@@ -2,6 +2,7 @@
 
 ## dc24h.eu RC.2 Build 84
 
+- Release active search tokens as soon as the owner starts closing, even while queued output drains. Isolate allocation failures in early SCH diagnostics to the source connection.
 - Keep the original frame and search generation through ADC search dispatch and rollback. Expire token windows during idle hub maintenance so WebAdmin reflects timeouts without requiring search traffic.
 - Preserve ADC file names made of spaces in Search descriptors and keep result metadata consistent if a copy fails. Check exact hash-only searches from ncdc over ADC and ADCS.
 - Keep checked descriptors and ADC SCH requests intact when copying runs out of memory. Reject projections from moved-from SCH requests so they cannot lose filters.

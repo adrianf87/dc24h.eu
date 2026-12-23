@@ -12,7 +12,10 @@ LoginHub::LoginHub(LoginLimits limits, logging::Logger* logger, TransportObserve
     sessions_(limits.users.bounded_by(limits.connections), [this](users::SessionId id) {
         // Later admissions omit closing users from their snapshots.
         auto& cutoff = peers_.at(id.value())->departure_cutoff;
-        if (!cutoff) { cutoff = last_publication_; }
+        if (!cutoff) {
+            cutoff = last_publication_;
+            (void)search_.forget_searches(id);
+        }
         if (transport_changed_) { transport_changed_(id); }
     }), kick_core_(sessions_,limits.roles), mute_core_(sessions_,limits.roles), search_(sessions_,limits.search.tokens), search_router_(search_), result_router_(search_), transfers_(sessions_,limits.transfers,this), connection_router_(transfers_), status_router_(sessions_), chat_(sessions_), message_router_(chat_,limits.chat), hub_messages_(sessions_),
     welcome_message_(default_welcome(limits.welcome_text) ? SharedHubMessageFrame{} : welcome_packet(limits.welcome_text)), motd_message_(welcome_packet(limits.motd_text)),

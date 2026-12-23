@@ -1,7 +1,7 @@
 #include "dc24h/adc/sch.hpp"
-#include "dc24h/adc/serializer.hpp"
 #include "dc24h/adc/sid.hpp"
 #include "dc24h/text/public_text.hpp"
+#include "wire_syntax.hpp"
 
 #include <algorithm>
 #include <array>
@@ -124,9 +124,7 @@ SchParseResult parse_sch(std::string_view body) {
 }
 std::variant<SchRequest, SchError> validate_sch(const Message& message) {
     if (const auto error = preflight(message)) { return *error; }
-    // Shared serialization reparses a bounded frame, covering Unicode, headers,
-    // escaping, unknown fields and deliberately inconsistent hand-built objects.
-    if (!std::holds_alternative<std::string>(serialize(message))) { return SchError::invalid_message; }
+    if (wire::validate_encoding(message)) { return SchError::invalid_message; }
     auto fields = decode(message);
     if (const auto* error = std::get_if<SchError>(&fields)) { return *error; }
     auto& data = std::get<Decoded>(fields);

@@ -123,7 +123,6 @@ void LoginHub::receive_search(Id id, const Message& message, users::TimePoint no
         }
     } catch (const std::bad_alloc&) {
         attempt.outcome(search::Outcome::error);
-        (void)search_.forget_searches(peer.lifecycle.id());
         check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));
     }
 }

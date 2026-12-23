@@ -25,7 +25,8 @@ void LoginHub::receive(Id id, const Message& message, chat::FloodClock::time_poi
     const bool to_bot = addressed_to_bot(message);
     const bool chat_message = !to_bot && message.kind == Command::msg &&
         (message.type == MessageType::broadcast || message.type == MessageType::direct || message.type == MessageType::echo);
-    const bool search_message = message.kind == Command::sch || message.kind == Command::res;
+    const bool search_query = message.kind == Command::sch;
+    const bool search_message = search_query || message.kind == Command::res;
     const bool connection_request = message.kind == Command::ctm || message.kind == Command::rcm;
     ReceiveAttempts attempts{
         chat::Attempt(eligible && chat_message ? &chat_statistics_ : nullptr),
@@ -38,9 +39,10 @@ void LoginHub::receive(Id id, const Message& message, chat::FloodClock::time_poi
     catch (const std::bad_alloc&) {
         if (message.kind != Command::sup && message.kind != Command::inf &&
             message.kind != Command::sta && message.kind != Command::qui &&
-            message.kind != Command::msg && !connection_request) { throw; }
+            message.kind != Command::msg && !search_query && !connection_request) { throw; }
         // Include negotiation, validation and terminal diagnostics in source fault isolation.
         if (message.kind == Command::msg) { attempts.chat.outcome(chat::Event::internal_error); }
+        if (search_query) { attempts.search.outcome(search::Outcome::error); }
         attempts.transfer.outcome(transfers::Outcome::error);
         attempts.outcome = "error";
         if (found != peers_.end()) {
@@ -163,9 +165,10 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
     InfFieldFailure failure;
     try { observation=peer.session.observe(Direction::from_client,message,&failure); }
     catch (const std::bad_alloc&) {
-        if (message.kind==Command::sch || message.kind==Command::res) {
+        if (message.kind == Command::res) {
             search_attempt.outcome(search::Outcome::error);
-            check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));return;
+            check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::internal_error, users::Clock::now()));
+            return;
         }
         if (message.kind==Command::ctm || message.kind==Command::rcm) {
             transfer_attempt.outcome(transfers::Outcome::error);

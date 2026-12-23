@@ -41,7 +41,7 @@ using SchParseResult = std::variant<SchRequest, ParseError, SchError>;
 // Hub-side B/F/D/E profile. Body excludes LF; syntax errors retain ParseError.
 // Typed validation is separate from session/source authorization and routing.
 [[nodiscard]] SchParseResult parse_sch(std::string_view body);
-// Also checks hostile hand-built Message objects against the shared wire parser.
+// Also checks hand-built Message objects against the shared wire encoding rules.
 // no_criteria means no recognized search criterion (including token-only input).
 [[nodiscard]] std::variant<SchRequest, SchError> validate_sch(const Message& message);
 } // namespace dc24h::adc
