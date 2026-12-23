@@ -266,7 +266,9 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
             reactor.refresh_client(found, now);
         }
         if (drain_deadline && (!reactor.processing() || connections.empty())) { break; }
-        peer_limiter.expire_history(Clock::now());
+        const auto now = Clock::now();
+        peer_limiter.expire_history(now);
+        login.expire_searches(now);
         publish_peer_history();
         publish_users();
         if (busy_from) {

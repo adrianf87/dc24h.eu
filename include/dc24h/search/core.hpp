@@ -52,13 +52,10 @@ struct DispatchReport {
 using Preparation = std::variant<Plan, Error, QueryError>;
 class ActivePlan final {
 public:
-    ActivePlan(const ActivePlan&) = default;
+    ActivePlan(const ActivePlan&) noexcept = default;
     ActivePlan(ActivePlan&&) noexcept = default;
-    ActivePlan& operator=(ActivePlan replacement) noexcept {
-        plan_ = replacement.plan_;
-        handle_ = std::move(replacement.handle_);
-        return *this;
-    }
+    ActivePlan& operator=(const ActivePlan&) noexcept = default;
+    ActivePlan& operator=(ActivePlan&&) noexcept = default;
     [[nodiscard]] const Plan& plan() const noexcept { return plan_; }
     [[nodiscard]] const TokenHandle& handle() const noexcept { return handle_; }
 private:
@@ -104,6 +101,7 @@ public:
         return tokens_.find(owner,token,now);
     }
     [[nodiscard]] std::size_t tracked_searches() const noexcept { return tokens_.size(); }
+    std::size_t expire_searches(users::TimePoint now) noexcept { return tokens_.expire(now); }
     std::size_t prune_searches(users::TimePoint now) noexcept { return tokens_.prune(now); }
     std::size_t forget_searches(users::SessionId owner) noexcept { return tokens_.forget(owner); }
 private:

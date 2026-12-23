@@ -72,7 +72,7 @@ std::variant<TokenHandle, TokenError> Tokens::activate(users::SessionId owner, s
     const auto end = now > users::TimePoint::max()-lifetime ? users::TimePoint::max() : now+lifetime;
     if (end <= now) { return TokenError::time_exhausted; }
     const ActiveSearch search{next_id_,owner,end};
-    TokenHandle handle(domain_,search,std::string(token));
+    TokenHandle handle(domain_,search,token);
     const auto [it, inserted] = entries_.emplace(Key{owner,std::string(token)}, Entry{search,{}});
     if (!inserted) { return TokenError::duplicate_token; }
     try { it->second.deadline = deadlines_.emplace(end,&it->first); }
@@ -92,12 +92,12 @@ std::optional<ActiveSearch> Tokens::find(users::SessionId owner, std::string_vie
 }
 bool Tokens::active(const TokenHandle& handle, users::TimePoint now) noexcept {
     if (handle.domain_ != domain_) { return false; }
-    const auto found = find(handle.search_.owner,handle.token_,now);
+    const auto found = find(handle.search_.owner, handle.token(), now);
     return found && found->id == handle.search_.id;
 }
 bool Tokens::cancel(const TokenHandle& handle) noexcept {
     if (handle.domain_ != domain_) { return false; }
-    const auto it = entries_.find(View{handle.search_.owner,handle.token_});
+    const auto it = entries_.find(View{handle.search_.owner, handle.token()});
     if (it == entries_.end() || it->second.search.id != handle.search_.id) { return false; }
     (void)erase(it); return true;
 }

@@ -221,14 +221,14 @@ void dispatch_snapshot() {
     const auto started = active;
     alternate.token = std::string(max_token_bytes, 't');
     const auto other = std::get<ActivePlan>(core.start(id(1), "SID1", alternate, {}, {}, direct));
-    bool copy_failed = false;
     allocation_budget = 0;
-    try { active = other; }
-    catch (const std::bad_alloc&) { copy_failed = true; }
+    const auto copied = other;
+    active = copied;
     allocation_budget = -1;
-    require(copy_failed && active.plan().query().data() == original.query().data() &&
-            active.handle().search() == started.handle().search() && active.handle().token() == started.handle().token(),
-            "Failed active-plan assignment changed the snapshot or token generation");
+    require(active.plan().query().data() == alternate &&
+            active.handle().search() == other.handle().search() && active.handle().token() == *alternate.token,
+            "Allocation-free active-plan copy lost the snapshot or token generation");
+    active = started;
     calls = 0;
     const Core::Sink cancel_original = [&](users::SessionId recipient, const Plan& snapshot) {
         ++calls;

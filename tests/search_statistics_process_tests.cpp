@@ -20,11 +20,11 @@ Json zero_counters() {
 void search_statistics(const char* binary, const char* openssl, bool encrypted) {
     AdcHub hub(binary, openssl, "dc24h-search-stats", options(
         "[search]\nquery_rate=100\nquery_burst=50\nmax_active_searches=2\n"
-        "max_active_per_user=1\nrequire_result_token=on\n"));
+        "max_active_per_user=1\nsearch_lifetime_seconds=3\nrequire_result_token=on\n"));
     const Json configuration = {
         {"queries_enabled", true}, {"results_enabled", true}, {"guest_queries", true}, {"guest_results", true},
         {"require_result_token", true}, {"max_active_searches", 2}, {"max_active_per_user", 1},
-        {"search_lifetime_seconds", 60}, {"query_rate", 100}, {"query_burst", 50}, {"query_byte_rate", 32768},
+        {"search_lifetime_seconds", 3}, {"query_rate", 100}, {"query_burst", 50}, {"query_byte_rate", 32768},
         {"query_byte_burst", 131072}, {"result_rate", 64}, {"result_burst", 128}, {"result_byte_rate", 262144},
         {"result_byte_burst", 1048576}};
     const auto zero = zero_counters();
@@ -65,6 +65,15 @@ void search_statistics(const char* binary, const char* openssl, bool encrypted) 
     require(snapshot.at("chat") == chat_before, "Search traffic changed chat counters");
     expect_private_values_absent(snapshot.dump(),
         {"StatsPrivate", "StatsSource", "StatsTarget", hub.secret, hub.config_path().string()});
+
+    expected["tracked_searches"] = 0;
+    wait_for([&] { return hub.status().at("search").at("statistics") == expected; },
+             5s, "Idle hub did not expire the tracked search");
+    source->send(query);
+    expect_line(*target, query);
+    expected.update(Json{{"queries_received", 4}, {"queries_routed", 2}, {"query_queued", 2}, {"tracked_searches", 1}});
+    wait_for([&] { return hub.status().at("search").at("statistics") == expected; },
+             2s, "Expired token could not be reused");
 
     const auto old_sid = source->sid;
     source.reset();

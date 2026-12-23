@@ -132,6 +132,31 @@ void multipage_and_faults() {
     }
     require(failed && success,"Routing allocation campaign missed failure/success");
 }
+void dispatch_keeps_original_frame_and_token() {
+    users::SessionManager sessions(3);
+    for (std::uint64_t n = 1; n <= 3; ++n) { add(sessions, n); }
+    search::Core core(sessions);
+    SearchRouter router(core);
+    const std::string token(128, 't');
+    auto routed = prepared(router, "BSCH AAAB ANoriginal TO" + token);
+    auto replacement = prepared(router, "BSCH AAAB ANreplacement TOreplacement");
+    const auto frame = routed.frame();
+    std::size_t count = 0;
+    bool original_frame = true;
+    const SearchRouter::Sink sink = [&](auto, const SharedSearchFrame& current) {
+        if (count++ == 0) { routed = std::move(replacement); }
+        original_frame = original_frame && current == frame;
+        return false;
+    };
+
+    allocation_budget = 0;
+    const auto report = router.dispatch(routed, sink, {});
+    allocation_budget = -1;
+    require(std::get<search::DispatchReport>(report) == search::DispatchReport{0,0,3,0} &&
+            count == 3 && original_frame, "Dispatch switched frames or allocated after the sink was constructed");
+    require(!core.find_search(id(1), token, {}) && core.find_search(id(1), "replacement", {}).has_value(),
+            "Zero-queue rollback canceled the wrong search generation");
+}
 void drain(LoginHub& hub,std::uint64_t owner) {
     while (!hub.output(owner).empty() && !hub.must_close(owner)) { hub.consume(owner,hub.output(owner).size()); }
 }
@@ -159,7 +184,7 @@ void queues_and_slow_recipient() {
 }
 } // namespace
 int main() {
-    try { scopes_and_wire(); lifetime_features_and_tokens(); multipage_and_faults(); queues_and_slow_recipient();
+    try { scopes_and_wire(); lifetime_features_and_tokens(); multipage_and_faults(); dispatch_keeps_original_frame_and_token(); queues_and_slow_recipient();
         std::cout<<"PASS: live search routing scopes, shared queues, lifetimes, tokens and allocation rollback\n";
     } catch (const std::exception& error) { allocation_budget=-1;std::cerr<<"FAIL: "<<error.what()<<'\n';return 1; }
 }

@@ -53,7 +53,7 @@ Pięć przełączników to `queries_enabled`, `results_enabled`, `guest_queries`
 
 Liczba odebranych jest sumą pięciu wyników końcowych przed nasyceniem dla pojedynczego odczytu wątku właściciela. Liczniki kolejek są osobnym wymiarem: broadcast może zakolejkować wiele kopii, a awaria celu nie jest błędem źródła. Zakolejkowanie nie potwierdza dostarczenia przez socket ani przyjęcia przez klienta. Odpowiedzi systemowe i powiadomienia nie są kopiami wyszukiwania. Błąd alokacji kolejki celu jest odmową i izoluje ten cel.
 
-`tracked_searches` oznacza liczbę **przechowywanych okien tokenów** w Core. Wygasanie jest leniwe: przeterminowany wpis może pozostać do zwykłego sprzątania. Odczyt API nie wymusza skanowania terminów. Rozłączenie, odebranie prawa wyszukiwania, anulowanie i zwykłe sprzątanie usuwają wpisy. Zapytania bez tokenu nie dodają okien. Nie jest to liczba plików/wyników ani dokładna liczba niewygasłych wyszukiwań; etykieta panelu i podpowiedź wyjaśniają to ograniczenie.
+`tracked_searches` podaje liczbę **przechowywanych okien tokenów** w ostatniej migawce pętli zdarzeń. W Build 84 pętla usuwa wygasłe wpisy przez indeks terminów przed publikacją migawki, również przy braku ruchu. Rozłączenie, odebranie prawa wyszukiwania i jawne anulowanie również usuwają wpisy. Te wpisy powstają dla zapytań z TO. W panelu licznik ma etykietę „Śledzone okna tokenów”.
 
 ## API i wątki
 

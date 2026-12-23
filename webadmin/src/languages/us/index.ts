@@ -368,7 +368,7 @@ export const us = {
   searchSettingsTitle: "Effective configuration",
   searchSettingsNote: "Read-only startup settings. Configuration changes require a server restart.",
   searchTracked: "Tracked token windows",
-  searchTrackedHint: "Stored tokens; expired entries are cleaned up lazily during search operations.",
+  searchTrackedHint: "The hub removes expired token windows even when search is idle.",
   searchUnavailable: "Search information is unavailable. Connect a compatible hub to view it.",
   searchCounterHint: "Cumulative since server startup",
   searchQueriesReceived: "Queries received",

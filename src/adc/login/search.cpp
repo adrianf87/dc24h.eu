@@ -83,8 +83,18 @@ void LoginHub::receive_search(Id id, const Message& message, users::TimePoint no
     auto& peer = *peers_.at(id);
     try {
         if (!admit_search(peer,message,search::Operation::query,now,attempt)) { return; }
-        auto result = search_router_.prepare(peer.lifecycle.id(),message,now);
         const auto command = std::string(1, static_cast<char>(message.type)) + "SCH";
+        const auto enqueue_search = [&](users::SessionId recipient, const SharedSearchFrame& frame) {
+            const auto found = peers_.find(recipient.value());
+            if (found == peers_.end()) { return false; }
+            try { return enqueue_shared(*found->second, frame); }
+            catch (const std::bad_alloc&) {
+                check_model(sessions_.force_close(recipient, users::CloseCause::internal_error, users::Clock::now()));
+                return false;
+            }
+        };
+        const SearchRouter::Sink sink(std::cref(enqueue_search));
+        auto result = search_router_.prepare(peer.lifecycle.id(),message,now);
         if (const auto* error = std::get_if<SearchRoutingError>(&result)) {
             switch (*error) {
             case SearchRoutingError::no_criteria: attempt.outcome(search::Outcome::ignored);return;
@@ -101,14 +111,7 @@ void LoginHub::receive_search(Id id, const Message& message, users::TimePoint no
             }
         }
         const auto& routed = std::get<RoutedSearch>(result);
-        const auto report = search_router_.dispatch(routed,[&](users::SessionId recipient,const SharedSearchFrame& frame) {
-            const auto found = peers_.find(recipient.value());
-            if (found == peers_.end()) { return false; }
-            try { return enqueue_shared(*found->second,frame); }
-            catch (const std::bad_alloc&) {
-                check_model(sessions_.force_close(recipient,users::CloseCause::internal_error,users::Clock::now())); return false;
-            }
-        },now);
+        const auto report = search_router_.dispatch(routed, sink, now);
         if (std::holds_alternative<SearchRoutingError>(report)) {
             attempt.outcome(search::Outcome::error);
             (void)search_router_.cancel(routed);
