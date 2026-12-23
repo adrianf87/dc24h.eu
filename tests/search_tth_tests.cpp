@@ -1,5 +1,6 @@
 #include "dc24h/search/filters.hpp"
 #include "dc24h/search/core.hpp"
+#include "dc24h/adc/res.hpp"
 #include "dc24h/adc/sch.hpp"
 #include "dc24h/adc/serializer.hpp"
 
@@ -105,8 +106,27 @@ void wire_and_projection() {
     const auto duplicate = adc::parse_sch("BSCH AAAB TR"+text+" TR"+text);
     require(std::get<adc::SchError>(duplicate) == adc::SchError::duplicate_field, "Duplicate TR accepted");
     const auto body = "BSCH AAAB TR"+text+" ANx EXiso GE0 TY1";
-    const auto candidate = sch(body); const auto predicate = std::get<Filter>(candidate.to_filter());
+    const auto candidate = sch(body);
+    const auto validated = std::get<adc::SchRequest>(adc::validate_sch(candidate.message()));
+    const auto query = std::get<Query>(validated.to_core_query());
+    require(query.data() == candidate.criteria() && query.data().tth == root(),
+            "Combined SCH lost criteria when validated from a Message");
+    const auto predicate = std::get<Filter>(validated.to_filter());
     require(predicate.matches(item(root(),"/x.iso")) && !predicate.matches(item(root(),"/x.img")), "Combined SCH criteria lost during TTH projection");
+}
+void descriptor_projection() {
+    const auto request = sch("BSCH AAAB TR" + std::string(encoded_root));
+    const auto predicate = std::get<Filter>(request.to_filter());
+    const auto wire = "DRES AAAC AAAB FN\\s\\s SI0 TR" + std::string(encoded_root);
+    const auto response = std::get<adc::ResRequest>(adc::parse_res(wire));
+    const auto projected = Item::create(response.item());
+    const auto* file = std::get_if<Item>(&projected);
+    require(file && file->data().name == "  " && file->data().bytes == 0 &&
+        file->data().tth == root() && predicate.matches(*file), "ADC descriptor lost its name, size or TTH in Search");
+    auto criteria = request.criteria();
+    criteria.include = {"iso"};
+    require(!filter(criteria).matches(*file), "An equal TTH bypassed the name criterion");
+    require(std::get<std::string>(adc::serialize(response.message())) == wire + "\n", "Projection changed the ADC descriptor");
 }
 void core_and_faults() {
     users::SessionManager sessions(2); const auto id = *users::SessionId::from_value(1);
@@ -114,16 +134,19 @@ void core_and_faults() {
     require(!sessions.start_negotiation(id,{}), "Negotiation failed");
     require(!sessions.identify(id,*users::User::create(*users::Identity::create("AAAB","CID","Nick")),{}), "Identify failed");
     require(!sessions.mark_ready(id,{}), "Readiness failed");
-    Core core(sessions); QueryData data; data.tth = root(); data.token = "opaque token";
+    const auto request = sch("BSCH AAAB TR"+std::string(encoded_root)+" AN"+std::string(128,'x')+" TOtoken");
+    Core core(sessions);
+    auto data = request.criteria();
     require(std::get<Error>(core.prepare(id,"AAAC",data)) == Error::wrong_source, "TTH bypassed sender ownership");
-    auto plan = std::get<Plan>(core.prepare(id,"AAAB",data)); data.tth = TthRoot{};
-    require(plan.query().data().tth == root() && plan.recipients().size() == 1, "Core plan lost owning TTH criteria");
+    auto plan = std::get<Plan>(core.prepare(id,"AAAB",data));
+    data.tth = TthRoot{};
+    data.include.clear();
+    require(plan.query().data() == request.criteria() && plan.recipients().size() == 1, "Core plan lost owning TTH criteria");
     const Core::Sink sink = [&](users::SessionId recipient,const Plan& received) {
-        return recipient == id && received.query().data().tth == root();
+        return recipient == id && received.query().data() == request.criteria();
     };
     allocation_budget = 0; const auto report = core.dispatch(plan,sink); allocation_budget = -1;
     require(std::get<DispatchReport>(report) == DispatchReport{1,0,0,0}, "TTH dispatch allocated or lost the query");
-    const auto request = sch("BSCH AAAB TR"+std::string(encoded_root)+" AN"+std::string(128,'x')+" TOtoken");
     bool failed = false, success = false;
     for (long budget = 0; budget < 100 && !success; ++budget) {
         allocation_budget = budget;
@@ -136,7 +159,7 @@ void core_and_faults() {
 }
 } // namespace
 int main() {
-    try { exact_hashes(); conjunction_and_ownership(); wire_and_projection(); core_and_faults();
+    try { exact_hashes(); conjunction_and_ownership(); wire_and_projection(); descriptor_projection(); core_and_faults();
         std::cout << "PASS: exact TTH matching, SCH/Core ownership, canonical roots and allocation isolation\n";
     } catch (const std::exception& error) { allocation_budget = -1; std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
 }

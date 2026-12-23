@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <utility>
 
 namespace dc24h::adc {
 namespace {
@@ -88,6 +89,21 @@ std::variant<Decoded, ResError> decode(const Message& message) {
     return result;
 }
 } // namespace
+ResRequest::ResRequest(ResRequest&& other) noexcept
+    : message_(std::exchange(other.message_, Message{})),
+      item_(std::exchange(other.item_, search::ItemData{})),
+      slots_(std::exchange(other.slots_, std::nullopt)),
+      token_(std::exchange(other.token_, std::nullopt)) {}
+
+ResRequest& ResRequest::operator=(ResRequest other) noexcept {
+    // Copy all fields before replacing the message and its descriptor.
+    message_ = std::move(other.message_);
+    item_ = std::move(other.item_);
+    slots_ = other.slots_;
+    token_ = std::move(other.token_);
+    return *this;
+}
+
 ResParseResult parse_res(std::string_view body) {
     auto parsed = parse_line(body);
     if (const auto* error = std::get_if<ParseError>(&parsed)) { return *error; }

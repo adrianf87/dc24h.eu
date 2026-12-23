@@ -95,7 +95,7 @@ void validation_and_ownership() {
     require(std::get<QueryError>(Filter::create(data)) == QueryError::no_criteria, "TO became a search criterion");
     data.type = ItemType::file; data.token = "Żółw opaque token";
     require(filter(data).matches(item("/anything",ItemType::file,{})), "Opaque token restricted matching");
-    for (const auto& name : std::vector<std::string>{"", "   ", "bad\n", "bad\t", std::string("bad\0x",5),
+    for (const auto& name : std::vector<std::string>{"", "bad\n", "bad\t", std::string("bad\0x",5),
         std::string(1,char(0xff)), "e\xcc\x81", "bad\xe2\x80\xae", std::string(max_item_name_bytes+1,'x'), "/file/"}) {
         require(std::get<ItemError>(Item::create({name,ItemType::file,0})) == ItemError::invalid_name, "Invalid candidate name accepted");
     }

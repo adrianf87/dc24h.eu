@@ -532,7 +532,13 @@ void LoginScenario::search() {
     const auto routed = read();
     require(routed.starts_with("BSCH " + replacement_sid_ + ' ') || routed.starts_with("FSCH " + replacement_sid_ + ' '),
             "Observer did not receive ncdc search");
-    contains(routed, tth ? "TR" + test_tth : "ANSearchCoreSecret");
+    if (tth) {
+        require(field(routed, "TR") == test_tth, "Observer received a different ncdc TTH");
+        require(!std::regex_search(routed, std::regex(" (?:AN|NO|EX|GE|LE|EQ|TY)")),
+                "Observer received extra criteria in a hash-only ncdc search");
+    } else {
+        contains(routed, "ANSearchCoreSecret");
+    }
     if (options_.features()) {
         const auto token = field(routed, "TO");
         const auto result = incoming("DRES") + "FN/ResultProbe/SearchCoreSecretNcdcResultProbe.zip SI2048 SL1 TR" +
@@ -559,8 +565,7 @@ void LoginScenario::search() {
         require(std::regex_search(wire, found, frame), "ncdc did not emit a search frame");
         const std::string sent = found.str();
         if (tth) {
-            contains(sent, "TR" + test_tth);
-            require(!std::regex_search(sent, std::regex(" (?:AN|EX)")), "TTH search contains term filters");
+            require(sent == routed + '\n', "Hub changed the ncdc TTH search frame");
         } else {
             contains(sent, "ANSearchCoreSecret");
             contains(sent, "GE1024");

@@ -127,6 +127,40 @@ void hostile_and_faults() {
     }
     require(failed && success,"Allocation campaign missed a path");
 }
+void descriptor_assignment() {
+    const auto original_wire = head + "FNold SI0 SL1 TR" + hash + " TOold";
+    const auto original = checked(original_wire);
+    const auto replacement_wire = head + "FN" + std::string(128, 'x') + " SI42 SL2 TR" +
+        std::string(38, 'A') + "Q TO" + std::string(128, 'y');
+    const auto replacement = checked(replacement_wire);
+    bool failed = false;
+    for (long budget = 0; budget < 64; ++budget) {
+        auto candidate = original;
+        try {
+            allocation_budget = budget;
+            candidate = replacement;
+            allocation_budget = -1;
+        } catch (const std::bad_alloc&) {
+            allocation_budget = -1;
+            failed = true;
+            require(std::get<std::string>(serialize(candidate.message())) == original_wire + "\n" &&
+                candidate.item().name == original.item().name && candidate.item().bytes == original.item().bytes &&
+                candidate.item().tth == original.item().tth && candidate.slots() == original.slots() &&
+                candidate.token() == original.token(), "Failed assignment separated RES wire fields from the descriptor");
+            continue;
+        }
+        require(failed, "No RES assignment allocation failures tested");
+        auto moved = std::move(candidate);
+        require(std::get<std::string>(serialize(moved.message())) == replacement_wire + "\n" &&
+            moved.item().name == replacement.item().name && moved.item().bytes == replacement.item().bytes &&
+            moved.item().tth == replacement.item().tth && moved.slots() == replacement.slots() &&
+            moved.token() == replacement.token(), "RES assignment or move lost descriptor metadata");
+        require(candidate.item().name.empty() && !candidate.item().tth && !candidate.slots() &&
+            !candidate.token(), "Moved-from RES retained part of its descriptor");
+        return;
+    }
+    throw std::runtime_error("RES assignment never succeeded");
+}
 std::string drain(LoginHub& hub,std::uint64_t owner) {
     std::string result;
     while (!hub.output(owner).empty() && !hub.must_close(owner)) { const std::string wire(hub.output(owner)); result+=wire; hub.consume(owner,wire.size()); }
@@ -153,7 +187,7 @@ void receive_isolation() {
 }
 }
 int main() {
-    try { fields_and_ownership(); failures_and_bounds(); hostile_and_faults(); receive_isolation();
+    try { fields_and_ownership(); failures_and_bounds(); hostile_and_faults(); descriptor_assignment(); receive_isolation();
         std::cout<<"PASS: typed RES, bounds, ownership and receive isolation\n"; }
     catch (const std::exception& e) { allocation_budget=-1; std::cerr<<"FAIL: "<<e.what()<<'\n'; return 1; }
 }

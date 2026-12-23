@@ -2,6 +2,7 @@
 
 ## dc24h.eu RC.2 Build 84
 
+- Preserve ADC file names made of spaces in Search descriptors and keep result metadata consistent if a copy fails. Check exact hash-only searches from ncdc over ADC and ADCS.
 - Keep checked descriptors and ADC SCH requests intact when copying runs out of memory. Reject projections from moved-from SCH requests so they cannot lose filters.
 - Add the Build 84 upgrade manifest for the Stage IV installation inventory with hub migration 13 and WebAdmin migration 11. Build 83 can upgrade directly.
 

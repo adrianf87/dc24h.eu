@@ -46,7 +46,6 @@ std::variant<Item, ItemError> Item::create(const ItemData& input) {
     if (input.bytes && *input.bytes < 0) { return ItemError::invalid_size; }
     if (input.tth && input.type != ItemType::file) { return ItemError::invalid_hash; }
     if (input.name.empty() || input.name.size() > max_item_name_bytes ||
-        std::all_of(input.name.begin(), input.name.end(), [](char c) { return c == ' '; }) ||
         (input.type == ItemType::file && input.name.back() == '/') || !text::valid_public_text(input.name)) {
         return ItemError::invalid_name;
     }

@@ -378,14 +378,16 @@ void manifests(const BrowserFixture& fixture) {
     }));
     const auto retired = {"/opt/dc24h/scripts/dc24h_certificates.py", "/opt/dc24h/scripts/stage4_maxminddb.py",
                           "/opt/dc24h/scripts/stage4_webadmin_bridge.py"};
-    Json old = Json::array({{{"installed_path", "/usr/local/sbin/dc24h-stage4-init"}, {"component", "script"},
-                            {"is_secret", false}}});
+    Json old = Json::array({
+        {{"installed_path", "/usr/local/sbin/dc24h-stage4-init"}, {"component", "script"}, {"is_secret", false}},
+        {{"installed_path", "/opt/dc24h/bin/dc24h"}, {"component", "hub"}, {"is_secret", false}}
+    });
     for (const auto* path : retired) {
         old.push_back({{"installed_path", path}, {"component", "script"}, {"is_secret", false}});
     }
     const auto changes = dc24h::upgrade::plan_files(old, files, {});
     require(changes.at("retire") == Json(retired));
-    require(changes.at("existing") == Json::array({"/usr/local/sbin/dc24h-stage4-init"}));
+    require(changes.at("existing") == Json::array({"/opt/dc24h/bin/dc24h", "/usr/local/sbin/dc24h-stage4-init"}));
     require(metadata.at("hub_version") == fixture.version && metadata.at("webadmin_version") == fixture.version);
     require(metadata.at("release_name") == metadata.at("db_schema_version"));
     require(fixture.release.at("hub_migration") == 13 && fixture.release.at("webadmin_migration") == 11);
