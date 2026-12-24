@@ -2,6 +2,7 @@
 #include "dc24h/adc/user.hpp"
 #include "dc24h/adc/user_login.hpp"
 
+#include <algorithm>
 #include <type_traits>
 #include <utility>
 
@@ -74,6 +75,16 @@ std::variant<InfUpdates::StagedUpdate, InfUpdateFailure> InfUpdates::stage(const
             delta.parameters.push_back(std::move(*parameter));
         } else if (current.field(field.name)) {
             delta.parameters.emplace_back(field.name); // Explicit cancellation.
+        }
+    }
+    for (const std::string_view name : {"U4", "U6"}) {
+        if (candidate.public_udp_port(name) == current.public_udp_port(name)) { continue; }
+        if (std::ranges::any_of(input.parameters, [name](const auto& token) { return token.starts_with(name); })) {
+            continue; // An explicit port update already produced its projected field.
+        }
+        // An address-only change can disable or restore the declared port.
+        if (auto parameter = candidate.public_parameter(name)) {
+            delta.parameters.push_back(std::move(*parameter));
         }
     }
     std::optional<PreparedFrame> public_delta;

@@ -27,14 +27,16 @@ namespace detail { struct TokenDomain final {}; }
 class TokenHandle final {
 public:
     [[nodiscard]] const ActiveSearch& search() const noexcept { return search_; }
-    [[nodiscard]] std::string_view token() const noexcept { return token_; }
+    [[nodiscard]] std::string_view token() const noexcept {
+        return token_ ? std::string_view(*token_) : std::string_view{};
+    }
 private:
     friend class Tokens;
-    TokenHandle(std::shared_ptr<const detail::TokenDomain> domain, ActiveSearch search, std::string token)
-        : domain_(std::move(domain)), search_(search), token_(std::move(token)) {}
+    TokenHandle(std::shared_ptr<const detail::TokenDomain> domain, ActiveSearch search, std::string_view token)
+        : domain_(std::move(domain)), search_(search), token_(std::make_shared<const std::string>(token)) {}
     std::shared_ptr<const detail::TokenDomain> domain_;
     ActiveSearch search_;
-    std::string token_;
+    std::shared_ptr<const std::string> token_;
 };
 // Owner-thread registry, borrowing SessionManager. No sockets, automatic clocks,
 // query payloads, result routing or logging. Handles do not borrow registry data
@@ -54,6 +56,8 @@ public:
     [[nodiscard]] bool active(const TokenHandle& handle, users::TimePoint now) noexcept;
     [[nodiscard]] bool cancel(const TokenHandle& handle) noexcept;
     std::size_t forget(users::SessionId owner) noexcept;
+    // Reap due records through the deadline index without scanning live owners.
+    std::size_t expire(users::TimePoint now) noexcept;
     std::size_t prune(users::TimePoint now) noexcept;
     // Stored entries, possibly awaiting cleanup after a session closes.
     [[nodiscard]] std::size_t size() const noexcept { return entries_.size(); }
@@ -70,7 +74,6 @@ private:
     struct Entry { ActiveSearch search; Deadlines::iterator deadline; };
     using Entries = std::map<Key, Entry, Less>;
     [[nodiscard]] users::TimePoint observe(users::TimePoint now) noexcept;
-    std::size_t expire(users::TimePoint now) noexcept;
     Entries::iterator erase(Entries::iterator it) noexcept;
     const users::SessionManager& sessions_;
     TokenLimits limits_;

@@ -55,6 +55,8 @@ Activation and lookup remove due entries. Lookup of an unready/missing owner for
 
 ## Search Core lifecycle
 
+In Build 84 the hub reactor calls `Core::expire_searches(now)` each maintenance pass to remove due entries, including during idle periods. It uses the deadline index without scanning the live owners. Copies of token handles share immutable token bytes, so ADC dispatch can hold the original frame and generation through all queue callbacks and roll back that registration if no frame was queued.
+
 Existing `prepare()` / `dispatch(Plan, sink)` remain stateless coordination APIs and do not reserve TO. New `Core::start(sender, source, data, now, selection)` validates ready sender/source ownership first, requires an explicit token, prepares the checked query/recipient plan, then registers its token. It returns `variant<ActivePlan, Error, QueryError, TokenError>`. A malformed query, invalid selection, absent token, duplicate/cap refusal or allocation failure never publishes a partial active plan; existing live registrations and user models remain intact (due-entry cleanup may still occur).
 
 `ActivePlan` owns the Plan and TokenHandle. `dispatch(activePlan, sink, now)` verifies the Core domain, sender and current registration, then uses existing recipient lifetime/feature checks. It rechecks token activity before each recipient. Completing/canceling the search inside a trusted sink cancels remaining recipients; it does not undo prior queue acceptance. Dispatch itself allocates nothing after Sink construction. A thrown sink still propagates after possible partial delivery, without automatic retry or completion.

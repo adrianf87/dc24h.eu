@@ -2,38 +2,32 @@
 
 dc24h.eu is a Direct Connect hub with IPv4 and IPv6 support for both ADC (`adc://`) and ADCS (`adcs://`, ADC over TLS).
 
-**Current code version: 0.9.20-rc.2+build.75 (dc24h.eu RC.2 Build 75).** This is a test release label, not a production approval. The project traces back to the [High Starter v0.9.20-rc.1 pre-release](https://github.com/adrianf87/dc24h.eu-high-starter/releases/tag/v0.9.20-rc.1) and the subsequent Twilight development work. Each acceptance record applies to its original source revision. Release and production activation require Owner approval.
+**Current code version: 0.9.20-rc.2+build.84 (dc24h.eu RC.2 Build 84).** The hub and installer report this release identifier.
+
+[Quick start](#install-dc24heu--quick-start) · [Local build](#build) · [WebAdmin](#webadmin) · [Docs (EN)](doc/us/README.md) · [Dokumentacja (PL)](doc/pl/README.md) · [Changelog](CHANGELOG.md)
+
+The Build 84 source update makes Search Core hold the original recipient plan and token generation throughout dispatch. [Search Core (EN)](doc/us/SEARCH_CORE.md) · [PL](doc/pl/SEARCH_CORE.md)
 
 The Build 59–64 acceptance checklist tracks installation, recovery and release evidence. [EN](doc/us/RC2_ACCEPTANCE.md) · [PL](doc/pl/RC2_ACCEPTANCE.md)
 
 - **Hub** — C++20, OpenSSL, and MariaDB for persistent account data.
 - **WebAdmin** — React and TypeScript with Vite tooling, backed by a loopback Node.js/TypeScript gateway and Apache2 HTTPS.
-- **Ubuntu targets** — 22.04 LTS, 24.04 LTS, and 26.04 LTS, with GitHub-hosted CI on each version. Debian 13 deployment history is documented separately.
+- **Linux targets** — Debian 12 and 13, and Ubuntu 22.04, 24.04, and 26.04 LTS.
 - **TLS operations** — Certbot and systemd for the approved Ubuntu deployment. [Operator guide (EN)](doc/us/TLS_AUTO_RENEWAL.md) · [PL](doc/pl/TLS_AUTO_RENEWAL.md)
 
 [Issue #36](https://github.com/adrianf87/dc24h.eu/issues/36) tracks the dc24h.eu rename. The [systemd and WebAdmin migration guide](doc/us/REBRAND_MIGRATION.md) · [PL](doc/pl/REBRAND_MIGRATION.md) covers service-name collisions, coordinated upgrade, and rollback. The [Twilight rebrand issue](https://github.com/adrianf87/dc24h.eu-twilight/issues/1) and its [Stage V records](doc/us/DC24H_STAGE_V.md) document the earlier transition.
 
 [![dc24h.eu Check status on main](https://github.com/adrianf87/dc24h.eu/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/adrianf87/dc24h.eu/actions/workflows/build.yml)
 
-**Current CI:** [All GitHub Actions](https://github.com/adrianf87/dc24h.eu/actions) · [C++/WebAdmin](https://github.com/adrianf87/dc24h.eu/actions/workflows/build.yml) · [CodeQL](https://github.com/adrianf87/dc24h.eu/actions/workflows/beta07-codeql.yml) · [TSAN/fuzz](https://github.com/adrianf87/dc24h.eu/actions/workflows/beta08-hardening.yml) · [storage/fault](https://github.com/adrianf87/dc24h.eu/actions/workflows/beta09-stage4-storage.yml) · [Ubuntu VM/systemd](https://github.com/adrianf87/dc24h.eu/actions/workflows/stage4-ubuntu-vm-validation.yml). A `main` badge does not qualify a Draft PR's final SHA.
+GitHub Actions runs the C++ and WebAdmin checks on hosted Ubuntu runners. Separate QEMU/KVM workflows qualify Debian 12 and 13. Check the run for the commit you plan to use. [GitHub Actions](https://github.com/adrianf87/dc24h.eu/actions) · [Ubuntu CI](https://github.com/adrianf87/dc24h.eu/actions/workflows/build.yml) · [Debian qualification](https://github.com/adrianf87/dc24h.eu/actions/workflows/debian-vm-stage5.yml) · [CI guide (EN)](doc/us/GITHUB_CI.md) · [PL](doc/pl/GITHUB_CI.md)
 
-**CI execution (Stage IV branch):** GitHub-hosted Ubuntu 22.04, 24.04 and 26.04 test runners. The `self-hosted-runner/` directory and five-distro Docker CI have been removed from this branch. The Debian 13 public ADCS VPS remains an external service, never a CI executor; GitHub-hosted `sudo` affects only disposable Ubuntu VMs. Owner-gated public Stage III probes remain on Ubuntu 22.04. No production operating-system migration is implied.
+Release and production activation require Owner approval. The project started from the [High Starter v0.9.20-rc.1 pre-release](https://github.com/adrianf87/dc24h.eu-high-starter/releases/tag/v0.9.20-rc.1) and continued through Twilight.
 
 ## Install dc24h.eu — quick start
 
 [English installation guide](doc/us/INSTALLATION.md) · [Instrukcja po polsku](doc/pl/INSTALLATION.md) · [Offline upgrade / aktualizacja](doc/us/SERVER_UPGRADE.md)
 
-Build the installer as shown under [Prerequisites](#1-prerequisites), then run it from the reviewed checkout on Debian or Ubuntu with systemd. Browser mode requires installed Apache2 and MariaDB, Node.js 24 LTS with npm, and an existing database with a schema-scoped SQL account.
-
-```sh
-sudo ./build-installer/dc24h-install
-```
-
-Choose HTTP or HTTPS in the terminal. For HTTPS select a custom or Let's Encrypt certificate, then enter the WebAdmin domain and certificate directory. Open the temporary Apache URL printed by the script and enter the setup code to install or upgrade. Existing installations can keep their database, copy its data to another empty database, or start with an empty database. [Browser installer guide](doc/us/INSTALLATION.md#browser-installer)
-
-The terminal and configuration-file modes prepare the ADC/ADCS hub and WebAdmin for explicit activation.
-
-Choose a public hub name in the browser or terminal installer, or set `HUB_NAME` in the configuration file. A hub named `Polska` uses `/var/lib/dc24h.eu/polska/` by default, with configuration and MOTD under `hub/` and WebAdmin data under `webadmin/`. Set `HUB_HOME` to choose another location.
+Build the installer on Debian or Ubuntu with systemd, then choose the [browser wizard](#browser-wizard), [interactive terminal](#3-prepare-the-installation), or [configuration file](#2-configure-and-validate). For a local evaluation, use the [loopback build and run commands](#build).
 
 ### 1. Prerequisites
 
@@ -55,9 +49,19 @@ cmake --build build-installer --parallel --target dc24h-install
 
 Review the checkout and its CI results before running it with root privileges.
 
+### Browser wizard
+
+Install Apache2 and MariaDB, prepare Node.js 24 LTS with npm, and create the database and its schema-scoped SQL account before starting the wizard.
+
+```sh
+sudo ./build-installer/dc24h-install
+```
+
+Choose HTTP or HTTPS in the terminal. For HTTPS, select a custom or Let's Encrypt certificate and enter the WebAdmin domain and certificate directory. Open the temporary Apache URL printed by the installer and enter the setup code to install or upgrade. Existing installations can keep their database, copy its data to another empty database, or start with an empty database. [Browser installer guide](doc/us/INSTALLATION.md#browser-installer)
+
 ### 2. Configure and validate
 
-The recommended non-interactive mode uses the [configuration template](config/install-dc24h.conf.example). Create this file only if it does not already exist; do not overwrite existing credentials.
+For unattended preparation, create a private config from the [configuration template](config/install-dc24h.conf.example). Use the guard below to protect any existing config.
 
 ```sh
 sudo test ! -e /root/install-dc24h.conf && sudo test ! -L /root/install-dc24h.conf && \
@@ -90,7 +94,9 @@ sudo ./build-installer/dc24h-install --config /root/install-dc24h.conf
 # sudo ./build-installer/dc24h-install --terminal
 ```
 
-The installer builds the C++ hub and WebAdmin npm assets, prepares private configuration, SQL accounts/schema, two separate Owner accounts, systemd units and the Apache site. It can start local MariaDB during preparation; the public hub and WebAdmin activation is separate. It records release and file inventory in MariaDB and keeps a private installation record at `/etc/dc24h/installer.json`.
+Terminal and configuration-file modes build the C++ hub and WebAdmin assets and prepare private configuration, SQL accounts and schema, systemd units, and the Apache site. They can start local MariaDB during preparation. The installer records the release and file inventory in MariaDB and keeps a private installation record at `/etc/dc24h/installer.json`.
+
+Choose the public hub name in the installer or set `HUB_NAME` in the configuration file. For example, `Polska` defaults to `/var/lib/dc24h.eu/polska/`, with configuration and MOTD under `hub/` and WebAdmin data under `webadmin/`. Set `HUB_HOME` to choose another location.
 
 The terminal and configuration-file modes create separate Owners. The WebAdmin Owner activates by email code. The Hub Owner needs an ADC credential enrolled if the CID was left blank. [Operators](doc/us/OPERATORS.md) · [Permissions](doc/us/PERMISSIONS.md)
 
@@ -127,7 +133,9 @@ Resume with the same settings and original secrets. Do not remove the private in
 
 ## Hub features and ranks
 
-RC.2 Build 75 contains the seven-role RBAC policy (Guest → Registered → VIP → Moderator → Operator → Administrator → Owner), registered authentication, chat, search/result and transfer coordination, moderation, persistent bans, maintenance account/role management and audit. All 17 catalog permissions report implemented services; `configuration.manage` covers the restricted local editor and `hub.manage` fixed Owner-only service operations. Build 22 added CIDR IP bans and background refresh of committed ban snapshots, including closing matching live sessions. See [live bans EN](doc/us/LIVE_BANS.md) / [PL](doc/pl/LIVE_BANS.md) for limitations; maintenance responses still conservatively require restart confirmation. Build 23 introduced the personalized default welcome. Build 24 verifies PID/CID for every connection, authenticates accounts by nickname and password without stored CID, and creates a single shared Owner in the browser installer. Global limits still apply to Owner. Account/role writes and ADC credential changes require the documented maintenance/restart workflow. The public WebAdmin boundary is separate from the local maintenance API. See [permissions EN](doc/us/PERMISSIONS.md) · [PL](doc/pl/PERMISSIONS.md) and [configuration write](doc/us/CONFIGURATION_WRITE.md).
+The hub handles registered authentication, chat, search requests and results, transfer coordination, moderation, persistent bans, and account and role maintenance. Clients search their own shares and transfer file data directly. [Search routing](doc/us/SEARCH_ROUTING.md) · [Result routing](doc/us/RESULT_ROUTING.md)
+
+The seven roles are Guest, Registered, VIP, Moderator, Operator, Administrator, and Owner. Global limits apply to all roles. Use the documented maintenance workflow for account, role, and ADC credential changes. [Permissions (EN)](doc/us/PERMISSIONS.md) · [PL](doc/pl/PERMISSIONS.md) · [Live bans](doc/us/LIVE_BANS.md)
 
 ## Development history
 
@@ -497,6 +505,8 @@ ctest --test-dir build --output-on-failure
 ./build/dc24h --version
 ```
 
+See the [testing guide](doc/us/TESTING.md) for the optional integration-test dependencies.
+
 ## Run
 
 ```sh
@@ -541,7 +551,7 @@ Security defaults: 128 active peers/IP, 256 admissions/IP/minute, 1024 decoder r
 
 MariaDB is disabled by default. Configure `[database]` to enable connection checks before listener startup. Use `--check-database` to connect/ping or `--migrate-database` to explicitly create/verify migration metadata; startup never migrates. Install `mariadb-server` and `nlohmann-json3-dev` to run disposable integration tests. See [database documentation](doc/us/DATABASE.md) for setup, privileges and limits.
 
-The administrative API is disabled by default. Enable `[api]` with a private Unix socket directory and a private 64-hex-character token file. Authenticated `GET /api/v1/health` and `GET /api/v1/status` are read-only on the hub process. The WebAdmin adapter holds the service token outside the browser. The Apache proxy example is local and allowlisted. Public web authentication and remote administrator access remain separate work. See [API setup and contract](doc/us/API.md).
+The local administrative API is disabled by default. To enable it, configure `[api]` with a private Unix socket directory and a private 64-hex-character token file. The WebAdmin adapter holds the service token on the server. Use the local API guide for maintenance and the Stage IV operations guide for the dedicated browser service. [Local API](doc/us/API.md) · [Stage IV WebAdmin](doc/us/STAGE_IV_DEDICATED_SERVICE.md)
 
 ## WebAdmin
 
@@ -552,6 +562,6 @@ npm run build
 npm run dev
 ```
 
-Requires Node.js `^20.19.0 || >=22.12.0`. Open the local URL printed by Vite. Without API configuration the panel shows unavailable values. For the optional real C++ connection, use the same service UID and server-only socket/token-file path variables; never paste a service token into the browser. See [WebAdmin US](doc/us/WEBADMIN.md) / [WebAdmin PL](doc/pl/WEBADMIN.md) for setup, Apache2 and optional CMake asset installation. Public browser sessions and remote administrator access remain separate work.
+Use Node.js 24 LTS to match CI. Open the local URL printed by Vite. To connect the development adapter to a hub, run it as the hub's service UID and configure the socket and token file on the server. The dedicated Stage IV WebAdmin service uses email codes for login and stores its sessions in MariaDB. [WebAdmin (EN)](doc/us/WEBADMIN.md) · [PL](doc/pl/WEBADMIN.md) · [Stage IV operations](doc/us/STAGE_IV_DEDICATED_SERVICE.md)
 
 An Apache2 HTTPS template is included at [config/apache2-webadmin-https.conf.example](config/apache2-webadmin-https.conf.example) and installed with the configuration examples. Customize domain/certificate/asset paths before enabling it; default access is local and API routes remain denied. The separate [proxy example](config/apache2-webadmin-https-proxy.conf.example) forwards an allowlisted API to the loopback adapter and does not contain the service token. Setup: [HTTPS US](doc/us/APACHE2_HTTPS.md) / [HTTPS PL](doc/pl/APACHE2_HTTPS.md) and [proxy US](doc/us/APACHE2_PROXY.md) / [proxy PL](doc/pl/APACHE2_PROXY.md). No host site or certificate is activated automatically.

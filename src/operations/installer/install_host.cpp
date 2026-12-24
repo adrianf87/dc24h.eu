@@ -181,13 +181,14 @@ void publish(const fs::path& path, std::string_view contents, mode_t mode, uid_t
                     "Installed file changed during replacement: " + path.string());
         } else {
             require(::link(temporary.c_str(), path.c_str()) == 0, "Cannot publish " + path.string());
+            // link leaves the staging name in place. rename consumes it.
+            require(::unlink(temporary.c_str()) == 0, "Cannot remove installer temporary file");
         }
-        require(::unlink(temporary.c_str()) == 0, "Cannot remove installer temporary file");
-        sync_directory(path.parent_path());
     } catch (...) {
         (void)::unlink(temporary.c_str());
         throw;
     }
+    sync_directory(path.parent_path());
 }
 
 void ensure_directory(const fs::path& path, mode_t mode, uid_t uid, gid_t gid) {

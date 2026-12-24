@@ -64,17 +64,23 @@ void dynamic_features(const char* binary, const char* openssl, bool encrypted) {
 
     std::string features;
     std::string selectors;
-    for (int index = 0; index < 32; ++index) {
+    for (int index = 0; index < 127; ++index) {
         const std::string name{'A', static_cast<char>('A' + index / 26),
                                     static_cast<char>('A' + index % 26), '0'};
         if (!features.empty()) {
             features += ',';
         }
         features += name;
-        selectors += '+' + name;
+        if (index < 32) { selectors += '+' + name; }
     }
+    features += ",A0Z9";
     update(*match, features);
     route(selectors, {match.get()});
+    const auto description = "BINF " + match->sid + " DEFeatureDescription";
+    match->send(description);
+    expect_all(peers, description);
+    route("-TCP4+A0Z9+AAA0", {match.get()});
+    route("+A0Z8", {});
     for (const auto& invalid : {std::string("+ZZZ9+ZZZ9"), std::string("+ZZZ9-ZZZ9"),
                                 std::string("-ZZZ9-ZZZ9"), selectors + "+ZZZ9"}) {
         source->send("FSCH " + source->sid + ' ' + invalid + " ANFeaturePrivate TOFeatureInvalid");

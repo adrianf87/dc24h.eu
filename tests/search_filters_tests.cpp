@@ -95,7 +95,7 @@ void validation_and_ownership() {
     require(std::get<QueryError>(Filter::create(data)) == QueryError::no_criteria, "TO became a search criterion");
     data.type = ItemType::file; data.token = "Żółw opaque token";
     require(filter(data).matches(item("/anything",ItemType::file,{})), "Opaque token restricted matching");
-    for (const auto& name : std::vector<std::string>{"", "   ", "bad\n", "bad\t", std::string("bad\0x",5),
+    for (const auto& name : std::vector<std::string>{"", "bad\n", "bad\t", std::string("bad\0x",5),
         std::string(1,char(0xff)), "e\xcc\x81", "bad\xe2\x80\xae", std::string(max_item_name_bytes+1,'x'), "/file/"}) {
         require(std::get<ItemError>(Item::create({name,ItemType::file,0})) == ItemError::invalid_name, "Invalid candidate name accepted");
     }
@@ -164,9 +164,44 @@ void fault_campaign() {
     }
     require(failed && success, "Item allocation campaign missed failure/success");
 }
+void descriptor_assignment() {
+    QueryData old_criteria;
+    old_criteria.include = {"old"};
+    old_criteria.exact_bytes = 1;
+    const auto old_filter = filter(old_criteria);
+    QueryData new_criteria;
+    new_criteria.include = {"new"};
+    new_criteria.exact_bytes = 2;
+    const auto new_filter = filter(new_criteria);
+    const auto old_item = item("/old", ItemType::file, 1);
+    const auto new_item = item("/new/" + std::string(256, 'x'), ItemType::file, 2);
+    auto assigned = old_item;
+
+    bool copied = false;
+    for (long budget = 0; budget < 10 && !copied; ++budget) {
+        allocation_budget = budget;
+        try {
+            assigned = new_item;
+            allocation_budget = -1;
+            copied = true;
+        } catch (const std::bad_alloc&) {
+            allocation_budget = -1;
+            require(assigned.data().name == old_item.data().name && old_filter.matches(assigned),
+                "Failed assignment separated a descriptor from its folded name");
+        }
+    }
+    require(copied && new_filter.matches(assigned), "Descriptor assignment lost the new name or size");
+    auto moved = old_item;
+    allocation_budget = 0;
+    moved = std::move(assigned);
+    const bool match = new_filter.matches(moved) && !new_filter.matches(assigned);
+    allocation_budget = -1;
+    require(match, "Descriptor moves lost or duplicated a matching candidate");
+}
 } // namespace
 int main() {
     try { names_and_unicode(); extensions(); sizes_and_types(); validation_and_ownership(); bridge_and_core(); fault_campaign();
+        descriptor_assignment();
         std::cout << "PASS: Unicode name, extension, size and type filters, SCH/Core bridge and allocation isolation\n";
     } catch (const std::exception& e) { allocation_budget = -1; std::cerr << "FAIL: " << e.what() << '\n'; return 1; }
 }

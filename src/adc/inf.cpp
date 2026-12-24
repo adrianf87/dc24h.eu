@@ -1,6 +1,7 @@
 #include "dc24h/adc/inf.hpp"
 #include "dc24h/adc/feature_code.hpp"
 #include "dc24h/text/public_text.hpp"
+#include "dc24h/users/connectivity.hpp"
 
 #include <arpa/inet.h>
 
@@ -94,6 +95,16 @@ std::optional<std::int64_t> ClientInfo::integer(std::string_view name) const noe
     const auto value = field(name);
     return value ? parse_integer(*value) : std::nullopt;
 }
+std::optional<std::int64_t> ClientInfo::public_udp_port(std::string_view name) const noexcept {
+    if (name != "U4" && name != "U6") { return std::nullopt; }
+    const auto port = integer(name);
+    if (!port || *port == 0) { return port; }
+    const bool ipv4 = name == "U4";
+    const auto address = fields_.find(ipv4 ? "I4" : "I6");
+    const auto family = ipv4 ? users::AddressFamily::ipv4 : users::AddressFamily::ipv6;
+    if (address == fields_.end() || !users::public_address(address->second, family)) { return 0; }
+    return port;
+}
 std::size_t ClientInfo::bytes() const noexcept {
     std::size_t count = 0;
     for (const auto& [name, value] : fields_) { count += name.size()+value.size(); }
@@ -118,13 +129,15 @@ std::optional<std::string> ClientInfo::public_parameter(std::string_view name) c
     }
     if (!value) { return std::nullopt; }
     std::string parameter(name);
-    parameter.append(*value);
+    // Some clients use SU and the port alone to choose UDP. Send an explicit
+    // zero so they fall back to DRES with a missing or unusable address.
+    parameter.append(public_udp_port(name) == 0 ? std::string_view("0") : *value);
     return parameter;
 }
 Message ClientInfo::public_message(Sid source) const {
     Message result{MessageType::broadcast, "INF", Command::inf, source.str(), {}, {}, {}, 0};
     for (const auto& [name, value] : fields_) {
-        if (name == "CT" || name == "DE") {
+        if (name == "CT" || name == "DE" || name == "U4" || name == "U6") {
             result.parameters.push_back(std::move(*public_parameter(name)));
         } else {
             result.parameters.push_back(name + value);

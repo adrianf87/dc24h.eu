@@ -20,7 +20,7 @@ Open **Search** in WebAdmin to see recent aggregate hub search activity above th
 
 Four cards show received queries/second, received results/second, refused attempts/second and queued recipient copies/second for the last accepted interval. A two-series chart shows query/result rates on a shared scale with actual elapsed sample positions. **Recent intervals** opens an accessible table of the last six intervals, oldest first. Table values and chart labels use the selected locale and at most one decimal. The chart has an accessible name; tabular values are available without interpreting its colors.
 
-Cumulative counters and all 16 read-only settings from [Search Configuration](SEARCH_CONFIGURATION.md) remain below the monitor. Stored token windows still have lazy expiry; they are not an exact live-search count. Queued copies confirm output queue acceptance, not delivery. Direct client URES never enters the hub API or this monitor. No query text, filenames, TTH, token, SID, CID, per-user list or search history is shown.
+Cumulative counters and all 16 read-only settings from [Search Configuration](SEARCH_CONFIGURATION.md) remain below the monitor. The tracked token window count uses the latest reactor snapshot, which removes expired records even during idle periods in Build 84. Queued copies confirm output queue acceptance, not delivery. Direct client URES never enters the hub API or this monitor. No query text, filenames, TTH, token, SID, CID, per-user list or search history is shown.
 
 ## Sampling contract
 

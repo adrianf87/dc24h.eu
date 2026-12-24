@@ -369,7 +369,7 @@ export const pl = {
   searchSettingsTitle: "Efektywna konfiguracja",
   searchSettingsNote: "Ustawienia startowe tylko do odczytu. Zmiana konfiguracji wymaga restartu serwera.",
   searchTracked: "Śledzone okna tokenów",
-  searchTrackedHint: "Zapisane tokeny; wygasłe wpisy są usuwane przy kolejnych operacjach wyszukiwania.",
+  searchTrackedHint: "Hub usuwa wygasłe okna tokenów także przy braku ruchu wyszukiwania.",
   searchUnavailable: "Informacje wyszukiwania są niedostępne. Połącz zgodny hub, aby je wyświetlić.",
   searchCounterHint: "Łącznie od startu serwera",
   searchQueriesReceived: "Zapytania odebrane",

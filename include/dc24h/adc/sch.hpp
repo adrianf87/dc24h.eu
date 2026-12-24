@@ -15,9 +15,12 @@ enum class SchError {
     unsupported_hash_query // Legacy projection error; TTH is supported as of alpha-0.5.4.
 };
 // Owns both the original checked ADC fields (including unknown fields and numeric
-// spellings) and their typed interpretation. No borrowed views survive a move.
+// spellings) and their typed interpretation. A moved-from request cannot be projected.
 class SchRequest final {
 public:
+    SchRequest(const SchRequest&) = default;
+    SchRequest(SchRequest&& other) noexcept;
+    SchRequest& operator=(SchRequest other) noexcept;
     [[nodiscard]] const Message& message() const noexcept { return message_; }
     [[nodiscard]] const search::QueryData& criteria() const noexcept { return criteria_; }
     [[nodiscard]] const search::Selection& selection() const noexcept { return selection_; }
@@ -38,7 +41,7 @@ using SchParseResult = std::variant<SchRequest, ParseError, SchError>;
 // Hub-side B/F/D/E profile. Body excludes LF; syntax errors retain ParseError.
 // Typed validation is separate from session/source authorization and routing.
 [[nodiscard]] SchParseResult parse_sch(std::string_view body);
-// Also checks hostile hand-built Message objects against the shared wire parser.
+// Also checks hand-built Message objects against the shared wire encoding rules.
 // no_criteria means no recognized search criterion (including token-only input).
 [[nodiscard]] std::variant<SchRequest, SchError> validate_sch(const Message& message);
 } // namespace dc24h::adc

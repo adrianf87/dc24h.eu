@@ -87,11 +87,14 @@ void fields_and_updates() {
     for (const auto& field : public_inf.parameters) {
         require(field.substr(0,2)!="PD" && field.substr(0,2)!="XX", "Private/unknown exported");
     }
+    require(std::ranges::find(public_inf.parameters, "U40") != public_inf.parameters.end(),
+            "Initial INF published a positive UDP port without an address");
     public_inf.parameters.clear();
     require(info.field("NI")=="Żółw", "Public result aliases state");
     const auto updated=validated(validator,parse("BINF AAAB DE SS9223372036854775807 NIalice I40.0.0.0"),&info);
     require(!updated.field("DE") && updated.field("NI")=="alice" && updated.field("I4")=="127.0.0.1" &&
             updated.integer("SS")==std::numeric_limits<std::int64_t>::max(), "Incremental update/cancellation");
+    require(updated.public_parameter("U4") == "U465535", "Restoring I4 lost the declared UDP port");
     require(info.field("DE")=="Hello world", "Input snapshot mutated");
     require(validated(validator,parse("BINF AAAB"),&updated)==updated, "Empty update must be a no-op");
     error(validator,parse("BINF AAAB NI"),InfError::missing_identity,&updated);
@@ -173,6 +176,9 @@ void addresses() {
     require(validated(mapped,initial(" I4127.0.0.1")).field("I4")=="127.0.0.1", "Mapped peer normalization");
     require(validated(v6,initial(" I6::")).field("I6")=="2001:db8::1", "IPv6 zero substitution");
     require(validated(v6,initial(" I62001:0db8:0:0:0:0:0:1")).field("I6")=="2001:db8::1", "IPv6 canonicalization");
+    InfValidator link_local("fe80::1");
+    require(validated(link_local, initial(" I6:: U61234 SUUDP6")).public_parameter("U6") == "U60",
+            "Link-local IPv6 exposed a positive UDP port");
     for (const auto* field : {"I4127.0.0.2", "I4localhost", "I4256.0.0.1", "I6::", "I4127.0.0.1:42"}) {
         error(v4,initial(std::string(" ")+field),InfError::invalid_ip);
     }

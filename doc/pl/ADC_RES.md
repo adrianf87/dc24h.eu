@@ -1,5 +1,7 @@
 # ADC RES — alpha-0.5.8
 
+**RC.2 Build 84:** Walidacja DRES sprawdza długość ramki po uwzględnieniu sekwencji ucieczki, bez tworzenia tymczasowej ramki. Kopiuje zdekodowaną nazwę i token po sprawdzeniu wszystkich pól. Brak pamięci podczas przygotowywania wczesnej odmowy DRES zamyka tylko połączenie nadawcy. Testy z ncdc obejmują wyniki plików i katalogów po ADC i ADCS, w tym nazwę katalogu w Unicode oraz token ze spacjami.
+
 **Bieżący etap — alpha-0.6.5:** [Protocol Negotiation](PROTOCOL_NEGOTIATION.md) dodaje do Transfer Core własne wartości protokołu i jawne rozróżnienie zwykłego ADC/1.0 oraz wymagającego TLS ADCS/1.0. Czysty wybór preferencji/możliwości nie obniża wymaganego TLS. CTM/RCM zachowują wybraną nazwę i zgodność rozszerzeń, a odpowiedzi błędów klientów zachowują tokeny. Rzeczywisty ncdc sprawdza TLS klientów z weryfikacją certyfikatu przez oba transporty huba; zachowano regresję pełnego terminala.
 
 **Etap dostarczony w alpha-0.6.4:** [Connection Routing](CONNECTION_ROUTING.md) łączy przyjmowanie i dostarczanie D/E CTM oraz RCM we wspólnym routerze SID, jednym typie niezmiennego pakietu i jednej ścieżce ograniczonych kolejek. Odbiorcami są ustalone okresy życia gotowych sesji: D tylko cel, E cel i niezależne echo źródła. Token nie wybiera odbiorców; zachowano role, walidację, błędy i prywatność. Testy równoległych par używają tego samego tokenu bez mieszania odbiorców.
@@ -28,7 +30,7 @@ Gałąź utworzono bezpośrednio z main `f5c80aa0142b4ae6aa751ccde9a9b9e95dad1a9
 
 `adc/res.hpp` udostępnia `parse_res(body)` zwracające `variant<ResRequest, ParseError, ResError>` oraz `validate_res(message)` zwracające `variant<ResRequest, ResError>`. Ciało nie zawiera LF. Błędy ramki, escape, UTF-8/NFC i nagłówka zachowują ParseError. Niezmienny ResRequest posiada sprawdzony Message, `search::ItemData`, opcjonalną liczbę wolnych slotów i opcjonalny zdekodowany token. Kopiowanie/przenoszenie zachowuje własność. Kolejność pól, nieznane pola i ich powtórzenia, zapis liczb oraz bajty tokenu przechodzą przez zwykłą serializację ADC bez zmian. Nie dodano osobnego serializatora.
 
-Początkowy profil huba obsługuje **wyłącznie DRES**, z poprawnymi SID źródła/celu, bez selektorów funkcji i parametrów pozycyjnych. Ogólny parser nadal rozpoznaje pozostałe typy. B/F/E w NORMAL otrzymują odwracalny błąd semantyczny; C/U/H/I są poza istniejącym profilem sesji huba. Nie jest to deklaracja pełnej obsługi wyników ADC. Ręcznie zbudowane Message, również pola nieznane, są sprawdzane przez ograniczoną wspólną serializację i ponowne parsowanie.
+Początkowy profil huba obsługuje **wyłącznie DRES**, z poprawnymi SID źródła/celu, bez selektorów funkcji i parametrów pozycyjnych. Ogólny parser nadal rozpoznaje pozostałe typy. B/F/E w NORMAL otrzymują odwracalny błąd semantyczny; C/U/H/I są poza istniejącym profilem sesji huba. Nie jest to deklaracja pełnej obsługi wyników ADC. Walidacja ręcznie zbudowanych obiektów Message korzysta z reguł składni i długości serializatora, także dla nieznanych pól.
 
 ## Pola i limity aplikacji
 

@@ -1,6 +1,7 @@
 #include "dc24h/adc/result_routing.hpp"
 #include "dc24h/adc/shared_frame.hpp"
 #include "dc24h/adc/serializer.hpp"
+#include "res_fields.hpp"
 
 namespace dc24h::adc {
 namespace {
@@ -13,21 +14,21 @@ std::variant<RoutedResult, ResultRoutingError> ResultRouter::prepare(
     if (const auto error = core_.validate_sender(sender, message.source ? std::string_view(*message.source) : std::string_view{})) {
         return convert(*error);
     }
-    auto checked = validate_res(message);
-    auto* request = std::get_if<ResRequest>(&checked);
-    if (!request) { return ResultRoutingError::invalid_message; }
+    const auto checked = detail::checked_res_token(message);
+    const auto* token = std::get_if<std::string_view>(&checked);
+    if (!token) { return ResultRoutingError::invalid_message; }
     const auto recipient = core_.resolve_target(*message.target);
     if (!recipient) { return ResultRoutingError::recipient_unavailable; }
     std::optional<search::ActiveSearch> active;
-    if (request->token()) {
-        active = core_.find_search(*recipient, *request->token(), now);
+    if (!token->empty()) {
+        active = core_.find_search(*recipient, *token, now);
         if (!active) { return ResultRoutingError::inactive_search; }
     }
-    auto encoded = serialize(request->message());
+    auto encoded = serialize(message);
     auto* wire = std::get_if<std::string>(&encoded);
     if (!wire) { return ResultRoutingError::invalid_message; }
-    auto frame = share_frame<ResultFrame>(ResultFrame::Passkey{}, request->message(), std::move(*wire));
-    return RoutedResult(domain_, sender, *recipient, std::move(frame), request->token(), active,
+    auto frame = share_frame<ResultFrame>(ResultFrame::Passkey{}, message, std::move(*wire));
+    return RoutedResult(domain_, sender, *recipient, std::move(frame), std::string(*token), active,
                         std::make_shared<RoutedResult::Attempt>());
 }
 ResultDispatch ResultRouter::dispatch(const RoutedResult& result, const Sink& sink, users::TimePoint now) {
@@ -39,12 +40,13 @@ ResultDispatch ResultRouter::dispatch(const RoutedResult& result, const Sink& si
     const auto& message = result.frame_->message();
     if (const auto error = core_.validate_sender(result.sender_, *message.source)) { return convert(*error); }
     if (core_.resolve_target(*message.target) != result.recipient_) { return ResultRoutingError::recipient_unavailable; }
-    if (result.token_ && core_.find_search(result.recipient_, *result.token_, now) != result.search_) {
+    if (result.search_ && core_.find_search(result.recipient_, result.token_, now) != result.search_) {
         return ResultRoutingError::inactive_search;
     }
     // Result receipt never renews/completes a search: other responses may follow.
+    const auto frame = result.frame_;
     search::DispatchReport report;
-    if (sink(result.recipient_, result.frame_)) { report.queued = 1; }
+    if (sink(result.recipient_, frame)) { report.queued = 1; }
     else { report.refused = 1; }
     return report;
 }

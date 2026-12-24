@@ -117,6 +117,13 @@ void hostile_and_faults() {
     auto huge=parse(body); huge.parameters={std::string(1024*1024,'x')};
     allocation_budget=0; const auto bounded=validate_res(huge); allocation_budget=-1;
     require(std::get<ResError>(bounded)==ResError::field_limit,"Oversized input allocated before bounds");
+    const auto malformed = parse(head + "FN" + std::string(search::max_item_name_bytes, 'x') +
+        " TO" + std::string(search::max_token_bytes, 'y') + " SIinvalid TR" + hash);
+    allocation_budget = 0;
+    const auto refused = validate_res(malformed);
+    allocation_budget = -1;
+    require(std::get<ResError>(refused) == ResError::invalid_integer,
+        "Invalid result allocated wire or descriptor storage before rejecting the size");
     const auto message=parse(body); bool failed=false,success=false;
     for (long budget=0;budget<160 && !success;++budget) {
         allocation_budget=budget;
@@ -126,6 +133,40 @@ void hostile_and_faults() {
         require(std::get<std::string>(serialize(message))==body+"\n","Failure mutated caller message");
     }
     require(failed && success,"Allocation campaign missed a path");
+}
+void descriptor_assignment() {
+    const auto original_wire = head + "FNold SI0 SL1 TR" + hash + " TOold";
+    const auto original = checked(original_wire);
+    const auto replacement_wire = head + "FN" + std::string(128, 'x') + " SI42 SL2 TR" +
+        std::string(38, 'A') + "Q TO" + std::string(128, 'y');
+    const auto replacement = checked(replacement_wire);
+    bool failed = false;
+    for (long budget = 0; budget < 64; ++budget) {
+        auto candidate = original;
+        try {
+            allocation_budget = budget;
+            candidate = replacement;
+            allocation_budget = -1;
+        } catch (const std::bad_alloc&) {
+            allocation_budget = -1;
+            failed = true;
+            require(std::get<std::string>(serialize(candidate.message())) == original_wire + "\n" &&
+                candidate.item().name == original.item().name && candidate.item().bytes == original.item().bytes &&
+                candidate.item().tth == original.item().tth && candidate.slots() == original.slots() &&
+                candidate.token() == original.token(), "Failed assignment separated RES wire fields from the descriptor");
+            continue;
+        }
+        require(failed, "No RES assignment allocation failures tested");
+        auto moved = std::move(candidate);
+        require(std::get<std::string>(serialize(moved.message())) == replacement_wire + "\n" &&
+            moved.item().name == replacement.item().name && moved.item().bytes == replacement.item().bytes &&
+            moved.item().tth == replacement.item().tth && moved.slots() == replacement.slots() &&
+            moved.token() == replacement.token(), "RES assignment or move lost descriptor metadata");
+        require(candidate.item().name.empty() && !candidate.item().tth && !candidate.slots() &&
+            !candidate.token(), "Moved-from RES retained part of its descriptor");
+        return;
+    }
+    throw std::runtime_error("RES assignment never succeeded");
 }
 std::string drain(LoginHub& hub,std::uint64_t owner) {
     std::string result;
@@ -151,9 +192,34 @@ void receive_isolation() {
     require(hub.must_close(1) && hub.ready(2) && hub.output(2).empty(),"RES allocation failure escaped or affected another peer");
     require(hub.chat_statistics()==chat::Statistics{},"RES counted as chat");
 }
+
+void early_receive_isolation() {
+    for (const bool logged_in : {false, true}) {
+        LoginHub hub;
+        std::string welcome;
+        if (logged_in) {
+            (void)join(hub, 1, welcome);
+        } else {
+            hub.connect(1, "127.0.0.1");
+        }
+        const auto target = join(hub, 2, welcome);
+        (void)drain(hub, 1);
+        const auto message = parse("DRES " + target + ' ' + target + " FNfile SIinvalid");
+        allocation_budget = 0;
+        hub.receive(1, message);
+        allocation_budget = -1;
+        require(hub.must_close(1) && hub.ready(2), "Terminal RES status allocation failure affected another peer");
+        search::Statistics expected;
+        {
+            search::Attempt attempt(&expected, search::Kind::result);
+            attempt.outcome(search::Outcome::error);
+        }
+        require(hub.search_statistics() == expected, "Early RES allocation failure did not record one internal error");
+    }
+}
 }
 int main() {
-    try { fields_and_ownership(); failures_and_bounds(); hostile_and_faults(); receive_isolation();
+    try { fields_and_ownership(); failures_and_bounds(); early_receive_isolation(); hostile_and_faults(); descriptor_assignment(); receive_isolation();
         std::cout<<"PASS: typed RES, bounds, ownership and receive isolation\n"; }
     catch (const std::exception& e) { allocation_budget=-1; std::cerr<<"FAIL: "<<e.what()<<'\n'; return 1; }
 }

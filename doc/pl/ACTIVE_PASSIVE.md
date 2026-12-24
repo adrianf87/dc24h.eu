@@ -58,6 +58,8 @@ Nieznana rewizja ani podnapis funkcji nie przyznają obsługi. Adresy nieokreśl
 
 Dotychczasowy ResultRouter nadal waliduje i kieruje DRES do gotowego celu, sprawdza aktywne TO właściciela, gdy podano token, i zachowuje zgodność bez TO. Publiczne UDP nie wyłącza wyników przez hub. Brak lub zero portu pozwala klientowi wrócić do huba bez nowego ustawienia serwera i przepisywania SCH.
 
+W Build 84 hub publikuje zadeklarowany U4/U6 jako zero, gdy odpowiadający mu adres I4/I6 jest nieobecny lub nie nadaje się do użycia. Lista użytkowników, aktualizacje INF i publiczny model Users są dzięki temu zgodne z Search Core. Samo anulowanie adresu wysyła zerowy port w tym samym INF. Przywrócenie adresu ponownie publikuje ostatni zadeklarowany port, jeśli klient go zachował. ncdc 1.23.1 wybiera UDP na podstawie SU i portu, więc po anulowaniu adresu przechodzi na DRES, a po jego przywróceniu wraca do URES.
+
 Dla aktywnego wyszukiwania hub udostępnia istniejący sprawdzony publiczny adres/port/funkcje i przekazuje SCH. Odpowiadający klient wysyła URES do tego celu ze swoim CID, nazwą/rozmiarem/hashem i skopiowanym TO, jeśli było podane. Utrata/duplikaty datagramów, podszywanie i korelacja po stronie klienta są poza kontrolą przyjęcia TCP huba. Zmiana celu nie cofa datagramu wysłanego na wcześniejszy adres/port.
 
 ADCS chroni połączenie z hubem; **nie szyfruje** osobnego datagramu UDP. Nowe testy jawnie używają zwykłego UDP, także z hubem ADCS. [SUDP](https://adc.sourceforge.io/ADC-EXT.html), NAT, hole punching, sondowanie osiągalności i negocjacja transferów nie są implementowane przez ten etap huba. Nie deklaruje się poufności UDP ani walidacji bezpośrednich wyników przez hub.

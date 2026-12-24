@@ -22,27 +22,28 @@ enum class Error { missing_sender, sender_not_ready, wrong_source, invalid_selec
 namespace detail { struct Domain final {}; }
 class Plan final {
 public:
-    [[nodiscard]] users::SessionId sender() const noexcept { return sender_; }
-    [[nodiscard]] const std::string& source() const noexcept { return source_; }
-    [[nodiscard]] const Query& query() const noexcept { return query_; }
-    [[nodiscard]] const ReplyPaths& reply_paths() const noexcept { return reply_paths_; }
-    [[nodiscard]] const Selection& selection() const noexcept { return features_.selection(); }
-    [[nodiscard]] const std::vector<users::SessionId>& recipients() const noexcept { return recipients_; }
+    Plan(const Plan&) noexcept = default;
+    Plan& operator=(const Plan&) noexcept = default;
+    [[nodiscard]] users::SessionId sender() const noexcept { return data_->sender; }
+    [[nodiscard]] const std::string& source() const noexcept { return data_->source; }
+    [[nodiscard]] const Query& query() const noexcept { return data_->query; }
+    [[nodiscard]] const ReplyPaths& reply_paths() const noexcept { return data_->reply_paths; }
+    [[nodiscard]] const Selection& selection() const noexcept { return data_->features.selection(); }
+    [[nodiscard]] const std::vector<users::SessionId>& recipients() const noexcept { return data_->recipients; }
 private:
     friend class Core;
-    Plan(std::shared_ptr<const detail::Domain> domain, users::SessionId sender, std::string_view source,
-         Query query, FeatureFilter features, std::vector<users::SessionId> recipients, ReplyPaths paths,
-         std::optional<users::SessionId> target = {})
-        : domain_(std::move(domain)), sender_(sender), source_(source), query_(std::move(query)),
-          features_(std::move(features)), recipients_(std::move(recipients)), reply_paths_(paths), target_(target) {}
-    std::shared_ptr<const detail::Domain> domain_;
-    users::SessionId sender_;
-    std::string source_;
-    Query query_;
-    FeatureFilter features_;
-    std::vector<users::SessionId> recipients_;
-    ReplyPaths reply_paths_;
-    std::optional<users::SessionId> target_;
+    struct Data {
+        std::shared_ptr<const detail::Domain> domain;
+        users::SessionId sender;
+        std::string source;
+        Query query;
+        FeatureFilter features;
+        std::vector<users::SessionId> recipients;
+        ReplyPaths reply_paths;
+        std::optional<users::SessionId> target;
+    };
+    explicit Plan(Data data) : data_(std::make_shared<const Data>(std::move(data))) {}
+    std::shared_ptr<const Data> data_;
 };
 struct DispatchReport {
     std::size_t queued{}, unavailable{}, refused{}, canceled{};
@@ -51,11 +52,15 @@ struct DispatchReport {
 using Preparation = std::variant<Plan, Error, QueryError>;
 class ActivePlan final {
 public:
+    ActivePlan(const ActivePlan&) noexcept = default;
+    ActivePlan(ActivePlan&&) noexcept = default;
+    ActivePlan& operator=(const ActivePlan&) noexcept = default;
+    ActivePlan& operator=(ActivePlan&&) noexcept = default;
     [[nodiscard]] const Plan& plan() const noexcept { return plan_; }
     [[nodiscard]] const TokenHandle& handle() const noexcept { return handle_; }
 private:
     friend class Core;
-    ActivePlan(Plan plan, TokenHandle handle) : plan_(std::move(plan)), handle_(std::move(handle)) {}
+    ActivePlan(const Plan& plan, TokenHandle handle) noexcept : plan_(plan), handle_(std::move(handle)) {}
     Plan plan_;
     TokenHandle handle_;
 };
@@ -74,13 +79,14 @@ public:
     // Current ready-owner snapshot. This predicts available reply paths only;
     // clients use current public INF and exchange UDP results directly.
     [[nodiscard]] std::optional<ReplyPaths> reply_paths(users::SessionId owner) const noexcept;
-    [[nodiscard]] bool owns(const Plan& plan) const noexcept { return plan.domain_ == domain_; }
-    // Ready lifetime IDs in increasing order, including the sender when selected.
+    [[nodiscard]] bool owns(const Plan& plan) const noexcept { return plan.data_->domain == domain_; }
+    // Broadcast lifetime IDs are in increasing order, including the sender when selected.
     // No user-profile copies. Allocation failure leaves all models unchanged.
     [[nodiscard]] Preparation prepare(users::SessionId sender, std::string_view source,
                                       const QueryData& query, const Selection& selection = {}, const Audience& audience = {}) const;
     // One dispatch attempt, acceptance means queued, never delivered/read. No
-    // allocation after sink construction. Rechecks source and each lifetime and
+    // allocation after sink construction. Retains the original snapshot across
+    // sink calls. Rechecks source and each lifetime and
     // current feature set. Sender closure during a sink cancels the remainder.
     // Trusted sinks may close sessions, but must not reenter dispatch or throw.
     // Exceptions propagate after possible partial dispatch: never blindly retry.
@@ -95,10 +101,12 @@ public:
         return tokens_.find(owner,token,now);
     }
     [[nodiscard]] std::size_t tracked_searches() const noexcept { return tokens_.size(); }
+    std::size_t expire_searches(users::TimePoint now) noexcept { return tokens_.expire(now); }
     std::size_t prune_searches(users::TimePoint now) noexcept { return tokens_.prune(now); }
     std::size_t forget_searches(users::SessionId owner) noexcept { return tokens_.forget(owner); }
 private:
-    [[nodiscard]] bool target_available(const Plan& plan) const noexcept;
+    template<class IsActive>
+    [[nodiscard]] DispatchReport dispatch_recipients(Plan plan, const Sink& sink, IsActive is_active) const;
     const users::SessionManager& sessions_;
     Tokens tokens_;
     const std::shared_ptr<const detail::Domain> domain_{std::make_shared<const detail::Domain>()};

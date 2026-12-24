@@ -20,7 +20,7 @@ Otwórz **Wyszukiwanie** w WebAdmin, aby zobaczyć ostatnią zbiorczą aktywnoś
 
 Cztery karty pokazują tempo odebranych zapytań, wyników, odrzuconych prób i kopii przyjętych do kolejek w ostatnim przyjętym przedziale. Wykres dwóch serii przedstawia tempo zapytań/wyników na wspólnej skali i z pozycjami wynikającymi z upływu czasu. **Ostatnie przedziały** otwiera dostępną tabelę sześciu ostatnich przedziałów, od najstarszego. Wartości mają wybrany format językowy i najwyżej jedno miejsce po przecinku. Wykres ma dostępną nazwę; tabela pozwala odczytać dane bez rozróżniania kolorów.
 
-Poniżej pozostaje 19 liczników łącznych, wskaźnik okien tokenów i 16 ustawień tylko do odczytu opisanych w [konfiguracji wyszukiwania](SEARCH_CONFIGURATION.md). Okna wygasają leniwie, więc wskaźnik nie jest dokładną liczbą żywych wyszukiwań. Kopie w kolejce nie potwierdzają dostarczenia. URES bezpośrednio między klientami nie trafia do API ani monitoringu. Nie wyświetla się treści zapytań, nazw plików, TTH, tokenów, SID/CID, listy użytkowników ani historii wyszukiwań.
+Poniżej pozostaje 19 liczników łącznych, wskaźnik okien tokenów i 16 ustawień tylko do odczytu opisanych w [konfiguracji wyszukiwania](SEARCH_CONFIGURATION.md). Wskaźnik korzysta z ostatniej migawki pętli zdarzeń, która w Build 84 usuwa wygasłe wpisy także przy braku ruchu. Kopie w kolejce nie potwierdzają dostarczenia. URES bezpośrednio między klientami nie trafia do API ani monitoringu. Nie wyświetla się treści zapytań, nazw plików, TTH, tokenów, SID/CID, listy użytkowników ani historii wyszukiwań.
 
 ## Zasady próbkowania
 

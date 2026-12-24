@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -22,6 +23,7 @@ public:
     [[nodiscard]] static std::optional<FeatureCode> parse(std::string_view name) noexcept;
     friend bool operator==(const FeatureCode&, const FeatureCode&) = default;
 private:
+    friend class FeatureFilter;
     explicit FeatureCode(std::uint32_t value) : value_(value) {}
     std::uint32_t value_;
 };
@@ -30,15 +32,23 @@ enum class FeatureError { too_many, invalid_name, duplicate, conflict };
 // supplied by the caller; negotiated SUP is deliberately not part of this API.
 class FeatureFilter final {
 public:
+    FeatureFilter(const FeatureFilter&) noexcept = default;
+    FeatureFilter& operator=(const FeatureFilter&) noexcept = default;
     [[nodiscard]] static std::variant<FeatureFilter, FeatureError> create(const Selection& selection);
-    [[nodiscard]] const Selection& selection() const noexcept { return selection_; }
+    [[nodiscard]] const Selection& selection() const noexcept;
     [[nodiscard]] bool matches(std::span<const std::string> advertised) const noexcept;
 private:
-    FeatureFilter(Selection selection, std::array<std::optional<FeatureCode>, max_selectors> rules,
-                  std::size_t required, std::size_t count)
-        : selection_(std::move(selection)), rules_(rules), required_(required), count_(count) {}
-    Selection selection_;
-    std::array<std::optional<FeatureCode>, max_selectors> rules_{};
-    std::size_t required_{}, count_{};
+    struct Rule {
+        std::uint32_t code;
+        std::uint32_t required_bit; // Zero denotes an excluded feature.
+    };
+    struct Data {
+        Selection selection;
+        std::array<Rule, max_selectors> rules;
+        std::size_t required, count;
+        std::uint32_t required_mask;
+    };
+    explicit FeatureFilter(std::shared_ptr<const Data> data) noexcept : data_(std::move(data)) {}
+    std::shared_ptr<const Data> data_;
 };
 } // namespace dc24h::search

@@ -119,6 +119,7 @@ public:
     [[nodiscard]] const users::Session& session_model(Id id) const;
     [[nodiscard]] std::optional<users::Snapshot> snapshot(Id id) const;
     [[nodiscard]] const users::SessionManager& sessions() const noexcept { return sessions_; }
+    void expire_searches(users::TimePoint now) noexcept { (void)search_.expire_searches(now); }
     [[nodiscard]] search::Statistics search_statistics() const noexcept {
         auto value=search_statistics_;value.tracked_searches=search_.tracked_searches();return value;
     }

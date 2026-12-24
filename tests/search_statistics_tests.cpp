@@ -70,10 +70,10 @@ void exact_lifecycle() {
     hub.receive(2,parse("DRES "+target+" "+source+fields+" TOmissing"),now);
     hub.receive(1,parse("BSCH "+target+" ANforged"),now);
     auto stats=hub.search_statistics();
-    require(stats.values==std::array<std::uint64_t,19>{7,3,3,0,1,0,4,1,0,0,4,1,3,0,0,0,1,1,0} && stats.tracked_searches==1,"Search lifecycle totals differ");
+    require(stats.values==std::array<std::uint64_t,19>{7,3,3,0,1,0,4,1,0,0,4,1,3,0,0,0,1,1,0} && stats.tracked_searches==0,"Search lifecycle totals differ");
     hub.receive(1,parse("BSCH "+source+" ANclosed"),now);
     require(hub.search_statistics()==stats,"Closing session changed totals");
-    hub.disconnect(1,false);stats.tracked_searches=0;
+    hub.disconnect(1,false);
     require(hub.search_statistics()==stats && LoginHub{}.search_statistics()==search::Statistics{},"Disconnect changed cumulative counters or restart did not reset");
     require(hub.chat_statistics()==chat::Statistics{},"Search telemetry entered chat totals");
 }

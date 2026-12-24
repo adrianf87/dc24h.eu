@@ -24,6 +24,8 @@ Based directly on main `c837ecaec3d803953c083e23d78dd621c346c19f`, after the alp
 
 ## Routing contract
 
+In Build 84, the router checks the recipient and token before creating an owned result frame. Dispatch retains the original frame for the entire queue callback.
+
 `adc/result_routing.hpp` defines ResultRouter, RoutedResult, an immutable ResultFrame and typed ResultRoutingError. The adapter borrows Search Core and uses its existing ready-session and active-token lookups; it does not create a new search/result registry. Core and SessionManager must outlive the adapter and its dispatch calls. All calls occur on the owning reactor thread.
 
 Preparation validates responder readiness and source SID ownership before invoking the [ADC RES parser](ADC_RES.md). Only DRES is supported. It resolves the target SID to a ready session lifetime; an absent, identified-only or closing recipient fails without fallback. A self-directed result is queued once. There is no broadcast, feature fanout, sender echo or automatic UDP forwarding.
@@ -44,7 +46,7 @@ A plan belongs to its originating ResultRouter domain, including across object-a
 
 Dispatch rechecks source ownership/readiness, target lifetime/readiness and optional active-search generation. It allocates nothing after sink construction. A DispatchReport distinguishes one queued result from a refused enqueue; success means accepted by the queue, never delivered or read by the client. Checks apply at queue admission; already queued FIFO results are not retracted when a search expires later.
 
-LoginHub's existing bounded queues now hold SharedResultFrame alongside other shared packets. Partial TCP/TLS sends retain the same pinned front and independent offset. Full logical frame charges remain until consumption/cleanup, including under TLS retries. Per-client and aggregate output caps apply. Queue overflow or queue-allocation failure closes only the affected recipient; the responder and unrelated peers remain usable. These failures produce no new response allocation on the responder. Preparation allocation failure closes only the source. A self-directed result naturally shares source/recipient failure ownership.
+LoginHub holds SharedResultFrame in its bounded output queues. Partial TCP/TLS sends retain the pinned front and independent offset. The full frame counts toward the limit until consumption or cleanup, including during TLS retries. A terminal status discards untouched DRES frames and lets an already pinned frame finish first. Exceeding the per-client cap or failing to allocate a queue entry closes the affected recipient. The aggregate cap refuses the enqueue when the recipient still has room in its own queue. These failures require no response allocation on the responder. Preparation allocation failure closes the source. For a self-directed result, both roles belong to the same session.
 
 | Condition | Wire behavior |
 | --- | --- |

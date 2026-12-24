@@ -34,14 +34,14 @@ private:
     friend class ResultRouter;
     struct Attempt { bool started{false}; };
     RoutedResult(std::shared_ptr<const detail::ResultDomain> domain, users::SessionId sender,
-                 users::SessionId recipient, SharedResultFrame frame, std::optional<std::string> token,
+                 users::SessionId recipient, SharedResultFrame frame, std::string token,
                  std::optional<search::ActiveSearch> search, std::shared_ptr<Attempt> attempt)
         : domain_(std::move(domain)), sender_(sender), recipient_(recipient), frame_(std::move(frame)),
           token_(std::move(token)), search_(search), attempt_(std::move(attempt)) {}
     std::shared_ptr<const detail::ResultDomain> domain_;
     users::SessionId sender_, recipient_;
     SharedResultFrame frame_;
-    std::optional<std::string> token_;
+    std::string token_;
     std::optional<search::ActiveSearch> search_;
     std::shared_ptr<Attempt> attempt_;
 };

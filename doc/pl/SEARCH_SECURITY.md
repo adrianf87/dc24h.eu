@@ -34,7 +34,7 @@ Zapytania, wysyłane wyniki i odbierane wyniki mają niezależne budżety liczby
 
 Koszt obejmuje zdekodowany FOURCC, nagłówki źródła/celu, selektory/znaki, nazwy/wartości pól (również nieznane) i separatory, bez LF. Lokalne obiekty ponad limit ramki/liczby pól otrzymują nasycony koszt przed parsowaniem typowanym. Koszt nie mnoży się przez liczbę odbiorców; istniejące limity wyjścia, ramek i połączeń nadal ograniczają pracę transportu.
 
-Zmiana nadawcy nie omija osobnego budżetu celu: odbierane DRES współdzielą jeden limit życia sesji odbiorcy. Wyczerpanie odrzuca wynik przed kolejką i zachowuje użyteczność obu klientów. Dane nie są zapamiętywane do ponowienia. Bezpośrednie URES klientów omija hub; TLS i limity huba nie kontrolują zewnętrznego UDP.
+Zmiana nadawcy nie omija osobnego budżetu celu: odbierane DRES współdzielą jeden limit życia sesji odbiorcy. Wyczerpanie odrzuca wynik przed kolejką i zachowuje użyteczność obu klientów. Jeśli późniejsza odmowa kolejki zbiorczej odrzuci ten wynik, hub przywraca odbiorcy kredyt liczby i bajtów. Budżet nadawcy pozostaje pobrany. Dane nie są zapamiętywane do ponowienia. Bezpośrednie URES klientów omija hub; TLS i limity huba nie kontrolują zewnętrznego UDP.
 
 Powiadomienia ochrony współdzielą **jedno pozwolenie na sekundę na połączenie źródła** dla zapytań/wyników, uprawnień, wymaganego TO i limitu odbiorcy. Poprawny ruch i zmiany uprawnień nie zerują okna. Błędy typowanej walidacji/aktywnego TO zachowują stałe komunikaty, ale ich próby zużywają budżet nadawcy. Błędy limitu/alokacji kolejki odbiorcy zachowują izolację i nie wymagają alokacji odpowiedzi do źródła.
 
@@ -69,7 +69,7 @@ Zaufane `LoginLimits.search` i `network::Options.search` zawierają te same usta
 
 ## Weryfikacja i granice
 
-`search.security` sprawdza niezależne budżety liczby/bajtów/odbiorcy, atomowe pobieranie, dokładne ułamkowe odnawianie, wspólne powiadomienia, skrajny/cofnięty czas i rozmiary, brak alokacji, błędne/nadmierne lokalne próby, pierwszeństwo uprawnień, zaufane nadanie/cofnięcie, brak odnowienia kredytów, reconnect, wymagany TO i wielu nadawców do jednego celu. Dotychczasowe testy obciążające parser jawnie podnoszą limit zapytań, żeby niezależnie zachować zakres semantyczny.
+`search.security` sprawdza niezależne budżety liczby/bajtów/odbiorcy, atomowe pobieranie, dokładne ułamkowe odnawianie, wspólne powiadomienia, skrajny/cofnięty czas i rozmiary, brak alokacji, błędne/nadmierne lokalne próby, pierwszeństwo uprawnień, zaufane nadanie/cofnięcie, brak odnowienia kredytów, reconnect, wymagany TO, wielu nadawców do jednego celu oraz przywrócenie kredytu odbiorcy po odmowie kolejki. Dotychczasowe testy obciążające parser jawnie podnoszą limit zapytań, żeby niezależnie zachować zakres semantyczny.
 
 `search.security.process` obejmuje rzeczywiste ADC/ADCS: wyczerpanie nadawcy/odbiorcy, ciche kolejne odmowy, odnowienie, gości/globalne przełączniki, TO, konfigurowalne limity aktywne/wygaszanie, reconnect, stan/źródło, błędy konfiguracji i prywatność API/logów/czatu. Rzeczywiste `adc.searchsecurity.ncdc` / `adcs.searchsecurity.ncdc` pokazują odmowę w ncdc i dalsze działanie połączenia/czatu. Dotychczasowe testy aktywnego/pasywnego UDP, funkcji/wyników, filtrów/TTH, kolejek i sesji pozostają włączone.
 

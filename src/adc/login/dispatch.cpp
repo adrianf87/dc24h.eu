@@ -38,9 +38,10 @@ void LoginHub::receive(Id id, const Message& message, chat::FloodClock::time_poi
     catch (const std::bad_alloc&) {
         if (message.kind != Command::sup && message.kind != Command::inf &&
             message.kind != Command::sta && message.kind != Command::qui &&
-            message.kind != Command::msg && !connection_request) { throw; }
+            message.kind != Command::msg && !search_message && !connection_request) { throw; }
         // Include negotiation, validation and terminal diagnostics in source fault isolation.
         if (message.kind == Command::msg) { attempts.chat.outcome(chat::Event::internal_error); }
+        if (search_message) { attempts.search.outcome(search::Outcome::error); }
         attempts.transfer.outcome(transfers::Outcome::error);
         attempts.outcome = "error";
         if (found != peers_.end()) {
@@ -163,10 +164,6 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
     InfFieldFailure failure;
     try { observation=peer.session.observe(Direction::from_client,message,&failure); }
     catch (const std::bad_alloc&) {
-        if (message.kind==Command::sch || message.kind==Command::res) {
-            search_attempt.outcome(search::Outcome::error);
-            check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));return;
-        }
         if (message.kind==Command::ctm || message.kind==Command::rcm) {
             transfer_attempt.outcome(transfers::Outcome::error);
             check_model(sessions_.force_close(peer.lifecycle.id(),users::CloseCause::internal_error,users::Clock::now()));return;

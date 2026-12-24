@@ -1,5 +1,7 @@
 # ADC RES — alpha-0.5.8
 
+**RC.2 Build 84:** DRES validation checks the escaped wire size without building a temporary frame and copies the decoded name and token only after all fields pass. An allocation failure while preparing an early DRES rejection closes only the source connection. The real ncdc tests cover file and directory results over ADC and ADCS, including a Unicode directory name and a token containing spaces.
+
 **Current increment — alpha-0.6.5:** [Protocol Negotiation](PROTOCOL_NEGOTIATION.md) gives Transfer Core owning protocol values and explicit ADC/1.0 plaintext / ADCS/1.0 TLS intent. Pure preference/capability selection never downgrades required TLS. Live CTM/RCM preserve the selected name and extension compatibility; peer failure replies retain opaque tokens. Real ncdc tests cover certificate-checked TLS peer handshakes over both hub transports, alongside the terminal-backpressure regression.
 
 **Increment delivered in alpha-0.6.4:** [Connection Routing](CONNECTION_ROUTING.md) consolidates D/E CTM and RCM admission and delivery into one SID router, one immutable packet type and one bounded queue path. Recipients are fixed ready-session lifetimes: D targets only, E targets then independently echoes to the source. Tokens never select recipients; existing roles, wire validation, errors and privacy remain. Mixed-pair tests use the same token without crossing audiences.
@@ -28,7 +30,7 @@ Based directly on main `f5c80aa0142b4ae6aa751ccde9a9b9e95dad1a9b` (alpha-0.5.7 a
 
 `adc/res.hpp` exposes `parse_res(body)` returning `variant<ResRequest, ParseError, ResError>` and `validate_res(message)` returning `variant<ResRequest, ResError>`. The body excludes LF. Generic frame/escaping/UTF-8/NFC/header failures preserve ParseError. An immutable ResRequest owns both its checked original Message and a `search::ItemData`, optional available-slot count and optional decoded opaque token. Copies/moves retain ownership. Original field order, unknown fields (including repeats), numeric spellings and token bytes survive ordinary ADC serialization. No separate wire serializer is added.
 
-The initial hub profile supports **DRES only**, with valid source/target SIDs, no feature selectors and zero positional parameters. The generic ADC parser still recognizes other message types. B/F/E results receive a recoverable semantic refusal in NORMAL; C/U/H/I are outside the existing hub session profile. This is a bounded application profile, not a claim of complete ADC result support. Validation checks hostile hand-built Messages via bounded shared serialization/reparse, including unknown fields.
+The initial hub profile supports **DRES only**, with valid source/target SIDs, no feature selectors and zero positional parameters. The generic ADC parser still recognizes other message types. B/F/E results receive a recoverable semantic refusal in NORMAL; C/U/H/I are outside the existing hub session profile. This is a bounded application profile, not a claim of complete ADC result support. Validation uses the serializer's syntax and escaped-length checks on hand-built Messages, including unknown fields.
 
 ## Fields and application limits
 

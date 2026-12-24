@@ -112,6 +112,20 @@ void attempt_and_generations() {
     require(std::get<ResultRoutingError>(router.dispatch(expires,[](auto,const auto&){return true;},users::TimePoint{}+1s))==ResultRoutingError::inactive_search,"Exact expiry boundary ignored");
     require(!core.find_search(id(1),"opaque",users::TimePoint{}+1s),"Result renewed the deadline");
 }
+void dispatch_keeps_frame_alive() {
+    users::SessionManager sessions(8); add(sessions,1); add(sessions,2);
+    search::Core core(sessions); ResultRouter router(core); (void)active(core);
+    auto result = prepared(router);
+    const std::weak_ptr<const ResultFrame> original = result.frame();
+    auto replacement = prepared(router);
+    const ResultRouter::Sink sink = [&](auto target, const auto& frame) {
+        result = std::move(replacement);
+        require(target == id(1) && frame && original.lock() == frame, "Replacing the plan changed the sink frame");
+        return true;
+    };
+    require(std::get<search::DispatchReport>(router.dispatch(result, sink, {})).queued == 1,
+            "Replaced result plan interrupted dispatch");
+}
 void lifetime_rechecks() {
     for (const bool close_sender:{false,true}) {
         users::SessionManager sessions(8); add(sessions,1); add(sessions,2);
@@ -142,6 +156,17 @@ void preparation_faults() {
             std::get<std::string>(serialize(message))==body+"\n","Fault mutated search/session/input");
     }
     require(failed && success,"Preparation fault campaign missed a path");
+
+    const auto ascii_fields = " FN/share/" + std::string(256, 'x') + " SI0 TR" + root;
+    for (const auto& [destination, error] : {
+        std::pair{"AAAZ", ResultRoutingError::recipient_unavailable},
+        std::pair{"AAAB", ResultRoutingError::inactive_search}}) {
+        const auto rejected = parse(std::string("DRES AAAC ") + destination + ascii_fields + " TOunknown");
+        allocation_budget = 0;
+        const auto actual = router.prepare(id(2), rejected, {});
+        allocation_budget = -1;
+        require(std::get<ResultRoutingError>(actual) == error, "Rejected DRES required an owned frame or descriptor");
+    }
 }
 void drain(LoginHub& hub,std::uint64_t owner) {
     while (!hub.output(owner).empty() && !hub.must_close(owner)) { hub.consume(owner,hub.output(owner).size()); }
@@ -152,6 +177,59 @@ std::string join(LoginHub& hub,std::uint64_t owner) {
     TigerDigest pid{}; pid[0]=static_cast<std::uint8_t>(owner);
     hub.receive(owner,parse("BINF "+source+" NIUser"+std::to_string(owner)+" ID"+tiger_base32(*tiger192(pid))+" PD"+tiger_base32(pid)));
     drain(hub,owner); require(hub.ready(owner),"Guest not ready"); return source;
+}
+
+void closing_recipient_preserves_only_pinned_results() {
+    LoginHub hub;
+    const auto source = join(hub, 1);
+    const auto unexposed = join(hub, 2);
+    const auto exposed = join(hub, 3);
+    for (const auto owner : {1, 2, 3}) { drain(hub, owner); }
+
+    const auto body = wire(source, exposed, "");
+    hub.receive(1, parse(wire(source, unexposed, "")));
+    hub.receive(1, parse(body));
+    hub.receive(1, parse(body));
+    require(hub.queued_bytes() == 3 * (body.size() + 1), "Expected three queued result frames");
+    const auto pinned = hub.output_for_write(3);
+    require(pinned.size() == body.size() + 1 && pinned.starts_with(body), "Expected a pinned DRES");
+
+    hub.close(2, CloseReason::idle_timeout);
+    hub.close(3, CloseReason::idle_timeout);
+    require(hub.output_for_write(2).starts_with("ISTA 230 "), "An untouched result delayed terminal output");
+    require(hub.output_for_write(3).data() == pinned.data() && hub.output(3) == pinned,
+            "Closing the recipient invalidated the transport's result buffer");
+    hub.consume(3, pinned.size());
+    require(hub.output_for_write(3).starts_with("ISTA 230 ") && hub.ready(1),
+            "The pinned result did not drain before terminal output");
+    for (const auto owner : {2, 3}) { drain(hub, owner); hub.disconnect(owner, false); }
+    require(hub.queued_bytes() == 0, "Recipient close leaked its result queue charge");
+}
+
+void aggregate_pressure_refuses_result() {
+    LoginLimits limits;
+    limits.output_per_client = limits.output_total = 1024;
+    LoginHub hub(limits);
+    const auto source = join(hub, 1);
+    const auto first = join(hub, 2);
+    const auto second = join(hub, 3);
+    for (const auto owner : {1, 2, 3}) { drain(hub, owner); }
+
+    const auto fields = " FN/share/" + std::string(640, 'x') + " SI0 TR" + root;
+    const auto first_body = "DRES " + source + ' ' + first + fields;
+    const auto second_body = "DRES " + source + ' ' + second + fields;
+    hub.receive(1, parse(first_body));
+    const auto pinned = hub.output_for_write(2);
+    hub.consume(2, 5);
+    hub.receive(1, parse(second_body));
+    require(hub.ready(1) && hub.ready(2) && hub.ready(3) && hub.output(1).empty() && hub.output(3).empty(),
+            "Aggregate pressure affected a healthy peer");
+    require(pinned.size() == first_body.size() + 1 && hub.queued_bytes() == pinned.size() &&
+            hub.output_for_write(2).data() == pinned.data() + 5, "Refusal changed the charge or the pinned result");
+    hub.consume(2, pinned.size() - 5);
+    hub.receive(1, parse(second_body));
+    require(hub.output(3) == second_body + '\n' && hub.queued_bytes() == second_body.size() + 1,
+            "Released capacity did not accept the next result");
 }
 
 void queues_and_failure_isolation() {
@@ -186,7 +264,9 @@ void queues_and_failure_isolation() {
 }
 } // namespace
 int main() {
-    try { direct_wire_and_validation(); attempt_and_generations(); lifetime_rechecks(); preparation_faults(); queues_and_failure_isolation();
+    try { direct_wire_and_validation(); attempt_and_generations(); dispatch_keeps_frame_alive(); lifetime_rechecks();
+        preparation_faults(); closing_recipient_preserves_only_pinned_results(); aggregate_pressure_refuses_result();
+        queues_and_failure_isolation();
         std::cout<<"PASS: result target/token/lifetime routing, queues and allocation isolation\n";
     } catch (const std::exception& error) { allocation_budget=-1;std::cerr<<"FAIL: "<<error.what()<<'\n';return 1; }
 }

@@ -67,13 +67,13 @@ Liczby pól, rozmiary poszczególnych wartości, liczby/enum i suma bajtów są 
 
 Opcjonalny `Selection` zawiera wymagane i wykluczone funkcje. Łącznie dopuszcza do 32 selektorów. Nazwa ma cztery znaki: pierwsze trzy wielkie litery ASCII, ostatni wielka litera lub cyfra. Powtórzenia i sprzeczne wymaganie/wykluczenie są odrzucane zamiast zmieniane. Bieżący publiczny Profile musi zawierać wszystkie wymagane funkcje i żadnej wykluczonej. To wybór możliwości, nie uwierzytelnienie/uprawnienie ani dowód osiągalności sieciowej. Wybór nie ufa deklaracjom udziału, liczby plików, slotów, ról ani IP.
 
-Bez selektorów wybierani są wszyscy gotowi użytkownicy, także nadawca. ID rosną; zbieranie używa ograniczonych stron SessionManager po 256 pozycji i może objąć maksymalnie 65535 sesji rejestru. Z selektorami nadawca jest uwzględniany tylko po ich spełnieniu. Poprawny plan z zerową liczbą odbiorców jest dozwolony. Sesje pending/negotiating/identified/closing/closed są pomijane.
+Rozgłoszenie bez selektorów korzysta z migawki gotowych sesji w SessionManager, która obejmuje nadawcę. ID rozgłoszenia są uporządkowane rosnąco i ograniczone pojemnością rejestru do 65535 sesji. Z selektorami Core przegląda strony po maksymalnie 256 pozycji i uwzględnia nadawcę, jeśli spełnia warunki wyboru. Poprawny plan z zerową liczbą odbiorców jest dozwolony. Sesje pending, negotiating, identified, closing i closed są pomijane.
 
 Plan ma własny sprawdzony Query, źródło, Selection i migawkę ID życia odbiorców; nie kopiuje profili, nicków, CID, PID, IP ani sekretów. Późniejsze dołączenia nie trafiają do planu. Usuniętego odbiorcy nie zastępuje nowe połączenie z ponownie użytym SID. Przechowywany nieprzezroczysty token domeny wiąże plan z konkretnym Core, także po zniszczeniu i utworzeniu nowego silnika pod tym samym adresem pamięci. Kopia planu zachowuje tę własność. Przygotowanie nie zmienia rejestru/kolejek, a błąd alokacji nie publikuje częściowego planu.
 
 ## Kontrakt dispatch
 
-`dispatch(plan, sink)` sprawdza domenę, aktualną tożsamość/gotowość nadawcy i niepusty sink przed próbami odbiorców. Przed każdym sink ponownie sprawdza nadawcę, ID życia, gotowość i funkcje odbiorcy. Utrata funkcji oznacza niedostępność; uzyskanie funkcji nie dodaje ID nieobecnego w planie. Sama zmiana nicka nie unieważnia stabilnego SID.
+`dispatch(plan, sink)` sprawdza domenę, aktualną tożsamość i gotowość nadawcy oraz obecność funkcji sink przed próbami dostarczenia. Zachowuje pierwotne dane planu przez wszystkie wywołania sink, a dla aktywnego wyszukiwania sprawdza pierwotną generację tokena. Przed każdym wywołaniem sink ponownie sprawdza nadawcę, ID życia, gotowość i funkcje odbiorcy. Utrata funkcji oznacza niedostępność, a uzyskanie nowej funkcji może dodać odbiorcę dopiero do kolejnego planu. Sama zmiana nicka nie unieważnia stabilnego SID.
 
 | Pole raportu | Znaczenie |
 | --- | --- |

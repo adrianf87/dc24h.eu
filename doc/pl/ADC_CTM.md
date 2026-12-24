@@ -64,9 +64,9 @@ LoginHub przechowuje współdzielony pakiet w dotychczasowym ograniczonym FIFO, 
 | --- | --- |
 | Źródło przed logowaniem/niegotowe | Dotychczasowe fatalne 244. |
 | Podszycie pod SID | Dotychczasowe fatalne 240 przed CTM. |
-| Błąd semantyczny, B/F lub cel do siebie | Odwracalne `100 Invalid connection request FC<FOURCC>`. |
-| Brak aktywnej ścieżki TCP nadawcy | Odwracalne `100 CTM sender is not TCP active FC<FOURCC>`. |
-| Brak/zamykanie celu | Odwracalne `140 CTM recipient unavailable FC<FOURCC>`. |
+| Błąd semantyczny, B/F lub cel do siebie | Odwracalne `100 Nieprawidłowe żądanie połączenia FC<FOURCC>`. |
+| Brak aktywnej ścieżki TCP nadawcy | Odwracalne `100 Nadawca CTM nie ma aktywnego TCP FC<FOURCC>`. |
+| Brak/zamykanie celu | Odwracalne `140 Odbiorca CTM jest niedostępny FC<FOURCC>`. |
 | RCM | Dotychczasowe odwracalne `125 Command not implemented`. |
 
 Błędy surowej składni pozostają w kodeku transportu. Inne niepoprawne kierunki nagłówka zachowują odmowę maszyny stanów; poprawny obiekt typowany nie nadaje praw wysyłania. Diagnostyka nie odbija protokołu/tokenu/rozszerzeń. CTM nie trafia do liczników Chat/Search, treści logów, SQL, API i eksportu panelu; nadal obowiązują ogólne liczniki ramek/bajtów ADC. Brak historii transferów, ustawień, metryk, endpointu, zależności i migracji. Nadal działają limity ramek/IP/wyjścia; osobne prawa i antyflood transferów należą do późniejszego etapu.

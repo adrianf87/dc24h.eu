@@ -1,5 +1,25 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 84
+
+- Report invalid `[transfers]` anti-flood limits and the other uncatalogued `--check-config` validation errors in the US and PL diagnostic catalogs instead of the generic unexpected-process error.
+- Correct the US and PL ADC_STATUS notes so STA errors 41 and 42 accept an opaque TO token and a bounded visible-ASCII PR value.
+- Add the missing CTM, RCM and connection-policy refusals to the US and PL hub message catalogs so a Polish hub answers those cases in Polish. Keep the US wire text unchanged. An upgrade appends missing catalog keys and leaves administrator translations in place.
+- Report invalid `[search]` anti-flood and token limits from `--check-config` in the US and PL diagnostic catalogs instead of the generic unexpected-process error.
+- Restore a recipient's incoming DRES count and byte credit when aggregate queue pressure refuses the result before insertion. Keep sender quota charged and leave both sessions usable.
+- Publish a zero UDP port when the matching ADC address is missing or unusable. Restore the declared port when the address returns, and verify ncdc switches between UDP and hub DRES without reconnecting.
+- Check the ready recipient and active search token before copying a DRES into its output frame. Keep the original frame alive throughout dispatch.
+- Drop untouched DRES ahead of terminal output and preserve frames pinned by TCP/TLS. Cover aggregate queue pressure and capacity recovery.
+- Validate DRES before allocating owned name, token or temporary wire storage. Keep allocation failures during early result rejection local to the source connection.
+- Verify file and directory DRES from real ncdc over ADC and ADCS, including an escaped token and a Unicode directory name.
+- Discard queued search requests before terminal disconnect when the transport has yet to expose the frame. Preserve search frames pinned by the transport.
+- Use binary lookup for larger compiled FSCH selector lists during fanout. Verify the advertised SU limit, exact feature codes, and ncdc's passive-to-active TCP4 transition over ADC and ADCS.
+- Release active search tokens as soon as the owner starts closing, even while queued output drains. Isolate allocation failures in early SCH diagnostics to the source connection.
+- Keep the original frame and search generation through ADC search dispatch and rollback. Expire token windows during idle hub maintenance so WebAdmin reflects timeouts without requiring search traffic.
+- Preserve ADC file names made of spaces in Search descriptors and keep result metadata consistent if a copy fails. Check exact hash-only searches from ncdc over ADC and ADCS.
+- Keep checked descriptors and ADC SCH requests intact when copying runs out of memory. Reject projections from moved-from SCH requests so they cannot lose filters.
+- Add the Build 84 upgrade manifest for the Stage IV installation inventory with hub migration 13 and WebAdmin migration 11. Build 83 can upgrade directly.
+
 ## dc24h.eu RC.2 Build 75
 
 - Build the Debian Stage V qualification verifier in C++20 and use it to validate reports from the same commit, workflow run and attempt.

@@ -48,7 +48,7 @@ public:
     static constexpr std::size_t max_page_size = 256;
     using ClosingObserver = std::function<void(SessionId)>;
     explicit SessionManager(std::size_t capacity);
-    // The owner-thread observer only schedules transport work and cannot throw.
+    // The owner-thread observer cannot throw or mutate this registry.
     explicit SessionManager(Limits limits, ClosingObserver closing = {});
     SessionManager(const SessionManager&) = delete;
     SessionManager& operator=(const SessionManager&) = delete;

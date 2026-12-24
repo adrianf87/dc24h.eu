@@ -53,7 +53,7 @@ The five policy booleans are `queries_enabled`, `results_enabled`, `guest_querie
 
 Received equals the sum of its five outcome counters before saturation, for a single owner-thread snapshot. Queue counters are separate dimensions; one broadcast may queue many copies, and target failure is not a source error. Queued means accepted for output, not socket delivery or client acceptance. Security notices and system responses do not count as search copies. Target queue allocation failure remains a refusal and isolates that target.
 
-`tracked_searches` is the number of **stored token windows** in Core. Expiry is lazy, so an expired record can remain until normal Core cleanup; viewing the status never forces an expiry sweep. Disconnect, query permission revocation and explicit cancellation/normal cleanup remove windows. Tokenless searches do not add records. This is neither a file/result count nor an exact count of currently unexpired searches. The UI labels it “Tracked token windows” with the lazy-expiry explanation.
+`tracked_searches` reports the number of **stored token windows** in the latest reactor snapshot. In Build 84 the reactor removes due entries via the deadline index before publishing this snapshot, including during idle periods. Disconnect, query permission revocation and explicit cancellation also remove windows. Searches with TO create these records. The UI labels the gauge “Tracked token windows.”
 
 ## API and threading
 

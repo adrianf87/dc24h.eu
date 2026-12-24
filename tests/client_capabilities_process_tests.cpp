@@ -50,6 +50,8 @@ void check_family(const std::string& binary, const std::string& openssl, bool ip
     const std::string suffix = ipv6 ? "6" : "4";
     const std::string address = ipv6 ? "::1" : "127.0.0.1";
     const std::string unspecified = ipv6 ? "::" : "0.0.0.0";
+    const auto udp_field = "U" + suffix;
+    const auto udp_port = udp_field + "1515";
     Peers peers;
     for (unsigned index = 0; index < peers.size(); ++index) {
         auto& peer = peers[index];
@@ -75,7 +77,7 @@ void check_family(const std::string& binary, const std::string& openssl, bool ip
         for (const bool active_target : {false, true}) {
             for (auto [peer, active] : {std::pair{source.get(), active_source}, std::pair{target.get(), active_target}}) {
                 // UDP and ADCS declarations do not imply an incoming TCP listener.
-                update(peers, *peer, "SUUDP" + suffix + ",ADCS" + (active ? ",TCP" + suffix : "") + " U" + suffix + "1515");
+                update(peers, *peer, "SUUDP" + suffix + ",ADCS" + (active ? ",TCP" + suffix : "") + ' ' + udp_port);
             }
             request(peers, *source, *target, active_source, active_target, sequence);
             request(peers, *target, *source, active_target, active_source, sequence);
@@ -87,9 +89,10 @@ void check_family(const std::string& binary, const std::string& openssl, bool ip
     update(peers, *target, "SU");
     request(peers, *source, *target, false, false, sequence);
     update(peers, *source, "SUTCP" + suffix);
-    update(peers, *source, "I" + suffix);
+    // The address and its projected UDP port change in the same INF.
+    update(peers, *source, "I" + suffix, "I" + suffix + ' ' + udp_field + '0');
     request(peers, *source, *target, false, false, sequence);
-    update(peers, *source, "I" + suffix + unspecified, "I" + suffix + address);
+    update(peers, *source, "I" + suffix + unspecified, "I" + suffix + address + ' ' + udp_port);
     request(peers, *source, *target, true, false, sequence);
 
     const auto after = hub.status();

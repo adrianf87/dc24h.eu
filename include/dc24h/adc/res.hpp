@@ -14,6 +14,9 @@ enum class ResError {
 // Virtual names are metadata, never filesystem paths. No routing or correlation.
 class ResRequest final {
 public:
+    ResRequest(const ResRequest&) = default;
+    ResRequest(ResRequest&& other) noexcept;
+    ResRequest& operator=(ResRequest other) noexcept;
     [[nodiscard]] const Message& message() const noexcept { return message_; }
     [[nodiscard]] const search::ItemData& item() const noexcept { return item_; }
     [[nodiscard]] const std::optional<std::int64_t>& slots() const noexcept { return slots_; }

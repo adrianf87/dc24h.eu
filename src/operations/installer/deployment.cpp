@@ -12,6 +12,7 @@
 #include <charconv>
 #include <iostream>
 #include <regex>
+#include <set>
 
 namespace dc24h::installer {
 namespace {
@@ -264,6 +265,52 @@ void prepare_hub_state(const Json& record, const std::string& hub_password, bool
     publish(paths.hub_state / "adc.key", adc_key(record), 0600, uid, gid, replace);
 }
 
+std::string merge_language_catalog(std::string_view existing, std::string_view shipped) {
+    std::set<std::string> present;
+    const auto collect = [&](std::string_view catalog) {
+        while (!catalog.empty()) {
+            const auto end = catalog.find('\n');
+            auto line = catalog.substr(0, end);
+            catalog.remove_prefix(end == std::string_view::npos ? catalog.size() : end + 1);
+            if (line.ends_with('\r')) {
+                line.remove_suffix(1);
+            }
+            if (line.empty() || line.starts_with('#')) {
+                continue;
+            }
+            const auto tab = line.find('\t');
+            if (tab != std::string_view::npos && tab > 0) {
+                present.emplace(line.substr(0, tab));
+            }
+        }
+    };
+    collect(existing);
+    std::string merged(existing);
+    if (!merged.empty() && !merged.ends_with('\n')) {
+        merged.push_back('\n');
+    }
+    std::string_view remaining(shipped);
+    while (!remaining.empty()) {
+        const auto end = remaining.find('\n');
+        auto line = remaining.substr(0, end);
+        remaining.remove_prefix(end == std::string_view::npos ? remaining.size() : end + 1);
+        if (line.ends_with('\r')) {
+            line.remove_suffix(1);
+        }
+        if (line.empty() || line.starts_with('#')) {
+            continue;
+        }
+        const auto tab = line.find('\t');
+        if (tab == std::string_view::npos || tab == 0 || present.contains(std::string(line.substr(0, tab)))) {
+            continue;
+        }
+        present.emplace(line.substr(0, tab));
+        merged.append(line);
+        merged.push_back('\n');
+    }
+    return merged;
+}
+
 void install_hub(const fs::path& source, const InstallSettings& settings, const InstallPaths& paths,
                  bool public_trust, bool replace) {
     const auto [uid, gid] = hub_identity();
@@ -298,8 +345,15 @@ void install_hub(const fs::path& source, const InstallSettings& settings, const 
                 const auto directory = paths.hub_language / lang;
                 const auto catalog = directory / "messages.tsv";
                 ensure_directory(directory, 0755);
+                const auto shipped = read_file(source / "languages" / lang / "messages.tsv");
                 if (!exists_entry(catalog)) {
-                    publish(catalog, read_file(source / "languages" / lang / "messages.tsv"), 0644);
+                    publish(catalog, shipped, 0644);
+                } else if (fs::is_regular_file(fs::symlink_status(catalog))) {
+                    const auto current = read_file(catalog);
+                    const auto merged = merge_language_catalog(current, shipped);
+                    if (merged != current) {
+                        publish(catalog, merged, 0644, 0, 0, true);
+                    }
                 }
             }
         }

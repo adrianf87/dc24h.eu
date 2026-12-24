@@ -57,7 +57,9 @@ bool SearchRouter::cancel(const RoutedSearch& message) noexcept {
     const auto* active = std::get_if<search::ActivePlan>(&message.admission_);
     return active && core_.complete(*active);
 }
-SearchDispatch SearchRouter::dispatch(const RoutedSearch& message, const Sink& sink, users::TimePoint now) {
+SearchDispatch SearchRouter::dispatch(const RoutedSearch& routed, const Sink& sink, users::TimePoint now) {
+    // Keep the frame, token generation and attempt alive across sink calls.
+    const auto message = routed;
     if (!message.frame_ || !message.attempt_) { return SearchRoutingError::invalid_message; }
     if (!core_.owns(message.plan())) { return SearchRoutingError::foreign_plan; }
     if (!sink) { return SearchRoutingError::missing_sink; }

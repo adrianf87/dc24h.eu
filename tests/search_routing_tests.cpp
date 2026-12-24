@@ -132,6 +132,31 @@ void multipage_and_faults() {
     }
     require(failed && success,"Routing allocation campaign missed failure/success");
 }
+void dispatch_keeps_original_frame_and_token() {
+    users::SessionManager sessions(3);
+    for (std::uint64_t n = 1; n <= 3; ++n) { add(sessions, n); }
+    search::Core core(sessions);
+    SearchRouter router(core);
+    const std::string token(128, 't');
+    auto routed = prepared(router, "BSCH AAAB ANoriginal TO" + token);
+    auto replacement = prepared(router, "BSCH AAAB ANreplacement TOreplacement");
+    const auto frame = routed.frame();
+    std::size_t count = 0;
+    bool original_frame = true;
+    const SearchRouter::Sink sink = [&](auto, const SharedSearchFrame& current) {
+        if (count++ == 0) { routed = std::move(replacement); }
+        original_frame = original_frame && current == frame;
+        return false;
+    };
+
+    allocation_budget = 0;
+    const auto report = router.dispatch(routed, sink, {});
+    allocation_budget = -1;
+    require(std::get<search::DispatchReport>(report) == search::DispatchReport{0,0,3,0} &&
+            count == 3 && original_frame, "Dispatch switched frames or allocated after the sink was constructed");
+    require(!core.find_search(id(1), token, {}) && core.find_search(id(1), "replacement", {}).has_value(),
+            "Zero-queue rollback canceled the wrong search generation");
+}
 void drain(LoginHub& hub,std::uint64_t owner) {
     while (!hub.output(owner).empty() && !hub.must_close(owner)) { hub.consume(owner,hub.output(owner).size()); }
 }
@@ -142,11 +167,72 @@ std::string join(LoginHub& hub,std::uint64_t owner) {
     hub.receive(owner,parse("BINF "+source+" NIUser"+std::to_string(owner)+" ID"+tiger_base32(*tiger192(pid))+" PD"+tiger_base32(pid)));
     drain(hub,owner); require(hub.ready(owner),"Guest not ready"); return source;
 }
+void closing_owner_releases_searches() {
+    LoginHub hub;
+    const auto source = join(hub, 1);
+    const auto other = join(hub, 2);
+    drain(hub, 1);
+    hub.receive(1, parse("BSCH " + source + " ANclosing TOshared"));
+    hub.receive(2, parse("BSCH " + other + " ANsurviving TOshared"));
+    require(hub.search_statistics().tracked_searches == 2, "Expected two active search windows");
+
+    hub.close(1, CloseReason::shutdown);
+    require(hub.closing(1) && !hub.output(1).empty(), "Expected output pending during graceful close");
+    require(hub.search_statistics().tracked_searches == 1, "Closing owner retained its search window during output drain");
+    require(hub.output(2) == "BSCH " + source + " ANclosing TOshared\n", "Closing owner invalidated an accepted frame");
+    hub.disconnect(1, false);
+    require(hub.search_statistics().tracked_searches == 1, "Disconnect removed a surviving owner's window");
+    hub.disconnect(2, false);
+    require(hub.search_statistics().tracked_searches == 0, "Direct disconnect left an active search window");
+}
+void closing_recipient_discards_unexposed_search() {
+    LoginHub hub;
+    const auto source = join(hub, 1);
+    const auto closing = join(hub, 2);
+    const auto exposed = join(hub, 3);
+    drain(hub, 1);
+    drain(hub, 2);
+    hub.receive(2, parse("BINF " + closing + " SUTCP4"));
+    hub.receive(3, parse("BINF " + exposed + " SUTCP4"));
+    for (const auto owner : {1, 2, 3}) { drain(hub, owner); }
+
+    const auto body = "FSCH " + source + " +TCP4 ANclose";
+    hub.receive(1, parse(body));
+    require(hub.output(2) == body + '\n' && hub.output(3) == hub.output(2),
+            "Expected the same queued feature search for both recipients");
+    const auto pinned = hub.output_for_write(3);
+    require(!pinned.empty(), "Expected an exposed search frame");
+
+    hub.close(2, CloseReason::idle_timeout);
+    hub.close(3, CloseReason::idle_timeout);
+    require(hub.output_for_write(2).starts_with("ISTA 230 "),
+            "An unexposed search delayed terminal output to a closing recipient");
+    require(hub.output_for_write(3).data() == pinned.data() && hub.output(3) == pinned,
+            "Closing the recipient invalidated the exposed search buffer");
+    hub.consume(3, pinned.size());
+    require(hub.output_for_write(3).starts_with("ISTA 230 ") && hub.ready(1),
+            "The exposed frame did not drain before terminal output");
+}
+void search_diagnostic_allocation_is_peer_local() {
+    LoginHub hub;
+    const auto source = join(hub, 1);
+    hub.connect(2, "127.0.0.1");
+    const auto early = parse("BSCH AAAB ANbeforeReady");
+    allocation_budget = 0;
+    hub.receive(2, early);
+    allocation_budget = -1;
+
+    const auto stats = hub.search_statistics();
+    require(hub.must_close(2) && hub.ready(1) && stats.values[0] == 1 && stats.values[5] == 1,
+            "Allocation failure in the early SCH diagnostic escaped peer-local error accounting");
+    hub.receive(1, parse("BSCH " + source + " ANready"));
+    require(hub.output(1) == "BSCH " + source + " ANready\n", "Healthy peer could not search after the diagnostic failure");
+}
 void queues_and_slow_recipient() {
     LoginLimits limits; limits.output_per_client=1024; limits.output_total=4096;
     LoginHub hub(limits); const auto source=join(hub,1), second=join(hub,2); (void)join(hub,3); drain(hub,1); drain(hub,2);
     for (int n=0;n<3;++n) { hub.receive(1,parse("DSCH "+source+" "+second+" AN"+std::string(256,'x'))); }
-    const auto pinned=hub.output(2); const auto* pointer=pinned.data();
+    const auto pinned=hub.output_for_write(2); const auto* pointer=pinned.data();
     const auto body="BSCH "+source+" AN"+std::string(256,'y'); hub.receive(1,parse(body));
     require(hub.must_close(2) && hub.ready(1) && hub.ready(3),"Slow recipient closed healthy search peers");
     require(hub.output(2).data()==pointer && hub.output(2)==pinned,"Queue refusal invalidated a pinned front");
@@ -157,9 +243,36 @@ void queues_and_slow_recipient() {
     drain(hub,3); hub.disconnect(1,false); hub.disconnect(3,false);
     require(hub.queued_bytes()==0 && hub.chat_statistics()==chat::Statistics{},"Search leaked queue charges or chat counters");
 }
+void aggregate_queue_refusal_releases_token() {
+    LoginLimits limits;
+    limits.output_per_client = limits.output_total = 1024;
+    LoginHub hub(limits);
+    const auto source = join(hub, 1);
+    const auto second = join(hub, 2);
+    drain(hub, 1);
+    const auto third = join(hub, 3);
+    drain(hub, 1);
+    drain(hub, 2);
+    const auto backlog = parse("DSCH " + source + ' ' + second + " AN" + std::string(256, 'x'));
+    for (int n = 0; n < 3; ++n) { hub.receive(1, backlog); }
+    const auto queued = hub.queued_bytes();
+    const auto body = "DSCH " + source + ' ' + third + " AN" + std::string(256, 'y') + " TOretry";
+    const auto query = parse(body);
+    hub.receive(1, query);
+    require(hub.ready(3) && hub.output(3).empty() && hub.queued_bytes() == queued &&
+            hub.search_statistics().tracked_searches == 0, "Aggregate refusal closed the target or retained queue/token state");
+
+    drain(hub, 2);
+    hub.receive(1, query);
+    require(hub.output(3) == body + '\n' && hub.search_statistics().tracked_searches == 1,
+            "Token could not be reused after aggregate queue refusal");
+}
 } // namespace
 int main() {
-    try { scopes_and_wire(); lifetime_features_and_tokens(); multipage_and_faults(); queues_and_slow_recipient();
+    try { scopes_and_wire(); lifetime_features_and_tokens(); multipage_and_faults(); dispatch_keeps_original_frame_and_token();
+        queues_and_slow_recipient(); aggregate_queue_refusal_releases_token();
+        search_diagnostic_allocation_is_peer_local(); closing_owner_releases_searches();
+        closing_recipient_discards_unexposed_search();
         std::cout<<"PASS: live search routing scopes, shared queues, lifetimes, tokens and allocation rollback\n";
     } catch (const std::exception& error) { allocation_budget=-1;std::cerr<<"FAIL: "<<error.what()<<'\n';return 1; }
 }

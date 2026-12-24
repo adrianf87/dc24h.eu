@@ -129,6 +129,14 @@ Identity verification rate limit exceeded	Przekroczono limit prób weryfikacji t
 Presence update rate limit exceeded	Przekroczono limit aktualizacji obecności
 Chat message rate limit exceeded	Przekroczono limit tempa wysyłania wiadomości na czacie
 Connection request rate limit exceeded	Przekroczono limit żądań połączenia
+CTM recipient unavailable	Odbiorca CTM jest niedostępny
+RCM recipient unavailable	Odbiorca RCM jest niedostępny
+CTM sender is not TCP active	Nadawca CTM nie ma aktywnego TCP
+RCM requires passive sender and active recipient	RCM wymaga pasywnego nadawcy i aktywnego odbiorcy
+Invalid connection request	Nieprawidłowe żądanie połączenia
+Connection operation is disabled	Operacja połączenia jest wyłączona
+Connection operation not permitted	Operacja połączenia jest niedozwolona
+Connection protocol not permitted	Protokół połączenia jest niedozwolony
 Command not implemented	Polecenie nie jest obsługiwane
 Search result recipient unavailable	Odbiorca wyniku wyszukiwania jest niedostępny
 Search result token is not active	Token wyniku wyszukiwania jest nieaktywny

@@ -55,6 +55,8 @@ Aktywacja i lookup usuwają wygasłe wpisy. Lookup brakującego/niegotowego wła
 
 ## Cykl życia Search Core
 
+W Build 84 pętla zdarzeń huba wywołuje `Core::expire_searches(now)` przy każdym przebiegu konserwacji, także przy braku ruchu. Wygasłe wpisy usuwa przez indeks terminów bez przeglądania aktywnych właścicieli. Kopie uchwytów współdzielą niezmienne bajty tokenu, dzięki czemu dystrybucja ADC zachowuje oryginalną ramkę i generację podczas kolejkowania oraz wycofuje tę rejestrację, gdy żadna ramka nie trafi do kolejki.
+
 Dotychczasowe `prepare()` / `dispatch(Plan, sink)` nadal przygotowują/wykonują koordynację bez rezerwacji TO. Nowe `Core::start(sender, source, data, now, selection)` najpierw sprawdza gotowość i własność źródła, wymaga jawnego tokena, przygotowuje sprawdzone zapytanie/plan odbiorców i rejestruje token. Zwraca `variant<ActivePlan, Error, QueryError, TokenError>`. Błędne zapytanie, selektory, brak tokena, duplikat/limit i awaria alokacji nie publikują częściowego aktywnego planu; wcześniejsze aktywne wpisy i modele użytkowników pozostają nienaruszone (sprzątanie należnych wygaśnięć może nadal nastąpić).
 
 `ActivePlan` posiada Plan i TokenHandle. `dispatch(activePlan, sink, now)` sprawdza domenę Core, nadawcę i bieżącą rejestrację, a następnie istniejące życie odbiorców/funkcje. Przed każdym odbiorcą ponownie sprawdza aktywność tokena. Zakończenie/anulowanie wewnątrz zaufanego sink anuluje pozostałych odbiorców; nie cofa wcześniejszego przyjęcia do kolejki. Dispatch nie alokuje po utworzeniu Sink. Wyjątek sink nadal jest przekazywany po możliwym częściowym dostarczeniu, bez automatycznego ponowienia ani zakończenia.

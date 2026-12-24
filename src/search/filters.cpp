@@ -30,12 +30,22 @@ struct Filter::Compiled {
     ItemType type{ItemType::any};
     std::optional<TthRoot> tth;
 };
+Item::Item(Item&& other) noexcept
+    : data_(std::exchange(other.data_, ItemData{})),
+      folded_(std::exchange(other.folded_, std::string{})) {}
+
+Item& Item::operator=(Item other) noexcept {
+    // Both halves of the candidate were prepared before changing either member.
+    data_ = std::move(other.data_);
+    folded_ = std::move(other.folded_);
+    return *this;
+}
+
 std::variant<Item, ItemError> Item::create(const ItemData& input) {
     if (input.type != ItemType::file && input.type != ItemType::directory) { return ItemError::invalid_type; }
     if (input.bytes && *input.bytes < 0) { return ItemError::invalid_size; }
     if (input.tth && input.type != ItemType::file) { return ItemError::invalid_hash; }
     if (input.name.empty() || input.name.size() > max_item_name_bytes ||
-        std::all_of(input.name.begin(), input.name.end(), [](char c) { return c == ' '; }) ||
         (input.type == ItemType::file && input.name.back() == '/') || !text::valid_public_text(input.name)) {
         return ItemError::invalid_name;
     }

@@ -67,13 +67,13 @@ Counts, per-field byte sizes, sizes/enums and total bytes are checked before UTF
 
 Optional `Selection` contains required and excluded feature names. At most 32 selectors total are allowed. Names have four characters: first three uppercase ASCII letters, fourth uppercase letter or digit. Repeated selectors and required/excluded contradictions are rejected, not silently changed. All required features and none of the excluded features must occur in the current public Profile feature vector. This is capability selection, not authentication/authorization or proof of network reachability. No filtering trusts claimed share size, file count, slots, roles or IP addresses.
 
-Without selectors, all current ready users are selected, including the sender. IDs are ordered increasingly and gathered through bounded 256-entry SessionManager pages; plans can cover the registry's maximum 65535 sessions. With selectors, the sender is included only when it satisfies them. A valid plan with zero recipients is allowed. Pending/negotiating/identified/closing/closed users are excluded.
+Without selectors, the broadcast uses SessionManager's ready-session snapshot, which includes the sender. Broadcast IDs are ordered increasingly and bounded by the registry's maximum of 65535 sessions. With selectors, the Core scans pages of up to 256 entries and includes the sender only when it matches the selection. A valid plan with zero recipients is allowed. Pending, negotiating, identified, closing, and closed users are excluded.
 
 Plan owns its checked Query, source key, Selection and snapshot of recipient lifetime IDs; it does not copy user profiles, nicknames, CIDs, PIDs, IPs or credentials. Later joins are not added. A removed recipient cannot be replaced by a new connection that reuses its SID. A retained opaque routing-domain token binds plans to their originating Core, even after that Core is destroyed and another is constructed at the same memory address. A copied plan retains this ownership contract. Preparation never mutates registry state or queues; allocation failure cannot publish a partial plan.
 
 ## Dispatch contract
 
-`dispatch(plan, sink)` checks its routing domain, current sender identity/readiness and a nonempty sink before attempting recipients. Before each sink it rechecks sender and recipient lifetime, readiness and current recipient features. Capability loss makes that recipient unavailable; a late capability gain does not add an ID absent from the plan. Nickname changes alone do not invalidate a stable SID.
+`dispatch(plan, sink)` checks its routing domain, current sender identity/readiness and a nonempty sink before attempting recipients. Dispatch holds the original plan data across sink calls and, for an active search, checks the original token generation. Before each sink it rechecks sender and recipient lifetime, readiness and current recipient features. Capability loss makes that recipient unavailable, and a late capability gain can add a recipient only to a subsequent plan. Nickname changes alone do not invalidate a stable SID.
 
 The four report fields mean:
 

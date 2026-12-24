@@ -31,8 +31,10 @@ void LoginHub::discard_output(Peer& peer, bool keep_front) noexcept {
         const auto& front = peer.output.front();
         // TLS may pin an exposed buffer before sending any bytes.
         const bool exposed = front.checked || peer.offset != 0;
-        // Cancel untouched chat and the confirmation of a cancelled login.
-        const bool cancel_unexposed = front.message().kind == Command::msg || front.completion == Completion::own_inf;
+        // Cancel untouched chat, search traffic and pending login confirmations.
+        const auto command = front.message().kind;
+        const bool cancel_unexposed = command == Command::msg || command == Command::sch || command == Command::res ||
+            front.completion == Completion::own_inf;
         if (exposed || !cancel_unexposed) {
             remaining = front.wire().size();
         }

@@ -3,6 +3,9 @@
 #include "certificates.hpp"
 #include "install_settings.hpp"
 
+#include <string>
+#include <string_view>
+
 namespace dc24h::installer {
 
 struct InstallPaths {
@@ -40,6 +43,7 @@ void configure_certificates(const fs::path& source, InstallSettings& settings, c
                             const Fields& requested = {});
 void create_hub_user(const InstallPaths& paths);
 void prepare_hub_state(const Json& record, const std::string& hub_password, bool replace = false);
+[[nodiscard]] std::string merge_language_catalog(std::string_view existing, std::string_view shipped);
 void install_hub(const fs::path& source, const InstallSettings& settings, const InstallPaths& paths,
                  bool public_trust = true, bool replace = false);
 std::string bootstrap_configuration(const fs::path& source, const Json& record, const InstallSettings& settings,
