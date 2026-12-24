@@ -186,6 +186,7 @@ export const pl = {
   role_owner: "Właściciel",
   accountsChangeRole: "Zmień rolę i wyłącz konto",
   accountsNewRole: "Nowa rola (niższa od roli wykonawcy)",
+  accountsRoleChoose: "Wybierz nową rolę",
   accountsRoleNote: "Zmiana roli wyłącza konto i usuwa poświadczenia ADC. Utworzenie lub przekazanie roli Owner wymaga zaufanej ścieżki przygotowania kont.",
   accountsHubSnapshot: "Działający hub zachowuje poprzednie poświadczenie ADC i rolę do restartu.",
 

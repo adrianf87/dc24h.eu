@@ -42,8 +42,9 @@ public:
         std::string_view new_password, Timestamp changed_at);
     [[nodiscard]] StoredAccount activate_account(const StoredAccount& actor,
         std::optional<std::string_view> actor_password, const StoredAccount& expected, Timestamp changed_at);
-    // Stronger actor and strictly lower proposed rank. Disables the target and
-    // removes ADC credentials; ownership bootstrap/transfer is not this operation.
+    // Stronger actor and strictly lower proposed rank. The proposed role must
+    // differ from the current role. Disables the target and removes ADC
+    // credentials; ownership bootstrap/transfer is not this operation.
     [[nodiscard]] StoredAccount change_role(const StoredAccount& actor,
         std::optional<std::string_view> actor_password, const StoredAccount& expected, Role role, Timestamp changed_at);
     // Local trusted provisioning only, never exposed through HTTP. First Owner

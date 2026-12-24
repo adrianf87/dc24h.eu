@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {adminHeaders, clearAdminGrant, setAdminAccess} from "../src/lib/adminAccess.ts";
+import {adminActor, adminHeaders, clearAdminGrant, setAdminAccess} from "../src/lib/adminAccess.ts";
 import {ACCESS_ROUTES, parseAccess} from "../src/lib/access.ts";
 import {PERMISSION_KEYS} from "../src/lib/roles.ts";
 
@@ -49,14 +49,16 @@ test("administrative access keeps the grant and drops transport secrets", () => 
 test("session secrets stay in page memory and are sent with the grant", () => {
   clearAdminGrant();
   assert.deepEqual(adminHeaders(), {});
-  setAdminAccess({grant: "ab".repeat(32), session: "cd".repeat(16), csrf: "ef".repeat(32)});
+  setAdminAccess({grant: "ab".repeat(32), session: "cd".repeat(16), csrf: "ef".repeat(32), actor: {id: "7", role: "administrator"}});
   assert.deepEqual(adminHeaders(), {
     "X-DC24H-Admin-Grant": "ab".repeat(32),
     "X-DC24H-Session": "cd".repeat(16),
     "X-DC24H-Csrf": "ef".repeat(32),
   });
+  assert.deepEqual(adminActor(), {id: "7", role: "administrator"});
   clearAdminGrant();
   assert.deepEqual(adminHeaders(), {});
+  assert.equal(adminActor(), null);
   setAdminAccess({grant: "ab".repeat(32), session: "CD".repeat(16), csrf: "ef".repeat(32)});
   assert.deepEqual(adminHeaders(), {});
 });

@@ -145,6 +145,8 @@ StoredAccount AccountManagementService::perform(Action action,const StoredAccoun
             (action != Action::change && (actor.account.id() == target.account.id() ||
              !security::can_manage(actor.account.role(),target.account.role())))) { fail(ManagementErrorKind::unauthorized); }
         if(action==Action::role&&!security::can_assign(actor.account.role(),target.account.role(),role)){fail(ManagementErrorKind::unauthorized);}
+        // A same-role write would still disable the account and wipe ADC credentials.
+        if(action==Action::role&&role==target.account.role()){fail(ManagementErrorKind::invalid_input);}
         if (time < actor.account.times().updated_at || time < target.account.times().updated_at || time > max_timestamp) {
             fail(ManagementErrorKind::invalid_input);
         }

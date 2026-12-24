@@ -96,8 +96,9 @@ export function AccountsPanel({ csrf, role }: { csrf: string; role: "owner" | "a
           </label>}
           {action === "create" && <p className="api-note">{local("Creates a disabled account without email enrollment.", "Tworzy wyłączone konto bez rejestracji adresu e-mail.")}</p>}
           {(action === "reset" || action === "disable" || action === "role") && <p className="api-note">{local("A running hub keeps the previous ADC credential and role until restart.", "Działający hub zachowuje poprzednie poświadczenie ADC i rolę do restartu.")}</p>}
-          {action === "role" && <label>{t.accountsNewRole}<select name="role">
-            {ACCOUNT_ROLES.filter(candidate => roleRank[candidate] < roleRank[role]).map(candidate =>
+          {action === "role" && selected && <label>{t.accountsNewRole}<select name="role" required defaultValue="">
+            <option value="">{t.accountsRoleChoose}</option>
+            {ACCOUNT_ROLES.filter(candidate => candidate !== selected.role && roleRank[candidate] < roleRank[role]).map(candidate =>
               <option key={candidate} value={candidate}>{roleLabel(candidate)}</option>)}
           </select></label>}
           <Confirm/><button className="button-primary" type="submit">{local("Save", "Zapisz")}</button>

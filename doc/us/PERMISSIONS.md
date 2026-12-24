@@ -121,8 +121,10 @@ Administrator. Password change of one's own active account retains its separate
 current-password-proven path. Guest has no persistent target account.
 
 Role assignment also requires roles.manage and a persistent proposed role strictly
-below the actor. Self, equal/higher targets, Guest assignment and promotion to the
-actor's own or a higher rank are refused. Owner assignment/ownership transfer is
+below the actor. Self, equal/higher targets, Guest assignment, the account's
+current role and promotion to the actor's own or a higher rank are refused.
+A same-role request leaves the account, revision and ADC credential unchanged.
+Owner assignment/ownership transfer is
 reserved for trusted offline provisioning, not this endpoint. No API operation
 can demote, disable or reset an Owner, preventing accidental loss of ownership.
 This increment does not provision a production Owner or change existing accounts.

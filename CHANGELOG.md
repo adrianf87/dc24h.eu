@@ -2,6 +2,8 @@
 
 ## dc24h.eu RC.2 Build 85
 
+- Refuse a maintenance role assignment that repeats the account's current role, so a no-op request cannot disable the account or delete its ADC credential.
+- Require an explicit new role in the maintenance and Stage IV account panels, omit the current role, and hide activate, disable, reset and role changes for equal or higher targets once the proven actor is known.
 - Stop account lists from offering a next page when the last page contains exactly 25 accounts, and accept ban reasons that the hub stores, including private-use and unassigned characters, so one such reason no longer hides the whole ban list.
 - Report Stage IV public writes as `outcome_unknown` only after COMMIT starts, when the C++ account service returns an unknown result, or when that service does not answer after a password write was sent. A database failure before COMMIT, including a refused connection, a rolled-back statement error or an exhausted pool, returns `unavailable`, and the sign-in page reports temporary service unavailability instead of a refusal.
 - Report a lost Stage IV email-code, registration, login-code send, logout or session revoke COMMIT as `outcome_unknown`, and keep the public page from turning that unknown result into a refusal. Password change and reset keep the existing password-check message.

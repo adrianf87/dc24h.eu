@@ -331,6 +331,10 @@ void integration(const Options& options,const std::string& key_path) {
     rejects(ManagementErrorKind::unauthorized,[&]{(void)service.change_role(owner,original,vip,Role::owner,20);});
     rejects(ManagementErrorKind::unauthorized,[&]{(void)service.change_role(admin,original,vip,Role::administrator,20);});
     rejects(ManagementErrorKind::unauthorized,[&]{(void)service.change_role(owner,original,vip,Role::guest,20);});
+    enroll(c,*key,vip,original,"PermissionsVipIdentity",48,10);
+    rejects(ManagementErrorKind::invalid_input,[&]{(void)service.change_role(owner,original,vip,Role::vip,20);});
+    require(repository.find_by_id(vip.account.id())==vip&&vip.account.role()==Role::vip&&vip.account.status()==Status::active);
+    require(adc_count(c,vip)=="1");
     const auto promoted=service.change_role(owner,original,staff,Role::operator_,20);
     require(promoted.account.role()==Role::operator_&&promoted.account.status()==Status::disabled&&promoted.revision==staff.revision+1);
     require(c.scalar("SELECT COUNT(*) FROM dc24h_account_adc_credentials WHERE account_id=?",{std::to_string(staff.account.id().value())})=="0");

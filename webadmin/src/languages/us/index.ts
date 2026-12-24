@@ -185,6 +185,7 @@ export const us = {
   role_owner: "Owner",
   accountsChangeRole: "Change role and disable",
   accountsNewRole: "New role (must be below the actor)",
+  accountsRoleChoose: "Select a new role",
   accountsRoleNote: "Role changes disable the account and remove ADC credentials. Owner bootstrap/transfer requires the trusted provisioning path.",
   accountsHubSnapshot: "A running hub keeps the previous ADC credential and role until restart.",
 
