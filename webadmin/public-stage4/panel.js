@@ -104,6 +104,8 @@ async function call(path, data, token = "") {
     throw Error("Sesja wygasła. Zaloguj się ponownie.");
   }
   if (!response.ok) {
+    if (result.error === "outcome_unknown")
+      throw Error("Nie można potwierdzić wyniku. Sprawdź, czy nowe hasło działa, zanim spróbujesz ponownie.");
     if (result.error === "rate_limited") throw Error("Zbyt wiele prób. Spróbuj później.");
     if (result.error === "terms_required") throw Error("Odśwież formularz i zaakceptuj aktualny regulamin huba.");
     if (result.error === "reset_refused") throw Error("Link jest nieprawidłowy, wygasł lub został już użyty. Poproś o nowy link.");

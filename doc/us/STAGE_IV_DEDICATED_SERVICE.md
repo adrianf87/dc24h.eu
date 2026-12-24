@@ -145,7 +145,10 @@ touching runtime state or MariaDB. It verifies the approved schema name, applies
 migrations followed by versioned Stage IV migrations, checks schema and grants,
 and provisions the configured WebAdmin Owner login (default `Owner` in the example env; chosen separately from the Hub Owner during interactive installation) using the C++ password implementation.
 An existing unbound Administrator or Owner requires operator review and an
-audited migration. Re-running the initializer on the same database preserves
+audited migration. If Owner bootstrap loses the database COMMIT acknowledgement,
+the initializer reports `Owner bootstrap outcome unknown; inspect storage before retrying`
+and does not start a second bootstrap. Inspect the Owner row before any retry.
+Re-running the initializer on the same database preserves
 the established Owner, mailbox and verifier. After creation, the initial
 password can be blank when re-provisioning the same database. The running
 units receive the generated service credentials and dedicated `msmtp` config.
@@ -214,7 +217,10 @@ before the application creates their `registered` account. They sign in
 separately with password and a fresh code. Codes expire after five minutes
 or five incorrect guesses. A failed or delayed registration can be started
 again after the pending reservation expires, subject to attempt limits.
-Password changes invalidate existing sessions.
+Password changes invalidate existing sessions. If the password write loses its
+COMMIT acknowledgement, the public change and reset replies are
+`outcome_unknown`. The page asks the user to check whether the new password
+works before retrying, and that reply does not say whether an account exists.
 
 On the WebAdmin sign-in page, choose **Nie pamiętasz hasła?** and enter the
 login. WebAdmin sends a link to the verified email address of the active account

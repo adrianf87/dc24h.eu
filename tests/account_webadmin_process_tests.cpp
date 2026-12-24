@@ -1,3 +1,4 @@
+#include "database_fault_proxy.hpp"
 #include "process_test_support.hpp"
 
 #include <curl/curl.h>
@@ -500,6 +501,35 @@ void run(char** args) {
          std::array<std::string_view, 5>{fixture.token, operator_password, created_password, replacement_password, final_password}) {
         require(logs.find(secret) == std::string::npos, "Maintenance logs exposed a credential");
     }
+    database.sql("CREATE TABLE dc24h.dc24h_emails (account_id BIGINT NOT NULL PRIMARY KEY,"
+                 "email VARCHAR(254) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,"
+                 "initial_owner TINYINT NULL UNIQUE,verified_at BIGINT NULL,"
+                 "FOREIGN KEY (account_id) REFERENCES dc24h.dc24h_accounts(id)) ENGINE=InnoDB");
+    database.sql("CREATE TABLE dc24h.dc24h_password_resets ("
+                 "token BINARY(32) NOT NULL PRIMARY KEY,account_id BIGINT NOT NULL,revision BIGINT NOT NULL,"
+                 "mailbox_digest BINARY(32) NOT NULL,verified_at BIGINT NOT NULL,created_at BIGINT NOT NULL,"
+                 "expires_at BIGINT NOT NULL,delivered BOOLEAN NOT NULL DEFAULT FALSE,"
+                 "FOREIGN KEY (account_id) REFERENCES dc24h.dc24h_accounts(id)) ENGINE=InnoDB");
+    const auto verified = database.sql("SELECT CAST(UNIX_TIMESTAMP(NOW(3))*1000 AS UNSIGNED)");
+    database.sql("UPDATE dc24h.dc24h_accounts SET status='active' WHERE id=" + fixture.target);
+    database.sql("INSERT INTO dc24h.dc24h_emails(account_id,email,verified_at) VALUES (" + fixture.target +
+                 ",'webtarget@example.test'," + verified + ")");
+    const auto revision = database.sql("SELECT revision FROM dc24h.dc24h_accounts WHERE id=" + fixture.target);
+    database.sql("INSERT INTO dc24h.dc24h_password_resets(token,account_id,revision,mailbox_digest,verified_at,created_at,expires_at,delivered) "
+                 "VALUES (UNHEX(SHA2('" + std::string(64, 'a') + "',256))," + fixture.target + "," + revision +
+                 ",UNHEX(SHA2('webtarget@example.test',256))," + verified + "," + verified + "," +
+                 std::to_string(std::stoull(verified) + 900000) + ",TRUE)");
+    database_fault_case(args[3], folder, database.socket, database.password_file, DatabaseFault::commit_ack,
+                        {"recover", fixture.target, revision});
+    require(database.sql("SELECT revision FROM dc24h.dc24h_accounts WHERE id=" + fixture.target) != revision,
+            "Lost recover acknowledgement did not leave the committed password change");
+    const auto actor_revision = database.sql("SELECT revision FROM dc24h.dc24h_accounts WHERE id=" + fixture.actor);
+    database_fault_case(args[3], folder, database.socket, database.password_file, DatabaseFault::commit_ack,
+                        {"change", fixture.actor, actor_revision});
+    require(database.sql("SELECT revision FROM dc24h.dc24h_accounts WHERE id=" + fixture.actor) != actor_revision,
+            "Lost change acknowledgement did not leave the committed password change");
+    database.sql("DROP TABLE dc24h.dc24h_password_resets");
+    database.sql("DROP TABLE dc24h.dc24h_emails");
     database.stop();
 }
 } // namespace

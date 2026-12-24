@@ -154,7 +154,10 @@ export function publicBackend(config: PublicBackendCredentials) {
           new URLSearchParams({ operation: "accounts.password", session_digest: sessionDigest, password }).toString()) as
           { changed: boolean };
         return changed === true;
-      } catch { return false; }
+      } catch (error) {
+        if (error instanceof PublicUpstreamError && error.code === "outcome_unknown") throw error;
+        return false;
+      }
     },
     async resetPassword(token: string, password: string): Promise<void> {
       if (!accountPassword(password)) throw Error("invalid_upstream");

@@ -492,6 +492,8 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
             return reply(res, 403, { error: "reset_refused" });
           if (error instanceof PublicUpstreamError && error.status === 400 && error.code === "password_refused")
             return reply(res, 400, { error: "password_refused" });
+          if (error instanceof PublicUpstreamError && error.code === "outcome_unknown")
+            return reply(res, 503, { error: "outcome_unknown" });
           throw error;
         }
         return reply(res, 200, { schema: 1, changed: true },
@@ -635,8 +637,14 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
           return reply(res, 400, { error: "bad_request" });
         if (!await limited(endpoint, ip, 8, 4, [["change:account:" + active.identity.id, 3, minutes]]))
           return rateLimited();
-        if (!await backend.change(stage4SessionDigest(token), data.password))
-          return reply(res, 403, { error: "password_refused" });
+        try {
+          if (!await backend.change(stage4SessionDigest(token), data.password))
+            return reply(res, 403, { error: "password_refused" });
+        } catch (error) {
+          if (error instanceof PublicUpstreamError && error.code === "outcome_unknown")
+            return reply(res, 503, { error: "outcome_unknown" });
+          throw error;
+        }
         await db.revoke(token, active.identity.id, "password_change");
       } else {
         if (!data || !exactFields(data, [])) return reply(res, 400, { error: "bad_request" });

@@ -355,9 +355,54 @@ void run(const database::Options& options) {
     // The local HTTP process test continues with these accounts.
     std::cout<<"actor="<<actor.account.id().value()<<" target="<<target.account.id().value()<<'\n';
 }
+std::string form_encode(std::string_view text) {
+    std::string encoded;
+    for (unsigned char c : text) {
+        if (c == ' ') { encoded += '+'; }
+        else if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '!') {
+            encoded += static_cast<char>(c);
+        } else {
+            constexpr char hex[] = "0123456789ABCDEF";
+            encoded += '%';
+            encoded += hex[c >> 4];
+            encoded += hex[c & 15];
+        }
+    }
+    return encoded;
+}
+void lost_password(const database::Options& options, std::string_view mode, std::uint64_t id, std::uint64_t revision) {
+    auto handler = api::stage4_account_handler(options);
+    api::Request request;
+    request.method = "POST";
+    request.target = "/api/v1/admin/access";
+    if (mode == "recover") {
+        request.body = "action=recover&token=" + std::string(64, 'a') +
+            "&password=" + form_encode("WebAdmin recovered password!");
+    } else {
+        require(mode == "change");
+        request.body = "action=change&actor_id=" + std::to_string(id) + "&revision=" + std::to_string(revision) +
+            "&proof=" + form_encode("WebAdmin operator password!") + "&password=" + form_encode("WebAdmin changed password!");
+    }
+    const auto reply = handler(request);
+    if (reply.find("outcome_unknown") == std::string::npos) {
+        throw std::runtime_error("Lost password COMMIT was not reported as unknown: " + reply);
+    }
+    require(reply.find("outcome_unknown") != std::string::npos);
+    require(reply.find("unavailable") == std::string::npos);
+    require(reply.find("proof_refused") == std::string::npos);
+    require(reply.find("reset_refused") == std::string::npos);
+    require(reply.find("password_refused") == std::string::npos);
+}
 }
 int main(int argc,char* argv[]) {
-    try {if(argc!=3){throw std::runtime_error("Invalid WebAdmin test arguments");}
-        database::Options options;options.enabled=true;options.socket=argv[1];options.password_file=argv[2];run(options);
+    try {
+        database::Options options;options.enabled=true;
+        if(argc==7&&std::string_view(argv[3])=="commit_ack"){
+            options.socket=argv[1];options.password_file=argv[2];
+            lost_password(options,argv[4],std::stoull(argv[5]),std::stoull(argv[6]));
+            return 0;
+        }
+        if(argc!=3){throw std::runtime_error("Invalid WebAdmin test arguments");}
+        options.socket=argv[1];options.password_file=argv[2];run(options);
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

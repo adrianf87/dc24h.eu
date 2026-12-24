@@ -137,8 +137,11 @@ Inicjalizacja sprawdza zgodność witryny Apache z wybranym Origin przed
 zapisem stanu lub użyciem MariaDB. Zatwierdza nazwę bazy, stosuje migracje C++ i wersjonowane
 migracje etapu IV, sprawdza schemat oraz uprawnienia i zapisuje weryfikator
 hasła obliczony przez C++. Istniejące konto Administrator bez powiązania
-Stage IV lub inny OWNER wymaga ręcznej audytowanej migracji. Ponowna
-inicjalizacja tej samej bazy zachowuje konto i weryfikator. Po udanej
+Stage IV lub inny OWNER wymaga ręcznej audytowanej migracji. Gdy bootstrap
+właściciela traci potwierdzenie COMMIT, inicjalizator zgłasza
+`Owner bootstrap outcome unknown; inspect storage before retrying` i nie
+uruchamia drugiego bootstrapu. Przed ponowieniem sprawdź wiersz właściciela.
+Ponowna inicjalizacja tej samej bazy zachowuje konto i weryfikator. Po udanej
 inicjalizacji wyczyść pola `ADMIN_INITIAL_PASSWORD` i
 `MARIADB_ROOT_PASSWORD` w pliku. Usunięcie pliku albo edycja nie usuwa
 wcześniejszej zawartości z dysku, migawek, kopii i historii edytora.
@@ -197,7 +200,10 @@ Nowy użytkownik wybiera **Załóż konto**, podaje nazwę, hasło i e-mail oraz
 potwierdza kod. Otrzymuje rolę `registered` i loguje się później osobno,
 z hasłem i nowym kodem. Kod wygasa po pięciu minutach lub pięciu próbach.
 Rejestrację można ponowić po wygaśnięciu oczekującego zgłoszenia,
-z uwzględnieniem limitu prób. Zmiana hasła unieważnia otwarte sesje.
+z uwzględnieniem limitu prób. Zmiana hasła unieważnia otwarte sesje. Gdy zapis hasła traci potwierdzenie
+COMMIT, publiczna zmiana i reset zwracają `outcome_unknown`. Strona prosi
+o sprawdzenie, czy nowe hasło działa, zanim użytkownik spróbuje ponownie,
+i ta odpowiedź nie mówi, czy konto istnieje.
 
 Na ekranie logowania wybierz **Nie pamiętasz hasła?** i podaj login.
 WebAdmin wysyła link przez skonfigurowane SMTP na zweryfikowany adres e-mail

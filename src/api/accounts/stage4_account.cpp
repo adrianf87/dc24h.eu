@@ -143,6 +143,9 @@ AccountHandler stage4_account_handler(database::Options options) {
         catch (const RegistrationError&) { return response(403, "{\"error\":\"proof_refused\"}"); }
         catch (const PasswordSecurityError&) { return response(403, "{\"error\":\"proof_refused\"}"); }
         catch (const ManagementError&) { return response(403, "{\"error\":\"proof_refused\"}"); }
+        catch (const database::Error& error) {
+            return response(503, error.outcome_unknown() ? "{\"error\":\"outcome_unknown\"}" : "{\"error\":\"unavailable\"}");
+        }
         catch (...) { return response(503, "{\"error\":\"unavailable\"}"); }
     };
 }

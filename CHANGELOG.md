@@ -2,6 +2,8 @@
 
 ## dc24h.eu RC.2 Build 85
 
+- Report a lost Stage IV password COMMIT as `outcome_unknown` for `/api/v1/admin/access` recover and change, and keep the public password change and reset from turning that unknown result into `password_refused` or `reset_refused`.
+- Make Stage IV initialization report `Owner bootstrap outcome unknown; inspect storage before retrying` when `dc24h-owner --stage4-bootstrap` exits 3, without starting a second bootstrap.
 - Wipe the Stage IV registration `prepare` verifier copies after the private account service builds the JSON response, so the encoded scrypt verifier does not remain in ordinary `std::string` buffers.
 - Make `dc24h-owner --stage4-bootstrap` exit 3 and ask the operator to inspect storage when the Owner write acknowledgement is lost, matching the existing hub Owner bootstrap and transfer contract.
 - Align WebAdmin account-password checks with the hub policy: at least 15 Unicode scalars, at most 1024 UTF-8 bytes, no NUL, C0 or DEL, and no lone surrogates. Reject invalid UTF-8 JSON bodies instead of rewriting those bytes, so a password accepted by the hub is not refused, trimmed or replaced in the public bridge, WebAdmin server or UI.

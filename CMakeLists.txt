@@ -1780,7 +1780,7 @@ if(BUILD_TESTING)
         endif()
 
         add_executable(account_webadmin_process_tests
-            tests/account_webadmin_process_tests.cpp)
+            tests/account_webadmin_process_tests.cpp tests/database_fault_proxy.cpp)
         set_target_properties(account_webadmin_process_tests PROPERTIES CXX_EXTENSIONS OFF)
         target_compile_options(account_webadmin_process_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
         target_link_libraries(account_webadmin_process_tests PRIVATE
