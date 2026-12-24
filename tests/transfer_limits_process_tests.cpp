@@ -79,6 +79,17 @@ void invalid_limits(const char* binary) {
         }
     }
     reject("request_byte_burst=16383\n");
+    write_private_file(ini, "[network]\nlisten=127.0.0.1:0\n[transfers]\nrequest_byte_burst=16383\n");
+    const auto flood = capture({binary, "--config", ini.string(), "--check-config", "--language", "us"});
+    flood.expect(2);
+    contains(flood.err, "Invalid transfer anti-flood limits");
+    excludes(flood.err, "Unexpected process error");
+    write_private_file(ini, "[network]\nlisten=127.0.0.1:0\n[transfers]\nincoming_byte_burst=16383\n");
+    const auto incoming = capture({binary, "--config", ini.string(), "--check-config", "--language", "pl"});
+    incoming.expect(2);
+    contains(incoming.err, "Niepoprawne limity anti-flood transferów");
+    excludes(incoming.err, "Unexpected process error");
+    excludes(incoming.err, "Nieoczekiwany błąd procesu");
 }
 } // namespace
 

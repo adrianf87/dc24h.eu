@@ -313,6 +313,57 @@ void logger_file() {
     catch (const std::exception&) { blocked = true; }
     require(blocked, "symlink output must be rejected");
 }
+void configuration_diagnostics() {
+    const std::pair<const char*, const char*> catalog[] = {
+        {"Invalid transfer anti-flood limits", "Niepoprawne limity anti-flood transferów"},
+        {"Configure only one hub profile file", "Skonfiguruj tylko jeden plik profilu huba"},
+        {"Hub profile must use a separate file", "Profil huba wymaga oddzielnego pliku"},
+        {"Hublist settings must use a separate file", "Ustawienia listy hubów wymagają oddzielnego pliku"},
+        {"Choose one hublist registration format", "Wybierz jeden format rejestracji listy hubów"},
+        {"Unexpected section in hublist settings", "Nieoczekiwana sekcja w ustawieniach listy hubów"},
+        {"Invalid saved hub language code", "Nieprawidłowy zapisany kod języka huba"},
+        {"Duplicate saved user limit key", "Powtórzony zapisany klucz limitu użytkowników"},
+        {"Invalid saved user limit key", "Nieprawidłowy zapisany klucz limitu użytkowników"},
+        {"Invalid share size", "Nieprawidłowy rozmiar udostępniania"},
+        {"Invalid share size unit", "Nieprawidłowa jednostka rozmiaru udostępniania"},
+        {"Share size is out of range", "Rozmiar udostępniania jest poza zakresem"},
+        {"Invalid user limit", "Nieprawidłowy limit użytkowników"},
+        {"Missing user limit", "Brak limitu użytkowników"},
+        {"Invalid hublist website", "Nieprawidłowa witryna listy hubów"},
+        {"Invalid hublist schedule or public address", "Nieprawidłowy harmonogram listy hubów lub adres publiczny"},
+        {"Invalid hublist public metadata", "Nieprawidłowe publiczne metadane listy hubów"},
+        {"Invalid hublist entry address", "Nieprawidłowy adres wpisu listy hubów"},
+        {"Invalid or duplicate hublist target", "Nieprawidłowy lub powtórzony cel listy hubów"},
+        {"Remove hublist entries above the new limit first", "Najpierw usuń wpisy listy hubów powyżej nowego limitu"},
+        {"Invalid hublist port", "Nieprawidłowy port listy hubów"},
+        {"Missing hublist address", "Brak adresu wpisu listy hubów"},
+        {"Cannot read private credential file", "Nie można odczytać prywatnego pliku danych dostępowych"},
+    };
+    for (const auto& [english, polish] : catalog) {
+        require(dc24h::i18n::is_diagnostic(english), "Configuration validation error is missing from the diagnostic catalog");
+        require(dc24h::i18n::translate(english, dc24h::i18n::Language::pl) == polish,
+                "Configuration validation error lacks a Polish translation");
+    }
+}
+void transfer_limits() {
+    require(dc24h::i18n::is_diagnostic("Invalid transfer anti-flood limits"),
+        "Transfer limit errors are missing from the diagnostic catalog");
+    require(dc24h::i18n::translate("Invalid transfer anti-flood limits", dc24h::i18n::Language::pl) ==
+        "Niepoprawne limity anti-flood transferów",
+        "Transfer limit error lacks Polish translation");
+    Fixture fx;
+    const auto path = fx.write("[transfers]\nrequest_rate=7\nrequest_burst=40\nrequest_byte_rate=70000\n"
+        "request_byte_burst=131072\nincoming_rate=11\nincoming_burst=50\n"
+        "incoming_byte_rate=200000\nincoming_byte_burst=262144\n");
+    const auto loaded = parse({"dc24h", "--config", path.string(), "--check-config"}).settings.network.transfers.flood;
+    require(loaded.requests.rate == 7 && loaded.requests.burst == 40 && loaded.requests.byte_rate == 70000 &&
+        loaded.requests.byte_burst == 131072 && loaded.incoming.rate == 11 && loaded.incoming.burst == 50 &&
+        loaded.incoming.byte_rate == 200000 && loaded.incoming.byte_burst == 262144, "INI transfer limits not propagated");
+    const auto too_small = fx.write("[transfers]\nrequest_byte_burst=16383\n");
+    invalid([&] { (void)parse({"dc24h", "--config", too_small.string(), "--check-config"}); });
+    const auto incoming_small = fx.write("[transfers]\nincoming_byte_burst=16383\n");
+    invalid([&] { (void)parse({"dc24h", "--config", incoming_small.string(), "--check-config"}); });
+}
 void search_limits() {
     require(dc24h::i18n::is_diagnostic("Invalid search anti-flood limits") &&
         dc24h::i18n::is_diagnostic("Invalid search token limits"),
@@ -479,6 +530,8 @@ int main() {
         unicode_configuration_fields();
         user_limits();
         command_line_user_ceiling();
+        configuration_diagnostics();
+        transfer_limits();
         search_limits();
         chat_limits();
         chat_welcome_ini_bounds();

@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace dc24h::i18n::us {
-inline constexpr std::array<std::string_view, 243> messages{{
+inline constexpr std::array<std::string_view, 266> messages{{
     "Invalid ban input",
     "Ban authorization refused",
     "Ban revision is stale",
@@ -252,6 +252,29 @@ inline constexpr std::array<std::string_view, 243> messages{{
     "Session identifier space exhausted; peer rejected",
     "Invalid user/session limits",
     "User session limit reached; excess peer rejected",
+    "Invalid transfer anti-flood limits",
+    "Configure only one hub profile file",
+    "Hub profile must use a separate file",
+    "Hublist settings must use a separate file",
+    "Choose one hublist registration format",
+    "Unexpected section in hublist settings",
+    "Invalid saved hub language code",
+    "Duplicate saved user limit key",
+    "Invalid saved user limit key",
+    "Invalid share size unit",
+    "Invalid share size",
+    "Share size is out of range",
+    "Invalid user limit",
+    "Missing user limit",
+    "Invalid hublist website",
+    "Invalid hublist schedule or public address",
+    "Invalid hublist public metadata",
+    "Invalid hublist entry address",
+    "Invalid or duplicate hublist target",
+    "Remove hublist entries above the new limit first",
+    "Invalid hublist port",
+    "Missing hublist address",
+    "Cannot read private credential file",
 }};
 inline constexpr std::string_view help = R"HELP(Usage: dc24h [--config FILE] [--check-config | --check-database | --database-status | --migrate-database | --backup-database FILE | --restore-database FILE]
              [--listen IPv4:port | [IPv6]:port | none] ...

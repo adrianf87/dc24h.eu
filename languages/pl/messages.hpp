@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace dc24h::i18n::pl {
-inline constexpr std::array<std::string_view, 243> messages{{
+inline constexpr std::array<std::string_view, 266> messages{{
     "Nieprawidłowe dane blokady",
     "Odmowa uprawnień do blokady",
     "Nieaktualna rewizja blokady",
@@ -252,6 +252,29 @@ inline constexpr std::array<std::string_view, 243> messages{{
     "Wyczerpano identyfikatory sesji; klient odrzucony",
     "Nieprawidłowe limity użytkowników/sesji",
     "Osiągnięto limit sesji użytkowników; nadmiarowy klient odrzucony",
+    "Niepoprawne limity anti-flood transferów",
+    "Skonfiguruj tylko jeden plik profilu huba",
+    "Profil huba wymaga oddzielnego pliku",
+    "Ustawienia listy hubów wymagają oddzielnego pliku",
+    "Wybierz jeden format rejestracji listy hubów",
+    "Nieoczekiwana sekcja w ustawieniach listy hubów",
+    "Nieprawidłowy zapisany kod języka huba",
+    "Powtórzony zapisany klucz limitu użytkowników",
+    "Nieprawidłowy zapisany klucz limitu użytkowników",
+    "Nieprawidłowa jednostka rozmiaru udostępniania",
+    "Nieprawidłowy rozmiar udostępniania",
+    "Rozmiar udostępniania jest poza zakresem",
+    "Nieprawidłowy limit użytkowników",
+    "Brak limitu użytkowników",
+    "Nieprawidłowa witryna listy hubów",
+    "Nieprawidłowy harmonogram listy hubów lub adres publiczny",
+    "Nieprawidłowe publiczne metadane listy hubów",
+    "Nieprawidłowy adres wpisu listy hubów",
+    "Nieprawidłowy lub powtórzony cel listy hubów",
+    "Najpierw usuń wpisy listy hubów powyżej nowego limitu",
+    "Nieprawidłowy port listy hubów",
+    "Brak adresu wpisu listy hubów",
+    "Nie można odczytać prywatnego pliku danych dostępowych",
 }};
 inline constexpr std::string_view help = R"HELP(Użycie: dc24h [--config PLIK] [--check-config | --check-database | --database-status | --migrate-database | --backup-database PLIK | --restore-database PLIK]
               [--listen IPv4:port | [IPv6]:port | none] ...
