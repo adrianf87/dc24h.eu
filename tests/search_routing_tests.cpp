@@ -185,6 +185,34 @@ void closing_owner_releases_searches() {
     hub.disconnect(2, false);
     require(hub.search_statistics().tracked_searches == 0, "Direct disconnect left an active search window");
 }
+void closing_recipient_discards_unexposed_search() {
+    LoginHub hub;
+    const auto source = join(hub, 1);
+    const auto closing = join(hub, 2);
+    const auto exposed = join(hub, 3);
+    drain(hub, 1);
+    drain(hub, 2);
+    hub.receive(2, parse("BINF " + closing + " SUTCP4"));
+    hub.receive(3, parse("BINF " + exposed + " SUTCP4"));
+    for (const auto owner : {1, 2, 3}) { drain(hub, owner); }
+
+    const auto body = "FSCH " + source + " +TCP4 ANclose";
+    hub.receive(1, parse(body));
+    require(hub.output(2) == body + '\n' && hub.output(3) == hub.output(2),
+            "Expected the same queued feature search for both recipients");
+    const auto pinned = hub.output_for_write(3);
+    require(!pinned.empty(), "Expected an exposed search frame");
+
+    hub.close(2, CloseReason::idle_timeout);
+    hub.close(3, CloseReason::idle_timeout);
+    require(hub.output_for_write(2).starts_with("ISTA 230 "),
+            "An unexposed search delayed terminal output to a closing recipient");
+    require(hub.output_for_write(3).data() == pinned.data() && hub.output(3) == pinned,
+            "Closing the recipient invalidated the exposed search buffer");
+    hub.consume(3, pinned.size());
+    require(hub.output_for_write(3).starts_with("ISTA 230 ") && hub.ready(1),
+            "The exposed frame did not drain before terminal output");
+}
 void search_diagnostic_allocation_is_peer_local() {
     LoginHub hub;
     const auto source = join(hub, 1);
@@ -244,6 +272,7 @@ int main() {
     try { scopes_and_wire(); lifetime_features_and_tokens(); multipage_and_faults(); dispatch_keeps_original_frame_and_token();
         queues_and_slow_recipient(); aggregate_queue_refusal_releases_token();
         search_diagnostic_allocation_is_peer_local(); closing_owner_releases_searches();
+        closing_recipient_discards_unexposed_search();
         std::cout<<"PASS: live search routing scopes, shared queues, lifetimes, tokens and allocation rollback\n";
     } catch (const std::exception& error) { allocation_budget=-1;std::cerr<<"FAIL: "<<error.what()<<'\n';return 1; }
 }

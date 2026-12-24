@@ -579,21 +579,47 @@ void LoginScenario::search() {
 void LoginScenario::feature_search() {
     const auto public_features = field(replacement_join_, "SU");
     require(feature(public_features, "ADC0") && !feature(public_features, "TCP4"), "ncdc was not passive");
-    const auto query = "FSCH " + observer_->sid + " -TCP4 ANFeatureRoutingProbe EXtxt TOFeatureRoutingProbeToken";
-    observer_->send(query);
-    const auto result = read();
-    require(result.starts_with(outgoing("DRES")), "ncdc did not reply to a routed feature search");
-    contains(result, "/FeatureShare/FeatureRoutingProbe.txt");
-    contains(result, "TOFeatureRoutingProbeToken");
-    require(std::regex_match(field(result, "TR"), tiger_id), "Invalid feature result TTH");
-    if (options_.encrypted()) {
-        excludes(proxy_.captured(true), "FeatureRoutingProbe");
-        excludes(proxy_.captured(false), "FeatureRoutingProbe");
-    } else {
-        capture_contains(true, result + '\n');
-        const auto replies = proxy_.captured(false);
-        contains(replies, query + '\n');
-        excludes(replies, R"(Search\sresult\srouting\snot\simplemented)");
+    const auto query = [&](std::string_view selector, std::string_view token) {
+        return "FSCH " + observer_->sid + ' ' + std::string(selector) +
+            " ANFeatureRoutingProbe EXtxt TO" + std::string(token);
+    };
+    const auto expect_result = [&](std::string_view selector, std::string_view token) {
+        const auto frame = query(selector, token);
+        observer_->send(frame);
+        const auto result = read();
+        require(result.starts_with(outgoing("DRES")), "ncdc did not reply to a routed feature search");
+        contains(result, "/FeatureShare/FeatureRoutingProbe.txt");
+        require(field(result, "TO") == token, "Feature result token changed");
+        require(std::regex_match(field(result, "TR"), tiger_id), "Invalid feature result TTH");
+        if (options_.encrypted()) {
+            excludes(proxy_.captured(true), "FeatureRoutingProbe");
+            excludes(proxy_.captured(false), "FeatureRoutingProbe");
+        } else {
+            capture_contains(true, result + '\n');
+            capture_contains(false, frame + '\n');
+        }
+    };
+    expect_result("-TCP4", "FeatureRoutingProbeToken");
+
+    if (options_.has("--feature")) {
+        (void)activate();
+        const auto before = hub_.status().at("search").at("statistics");
+        constexpr std::string_view token = "FeatureRoutingProbeActive";
+        const auto excluded = query("-TCP4", token);
+        observer_->send(excluded);
+        echo(presence("SU"));
+        const auto after = snapshot([&](const Json& status) {
+            return status.at("search").at("statistics").at("queries_routed") ==
+                before.at("queries_routed").get<std::uint64_t>() + 1;
+        }).at("search").at("statistics");
+        require(after.at("query_queued") == before.at("query_queued") &&
+                after.at("tracked_searches") == before.at("tracked_searches"),
+                "The negative selector queued a search after ncdc advertised TCP4");
+
+        expect_result("+TCP4", token);
+        if (!options_.encrypted()) {
+            excludes(proxy_.captured(false), excluded + '\n');
+        }
     }
     echo(presence("DEFeatureRoutingFence"));
 }

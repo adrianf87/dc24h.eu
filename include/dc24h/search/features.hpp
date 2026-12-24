@@ -23,6 +23,7 @@ public:
     [[nodiscard]] static std::optional<FeatureCode> parse(std::string_view name) noexcept;
     friend bool operator==(const FeatureCode&, const FeatureCode&) = default;
 private:
+    friend class FeatureFilter;
     explicit FeatureCode(std::uint32_t value) : value_(value) {}
     std::uint32_t value_;
 };
@@ -37,10 +38,15 @@ public:
     [[nodiscard]] const Selection& selection() const noexcept;
     [[nodiscard]] bool matches(std::span<const std::string> advertised) const noexcept;
 private:
+    struct Rule {
+        std::uint32_t code;
+        std::uint32_t required_bit; // Zero denotes an excluded feature.
+    };
     struct Data {
         Selection selection;
-        std::array<std::optional<FeatureCode>, max_selectors> rules;
+        std::array<Rule, max_selectors> rules;
         std::size_t required, count;
+        std::uint32_t required_mask;
     };
     explicit FeatureFilter(std::shared_ptr<const Data> data) noexcept : data_(std::move(data)) {}
     std::shared_ptr<const Data> data_;

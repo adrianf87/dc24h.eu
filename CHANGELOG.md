@@ -2,6 +2,8 @@
 
 ## dc24h.eu RC.2 Build 84
 
+- Discard queued search requests before terminal disconnect when the transport has yet to expose the frame. Preserve search frames pinned by the transport.
+- Use binary lookup for larger compiled FSCH selector lists during fanout. Verify the advertised SU limit, exact feature codes, and ncdc's passive-to-active TCP4 transition over ADC and ADCS.
 - Release active search tokens as soon as the owner starts closing, even while queued output drains. Isolate allocation failures in early SCH diagnostics to the source connection.
 - Keep the original frame and search generation through ADC search dispatch and rollback. Expire token windows during idle hub maintenance so WebAdmin reflects timeouts without requiring search traffic.
 - Preserve ADC file names made of spaces in Search descriptors and keep result metadata consistent if a copy fails. Check exact hash-only searches from ncdc over ADC and ADCS.
