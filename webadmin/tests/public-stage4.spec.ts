@@ -1117,3 +1117,57 @@ test("Stage IV explains a password that passes the browser length but fails the 
   await expect(actions.getByRole("status")).toHaveText(passwordRule);
   expect(adminOps.filter(operation => operation.startsWith("accounts."))).toEqual(["accounts.list", "accounts.detail"]);
 });
+
+test("Stage IV staff directory drops a demoted account from the staff view", async ({ page }) => {
+  const staff = { id: "40", name: "StaffOperator", role: "operator", status: "disabled", revision: "2",
+    created_at: 1, updated_at: 1, last_login_at: null };
+  const adminOps: string[] = [];
+  await page.route("**/stage4/v1/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/session")) {
+      return route.fulfill({ json: { schema: 1, authenticated: true, role: "owner", csrf: "a".repeat(64) } });
+    }
+    if (path.endsWith("/identity-summary")) {
+      return route.fulfill({ json: { schema: 1, data: { schema: 1, source: "stage4-account-service",
+        accounts: { total: 2, active: 1, owners: 1, administrators: 0, registered: 0 }, verified_emails: 1 } } });
+    }
+    if (path.endsWith("/admin")) {
+      const input = route.request().postDataJSON() as { operation?: string; after?: string; id?: string; role?: string };
+      if (input.operation) adminOps.push(input.operation);
+      if (input.operation === "accounts.list") {
+        return route.fulfill({ json: { schema: 1, data: { accounts: [staff], maintenance: true, staff_only: false, next_after: null } } });
+      }
+      if (input.operation === "accounts.staff") {
+        expect(input.after).toBe("0");
+        return route.fulfill({ json: { schema: 1, data: { accounts: [staff], maintenance: true, staff_only: true, next_after: null } } });
+      }
+      if (input.operation === "accounts.detail") {
+        return route.fulfill({ json: { schema: 1, data: { maintenance: true, account: staff } } });
+      }
+      if (input.operation === "accounts.role") {
+        expect(input.role).toBe("registered");
+        return route.fulfill({ json: { schema: 1, data: { maintenance: true,
+          account: { ...staff, role: "registered", revision: "3" } } } });
+      }
+    }
+    return route.fulfill({ status: 500, json: { error: "unexpected" } });
+  });
+
+  await page.goto("/public-stage4/index.html");
+  await page.getByRole("link", { name: "Konta", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Tylko personel" }).check();
+  await expect(page.getByRole("button", { name: "StaffOperator" })).toBeVisible();
+  await expect(page.getByRole("option", { name: "Utwórz wyłączone konto" })).toHaveCount(0);
+  await page.getByRole("button", { name: "StaffOperator" }).click();
+  const actions = page.getByRole("region", { name: "Działania na koncie" });
+  await expect(actions.locator(".selection-note")).toContainText("StaffOperator");
+  await actions.getByLabel("Operacja").selectOption("role");
+  await actions.getByLabel("Nowa rola (niższa od roli wykonawcy)").selectOption("registered");
+  await actions.getByRole("checkbox", { name: "Potwierdzam tę zmianę." }).check();
+  await actions.getByRole("button", { name: "Zapisz" }).click();
+  await expect(actions.locator(".selection-note")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "StaffOperator" })).toHaveCount(0);
+  await expect(page.getByRole("option", { name: "Utwórz wyłączone konto" })).toHaveCount(0);
+  expect(adminOps.filter(operation => operation.startsWith("accounts."))).toEqual(
+    ["accounts.staff", "accounts.detail", "accounts.role"]);
+});

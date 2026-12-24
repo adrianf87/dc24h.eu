@@ -2,6 +2,7 @@
 
 ## dc24h.eu RC.2 Build 85
 
+- Clear a Stage IV staff-directory selection after demotion out of staff, hide account creation while Staff only is checked, and describe `dc24h-owner` password files as 0600/0400 to match the private-file reader.
 - Refuse a maintenance role assignment that repeats the account's current role, so a no-op request cannot disable the account or delete its ADC credential.
 - Require an explicit new role in the maintenance and Stage IV account panels, omit the current role, and hide activate, disable, reset and role changes for equal or higher targets once the proven actor is known.
 - Stop account lists from offering a next page when the last page contains exactly 25 accounts, and accept ban reasons that the hub stores, including private-use and unassigned characters, so one such reason no longer hides the whole ban list.

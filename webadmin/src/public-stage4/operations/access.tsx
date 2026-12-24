@@ -5,6 +5,7 @@ import type { PublicAdminResult } from "../../../server/public-admin.ts";
 import { accountPassword, accountPasswordRule } from "../../lib/account-password.ts";
 import { ADMIN_COUNTERS } from "../../lib/admin.ts";
 import { BAN_FILTERS, banState } from "../../lib/bans.ts";
+import { isStaff } from "../../lib/accounts.ts";
 import { ACCOUNT_ROLES } from "../../lib/roles.ts";
 import {
   Confirm, Notice, Pages, RecordStatus, labels, local, locale, roleLabel, roleRank, t, useAdmin, useOperation,
@@ -22,7 +23,7 @@ export function AccountsPanel({ csrf, role }: { csrf: string; role: "owner" | "a
 
   function load(after: string, staffOnly = staff) {
     setSelected(null);
-    setAction("create");
+    setAction(staffOnly ? "activate" : "create");
     setPasswordNotice("");
     setAccounts(null);
     void activity.run(signal => request(staffOnly ? "accounts.staff" : "accounts.list", { after }, signal), setAccounts);
@@ -39,11 +40,13 @@ export function AccountsPanel({ csrf, role }: { csrf: string; role: "owner" | "a
     setPasswordNotice("");
     form.reset();
     const apply = ({ account }: PublicAdminResult<"accounts.detail">) => {
-      setSelected(account);
-      setAction("activate");
+      const visible = !staff || isStaff(account);
+      setSelected(visible ? account : null);
+      setAction(visible ? "activate" : staff ? "activate" : "create");
       setAccounts(null);
     };
     if (action === "create") {
+      if (staff) return;
       void activity.run(signal => request("accounts.create", { name: String(data.get("name")), password }, signal), apply, true);
     } else if (selected) {
       const target = { id: selected.id, revision: selected.revision };
@@ -67,7 +70,11 @@ export function AccountsPanel({ csrf, role }: { csrf: string; role: "owner" | "a
           <td><button type="button" className="table-action" disabled={activity.busy} onClick={() => {
             setSelected(null);
             void activity.run(signal => request("accounts.detail", { id: account.id }, signal),
-              ({ account }) => { setSelected(account); setAction(roleRank[account.role] < roleRank[role] ? "activate" : "create"); });
+              ({ account }) => {
+                if (staff && !isStaff(account)) { setSelected(null); setAction("activate"); return; }
+                setSelected(account);
+                setAction(roleRank[account.role] < roleRank[role] ? "activate" : staff ? "activate" : "create");
+              });
           }}>{account.name}</button></td><td>{roleLabel(account.role)}</td>
           <td><RecordStatus tone={account.status === "active" ? "positive" : "neutral"}>
             {account.status === "active" ? local("Active", "Aktywne") : local("Disabled", "Wyłączone")}
@@ -84,24 +91,24 @@ export function AccountsPanel({ csrf, role }: { csrf: string; role: "owner" | "a
       <form onSubmit={submit}>
         <fieldset disabled={activity.busy}>
           <label>{t.accountsAction}<select value={action} onChange={event => { setAction(event.target.value as Action); setPasswordNotice(""); }}>
-            <option value="create">{t.accountsCreate}</option>
-            {permitted && <>
+            {!staff && <option value="create">{t.accountsCreate}</option>}
+            {(permitted || (staff && !selected)) && <>
               <option value="activate">{t.accountsActivate}</option><option value="disable">{t.accountsDisable}</option>
               <option value="reset">{t.accountsReset}</option><option value="role">{t.accountsChangeRole}</option>
             </>}
           </select></label>
-          {action === "create" && <label>{t.accountsName}<input name="name" required maxLength={64} autoComplete="off"/></label>}
-          {(action === "create" || action === "reset") && <label>{local("New account password", "Nowe hasło konta")}
+          {action === "create" && !staff && <label>{t.accountsName}<input name="name" required maxLength={64} autoComplete="off"/></label>}
+          {((action === "create" && !staff) || action === "reset") && <label>{local("New account password", "Nowe hasło konta")}
             <input name="password" type="password" required minLength={15} maxLength={1024} autoComplete="new-password"/>
           </label>}
-          {action === "create" && <p className="api-note">{local("Creates a disabled account without email enrollment.", "Tworzy wyłączone konto bez rejestracji adresu e-mail.")}</p>}
+          {action === "create" && !staff && <p className="api-note">{local("Creates a disabled account without email enrollment.", "Tworzy wyłączone konto bez rejestracji adresu e-mail.")}</p>}
           {(action === "reset" || action === "disable" || action === "role") && <p className="api-note">{local("A running hub keeps the previous ADC credential and role until restart.", "Działający hub zachowuje poprzednie poświadczenie ADC i rolę do restartu.")}</p>}
           {action === "role" && selected && <label>{t.accountsNewRole}<select name="role" required defaultValue="">
             <option value="">{t.accountsRoleChoose}</option>
             {ACCOUNT_ROLES.filter(candidate => candidate !== selected.role && roleRank[candidate] < roleRank[role]).map(candidate =>
               <option key={candidate} value={candidate}>{roleLabel(candidate)}</option>)}
           </select></label>}
-          <Confirm/><button className="button-primary" type="submit">{local("Save", "Zapisz")}</button>
+          <Confirm/><button className="button-primary" type="submit" disabled={action !== "create" && !selected}>{local("Save", "Zapisz")}</button>
         </fieldset>
       </form>
       {passwordNotice && <p className="operation-notice" role="status">{passwordNotice}</p>}

@@ -45,7 +45,7 @@ int main(int argc,char* argv[]) {
                 "dc24h-owner --config maintenance.ini --hub-enroll-owner NAME --session-cid --share-webadmin-owner --adc-key-file FILE --password-file FILE --confirm-stopped\n"
                 "dc24h-owner --config maintenance.ini --hub-enroll-pinger NAME --adc-key-file FILE --password-file FILE --adc-password-file FILE --confirm-stopped\n"
                 "dc24h-owner --config maintenance.ini --transfer OWNER_ID --revision REV --to ADMIN_ID --to-revision REV --password-file FILE --target-password-file FILE --confirm-stopped\n"
-                "Passwords must be in private same-UID regular files (0600), never command arguments.\n"; return 0;
+                "Passwords must be in private same-UID regular files (0600/0400), never command arguments.\n"; return 0;
         }
         std::map<std::string,std::string> options; bool confirmed = false, shared_owner = false, session_cid = false;
         for (int i = 1; i < argc; ++i) {
