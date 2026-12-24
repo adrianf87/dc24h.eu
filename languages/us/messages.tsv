@@ -129,6 +129,14 @@ Identity verification rate limit exceeded	Identity verification rate limit excee
 Presence update rate limit exceeded	Presence update rate limit exceeded
 Chat message rate limit exceeded	Chat message rate limit exceeded
 Connection request rate limit exceeded	Connection request rate limit exceeded
+CTM recipient unavailable	CTM recipient unavailable
+RCM recipient unavailable	RCM recipient unavailable
+CTM sender is not TCP active	CTM sender is not TCP active
+RCM requires passive sender and active recipient	RCM requires passive sender and active recipient
+Invalid connection request	Invalid connection request
+Connection operation is disabled	Connection operation is disabled
+Connection operation not permitted	Connection operation not permitted
+Connection protocol not permitted	Connection protocol not permitted
 Command not implemented	Command not implemented
 Search result recipient unavailable	Search result recipient unavailable
 Search result token is not active	Search result token is not active

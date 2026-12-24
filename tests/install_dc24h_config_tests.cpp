@@ -234,6 +234,28 @@ void rendered_config(const fs::path& source) {
 }
 } // namespace
 
+void language_catalog_merge(const fs::path& source) {
+    const auto shipped = read_file(source / "languages/pl/messages.tsv");
+    require(shipped.find("CTM recipient unavailable\t") != std::string::npos, "Shipped PL catalog lacks CTM text");
+    const std::string previous =
+        "# Hub message catalog. Each row has an English source, a tab, and the localized text.\n"
+        "Welcome <user-login> to <hub-name>\tWitaj, <user-login>, na hubie <hub-name>\n"
+        "Status recipient unavailable\tWłasny odbiorca statusu\n"
+        "Custom administrator key\tWłasny wpis\n";
+    const auto merged = dc24h::installer::merge_language_catalog(previous, shipped);
+    require(merged.starts_with(previous), "Administrator catalog lines were rewritten");
+    require(merged.find("Status recipient unavailable\tWłasny odbiorca statusu\n") != std::string::npos,
+            "Administrator translation was replaced");
+    require(merged.find("Custom administrator key\tWłasny wpis\n") != std::string::npos,
+            "Administrator catalog key was dropped");
+    require(merged.find("CTM recipient unavailable\tOdbiorca CTM jest niedostępny\n") != std::string::npos,
+            "Upgrade merge omitted a missing shipped key");
+    require(merged.find("Connection operation not permitted\tOperacja połączenia jest niedozwolona\n") != std::string::npos,
+            "Upgrade merge omitted a permission refusal");
+    require(dc24h::installer::merge_language_catalog(shipped, shipped) == shipped,
+            "Unchanged shipped catalog was rewritten");
+}
+
 int main(int argc, char** argv) {
     return beta_test::test_main([&] {
         require(argc == 3, "Usage: install_dc24h_config_tests SOURCE INSTALLER");
@@ -241,5 +263,6 @@ int main(int argc, char** argv) {
         smtp_and_diagnostics();
         resume();
         rendered_config(argv[1]);
+        language_catalog_merge(argv[1]);
     });
 }

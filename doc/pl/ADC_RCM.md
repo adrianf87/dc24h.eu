@@ -67,9 +67,9 @@ Jeden pakiet jest współdzielony przez wybrane kolejki z osobnymi pozycjami wys
 | --- | --- |
 | Źródło przed logowaniem/niegotowe | Dotychczasowe fatalne 244. |
 | Podszycie pod SID | Dotychczasowe fatalne 240 przed RCM. |
-| Błąd semantyczny, B/F RCM lub cel do siebie | Odwracalne `100 Invalid connection request FC<FOURCC>`. |
-| Brak zgodnej rodziny pasywnego źródła/aktywnego celu | Odwracalne `100 RCM requires passive sender and active recipient FC<FOURCC>`. |
-| Brak/zamykanie celu | Odwracalne `140 RCM recipient unavailable FC<FOURCC>`. |
+| Błąd semantyczny, B/F RCM lub cel do siebie | Odwracalne `100 Nieprawidłowe żądanie połączenia FC<FOURCC>`. |
+| Brak zgodnej rodziny pasywnego źródła/aktywnego celu | Odwracalne `100 RCM wymaga pasywnego nadawcy i aktywnego odbiorcy FC<FOURCC>`. |
+| Brak/zamykanie celu | Odwracalne `140 Odbiorca RCM jest niedostępny FC<FOURCC>`. |
 
 Surowa składnia pozostaje w kodeku transportu, a inne błędne kierunki w maszynie stanów. Diagnostyka nie odbija protokołu/tokenu/rozszerzeń. RCM/CTM nie trafia do liczników Chat/Search, treści logów, SQL, API i eksportu panelu. Ogólne liczniki ramek/bajtów ADC nadal je obejmują. Brak metryk/historii/strony transferów, klucza INI, zależności, endpointu i migracji. Pozostają limity transportu/IP/ramek/wyjścia; nie dodano osobnych uprawnień/antyflood transferów.
 
