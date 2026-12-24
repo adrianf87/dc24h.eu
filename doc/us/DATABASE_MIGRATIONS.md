@@ -52,7 +52,7 @@ Based on main `4f204b9f8901a5201c56abad957543344c177256`, including Database Cor
 ./build/dc24h --config config/dc24h.ini --migrate-database
 ```
 
-Use enabled `[database]` settings and a pre-provisioned local MariaDB database/account as described in [Database](DATABASE.md). These commands connect synchronously through its Unix socket and exit without binding hub listeners, starting Core or opening the configured log. They are mutually exclusive with each other and `--check-config`, help and version. US is the default; `--language pl` translates messages. No database passwords belong in arguments or SQL source.
+Use enabled `[database]` settings and a pre-provisioned MariaDB database/account as described in [Database](DATABASE.md). These commands connect synchronously through the configured Unix socket, or through TCP when `socket` is empty and `host` is set, and exit without binding hub listeners, starting Core or opening the configured log. They are mutually exclusive with each other and `--check-config`, help and version. US is the default; `--language pl` translates messages. No database passwords belong in arguments or SQL source.
 
 `--check-database` only pings. `--database-status` only reads migration metadata; it performs no DDL, writes or advisory-lock acquisition. A fresh schema reports `version=0 latest=13 pending=13 dirty=no`; a legacy v1 reports `version=1 latest=13 pending=12 dirty=no`; the current schema reports `version=13 latest=13 pending=0 dirty=no`. Dirty marks an incomplete migration or incomplete bootstrap metadata. Invalid/unknown history fails rather than guessing a version. Status is an observation, not a transactional snapshot during concurrent DDL.
 

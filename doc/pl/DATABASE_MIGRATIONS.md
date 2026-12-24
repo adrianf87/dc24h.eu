@@ -52,7 +52,7 @@ Podstawa: main `4f204b9f8901a5201c56abad957543344c177256` zawierający Database 
 ./build/dc24h --config config/dc24h.ini --migrate-database
 ```
 
-Wymagane włączone ustawienia `[database]` i przygotowana lokalna baza/konto MariaDB zgodnie z [opisem bazy](DATABASE.md). Polecenia łączą się synchronicznie przez gniazdo Unix i kończą bez otwierania portów huba, uruchamiania Core i pliku logu. Wzajemnie wykluczają się z sobą, `--check-config`, pomocą i wersją. Domyślny język US; `--language pl` tłumaczy komunikaty. Hasła bazy nie należą do argumentów ani źródeł SQL.
+Wymagane włączone ustawienia `[database]` i przygotowana baza/konto MariaDB zgodnie z [opisem bazy](DATABASE.md). Polecenia łączą się synchronicznie przez skonfigurowane gniazdo Unix albo przez TCP, gdy `socket` jest pusty i ustawiono `host`, i kończą bez otwierania portów huba, uruchamiania Core i pliku logu. Wzajemnie wykluczają się z sobą, `--check-config`, pomocą i wersją. Domyślny język US; `--language pl` tłumaczy komunikaty. Hasła bazy nie należą do argumentów ani źródeł SQL.
 
 `--check-database` tylko pinguje. `--database-status` odczytuje wyłącznie metadane migracji, bez DDL, zapisów i blokady doradczej. Pusta baza zwraca `version=0 latest=13 pending=13 dirty=no`; wcześniejsza v1 — `version=1 latest=13 pending=12 dirty=no`; aktualna — `version=13 latest=13 pending=0 dirty=no`. Dirty oznacza niedokończoną migrację lub niepełne metadane inicjalizacji. Niepoprawna/nieznana historia kończy się błędem zamiast zgadywania wersji. Status jest obserwacją, nie transakcyjną migawką podczas równoległego DDL.
 

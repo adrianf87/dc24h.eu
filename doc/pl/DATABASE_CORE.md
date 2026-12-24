@@ -14,7 +14,7 @@ Budowanie wymaga MariaDB Connector/C 3.x (`libmariadb-dev` we wspieranych Debian
 
 Lokalny statyczny obiekt C++ szereguje `mysql_library_init` przed pierwszymi `mysql_init` modułu i zwalnia bibliotekę przy zamykaniu procesu. Instrukcje/połączenia zwalniają własne zasoby. Współczesne funkcje thread-init/end Connector/C są przestarzałe; nie służą tu do kontroli własności ani synchronizacji.
 
-Zachowano lokalne gniazdo Unix, `utf8mb4`, kontrolę prywatnego pliku hasła, oddzielne timeouty connect/read/write, wyłączone reconnect i LOCAL INFILE. Nie dodano TCP/TLS do bazy, odczytu konfiguracji hosta, haseł w argumentach, tworzenia schematów/użytkowników ani zmian uprawnień. Tymczasowe hasło aplikacji powstaje bezpośrednio w czyszczonym buforze; Connector/C może utrzymywać własne kopie do zamknięcia. Konfigurację operatora opisuje [MariaDB](DATABASE.md).
+Domyślnie pozostaje lokalne gniazdo Unix. TCP jest używane, gdy `socket` jest pusty i ustawiono `host`; `port` jest opcjonalny i domyślnie wynosi 3306. TLS bazy nie jest włączone. Zachowano `utf8mb4`, kontrolę prywatnego pliku hasła, oddzielne timeouty connect/read/write, wyłączone reconnect i LOCAL INFILE. Nie dodano haseł w argumentach, tworzenia schematów/użytkowników ani zmian uprawnień. Tymczasowe hasło aplikacji powstaje bezpośrednio w czyszczonym buforze; Connector/C może utrzymywać własne kopie do zamknięcia. Konfigurację operatora opisuje [MariaDB](DATABASE.md).
 
 ## Typowane wartości i wykonywanie
 
