@@ -9,6 +9,7 @@ import {
   isHublistPort, isHublistPublished, isHublistTargets, isHublistWebsite, parseHublistSettings,
 } from "../src/lib/hublist.ts";
 import { parseManagement } from "../src/lib/management.ts";
+import { accountPassword } from "../src/lib/account-password.ts";
 import { ACCOUNT_ROLES } from "../src/lib/roles.ts";
 import { isLimitScope, isShareBytes, isUserLimitCount, parseShareLimitsResult, parseUserLimitsResult } from "../src/lib/user-limits.ts";
 import { maxStage4SessionIdleSeconds } from "./stage4-store.ts";
@@ -19,7 +20,7 @@ const id: Validator = value => decimal(value) && value !== "0";
 const text = (bytes: number, min = 1): Validator => value =>
   value.length >= min && Buffer.byteLength(value) <= bytes && !/[\u0000-\u001f\u007f]/u.test(value);
 const switchValue: Validator = value => value === "on" || value === "off";
-const password = text(1024, 15);
+const password = accountPassword;
 const cursor = { after: decimal };
 const target = { id, revision: id };
 const expiry: Validator = value => value === "permanent" ||

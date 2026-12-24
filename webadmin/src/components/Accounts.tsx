@@ -1,4 +1,5 @@
 import {adminHeaders} from "../lib/adminAccess";
+import {accountPassword} from "../lib/account-password";
 import {ACCOUNT_ROLES} from "../lib/roles";
 import { useEffect, useRef, useState } from "react";
 import { parseAccount, parseAccounts, parseStaff, isStaff, readAccountResponse } from "../lib/accounts";
@@ -54,12 +55,17 @@ export function Accounts({t,staff=false}:{t:Copy;staff?:boolean}) {
   }
   async function submit(event:React.FormEvent<HTMLFormElement>) {
     event.preventDefault();if(busy||!available||(!selected&&action!=="create"))return;
-    const element=event.currentTarget,data=new FormData(element);const body=new URLSearchParams();
-    body.set("proof",String(data.get("proof")??""));
+    const element=event.currentTarget,data=new FormData(element);
+    const proof=String(data.get("proof")??""), password=String(data.get("password")??"");
+    if(!accountPassword(proof)||(["create","password","reset"].includes(action)&&!accountPassword(password))){
+      setMessage(t.accountsRefused);return;
+    }
+    const body=new URLSearchParams();
+    body.set("proof",proof);
     if(action!=="password")body.set("actor_id",String(data.get("actor_id")??""));
     if(action==="role")body.set("role",String(data.get("role")??""));
     if(action==="create")body.set("name",String(data.get("name")??""));else body.set("revision",selected!.revision);
-    if(["create","password","reset"].includes(action))body.set("password",String(data.get("password")??""));
+    if(["create","password","reset"].includes(action))body.set("password",password);
     const path=action==="create"?"":`/${selected!.id}/${action}`;
     setBusy(true);setMessage("");const controller=new AbortController();pending.current=controller;
     const timer=setTimeout(()=>controller.abort(),20000);

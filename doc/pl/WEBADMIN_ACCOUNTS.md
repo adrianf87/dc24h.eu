@@ -88,7 +88,8 @@ POST używa `application/x-www-form-urlencoded` i dokładnego Content-Length.
 Nie obsługuje chunking, potokowania ani powtórzonych nagłówków i pól; nieznane pola
 są odrzucane. Żądanie ma do 8192 bajtów, treść do 7000, zdekodowane pole do 1024.
 UTF-8 po dekodowaniu procentowym sprawdzają istniejące usługi. Hasło musi mieć
-co najmniej 15 znaków i najwyżej 1024 bajty UTF-8.
+co najmniej 15 wartości skalarnych Unicode i najwyżej 1024 bajty UTF-8, bez NUL,
+znaków C0 i DEL. Spacje, wielkość liter i kompozycja pozostają dokładne.
 Zapisy są wykonywane kolejno w lokalnym wątku API, najwyżej raz na sekundę na
 proces, także po odmowie. Limit żądania w trybie administracyjnym wynosi 30 sekund.
 Każde żądanie tworzy połączenie SQL we własnym wątku; nie ma SQL w reaktorze,

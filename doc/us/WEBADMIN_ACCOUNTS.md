@@ -91,7 +91,7 @@ POST bodies use `application/x-www-form-urlencoded`, exact Content-Length and no
 chunking, pipelining, duplicate headers or duplicate/unknown form fields. The
 entire request remains capped at 8192 bytes; body at 7000 bytes and decoded field
 at 1024 bytes. Percent-encoded UTF-8 is validated by the existing account/password
-services. Password policy remains at least 15 characters, up to 1024 UTF-8 bytes.
+services. Password policy remains at least 15 Unicode scalar values, up to 1024 UTF-8 bytes, without NUL, C0 controls or DEL. Spaces, case and composition stay exact.
 Writes are serialized on the local API worker and admitted at most once per second
 per maintenance process, including failed attempts. The socket request deadline
 is 30 seconds in maintenance. SQL connections are constructed/closed on that worker;

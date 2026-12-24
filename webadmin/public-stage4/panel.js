@@ -6,6 +6,9 @@ const roleLabels = new Map([
   ["owner", "Właściciel"], ["administrator", "Administrator"], ["operator", "Operator"],
   ["moderator", "Moderator"], ["vip", "VIP"], ["registered", "Zarejestrowany"],
 ]);
+const accountPassword = value =>
+  typeof value === "string" && [...value].length >= 15 && new TextEncoder().encode(value).length <= 1024 &&
+  !/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(value);
 const message = text => {
   const settingsOpen = $("#session-settings").open;
   $("#message").textContent = settingsOpen ? "" : text;
@@ -125,6 +128,11 @@ async function send(event) {
     const initialCsrf = await initialChallenge();
     const username = $("#actor").value;
     const password = $("#password").value;
+    if (!accountPassword(password)) {
+      message("Hasło nie spełnia wymaganej polityki.");
+      submit.disabled = false;
+      return;
+    }
     $("#password").value = "";
     const result = await call("login/send", { username, password }, initialCsrf);
     registering = false;
@@ -238,6 +246,11 @@ $("#password-reset-request-form").addEventListener("submit", event => {
 $("#password-reset-form").addEventListener("submit", event => {
   event.preventDefault();
   const password = $("#reset-password").value;
+  if (!accountPassword(password)) {
+    message("Hasło nie spełnia wymaganej polityki.");
+    $("#reset-password").focus();
+    return;
+  }
   if (password !== $("#reset-password-confirmation").value) {
     message("Wpisane hasła się różnią.");
     $("#reset-password-confirmation").focus();
@@ -325,6 +338,10 @@ $("#registration-form").addEventListener("submit", event => {
     email: $("#email").value,
     termsVersion: terms.value,
   };
+  if (!accountPassword(registration.password)) {
+    message("Hasło nie spełnia wymaganej polityki.");
+    return;
+  }
   submit.disabled = true;
   $("#new-password").value = "";
   void action(async () => {
@@ -345,6 +362,10 @@ $("#registration-form").addEventListener("submit", event => {
 $("#password-form").addEventListener("submit", event => {
   event.preventDefault();
   const password = $("#replacement-password").value;
+  if (!accountPassword(password)) {
+    message("Hasło nie spełnia wymaganej polityki.");
+    return;
+  }
   $("#replacement-password").value = "";
   void action(async () => {
     await call("password/change", { password }, csrf);

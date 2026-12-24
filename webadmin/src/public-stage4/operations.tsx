@@ -35,6 +35,7 @@ import type { MaxMindCommand, MaxMindStatus, MaxMindUpdateResult } from "../lib/
 import { pl } from "../languages/pl/index.ts";
 import { us } from "../languages/us/index.ts";
 import { readBoundedJson } from "../lib/read-bounded-json.ts";
+import { accountPassword } from "../lib/account-password.ts";
 import { parseSnapshot, UnsupportedStatusContract } from "../lib/status.ts";
 import type { HubSnapshot } from "../lib/status.ts";
 import { useHub } from "../lib/useHub.ts";
@@ -217,8 +218,9 @@ function AccountsPanel({ csrf, role }: { csrf: string; role: "owner" | "administ
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
-    form.reset();
     const password = String(data.get("password") ?? "");
+    if ((action === "create" || action === "reset") && !accountPassword(password)) return;
+    form.reset();
     const apply = ({ account }: PublicAdminResult<"accounts.detail">) => {
       setSelected(account);
       setAction("activate");

@@ -12,6 +12,7 @@ import { readAdminInput } from "./public-admin.ts";
 import { createPublicEmailCodeGate, PUBLIC_WEBADMIN_ORIGIN } from "./public-email-code.ts";
 import type { RemoteRateLimitStore } from "./remote-rate-limit-store.ts";
 import type { RemoteEvent } from "./remote-gateway.ts";
+import { accountPassword } from "../src/lib/account-password.ts";
 import { MAXMINDDB_LENGTH_BYTES, MAXMINDDB_UPLOAD_BYTES, readMaxMindCommand } from "../src/lib/maxminddb.ts";
 import type { TlsRenewalOperation } from "../src/lib/tls-renewal.ts";
 
@@ -78,7 +79,7 @@ async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
     if (bytes !== Number(length)) throw Error("bad_body");
     const full = Buffer.concat(chunks);
     try {
-      const parsed: unknown = JSON.parse(full.toString("utf8"));
+      const parsed: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(full));
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw Error("bad_body");
       return parsed as Record<string, unknown>;
     } finally { full.fill(0); }
@@ -200,7 +201,7 @@ export function publicGateway(deps: PublicGatewayDependencies) {
         if (!original || clock() < original.issued || clock() >= original.expires ||
             !csrf(req, original.csrf) || !exactFields(data, ["actor_id", "password"]) ||
             !validActor(data.actor_id) || typeof data.password !== "string" ||
-            !data.password || data.password.length > 1024) {
+            !accountPassword(data.password)) {
           deps.audit("login_refused");
           reply(res, 403, { error: "login_refused" }, oldCookies); return;
         }
@@ -302,9 +303,7 @@ const hubReads = new Map<string, HubRead>([
 for (const path of hubReads.keys()) registrationRoutes.set(path, "GET");
 const usernameOK = (value: unknown): value is string =>
   typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(value);
-const passwordOK = (value: unknown): value is string =>
-  typeof value === "string" && [...value].length >= 15 && Buffer.byteLength(value) <= 1024 &&
-  !/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(value);
+const passwordOK = accountPassword;
 const strongPassword = (value: unknown): value is string =>
   passwordOK(value) && new Set(value).size >= 8 &&
   !/^(?:password|administrator|changeme|qwerty|1234)[0-9!@#$._-]*$/i.test(value);
