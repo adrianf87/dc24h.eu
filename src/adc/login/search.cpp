@@ -60,11 +60,15 @@ void LoginHub::receive_result(Id id, const Message& message, users::TimePoint no
             const auto found = peers_.find(recipient.value());
             if (found == peers_.end()) { return false; }
             if (!found->second->search_guard.admit(search::Operation::incoming_result,bytes,now)) { recipient_limited = true; return false; }
-            try { return enqueue_shared(*found->second,frame); }
-            catch (const std::bad_alloc&) {
+            try {
+                if (enqueue_shared(*found->second,frame)) { return true; }
+            } catch (const std::bad_alloc&) {
+                found->second->search_guard.refund(search::Operation::incoming_result,bytes);
                 force_close_for_output(*found->second, users::CloseCause::internal_error);
                 return false;
             }
+            found->second->search_guard.refund(search::Operation::incoming_result,bytes);
+            return false;
         };
         const ResultRouter::Sink sink(std::cref(enqueue_result));
         const auto report = result_router_.dispatch(std::get<RoutedResult>(prepared), sink, now);

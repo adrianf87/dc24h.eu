@@ -148,9 +148,44 @@ void defaults_and_strict_token() {
     hub.receive(3,parse("DSCH "+target+" "+again+" ANx"),now+3s);
     require(drain(hub,3).starts_with("ISTA 240 "),"Denied policy masked wrong-source fatal error");
 }
+void queue_refusal_restores_incoming_credit() {
+    const auto start=users::TimePoint{};
+    search::SecuritySettings settings;settings.results={2,2,32768,131072};
+    search::SearchGuard guard(settings);
+    require(guard.admit(search::Operation::incoming_result,40,start),"Incoming fixture debit failed");
+    guard.refund(search::Operation::incoming_result,40);
+    require(guard.admit(search::Operation::incoming_result,40,start) && guard.admit(search::Operation::incoming_result,40,start) &&
+        !guard.admit(search::Operation::incoming_result,40,start),"Refund did not restore incoming credit exactly once");
+
+    adc::LoginLimits limits;limits.search.results={2,2,32768,131072};
+    limits.output_per_client=limits.output_total=2048;
+    adc::LoginHub hub(limits);
+    const auto source=join(hub,1), first=join(hub,2), second=join(hub,3), filler=join(hub,4);
+    for (const auto owner:{1ULL,2ULL,3ULL,4ULL}) {(void)drain(hub,owner);}
+    const auto sample="DRES "+first+" "+source+" FN/file SI0 TR"+std::string(39,'A')+"\n";
+    for (int pads=0; hub.ready(4) && limits.output_total-hub.queued_bytes()>=sample.size() && pads<400; ++pads) {
+        hub.receive(4,parse("BMSG "+filler+" p"+std::to_string(pads)),start);
+        (void)drain(hub,1);(void)drain(hub,2);(void)drain(hub,3);
+    }
+    require(limits.output_total-hub.queued_bytes()<sample.size(),"Queue fixture left room for the refused result");
+    hub.receive(2,parse("DRES "+first+" "+source+" FN/file SI0 TR"+std::string(39,'A')),start);
+    require(hub.output(1).empty() && hub.ready(1) && hub.ready(2) && hub.output(2).empty(),"Aggregate queue refusal changed isolation");
+    for (const auto owner:{1ULL,2ULL,3ULL,4ULL}) {(void)drain(hub,owner);}
+    auto tokenless=[&](const std::string& sender,const char* name){
+        return parse("DRES "+sender+" "+source+" FN/"+name+" SI0 TR"+std::string(39,'A'));
+    };
+    hub.receive(3,tokenless(second,"one"),start);
+    require(drain(hub,1).starts_with("DRES "+second),"Queue refusal consumed incoming credit before delivery");
+    hub.receive(3,tokenless(second,"two"),start);
+    require(drain(hub,1).starts_with("DRES "+second) && hub.output(3).empty(),"Second delivered result lost remaining incoming credit");
+    hub.receive(2,tokenless(first,"three"),start);
+    require(hub.output(1).empty() && drain(hub,2)=="ISTA 100 Search\\srecipient\\srate\\slimit\\sexceeded FCDRES\n" &&
+        hub.ready(1) && hub.ready(2),"Incoming burst was not enforced after restored queue refusals");
+}
 }
 int main() {
     try {buckets_and_bounds();live_permissions_and_limits();decoded_budget_and_malformed_attempts();defaults_and_strict_token();
+        queue_refusal_restores_incoming_credit();
         std::cout<<"PASS: search rate/byte/recipient limits, permissions, token policy and denial bounds\n";
     } catch(const std::exception& error){deny_allocations=false;std::cerr<<"FAIL: "<<error.what()<<'\n';return 1;}
 }

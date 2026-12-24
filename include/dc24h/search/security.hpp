@@ -33,6 +33,9 @@ class SearchGuard final {
 public:
     explicit SearchGuard(const SecuritySettings& settings = {});
     [[nodiscard]] bool admit(Operation operation, std::size_t decoded_bytes, users::TimePoint now) noexcept;
+    // Restore one successful debit after a later queue refusal. Saturates at
+    // capacity and does not refill, allocate or read the clock.
+    void refund(Operation operation, std::size_t decoded_bytes) noexcept;
     // Shared one-per-second notice allowance for policy/flood denials. Successful
     // traffic, permission changes and operation switching do not reset it.
     [[nodiscard]] bool notice(users::TimePoint now) noexcept;

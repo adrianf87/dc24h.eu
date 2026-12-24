@@ -60,6 +60,17 @@ bool SearchGuard::admit(Operation operation, std::size_t decoded_bytes, users::T
     if (decoded_bytes > bucket->limits.byte_burst || bucket->count < scale || bucket->bytes < decoded_bytes*scale) { return false; }
     bucket->count -= scale; bucket->bytes -= decoded_bytes*scale; return true;
 }
+void SearchGuard::refund(Operation operation, std::size_t decoded_bytes) noexcept {
+    auto* bucket = operation == Operation::query ? &queries_ : operation == Operation::result ? &results_ :
+                   operation == Operation::incoming_result ? &received_ : nullptr;
+    if (!bucket) { return; }
+    const auto count_cap = static_cast<std::uint64_t>(bucket->limits.burst) * scale;
+    const auto byte_cap = static_cast<std::uint64_t>(bucket->limits.byte_burst) * scale;
+    bucket->count = bucket->count > count_cap - scale ? count_cap : bucket->count + scale;
+    if (decoded_bytes > bucket->limits.byte_burst) { bucket->bytes = byte_cap; return; }
+    const auto restored = static_cast<std::uint64_t>(decoded_bytes) * scale;
+    bucket->bytes = restored >= byte_cap - bucket->bytes ? byte_cap : bucket->bytes + restored;
+}
 bool SearchGuard::notice(users::TimePoint now) noexcept {
     now = observe(now);
     if (notice_ && elapsed(*notice_,now) < scale) { return false; }
