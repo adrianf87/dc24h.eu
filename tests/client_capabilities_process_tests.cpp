@@ -87,9 +87,11 @@ void check_family(const std::string& binary, const std::string& openssl, bool ip
     update(peers, *target, "SU");
     request(peers, *source, *target, false, false, sequence);
     update(peers, *source, "SUTCP" + suffix);
-    update(peers, *source, "I" + suffix);
+    // Address cancellation publishes the declared UDP port as zero; restoring
+    // the address republishes the last declared port in the same INF.
+    update(peers, *source, "I" + suffix, "I" + suffix + " U" + suffix + "0");
     request(peers, *source, *target, false, false, sequence);
-    update(peers, *source, "I" + suffix + unspecified, "I" + suffix + address);
+    update(peers, *source, "I" + suffix + unspecified, "I" + suffix + address + " U" + suffix + "1515");
     request(peers, *source, *target, true, false, sequence);
 
     const auto after = hub.status();

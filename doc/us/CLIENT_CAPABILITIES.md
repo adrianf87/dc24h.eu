@@ -45,7 +45,7 @@ Existing one-attempt dispatch, source ownership, ready-session lifetime binding,
 
 `transfers.capabilities` checks all 32×32 combinations of TCP4/TCP6/UDP4/UDP6/ADCS declarations, per-family CTM/RCM roles, originator ordering, native invalid enums, unusable addresses, owning snapshots, allocation-free selection/dispatch, readiness and live stale/fresh plans.
 
-`transfers.capabilities.process` covers both address families, mixed ADC/ADCS hub users, both directions/scopes/commands, fragmented headers, all role pairs, address removal/restoration, exact SU cancellation, wrong-family declarations, bystander isolation, recovery and API/log privacy.
+`transfers.capabilities.process` covers both address families, mixed ADC/ADCS hub users, both directions/scopes/commands, fragmented headers, all role pairs, address removal/restoration with the published UDP port following the usable address, exact SU cancellation, wrong-family declarations, bystander isolation, recovery and API/log privacy.
 
 Four real ncdc capability scenarios use both hub transports and both plaintext/TLS peer handshakes. A real ncdc changes passive→active→passive→active without reconnecting; passive/passive RCM gets a private recoverable refusal, restored activity permits RCM→CTM with the original token/protocol and a real CSUP/CINF peer handshake. Local TLS tests trust disposable certificates explicitly. This is not production certificate pinning.
 

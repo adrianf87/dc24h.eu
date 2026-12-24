@@ -45,7 +45,7 @@ Pozostają jedna próba wysyłki, własność źródła, wiązanie z życiem got
 
 `transfers.capabilities` sprawdza wszystkie 32×32 kombinacje TCP4/TCP6/UDP4/UDP6/ADCS, role CTM/RCM według rodziny, kolejność wyboru, nieprawidłowe enumy, nieużyteczne adresy, własność migawek, brak alokacji przy wyborze/wysyłce, gotowość i stare/nowe plany po zmianach.
 
-`transfers.capabilities.process` obejmuje obie rodziny adresów, mieszane ADC/ADCS, oba kierunki/zakresy/polecenia, fragmentowane nagłówki, wszystkie pary ról, usuwanie/przywracanie adresu, anulowanie SU, deklarację innej rodziny, izolację obserwatora, dalszą komunikację i prywatność API/logów.
+`transfers.capabilities.process` obejmuje obie rodziny adresów, mieszane ADC/ADCS, oba kierunki/zakresy/polecenia, fragmentowane nagłówki, wszystkie pary ról, usuwanie/przywracanie adresu wraz z publikowanym portem UDP zależnym od użytecznego adresu, anulowanie SU, deklarację innej rodziny, izolację obserwatora, dalszą komunikację i prywatność API/logów.
 
 Cztery scenariusze rzeczywistego ncdc używają obu transportów huba i zwykłego/TLS handshake klientów. ncdc zmienia tryb pasywny→aktywny→pasywny→aktywny bez ponownego połączenia; RCM między pasywnymi dostaje prywatną odwracalną odmowę, a przywrócenie aktywności pozwala na RCM→CTM z zachowanym tokenem/protokołem i rzeczywistym CSUP/CINF. Lokalne testy TLS jawnie ufają jednorazowym certyfikatom. Nie jest to produkcyjny pinning.
 
