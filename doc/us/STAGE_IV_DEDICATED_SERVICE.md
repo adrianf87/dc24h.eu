@@ -53,7 +53,9 @@ The Stage III guest hub remains on ADCS TCP 1512.
 
 Node runs as `dc24h-webadmin` and uses a dedicated local MariaDB account. The
 C++ account service uses the existing account and password-verifier tables in
-the selected database. It opens a private Unix socket and runs without hub
+the selected database. Registration `prepare` returns the scrypt verifier on that
+private socket and wipes the encoded verifier copies after the JSON response is
+built. It opens a private Unix socket and runs without hub
 listeners, so the existing Stage III service can continue serving during
 Stage IV deployment. The bridge uses the Stage III UID and verifies the exact
 WebAdmin UID with `SO_PEERCRED`. The C++ socket and token stay private to that

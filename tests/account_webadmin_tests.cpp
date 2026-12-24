@@ -5,6 +5,7 @@
 #include "dc24h/accounts/password_security.hpp"
 #include "dc24h/accounts/registration.hpp"
 #include "dc24h/configuration/configuration.hpp"
+#include <openssl/crypto.h>
 #include <unistd.h>
 #include <chrono>
 #include <cstdlib>
@@ -14,8 +15,21 @@
 #include <iterator>
 #include <memory>
 #include <source_location>
+#include <string_view>
 #include <thread>
 #include <vector>
+
+namespace {
+thread_local int verifier_wipes = 0;
+}
+extern "C" void __real_OPENSSL_cleanse(void*, std::size_t);
+extern "C" void __wrap_OPENSSL_cleanse(void* pointer, std::size_t size) {
+    if (pointer && size >= 16 &&
+        std::string_view(static_cast<const char*>(pointer), size).starts_with("$dc24h-scrypt$")) {
+        ++verifier_wipes;
+    }
+    __real_OPENSSL_cleanse(pointer, size);
+}
 
 namespace {
 using namespace dc24h;
@@ -83,6 +97,17 @@ void run(const database::Options& options) {
     // endpoint; no live hub or maintenance grant is involved.
     auto stage4_serving=api::stage4_account_handler(options);
     api::Request stage4_request;
+    // prepare copies the registration verifier out of EncodedPassword. The
+    // encoded copy and the JSON body must be wiped after the response is built.
+    stage4_request.method="POST";
+    stage4_request.target="/api/v1/admin/access";
+    stage4_request.body="action=prepare&account_name=PrepareWipe&proof=Prepare+wipe+password+42!";
+    verifier_wipes=0;
+    const auto prepared=stage4_serving(stage4_request);
+    require(prepared.starts_with("HTTP/1.1 200"));
+    require(prepared.find("\"verifier\":\"$dc24h-scrypt$")!=std::string::npos);
+    require(verifier_wipes>=2);
+    stage4_request.body.clear();
     stage4_request.target="/api/v1/stage4/identity-summary";
     stage4_request.method="POST";
     require(stage4_serving(stage4_request).starts_with("HTTP/1.1 405"));

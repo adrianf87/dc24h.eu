@@ -2,6 +2,8 @@
 
 ## dc24h.eu RC.2 Build 85
 
+- Wipe the Stage IV registration `prepare` verifier copies after the private account service builds the JSON response, so the encoded scrypt verifier does not remain in ordinary `std::string` buffers.
+- Make `dc24h-owner --stage4-bootstrap` exit 3 and ask the operator to inspect storage when the Owner write acknowledgement is lost, matching the existing hub Owner bootstrap and transfer contract.
 - Align WebAdmin account-password checks with the hub policy: at least 15 Unicode scalars, at most 1024 UTF-8 bytes, no NUL, C0 or DEL, and no lone surrogates. Reject invalid UTF-8 JSON bodies instead of rewriting those bytes, so a password accepted by the hub is not refused, trimmed or replaced in the public bridge, WebAdmin server or UI.
 - Show a localized EN/PL status message when a Stage IV account create, reset, registration, password reset or own-password form receives a password that passes the browser UTF-16 length check but fails the hub policy.
 - Note in the US and PL STAGE_IV_DEDICATED_SERVICE.md reset instructions that a running hub keeps the previous ADC credential until restart, matching ADC_AUTHENTICATION.md.

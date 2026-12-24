@@ -4,6 +4,7 @@
 #include "dc24h/accounts/management.hpp"
 #include "dc24h/accounts/repository.hpp"
 #include "dc24h/configuration/configuration.hpp"
+#include "dc24h/database/database.hpp"
 #include "dc24h/security/secret_file.hpp"
 #include "dc24h/version.hpp"
 #include <openssl/crypto.h>
@@ -174,6 +175,8 @@ int main(int argc,char* argv[]) {
             metadata("former_owner",result.former_owner); metadata("owner",result.new_owner);
         }
         return 0;
+    } catch (const database::Error& error) {
+        if (error.outcome_unknown()) { std::cerr << i18n::translate("Ownership outcome unknown; inspect storage before retrying",language) << '\n'; return 3; }
     } catch (const admin::Error& error) {
         if (error.kind()==admin::ErrorKind::outcome_unknown) { std::cerr << i18n::translate("Ownership outcome unknown; inspect storage before retrying",language) << '\n'; return 3; }
     } catch (...) {}

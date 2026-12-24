@@ -91,8 +91,17 @@ AccountHandler stage4_account_handler(database::Options options) {
                 if (!AccountName::create(fields.get("account_name"))) { bad(); }
                 accounts::detail::EncodedPassword verifier;
                 accounts::detail::hash_password(proof, verifier);
-                auto encoded = std::string(reinterpret_cast<const char*>(verifier.bytes.data()), verifier.bytes.size());
-                return response(200, "{\"verifier\":" + json_string(encoded) + "}");
+                std::string encoded(reinterpret_cast<const char*>(verifier.bytes.data()), verifier.bytes.size());
+                struct Erase {
+                    std::string& text;
+                    ~Erase() { if (!text.empty()) { OPENSSL_cleanse(text.data(), text.size()); } }
+                } erase_encoded{encoded};
+                auto quoted = json_string(encoded);
+                Erase erase_quoted{quoted};
+                std::string body = "{\"verifier\":" + quoted + "}";
+                Erase erase_body{body};
+                auto http = response(200, body);
+                return http;
             }
             database::Connection connection(options);
             AccountRepository repository(connection);

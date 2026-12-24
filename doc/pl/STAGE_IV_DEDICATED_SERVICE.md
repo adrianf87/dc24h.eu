@@ -52,7 +52,9 @@ obsługuje TLS i przekazuje wybrane żądania do Node na `127.0.0.1:4278`.
 Hub gościnny etapu III działa na ADCS TCP 1512.
 
 Node działa jako `dc24h-webadmin` i używa dedykowanego konta MariaDB. Proces
-C++ obsługuje istniejące tabele kont i weryfikatorów. Uruchamia wyłącznie
+C++ obsługuje istniejące tabele kont i weryfikatorów. Rejestracyjne `prepare`
+zwraca weryfikator scrypt na tym prywatnym gnieździe i wymazuje zakodowane kopie
+weryfikatora po zbudowaniu odpowiedzi JSON. Uruchamia wyłącznie
 prywatne API uniksowe, dzięki czemu Stage III może nadal obsługiwać ADCS.
 Most korzysta z UID huba i sprawdza dokładny UID WebAdmin przez
 `SO_PEERCRED`. Gniazdo i token C++ są prywatne dla tego UID. Panel obejmuje
