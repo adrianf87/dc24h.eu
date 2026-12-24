@@ -652,7 +652,11 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
       }
       return reply(res, 200, { schema: 1, authenticated: false }, [clear(sessionCookie), clear(pendingCookie)]);
     } catch {
-      return reply(res, 503, { error: "unavailable" });
+      const writes = endpoint === "login/send" || endpoint === "register/send" ||
+        endpoint === "login/verify" || endpoint === "register/verify" ||
+        endpoint === "password/change" || endpoint === "password/reset/confirm" ||
+        endpoint === "logout" || endpoint === "sessions/revoke";
+      return reply(res, 503, { error: writes ? "outcome_unknown" : "unavailable" });
     }
   };
 }

@@ -203,7 +203,11 @@ Rejestrację można ponowić po wygaśnięciu oczekującego zgłoszenia,
 z uwzględnieniem limitu prób. Zmiana hasła unieważnia otwarte sesje. Gdy zapis hasła traci potwierdzenie
 COMMIT, publiczna zmiana i reset zwracają `outcome_unknown`. Strona prosi
 o sprawdzenie, czy nowe hasło działa, zanim użytkownik spróbuje ponownie,
-i ta odpowiedź nie mówi, czy konto istnieje.
+i ta odpowiedź nie mówi, czy konto istnieje. Gdy wysłanie kodu logowania,
+weryfikacja kodu e-mail, potwierdzenie rejestracji, wylogowanie albo unieważnienie
+sesji traci potwierdzenie COMMIT, publiczna odpowiedź też jest `outcome_unknown`.
+Strona prosi o sprawdzenie stanu konta przed ponowieniem i nie przedstawia tego
+wyniku jako odmowy.
 
 Na ekranie logowania wybierz **Nie pamiętasz hasła?** i podaj login.
 WebAdmin wysyła link przez skonfigurowane SMTP na zweryfikowany adres e-mail

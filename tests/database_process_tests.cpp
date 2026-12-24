@@ -324,6 +324,18 @@ private:
         require(sql(count) == "1");
         erase_backup_user();
         require(sql(count) == "0", "Backup test left an account");
+        const auto proxy_config = folder / "restore-commit.ini";
+        write_private_file(proxy_config, "[database]\nenabled=on\nsocket=" + (folder / "commit_ack.sock").string() +
+                           "\nuser=dc24h\npassword_file=" + password.string() + "\ntimeout=2\n");
+        const auto lost = database_fault_command(
+            {opts.hub, "--config", proxy_config.string(), "--restore-database", snapshot.string()},
+            folder, db.socket, DatabaseFault::commit_ack);
+        lost.expect(3);
+        contains(lost.err, "Database write outcome unknown; inspect storage before retrying");
+        no_secrets(lost);
+        require(sql(count) == "1", "Lost restore COMMIT did not leave the committed rows");
+        erase_backup_user();
+        require(sql(count) == "0", "Lost restore COMMIT test left an account");
         sql("ALTER TABLE dc24h.dc24h_accounts AUTO_INCREMENT=1");
         fs::remove(link);
         fs::remove(snapshot);

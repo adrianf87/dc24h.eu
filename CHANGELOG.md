@@ -2,6 +2,8 @@
 
 ## dc24h.eu RC.2 Build 85
 
+- Report a lost Stage IV email-code, registration, login-code send, logout or session revoke COMMIT as `outcome_unknown`, and keep the public page from turning that unknown result into a refusal. Password change and reset keep the existing password-check message.
+- Make `dc24h --restore-database` and the other database CLI writes exit 3 and ask the operator to inspect storage when a COMMIT acknowledgement is lost, matching the documented `outcome_unknown` restore contract.
 - Report a lost Stage IV password COMMIT as `outcome_unknown` for `/api/v1/admin/access` recover and change, and keep the public password change and reset from turning that unknown result into `password_refused` or `reset_refused`.
 - Make Stage IV initialization report `Owner bootstrap outcome unknown; inspect storage before retrying` when `dc24h-owner --stage4-bootstrap` exits 3, without starting a second bootstrap.
 - Wipe the Stage IV registration `prepare` verifier copies after the private account service builds the JSON response, so the encoded scrypt verifier does not remain in ordinary `std::string` buffers.

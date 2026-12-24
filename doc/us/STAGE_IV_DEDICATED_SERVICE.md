@@ -221,6 +221,10 @@ Password changes invalidate existing sessions. If the password write loses its
 COMMIT acknowledgement, the public change and reset replies are
 `outcome_unknown`. The page asks the user to check whether the new password
 works before retrying, and that reply does not say whether an account exists.
+If login-code delivery, email-code verification, registration confirmation,
+logout or session revoke loses its COMMIT acknowledgement, the public reply is
+also `outcome_unknown`. The page asks the user to check the account state before
+retrying, and that reply is not a refusal.
 
 On the WebAdmin sign-in page, choose **Nie pamiętasz hasła?** and enter the
 login. WebAdmin sends a link to the verified email address of the active account
