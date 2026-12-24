@@ -68,6 +68,8 @@ Sekcja INI `[database]` ma domyślnie `enabled=off`. Po jej włączeniu hub musi
 | --- | --- |
 | `enabled` | `off`; `on` wymaga `password_file` |
 | `socket` | `/run/mysqld/mysqld.sock`; ścieżka względna do katalogu INI |
+| `host` | puste; ustaw razem z pustym `socket` przy TCP. 1..253 bajty bez znaków sterujących |
+| `port` | 3306; zakres 1–65535 |
 | `name` | `dc24h`; 1..64 liter/cyfr ASCII lub znaków podkreślenia |
 | `user` | `dc24h`; 1..128 bajtów bez znaków sterujących |
 | `password_file` | brak wartości domyślnej; ścieżka względem INI |

@@ -2,6 +2,9 @@
 
 ## dc24h.eu RC.2 Build 85
 
+- List `host` and `port` in the US and PL DATABASE.md key tables, matching the current Unix-socket or TCP contract.
+- Correct the US and PL DATABASE_MIGRATIONS current-schema headers to RC.2 Build 85, hub catalog 0001–0013 and Stage IV catalog 0001–0011.
+- Accept AccountName private-use, unassigned and noncharacter names in WebAdmin account parsing so a stored name that C++ accepts remains listable.
 - Correct the US and PL DATABASE_CORE notes so MariaDB transport matches the current contract: Unix socket by default, and TCP when `socket` is empty and `host` is set.
 - Correct the US and PL DATABASE_MIGRATIONS operator notes so `--check-database`, `--database-status` and `--migrate-database` use the same Unix-socket or TCP transport.
 - Add the Build 85 upgrade manifest for the Stage IV installation inventory with hub migration 13 and WebAdmin migration 11. Build 84 can upgrade directly.

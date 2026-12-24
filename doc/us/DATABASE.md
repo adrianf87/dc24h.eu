@@ -68,6 +68,8 @@ The INI section `[database]` defaults to `enabled=off`. Enabling it requires a s
 | --- | --- |
 | `enabled` | `off`; `on` requires `password_file` |
 | `socket` | `/run/mysqld/mysqld.sock`; relative paths use the INI directory |
+| `host` | empty; set with an empty `socket` for TCP. 1..253 bytes without control characters |
+| `port` | 3306; range 1–65535 |
 | `name` | `dc24h`; 1..64 ASCII letters/digits/underscores |
 | `user` | `dc24h`; 1..128 bytes without control characters |
 | `password_file` | no default; path relative to the INI directory |
