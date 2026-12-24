@@ -224,7 +224,12 @@ works before retrying, and that reply does not say whether an account exists.
 If login-code delivery, email-code verification, registration confirmation,
 logout or session revoke loses its COMMIT acknowledgement, the public reply is
 also `outcome_unknown`. The page asks the user to check the account state before
-retrying, and that reply is not a refusal.
+retrying, and that reply is not a refusal. The same unknown reply is used when
+the C++ account service returns `outcome_unknown` or does not answer after a
+password write was sent. A database failure before COMMIT, including a refused
+connection, a rolled-back statement error or an exhausted connection pool, is
+`unavailable`. The page then reports that the service is temporarily
+unavailable and does not describe the result as a refusal or an unknown write.
 
 On the WebAdmin sign-in page, choose **Nie pamiętasz hasła?** and enter the
 login. WebAdmin sends a link to the verified email address of the active account

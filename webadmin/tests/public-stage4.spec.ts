@@ -427,6 +427,25 @@ test("public WebAdmin waits for a mailed code after C++ password proof", async (
   expect(paths).toContain("/stage4/v1/login/verify");
 });
 
+test("public WebAdmin reports database unavailability without asking to check the account", async ({ page }) => {
+  await page.route("**/stage4/v1/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/session"))
+      return route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "unauthorized" }) });
+    if (path.endsWith("/challenge"))
+      return route.fulfill({ status: 200, contentType: "application/json",
+        body: JSON.stringify({ schema: 1, csrf: "a".repeat(64), transport: "http" }) });
+    return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "unavailable" }) });
+  });
+  await page.goto("/public-stage4/index.html");
+  await page.locator("#actor").fill("Owner");
+  await page.locator("#password").fill("synthetic-password");
+  await page.getByRole("button", { name: "Wyślij kod e-mail" }).click();
+  await expect(page.locator("#message")).toHaveText("Usługa jest chwilowo niedostępna. Spróbuj ponownie później.");
+  await expect(page.locator("#message")).not.toHaveText("Operacja odrzucona.");
+  await expect(page.locator("#message")).not.toContainText("Sprawdź stan konta");
+});
+
 test("wrong password never sends a verification email or exposes the dashboard", async ({ page }) => {
   await page.route("**/stage4/v1/**", async route => {
     const path = new URL(route.request().url()).pathname;

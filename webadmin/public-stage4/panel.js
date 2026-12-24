@@ -108,6 +108,7 @@ async function call(path, data, token = "") {
       throw Error(path === "password/change" || path === "password/reset/confirm"
         ? "Nie można potwierdzić wyniku. Sprawdź, czy nowe hasło działa, zanim spróbujesz ponownie."
         : "Nie można potwierdzić wyniku. Sprawdź stan konta, zanim spróbujesz ponownie.");
+    if (result.error === "unavailable") throw Error("Usługa jest chwilowo niedostępna. Spróbuj ponownie później.");
     if (result.error === "rate_limited") throw Error("Zbyt wiele prób. Spróbuj później.");
     if (result.error === "terms_required") throw Error("Odśwież formularz i zaakceptuj aktualny regulamin huba.");
     if (result.error === "reset_refused") throw Error("Link jest nieprawidłowy, wygasł lub został już użyty. Poproś o nowy link.");

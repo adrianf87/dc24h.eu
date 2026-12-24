@@ -3,7 +3,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import { isSafeMailbox } from "./public-msmtp.ts";
-import { opaque, registrationTermsVersion, stage4SessionDigest, validToken } from "./stage4-store.ts";
+import { isDefiniteWriteFailure, opaque, registrationTermsVersion, stage4SessionDigest, validToken } from "./stage4-store.ts";
 import type { Identity, Stage4Store } from "./stage4-store.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { PublicUpstreamError } from "./public-backend.ts";
@@ -494,6 +494,8 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
             return reply(res, 400, { error: "password_refused" });
           if (error instanceof PublicUpstreamError && error.code === "outcome_unknown")
             return reply(res, 503, { error: "outcome_unknown" });
+          if (error instanceof PublicUpstreamError && error.code === "unavailable")
+            return reply(res, 503, { error: "unavailable" });
           throw error;
         }
         return reply(res, 200, { schema: 1, changed: true },
@@ -643,6 +645,8 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
         } catch (error) {
           if (error instanceof PublicUpstreamError && error.code === "outcome_unknown")
             return reply(res, 503, { error: "outcome_unknown" });
+          if (error instanceof PublicUpstreamError && error.code === "unavailable")
+            return reply(res, 503, { error: "unavailable" });
           throw error;
         }
         await db.revoke(token, active.identity.id, "password_change");
@@ -651,12 +655,15 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
         await db.revoke(token, active.identity.id, endpoint === "logout" ? "logout" : "revoke_sessions");
       }
       return reply(res, 200, { schema: 1, authenticated: false }, [clear(sessionCookie), clear(pendingCookie)]);
-    } catch {
+    } catch (error) {
       const writes = endpoint === "login/send" || endpoint === "register/send" ||
         endpoint === "login/verify" || endpoint === "register/verify" ||
         endpoint === "password/change" || endpoint === "password/reset/confirm" ||
         endpoint === "logout" || endpoint === "sessions/revoke";
-      return reply(res, 503, { error: writes ? "outcome_unknown" : "unavailable" });
+      if (!writes || isDefiniteWriteFailure(error) ||
+          (error instanceof PublicUpstreamError && error.code === "unavailable"))
+        return reply(res, 503, { error: "unavailable" });
+      return reply(res, 503, { error: "outcome_unknown" });
     }
   };
 }

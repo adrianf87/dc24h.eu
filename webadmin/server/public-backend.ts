@@ -155,8 +155,8 @@ export function publicBackend(config: PublicBackendCredentials) {
           { changed: boolean };
         return changed === true;
       } catch (error) {
-        if (error instanceof PublicUpstreamError && error.code === "outcome_unknown") throw error;
-        return false;
+        if (error instanceof PublicUpstreamError && (error.status === 400 || error.status === 403)) return false;
+        throw error;
       }
     },
     async resetPassword(token: string, password: string): Promise<void> {

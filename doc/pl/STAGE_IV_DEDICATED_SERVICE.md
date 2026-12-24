@@ -207,7 +207,11 @@ i ta odpowiedź nie mówi, czy konto istnieje. Gdy wysłanie kodu logowania,
 weryfikacja kodu e-mail, potwierdzenie rejestracji, wylogowanie albo unieważnienie
 sesji traci potwierdzenie COMMIT, publiczna odpowiedź też jest `outcome_unknown`.
 Strona prosi o sprawdzenie stanu konta przed ponowieniem i nie przedstawia tego
-wyniku jako odmowy.
+wyniku jako odmowy. Tę samą nieznaną odpowiedź stosuje się, gdy usługa kont C++
+zwróci `outcome_unknown` albo nie odpowie po wysłaniu zapisu hasła. Awaria bazy
+przed COMMIT, w tym odmowa połączenia, wycofany błąd instrukcji albo wyczerpana
+pula połączeń, daje `unavailable`. Strona informuje wtedy o chwilowej
+niedostępności usługi i nie opisuje wyniku jako odmowy ani nieznanego zapisu.
 
 Na ekranie logowania wybierz **Nie pamiętasz hasła?** i podaj login.
 WebAdmin wysyła link przez skonfigurowane SMTP na zweryfikowany adres e-mail
