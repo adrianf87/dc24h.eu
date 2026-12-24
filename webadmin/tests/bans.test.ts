@@ -15,6 +15,14 @@ test("ban metadata preserves IDs and rejects malformed subjects, times and secre
  assert.throws(()=>parseBans({maintenance:true,restart_required:false,bans:[],next_after:null}));
 });
 
+test("ban reasons accepted by the hub remain listable",()=>{
+ for(const reason of ["Policy \uE000 review","Policy \u0378 review","Policy \uFDD0 review"]) {
+  assert.equal(parseBan({...ban,reason}).reason,reason);
+  assert.equal(parseBans({maintenance:true,restart_required:true,bans:[{...ban,reason}],next_after:null}).bans[0].reason,reason);
+ }
+ for(const reason of ["bad\nreason","bad\u200breason","bad\u202ereason","e\u0301"]) assert.throws(()=>parseBan({...ban,reason}));
+});
+
 test("temporary lifecycle uses an exact boundary and revoke precedence",async()=>{
  const {banState,remainingSeconds,matchesFilter}=await import("../src/lib/bans.ts");
  const timed=parseBan({...ban,expires_at:20});

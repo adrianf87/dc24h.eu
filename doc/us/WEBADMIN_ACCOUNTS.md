@@ -20,7 +20,7 @@ all serving hub processes sharing the database before account writes. The new
 `dc24h-account-admin` executable opens only a private local API socket: it creates
 no ADC/ADCS listener and loads no authentication directory. It refuses disabled
 SQL/API settings, ADC authentication enabled in its configuration, dirty/pending
-migrations or a schema other than v6. It never migrates automatically.
+migrations or a schema other than the current catalog 0001–0013. It never migrates automatically.
 
 Use a separate private maintenance INI, for example:
 
@@ -79,7 +79,7 @@ check. Only the maintenance executable registers account handlers. The ordinary
 
 | Method | Route | Payload/result |
 | --- | --- | --- |
-| GET | `/api/v1/accounts?after=0` | Up to 25 accounts in ascending ID order; nullable next_after |
+| GET | `/api/v1/accounts?after=0` | Up to 25 accounts in ascending ID order; `next_after` is null on the last page, including a last page of exactly 25 accounts |
 | GET | `/api/v1/accounts/{id}` | Checked account metadata and maintenance=true |
 | POST | `/api/v1/accounts` | actor_id, proof, name, password; disabled registered account |
 | POST | `/api/v1/accounts/{id}/activate` | revision, actor_id, proof |

@@ -352,6 +352,26 @@ void run(const database::Options& options) {
     require(connection.scalar("SELECT outcome FROM dc24h_audit_events WHERE action='configuration.restore' ORDER BY id DESC LIMIT 1")=="succeeded");
     actor=repository.update(actor,std::get<Account>(actor.account.with_access(Role::administrator,Status::active,now)));
 
+    const auto stamp=std::to_string(now);
+    for(int index=1;index<=23;++index){
+        connection.execute("INSERT INTO dc24h_accounts(name,role,status,created_at,updated_at,revision) VALUES (?,'registered','disabled',?,?,1)",
+            {std::string("PageFill")+std::to_string(index),stamp,stamp});
+    }
+    const auto full_last=call("GET","/api/v1/accounts?after=0");
+    require(full_last.starts_with("HTTP/1.1 200")&&full_last.find("\"next_after\":null")!=std::string::npos);
+    require(repository.list_after().size()==25);
+    connection.execute("INSERT INTO dc24h_accounts(name,role,status,created_at,updated_at,revision) VALUES ('PageFill24','registered','disabled',?,?,1)",
+        {stamp,stamp});
+    const auto continued=call("GET","/api/v1/accounts?after=0");
+    require(continued.starts_with("HTTP/1.1 200")&&continued.find("\"next_after\":null")==std::string::npos);
+    const auto cursor_at=continued.find("\"next_after\":\"");
+    require(cursor_at!=std::string::npos);
+    const auto cursor=continued.substr(cursor_at+14,continued.find('"',cursor_at+14)-(cursor_at+14));
+    const auto tail=call("GET","/api/v1/accounts?after="+cursor);
+    require(tail.starts_with("HTTP/1.1 200")&&tail.find("\"next_after\":null")!=std::string::npos&&tail.find("PageFill24")!=std::string::npos);
+    connection.execute("DELETE FROM dc24h_accounts WHERE name LIKE 'PageFill%'");
+    require(repository.list_after().size()==2);
+
     // The local HTTP process test continues with these accounts.
     std::cout<<"actor="<<actor.account.id().value()<<" target="<<target.account.id().value()<<'\n';
 }

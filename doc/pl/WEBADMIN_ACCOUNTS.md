@@ -19,7 +19,7 @@ Hub ładuje katalog uwierzytelniania przy starcie. Przed zapisem zatrzymaj wszys
 instancje huba korzystające z tej bazy. Nowy program `dc24h-account-admin` otwiera
 wyłącznie prywatne gniazdo lokalnego API: nie otwiera ADC/ADCS i nie ładuje migawki
 kont. Wymaga włączonej bazy i API, wyłączonego uwierzytelniania ADC w konfiguracji
-oraz czystego, aktualnego schematu v6. Nie uruchamia migracji automatycznie.
+oraz czystego, aktualnego katalogu migracji 0001–0013. Nie uruchamia migracji automatycznie.
 
 Przygotuj osobny prywatny plik INI:
 
@@ -76,7 +76,7 @@ zachowuje API health/status tylko do odczytu, bez treści żądań.
 
 | Metoda | Trasa | Dane/wynik |
 | --- | --- | --- |
-| GET | `/api/v1/accounts?after=0` | Do 25 kont według ID; next_after lub null |
+| GET | `/api/v1/accounts?after=0` | Do 25 kont według ID; `next_after` jest null na ostatniej stronie, także gdy ma dokładnie 25 kont |
 | GET | `/api/v1/accounts/{id}` | Sprawdzone metadane i maintenance=true |
 | POST | `/api/v1/accounts` | actor_id, proof, name, password; konto wyłączone |
 | POST | `/api/v1/accounts/{id}/activate` | revision, actor_id, proof |

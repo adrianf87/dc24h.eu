@@ -174,7 +174,8 @@ accounts::StoredAccount Engine::account(std::uint64_t id) {
 std::vector<accounts::StoredAccount> Engine::list(std::uint64_t after, bool staff) {
     if (after > maximum) { fail(ErrorKind::invalid_input); }
     database::Connection connection(options_); accounts::AccountRepository repository(connection);
-    return staff ? repository.list_staff_after(after) : repository.list_after(after);
+    // Fetch one extra row so the API can tell a full last page from a page that continues.
+    return staff ? repository.list_staff_after(after, 26) : repository.list_after(after, 26);
 }
 std::vector<bans::Record> Engine::bans_list(std::uint64_t after,bans::Filter filter,bans::Timestamp now){
     database::Connection connection(options_);return bans::Repository(connection).list(after,filter,now);

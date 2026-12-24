@@ -2,6 +2,7 @@
 
 ## dc24h.eu RC.2 Build 85
 
+- Stop account lists from offering a next page when the last page contains exactly 25 accounts, and accept ban reasons that the hub stores, including private-use and unassigned characters, so one such reason no longer hides the whole ban list.
 - Report Stage IV public writes as `outcome_unknown` only after COMMIT starts, when the C++ account service returns an unknown result, or when that service does not answer after a password write was sent. A database failure before COMMIT, including a refused connection, a rolled-back statement error or an exhausted pool, returns `unavailable`, and the sign-in page reports temporary service unavailability instead of a refusal.
 - Report a lost Stage IV email-code, registration, login-code send, logout or session revoke COMMIT as `outcome_unknown`, and keep the public page from turning that unknown result into a refusal. Password change and reset keep the existing password-check message.
 - Make `dc24h --restore-database` and the other database CLI writes exit 3 and ask the operator to inspect storage when a COMMIT acknowledgement is lost, matching the documented `outcome_unknown` restore contract.
