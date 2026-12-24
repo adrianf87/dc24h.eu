@@ -52,7 +52,7 @@ original copied settings, and reads the private password file again. Permissions
 ownership and secret validation are rechecked. No application plaintext password
 is retained for recovery. Connector/C may retain internal credentials until close.
 
-A successful reconnect reinstates `utf8mb4`, autocommit, local-socket transport,
+A successful reconnect reinstates `utf8mb4`, autocommit, the configured Unix-socket or TCP transport,
 disabled LOCAL INFILE, and disabled Connector/C automatic reconnect. Temporary
 tables, advisory locks, session variables and manual session settings are discarded.
 Repositories referencing the same `Connection` can make new deliberate operations.

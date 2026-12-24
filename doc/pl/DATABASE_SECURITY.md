@@ -2,7 +2,7 @@
 
 Obsługa awarii MariaDB i kopia zapasowa. Gałąź powstaje z main `2a2737b`. Nazwa gałęzi to `alpha-0.9.8`.
 
-Hub już trzyma jedną sesję gniazda Unix, wycofuje ją po utracie potwierdzenia i łączy ponownie tylko na żądanie właściciela. Ten etap dodaje jedną jawną kopię. To nie jest harmonogram, replika ani klucz INI.
+Hub już trzyma jedną sesję bazy na skonfigurowanym gnieździe Unix albo transporcie TCP, wycofuje ją po utracie potwierdzenia i łączy ponownie tylko na żądanie właściciela. Ten etap dodaje jedną jawną kopię. To nie jest harmonogram, replika ani klucz INI.
 
 ## Migawka
 

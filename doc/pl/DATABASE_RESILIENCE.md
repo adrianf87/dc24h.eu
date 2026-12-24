@@ -19,7 +19,7 @@ ADC/ADCS ładowany przy starcie. Pełny SHA podstawy zapisano w CHANGELOG.md.
 
 ## Limity czasu
 
-Połączenia z bazą nadal korzystają z lokalnego gniazda Unix. Dotychczasowe
+Połączenia z bazą korzystają z lokalnego gniazda Unix albo z TCP, gdy `socket` jest pusty i ustawiono `host`. Dotychczasowe
 `timeout` w sekcji `[database]` pozostaje domyślnym limitem łączenia, odczytu
 i zapisu. W tej samej sekcji można podać niezależne wartości:
 
@@ -52,7 +52,7 @@ korzystając z pierwotnej kopii ustawień. Ponownie odczytuje plik hasła oraz
 sprawdza jego właściciela, uprawnienia i zawartość. Aplikacja nie przechowuje
 hasła do ponawiania; Connector/C może zachować własne dane do zamknięcia sesji.
 
-Sukces przywraca `utf8mb4`, autocommit, lokalne gniazdo oraz wyłączone LOCAL INFILE
+Sukces przywraca `utf8mb4`, autocommit, skonfigurowany transport gniazda Unix albo TCP oraz wyłączone LOCAL INFILE
 i automatyczny reconnect Connector/C. Tabele tymczasowe, blokady doradcze,
 zmienne i ręczne ustawienia sesji zostają utracone. Repozytoria wskazujące ten sam
 obiekt `Connection` mogą wykonywać nowe, świadomie zlecone operacje. Zakończone zakresy transakcji pozostają nieaktywne po ponownym połączeniu.

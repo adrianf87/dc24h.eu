@@ -2,7 +2,7 @@
 
 MariaDB failure handling and backup. The branch starts from main `2a2737b`. The branch name is `alpha-0.9.8`.
 
-The hub already keeps one Unix-socket session, retires it when an acknowledgement is lost, and reconnects only when the owner asks. This increment adds one explicit backup. It is not a schedule, a replica, or an INI key.
+The hub already keeps one database session on the configured Unix socket or TCP transport, retires it when an acknowledgement is lost, and reconnects only when the owner asks. This increment adds one explicit backup. It is not a schedule, a replica, or an INI key.
 
 ## Snapshot
 
