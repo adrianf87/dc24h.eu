@@ -5,6 +5,7 @@
 - Align WebAdmin account-password checks with the hub policy: at least 15 Unicode scalars, at most 1024 UTF-8 bytes, no NUL, C0 or DEL, and no lone surrogates. Reject invalid UTF-8 JSON bodies instead of rewriting those bytes, so a password accepted by the hub is not refused, trimmed or replaced in the public bridge, WebAdmin server or UI.
 - Show a localized EN/PL status message when a Stage IV account create, reset, registration, password reset or own-password form receives a password that passes the browser UTF-16 length check but fails the hub policy.
 - Note in the US and PL STAGE_IV_DEDICATED_SERVICE.md reset instructions that a running hub keeps the previous ADC credential until restart, matching ADC_AUTHENTICATION.md.
+- Show a localized EN/PL note in the Stage IV account panel and the maintenance WebAdmin account panel that a running hub keeps the previous ADC credential and role until restart after a password reset, account disable or role change.
 - Correct the US and PL PASSWORD_SECURITY.md alpha-0.7.8 notes so current ADC login does not require stored nickname/CID mappings, matching ADC_AUTHENTICATION.md.
 - Correct the US and PL WEBADMIN_ACCOUNTS.md password notes so the current policy is 15 Unicode scalars and 1024 UTF-8 bytes, matching Registration.
 - Correct the remaining US and PL database notes that still described SQL as Unix-socket only, including DATABASE_AUTH_CONFIGURATION.md, DATABASE_RESILIENCE.md and DATABASE_SECURITY.md. The current transport is a Unix socket by default, and TCP when `socket` is empty and `host` is set.

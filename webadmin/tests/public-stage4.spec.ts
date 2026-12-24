@@ -1085,7 +1085,13 @@ test("Stage IV explains a password that passes the browser length but fails the 
   await expect(actions.getByRole("status")).toHaveText(passwordRule);
 
   await page.getByRole("button", { name: "MemberFixture" }).click();
+  const hubSnapshot = "Działający hub zachowuje poprzednie poświadczenie ADC i rolę do restartu.";
+  await actions.getByLabel("Operacja").selectOption("disable");
+  await expect(actions.getByText(hubSnapshot)).toBeVisible();
+  await actions.getByLabel("Operacja").selectOption("role");
+  await expect(actions.getByText(hubSnapshot)).toBeVisible();
   await actions.getByLabel("Operacja").selectOption("reset");
+  await expect(actions.getByText(hubSnapshot)).toBeVisible();
   await actions.getByLabel("Nowe hasło konta").fill(eightEmoji);
   await actions.getByRole("checkbox", { name: "Potwierdzam tę zmianę." }).check();
   await actions.getByRole("button", { name: "Zapisz" }).click();

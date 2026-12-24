@@ -284,6 +284,7 @@ function AccountsPanel({ csrf, role }: { csrf: string; role: "owner" | "administ
             <input name="password" type="password" required minLength={15} maxLength={1024} autoComplete="new-password"/>
           </label>}
           {action === "create" && <p className="api-note">{local("Creates a disabled account without email enrollment.", "Tworzy wyłączone konto bez rejestracji adresu e-mail.")}</p>}
+          {(action === "reset" || action === "disable" || action === "role") && <p className="api-note">{local("A running hub keeps the previous ADC credential and role until restart.", "Działający hub zachowuje poprzednie poświadczenie ADC i rolę do restartu.")}</p>}
           {action === "role" && <label>{t.accountsNewRole}<select name="role">
             {ACCOUNT_ROLES.filter(candidate => roleRank[candidate] < roleRank[role]).map(candidate =>
               <option key={candidate} value={candidate}>{roleLabel(candidate)}</option>)}

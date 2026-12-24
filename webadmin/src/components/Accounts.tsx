@@ -111,6 +111,7 @@ export function Accounts({t,staff=false}:{t:Copy;staff?:boolean}) {
         </select></label>
         {action==="create"?<label>{t.accountsName}<input name="name" required maxLength={64} autoComplete="off"/></label>:<p>{selected?t.accountsSelected+": "+selected.name:t.accountsSelect}</p>}
         {action==="role"&&<label>{t.accountsNewRole}<select aria-label={t.accountsNewRole} name="role" required>{ACCOUNT_ROLES.filter(r=>r!=="owner").map(r=><option key={r} value={r}>{t[`role_${r}`]}</option>)}</select></label>}
+        {(action==="reset"||action==="disable"||action==="role")&&<p className="accounts-maintenance">{t.accountsHubSnapshot}</p>}
         {action!=="password"&&<label>{t.accountsActor}<input name="actor_id" required inputMode="numeric" pattern="[1-9][0-9]{0,18}" autoComplete="off"/></label>}
         <label>{action==="password"?t.accountsCurrentProof:t.accountsAdminProof}<input name="proof" type="password" required maxLength={1024} autoComplete="off"/></label>
         {["create","password","reset"].includes(action)&&<label>{t.accountsNewPassword}<input name="password" type="password" required minLength={15} maxLength={1024} autoComplete="new-password"/></label>}
