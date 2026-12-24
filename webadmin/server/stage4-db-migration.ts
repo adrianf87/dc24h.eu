@@ -364,7 +364,7 @@ export async function importExportedUsers(
   try {
     const existingNames = new Set(
       (await db.query("SELECT name FROM dc24h_accounts") as { name: Buffer | string }[])
-        .map(row => asString(row.name).toLowerCase()),
+        .map(row => asString(row.name)),
     );
     const existingEmails = new Set(
       (await db.query("SELECT email FROM dc24h_emails") as { email: string }[])
@@ -386,10 +386,9 @@ export async function importExportedUsers(
     const idMap = new Map<string, number>();
 
     for (const account of data.accounts) {
-      const lowerName = account.name.toLowerCase();
       if (!account.name || Buffer.byteLength(account.name) > 64 ||
           !IMPORTABLE_ROLES.has(account.role) || !VALID_STATUSES.has(account.status) ||
-          existingNames.has(lowerName)) {
+          existingNames.has(account.name)) {
         result.skipped_accounts++;
         continue;
       }
@@ -401,7 +400,7 @@ export async function importExportedUsers(
       ) as { insertId: number | bigint };
       const newId = Number(inserted.insertId);
       idMap.set(account.old_id, newId);
-      existingNames.add(lowerName);
+      existingNames.add(account.name);
       result.imported_accounts++;
     }
 

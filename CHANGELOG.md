@@ -3,6 +3,7 @@
 ## dc24h.eu RC.2 Build 85
 
 - Correct the remaining US and PL database notes that still described SQL as Unix-socket only, including DATABASE_AUTH_CONFIGURATION.md, DATABASE_RESILIENCE.md and DATABASE_SECURITY.md. The current transport is a Unix socket by default, and TCP when `socket` is empty and `host` is set.
+- Import Stage IV accounts by exact name bytes, so `Alice` and `alice` are both kept with their credentials when the hub stores them as distinct names.
 - Correct the US and PL CONFIGURATION.md database notes so the current transport is a Unix socket by default, and TCP when `socket` is empty and `host` is set.
 - List `host` and `port` in the US and PL DATABASE.md key tables, matching the current Unix-socket or TCP contract.
 - Correct the US and PL DATABASE_MIGRATIONS current-schema headers to RC.2 Build 85, hub catalog 0001–0013 and Stage IV catalog 0001–0011.
