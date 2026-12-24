@@ -6,6 +6,7 @@ const roleLabels = new Map([
   ["owner", "Właściciel"], ["administrator", "Administrator"], ["operator", "Operator"],
   ["moderator", "Moderator"], ["vip", "VIP"], ["registered", "Zarejestrowany"],
 ]);
+const accountPasswordRule = "Użyj hasła o długości co najmniej 15 znaków, najwyżej 1024 bajtów i bez znaków sterujących.";
 const accountPassword = value =>
   typeof value === "string" && [...value].length >= 15 && new TextEncoder().encode(value).length <= 1024 &&
   !/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(value);
@@ -129,7 +130,7 @@ async function send(event) {
     const username = $("#actor").value;
     const password = $("#password").value;
     if (!accountPassword(password)) {
-      message("Hasło nie spełnia wymaganej polityki.");
+      message(accountPasswordRule);
       submit.disabled = false;
       return;
     }
@@ -247,7 +248,7 @@ $("#password-reset-form").addEventListener("submit", event => {
   event.preventDefault();
   const password = $("#reset-password").value;
   if (!accountPassword(password)) {
-    message("Hasło nie spełnia wymaganej polityki.");
+    message(accountPasswordRule);
     $("#reset-password").focus();
     return;
   }
@@ -339,7 +340,7 @@ $("#registration-form").addEventListener("submit", event => {
     termsVersion: terms.value,
   };
   if (!accountPassword(registration.password)) {
-    message("Hasło nie spełnia wymaganej polityki.");
+    message(accountPasswordRule);
     return;
   }
   submit.disabled = true;
@@ -363,7 +364,7 @@ $("#password-form").addEventListener("submit", event => {
   event.preventDefault();
   const password = $("#replacement-password").value;
   if (!accountPassword(password)) {
-    message("Hasło nie spełnia wymaganej polityki.");
+    message(accountPasswordRule);
     return;
   }
   $("#replacement-password").value = "";

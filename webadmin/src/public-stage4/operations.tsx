@@ -35,7 +35,7 @@ import type { MaxMindCommand, MaxMindStatus, MaxMindUpdateResult } from "../lib/
 import { pl } from "../languages/pl/index.ts";
 import { us } from "../languages/us/index.ts";
 import { readBoundedJson } from "../lib/read-bounded-json.ts";
-import { accountPassword } from "../lib/account-password.ts";
+import { accountPassword, accountPasswordRule } from "../lib/account-password.ts";
 import { parseSnapshot, UnsupportedStatusContract } from "../lib/status.ts";
 import type { HubSnapshot } from "../lib/status.ts";
 import { useHub } from "../lib/useHub.ts";
@@ -207,10 +207,12 @@ function AccountsPanel({ csrf, role }: { csrf: string; role: "owner" | "administ
   const [selected, setSelected] = useState<PublicAdminResult<"accounts.detail">["account"] | null>(null);
   type Action = "create" | "activate" | "disable" | "reset" | "role";
   const [action, setAction] = useState<Action>("create");
+  const [passwordNotice, setPasswordNotice] = useState("");
 
   function load(after: string, staffOnly = staff) {
     setSelected(null);
     setAction("create");
+    setPasswordNotice("");
     setAccounts(null);
     void activity.run(signal => request(staffOnly ? "accounts.staff" : "accounts.list", { after }, signal), setAccounts);
   }
@@ -219,7 +221,11 @@ function AccountsPanel({ csrf, role }: { csrf: string; role: "owner" | "administ
     const form = event.currentTarget;
     const data = new FormData(form);
     const password = String(data.get("password") ?? "");
-    if ((action === "create" || action === "reset") && !accountPassword(password)) return;
+    if ((action === "create" || action === "reset") && !accountPassword(password)) {
+      setPasswordNotice(local(accountPasswordRule.en, accountPasswordRule.pl));
+      return;
+    }
+    setPasswordNotice("");
     form.reset();
     const apply = ({ account }: PublicAdminResult<"accounts.detail">) => {
       setSelected(account);
@@ -266,7 +272,7 @@ function AccountsPanel({ csrf, role }: { csrf: string; role: "owner" | "administ
       {selected && <p className="selection-note"><strong>{selected.name}</strong> · {roleLabel(selected.role)} · {t.accountsRevision} {selected.revision}</p>}
       <form onSubmit={submit}>
         <fieldset disabled={activity.busy}>
-          <label>{t.accountsAction}<select value={action} onChange={event => setAction(event.target.value as Action)}>
+          <label>{t.accountsAction}<select value={action} onChange={event => { setAction(event.target.value as Action); setPasswordNotice(""); }}>
             <option value="create">{t.accountsCreate}</option>
             {permitted && <>
               <option value="activate">{t.accountsActivate}</option><option value="disable">{t.accountsDisable}</option>
@@ -285,6 +291,7 @@ function AccountsPanel({ csrf, role }: { csrf: string; role: "owner" | "administ
           <Confirm/><button className="button-primary" type="submit">{local("Save", "Zapisz")}</button>
         </fieldset>
       </form>
+      {passwordNotice && <p className="operation-notice" role="status">{passwordNotice}</p>}
     </section>
   </div>;
 }
