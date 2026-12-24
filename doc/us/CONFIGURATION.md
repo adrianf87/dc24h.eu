@@ -166,7 +166,7 @@ Successful reads, including ADC keepalives, restart the idle timer. Once the cli
 
 ## Database — alpha-0.1.8
 
-INI-only `[database]`: `enabled=off`, `socket=/run/mysqld/mysqld.sock`, `name=dc24h`, `user=dc24h`, `timeout=5`, optional `password_file` (required when enabled). Only local Unix sockets are supported. `--check-database` connects/pings; `--migrate-database` explicitly applies/verifies metadata. These actions and `--check-config` are mutually exclusive. Dry-run never reads SQL credentials or contacts MariaDB. Log destinations cannot alias the database password. See [DATABASE.md](DATABASE.md) for exact ranges, private-file rules and exit codes.
+INI-only `[database]`: `enabled=off`, `socket=/run/mysqld/mysqld.sock`, `name=dc24h`, `user=dc24h`, `timeout=5`, optional `password_file` (required when enabled), optional `host` and `port`. The default transport is a local Unix socket. TCP is used when `socket` is empty and `host` is set; `port` defaults to 3306. `--check-database` connects/pings; `--migrate-database` explicitly applies/verifies metadata. These actions and `--check-config` are mutually exclusive. Dry-run never reads SQL credentials or contacts MariaDB. Log destinations cannot alias the database password. See [DATABASE.md](DATABASE.md) for exact ranges, private-file rules and exit codes.
 
 ## Local API — alpha-0.1.9
 

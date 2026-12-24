@@ -2,6 +2,7 @@
 
 ## dc24h.eu RC.2 Build 85
 
+- Correct the US and PL CONFIGURATION.md database notes so the current transport is a Unix socket by default, and TCP when `socket` is empty and `host` is set.
 - List `host` and `port` in the US and PL DATABASE.md key tables, matching the current Unix-socket or TCP contract.
 - Correct the US and PL DATABASE_MIGRATIONS current-schema headers to RC.2 Build 85, hub catalog 0001–0013 and Stage IV catalog 0001–0011.
 - Accept AccountName private-use, unassigned and noncharacter names in WebAdmin account parsing so a stored name that C++ accepts remains listable.
