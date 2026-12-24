@@ -2,6 +2,8 @@
 
 ## dc24h.eu RC.2 Build 84
 
+- Check the ready recipient and active search token before copying a DRES into its output frame. Keep the original frame alive throughout dispatch.
+- Drop untouched DRES ahead of terminal output and preserve frames pinned by TCP/TLS. Cover aggregate queue pressure and capacity recovery.
 - Validate DRES before allocating owned name, token or temporary wire storage. Keep allocation failures during early result rejection local to the source connection.
 - Verify file and directory DRES from real ncdc over ADC and ADCS, including an escaped token and a Unicode directory name.
 - Discard queued search requests before terminal disconnect when the transport has yet to expose the frame. Preserve search frames pinned by the transport.

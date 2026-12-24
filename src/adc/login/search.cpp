@@ -56,15 +56,18 @@ void LoginHub::receive_result(Id id, const Message& message, users::TimePoint no
         if (const auto* error = std::get_if<ResultRoutingError>(&prepared)) { refuse(*error); return; }
         bool recipient_limited = false;
         const auto bytes = message_bytes(message);
-        const auto report = result_router_.dispatch(std::get<RoutedResult>(prepared),[&](users::SessionId recipient,const SharedResultFrame& frame) {
+        const auto enqueue_result = [&](users::SessionId recipient, const SharedResultFrame& frame) {
             const auto found = peers_.find(recipient.value());
             if (found == peers_.end()) { return false; }
             if (!found->second->search_guard.admit(search::Operation::incoming_result,bytes,now)) { recipient_limited = true; return false; }
             try { return enqueue_shared(*found->second,frame); }
             catch (const std::bad_alloc&) {
-                check_model(sessions_.force_close(recipient,users::CloseCause::internal_error,users::Clock::now())); return false;
+                force_close_for_output(*found->second, users::CloseCause::internal_error);
+                return false;
             }
-        },now);
+        };
+        const ResultRouter::Sink sink(std::cref(enqueue_result));
+        const auto report = result_router_.dispatch(std::get<RoutedResult>(prepared), sink, now);
         if (const auto* error = std::get_if<ResultRoutingError>(&report)) { refuse(*error); }
         else {
             const auto& count=std::get<search::DispatchReport>(report);

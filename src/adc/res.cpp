@@ -1,4 +1,4 @@
-#include "dc24h/adc/res.hpp"
+#include "res_fields.hpp"
 #include "dc24h/adc/identity_hash.hpp"
 #include "dc24h/adc/sid.hpp"
 #include "dc24h/text/public_text.hpp"
@@ -11,9 +11,17 @@
 namespace dc24h::adc {
 namespace {
 struct Decoded {
-    search::ItemData item;
+    std::string_view name;
+    search::ItemType type{search::ItemType::file};
+    std::optional<std::int64_t> bytes;
+    std::optional<search::TthRoot> tth;
     std::optional<std::int64_t> slots;
-    std::optional<std::string> token;
+    std::string_view token;
+
+    [[nodiscard]] search::ItemData owned_item() const { return {std::string(name), type, bytes, tth}; }
+    [[nodiscard]] std::optional<std::string> owned_token() const {
+        return token.empty() ? std::nullopt : std::optional<std::string>{token};
+    }
 };
 std::optional<ResError> preflight(const Message& message) noexcept {
     if (message.kind != Command::res || message.command != "RES" ||
@@ -46,8 +54,6 @@ bool valid_name(std::string_view name) {
 }
 std::variant<Decoded, ResError> decode(const Message& message) {
     Decoded result;
-    std::string_view name;
-    std::optional<std::string_view> token;
     constexpr std::array<std::string_view, 5> names{"FN", "SI", "SL", "TO", "TR"};
     std::array<bool, names.size()> seen{};
     for (const auto& parameter : message.parameters) {
@@ -62,37 +68,46 @@ std::variant<Decoded, ResError> decode(const Message& message) {
         switch (index) {
         case 0:
             if (!valid_name(value)) { return ResError::invalid_name; }
-            name = value;
-            result.item.type = value.back() == '/' ? search::ItemType::directory : search::ItemType::file;
+            result.name = value;
+            result.type = value.back() == '/' ? search::ItemType::directory : search::ItemType::file;
             break;
         case 1: case 2: {
             const auto number = parse_integer(value);
             if (!number || *number < 0) { return ResError::invalid_integer; }
-            (index == 1 ? result.item.bytes : result.slots) = *number;
+            (index == 1 ? result.bytes : result.slots) = *number;
             break;
         }
         case 3:
             if (value.empty() || value.size() > search::max_token_bytes || !text::valid_public_text(value)) {
                 return ResError::invalid_token;
             }
-            token = value;
+            result.token = value;
             break;
         case 4:
-            result.item.tth = parse_tiger_base32(value);
-            if (!result.item.tth) { return ResError::invalid_hash; }
+            result.tth = parse_tiger_base32(value);
+            if (!result.tth) { return ResError::invalid_hash; }
             break;
         }
     }
-    if (!seen[0] || !seen[1] || (result.item.type == search::ItemType::file && !seen[4])) {
+    if (!seen[0] || !seen[1] || (result.type == search::ItemType::file && !seen[4])) {
         return ResError::missing_field;
     }
-    if (result.item.type == search::ItemType::directory && seen[4]) { return ResError::invalid_hash; }
-    // Copy text only after all fields have passed validation.
-    result.item.name = name;
-    if (token) { result.token.emplace(*token); }
+    if (result.type == search::ItemType::directory && seen[4]) { return ResError::invalid_hash; }
     return result;
 }
+std::variant<Decoded, ResError> check(const Message& message) {
+    if (const auto error = preflight(message)) { return *error; }
+    if (wire::validate_encoding(message)) { return ResError::invalid_message; }
+    return decode(message);
+}
 } // namespace
+
+std::variant<std::string_view, ResError> detail::checked_res_token(const Message& message) {
+    const auto fields = check(message);
+    if (const auto* error = std::get_if<ResError>(&fields)) { return *error; }
+    return std::get<Decoded>(fields).token;
+}
+
 ResRequest::ResRequest(ResRequest&& other) noexcept
     : message_(std::exchange(other.message_, Message{})),
       item_(std::exchange(other.item_, search::ItemData{})),
@@ -114,17 +129,18 @@ ResParseResult parse_res(std::string_view body) {
     auto* message = std::get_if<Message>(&parsed);
     if (!message) { return ResError::invalid_message; }
     if (const auto error = preflight(*message)) { return *error; }
-    auto fields = decode(*message);
+    const auto fields = decode(*message);
     if (const auto* error = std::get_if<ResError>(&fields)) { return *error; }
-    auto& data = std::get<Decoded>(fields);
-    return ResRequest(std::move(*message), std::move(data.item), data.slots, std::move(data.token));
+    const auto& data = std::get<Decoded>(fields);
+    // Own the borrowed fields before moving their backing message.
+    auto item = data.owned_item();
+    auto token = data.owned_token();
+    return ResRequest(std::move(*message), std::move(item), data.slots, std::move(token));
 }
 std::variant<ResRequest, ResError> validate_res(const Message& message) {
-    if (const auto error = preflight(message)) { return *error; }
-    if (wire::validate_encoding(message)) { return ResError::invalid_message; }
-    auto fields = decode(message);
+    const auto fields = check(message);
     if (const auto* error = std::get_if<ResError>(&fields)) { return *error; }
-    auto& data = std::get<Decoded>(fields);
-    return ResRequest(message, std::move(data.item), data.slots, std::move(data.token));
+    const auto& data = std::get<Decoded>(fields);
+    return ResRequest(message, data.owned_item(), data.slots, data.owned_token());
 }
 } // namespace dc24h::adc

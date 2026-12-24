@@ -24,6 +24,8 @@ Gałąź utworzono bezpośrednio z main `c837ecaec3d803953c083e23d78dd621c346c19
 
 ## Zasady routingu
 
+W Build 84 router sprawdza odbiorcę i token przed utworzeniem własnej kopii ramki wyniku. Oryginalna ramka pozostaje dostępna przez całe wywołanie funkcji kolejkującej.
+
 `adc/result_routing.hpp` definiuje ResultRouter, RoutedResult, niezmienny ResultFrame i typowany ResultRoutingError. Adapter korzysta z istniejących kontroli gotowych sesji i aktywnych tokenów Search Core; nie tworzy nowego rejestru wyszukiwań/wyników. Core i SessionManager muszą żyć dłużej niż adapter i jego wywołania. Całość działa na wątku właściciela reaktora.
 
 Przygotowanie sprawdza gotowość odpowiadającego klienta i własność SID źródła przed [parserem ADC RES](ADC_RES.md). Obsługiwane jest wyłącznie DRES. SID celu jest rozwiązywany do gotowej sesji o konkretnym czasie życia; brak celu, sama identyfikacja lub zamykanie powodują odmowę bez zastępczego rozsyłania. Wynik do siebie trafia do kolejki raz. Nie ma broadcastu, rozsyłania według funkcji, echa do nadawcy ani automatycznego UDP.
@@ -44,7 +46,7 @@ Plan należy do domeny tworzącego ResultRouter, także po ponownym użyciu adre
 
 Dispatch ponownie sprawdza własność/gotowość źródła, czas życia/gotowość celu i opcjonalną generację wyszukiwania. Po utworzeniu sink nie alokuje pamięci. DispatchReport odróżnia jeden zakolejkowany wynik od odmowy kolejki; sukces oznacza przyjęcie do kolejki, nie dostarczenie/odczyt przez klienta. Kontrola odbywa się przy przyjmowaniu do kolejki; późniejsze wygaśnięcie nie usuwa już zakolejkowanych wyników FIFO.
 
-Ograniczone kolejki LoginHub obsługują teraz SharedResultFrame obok istniejących pakietów. Częściowy zapis TCP/TLS zachowuje przypięty początek i niezależny offset. Pełne logiczne obciążenie ramki pozostaje do skonsumowania/usunięcia, także podczas ponowień TLS. Obowiązują limity klienta i łącznego wyjścia. Przepełnienie lub błąd alokacji kolejki zamyka wyłącznie odbiorcę; odpowiadający klient i pozostałe sesje pozostają użyteczne. Takie awarie nie wymagają nowej alokacji odpowiedzi do nadawcy. Błąd alokacji przygotowania zamyka wyłącznie źródło. Dla wyniku do siebie źródło i odbiorca są naturalnie tym samym właścicielem awarii.
+LoginHub przechowuje SharedResultFrame w kolejkach wyjściowych z limitami. Częściowy zapis TCP/TLS zachowuje przypiętą ramkę i jej pozycję zapisu. Pełny rozmiar ramki obciąża limit aż do wysłania lub usunięcia, także podczas ponowień TLS. Przy zamknięciu z komunikatem końcowym hub usuwa nietknięte ramki DRES i kończy zapis przypiętej ramki. Przekroczenie limitu klienta lub błąd alokacji w kolejce zamyka sesję odbiorcy. Limit globalny powoduje odmowę kolejkowania, gdy w kolejce odbiorcy nadal jest miejsce. Te przypadki nie wymagają alokacji odpowiedzi dla nadawcy. Błąd alokacji podczas przygotowania zamyka sesję nadawcy. Wynik wysłany do siebie przypisuje obie role tej samej sesji.
 
 | Warunek | Zachowanie protokołu |
 | --- | --- |
