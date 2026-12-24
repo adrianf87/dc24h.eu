@@ -117,6 +117,13 @@ void hostile_and_faults() {
     auto huge=parse(body); huge.parameters={std::string(1024*1024,'x')};
     allocation_budget=0; const auto bounded=validate_res(huge); allocation_budget=-1;
     require(std::get<ResError>(bounded)==ResError::field_limit,"Oversized input allocated before bounds");
+    const auto malformed = parse(head + "FN" + std::string(search::max_item_name_bytes, 'x') +
+        " TO" + std::string(search::max_token_bytes, 'y') + " SIinvalid TR" + hash);
+    allocation_budget = 0;
+    const auto refused = validate_res(malformed);
+    allocation_budget = -1;
+    require(std::get<ResError>(refused) == ResError::invalid_integer,
+        "Invalid result allocated wire or descriptor storage before rejecting the size");
     const auto message=parse(body); bool failed=false,success=false;
     for (long budget=0;budget<160 && !success;++budget) {
         allocation_budget=budget;
@@ -185,9 +192,34 @@ void receive_isolation() {
     require(hub.must_close(1) && hub.ready(2) && hub.output(2).empty(),"RES allocation failure escaped or affected another peer");
     require(hub.chat_statistics()==chat::Statistics{},"RES counted as chat");
 }
+
+void early_receive_isolation() {
+    for (const bool logged_in : {false, true}) {
+        LoginHub hub;
+        std::string welcome;
+        if (logged_in) {
+            (void)join(hub, 1, welcome);
+        } else {
+            hub.connect(1, "127.0.0.1");
+        }
+        const auto target = join(hub, 2, welcome);
+        (void)drain(hub, 1);
+        const auto message = parse("DRES " + target + ' ' + target + " FNfile SIinvalid");
+        allocation_budget = 0;
+        hub.receive(1, message);
+        allocation_budget = -1;
+        require(hub.must_close(1) && hub.ready(2), "Terminal RES status allocation failure affected another peer");
+        search::Statistics expected;
+        {
+            search::Attempt attempt(&expected, search::Kind::result);
+            attempt.outcome(search::Outcome::error);
+        }
+        require(hub.search_statistics() == expected, "Early RES allocation failure did not record one internal error");
+    }
+}
 }
 int main() {
-    try { fields_and_ownership(); failures_and_bounds(); hostile_and_faults(); descriptor_assignment(); receive_isolation();
+    try { fields_and_ownership(); failures_and_bounds(); early_receive_isolation(); hostile_and_faults(); descriptor_assignment(); receive_isolation();
         std::cout<<"PASS: typed RES, bounds, ownership and receive isolation\n"; }
     catch (const std::exception& e) { allocation_budget=-1; std::cerr<<"FAIL: "<<e.what()<<'\n'; return 1; }
 }

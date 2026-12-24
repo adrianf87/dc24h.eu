@@ -2,6 +2,8 @@
 
 ## dc24h.eu RC.2 Build 84
 
+- Validate DRES before allocating owned name, token or temporary wire storage. Keep allocation failures during early result rejection local to the source connection.
+- Verify file and directory DRES from real ncdc over ADC and ADCS, including an escaped token and a Unicode directory name.
 - Discard queued search requests before terminal disconnect when the transport has yet to expose the frame. Preserve search frames pinned by the transport.
 - Use binary lookup for larger compiled FSCH selector lists during fanout. Verify the advertised SU limit, exact feature codes, and ncdc's passive-to-active TCP4 transition over ADC and ADCS.
 - Release active search tokens as soon as the owner starts closing, even while queued output drains. Isolate allocation failures in early SCH diagnostics to the source connection.

@@ -1,8 +1,8 @@
 #include "dc24h/adc/res.hpp"
 #include "dc24h/adc/identity_hash.hpp"
-#include "dc24h/adc/serializer.hpp"
 #include "dc24h/adc/sid.hpp"
 #include "dc24h/text/public_text.hpp"
+#include "wire_syntax.hpp"
 
 #include <algorithm>
 #include <array>
@@ -46,6 +46,8 @@ bool valid_name(std::string_view name) {
 }
 std::variant<Decoded, ResError> decode(const Message& message) {
     Decoded result;
+    std::string_view name;
+    std::optional<std::string_view> token;
     constexpr std::array<std::string_view, 5> names{"FN", "SI", "SL", "TO", "TR"};
     std::array<bool, names.size()> seen{};
     for (const auto& parameter : message.parameters) {
@@ -60,7 +62,7 @@ std::variant<Decoded, ResError> decode(const Message& message) {
         switch (index) {
         case 0:
             if (!valid_name(value)) { return ResError::invalid_name; }
-            result.item.name = value;
+            name = value;
             result.item.type = value.back() == '/' ? search::ItemType::directory : search::ItemType::file;
             break;
         case 1: case 2: {
@@ -73,7 +75,7 @@ std::variant<Decoded, ResError> decode(const Message& message) {
             if (value.empty() || value.size() > search::max_token_bytes || !text::valid_public_text(value)) {
                 return ResError::invalid_token;
             }
-            result.token = value;
+            token = value;
             break;
         case 4:
             result.item.tth = parse_tiger_base32(value);
@@ -85,7 +87,9 @@ std::variant<Decoded, ResError> decode(const Message& message) {
         return ResError::missing_field;
     }
     if (result.item.type == search::ItemType::directory && seen[4]) { return ResError::invalid_hash; }
-    // TO is optional for a tokenless SCH; a supplied token is strictly checked.
+    // Copy text only after all fields have passed validation.
+    result.item.name = name;
+    if (token) { result.token.emplace(*token); }
     return result;
 }
 } // namespace
@@ -117,7 +121,7 @@ ResParseResult parse_res(std::string_view body) {
 }
 std::variant<ResRequest, ResError> validate_res(const Message& message) {
     if (const auto error = preflight(message)) { return *error; }
-    if (!std::holds_alternative<std::string>(serialize(message))) { return ResError::invalid_message; }
+    if (wire::validate_encoding(message)) { return ResError::invalid_message; }
     auto fields = decode(message);
     if (const auto* error = std::get_if<ResError>(&fields)) { return *error; }
     auto& data = std::get<Decoded>(fields);

@@ -43,13 +43,14 @@ void validation_recovery_and_privacy(const std::string& binary, const std::strin
     const auto valid = R"(FN/ResPrivate/Żółw\s😀.txt SI00042 SL-0 TOResPrivateToken TR)" + root;
     result(valid + " XXunknown XXagain", true);
     result("FN/ResPrivate/file SI0 TR" + root, true);
-    result("FN/ResPrivate/ SI0 SL0 TOResPrivateToken", true);
+    result("FN/ResPrivate/ SI9223372036854775807 SL9223372036854775807 TOResPrivateToken", true);
     const std::string basic = "FNfile SI0 TR" + root;
     const std::vector<std::string> invalid{
         "", "FNfile SI0", "FNfile TR" + root, "SI0 TR" + root, valid + " SI42", valid + " TOduplicate",
         valid + " SL1", valid + " FNother", valid + " TR" + root, "FN/../file SI0 TR" + root,
         "FNfile SI-1 TR" + root, "FNfile SI9223372036854775808 TR" + root, "FNfile SI0 SL-1 TR" + root,
-        "FNfile SI0 TR" + std::string(38, 'A') + 'B', basic + " TO", basic + " TO" + std::string(129, 'x'),
+        "FNfile SI0 SL9223372036854775808 TR" + root, "FNfile SI0 TR" + std::string(38, 'A') + 'B',
+        "FN" + std::string(4097, 'x') + " SI0 TR" + root, basic + " TO", basic + " TO" + std::string(129, 'x'),
         R"(FNfile\n SI0 TR)" + root, valid + " XX" + std::string(8192, 'x')
     };
     for (const auto& fields : invalid) {

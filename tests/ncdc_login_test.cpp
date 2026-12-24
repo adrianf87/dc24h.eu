@@ -21,6 +21,8 @@ using namespace process_test;
 using Json = nlohmann::json;
 
 constexpr auto welcome = R"(IMSG Welcome\sto\sdc24h.eu.\sConfigured\sncdc\schat.)";
+constexpr std::string_view directory_probe = "FeatureDirectoryProbe Żółw";
+constexpr std::string_view directory_sample = "Directory result interoperability probe.\n";
 const std::string test_tth = "LWPNACQDBZRYXW3VHJVCJ64QBZNGHOHHHZWCLNQ";
 const std::string nick = "dc24hŻółw";
 const std::string renamed = "dc24hŁoś";
@@ -494,11 +496,15 @@ void LoginScenario::inspect_login_wire(const std::string& initial_join) {
 
 void LoginScenario::index_share() {
     const auto share = directory_.path / "shared";
-    fs::create_directory(share);
+    const auto subdirectory = share / directory_probe;
+    fs::create_directories(subdirectory);
     const auto file = share / "FeatureRoutingProbe.txt";
+    const auto nested_file = subdirectory / "sample.txt";
     write_private_file(file, "Feature routing interoperability probe.\n");
+    write_private_file(nested_file, directory_sample);
     ncdc_.command("/share FeatureShare " + share.string());
-    ncdc_.wait([&] { return share_indexed(directory_.path / "session/db.sqlite3", file); },
+    const auto database = directory_.path / "session/db.sqlite3";
+    ncdc_.wait([&] { return share_indexed(database, file) && share_indexed(database, nested_file); },
                10s, "ncdc did not index its share");
     // Trigger an INF delta immediately instead of waiting for the share timer.
     ncdc_.command("/hset description dc24hFeatureIndexReady");
@@ -602,6 +608,22 @@ void LoginScenario::feature_search() {
     expect_result("-TCP4", "FeatureRoutingProbeToken");
 
     if (options_.has("--feature")) {
+        const auto directory_token = escape_adc("FeatureDirectoryProbe opaque token");
+        observer_->send("FSCH " + observer_->sid + " -TCP4 ANFeatureDirectoryProbe TY2 TO" + directory_token);
+        const auto directory_result = read();
+        require(directory_result.starts_with(outgoing("DRES")), "ncdc did not send a directory result");
+        require(field(directory_result, "FN") == "/FeatureShare/" + escape_adc(directory_probe) + '/' &&
+                number(field(directory_result, "SI")) == directory_sample.size() &&
+                field(directory_result, "TO") == directory_token && field(directory_result, "TR").empty(),
+                "Directory result lost its name, size or token, or contained a file TTH");
+        (void)number(field(directory_result, "SL"));
+        if (options_.encrypted()) {
+            excludes(proxy_.captured(true), "FeatureDirectoryProbe");
+            excludes(proxy_.captured(false), "FeatureDirectoryProbe");
+        } else {
+            capture_contains(true, directory_result + '\n');
+        }
+
         (void)activate();
         const auto before = hub_.status().at("search").at("statistics");
         constexpr std::string_view token = "FeatureRoutingProbeActive";
@@ -983,7 +1005,7 @@ void LoginScenario::shutdown() {
             "Hub logged invalid ADC frames or omitted shutdown counters");
     expect_private_values_absent(log, {nick, renamed, "dc24hLoginProbe", "dc24hINFUpdate", "dc24hActionProbe",
         "dc24hPrivateProbe", "dc24hPrivateReply", "dc24hPrivateAction", "SearchCoreSecret", "SecurityDeniedSecret",
-        "SecurityRecoveryProbe", "ErrorNcdcPrivate", test_tth, "FeatureRoutingProbe", "dc24hIncomingChat",
+        "SecurityRecoveryProbe", "ErrorNcdcPrivate", test_tth, "FeatureRoutingProbe", "FeatureDirectoryProbe", "dc24hIncomingChat",
         "dc24hPublic", "dc24hValidated", "event=login_rejected"});
 }
 
