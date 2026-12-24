@@ -29,7 +29,7 @@ struct InfFieldFailure {
 [[nodiscard]] Message command_bot_information(Sid source, std::string_view cid, std::string_view nickname,
                                               std::string_view description);
 
-// Validated public metadata only. Never contains PD or unknown extension fields.
+// Validated client metadata. Never contains PD or unknown extension fields.
 class ClientInfo final {
 public:
     ClientInfo(const ClientInfo&) = default;
@@ -40,6 +40,8 @@ public:
     [[nodiscard]] Sid source() const noexcept { return source_; }
     [[nodiscard]] std::optional<std::string_view> field(std::string_view name) const noexcept;
     [[nodiscard]] std::optional<std::int64_t> integer(std::string_view name) const noexcept;
+    // A declared U4/U6 is published as zero until its address is usable.
+    [[nodiscard]] std::optional<std::int64_t> public_udp_port(std::string_view name) const noexcept;
     [[nodiscard]] std::optional<VerifiedIdentity> identity() const noexcept { return identity_; }
     [[nodiscard]] accounts::Role authenticated_role() const noexcept { return authenticated_role_; }
     [[nodiscard]] std::optional<std::string> public_parameter(std::string_view name) const;

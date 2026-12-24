@@ -4,13 +4,16 @@
 #include <arpa/inet.h>
 
 namespace dc24h::users {
-std::optional<AddressBytes> public_address(const Profile& profile, AddressFamily family) noexcept {
+std::optional<AddressBytes> public_address(const std::string& text, AddressFamily family) noexcept {
     if (family != AddressFamily::ipv4 && family != AddressFamily::ipv6) { return {}; }
-    const auto& data = profile.data();
-    const auto& text = family == AddressFamily::ipv4 ? data.ipv4 : data.ipv6;
     AddressBytes bytes{};
-    if (text.empty() || inet_pton(family == AddressFamily::ipv4 ? AF_INET : AF_INET6, text.c_str(), bytes.data()) != 1) { return {}; }
+    if (text.empty() || text.size() >= INET6_ADDRSTRLEN || text.find('\0') != std::string::npos ||
+        inet_pton(family == AddressFamily::ipv4 ? AF_INET : AF_INET6, text.c_str(), bytes.data()) != 1) { return {}; }
     return usable_address(bytes, family) ? std::optional{bytes} : std::nullopt;
+}
+std::optional<AddressBytes> public_address(const Profile& profile, AddressFamily family) noexcept {
+    const auto& data = profile.data();
+    return public_address(family == AddressFamily::ipv4 ? data.ipv4 : data.ipv6, family);
 }
 bool usable_address(const AddressBytes& bytes, AddressFamily family) noexcept {
     if (family != AddressFamily::ipv4 && family != AddressFamily::ipv6) { return false; }

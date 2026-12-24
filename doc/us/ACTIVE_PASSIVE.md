@@ -58,6 +58,8 @@ Unknown feature revisions/substrings do not grant support. Unspecified, multicas
 
 The existing ResultRouter continues to validate and direct DRES to the ready target, including active-owner TO checks when present and tokenless compatibility when absent. Public UDP capability does not disable hub results. A missing or zero UDP port allows client fallback through the hub without a new server setting or rewritten SCH.
 
+Build 84 publishes a declared U4/U6 as zero when the corresponding I4/I6 is missing or unusable. This keeps the roster, INF deltas and public Users projection consistent with Search Core. An address-only cancellation sends the zero port in the same INF. Restoring the address republishes the last declared port if the client kept it. ncdc 1.23.1 uses SU and the port to choose UDP, so it switches to DRES after cancellation and resumes URES after restoration.
+
 For active search, the hub shares only the already validated public address/port/capabilities and forwards SCH. A responder sends URES to the advertised client endpoint, with its CID, filename/size/root and copied TO when supplied. Delivery loss, duplicate datagrams, sender spoofing and client-side correlation are client concerns outside the hub's TCP admission path. Changing an endpoint does not revoke a datagram already sent to an older address/port.
 
 ADCS protects the hub connection; it does **not** encrypt a separate UDP datagram. The new interoperability tests explicitly use ordinary UDP, including with an ADCS hub. [SUDP](https://adc.sourceforge.io/ADC-EXT.html), NAT traversal, hole punching, UDP reachability probing and client transfer negotiation are not implemented by this hub release. No UDP confidentiality or hub-side validation of direct results is claimed.

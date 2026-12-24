@@ -65,16 +65,17 @@ void connectivity(const char* binary, const char* openssl, bool encrypted, bool 
     const auto peers = {seeker.get(), responder.get(), other.get()};
     const UdpLoopback udp(ipv6);
     const auto before = hub.status().at("chat");
-    const std::string suffix = ipv6 ? "6" : "4";
+    const std::string ip = ipv6 ? "I6" : "I4";
+    const std::string udp_field = ipv6 ? "U6" : "U4";
+    const std::string feature = ipv6 ? "SUUDP6" : "SUUDP4";
+    const auto wildcard = ip + (ipv6 ? "::" : "0.0.0.0");
+    const auto loopback = ip + (ipv6 ? "::1" : "127.0.0.1");
+    const auto port = udp_field + std::to_string(udp.port());
 
-    for (const std::string state : {"active", "zero", "cancel", "active-again"}) {
-        const bool active = state == "active" || state == "active-again";
-        const auto fields = state == "cancel" ? "SU U" + suffix
-            : "SUUDP" + suffix + " U" + suffix + (active ? std::to_string(udp.port()) : "0");
-        const auto update = "BINF " + seeker->sid + ' ' + fields;
-        seeker->send(update);
-        expect_all(peers, update);
-
+    const auto exchange = [&](const std::string& state, const std::string& fields, const std::string& published, bool active) {
+        const auto prefix = "BINF " + seeker->sid + ' ';
+        seeker->send(prefix + fields);
+        expect_all(peers, prefix + published);
         const auto query = "DSCH " + seeker->sid + ' ' + responder->sid + " ANPathPrivate TOPath" + state;
         seeker->send(query);
         expect_line(*responder, query);
@@ -88,11 +89,16 @@ void connectivity(const char* binary, const char* openssl, bool encrypted, bool 
             expect_line(*seeker, frame);
         }
         fence(*responder, "PathFence", peers);
-    }
+    };
+    exchange("active", feature + ' ' + port, feature + ' ' + port, true);
+    exchange("address-canceled", ip, ip + ' ' + udp_field + '0', false);
+    exchange("address-restored", wildcard, loopback + ' ' + port, true);
+    exchange("zero", udp_field + '0', udp_field + '0', false);
+    exchange("port-canceled", udp_field, udp_field, false);
 
     require(hub.status().at("chat") == before, "Search traffic changed chat counters");
     const auto address = ipv6 ? "2001:db8::123" : "192.0.2.123";
-    seeker->send("BINF " + seeker->sid + " I" + suffix + address + " U" + suffix + "12345 SUUDP" + suffix);
+    seeker->send("BINF " + seeker->sid + ' ' + ip + address + ' ' + udp_field + "12345 " + feature);
     expect_closed_with(*seeker, "ISTA 246 ");
     expect_all({responder.get(), other.get()}, "IQUI " + seeker->sid);
     expect_private(hub, {"PathPrivate", "TOPath"});

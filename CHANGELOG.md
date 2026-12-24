@@ -2,6 +2,7 @@
 
 ## dc24h.eu RC.2 Build 84
 
+- Publish a zero UDP port when the matching ADC address is missing or unusable. Restore the declared port when the address returns, and verify ncdc switches between UDP and hub DRES without reconnecting.
 - Check the ready recipient and active search token before copying a DRES into its output frame. Keep the original frame alive throughout dispatch.
 - Drop untouched DRES ahead of terminal output and preserve frames pinned by TCP/TLS. Cover aggregate queue pressure and capacity recovery.
 - Validate DRES before allocating owned name, token or temporary wire storage. Keep allocation failures during early result rejection local to the source connection.

@@ -111,6 +111,11 @@ void projection_updates_and_snapshots() {
     require(std::holds_alternative<adc::AppliedInfUpdate>(fixture.apply(" SUUDP4 U465535",users::TimePoint{}+4ms)),"UDP-only update failed");
     require(!core.reply_paths(id(1))->tcp4 && core.reply_paths(id(1))->udp4->port==65535 && plan.reply_paths()==paths,"TCP flag conflated, port stale or plan mutated");
     require(std::holds_alternative<adc::AppliedInfUpdate>(fixture.apply(" I4",users::TimePoint{}+5ms)) && !core.reply_paths(id(1))->udp4,"Address cancellation left stale endpoint");
+    const auto passive = std::get<search::Plan>(core.prepare(id(1), client.sid(), criteria));
+    require(passive.reply_paths().route(search::AddressFamily::ipv4) == search::ReplyRoute::hub &&
+            plan.reply_paths() == paths && client.info()->integer("U4") == 65535 &&
+            fixture.sessions.find(id(1))->user()->profile().data().udp4_port == 0,
+            "Address cancellation did not publish the passive route or preserve the previous plan and declaration");
     require(std::holds_alternative<adc::AppliedInfUpdate>(fixture.apply(" I40.0.0.0 U40",users::TimePoint{}+6ms)) && !core.reply_paths(id(1))->udp4,"Zero port left active endpoint");
     require(std::holds_alternative<adc::AppliedInfUpdate>(fixture.apply(" U41",users::TimePoint{}+7ms)) && core.reply_paths(id(1))->udp4,"Positive port did not restore UDP");
     require(std::holds_alternative<adc::AppliedInfUpdate>(fixture.apply(" SU U4",users::TimePoint{}+8ms)) && !core.reply_paths(id(1))->udp4,"Feature/port cancellation left stale endpoint");

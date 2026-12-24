@@ -650,24 +650,37 @@ void LoginScenario::active_passive_search() {
     const auto receiver = reserve_active_port(SOCK_DGRAM);
     set_socket_timeout(receiver.reservation, 3s);
     const auto port = std::to_string(receiver.number);
-    observer_->send(presence("SUTCP4,UDP4 I40.0.0.0 U4" + port));
-    expect(presence("SUTCP4,UDP4 I4127.0.0.1 U4" + port));
-    const auto query = "FSCH " + observer_->sid + " -TCP4 ANFeatureRoutingProbe EXtxt TO";
-    observer_->send(query + "ActivePassiveUdpToken");
-    std::array<char, 16384> packet{};
-    const auto received = ::recv(receiver.reservation.get(), packet.data(), packet.size(), 0);
-    require(received > 0, "Passive ncdc did not send a UDP result");
-    const std::string result(packet.data(), static_cast<std::size_t>(received));
-    require(result.starts_with("URES " + cid_ + ' '), "Unexpected UDP result sender");
-    contains(result, "TOActivePassiveUdpToken");
-    contains(result, "/FeatureShare/FeatureRoutingProbe.txt");
-    require(std::regex_search(result, std::regex(R"( TR[A-Z2-7]{39}(?: |\n))")), "Invalid UDP result TTH");
+    observer_->send(presence("SUUDP4 I40.0.0.0 U4" + port));
+    expect(presence("SUUDP4 I4127.0.0.1 U4" + port));
+    const auto query = "FSCH " + observer_->sid + " -UDP4 ANFeatureRoutingProbe EXtxt TO";
+    const auto expect_udp = [&](const std::string& token) {
+        observer_->send(query + token);
+        std::array<char, 16384> packet{};
+        const auto received = ::recv(receiver.reservation.get(), packet.data(), packet.size(), 0);
+        require(received > 0, "Passive ncdc did not send a UDP result");
+        const std::string result(packet.data(), static_cast<std::size_t>(received));
+        require(result.starts_with("URES " + cid_ + ' '), "Unexpected UDP result sender");
+        require(field(result, "TO") == token, "Unexpected UDP result token");
+        contains(result, "/FeatureShare/FeatureRoutingProbe.txt");
+        require(std::regex_search(result, std::regex(R"( TR[A-Z2-7]{39}(?: |\n))")), "Invalid UDP result TTH");
+    };
+    const auto expect_hub = [&](const std::string& token) {
+        observer_->send(query + token);
+        const auto fallback = read();
+        require(fallback.starts_with(outgoing("DRES")), "Passive ncdc did not fall back to hub delivery");
+        require(field(fallback, "TO") == token, "Unexpected hub result token");
+    };
+    expect_udp("ActivePassiveUdpToken");
     echo(presence("DEActivePassiveUdpFence"));
+    observer_->send(presence("I4"));
+    const auto canceled = read();
+    expect_hub("ActivePassiveAddressCanceledToken");
+    require(canceled == presence("I4 U40"), "The address cancellation did not disable public UDP");
+    observer_->send(presence("I40.0.0.0"));
+    expect(presence("I4127.0.0.1 U4" + port));
+    expect_udp("ActivePassiveAddressRestoredToken");
     echo(presence("U40"));
-    observer_->send(query + "ActivePassiveHubToken");
-    const auto fallback = read();
-    require(fallback.starts_with(outgoing("DRES")), "Zero UDP port did not switch ncdc to hub delivery");
-    contains(fallback, "TOActivePassiveHubToken");
+    expect_hub("ActivePassiveHubToken");
 
     ncdc_.command("/set sudp_policy disabled");
     const auto udp_port = activate().second;
@@ -971,7 +984,8 @@ void LoginScenario::shutdown() {
     const auto* disposition = options_.has("--search-security") ? "queries_rejected" : "queries_routed";
     require(search["queries_received"] >= 1 && search[disposition] >= 1, "Missing ncdc search counters");
     if (options_.has("--active-passive")) {
-        require(search["results_received"] == 3, "Direct UDP entered hub result counters");
+        // Two initial passive results and two DRES fallbacks pass through the hub.
+        require(search["results_received"] == 4, "Unexpected hub result count for the UDP and DRES transitions");
     }
     observer_.reset();
     require(stats["chat"]["public_dispatches"] > 0 && stats["chat"]["private_dispatches"] > 0,

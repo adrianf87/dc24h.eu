@@ -20,8 +20,8 @@ std::optional<users::User> user_from_info(const ClientInfo& info, Sid sid) {
     data.slots=info.integer("SL");
     data.ipv4=info.field("I4").value_or("");
     data.ipv6=info.field("I6").value_or("");
-    data.udp4_port=info.integer("U4");
-    data.udp6_port=info.integer("U6");
+    data.udp4_port=info.public_udp_port("U4");
+    data.udp6_port=info.public_udp_port("U6");
     auto features=info.field("SU").value_or("");
     while (!features.empty()) {
         const auto comma=features.find(',');
