@@ -1,5 +1,9 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 85
+
+- Add the Build 85 upgrade manifest for the Stage IV installation inventory with hub migration 13 and WebAdmin migration 11. Build 84 can upgrade directly.
+
 ## dc24h.eu RC.2 Build 84
 
 - Report invalid `[transfers]` anti-flood limits and the other uncatalogued `--check-config` validation errors in the US and PL diagnostic catalogs instead of the generic unexpected-process error.
