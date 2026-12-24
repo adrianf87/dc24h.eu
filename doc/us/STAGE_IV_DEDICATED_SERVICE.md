@@ -219,7 +219,8 @@ login. WebAdmin sends a link to the verified email address of the active account
 using its configured SMTP account. The link expires after 15 minutes and can be
 used once. After setting a new password, sign in with it and a fresh email code.
 The reset removes any stored ADC credential for the account. Re-enroll the ADC
-credential to sign in to the hub with it again.
+credential to sign in to the hub with it again. A running hub keeps the previous
+ADC credential until restart, as described in ADC_AUTHENTICATION.md.
 
 ```sh
 systemctl restart dc24h-stage4-webadmin.service

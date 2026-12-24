@@ -202,7 +202,8 @@ WebAdmin wysyła link przez skonfigurowane SMTP na zweryfikowany adres e-mail
 aktywnego konta. Link jest jednorazowy i wygasa po 15 minutach. Po ustawieniu
 nowego hasła zaloguj się nim i potwierdź logowanie świeżym kodem e-mail.
 Reset usuwa zapisane poświadczenie ADC tego konta. Aby ponownie logować się
-do huba z użyciem tego poświadczenia, zarejestruj je na nowo.
+do huba z użyciem tego poświadczenia, zarejestruj je na nowo. Działający hub
+zachowuje poprzednie poświadczenie ADC do restartu, zgodnie z ADC_AUTHENTICATION.md.
 
 ```sh
 systemctl restart dc24h-stage4-webadmin.service
