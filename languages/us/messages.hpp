@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace dc24h::i18n::us {
-inline constexpr std::array<std::string_view, 241> messages{{
+inline constexpr std::array<std::string_view, 243> messages{{
     "Invalid ban input",
     "Ban authorization refused",
     "Ban revision is stale",
@@ -63,6 +63,8 @@ inline constexpr std::array<std::string_view, 241> messages{{
     "Invalid chat policy",
     "Invalid chat welcome message",
     "Invalid chat anti-flood limits",
+    "Invalid search anti-flood limits",
+    "Invalid search token limits",
     "Users stopped; online=",
     "Starting dc24h.eu ",
     "Core running",

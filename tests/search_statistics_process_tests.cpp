@@ -1,6 +1,9 @@
 #include "process_test_command.hpp"
 #include "search_process_test_support.hpp"
 
+#include <exception>
+#include <iostream>
+
 namespace {
 using namespace search_process_test;
 using Json = nlohmann::json;
@@ -15,6 +18,22 @@ Json zero_counters() {
         counters[key] = 0;
     }
     return counters;
+}
+
+void search_configuration_diagnostics(const char* binary) {
+    const TestDirectory directory("dc24h-search-config-diagnostics");
+    const auto ini = directory.path / "hub.ini";
+    write_private_file(ini, "[network]\nlisten=127.0.0.1:0\n[search]\nquery_byte_burst=16383\n");
+    const auto flood = capture({binary, "--config", ini.string(), "--check-config", "--language", "us"});
+    flood.expect(2);
+    contains(flood.err, "Invalid search anti-flood limits");
+    excludes(flood.err, "Unexpected process error");
+    write_private_file(ini, "[network]\nlisten=127.0.0.1:0\n[search]\nmax_active_searches=1\nmax_active_per_user=2\n");
+    const auto tokens = capture({binary, "--config", ini.string(), "--check-config", "--language", "pl"});
+    tokens.expect(2);
+    contains(tokens.err, "Niepoprawne limity okien tokenów wyszukiwania");
+    excludes(tokens.err, "Unexpected process error");
+    excludes(tokens.err, "Nieoczekiwany błąd procesu");
 }
 
 void search_statistics(const char* binary, const char* openssl, bool encrypted) {
@@ -90,5 +109,11 @@ void search_statistics(const char* binary, const char* openssl, bool encrypted) 
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc < 2) { return 2; }
+    try { search_configuration_diagnostics(argv[1]); }
+    catch (const std::exception& error) {
+        std::cerr << "FAIL: " << error.what() << '\n';
+        return 1;
+    }
     return search_process_test::run(argc, argv, search_statistics);
 }

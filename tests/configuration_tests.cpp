@@ -1,4 +1,5 @@
 #include "dc24h/configuration/configuration.hpp"
+#include "dc24h/i18n/messages.hpp"
 #include "dc24h/logging/logger.hpp"
 #include "dc24h/security/moderation.hpp"
 
@@ -312,6 +313,42 @@ void logger_file() {
     catch (const std::exception&) { blocked = true; }
     require(blocked, "symlink output must be rejected");
 }
+void search_limits() {
+    require(dc24h::i18n::is_diagnostic("Invalid search anti-flood limits") &&
+        dc24h::i18n::is_diagnostic("Invalid search token limits"),
+        "Search limit errors are missing from the diagnostic catalog");
+    require(dc24h::i18n::translate("Invalid search anti-flood limits", dc24h::i18n::Language::pl) ==
+        "Niepoprawne limity anti-flood wyszukiwania" &&
+        dc24h::i18n::translate("Invalid search token limits", dc24h::i18n::Language::pl) ==
+        "Niepoprawne limity okien tokenów wyszukiwania",
+        "Search limit errors lack Polish translations");
+    Fixture fx;
+    const auto path = fx.write("[search]\nqueries_enabled=off\nguest_results=off\nrequire_result_token=on\n"
+        "max_active_searches=16\nmax_active_per_user=2\nsearch_lifetime_seconds=7\n"
+        "query_rate=11\nquery_burst=33\nquery_byte_rate=32768\nquery_byte_burst=131072\n"
+        "result_rate=64\nresult_burst=128\nresult_byte_rate=262144\nresult_byte_burst=1048576\n");
+    const auto loaded = parse({"dc24h", "--config", path.string(), "--check-config"}).settings.network.search;
+    require(!loaded.queries_enabled && loaded.results_enabled && loaded.guests.queries && !loaded.guests.results &&
+        loaded.require_result_token && loaded.tokens.total == 16 && loaded.tokens.per_owner == 2 &&
+        loaded.tokens.lifetime == std::chrono::seconds{7} && loaded.queries.rate == 11 && loaded.queries.burst == 33 &&
+        loaded.queries.byte_rate == 32768 && loaded.queries.byte_burst == 131072 && loaded.results.rate == 64 &&
+        loaded.results.burst == 128 && loaded.results.byte_rate == 262144 && loaded.results.byte_burst == 1048576,
+        "INI search settings not propagated");
+    const auto omitted = fx.write("[network]\nlisten=127.0.0.1:0\n", "defaults.ini");
+    const auto defaults = parse({"dc24h", "--config", omitted.string(), "--check-config"}).settings.network.search;
+    require(defaults.queries_enabled && defaults.results_enabled && defaults.guests.queries && defaults.guests.results &&
+        !defaults.require_result_token && defaults.tokens.total == 4096 && defaults.tokens.per_owner == 8 &&
+        defaults.tokens.lifetime == std::chrono::seconds{60} && defaults.queries.rate == 10 && defaults.queries.burst == 32 &&
+        defaults.queries.byte_rate == 32768 && defaults.queries.byte_burst == 131072 && defaults.results.rate == 64 &&
+        defaults.results.burst == 128 && defaults.results.byte_rate == 262144 && defaults.results.byte_burst == 1048576,
+        "Omitted [search] keys lost documented defaults");
+    for (const auto* rejected : {"query_byte_burst=16383", "result_byte_burst=16383",
+         "max_active_searches=1\nmax_active_per_user=2", "search_lifetime_seconds=3601"}) {
+        const auto bad = fx.write(std::string("[search]\n") + rejected + "\n", "bad-search.ini");
+        const auto name = bad.string();
+        invalid([&] { (void)parse({"dc24h", "--config", name, "--check-config"}); });
+    }
+}
 void chat_limits() {
     Fixture fx;
     require(dc24h::i18n::translate("Invalid chat policy",dc24h::i18n::Language::pl) == "Niepoprawna polityka czatu" &&
@@ -442,6 +479,7 @@ int main() {
         unicode_configuration_fields();
         user_limits();
         command_line_user_ceiling();
+        search_limits();
         chat_limits();
         chat_welcome_ini_bounds();
         logger_file();

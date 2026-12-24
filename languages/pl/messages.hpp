@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace dc24h::i18n::pl {
-inline constexpr std::array<std::string_view, 241> messages{{
+inline constexpr std::array<std::string_view, 243> messages{{
     "Nieprawidłowe dane blokady",
     "Odmowa uprawnień do blokady",
     "Nieaktualna rewizja blokady",
@@ -63,6 +63,8 @@ inline constexpr std::array<std::string_view, 241> messages{{
     "Niepoprawna polityka czatu",
     "Niepoprawna wiadomość powitalna czatu",
     "Niepoprawne limity anti-flood czatu",
+    "Niepoprawne limity anti-flood wyszukiwania",
+    "Niepoprawne limity okien tokenów wyszukiwania",
     "Użytkownicy zakończeni; online=",
     "Uruchamianie dc24h.eu ",
     "Core działa",
