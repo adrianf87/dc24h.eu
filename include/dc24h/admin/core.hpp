@@ -59,7 +59,8 @@ public:
     [[nodiscard]] Result execute(const Command& command);
     [[nodiscard]] accounts::StoredAccount account(std::uint64_t id);
     [[nodiscard]] std::vector<accounts::StoredAccount> list(std::uint64_t after = 0, bool staff = false);
-    [[nodiscard]] std::vector<bans::Record> bans_list(std::uint64_t after=0,bans::Filter filter=bans::Filter::all,bans::Timestamp now=bans::Directory::now());
+    [[nodiscard]] std::vector<bans::Record> bans_list(std::uint64_t after=0,bans::Filter filter=bans::Filter::all,
+        bans::Timestamp now=bans::Directory::now(),std::size_t limit=bans::Repository::page_size);
     // Proven read. Does not append a row and does not change maintenance counters.
     [[nodiscard]] std::vector<audit::Event> audit_list(std::uint64_t actor, std::string_view proof,
         std::uint64_t after, std::uint64_t revision = 0);

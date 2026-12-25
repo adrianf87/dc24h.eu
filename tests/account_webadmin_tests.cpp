@@ -5,6 +5,7 @@
 #include "dc24h/accounts/password_security.hpp"
 #include "dc24h/accounts/registration.hpp"
 #include "dc24h/configuration/configuration.hpp"
+#include <openssl/crypto.h>
 #include <unistd.h>
 #include <chrono>
 #include <cstdlib>
@@ -14,8 +15,21 @@
 #include <iterator>
 #include <memory>
 #include <source_location>
+#include <string_view>
 #include <thread>
 #include <vector>
+
+namespace {
+thread_local int verifier_wipes = 0;
+}
+extern "C" void __real_OPENSSL_cleanse(void*, std::size_t);
+extern "C" void __wrap_OPENSSL_cleanse(void* pointer, std::size_t size) {
+    if (pointer && size >= 16 &&
+        std::string_view(static_cast<const char*>(pointer), size).starts_with("$dc24h-scrypt$")) {
+        ++verifier_wipes;
+    }
+    __real_OPENSSL_cleanse(pointer, size);
+}
 
 namespace {
 using namespace dc24h;
@@ -83,6 +97,17 @@ void run(const database::Options& options) {
     // endpoint; no live hub or maintenance grant is involved.
     auto stage4_serving=api::stage4_account_handler(options);
     api::Request stage4_request;
+    // prepare copies the registration verifier out of EncodedPassword. The
+    // encoded copy and the JSON body must be wiped after the response is built.
+    stage4_request.method="POST";
+    stage4_request.target="/api/v1/admin/access";
+    stage4_request.body="action=prepare&account_name=PrepareWipe&proof=Prepare+wipe+password+42!";
+    verifier_wipes=0;
+    const auto prepared=stage4_serving(stage4_request);
+    require(prepared.starts_with("HTTP/1.1 200"));
+    require(prepared.find("\"verifier\":\"$dc24h-scrypt$")!=std::string::npos);
+    require(verifier_wipes>=2);
+    stage4_request.body.clear();
     stage4_request.target="/api/v1/stage4/identity-summary";
     stage4_request.method="POST";
     require(stage4_serving(stage4_request).starts_with("HTTP/1.1 405"));
@@ -327,12 +352,77 @@ void run(const database::Options& options) {
     require(connection.scalar("SELECT outcome FROM dc24h_audit_events WHERE action='configuration.restore' ORDER BY id DESC LIMIT 1")=="succeeded");
     actor=repository.update(actor,std::get<Account>(actor.account.with_access(Role::administrator,Status::active,now)));
 
+    const auto stamp=std::to_string(now);
+    for(int index=1;index<=23;++index){
+        connection.execute("INSERT INTO dc24h_accounts(name,role,status,created_at,updated_at,revision) VALUES (?,'registered','disabled',?,?,1)",
+            {std::string("PageFill")+std::to_string(index),stamp,stamp});
+    }
+    const auto full_last=call("GET","/api/v1/accounts?after=0");
+    require(full_last.starts_with("HTTP/1.1 200")&&full_last.find("\"next_after\":null")!=std::string::npos);
+    require(repository.list_after().size()==25);
+    connection.execute("INSERT INTO dc24h_accounts(name,role,status,created_at,updated_at,revision) VALUES ('PageFill24','registered','disabled',?,?,1)",
+        {stamp,stamp});
+    const auto continued=call("GET","/api/v1/accounts?after=0");
+    require(continued.starts_with("HTTP/1.1 200")&&continued.find("\"next_after\":null")==std::string::npos);
+    const auto cursor_at=continued.find("\"next_after\":\"");
+    require(cursor_at!=std::string::npos);
+    const auto cursor=continued.substr(cursor_at+14,continued.find('"',cursor_at+14)-(cursor_at+14));
+    const auto tail=call("GET","/api/v1/accounts?after="+cursor);
+    require(tail.starts_with("HTTP/1.1 200")&&tail.find("\"next_after\":null")!=std::string::npos&&tail.find("PageFill24")!=std::string::npos);
+    connection.execute("DELETE FROM dc24h_accounts WHERE name LIKE 'PageFill%'");
+    require(repository.list_after().size()==2);
+
     // The local HTTP process test continues with these accounts.
     std::cout<<"actor="<<actor.account.id().value()<<" target="<<target.account.id().value()<<'\n';
 }
+std::string form_encode(std::string_view text) {
+    std::string encoded;
+    for (unsigned char c : text) {
+        if (c == ' ') { encoded += '+'; }
+        else if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '!') {
+            encoded += static_cast<char>(c);
+        } else {
+            constexpr char hex[] = "0123456789ABCDEF";
+            encoded += '%';
+            encoded += hex[c >> 4];
+            encoded += hex[c & 15];
+        }
+    }
+    return encoded;
+}
+void lost_password(const database::Options& options, std::string_view mode, std::uint64_t id, std::uint64_t revision) {
+    auto handler = api::stage4_account_handler(options);
+    api::Request request;
+    request.method = "POST";
+    request.target = "/api/v1/admin/access";
+    if (mode == "recover") {
+        request.body = "action=recover&token=" + std::string(64, 'a') +
+            "&password=" + form_encode("WebAdmin recovered password!");
+    } else {
+        require(mode == "change");
+        request.body = "action=change&actor_id=" + std::to_string(id) + "&revision=" + std::to_string(revision) +
+            "&proof=" + form_encode("WebAdmin operator password!") + "&password=" + form_encode("WebAdmin changed password!");
+    }
+    const auto reply = handler(request);
+    if (reply.find("outcome_unknown") == std::string::npos) {
+        throw std::runtime_error("Lost password COMMIT was not reported as unknown: " + reply);
+    }
+    require(reply.find("outcome_unknown") != std::string::npos);
+    require(reply.find("unavailable") == std::string::npos);
+    require(reply.find("proof_refused") == std::string::npos);
+    require(reply.find("reset_refused") == std::string::npos);
+    require(reply.find("password_refused") == std::string::npos);
+}
 }
 int main(int argc,char* argv[]) {
-    try {if(argc!=3){throw std::runtime_error("Invalid WebAdmin test arguments");}
-        database::Options options;options.enabled=true;options.socket=argv[1];options.password_file=argv[2];run(options);
+    try {
+        database::Options options;options.enabled=true;
+        if(argc==7&&std::string_view(argv[3])=="commit_ack"){
+            options.socket=argv[1];options.password_file=argv[2];
+            lost_password(options,argv[4],std::stoull(argv[5]),std::stoull(argv[6]));
+            return 0;
+        }
+        if(argc!=3){throw std::runtime_error("Invalid WebAdmin test arguments");}
+        options.socket=argv[1];options.password_file=argv[2];run(options);
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

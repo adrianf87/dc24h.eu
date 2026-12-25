@@ -38,8 +38,8 @@ else()
 endif()
 
 # The VERSION tuple above is the package number; operators see the RC build identity.
-set(DC24H_VERSION "0.9.20-rc.2+build.84")
-set(DC24H_RELEASE_NAME "RC.2 Build 84")
+set(DC24H_VERSION "0.9.20-rc.2+build.85")
+set(DC24H_RELEASE_NAME "RC.2 Build 85")
 configure_file(cmake/version.hpp.in generated/dc24h/version.hpp @ONLY)
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
@@ -1576,6 +1576,7 @@ if(BUILD_TESTING)
     add_executable(account_webadmin_tests tests/account_webadmin_tests.cpp)
     set_target_properties(account_webadmin_tests PROPERTIES CXX_EXTENSIONS OFF)
     target_link_libraries(account_webadmin_tests PRIVATE dc24h_account_api)
+    target_link_options(account_webadmin_tests PRIVATE -Wl,--wrap=OPENSSL_cleanse)
     target_compile_options(account_webadmin_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     add_executable(database_tests tests/database_tests.cpp)
     target_link_libraries(database_tests PRIVATE dc24h_database)
@@ -1779,7 +1780,7 @@ if(BUILD_TESTING)
         endif()
 
         add_executable(account_webadmin_process_tests
-            tests/account_webadmin_process_tests.cpp)
+            tests/account_webadmin_process_tests.cpp tests/database_fault_proxy.cpp)
         set_target_properties(account_webadmin_process_tests PROPERTIES CXX_EXTENSIONS OFF)
         target_compile_options(account_webadmin_process_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
         target_link_libraries(account_webadmin_process_tests PRIVATE

@@ -1,3 +1,4 @@
+#include "database_fault_proxy.hpp"
 #include "owner_cli_database_fixture.hpp"
 #include "process_test_command.hpp"
 
@@ -195,6 +196,32 @@ void enroll_pinger(const OwnerFixture& f, const std::string& owner) {
 }
 } // namespace
 
+void stage4_bootstrap_lost_commit(const OwnerFixture& f, const std::string& binary) {
+    const auto& db = f.database;
+    db.sql("CREATE TABLE dc24h.dc24h_emails (account_id BIGINT NOT NULL PRIMARY KEY,"
+           "email VARCHAR(254) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,"
+           "initial_owner TINYINT NULL UNIQUE,verified_at BIGINT NULL,"
+           "FOREIGN KEY (account_id) REFERENCES dc24h.dc24h_accounts(id)) ENGINE=InnoDB");
+    const auto proof = (db.directory.path / "lost-commit.password").string();
+    const auto email = (db.directory.path / "lost-commit.email").string();
+    write_private_file(proof, "WebAdmin Owner separate password 99!\n");
+    write_private_file(email, "lostcommit@example.test\n");
+    const auto proxy_config = db.directory.path / "lost-commit.ini";
+    const auto proxy_socket = db.directory.path / "commit_ack.sock";
+    write_private_file(proxy_config, "[database]\nenabled=on\nsocket=" + proxy_socket.string() +
+                       "\nuser=dc24h\npassword_file=" + db.password_file.string() + "\ntimeout=2\n");
+    const auto result = database_fault_command(
+        {binary, "--config", proxy_config.string(), "--stage4-bootstrap", "LostCommitOwner",
+         "--password-file", proof, "--email-file", email, "--confirm-stopped"},
+        db.directory.path, db.socket, DatabaseFault::commit_ack);
+    result.expect(3);
+    contains(result.err, "Ownership outcome unknown; inspect storage before retrying");
+    require(db.sql("SELECT CONCAT(name,':',role,':',status) FROM dc24h.dc24h_accounts WHERE name='LostCommitOwner'") ==
+            "LostCommitOwner:owner:disabled");
+    f.stopped({"--stage4-bootstrap", "LostCommitOwner", "--password-file", proof, "--email-file", email});
+    db.sql("DROP TABLE dc24h.dc24h_emails");
+}
+
 void exercise_owner_cli(const std::string& binary, const fs::path& config, const MariaDb& database,
                         const fs::path& source) {
     const OwnerFixture fixture(binary, config, database);
@@ -202,5 +229,6 @@ void exercise_owner_cli(const std::string& binary, const fs::path& config, const
     transfer_hub_owner(fixture, owner);
     shared_web_owner(fixture, source);
     enroll_pinger(fixture, owner);
+    stage4_bootstrap_lost_commit(fixture, binary);
 }
 } // namespace process_test

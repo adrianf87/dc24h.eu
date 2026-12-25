@@ -120,8 +120,9 @@ hasła aktywnego konta zachowuje osobną ścieżkę z potwierdzeniem obecnego ha
 Guest nie jest kontem trwałym.
 
 Zmiana roli wymaga także roles.manage i nowej roli ściśle niższej od roli
-wykonawcy. Odmawia dla własnego/równego/wyższego celu, Guest oraz awansu do własnej
-lub wyższej rangi. Utworzenie Ownera i przekazanie własności pozostają zaufaną
+wykonawcy. Odmawia dla własnego/równego/wyższego celu, Guest, obecnej roli konta
+oraz awansu do własnej lub wyższej rangi. Żądanie tej samej roli zostawia konto,
+rewizję i poświadczenie ADC bez zmian. Utworzenie Ownera i przekazanie własności pozostają zaufaną
 operacją przygotowania offline. Żadne API nie degraduje, nie wyłącza i nie resetuje
 Ownera, co chroni przed przypadkową utratą właściciela. Etap nie tworzy właściciela
 produkcyjnego ani nie zmienia istniejących kont.

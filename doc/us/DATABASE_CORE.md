@@ -14,7 +14,7 @@ Build with MariaDB Connector/C 3.x (`libmariadb-dev` on the supported Debian/Ubu
 
 A C++ function-local runtime serializes `mysql_library_init` before the module's first `mysql_init` calls and performs library cleanup at process shutdown. Each statement/connection owns and releases its backend resources. Modern Connector/C thread-init/end functions are deprecated; the module does not rely on them for ownership or synchronization.
 
-Local Unix-socket transport, `utf8mb4`, private password-file checks, per-operation connect/read/write timeouts, disabled reconnect and disabled LOCAL INFILE are retained. No TCP/TLS database transport, host-config reading, credentials in arguments, schema/user creation or grant changes are added. The temporary application password is constructed directly into its cleansed buffer; Connector/C may keep its own copies until close. [Database configuration](DATABASE.md) remains authoritative for operator setup.
+Unix-socket transport remains the default. TCP is used when `socket` is empty and `host` is set; `port` is optional and defaults to 3306. Database TLS is not enabled. `utf8mb4`, private password-file checks, per-operation connect/read/write timeouts, disabled reconnect and disabled LOCAL INFILE are retained. Credentials in arguments, schema/user creation and grant changes are not added. The temporary application password is constructed directly into its cleansed buffer; Connector/C may keep its own copies until close. [Database configuration](DATABASE.md) remains authoritative for operator setup.
 
 ## Typed values and execution
 

@@ -2,6 +2,7 @@
 // user-controlled forwarding, general-purpose proxy or browser service token.
 import { request } from "node:http";
 import type { IncomingMessage } from "node:http";
+import { accountPassword } from "../src/lib/account-password.ts";
 import { parseAccess } from "../src/lib/access.ts";
 import { parseManagement } from "../src/lib/management.ts";
 import { parseRemoteSummary, parseSnapshot } from "../src/lib/status.ts";
@@ -128,6 +129,7 @@ export function publicBackend(config: PublicBackendCredentials) {
 
   return {
     async prove(accountName: string, password: string): Promise<Identity | null> {
+      if (!accountPassword(password)) return null;
       try {
         const { account } = await accountOperation({ action: "prove", account_name: accountName, proof: password }) as
           { account: Identity };
@@ -137,6 +139,7 @@ export function publicBackend(config: PublicBackendCredentials) {
       } catch { return null; }
     },
     async prepare(accountName: string, password: string): Promise<string | null> {
+      if (!accountPassword(password)) return null;
       try {
         const { verifier } = await accountOperation({ action: "prepare", account_name: accountName, proof: password }) as
           { verifier: string };
@@ -145,14 +148,19 @@ export function publicBackend(config: PublicBackendCredentials) {
       } catch { return null; }
     },
     async change(sessionDigest: string, password: string): Promise<boolean> {
+      if (!accountPassword(password)) return false;
       try {
         const { changed } = await call("/api/v1/stage4/admin", "POST",
           new URLSearchParams({ operation: "accounts.password", session_digest: sessionDigest, password }).toString()) as
           { changed: boolean };
         return changed === true;
-      } catch { return false; }
+      } catch (error) {
+        if (error instanceof PublicUpstreamError && (error.status === 400 || error.status === 403)) return false;
+        throw error;
+      }
     },
     async resetPassword(token: string, password: string): Promise<void> {
+      if (!accountPassword(password)) throw Error("invalid_upstream");
       const { changed } = await accountOperation({ action: "recover", token, password }) as { changed: boolean };
       if (changed !== true) throw Error("invalid_upstream");
     },
@@ -161,7 +169,7 @@ export function publicBackend(config: PublicBackendCredentials) {
       catch { return false; }
     },
     async verifyNamedPassword(accountName: string, password: string): Promise<PublicBackendGrant | null> {
-      if (!accountName || Buffer.byteLength(accountName, "utf8") > 64 || !password || password.length > 1024) return null;
+      if (!accountName || Buffer.byteLength(accountName, "utf8") > 64 || !accountPassword(password)) return null;
       try {
         const form = "account_name=" + encodeURIComponent(accountName) + "&proof=" + encodeURIComponent(password);
         const access = parseAccess(await call("/api/v1/admin/access", "POST", form));
@@ -174,6 +182,7 @@ export function publicBackend(config: PublicBackendCredentials) {
       } catch { return null; }
     },
     async verifyPassword(actor: string, password: string): Promise<PublicBackendGrant | null> {
+      if (!accountPassword(password)) return null;
       try {
         const form = "actor_id=" + encodeURIComponent(actor) + "&proof=" + encodeURIComponent(password);
         const access = parseAccess(await call("/api/v1/admin/access", "POST", form));

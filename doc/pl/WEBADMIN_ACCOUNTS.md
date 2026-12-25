@@ -19,7 +19,7 @@ Hub ładuje katalog uwierzytelniania przy starcie. Przed zapisem zatrzymaj wszys
 instancje huba korzystające z tej bazy. Nowy program `dc24h-account-admin` otwiera
 wyłącznie prywatne gniazdo lokalnego API: nie otwiera ADC/ADCS i nie ładuje migawki
 kont. Wymaga włączonej bazy i API, wyłączonego uwierzytelniania ADC w konfiguracji
-oraz czystego, aktualnego schematu v6. Nie uruchamia migracji automatycznie.
+oraz czystego, aktualnego katalogu migracji 0001–0013. Nie uruchamia migracji automatycznie.
 
 Przygotuj osobny prywatny plik INI:
 
@@ -76,7 +76,7 @@ zachowuje API health/status tylko do odczytu, bez treści żądań.
 
 | Metoda | Trasa | Dane/wynik |
 | --- | --- | --- |
-| GET | `/api/v1/accounts?after=0` | Do 25 kont według ID; next_after lub null |
+| GET | `/api/v1/accounts?after=0` | Do 25 kont według ID; `next_after` jest null na ostatniej stronie, także gdy ma dokładnie 25 kont |
 | GET | `/api/v1/accounts/{id}` | Sprawdzone metadane i maintenance=true |
 | POST | `/api/v1/accounts` | actor_id, proof, name, password; konto wyłączone |
 | POST | `/api/v1/accounts/{id}/activate` | revision, actor_id, proof |
@@ -88,7 +88,8 @@ POST używa `application/x-www-form-urlencoded` i dokładnego Content-Length.
 Nie obsługuje chunking, potokowania ani powtórzonych nagłówków i pól; nieznane pola
 są odrzucane. Żądanie ma do 8192 bajtów, treść do 7000, zdekodowane pole do 1024.
 UTF-8 po dekodowaniu procentowym sprawdzają istniejące usługi. Hasło musi mieć
-co najmniej 15 znaków i najwyżej 1024 bajty UTF-8.
+co najmniej 15 wartości skalarnych Unicode i najwyżej 1024 bajty UTF-8, bez NUL,
+znaków C0 i DEL. Spacje, wielkość liter i kompozycja pozostają dokładne.
 Zapisy są wykonywane kolejno w lokalnym wątku API, najwyżej raz na sekundę na
 proces, także po odmowie. Limit żądania w trybie administracyjnym wynosi 30 sekund.
 Każde żądanie tworzy połączenie SQL we własnym wątku; nie ma SQL w reaktorze,

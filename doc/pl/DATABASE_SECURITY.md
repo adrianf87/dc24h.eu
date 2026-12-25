@@ -2,7 +2,7 @@
 
 Obsługa awarii MariaDB i kopia zapasowa. Gałąź powstaje z main `2a2737b`. Nazwa gałęzi to `alpha-0.9.8`.
 
-Hub już trzyma jedną sesję gniazda Unix, wycofuje ją po utracie potwierdzenia i łączy ponownie tylko na żądanie właściciela. Ten etap dodaje jedną jawną kopię. To nie jest harmonogram, replika ani klucz INI.
+Hub już trzyma jedną sesję bazy na skonfigurowanym gnieździe Unix albo transporcie TCP, wycofuje ją po utracie potwierdzenia i łączy ponownie tylko na żądanie właściciela. Ten etap dodaje jedną jawną kopię. To nie jest harmonogram, replika ani klucz INI.
 
 ## Migawka
 
@@ -18,7 +18,7 @@ Każda tabela ma limit 4096 wierszy. Plik ma limit 32 MiB. Komórka ma limit 655
 
 `--restore-database PLIK` czyta ten prywatny plik i sprawdza końcówkę przed jakimkolwiek zapisem. Żywy schemat musi być tą samą czystą wersją 9, a wiersze migracji muszą zgadzać się z plikiem. Każda tabela aplikacji musi być pusta. Zgodna historia migracji nie jest przepisywana.
 
-Wiersze są wstawiane w jednej zwykłej transakcji z wiązanymi parametrami. Plik nie jest wykonywany jako SQL. Utracone potwierdzenie zatwierdzenia pozostaje `outcome_unknown` i nie jest powtarzane; operator sprawdza tabele przed kolejną próbą. Wyjście z zakresu wycofuje przywracanie, które nie doszło do zatwierdzenia.
+Wiersze są wstawiane w jednej zwykłej transakcji z wiązanymi parametrami. Plik nie jest wykonywany jako SQL. Utracone potwierdzenie zatwierdzenia pozostaje `outcome_unknown` i nie jest powtarzane; operator sprawdza tabele przed kolejną próbą. Polecenie CLI bazy kończy się wtedy kodem 3 i prosi o sprawdzenie bazy przed ponowieniem. Wyjście z zakresu wycofuje przywracanie, które nie doszło do zatwierdzenia.
 
 ## Bez zmian
 

@@ -34,7 +34,7 @@ Przed aktualizacją instalator sprawdza istniejący rekord i inwentarz oraz zapi
 
 Zbuduj cel `dc24h-install-support` przed wygenerowaniem manifestu. Dla nowej wersji dołącz migracje do `database/migrations/` lub `database/stage4/` oraz zaktualizuj inwentarz w `src/operations/installer/stage4.cpp`, jeśli zmienia się lista instalowanych plików. Wygeneruj manifest poleceniem `./build-installer/dc24h-install-support upgrade-manifest --source . --from-version WERSJA`. Parametr `--from-version` można powtórzyć dla każdej obsługiwanej wersji źródłowej.
 
-## Instalacja huba ADC/ADCS i WebAdmin (RC.2 Build 84)
+## Instalacja huba ADC/ADCS i WebAdmin (RC.2 Build 85)
 
 Instalator przygotowuje instalację testową na świeżym Debianie lub Ubuntu z systemd. Wymaga uprawnień root, sprawdzonego checkoutu, Node.js 24 LTS z npm (domyślnie /opt/node24-release), certyfikatów TLS z kluczami, dostępu do MariaDB i działającego konta SMTP. Dla istniejącej instalacji stosuj [procedurę migracji i wycofania](REBRAND_MIGRATION.md).
 
@@ -115,7 +115,7 @@ Przy ponowieniu używaj tych samych endpointów, ścieżek TLS, loginów, parame
 
 **Reset jest destrukcyjny, nie jest aktualizacją ani rollbackiem.** Wyłącznie dla przerwanej, nieaktywnej instalacji po wykonaniu i sprawdzeniu kopii danych oraz prywatnego stanu można użyć `--reset-install` albo `RESET_EXISTING_INSTALL=true`. Instalator odmawia, gdy witryna Apache etapu IV jest włączona lub sprawdzane jednostki są aktywne albo mają drop-iny. Reset usuwa m.in. katalogi konfiguracji, stan huba/WebAdmin, pliki programów, jednostki i rekord instalacji. Nie ogranicza się do usunięcia JSON-a.
 
-Reset SQL to oddzielna opcja. Domyślne `MARIADB_RESET_EXISTING=false` chroni obcą niepustą bazę przed wyczyszczeniem w trybie bez pytań. Po jawnej zgodzie (w trybie interaktywnym lub przez `MARIADB_RESET_EXISTING=true`) instalator wykonuje kopię SQL pod /var/backups/dc24h/, opcjonalnie eksportuje dotychczasowych użytkowników bez roli owner (MARIADB_IMPORT_EXISTING_USERS=true), usuwa wszystkie obiekty wskazanej bazy i odtwarza schemat. Import zachowuje m.in. weryfikatory haseł, e-maile, tożsamości i bany, pomijając konflikty; zaimportowane tożsamości ADC wymagają ponownej rejestracji hasła z nowym kluczem. W trybie resetu instalacji lub bazy bootstrap może zmienić hasło istniejącego konta SQL huba. Nie używaj resetu na działającej instalacji lub współdzielonej bazie.
+Reset SQL to oddzielna opcja. Domyślne `MARIADB_RESET_EXISTING=false` chroni obcą niepustą bazę przed wyczyszczeniem w trybie bez pytań. Po jawnej zgodzie (w trybie interaktywnym lub przez `MARIADB_RESET_EXISTING=true`) instalator wykonuje kopię SQL pod /var/backups/dc24h/, opcjonalnie eksportuje dotychczasowych użytkowników bez roli owner (MARIADB_IMPORT_EXISTING_USERS=true), usuwa wszystkie obiekty wskazanej bazy i odtwarza schemat. Import zachowuje m.in. weryfikatory haseł, e-maile, tożsamości i bany. Konto jest pomijane tylko wtedy, gdy dokładnie te same bajty nazwy już istnieją, także przy konflikcie z nowo utworzonym WebAdmin Owner albo Hub Owner. Zaimportowane tożsamości ADC wymagają ponownej rejestracji hasła z nowym kluczem. W trybie resetu instalacji lub bazy bootstrap może zmienić hasło istniejącego konta SQL huba. Nie używaj resetu na działającej instalacji lub współdzielonej bazie.
 
 Migracje Stage IV 0005 i 0006 obsługują rozdzielone konta Owner i inwentarz instalacji: dc24h_installed_releases, dc24h_schema_versions, dc24h_installed_files. Zobacz [migracje bazy](DATABASE_MIGRATIONS.md). Inwentarz zapisuje wersje, ścieżki i metadane plików; hasze sekretów są pomijane.
 
@@ -134,7 +134,7 @@ Użyj wypisanego adresu `adc://` dla gości, `adcs://` dla połączeń TLS i kon
 
 ## Budowanie do lokalnych testów
 
-Zbuduj 0.9.20-rc.2+build.84 do lokalnych testów i uruchom hub na adresie loopback. Przy aktualizacji z Twilight lub zastanej instalacji systemd skorzystaj z [instrukcji migracji i wycofania](REBRAND_MIGRATION.md).
+Zbuduj 0.9.20-rc.2+build.85 do lokalnych testów i uruchom hub na adresie loopback. Przy aktualizacji z Twilight lub zastanej instalacji systemd skorzystaj z [instrukcji migracji i wycofania](REBRAND_MIGRATION.md).
 
 **alpha-0.8.5 Ban Core:** [Trwałe blokady wejścia kont/CID/IP](BAN_CORE.md) dodają jawny schemat v8, dodawanie/cofanie z hasłem, egzekwowanie ze startu i wygaśnięcie. Admin Core ma dziesięć poleceń; users.ban/blocks.manage działają. Zastępuje wcześniejsze opisy v7/planowanych banów.
 

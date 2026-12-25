@@ -53,7 +53,9 @@ The Stage III guest hub remains on ADCS TCP 1512.
 
 Node runs as `dc24h-webadmin` and uses a dedicated local MariaDB account. The
 C++ account service uses the existing account and password-verifier tables in
-the selected database. It opens a private Unix socket and runs without hub
+the selected database. Registration `prepare` returns the scrypt verifier on that
+private socket and wipes the encoded verifier copies after the JSON response is
+built. It opens a private Unix socket and runs without hub
 listeners, so the existing Stage III service can continue serving during
 Stage IV deployment. The bridge uses the Stage III UID and verifies the exact
 WebAdmin UID with `SO_PEERCRED`. The C++ socket and token stay private to that
@@ -143,7 +145,10 @@ touching runtime state or MariaDB. It verifies the approved schema name, applies
 migrations followed by versioned Stage IV migrations, checks schema and grants,
 and provisions the configured WebAdmin Owner login (default `Owner` in the example env; chosen separately from the Hub Owner during interactive installation) using the C++ password implementation.
 An existing unbound Administrator or Owner requires operator review and an
-audited migration. Re-running the initializer on the same database preserves
+audited migration. If Owner bootstrap loses the database COMMIT acknowledgement,
+the initializer reports `Owner bootstrap outcome unknown; inspect storage before retrying`
+and does not start a second bootstrap. Inspect the Owner row before any retry.
+Re-running the initializer on the same database preserves
 the established Owner, mailbox and verifier. After creation, the initial
 password can be blank when re-provisioning the same database. The running
 units receive the generated service credentials and dedicated `msmtp` config.
@@ -212,14 +217,27 @@ before the application creates their `registered` account. They sign in
 separately with password and a fresh code. Codes expire after five minutes
 or five incorrect guesses. A failed or delayed registration can be started
 again after the pending reservation expires, subject to attempt limits.
-Password changes invalidate existing sessions.
+Password changes invalidate existing sessions. If the password write loses its
+COMMIT acknowledgement, the public change and reset replies are
+`outcome_unknown`. The page asks the user to check whether the new password
+works before retrying, and that reply does not say whether an account exists.
+If login-code delivery, email-code verification, registration confirmation,
+logout or session revoke loses its COMMIT acknowledgement, the public reply is
+also `outcome_unknown`. The page asks the user to check the account state before
+retrying, and that reply is not a refusal. The same unknown reply is used when
+the C++ account service returns `outcome_unknown` or does not answer after a
+password write was sent. A database failure before COMMIT, including a refused
+connection, a rolled-back statement error or an exhausted connection pool, is
+`unavailable`. The page then reports that the service is temporarily
+unavailable and does not describe the result as a refusal or an unknown write.
 
 On the WebAdmin sign-in page, choose **Nie pamiętasz hasła?** and enter the
 login. WebAdmin sends a link to the verified email address of the active account
 using its configured SMTP account. The link expires after 15 minutes and can be
 used once. After setting a new password, sign in with it and a fresh email code.
 The reset removes any stored ADC credential for the account. Re-enroll the ADC
-credential to sign in to the hub with it again.
+credential to sign in to the hub with it again. A running hub keeps the previous
+ADC credential until restart, as described in ADC_AUTHENTICATION.md.
 
 ```sh
 systemctl restart dc24h-stage4-webadmin.service

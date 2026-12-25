@@ -1,0 +1,118 @@
+/* Keep secondary operational information readable at normal browser zoom. */
+@media (min-width: 1001px) {
+  .topbar .breadcrumb {
+    font-size: 12px;
+  }
+  .environment,
+  .language-selector select {
+    font-size: 11px;
+  }
+  .metric-top {
+    font-size: 12px;
+  }
+  .metric p {
+    font-size: 11px;
+  }
+  .card-heading h2 {
+    font-size: 14px;
+  }
+  .card-heading p {
+    font-size: 11px;
+  }
+  .badge {
+    font-size: 11px;
+  }
+  .card-heading .mini-label {
+    font-size: 10px;
+  }
+  .details-card dl > div {
+    font-size: 12px;
+  }
+  .details-card dd .muted {
+    font-size: 11px;
+  }
+  td {
+    font-size: 12px;
+  }
+  th {
+    font-size: 10px;
+  }
+  td .badge {
+    font-size: 10px;
+  }
+  .connection-banner h2 {
+    font-size: 14px;
+  }
+  .connection-banner p,
+  .connection-banner > a {
+    font-size: 11px;
+  }
+  .empty-plot strong {
+    font-size: 12px;
+  }
+  .empty-plot p {
+    font-size: 11px;
+  }
+  .bottom-note strong {
+    font-size: 11px;
+  }
+  .bottom-note p {
+    font-size: 10px;
+  }
+  .outline-label {
+    font-size: 9px;
+  }
+}
+.metric p,
+.last-checked,
+.page-heading p,
+.card-heading p,
+.details-card dt,
+.empty-plot p,
+.plot-footer,
+.bottom-note p,
+footer,
+.refresh-interval,
+td,
+th {
+  color: #66758b;
+}
+.metric p,
+.card-heading p,
+.empty-plot p,
+.bottom-note p {
+  font-size: 11px;
+}
+.badge {
+  color: #5f6e86;
+}
+.badge.green {
+  color: #137454;
+}
+.badge.amber {
+  color: #805e24;
+}
+.connection-banner p {
+  color: #5c7098;
+}
+.connection-banner > a {
+  color: #435fae;
+}
+.details-card dd .muted {
+  color: #66758b;
+}
+.mini-label,
+.outline-label {
+  color: #68768c;
+}
+.outline-label {
+  font-size: 10px;
+}
+@media (max-width: 390px) {
+  .auto-refresh > span:first-child {
+    display: inline;
+  }
+  .auto-refresh {
+    max-width: 140px;
+  }
+}

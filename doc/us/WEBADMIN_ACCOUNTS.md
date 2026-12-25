@@ -20,7 +20,7 @@ all serving hub processes sharing the database before account writes. The new
 `dc24h-account-admin` executable opens only a private local API socket: it creates
 no ADC/ADCS listener and loads no authentication directory. It refuses disabled
 SQL/API settings, ADC authentication enabled in its configuration, dirty/pending
-migrations or a schema other than v6. It never migrates automatically.
+migrations or a schema other than the current catalog 0001–0013. It never migrates automatically.
 
 Use a separate private maintenance INI, for example:
 
@@ -79,7 +79,7 @@ check. Only the maintenance executable registers account handlers. The ordinary
 
 | Method | Route | Payload/result |
 | --- | --- | --- |
-| GET | `/api/v1/accounts?after=0` | Up to 25 accounts in ascending ID order; nullable next_after |
+| GET | `/api/v1/accounts?after=0` | Up to 25 accounts in ascending ID order; `next_after` is null on the last page, including a last page of exactly 25 accounts |
 | GET | `/api/v1/accounts/{id}` | Checked account metadata and maintenance=true |
 | POST | `/api/v1/accounts` | actor_id, proof, name, password; disabled registered account |
 | POST | `/api/v1/accounts/{id}/activate` | revision, actor_id, proof |
@@ -91,7 +91,7 @@ POST bodies use `application/x-www-form-urlencoded`, exact Content-Length and no
 chunking, pipelining, duplicate headers or duplicate/unknown form fields. The
 entire request remains capped at 8192 bytes; body at 7000 bytes and decoded field
 at 1024 bytes. Percent-encoded UTF-8 is validated by the existing account/password
-services. Password policy remains at least 15 characters, up to 1024 UTF-8 bytes.
+services. Password policy remains at least 15 Unicode scalar values, up to 1024 UTF-8 bytes, without NUL, C0 controls or DEL. Spaces, case and composition stay exact.
 Writes are serialized on the local API worker and admitted at most once per second
 per maintenance process, including failed attempts. The socket request deadline
 is 30 seconds in maintenance. SQL connections are constructed/closed on that worker;

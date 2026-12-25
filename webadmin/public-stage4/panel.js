@@ -6,6 +6,10 @@ const roleLabels = new Map([
   ["owner", "Właściciel"], ["administrator", "Administrator"], ["operator", "Operator"],
   ["moderator", "Moderator"], ["vip", "VIP"], ["registered", "Zarejestrowany"],
 ]);
+const accountPasswordRule = "Użyj hasła o długości co najmniej 15 znaków, najwyżej 1024 bajtów i bez znaków sterujących.";
+const accountPassword = value =>
+  typeof value === "string" && [...value].length >= 15 && new TextEncoder().encode(value).length <= 1024 &&
+  !/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(value);
 const message = text => {
   const settingsOpen = $("#session-settings").open;
   $("#message").textContent = settingsOpen ? "" : text;
@@ -100,6 +104,11 @@ async function call(path, data, token = "") {
     throw Error("Sesja wygasła. Zaloguj się ponownie.");
   }
   if (!response.ok) {
+    if (result.error === "outcome_unknown")
+      throw Error(path === "password/change" || path === "password/reset/confirm"
+        ? "Nie można potwierdzić wyniku. Sprawdź, czy nowe hasło działa, zanim spróbujesz ponownie."
+        : "Nie można potwierdzić wyniku. Sprawdź stan konta, zanim spróbujesz ponownie.");
+    if (result.error === "unavailable") throw Error("Usługa jest chwilowo niedostępna. Spróbuj ponownie później.");
     if (result.error === "rate_limited") throw Error("Zbyt wiele prób. Spróbuj później.");
     if (result.error === "terms_required") throw Error("Odśwież formularz i zaakceptuj aktualny regulamin huba.");
     if (result.error === "reset_refused") throw Error("Link jest nieprawidłowy, wygasł lub został już użyty. Poproś o nowy link.");
@@ -125,6 +134,11 @@ async function send(event) {
     const initialCsrf = await initialChallenge();
     const username = $("#actor").value;
     const password = $("#password").value;
+    if (!accountPassword(password)) {
+      message(accountPasswordRule);
+      submit.disabled = false;
+      return;
+    }
     $("#password").value = "";
     const result = await call("login/send", { username, password }, initialCsrf);
     registering = false;
@@ -238,6 +252,11 @@ $("#password-reset-request-form").addEventListener("submit", event => {
 $("#password-reset-form").addEventListener("submit", event => {
   event.preventDefault();
   const password = $("#reset-password").value;
+  if (!accountPassword(password)) {
+    message(accountPasswordRule);
+    $("#reset-password").focus();
+    return;
+  }
   if (password !== $("#reset-password-confirmation").value) {
     message("Wpisane hasła się różnią.");
     $("#reset-password-confirmation").focus();
@@ -325,6 +344,10 @@ $("#registration-form").addEventListener("submit", event => {
     email: $("#email").value,
     termsVersion: terms.value,
   };
+  if (!accountPassword(registration.password)) {
+    message(accountPasswordRule);
+    return;
+  }
   submit.disabled = true;
   $("#new-password").value = "";
   void action(async () => {
@@ -345,6 +368,10 @@ $("#registration-form").addEventListener("submit", event => {
 $("#password-form").addEventListener("submit", event => {
   event.preventDefault();
   const password = $("#replacement-password").value;
+  if (!accountPassword(password)) {
+    message(accountPasswordRule);
+    return;
+  }
   $("#replacement-password").value = "";
   void action(async () => {
     await call("password/change", { password }, csrf);

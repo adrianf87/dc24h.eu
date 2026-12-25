@@ -24,10 +24,11 @@ std::string serve(const Request& request,admin::Engine& engine,bool& written) {
     if(!tail.empty()&&tail.front()!='/'){throw HttpError{404,"not_found"};}
     if(request.method=="GET") {
         if(tail.empty()) {
-            const auto page=engine.list(after,staff);std::string output="{\"accounts\":[";
+            auto page=engine.list(after,staff);const bool more=page.size()>25;if(more){page.pop_back();}
+            std::string output="{\"accounts\":[";
             for(const auto& value:page){if(output.back()!='['){output+=',';}output+=json(value);}
             return response(200,output+"],\"maintenance\":true,\"staff_only\":"+(staff?"true":"false")+",\"next_after\":"+
-                (page.size()==25?json_string(std::to_string(page.back().account.id().value())):"null")+"}");
+                (more?json_string(std::to_string(page.back().account.id().value())):"null")+"}");
         }
         return response(200,"{\"account\":"+json(engine.account(number(tail.substr(1))))+",\"maintenance\":true}");
     }

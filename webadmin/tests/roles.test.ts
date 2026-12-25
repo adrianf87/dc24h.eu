@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {parseRoles,ACCOUNT_ROLES} from "../src/lib/roles.ts";
+import {parseRoles,ACCOUNT_ROLES,assignableRoles,canManageAccount} from "../src/lib/roles.ts";
 import {parseAccount} from "../src/lib/accounts.ts";
 import {parseSnapshot} from "../src/lib/status.ts";
 import {configuration} from "./configuration-fixture.ts";
@@ -14,6 +14,17 @@ test("role metadata is precise, strips extras and accepts six persisted roles",(
  assert.throws(()=>parseAccount({...base,role:"guest"}));
  const data=parseSnapshot({...snapshot,configuration:{...configuration,roles:policy}});
  assert.deepEqual(data.configuration?.roles,policy);
+});
+test("account management and role assignment stay strictly below the actor",()=>{
+ assert.equal(canManageAccount("administrator","operator"),true);
+ assert.equal(canManageAccount("administrator","administrator"),false);
+ assert.equal(canManageAccount("owner","administrator"),true);
+ assert.equal(canManageAccount("owner","owner"),false);
+ assert.equal(canManageAccount("operator","registered"),false);
+ assert.deepEqual(assignableRoles("administrator","registered"),["pinger","vip","moderator","operator"]);
+ assert.deepEqual(assignableRoles("owner","administrator"),["pinger","registered","vip","moderator","operator"]);
+ assert.deepEqual(assignableRoles(null,"vip"),["pinger","registered","moderator","operator","administrator"]);
+ assert.equal(assignableRoles("administrator","registered").includes("registered"),false);
 });
 test("unknown roles, unsafe VIP delegations, duplicates and malformed support fail closed",()=>{
  const policy=rolePolicy();

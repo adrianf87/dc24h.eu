@@ -19,7 +19,7 @@ export function parseAccount(value: unknown): Account {
   if (!value || typeof value !== "object") throw new Error("Invalid account");
   const a = value as Record<string, unknown>;
   const time = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 && v <= 253402300799;
-  if (!id(a.id) || !id(a.revision) || typeof a.name !== "string" || !a.name || new TextEncoder().encode(a.name).length > 64 || /[\p{C}\p{Z}]/u.test(a.name) || a.name.normalize("NFC") !== a.name ||
+  if (!id(a.id) || !id(a.revision) || typeof a.name !== "string" || !a.name || new TextEncoder().encode(a.name).length > 64 || /[\p{Cc}\p{Cf}\p{Cs}\p{Z}]/u.test(a.name) || a.name.normalize("NFC") !== a.name ||
       typeof a.role !== "string" || typeof a.status !== "string" ||
       !(ACCOUNT_ROLES as readonly string[]).includes(a.role) || !["active", "disabled"].includes(a.status) ||
       !time(a.created_at) || !time(a.updated_at) || a.updated_at < a.created_at ||

@@ -19,7 +19,7 @@ ADC/ADCS ładowany przy starcie. Pełny SHA podstawy zapisano w CHANGELOG.md.
 
 ## Limity czasu
 
-Połączenia z bazą nadal korzystają z lokalnego gniazda Unix. Dotychczasowe
+Połączenia z bazą korzystają z lokalnego gniazda Unix albo z TCP, gdy `socket` jest pusty i ustawiono `host`. Dotychczasowe
 `timeout` w sekcji `[database]` pozostaje domyślnym limitem łączenia, odczytu
 i zapisu. W tej samej sekcji można podać niezależne wartości:
 
@@ -42,7 +42,7 @@ bazie. Pominięcie wartości oznacza dziedziczenie `timeout`. Tylko w strukturze
 C++ `Options` zero oznacza dziedziczenie. Walidacja konfiguracji nie otwiera
 pliku hasła i nie łączy się z MariaDB.
 
-`timeout` to limit czasu monotonicznego wspólny dla etapów zestawiania połączenia, zapytania, pingu, polecenia transakcyjnego, kopii lub całego przebiegu migracji. Polecenie CLI bazy używa wspólnego budżetu od zestawienia połączenia do wykonania operacji. Przygotowanie, wykonanie, odbiór wierszy i sprzątanie instrukcji mają wspólny termin. Ustawienia connect, read i write mogą skrócić poszczególne oczekiwania. Po przekroczeniu terminu klient zamyka sesję i zgłasza utracone potwierdzenie, jeśli wynik operacji może być nieznany. Limit połączenia TCP obejmuje oczekiwanie na rozwiązanie nazwy. [Nieblokujące API Connector/C](https://mariadb.com/docs/server/reference/product-development/mariadb-internals/using-mariadb-with-your-programs-api/non-blocking-client-library/using-the-non-blocking-library)
+`timeout` to limit czasu monotonicznego wspólny dla etapów zestawiania połączenia, zapytania, pingu, polecenia transakcyjnego, kopii lub całego przebiegu migracji. Polecenie CLI bazy używa wspólnego budżetu od zestawienia połączenia do wykonania operacji. Przygotowanie, wykonanie, odbiór wierszy i sprzątanie instrukcji mają wspólny termin. Ustawienia connect, read i write mogą skrócić poszczególne oczekiwania. Po przekroczeniu terminu klient zamyka sesję i zgłasza utracone potwierdzenie, jeśli wynik operacji może być nieznany. Polecenie CLI bazy, które traci potwierdzenie zapisu, kończy się kodem 3 i prosi operatora o sprawdzenie bazy przed ponowieniem. Limit połączenia TCP obejmuje oczekiwanie na rozwiązanie nazwy. [Nieblokujące API Connector/C](https://mariadb.com/docs/server/reference/product-development/mariadb-internals/using-mariadb-with-your-programs-api/non-blocking-client-library/using-the-non-blocking-library)
 
 ## Jawne odnowienie połączenia
 
@@ -52,7 +52,7 @@ korzystając z pierwotnej kopii ustawień. Ponownie odczytuje plik hasła oraz
 sprawdza jego właściciela, uprawnienia i zawartość. Aplikacja nie przechowuje
 hasła do ponawiania; Connector/C może zachować własne dane do zamknięcia sesji.
 
-Sukces przywraca `utf8mb4`, autocommit, lokalne gniazdo oraz wyłączone LOCAL INFILE
+Sukces przywraca `utf8mb4`, autocommit, skonfigurowany transport gniazda Unix albo TCP oraz wyłączone LOCAL INFILE
 i automatyczny reconnect Connector/C. Tabele tymczasowe, blokady doradcze,
 zmienne i ręczne ustawienia sesji zostają utracone. Repozytoria wskazujące ten sam
 obiekt `Connection` mogą wykonywać nowe, świadomie zlecone operacje. Zakończone zakresy transakcji pozostają nieaktywne po ponownym połączeniu.

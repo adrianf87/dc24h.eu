@@ -50,6 +50,14 @@ type Query = Pick<Connection, "execute">;
 const selectAccount = "SELECT a.id,a.revision,a.role,a.status,e.email,e.initial_owner,e.verified_at " +
   "FROM dc24h_accounts a JOIN dc24h_emails e ON e.account_id=a.id";
 const invalidCode = (error: unknown) => [1062, 1644].includes(Number((error as { errno?: number }).errno));
+const definiteWriteFailures = new WeakSet<object>();
+export function markDefiniteWriteFailure(error: unknown): unknown {
+  if (error && typeof error === "object") definiteWriteFailures.add(error);
+  return error;
+}
+export function isDefiniteWriteFailure(error: unknown): boolean {
+  return !!error && typeof error === "object" && definiteWriteFailures.has(error);
+}
 
 async function lockSessionIdleSeconds(db: Query) {
   const rows = await db.execute("SELECT session_idle_seconds FROM dc24h_webadmin_settings WHERE id=1 LOCK IN SHARE MODE") as
@@ -76,15 +84,27 @@ export function openStage4Store(config: RuntimeConfiguration, now = Date.now) {
       timingSafeEqual(Buffer.from(csrf(kind, token), "hex"), Buffer.from(supplied, "hex"));
   }
   async function transaction<T>(fn: (db: PoolConnection) => Promise<T>): Promise<T> {
-    const db = await pool.getConnection();
+    let db: PoolConnection;
+    try {
+      db = await pool.getConnection();
+    } catch (error) {
+      throw markDefiniteWriteFailure(error);
+    }
+    let commitStarted = false;
     try {
       await db.beginTransaction();
       const result = await fn(db);
+      commitStarted = true;
       await db.commit();
       return result;
     } catch (error) {
-      await db.rollback().catch(() => {});
-      throw error;
+      if (commitStarted) throw error;
+      try {
+        await db.rollback();
+      } catch {
+        throw error;
+      }
+      throw markDefiniteWriteFailure(error);
     } finally { db.release(); }
   }
   async function audit(db: Query, event: string, account: string | null = null) {
@@ -235,10 +255,15 @@ export function openStage4Store(config: RuntimeConfiguration, now = Date.now) {
   }
   async function session(token: string) {
     const id = digest(token);
-    const rows = await pool.execute("SELECT a.id,a.revision,a.role,a.status,e.email,e.verified_at," +
-      "s.seen_at,s.expires_at,s.revision session_revision " +
-      "FROM dc24h_sessions s JOIN dc24h_accounts a ON a.id=s.account_id " +
-      "JOIN dc24h_emails e ON e.account_id=a.id WHERE s.token=?", [id]) as SessionRow[];
+    let rows: SessionRow[];
+    try {
+      rows = await pool.execute("SELECT a.id,a.revision,a.role,a.status,e.email,e.verified_at," +
+        "s.seen_at,s.expires_at,s.revision session_revision " +
+        "FROM dc24h_sessions s JOIN dc24h_accounts a ON a.id=s.account_id " +
+        "JOIN dc24h_emails e ON e.account_id=a.id WHERE s.token=?", [id]) as SessionRow[];
+    } catch (error) {
+      throw markDefiniteWriteFailure(error);
+    }
     const entry = rows[0], at = now();
     if (!entry || entry.role.toString() === "pinger" || entry.status.toString() !== "active" || entry.verified_at === null ||
         entry.revision !== entry.session_revision || at < Number(entry.seen_at) ||

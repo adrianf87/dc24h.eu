@@ -1,3 +1,4 @@
+#include "database_fault_proxy.hpp"
 #include "process_test_support.hpp"
 
 #include <curl/curl.h>
@@ -395,6 +396,27 @@ void check_bans(HttpClient& api, const Fixture& fixture) {
     require(api.get("/api/v1/bans?state=revoked").body.at("bans") == Json::array({revoked.at("ban")}));
 }
 
+void check_ban_pagination(HttpClient& api, const Fixture& fixture, const MariaDb& database) {
+    const auto insert = [&](int suffix) {
+        database.sql("INSERT INTO dc24h.dc24h_bans(kind,subject,reason,created_at,created_by,revision) VALUES "
+                     "('ip','198.51.100." + std::to_string(suffix) + "','Pagination fixture',1," + fixture.actor + ",1)");
+    };
+    for (int suffix = 1; suffix <= 16; ++suffix) {
+        insert(suffix);
+    }
+    const auto full = api.get("/api/v1/bans?state=permanent");
+    require(full.status == 200 && full.body.at("bans").size() == 16 && full.body.at("next_after").is_null());
+
+    insert(17);
+    const auto first = api.get("/api/v1/bans?state=permanent");
+    require(first.status == 200 && first.body.at("bans") == full.body.at("bans"));
+    const auto next = field(first.body, "next_after");
+    require(next == field(first.body.at("bans").back(), "id"));
+    const auto last = api.get("/api/v1/bans?after=" + next + "&state=permanent");
+    require(last.status == 200 && last.body.at("bans").size() == 1 && last.body.at("next_after").is_null() &&
+            last.body.at("bans").front().at("subject") == "198.51.100.17");
+}
+
 void check_audit(HttpClient& api, const Fixture& fixture) {
     require(api.get(audit_path).status == 405);
     Form query{{"actor_id", fixture.actor}, {"proof", operator_password}, {"after", "0"}};
@@ -446,7 +468,7 @@ void check_audit(HttpClient& api, const Fixture& fixture) {
 }
 
 
-void exercise(const Fixture& fixture) {
+void exercise(const Fixture& fixture, const MariaDb& database) {
     require(curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK, "Cannot initialize libcurl");
     struct CurlCleanup {
         ~CurlCleanup() { curl_global_cleanup(); }
@@ -459,6 +481,7 @@ void exercise(const Fixture& fixture) {
     check_accounts(api, fixture);
     check_bans(api, fixture);
     check_audit(api, fixture);
+    check_ban_pagination(api, fixture, database);
 }
 
 void run(char** args) {
@@ -490,7 +513,7 @@ void run(char** args) {
         require(std::chrono::steady_clock::now() < hub_deadline, "Maintenance API startup timed out");
         std::this_thread::sleep_for(20ms);
     }
-    exercise(fixture);
+    exercise(fixture, database);
     hub.stop("Maintenance API");
     require(!fs::exists(fixture.socket), "Maintenance API left its Unix socket behind");
     const auto logs = read_file(hub_log);
@@ -500,6 +523,35 @@ void run(char** args) {
          std::array<std::string_view, 5>{fixture.token, operator_password, created_password, replacement_password, final_password}) {
         require(logs.find(secret) == std::string::npos, "Maintenance logs exposed a credential");
     }
+    database.sql("CREATE TABLE dc24h.dc24h_emails (account_id BIGINT NOT NULL PRIMARY KEY,"
+                 "email VARCHAR(254) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,"
+                 "initial_owner TINYINT NULL UNIQUE,verified_at BIGINT NULL,"
+                 "FOREIGN KEY (account_id) REFERENCES dc24h.dc24h_accounts(id)) ENGINE=InnoDB");
+    database.sql("CREATE TABLE dc24h.dc24h_password_resets ("
+                 "token BINARY(32) NOT NULL PRIMARY KEY,account_id BIGINT NOT NULL,revision BIGINT NOT NULL,"
+                 "mailbox_digest BINARY(32) NOT NULL,verified_at BIGINT NOT NULL,created_at BIGINT NOT NULL,"
+                 "expires_at BIGINT NOT NULL,delivered BOOLEAN NOT NULL DEFAULT FALSE,"
+                 "FOREIGN KEY (account_id) REFERENCES dc24h.dc24h_accounts(id)) ENGINE=InnoDB");
+    const auto verified = database.sql("SELECT CAST(UNIX_TIMESTAMP(NOW(3))*1000 AS UNSIGNED)");
+    database.sql("UPDATE dc24h.dc24h_accounts SET status='active' WHERE id=" + fixture.target);
+    database.sql("INSERT INTO dc24h.dc24h_emails(account_id,email,verified_at) VALUES (" + fixture.target +
+                 ",'webtarget@example.test'," + verified + ")");
+    const auto revision = database.sql("SELECT revision FROM dc24h.dc24h_accounts WHERE id=" + fixture.target);
+    database.sql("INSERT INTO dc24h.dc24h_password_resets(token,account_id,revision,mailbox_digest,verified_at,created_at,expires_at,delivered) "
+                 "VALUES (UNHEX(SHA2('" + std::string(64, 'a') + "',256))," + fixture.target + "," + revision +
+                 ",UNHEX(SHA2('webtarget@example.test',256))," + verified + "," + verified + "," +
+                 std::to_string(std::stoull(verified) + 900000) + ",TRUE)");
+    database_fault_case(args[3], folder, database.socket, database.password_file, DatabaseFault::commit_ack,
+                        {"recover", fixture.target, revision});
+    require(database.sql("SELECT revision FROM dc24h.dc24h_accounts WHERE id=" + fixture.target) != revision,
+            "Lost recover acknowledgement did not leave the committed password change");
+    const auto actor_revision = database.sql("SELECT revision FROM dc24h.dc24h_accounts WHERE id=" + fixture.actor);
+    database_fault_case(args[3], folder, database.socket, database.password_file, DatabaseFault::commit_ack,
+                        {"change", fixture.actor, actor_revision});
+    require(database.sql("SELECT revision FROM dc24h.dc24h_accounts WHERE id=" + fixture.actor) != actor_revision,
+            "Lost change acknowledgement did not leave the committed password change");
+    database.sql("DROP TABLE dc24h.dc24h_password_resets");
+    database.sql("DROP TABLE dc24h.dc24h_emails");
     database.stop();
 }
 } // namespace

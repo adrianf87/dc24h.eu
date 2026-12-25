@@ -4,6 +4,7 @@
 #include "dc24h/accounts/management.hpp"
 #include "dc24h/accounts/repository.hpp"
 #include "dc24h/configuration/configuration.hpp"
+#include "dc24h/database/database.hpp"
 #include "dc24h/security/secret_file.hpp"
 #include "dc24h/version.hpp"
 #include <openssl/crypto.h>
@@ -44,7 +45,7 @@ int main(int argc,char* argv[]) {
                 "dc24h-owner --config maintenance.ini --hub-enroll-owner NAME --session-cid --share-webadmin-owner --adc-key-file FILE --password-file FILE --confirm-stopped\n"
                 "dc24h-owner --config maintenance.ini --hub-enroll-pinger NAME --adc-key-file FILE --password-file FILE --adc-password-file FILE --confirm-stopped\n"
                 "dc24h-owner --config maintenance.ini --transfer OWNER_ID --revision REV --to ADMIN_ID --to-revision REV --password-file FILE --target-password-file FILE --confirm-stopped\n"
-                "Passwords must be in private same-UID regular files (0600), never command arguments.\n"; return 0;
+                "Passwords must be in private same-UID regular files (0600/0400), never command arguments.\n"; return 0;
         }
         std::map<std::string,std::string> options; bool confirmed = false, shared_owner = false, session_cid = false;
         for (int i = 1; i < argc; ++i) {
@@ -174,6 +175,8 @@ int main(int argc,char* argv[]) {
             metadata("former_owner",result.former_owner); metadata("owner",result.new_owner);
         }
         return 0;
+    } catch (const database::Error& error) {
+        if (error.outcome_unknown()) { std::cerr << i18n::translate("Ownership outcome unknown; inspect storage before retrying",language) << '\n'; return 3; }
     } catch (const admin::Error& error) {
         if (error.kind()==admin::ErrorKind::outcome_unknown) { std::cerr << i18n::translate("Ownership outcome unknown; inspect storage before retrying",language) << '\n'; return 3; }
     } catch (...) {}

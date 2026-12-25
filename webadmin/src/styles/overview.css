@@ -1,0 +1,347 @@
+.heading-actions {
+  display: flex;
+  gap: 10px;
+  padding-top: 18px;
+  flex-shrink: 0;
+}
+.button {
+  border-radius: 6px;
+  padding: 10px 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  line-height: 1.2;
+  font-size: 11px;
+  font-weight: 500;
+  min-height: 37px;
+  transition:
+    background 0.15s,
+    box-shadow 0.15s;
+}
+.button.primary {
+  background: #5271e9;
+  color: #fff;
+  box-shadow: 0 2px 3px #3756c61c;
+}
+.button.primary:hover {
+  background: #4261d9;
+}
+.button.primary:disabled {
+  opacity: 0.7;
+}
+.button.secondary {
+  background: #fff;
+  color: #5c6980;
+  border: 1px solid #dce2ed;
+  box-shadow: 0 1px 2px #25304704;
+}
+.button.secondary:disabled {
+  opacity: 0.55;
+}
+.button.secondary:not(:disabled):hover {
+  background: #eff3fc;
+}
+.status-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20px;
+  gap: 15px;
+}
+.connection-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 9px;
+  line-height: 1.5;
+  white-space: nowrap;
+  padding: 4px 7px;
+  border-radius: 4px;
+  background: #eff2f7;
+  color: #77849b;
+  font-weight: 500;
+}
+.badge > i {
+  width: 4px;
+  height: 4px;
+  background: #9aa7bb;
+  border-radius: 50%;
+}
+.badge.green {
+  background: #eaf7f1;
+  color: #258b6a;
+}
+.badge.green > i {
+  background: #38a780;
+}
+.badge.amber {
+  background: #fff5e7;
+  color: #997334;
+}
+.badge.amber > i {
+  background: #c69339;
+}
+.last-checked {
+  font-size: 9px;
+  color: #929db0;
+}
+.auto-refresh {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  color: #63718a;
+}
+.refresh-interval {
+  font-size: 9px;
+  color: #929eb2;
+}
+.switch {
+  width: 28px;
+  height: 16px;
+  border-radius: 12px;
+  background: #bdc7da;
+  padding: 2px;
+  display: flex;
+  align-items: center;
+  transition: background 0.2s;
+}
+.switch > span {
+  height: 12px;
+  width: 12px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 2px #0002;
+  transition: transform 0.2s;
+}
+.switch.on {
+  background: #6480ed;
+}
+.switch.on > span {
+  transform: translateX(12px);
+}
+.connection-banner {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  padding: 20px 21px;
+  background: #eef3ff;
+  border: 1px solid #dfe7fc;
+  border-radius: 8px;
+  margin-bottom: 21px;
+}
+.banner-icon {
+  display: grid;
+  place-items: center;
+  width: 43px;
+  height: 43px;
+  border-radius: 11px;
+  color: #6580d9;
+  background: #dfe8ff;
+  flex-shrink: 0;
+}
+.connection-banner h2 {
+  font-size: 13px;
+  font-weight: 600;
+  color: #3c4f82;
+  letter-spacing: -0.15px;
+}
+.connection-banner p {
+  font-size: 10px;
+  margin-top: 4px;
+  color: #7787ad;
+  max-width: 580px;
+  line-height: 1.7;
+}
+.connection-banner > a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  color: #5a75ca;
+  white-space: nowrap;
+  margin-left: auto;
+}
+.card {
+  background: #fff;
+  border: 1px solid #e5eaf2;
+  border-radius: 8px;
+  box-shadow: 0 2px 3px #1c2e4f02;
+}
+.metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.metrics-grid.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.metric {
+  padding: 19px 19px 17px;
+}
+.metric-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 500;
+  color: #758198;
+}
+.metric-icon {
+  height: 31px;
+  width: 31px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  background: #edf2ff;
+  color: #5c7ee5;
+  flex-shrink: 0;
+}
+.metric-icon.violet {
+  background: #f3efff;
+  color: #9580ce;
+}
+.metric-icon.teal {
+  background: #eaf7f4;
+  color: #5ba697;
+}
+.metric-icon.amber {
+  background: #fff5e8;
+  color: #d0a66b;
+}
+.metric-value {
+  display: block;
+  font-size: 31px;
+  font-weight: 550;
+  color: #45526a;
+  letter-spacing: -1px;
+  line-height: 1.3;
+  margin: 9px 0 6px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.metric p {
+  font-size: 9px;
+  color: #98a2b5;
+}
+.overview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr);
+  gap: 20px;
+  margin-bottom: 20px;
+}
+.card-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 21px 22px 17px;
+}
+.card-heading h2 {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.1px;
+  color: #3e4a61;
+}
+.card-heading p {
+  font-size: 9px;
+  color: #929eb1;
+  margin-top: 4px;
+}
+.card-heading > svg {
+  color: #8a9bb7;
+}
+.mini-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 8px;
+  color: #8a98b0;
+  white-space: nowrap;
+}
+.plot {
+  height: 174px;
+  margin: 0 22px;
+  position: relative;
+}
+.plot > svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  opacity: 0.65;
+}
+.plot.has-data > svg {
+  opacity: 1;
+}
+.chart-grid {
+  stroke: #e9edf5;
+  stroke-width: 0.8;
+  fill: none;
+  stroke-dasharray: 3 4;
+}
+.empty-plot {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  background: linear-gradient(
+    transparent,
+    #fffffff2 40%,
+    #fffffff2 60%,
+    transparent
+  );
+}
+.empty-icon {
+  height: 42px;
+  width: 42px;
+  background: #f3f6fc;
+  border: 1px solid #e9edf6;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  color: #9aaccc;
+  margin-bottom: 9px;
+}
+.empty-plot strong {
+  font-size: 10px;
+  font-weight: 500;
+  color: #72819d;
+}
+.empty-plot p {
+  font-size: 9px;
+  color: #a0abc0;
+  margin: 4px 0 0;
+  max-width: 260px;
+}
+.plot-footer {
+  height: 42px;
+  padding: 0 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 8px;
+  color: #9ba8bd;
+  gap: 8px;
+}
+.plot-footer > span:nth-child(2) {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+.legend-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #7794ef;
+}

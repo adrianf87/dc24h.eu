@@ -35,7 +35,7 @@ export function parseBan(value:unknown):Ban{
    }
   }
  }
- if(!id(r.id)||!id(r.created_by)||!id(r.revision)||!subject||typeof r.reason!=="string"||!r.reason||new TextEncoder().encode(r.reason).length>256||/[\p{C}\p{Zl}\p{Zp}]/u.test(r.reason)||r.reason.normalize("NFC")!==r.reason||
+ if(!id(r.id)||!id(r.created_by)||!id(r.revision)||!subject||typeof r.reason!=="string"||!r.reason||new TextEncoder().encode(r.reason).length>256||/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(r.reason)||r.reason.normalize("NFC")!==r.reason||
   !time(r.created_at)||!(r.expires_at===null||(time(r.expires_at)&&r.expires_at>r.created_at))||
   !(r.revoked_at===null||(time(r.revoked_at)&&r.revoked_at>=r.created_at))||!(r.revoked_by===null||id(r.revoked_by))||((r.revoked_at===null)!==(r.revoked_by===null)))throw new Error("Invalid ban");
  return {id:r.id,kind:r.kind as Ban["kind"],subject:r.subject as string,reason:r.reason,created_at:r.created_at,expires_at:r.expires_at as number|null,created_by:r.created_by,revoked_at:r.revoked_at as number|null,revoked_by:r.revoked_by as string|null,revision:r.revision};

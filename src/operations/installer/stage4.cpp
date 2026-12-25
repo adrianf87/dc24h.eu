@@ -248,8 +248,8 @@ void add_file(json& manifest, const char* component, const fs::path& destination
 }
 
 void install_files(const Options& config, const json& manifest, const std::string& rule) {
-    run({"install", "-d", "-m", "0755", target / "bin", target / "node24/bin", target / "scripts",
-        target / "database/stage4", target / "webadmin/dist", assets_directory, "/etc/sysusers.d"});
+    std::vector<Args> copies;
+    copies.reserve(manifest.size());
     for (const auto& entry : manifest) {
         const fs::path destination(entry.at("installed_path").get<std::string>());
         const fs::path input(entry.at("source_path").get<std::string>());
@@ -259,8 +259,16 @@ void install_files(const Options& config, const json& manifest, const std::strin
         }
         const bool program = input.begin() != input.end() && *input.begin() == "build";
         const bool executable = program || component == "runtime" || destination == bootstrap;
-        run({"install", "-m", executable ? "0755" : "0644",
-            program ? config.build / input.filename() : config.source / input, destination});
+        const auto source = program ? config.build / input.filename() : config.source / input;
+        if (!fs::is_regular_file(source)) {
+            throw std::invalid_argument("Missing release file: " + source.string());
+        }
+        copies.push_back({"install", "-m", executable ? "0755" : "0644", source, destination});
+    }
+    run({"install", "-d", "-m", "0755", target / "bin", target / "node24/bin", target / "scripts",
+        target / "database/stage4", target / "webadmin/dist", assets_directory, "/etc/sysusers.d"});
+    for (auto& copy : copies) {
+        run(std::move(copy));
     }
     const auto path = "PATH=" + config.node.parent_path().string() + ":/usr/bin:/bin";
     run({"/usr/bin/env", path, "npm", "ci", "--omit=dev", "--no-audit", "--no-fund"}, target / "webadmin");

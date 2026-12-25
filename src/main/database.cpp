@@ -30,6 +30,14 @@ int run_database_command(const dc24h::configuration::CommandLine& parsed, Langua
             std::cout << dc24h::i18n::translate("Database connection OK\n", language);
         }
         return EXIT_SUCCESS;
+    } catch (const dc24h::database::Error& error) {
+        if (error.outcome_unknown()) {
+            dc24h::logging::report_diagnostic(dc24h::i18n::translate(
+                "Database write outcome unknown; inspect storage before retrying", language));
+            return 3;
+        }
+        report_fatal_exception(language, {}, error);
+        return EXIT_FAILURE;
     } catch (const std::exception& error) {
         report_fatal_exception(language, {}, error);
         return EXIT_FAILURE;

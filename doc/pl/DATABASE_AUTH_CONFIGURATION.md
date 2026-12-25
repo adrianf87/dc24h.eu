@@ -22,7 +22,9 @@ Chroń pliki produkcyjne, ich katalogi oraz prywatne pliki poświadczeń.
 | Klucz `[database]` | Domyślnie / zakres |
 | --- | --- |
 | enabled | off; tylko on/off |
-| socket | /run/mysqld/mysqld.sock; niepusta ścieżka lokalnego gniazda Unix |
+| socket | /run/mysqld/mysqld.sock; puste, gdy ustawiono TCP `host` |
+| host | puste; ustaw razem z pustym `socket` przy TCP. 1..253 bajty bez znaków sterujących |
+| port | 3306; zakres 1..65535 |
 | name | dc24h; 1..64 liter ASCII, cyfr lub znaków podkreślenia |
 | user | dc24h; 1..128 bajtów bez znaków sterujących |
 | password_file | prywatny plik wymagany przy enabled=on |
@@ -32,8 +34,7 @@ Chroń pliki produkcyjne, ich katalogi oraz prywatne pliki poświadczeń.
 Połączenie Connector/C i publiczny podgląd używają tego samego mechanizmu.
 Zero w strukturze C++ oznacza dziedziczenie; jawne zero INI jest błędem. Limity
 dotyczą łączenia i operacji pakietowych, a nie łącznego czasu zapytania,
-transakcji lub zamykania. SQL nadal używa tylko gniazda Unix, bez awaryjnego TCP,
-automatycznego reconnect i powtarzania zapisów. Zobacz [odporność bazy](DATABASE_RESILIENCE.md).
+transakcji lub zamykania. SQL domyślnie używa lokalnego gniazda Unix, a TCP gdy `socket` jest pusty i ustawiono `host`. Nie ma automatycznego reconnect ani powtarzania zapisów. Zobacz [odporność bazy](DATABASE_RESILIENCE.md).
 
 | Klucz `[authentication]` | Domyślnie / zakres |
 | --- | --- |

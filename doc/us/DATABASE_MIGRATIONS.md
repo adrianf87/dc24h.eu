@@ -1,8 +1,8 @@
 # Database Migrations — alpha-0.7.2
 
-## Current RC.1 Build 22 schema
+## Current RC.2 Build 85 schema
 
-The hub migration catalog covers 0001–0012 ([manifest](../../database/migrations/manifest.json)); the separate Stage IV catalog covers 0001–0007. Historical v6–v9 entries below do not describe the current schema. Stage IV [0004](../../database/stage4/0004_dc24h_table_names.sql) introduces dc24h_ table names and the distinct dc24h_webadmin_schema_migrations ledger. [0005](../../database/stage4/0005_webadmin_owner_login.sql) updates the WebAdmin Owner activation procedure to use the initial_owner flag. [0006](../../database/stage4/0006_installation_inventory.sql) adds dc24h_installed_releases, dc24h_schema_versions and dc24h_installed_files to record release/schema versions and file metadata, not secret contents. Hashes of files marked secret are omitted.
+The hub migration catalog covers 0001–0013 ([manifest](../../database/migrations/manifest.json)); the separate Stage IV catalog covers 0001–0011. Historical v6–v9 entries below do not describe the current schema. Stage IV [0004](../../database/stage4/0004_dc24h_table_names.sql) introduces dc24h_ table names and the distinct dc24h_webadmin_schema_migrations ledger. [0005](../../database/stage4/0005_webadmin_owner_login.sql) updates the WebAdmin Owner activation procedure to use the initial_owner flag. [0006](../../database/stage4/0006_installation_inventory.sql) adds dc24h_installed_releases, dc24h_schema_versions and dc24h_installed_files to record release/schema versions and file metadata, not secret contents. Hashes of files marked secret are omitted.
 
 Stage IV migration 0007 restores hub login for an enrolled shared Owner still awaiting the first WebAdmin verification code. The revised procedure verifies the mailbox when the Owner is already active on the hub. [Migration 0007](../../database/stage4/0007_shared_owner_hub_login.sql)
 
@@ -52,7 +52,7 @@ Based on main `4f204b9f8901a5201c56abad957543344c177256`, including Database Cor
 ./build/dc24h --config config/dc24h.ini --migrate-database
 ```
 
-Use enabled `[database]` settings and a pre-provisioned local MariaDB database/account as described in [Database](DATABASE.md). These commands connect synchronously through its Unix socket and exit without binding hub listeners, starting Core or opening the configured log. They are mutually exclusive with each other and `--check-config`, help and version. US is the default; `--language pl` translates messages. No database passwords belong in arguments or SQL source.
+Use enabled `[database]` settings and a pre-provisioned MariaDB database/account as described in [Database](DATABASE.md). These commands connect synchronously through the configured Unix socket, or through TCP when `socket` is empty and `host` is set, and exit without binding hub listeners, starting Core or opening the configured log. They are mutually exclusive with each other and `--check-config`, help and version. US is the default; `--language pl` translates messages. No database passwords belong in arguments or SQL source.
 
 `--check-database` only pings. `--database-status` only reads migration metadata; it performs no DDL, writes or advisory-lock acquisition. A fresh schema reports `version=0 latest=13 pending=13 dirty=no`; a legacy v1 reports `version=1 latest=13 pending=12 dirty=no`; the current schema reports `version=13 latest=13 pending=0 dirty=no`. Dirty marks an incomplete migration or incomplete bootstrap metadata. Invalid/unknown history fails rather than guessing a version. Status is an observation, not a transactional snapshot during concurrent DDL.
 

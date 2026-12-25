@@ -42,7 +42,7 @@ Omitting an override inherits `timeout`. In the C++ `Options` structure only,
 an override of zero means inheritance. Configuration validation never opens the
 password file or contacts MariaDB.
 
-`timeout` is a monotonic wall-clock budget shared by the phases of each connection attempt, query, ping, transaction command, backup or migration run. Each database CLI command shares its budget across connection setup and the requested action. Prepare, execute, row reads and statement cleanup use the same deadline. The connect, read and write settings can shorten individual waits. The client retires the session on deadline expiry and reports a lost acknowledgement where the outcome may be unknown. A connection budget includes TCP name resolution. The caller waits only until the connection deadline if the system lookup runs longer. [Connector/C non-blocking API](https://mariadb.com/docs/server/reference/product-development/mariadb-internals/using-mariadb-with-your-programs-api/non-blocking-client-library/using-the-non-blocking-library)
+`timeout` is a monotonic wall-clock budget shared by the phases of each connection attempt, query, ping, transaction command, backup or migration run. Each database CLI command shares its budget across connection setup and the requested action. Prepare, execute, row reads and statement cleanup use the same deadline. The connect, read and write settings can shorten individual waits. The client retires the session on deadline expiry and reports a lost acknowledgement where the outcome may be unknown. A database CLI command that loses a write acknowledgement exits 3 and asks the operator to inspect storage before retrying. A connection budget includes TCP name resolution. The caller waits only until the connection deadline if the system lookup runs longer. [Connector/C non-blocking API](https://mariadb.com/docs/server/reference/product-development/mariadb-internals/using-mariadb-with-your-programs-api/non-blocking-client-library/using-the-non-blocking-library)
 
 ## Explicit connection recovery
 
@@ -52,7 +52,7 @@ original copied settings, and reads the private password file again. Permissions
 ownership and secret validation are rechecked. No application plaintext password
 is retained for recovery. Connector/C may retain internal credentials until close.
 
-A successful reconnect reinstates `utf8mb4`, autocommit, local-socket transport,
+A successful reconnect reinstates `utf8mb4`, autocommit, the configured Unix-socket or TCP transport,
 disabled LOCAL INFILE, and disabled Connector/C automatic reconnect. Temporary
 tables, advisory locks, session variables and manual session settings are discarded.
 Repositories referencing the same `Connection` can make new deliberate operations.

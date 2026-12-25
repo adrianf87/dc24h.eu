@@ -2,7 +2,7 @@
 
 MariaDB failure handling and backup. The branch starts from main `2a2737b`. The branch name is `alpha-0.9.8`.
 
-The hub already keeps one Unix-socket session, retires it when an acknowledgement is lost, and reconnects only when the owner asks. This increment adds one explicit backup. It is not a schedule, a replica, or an INI key.
+The hub already keeps one database session on the configured Unix socket or TCP transport, retires it when an acknowledgement is lost, and reconnects only when the owner asks. This increment adds one explicit backup. It is not a schedule, a replica, or an INI key.
 
 ## Snapshot
 
@@ -18,7 +18,7 @@ Each table is limited to 4096 rows. The file is limited to 32 MiB. A cell is lim
 
 `--restore-database FILE` reads that private file and checks the trailer before any write. The live schema must be the same clean version 9, and the migration rows must match the file. Every application table must be empty. Matching migration history is not rewritten.
 
-The rows are inserted in one ordinary transaction with bound parameters. The file is not executed as SQL. A lost commit acknowledgement stays `outcome_unknown` and is not replayed; the operator inspects the tables before trying again. Scope exit rolls back any restore that fails before commit.
+The rows are inserted in one ordinary transaction with bound parameters. The file is not executed as SQL. A lost commit acknowledgement stays `outcome_unknown` and is not replayed; the operator inspects the tables before trying again. The database CLI then exits 3 and asks the operator to inspect storage before retrying. Scope exit rolls back any restore that fails before commit.
 
 ## Unchanged
 

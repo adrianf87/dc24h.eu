@@ -3,7 +3,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import { isSafeMailbox } from "./public-msmtp.ts";
-import { opaque, registrationTermsVersion, stage4SessionDigest, validToken } from "./stage4-store.ts";
+import { isDefiniteWriteFailure, opaque, registrationTermsVersion, stage4SessionDigest, validToken } from "./stage4-store.ts";
 import type { Identity, Stage4Store } from "./stage4-store.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { PublicUpstreamError } from "./public-backend.ts";
@@ -12,6 +12,7 @@ import { readAdminInput } from "./public-admin.ts";
 import { createPublicEmailCodeGate, PUBLIC_WEBADMIN_ORIGIN } from "./public-email-code.ts";
 import type { RemoteRateLimitStore } from "./remote-rate-limit-store.ts";
 import type { RemoteEvent } from "./remote-gateway.ts";
+import { accountPassword } from "../src/lib/account-password.ts";
 import { MAXMINDDB_LENGTH_BYTES, MAXMINDDB_UPLOAD_BYTES, readMaxMindCommand } from "../src/lib/maxminddb.ts";
 import type { TlsRenewalOperation } from "../src/lib/tls-renewal.ts";
 
@@ -78,7 +79,7 @@ async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
     if (bytes !== Number(length)) throw Error("bad_body");
     const full = Buffer.concat(chunks);
     try {
-      const parsed: unknown = JSON.parse(full.toString("utf8"));
+      const parsed: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(full));
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw Error("bad_body");
       return parsed as Record<string, unknown>;
     } finally { full.fill(0); }
@@ -200,7 +201,7 @@ export function publicGateway(deps: PublicGatewayDependencies) {
         if (!original || clock() < original.issued || clock() >= original.expires ||
             !csrf(req, original.csrf) || !exactFields(data, ["actor_id", "password"]) ||
             !validActor(data.actor_id) || typeof data.password !== "string" ||
-            !data.password || data.password.length > 1024) {
+            !accountPassword(data.password)) {
           deps.audit("login_refused");
           reply(res, 403, { error: "login_refused" }, oldCookies); return;
         }
@@ -302,9 +303,7 @@ const hubReads = new Map<string, HubRead>([
 for (const path of hubReads.keys()) registrationRoutes.set(path, "GET");
 const usernameOK = (value: unknown): value is string =>
   typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(value);
-const passwordOK = (value: unknown): value is string =>
-  typeof value === "string" && [...value].length >= 15 && Buffer.byteLength(value) <= 1024 &&
-  !/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(value);
+const passwordOK = accountPassword;
 const strongPassword = (value: unknown): value is string =>
   passwordOK(value) && new Set(value).size >= 8 &&
   !/^(?:password|administrator|changeme|qwerty|1234)[0-9!@#$._-]*$/i.test(value);
@@ -493,6 +492,10 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
             return reply(res, 403, { error: "reset_refused" });
           if (error instanceof PublicUpstreamError && error.status === 400 && error.code === "password_refused")
             return reply(res, 400, { error: "password_refused" });
+          if (error instanceof PublicUpstreamError && error.code === "outcome_unknown")
+            return reply(res, 503, { error: "outcome_unknown" });
+          if (error instanceof PublicUpstreamError && error.code === "unavailable")
+            return reply(res, 503, { error: "unavailable" });
           throw error;
         }
         return reply(res, 200, { schema: 1, changed: true },
@@ -636,16 +639,31 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
           return reply(res, 400, { error: "bad_request" });
         if (!await limited(endpoint, ip, 8, 4, [["change:account:" + active.identity.id, 3, minutes]]))
           return rateLimited();
-        if (!await backend.change(stage4SessionDigest(token), data.password))
-          return reply(res, 403, { error: "password_refused" });
+        try {
+          if (!await backend.change(stage4SessionDigest(token), data.password))
+            return reply(res, 403, { error: "password_refused" });
+        } catch (error) {
+          if (error instanceof PublicUpstreamError && error.code === "outcome_unknown")
+            return reply(res, 503, { error: "outcome_unknown" });
+          if (error instanceof PublicUpstreamError && error.code === "unavailable")
+            return reply(res, 503, { error: "unavailable" });
+          throw error;
+        }
         await db.revoke(token, active.identity.id, "password_change");
       } else {
         if (!data || !exactFields(data, [])) return reply(res, 400, { error: "bad_request" });
         await db.revoke(token, active.identity.id, endpoint === "logout" ? "logout" : "revoke_sessions");
       }
       return reply(res, 200, { schema: 1, authenticated: false }, [clear(sessionCookie), clear(pendingCookie)]);
-    } catch {
-      return reply(res, 503, { error: "unavailable" });
+    } catch (error) {
+      const writes = endpoint === "login/send" || endpoint === "register/send" ||
+        endpoint === "login/verify" || endpoint === "register/verify" ||
+        endpoint === "password/change" || endpoint === "password/reset/confirm" ||
+        endpoint === "logout" || endpoint === "sessions/revoke";
+      if (!writes || isDefiniteWriteFailure(error) ||
+          (error instanceof PublicUpstreamError && error.code === "unavailable"))
+        return reply(res, 503, { error: "unavailable" });
+      return reply(res, 503, { error: "outcome_unknown" });
     }
   };
 }

@@ -52,7 +52,9 @@ obsługuje TLS i przekazuje wybrane żądania do Node na `127.0.0.1:4278`.
 Hub gościnny etapu III działa na ADCS TCP 1512.
 
 Node działa jako `dc24h-webadmin` i używa dedykowanego konta MariaDB. Proces
-C++ obsługuje istniejące tabele kont i weryfikatorów. Uruchamia wyłącznie
+C++ obsługuje istniejące tabele kont i weryfikatorów. Rejestracyjne `prepare`
+zwraca weryfikator scrypt na tym prywatnym gnieździe i wymazuje zakodowane kopie
+weryfikatora po zbudowaniu odpowiedzi JSON. Uruchamia wyłącznie
 prywatne API uniksowe, dzięki czemu Stage III może nadal obsługiwać ADCS.
 Most korzysta z UID huba i sprawdza dokładny UID WebAdmin przez
 `SO_PEERCRED`. Gniazdo i token C++ są prywatne dla tego UID. Panel obejmuje
@@ -135,8 +137,11 @@ Inicjalizacja sprawdza zgodność witryny Apache z wybranym Origin przed
 zapisem stanu lub użyciem MariaDB. Zatwierdza nazwę bazy, stosuje migracje C++ i wersjonowane
 migracje etapu IV, sprawdza schemat oraz uprawnienia i zapisuje weryfikator
 hasła obliczony przez C++. Istniejące konto Administrator bez powiązania
-Stage IV lub inny OWNER wymaga ręcznej audytowanej migracji. Ponowna
-inicjalizacja tej samej bazy zachowuje konto i weryfikator. Po udanej
+Stage IV lub inny OWNER wymaga ręcznej audytowanej migracji. Gdy bootstrap
+właściciela traci potwierdzenie COMMIT, inicjalizator zgłasza
+`Owner bootstrap outcome unknown; inspect storage before retrying` i nie
+uruchamia drugiego bootstrapu. Przed ponowieniem sprawdź wiersz właściciela.
+Ponowna inicjalizacja tej samej bazy zachowuje konto i weryfikator. Po udanej
 inicjalizacji wyczyść pola `ADMIN_INITIAL_PASSWORD` i
 `MARIADB_ROOT_PASSWORD` w pliku. Usunięcie pliku albo edycja nie usuwa
 wcześniejszej zawartości z dysku, migawek, kopii i historii edytora.
@@ -195,14 +200,26 @@ Nowy użytkownik wybiera **Załóż konto**, podaje nazwę, hasło i e-mail oraz
 potwierdza kod. Otrzymuje rolę `registered` i loguje się później osobno,
 z hasłem i nowym kodem. Kod wygasa po pięciu minutach lub pięciu próbach.
 Rejestrację można ponowić po wygaśnięciu oczekującego zgłoszenia,
-z uwzględnieniem limitu prób. Zmiana hasła unieważnia otwarte sesje.
+z uwzględnieniem limitu prób. Zmiana hasła unieważnia otwarte sesje. Gdy zapis hasła traci potwierdzenie
+COMMIT, publiczna zmiana i reset zwracają `outcome_unknown`. Strona prosi
+o sprawdzenie, czy nowe hasło działa, zanim użytkownik spróbuje ponownie,
+i ta odpowiedź nie mówi, czy konto istnieje. Gdy wysłanie kodu logowania,
+weryfikacja kodu e-mail, potwierdzenie rejestracji, wylogowanie albo unieważnienie
+sesji traci potwierdzenie COMMIT, publiczna odpowiedź też jest `outcome_unknown`.
+Strona prosi o sprawdzenie stanu konta przed ponowieniem i nie przedstawia tego
+wyniku jako odmowy. Tę samą nieznaną odpowiedź stosuje się, gdy usługa kont C++
+zwróci `outcome_unknown` albo nie odpowie po wysłaniu zapisu hasła. Awaria bazy
+przed COMMIT, w tym odmowa połączenia, wycofany błąd instrukcji albo wyczerpana
+pula połączeń, daje `unavailable`. Strona informuje wtedy o chwilowej
+niedostępności usługi i nie opisuje wyniku jako odmowy ani nieznanego zapisu.
 
 Na ekranie logowania wybierz **Nie pamiętasz hasła?** i podaj login.
 WebAdmin wysyła link przez skonfigurowane SMTP na zweryfikowany adres e-mail
 aktywnego konta. Link jest jednorazowy i wygasa po 15 minutach. Po ustawieniu
 nowego hasła zaloguj się nim i potwierdź logowanie świeżym kodem e-mail.
 Reset usuwa zapisane poświadczenie ADC tego konta. Aby ponownie logować się
-do huba z użyciem tego poświadczenia, zarejestruj je na nowo.
+do huba z użyciem tego poświadczenia, zarejestruj je na nowo. Działający hub
+zachowuje poprzednie poświadczenie ADC do restartu, zgodnie z ADC_AUTHENTICATION.md.
 
 ```sh
 systemctl restart dc24h-stage4-webadmin.service

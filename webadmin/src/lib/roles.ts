@@ -4,6 +4,17 @@ export const PERMISSION_KEYS=["hub.use","chat.public","chat.private","search.que
 export type RoleKey=typeof ROLE_KEYS[number];
 export type AccountRole=typeof ACCOUNT_ROLES[number];
 export type PermissionKey=typeof PERMISSION_KEYS[number];
+export const ACCOUNT_ROLE_RANK: Record<AccountRole, number> = {
+  pinger: -1, registered: 1, vip: 2, moderator: 3, operator: 4, administrator: 5, owner: 6,
+};
+export function canManageAccount(actor: AccountRole, target: AccountRole): boolean {
+  return (actor === "administrator" || actor === "owner") && ACCOUNT_ROLE_RANK[target] < ACCOUNT_ROLE_RANK[actor];
+}
+export function assignableRoles(actor: AccountRole | null, current: AccountRole): AccountRole[] {
+  return ACCOUNT_ROLES.filter(role =>
+    role !== "owner" && role !== current &&
+    (actor === null || canManageAccount(actor, role)));
+}
 export interface RolesSnapshot {
  vip_permissions:PermissionKey[];
  catalog:{key:RoleKey;rank:number;permissions:PermissionKey[]}[];

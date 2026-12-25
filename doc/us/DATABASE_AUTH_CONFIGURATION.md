@@ -22,7 +22,9 @@ Keep production copies, parent directories and private credential files protecte
 | `[database]` key | Default / accepted values |
 | --- | --- |
 | enabled | off; strict on/off |
-| socket | /run/mysqld/mysqld.sock; nonempty local Unix socket path |
+| socket | /run/mysqld/mysqld.sock; empty when TCP `host` is set |
+| host | empty; set with an empty `socket` for TCP. 1..253 bytes without control characters |
+| port | 3306; range 1..65535 |
 | name | dc24h; 1..64 ASCII letters, digits or underscore |
 | user | dc24h; 1..128 bytes without controls |
 | password_file | private file required when enabled |
@@ -32,8 +34,7 @@ Keep production copies, parent directories and private credential files protecte
 The Connector/C connection and public preview use the same resolver. A C++
 override of zero means inheritance; explicit INI zero is invalid. These are
 connection/packet-I/O limits, not a total query, transaction or shutdown deadline.
-SQL remains local Unix socket only, with no TCP fallback, implicit reconnect or
-write replay. See [Database Resilience](DATABASE_RESILIENCE.md).
+SQL uses a local Unix socket by default, and TCP when `socket` is empty and `host` is set. There is no implicit reconnect or write replay. See [Database Resilience](DATABASE_RESILIENCE.md).
 
 | `[authentication]` key | Default / accepted values |
 | --- | --- |

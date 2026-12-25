@@ -9,6 +9,14 @@ test("account metadata bounds and credential redaction",()=>{
  for(const patch of [{accounts:[record,record]},{maintenance:false},{next_after:record.id}]) assert.throws(()=>parseAccounts({accounts:[record],maintenance:true,next_after:null,...patch}));
 });
 
+test("account names accepted by AccountName remain listable",()=>{
+ for(const name of ["\uE000","\u0378","\uFDD0","\uFFFE"]) {
+  assert.equal(parseAccount({...record,name}).name,name);
+  assert.equal(parseAccounts({accounts:[{...record,name}],maintenance:true,next_after:null}).accounts[0].name,name);
+ }
+ for(const name of ["bad name","a\u200b","a\u202e","e\u0301","x".repeat(65)]) assert.throws(()=>parseAccount({...record,name}));
+});
+
 test("account browser responses enforce byte and content-type bounds",async()=>{
  const {readAccountResponse}=await import("../src/lib/accounts.ts");
  await assert.rejects(readAccountResponse(new Response("{}",{headers:{"Content-Type":"text/html"}})));

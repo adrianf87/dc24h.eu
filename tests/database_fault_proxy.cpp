@@ -136,8 +136,8 @@ bool proxy(std::stop_token stop, const Fd& listener, const fs::path& upstream, D
 }
 } // namespace
 
-CapturedCommand database_fault_case(const fs::path& test, const fs::path& folder, const fs::path& database_socket,
-                                    const fs::path& password, DatabaseFault fault, const Arguments& extra) {
+CapturedCommand database_fault_command(const Arguments& command, const fs::path& folder,
+                                       const fs::path& database_socket, DatabaseFault fault) {
     const auto name = std::string(mode(fault));
     const auto endpoint = folder / (name + ".sock");
     const auto address = unix_address(endpoint);
@@ -145,8 +145,7 @@ CapturedCommand database_fault_case(const fs::path& test, const fs::path& folder
     require(::bind(listener.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0 &&
             ::listen(listener.get(), 1) == 0, "Cannot listen on private fault socket");
     const CommandStreams output;
-    Child child(append({test.string(), endpoint.string(), password.string(), name}, extra), output.in.get(),
-                output.out.get(), output.err.get());
+    Child child(command, output.in.get(), output.out.get(), output.err.get());
     bool triggered = false;
     std::exception_ptr failure;
     std::jthread worker([&](std::stop_token stop) {
@@ -163,6 +162,16 @@ CapturedCommand database_fault_case(const fs::path& test, const fs::path& folder
         std::rethrow_exception(failure);
     }
     require(triggered, "Database fault was not exercised");
+    fs::remove(endpoint);
+    return result;
+}
+
+CapturedCommand database_fault_case(const fs::path& test, const fs::path& folder, const fs::path& database_socket,
+                                    const fs::path& password, DatabaseFault fault, const Arguments& extra) {
+    const auto name = std::string(mode(fault));
+    const auto endpoint = folder / (name + ".sock");
+    const auto result = database_fault_command(append({test.string(), endpoint.string(), password.string(), name}, extra),
+                                               folder, database_socket, fault);
     result.expect(0);
     return result;
 }

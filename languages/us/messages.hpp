@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace dc24h::i18n::us {
-inline constexpr std::array<std::string_view, 266> messages{{
+inline constexpr std::array<std::string_view, 267> messages{{
     "Invalid ban input",
     "Ban authorization refused",
     "Ban revision is stale",
@@ -229,6 +229,7 @@ inline constexpr std::array<std::string_view, 266> messages{{
     "Database backup refused",
     "Database backup written bytes=",
     "Database backup restored rows=",
+    "Database write outcome unknown; inspect storage before retrying",
     "Invalid local API settings",
     "Cannot read private API token file",
     "API token must contain 64 hexadecimal characters",
