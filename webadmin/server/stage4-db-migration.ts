@@ -381,9 +381,9 @@ export async function importExportedUsers(
     const ownerRows = await db.query(
       "SELECT id FROM dc24h_accounts WHERE role='owner' ORDER BY id LIMIT 1",
     ) as { id: number | bigint }[];
-    const fallbackActorId = ownerRows[0] ? Number(ownerRows[0].id) : null;
+    const fallbackActorId = ownerRows[0] ? String(ownerRows[0].id) : null;
 
-    const idMap = new Map<string, number>();
+    const idMap = new Map<string, string>();
 
     for (const account of data.accounts) {
       if (!account.name || Buffer.byteLength(account.name) > 64 ||
@@ -398,8 +398,7 @@ export async function importExportedUsers(
         [account.name, account.role, account.status, account.created_at, account.updated_at,
           account.last_login_at, Math.max(1, account.revision)],
       ) as { insertId: number | bigint };
-      const newId = Number(inserted.insertId);
-      idMap.set(account.old_id, newId);
+      idMap.set(account.old_id, String(inserted.insertId));
       existingNames.add(account.name);
       result.imported_accounts++;
     }
@@ -460,7 +459,7 @@ export async function importExportedUsers(
           result.skipped_bans++;
           continue;
         }
-        subject = String(mapped);
+        subject = mapped;
       }
       const createdBy = idMap.get(ban.old_created_by) ?? fallbackActorId;
       const revokedBy = ban.old_revoked_by === null

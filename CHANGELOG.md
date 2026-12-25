@@ -2,6 +2,10 @@
 
 ## dc24h.eu RC.2 Build 85
 
+- Check that all hub binaries and WebAdmin assets in the Stage IV file inventory are present before copying release files over an installation.
+- Keep 64-bit account IDs exact when importing credentials, email, identities and bans into the Stage IV database.
+- Keep other accounts visible after a Stage IV edit and disable saving when the selected account cannot be managed by the signed-in actor.
+- Omit the next-page cursor when the last page of bans contains exactly 16 entries.
 - Clear a Stage IV staff-directory selection after demotion out of staff, hide account creation while Staff only is checked, and describe `dc24h-owner` password files as 0600/0400 to match the private-file reader.
 - Refuse a maintenance role assignment that repeats the account's current role, so a no-op request cannot disable the account or delete its ADC credential.
 - Require an explicit new role in the maintenance and Stage IV account panels, omit the current role, and hide activate, disable, reset and role changes for equal or higher targets once the proven actor is known.

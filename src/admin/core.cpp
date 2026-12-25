@@ -177,8 +177,9 @@ std::vector<accounts::StoredAccount> Engine::list(std::uint64_t after, bool staf
     // Fetch one extra row so the API can tell a full last page from a page that continues.
     return staff ? repository.list_staff_after(after, 26) : repository.list_after(after, 26);
 }
-std::vector<bans::Record> Engine::bans_list(std::uint64_t after,bans::Filter filter,bans::Timestamp now){
-    database::Connection connection(options_);return bans::Repository(connection).list(after,filter,now);
+std::vector<bans::Record> Engine::bans_list(std::uint64_t after,bans::Filter filter,bans::Timestamp now,std::size_t limit){
+    database::Connection connection(options_);
+    return bans::Repository(connection).list(after,filter,now,limit);
 }
 std::vector<audit::Event> Engine::audit_list(std::uint64_t actor, std::string_view proof,
     std::uint64_t after, std::uint64_t revision) {

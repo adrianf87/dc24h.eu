@@ -20,6 +20,7 @@ export function AccountsPanel({ csrf, role }: { csrf: string; role: "owner" | "a
   type Action = "create" | "activate" | "disable" | "reset" | "role";
   const [action, setAction] = useState<Action>("create");
   const [passwordNotice, setPasswordNotice] = useState("");
+  const permitted = selected && roleRank[selected.role] < roleRank[role];
 
   function load(after: string, staffOnly = staff) {
     setSelected(null);
@@ -30,6 +31,7 @@ export function AccountsPanel({ csrf, role }: { csrf: string; role: "owner" | "a
   }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (action === "create" ? staff : !permitted) return;
     const form = event.currentTarget;
     const data = new FormData(form);
     const password = String(data.get("password") ?? "");
@@ -43,10 +45,11 @@ export function AccountsPanel({ csrf, role }: { csrf: string; role: "owner" | "a
       const visible = !staff || isStaff(account);
       setSelected(visible ? account : null);
       setAction(visible ? "activate" : staff ? "activate" : "create");
-      setAccounts(null);
+      setAccounts(page => page && { ...page, accounts: page.accounts
+        .map(entry => entry.id === account.id ? account : entry)
+        .filter(entry => !staff || isStaff(entry)) });
     };
     if (action === "create") {
-      if (staff) return;
       void activity.run(signal => request("accounts.create", { name: String(data.get("name")), password }, signal), apply, true);
     } else if (selected) {
       const target = { id: selected.id, revision: selected.revision };
@@ -55,7 +58,6 @@ export function AccountsPanel({ csrf, role }: { csrf: string; role: "owner" | "a
       else void activity.run(signal => request(action === "activate" ? "accounts.activate" : "accounts.disable", target, signal), apply, true);
     }
   }
-  const permitted = selected && roleRank[selected.role] < roleRank[role];
   return <div className="operation-split">
     <section className="surface operation-card" aria-labelledby="accounts-list-heading">
       <div className="api-heading">
@@ -108,7 +110,7 @@ export function AccountsPanel({ csrf, role }: { csrf: string; role: "owner" | "a
             {ACCOUNT_ROLES.filter(candidate => candidate !== selected.role && roleRank[candidate] < roleRank[role]).map(candidate =>
               <option key={candidate} value={candidate}>{roleLabel(candidate)}</option>)}
           </select></label>}
-          <Confirm/><button className="button-primary" type="submit" disabled={action !== "create" && !selected}>{local("Save", "Zapisz")}</button>
+          <Confirm/><button className="button-primary" type="submit" disabled={action === "create" ? staff : !permitted}>{local("Save", "Zapisz")}</button>
         </fieldset>
       </form>
       {passwordNotice && <p className="operation-notice" role="status">{passwordNotice}</p>}

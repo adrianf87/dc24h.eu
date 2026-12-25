@@ -1121,6 +1121,7 @@ test("Stage IV explains a password that passes the browser length but fails the 
 test("Stage IV staff directory drops a demoted account from the staff view", async ({ page }) => {
   const staff = { id: "40", name: "StaffOperator", role: "operator", status: "disabled", revision: "2",
     created_at: 1, updated_at: 1, last_login_at: null };
+  const owner = { ...staff, id: "41", name: "HubOwner", role: "owner", status: "active" };
   const adminOps: string[] = [];
   await page.route("**/stage4/v1/**", async route => {
     const path = new URL(route.request().url()).pathname;
@@ -1139,10 +1140,10 @@ test("Stage IV staff directory drops a demoted account from the staff view", asy
       }
       if (input.operation === "accounts.staff") {
         expect(input.after).toBe("0");
-        return route.fulfill({ json: { schema: 1, data: { accounts: [staff], maintenance: true, staff_only: true, next_after: null } } });
+        return route.fulfill({ json: { schema: 1, data: { accounts: [staff, owner], maintenance: true, staff_only: true, next_after: null } } });
       }
       if (input.operation === "accounts.detail") {
-        return route.fulfill({ json: { schema: 1, data: { maintenance: true, account: staff } } });
+        return route.fulfill({ json: { schema: 1, data: { maintenance: true, account: input.id === owner.id ? owner : staff } } });
       }
       if (input.operation === "accounts.role") {
         expect(input.role).toBe("registered");
@@ -1168,6 +1169,9 @@ test("Stage IV staff directory drops a demoted account from the staff view", asy
   await expect(actions.locator(".selection-note")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "StaffOperator" })).toHaveCount(0);
   await expect(page.getByRole("option", { name: "Utwórz wyłączone konto" })).toHaveCount(0);
+  await page.getByRole("button", { name: "HubOwner" }).click();
+  await expect(actions.locator(".selection-note")).toContainText("HubOwner");
+  await expect(actions.getByRole("button", { name: "Zapisz" })).toBeDisabled();
   expect(adminOps.filter(operation => operation.startsWith("accounts."))).toEqual(
-    ["accounts.staff", "accounts.detail", "accounts.role"]);
+    ["accounts.staff", "accounts.detail", "accounts.role", "accounts.detail"]);
 });

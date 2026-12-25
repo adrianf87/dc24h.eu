@@ -22,10 +22,14 @@ std::string serve_bans(const Request& request,admin::Engine& engine,bool& writte
                 if(!tail.starts_with("state=")){bad();}const auto parsed=bans::parse_filter(tail.substr(6));if(!parsed){bad();}filter=*parsed;
             }
         }
-        const auto now=bans::Directory::now();const auto rows=engine.bans_list(after,filter,now);
+        const auto now=bans::Directory::now();
+        constexpr auto page_size=bans::Repository::page_size;
+        auto rows=engine.bans_list(after,filter,now,page_size+1);
+        const bool more=rows.size()>page_size;
+        if(more){rows.pop_back();}
         std::string output="{\"maintenance\":true,\"restart_required\":true,\"observed_at\":"+std::to_string(now)+",\"bans\":[";
         for(const auto& r:rows){if(output.back()!='['){output+=',';}output+=ban_json(r);}
-        return response(200,output+"],\"next_after\":"+(rows.size()==bans::Repository::page_size?json_string(std::to_string(rows.back().id)):"null")+"}");
+        return response(200,output+"],\"next_after\":"+(more?json_string(std::to_string(rows.back().id)):"null")+"}");
     }
     if(request.method!="POST"){throw HttpError{405,"method_not_allowed"};}
     Fields fields;form(request.body,fields);admin::Command command;command.time=bans::Directory::now();command.proof=fields.get("proof");command.actor.id=number(fields.get("actor_id"));

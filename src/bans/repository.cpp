@@ -66,8 +66,9 @@ std::optional<Record> Repository::find(std::uint64_t id){
     const auto result=connection_.query("SELECT "+std::string(columns)+" FROM dc24h_bans WHERE id=?",params(id),{1,10,256,2048});
     return result.rows.empty()?std::nullopt:std::optional<Record>{decode(result.rows.at(0))};
 }
-std::vector<Record> Repository::list(std::uint64_t after,Filter filter,Timestamp now){
-    if(after>std::uint64_t(std::numeric_limits<std::int64_t>::max())||now<0||now>accounts::max_timestamp||filter_key(filter).empty()){fail(ErrorKind::invalid_input);}require_schema();
+std::vector<Record> Repository::list(std::uint64_t after,Filter filter,Timestamp now,std::size_t limit){
+    if(after>std::uint64_t(std::numeric_limits<std::int64_t>::max())||now<0||now>accounts::max_timestamp||
+       filter_key(filter).empty()||limit==0||limit>page_size+1){fail(ErrorKind::invalid_input);}require_schema();
     std::string predicate;auto parameters=params(after);
     switch(filter){
     case Filter::all:break;
@@ -78,7 +79,7 @@ std::vector<Record> Repository::list(std::uint64_t after,Filter filter,Timestamp
     case Filter::revoked:predicate=" AND revoked_at IS NOT NULL";break;
     }
     const auto result=connection_.query("SELECT "+std::string(columns)+" FROM dc24h_bans WHERE id>?"+predicate+
-        " ORDER BY id LIMIT "+std::to_string(page_size),parameters,{page_size,10,256,16384});
+        " ORDER BY id LIMIT "+std::to_string(limit),parameters,{limit,10,256,16384});
     std::vector<Record> records;records.reserve(result.rows.size());for(const auto& row:result.rows){records.push_back(decode(row));}return records;
 }
 std::shared_ptr<const Directory> Repository::load(Timestamp now){
