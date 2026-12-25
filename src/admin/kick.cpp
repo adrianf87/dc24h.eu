@@ -12,6 +12,7 @@ KickError KickCore::check(users::SessionId actor,users::SessionId target,users::
     security::ModerationTarget view;
     view.subject=security::ModerationSubject::session;
     view.role=auth?auth->role:accounts::Role::guest;
+    view.same_actor=auth&&auth->account_id==source->account_id;
     if(security::moderate(security::ModerationOperation::kick,{source->role},view,policy_).refusal!=security::ModerationRefusal::none){return KickError::forbidden;}
     return KickError::none;
 }
@@ -19,10 +20,10 @@ KickError KickCore::check_verified(VerifiedKickActor actor,users::SessionId targ
     const auto* destination=sessions_.find(target);
     if(!destination||!destination->ready()){return KickError::unavailable;}
     const auto auth=destination->authentication();
-    if(auth&&auth->account_id==actor.account){return KickError::forbidden;}
     security::ModerationTarget view;
     view.subject=security::ModerationSubject::session;
     view.role=auth?auth->role:accounts::Role::guest;
+    view.same_actor=auth&&auth->account_id==actor.account;
     return security::moderate(security::ModerationOperation::kick,{actor.role},view,policy_).refusal
         ==security::ModerationRefusal::none?KickError::none:KickError::forbidden;
 }

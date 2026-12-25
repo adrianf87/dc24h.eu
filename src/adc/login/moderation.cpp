@@ -100,8 +100,7 @@ admin::KickError LoginHub::kick_impl(std::optional<Id> actor,std::optional<admin
         auto status=make_status(*StatusCode::parse("230"),reason);
         QuitOptions options;options.initiator=actor_sid;options.message=reason;options.reconnect_after=0;
         auto quit=make_quit(*target_sid,options);
-        const auto error=verified?kick_core_.apply_verified(*verified,*destination,now):kick_core_.apply(*source,*destination,now);
-        if(error!=KickError::none){return denied(error);}
+        if(sessions_.begin_close(*destination,users::CloseCause::kicked,now)){return denied(KickError::invalid_time);}
         committed=true;kick_increment(stats[1]);
         (void)search_.forget_searches(*destination);
         // Preserve the TLS-pinned/partially-sent front, cancel later traffic.
@@ -179,14 +178,16 @@ void LoginHub::route_ban(Id id,const Message& message,users::TimePoint now) {
         const auto notify=[&](std::string_view code,std::string_view description){
             (void)enqueue(sender,localized_status(*StatusCode::parse(code),description,"BMSG"));
         };
+        std::string_view input=message.parameters.front();
+        const auto command=take_word(input);
+        using security::ModerationOperation;
+        const auto operation=command=="+unban"?ModerationOperation::revoke_ban:ModerationOperation::ban_cid;
         const auto actor=authenticated_session(id);
-        if(!actor||!security::actor_may(security::ModerationOperation::ban_cid,actor->role,limits_.roles)){
+        if(!actor||!security::actor_may(operation,actor->role,limits_.roles)){
             notify("125","Ban denied");return;
         }
         if(!limits_.moderation){notify("100","Moderation storage unavailable");return;}
         if(message.parameters.size()!=1){notify("100","Invalid ban command");return;}
-        std::string_view input=message.parameters[0];
-        const auto command=take_word(input);
         const auto subject=take_word(input);
         auto job=std::make_shared<admin::LiveJob>();
         job->actor_session=id;job->actor_account=actor->account_id.value();job->actor_role=actor->role;
@@ -209,10 +210,20 @@ void LoginHub::route_ban(Id id,const Message& message,users::TimePoint now) {
             else if(subject.starts_with("ip:")){job->kind=bans::Kind::ip;job->subject=subject.substr(3);}
             else {
                 const auto* target=sessions_.by_nickname(subject);
-                if(!target||!target->ready()||kick_core_.check(sender.lifecycle.id(),target->id(),now)!=admin::KickError::none){
+                if(!target||!target->ready()||now<actor->established_at){
                     notify("125","Target unavailable or ban denied");return;
                 }
-                if(const auto auth=target->authentication()){
+                const auto auth=target->authentication();
+                security::ModerationTarget view;
+                view.subject=auth?security::ModerationSubject::account:security::ModerationSubject::cid;
+                view.role=auth?auth->role:accounts::Role::guest;
+                view.same_actor=auth&&auth->account_id==actor->account_id;
+                view.account_bound=auth.has_value();
+                const auto ban=auth?ModerationOperation::ban_account:ModerationOperation::ban_cid;
+                if(security::moderate(ban,{actor->role},view,limits_.roles).refusal!=security::ModerationRefusal::none){
+                    notify("125","Target unavailable or ban denied");return;
+                }
+                if(auth){
                     job->kind=bans::Kind::account;job->subject=std::to_string(auth->account_id.value());
                 }else {
                     const auto& peer=*peers_.at(target->id().value());
@@ -294,8 +305,8 @@ admin::MuteError LoginHub::mute_impl(Id actor, Id target, admin::MuteScope scope
     const auto destination = users::SessionId::from_value(target);
     const auto refused = [&](MuteError error) { kick_increment(stats[3]); return error; };
     if (!source) { return refused(MuteError::forbidden); }
-    const auto checked = mute_core_.check(*source, destination, scope, now);
-    if (checked != MuteError::none) { return refused(checked); }
+    const auto mute_state = mute_core_.prepare(*source, destination, scope, enabled, now);
+    if (const auto* error = std::get_if<MuteError>(&mute_state)) { return refused(*error); }
 
     const auto prepare = [&](std::string_view text, std::optional<std::string_view> command = {}) {
         auto message = localized_status(*StatusCode::parse("000"), text, command);
@@ -315,8 +326,9 @@ admin::MuteError LoginHub::mute_impl(Id actor, Id target, admin::MuteScope scope
         return MuteError::resources;
     }
 
-    const auto error = mute_core_.apply(*source, *destination, scope, enabled, now);
-    if (error != MuteError::none) { return refused(error); }
+    if (sessions_.set_chat_mute(*destination, std::get<users::ChatMute>(mute_state), now)) {
+        return refused(MuteError::invalid_time);
+    }
     kick_increment(stats[enabled ? 1 : 2]);
 
     try {

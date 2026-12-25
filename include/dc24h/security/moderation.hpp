@@ -34,10 +34,9 @@ struct ModerationRule {
     bool vip_delegable{false};
     bool requires_blocks{false};
 };
-// role is the session or account under the operation. For revocation of another
-// actor's record it is the creator. account_bound is set for an account subject
-// or a CID that already maps to an account. actor_is_creator skips the second
-// rank comparison when revoking one's own record.
+// role is the session or account under the operation. account_bound is set for
+// an account subject or a CID that already maps to an account. Revocation also
+// checks creator_role unless the actor created the record.
 struct ModerationActor { accounts::Role role{accounts::Role::guest}; };
 struct ModerationTarget {
     ModerationSubject subject{ModerationSubject::session};
@@ -45,6 +44,7 @@ struct ModerationTarget {
     bool same_actor{false};
     bool account_bound{false};
     bool actor_is_creator{false};
+    std::optional<accounts::Role> creator_role{};
 };
 struct ModerationDecision {
     ModerationRefusal refusal{ModerationRefusal::missing_permission};

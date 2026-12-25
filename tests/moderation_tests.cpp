@@ -67,6 +67,7 @@ void catalog() {
     require(!security::parse_moderation_operation("ban"));
     require(security::moderation_operation_key(static_cast<ModerationOperation>(255)).empty());
     require(!security::actor_may(static_cast<ModerationOperation>(255), Role::owner));
+    require(decide(static_cast<ModerationOperation>(255), Role::owner, session(Role::guest)).refusal == ModerationRefusal::missing_permission);
     for (const auto refusal : {ModerationRefusal::none, ModerationRefusal::missing_permission, ModerationRefusal::self_target, ModerationRefusal::not_lower, ModerationRefusal::wrong_subject}) {
         require(!security::moderation_refusal_key(refusal).empty());
     }
@@ -97,6 +98,8 @@ void sessions() {
     }
     require(decide(ModerationOperation::kick, Role::owner, session(Role::guest, true)).refusal == ModerationRefusal::self_target);
     require(decide(ModerationOperation::mute, Role::moderator, session(Role::registered, true)).refusal == ModerationRefusal::self_target);
+    require(decide(ModerationOperation::unmute, Role::moderator, session(Role::registered, true)).refusal == ModerationRefusal::self_target);
+    require(decide(ModerationOperation::unmute, Role::moderator, session(static_cast<Role>(255))).refusal == ModerationRefusal::not_lower);
     require(decide(ModerationOperation::kick, Role::operator_, account(Role::registered)).refusal == ModerationRefusal::wrong_subject);
     require(decide(ModerationOperation::kick, Role::registered, session(Role::guest)).refusal == ModerationRefusal::missing_permission);
     require(decide(ModerationOperation::kick, Role::guest, session(Role::guest)).refusal == ModerationRefusal::missing_permission);
@@ -130,6 +133,8 @@ void bans() {
         ModerationTarget unmapped;
         unmapped.subject = ModerationSubject::cid;
         require((decide(ModerationOperation::ban_cid, actor, unmapped).refusal == ModerationRefusal::none) == staff);
+        unmapped.actor_is_creator = true;
+        require((decide(ModerationOperation::revoke_ban, actor, unmapped).refusal == ModerationRefusal::none) == staff);
         ModerationTarget address;
         address.subject = ModerationSubject::address;
         address.same_actor = true;
@@ -137,16 +142,24 @@ void bans() {
         ModerationTarget own;
         own.subject = ModerationSubject::address;
         own.actor_is_creator = true;
-        own.role = actor;
         require((decide(ModerationOperation::revoke_ban, actor, own).refusal == ModerationRefusal::none) == staff);
         for (const auto creator : roles) {
-            ModerationTarget record;
-            record.subject = ModerationSubject::account;
-            record.role = creator;
-            record.account_bound = true;
-            const auto revoked = decide(ModerationOperation::revoke_ban, actor, record);
-            const bool allowed = staff && creator != Role::guest && lower(actor, creator);
-            require((revoked.refusal == ModerationRefusal::none) == allowed);
+            address.creator_role = creator;
+            const bool lower_creator = staff && creator != Role::guest && lower(actor, creator);
+            require((decide(ModerationOperation::revoke_ban, actor, address).refusal == ModerationRefusal::none) == lower_creator);
+            for (const auto target : roles) {
+                for (const auto subject : {ModerationSubject::account, ModerationSubject::cid}) {
+                    auto record = account(target);
+                    record.subject = subject;
+                    record.creator_role = creator;
+                    const bool lower_target = target != Role::guest && lower(actor, target);
+                    require((decide(ModerationOperation::revoke_ban, actor, record).refusal == ModerationRefusal::none) ==
+                            (lower_creator && lower_target));
+                    record.actor_is_creator = true;
+                    require((decide(ModerationOperation::revoke_ban, actor, record).refusal == ModerationRefusal::none) ==
+                            (staff && lower_target));
+                }
+            }
         }
     }
     require(decide(ModerationOperation::ban_account, Role::moderator, account(Role::registered)).refusal == ModerationRefusal::missing_permission);
@@ -155,16 +168,28 @@ void bans() {
     unbound.subject = ModerationSubject::account;
     require(decide(ModerationOperation::ban_account, Role::owner, unbound).refusal == ModerationRefusal::wrong_subject);
     require(decide(ModerationOperation::revoke_ban, Role::owner, session(Role::registered)).refusal == ModerationRefusal::wrong_subject);
+    auto own_record = account(Role::registered, true);
+    own_record.actor_is_creator = true;
+    require(decide(ModerationOperation::revoke_ban, Role::owner, own_record).refusal == ModerationRefusal::self_target);
+    own_record.same_actor = false;
+    own_record.actor_is_creator = false;
+    require(decide(ModerationOperation::revoke_ban, Role::owner, own_record).refusal == ModerationRefusal::not_lower);
 }
 
 void allocation() {
     static_assert(noexcept(security::moderate(ModerationOperation::kick, {}, {}, {})));
     static_assert(noexcept(security::actor_may(ModerationOperation::mute, Role::guest)));
-    fail_after = 0;
-    const auto decision = decide(ModerationOperation::kick, Role::owner, session(Role::guest));
-    fail_after = -1;
-    require(decision.refusal == ModerationRefusal::none);
-    require(decision.permission == security::Permission::revoke_sessions);
+    for (const auto operation : security::moderation_catalog) {
+        const auto rule = security::moderation_rule(operation);
+        auto target = account(Role::registered);
+        target.subject = operation == ModerationOperation::revoke_ban ? ModerationSubject::cid : rule.subject;
+        target.creator_role = Role::moderator;
+        fail_after = 0;
+        const auto decision = decide(operation, Role::owner, target);
+        fail_after = -1;
+        require(decision.refusal == ModerationRefusal::none);
+        require(decision.permission == rule.permission);
+    }
 }
 }
 

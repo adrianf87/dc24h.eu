@@ -5,6 +5,17 @@ namespace {
 bool concrete_ban(ModerationSubject subject) noexcept {
     return subject == ModerationSubject::account || subject == ModerationSubject::cid || subject == ModerationSubject::address;
 }
+bool has_permissions(ModerationOperation operation, const ModerationRule& rule,
+                     accounts::Role role, RolePolicy policy) noexcept {
+    return rule.operation == operation && allows(role, rule.permission, policy) &&
+           (!rule.requires_blocks || allows(role, Permission::manage_blocks, policy));
+}
+ModerationRefusal account_target(accounts::Role actor, const ModerationTarget& target) noexcept {
+    if (target.same_actor) { return ModerationRefusal::self_target; }
+    if (target.subject == ModerationSubject::cid && !target.account_bound) { return ModerationRefusal::none; }
+    if (!target.account_bound || !accounts::account_role(target.role)) { return ModerationRefusal::wrong_subject; }
+    return outranks(actor, target.role) ? ModerationRefusal::none : ModerationRefusal::not_lower;
+}
 }
 
 std::string_view moderation_operation_key(ModerationOperation operation) noexcept {
@@ -76,15 +87,12 @@ ModerationRule moderation_rule(ModerationOperation operation) noexcept {
     return {};
 }
 bool actor_may(ModerationOperation operation, accounts::Role role, RolePolicy policy) noexcept {
-    if (moderation_operation_key(operation).empty()) { return false; }
-    const auto rule = moderation_rule(operation);
-    if (permission_key(rule.permission).empty() || !allows(role, rule.permission, policy)) { return false; }
-    return !rule.requires_blocks || allows(role, Permission::manage_blocks, policy);
+    return has_permissions(operation, moderation_rule(operation), role, policy);
 }
 ModerationDecision moderate(ModerationOperation operation, ModerationActor actor, ModerationTarget target, RolePolicy policy) noexcept {
     const auto rule = moderation_rule(operation);
     ModerationDecision decision{ModerationRefusal::missing_permission, rule.permission};
-    if (!actor_may(operation, actor.role, policy)) { return decision; }
+    if (!has_permissions(operation, rule, actor.role, policy)) { return decision; }
     const auto record = rule.target == ModerationTargetRule::creator_or_lower;
     if (record ? !concrete_ban(target.subject) : target.subject != rule.subject) {
         decision.refusal = ModerationRefusal::wrong_subject;
@@ -96,19 +104,17 @@ ModerationDecision moderate(ModerationOperation operation, ModerationActor actor
         if (!outranks(actor.role, target.role)) { decision.refusal = ModerationRefusal::not_lower; return decision; }
         break;
     case ModerationTargetRule::lower_account_or_unmapped:
-        if (operation == ModerationOperation::ban_cid && !target.account_bound) { break; }
-        if (!target.account_bound || !accounts::account_role(target.role)) {
-            decision.refusal = ModerationRefusal::wrong_subject;
-            return decision;
-        }
-        if (rule.forbid_self && target.same_actor) { decision.refusal = ModerationRefusal::self_target; return decision; }
-        if (!outranks(actor.role, target.role)) { decision.refusal = ModerationRefusal::not_lower; return decision; }
-        break;
+        decision.refusal = account_target(actor.role, target);
+        return decision;
     case ModerationTargetRule::permission_only:
         break;
     case ModerationTargetRule::creator_or_lower:
+        if (target.subject != ModerationSubject::address) {
+            decision.refusal = account_target(actor.role, target);
+            if (decision.refusal != ModerationRefusal::none) { return decision; }
+        }
         if (target.actor_is_creator) { break; }
-        if (!accounts::account_role(target.role) || !outranks(actor.role, target.role)) {
+        if (!target.creator_role || !accounts::account_role(*target.creator_role) || !outranks(actor.role, *target.creator_role)) {
             decision.refusal = ModerationRefusal::not_lower;
             return decision;
         }

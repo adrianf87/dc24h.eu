@@ -2,6 +2,9 @@
 
 ## dc24h.eu RC.2 Build 86
 
+- Use one shared target decision for ban creation and revocation. Check both the current account or mapped CID and the creator when revoking a record, including the actor's own records.
+- Use the ban rule for live bans by nickname and the unmute rule when clearing mute flags. Check live kick and mute once before preparing notices and changing the session.
+- Show the current account hierarchy and CIDR support in the bilingual WebAdmin Moderation table. The Build 86 upgrade manifest also accepts an earlier Build 86 checkout.
 - Check mute and unmute authority before reporting target availability. Refuse multiline commands and commands with MSG flags privately.
 - Serialize the mute target notice and command acknowledgement before changing session flags. Report preparation failures as temporary unavailability and keep a committed change when queueing a notice fails.
 - Show public and private mute separately in Stage IV online users. Validate the moderation snapshot before display and format exact counters in the selected WebAdmin language.
