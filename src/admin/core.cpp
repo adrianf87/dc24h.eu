@@ -26,7 +26,9 @@ struct Record {
     }
 };
 accounts::StoredAccount find(accounts::AccountRepository& repository, AccountRef ref) {
-    const auto result = repository.find_by_id(*accounts::AccountId::from_value(ref.id));
+    const auto id = accounts::AccountId::from_value(ref.id);
+    if (!id) { fail(ErrorKind::invalid_input); }
+    const auto result = repository.find_by_id(*id);
     if (!result) { fail(ErrorKind::not_found); }
     if (ref.revision && ref.revision != result->revision) { fail(ErrorKind::stale); }
     return *result;
@@ -189,7 +191,9 @@ std::vector<audit::Event> Engine::audit_list(std::uint64_t actor, std::string_vi
     try {
         database::Connection connection(options_);
         accounts::AccountRepository repository(connection);
-        const auto stored = repository.find_by_id(*accounts::AccountId::from_value(actor));
+        const auto id = accounts::AccountId::from_value(actor);
+        if (!id) { fail(ErrorKind::invalid_input); }
+        const auto stored = repository.find_by_id(*id);
         if (!stored) { fail(ErrorKind::not_found); }
         if (revision && stored->revision != revision) { fail(ErrorKind::stale); }
         if (stored->account.status() != accounts::Status::active || !security::allows(stored->account.role(), security::Permission::read_audit)) {

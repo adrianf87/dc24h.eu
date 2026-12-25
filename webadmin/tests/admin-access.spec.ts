@@ -51,6 +51,10 @@ test("proved access stays out of web storage and has no pending permissions", as
   expect(stored).not.toContain(csrf);
   expect(stored).not.toContain(session);
   expect(await page.evaluate(() => document.body.innerText)).not.toContain("Secret access proof");
+  await expect(page.getByTestId("admin-core").locator("tbody tr")).toHaveCount(10);
+  await page.getByRole("button", {name: "Forget access", exact: true}).click();
+  await expect(page.getByTestId("admin-core").locator("tbody tr")).toHaveCount(0);
+  await expect(page.getByTestId("admin-core").getByRole("status")).toContainText("unavailable");
   await page.setViewportSize({width: 390, height: 844});
   await page.getByLabel("Interface language").selectOption("pl");
   await expect(page.getByRole("heading", {name: "Centralna administracja", level: 1})).toBeVisible();

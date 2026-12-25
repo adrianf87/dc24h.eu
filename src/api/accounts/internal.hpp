@@ -79,6 +79,6 @@ std::string select_certificate(database::Connection& connection, std::uint64_t a
     std::string_view target, std::string_view mode, std::string_view directory);
 std::string stage4_certificate_selection(const Fields& fields, database::Connection& connection, const Stage4Actor& actor);
 std::string webadmin_host(const Request& request, const database::Options& options);
-std::string stage4_admin(const Request& request, const database::Options& options, admin::Engine& engine);
+std::string stage4_admin(const Request& request, const database::Options& options, admin::Engine& engine, bool& written);
 
 } // namespace dc24h::api::accounts_detail

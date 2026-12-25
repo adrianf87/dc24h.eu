@@ -47,11 +47,14 @@ DeferredShape Connection::Impl::deferred(std::string_view sql) const noexcept {
 void Connection::Impl::after(Operation operation) {
     check_progress(operation, true);
     unsigned int status{};
+    // A status check after execute/fetch/commit can fail once SQL has already
+    // been accepted. Keep that uncertainty instead of a known service failure.
+    const bool unknown = uncertain(operation);
     if (mariadb_get_infov(handle, MARIADB_CONNECTION_SERVER_STATUS, &status) != 0) {
-        retire(); throw Error(ErrorKind::connection, operation);
+        retire(); throw Error(ErrorKind::connection, operation, 0, unknown);
     }
     if (!(status & SERVER_STATUS_AUTOCOMMIT) || bool(status & SERVER_STATUS_IN_TRANS) != transaction_active) {
-        retire(); throw Error(ErrorKind::transaction, operation);
+        retire(); throw Error(ErrorKind::transaction, operation, 0, unknown);
     }
 }
 void Connection::Impl::failure(ErrorKind kind) noexcept {

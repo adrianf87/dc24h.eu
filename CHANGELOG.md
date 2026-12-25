@@ -2,6 +2,10 @@
 
 ## dc24h.eu RC.2 Build 86
 
+- Keep Admin Core `outcome_unknown` when a MariaDB status check fails after execute, fetch or COMMIT, so a completed maintenance write is not reported as a known service failure.
+- Report a Stage IV Admin Core write as `outcome_unknown` when the engine has already accepted the command and the HTTP result cannot be built.
+- Clear the Admin Core catalog and process counters when Forget access drops the maintenance grant.
+- Refuse an Admin Core account lookup whose identifier cannot be a stored account id, instead of treating that value as a missing row.
 - Refuse `dc24h-owner --transfer` of a WebAdmin-only Owner while another Owner exists, so the `initial_owner` mailbox cannot remain on a disabled Administrator.
 - Keep Hub Owner transfer unchanged when `dc24h_emails` is present, and move the shared Owner mailbox to a successor without an email row in the same ownership transaction.
 - Refuse Hub Owner bootstrap when an enrolled shared Owner already holds the mailbox and an ADC credential.

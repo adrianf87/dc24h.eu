@@ -46,7 +46,7 @@ export function AdminCore({t}:{t:Copy}) {
    if(access.current===controller){clearAdminGrant();setPending([]);setAccessMessage(t.accessUnavailable);}
   }finally{body.forEach((_,key)=>body.set(key,""));clearTimeout(timer);if(access.current===controller)setProving(false);}
  }
- function forget(){clearAdminGrant();setPending([]);setAccessMessage("");if(proof.current)proof.current.value="";}
+ function forget(){catalog.current?.abort();catalog.current=null;clearAdminGrant();setPending([]);setAccessMessage("");setSnapshot(null);setBusy(false);if(proof.current)proof.current.value="";}
  return <section className="card accounts-card" data-testid="admin-core">
   <div className="card-heading"><div><h2>{t.adminCoreTitle}</h2><p>{t.adminCoreNote}</p></div><button className="button secondary" type="button" disabled={busy||proving} onClick={()=>void load()}>{t.accountsReload}</button></div>
   <form onSubmit={event=>void prove(event)}>
