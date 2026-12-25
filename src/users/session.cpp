@@ -88,9 +88,9 @@ Result Session::finish_close(CloseCause cause, TimePoint now) noexcept {
     final_cause_=cause;timeline_.closed=now;last_=now;phase_=Phase::closed;return {};
 }
 std::optional<CloseCause> Session::terminal_cause() const noexcept {
-    // A committed kick stays the disconnect reason when later queue or
+    // A committed kick or ban stays the disconnect reason when later queue or
     // allocation failure escalates the same lifetime to immediate close.
-    if (close_cause_ == CloseCause::kicked) { return close_cause_; }
+    if (close_cause_ == CloseCause::kicked || close_cause_ == CloseCause::banned) { return close_cause_; }
     return forced_cause_ ? forced_cause_ : close_cause_;
 }
 Snapshot Session::snapshot() const {

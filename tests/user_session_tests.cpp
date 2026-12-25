@@ -61,6 +61,13 @@ void lifecycle() {
             kicked.terminal_cause()==CloseCause::kicked,"Queue-cap escalation replaced kicked");
     require(!kicked.force_close(CloseCause::internal_error,start+6ms) && kicked.terminal_cause()==CloseCause::kicked,
             "Repeated escalation replaced kicked");
+    Session banned(id(11),Transport::adc,start);
+    require(!banned.start_negotiation(start+1ms) && !banned.identify(identity(),start+2ms) && !banned.mark_ready(start+3ms),"Ban fixture");
+    require(!banned.begin_close(CloseCause::banned,start+4ms) && banned.terminal_cause()==CloseCause::banned,"Ban close cause");
+    require(!banned.force_close(CloseCause::output_limit,start+5ms) && banned.immediate() &&
+            banned.terminal_cause()==CloseCause::banned,"Queue-cap escalation replaced banned");
+    require(!banned.force_close(CloseCause::internal_error,start+6ms) && banned.terminal_cause()==CloseCause::banned,
+            "Repeated escalation replaced banned");
     const auto forced=session.snapshot();
     require(!session.force_close(CloseCause::write_error,start+9ms) && session.snapshot()==forced,
             "Repeated escalation changed the close decision");

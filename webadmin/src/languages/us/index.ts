@@ -20,7 +20,7 @@ export const us = {
   bansTitle: "Account, CID and IP bans",
   bansSub: "Persistent admission blocks",
   bansNote: "Create or revoke a block through the private maintenance service. Account and mapped CID targets obey role hierarchy. An IP block affects every connection from that address, including staff.",
-  bansMaintenance: "Stop every serving hub before writes, then restart to load changes. Expiry is checked at admission without restart. Existing sessions are not edited. IP addresses are exact; CIDR ranges and hostnames are not accepted.",
+  bansMaintenance: "A running hub applies committed blocks on the next ban snapshot refresh and closes matching sessions. Expiry is checked at admission without restart. IP subjects may be an exact address or CIDR; hostnames are refused. The maintenance API still reports that a restart is required.",
   bansTable: "Stored blocks, including expired and revoked records",
   bansKind: "Block type",
   bansSubject: "Account ID, CID or IP address",

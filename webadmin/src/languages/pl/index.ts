@@ -21,7 +21,7 @@ export const pl = {
   bansTitle: "Blokady kont, CID i IP",
   bansSub: "Trwałe blokowanie dostępu",
   bansNote: "Dodaj lub cofnij blokadę przez prywatny serwis. Konto i powiązany CID podlegają hierarchii ról. Blokada IP dotyczy każdego połączenia z adresu, również personelu.",
-  bansMaintenance: "Przed zapisem zatrzymaj wszystkie huby, potem uruchom je ponownie, aby wczytać zmiany. Wygaśnięcie jest sprawdzane przy wejściu bez restartu. Bieżące sesje nie są zmieniane. IP oznacza pojedynczy adres; CIDR i nazwy hostów są odrzucane.",
+  bansMaintenance: "Działający hub stosuje zapisane blokady przy następnym odświeżeniu migawki i zamyka pasujące sesje. Wygaśnięcie jest sprawdzane przy wejściu bez restartu. Blokada IP może wskazywać dokładny adres albo CIDR; nazwy hostów są odrzucane. API utrzymaniowe nadal zgłasza wymóg restartu.",
   bansTable: "Zapisane blokady, również wygasłe i cofnięte",
   bansKind: "Typ blokady",
   bansSubject: "ID konta, CID lub adres IP",

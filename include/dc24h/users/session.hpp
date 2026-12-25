@@ -88,7 +88,7 @@ struct Snapshot {
 // Single owner/thread; no sockets, protocol parser, database, credentials,
 // logger or clocks read internally. Failed transitions leave the model intact.
 // Closing/finish are idempotent; escalation never restarts the close deadline.
-// A committed CloseCause::kicked remains the terminal cause after later escalation.
+// A committed CloseCause::kicked or CloseCause::banned remains the terminal cause after later escalation.
 class Session final {
 public:
     Session(SessionId id, Transport transport, TimePoint accepted) noexcept;

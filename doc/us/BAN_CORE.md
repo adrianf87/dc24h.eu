@@ -89,6 +89,9 @@ matching TL (-1 for permanent). No GPA or public join is published for the refus
 identity. The messages use existing [ADC STA/QUI semantics](https://adc.sourceforge.io/ADC.html).
 Fixed `event=banned` logging contains no subject/reason/password; IP drops use the
 existing aggregate admission rejection counters without per-address payload logs.
+A committed ban remains the terminal disconnect reason if a later queue-cap or
+allocation failure escalates the same lifetime to immediate close, so connection
+logs still record `event=banned`.
 
 The stopped-hub service adds:
 

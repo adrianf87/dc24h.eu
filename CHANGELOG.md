@@ -2,7 +2,9 @@
 
 ## dc24h.eu RC.2 Build 86
 
+- Keep `CloseCause::banned` as the terminal disconnect reason after a committed CID or account ban, including queue-cap and post-commit allocation fallback, so connection logs still record `event=banned`.
 - Keep `CloseCause::kicked` as the terminal disconnect reason after a successful live kick, including queue-cap and post-commit allocation fallback, so connection logs still record `event=kicked`.
+- Describe live ban refresh and CIDR subjects on the maintenance Bans page, matching the current hub instead of the historical exact-IP restart-only text.
 - Keep Admin Core `outcome_unknown` when a MariaDB status check fails after execute, fetch or COMMIT, so a completed maintenance write is not reported as a known service failure.
 - Report a Stage IV Admin Core write as `outcome_unknown` when the engine has already accepted the command and the HTTP result cannot be built.
 - Clear the Admin Core catalog and process counters when Forget access drops the maintenance grant.

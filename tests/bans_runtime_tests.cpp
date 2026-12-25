@@ -109,5 +109,16 @@ void live_policy(){
     require(hub.replace_bans(std::make_shared<const bans::Directory>(std::vector<bans::Rule>{{bans::Kind::ip,"127.0.0.0/8",{}}}))==2);
     require(hub.closing(2)&&hub.closing(4));
 }
+void queue_cap_keeps_banned(){
+    auto settings=limits();settings.output_per_client=512;settings.output_total=4096;
+    LoginHub hub(settings);(void)login(hub,8,88);clear(hub,{8});
+    const auto queued=hub.send_hub_message(std::string(480,'x'),*users::SessionId::from_value(8));
+    require(std::holds_alternative<chat::DispatchReport>(queued));
+    require(!hub.output_for_write(8).empty());
+    (void)hub.consume(8,1);
+    require(hub.replace_bans(std::make_shared<const bans::Directory>(std::vector<bans::Rule>{{bans::Kind::cid,cid(88),{}}}))==1);
+    require(hub.must_close(8)&&hub.session_model(8).immediate()&&
+        hub.session_model(8).terminal_cause()==users::CloseCause::banned);
 }
-int main(){try{admission();live_policy();std::cout<<"Ban admission precedes account challenge and public presence\n";}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+}
+int main(){try{admission();live_policy();queue_cap_keeps_banned();std::cout<<"Ban admission precedes account challenge and public presence\n";}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

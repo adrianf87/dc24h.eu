@@ -85,6 +85,9 @@ TL (-1 dla stałej). Nie publikuje się GPA ani publicznego dołączenia. Użyto
 istniejących [reguł STA/QUI ADC](https://adc.sourceforge.io/ADC.html).
 Stałe `event=banned` nie zawiera wartości/powodów/haseł. Odrzucenie IP używa
 zbiorczych liczników przyjęć, bez logu treści/adresu dla każdej próby.
+Zatwierdzona blokada zostaje końcową przyczyną rozłączenia także wtedy, gdy późniejszy
+limit kolejki albo błąd alokacji zamyka to samo życie sesji natychmiast, więc log
+połączeń nadal zapisuje `event=banned`.
 
 Zatrzymany serwis dodaje:
 
