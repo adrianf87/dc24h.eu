@@ -272,7 +272,10 @@ std::optional<users::ChatMute> LoginHub::chat_mute(Id id) const noexcept {
     return model&&model->ready()?std::optional<users::ChatMute>{model->chat_mute()}:std::nullopt;
 }
 admin::MuteError LoginHub::mute(Id actor,Id target,admin::MuteScope scope,bool enabled,users::TimePoint now) {
-    const auto result = mute_impl(actor, target, scope, enabled, now);
+    return mute(actor, target, scope, enabled, now, nullptr);
+}
+admin::MuteError LoginHub::mute(Id actor, Id target, admin::MuteScope scope, bool enabled, users::TimePoint now, Peer* reply_to) {
+    const auto result = mute_impl(actor, target, scope, enabled, now, reply_to);
     if (logger_) {
         logger_->event_json(JsonCategory::admin, enabled ? "mute" : "unmute", {
             {"actor_connection_id", actor}, {"target_connection_id", target}, {"scope", admin::mute_scope_key(scope)},
@@ -281,44 +284,86 @@ admin::MuteError LoginHub::mute(Id actor,Id target,admin::MuteScope scope,bool e
     }
     return result;
 }
-admin::MuteError LoginHub::mute_impl(Id actor, Id target, admin::MuteScope scope, bool enabled, users::TimePoint now) {
-    using admin::MuteError;auto& stats=mute_statistics_.values;kick_increment(stats[0]);
-    const auto source=users::SessionId::from_value(actor),destination=users::SessionId::from_value(target);
-    const auto refused=[&](MuteError error){kick_increment(stats[3]);return error;};
-    if(!source||!destination){return refused(MuteError::unavailable);}
-    const auto checked=mute_core_.check(*source,*destination,scope,now);if(checked!=MuteError::none){return refused(checked);}
-    bool committed=false;
-    try{
-        // Prepare notice before committing; post-commit failures never roll back
-        // a mute or claim refusal. Existing output limits may close that peer.
-        const auto description=scope==admin::MuteScope::public_chat?(enabled?"Public chat muted":"Public chat unmuted"):
-            scope==admin::MuteScope::private_chat?(enabled?"Private chat muted":"Private chat unmuted"):(enabled?"Public and private chat muted":"Public and private chat unmuted");
-        auto notice=localized_status(*StatusCode::parse("000"),description);
-        const auto error=mute_core_.apply(*source,*destination,scope,enabled,now);
-        if(error!=MuteError::none){return refused(error);}
-        committed=true;kick_increment(stats[enabled?1:2]);
-        if(!enqueue(*peers_.at(target),std::move(notice))){kick_increment(stats[5]);}
-        return MuteError::none;
-    }catch(const std::bad_alloc&){
-        kick_increment(stats[committed?5:4]);return committed?MuteError::none:MuteError::resources;
+admin::MuteError LoginHub::mute_impl(Id actor, Id target, admin::MuteScope scope, bool enabled, users::TimePoint now,
+                                    Peer* reply_to) {
+    using admin::MuteError;
+    using admin::MuteScope;
+    auto& stats = mute_statistics_.values;
+    kick_increment(stats[0]);
+    const auto source = users::SessionId::from_value(actor);
+    const auto destination = users::SessionId::from_value(target);
+    const auto refused = [&](MuteError error) { kick_increment(stats[3]); return error; };
+    if (!source) { return refused(MuteError::forbidden); }
+    const auto checked = mute_core_.check(*source, destination, scope, now);
+    if (checked != MuteError::none) { return refused(checked); }
+
+    const auto prepare = [&](std::string_view text, std::optional<std::string_view> command = {}) {
+        auto message = localized_status(*StatusCode::parse("000"), text, command);
+        auto wire = std::get<std::string>(serialize(message));
+        return PreparedFrame{std::move(message), std::move(wire)};
+    };
+    PreparedFrame notice;
+    std::optional<PreparedFrame> reply;
+    try {
+        auto description = enabled ? "Public and private chat muted" : "Public and private chat unmuted";
+        if (scope == MuteScope::public_chat) { description = enabled ? "Public chat muted" : "Public chat unmuted"; }
+        if (scope == MuteScope::private_chat) { description = enabled ? "Private chat muted" : "Private chat unmuted"; }
+        notice = prepare(description);
+        if (reply_to) { reply = prepare(enabled ? "User muted" : "User unmuted", "BMSG"); }
+    } catch (const std::bad_alloc&) {
+        kick_increment(stats[4]);
+        return MuteError::resources;
     }
+
+    const auto error = mute_core_.apply(*source, *destination, scope, enabled, now);
+    if (error != MuteError::none) { return refused(error); }
+    kick_increment(stats[enabled ? 1 : 2]);
+
+    try {
+        if (!enqueue_prepared(*peers_.at(target), std::move(notice.message), std::move(notice.wire), Completion::observe)) {
+            kick_increment(stats[5]);
+        }
+    } catch (const std::bad_alloc&) {
+        kick_increment(stats[5]);
+    }
+    if (reply) {
+        try {
+            (void)enqueue_prepared(*reply_to, std::move(reply->message), std::move(reply->wire), Completion::observe);
+        } catch (const std::bad_alloc&) {
+            force_close_for_output(*reply_to, users::CloseCause::internal_error);
+        }
+    }
+    return MuteError::none;
 }
 void LoginHub::route_mute(Id id,const Message& message,users::TimePoint now) {
-    auto text=std::string_view(message.parameters[0]);const bool enabled=text.starts_with("+mute");
-    const std::size_t prefix=enabled?6:8;auto result=admin::MuteError::invalid_scope;
-    if(message.parameters.size()==1&&text.size()>prefix){
-        text.remove_prefix(prefix);const auto space=text.find(' ');const auto name=text.substr(0,space);
-        const auto scope=space==std::string_view::npos?std::optional<admin::MuteScope>{admin::MuteScope::all}:admin::parse_mute_scope(text.substr(space+1));
-        if(!name.empty()&&scope){const auto* target=sessions_.by_nickname(name);result=mute(id,target?target->id().value():0,*scope,enabled,now);}
-        else{kick_increment(mute_statistics_.values[0]);kick_increment(mute_statistics_.values[3]);}
-    }else{kick_increment(mute_statistics_.values[0]);kick_increment(mute_statistics_.values[3]);}
-    auto& sender=*peers_.at(id);
-    try{
-        const auto code=result==admin::MuteError::none?"000":result==admin::MuteError::forbidden?"125":"100";
-        const auto description=result==admin::MuteError::none?(enabled?"User muted":"User unmuted"):
-            result==admin::MuteError::forbidden?"Mute denied":"Mute refused; use +mute or +unmute <nickname> [public|private|all]";
-        (void)enqueue(sender,localized_status(*StatusCode::parse(code),description,"BMSG"));
-    }catch(const std::bad_alloc&){(void)sessions_.force_close(sender.lifecycle.id(),users::CloseCause::internal_error,now);}
+    using admin::MuteError;
+    auto& sender = *peers_.at(id);
+    auto text = std::string_view(message.parameters.front());
+    const bool plain = message.parameters.size() == 1 && text.find('\n') == std::string_view::npos;
+    const bool enabled = take_word(text) == "+mute";
+    const auto scope_separator = text.find(' ');
+    const auto name = text.substr(0, scope_separator);
+    const auto scope = scope_separator == std::string_view::npos
+        ? std::optional{admin::MuteScope::all} : admin::parse_mute_scope(text.substr(scope_separator + 1));
+    auto result = MuteError::invalid_scope;
+    if (plain && !name.empty() && scope) {
+        const auto* target = sessions_.by_nickname(name);
+        result = mute(id, target ? target->id().value() : 0, *scope, enabled, now, &sender);
+    } else {
+        kick_increment(mute_statistics_.values[0]);
+        kick_increment(mute_statistics_.values[3]);
+    }
+    if (result == MuteError::none) { return; }
+    const auto code = result == MuteError::forbidden ? "125" : "100";
+    auto description = "Mute refused; use +mute or +unmute <nickname> [public|private|all]";
+    if (result == MuteError::forbidden) { description = "Mute denied"; }
+    if (result == MuteError::unavailable) { description = "Mute target unavailable"; }
+    if (result == MuteError::resources) { description = "Mute temporarily unavailable"; }
+    try {
+        (void)enqueue(sender, localized_status(*StatusCode::parse(code), description, "BMSG"));
+    } catch (const std::bad_alloc&) {
+        force_close_for_output(sender, users::CloseCause::internal_error);
+    }
 }
 
 

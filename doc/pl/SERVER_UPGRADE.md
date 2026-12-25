@@ -4,9 +4,10 @@
 
 ## Metadane i ścieżka aktualizacji do Build 86
 
-Inwentarz instalacji Stage IV wymienia razem hub, usługę kont i obie wersje WebAdmina, dostarczając poprawki blokad czasowych. Ta rewizja korzysta z migracji natywnej 13 i migracji WebAdmina 11.
+Inwentarz instalacji Stage IV wymienia razem hub, usługę kont, obie wersje WebAdmina oraz angielski i polski katalog komunikatów huba. Ta rewizja korzysta z migracji natywnej 13 i migracji WebAdmina 11.
 
 - Kreator WWW i instalator offline korzystają z manifestu Build 86 dla huba i WebAdmina. Akceptuje on buildy 20–41 RC.1 oraz buildy 42–86 RC.2 ze zgodnym inwentarzem instalacji i historią migracji. Build 85 można zaktualizować bezpośrednio przy migracji natywnej 13 i migracji WebAdmina 11. [Manifest Build 86](../../config/upgrades/0.9.20-rc.2+build.86.json)
+- Zainstaluj skompilowany hub, obie wersje WebAdmina i pliki `languages/us/messages.tsv` oraz `languages/pl/messages.tsv` z tej samej rewizji, aby zaktualizować polecenia wyciszania, przetłumaczone odpowiedzi i monitoring. [Wyciszenie](MUTE.md)
 - Nowo skompilowany program `/opt/dc24h/bin/dc24h` zawiera poprawkę przyczyny zamknięcia Ban Core i logowania `event=banned`, poprawkę przyczyny zamknięcia Kick i logowania `event=kicked` oraz wcześniejsze poprawki filtrów wyszukiwania, Feature Routing, walidacji ADC RES, Result Routing, Active/Passive i Search Security. Inwentarz Stage IV obejmuje wymianę wcześniejszej rewizji Build 86 i zapisuje nowe SHA Git. [Ban Core](BAN_CORE.md) · [Kick](KICK.md) · [Filtry wyszukiwania](SEARCH_FILTERS.md) · [Feature Routing](FEATURE_ROUTING.md) · [ADC RES](ADC_RES.md) · [Result Routing](RESULT_ROUTING.md) · [Active/Passive](ACTIVE_PASSIVE.md) · [Search Security](SEARCH_SECURITY.md)
 - Rekord aktualizacji identyfikuje rewizję źródeł Build 86 pełnym SHA Git. Program kwalifikacji Stage III, polecenia dowodowe Beta i preflight odzyskiwania w C++20 są celami testowymi CMake. Aktualizacja offline kompiluje hub i WebAdmin z `BUILD_TESTING=OFF`.
 - Build 86 udostępnia opcjonalne cele `dc24h-public-stage2-preflight` i `dc24h-remote-pilot-check` z `BUILD_TESTING=OFF`. CMake instaluje je do samodzielnego użytku. Aktualizacja Stage IV korzysta z inwentarza zarządzanych plików usługi.

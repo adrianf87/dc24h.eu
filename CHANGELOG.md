@@ -2,6 +2,9 @@
 
 ## dc24h.eu RC.2 Build 86
 
+- Check mute and unmute authority before reporting target availability. Refuse multiline commands and commands with MSG flags privately.
+- Serialize the mute target notice and command acknowledgement before changing session flags. Report preparation failures as temporary unavailability and keep a committed change when queueing a notice fails.
+- Show public and private mute separately in Stage IV online users. Validate the moderation snapshot before display and format exact counters in the selected WebAdmin language.
 - Show the server-clock countdown in the public Stage IV Bans panel and include `observed_at` on ban create and revoke responses from both administrative APIs.
 - Reload the current filtered ban page after a confirmed write in both WebAdmin panels to keep records and page cursors in sync. Describe live refresh in the maintenance save confirmation.
 - Refuse invalid absolute ban expiry before the Admin Core connects to storage, and use the same server timestamp to check CID and account bans at admission and calculate the retry delay for each decision.

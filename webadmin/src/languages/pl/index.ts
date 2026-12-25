@@ -4,7 +4,7 @@ export const pl = {
   mute: "Wyciszenie",
   muteTitle: "Wyciszanie czatu",
   muteSub: "Moderacja czatu publicznego i prywatnego",
-  muteNote: "Użyj uwierzytelnionego klienta Direct Connect, aby wyciszyć lub odciszyć sesję niższej roli. Wybierz public, private lub all (domyślnie). Polecenie trafia prywatnie do huba.",
+  muteNote: "Wpisz polecenie na czacie głównym huba z uwierzytelnionej sesji Direct Connect. Hub odpowie prywatnie. Wybierz public, private lub all (domyślnie).",
   muteCommandNote: "Moderator i wyższe role wymagają users.mute; VIP potrzebuje jawnej delegacji. Nie można wyciszyć siebie, równej ani wyższej roli. Wyciszenie blokuje wysyłanie wiadomości publicznych i/lub prywatnych, również akcje i echo. Odbiór czatu, komunikaty huba, wyszukiwanie i transfery nadal działają. Wyciszony personel może wykonywać dozwolone polecenia moderacji. Zakresy dodają się; unmute usuwa tylko wybrany zakres. Stan pozostaje przy sesji po zmianie nicka i kończy się przy rozłączeniu lub restarcie huba; ponowne połączenie zaczyna się bez wyciszenia. Wiadomości zakolejkowane przed wyciszeniem mogą jeszcze dotrzeć.",
   mute_attempts: "Próby wyciszenia/odciszenia",
   mute_applied: "Zastosowane wyciszenia",

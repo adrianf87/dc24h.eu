@@ -3,7 +3,7 @@ export const us = {
   mute: "Mute",
   muteTitle: "Mute chat",
   muteSub: "Public and private chat moderation",
-  muteNote: "Use an authenticated Direct Connect client to mute or unmute a lower-role session. Select public, private or all (default). The command is private to the hub.",
+  muteNote: "Send the command in the hub's main chat from an authenticated Direct Connect session. The hub replies privately. Select public, private or all (default).",
   muteCommandNote: "Moderator and higher roles need users.mute; VIP needs explicit delegation. Self, equal and higher roles are protected. Mute blocks outgoing public and/or private messages, including actions and echo. Incoming chat, hub notices, search and transfers remain available. Muted staff can still use authorized moderation commands. Scope changes are additive; unmute clears only the selected scope. State follows the session through nickname changes and ends at disconnect or hub restart; reconnect starts a new unmuted session. Messages already queued before mute can still arrive.",
   mute_attempts: "Mute/unmute attempts",
   mute_applied: "Mute operations applied",

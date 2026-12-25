@@ -17,7 +17,8 @@ struct MuteStatistics {std::array<std::uint64_t,mute_statistic_names.size()> val
 class MuteCore final {
 public:
     MuteCore(users::SessionManager& sessions,security::RolePolicy policy) noexcept:sessions_(sessions),policy_(policy){}
-    [[nodiscard]] MuteError check(users::SessionId actor,users::SessionId target,MuteScope scope,users::TimePoint now) const noexcept;
+    [[nodiscard]] MuteError check(users::SessionId actor, std::optional<users::SessionId> target,
+        MuteScope scope, users::TimePoint now) const noexcept;
     [[nodiscard]] MuteError apply(users::SessionId actor,users::SessionId target,MuteScope scope,bool enabled,users::TimePoint now) noexcept;
 private:
     users::SessionManager& sessions_;

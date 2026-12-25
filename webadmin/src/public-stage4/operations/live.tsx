@@ -133,7 +133,8 @@ export function OnlineUsersPanel({ csrf, role }: { csrf: string; role: "owner" |
     {presence?.truncated && <p className="api-note">{t.usersTruncated}</p>}
     {presence && (presence.users.length ? <ul className="data-list">{presence.users.map((user, index) =>
       <li key={user.session ?? index}><strong>{user.nickname}</strong><span>{user.transport.toUpperCase()} · {t[`role_${user.role}`]}
-        {user.public_muted || user.private_muted ? " · " + t.mute : ""}</span>
+        {user.public_muted && <> · {t.usersPublicMute} ({t.usersMuted})</>}
+        {user.private_muted && <> · {t.usersPrivateMute} ({t.usersMuted})</>}</span>
         {presence.moderation_instance && user.session && (user.role === "guest" || roleRank[user.role] < roleRank[role]) &&
           <button type="button" disabled={activity.busy} onClick={() => setSelected(user)}>{local("Kick", "Wyrzuć")}</button>}
       </li>)}</ul> : <p className="empty-panel">{local("No users online.", "Brak użytkowników online.")}</p>)}
@@ -152,7 +153,7 @@ export function useHubSnapshot() {
   const [snapshot, setSnapshot] = useState<HubSnapshot | null>(null);
   function refresh() {
     setSnapshot(null);
-    void activity.run(signal => api<HubSnapshot>("hub/status", signal), setSnapshot);
+    void activity.run(async signal => parseSnapshot(await api<unknown>("hub/status", signal)), setSnapshot);
   }
   useEffect(() => { refresh(); }, []);
   return { ...activity, snapshot, setSnapshot, refresh };
@@ -233,13 +234,15 @@ export function HubMetricsPanel({ view }: { view: HubMetricsView }) {
       {view === "moderation" && <>
         <ModerationRules snapshot={snapshot} t={t}/>
         <KickStatistics snapshot={snapshot} t={t}/>
-        <MuteStatistics snapshot={snapshot} t={t}/>
-        {snapshot.ban_refresh && <BanRefresh stats={snapshot.ban_refresh}/>}
       </>}
       {view === "configuration" && <>
         <StartupConfiguration snapshot={snapshot} t={t} number={number}/>
         <Roles snapshot={snapshot} t={t}/>
       </>}
+    </>}
+    {view === "moderation" && <>
+      <MuteStatistics snapshot={snapshot} t={t} number={number}/>
+      {snapshot?.ban_refresh && <BanRefresh stats={snapshot.ban_refresh}/>}
     </>}
   </div>;
 }

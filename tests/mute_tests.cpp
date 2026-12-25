@@ -92,6 +92,8 @@ void hierarchy(){
     }
     require(hub.mute(6,1,static_cast<MuteScope>(99),true)==MuteError::invalid_scope);
     require(hub.mute(6,1,MuteScope::all,true,{})==MuteError::invalid_time&&!hub.chat_mute(1)->public_chat);
+    require(hub.mute(1,0,MuteScope::all,true)==MuteError::forbidden);
+    require(hub.mute(6,0,MuteScope::all,true)==MuteError::unavailable);
     require(hub.mute(6,99,MuteScope::all,true)==MuteError::unavailable);
     require(hub.mute(4,1,MuteScope::public_chat,true)==MuteError::none);
     require(hub.chat_mute(1)==users::ChatMute{true,false});
@@ -146,7 +148,15 @@ void commands(){
         hub.receive(2,parse("BMSG "+mod+" "+encoded));require(drain(hub,2).starts_with("ISTA 100 Mute\\srefused"));require(drain(hub,1).empty()&&drain(hub,3).empty());
     }
     hub.receive(2,parse("BMSG "+mod+" +unmute\\sRole1 ME1"));require(drain(hub,2).starts_with("ISTA 100")&&hub.chat_mute(1)->public_chat);
+    for (const auto& malformed : {"+unmute\\sRole1 PM" + mod, std::string("+unmute\\nRole1")}) {
+        hub.receive(2, parse("BMSG " + mod + " " + malformed));
+        require(drain(hub,2).starts_with("ISTA 100 Mute\\srefused"));
+        require(hub.chat_mute(1)->public_chat && drain(hub,1).empty() && drain(hub,3).empty());
+    }
+    require(hub.chat_statistics() == before);
     hub.receive(1,parse("BMSG "+reg+" +mute\\sGuest88"));require(drain(hub,1).starts_with("ISTA 125 Mute\\sdenied"));require(!hub.chat_mute(3)->public_chat);
+    hub.receive(2,parse("BMSG "+mod+" +mute\\sMissingUser"));
+    require(drain(hub,2).starts_with("ISTA 100 Mute\\starget\\sunavailable"));
     hub.receive(2,parse("DMSG "+mod+" "+guest+" +mute\\sRole1"));require(drain(hub,3).find("+mute\\sRole1")!=std::string::npos);
     // A nickname update cannot clear a session's mute; closing does clear it.
     require(hub.mute(2,3,admin::MuteScope::all,true)==admin::MuteError::none);clear(hub,{1,2,3});
@@ -174,18 +184,47 @@ void plans_and_lifetime(){
     const auto snapshot=sessions.snapshot(a);require(snapshot->chat_mute==users::ChatMute{false,true});
     const auto future=users::TimePoint{}+std::chrono::seconds(2);
     require(moderation.apply(b,a,admin::MuteScope::private_chat,true,future)==admin::MuteError::none);
+    require(moderation.check(b,a,admin::MuteScope::all,future-std::chrono::seconds(1))==admin::MuteError::invalid_time);
     require(moderation.apply(b,a,admin::MuteScope::all,false,future-std::chrono::seconds(1))==admin::MuteError::invalid_time);
     require(sessions.find(a)->chat_mute()==users::ChatMute{false,true});
     require(!sessions.begin_close(a,users::CloseCause::peer_closed,future)&&sessions.find(a)->chat_mute()==users::ChatMute{});
     require(sessions.set_chat_mute(a,{true,true},{}).has_value());
 }
 void allocation_and_flood(){
-    using admin::MuteError;using admin::MuteScope;bool before=false,after=false;
-    for(int n=0;n<60&&!(before&&after);++n){LoginHub hub(limits());(void)login(hub,1,1);(void)login(hub,2,2);clear(hub,{1,2});
-        fail_after=n;const auto result=hub.mute(2,1,MuteScope::all,true);fail_after=-1;
-        if(result==MuteError::resources){before=true;require(hub.chat_mute(1)==users::ChatMute{}&&hub.mute_statistics().values[1]==0);}
-        else{require(result==MuteError::none&&hub.mute_statistics().values[1]==1);if(hub.mute_statistics().values[5])after=true;}
-    }require(before&&after);
+    bool preparation_failed = false;
+    for (int n = 0; n < 60; ++n) {
+        LoginHub hub(limits());
+        (void)login(hub,1,1);
+        const auto mod = login(hub,2,2);
+        clear(hub,{1,2});
+        const auto command = parse("BMSG " + mod + " +mute\\sRole1");
+        fail_after = n;
+        hub.receive(2, command);
+        fail_after = -1;
+        const auto stats = hub.mute_statistics().values;
+        if (stats[4]) {
+            preparation_failed = true;
+            require(hub.chat_mute(1) == users::ChatMute{} && stats[1] == 0 && drain(hub,1).empty());
+            require(drain(hub,2).starts_with("ISTA 100 Mute\\stemporarily\\sunavailable"));
+        } else if (stats[1]) {
+            require(hub.chat_mute(1) == users::ChatMute{true,true});
+        }
+    }
+    require(preparation_failed);
+
+    auto bounded = limits();
+    bounded.output_per_client = 512;
+    bounded.output_total = 4096;
+    LoginHub backed_up(bounded);
+    (void)login(backed_up,1,1);
+    const auto actor = login(backed_up,2,2);
+    clear(backed_up,{1,2});
+    const auto queued = backed_up.send_hub_message(std::string(490, 'x'), users::SessionId::from_value(1));
+    require(std::get<chat::DispatchReport>(queued).queued == 1);
+    backed_up.receive(2, parse("BMSG " + actor + " +mute\\sRole1"));
+    require(backed_up.must_close(1) && backed_up.mute_statistics().values[1] == 1);
+    require(backed_up.mute_statistics().values[5] == 1 && drain(backed_up,2).starts_with("ISTA 000 User\\smuted"));
+
     auto settings=limits();settings.anti_flood=chat::FloodLimits{};settings.anti_flood->message_burst=1;
     LoginHub hub(settings);const auto reg=login(hub,1,1),mod=login(hub,2,2);clear(hub,{1,2});
     hub.receive(2,parse("BMSG "+mod+" +mute\\sRole1"));clear(hub,{1,2});

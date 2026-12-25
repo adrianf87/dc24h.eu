@@ -173,6 +173,8 @@ Kick refused; use +kick <nickname> [reason]	Odmowa wyrzucenia. Użyj +kick <nick
 User muted	Wyciszono użytkownika
 User unmuted	Przywrócono czat użytkownika
 Mute denied	Odmowa wyciszenia
+Mute target unavailable	Użytkownik niedostępny
+Mute temporarily unavailable	Wyciszanie chwilowo niedostępne
 Mute refused; use +mute or +unmute <nickname> [public|private|all]	Odmowa wyciszenia. Użyj +mute lub +unmute <nick> [public|private|all]
 Public chat muted	Wyciszono czat publiczny
 Public chat unmuted	Przywrócono czat publiczny

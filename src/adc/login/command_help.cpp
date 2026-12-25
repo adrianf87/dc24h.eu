@@ -34,14 +34,16 @@ const HubCommandInfo* find_hub_command(const Message& message, bool to_bot) noex
         message.parameters.empty()) { return nullptr; }
     auto text = std::string_view(message.parameters.front());
     if (text.empty() || (text.front() != '!' && (to_bot || text.front() != '+'))) { return nullptr; }
-    const auto name = take_word(text);
+    const auto name = text.substr(0, text.find_first_of(" \n"));
     const auto entry = std::ranges::find(hub_commands, name, &HubCommandInfo::name);
     if (entry == std::end(hub_commands)) { return nullptr; }
+    const bool mute_command = entry->command == HubCommand::mute || entry->command == HubCommand::unmute;
+    if (!mute_command && name.size() < text.size() && text[name.size()] == '\n') { return nullptr; }
     if (!to_bot) {
         const auto checked = parse_msg_flags(std::span(message.parameters).subspan(1));
         const auto* flags = std::get_if<MsgFlags>(&checked);
-        // The chat path handles PM-marked broadcasts and malformed flags.
-        if (!flags || flags->private_group) { return nullptr; }
+        // Mute commands refuse all flags in their private syntax reply.
+        if (!flags || (flags->private_group && !mute_command)) { return nullptr; }
     }
     return entry;
 }

@@ -739,7 +739,7 @@ export default function App({ mode }: { mode: WebAdminMode }) {
           )}
           {page === "bans" && <Bans t={t} />}
           {page === "audit" && <AuditLog t={t} />}
-          {page === "mute" && <MuteStatistics snapshot={snapshot} t={t} />}
+          {page === "mute" && <MuteStatistics snapshot={snapshot} t={t} number={number} />}
           {page === "kick" && <KickStatistics snapshot={snapshot} t={t} />}
           {page === "adminCore" && <AdminCore t={t} />}
           {page === "roles" && <Roles snapshot={snapshot} t={t} />}
