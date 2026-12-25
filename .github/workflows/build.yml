@@ -15,7 +15,9 @@ env:
 
 concurrency:
   group: dc24h-ubuntu-matrix-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  # Pull requests qualify the latest head. A newer commit cancels the previous
+  # run of this workflow on the same ref. Pushes to main keep every SHA.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   application:

@@ -8,7 +8,7 @@ The application job builds C++ Release, runs the full CTest inventory including 
 
 The Stage V security and end-to-end workflow runs isolated checks for C++, WebAdmin, Chromium, and the MariaDB-backed public gateway on all three Ubuntu images. Pull requests with relevant source, configuration, or test changes use the PR head. Pushes to `main` qualify the resulting main commit. The reports include a source SHA and a SHA-256 manifest. [Stage V workflow](../../.github/workflows/stage5-security-e2e.yml)
 
-Concurrency uses one group per workflow and ref with `cancel-in-progress: false`. The application job has a 120-minute timeout and sanitizer jobs have 90 minutes. Each run qualifies its recorded source SHA. [Current GitHub Actions results](https://github.com/adrianf87/dc24h.eu/actions)
+Concurrency uses one group per workflow and ref. Pull requests cancel an in-progress run of the same workflow when a newer commit arrives, so the latest head can start without waiting for superseded matrices. Pushes to `main` keep `cancel-in-progress` disabled and still qualify every recorded source SHA. The application job has a 120-minute timeout and sanitizer jobs have 90 minutes. A cancelled pull-request run is not exact-head evidence. [Current GitHub Actions results](https://github.com/adrianf87/dc24h.eu/actions)
 
 ## Debian 12 and 13 — QEMU/KVM qualification
 

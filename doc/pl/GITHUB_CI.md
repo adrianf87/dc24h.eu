@@ -8,7 +8,7 @@ Zadanie aplikacji kompiluje C++ Release, uruchamia pełny CTest wraz z testami s
 
 Workflow bezpieczeństwa i testów end-to-end Etapu V obejmuje izolowane testy C++, WebAdminu, Chromium i publicznej bramy z MariaDB na wszystkich trzech obrazach Ubuntu. PR-y zmieniające kod, konfigurację lub testy sprawdzają commit gałęzi PR. Push do `main` sprawdza wynikowy commit tej gałęzi. Raporty zawierają SHA źródła oraz manifest SHA-256. [Workflow Etapu V](../../.github/workflows/stage5-security-e2e.yml)
 
-Jedna grupa współbieżności na workflow i ref ma `cancel-in-progress: false`. Zadanie aplikacji ma limit 120 minut, a sanitizery 90 minut. Każdy przebieg potwierdza zapisany w nim SHA źródła. [Bieżące wyniki GitHub Actions](https://github.com/adrianf87/dc24h.eu/actions)
+Jedna grupa współbieżności na workflow i ref. Pull request anuluje trwający przebieg tego samego workflow po nadejściu nowszego commita, żeby najnowszy HEAD mógł wystartować bez czekania na zastąpione macierze. Push do `main` zostawia `cancel-in-progress` wyłączone i nadal kwalifikuje każdy zapisany SHA źródła. Zadanie aplikacji ma limit 120 minut, a sanitizery 90 minut. Anulowany przebieg pull requesta nie jest dowodem exact-head. [Bieżące wyniki GitHub Actions](https://github.com/adrianf87/dc24h.eu/actions)
 
 ## Debian 12 i 13 — kwalifikacja QEMU/KVM
 

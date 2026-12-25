@@ -2,6 +2,7 @@
 
 ## dc24h.eu RC.2 Build 85
 
+- Cancel superseded pull-request CI runs of the same workflow and ref when a newer commit arrives, and give Stage III, Stage IV and Stage V workflows the same per-ref concurrency group. Pushes to `main` still qualify every SHA. The Ubuntu, sanitizer, WebAdmin, CodeQL, Debian and Stage matrices stay unchanged.
 - Clear a Stage IV staff-directory selection after demotion out of staff, hide account creation while Staff only is checked, and describe `dc24h-owner` password files as 0600/0400 to match the private-file reader.
 - Refuse a maintenance role assignment that repeats the account's current role, so a no-op request cannot disable the account or delete its ADC credential.
 - Require an explicit new role in the maintenance and Stage IV account panels, omit the current role, and hide activate, disable, reset and role changes for equal or higher targets once the proven actor is known.

@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: stage4-ubuntu-qualification-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   stage4-ubuntu:
     name: Stage IV isolated tests / ${{ matrix.os }}

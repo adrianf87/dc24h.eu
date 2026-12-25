@@ -87,6 +87,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: stage4-public-design-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   design-boundary:
     name: Offline Stage IV scope and private gateway regression / ${{ matrix.os }}
