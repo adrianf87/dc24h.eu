@@ -1,5 +1,13 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 86
+
+- Refuse `dc24h-owner --transfer` of a WebAdmin-only Owner while another Owner exists, so the `initial_owner` mailbox cannot remain on a disabled Administrator.
+- Keep Hub Owner transfer unchanged when `dc24h_emails` is present, and move the shared Owner mailbox to a successor without an email row in the same ownership transaction.
+- Refuse Hub Owner bootstrap when an enrolled shared Owner already holds the mailbox and an ADC credential.
+- Keep Pinger accounts out of SQL staff pages, and document the current hub catalog, Unicode password policy and Stage IV mailbox rules for Operators.
+- Add the Build 86 upgrade manifest for the Stage IV installation inventory with hub migration 13 and WebAdmin migration 11. Build 85 can upgrade directly.
+
 ## dc24h.eu RC.2 Build 85
 
 - Check that all hub binaries and WebAdmin assets in the Stage IV file inventory are present before copying release files over an installation.

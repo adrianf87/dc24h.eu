@@ -9,7 +9,8 @@
 This increment builds on [Permissions](PERMISSIONS.md) from main. Staff accounts
 are Moderator, Operator, Administrator and Owner. Their authority comes from
 persistent checked account roles and successful authentication, never client INF
-or a browser-selected role. Registered/VIP users are outside the staff directory.
+or a browser-selected role. Registered, VIP and Pinger accounts are outside the
+staff directory.
 Disabled staff remain visible, but cannot authenticate or prove administrative
 operations. The directory describes persistent accounts, not online presence.
 
@@ -41,8 +42,9 @@ account that is not yet staff. Owner cannot be assigned or removed by that form.
 `dc24h-owner` is installed alongside `dc24h` and `dc24h-account-admin`. It opens no
 hub/API listeners, performs no migration and prints only fixed diagnostic text
 plus IDs/revisions. It reads an existing private INI configuration with database
-enabled and ADC authentication disabled. It requires the current clean schema v7.
-No SQL files, manifest or stored account schema change in this increment.
+enabled and ADC authentication disabled. It requires the current clean hub
+catalog (pending and dirty migration history refused). The Operators increment
+itself did not change SQL files; current databases use hub migrations 0001–0013.
 
 Stop **every** serving hub and maintenance writer before use. The explicit
 `--confirm-stopped` acknowledges this requirement; it does not stop or detect
@@ -72,9 +74,11 @@ enabled = off
 ```
 
 The existing SQL account needs SELECT, INSERT, UPDATE and DELETE privileges on the
-relevant account/credential tables; no new database grants are applied by the tool.
-Store account passwords in separate private files with at least 15 characters,
-following the existing account password policy. A trailing LF/CRLF is stripped.
+relevant account/credential tables, and SELECT/UPDATE on `dc24h_emails` when that
+Stage IV table exists; no new database grants are applied by the tool.
+Store account passwords in separate private files with at least 15 Unicode
+scalars and at most 1024 UTF-8 bytes, following the existing account password
+policy. A trailing LF/CRLF is stripped.
 `[general] language = pl` selects Polish completion/refusal messages; field names
 and flags remain EN/US. `--help` describes both command forms; `--version` reports
 the release without reading configuration or contacting SQL.
@@ -88,8 +92,11 @@ dc24h-owner --config /etc/dc24h/owner-maintenance.ini \
 ```
 
 Bootstrap creates one **new active Owner** with a scrypt account verifier. It
-refuses any existing Owner, including disabled ones, and never promotes an
+refuses an existing Hub Owner, including disabled ones, and never promotes an
 existing account or resets a forgotten password. An existing name is rejected.
+When Stage IV mailboxes exist, a WebAdmin-only Owner does not occupy the Hub
+Owner slot. A shared Owner that already holds the `initial_owner` mailbox and an
+ADC credential does occupy that slot, so a second Hub Owner is refused.
 A per-database, nonblocking MariaDB advisory lock serializes bootstrap/transfer
 requests; concurrent first-Owner requests cannot both succeed. Trusted SQL writers
 must remain stopped: they are outside this application lock protocol.
@@ -125,6 +132,13 @@ committed ownerless state. Legacy multiple Owners created through trusted SQL
 are preserved; transfer replaces only the proven actor and does not change their
 count. This tool does not silently consolidate or recover such accounts.
 
+When `dc24h_emails` exists, Hub Owner transfer leaves mailboxes unchanged. A
+WebAdmin-only Owner (`initial_owner=1` while another Owner exists) is refused, so
+the panel mailbox cannot be stranded on a disabled Administrator. Transfer of
+the sole shared Owner moves that `initial_owner` mailbox to the successor in the
+same transaction when the successor has no email row; a successor that already
+has a mailbox is refused.
+
 Proofs are checked before locking; complete metadata and exact credential records
 are rechecked under account locks in ascending ID order. Wrong proofs, stale
 revisions, self-transfer, disabled/non-Owner actors and non-active/non-Administrator
@@ -144,7 +158,10 @@ production account changes are explicit operator actions, not release steps.
 Native tests cover simultaneous first-Owner requests, disabled-owner bootstrap
 refusal, both proofs, hierarchy, stale snapshots/credential races, rollback of
 both updated accounts on missing DELETE privileges, revision increments, secret
-preservation, ADC invalidation and SQL staff pagination across non-staff gaps.
+preservation, ADC invalidation, SQL staff pagination across non-staff gaps
+including Pinger accounts, WebAdmin-only Owner transfer refusal, Hub Owner
+transfer with mailboxes present, shared-Owner mailbox handover and refusal of
+Hub Owner bootstrap beside an enrolled shared Owner.
 A real CLI test uses disposable MariaDB for bootstrap/transfer, stale replay,
 private-file checks and redacted output. Actual private HTTP, Node adapter and
 Chromium tests cover filtered staff records, old-API refusal, demotion and Polish

@@ -174,6 +174,41 @@ void shared_web_owner(const OwnerFixture& f, const fs::path& source) {
     require(db.sql(state) == "active:2" && db.sql(unverified) == "1" && db.sql(credential) == "DC24HADC2");
     db.sql("CALL dc24h.stage4_confirm_owner(" + owner + ",2,UNIX_TIMESTAMP() * 1000)");
     require(db.sql(state) == "active:3" && db.sql(unverified) == "0");
+    const auto hub = db.sql("SELECT id FROM dc24h.dc24h_accounts WHERE name='OwnerCLISuccessor'");
+    db.sql("INSERT INTO dc24h.dc24h_accounts(name,role,status,created_at,updated_at) "
+           "SELECT 'WebOwnerSuccessor','administrator','active',created_at,updated_at FROM dc24h.dc24h_accounts WHERE id=" +
+           owner + ';');
+    const auto successor = db.sql("SELECT id FROM dc24h.dc24h_accounts WHERE name='WebOwnerSuccessor'");
+    db.sql("INSERT INTO dc24h.dc24h_account_credentials(account_id,verifier,created_at) SELECT " +
+           successor + ",verifier,created_at FROM dc24h.dc24h_account_credentials WHERE account_id=" + owner + ';');
+    f.stopped({"--transfer", owner, "--revision", "3", "--to", successor, "--to-revision", "1",
+               "--password-file", proof, "--target-password-file", proof});
+    require(db.sql("SELECT CONCAT(role,':',status) FROM dc24h.dc24h_accounts WHERE id=" + owner) == "owner:active");
+    require(db.sql("SELECT account_id FROM dc24h.dc24h_emails WHERE initial_owner=1") == owner);
+    require(db.sql("SELECT COUNT(*) FROM dc24h.dc24h_accounts WHERE role='owner' AND status='active'") == "2");
+    db.sql("INSERT INTO dc24h.dc24h_accounts(name,role,status,created_at,updated_at) "
+           "SELECT 'HubOwnerCLINext','administrator','active',created_at,updated_at FROM dc24h.dc24h_accounts WHERE id=" +
+           hub + ';');
+    const auto hub_next = db.sql("SELECT id FROM dc24h.dc24h_accounts WHERE name='HubOwnerCLINext'");
+    db.sql("INSERT INTO dc24h.dc24h_account_credentials(account_id,verifier,created_at) SELECT " +
+           hub_next + ",verifier,created_at FROM dc24h.dc24h_account_credentials WHERE account_id=" + hub + ';');
+    const auto hub_transfer = f.stopped({"--transfer", hub, "--revision", "2", "--to", hub_next, "--to-revision", "1",
+                                         "--password-file", f.proof.string(), "--target-password-file", f.proof.string()}, true);
+    contains(hub_transfer, "former_owner_id=" + hub);
+    require(db.sql("SELECT CONCAT(role,':',status) FROM dc24h.dc24h_accounts WHERE id=" + hub) == "administrator:disabled");
+    require(db.sql("SELECT CONCAT(role,':',status) FROM dc24h.dc24h_accounts WHERE id=" + hub_next) == "owner:active");
+    require(db.sql("SELECT account_id FROM dc24h.dc24h_emails WHERE initial_owner=1") == owner);
+    db.sql("UPDATE dc24h.dc24h_accounts SET role='administrator',status='disabled' WHERE id=" + hub_next);
+    require(db.sql("SELECT COUNT(*) FROM dc24h.dc24h_accounts WHERE role='owner' AND status='active'") == "1");
+    f.stopped({"--bootstrap", "SharedHubBypass", "--password-file", f.proof.string()});
+    const auto shared_transfer = f.stopped({"--transfer", owner, "--revision", "3", "--to", successor, "--to-revision", "1",
+                                            "--password-file", proof, "--target-password-file", proof}, true);
+    contains(shared_transfer, "former_owner_id=" + owner);
+    require(db.sql("SELECT CONCAT(role,':',status) FROM dc24h.dc24h_accounts WHERE id=" + owner) == "administrator:disabled");
+    require(db.sql("SELECT CONCAT(role,':',status) FROM dc24h.dc24h_accounts WHERE id=" + successor) == "owner:active");
+    require(db.sql("SELECT CONCAT(account_id,':',email) FROM dc24h.dc24h_emails WHERE initial_owner=1") ==
+            successor + ":webowner@example.test");
+    require(db.sql("SELECT COUNT(*) FROM dc24h.dc24h_accounts WHERE role='owner' AND status='active'") == "1");
     db.sql("DROP TABLE dc24h.dc24h_emails");
 }
 

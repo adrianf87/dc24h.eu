@@ -1,4 +1,4 @@
-# WebAdmin — 0.9.20-rc.2+build.85
+# WebAdmin — 0.9.20-rc.2+build.86
 
 The language switch opens the corresponding guide from the Git revision used
 to build the UI. See the [WebAdmin development history](WEBADMIN_HISTORY.md)

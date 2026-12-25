@@ -50,12 +50,19 @@ public:
     // Local trusted provisioning only, never exposed through HTTP. First Owner
     // is active with a separate account password and no ADC identity/credential.
     // Stage IV supplies the mailbox for a disabled Owner pending verification.
-    // Refuses any existing Owner, including disabled ones. No schema changes.
+    // Hub bootstrap refuses an existing Hub Owner, including disabled ones, and
+    // also refuses a shared Owner that already holds the mailbox and an ADC
+    // credential. Stage IV bootstrap refuses an existing initial_owner mailbox.
+    // A WebAdmin-only Owner does not block Hub Owner bootstrap. No schema changes.
     [[nodiscard]] StoredAccount bootstrap_owner(std::string_view name,
         std::string_view password, Timestamp created_at, std::optional<std::string_view> stage4_email = std::nullopt);
     // Both active snapshots and password proofs are required. Target must be an
     // Administrator. Atomically makes target active Owner, actor disabled Admin,
     // increments both revisions and deletes both ADC credentials.
+    // When Stage IV mailboxes exist, a Hub Owner transfer leaves them in place.
+    // A WebAdmin-only Owner is refused while another Owner exists. Transfer of
+    // the sole shared Owner moves the initial_owner mailbox to a successor that
+    // has no email row, in the same transaction.
     [[nodiscard]] OwnershipTransfer transfer_ownership(const StoredAccount& owner,
         std::string_view owner_password, const StoredAccount& successor,
         std::string_view successor_password, Timestamp changed_at);

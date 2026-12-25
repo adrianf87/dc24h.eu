@@ -37,6 +37,41 @@ bool stage4_mailbox(std::string_view email) {
         alphanumeric.find(domain.front()) != alphanumeric.npos &&
         alphanumeric.find(domain.back()) != alphanumeric.npos;
 }
+bool emails_present(database::Connection& c) {
+    return c.scalar("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() "
+                    "AND table_name='dc24h_emails'") == "1";
+}
+void lock_mailbox(database::Connection& c, std::uint64_t id) {
+    (void)c.query("SELECT account_id FROM dc24h_emails WHERE account_id=? FOR UPDATE",
+                  parameters(id), {1, 1, 20, 32});
+}
+// Hub Owner transfer leaves mailboxes untouched. A WebAdmin-only Owner cannot
+// transfer while another Owner exists. The sole Owner with the initial_owner
+// mailbox is the shared Owner; transfer then moves that mailbox to a successor
+// that has no email row.
+bool transfer_moves_mailbox(database::Connection& c, const StoredAccount& owner,
+    const StoredAccount& successor, bool locked) {
+    if (!emails_present(c)) { return false; }
+    const auto owner_id = owner.account.id().value();
+    const auto successor_id = successor.account.id().value();
+    if (locked) {
+        if (owner_id < successor_id) { lock_mailbox(c, owner_id); lock_mailbox(c, successor_id); }
+        else { lock_mailbox(c, successor_id); lock_mailbox(c, owner_id); }
+    }
+    if (c.scalar("SELECT COUNT(*) FROM dc24h_emails WHERE account_id=? AND initial_owner=1",
+                 {std::to_string(owner_id)}) != "1") {
+        return false;
+    }
+    if (c.scalar("SELECT COUNT(*) FROM dc24h_accounts WHERE role='owner' AND id<>?",
+                 {std::to_string(owner_id)}) != "0") {
+        fail(ManagementErrorKind::unauthorized);
+    }
+    if (c.scalar("SELECT COUNT(*) FROM dc24h_emails WHERE account_id=?",
+                 {std::to_string(successor_id)}) != "0") {
+        fail(ManagementErrorKind::unauthorized);
+    }
+    return true;
+}
 } // namespace
 
 StoredAccount AccountManagementService::bootstrap_owner(std::string_view name,
@@ -71,6 +106,15 @@ StoredAccount AccountManagementService::bootstrap_owner(std::string_view name,
                        "SELECT COUNT(*) FROM dc24h_accounts a WHERE a.role='owner' AND NOT EXISTS "
                        "(SELECT 1 FROM dc24h_emails e WHERE e.account_id=a.id AND e.initial_owner=1)";
     if (connection_.scalar(owners) != "0") { fail(ManagementErrorKind::unauthorized); }
+    // A shared Owner already holds the hub slot through the initial_owner mailbox
+    // and an enrolled ADC credential. Dual-owner installs keep a mailbox Owner
+    // without ADC, so Hub Owner bootstrap remains available until that share.
+    if (!stage4_email && web_tables && connection_.scalar(
+            "SELECT COUNT(*) FROM dc24h_accounts a JOIN dc24h_emails e ON e.account_id=a.id "
+            "JOIN dc24h_account_adc_credentials c ON c.account_id=a.id "
+            "WHERE a.role='owner' AND e.initial_owner=1") != "0") {
+        fail(ManagementErrorKind::unauthorized);
+    }
     auto result = repository.insert_in_transaction({checked->text(),Role::owner,
         stage4_email ? Status::disabled : Status::active,{time,time,{}}});
     database::Parameters bound; EraseParameters erase{bound}; bound.reserve(3);
@@ -109,6 +153,7 @@ OwnershipTransfer AccountManagementService::transfer_ownership(const StoredAccou
     auto target_proof = capture(successor); EraseResult erase_target{target_proof}; valid_credential(target_proof,successor);
     if (!detail::verify_password(owner_password,*owner_proof.rows[0][0]) ||
         !detail::verify_password(successor_password,*target_proof.rows[0][0])) { fail(ManagementErrorKind::unauthorized); }
+    const bool moves_mailbox = transfer_moves_mailbox(connection_, owner, successor, false);
     const auto former = std::get<Account>(owner.account.with_access(Role::administrator,Status::disabled,time));
     const auto next = std::get<Account>(successor.account.with_access(Role::owner,Status::active,time));
     const auto lock = ownership_lock_name(connection_);
@@ -123,7 +168,13 @@ OwnershipTransfer AccountManagementService::transfer_ownership(const StoredAccou
     };
     if (owner.account.id().value() < successor.account.id().value()) { check(owner,owner_proof); check(successor,target_proof); }
     else { check(successor,target_proof); check(owner,owner_proof); }
+    if (transfer_moves_mailbox(connection_, owner, successor, true) != moves_mailbox) { fail(ManagementErrorKind::stale); }
     OwnershipTransfer result{repository.update_in_transaction(owner,former),repository.update_in_transaction(successor,next)};
+    if (moves_mailbox && connection_.execute_prepared(
+            "UPDATE dc24h_emails SET account_id=? WHERE account_id=? AND initial_owner=1",
+            parameters(successor.account.id().value(), owner.account.id().value())).affected_rows != 1) {
+        fail(ManagementErrorKind::invalid_record);
+    }
     for (const auto& value : {owner.account.id(),successor.account.id()}) {
         if (connection_.execute_prepared("DELETE FROM dc24h_account_adc_credentials WHERE account_id=?",parameters(value.value())).affected_rows > 1) {
             fail(ManagementErrorKind::invalid_record);

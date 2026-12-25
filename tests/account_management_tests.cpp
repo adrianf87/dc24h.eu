@@ -200,11 +200,46 @@ void ownership(const Options& options, const std::string& key_path) {
     const auto disabled=repository.update(changed.new_owner,std::get<Account>(changed.new_owner.account.with_access(Role::owner,Status::disabled,21)));
     rejects(ManagementErrorKind::unauthorized,[&]{ (void)service.bootstrap_owner("DisabledOwnerBypass",original,22); });
     (void)repository.update(disabled,std::get<Account>(disabled.account.with_access(Role::owner,Status::active,22)));
+    c.execute("CREATE TABLE dc24h_emails (account_id BIGINT NOT NULL PRIMARY KEY,"
+              "email VARCHAR(254) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,"
+              "initial_owner TINYINT NULL UNIQUE,verified_at BIGINT NULL,"
+              "FOREIGN KEY (account_id) REFERENCES dc24h_accounts(id)) ENGINE=InnoDB");
+    const auto hub=*repository.find_by_id(changed.new_owner.account.id());
+    const auto web=create(c,"MailboxWebOwner",Role::owner);
+    c.execute("INSERT INTO dc24h_emails(account_id,email,initial_owner,verified_at) VALUES (?,?,1,?)",
+              {std::to_string(web.account.id().value()),"webowner@example.test","22"});
+    const auto web_successor=create(c,"MailboxWebSuccessor",Role::administrator);
+    rejects(ManagementErrorKind::unauthorized,[&]{ (void)service.transfer_ownership(web,original,web_successor,original,23); });
+    require(repository.find_by_id(web.account.id())==web && repository.find_by_id(hub.account.id())==hub);
+    require(c.scalar("SELECT account_id FROM dc24h_emails WHERE initial_owner=1")==std::to_string(web.account.id().value()));
+    const auto hub_successor=create(c,"MailboxHubSuccessor",Role::administrator);
+    const auto hub_changed=service.transfer_ownership(hub,original,hub_successor,original,23);
+    require(hub_changed.new_owner.account.role()==Role::owner && hub_changed.former_owner.account.status()==Status::disabled);
+    require(c.scalar("SELECT account_id FROM dc24h_emails WHERE initial_owner=1")==std::to_string(web.account.id().value()));
+    require(c.scalar("SELECT COUNT(*) FROM dc24h_accounts WHERE role='owner' AND status='active'")=="2");
+    (void)repository.update(hub_changed.new_owner,std::get<Account>(hub_changed.new_owner.account.with_access(Role::administrator,Status::disabled,23)));
+    const auto occupied=create(c,"MailboxOccupiedSuccessor",Role::administrator);
+    c.execute("INSERT INTO dc24h_emails(account_id,email,verified_at) VALUES (?,?,?)",
+              {std::to_string(occupied.account.id().value()),"occupied@example.test","23"});
+    rejects(ManagementErrorKind::unauthorized,[&]{ (void)service.transfer_ownership(web,original,occupied,original,24); });
+    require(repository.find_by_id(web.account.id())==web);
+    const auto shared=service.transfer_ownership(web,original,web_successor,original,24);
+    require(shared.former_owner.account.role()==Role::administrator && shared.former_owner.account.status()==Status::disabled);
+    require(shared.new_owner.account.role()==Role::owner && shared.new_owner.account.status()==Status::active);
+    require(c.scalar("SELECT CONCAT(account_id,':',email) FROM dc24h_emails WHERE initial_owner=1")==
+            std::to_string(web_successor.account.id().value())+":webowner@example.test");
+    require(c.scalar("SELECT COUNT(*) FROM dc24h_emails WHERE account_id=?",{std::to_string(web.account.id().value())})=="0");
+    enroll(c,*key,shared.new_owner,original,"MailboxSharedADC",73,24);
+    rejects(ManagementErrorKind::unauthorized,[&]{ (void)service.bootstrap_owner("SharedHubBypass",original,25); });
+    c.execute("DROP TABLE dc24h_emails");
+    const auto staff_before=repository.list_staff_after(0,50);
+    require(!staff_before.empty());
     for (int i=0;i<28;++i) { (void)repository.insert({"StaffGap"+std::to_string(i)}); }
+    (void)repository.insert({"StaffPinger",Role::pinger});
     const auto moderator=repository.insert({"StaffModerator",Role::moderator});
     const auto op=repository.insert({"StaffOperator",Role::operator_});
     auto page=repository.list_staff_after(0,2); require(page.size()==2);
-    const auto next=repository.list_staff_after(page.back().account.id().value(),2);
+    const auto next=repository.list_staff_after(staff_before.back().account.id().value(),2);
     require(next.size()==2 && next[0]==moderator && next[1]==op);
     require(repository.list_staff_after(op.account.id().value(),2).empty());
     require(scrubbed && !c.in_transaction());
