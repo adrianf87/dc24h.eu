@@ -59,6 +59,12 @@ void unit() {
     c.time=10;c.action=Action::ban_revoke;c.target={1,1};c.subject={};c.reason={};c.ban_kind=bans::Kind::account;
     rejects(ErrorKind::invalid_input,[&]{(void)api.execute(c);});
     c.action=Action::disable;rejects(ErrorKind::invalid_input,[&]{(void)api.execute(c);});
+    c.action=Action::ban_create;c.target={};c.ban_kind=bans::Kind::ip;c.subject="192.0.2.1";c.reason="Timed";
+    c.duration_seconds.reset();
+    for (const auto expiry : {c.time - 1, c.time, accounts::max_timestamp + 1}) {
+        c.expires_at = expiry;
+        rejects(ErrorKind::invalid_input, [&] { (void)api.execute(c); });
+    }
 }
 void integration(const database::Options& options) {
     using namespace accounts;

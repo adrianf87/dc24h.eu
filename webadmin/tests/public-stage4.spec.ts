@@ -232,6 +232,52 @@ test("OTP-authenticated Owner sees actual read-only C++ account statistics in Re
   await expect(page.locator(".api-stats")).toHaveCount(0);
 });
 
+test("Stage IV ban history counts down from the server clock and reloads the filter after revoking", async ({ page }) => {
+  const operations: Record<string, string>[] = [];
+  const ban = { id: "7", kind: "ip", subject: "192.0.2.7", reason: "Fixture policy",
+    created_at: 90, expires_at: 103, created_by: "1", revoked_at: null, revoked_by: null, revision: "3" };
+  let revoked = false;
+  await page.addInitScript(() => { Date.now = () => 253402300000000; });
+  await page.route("**/stage4/v1/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/session")) return route.fulfill({ json: {
+      schema: 1, authenticated: true, role: "owner", csrf: "a".repeat(64),
+    } });
+    if (!path.endsWith("/admin")) return route.fulfill({ status: 404, json: { error: "not_found" } });
+    const operation = route.request().postDataJSON() as Record<string, string>;
+    operations.push(operation);
+    const metadata = { maintenance: true, restart_required: true,
+      observed_at: operation.state === "temporary" ? 100 : 104 };
+    if (operation.operation === "bans.revoke") {
+      revoked = true;
+      return route.fulfill({ json: { schema: 1, data: { ...metadata,
+        ban: { ...ban, revoked_at: 104, revoked_by: "1", revision: "4" } } } });
+    }
+    return route.fulfill({ json: { schema: 1, data: { ...metadata,
+      bans: revoked ? [] : [ban], next_after: null } } });
+  });
+  await page.goto("/public-stage4/index.html#bans");
+  const filter = page.getByLabel("Filtr stanu blokady");
+  const history = page.getByRole("region", { name: "Lista blokad" });
+  await filter.selectOption("temporary");
+  await expect(history.getByRole("cell", { name: "Czasowa", exact: true })).toBeVisible();
+  await expect(history.getByRole("cell", { name: /^[1-3] s$/ })).toBeVisible();
+  await expect(history.getByRole("cell", { name: "Wygasła", exact: true })).toBeVisible({ timeout: 6000 });
+  await filter.selectOption("expired");
+  await history.getByRole("button", { name: "7", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Potwierdzam tę zmianę." }).check();
+  const revoke = page.getByRole("button", { name: "Cofnij wybraną blokadę" });
+  await revoke.click();
+  await expect(history.getByText("Brak blokad pasujących do filtra.")).toBeVisible();
+  await expect(revoke).toBeDisabled();
+  expect(operations).toEqual([
+    { operation: "bans.list", after: "0", state: "temporary" },
+    { operation: "bans.list", after: "0", state: "expired" },
+    { operation: "bans.revoke", id: "7", revision: "3" },
+    { operation: "bans.list", after: "0", state: "expired" },
+  ]);
+});
+
 test("Stage IV links open live probes, session moderation and transfer policy directly", async ({ page }) => {
   const csrf = "a".repeat(64);
   const calls: string[] = [];

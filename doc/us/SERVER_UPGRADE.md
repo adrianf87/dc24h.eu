@@ -4,6 +4,8 @@
 
 ## Build 86 upgrade metadata and path
 
+The Stage IV installation inventory replaces the hub, account service and both WebAdmin builds together to deliver the temporary ban fixes. This revision uses native migration 13 and WebAdmin migration 11.
+
 - The browser and offline installers use the Build 86 upgrade manifest for the hub and WebAdmin. It accepts RC.1 Builds 20–41 and RC.2 Builds 42–86 with compatible installation inventory and migration history. Build 85 can upgrade directly with native migration 13 and WebAdmin migration 11. [Build 86 manifest](../../config/upgrades/0.9.20-rc.2+build.86.json)
 - The rebuilt `dc24h` executable at `/opt/dc24h/bin/dc24h` carries the Ban Core close-cause and `event=banned` logging fix, the live Kick close-cause and `event=kicked` logging fix, plus the earlier search filter, Feature Routing, ADC RES validation, Result Routing, Active/Passive and Search Security fixes. The Stage IV inventory covers replacement from an earlier Build 86 revision and records the new Git SHA. [Ban Core](BAN_CORE.md) · [Kick](KICK.md) · [Search Filters](SEARCH_FILTERS.md) · [Feature Routing](FEATURE_ROUTING.md) · [ADC RES](ADC_RES.md) · [Result Routing](RESULT_ROUTING.md) · [Active/Passive](ACTIVE_PASSIVE.md) · [Search Security](SEARCH_SECURITY.md)
 - Build 86 source revisions are identified by their exact Git SHA in upgrade records. The C++20 Stage III driver, Beta evidence commands and recovery preflight are CMake test targets. Offline upgrades build the hub and WebAdmin with `BUILD_TESTING=OFF`.

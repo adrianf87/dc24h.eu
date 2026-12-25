@@ -4,9 +4,10 @@ import { RefreshCw } from "lucide-react";
 import type { PublicAdminResult } from "../../../server/public-admin.ts";
 import { accountPassword, accountPasswordRule } from "../../lib/account-password.ts";
 import { ADMIN_COUNTERS } from "../../lib/admin.ts";
-import { BAN_FILTERS, banState } from "../../lib/bans.ts";
+import { BAN_FILTERS, banState, durationSeconds, remainingSeconds, type BanFilter } from "../../lib/bans.ts";
 import { isStaff } from "../../lib/accounts.ts";
 import { ACCOUNT_ROLES } from "../../lib/roles.ts";
+import { useBanClock } from "../../lib/useBanClock.ts";
 import {
   Confirm, Notice, Pages, RecordStatus, labels, local, locale, roleLabel, roleRank, t, useAdmin, useOperation,
 } from "./shared.tsx";
@@ -123,49 +124,89 @@ export function BansPanel({ csrf }: { csrf: string }) {
   const activity = useOperation();
   const [rows, setRows] = useState<PublicAdminResult<"bans.list"> | null>(null);
   const [selected, setSelected] = useState<PublicAdminResult<"bans.create">["ban"] | null>(null);
-  const [filter, setFilter] = useState("all");
+  const [filter, setFilter] = useState<BanFilter>("all");
+  const [cursor, setCursor] = useState("0");
   const [expiry, setExpiry] = useState("permanent");
+  const [invalidDuration, setInvalidDuration] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const { now, observe } = useBanClock();
   const load = (after: string, state = filter) => {
+    setCursor(after);
     setRows(null);
     setSelected(null);
-    void activity.run(signal => request("bans.list", { after, state }, signal), setRows);
+    setInvalidDuration(false);
+    setRefreshFailed(false);
+    observe(undefined);
+    void activity.run(signal => request("bans.list", { after, state }, signal), page => {
+      observe(page.observed_at);
+      setRows(page);
+    });
   };
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     const input = new FormData(form);
     const get = (key: string) => String(input.get(key) ?? "");
+    let expiryField = "permanent";
+    if (!selected && expiry === "duration") {
+      try {
+        expiryField = "duration:" + durationSeconds(get("duration_seconds"), "seconds");
+      } catch {
+        setInvalidDuration(true);
+        return;
+      }
+    } else if (!selected && expiry === "until") {
+      expiryField = "until:" + Math.floor(new Date(get("expires_at")).getTime() / 1000);
+    }
+    setInvalidDuration(false);
+    setRefreshFailed(false);
     form.reset();
-    const apply = ({ ban }: PublicAdminResult<"bans.create">) => { setSelected(ban); setRows(null); };
-    if (selected) void activity.run(signal => request("bans.revoke", {
-      id: selected.id, revision: selected.revision,
-    }, signal), apply, true);
-    else void activity.run(signal => request("bans.create", {
-      kind: get("kind"), subject: get("subject"),
-      reason: get("reason"), expiry: expiry === "permanent" ? "permanent" : expiry === "duration" ?
-        "duration:" + get("duration_seconds") : "until:" + Math.floor(new Date(get("expires_at")).getTime() / 1000),
-    }, signal), apply, true);
+    setExpiry("permanent");
+    void activity.run(async signal => {
+      const saved = selected
+        ? await request("bans.revoke", { id: selected.id, revision: selected.revision }, signal)
+        : await request("bans.create", {
+          kind: get("kind"), subject: get("subject"), reason: get("reason"), expiry: expiryField,
+        }, signal);
+      // The write is confirmed even when the subsequent history read fails.
+      const page = await request("bans.list", { after: cursor, state: filter }, signal).catch(() => null);
+      return { saved, page };
+    }, ({ saved, page }) => {
+      observe(page ? page.observed_at : saved.observed_at);
+      setSelected(page?.bans.find(ban => ban.id === saved.ban.id) ?? saved.ban);
+      setRows(page);
+      setRefreshFailed(page === null);
+    }, true);
   }
+  const selectedRemaining = selected ? remainingSeconds(selected, now) : null;
+  const selectedOutsidePage = selected && !rows?.bans.some(ban => ban.id === selected.id);
   return <div className="operation-split">
     <section className="surface operation-card" aria-labelledby="ban-list-heading">
       <div className="api-heading">
         <h2 id="ban-list-heading">{local("Ban list", "Lista blokad")}</h2>
         <label className="inline-field">{t.bansFilter}<select value={filter} disabled={activity.busy} onChange={event => {
-          const state = event.target.value; setFilter(state); load("0", state);
+          const state = event.target.value as BanFilter; setFilter(state); load("0", state);
         }}>{BAN_FILTERS.map(state => <option key={state} value={state}>{t[`bansFilter_${state}`]}</option>)}</select></label>
+        <button type="button" disabled={activity.busy} onClick={() => load(cursor)}>{t.bansRefresh}</button>
       </div>
+      {rows && <p className="api-note">{t.bansClockNote}</p>}
       {rows ? <div className="api-table"><table><thead><tr><th scope="col">ID</th><th scope="col">{t.bansKind}</th><th scope="col">{t.bansSubject}</th>
-        <th scope="col">{t.bansReason}</th><th scope="col">{t.accountsStatus}</th></tr></thead>
+        <th scope="col">{t.bansReason}</th><th scope="col">{t.accountsStatus}</th><th scope="col">{t.bansRemaining}</th></tr></thead>
         <tbody>{rows.bans.map(ban => {
-          const state = banState(ban, rows.observed_at ?? null);
+          const state = banState(ban, now);
+          const remaining = remainingSeconds(ban, now);
           return <tr key={ban.id} className={selected?.id === ban.id ? "selected-row" : undefined}>
-            <td><button className="table-action numeric" type="button" disabled={activity.busy} onClick={() => setSelected(ban)}>{ban.id}</button></td>
+            <td><button className="table-action numeric" type="button" disabled={activity.busy} onClick={() => {
+              setInvalidDuration(false); setSelected(ban);
+            }}>{ban.id}</button></td>
             <td>{t[`ban_${ban.kind}`]}</td><td>{ban.subject}</td><td>{ban.reason}</td>
             <td><RecordStatus tone={state === "permanent" || state === "temporary" ? "warning" : "neutral"}>{t[`bansState_${state}`]}</RecordStatus></td>
+            <td className="numeric">{remaining === null ? "—" : `${remaining} ${t.bansSecondsShort}`}</td>
           </tr>;
         })}</tbody>
       </table>{!rows.bans.length && <p className="empty-panel">{local("No bans match this filter.", "Brak blokad pasujących do filtra.")}</p>}</div> :
-        !activity.busy && <p className="empty-panel">{local("Load the first page to see bans.", "Wczytaj pierwszą stronę, aby zobaczyć blokady.")}</p>}
+        !activity.busy && <p className="empty-panel">{refreshFailed ? t.bansHistoryUnavailable :
+          local("Load the first page to see bans.", "Wczytaj pierwszą stronę, aby zobaczyć blokady.")}</p>}
       <Notice {...activity}/>
       <Pages next={rows?.next_after ?? null} busy={activity.busy} load={load}/>
     </section>
@@ -173,16 +214,22 @@ export function BansPanel({ csrf }: { csrf: string }) {
       <h2 id="ban-action-heading">{selected ? t.bansRevoke : t.bansCreate}</h2>
       <p className="api-note">{local("Changes are saved to the account database. Enforcement requires a hub using that database and a refreshed ban snapshot.",
         "Zmiany trafiają do bazy kont. Wyegzekwowanie bana wymaga huba korzystającego z tej bazy i odświeżenia listy banów.")}</p>
-      {selected && <div className="selection-note api-actions"><p>{t.accountsSelected} <strong>{selected.id}</strong> · {selected.subject}</p>
-        <button type="button" disabled={activity.busy} onClick={() => setSelected(null)}>{t.bansCreate}</button></div>}
+      {selected && <div className="selection-note api-actions"><p>{t.accountsSelected} <strong>{selected.id}</strong> · {selected.subject}
+        {selectedOutsidePage && <> · {t[`bansState_${banState(selected, now)}`]}{selectedRemaining !== null && ` · ${selectedRemaining} ${t.bansSecondsShort}`}</>}
+      </p><button type="button" disabled={activity.busy} onClick={() => {
+        setSelected(null);
+        if (!rows) observe(undefined);
+      }}>{t.bansCreate}</button></div>}
       <form onSubmit={submit}>
-        <fieldset disabled={activity.busy || !!selected?.revoked_at}>
+        <fieldset disabled={activity.busy || selected?.revoked_at != null}>
           {!selected && <>
             <label>{t.bansKind}<select name="kind">{(["account", "cid", "ip"] as const).map(kind =>
               <option key={kind} value={kind}>{t[`ban_${kind}`]}</option>)}</select></label>
             <label>{t.bansSubject}<input name="subject" required maxLength={64} placeholder="192.0.2.0/24 · 2001:db8::/32"/></label>
             <label>{t.bansReason}<input name="reason" required maxLength={256}/></label>
-            <label>{t.bansExpiryMode}<select value={expiry} onChange={event => setExpiry(event.target.value)}>
+            <label>{t.bansExpiryMode}<select value={expiry} onChange={event => {
+              setInvalidDuration(false); setExpiry(event.target.value);
+            }}>
               <option value="permanent">{t.bansPermanent}</option><option value="duration">{t.bansForDuration}</option>
               <option value="until">{t.bansUntil}</option>
             </select></label>
@@ -193,6 +240,7 @@ export function BansPanel({ csrf }: { csrf: string }) {
           <Confirm/><button className={selected ? "" : "button-primary"} type="submit">{selected ? t.bansRevoke : t.bansCreate}</button>
         </fieldset>
       </form>
+      {invalidDuration && <p className="operation-notice" role="status">{t.bansInvalidDuration}</p>}
     </section>
   </div>;
 }

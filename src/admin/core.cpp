@@ -45,6 +45,9 @@ void validate(const Command& c, bool session) {
         if(c.action==Action::ban_create){
             if(!empty(c.target)||c.subject.empty()||c.reason.empty()||!bans::parse_kind(bans::kind_key(c.ban_kind))||(c.expires_at&&c.duration_seconds)){fail(ErrorKind::invalid_input);}
             if(c.duration_seconds){(void)bans::expires_after(c.time,*c.duration_seconds);}
+            if (c.expires_at && (*c.expires_at <= c.time || *c.expires_at > accounts::max_timestamp)) {
+                fail(ErrorKind::invalid_input);
+            }
         }
         else if(!valid_id(c.target.id)||!valid_id(c.target.revision)||!c.subject.empty()||!c.reason.empty()||c.expires_at||c.duration_seconds||c.ban_kind!=bans::Kind::account){fail(ErrorKind::invalid_input);}
         return;

@@ -2,6 +2,9 @@
 
 ## dc24h.eu RC.2 Build 86
 
+- Show the server-clock countdown in the public Stage IV Bans panel and include `observed_at` on ban create and revoke responses from both administrative APIs.
+- Reload the current filtered ban page after a confirmed write in both WebAdmin panels to keep records and page cursors in sync. Describe live refresh in the maintenance save confirmation.
+- Refuse invalid absolute ban expiry before the Admin Core connects to storage, and use the same server timestamp to check CID and account bans at admission and calculate the retry delay for each decision.
 - Keep `CloseCause::banned` as the terminal disconnect reason after a committed CID or account ban, including queue-cap and post-commit allocation fallback, so connection logs still record `event=banned`.
 - Keep `CloseCause::kicked` as the terminal disconnect reason after a successful live kick, including queue-cap and post-commit allocation fallback, so connection logs still record `event=kicked`.
 - Describe live ban refresh and CIDR subjects on the maintenance Bans page, matching the current hub instead of the historical exact-IP restart-only text.

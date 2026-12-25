@@ -108,7 +108,7 @@ std::string stage4_admin(const Request& request, const database::Options& option
         }
         const auto result = engine.execute(command);
         written = true;
-        return response(200,"{\"maintenance\":true,\"restart_required\":true,\"ban\":"+ban_json(std::get<bans::Record>(result))+"}");
+        return ban_write_response(std::get<bans::Record>(result));
     }
     require(security::Permission::manage_accounts);
     if (*action == admin::Action::create) {

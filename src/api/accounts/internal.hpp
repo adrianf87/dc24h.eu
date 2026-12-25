@@ -50,7 +50,7 @@ std::string json_string(std::string_view text);
 std::string json(const accounts::StoredAccount& stored);
 void form(std::string_view body, Fields& fields, std::size_t maximum_fields = 7);
 
-std::string ban_json(const bans::Record& r);
+std::string ban_write_response(const bans::Record& record);
 std::string serve_bans(const Request& request, admin::Engine& engine, bool& written);
 std::string access_json(const admin::IssuedAccess& issued, accounts::Role role);
 std::string administration(const admin::Engine& engine);
