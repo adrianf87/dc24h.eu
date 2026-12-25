@@ -63,8 +63,10 @@ długość. Późniejsze zwykłe ramki są usuwane, a komunikaty końcowe podleg
 istniejącym limitom kolejki klienta/globalnej i terminom zamknięcia. Błąd pamięci
 przygotowania pozostawia cel bez zmian. Po zatwierdzeniu zamknięcia awaria kolejki
 lub pamięci wymusza szybkie zamknięcie; kick pozostaje sukcesem, a licznik
-notice_failures odnotowuje brak powiadomienia. Nie ma ponowienia. Wolny klient
-nie może dalej korzystać z routingu podczas opróżniania wyjścia.
+notice_failures odnotowuje brak powiadomienia. Nie ma ponowienia. Zatwierdzone
+`CloseCause::kicked` zostaje końcową przyczyną rozłączenia także po tej ścieżce
+awaryjnej, więc log połączeń zachowuje `event=kicked`. Wolny klient nie może
+dalej korzystać z routingu podczas opróżniania wyjścia.
 
 Wykonawca dostaje tylko prywatny status sukcesu/odmowy. Polecenia i powody nie
 trafiają do pokoju, również przy błędnym lub odrzuconym zastrzeżonym prefiksie.
@@ -104,7 +106,9 @@ Rzeczywistą operację wykonuj z uwierzytelnionego klienta Direct Connect.
 
 Testy natywne obejmują hierarchię, delegację VIP, odmowę dla siebie/równych/wyższych/
 Guest, oczekujące/cofnięte/stare sesje, spoofing, flood, prywatność poleceń,
-wyłączony czat, czyszczenie Search, przypięte wyjście, błędy alokacji i limit kolejki.
+flagi ME/PM/DMSG przy zastrzeżonym prefiksie, wyłączony czat, czyszczenie Search
+i Transfers, przypięte wyjście, błędy alokacji, limit kolejki oraz zachowane
+`event=kicked` po tej ścieżce awaryjnej.
 Rzeczywiste TCP/TLS sprawdzają pola końcowe, jedno publiczne odejście, brak sekretów
 w logach, liczniki i świeże GPA/PAS. Rzeczywisty ncdc wyświetla powód w ADC i ADCS.
 Node/Chromium sprawdzają DTO, redakcję, precyzję i polski widok mobilny; integracja

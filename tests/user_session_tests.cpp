@@ -54,6 +54,13 @@ void lifecycle() {
     require(session.rename("Late",start+6ms)==SessionError::invalid_state && session.snapshot()==closing,"Closing identity mutated");
     require(!session.force_close(CloseCause::output_limit,start+7ms) && session.immediate() &&
             session.timeline().closing==start+5ms && session.terminal_cause()==CloseCause::output_limit,"Escalation reset deadline");
+    Session kicked(id(10),Transport::adc,start);
+    require(!kicked.start_negotiation(start+1ms) && !kicked.identify(identity(),start+2ms) && !kicked.mark_ready(start+3ms),"Kick fixture");
+    require(!kicked.begin_close(CloseCause::kicked,start+4ms) && kicked.terminal_cause()==CloseCause::kicked,"Kick close cause");
+    require(!kicked.force_close(CloseCause::output_limit,start+5ms) && kicked.immediate() &&
+            kicked.terminal_cause()==CloseCause::kicked,"Queue-cap escalation replaced kicked");
+    require(!kicked.force_close(CloseCause::internal_error,start+6ms) && kicked.terminal_cause()==CloseCause::kicked,
+            "Repeated escalation replaced kicked");
     const auto forced=session.snapshot();
     require(!session.force_close(CloseCause::write_error,start+9ms) && session.snapshot()==forced,
             "Repeated escalation changed the close decision");

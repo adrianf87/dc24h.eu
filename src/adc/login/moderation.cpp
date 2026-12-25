@@ -91,8 +91,11 @@ admin::KickError LoginHub::kick_impl(std::optional<Id> actor,std::optional<admin
         if(reason.size()>admin::max_kick_reason_bytes||!text::valid_public_text(reason)){return denied(KickError::invalid_reason);}
         if(reason.empty()){reason=limits_.hub_profile.message("Kicked from hub");}
         auto& peer=*peers_.at(target);
-        const auto actor_sid=actor?Sid::parse(session_model(*actor).identity()->sid()):std::nullopt;
-        const auto target_sid=Sid::parse(peer.lifecycle.identity()->sid());
+        const auto* actor_identity=actor?session_model(*actor).identity():nullptr;
+        const auto* target_identity=peer.lifecycle.identity();
+        if((actor&&!actor_identity)||!target_identity){return denied(KickError::unavailable);}
+        const auto actor_sid=actor?Sid::parse(actor_identity->sid()):std::nullopt;
+        const auto target_sid=Sid::parse(target_identity->sid());
         if((actor&&!actor_sid)||!target_sid){return denied(KickError::unavailable);}
         auto status=make_status(*StatusCode::parse("230"),reason);
         QuitOptions options;options.initiator=actor_sid;options.message=reason;options.reconnect_after=0;
