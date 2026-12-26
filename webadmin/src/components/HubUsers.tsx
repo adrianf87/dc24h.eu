@@ -6,19 +6,27 @@ import type { HubUsersDirectory, SessionDecision } from "../lib/users";
 import { ROLE_KEYS } from "../lib/roles";
 import type { RoleKey } from "../lib/roles";
 import { readBoundedJson } from "../lib/read-bounded-json";
+import { MAX_SAMPLE_AGE } from "../lib/useHub";
+
+type DirectoryResult =
+  | { check: number; state: "ready"; directory: HubUsersDirectory }
+  | { check: number; state: "unavailable" | "expired" };
 
 export function HubUsers({ snapshot, t, enabled, completedChecks }: {
   snapshot: HubSnapshot | null; t: Copy; enabled: boolean; completedChecks: number;
 }) {
-  const [directory, setDirectory] = useState<HubUsersDirectory | null>();
+  const [result, setResult] = useState<DirectoryResult>();
   const [actor, setActor] = useState<RoleKey>("moderator");
   const roles = snapshot?.configuration?.roles;
+  const current = result?.check === completedChecks ? result : undefined;
+  const directory = current?.state === "ready" ? current.directory : undefined;
 
   useEffect(() => {
     if (!enabled || completedChecks === 0) return;
     let alive = true;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 4000);
+    let expiry: ReturnType<typeof setTimeout> | undefined;
     void (async () => {
       try {
         const response = await fetch("./admin-api/v1/users", { signal: controller.signal, cache: "no-store", credentials: "same-origin", redirect: "error" });
@@ -26,15 +34,23 @@ export function HubUsers({ snapshot, t, enabled, completedChecks }: {
           void response.body?.cancel().catch(() => {});
           throw new Error("User directory unavailable");
         }
-        const parsed = parseHubUsers(await readBoundedJson(response, MAX_USERS_RESPONSE_BYTES));
-        if (alive) setDirectory(controller.signal.aborted ? null : parsed);
+        const directory = parseHubUsers(await readBoundedJson(response, MAX_USERS_RESPONSE_BYTES));
+        if (!alive) return;
+        controller.signal.throwIfAborted();
+        setResult({ check: completedChecks, state: "ready", directory });
+        expiry = setTimeout(() => setResult({ check: completedChecks, state: "expired" }), MAX_SAMPLE_AGE);
       } catch {
-        if (alive) setDirectory(null);
+        if (alive) setResult({ check: completedChecks, state: "unavailable" });
       } finally {
         clearTimeout(timer);
       }
     })();
-    return () => { alive = false; controller.abort(); clearTimeout(timer); };
+    return () => {
+      alive = false;
+      controller.abort();
+      clearTimeout(timer);
+      clearTimeout(expiry);
+    };
   }, [enabled, completedChecks]);
 
   function decision(target: RoleKey, operation: "kick" | "mute" | "unmute"): SessionDecision | null {
@@ -52,8 +68,9 @@ export function HubUsers({ snapshot, t, enabled, completedChecks }: {
   return <section className="card" data-testid="hub-users" aria-label={t.usersTitle}>
     <div className="card-heading"><div><h2>{t.usersTable}</h2><p>{t.usersSub}</p></div></div>
     <p className="users-note">{t.usersNote}</p>
-    {(!enabled || directory === null) && <p role="status">{t.usersUnavailable}</p>}
-    {enabled && directory === undefined && <p role="status">{t.usersLoading}</p>}
+    {(!enabled || current?.state === "unavailable") && <p role="status">{t.usersUnavailable}</p>}
+    {enabled && !current && <p role="status">{t.usersLoading}</p>}
+    {enabled && current?.state === "expired" && <p role="status">{t.usersExpired}</p>}
     {enabled && directory && <>
       {directory.truncated && <p>{t.usersTruncated}</p>}
       {roles && <label>{t.usersActor}

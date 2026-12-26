@@ -89,3 +89,34 @@ test("manual refresh reloads the full directory when status counters have not ch
   await expect(rows).toHaveCount(64);
   await expect(rows.last()).toContainText(users[63].nickname);
 });
+
+test("the directory hides old commands while reloading and expires when paused", async ({ page }) => {
+  await page.clock.install();
+  await page.route("**/admin-api/v1/status", route => route.fulfill({
+    json: { ...snapshot, configuration: { ...configuration, roles: rolePolicy() } },
+  }));
+  const usersUrl = "**/admin-api/v1/users";
+  await page.route(usersUrl, route => route.fulfill({ json: directory }));
+  await page.goto("/#users");
+  const panel = page.getByTestId("hub-users");
+  await expect(panel).toContainText("+kick QuotedNick");
+  await page.getByRole("switch", { name: "Toggle automatic refresh" }).click();
+
+  const nextRequest = page.waitForEvent("request", request => request.url().endsWith("/admin-api/v1/users"));
+  const reload = page.route(usersUrl, async route => {
+    await expect(panel).toContainText("Loading ready sessions");
+    await expect(panel.getByTestId("hub-user-row")).toHaveCount(0);
+    await route.fulfill({ json: { ...directory, users: [{ ...directory.users[0], nickname: "CurrentNick" }] } });
+  }, { times: 1 });
+  await reload;
+  const refresh = page.getByRole("button", { name: "Refresh now" });
+  await refresh.click();
+  await nextRequest;
+  await expect(panel).toContainText("+kick CurrentNick");
+
+  await page.clock.fastForward(15_001);
+  await expect(panel).toContainText("The user directory has expired");
+  await expect(panel.getByTestId("hub-user-row")).toHaveCount(0);
+  await refresh.click();
+  await expect(panel).toContainText("+kick QuotedNick");
+});

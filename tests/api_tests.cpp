@@ -319,6 +319,27 @@ void lifecycle() {
     }
     require(!std::filesystem::exists(options.socket_path));
     {
+        std::stop_source shutdown;
+        std::atomic<unsigned> directory_reads{};
+        Server server(logger, options, status, [] {}, {}, [&] {
+            if (++directory_reads == 2) { shutdown.request_stop(); }
+            return dc24h::users::PresenceDirectory{};
+        }, {}, {}, {}, {}, {}, shutdown.get_token());
+        server.start();
+        const auto request_users = [&] {
+            const auto peer = connect();
+            send_request(peer.get(), "/api/v1/users");
+            return read_reply(peer.get());
+        };
+        require(request_users().starts_with("HTTP/1.1 200 "));
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            const auto reply = request_users();
+            require(reply.starts_with("HTTP/1.1 503 "));
+            require(reply.ends_with("{\"error\":\"shutting_down\"}\n"));
+        }
+        require(directory_reads.load() == 2);
+    }
+    {
         using namespace std::chrono_literals;
         auto slow_options = options;
         slow_options.request_timeout = 3;

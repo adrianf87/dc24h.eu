@@ -410,6 +410,7 @@ void manifests(const BrowserFixture& fixture) {
         const auto version = (build <= 41 ? rc1 : rc2) + std::to_string(build);
         dc24h::installer::require_upgrade_path(fixture.release, prior(version, build >= 53 ? 13 : 12, build >= 53 ? 11 : 7));
     }
+    dc24h::installer::require_upgrade_path(fixture.release, prior(rc2 + "86", 14, 11));
     dc24h::installer::require_upgrade_path(fixture.release, prior(fixture.version, 14, 11));
     for (const auto& invalid : {prior(rc2 + std::to_string(number + 1), 13, 11),
                                prior("0.1.0", 1, 1), prior(fixture.version, 15, 11), prior(rc2 + "73", 13, 12)}) {

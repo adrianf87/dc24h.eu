@@ -488,6 +488,7 @@ export const us = {
   usersNote: "This list is a copy of ready sessions sampled by the hub reactor. It has no CID, IP address, account id, email or profile text. Kick, mute and unmute decisions use the shared role rules for the selected role. This page does not send those commands and does not create bans. Use an authenticated Direct Connect client.",
   usersUnavailable: "The user directory is not available from this API.",
   usersLoading: "Loading ready sessions…",
+  usersExpired: "The user directory has expired. Refresh to see the current sessions.",
   usersEmpty: "No ready session is published.",
   usersTruncated: "Some sessions are omitted. The directory can show up to 64 ready sessions.",
   usersActor: "Decision role",

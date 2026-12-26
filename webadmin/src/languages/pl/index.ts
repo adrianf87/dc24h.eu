@@ -489,6 +489,7 @@ export const pl = {
   usersNote: "Ta lista jest kopią gotowych sesji próbkowaną przez reaktor huba. Nie zawiera CID, adresu IP, identyfikatora konta, e-maila ani tekstu profilu. Decyzje kick, mute i unmute używają wspólnych reguł ról dla wybranej roli. Ta strona nie wysyła tych poleceń i nie tworzy banów. Użyj uwierzytelnionego klienta Direct Connect.",
   usersUnavailable: "Katalog użytkowników nie jest dostępny w tym API.",
   usersLoading: "Wczytywanie gotowych sesji…",
+  usersExpired: "Dane katalogu wygasły. Odśwież listę, aby zobaczyć bieżące sesje.",
   usersEmpty: "Nie opublikowano żadnej gotowej sesji.",
   usersTruncated: "Część sesji pominięto. Katalog może pokazać do 64 gotowych sesji.",
   usersActor: "Rola decyzji",

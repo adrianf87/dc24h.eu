@@ -6,8 +6,8 @@ int main(int argc, char** argv) {
     return test_main([&] {
         require(argc == 2, "Expected the project source directory");
         SourceChecks sources(argv[1]);
-        sources.check("CMakeLists.txt", {R"(set(DC24H_VERSION "0.9.20-rc.2+build.86"))", "beta.04.stage1"});
-        sources.check("webadmin/src/lib/status.ts", {R"(WEBADMIN_VERSION = "0.9.20-rc.2+build.86")"});
+        sources.check("CMakeLists.txt", {R"(set(DC24H_VERSION "0.9.20-rc.2+build.87"))", "beta.04.stage1"});
+        sources.check("webadmin/src/lib/status.ts", {R"(WEBADMIN_VERSION = "0.9.20-rc.2+build.87")"});
         sources.check(".github/workflows/build.yml",
             {"feature/stage4-webadmin-dedicated-service", "ubuntu-22.04", "ctest --test-dir",
              "npm audit --omit=dev --audit-level=high", "sanitizer: [address, undefined]", "pull_request:"});

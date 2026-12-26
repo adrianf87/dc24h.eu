@@ -1,5 +1,11 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 87
+
+- Replace the Users directory after each refresh and expire its session rows and moderation previews after 15 seconds. The English and Polish pages prompt for a fresh read when polling is paused.
+- Return HTTP 503 from the bearer-only Users endpoint during hub shutdown so the last reactor sample is not presented as live.
+- Ship the Build 87 installation upgrade manifest, including direct upgrades from Build 86 with hub migration 14 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 86
 
 - Add Polish meta descriptions to the public WebAdmin and hub terms pages. Use a single top-level heading on the public sign-in page.
