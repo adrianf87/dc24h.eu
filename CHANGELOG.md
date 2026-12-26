@@ -2,6 +2,8 @@
 
 ## dc24h.eu RC.2 Build 87
 
+- Limit the bilingual Management page to accounts, roles and bans. Show write-flow links only for allowed areas, keep the read-only role catalog available, and clear the permissions when the grant expires. Move Owner service controls to the Hub service page.
+- Reject request bodies on the maintenance management catalog and return a bodyless method error for HEAD.
 - Replace the Users directory after each refresh and expire its session rows and moderation previews after 15 seconds. The English and Polish pages prompt for a fresh read when polling is paused.
 - Return HTTP 503 from the bearer-only Users endpoint during hub shutdown so the last reactor sample is not presented as live.
 - Ship the Build 87 installation upgrade manifest, including direct upgrades from Build 86 with hub migration 14 and WebAdmin migration 11.

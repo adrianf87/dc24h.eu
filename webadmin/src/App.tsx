@@ -59,7 +59,9 @@ import { ChatStatistics } from "./components/ChatStatistics";
 import { Dashboard } from "./components/Dashboard";
 import { HubUsers } from "./components/HubUsers";
 import { Management } from "./components/Management";
+import { HubService } from "./components/HubService";
 import { ApiHealth } from "./components/ApiHealth";
+import { adminActor } from "./lib/adminAccess";
 import { useHub } from "./lib/useHub";
 import { downloadSnapshot } from "./lib/export-snapshot";
 import type { Connection } from "./lib/useHub";
@@ -80,6 +82,7 @@ const navigation = [
   { label: "navSettings", items: [
     { page: "configuration", icon: Settings2 },
     { page: "management", icon: Server },
+    { page: "hubService", icon: Server },
   ] },
   { label: "navAccess", items: [
     { page: "accounts", icon: Users },
@@ -102,7 +105,7 @@ const navigation = [
 ] as const;
 type Page = typeof navigation[number]["items"][number]["page"];
 const pages = navigation.flatMap<Page>(group => group.items.map(item => item.page));
-const adminPages: readonly Page[] = ["accounts", "operators", "management", "bans", "adminCore", "audit"];
+const adminPages: readonly Page[] = ["accounts", "operators", "management", "hubService", "bans", "adminCore", "audit"];
 const pageAllowed = (page: Page, mode: WebAdminMode) =>
   pages.includes(page) && (mode === "local-admin" || !adminPages.includes(page));
 
@@ -390,6 +393,7 @@ export default function App({ mode }: { mode: WebAdminMode }) {
     database: [t.databaseTitle, t.databaseSub],
     api: [t.api, t.apiHealthDescription],
     management: [t.managementTitle, t.managementSub],
+    hubService: [t.hubServiceTitle, t.hubServiceIntro],
     accounts: [t.accountsTitle, t.accountsSub],
     roles: [t.rolesTitle, t.rolesSub],
     moderation: [t.moderationTitle, t.moderationSub],
@@ -621,7 +625,10 @@ export default function App({ mode }: { mode: WebAdminMode }) {
           )}
           {page === "api" && <ApiHealth enabled={!staticPreview} t={t} version={snapshot?.api_version} />}
           {page === "users" && <HubUsers enabled={!staticPreview} snapshot={snapshot} completedChecks={hub.completedChecks} t={t} />}
-          {page === "management" && <Management t={t} snapshot={snapshot} checked={hub.checked} refreshHub={hub.refresh} />}
+          {page === "management" && <Management t={t} />}
+          {page === "hubService" && (adminActor()?.role === "owner"
+            ? <HubService t={t} snapshot={snapshot} checked={hub.checked} refreshHub={hub.refresh} />
+            : <section className="card"><p>{t.hubServiceAuth}</p><a href="#adminCore">{t.adminCore}</a></section>)}
           {(page === "overview" || page === "connections" || page === "security") && (
             <div className={`metrics-grid ${page === "security" ? "two" : ""}`}>
               <Metric

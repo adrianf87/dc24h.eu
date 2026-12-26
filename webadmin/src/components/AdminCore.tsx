@@ -37,13 +37,14 @@ export function AdminCore({t}:{t:Copy}) {
   if(proof.current)proof.current.value="";
   access.current?.abort();const controller=new AbortController();access.current=controller;
   setProving(true);setAccessMessage("");
+  const requestedAt=Date.now();
   const timer=setTimeout(()=>controller.abort(),15000);
   try{
    const response=await fetch("./admin-api/v1/admin/access",{method:"POST",signal:controller.signal,cache:"no-store",credentials:"same-origin",redirect:"error",
     headers:{"Content-Type":"application/x-www-form-urlencoded","X-DC24H-Admin":"1"},body});
    const value=parseAccess(await readAccountResponse(response));
    if(!response.ok||access.current!==controller||controller.signal.aborted||value.actor.id!==actorId)throw new Error();
-   setAdminAccess(value);
+   setAdminAccess(value,requestedAt);
    setPending(value.permissions.filter(item=>!item.implemented).map(item=>item.key));
    setAccessMessage(t.accessGranted);
    void load();

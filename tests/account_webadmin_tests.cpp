@@ -196,6 +196,10 @@ void run(const database::Options& options) {
     require(management.find("\"key\":\"hub\",\"permission\":\"hub.manage\",\"allowed\":false,\"implemented\":true")!=std::string::npos);
     require(management.find(grant)==std::string::npos&&management.find("WebAdmin")==std::string::npos);
     require(call("GET","/api/v1/management","",false).starts_with("HTTP/1.1 401"));
+    require(call("GET","/api/v1/management","operation=configuration.write").starts_with("HTTP/1.1 400"));
+    const auto management_head=call("HEAD","/api/v1/management");
+    require(management_head.starts_with("HTTP/1.1 405")&&management_head.find("Allow: GET\r\n")!=std::string::npos);
+    require(management_head.ends_with("\r\n\r\n"));
     require(call("GET","/api/v1/accounts?after=-1").starts_with("HTTP/1.1 400"));
     require(call("GET","/api/v1/accounts/999999999").starts_with("HTTP/1.1 404"));
     require(call("POST","/api/v1/accounts","name=X&name=Y").starts_with("HTTP/1.1 400"));

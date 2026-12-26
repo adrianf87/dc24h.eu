@@ -43,7 +43,12 @@ test("Owner sees status, confirms Stop, and observes verified state and audit li
   await page.getByLabel("Account password").fill("Valid proof");
   await page.getByRole("button",{name:"Prove access",exact:true}).click();
   await expect(page.getByTestId("admin-access-result")).toContainText("Access proved");
-  await page.evaluate(()=>{location.hash="#management";});
+  await page.getByRole("link",{name:"Management",exact:true}).click();
+  await expect(page.getByTestId("management-bans")).toBeVisible();
+  await expect(page.getByTestId("management").locator("form, input, button")).toHaveCount(0);
+  await expect(page.getByTestId("hub-service")).toHaveCount(0);
+  expect(calls).toHaveLength(0);
+  await page.getByRole("link",{name:"Hub service",exact:true}).click();
   await expect(page.getByTestId("hub-service-state")).toHaveText("active");
   await expect(page.getByTestId("hub-start")).toBeDisabled();
   await page.getByTestId("hub-stop").click();
@@ -79,7 +84,7 @@ test("unknown service outcome is never retried",async({page})=>{
   await page.getByLabel("Account password").fill("Valid proof");
   await page.getByRole("button",{name:"Prove access",exact:true}).click();
   await expect(page.getByTestId("admin-access-result")).toContainText("Access proved");
-  await page.evaluate(()=>{location.hash="#management";});
+  await page.evaluate(()=>{location.hash="#hubService";});
   await expect(page.getByTestId("hub-restart")).toBeEnabled();
   await page.getByTestId("hub-restart").click();
   await page.getByText("I understand the impact").click();
@@ -115,7 +120,7 @@ test("restart never displays pre-restart user count and refreshes hub telemetry"
   await page.getByLabel("Account password").fill("Valid proof");
   await page.getByRole("button",{name:"Prove access",exact:true}).click();
   await expect(page.getByTestId("admin-access-result")).toContainText("Access proved");
-  await page.evaluate(()=>{location.hash="#management";});
+  await page.evaluate(()=>{location.hash="#hubService";});
   await expect(page.getByTestId("hub-service-online")).toHaveText("4");
   await page.getByTestId("hub-restart").click();
   await page.getByText("I understand the impact").click();
@@ -126,11 +131,19 @@ test("restart never displays pre-restart user count and refreshes hub telemetry"
   expect(telemetryReads).toBeGreaterThanOrEqual(2);
 });
 
-test("a catalog without hub.manage never renders service controls",async({page})=>{
+test("the hub service page requires an Owner grant",async({page})=>{
   await page.route("**/admin-api/v1/status",route=>route.fulfill({json:snapshot}));
-  await page.route("**/admin-api/v1/management",route=>route.fulfill({json:{schema:2,maintenance:true,restart_required:true,
-    areas:areas.map(area=>area.key==="hub"?{...area,allowed:false}:area)}}));
-  await page.goto("/#management");
-  await expect(page.getByTestId("management-hub")).toContainText("Not allowed");
+  await page.route("**/admin-api/v1/admin",route=>route.fulfill({json:administration}));
+  await page.route("**/admin-api/v1/admin/access",route=>route.fulfill({
+    json:{...access,actor:{...access.actor,role:"administrator"},
+      permissions:access.permissions.map(item=>item.key==="hub.manage"?{...item,granted:false}:item)},
+  }));
+  await page.goto("/#adminCore");
+  await page.getByLabel("Active account ID").fill("1");
+  await page.getByLabel("Account password").fill("Valid proof");
+  await page.getByRole("button",{name:"Prove access",exact:true}).click();
+  await expect(page.getByTestId("admin-access-result")).toContainText("Access proved");
+  await page.getByRole("link",{name:"Hub service",exact:true}).click();
+  await expect(page.getByText("Owner authorization is required.",{exact:false})).toBeVisible();
   await expect(page.getByTestId("hub-service")).toHaveCount(0);
 });
