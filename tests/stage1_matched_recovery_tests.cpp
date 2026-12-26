@@ -11,6 +11,7 @@ int main(int argc, char** argv) {
         require(argc == 3, "Pass the built hub and the SQL migration directory");
         const auto binary = fs::canonical(argv[1]);
         const auto migrations = fs::canonical(argv[2]);
+        const auto recovery_schema = latest_migration_version(migrations);
         const auto hosted = environment("GITHUB_ACTIONS") == "true";
         auto sha = environment("SOURCE_SHA");
         if (hosted) {
@@ -43,7 +44,7 @@ int main(int argc, char** argv) {
         const auto outage = std::chrono::steady_clock::now();
         source.stop();
 
-        (void)restore_stage4(pair, migrations, recovered, work.path / "restored-state", binary);
+        (void)restore_stage4(pair, migrations, recovered, work.path / "restored-state", binary, recovery_schema);
         const auto rto = elapsed_since(outage);
         require(rto < recovery_limit_seconds, "Matched restore exceeded the disposable CI budget");
 
@@ -53,7 +54,7 @@ int main(int argc, char** argv) {
         const auto rollback_started = std::chrono::steady_clock::now();
         recovered.stop();
 
-        (void)restore_stage4(pair, migrations, rollback, work.path / "rollback-state", binary);
+        (void)restore_stage4(pair, migrations, rollback, work.path / "rollback-state", binary, recovery_schema);
         const auto rollback_seconds = elapsed_since(rollback_started);
         require(rollback_seconds < recovery_limit_seconds, "Fresh rollback exceeded the disposable CI budget");
         rollback.stop();

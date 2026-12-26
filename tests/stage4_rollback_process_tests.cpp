@@ -20,6 +20,7 @@ int main(int argc, char** argv) {
         require(argc == 3 || (!hosted && local), "Pass the built hub and the SQL migration directory");
         const auto binary = fs::canonical(argv[1]);
         const auto migrations = fs::canonical(argv[2]);
+        const auto recovery_schema = latest_migration_version(migrations);
         std::string sha(40, '0');
         if (hosted) {
             (void)disposable_fixture_image();
@@ -91,12 +92,12 @@ int main(int argc, char** argv) {
 
         MariaDb restored(tools, MariaDb::Initialization::deferred);
         const auto state = work.path / "restored-state";
-        const auto restored_config = restore_stage4(pair, migrations, restored, state, package);
+        const auto restored_config = restore_stage4(pair, migrations, restored, state, package, recovery_schema);
         const auto rto = elapsed_since(outage);
         require(rto < recovery_limit_seconds, "Isolated rollback exceeded the CI budget");
         restored.stop();
         restored.start();
-        verify_recovered_stage4(restored, state, pair, package, restored_config);
+        verify_recovered_stage4(restored, state, pair, package, restored_config, recovery_schema);
         restored.stop();
 
         if (hosted) {

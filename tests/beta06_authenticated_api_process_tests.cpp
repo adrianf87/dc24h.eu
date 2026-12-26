@@ -457,8 +457,9 @@ void run_authenticated_process(const fs::path& root, const fs::path& binary, con
     node.reset();
     cpp.reset();
     require(!fs::exists(api.endpoint), "Maintenance process did not release its Unix socket");
-    const int schema = previous.empty() ? 13 : 11;
-    const RecoveryPair pair(recovery, database, private_files, root / "database/migrations", sha, schema);
+    const auto migrations = root / "database/migrations";
+    const int schema = previous.empty() ? latest_migration_version(migrations) : 11;
+    const RecoveryPair pair(recovery, database, private_files, migrations, sha, schema);
     database.stop();
     MariaDb recovered(db_tools);
     const auto restored_config = database_config(recovered);

@@ -84,7 +84,7 @@ void run_dpkg(const fs::path& root, const fs::path& current, const fs::path& his
     const auto trust = base.path / "trust";
     pair.authenticate(trust);
     migrate(current, config);
-    verify_database_status(current, config, 13);
+    verify_database_status(current, config, latest_migration_version(root / "database/migrations"));
     source.stop();
 
     const auto installed = fs::path("/") / paths.binary;

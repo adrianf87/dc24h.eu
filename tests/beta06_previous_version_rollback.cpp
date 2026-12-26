@@ -32,7 +32,7 @@ int main(int argc, char** argv) {
         private_directory(work);
         const RecoveryPair pair(work, source, gateway, root / "database/migrations", sha, 11);
         migrate(current, config);
-        verify_database_status(current, config, 13);
+        verify_database_status(current, config, latest_migration_version(root / "database/migrations"));
         source.stop();
 
         const auto rejected = base.path / "candidate";

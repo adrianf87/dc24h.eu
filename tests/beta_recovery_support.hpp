@@ -37,6 +37,9 @@ std::string hex_bytes(std::string_view input);
 
 using MigrationIdentities = std::map<int, std::pair<std::string, std::string>>;
 MigrationIdentities migration_identities(const fs::path& migrations);
+inline int latest_migration_version(const fs::path& migrations) {
+    return migration_identities(migrations).rbegin()->first;
+}
 int sql_migration_rows(std::string_view dump, const MigrationIdentities& expected);
 int sql_migration_rows(int dump_fd, const MigrationIdentities& expected);
 void check_recovery_destinations(const std::array<fs::path, 3>& sources, const fs::path& sql_target,

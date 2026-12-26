@@ -126,9 +126,17 @@ void locking(Connection& c, const Options& options) {
       try { (void)migrate(c); require(false); } catch (const Error& e) { require(e.kind() == ErrorKind::transaction); }
       tx.rollback(); }
 }
+void wait_for_schema_unlock(Connection& c) {
+    // The client can finish before MariaDB tears down its interrupted session.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (c.scalar("SELECT IS_FREE_LOCK(CONCAT('dc24h:',LEFT(SHA2(DATABASE(),256),52)))") != "1") {
+        require(std::chrono::steady_clock::now() < deadline);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+}
 void compound_deadline(Connection& c, Options options) {
     constexpr std::array<std::string_view,3> delayed{
-        "DO SLEEP(0.6)", "CREATE TABLE dc24h_timed_fixture(id INT) ENGINE=InnoDB", "DO SLEEP(0.6)"};
+        "CREATE TABLE dc24h_timed_fixture(id INT) ENGINE=InnoDB", "DO SLEEP(0.6)", "DO SLEEP(0.6)"};
     const auto hash = checksum(delayed);
     const std::array<Entry,3> entries{detail::builtin_migrations[0], detail::builtin_migrations[1],
         Entry{{3, "test_timed", hash}, delayed}};
@@ -137,14 +145,9 @@ void compound_deadline(Connection& c, Options options) {
     Connection limited(options);
     try { (void)detail::run(limited, entries); require(false); }
     catch (const Error& error) { require(error.kind() == ErrorKind::connection && error.outcome_unknown()); }
+    wait_for_schema_unlock(c);
     require(c.scalar("SELECT COUNT(*) FROM dc24h_timed_fixture") == "0");
     require(detail::inspect(c, entries).dirty);
-    // The server can finish the interrupted statement before noticing EOF.
-    const auto released_by = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-    while (c.scalar("SELECT IS_FREE_LOCK(CONCAT('dc24h:',LEFT(SHA2(DATABASE(),256),52)))") != "1") {
-        require(std::chrono::steady_clock::now() < released_by);
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
     c.execute("DROP TABLE dc24h_timed_fixture");
     c.execute("DELETE FROM dc24h_schema_migrations WHERE version=3");
 }
@@ -199,6 +202,7 @@ void future(Connection& c, const Options& options) {
     catch (const Error& e) { require(e.kind() == ErrorKind::connection); }
     killer.join(); if (error) { std::rethrow_exception(error); }
     require(detail::inspect(c,crash).dirty);
+    wait_for_schema_unlock(c);
     rejects(MigrationErrorKind::dirty,[&] { (void)detail::run(c,crash); });
     c.execute("DROP TABLE dc24h_interrupted_fixture");
     c.execute("DELETE FROM dc24h_schema_migrations WHERE version=3");

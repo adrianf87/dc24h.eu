@@ -109,7 +109,9 @@ void check_manifest(SourceChecks& sources, const std::string& display) {
     const auto directory = sources.root() / "config/upgrades";
     const auto filename = display + ".json";
     const auto manifest = Json::parse(read_file(directory / filename));
-    const Json expected{{"version", display}, {"hub_migration", sources.sql_file_count("database/migrations")},
+    const auto native_catalog = Json::parse(sources.check("database/migrations/manifest.json")).at("migrations");
+    require(native_catalog.is_array() && !native_catalog.empty(), "Invalid native migration catalog");
+    const Json expected{{"version", display}, {"hub_migration", native_catalog.size()},
                         {"webadmin_migration", sources.sql_file_count("database/stage4")},
                         {"files", "stage4-install-inventory"}};
     for (const auto& [field, value] : expected.items()) {
