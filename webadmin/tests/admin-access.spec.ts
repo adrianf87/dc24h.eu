@@ -60,3 +60,33 @@ test("proved access stays out of web storage and has no pending permissions", as
   await expect(page.getByRole("heading", {name: "Centralna administracja", level: 1})).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+test("a proof response for a different account clears the previous catalog and access", async ({page}) => {
+  let actorId = "1";
+  const seen: string[] = [];
+  await page.route("**/admin-api/v1/admin/access", route => {
+    const body = accessBody();
+    return route.fulfill({json: {...body, actor: {...body.actor, id: actorId}}});
+  });
+  await page.route("**/admin-api/v1/admin", route => {
+    const presented = route.request().headers()["x-dc24h-admin-grant"] ?? "";
+    seen.push(presented);
+    return presented ? route.fulfill({json: administration}) : route.fulfill({status: 401});
+  });
+  await page.goto("/#adminCore");
+  await page.getByLabel("Active account ID").fill("1");
+  await page.getByLabel("Account password").fill("Secret access proof!");
+  const prove = page.getByRole("button", {name: "Prove access", exact: true});
+  await prove.click();
+  const panel = page.getByTestId("admin-core");
+  await expect(panel.locator("tbody tr")).toHaveCount(10);
+
+  actorId = "2";
+  await page.getByLabel("Account password").fill("Secret access proof!");
+  await prove.click();
+  await expect(panel.locator("tbody tr")).toHaveCount(0);
+  await expect(panel.getByTestId("admin-access-result")).not.toContainText("Access proved");
+  await panel.getByRole("button", {name: "Refresh accounts"}).click();
+  await expect.poll(() => seen.at(-1)).toBe("");
+  await expect(page.getByLabel("Account password")).toHaveValue("");
+});

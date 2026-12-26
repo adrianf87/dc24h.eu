@@ -2,6 +2,10 @@
 
 ## dc24h.eu RC.2 Build 86
 
+- Require the password proof on maintenance account, ban and audit operations to identify the account that holds the grant. An own-password change uses that account as its target.
+- Recheck the account after password proof and verify the session and CSRF binding before charging the grant's request budget.
+- Require a grant at the WebAdmin adapter before forwarding maintenance requests. Clear the Admin Core display when a proof fails or returns a different account.
+
 - Rehearse offline upgrades with existing live kick history by comparing every affected audit row with its v14 destination.
 - Move live kick intents and outcomes into `dc24h_live_kick_audit` via native migration 14. Keep existing event IDs in SQL and cover both audit tables in database backups and restores.
 - Apply configured VIP `audit.read` in the maintenance API and allow Stage IV moderators and operators to read audit history.

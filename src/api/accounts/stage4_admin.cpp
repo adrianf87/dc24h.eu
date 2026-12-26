@@ -77,7 +77,7 @@ std::string stage4_admin(const Request& request, const database::Options& option
                 read.target += std::to_string(number(fields.get("after"),true));
             }
         }
-        return serve(read, engine, read_written);
+        return serve(read, engine, actor.account.id, read_written);
     }
 
     const auto action = admin::parse_action(operation);

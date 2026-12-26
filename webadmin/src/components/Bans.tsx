@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from "react";
-import {adminHeaders} from "../lib/adminAccess";
+import {adminActor,adminHeaders} from "../lib/adminAccess";
 import {BAN_FILTERS,DURATION_UNITS,banState,durationSeconds,parseBanResult,parseBans,remainingSeconds} from "../lib/bans";
 import type {Ban,BanFilter} from "../lib/bans";
 import {useBanClock} from "../lib/useBanClock";
@@ -10,6 +10,7 @@ export function Bans({t}:{t:Copy}){
  const [busy,setBusy]=useState(false),[available,setAvailable]=useState(false),[message,setMessage]=useState("");
  const [filter,setFilter]=useState<BanFilter>("all"),[expiryMode,setExpiryMode]=useState("permanent");
  const {now,observe}=useBanClock();
+ const actor=adminActor();
  const pending=useRef<AbortController|null>(null);const form=useRef<HTMLFormElement>(null);
  async function load(after="0",state:BanFilter=filter,saved:Ban|null=null){
   pending.current?.abort();const controller=new AbortController();pending.current=controller;setBusy(true);setCursor(after);setMessage(saved?t.bansSaved:"");const timer=setTimeout(()=>controller.abort(),5000);
@@ -51,7 +52,7 @@ export function Bans({t}:{t:Copy}){
    {!selected&&<><label>{t.bansKind}<select name="kind"><option value="account">{t.ban_account}</option><option value="cid">{t.ban_cid}</option><option value="ip">{t.ban_ip}</option></select></label><label>{t.bansSubject}<input name="subject" required maxLength={64} autoComplete="off" placeholder="192.0.2.0/24 · 2001:db8::/32"/></label><label>{t.bansReason}<input name="reason" required maxLength={256} autoComplete="off"/></label><label>{t.bansExpiryMode}<select value={expiryMode} onChange={e=>setExpiryMode(e.target.value)}><option value="permanent">{t.bansPermanent}</option><option value="duration">{t.bansForDuration}</option><option value="absolute">{t.bansUntil}</option></select></label>
     {expiryMode==="duration"&&<><label>{t.bansDuration}<input name="duration" type="number" min="1" max="31536000" step="1" required defaultValue="1"/></label><label>{t.bansUnit}<select name="unit" defaultValue="hours">{Object.keys(DURATION_UNITS).map(unit=><option key={unit} value={unit}>{t[`bansUnit_${unit as keyof typeof DURATION_UNITS}`]}</option>)}</select></label></>}
     {expiryMode==="absolute"&&<label>{t.bansExpiry}<input type="datetime-local" name="expires_at" required/></label>}</>}
-   <label>{t.bansActor}<input name="actor_id" required pattern="[1-9][0-9]{0,18}" inputMode="numeric" autoComplete="off"/></label><label>{t.bansProof}<input name="proof" required type="password" maxLength={1024} autoComplete="off"/></label>
+   <label>{t.bansActor}<input name="actor_id" required pattern="[1-9][0-9]{0,18}" inputMode="numeric" autoComplete="off" defaultValue={actor?.id??""} readOnly={!!actor}/></label><label>{t.bansProof}<input name="proof" required type="password" maxLength={1024} autoComplete="off"/></label>
    <label className="accounts-confirm"><input type="checkbox" required/>{t.accountsConfirm}</label><button className="button primary" type="submit">{busy?t.accountsWorking:selected?t.bansRevoke:t.bansCreate}</button>
   </fieldset></form>
  </section>;

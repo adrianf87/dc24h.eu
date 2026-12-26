@@ -12,6 +12,10 @@ export function Accounts({t,staff=false}:{t:Copy;staff?:boolean}) {
   const [action,setAction]=useState(staff?"role":"create"),[busy,setBusy]=useState(false),[available,setAvailable]=useState(false);
   const [message,setMessage]=useState("");const form=useRef<HTMLFormElement>(null);
   const alive=useRef(true);const pending=useRef<AbortController|null>(null);
+  const actor=adminActor();
+  const manageable=!actor||!selected||canManageAccount(actor.role,selected.role);
+  const canChangePassword=!actor||selected?.id===actor.id;
+  const roleChoices=selected?assignableRoles(actor?.role??null,selected.role):[];
   async function load(after="0") {
     pending.current?.abort();const controller=new AbortController();pending.current=controller;
     setBusy(true);setMessage("");const timer=setTimeout(()=>controller.abort(),5000);
@@ -54,7 +58,8 @@ export function Accounts({t,staff=false}:{t:Copy;staff?:boolean}) {
     }
   }
   async function submit(event:React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();if(busy||!available||(!selected&&action!=="create"))return;
+    event.preventDefault();
+    if(busy||!available||!action||(!selected&&action!=="create")||(action==="password"&&!canChangePassword))return;
     const element=event.currentTarget,data=new FormData(element);
     const proof=String(data.get("proof")??""), password=String(data.get("password")??"");
     if(!accountPassword(proof)||(["create","password","reset"].includes(action)&&!accountPassword(password))){
@@ -87,9 +92,6 @@ export function Accounts({t,staff=false}:{t:Copy;staff?:boolean}) {
     }catch{if(alive.current)setMessage(t.accountsUnknown);}
     finally{body.forEach((_,key)=>body.set(key,""));clearTimeout(timer);if(alive.current)setBusy(false);}
   }
-  const actor=adminActor();
-  const manageable=!actor||!selected||canManageAccount(actor.role,selected.role);
-  const roleChoices=selected?assignableRoles(actor?.role??null,selected.role):[];
   return <section className="card accounts-card" aria-label={staff?t.operatorsTitle:t.accountsTitle}>
     <div className="card-heading"><div><h2>{staff?t.operatorsTitle:t.accountsTitle}</h2><p>{staff?t.operatorsNote:t.accountsNote}</p></div>
       <button className="button secondary" disabled={busy} onClick={()=>void load(cursor)}>{t.accountsReload}</button></div>
@@ -98,7 +100,13 @@ export function Accounts({t,staff=false}:{t:Copy;staff?:boolean}) {
     <div className="accounts-table-wrap"><table><caption>{t.accountsTable}</caption><thead><tr>
       <th>ID</th><th>{t.accountsName}</th><th>{t.accountsRole}</th><th>{t.accountsStatus}</th><th>{t.accountsRevision}</th>
     </tr></thead><tbody>{items.map(account=><tr key={account.id} aria-selected={selected?.id===account.id}>
-      <td>{account.id}</td><td><button disabled={busy} onClick={()=>{setSelected(account);setAction(!adminActor()||canManageAccount(adminActor()!.role,account.role)?(staff?"role":"disable"):"password");form.current?.reset();setMessage("");}}>{account.name}</button></td>
+      <td>{account.id}</td><td><button disabled={busy} onClick={()=>{
+        setSelected(account);
+        if(!actor||canManageAccount(actor.role,account.role))setAction(staff?"role":"disable");
+        else if(actor.id===account.id)setAction("password");
+        else setAction(staff?"":"create");
+        form.current?.reset();setMessage("");
+      }}>{account.name}</button></td>
       <td>{t[`role_${account.role}`]}</td>
       <td>{account.status==="active"?t.enabled:t.disabled}</td><td>{account.revision}</td>
     </tr>)}</tbody></table></div>
@@ -116,8 +124,9 @@ export function Accounts({t,staff=false}:{t:Copy;staff?:boolean}) {
           {!staff&&<option value="create">{t.accountsCreate}</option>}
           {manageable&&<><option value="activate">{t.accountsActivate}</option>
           <option value="disable">{t.accountsDisable}</option><option value="reset">{t.accountsReset}</option></>}
-          <option value="password">{t.accountsPassword}</option>
+          {canChangePassword&&<option value="password">{t.accountsPassword}</option>}
           {manageable&&<option value="role">{t.accountsChangeRole}</option>}
+          {staff&&!manageable&&!canChangePassword&&<option value="">{t.accountsSelect}</option>}
         </select></label>
         {action==="create"?<label>{t.accountsName}<input name="name" required maxLength={64} autoComplete="off"/></label>:<p>{selected?t.accountsSelected+": "+selected.name:t.accountsSelect}</p>}
         {action==="role"&&<label>{t.accountsNewRole}<select aria-label={t.accountsNewRole} name="role" required defaultValue="">
@@ -125,11 +134,11 @@ export function Accounts({t,staff=false}:{t:Copy;staff?:boolean}) {
           {roleChoices.map(r=><option key={r} value={r}>{t[`role_${r}`]}</option>)}
         </select></label>}
         {(action==="reset"||action==="disable"||action==="role")&&<p className="accounts-maintenance">{t.accountsHubSnapshot}</p>}
-        {action!=="password"&&<label>{t.accountsActor}<input name="actor_id" required inputMode="numeric" pattern="[1-9][0-9]{0,18}" autoComplete="off" defaultValue={actor?.id??""}/></label>}
+        {action!=="password"&&<label>{t.accountsActor}<input name="actor_id" required inputMode="numeric" pattern="[1-9][0-9]{0,18}" autoComplete="off" defaultValue={actor?.id??""} readOnly={!!actor}/></label>}
         <label>{action==="password"?t.accountsCurrentProof:t.accountsAdminProof}<input name="proof" type="password" required maxLength={1024} autoComplete="off"/></label>
         {["create","password","reset"].includes(action)&&<label>{t.accountsNewPassword}<input name="password" type="password" required minLength={15} maxLength={1024} autoComplete="new-password"/></label>}
         <label className="accounts-confirm"><input type="checkbox" required/>{t.accountsConfirm}</label>
-        <button className="button primary" disabled={action!=="create"&&!selected} type="submit">{busy?t.accountsWorking:t.accountsApply}</button>
+        <button className="button primary" disabled={!action||(action!=="create"&&!selected)||(action==="password"&&!canChangePassword)} type="submit">{busy?t.accountsWorking:t.accountsApply}</button>
       </fieldset>
     </form>
   </section>;

@@ -1,5 +1,11 @@
 # Admin API — alpha-0.8.10
 
+## RC.2 Build 86
+
+Maintenance grants expire after 600 seconds. To access maintenance routes, provide the process bearer token and the grant, session and CSRF headers from the same proof. For account administration, bans and audit, give the password of the account that obtained the grant. To change your own password, use a grant issued to the account in the request path. Status and health require the process bearer token.
+
+## Original alpha-0.8.10 contract
+
 This increment adds a proven administrative grant in the C++ maintenance process. It starts from main `d7c5908`. There is no automatic merge. The branch name is `alpha-0.8.10`.
 
 Schema v9 is unchanged. The grant is not a SQL row and proving access does not append an audit row. `configuration.manage` and `hub.manage` stay unimplemented. At alpha-0.8.10 they have no route. Configuration writes and live hub administration remain pending. Live kick and mute stay in their counters.

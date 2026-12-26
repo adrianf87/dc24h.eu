@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState} from "react";
-import {adminHeaders} from "../lib/adminAccess";
+import {adminActor, adminHeaders} from "../lib/adminAccess";
 import {auditTargetLabel, parseAudit} from "../lib/audit";
 import type {AuditEvent} from "../lib/audit";
 import {readAccountResponse} from "../lib/accounts";
@@ -14,6 +14,7 @@ export function AuditLog({t}:{t:Copy}) {
   const [serviceOnly, setServiceOnly] = useState(false);
   const proof = useRef("");
   const actor = useRef("");
+  const grantedActor = adminActor();
   const pending = useRef<AbortController | null>(null);
   const visibleItems = items.filter(event => !serviceOnly || event.target_kind === "service");
   useEffect(() => () => {
@@ -78,7 +79,7 @@ export function AuditLog({t}:{t:Copy}) {
     <form onSubmit={submit}>
       <fieldset disabled={busy}>
         <legend>{t.auditShow}</legend>
-        <label>{t.auditActor}<input name="actor_id" required pattern="[1-9][0-9]{0,18}" inputMode="numeric" autoComplete="off" /></label>
+        <label>{t.auditActor}<input name="actor_id" required pattern="[1-9][0-9]{0,18}" inputMode="numeric" autoComplete="off" defaultValue={grantedActor?.id ?? ""} readOnly={!!grantedActor} /></label>
         <label>{t.auditProof}<input name="proof" required type="password" maxLength={1024} autoComplete="off" /></label>
         <button className="button primary" type="submit">{busy ? t.accountsWorking : t.auditShow}</button>
       </fieldset>

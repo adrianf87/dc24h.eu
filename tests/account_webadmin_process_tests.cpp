@@ -189,6 +189,11 @@ bool is_hex(std::string_view value, std::size_t length) {
 }
 
 void check_access(HttpClient& api, const std::string& actor) {
+    for (const auto path : {status_path, std::string_view{"/api/v1/health"}}) {
+        require(api.get(path, {.authorized = false}).status == 401);
+        require(api.get(path, {.use_grant = false}).status == 200);
+        require(api.get(path, {.grant_header = std::string(64, '0')}).status == 200);
+    }
     require(api.get(accounts_path, {.authorized = false}).status == 401);
     require(api.get(admin_path, {.authorized = false}).body.at("error") == "unauthorized");
     require(api.get(status_path, {.use_grant = false, .grant_header = "ab"}).status == 400);
@@ -329,8 +334,16 @@ void check_accounts(HttpClient& api, const Fixture& fixture) {
     payload["revision"] = field(reset.at("account"), "revision");
     const auto [active_code, active] = api.post(target_path + "/activate", payload);
     require(active_code == 200 && active.at("account").at("status") == "active");
-    require(api.post(target_path + "/password", {{"proof", replacement_password}, {"password", final_password},
-                    {"revision", field(active.at("account"), "revision")}}).status == 200);
+    const Form own_password{{"proof", replacement_password}, {"password", final_password},
+                            {"revision", field(active.at("account"), "revision")}};
+    require(api.post(target_path + "/password", own_password).status == 403);
+    const auto admin_session = api.session;
+    const auto proved = api.post(access_path, {{"actor_id", fixture.target}, {"proof", replacement_password}},
+                                 {.use_grant = false});
+    require(proved.status == 200);
+    api.session = {field(proved.body, "grant"), field(proved.body, "session"), field(proved.body, "csrf")};
+    require(api.post(target_path + "/password", own_password).status == 200);
+    api.session = admin_session;
 
     payload["revision"] = field(api.get(target_path).body.at("account"), "revision");
     payload["role"] = "vip";

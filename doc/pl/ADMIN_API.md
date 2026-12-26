@@ -1,5 +1,11 @@
 # API administracyjne — alpha-0.8.10
 
+## RC.2 Build 86
+
+Grant konserwacyjny wygasa po 600 sekundach. Trasy konserwacyjne wymagają tokena bearer procesu oraz nagłówków grantu, sesji i CSRF z tego samego potwierdzenia dostępu. Przy zarządzaniu kontami, blokadami i odczycie audytu podaj hasło konta, które uzyskało grant. Przy zmianie własnego hasła użyj grantu wydanego dla konta wskazanego w ścieżce żądania. Status i health wymagają tokena bearer procesu.
+
+## Pierwotny kontrakt alpha-0.8.10
+
 Ten etap dodaje udowodniony grant administracyjny w procesie konserwacji C++. Punktem wyjścia jest main `d7c5908`. Nie ma automatycznego scalenia. Nazwa gałęzi to `alpha-0.8.10`.
 
 Schemat v9 pozostaje bez zmian. Grant nie jest wierszem SQL, a udowodnienie dostępu nie dopisuje zdarzenia audytu. `configuration.manage` i `hub.manage` pozostają niewdrożone. W alpha-0.8.10 nie mają trasy. Zapisy konfiguracji i bieżąca administracja huba pozostają w planach. Kick i wyciszenie na żywo zostają w swoich licznikach.

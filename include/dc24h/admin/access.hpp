@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 
 namespace dc24h::admin {
 
@@ -39,8 +40,13 @@ struct IssuedAccess {
     std::string csrf;
 };
 
-enum class GrantCheck {
-    accepted, missing, forbidden, not_found, unavailable, outcome_unknown, csrf_required, rate_limited
+enum class GrantRefusal {
+    missing, forbidden, not_found, unavailable, outcome_unknown, csrf_required, rate_limited
+};
+
+struct AuthorizedAccess {
+    std::uint64_t actor;
+    accounts::Role role;
 };
 
 struct PermissionFact {
@@ -81,20 +87,16 @@ class AccessGate final {
 public:
     explicit AccessGate(database::Options options, security::RolePolicy roles = {});
     // Active account required. Inactive accounts are refused before the password
-    // check. Empty and overlong proofs are rejected before SQL.
-    [[nodiscard]] IssuedAccess issue(std::uint64_t actor, std::string_view proof);
+    // check. Name-based proofs are restricted to Owners and Administrators.
+    [[nodiscard]] IssuedAccess issue(const std::variant<std::uint64_t, accounts::AccountName>& actor,
+        std::string_view proof);
     // Reloads the actor. A missing, expired or unknown token is missing.
     // A live account that no longer holds the route permission is forbidden.
     // Every call requires the session id and CSRF secret from the same slot.
     // The password proof does not call authorize. A full session window is rate_limited.
-    [[nodiscard]] GrantCheck authorize(std::string_view token, std::string_view method, std::string_view target,
+    [[nodiscard]] std::variant<GrantRefusal, AuthorizedAccess> authorize(
+        std::string_view token, std::string_view method, std::string_view target,
         std::string_view session, std::string_view csrf);
-    // Reloads the actor after a live grant was accepted. A missing grant, a
-    // missing row or an inactive account returns nullopt. Database failures throw.
-    [[nodiscard]] std::optional<accounts::Role> actor_role(std::string_view token);
-    // Call only after authorize() accepted the same request. The id is
-    // matched to the in-memory grant; it is never taken from the request body.
-    [[nodiscard]] std::optional<std::uint64_t> authorized_actor(std::string_view token) const noexcept;
 
 private:
     struct Slot {

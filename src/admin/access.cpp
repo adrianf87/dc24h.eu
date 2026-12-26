@@ -170,19 +170,30 @@ std::size_t AccessGate::choose_slot(std::uint64_t actor) const noexcept {
     return chosen;
 }
 
-IssuedAccess AccessGate::issue(std::uint64_t actor, std::string_view proof) {
-    if (!valid_id(actor) || proof.empty() || proof.size() > 1024) { fail(ErrorKind::invalid_input); }
+IssuedAccess AccessGate::issue(const std::variant<std::uint64_t, accounts::AccountName>& actor,
+    std::string_view proof) {
+    const auto* actor_id = std::get_if<std::uint64_t>(&actor);
+    if ((actor_id && !valid_id(*actor_id)) || proof.empty() || proof.size() > 1024) {
+        fail(ErrorKind::invalid_input);
+    }
     try {
         database::Connection connection(options_);
         accounts::AccountRepository repository(connection);
-        const auto id = accounts::AccountId::from_value(actor);
-        if (!id) { fail(ErrorKind::invalid_input); }
-        const auto stored = repository.find_by_id(*id);
-        if (!stored) { fail(ErrorKind::not_found); }
-        if (stored->account.status() != accounts::Status::active) { fail(ErrorKind::forbidden); }
-        const auto verdict = accounts::PasswordSecurityService(connection).verify(stored->account.id(), proof);
+        const auto stored = actor_id
+            ? repository.find_by_id(*accounts::AccountId::from_value(*actor_id))
+            : repository.find_by_name(std::get<accounts::AccountName>(actor));
+        if (!stored) { fail(actor_id ? ErrorKind::not_found : ErrorKind::forbidden); }
+        const auto role = stored->account.role();
+        if (stored->account.status() != accounts::Status::active ||
+            (!actor_id && role != accounts::Role::owner && role != accounts::Role::administrator)) {
+            fail(ErrorKind::forbidden);
+        }
+        const auto id = stored->account.id();
+        const auto verdict = accounts::PasswordSecurityService(connection).verify(id, proof);
         if (verdict == accounts::PasswordVerification::unavailable) { fail(ErrorKind::unavailable); }
         if (verdict != accounts::PasswordVerification::matched) { fail(ErrorKind::forbidden); }
+        // Password verification can overlap a credential or account update.
+        if (repository.find_by_id(id) != stored) { fail(ErrorKind::forbidden); }
         std::array<unsigned char, 32> bytes{};
         std::array<unsigned char, 32> csrf_bytes{};
         std::array<unsigned char, 16> session_bytes{};
@@ -199,21 +210,22 @@ IssuedAccess AccessGate::issue(std::uint64_t actor, std::string_view proof) {
         if (RAND_bytes(bytes.data(), static_cast<int>(bytes.size())) != 1 ||
             RAND_bytes(csrf_bytes.data(), static_cast<int>(csrf_bytes.size())) != 1 ||
             RAND_bytes(session_bytes.data(), static_cast<int>(session_bytes.size())) != 1) { fail(ErrorKind::unavailable); }
-        auto& slot = slots_[choose_slot(actor)];
+        IssuedAccess issued;
+        issued.id = id.value();
+        issued.role = std::string(accounts::role_key(role));
+        issued.status = std::string(accounts::status_key(stored->account.status()));
+        issued.grant = hex_bytes(bytes);
+        issued.session = hex_bytes(session_bytes);
+        issued.csrf = hex_bytes(csrf_bytes);
+
+        auto& slot = slots_[choose_slot(issued.id)];
         slot.clear();
         slot.secret = bytes;
         slot.csrf = csrf_bytes;
         slot.session = session_bytes;
         slot.used = true;
-        slot.actor = actor;
+        slot.actor = issued.id;
         slot.expires = std::chrono::steady_clock::now() + access_grant_ttl;
-        IssuedAccess issued;
-        issued.id = actor;
-        issued.role = std::string(accounts::role_key(stored->account.role()));
-        issued.status = std::string(accounts::status_key(stored->account.status()));
-        issued.grant = hex_bytes(bytes);
-        issued.session = hex_bytes(session_bytes);
-        issued.csrf = hex_bytes(csrf_bytes);
         return issued;
     } catch (const accounts::PasswordSecurityError& error) {
         fail(error.kind() == accounts::PasswordSecurityErrorKind::invalid_password ? ErrorKind::invalid_input : ErrorKind::unavailable);
@@ -224,25 +236,19 @@ IssuedAccess AccessGate::issue(std::uint64_t actor, std::string_view proof) {
     catch (...) { fail(ErrorKind::unavailable); }
 }
 
-GrantCheck AccessGate::authorize(std::string_view token, std::string_view method, std::string_view target,
-    std::string_view session, std::string_view csrf) {
+std::variant<GrantRefusal, AuthorizedAccess> AccessGate::authorize(std::string_view token,
+    std::string_view method, std::string_view target, std::string_view session, std::string_view csrf) {
     std::array<unsigned char, 32> raw{};
     struct Wipe { std::array<unsigned char, 32>& bytes; ~Wipe() { OPENSSL_cleanse(bytes.data(), bytes.size()); } } wipe{raw};
-    if (!decode_grant(token, raw)) { return GrantCheck::missing; }
+    if (!decode_grant(token, raw)) { return GrantRefusal::missing; }
     const auto now = std::chrono::steady_clock::now();
     int match = -1;
     for (std::size_t i = 0; i < slots_.size(); ++i) {
         const int equal = CRYPTO_memcmp(slots_[i].secret.data(), raw.data(), raw.size());
         if (equal == 0 && slots_[i].used && slots_[i].expires > now) { match = static_cast<int>(i); }
     }
-    if (match < 0) { return GrantCheck::missing; }
+    if (match < 0) { return GrantRefusal::missing; }
     auto& slot = slots_[static_cast<std::size_t>(match)];
-    if (slot.window_started.time_since_epoch().count() == 0 || now >= slot.window_started + session_request_window) {
-        slot.window_started = now;
-        slot.window_count = 0;
-    }
-    if (slot.window_count >= session_request_limit) { return GrantCheck::rate_limited; }
-    ++slot.window_count;
     std::array<unsigned char, 32> csrf_raw{};
     std::array<unsigned char, 16> session_raw{};
     struct SecretWipe {
@@ -258,71 +264,34 @@ GrantCheck AccessGate::authorize(std::string_view token, std::string_view method
     const int csrf_diff = csrf_ok ? CRYPTO_memcmp(slot.csrf.data(), csrf_raw.data(), csrf_raw.size()) : 1;
     const int session_diff = session_ok ? CRYPTO_memcmp(slot.session.data(), session_raw.data(), session_raw.size()) : 1;
     // Binding is checked before the role reload, for reads and writes.
-    if (!csrf_ok || !session_ok || csrf_diff != 0 || session_diff != 0) { return GrantCheck::csrf_required; }
+    if (!csrf_ok || !session_ok || csrf_diff != 0 || session_diff != 0) { return GrantRefusal::csrf_required; }
+    if (slot.window_started.time_since_epoch().count() == 0 || now >= slot.window_started + session_request_window) {
+        slot.window_started = now;
+        slot.window_count = 0;
+    }
+    if (slot.window_count >= session_request_limit) { return GrantRefusal::rate_limited; }
+    ++slot.window_count;
     const auto gate = classify(method, target);
-    if (!gate) { return GrantCheck::forbidden; }
-    const auto actor = slots_[static_cast<std::size_t>(match)].actor;
+    if (!gate) { return GrantRefusal::forbidden; }
     try {
         database::Connection connection(options_);
         accounts::AccountRepository repository(connection);
-        const auto id = accounts::AccountId::from_value(actor);
+        const auto id = accounts::AccountId::from_value(slot.actor);
         const auto stored = id ? repository.find_by_id(*id) : std::optional<accounts::StoredAccount>{};
         if (!stored) {
-            slots_[static_cast<std::size_t>(match)].clear();
-            return GrantCheck::not_found;
+            slot.clear();
+            return GrantRefusal::not_found;
         }
         if (stored->account.status() != accounts::Status::active || !allows_gate(stored->account.role(), *gate, roles_)) {
-            return GrantCheck::forbidden;
+            return GrantRefusal::forbidden;
         }
-        return GrantCheck::accepted;
+        if (slot.expires <= std::chrono::steady_clock::now()) { return GrantRefusal::missing; }
+        return AuthorizedAccess{slot.actor, stored->account.role()};
     } catch (const database::Error& error) {
-        return error.outcome_unknown() ? GrantCheck::outcome_unknown : GrantCheck::unavailable;
-    } catch (const accounts::RepositoryError&) { return GrantCheck::unavailable;
+        return error.outcome_unknown() ? GrantRefusal::outcome_unknown : GrantRefusal::unavailable;
+    } catch (const accounts::RepositoryError&) { return GrantRefusal::unavailable;
     } catch (const std::bad_alloc&) { throw; }
-    catch (...) { return GrantCheck::unavailable; }
-}
-
-std::optional<accounts::Role> AccessGate::actor_role(std::string_view token) {
-    std::array<unsigned char, 32> raw{};
-    struct Wipe { std::array<unsigned char, 32>& bytes; ~Wipe() { OPENSSL_cleanse(bytes.data(), bytes.size()); } } wipe{raw};
-    if (!decode_grant(token, raw)) { return std::nullopt; }
-    const auto now = std::chrono::steady_clock::now();
-    int match = -1;
-    for (std::size_t i = 0; i < slots_.size(); ++i) {
-        const int equal = CRYPTO_memcmp(slots_[i].secret.data(), raw.data(), raw.size());
-        if (equal == 0 && slots_[i].used && slots_[i].expires > now) { match = static_cast<int>(i); }
-    }
-    if (match < 0) { return std::nullopt; }
-    const auto actor = slots_[static_cast<std::size_t>(match)].actor;
-    try {
-        database::Connection connection(options_);
-        accounts::AccountRepository repository(connection);
-        const auto id = accounts::AccountId::from_value(actor);
-        const auto stored = id ? repository.find_by_id(*id) : std::optional<accounts::StoredAccount>{};
-        if (!stored || stored->account.status() != accounts::Status::active) {
-            if (!stored) { slots_[static_cast<std::size_t>(match)].clear(); }
-            return std::nullopt;
-        }
-        return stored->account.role();
-    } catch (const database::Error& error) {
-        throw Error(error.outcome_unknown() ? ErrorKind::outcome_unknown : ErrorKind::unavailable);
-    } catch (const accounts::RepositoryError&) { throw Error(ErrorKind::unavailable);
-    } catch (const std::bad_alloc&) { throw; }
-    catch (const Error&) { throw; }
-    catch (...) { throw Error(ErrorKind::unavailable); }
-}
-
-std::optional<std::uint64_t> AccessGate::authorized_actor(std::string_view token) const noexcept {
-    std::array<unsigned char, 32> raw{};
-    struct Wipe { std::array<unsigned char,32>& value; ~Wipe(){OPENSSL_cleanse(value.data(),value.size());} } wipe{raw};
-    if (!decode_grant(token, raw)) { return std::nullopt; }
-    const auto now = std::chrono::steady_clock::now();
-    for (const auto& slot : slots_) {
-        if (slot.used && slot.expires > now && CRYPTO_memcmp(slot.secret.data(),raw.data(),raw.size()) == 0) {
-            return slot.actor;
-        }
-    }
-    return std::nullopt;
+    catch (...) { return GrantRefusal::unavailable; }
 }
 
 std::array<PermissionFact, 17> permission_facts(accounts::Role role, security::RolePolicy roles) noexcept {

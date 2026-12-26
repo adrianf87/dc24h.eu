@@ -17,7 +17,7 @@ std::string ban_write_response(const bans::Record& record) {
         std::to_string(now) + ",\"ban\":" + ban_json(record) + "}");
 }
 
-std::string serve_bans(const Request& request,admin::Engine& engine,bool& written){
+std::string serve_bans(const Request& request, admin::Engine& engine, std::uint64_t actor, bool& written) {
     std::string_view tail(request.target);tail.remove_prefix(std::string_view("/api/v1/bans").size());
     if(request.method=="GET"){
         std::uint64_t after{};auto filter=bans::Filter::all;
@@ -41,7 +41,7 @@ std::string serve_bans(const Request& request,admin::Engine& engine,bool& writte
         return response(200,output+"],\"next_after\":"+(more?json_string(std::to_string(rows.back().id)):"null")+"}");
     }
     if(request.method!="POST"){throw HttpError{405,"method_not_allowed"};}
-    Fields fields;form(request.body,fields);admin::Command command;command.time=bans::Directory::now();command.proof=fields.get("proof");command.actor.id=number(fields.get("actor_id"));
+    Fields fields;form(request.body,fields);admin::Command command;command.time=bans::Directory::now();command.proof=fields.get("proof");
     if(tail.empty()){
         const bool duration=fields.values.contains("duration_seconds");
         if(duration){fields.exact({"actor_id","proof","kind","subject","reason","duration_seconds"});}
@@ -55,6 +55,8 @@ std::string serve_bans(const Request& request,admin::Engine& engine,bool& writte
         fields.exact({"actor_id","proof","revision"});command.action=admin::Action::ban_revoke;
         command.target.id=number(tail.substr(1,tail.size()-8));command.target.revision=number(fields.get("revision"));
     }
+    require_grant_actor(actor, number(fields.get("actor_id")));
+    command.actor.id = actor;
     const auto result=engine.execute(command);written=true;
     return ban_write_response(std::get<bans::Record>(result));
 }
