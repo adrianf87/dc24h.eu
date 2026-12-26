@@ -145,8 +145,9 @@ void check_project(const fs::path& root) {
     check_manifest(sources, display);
 
     const std::regex releases(R"((?:alpha|beta)-\d+\.\d+(?:\.\d+)?|\d+\.\d+\.\d+-rc\.\d+\+build\.\d+)");
+    // The dashboard spec uses the versioned snapshot in fixtures.ts.
     for (const auto name : {"tests/process_tests.cpp", "webadmin/tests/fixtures.ts", "webadmin/tests/panel.spec.ts",
-                            "webadmin/tests/dashboard.spec.ts", "webadmin/tests/live-panel.mjs"}) {
+                            "webadmin/tests/live-panel.mjs"}) {
         const auto fixture = sources.check(name);
         std::set<std::string> versions;
         for (auto it = std::sregex_iterator(fixture.begin(), fixture.end(), releases); it != std::sregex_iterator(); ++it) {
