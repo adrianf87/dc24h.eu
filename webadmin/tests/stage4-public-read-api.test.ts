@@ -106,7 +106,7 @@ test("Stage IV public read adapters enforce OTP session, role, method and revoca
   let actor: typeof user | null = user;
   let revokeDuringRead = false;
   let reads = 0, touched = 0;
-  let writes = 0;
+  const operations: string[] = [];
   const db = {
     session: async () => actor,
     allowed: async () => true,
@@ -124,7 +124,13 @@ test("Stage IV public read adapters enforce OTP session, role, method and revoca
       if (revokeDuringRead) actor = null;
       return snapshot;
     },
-    adminOperation: async () => { writes++; },
+    adminOperation: async (operation: string) => {
+      operations.push(operation);
+      return { maintenance: true, restart_required: true, next_after: null, events: [
+        { id: "1", occurred_at: 4, action: "ownership.bootstrap", actor_id: "7", target_kind: "account",
+          target_id: "7", outcome: "succeeded", proof: "private" },
+      ] };
+    },
   } as unknown as PublicBackend;
   const server = createServer(databasePublicGateway({
     db, backend, sendCode: async () => false, sendResetLink: async () => false, origin,
@@ -178,7 +184,7 @@ test("Stage IV public read adapters enforce OTP session, role, method and revoca
     assert.equal((await query("admin", { method: "POST", origin, body: limit })).code, 403);
     user.identity.role = "owner";
     assert.equal((await query("admin", { method: "POST", origin, body: entry.replace('"5"', '"51"') })).code, 400);
-    assert.equal(writes, 0);
+    assert.deepEqual(operations, []);
     assert.equal(reads, 0);
     const summary = await query("identity-summary");
     assert.equal(summary.code, 200);
@@ -198,6 +204,17 @@ test("Stage IV public read adapters enforce OTP session, role, method and revoca
     revokeDuringRead = true;
     assert.equal((await query("hub/status", { background: true })).code, 401);
     assert.equal(touched, 2);
+    actor = user;
+    user.identity.role = "moderator";
+    const audit = JSON.stringify({ operation: "audit.list", after: "0" });
+    const history = await query("admin", { method: "POST", origin, body: audit });
+    assert.equal(history.code, 200);
+    assert.equal(JSON.parse(history.text).data.events[0].action, "ownership.bootstrap");
+    assert.doesNotMatch(history.text, /private|proof/);
+    assert.equal((await query("admin", { method: "POST", origin, body: limit })).code, 403);
+    user.identity.role = "registered";
+    assert.equal((await query("admin", { method: "POST", origin, body: audit })).code, 403);
+    assert.deepEqual(operations, ["audit.list"]);
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }

@@ -10,7 +10,8 @@ std::string stage4_admin(const Request& request, const database::Options& option
     const auto operation = fields.get("operation");
     database::Connection connection(options);
     const auto now = stage4_now();
-    const auto actor = stage4_actor(connection, fields.get("session_digest"), now, operation != "accounts.password");
+    const auto actor = stage4_actor(connection, fields.get("session_digest"), now,
+        operation != "accounts.password" && operation != "audit.list");
     if (operation == "maxminddb.status" || operation == "maxminddb.install") {
         fields.exact({"operation","session_digest"});
         if (operation == "maxminddb.install" && actor.role != Role::owner) { throw HttpError{403,"forbidden"}; }
@@ -51,7 +52,6 @@ std::string stage4_admin(const Request& request, const database::Options& option
         return operation == "management" ? management_json(actor.role) : administration(engine);
     }
     if (operation == "audit.list") {
-        require(security::Permission::read_audit);
         fields.exact({"operation","session_digest","after"});
         return audit_page(engine.audit_list(actor.account.id, {},
             number(fields.get("after"),true), actor.account.revision));

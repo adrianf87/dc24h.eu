@@ -4,11 +4,11 @@ namespace dc24h::api {
 using namespace accounts;
 using namespace accounts_detail;
 
-AccountHandler stage4_account_handler(database::Options options) {
+AccountHandler stage4_account_handler(database::Options options, security::RolePolicy roles) {
     // Equalize the expensive branch for unknown and ineligible identities.
     auto dummy = std::make_shared<accounts::detail::EncodedPassword>();
     accounts::detail::hash_password("stage4 dummy password proof", *dummy);
-    auto engine = admin::Engine(options,admin::Origin::stage4_session);
+    auto engine = admin::Engine(options,admin::Origin::stage4_session,roles);
     return [options=std::move(options),dummy=std::move(dummy),engine=std::move(engine)](const Request& request) mutable {
         if (request.target == webadmin_host_path) {
             try { return webadmin_host(request, options); }

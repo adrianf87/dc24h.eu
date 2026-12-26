@@ -20,7 +20,7 @@ int main(int argc, char** argv) {
             {"--offline-ack", "--recovery", "--compact-replay", "replaceTotpSecret",
              "readPrivateJsonRequest(path, 1024)", "Object.keys(row).some(",
              R"(if (!process.argv.includes("--offline-ack")))", "Offline MFA maintenance refused"});
-        sources.expect(sources.sql_file_count("database/migrations") == 13, "Expected 13 native migrations");
+        sources.expect(sources.sql_file_count("database/migrations") == 17, "Expected 17 native migration SQL files");
         sources.check("webadmin/server/remote-audit-store.ts",
             {"openPrivateLeaf", "0o600", "fsyncSync(fd)", "previous", "sequence",
              "sha256", "maxBytes", "dropped", "lstatPrivateLeaf"});

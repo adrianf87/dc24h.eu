@@ -15,7 +15,7 @@ void check_upgrade(SourceChecks& sources, const std::string& version) {
         sources.expect(std::find(from.begin(), from.end(), supported) != from.end(),
                        std::string("Build 86 is missing a direct upgrade from ") + supported);
     }
-    sources.expect(manifest.at("hub_migration") == 13 && sources.sql_file_count("database/migrations") == 13,
+    sources.expect(manifest.at("hub_migration") == 14 && sources.sql_file_count("database/migrations") == 17,
                    "Build 86 native migration level differs from its manifest");
     sources.expect(manifest.at("webadmin_migration") == 11 && sources.sql_file_count("database/stage4") == 11,
                    "Build 86 WebAdmin migration level differs from its manifest");

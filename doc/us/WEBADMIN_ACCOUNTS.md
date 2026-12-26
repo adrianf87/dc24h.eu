@@ -20,7 +20,7 @@ all serving hub processes sharing the database before account writes. The new
 `dc24h-account-admin` executable opens only a private local API socket: it creates
 no ADC/ADCS listener and loads no authentication directory. It refuses disabled
 SQL/API settings, ADC authentication enabled in its configuration, dirty/pending
-migrations or a schema other than the current catalog 0001–0013. It never migrates automatically.
+migrations or a schema other than the current catalog 0001–0014. It never migrates automatically.
 
 Use a separate private maintenance INI, for example:
 

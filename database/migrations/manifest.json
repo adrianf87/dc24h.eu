@@ -90,6 +90,16 @@
       "files": [
         "0013_pinger_role.sql"
       ]
+    },
+    {
+      "version": 14,
+      "name": "separate_live_kick_audit",
+      "files": [
+        "0014_separate_live_kick_audit_01.sql",
+        "0014_separate_live_kick_audit_02.sql",
+        "0014_separate_live_kick_audit_03.sql",
+        "0014_separate_live_kick_audit_04.sql"
+      ]
     }
   ]
 }

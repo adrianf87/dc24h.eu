@@ -12,7 +12,7 @@ namespace beta_test {
 MigrationIdentities migration_identities(const fs::path& migrations) {
     const auto doc = Json::parse(read_file(migrations / "manifest.json"));
     const auto& catalog = member(doc, "migrations");
-    require(doc.is_object() && doc.size() == 1 && catalog.is_array() && catalog.size() >= 11 && catalog.size() <= 13,
+    require(doc.is_object() && doc.size() == 1 && catalog.is_array() && catalog.size() >= 11 && catalog.size() <= 14,
             "Missing trusted migration catalog");
     MigrationIdentities expected;
     static const std::regex safe_name("[a-z][a-z0-9_]{0,127}");
@@ -158,7 +158,7 @@ int parse_migration_rows(const ReadLine& next_line, const MigrationIdentities& e
             remaining.remove_prefix(separator + 1);
         }
     }
-    require(declarations == 1 && seen.size() >= 11 && seen.size() <= 13 &&
+    require(declarations == 1 && seen.size() >= 11 && seen.size() <= expected.size() &&
             *seen.begin() == 1 && *seen.rbegin() == static_cast<int>(seen.size()),
             "Incomplete matched schema migration export");
     return static_cast<int>(seen.size());

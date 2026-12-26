@@ -584,12 +584,14 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
       }
       const hubRead = hubReads.get(endpoint);
       if (endpoint === "identity-summary" || endpoint === "admin" || hubRead) {
-        if (!["owner", "administrator"].includes(active.identity.role))
-          return reply(res, 403, { error: "forbidden" });
         const admin = endpoint === "admin";
+        const staff = ["owner", "administrator"].includes(active.identity.role);
+        const auditReader = admin && ["operator", "moderator", "vip"].includes(active.identity.role);
+        if (!staff && !auditReader) return reply(res, 403, { error: "forbidden" });
         if (admin && !db.isCsrf("session", token, supplied)) return reply(res, 403, { error: "csrf_required" });
         const input = admin ? readAdminInput(await body(req).catch(() => ({}))) : null;
         if (admin && !input) return reply(res, 400, { error: "bad_request" });
+        if (!staff && input?.operation !== "audit.list") return reply(res, 403, { error: "forbidden" });
         if (input?.operation.startsWith("hublist.") && input.operation !== "hublist.status" && active.identity.role !== "owner")
           return reply(res, 403, { error: "forbidden" });
         if (!await limited(endpoint, ip, admin ? 120 : 300, admin ? 20 : 30,

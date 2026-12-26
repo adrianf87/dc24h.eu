@@ -17,3 +17,9 @@ WebAdmin pokazuje historię pod `#audit` po angielsku i po polsku. Strona jest t
 Kick i wyciszenie na żywo pozostają licznikami sesji. Zapis konfiguracji i administracja działającego huba pozostają w planach.
 
 **RC.1 Build 22:** migracja 0012 rozszerza audyt o `users.kick` (cel `session`, stan started/succeeded/failed). Zobacz [moderację na żywo](LIVE_BANS.md).
+
+## RC.2 Build 86
+
+Migracja 14 przenosi wpisy kicków do `dc24h_live_kick_audit` z zachowaniem identyfikatorów i wyników. Audyt WebAdmina obejmuje operacje na kontach, własności, banach, konfiguracji i usłudze huba. Wyciszenie na żywo korzysta ze stanu sesji i liczników. [Moderacja na żywo](LIVE_BANS.md)
+
+API konserwacji wymaga ważnego grantu, powiązanych nagłówków sesji i CSRF oraz potwierdzenia hasłem. Aby przyznać kontom VIP uprawnienie `audit.read`, ustaw `[roles] vip_permissions` w konfiguracji usługi kont. Publiczny panel Stage IV udostępnia audyt zalogowanym Moderatorom, Operatorom, Administratorom i Ownerom. API zwraca do 16 zdarzeń na stronę i podaje `next_after` tylko wtedy, gdy jest kolejne zdarzenie.

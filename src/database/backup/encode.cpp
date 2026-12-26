@@ -4,7 +4,7 @@ namespace dc24h::database::backup_detail {
 
 std::uint64_t write_tables(Destination& destination, Connection& connection) {
     destination.emit(magic.data(), magic.size());
-    destination.emit_u32(10);
+    destination.emit_u32(backup_schema_version);
     destination.emit_u32(static_cast<std::uint32_t>(std::size(tables)));
     std::uint64_t total = 0;
     for (const auto& table : tables) {

@@ -107,7 +107,7 @@ test("recordInstallationInventory and syncSchemaVersion track initial install, r
     owner_group: string; is_secret: boolean; installed_at: number;
   };
 
-  const nativeMax = 13;
+  const nativeMax = 14;
   let webMax = 10;
   const releases: ReleaseRow[] = [];
   const schemas: SchemaRow[] = [];
@@ -256,6 +256,6 @@ test("recordInstallationInventory and syncSchemaVersion track initial install, r
   assert.equal(schemas[1]!.is_current, true);
   assert.equal(schemas[1]!.schema_version, CURRENT_RELEASE_NAME);
   assert.equal(schemas[1]!.previous_schema_version, previousRelease);
-  assert.equal(schemas[1]!.native_migration_version, 13);
+  assert.equal(schemas[1]!.native_migration_version, 14);
   assert.equal(schemas[1]!.webadmin_migration_version, 11);
 });

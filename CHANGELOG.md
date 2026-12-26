@@ -2,6 +2,9 @@
 
 ## dc24h.eu RC.2 Build 86
 
+- Move live kick intents and outcomes into `dc24h_live_kick_audit` via native migration 14. Keep existing event IDs in SQL and cover both audit tables in database backups and restores.
+- Apply configured VIP `audit.read` in the maintenance API and allow Stage IV moderators and operators to read audit history.
+- End audit pagination on the last nonempty page, show the actor account ID in WebAdmin, and report a failed read as unavailable.
 - Use one shared target decision for ban creation and revocation. Check both the current account or mapped CID and the creator when revoking a record, including the actor's own records.
 - Use the ban rule for live bans by nickname and the unmute rule when clearing mute flags. Check live kick and mute once before preparing notices and changing the session.
 - Show the current account hierarchy and CIDR support in the bilingual WebAdmin Moderation table. The Build 86 upgrade manifest also accepts an earlier Build 86 checkout.
@@ -22,7 +25,7 @@
 - Keep Hub Owner transfer unchanged when `dc24h_emails` is present, and move the shared Owner mailbox to a successor without an email row in the same ownership transaction.
 - Refuse Hub Owner bootstrap when an enrolled shared Owner already holds the mailbox and an ADC credential.
 - Keep Pinger accounts out of SQL staff pages, and document the current hub catalog, Unicode password policy and Stage IV mailbox rules for Operators.
-- Add the Build 86 upgrade manifest for the Stage IV installation inventory with hub migration 13 and WebAdmin migration 11. Build 85 can upgrade directly.
+- Add the Build 86 upgrade manifest for the Stage IV installation inventory with hub migration 14 and WebAdmin migration 11. Build 85 and earlier Build 86 revisions can upgrade directly.
 
 ## dc24h.eu RC.2 Build 85
 

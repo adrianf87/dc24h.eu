@@ -44,7 +44,7 @@ hub/API listeners, performs no migration and prints only fixed diagnostic text
 plus IDs/revisions. It reads an existing private INI configuration with database
 enabled and ADC authentication disabled. It requires the current clean hub
 catalog (pending and dirty migration history refused). The Operators increment
-itself did not change SQL files; current databases use hub migrations 0001–0013.
+itself did not change SQL files; current databases use hub migrations 0001–0014.
 
 Stop **every** serving hub and maintenance writer before use. The explicit
 `--confirm-stopped` acknowledges this requirement; it does not stop or detect

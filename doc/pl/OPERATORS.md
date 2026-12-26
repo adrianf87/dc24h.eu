@@ -41,7 +41,7 @@ huba/API, nie wykonuje migracji i wypisuje wyłącznie stałe komunikaty oraz
 ID/rewizje. Czyta istniejącą prywatną konfigurację INI: baza włączona,
 uwierzytelnianie ADC wyłączone, aktualny czysty katalog migracji huba (odrzuca
 historię pending i dirty). Przyrost Operators nie zmieniał plików SQL; bieżące
-bazy używają migracji huba 0001–0013.
+bazy używają migracji huba 0001–0014.
 
 Zatrzymaj **wszystkie** instancje huba i procesy zapisujące dane serwisowe.
 `--confirm-stopped` potwierdza wykonanie tej czynności; nie zatrzymuje ani nie

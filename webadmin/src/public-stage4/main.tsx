@@ -1,13 +1,16 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Operations } from "./operations.tsx";
+import { AuditPanel } from "./operations/access.tsx";
+import { t } from "./operations/shared.tsx";
 import { AccountOverview } from "./overview.tsx";
 import type { IdentitySummary } from "./overview.tsx";
 import { ACCOUNT_ROLES } from "../lib/roles.ts";
 
-type SessionRole = "owner" | "administrator" | "member" | "unknown";
+type SessionRole = "owner" | "administrator" | "audit-reader" | "member" | "unknown";
 function sessionRole(value: unknown): SessionRole {
   if (value === "owner" || value === "administrator") return value;
+  if (value === "operator" || value === "moderator") return "audit-reader";
   if (typeof value === "string" && (ACCOUNT_ROLES as readonly string[]).includes(value)) return "member";
   return "unknown";
 }
@@ -78,10 +81,14 @@ function ReadOnlyDashboard() {
   }, [visible, role, sequence]);
 
   if (!visible || role === "unknown") return null;
-  if (role === "member") return <div className="member-view"><h1>Moje konto</h1>
+  if (role === "member" || role === "audit-reader") return <div className="member-view"><h1>Moje konto</h1>
     <p>Zmień hasło lub zarządzaj swoimi sesjami w ustawieniach konta.</p>
     <button className="button-primary" type="button" aria-haspopup="dialog"
-      onClick={() => document.querySelector<HTMLButtonElement>("#show-settings")?.click()}>Ustawienia konta</button></div>;
+      onClick={() => document.querySelector<HTMLButtonElement>("#show-settings")?.click()}>Ustawienia konta</button>
+    {role === "audit-reader" && csrf && <section>
+      <h2>{t.auditTitle}</h2><AuditPanel csrf={csrf}/>
+    </section>}
+  </div>;
   const overview = <AccountOverview snapshot={snapshot} error={error} onRefresh={() => setSequence(value => value + 1)}/>;
   return csrf ? <Operations csrf={csrf} role={role} overview={overview}/> : null;
 }

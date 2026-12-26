@@ -88,7 +88,7 @@ void check_ui_and_release(SourceChecks& sources) {
     sources.check(".github/workflows/build.yml",
         {"feature/stage4-webadmin-dedicated-service", "runs-on: ${{ matrix.os }}"},
         {"runs-on: [self-hosted"});
-    sources.expect(sources.sql_file_count("database/migrations") == 13, "Unexpected number of hub migrations");
+    sources.expect(sources.sql_file_count("database/migrations") == 17, "Unexpected number of hub migrations");
     sources.expect(fs::is_regular_file(sources.root() / "database/migrations/0012_live_kick_audit.sql"),
                    "Missing live kick audit migration");
 }

@@ -606,6 +606,7 @@ async function main() {
           table("dc24h_accounts", "SELECT, INSERT, UPDATE"), table("dc24h_account_credentials", "SELECT, INSERT, UPDATE"),
           table("dc24h_account_adc_credentials", "SELECT, DELETE"),
           table("dc24h_audit_events", "SELECT, INSERT, UPDATE (`outcome`)"),
+          table("dc24h_live_kick_audit", "SELECT, INSERT, UPDATE (`outcome`)"),
           table("dc24h_bans", "SELECT, INSERT, UPDATE"),
           table("dc24h_emails", "SELECT"), table("dc24h_sessions", "SELECT, UPDATE (`expires_at`)"),
           table(passwordResetsTable, "SELECT, DELETE"),
@@ -617,7 +618,8 @@ async function main() {
               "dc24h_account_adc_credentials", "dc24h_installed_releases", "dc24h_schema_versions",
               "dc24h_account_credentials", "dc24h_emails", "dc24h_sessions"]
               .map(tableName => table(tableName, "SELECT")),
-              table("dc24h_bans", "SELECT, INSERT, UPDATE"), table("dc24h_audit_events", "SELECT, INSERT, UPDATE")], endpoint, true,
+              table("dc24h_bans", "SELECT, INSERT, UPDATE"), table("dc24h_audit_events", "SELECT, INSERT, UPDATE"),
+              table("dc24h_live_kick_audit", "SELECT, INSERT, UPDATE (`outcome`)")], endpoint, true,
             config.MARIADB_HUB_UPDATE_PASSWORD === "true");
         }
       }

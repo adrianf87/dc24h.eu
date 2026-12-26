@@ -4,9 +4,9 @@ namespace dc24h::api {
 using namespace accounts;
 using namespace accounts_detail;
 
-AccountHandler account_handler(database::Options options, std::shared_ptr<const configuration::Review> review) {
-    admin::AccessGate gate(options);
-    return [engine=admin::Engine(options,admin::Origin::maintenance_api),audit_options=std::move(options),gate=std::move(gate),review=std::move(review),next=std::chrono::steady_clock::time_point{}](const Request& request) mutable {
+AccountHandler account_handler(database::Options options, std::shared_ptr<const configuration::Review> review, security::RolePolicy roles) {
+    admin::AccessGate gate(options, roles);
+    return [engine=admin::Engine(options,admin::Origin::maintenance_api,roles),audit_options=std::move(options),gate=std::move(gate),review=std::move(review),roles,next=std::chrono::steady_clock::time_point{}](const Request& request) mutable {
         bool written=false;
         try {
             if(request.method=="POST") {
@@ -36,7 +36,7 @@ AccountHandler account_handler(database::Options options, std::shared_ptr<const 
                 }
                 auto issued=gate.issue(actor_id,fields.get("proof"));
                 const auto role=parse_role(issued.role);if(!role){throw HttpError{503,"account_unavailable"};}
-                std::string body=access_json(issued, *role);
+                std::string body=access_json(issued, *role, roles);
                 OPENSSL_cleanse(issued.grant.data(),issued.grant.size());issued.grant.clear();
                 OPENSSL_cleanse(issued.csrf.data(),issued.csrf.size());issued.csrf.clear();
                 OPENSSL_cleanse(issued.session.data(),issued.session.size());issued.session.clear();

@@ -59,7 +59,7 @@ bool decode_session(std::string_view text, std::array<unsigned char, 16>& out) n
 }
 
 enum class Gate { discovery, accounts, roles, password, bans, audit, contract, configuration, hub };
-bool allows_gate(accounts::Role role, Gate gate) noexcept {
+bool allows_gate(accounts::Role role, Gate gate, security::RolePolicy roles = {}) noexcept {
     using security::Permission;
     switch (gate) {
     case Gate::discovery: return true;
@@ -71,7 +71,7 @@ bool allows_gate(accounts::Role role, Gate gate) noexcept {
     case Gate::password: return security::allows(role, Permission::change_own_password);
     case Gate::bans:
         return security::allows(role, Permission::ban_users) && security::allows(role, Permission::manage_blocks);
-    case Gate::audit: return security::allows(role, Permission::read_audit);
+    case Gate::audit: return security::allows(role, Permission::read_audit, roles);
     }
     return false;
 }
@@ -154,7 +154,7 @@ AccessGate::Slot& AccessGate::Slot::operator=(Slot&& other) noexcept {
 }
 AccessGate::Slot::~Slot() { clear(); }
 
-AccessGate::AccessGate(database::Options options) : options_(std::move(options)) {}
+AccessGate::AccessGate(database::Options options, security::RolePolicy roles) : options_(std::move(options)), roles_(roles) {}
 
 std::size_t AccessGate::choose_slot(std::uint64_t actor) const noexcept {
     for (std::size_t i = 0; i < slots_.size(); ++i) {
@@ -271,7 +271,7 @@ GrantCheck AccessGate::authorize(std::string_view token, std::string_view method
             slots_[static_cast<std::size_t>(match)].clear();
             return GrantCheck::not_found;
         }
-        if (stored->account.status() != accounts::Status::active || !allows_gate(stored->account.role(), *gate)) {
+        if (stored->account.status() != accounts::Status::active || !allows_gate(stored->account.role(), *gate, roles_)) {
             return GrantCheck::forbidden;
         }
         return GrantCheck::accepted;
@@ -325,21 +325,22 @@ std::optional<std::uint64_t> AccessGate::authorized_actor(std::string_view token
     return std::nullopt;
 }
 
-std::array<PermissionFact, 17> permission_facts(accounts::Role role) noexcept {
+std::array<PermissionFact, 17> permission_facts(accounts::Role role, security::RolePolicy roles) noexcept {
     std::array<PermissionFact, 17> facts{};
     for (std::size_t i = 0; i < security::permission_catalog.size(); ++i) {
         const auto permission = security::permission_catalog[i];
-        facts[i] = PermissionFact{security::permission_key(permission), security::allows(role, permission), security::permission_implemented(permission)};
+        const auto key = security::permission_key(permission);
+        facts[i] = PermissionFact{key, catalog_allowed(role, key, roles), security::permission_implemented(permission)};
     }
     return facts;
 }
-bool catalog_allowed(accounts::Role role, std::string_view permission) noexcept {
+bool catalog_allowed(accounts::Role role, std::string_view permission, security::RolePolicy roles) noexcept {
     if (permission.empty()) { return true; }
     if (permission == "users.ban+blocks.manage") {
         return security::allows(role, security::Permission::ban_users) && security::allows(role, security::Permission::manage_blocks);
     }
     const auto parsed = security::parse_permission(permission);
-    return parsed && security::allows(role, *parsed);
+    return parsed && security::allows(role, *parsed, *parsed == security::Permission::read_audit ? roles : security::RolePolicy{});
 }
 bool route_allowed(accounts::Role role, std::string_view method, std::string_view target) noexcept {
     const auto gate = classify(method, target);

@@ -97,7 +97,7 @@ timeout = 5
 
 ## Jawne wersjonowanie schematu
 
-`--migrate-database` stosuje teraz uporządkowany kompilowany katalog do v13, zachowuje dokładną sumę v1 i dodaje kolumnę metadanych `state` i tabele kont/poświadczeń. `--database-status` odczytuje current/latest/pending/dirty bez DDL; zwykły start nigdy nie migruje. Poświadczenia inicjalizacji/aktualizacji wymagają dodatkowo ALTER. Przyszłe migracje po inicjalizacji zapisują `applying` przed SQL i odmawiają automatycznego odtwarzania po częściowym błędzie. Pełny kontrakt, manifest, format sum, uprawnienia i naprawa przez operatora: [Migracje bazy danych](DATABASE_MIGRATIONS.md).
+`--migrate-database` stosuje teraz uporządkowany kompilowany katalog do v14, zachowuje dokładną sumę v1 i dodaje kolumnę metadanych `state` i tabele kont/poświadczeń. `--database-status` odczytuje current/latest/pending/dirty bez DDL; zwykły start nigdy nie migruje. Poświadczenia inicjalizacji/aktualizacji wymagają dodatkowo ALTER. Przyszłe migracje po inicjalizacji zapisują `applying` przed SQL i odmawiają automatycznego odtwarzania po częściowym błędzie. Pełny kontrakt, manifest, format sum, uprawnienia i naprawa przez operatora: [Migracje bazy danych](DATABASE_MIGRATIONS.md).
 
 ## Kontrakt adaptera
 

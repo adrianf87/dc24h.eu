@@ -52,11 +52,11 @@ void form(std::string_view body, Fields& fields, std::size_t maximum_fields = 7)
 
 std::string ban_write_response(const bans::Record& record);
 std::string serve_bans(const Request& request, admin::Engine& engine, bool& written);
-std::string access_json(const admin::IssuedAccess& issued, accounts::Role role);
+std::string access_json(const admin::IssuedAccess& issued, accounts::Role role, security::RolePolicy roles);
 std::string administration(const admin::Engine& engine);
 std::string management_json(accounts::Role role);
 void management_contract(accounts::Role role, std::string_view body);
-std::string audit_page(const std::vector<audit::Event>& rows);
+std::string audit_page(const audit::Page& page);
 std::string serve(const Request& request, admin::Engine& engine, bool& written);
 
 std::string configuration_review_request(const Request& request, const configuration::Review& review, accounts::Role role);

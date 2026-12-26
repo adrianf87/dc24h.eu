@@ -6,6 +6,7 @@ import { accountPassword, accountPasswordRule } from "../../lib/account-password
 import { ADMIN_COUNTERS } from "../../lib/admin.ts";
 import { BAN_FILTERS, banState, durationSeconds, remainingSeconds, type BanFilter } from "../../lib/bans.ts";
 import { isStaff } from "../../lib/accounts.ts";
+import { auditTargetLabel } from "../../lib/audit.ts";
 import { ACCOUNT_ROLES } from "../../lib/roles.ts";
 import { useBanClock } from "../../lib/useBanClock.ts";
 import {
@@ -254,7 +255,6 @@ export function AuditPanel({ csrf }: { csrf: string }) {
     const form = event.currentTarget;
     const data = new FormData(form, (event.nativeEvent as SubmitEvent).submitter);
     form.reset();
-    setPage(null);
     void activity.run(signal => request("audit.list",
       { after: String(data.get("after") ?? "0") }, signal), setPage);
   }
@@ -266,11 +266,11 @@ export function AuditPanel({ csrf }: { csrf: string }) {
       </div>
     </fieldset></form>
     {page ? <div className="api-table"><table><thead><tr>
-      <th scope="col">{t.auditWhen}</th><th scope="col">{t.auditActor}</th><th scope="col">{t.auditAction}</th>
+      <th scope="col">{t.auditWhen}</th><th scope="col">{t.auditActorId}</th><th scope="col">{t.auditAction}</th>
       <th scope="col">{t.auditTarget}</th><th scope="col">{t.auditOutcome}</th>
     </tr></thead><tbody>{page.events.map(event => <tr key={event.id}>
       <td className="numeric">{new Date(event.occurred_at * 1000).toLocaleString(locale)}</td>
-      <td>{event.actor_id}</td><td><code>{event.action}</code></td><td>{event.target_kind} {event.target_id}</td>
+      <td>{event.actor_id}</td><td><code>{event.action}</code></td><td>{t[auditTargetLabel[event.target_kind]]} {event.target_id}</td>
       <td><RecordStatus tone={event.outcome === "succeeded" ? "positive" : event.outcome === "failed" ? "warning" : "neutral"}>
         {event.outcome === "succeeded" ? t.auditSucceeded : event.outcome === "failed" ? t.auditFailed : t.auditStarted}
       </RecordStatus></td>

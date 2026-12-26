@@ -228,7 +228,7 @@ void locked_offline_capture(bool database_ready, std::vector<std::string> client
 
 void record_offline_pair(const fs::path& manifest, const fs::path& dump, const fs::path& snapshot,
                          std::string_view sha, int version) {
-    require(hex_string(sha, 40) && version >= 11 && version <= 13, "Exact recovery identity required");
+    require(hex_string(sha, 40) && version >= 11 && version <= 14, "Exact recovery identity required");
     save(manifest, {{"schema", 1}, {"commit_sha", sha}, {"migration_rows", version},
                     {"mariadb_dump", describe(private_contents(dump, max_dump))},
                     {"private_files", inspect_stores(snapshot)}});
@@ -266,7 +266,7 @@ RecoveryPair::RecoveryPair(const fs::path& manifest, const fs::path& dump, const
             "Recovery pair belongs to a different source commit");
     require(captured_.is_object() && captured_.size() == 5 && member(captured_, "schema") == 1 &&
             member(captured_, "migration_rows").is_number_integer() && member(captured_, "migration_rows") == version_ &&
-            version_ >= 11 && version_ <= 13,
+            version_ >= 11 && version_ <= 14,
             "Malformed paired recovery manifest");
 }
 

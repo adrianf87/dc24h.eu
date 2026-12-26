@@ -69,7 +69,7 @@
     "0.9.20-rc.2+build.85",
     "0.9.20-rc.2+build.86"
   ],
-  "hub_migration": 13,
+  "hub_migration": 14,
   "version": "0.9.20-rc.2+build.86",
   "webadmin_migration": 11
 }

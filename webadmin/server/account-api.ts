@@ -24,6 +24,7 @@ export function accountMiddleware(config: {socket:string; token:string}|null, so
     const hubBase="/admin-api/v1/management/hub/";
     const hubRead=path===hubBase+"status";
     const hubWrite=path===hubBase+"start" || path===hubBase+"stop" || path===hubBase+"restart";
+    const auditRead=path==="/admin-api/v1/audit";
     const read=req.method === "GET" && (hubRead || path==="/admin-api/v1/admin" || path==="/admin-api/v1/management" || path===configBase || /^\/admin-api\/v1\/bans(?:\?(?:after=(?:0|[1-9]\d{0,18})(?:&state=(?:all|active|permanent|temporary|expired|revoked))?|state=(?:all|active|permanent|temporary|expired|revoked)))?$/.test(path) || /^\/admin-api\/v1\/accounts(?:\?(?:after|staff_after)=(?:0|[1-9]\d{0,18})|\/[1-9]\d{0,18})?$/.test(path));
     const write=req.method === "POST" && (hubWrite || path === "/admin-api/v1/admin/access" || path === "/admin-api/v1/audit" || path === "/admin-api/v1/management/authorize" || configRoute || /^\/admin-api\/v1\/bans(?:\/[1-9]\d{0,18}\/revoke)?$/.test(path) || /^\/admin-api\/v1\/accounts(?:\/[1-9]\d{0,18}\/(?:activate|disable|reset|password|role))?$/.test(path));
     const presented=req.headers["x-dc24h-admin-grant"];
@@ -55,7 +56,7 @@ export function accountMiddleware(config: {socket:string; token:string}|null, so
     const finish=()=>{if(!done){done=true;active--;clearTimeout(timer);for(const chunk of chunks)chunk.fill(0);}};
     const timer=setTimeout(()=>upstream.destroy(new Error("timeout")),hubWrite?35000:15000);
     res.once("close",()=>{finish();upstream.destroy();});
-    upstream.on("error",()=>{if(!done){finish();reply(503,{error:write?"outcome_unknown":"api_unavailable"});}});
+    upstream.on("error",()=>{if(!done){finish();reply(503,{error:write && !auditRead?"outcome_unknown":"api_unavailable"});}});
     upstream.on("response", response=>{
       const received:Buffer[]=[];let bytes=0;
       const scrub=()=>{for(const chunk of received)chunk.fill(0);received.length=0;};
@@ -79,7 +80,7 @@ export function accountMiddleware(config: {socket:string; token:string}|null, so
             (path===configBase+"/write" || path===configBase+"/restore")?parseConfigurationWrite(data):
             path==="/admin-api/v1/management"?parseManagement(data):path==="/admin-api/v1/admin/access"?parseAccess(data):path==="/admin-api/v1/audit"?parseAudit(data):path.startsWith("/admin-api/v1/bans")?(req.method==="GET"?parseBans(data):parseBanResult(data)):path==="/admin-api/v1/admin"?parseAdmin(data):data && "accounts" in data?(path.includes("?staff_after=")?parseStaff(data):parseAccounts(data)):data?.maintenance===true?{account:parseAccount(data.account),maintenance:true}:null;
           if(!safe)throw new Error();finish();reply(200,safe);
-        }catch{finish();reply(503,{error:write?"outcome_unknown":"invalid_api_response"});}
+        }catch{finish();reply(503,{error:write && !auditRead?"outcome_unknown":"invalid_api_response"});}
         finally{assembled?.fill(0);scrub();}
       });
     });

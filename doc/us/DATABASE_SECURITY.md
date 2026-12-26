@@ -25,3 +25,7 @@ The rows are inserted in one ordinary transaction with bound parameters. The fil
 There is no scheduled backup, no off-host copy, and no replica. MariaDB datadir permissions stay with the operator. This does not close residual threat T14. Schema v9 is unchanged. No status counter, WebAdmin page, INI key, or Apache setting is added. Startup still does not migrate. `Require local` stays.
 
 `database.process` checks a clean snapshot, owner-only mode, refusal of a symlink, an existing path, a group-readable file and a damaged trailer, a binary credential round trip, and refusal while the schema is not current or the database is disabled.
+
+## RC.2 Build 86
+
+The native backup command uses a clean schema v14 and includes both audit tables. Restore accepts native archives from schemas v9–v14 into empty application tables on v14 after verifying the migration ledger. Kick events from v12–v13 archives go into `dc24h_live_kick_audit` during restore. The offline installer uses a separate full SQL dump for rollback. [Offline upgrade](SERVER_UPGRADE.md)

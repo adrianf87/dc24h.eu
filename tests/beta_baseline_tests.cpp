@@ -256,7 +256,7 @@ void check_remote_access(SourceChecks& sources) {
     sources.check("webadmin/server/remote-private-path.ts", {"O_NOFOLLOW", "openPrivateLeaf"});
     sources.check("webadmin/src/remote/RemoteApp.tsx", {"s.mfa === true", R"(name="otp")"});
     sources.check("tests/database_migrations_tests.cpp",
-        {"require(migration_catalog().size() == 13 && entries[0].info.version == 1 && entries[1].info.version == 2);",
+        {"require(migration_catalog().size() == 14 && entries[0].info.version == 1 && entries[1].info.version == 2);",
          R"(require(entries[8].info.version == 9 && entries[8].info.name == "audit_events");)",
          R"(require(entries[9].info.version == 10 && entries[9].info.name == "configuration_audit");)",
          R"(require(entries[10].info.version == 11 && entries[10].info.name == "hub_service_audit");)"});

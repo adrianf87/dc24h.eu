@@ -34,7 +34,7 @@ void unit() {
     }
     require(!parse_action("ownership.force")&&!parse_action("ACCOUNTS.CREATE"));
     for(auto action:action_catalog){require(audit::known_action(action_key(action)));}
-    require(audit::known_action("users.kick")&&!audit::known_action("users.mute")&&!audit::known_action("accounts.password "));
+    require(!audit::known_action("users.kick")&&!audit::known_action("users.mute")&&!audit::known_action("accounts.password "));
     require(action_key(static_cast<Action>(99)).empty());
     Command c;c.action=Action::bootstrap_owner;c.name="Owner";c.password=proof;
     rejects(ErrorKind::forbidden,[&]{(void)api.execute(c);});
@@ -105,7 +105,7 @@ void integration(const database::Options& options) {
     require(transfer.new_owner.account.role()==Role::owner&&transfer.former_owner.account.status()==Status::disabled);
     require(db.scalar("SELECT COUNT(*) FROM dc24h_audit_events")=="9");
     const auto attempts=api.statistics().attempts;
-    const auto history=api.audit_list(transfer.new_owner.account.id().value(),proof,0);
+    const auto history=api.audit_list(transfer.new_owner.account.id().value(),proof,0).events;
     require(api.statistics().attempts==attempts&&history.size()==9);
     constexpr std::array<std::string_view,9> expected{"ownership.bootstrap","accounts.create","accounts.activate","accounts.password","accounts.role","accounts.activate","accounts.reset","accounts.disable","ownership.transfer"};
     for(std::size_t i=0;i<expected.size();++i){
@@ -117,31 +117,47 @@ void integration(const database::Options& options) {
     rejects(ErrorKind::forbidden,[&]{(void)api.audit_list(transfer.former_owner.account.id().value(),proof,0);});
     rejects(ErrorKind::forbidden,[&]{(void)api.audit_list(transfer.new_owner.account.id().value(),replacement,0);});
     rejects(ErrorKind::not_found,[&]{(void)api.audit_list(99999999,proof,0);});
-    for(int i=0;i<8;++i){db.execute("INSERT INTO dc24h_audit_events(occurred_at,action,actor_id,target_kind,target_id,outcome) VALUES (40,'accounts.create',?,'account',?,'succeeded')",{std::to_string(transfer.new_owner.account.id().value()),std::to_string(transfer.new_owner.account.id().value())});}
-    const auto first=api.audit_list(transfer.new_owner.account.id().value(),proof,0);
-    require(first.size()==16);
-    const auto second=api.audit_list(transfer.new_owner.account.id().value(),proof,first.back().id);
-    require(second.size()==1&&second.front().id>first.back().id);
-    // The existing authorized audit endpoint must expose durable kick intents
-    // and their final outcomes without changing the account/ban event contract.
     const auto actor_id=transfer.new_owner.account.id().value();
+    const auto append_create = [&] {
+        require(db.execute_prepared("INSERT INTO dc24h_audit_events(occurred_at,action,actor_id,target_kind,target_id,outcome) "
+            "VALUES (40,'accounts.create',?,'account',?,'succeeded')", {actor_id,actor_id}).affected_rows == 1);
+    };
+    for (int i = 0; i < 7; ++i) { append_create(); }
+    const auto last = api.audit_list(actor_id,proof,0);
+    require(last.events.size() == audit::page_size && !last.next_after);
+    append_create();
+    const auto first = api.audit_list(actor_id,proof,0);
+    require(first.events.size() == audit::page_size && first.next_after == first.events.back().id);
+    const auto second = api.audit_list(actor_id,proof,*first.next_after);
+    require(second.events.size() == 1 && second.events.front().id > *first.next_after && !second.next_after);
     audit::Repository kick_audit(db);
     const auto started=kick_audit.begin_kick(actor_id,123,40);
     const auto completed=kick_audit.begin_kick(actor_id,124,40);
     const auto failed=kick_audit.begin_kick(actor_id,125,40);
     kick_audit.finish_kick(completed,actor_id,true);
     kick_audit.finish_kick(failed,actor_id,false);
-    const auto kicks=api.audit_list(actor_id,proof,second.front().id);
-    require(kicks.size()==3);
-    require(kicks[0].id==started&&kicks[0].action=="users.kick"&&kicks[0].target_kind=="session"&&kicks[0].target_id==123&&kicks[0].actor_id==actor_id&&kicks[0].outcome=="started");
-    require(kicks[1].id==completed&&kicks[1].target_id==124&&kicks[1].outcome=="succeeded");
-    require(kicks[2].id==failed&&kicks[2].target_id==125&&kicks[2].outcome=="failed");
+    require(api.audit_list(actor_id,proof,second.events.front().id).events.empty());
+    const auto kicks = db.query("SELECT target_id,outcome FROM dc24h_live_kick_audit WHERE id IN (?,?,?) ORDER BY id",
+        {started,completed,failed});
+    require(kicks.rows == std::vector<database::Row>{{"123","started"},{"124","succeeded"},{"125","failed"}});
     require(local.statistics().succeeded==2&&api.statistics().refused==6);
     auto limited=options;limited.user="management_limited";Engine restricted(limited,Origin::maintenance_api);
     c={};c.action=Action::role;c.actor=ref(transfer.new_owner);c.target=ref(transfer.former_owner);c.proof=proof;c.role=Role::operator_;c.time=40;
     rejects(ErrorKind::unavailable,[&]{(void)restricted.execute(c);});
     require(restricted.statistics().unavailable==1&&restricted.statistics().succeeded==0);
     require(repository.find_by_id(transfer.former_owner.account.id())==transfer.former_owner);
+    auto reader = RegistrationService(db).create_account("AuditReader", proof, 40);
+    reader = repository.update(reader, std::get<Account>(reader.account.with_access(Role::vip, Status::active, 40)));
+    const auto reader_id = reader.account.id().value();
+    rejects(ErrorKind::forbidden,[&]{(void)api.audit_list(reader_id,proof,0);});
+    const auto roles = security::parse_vip_permissions("audit.read");
+    Engine delegated(options,Origin::maintenance_api,roles);
+    require(delegated.audit_list(reader_id,proof,0).events == first.events);
+    Engine stage4(options,Origin::stage4_session,roles);
+    require(stage4.audit_list(reader_id,{},0,reader.revision).events == first.events);
+    reader = repository.update(reader, std::get<Account>(reader.account.with_access(Role::vip, Status::disabled, 41)));
+    rejects(ErrorKind::forbidden,[&]{(void)delegated.audit_list(reader_id,proof,0);});
+    rejects(ErrorKind::stale,[&]{(void)stage4.audit_list(reader_id,{},0,reader.revision-1);});
     auto offline=options;offline.socket="/tmp/dc24h-admin-core-missing/database.sock";Engine unavailable(offline,Origin::maintenance_api);
     rejects(ErrorKind::unavailable,[&]{(void)unavailable.execute(c);});
     require(unavailable.statistics().unavailable==1&&unavailable.statistics().outcome_unknown==0);
