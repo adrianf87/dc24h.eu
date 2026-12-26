@@ -49,7 +49,8 @@ test("administrative access keeps the grant and drops transport secrets", () => 
 test("session secrets stay in page memory and are sent with the grant", () => {
   clearAdminGrant();
   assert.deepEqual(adminHeaders(), {});
-  setAdminAccess({grant: "ab".repeat(32), session: "cd".repeat(16), csrf: "ef".repeat(32), actor: {id: "7", role: "administrator"}});
+  const access = {grant: "ab".repeat(32), session: "cd".repeat(16), csrf: "ef".repeat(32), expires_in: 600, actor: {id: "7", role: "administrator" as const}};
+  setAdminAccess(access, Date.now());
   assert.deepEqual(adminHeaders(), {
     "X-DC24H-Admin-Grant": "ab".repeat(32),
     "X-DC24H-Session": "cd".repeat(16),
@@ -59,6 +60,10 @@ test("session secrets stay in page memory and are sent with the grant", () => {
   clearAdminGrant();
   assert.deepEqual(adminHeaders(), {});
   assert.equal(adminActor(), null);
-  setAdminAccess({grant: "ab".repeat(32), session: "CD".repeat(16), csrf: "ef".repeat(32)});
+  setAdminAccess({...access, session: "CD".repeat(16)}, Date.now());
   assert.deepEqual(adminHeaders(), {});
+  setAdminAccess(access, Date.now() - 600_000);
+  assert.deepEqual(adminHeaders(), {});
+  assert.equal(adminActor(), null);
+  clearAdminGrant();
 });

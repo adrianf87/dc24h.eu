@@ -116,12 +116,13 @@ void AccessGate::Slot::clear() noexcept {
     used = false;
     actor = 0;
     expires = {};
-    window_started = {};
-    window_count = 0;
+    next_request = 0;
+    request_count = 0;
 }
 AccessGate::Slot::Slot(const Slot& other) noexcept
     : used(other.used), secret(other.secret), csrf(other.csrf), session(other.session), actor(other.actor),
-      expires(other.expires), window_started(other.window_started), window_count(other.window_count) {}
+      expires(other.expires), requests(other.requests), next_request(other.next_request),
+      request_count(other.request_count) {}
 AccessGate::Slot& AccessGate::Slot::operator=(const Slot& other) noexcept {
     if (this != &other) {
         clear();
@@ -131,8 +132,9 @@ AccessGate::Slot& AccessGate::Slot::operator=(const Slot& other) noexcept {
         session = other.session;
         actor = other.actor;
         expires = other.expires;
-        window_started = other.window_started;
-        window_count = other.window_count;
+        requests = other.requests;
+        next_request = other.next_request;
+        request_count = other.request_count;
     }
     return *this;
 }
@@ -146,8 +148,9 @@ AccessGate::Slot& AccessGate::Slot::operator=(Slot&& other) noexcept {
         session = other.session;
         actor = other.actor;
         expires = other.expires;
-        window_started = other.window_started;
-        window_count = other.window_count;
+        requests = other.requests;
+        next_request = other.next_request;
+        request_count = other.request_count;
         other.clear();
     }
     return *this;
@@ -244,8 +247,10 @@ std::variant<GrantRefusal, AuthorizedAccess> AccessGate::authorize(std::string_v
     const auto now = std::chrono::steady_clock::now();
     int match = -1;
     for (std::size_t i = 0; i < slots_.size(); ++i) {
-        const int equal = CRYPTO_memcmp(slots_[i].secret.data(), raw.data(), raw.size());
-        if (equal == 0 && slots_[i].used && slots_[i].expires > now) { match = static_cast<int>(i); }
+        auto& slot = slots_[i];
+        if (slot.used && slot.expires <= now) { slot.clear(); }
+        const int equal = CRYPTO_memcmp(slot.secret.data(), raw.data(), raw.size());
+        if (equal == 0 && slot.used) { match = static_cast<int>(i); }
     }
     if (match < 0) { return GrantRefusal::missing; }
     auto& slot = slots_[static_cast<std::size_t>(match)];
@@ -265,12 +270,13 @@ std::variant<GrantRefusal, AuthorizedAccess> AccessGate::authorize(std::string_v
     const int session_diff = session_ok ? CRYPTO_memcmp(slot.session.data(), session_raw.data(), session_raw.size()) : 1;
     // Binding is checked before the role reload, for reads and writes.
     if (!csrf_ok || !session_ok || csrf_diff != 0 || session_diff != 0) { return GrantRefusal::csrf_required; }
-    if (slot.window_started.time_since_epoch().count() == 0 || now >= slot.window_started + session_request_window) {
-        slot.window_started = now;
-        slot.window_count = 0;
+    if (slot.request_count == slot.requests.size() &&
+        now - slot.requests[slot.next_request] < session_request_window) {
+        return GrantRefusal::rate_limited;
     }
-    if (slot.window_count >= session_request_limit) { return GrantRefusal::rate_limited; }
-    ++slot.window_count;
+    slot.requests[slot.next_request] = now;
+    slot.next_request = (slot.next_request + 1) % slot.requests.size();
+    if (slot.request_count < slot.requests.size()) { ++slot.request_count; }
     const auto gate = classify(method, target);
     if (!gate) { return GrantRefusal::forbidden; }
     try {
@@ -282,10 +288,15 @@ std::variant<GrantRefusal, AuthorizedAccess> AccessGate::authorize(std::string_v
             slot.clear();
             return GrantRefusal::not_found;
         }
-        if (stored->account.status() != accounts::Status::active || !allows_gate(stored->account.role(), *gate, roles_)) {
+        if (stored->account.status() != accounts::Status::active) {
+            slot.clear();
             return GrantRefusal::forbidden;
         }
-        if (slot.expires <= std::chrono::steady_clock::now()) { return GrantRefusal::missing; }
+        if (!allows_gate(stored->account.role(), *gate, roles_)) { return GrantRefusal::forbidden; }
+        if (slot.expires <= std::chrono::steady_clock::now()) {
+            slot.clear();
+            return GrantRefusal::missing;
+        }
         return AuthorizedAccess{slot.actor, stored->account.role()};
     } catch (const database::Error& error) {
         return error.outcome_unknown() ? GrantRefusal::outcome_unknown : GrantRefusal::unavailable;

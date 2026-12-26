@@ -1,10 +1,14 @@
 # WebAdmin Users
 
+## RC.2 Build 87
+
+The local Users page refreshes its directory after each status check. While the directory is loading, the page hides the previous rows and their command previews. A directory older than 15 seconds is replaced by a message asking for a refresh. The hub returns HTTP 503 for Users reads during shutdown. [Build 87 upgrade files](SERVER_UPGRADE.md#build-87-upgrade-metadata-and-path)
+
 ## RC.2 Build 86
 
 The directory can return all 64 eligible rows even when every nickname needs JSON escaping. The local adapter and Users page accept up to 20 KiB for this response. Nicknames must follow the hub's ADC rules, including NFC and the 64-byte limit. The local adapter returns the directory fields listed below. The Stage IV gateway continues to use the hub instance reference for its authenticated live moderation flow.
 
-The local Users page refreshes after each manual or automatic status check, even when the counters are identical. Its kick, mute and unmute commands remain text for use in a Direct Connect client. Update the hub and WebAdmin from the same commit. [Build 86 upgrade files](SERVER_UPGRADE.md#build-86-upgrade-metadata-and-path)
+The local Users page refreshes after each manual or automatic status check, even when the counters are identical. Its kick, mute and unmute commands remain text for use in a Direct Connect client. Update the hub and WebAdmin from the same commit.
 
 ## Alpha 0.8.12 contract
 

@@ -38,7 +38,7 @@ The [Apache proxy example](APACHE2_PROXY.md) forwards a session only when it is 
 Two limits apply together.
 
 - The process still accepts at most one maintenance POST per second. A faster POST returns 429 `rate_limited`.
-- Each live session accepts 24 requests in 10 seconds. The count includes reads and writes that present that grant. The next request in the window returns 429 `rate_limited`. A missing grant does not consume the budget. Replacing the session starts a new budget.
+- Each live session accepts up to 24 correctly bound requests in any 10-second period. The limit covers reads and writes. Further requests return 429 `rate_limited` until an earlier request leaves the window. Replacing the session starts a fresh window.
 
 The Unix socket has no client IP. The budget is not taken from `X-Forwarded-For` or any other proxy header. This is not a hub-wide denial-of-service control. Status and health stay bearer-only and are not part of a maintenance session.
 

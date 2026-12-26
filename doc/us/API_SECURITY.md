@@ -18,7 +18,7 @@ The loopback adapter applies the same rule before it opens the Unix socket. A re
 
 WebAdmin sends all three headers on every maintenance call. They stay in page memory. They are not written to `localStorage`, `sessionStorage` or a cookie. Forget still clears all three together.
 
-Status and health stay bearer-only. Each live session still accepts 24 requests in 10 seconds, and a refused binding still counts. The next request in that window returns 429 `rate_limited`. The process still accepts at most one maintenance POST per second. The budget is not taken from a client address or a proxy header.
+Status and health stay bearer-only. Each live session accepts up to 24 correctly bound requests in any 10-second period. Requests above that limit return 429 `rate_limited`. The process also accepts at most one maintenance POST per second.
 
 ## Permissions
 

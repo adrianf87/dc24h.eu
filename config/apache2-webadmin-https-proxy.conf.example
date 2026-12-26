@@ -8,14 +8,11 @@
 # Do not put a service token or an admin grant in this file.
 # Local access remains the default. This is not a public authenticated gateway.
 
-ProxyRequests Off
-ProxyPreserveHost Off
-ProxyAddHeaders Off
-ProxyTimeout 15
-TraceEnable Off
-
 <VirtualHost *:80>
     ServerName dc24h.eu
+    ProxyRequests Off
+    ProxyPassInherit Off
+    TraceEnable Off
     # A fixed destination prevents redirects based on an untrusted Host header.
     # This virtual host does not proxy. API requests are redirected to HTTPS.
     Redirect permanent / https://dc24h.eu/
@@ -25,6 +22,14 @@ TraceEnable Off
     ServerName dc24h.eu
     DocumentRoot "/usr/local/share/dc24h/webadmin"
     ServerSignature Off
+    ProxyRequests Off
+    ProxyPassInherit Off
+    ProxyPreserveHost Off
+    ProxyAddHeaders Off
+    ProxyTimeout 15
+    TraceEnable Off
+    AllowEncodedSlashes Off
+    MergeSlashes Off
 
     SSLEngine on
     SSLCertificateFile "/etc/dc24h/webadmin-tls/fullchain.pem"
@@ -37,48 +42,93 @@ TraceEnable Off
     SSLSessionTickets off
 
     <Directory "/usr/local/share/dc24h/webadmin">
-        Options -Indexes -FollowSymLinks -Includes -ExecCGI
+        Options None
         AllowOverride None
+        AllowOverrideList None
         Require local
+        DirectoryIndex disabled
         DirectoryIndex index.html
+        <Files "index.html">
+            Header always set Cache-Control "no-cache"
+        </Files>
     </Directory>
 
-    # Client credentials and forwarded identity never reach the adapter.
-    # The adapter injects the service token itself. This file has no token.
-    RequestHeader unset Authorization
-    RequestHeader unset Cookie
-    RequestHeader unset Proxy
-    RequestHeader unset Forwarded
-    RequestHeader unset X-Forwarded-For
-    RequestHeader unset X-Forwarded-Host
-    RequestHeader unset X-Forwarded-Proto
-    RequestHeader unset X-Forwarded-Server
-    RequestHeader unset X-Real-IP
-    RequestHeader unset X-DC24H-Admin "expr=%{HTTP:X-DC24H-Admin} != '1'"
-    RequestHeader unset X-DC24H-Admin-Grant "expr=%{HTTP:X-DC24H-Admin-Grant} !~ m#^[0-9a-fA-F]{64}$#"
-    RequestHeader unset X-DC24H-Session "expr=%{HTTP:X-DC24H-Session} !~ m#^[0-9a-f]{32}$#"
-    RequestHeader unset X-DC24H-Csrf "expr=%{HTTP:X-DC24H-Csrf} !~ m#^[0-9a-fA-F]{64}$#"
-    # The adapter accepts only an origin equal to its loopback Host.
-    RequestHeader set Origin "http://127.0.0.1:4173" "expr=%{HTTP:Origin} == 'https://dc24h.eu'"
+    # Vite's local API adapter runs on the dev port. Only the API goes upstream.
+    ProxyPassMatch "^(/admin-api/v1/(?:admin/access|audit|status|health|users|admin|management(?:/authorize|/configuration(?:/(?:write|restore))?)?|accounts(?:/[1-9][0-9]{0,18}(?:/(?:activate|disable|reset|password|role))?)?|bans(?:/[1-9][0-9]{0,18}/revoke)?))$" "http://127.0.0.1:5173$1"
+    ProxyPassReverse /admin-api/ "http://127.0.0.1:5173/admin-api/"
 
-    # Path allowlist. Method, host, origin, body and local-client checks are below.
-    # ProxyPassMatch cannot distinguish GET from POST, so authorization runs first.
-    ProxyPassMatch "^(/admin-api/v1/(?:admin/access|audit|status|health|users|admin|management(?:/authorize|/configuration(?:/(?:write|restore))?)?|accounts(?:/[1-9][0-9]{0,18}(?:/(?:activate|disable|reset|password|role))?)?|bans(?:/[1-9][0-9]{0,18}/revoke)?))$" "http://127.0.0.1:4173$1"
-    ProxyPassReverse /admin-api/ "http://127.0.0.1:4173/admin-api/"
+    # Only the local panel and its build assets are served from disk. Preserve
+    # filesystem authorization and reject files mapped outside the document root.
+    <LocationMatch "^/(?:$|index\.html$|favicon\.svg$|assets/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:css|js)$)">
+        AuthMerging And
+        <RequireAll>
+            Require ip 127.0.0.0/8 ::1
+            Require expr "%{CONN_REMOTE_ADDR} -ipmatch '127.0.0.0/8' || %{CONN_REMOTE_ADDR} -ipmatch '::1'"
+            Require expr "%{REQUEST_FILENAME} == '%{DOCUMENT_ROOT}%{REQUEST_URI}'"
+        </RequireAll>
+    </LocationMatch>
+    <LocationMatch "^/(?!$|index\.html$|favicon\.svg$|assets/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:css|js)$|(?:admin-api|api)(?:/|$))">
+        Require all denied
+    </LocationMatch>
 
     <LocationMatch "^/(?:admin-api|api)(?:/|$)">
         LimitRequestBody 7000
-        Header set Cache-Control "no-store"
+        Header unset Cache-Control
         Header always set Cache-Control "no-store"
-        # GET: status, health, users, admin, management, configuration review, accounts, accounts/{id}, bans.
-        # POST: admin/access, audit, management/authorize, configuration validate/write/restore, accounts, accounts/{id}/{action}, bans, bans/{id}/revoke.
-        # POST requires the canonical HTTPS origin, the form type, X-DC24H-Admin: 1 and 1..7000 bytes.
-        <If "%{HTTP_HOST} == 'dc24h.eu' && %{HTTP:Transfer-Encoding} == '' && (%{HTTP:Sec-Fetch-Site} == '' || %{HTTP:Sec-Fetch-Site} == 'same-origin' || %{HTTP:Sec-Fetch-Site} == 'none') && ((%{REQUEST_METHOD} == 'GET' && (%{HTTP:Origin} == '' || %{HTTP:Origin} == 'https://dc24h.eu') && (%{HTTP:Content-Length} == '' || %{HTTP:Content-Length} == '0') && (%{REQUEST_URI} =~ m#^/admin-api/v1/(?:status|health|users|admin|management(?:/configuration)?)$# || %{REQUEST_URI} =~ m#^/admin-api/v1/accounts(?:/[1-9][0-9]{0,18})?$# || %{REQUEST_URI} =~ m#^/admin-api/v1/bans$#)) || (%{REQUEST_METHOD} == 'POST' && %{HTTP:Origin} == 'https://dc24h.eu' && %{HTTP:Content-Type} == 'application/x-www-form-urlencoded' && %{HTTP:X-DC24H-Admin} == '1' && %{HTTP:Content-Length} =~ m#^[1-9][0-9]{0,3}$# && %{HTTP:Content-Length} -le 7000 && %{REQUEST_URI} =~ m#^/admin-api/v1/(?:admin/access|audit|management/(?:authorize|configuration(?:/(?:write|restore))?)|accounts(?:/[1-9][0-9]{0,18}/(?:activate|disable|reset|password|role))?|bans(?:/[1-9][0-9]{0,18}/revoke)?)$#))">
-            Require local
-        </If>
-        <Else>
-            Require all denied
-        </Else>
+        <RequireAll>
+            Require ip 127.0.0.0/8 ::1
+            Require expr "%{CONN_REMOTE_ADDR} -ipmatch '127.0.0.0/8' || %{CONN_REMOTE_ADDR} -ipmatch '::1'"
+            Require expr "%{HTTP_HOST} == 'dc24h.eu' && %{HTTP:Transfer-Encoding} == ''"
+            Require expr "%{HTTP:Sec-Fetch-Site} in { '', 'same-origin', 'none' }"
+            # Check the original request path before accepting the normalized URI.
+            Require expr "%{THE_REQUEST} =~ m#^[A-Z]+ /admin-api/v1/[a-z0-9/-]+(?:\?[^ ]+)? HTTP/[0-9.]+$#"
+            <RequireAny>
+                <RequireAll>
+                    Require expr "%{REQUEST_METHOD} == 'GET' && %{HTTP:Origin} in { '', 'https://dc24h.eu' }"
+                    Require expr "%{HTTP:Content-Length} in { '', '0' }"
+                    <RequireAny>
+                        Require expr "%{QUERY_STRING} == '' && %{REQUEST_URI} =~ m#^/admin-api/v1/(?:status|health|users|admin|management(?:/configuration)?|accounts(?:/[1-9][0-9]{0,18})?|bans)$#"
+                        Require expr "%{REQUEST_URI} == '/admin-api/v1/accounts' && %{QUERY_STRING} =~ m#^(?:after|staff_after)=(?:0|[1-9][0-9]{0,18})$#"
+                        Require expr "%{REQUEST_URI} == '/admin-api/v1/bans' && %{QUERY_STRING} =~ m#^(?:after=(?:0|[1-9][0-9]{0,18})(?:&state=(?:all|active|permanent|temporary|expired|revoked))?|state=(?:all|active|permanent|temporary|expired|revoked))$#"
+                    </RequireAny>
+                </RequireAll>
+                <RequireAll>
+                    Require method POST
+                    Require expr "%{QUERY_STRING} == '' && %{HTTP:Origin} == 'https://dc24h.eu'"
+                    Require expr "%{HTTP:Content-Type} == 'application/x-www-form-urlencoded' && %{HTTP:X-DC24H-Admin} == '1'"
+                    Require expr "%{HTTP:Content-Length} =~ m#^[1-9][0-9]{0,3}$# && %{HTTP:Content-Length} -le 7000"
+                    Require expr "%{REQUEST_URI} =~ m#^/admin-api/v1/(?:admin/access|audit|management/(?:authorize|configuration(?:/(?:write|restore))?)|accounts(?:/[1-9][0-9]{0,18}/(?:activate|disable|reset|password|role))?|bans(?:/[1-9][0-9]{0,18}/revoke)?)$#"
+                </RequireAll>
+            </RequireAny>
+        </RequireAll>
+
+        # The adapter injects the service token. Strip client and proxy metadata
+        # after checking the original Host and Origin.
+        RequestHeader unset Authorization
+        RequestHeader unset Proxy-Authorization
+        RequestHeader unset Cookie
+        RequestHeader unset Cookie2
+        RequestHeader unset Proxy
+        RequestHeader unset Forwarded
+        RequestHeader unset X-Forwarded-For
+        RequestHeader unset X-Forwarded-Host
+        RequestHeader unset X-Forwarded-Proto
+        RequestHeader unset X-Forwarded-Server
+        RequestHeader unset X-Forwarded-Port
+        RequestHeader unset X-Forwarded-Prefix
+        RequestHeader unset X-Forwarded-By
+        RequestHeader unset X-Forwarded-Client-Cert
+        RequestHeader unset X-Forwarded-Client-IP
+        RequestHeader unset X-Forwarded-User
+        RequestHeader unset X-Forwarded-Email
+        RequestHeader unset X-Real-IP
+        RequestHeader unset X-Remote-User
+        RequestHeader unset Remote-User
+        RequestHeader unset X-DC24H-Admin "expr=%{HTTP:X-DC24H-Admin} != '1'"
+        RequestHeader unset X-DC24H-Admin-Grant "expr=%{HTTP:X-DC24H-Admin-Grant} !~ m#^[0-9a-fA-F]{64}$#"
+        RequestHeader unset X-DC24H-Session "expr=%{HTTP:X-DC24H-Session} !~ m#^[0-9a-f]{32}$#"
+        RequestHeader unset X-DC24H-Csrf "expr=%{HTTP:X-DC24H-Csrf} !~ m#^[0-9a-fA-F]{64}$#"
+        RequestHeader set Origin "http://127.0.0.1:5173" "expr=%{HTTP:Origin} == 'https://dc24h.eu'"
     </LocationMatch>
 
     <LocationMatch "(?:^|/)\.">

@@ -65,13 +65,18 @@ AccountHandler account_handler(database::Options options, std::shared_ptr<const 
                request.target=="/api/v1/management/hub/restart") {
                 return hub_action_request(request,audit_options,actor,written);
             }
-            if(request.target=="/api/v1/management"||request.target=="/api/v1/management/authorize"){
-                if(request.target=="/api/v1/management/authorize"){
-                    if(request.method!="POST"){return response(405,"{\"error\":\"method_not_allowed\"}",false,"POST");}
-                    management_contract(role,request.body);
+            if (request.target == "/api/v1/management") {
+                if (request.method != "GET") {
+                    return response(405, "{\"error\":\"method_not_allowed\"}", request.method == "HEAD", "GET");
                 }
-                if(request.method!="GET"){throw HttpError{405,"method_not_allowed"};}
+                if (!request.body.empty()) { throw HttpError{400, "bad_request"}; }
                 return management_json(role);
+            }
+            if (request.target == "/api/v1/management/authorize") {
+                if (request.method != "POST") {
+                    return response(405, "{\"error\":\"method_not_allowed\"}", request.method == "HEAD", "POST");
+                }
+                management_contract(role, request.body);
             }
             return serve(request,engine,actor,written);
         } catch(const HttpError& e){return response(e.status,"{\"error\":"+json_string(e.key)+"}");}

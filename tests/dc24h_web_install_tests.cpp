@@ -366,6 +366,10 @@ void manifests(const BrowserFixture& fixture) {
     const auto files = dc24h::installer::inventory_paths(manifest);
     require(files.contains("/opt/dc24h/bin/dc24h-install"));
     require(files.contains("/opt/dc24h/bin/dc24h-install-support") && !files.contains("/opt/dc24h/scripts/dc24h_certificates.py"));
+    require(std::ranges::any_of(manifest, [](const auto& file) {
+        return file.at("installed_path") == "/opt/dc24h/config/apache2-webadmin-https-proxy.conf.example" &&
+               file.at("source_path") == "config/apache2-webadmin-https-proxy.conf.example" && file.at("component") == "config";
+    }), "Private Apache example missing from the upgrade inventory");
     for (const auto* binary : {"dc24h", "dc24h-stage4-webadmin-bridge", "dc24h-stage4-vps-preflight",
                                "dc24h-tls-renewal", "dc24h-tls-certbot-deploy-hook"}) {
         require(std::ranges::any_of(manifest, [binary](const auto& file) {
@@ -380,6 +384,12 @@ void manifests(const BrowserFixture& fixture) {
         return file.at("installed_path") == "/usr/local/share/dc24h/stage4/panel-react.js" &&
                file.at("source_path") == "webadmin/public-stage4/panel-react.js";
     }), "Built WebAdmin panel missing from the upgrade inventory");
+    for (const std::string_view page : {"index.html", "zasady.html"}) {
+        require(std::ranges::any_of(manifest, [page](const auto& file) {
+            return file.at("installed_path") == "/usr/local/share/dc24h/stage4/" + std::string(page) &&
+                   file.at("source_path") == "webadmin/public-stage4/" + std::string(page);
+        }), "Public WebAdmin page missing from the upgrade inventory");
+    }
     require(std::ranges::any_of(manifest, [](const auto& file) {
         return file.at("installed_path") == "/opt/dc24h/webadmin/dist/public-main.mjs" &&
                file.at("source_path") == "webadmin/dist/public-main.mjs";
@@ -410,6 +420,7 @@ void manifests(const BrowserFixture& fixture) {
         const auto version = (build <= 41 ? rc1 : rc2) + std::to_string(build);
         dc24h::installer::require_upgrade_path(fixture.release, prior(version, build >= 53 ? 13 : 12, build >= 53 ? 11 : 7));
     }
+    dc24h::installer::require_upgrade_path(fixture.release, prior(rc2 + "86", 14, 11));
     dc24h::installer::require_upgrade_path(fixture.release, prior(fixture.version, 14, 11));
     for (const auto& invalid : {prior(rc2 + std::to_string(number + 1), 13, 11),
                                prior("0.1.0", 1, 1), prior(fixture.version, 15, 11), prior(rc2 + "73", 13, 12)}) {

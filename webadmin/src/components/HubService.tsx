@@ -120,7 +120,6 @@ export function HubService({t, snapshot, checked, refreshHub}: {
   const label = (action: ServiceOperation) => action === "start" ? t.hubServiceStart : action === "stop" ? t.hubServiceStop : t.hubServiceRestart;
 
   return <section className="card hub-service" data-testid="hub-service" aria-label={t.hubServiceTitle}>
-    <div className="card-heading"><div><h2>{t.hubServiceTitle}</h2><p>{t.hubServiceIntro}</p></div></div>
     <p className="configuration-alert" role="note">{t.hubServiceLocal}</p>
     <div className="accounts-buttons"><button type="button" disabled={phase !== "idle" || !!pending.current} onClick={() => void load()}>{t.hubServiceRefresh}</button></div>
     <dl className="hub-service-status">

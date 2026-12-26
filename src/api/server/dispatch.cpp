@@ -79,7 +79,10 @@ std::string Server::Impl::dispatch(const Request& request, int peer_pid, std::st
     if (request.target == "/api/v1/status") { operation = "status"; return status_response(); }
     if (request.target == "/api/v1/users" && users) {
         operation = "users";
-        return response(200, users_json(users(), live_kick ? moderation_instance : std::string_view{}));
+        if (shutdown.stop_requested()) { return response(503, "{\"error\":\"shutting_down\"}\n"); }
+        const auto body = users_json(users(), live_kick ? moderation_instance : std::string_view{});
+        if (shutdown.stop_requested()) { return response(503, "{\"error\":\"shutting_down\"}\n"); }
+        return response(200, body);
     }
     return response(404, "{\"error\":\"not_found\"}\n");
 }

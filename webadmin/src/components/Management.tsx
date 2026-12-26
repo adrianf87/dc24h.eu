@@ -1,47 +1,35 @@
 import { useEffect, useState } from "react";
 import type { Copy } from "../languages/us";
-import { adminHeaders } from "../lib/adminAccess";
+import { adminGrantExpiresAt, adminHeaders } from "../lib/adminAccess";
 import { parseManagement } from "../lib/management";
-import type { ManagementArea, ManagementCatalog } from "../lib/management";
-import {HubService} from "./HubService";
-import type {HubSnapshot} from "../lib/status";
+import type { ManagementCatalog } from "../lib/management";
+import { readBoundedJson } from "../lib/read-bounded-json";
 
-const links: Partial<Record<ManagementArea["key"], { href: string; label: "managementOpenAccounts" | "managementOpenRoles" | "managementOpenBans" | "managementOpenConfiguration" }[]>> = {
-  accounts: [{ href: "#accounts", label: "managementOpenAccounts" }],
-  roles: [
-    { href: "#accounts", label: "managementOpenAccounts" },
-    { href: "#roles", label: "managementOpenRoles" },
-  ],
-  bans: [{ href: "#bans", label: "managementOpenBans" }],
-  configuration: [{ href: "#configuration", label: "managementOpenConfiguration" }],
-};
+const copy = {
+  accounts: { title: "managementAccounts", body: "managementAccountsBody" },
+  roles: { title: "managementRoles", body: "managementRolesBody" },
+  bans: { title: "managementBans", body: "managementBansBody" },
+} as const;
 
-function title(area: ManagementArea, t: Copy) {
-  if (area.key === "accounts") return t.managementAccounts;
-  if (area.key === "roles") return t.managementRoles;
-  if (area.key === "bans") return t.managementBans;
-  if (area.key === "configuration") return t.managementConfiguration;
-  return t.managementHub;
-}
-
-function body(area: ManagementArea, t: Copy) {
-  if (area.key === "accounts") return t.managementAccountsBody;
-  if (area.key === "roles") return t.managementRolesBody;
-  if (area.key === "bans") return t.managementBansBody;
-  if (area.key === "configuration") return t.managementConfigurationBody;
-  return t.managementHubBody;
-}
-
-export function Management({ t, snapshot, checked, refreshHub }: {
-  t: Copy; snapshot: HubSnapshot | null; checked: number | null; refreshHub: () => Promise<void>;
-}) {
+export function Management({ t }: { t: Copy }) {
   const [catalog, setCatalog] = useState<ManagementCatalog | null>(null);
-  const [available, setAvailable] = useState(false);
+  const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    let alive = true;
+    const headers = adminHeaders();
+    if (!headers["X-DC24H-Admin-Grant"]) return;
+
+    const expiresAt = adminGrantExpiresAt();
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    const expiry = setTimeout(() => {
+      controller.abort();
+      setCatalog(null);
+      setLoading(false);
+    }, Math.max(0, expiresAt - Date.now()));
+    let mounted = true;
+    setLoading(true);
+
     void (async () => {
       try {
         const response = await fetch("./admin-api/v1/management", {
@@ -49,40 +37,50 @@ export function Management({ t, snapshot, checked, refreshHub }: {
           cache: "no-store",
           credentials: "same-origin",
           redirect: "error",
-          headers: adminHeaders(),
+          headers,
         });
-        if (!response.ok) throw new Error();
-        const parsed = parseManagement(await response.json());
-        if (alive) { setCatalog(parsed); setAvailable(true); }
+        if (!response.ok) {
+          void response.body?.cancel().catch(() => {});
+          return;
+        }
+        const parsed = parseManagement(await readBoundedJson(response));
+        if (mounted && !controller.signal.aborted && Date.now() < expiresAt) setCatalog(parsed);
       } catch {
-        if (alive && !controller.signal.aborted) { setCatalog(null); setAvailable(false); }
+        if (mounted) setCatalog(null);
       } finally {
-        clearTimeout(timer);
+        clearTimeout(timeout);
+        if (mounted) setLoading(false);
       }
     })();
-    return () => { alive = false; controller.abort(); clearTimeout(timer); };
+    return () => {
+      mounted = false;
+      controller.abort();
+      clearTimeout(timeout);
+      clearTimeout(expiry);
+    };
   }, []);
 
   return <section className="card management-card" data-testid="management" aria-label={t.managementTitle}>
     <div className="card-heading"><div><h2>{t.managementAreas}</h2></div></div>
     <p className="management-note">{t.managementNote}</p>
-    {!available && <p>{t.managementUnavailable}</p>}
-    {available && catalog && <div className="management-areas">
-      {catalog.areas.map((area) => {
-        // Implemented capabilities link to their dedicated pages. The backend
-        // still checks the current actor and grant before any operation.
-        const areaLinks = area.implemented ? links[area.key] : undefined;
+    {!catalog && <p role="status">{loading ? t.managementLoading : t.managementUnavailable}</p>}
+    {catalog && <div className="management-areas">
+      {catalog.areas.map(area => {
+        if (area.key === "configuration" || area.key === "hub") return null;
+        const text = copy[area.key];
+        const canOpen = area.implemented && area.allowed;
         return <article key={area.key} data-testid={`management-${area.key}`}>
-          <h3>{title(area, t)}</h3>
-          <p>{body(area, t)}</p>
-          <p><span>{t.managementPermission}</span> <code>{area.permission}</code></p>
+          <h3>{t[text.title]}</h3>
+          <p>{t[text.body]}</p>
+          <p>{t.managementPermission} <code>{area.permission}</code></p>
           <p>{area.allowed ? t.managementAllowed : t.managementDenied}</p>
-          {areaLinks ? <p className="management-links">
-            {areaLinks.map((link) => <a key={link.href + link.label} href={link.href}>{t[link.label]}</a>)}
-          </p> : <p>{area.key === "hub" && area.allowed ? t.hubServiceBelow : t.managementNotImplemented}</p>}
+          {(canOpen || area.key === "roles") && <p className="management-links">
+            {canOpen && area.key !== "bans" && <a href="#accounts">{t.managementOpenAccounts}</a>}
+            {canOpen && area.key === "bans" && <a href="#bans">{t.managementOpenBans}</a>}
+            {area.key === "roles" && <a href="#roles">{t.managementOpenRoles}</a>}
+          </p>}
         </article>;
       })}
     </div>}
-    {available && catalog?.areas[4].allowed && <HubService t={t} snapshot={snapshot} checked={checked} refreshHub={refreshHub}/>}
   </section>;
 }

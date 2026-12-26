@@ -30,6 +30,7 @@ constexpr auto assets_directory = "/usr/local/share/dc24h/stage4";
 constexpr auto bootstrap = "/usr/local/sbin/dc24h-stage4-init";
 constexpr auto sysusers = "/etc/sysusers.d/dc24h-stage4-webadmin.conf";
 constexpr auto apache = "/etc/apache2/sites-available/dc24h-stage4-webadmin.conf";
+constexpr auto private_proxy_example = "config/apache2-webadmin-https-proxy.conf.example";
 constexpr std::array public_assets{"index.html", "panel.css", "panel.js", "panel-react.js", "zasady.html"};
 constexpr std::array compatibility_scripts{"stage4_webadmin_bridge.py", "stage4_maxminddb.py"};
 
@@ -265,7 +266,7 @@ void install_files(const Options& config, const json& manifest, const std::strin
         }
         copies.push_back({"install", "-m", executable ? "0755" : "0644", source, destination});
     }
-    run({"install", "-d", "-m", "0755", target / "bin", target / "node24/bin", target / "scripts",
+    run({"install", "-d", "-m", "0755", target / "bin", target / "node24/bin", target / "scripts", target / "config",
         target / "database/stage4", target / "webadmin/dist", assets_directory, "/etc/sysusers.d"});
     for (auto& copy : copies) {
         run(std::move(copy));
@@ -336,6 +337,9 @@ json planned_manifest(const fs::path& source, const fs::path& node) {
         }
     }
     add_file(manifest, "config", sysusers, "config/dc24h-stage4-webadmin.sysusers.example");
+    if (fs::is_regular_file(source / private_proxy_example)) {
+        add_file(manifest, "config", target / private_proxy_example, private_proxy_example);
+    }
     add_file(manifest, "apache", apache, "config/apache2-webadmin-public.conf.example");
     const auto units = services.at("units").get<Args>();
     if (units == Args{unified_unit}) {

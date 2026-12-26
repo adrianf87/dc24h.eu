@@ -4,8 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="index, follow">
   <meta name="description" content="WebAdmin huba Direct Connect dc24h.eu. Zaloguj się hasłem i kodem e-mail, załóż konto lub zresetuj hasło. Sprawdź regulamin huba i zasady prywatności.">
-  <title>dc24h.eu — WebAdmin</title>
+  <title>WebAdmin huba Direct Connect dc24h.eu — logowanie i rejestracja</title>
+  <link rel="canonical" href="./">
   <link rel="stylesheet" href="./panel.css">
   <script src="./panel.js" defer></script>
   <script src="./panel-react.js" defer></script>
@@ -26,14 +28,14 @@
             <h2 id="login-label">Zaloguj się</h2>
             <p>Po podaniu hasła otrzymasz kod potwierdzający na adres e-mail konta.</p>
           </div>
-          <form id="login-form">
+          <form id="login-form" method="post">
             <div class="auth-field">
               <label for="actor">Nazwa użytkownika</label>
-              <input id="actor" name="actor" autocomplete="username" required maxlength="64">
+              <input id="actor" autocomplete="username" required maxlength="64">
             </div>
             <div class="auth-field">
               <label for="password">Hasło</label>
-              <input id="password" name="password" type="password" autocomplete="current-password" required>
+              <input id="password" type="password" autocomplete="current-password" required>
             </div>
             <button class="button-primary auth-submit" type="submit">Wyślij kod e-mail<span class="arrow-forward" aria-hidden="true"></span></button>
           </form>
@@ -50,7 +52,7 @@
           <form id="password-reset-request-form" method="post">
             <div class="auth-field">
               <label for="reset-login">Login</label>
-              <input id="reset-login" name="username" autocomplete="username" required maxlength="64">
+              <input id="reset-login" autocomplete="username" required maxlength="64">
             </div>
             <button class="button-primary auth-submit" type="submit">Wyślij link do resetowania hasła<span class="arrow-forward" aria-hidden="true"></span></button>
           </form>
@@ -64,11 +66,11 @@
           <form id="password-reset-form" method="post">
             <div class="auth-field">
               <label for="reset-password">Nowe hasło <span class="field-hint">(co najmniej 15 znaków)</span></label>
-              <input id="reset-password" name="password" type="password" autocomplete="new-password" required minlength="15">
+              <input id="reset-password" type="password" autocomplete="new-password" required minlength="15">
             </div>
             <div class="auth-field">
               <label for="reset-password-confirmation">Powtórz nowe hasło</label>
-              <input id="reset-password-confirmation" name="password-confirmation" type="password" autocomplete="new-password" required minlength="15">
+              <input id="reset-password-confirmation" type="password" autocomplete="new-password" required minlength="15">
             </div>
             <button class="button-primary auth-submit" type="submit">Zapisz nowe hasło<span class="arrow-forward" aria-hidden="true"></span></button>
           </form>
@@ -114,10 +116,10 @@
             <h2 id="verification-label">Sprawdź pocztę</h2>
             <p>Wpisz 8-cyfrowy kod z wiadomości e-mail. Kod jest ważny przez 5 minut.</p>
           </div>
-          <form id="code-form">
+          <form id="code-form" method="post">
             <div class="auth-field">
               <label for="email-code">Kod jednorazowy</label>
-              <input id="email-code" name="email-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" required>
+              <input id="email-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" required>
             </div>
             <button class="button-primary auth-submit" type="submit">Potwierdź kod<span class="arrow-forward" aria-hidden="true"></span></button>
           </form>

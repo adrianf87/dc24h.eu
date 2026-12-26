@@ -1,10 +1,14 @@
 # Użytkownicy WebAdmin
 
+## RC.2 Build 87
+
+Lokalna strona Użytkownicy odświeża katalog po każdym sprawdzeniu stanu. Podczas wczytywania ukrywa poprzednie wiersze wraz z podglądem poleceń. Po 15 sekundach w miejscu listy pojawia się komunikat z prośbą o odświeżenie. Podczas zamykania hub zwraca dla odczytu katalogu kod HTTP 503. [Pliki aktualizacji Build 87](SERVER_UPGRADE.md#metadane-i-ścieżka-aktualizacji-do-build-87)
+
 ## RC.2 Build 86
 
 Katalog może zwrócić wszystkie 64 prawidłowe wiersze, nawet gdy każdy nick wymaga znaków ucieczki w JSON. Lokalny adapter i strona Użytkownicy przyjmują odpowiedź do 20 KiB. Nicki muszą spełniać reguły ADC huba, w tym NFC i limit 64 bajtów. Lokalny adapter zwraca pola katalogu wymienione poniżej. Brama Stage IV nadal używa identyfikatora instancji huba w uwierzytelnionej moderacji na żywo.
 
-Lokalna strona Użytkownicy odświeża listę po każdym ręcznym lub automatycznym sprawdzeniu stanu, również gdy liczniki mają te same wartości. Polecenia kick, mute i unmute pozostają tekstem do użycia w kliencie Direct Connect. Zaktualizuj hub i WebAdmin z tego samego commita. [Pliki aktualizacji Build 86](SERVER_UPGRADE.md#metadane-i-ścieżka-aktualizacji-do-build-86)
+Lokalna strona Użytkownicy odświeża listę po każdym ręcznym lub automatycznym sprawdzeniu stanu, również gdy liczniki mają te same wartości. Polecenia kick, mute i unmute pozostają tekstem do użycia w kliencie Direct Connect. Zaktualizuj hub i WebAdmin z tego samego commita.
 
 ## Kontrakt alpha 0.8.12
 

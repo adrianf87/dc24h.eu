@@ -97,7 +97,7 @@ std::string config(const ApacheOptions& options, const fs::path& work, unsigned 
         replace_text(vhosts, "/etc/dc24h/webadmin-tls/fullchain.pem", options.tls->cert.string());
         replace_text(vhosts, "/etc/dc24h/webadmin-tls/privkey.pem", options.tls->key.string());
         if (options.upstream_port != 0) {
-            replace_text(vhosts, "http://127.0.0.1:4173", "http://127.0.0.1:" + std::to_string(options.upstream_port));
+            replace_text(vhosts, "http://127.0.0.1:5173", "http://127.0.0.1:" + std::to_string(options.upstream_port));
         }
         replace_text(vhosts, "/usr/local/share/dc24h/webadmin", options.assets.string());
     } else {

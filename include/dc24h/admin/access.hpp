@@ -26,8 +26,8 @@ namespace dc24h::admin {
 // routes are separately gated; the broad authorize contract never executes.
 inline constexpr std::size_t access_grant_limit = 4;
 inline constexpr std::chrono::seconds access_grant_ttl{600};
-// Requests that present one live grant. The window is not derived from a
-// client address or a proxy header. The process POST gap is separate.
+// Requests bound to one live grant in a rolling window. The process POST
+// gap is separate.
 inline constexpr std::uint32_t session_request_limit = 24;
 inline constexpr std::chrono::seconds session_request_window{10};
 
@@ -106,8 +106,9 @@ private:
         std::array<unsigned char, 16> session{};
         std::uint64_t actor{};
         std::chrono::steady_clock::time_point expires{};
-        std::chrono::steady_clock::time_point window_started{};
-        std::uint32_t window_count{};
+        std::array<std::chrono::steady_clock::time_point, session_request_limit> requests{};
+        std::size_t next_request{};
+        std::size_t request_count{};
         Slot() = default;
         // std::function copies the maintenance handler once while the table is empty.
         // A later copy keeps its own secret bytes; destruction cleanses only that copy.
