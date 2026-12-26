@@ -366,6 +366,10 @@ void manifests(const BrowserFixture& fixture) {
     const auto files = dc24h::installer::inventory_paths(manifest);
     require(files.contains("/opt/dc24h/bin/dc24h-install"));
     require(files.contains("/opt/dc24h/bin/dc24h-install-support") && !files.contains("/opt/dc24h/scripts/dc24h_certificates.py"));
+    require(std::ranges::any_of(manifest, [](const auto& file) {
+        return file.at("installed_path") == "/opt/dc24h/config/apache2-webadmin-https-proxy.conf.example" &&
+               file.at("source_path") == "config/apache2-webadmin-https-proxy.conf.example" && file.at("component") == "config";
+    }), "Private Apache example missing from the upgrade inventory");
     for (const auto* binary : {"dc24h", "dc24h-stage4-webadmin-bridge", "dc24h-stage4-vps-preflight",
                                "dc24h-tls-renewal", "dc24h-tls-certbot-deploy-hook"}) {
         require(std::ranges::any_of(manifest, [binary](const auto& file) {

@@ -48,9 +48,8 @@ void check_template(const fs::path& example) {
         require(line.find("unix:") == line.npos && line.find("bearer ") == line.npos,
                 "Proxy directive contains a socket target or service token");
     }
-    const auto local = text.find("Require local");
-    require(text.find("ProxyRequests Off") != text.npos && local != text.npos &&
-            text.find("Require local", local + 1) != text.npos, "Missing local-only proxy policy");
+    require(text.find("ProxyRequests Off") != text.npos && text.find("ProxyPassInherit Off") != text.npos &&
+            text.find("%{CONN_REMOTE_ADDR}") != text.npos, "Missing local-only proxy policy");
 }
 
 void check_mismatched_key(ApacheOptions options, const std::string& openssl, const fs::path& folder) {
@@ -134,6 +133,8 @@ std::string ProxyChecks::raw_request(std::string_view request) const {
 void ProxyChecks::static_and_redirect(std::string_view index) const {
     const auto page = exchange({});
     require(page.response.status == 200 && page.response.body == index && page.upstream.empty(), "Missing static index");
+    const auto asset = exchange({.path = "/assets/panel.js"});
+    require(asset.response.status == 200 && asset.upstream.empty(), "Missing WebAdmin script");
     require(page.response.header("Strict-Transport-Security") == "max-age=300" &&
             page.response.header("Content-Security-Policy").find("frame-ancestors 'none'") != std::string_view::npos,
             "Missing static HTTPS security headers");
@@ -148,7 +149,7 @@ void ProxyChecks::static_and_redirect(std::string_view index) const {
                 result.response.header("Strict-Transport-Security").empty() && result.upstream.empty(),
                 "Static HTTP redirect did not use the canonical host");
     }
-    for (const auto* path : {"/.env", "/admin.token", "/link.txt"}) {
+    for (const auto* path : {"/.env", "/admin.token", "/assets/link.js", "/assets/alias.js", "/shared/info"}) {
         const auto result = exchange({.path = path});
         require(result.response.status == 403 && result.upstream.empty() &&
                 result.response.body.find("PRIVATE_FIXTURE_NOT_FOR_HTTP") == result.response.body.npos,
@@ -197,7 +198,10 @@ void ProxyChecks::allowed_requests() const {
 
 void ProxyChecks::stripped_headers() const {
     const HttpHeaders headers{{"Authorization", "Bearer PROXYSECRETTOKEN"}, {"Cookie", "proxysecretcookie=1"},
+                              {"Cookie2", "$Version=1"}, {"Proxy-Authorization", "Bearer PROXYSECRETTOKEN"},
                               {"X-Forwarded-For", "203.0.113.50"}, {"X-Forwarded-Host", "client.example"},
+                              {"X-Forwarded-Port", "443"}, {"X-Forwarded-User", "example-user"},
+                              {"X-Forwarded-Client-Cert", "example-cert"}, {"Remote-User", "example-user"},
                               {"Forwarded", "for=203.0.113.50"}, {"X-DC24H-Admin-Grant", grant},
                               {"X-DC24H-Session", session_id}, {"X-DC24H-Csrf", csrf},
                               {"Origin", "https://dc24h.eu"}, {"Sec-Fetch-Site", "same-origin"}};
@@ -206,7 +210,9 @@ void ProxyChecks::stripped_headers() const {
     require(result.response.body.find("PROXYSECRETTOKEN") == result.response.body.npos &&
             result.response.body.find(grant) == result.response.body.npos, "Client secrets appeared in the response");
     const auto& received = result.upstream.front().headers;
-    for (const auto* name : {"authorization", "cookie", "x-forwarded-for", "x-forwarded-host", "forwarded"}) {
+    for (const auto* name : {"authorization", "cookie", "cookie2", "proxy-authorization", "forwarded",
+                             "x-forwarded-for", "x-forwarded-host", "x-forwarded-port", "x-forwarded-user",
+                             "x-forwarded-client-cert", "remote-user"}) {
         require(!received.contains(name), "Proxy forwarded a stripped header: " + std::string(name));
     }
     require(received.at("x-dc24h-admin-grant") == grant && received.at("x-dc24h-session") == session_id &&
@@ -249,6 +255,10 @@ void ProxyChecks::forbidden_requests() const {
     denied({"GET", "/admin-api/v1/status", {{"Sec-Fetch-Site", "cross-site"}}});
     denied({"GET", "/admin-api/v1/status", {{"Host", "client.example"}}});
     denied({"GET", "/admin-api/v1/status", {{"Content-Length", "1"}}, "x"});
+    denied({"HEAD", "/admin-api/v1/status"});
+    denied({.path = "/admin-api/v1/status?after=1"});
+    denied({.path = "/admin-api/v1/accounts/15?after=1"});
+    denied({"POST", "/admin-api/v1/audit?after=1", form, "a=b"});
 
     auto wrong_origin = form;
     wrong_origin["Origin"] = "https://client.example";
@@ -316,11 +326,14 @@ void run(const std::string& apache, const fs::path& modules, const fs::path& exa
     }
     const auto outside = directory.path / "outside.txt";
     publish(outside, "PRIVATE_FIXTURE_NOT_FOR_HTTP");
-    fs::create_symlink(outside, assets / "link.txt");
+    fs::create_symlink(outside, assets / "assets/link.js");
 
     ApacheBackend backend(R"({"ok":true,"marker":"UPSTREAM_MARKER"})", true);
     const auto credentials = make_preview_certificate(directory.path, openssl);
-    const ApacheOptions options{apache, modules, example, assets, credentials, false, {}, backend.port()};
+    const auto inherited = "Alias /assets/alias.js \"" + outside.string() + "\"\n"
+        "<Directory \"" + directory.path.string() + "\">\n    Require all granted\n</Directory>\n"
+        "ProxyPass /shared/ http://127.0.0.1:" + std::to_string(backend.port()) + "/\n";
+    const ApacheOptions options{apache, modules, example, assets, credentials, false, inherited, backend.port()};
     check_mismatched_key(options, openssl, directory.path);
     const ApacheFixture server(options);
     backend.start();

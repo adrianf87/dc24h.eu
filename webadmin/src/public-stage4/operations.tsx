@@ -11,6 +11,7 @@ import { ChatPanel, HubMetricsPanel, HubPanel, OnlineUsersPanel } from "./operat
 import { MaxMindPanel } from "./operations/maxmind.tsx";
 import { HubProfilePanel } from "./operations/profile.tsx";
 import { local, t } from "./operations/shared.tsx";
+import { WebSearch } from "../components/WebSearch.tsx";
 
 const views = {
   overview: { title: t.overview, icon: LayoutDashboard },
@@ -100,6 +101,7 @@ export function Operations({ csrf, role, overview }: { csrf: string; role: "owne
         {section === "hub" && <HubPanel/>}
         {section === "users" && <OnlineUsersPanel csrf={csrf} role={role}/>}
         {section === "chat" && <ChatPanel/>}
+        {section === "search" && <WebSearch t={t} buttonClass="button-primary" />}
         {(section === "search" || section === "transfers" ||
           section === "moderation" || section === "configuration") && <HubMetricsPanel view={section}/>}
         {section === "accounts" && <AccountsPanel csrf={csrf} role={role}/>}
