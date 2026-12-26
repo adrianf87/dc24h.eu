@@ -18,7 +18,7 @@ Adapter loopback stosuje tę samą regułę, zanim otworzy gniazdo Unix. Odczyt 
 
 WebAdmin wysyła wszystkie trzy nagłówki przy każdym wywołaniu utrzymaniowym. Zostają w pamięci strony. Nie są zapisywane do `localStorage`, `sessionStorage` ani ciasteczka. Zapomnienie nadal czyści wszystkie trzy naraz.
 
-Status i health nadal wymagają tylko bearer. Każda żywa sesja nadal przyjmuje 24 żądania w ciągu 10 sekund, a odmowa wiązania nadal się liczy. Kolejne żądanie w tym oknie zwraca 429 `rate_limited`. Proces nadal przyjmuje co najwyżej jeden POST utrzymaniowy na sekundę. Budżet nie pochodzi z adresu klienta ani z nagłówka proxy.
+Status i health nadal wymagają tylko tokenu bearer. Każda aktywna sesja przyjmuje do 24 poprawnie powiązanych żądań w dowolnym okresie 10 sekund. Żądania powyżej limitu zwracają 429 `rate_limited`. Proces dodatkowo przyjmuje co najwyżej jedno żądanie serwisowe POST na sekundę.
 
 ## Uprawnienia
 

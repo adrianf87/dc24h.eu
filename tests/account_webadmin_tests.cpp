@@ -307,11 +307,46 @@ void run(const database::Options& options) {
     for (std::uint32_t i = 0; i < admin::session_request_limit; ++i) {
         require(call("GET", "/api/v1/admin", "", true, false).find("csrf_required") != std::string::npos);
     }
-    for(std::uint32_t i=0;i<admin::session_request_limit;++i){
+    require(call("GET","/api/v1/admin").starts_with("HTTP/1.1 200"));
+    const auto first_request_finished = std::chrono::steady_clock::now();
+    const auto budget_grant = grant;
+    const auto budget_session = session;
+    const auto budget_csrf = csrf;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    const auto second_slot = call("POST","/api/v1/admin/access",
+        "actor_id="+target_id+"&proof=WebAdmin+target+password!",false);
+    require(second_slot.starts_with("HTTP/1.1 200"));
+    take_secrets(second_slot);
+    const auto second_grant = grant;
+    grant = budget_grant;
+    require(call("GET","/api/v1/admin").find("csrf_required")!=std::string::npos);
+    const auto second_session = session;
+    const auto second_csrf = csrf;
+    session = budget_session;
+    csrf = budget_csrf;
+    for(std::uint32_t i=1;i<admin::session_request_limit;++i){
         require(call("GET","/api/v1/admin").starts_with("HTTP/1.1 200"));
     }
     const auto budget=call("GET","/api/v1/admin");
     require(budget.starts_with("HTTP/1.1 429")&&budget.find("rate_limited")!=std::string::npos);
+    grant = second_grant;
+    session = second_session;
+    csrf = second_csrf;
+    require(call("GET","/api/v1/admin").starts_with("HTTP/1.1 200"));
+    grant = budget_grant;
+    session = budget_session;
+    csrf = budget_csrf;
+    std::this_thread::sleep_until(first_request_finished + admin::session_request_window);
+    require(call("GET","/api/v1/admin").starts_with("HTTP/1.1 200"));
+    require(call("GET","/api/v1/admin").starts_with("HTTP/1.1 429"));
+
+    grant = second_grant;
+    session = second_session;
+    csrf = second_csrf;
+    active = repository.update(active, std::get<Account>(active.account.with_access(active.account.role(),Status::disabled,now)));
+    require(call("GET","/api/v1/admin").starts_with("HTTP/1.1 403"));
+    active = repository.update(active, std::get<Account>(active.account.with_access(active.account.role(),Status::active,now)));
+    require(call("GET","/api/v1/admin").starts_with("HTTP/1.1 401"));
     actor=repository.update(actor,std::get<Account>(actor.account.with_access(Role::administrator,Status::active,now)));
     const auto stale_actor=actor;
     actor=repository.update(actor,std::get<Account>(actor.account.with_access(Role::administrator,Status::active,now)));

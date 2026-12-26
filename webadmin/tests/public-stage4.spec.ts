@@ -22,6 +22,11 @@ test("Stage IV requires accepting the linked hub terms before requesting a regis
 
   await page.goto("/public-stage4/index.html");
   await expect(page.locator('head meta[name="description"]')).toHaveAttribute("content", /\S/);
+  await expect(page.locator('head meta[name="robots"]')).toHaveAttribute("content", "index, follow");
+  await expect(page.locator('head link[rel="canonical"]')).toHaveAttribute("href", "./");
+  await expect(page.locator("#login-form")).toHaveAttribute("method", "post");
+  await expect(page.locator("#code-form")).toHaveAttribute("method", "post");
+  await expect(page.locator("#login-form input[name], #code-form input[name]")).toHaveCount(0);
   await expect(page.locator("h1")).toHaveCount(1);
   await expect(page.getByRole("heading", { name: "dc24h.eu WebAdmin", level: 1 })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Zaloguj się", level: 2 })).toBeVisible();
@@ -35,6 +40,8 @@ test("Stage IV requires accepting the linked hub terms before requesting a regis
   const documents = await policy;
   await expect(documents).toHaveURL(/\/zasady\.html#regulamin$/);
   await expect(documents.locator('head meta[name="description"]')).toHaveAttribute("content", /\S/);
+  await expect(documents.locator('head meta[name="robots"]')).toHaveAttribute("content", "index, follow");
+  await expect(documents.locator('head link[rel="canonical"]')).toHaveAttribute("href", "./zasady.html");
   await expect(documents.locator("h1")).toHaveCount(1);
   for (const name of ["Regulamin huba", "Informacja o przetwarzaniu danych (RODO)",
     "Zgłoszenia naruszeń, reklamacje i odwołania", "Licencja GNU GPL v3"]) {

@@ -42,7 +42,6 @@ import type { HubSnapshot } from "./lib/status";
 import { Metric } from "./components/Metric";
 import { SearchStatistics } from "./components/SearchStatistics";
 import { SearchMonitoring } from "./components/SearchMonitoring";
-import { WebSearch } from "./components/WebSearch";
 import { TransferMonitoring } from "./components/TransferMonitoring";
 import { TransferConfiguration } from "./components/TransferConfiguration";
 import { TransferStatistics } from "./components/TransferStatistics";
@@ -712,7 +711,6 @@ export default function App({ mode }: { mode: WebAdminMode }) {
             </section>
           )}
           {page === "search" && <>
-            <WebSearch t={t} buttonClass="button primary" />
             <SearchMonitoring samples={hub.searchSamples} autoRefresh={autoRefresh} clear={hub.clearSearchSamples} t={t} locale={locale} />
             <SearchStatistics snapshot={snapshot} t={t} number={number} />
           </>}

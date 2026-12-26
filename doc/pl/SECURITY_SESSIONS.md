@@ -38,7 +38,7 @@ Adapter loopback przekazuje poprawnie ukształtowaną sesję i sekret CSRF. Poda
 Działają dwa limity naraz.
 
 - Proces nadal przyjmuje co najwyżej jeden POST utrzymaniowy na sekundę. Szybszy POST zwraca 429 `rate_limited`.
-- Każda żywa sesja przyjmuje 24 żądania w ciągu 10 sekund. Licznik obejmuje odczyty i zapisy, które przedstawiają ten grant. Kolejne żądanie w oknie zwraca 429 `rate_limited`. Brakujący grant nie zużywa budżetu. Zastąpienie sesji zaczyna nowy budżet.
+- Każda aktywna sesja przyjmuje do 24 poprawnie powiązanych żądań w dowolnym okresie 10 sekund. Limit obejmuje odczyty i zapisy. Kolejne żądania zwracają 429 `rate_limited`, aż wcześniejsze żądanie wypadnie z okna. Zastąpienie sesji rozpoczyna nowe okno.
 
 Gniazdo Unix nie ma adresu IP klienta. Budżet nie pochodzi z `X-Forwarded-For` ani z żadnego innego nagłówka proxy. To nie jest ochrona huba przed odmową usługi. Status i health nadal wymagają tylko bearer i nie należą do sesji utrzymaniowej.
 

@@ -384,6 +384,12 @@ void manifests(const BrowserFixture& fixture) {
         return file.at("installed_path") == "/usr/local/share/dc24h/stage4/panel-react.js" &&
                file.at("source_path") == "webadmin/public-stage4/panel-react.js";
     }), "Built WebAdmin panel missing from the upgrade inventory");
+    for (const std::string_view page : {"index.html", "zasady.html"}) {
+        require(std::ranges::any_of(manifest, [page](const auto& file) {
+            return file.at("installed_path") == "/usr/local/share/dc24h/stage4/" + std::string(page) &&
+                   file.at("source_path") == "webadmin/public-stage4/" + std::string(page);
+        }), "Public WebAdmin page missing from the upgrade inventory");
+    }
     require(std::ranges::any_of(manifest, [](const auto& file) {
         return file.at("installed_path") == "/opt/dc24h/webadmin/dist/public-main.mjs" &&
                file.at("source_path") == "webadmin/dist/public-main.mjs";

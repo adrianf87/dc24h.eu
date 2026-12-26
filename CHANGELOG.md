@@ -3,7 +3,9 @@
 ## dc24h.eu RC.2 Build 87
 
 - Point the HTTPS proxy at the loopback Vite adapter, restrict proxy authorization to loopback peers and the supported methods and query parameters, and strip proxy identity headers. Include the private example in the browser and offline installer inventories.
-- Add Google and Bing search to WebAdmin Search monitoring. Submit the entered text directly from the browser and open the results in a new tab.
+- Remove the external search form from WebAdmin. Add indexing and canonical URL metadata to the public sign-in and terms pages, and mark private WebAdmin pages as noindex.
+- Limit each maintenance session to 24 bound requests in any 10-second period and revoke a grant when its account is found inactive.
+- Submit Stage IV sign-in and verification credentials only through the JavaScript API calls.
 - Limit the bilingual Management page to accounts, roles and bans. Show write-flow links only for allowed areas, keep the read-only role catalog available, and clear the permissions when the grant expires. Move Owner service controls to the Hub service page.
 - Reject request bodies on the maintenance management catalog and return a bodyless method error for HEAD.
 - Replace the Users directory after each refresh and expire its session rows and moderation previews after 15 seconds. The English and Polish pages prompt for a fresh read when polling is paused.
