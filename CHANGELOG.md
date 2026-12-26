@@ -2,6 +2,7 @@
 
 ## dc24h.eu RC.2 Build 86
 
+- Add Polish meta descriptions to the public WebAdmin and hub terms pages. Use a single top-level heading on the public sign-in page.
 - Keep all 64 eligible WebAdmin Users rows when JSON escaping expands nicknames. Validate directory nicknames against the ADC nickname rules before showing client commands.
 - Refresh the read-only Users directory after each status check, including manual checks with identical counters. Keep the Stage IV live moderation reference out of the local Users response.
 - Preserve exact dashboard totals through the WebAdmin adapter, display the four published chat error and queue counters, and refresh the Stage IV dashboard every five seconds.

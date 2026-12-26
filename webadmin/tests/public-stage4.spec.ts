@@ -21,14 +21,21 @@ test("Stage IV requires accepting the linked hub terms before requesting a regis
   });
 
   await page.goto("/public-stage4/index.html");
+  await expect(page.locator('head meta[name="description"]')).toHaveAttribute("content", /\S/);
+  await expect(page.locator("h1")).toHaveCount(1);
+  await expect(page.getByRole("heading", { name: "dc24h.eu WebAdmin", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Zaloguj się", level: 2 })).toBeVisible();
   await page.getByRole("button", { name: "Załóż konto" }).click();
   const form = page.getByRole("region", { name: "Załóż konto" });
+  await expect(form.getByRole("heading", { name: "Załóż konto", level: 2 })).toBeVisible();
   const terms = form.getByRole("checkbox", { name: "Akceptuję regulamin huba dc24h.eu." });
   await expect(terms).not.toBeChecked();
   const policy = page.waitForEvent("popup");
   await form.getByRole("link", { name: "Regulamin huba", exact: true }).click();
   const documents = await policy;
   await expect(documents).toHaveURL(/\/zasady\.html#regulamin$/);
+  await expect(documents.locator('head meta[name="description"]')).toHaveAttribute("content", /\S/);
+  await expect(documents.locator("h1")).toHaveCount(1);
   for (const name of ["Regulamin huba", "Informacja o przetwarzaniu danych (RODO)",
     "Zgłoszenia naruszeń, reklamacje i odwołania", "Licencja GNU GPL v3"]) {
     await expect(documents.getByRole("heading", { name, exact: true })).toBeVisible();
