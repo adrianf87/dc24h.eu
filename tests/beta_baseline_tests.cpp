@@ -204,7 +204,7 @@ void check_management(SourceChecks& sources) {
     sources.check("doc/pl/SERVICE_CONTROLLER.md",
         {"beta-0.1.5", "SO_PEERCRED", "systemd_unavailable", "beta-0.1.6"});
     sources.check("config/apache2-webadmin-https-proxy.conf.example",
-        {"management(?:/authorize|/configuration", "management/authorize"});
+        {"management(?:/authorize|/configuration", "management/(?:authorize|configuration"});
     sources.check("webadmin/server/account-api.ts",
         {"/admin-api/v1/management/authorize", "not_implemented", "parseConfigurationReview",
          "parseConfigurationValidation", "parseConfigurationWrite", "parseHubServiceStatus",
