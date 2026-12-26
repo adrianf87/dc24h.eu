@@ -12,6 +12,7 @@
 #include <cerrno>
 #include <climits>
 #include <cstdint>
+#include <ctime>
 #include <memory>
 #include <stdexcept>
 #include <string_view>
@@ -41,19 +42,19 @@ void check_running(std::stop_token shutdown) {
     if (shutdown.stop_requested()) { throw std::runtime_error("TLS initialization stopped"); }
 }
 
-void require_current(const X509* certificate) {
+void require_current(const X509* certificate, std::time_t now) {
     const ASN1_TIME* before = X509_get0_notBefore(certificate);
     const ASN1_TIME* after = X509_get0_notAfter(certificate);
     // -1 means the ASN.1 time is at or before now. 1 means it is later. 0 is an error.
-    if (before == nullptr || after == nullptr || X509_cmp_current_time(before) != -1 ||
-        X509_cmp_current_time(after) != 1) {
+    if (before == nullptr || after == nullptr || X509_cmp_time(before, &now) != -1 ||
+        X509_cmp_time(after, &now) != 1) {
         throw std::runtime_error("TLS certificate is not valid at startup");
     }
 }
 
-void require_leaf(X509* leaf) {
+void require_leaf(X509* leaf, std::time_t now) {
     if (leaf == nullptr) { throw std::runtime_error("TLS certificate is not valid at startup"); }
-    require_current(leaf);
+    require_current(leaf, now);
     // A CA certificate must not be installed as the hub's end-entity leaf,
     // even if its key and serverAuth usage would otherwise pass these checks.
     // Also reject an invalid critical basic-constraints extension.
@@ -190,8 +191,9 @@ Context::Context(const std::string& certificate_chain, const std::string& privat
     context_ = SSL_CTX_new(TLS_server_method());
     if (context_ == nullptr) { throw std::runtime_error("Cannot initialize TLS context"); }
     try {
-        if (SSL_CTX_set_min_proto_version(context_, TLS1_2_VERSION) != 1) {
-            throw std::runtime_error("Cannot set minimum TLS version");
+        if (SSL_CTX_set_min_proto_version(context_, TLS1_2_VERSION) != 1 ||
+            SSL_CTX_set_max_proto_version(context_, TLS1_3_VERSION) != 1) {
+            throw std::runtime_error("Cannot set TLS version range");
         }
         SSL_CTX_set_options(context_, SSL_OP_NO_COMPRESSION | SSL_OP_NO_RENEGOTIATION |
                                           SSL_OP_NO_TICKET | SSL_OP_CIPHER_SERVER_PREFERENCE);
@@ -207,8 +209,10 @@ Context::Context(const std::string& certificate_chain, const std::string& privat
                 "TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256") != 1) {
             throw std::runtime_error("Cannot set TLS cipher policy");
         }
+        const auto now = std::time(nullptr);
+        if (now == std::time_t{-1}) { throw std::runtime_error("TLS certificate is not valid at startup"); }
         const auto no_password = SSL_CTX_get_default_passwd_cb(context_);
-        load_pem(certificate_chain, shutdown, "Cannot load TLS certificate chain", [this, shutdown, no_password](BIO* bio, const char* error) {
+        load_pem(certificate_chain, shutdown, "Cannot load TLS certificate chain", [this, shutdown, no_password, now](BIO* bio, const char* error) {
             std::unique_ptr<X509, decltype(&X509_free)> cert(
                 PEM_read_bio_X509_AUX(bio, nullptr, no_password, nullptr), X509_free);
             if (!cert || SSL_CTX_use_certificate(context_, cert.get()) != 1) { throw std::runtime_error(error); }
@@ -225,7 +229,7 @@ Context::Context(const std::string& certificate_chain, const std::string& privat
                     }
                     throw std::runtime_error(error);
                 }
-                require_current(cert.get());
+                require_current(cert.get(), now);
                 if (SSL_CTX_add1_chain_cert(context_, cert.get()) != 1) { throw std::runtime_error(error); }
             }
         });
@@ -237,7 +241,7 @@ Context::Context(const std::string& certificate_chain, const std::string& privat
         if (SSL_CTX_check_private_key(context_) != 1) {
             throw std::runtime_error("TLS certificate and private key do not match");
         }
-        require_leaf(SSL_CTX_get0_certificate(context_));
+        require_leaf(SSL_CTX_get0_certificate(context_), now);
         if (!trusted_hostname.empty()) { require_trust(context_, trusted_hostname); }
         check_running(shutdown);
     } catch (...) {

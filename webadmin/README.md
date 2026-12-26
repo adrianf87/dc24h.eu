@@ -1,6 +1,8 @@
 # dc24h.eu WebAdmin
 
-WebAdmin 0.9.20-rc.2+build.87 (dc24h.eu RC.2 Build 87, testing only) provides local, remote read-only, and public Stage IV interfaces for dc24h.eu. The private local and remote administration flows use password plus passkey or TOTP. The public interface uses password plus an eight-digit email code and a MariaDB-backed session. C++ determines account grants. Use a matched hub and WebAdmin build when upgrading or rolling back the v1 status identity. See the [migration and rollback guide](../doc/us/REBRAND_MIGRATION.md).
+WebAdmin 0.9.20-rc.2+build.88 (dc24h.eu RC.2 Build 88, testing only) provides local, remote read-only, and public Stage IV interfaces for dc24h.eu. The private local and remote administration flows use password plus passkey or TOTP. The public interface uses password plus an eight-digit email code and a MariaDB-backed session. C++ determines account grants. Use a matched hub and WebAdmin build when upgrading or rolling back the v1 status identity. See the [migration and rollback guide](../doc/us/REBRAND_MIGRATION.md).
+
+The public sign-in and terms pages include titles, descriptions, canonical links and content in the initial HTML for Google and Bing. Private panel entry points use a `noindex` meta tag, and Stage IV JSON responses use `X-Robots-Tag: noindex, nofollow`.
 
 alpha-0.8.1: see [Permissions](../doc/us/PERMISSIONS.md) for the seven-role catalog, pending-action flags, safe VIP delegation and stopped-hub role changes.
 

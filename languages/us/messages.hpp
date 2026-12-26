@@ -92,7 +92,7 @@ inline constexpr std::array<std::string_view, 267> messages{{
     "ADCS needs both --tls-cert and --tls-key",
     "ADCS needs both TLS certificate and private key with a TLS listener",
     "Cannot initialize TLS context",
-    "Cannot set minimum TLS version",
+    "Cannot set TLS version range",
     "Cannot load TLS certificate chain",
     "Cannot load TLS private key",
     "TLS certificate and private key do not match",

@@ -2,7 +2,7 @@
 
 dc24h.eu is a Direct Connect hub with IPv4 and IPv6 support for both ADC (`adc://`) and ADCS (`adcs://`, ADC over TLS).
 
-**Current code version: 0.9.20-rc.2+build.87 (dc24h.eu RC.2 Build 87).** The hub and installer report this release identifier.
+**Current code version: 0.9.20-rc.2+build.88 (dc24h.eu RC.2 Build 88).** The hub and installer report this release identifier.
 
 [Quick start](#install-dc24heu--quick-start) · [Local build](#build) · [WebAdmin](#webadmin) · [Docs (EN)](doc/us/README.md) · [Dokumentacja (PL)](doc/pl/README.md) · [Changelog](CHANGELOG.md)
 

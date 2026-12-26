@@ -1,10 +1,15 @@
-# Aktualizacja offline — RC.2 Build 87
+# Aktualizacja offline — RC.2 Build 88
 
-**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Ten tryb jest odrębny od resetu i świeżej instalacji. CMake i WebAdmin podają nazwę dc24h.eu RC.2 Build 87. Każda baza ma osobną wersję migracji.
+**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Nazwa wydania to dc24h.eu RC.2 Build 88. Hub i WebAdmin mają odrębne numery wersji migracji.
 
-## Metadane i ścieżka aktualizacji do Build 87
+## Metadane i ścieżka aktualizacji do Build 88
 
 Inwentarz instalacji Stage IV wymienia razem hub, usługę kont, obie wersje WebAdmina oraz angielski i polski katalog komunikatów huba. Ta rewizja korzysta z migracji natywnej 14 i migracji WebAdmina 11.
+
+- Kreator WWW i instalator offline korzystają z [manifestu Build 88](../../config/upgrades/0.9.20-rc.2+build.88.json). Akceptuje on buildy 20–41 RC.1 i buildy 42–88 RC.2 ze zgodnym inwentarzem i historią migracji. Build 87 można zaktualizować bezpośrednio.
+- Poprawki INF i TLS znajdują się w przebudowanym programie `/opt/dc24h/bin/dc24h`. Ten sam inwentarz obejmuje stronę publicznego WebAdmina i pakiet API Stage IV. Do osobnej instalacji lokalnego panelu służy komponent CMake `WebAdmin`.
+
+## Uwagi dotyczące instalacji Build 87
 
 - Kreator WWW i instalator offline korzystają z manifestu Build 87 dla huba i WebAdmina. Akceptuje on buildy 20–41 RC.1 oraz buildy 42–87 RC.2 ze zgodnym inwentarzem instalacji i historią migracji. Build 86 można zaktualizować bezpośrednio przy poziomie migracji 14 dla huba i 11 dla WebAdmina. [Manifest Build 87](../../config/upgrades/0.9.20-rc.2+build.87.json)
 - Poprawka Zarządzania wymaga nowego programu `/opt/dc24h/bin/dc24h` i przebudowanego pakietu Vite z tego samego commita Build 87. Inwentarz Stage IV wymienia plik wykonywalny, także przy aktualizacji wcześniejszego commita Build 87. Dla lokalnego WebAdmina przebuduj i zainstaluj zasoby Vite przez komponent CMake `WebAdmin`. [Zarządzanie WebAdmin](WEBADMIN_MANAGEMENT.md#rc2-build-87) · [Instalacja zasobów WebAdmin](WEBADMIN.md)

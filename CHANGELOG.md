@@ -1,5 +1,13 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 88
+
+- Keep ready sessions connected when a notice about the INF rate limit cannot fit in the output queue.
+- Explicitly negotiate ADCS with TLS 1.2 or 1.3 and use one reference time for certificate validity checks while loading each context.
+- Update the hub and local WebAdmin threat model. Review the ADC command profile, deterministic parser and decoder campaign, and accepted-socket settings.
+- Describe the public WebAdmin account page in its HTML and mark Stage IV API responses with `X-Robots-Tag: noindex, nofollow`.
+- Add the Build 88 installer manifest for direct upgrades from Build 87 with hub migration 14 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 87
 
 - Point the HTTPS proxy at the loopback Vite adapter, restrict proxy authorization to loopback peers and the supported methods and query parameters, and strip proxy identity headers. Include the private example in the browser and offline installer inventories.

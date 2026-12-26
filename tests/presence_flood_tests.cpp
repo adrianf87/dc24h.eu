@@ -102,12 +102,37 @@ void command_gate_precedes_presence_limit() {
     require(terminal.find("\nIQUI " + owner + " ") != std::string::npos, "Invalid INF type must receive its own quit");
     require(hub.must_close(1), "Invalid INF type left a closing session with pending output");
 }
+
+void notice_respects_output_budget() {
+    adc::LoginLimits limits;
+    limits.output_per_client = 512;
+    adc::LoginHub hub(limits);
+    const auto sid = join(hub, 1);
+    const auto now = adc::PresenceClock::time_point{};
+    for (std::uint32_t index = 0; index < adc::presence_update_burst; ++index) {
+        hub.receive(1, parse("BINF " + sid + " SS" + std::to_string(index)), now);
+        (void)drain(hub, 1);
+    }
+
+    const auto prefix = "BMSG " + sid + " ";
+    const auto chat = prefix + std::string(limits.output_per_client - prefix.size() - 1, 'x');
+    hub.receive(1, parse(chat), now);
+    require(hub.output(1).size() == limits.output_per_client, "Chat did not fill the output queue");
+    hub.receive(1, parse("BINF " + sid + " SS8"), now);
+    require(hub.ready(1) && !hub.closing(1) && !hub.must_close(1), "A dropped presence notice closed the session");
+    require(drain(hub, 1) == chat + "\n", "Presence denial altered pending output");
+
+    const auto update = "BINF " + sid + " SS9";
+    hub.receive(1, parse(update), now + 250ms);
+    require(drain(hub, 1) == update + "\n", "Presence did not resume after draining output");
+}
 }
 int main() {
     try {
         buckets();
         live_adapter();
         command_gate_precedes_presence_limit();
+        notice_respects_output_budget();
         std::cout << "PASS: presence burst, one notice per second, no disconnect, independent chat\n";
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';

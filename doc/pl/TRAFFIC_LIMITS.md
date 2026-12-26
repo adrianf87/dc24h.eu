@@ -12,6 +12,10 @@ Każdy INF gotowej sesji, który przejdzie te kontrole, jest naliczany, także a
 
 STA zostaje poza tym kubełkiem, więc peer nadal może zgłosić wynik połączenia w istniejącym limicie ramek. Keepalive zostają na tym limicie ramek. Test porządkujący, który potrzebuje wielu znaczników, używa STA, a nie INF.
 
+Od RC.2 Build 88 hub pomija powiadomienie o limicie INF, gdy brakuje miejsca
+w kolejce klienta lub kolejce łącznej. Połączenie i oczekujące dane pozostają
+dostępne. Test `adc.presence` sprawdza przypadek pełnej kolejki klienta.
+
 ## Bez zmian
 
 Schemat v9 pozostaje bez zmian. Nie dodano licznika statusu, strony WebAdmin, ciągu językowego, klucza INI ani ustawienia Apache. Check status zostaje na GitHub-hosted Ubuntu 24.04. To nie jest limit pasma, nie jest ochroną przed DDoS i nie zamyka zagrożenia szczątkowego T13. Klient, który przejdzie przyjęcie, nadal może zużywać CPU na TLS i hashowanie hasła. HTTP/2, OCSP, automatyczne odnawianie i publiczna uwierzytelniona brama pozostają niezaimplementowane.

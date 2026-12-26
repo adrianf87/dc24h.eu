@@ -123,6 +123,7 @@ export function publicGateway(deps: PublicGatewayDependencies) {
     if (res.writableEnded || res.destroyed) return;
     res.writeHead(status, {
       "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store",
+      "X-Robots-Tag": "noindex, nofollow",
       "Pragma": "no-cache", "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
       "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
@@ -337,6 +338,7 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
     if (res.writableEnded || res.destroyed) return;
     res.writeHead(status, {
       "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store",
+      "X-Robots-Tag": "noindex, nofollow",
       "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
       "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin",
       "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",

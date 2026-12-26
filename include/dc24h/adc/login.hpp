@@ -182,7 +182,7 @@ private:
     struct OutputFrame;
     struct ReceiveAttempts;
     enum class Completion { observe, support, authentication, own_inf, welcome_notice };
-    enum class OutputPolicy { ordinary, required, presence };
+    enum class OutputPolicy { ordinary, required, presence, best_effort };
     void complete_login(Peer& peer);
     void queue_welcome_notice(Peer& peer);
     void send_user_info(Peer& peer);

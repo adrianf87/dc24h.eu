@@ -22,7 +22,7 @@ The wire set of accepted frames is unchanged. Unknown extensions still parse. GE
 
 Argument and text syntax stay in the [parser](ADC_PROTOCOL.md). The parser still accepts unknown extensions and hub-legal frames, including ISID and GET. The serializer still re-parses hub frames. An unknown command still reaches the existing login path and can produce the existing unsupported status. It is not reclassified as an invalid frame.
 
-Outgoing PAS was already rejected. The profile now reports `invalid_type` before the state check, including when the state would also have been wrong. Accepted frames do not change. Routed STA outside NORMAL remains a state-machine `invalid_type` after the profile. State, sequence and source checks stay in the [state machine](ADC_STATE.md).
+The profile reports `invalid_type` for outgoing PAS before the state check. The state machine reports `invalid_state` for routed STA outside NORMAL after the profile accepts the type. The [state machine](ADC_STATE.md) also checks sequence and source.
 
 ## Fuzz campaign
 

@@ -141,7 +141,7 @@ test("Stage IV public read adapters enforce OTP session, role, method and revoca
   assert(address && typeof address !== "string");
   const query = (path: string, options: { cookie?: boolean; method?: string; origin?: string;
       forwarded?: boolean; body?: string; background?: boolean } = {}) =>
-    new Promise<{ code: number; text: string; cookies?: string[] }>((resolve, reject) => {
+    new Promise<{ code: number; text: string; cookies?: string[]; robots?: string | string[] }>((resolve, reject) => {
     const incoming = request({ hostname: "127.0.0.1", port: address.port,
       path: path.startsWith("/") ? path : "/stage4/v1/" + path, method: options.method ?? "GET",
       headers: { Host: host, "X-DC24H-Stage4-IP": "192.0.2.10",
@@ -156,12 +156,15 @@ test("Stage IV public read adapters enforce OTP session, role, method and revoca
       const chunks: Buffer[] = [];
       res.on("data", piece => chunks.push(piece as Buffer));
       res.on("end", () => resolve({ code: res.statusCode ?? 0,
-        text: Buffer.concat(chunks).toString("utf8"), cookies: res.headers["set-cookie"] }));
+        text: Buffer.concat(chunks).toString("utf8"), cookies: res.headers["set-cookie"],
+        robots: res.headers["x-robots-tag"] }));
     });
     incoming.on("error", reject); incoming.end(options.body);
   });
   try {
-    assert.equal((await query("identity-summary", { cookie: false })).code, 401);
+    const anonymous = await query("identity-summary", { cookie: false });
+    assert.equal(anonymous.code, 401);
+    assert.equal(anonymous.robots, "noindex, nofollow");
     assert.equal((await query("identity-summary", { forwarded: true })).code, 403);
     assert.equal((await query("identity-summary", { origin: "https://evil.example" })).code, 403);
     assert.equal((await query("identity-summary", { method: "POST" })).code, 404);

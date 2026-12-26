@@ -88,7 +88,8 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
         if (!decision.allowed) {
             outcome = "rate_limited";
             if (decision.notify) {
-                (void)enqueue(peer, localized_status(*StatusCode::parse("100"), "Presence update rate limit exceeded", offending));
+                (void)enqueue(peer, localized_status(*StatusCode::parse("100"), "Presence update rate limit exceeded", offending),
+                              Completion::observe, OutputPolicy::best_effort);
             }
             return;
         }

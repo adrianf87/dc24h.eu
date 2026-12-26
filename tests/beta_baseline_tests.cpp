@@ -79,7 +79,7 @@ void check_repository_guards(SourceChecks& sources) {
 
 void check_build(SourceChecks& sources) {
     sources.check("CMakeLists.txt",
-        {"project(dc24h VERSION 0.9.20 LANGUAGES CXX)", R"(set(DC24H_VERSION "0.9.20-rc.2+build.87"))",
+        {"project(dc24h VERSION 0.9.20 LANGUAGES CXX)", R"(set(DC24H_VERSION "0.9.20-rc.2+build.88"))",
          "add_executable(dc24h-service-controller", "service.controller.process",
          "add_beta_fixture_test(beta.baseline "}, {R"(set(DC24H_VERSION "alpha-)"});
     sources.check("cmake/version.hpp.in", {R"(inline constexpr std::string_view version = "@DC24H_VERSION@";)"});
@@ -108,7 +108,7 @@ void check_build(SourceChecks& sources) {
 
 void check_release_history(SourceChecks& sources) {
     sources.check("README.md",
-        {"# dc24h.eu", "Current code version: 0.9.20-rc.2+build.87", "High Starter v0.9.20-rc.1 pre-release",
+        {"# dc24h.eu", "Current code version: 0.9.20-rc.2+build.88", "High Starter v0.9.20-rc.1 pre-release",
          "Release and production activation require Owner approval", "beta-0.3.11–beta-0.3.12 Stage IV",
          "beta-0.3.8–beta-0.3.10 Stage III", "beta-0.3.4–beta-0.3.7 Stage II",
          "beta-0.2.7–beta-0.2.12 Consolidated hardening", "beta-0.2.6 Status projection privacy",
@@ -117,7 +117,7 @@ void check_release_history(SourceChecks& sources) {
          "beta-0.2.1 Maintenance baseline", "beta-0.2 Remote WebAdmin", "beta-0.1.8 Development baseline",
          "<summary>Alpha 0.9.x (17 releases)</summary>"});
     sources.check("doc/README.md",
-        {"Current dc24h.eu code:", "0.9.20-rc.2+build.87",
+        {"Current dc24h.eu code:", "0.9.20-rc.2+build.88",
          "Release and production activation require Owner approval"});
     sources.check("doc/us/BETA.md",
         {"# Combined hardening release — beta-0.2.7 to beta-0.2.12",
@@ -215,7 +215,7 @@ void check_management(SourceChecks& sources) {
         {"inline constexpr std::array<RouteTemplate, 12> access_routes{{",
          "Owner-only fixed hub status/action"});
     sources.check("webadmin/src/lib/status.ts",
-        {R"(export const WEBADMIN_VERSION = "0.9.20-rc.2+build.87";)", "function validProductVersion",
+        {R"(export const WEBADMIN_VERSION = "0.9.20-rc.2+build.88";)", "function validProductVersion",
          "!validProductVersion(server.version)", "UnsupportedStatusContract"});
     sources.check("src/security/roles.cpp", {"return !permission_key(p).empty();"});
     sources.check("webadmin/src/components/HubService.tsx",
@@ -273,6 +273,6 @@ int main(int argc, char** argv) {
         check_management(sources);
         check_remote_access(sources);
         sources.finish();
-        std::cout << "Beta 0.3 safety baseline and RC.2 Build 87 candidate metadata verified\n";
+        std::cout << "Beta 0.3 safety baseline and RC.2 Build 88 candidate metadata verified\n";
     });
 }

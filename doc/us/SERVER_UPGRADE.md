@@ -1,10 +1,15 @@
-# Offline upgrade — RC.2 Build 87
+# Offline upgrade — RC.2 Build 88
 
-**Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). This is separate from fresh install and reset. The schema label is derived from CMake and WebAdmin (dc24h.eu RC.2 Build 87 for this build); numeric migration versions remain independent.
+**Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). The release label is dc24h.eu RC.2 Build 88. The hub and WebAdmin each have a separate numeric migration version.
 
-## Build 87 upgrade metadata and path
+## Build 88 upgrade metadata and path
 
 The Stage IV installation inventory replaces the hub, account service, both WebAdmin builds and the English and Polish hub message catalogs. This revision uses native migration 14 and WebAdmin migration 11.
+
+- The browser and offline installers use the [Build 88 manifest](../../config/upgrades/0.9.20-rc.2+build.88.json). It accepts RC.1 Builds 20–41 and RC.2 Builds 42–88 with compatible installation inventory and migration history. Build 87 can upgrade directly.
+- The INF and TLS fixes are in the rebuilt `/opt/dc24h/bin/dc24h`. The updated public WebAdmin page and Stage IV API bundle are managed by the same inventory. Use the CMake `WebAdmin` component for a separate local installation.
+
+## Build 87 installation notes
 
 - The browser and offline installers use the Build 87 upgrade manifest for the hub and WebAdmin. It accepts RC.1 Builds 20–41 and RC.2 Builds 42–87 with compatible installation inventory and migration history. Build 86 can upgrade directly with hub migration level 14 and WebAdmin migration level 11. [Build 87 manifest](../../config/upgrades/0.9.20-rc.2+build.87.json)
 - The Management fix needs a rebuilt `/opt/dc24h/bin/dc24h` and Vite bundle from the same Build 87 commit. The Stage IV inventory replaces the executable, including upgrades from an earlier Build 87 revision. Rebuild and install the Vite assets for local WebAdmin through the CMake `WebAdmin` component. [WebAdmin Management](WEBADMIN_MANAGEMENT.md#rc2-build-87) · [WebAdmin asset installation](WEBADMIN.md)

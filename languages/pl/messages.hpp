@@ -92,7 +92,7 @@ inline constexpr std::array<std::string_view, 267> messages{{
     "ADCS wymaga --tls-cert i --tls-key",
     "Nasłuch ADCS wymaga certyfikatu TLS i klucza prywatnego",
     "Nie można utworzyć kontekstu TLS",
-    "Nie można ustawić minimalnej wersji TLS",
+    "Nie można ustawić zakresu wersji TLS",
     "Nie można wczytać łańcucha certyfikatów TLS",
     "Nie można wczytać klucza prywatnego TLS",
     "Certyfikat TLS i klucz prywatny nie pasują do siebie",
