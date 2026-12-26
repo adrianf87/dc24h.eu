@@ -15,7 +15,7 @@ const labels: readonly (keyof Copy)[] = [
   "transferCanceled",
   "transferQueueErrors",
 ];
-export function TransferStatistics({ snapshot, t, number }: { snapshot: HubSnapshot | null; t: Copy; number: (value: number | undefined) => string }) {
+export function TransferStatistics({ snapshot, t, number }: { snapshot: HubSnapshot | null; t: Copy; number: (value: number | string | undefined) => string }) {
   const statistics = snapshot?.transfers?.statistics;
   return <section className="chat-statistics" data-testid="transfer-details">
     <div className="section-heading"><h2>{t.transferTitle}</h2></div>

@@ -17,7 +17,6 @@ import { duration } from "../lib/status";
 import type { HubSnapshot } from "../lib/status";
 import type { Copy } from "../languages/us";
 
-const safeInteger = BigInt(Number.MAX_SAFE_INTEGER);
 const localDetailLinks = {
   users: "#overview",
   network: "#connections",
@@ -66,16 +65,13 @@ export function Dashboard({
   if (!board) {
     return (
       <section className="card dashboard-card" data-testid="hub-dashboard">
-        <p>{t.dashboardUnavailable}</p>
+        <p>{snapshot ? t.dashboardUnavailable : t.dashboardNoSnapshot}</p>
       </section>
     );
   }
   const number = (value: string) => formatCounter(value, locale);
   const sample = snapshot?.monitoring;
-  const uptime =
-    BigInt(board.uptime_seconds) <= safeInteger
-      ? duration(Number(board.uptime_seconds), locale)
-      : number(board.uptime_seconds);
+  const uptime = duration(board.uptime_seconds, locale);
   const details = (section: keyof typeof localDetailLinks) => {
     const href = detailLinks[section];
     return href && <a href={href}>{t.dashboardOpen}<ArrowRight size={14} aria-hidden="true" /></a>;
@@ -154,6 +150,10 @@ export function Dashboard({
           <Metric icon={LockKeyhole} label={t.dashboardChatPrivate} value={number(board.chat_private)} hint={t.dashboardHintCounter} color="teal" />
           <Metric icon={ShieldCheck} label={t.dashboardChatRejected} value={number(board.chat_rejected)} hint={t.dashboardHintCounter} color="amber" />
           <Metric icon={ShieldCheck} label={t.dashboardChatFlood} value={number(board.chat_flood_limited)} hint={t.dashboardHintCounter} color="amber" />
+          {board.chat_errors !== undefined && <Metric icon={Activity} label={t.chatErrors} value={number(board.chat_errors)} hint={t.chatErrorsHint} color="amber" />}
+          {board.chat_queued !== undefined && <Metric icon={ArrowRight} label={t.chatQueued} value={number(board.chat_queued)} hint={t.chatQueuedHint} color="teal" />}
+          {board.chat_unavailable !== undefined && <Metric icon={Activity} label={t.chatUnavailable} value={number(board.chat_unavailable)} hint={t.chatUnavailableHint} color="violet" />}
+          {board.chat_refused !== undefined && <Metric icon={ShieldCheck} label={t.chatRefused} value={number(board.chat_refused)} hint={t.chatRefusedHint} color="amber" />}
         </div>
       </section>
       <section aria-label={t.dashboardSearch}>

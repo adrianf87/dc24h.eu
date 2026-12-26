@@ -1,12 +1,13 @@
 import { SEARCH_COUNTERS } from "./search-status.ts";
 import type { SearchCounter } from "./search-status.ts";
+import type { StatusCounter } from "./dashboard.ts";
 import type { HubSnapshot } from "./status.ts";
 
 export interface SearchObservation {
   at: number;
-  uptime: number;
+  uptime: StatusCounter;
   version: string;
-  counters: Record<SearchCounter, number>;
+  counters: Record<SearchCounter, StatusCounter>;
 }
 export interface SearchInterval {
   at: number;
@@ -27,8 +28,8 @@ export function observeSearch(previous: readonly SearchObservation[], snapshot: 
   const sample = { at, uptime: snapshot.server.uptime_seconds, version: snapshot.server.version, counters };
   const last = previous.at(-1);
   if (!last || at < last.at || at - last.at > SEARCH_MAX_INTERVAL_MS ||
-    sample.uptime < last.uptime || sample.version !== last.version ||
-    SEARCH_COUNTERS.some(key => counters[key] < last.counters[key])) return [sample];
+    BigInt(sample.uptime) < BigInt(last.uptime) || sample.version !== last.version ||
+    SEARCH_COUNTERS.some(key => BigInt(counters[key]) < BigInt(last.counters[key]))) return [sample];
   // Rapid manual refreshes still update the snapshot, without unstable tiny intervals.
   if (at - last.at < SEARCH_MIN_INTERVAL_MS) return [...previous];
   return [...previous, sample].slice(-SEARCH_HISTORY_LIMIT);
@@ -38,7 +39,7 @@ export function searchIntervals(samples: readonly SearchObservation[]): SearchIn
   return samples.slice(1).map((sample, index) => {
     const before = samples[index];
     const seconds = (sample.at - before.at) / 1000;
-    const rate = (key: SearchCounter) => (sample.counters[key] - before.counters[key]) / seconds;
+    const rate = (key: SearchCounter) => Number(BigInt(sample.counters[key]) - BigInt(before.counters[key])) / seconds;
     return {
       at: sample.at, seconds,
       queries: rate("queries_received"), results: rate("results_received"),

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DASHBOARD_COUNTERS, parseDashboard } from "../src/lib/dashboard.ts";
+import { observeSearch, searchIntervals } from "../src/lib/search-monitoring.ts";
 import { parseSnapshot } from "../src/lib/status.ts";
+import { observeTransfers, transferIntervals } from "../src/lib/transfer-monitoring.ts";
 import { searchSnapshot, snapshot, transferConfiguration } from "./fixtures.ts";
 import { TRANSFER_COUNTERS } from "../src/lib/transfer-status.ts";
 import { KICK_COUNTERS } from "../src/lib/kick.ts";
@@ -126,4 +128,29 @@ test("status preserves all nine chat counters through uint64 saturation", () => 
   for (const chat_queued of [undefined, "18446744073709551616", "0001", "12", "9007199254740993"]) {
     assert.throws(() => parseSnapshot({ ...status, dashboard: { ...status.dashboard, chat_queued } }));
   }
+});
+
+test("wide dashboard counters survive adapter serialization and retain single-event deltas", () => {
+  const maximum = "18446744073709551615";
+  function read(exact: string) {
+    return parseSnapshot({
+      ...full,
+      network: { ...snapshot.network, adc_frames: Number(maximum) },
+      users: { ...snapshot.users, successful_logins: Number(maximum) },
+      search: { ...searchSnapshot, statistics: { ...searchSnapshot.statistics, queries_received: Number(exact) } },
+      transfers: { ...transfers, statistics: { ...transfers.statistics, ctm_received: Number(exact) } },
+      dashboard: { ...dashboard, adc_frames: maximum, users_logins: maximum, search_queries: exact, transfers_ctm: exact },
+    });
+  }
+  const before = read("18446744073709551614");
+  const after = read(maximum);
+  assert.equal(after.network.adc_frames, maximum);
+  assert.equal(after.users.successful_logins, maximum);
+  assert.equal(after.search?.statistics.queries_received, maximum);
+  assert.equal(after.transfers?.statistics.ctm_received, maximum);
+  assert.deepEqual(parseSnapshot(JSON.parse(JSON.stringify(after))), after);
+  assert.equal(searchIntervals(observeSearch(observeSearch([], before, 1000), after, 2000))[0].queries, 1);
+  assert.equal(transferIntervals(observeTransfers(observeTransfers([], before, 1000), after, 2000))[0].ctm, 1);
+  assert.throws(() => parseSnapshot({ ...after, dashboard: { ...after.dashboard, search_queries: "1" } }));
+  assert.throws(() => parseSnapshot({ ...after, dashboard: { ...after.dashboard, transfers_ctm: "1" } }));
 });

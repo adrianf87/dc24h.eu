@@ -462,6 +462,7 @@ export const us = {
   overviewDashboard: "Open the dashboard",
   dashboardNote: "These figures are aggregate counters from the authenticated status API. They reset when the process restarts. This panel does not list accounts, bans, audit events, nicknames or message text. Configuration writes and live administration stay on their own pages.",
   dashboardUnavailable: "This API does not publish the dashboard summary. Older status snapshots remain available on the other monitoring pages.",
+  dashboardNoSnapshot: "The dashboard is waiting for a valid status snapshot.",
   monitoringTitle: "Process",
   monitoringCpuUser: "CPU user",
   monitoringCpuSystem: "CPU system",

@@ -42,7 +42,7 @@ const settings: readonly (readonly [SearchConfigKey, keyof Copy])[] = [
   ["result_byte_rate", "searchResultByteRate"],
   ["result_byte_burst", "searchResultByteBurst"],
 ];
-export function SearchStatistics({ snapshot, t, number }: { snapshot: HubSnapshot | null; t: Copy; number: (value: number | undefined) => string }) {
+export function SearchStatistics({ snapshot, t, number }: { snapshot: HubSnapshot | null; t: Copy; number: (value: number | string | undefined) => string }) {
   const search = snapshot?.search;
   return <div className="chat-statistics" data-testid="search-details">
     <p className="chat-scope">{t.searchScope}</p>

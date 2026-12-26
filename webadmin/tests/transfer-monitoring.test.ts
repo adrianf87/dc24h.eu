@@ -6,7 +6,7 @@ import { parseSnapshot } from "../src/lib/status.ts";
 import { snapshot } from "./fixtures.ts";
 
 const statistics = Object.fromEntries(TRANSFER_COUNTERS.map((key, index) => [key, index + 1]));
-function data(changes: Record<string, number> = {}, uptime = 100) {
+function data(changes: Record<string, number | string> = {}, uptime = 100) {
   return parseSnapshot({ ...snapshot, server: { ...snapshot.server, uptime_seconds: uptime },
     transfers: { statistics: { ...statistics, ...changes } } });
 }

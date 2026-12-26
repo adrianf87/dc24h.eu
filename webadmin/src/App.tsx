@@ -184,7 +184,7 @@ function Components({
 }: {
   snapshot: HubSnapshot | null;
   t: Copy;
-  number: (value: number | undefined) => string;
+  number: (value: number | string | undefined) => string;
 }) {
   const rows = [
     {

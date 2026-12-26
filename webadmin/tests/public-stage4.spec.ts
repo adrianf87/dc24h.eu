@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { snapshot, transferConfiguration } from "./fixtures.ts";
+import { dashboardSnapshot, snapshot, transferConfiguration } from "./fixtures.ts";
 import { TRANSFER_COUNTERS } from "../src/lib/transfer-status.ts";
 import { MAXMINDDB_EDITIONS } from "../src/lib/maxminddb.ts";
 import type { HublistEntry } from "../src/lib/hublist.ts";
@@ -336,6 +336,53 @@ test("Stage IV links open live probes, session moderation and transfer policy di
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
   await page.goBack();
   await expect(page.getByRole("heading", { name: "Transfery", level: 1 })).toBeVisible();
+});
+
+test("Stage IV dashboard polls status without polling probes or keeping failed samples", async ({ page }) => {
+  const calls: string[] = [];
+  let valid = true;
+  let accepted = 48;
+  await page.clock.install({ time: new Date("2026-12-12T12:00:00Z") });
+  await page.clock.pauseAt(new Date("2026-12-12T12:00:01Z"));
+  await page.route("**/stage4/v1/**", route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.slice("/stage4/v1/".length);
+    if (path === "session")
+      return route.fulfill({ json: { schema: 1, authenticated: true, role: "administrator", csrf: "a".repeat(64) } });
+    if (path === "identity-summary")
+      return route.fulfill({ status: 404, json: { error: "not_found" } });
+    expect(request.method()).toBe("GET");
+    calls.push(request.headers()["x-dc24h-background-refresh"] === "1" ? path + " background" : path);
+    const envelope = (data: unknown) => route.fulfill({ json: { schema: 1, data } });
+    if (path === "hub/health") return envelope({ status: "ok" });
+    if (path === "hub/ready") return envelope({ status: "ready" });
+    expect(path).toBe("hub/status");
+    return envelope({
+      ...dashboardSnapshot,
+      network: { ...snapshot.network, accepted_connections: accepted },
+      dashboard: { ...dashboardSnapshot.dashboard, connections_accepted: valid ? String(accepted) : "invalid" },
+    });
+  });
+  await page.goto("/public-stage4/index.html#hub");
+  const network = page.getByTestId("dashboard-network");
+  await expect(network.getByText("48", { exact: true })).toBeVisible();
+  await expect(page.getByText("Gotowy", { exact: true })).toBeVisible();
+  expect(calls.sort()).toEqual(["hub/health", "hub/ready", "hub/status"]);
+  calls.length = 0;
+
+  accepted = 49;
+  await page.clock.runFor(5_000);
+  await expect(network.getByText("49", { exact: true })).toBeVisible();
+  expect(calls).toEqual(["hub/status background"]);
+
+  valid = false;
+  await page.clock.runFor(5_000);
+  await expect(page.getByText("Nieprawidłowa odpowiedź API", { exact: true })).toBeVisible();
+  await expect(network).toHaveCount(0);
+  await page.getByRole("checkbox", { name: /Auto-odświeżanie/ }).uncheck();
+  calls.length = 0;
+  await page.clock.runFor(5_000);
+  expect(calls).toEqual([]);
 });
 
 test("Stage IV Chat refreshes and exports validated counters, then clears them on failure", async ({ page }) => {

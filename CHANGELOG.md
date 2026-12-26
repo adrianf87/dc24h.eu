@@ -2,6 +2,8 @@
 
 ## dc24h.eu RC.2 Build 86
 
+- Preserve exact dashboard totals through the WebAdmin adapter, display the four published chat error and queue counters, and refresh the Stage IV dashboard every five seconds.
+- Keep the dashboard's CPU window between status samples when readiness or TLS probes run between them.
 - Require the password proof on maintenance account, ban and audit operations to identify the account that holds the grant. An own-password change uses that account as its target.
 - Recheck the account after password proof and verify the session and CSRF binding before charging the grant's request budget.
 - Require a grant at the WebAdmin adapter before forwarding maintenance requests. Clear the Admin Core display when a proof fails or returns a different account.

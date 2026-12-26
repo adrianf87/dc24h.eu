@@ -25,6 +25,11 @@ struct Server::Impl {
     UnixListener listener;
     security::TokenBucket admission{{64, 128}};
     ApiCounters counters;
+    struct CpuObservation {
+        Clock::time_point at;
+        std::uint64_t total_ms;
+    };
+    std::optional<CpuObservation> previous_cpu;
     Clock::duration handler_time{};
     bool started{};
     std::atomic<bool> failed{false};
@@ -39,6 +44,7 @@ struct Server::Impl {
     void check_token() noexcept;
     void bind_socket();
     std::string dispatch(const Request& request, int peer_pid, std::string_view& operation);
+    std::string status_response();
     bool receive(Peer& peer);
     bool service(Peer& peer, short events);
     using Peers = std::vector<std::unique_ptr<Peer>>;

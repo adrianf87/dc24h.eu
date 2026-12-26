@@ -33,34 +33,31 @@ type Presence = {
   }[];
 };
 
-const hubUnavailable = local("Live hub telemetry is unavailable.", "Dane bieżące huba są niedostępne.");
 const publicDetailLinks = {
   users: "#users", chat: "#chat", search: "#search", transfers: "#transfers", moderation: "#moderation",
 };
 
 export function HubPanel() {
   const activity = useOperation();
-  const [snapshot, setSnapshot] = useState<HubSnapshot | null>(null);
-  const [probes, setProbes] = useState<{ live: boolean; ready: boolean } | null>(null);
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const hub = useHub(autoRefresh, true, readHubStatus);
+  const { snapshot, connection } = hub;
+  const [probes, setProbes] = useState<{ live: boolean; ready: boolean; checked: number } | null>(null);
 
-  function load() {
+  function loadProbes() {
     void activity.run(async signal => {
-      const [status, liveness, readiness] = await Promise.allSettled([
-        api<HubSnapshot>("hub/status", signal),
+      const [liveness, readiness] = await Promise.allSettled([
         api<{ status: "ok" }>("hub/health", signal),
         api<{ status: "ready" }>("hub/ready", signal),
       ]);
       return {
-        snapshot: status.status === "fulfilled" ? status.value : null,
         live: liveness.status === "fulfilled" && liveness.value.status === "ok",
         ready: readiness.status === "fulfilled" && readiness.value.status === "ready",
+        checked: Date.now(),
       };
-    }, ({ snapshot, live, ready }) => {
-      setSnapshot(snapshot);
-      setProbes({ live, ready });
-    });
+    }, setProbes);
   }
-  useEffect(() => { load(); }, []);
+  useEffect(() => { loadProbes(); }, []);
 
   const checks = [
     { label: local("Process health", "Stan procesu"), success: probes?.live, value: local("Running", "Działa") },
@@ -72,8 +69,15 @@ export function HubPanel() {
       <div className="api-heading">
         <div className="section-title"><span className="stat-icon tone-sky"><Server size={18} aria-hidden="true"/></span>
           <h2 id="hub-probes-heading">{local("ADCS hub status", "Stan huba ADCS")}</h2></div>
-        <button type="button" disabled={activity.busy} onClick={load}><RefreshCw size={16} aria-hidden="true"/>{labels.refresh}</button>
+        <button type="button" disabled={activity.busy || hub.refreshing} onClick={() => {
+          loadProbes();
+          void hub.refresh();
+        }}><RefreshCw size={16} aria-hidden="true"/>{labels.refresh}</button>
       </div>
+      {probes && <p className="api-note">{local("Probes checked at", "Sondy sprawdzono o")} {new Date(probes.checked).toLocaleTimeString(locale)}</p>}
+      <label><input type="checkbox" checked={autoRefresh} onChange={event => setAutoRefresh(event.currentTarget.checked)}/>
+        {t.autoRefresh} ({t.everyFive})</label>
+      <p className="operation-notice" role="status">{t[connection === "live" ? "connected" : connection]}</p>
       <div className="probe-grid">
         {checks.map(({ label, success, value }) => <div className="probe-card" key={label}>
           <span>{label}</span>
@@ -87,7 +91,6 @@ export function HubPanel() {
         <dt>{t.serverVersion}</dt><dd>{snapshot.server.version}</dd>
         <dt>{t.apiVersion}</dt><dd>{snapshot.api_version}</dd>
       </dl>}
-      {probes && !snapshot && !activity.busy && <p className="api-note">{hubUnavailable}</p>}
       <Notice {...activity}/>
     </section>
     {snapshot && <div className="hub-metrics">
@@ -175,7 +178,7 @@ function BanRefresh({ stats }: { stats: NonNullable<HubSnapshot["ban_refresh"]> 
   </section>;
 }
 
-async function readChatStatus(signal: AbortSignal, automatic: boolean) {
+async function readHubStatus(signal: AbortSignal, automatic: boolean) {
   let data: unknown;
   try {
     data = await api<unknown>("hub/status", signal, undefined, undefined, automatic);
@@ -195,7 +198,7 @@ async function readChatStatus(signal: AbortSignal, automatic: boolean) {
 
 export function ChatPanel() {
   const [autoRefresh, setAutoRefresh] = useState(true);
-  const hub = useHub(autoRefresh, true, readChatStatus);
+  const hub = useHub(autoRefresh, true, readHubStatus);
   const { snapshot, checked, connection, refreshing } = hub;
   const status = t[connection === "live" ? "connected" : connection];
   return <div className="view-stack hub-metrics">

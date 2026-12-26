@@ -1,3 +1,7 @@
+import { KICK_COUNTERS } from "../src/lib/kick.ts";
+import { MUTE_COUNTERS } from "../src/lib/mute.ts";
+import { TRANSFER_COUNTERS } from "../src/lib/transfer-status.ts";
+
 export const snapshot = {
   api_version: "v1",
   server: {
@@ -41,4 +45,22 @@ export const transferConfiguration = {
   request_rate: 32, request_burst: 64, request_byte_rate: 131072, request_byte_burst: 262144,
   incoming_rate: 128, incoming_burst: 256, incoming_byte_rate: 524288, incoming_byte_burst: 1048576,
   allowed_protocols: "any" as const,
+};
+
+export const dashboardSnapshot = {
+  ...snapshot,
+  kick: Object.fromEntries(KICK_COUNTERS.map(key => [key, key === "succeeded" ? "18446744073709551615" : "0"])),
+  mute: { ...Object.fromEntries(MUTE_COUNTERS.map(key => [key, "0"])), applied: "7", public_blocked: "8", private_blocked: "9" },
+  search: searchSnapshot,
+  transfers: { statistics: Object.fromEntries(TRANSFER_COUNTERS.map((key, index) => [key, index + 1])) },
+  dashboard: {
+    schema: 1, core_running: true, database_enabled: false, uptime_seconds: "3661",
+    users_online: "4", users_peak: "6", users_logins: "23",
+    connections_active: "7", connections_peak: "9", connections_accepted: "48", connections_rejected: "5", connections_closed: "41",
+    security_rejected: "2", security_closed: "1", adc_frames: "144", adcs_handshakes: "3", bytes_received: "4096", bytes_sent: "8192",
+    chat_received: "12", chat_public: "5", chat_private: "3", chat_rejected: "2", chat_flood_limited: "1",
+    search_queries: "1", search_routed: "2", search_rejected: "3", search_results: "11", search_tracked: "1",
+    transfers_ctm: "1", transfers_rcm: "11", transfers_peer_unsupported: "21", transfers_peer_failed: "22",
+    kicks_succeeded: "18446744073709551615", kicks_refused: "0", mutes_applied: "7", mutes_public_blocked: "8", mutes_private_blocked: "9",
+  },
 };

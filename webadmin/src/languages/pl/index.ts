@@ -463,6 +463,7 @@ export const pl = {
   overviewDashboard: "Otwórz panel",
   dashboardNote: "Te liczby są zbiorczymi licznikami z uwierzytelnionego API statusu. Zerują się przy restarcie procesu. Panel nie pokazuje kont, banów, zdarzeń audytu, nicków ani treści wiadomości. Zapis konfiguracji i bieżąca administracja pozostają na osobnych stronach.",
   dashboardUnavailable: "To API nie publikuje podsumowania panelu. Starsze migawki statusu pozostają dostępne na pozostałych stronach monitorowania.",
+  dashboardNoSnapshot: "Panel czeka na poprawną migawkę statusu.",
   monitoringTitle: "Proces",
   monitoringCpuUser: "CPU użytkownika",
   monitoringCpuSystem: "CPU systemu",

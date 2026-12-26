@@ -1,5 +1,13 @@
 # WebAdmin Dashboard — alpha-0.8.11
 
+## RC.2 Build 86
+
+The maintenance and Stage IV dashboards preserve exact cumulative counts from `dashboard` beyond JavaScript's safe integer range. The detail pages and snapshot export also use those exact values, and the browser calculates search and transfer deltas before converting them to chart rates. The dashboard displays chat errors and the three queue outcomes when the process publishes those fields.
+
+The Stage IV live hub view refreshes status every five seconds. The refresh button also rechecks liveness and readiness. The CPU window measures time between status samples, including when a readiness or TLS probe runs between them.
+
+## Original alpha-0.8.11 contract
+
 This increment adds the main WebAdmin panel and a fixed statistics summary. It starts from main `9f72152`. There is no automatic merge. The branch name is `alpha-0.8.11`.
 
 Schema v9 is unchanged. The summary is not stored in MariaDB. It does not append an audit row, create a ban, kick, mute or change an account. `GET /api/v1/status` and `GET /api/v1/health` stay bearer-only. A proved administrative grant is not required and is not read by this object. Configuration writes and live hub administration remain pending.
