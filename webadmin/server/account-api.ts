@@ -34,6 +34,8 @@ export function accountMiddleware(config: {socket:string; token:string}|null, so
     const session=typeof presentedSession==="string" && /^[0-9a-f]{32}$/.test(presentedSession)?presentedSession:"";
     const csrf=typeof presentedCsrf==="string" && /^[0-9a-fA-F]{64}$/.test(presentedCsrf)?presentedCsrf.toLowerCase():"";
     if(!read && !write){reply(404,{error:"not_found"});return;}
+    if((presented!==undefined && !grant) || (presentedSession!==undefined && !session) ||
+       (presentedCsrf!==undefined && !csrf)){reply(400,{error:"bad_request"});return;}
     if(req.headers["transfer-encoding"] || (read && req.headers["content-length"] && req.headers["content-length"] !== "0")) {reply(400,{error:"bad_request"});return;}
     if(write && (req.headers.origin !== `http://${req.headers.host}` || req.headers["x-dc24h-admin"] !== "1" ||
         req.headers["content-type"] !== "application/x-www-form-urlencoded" || !/^[1-9]\d{0,3}$/.test(String(req.headers["content-length"])) || Number(req.headers["content-length"]) > 7000)) {

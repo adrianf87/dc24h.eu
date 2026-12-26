@@ -8,14 +8,6 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-std::uint64_t milliseconds_since(Clock::time_point started) noexcept {
-    const auto elapsed = Clock::now() - started;
-    if (elapsed < Clock::duration::zero()) { return 0; }
-    const auto count = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
-    if (count <= 0) { return 0; }
-    return static_cast<std::uint64_t>(count);
-}
-
 template <typename Body>
 Span time_stage(Stage stage, std::uint64_t operations, Body&& body) noexcept {
     Span span;
@@ -27,7 +19,9 @@ Span time_stage(Stage stage, std::uint64_t operations, Body&& body) noexcept {
         const auto accepted = body(index);
         sink = sink + (accepted ? std::uint64_t{1} : std::uint64_t{0});
     }
-    span.elapsed_ms = milliseconds_since(started);
+    const auto elapsed = Clock::now() - started;
+    span.elapsed_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
+    span.elapsed_ns = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count());
     span.accepted = sink;
     return span;
 }

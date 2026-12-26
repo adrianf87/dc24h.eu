@@ -58,6 +58,9 @@ public:
     [[nodiscard]] std::optional<StoredIdentity> resolve(const IdentityKey& identity);
 private:
     friend class AdcAuthenticationDirectory;
+    friend class AdcCredentialService;
+    [[nodiscard]] std::optional<StoredIdentity> locked_by_account(AccountId account);
+    [[nodiscard]] StoredIdentity insert(AccountId account, const IdentityKey& identity, Timestamp created_at);
     void require_schema();
     database::Connection& connection_;
 };

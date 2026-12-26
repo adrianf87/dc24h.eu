@@ -1,5 +1,7 @@
 # Database security — alpha-0.9.8
 
+In Build 88 the native backup explicitly sets repeatable read and verifies that the catalog tables use InnoDB. Restore locks the empty destination tables until commit. See the supported archive versions below.
+
 MariaDB failure handling and backup. The branch starts from main `2a2737b`. The branch name is `alpha-0.9.8`.
 
 The hub already keeps one database session on the configured Unix socket or TCP transport, retires it when an acknowledgement is lost, and reconnects only when the owner asks. This increment adds one explicit backup. It is not a schedule, a replica, or an INI key.

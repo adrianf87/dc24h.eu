@@ -124,6 +124,7 @@ void check_policy_regressions() {
 void check_webadmin(const fs::path& root) {
     const auto package = Json::parse(read_file(root / "webadmin/package.json"));
     const auto lockfile = Json::parse(read_file(root / "webadmin/package-lock.json"));
+    require(lockfile.at("lockfileVersion") == 3, "Unsupported WebAdmin lockfile version");
     const auto& packages = lockfile.at("packages");
     const auto& locked = packages.at("");
     require(locked.is_object(), "WebAdmin lockfile has no root package");
@@ -134,20 +135,21 @@ void check_webadmin(const fs::path& root) {
         for (const auto& [name, version] : declared.items()) {
             require(version.is_string() && std::regex_match(version.get_ref<const std::string&>(), exact),
                     "WebAdmin dependency is not an exact version: " + name);
+            require(packages.at("node_modules/" + name).at("version") == version,
+                    "WebAdmin package version does not match the direct dependency: " + name);
         }
     }
+    const std::regex sha512(R"(sha512-[A-Za-z0-9+/]{86}==)");
     for (const auto& [name, meta] : packages.items()) {
-        if (name.empty() || !meta.is_object() || !meta.contains("resolved") || meta.at("resolved").is_null()) {
-            continue;
-        }
-        require(meta.value("resolved", std::string{}).starts_with("https://registry.npmjs.org/"),
+        if (name.empty()) { continue; }
+        require(meta.is_object() && meta.value("resolved", std::string{}).starts_with("https://registry.npmjs.org/"),
                 "WebAdmin package is not from the npm registry: " + name);
-        require(meta.value("integrity", std::string{}).starts_with("sha512-"),
+        require(std::regex_match(meta.value("integrity", std::string{}), sha512),
                 "WebAdmin package has no sha512 integrity: " + name);
     }
 }
 
-void check_security_tests(const fs::path& root, const fs::path& build, const std::string& ctest) {
+void check_security_tests(const fs::path& root, const fs::path& build, const std::string& ctest, bool integration_required) {
     const auto result = capture({ctest, "--test-dir", build.string(), "--show-only=json-v1"});
     result.expect(0);
     std::set<std::string> registered;
@@ -162,7 +164,12 @@ void check_security_tests(const fs::path& root, const fs::path& build, const std
         if (first == line.npos || line[first] == '#') {
             continue;
         }
-        const auto name = line.substr(first, line.find_last_not_of(" \t\r") - first + 1);
+        auto name = line.substr(first, line.find_last_not_of(" \t\r") - first + 1);
+        constexpr std::string_view integration_prefix = "integration:";
+        if (name.starts_with(integration_prefix)) {
+            if (!integration_required) { continue; }
+            name.erase(0, integration_prefix.size());
+        }
         require(required.insert(name).second, "Security test manifest contains a duplicate name: " + name);
         require(registered.contains(name), "Security test is not registered: " + name);
     }
@@ -171,13 +178,13 @@ void check_security_tests(const fs::path& root, const fs::path& build, const std
 
 int main(int argc, char** argv) {
     return beta_test::test_main([&] {
-        process_test::require(argc == 8, "Expected source tree, build tree, CTest, readelf and three hub binaries");
+        process_test::require(argc == 9, "Expected source tree, build tree, CTest, readelf, integration flag and three hub binaries");
         check_policy_regressions();
-        check_security_tests(argv[1], argv[2], argv[3]);
+        check_security_tests(argv[1], argv[2], argv[3], std::string_view(argv[5]) == "ON");
         check_webadmin(argv[1]);
         const auto* sanitizer = std::getenv("DC24H_SANITIZER");
         bool valid = true;
-        for (int index = 5; index < argc; ++index) {
+        for (int index = 6; index < argc; ++index) {
             const process_test::fs::path binary = argv[index];
             process_test::require(process_test::fs::is_regular_file(binary), "Missing audited binary: " + binary.filename().string());
             valid = check_libraries(binary.filename().string(), needed_entries(binary, argv[4]),

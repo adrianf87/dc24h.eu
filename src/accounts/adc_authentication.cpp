@@ -141,29 +141,29 @@ std::shared_ptr<const AdcSecretKey> AdcSecretKey::load(const std::string& path) 
     for (std::size_t i = 0; i < key->bytes_.size(); ++i) { key->bytes_[i] = static_cast<unsigned char>((digit(encoded[i*2]) << 4) | digit(encoded[i*2+1])); }
     return key;
 }
-void AdcCredentialService::enroll(AccountId account,std::string_view account_password,std::string_view adc_password,Timestamp time,
-                                  bool allow_same_password,bool session_cid) {
-    (void)enroll_credential(account, account_password, adc_password, time,
-        allow_same_password ? Enrollment::owner_password : Enrollment::separate_password, session_cid);
+void AdcCredentialService::enroll(AccountId account,std::string_view account_password,std::string_view adc_password,Timestamp time) {
+    (void)enroll_credential(account, account_password, adc_password, time, Enrollment::separate_password);
 }
 StoredAccount AdcCredentialService::enroll_pinger(AccountId account, std::string_view account_password,
     std::string_view adc_password, Timestamp time) {
-    return enroll_credential(account, account_password, adc_password, time, Enrollment::pinger_password, false);
+    return enroll_credential(account, account_password, adc_password, time, Enrollment::pinger_password);
 }
-StoredAccount AdcCredentialService::enroll_shared_owner(AccountId account, std::string_view password,
-    Timestamp time, bool session_cid) {
-    return enroll_credential(account, password, password, time, Enrollment::shared_owner, session_cid);
+StoredAccount AdcCredentialService::enroll_owner(AccountId account, std::string_view account_password,
+    std::string_view adc_password, Timestamp time, bool shared, const IdentityKey* identity) {
+    if (!shared && !identity) { fail(AdcCredentialErrorKind::input); }
+    return enroll_credential(account, account_password, adc_password, time,
+        shared ? Enrollment::shared_owner : Enrollment::owner_password, identity);
 }
 StoredAccount AdcCredentialService::enroll_credential(AccountId account, std::string_view account_password,
-    std::string_view adc_password, Timestamp time, Enrollment mode, bool require_unmapped) {
+    std::string_view adc_password, Timestamp time, Enrollment mode, const IdentityKey* owner_identity) {
     if (time < 0 || time > max_timestamp) { fail(AdcCredentialErrorKind::input); }
     detail::validate_password(adc_password);
     AccountRepository repository(connection_);
     auto stored = repository.find_by_id(account);
-    const bool allow_same_password = mode == Enrollment::owner_password || mode == Enrollment::shared_owner;
+    const bool owner_enrollment = mode == Enrollment::owner_password || mode == Enrollment::shared_owner;
     if (!stored || time < stored->account.times().created_at ||
         (mode == Enrollment::pinger_password && stored->account.role() != Role::pinger) ||
-        (allow_same_password && stored->account.role() != Role::owner)) { fail(AdcCredentialErrorKind::input); }
+        (owner_enrollment && stored->account.role() != Role::owner)) { fail(AdcCredentialErrorKind::input); }
     RegistrationService(connection_).require_credentials_schema();
     require_storage(connection_);
     struct EraseProof {
@@ -186,16 +186,14 @@ StoredAccount AdcCredentialService::enroll_credential(AccountId account, std::st
     }
     const bool same_password = account_password.size() == adc_password.size() &&
         CRYPTO_memcmp(account_password.data(),adc_password.data(),account_password.size()) == 0;
-    if (!allow_same_password && same_password) { fail(AdcCredentialErrorKind::same_password); }
-    if (require_unmapped && allow_same_password && !same_password) { fail(AdcCredentialErrorKind::input); }
-    const auto identity = IdentityRepository(connection_).find_by_account(account);
-    if (require_unmapped && identity) { fail(AdcCredentialErrorKind::mapping); }
-    // A new account needs no pre-enrolled client identity. Legacy mapped accounts
-    // retain their envelope format, but no stored CID is used to authenticate.
-    const bool session_cid = !identity.has_value();
-    auto encrypted = seal(key_.bytes_,account,time,adc_password,session_cid); EraseString erase{encrypted};
+    if (same_password) { fail(AdcCredentialErrorKind::same_password); }
+    IdentityRepository identities(connection_);
+    identities.require_schema();
     auto transaction = connection_.transaction();
     if (repository.locked_in_transaction(account) != stored) { fail(AdcCredentialErrorKind::conflict); }
+    const auto identity = identities.locked_by_account(account);
+    if (owner_identity && identity && identity->identity != *owner_identity) { fail(AdcCredentialErrorKind::mapping); }
+    if (owner_enrollment && !owner_identity && identity) { fail(AdcCredentialErrorKind::mapping); }
     const bool activate_owner = mode == Enrollment::shared_owner && stored->account.status() == Status::disabled;
     if (mode == Enrollment::shared_owner) {
         const auto mailbox = connection_.query(
@@ -206,15 +204,14 @@ StoredAccount AdcCredentialService::enroll_credential(AccountId account, std::st
             fail(AdcCredentialErrorKind::input);
         }
     }
-    if (session_cid) {
-        const auto mapping = connection_.query("SELECT account_id FROM dc24h_account_identities WHERE account_id=? FOR UPDATE",
-                                               parameters(account.value()),{1,1,20,20});
-        if (!mapping.rows.empty()) { fail(AdcCredentialErrorKind::mapping); }
-    }
     auto current = connection_.query("SELECT verifier,created_at FROM dc24h_account_credentials WHERE account_id=? FOR UPDATE",
         parameters(account.value()),{1,2,192,256});
     EraseProof erase_current{current};
     if (current.rows != captured.rows) { fail(AdcCredentialErrorKind::proof); }
+    if (owner_identity && !identity) { (void)identities.insert(account, *owner_identity, time); }
+    // Preserve the historic envelope for mapped accounts. Login authenticates
+    // the CID proved by the live session.
+    auto encrypted = seal(key_.bytes_,account,time,adc_password,!owner_identity && !identity); EraseString erase{encrypted};
     try {
         const auto written = connection_.execute_prepared("INSERT INTO dc24h_account_adc_credentials(account_id,secret,created_at) VALUES (?,?,?)",
             parameters(account.value(),database::Bytes(encrypted.begin(),encrypted.end()),time));

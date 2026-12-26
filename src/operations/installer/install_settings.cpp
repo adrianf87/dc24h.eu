@@ -226,6 +226,9 @@ void distinct_passwords(const InstallSettings& settings) {
     require(std::set{settings.webadmin_password, settings.hub_owner_password,
             settings.db.password, settings.smtp_password}.size() == 4,
             "Use distinct WebAdmin Owner, Hub Owner, hub database and SMTP passwords.");
+    const auto& adc = settings.hub_owner_adc_password;
+    require(adc.empty() || (adc != settings.hub_owner_password && adc != settings.webadmin_password &&
+            adc != settings.db.password && adc != settings.smtp_password), "Use a distinct Hub Owner ADC password.");
 }
 
 class TerminalEcho {
@@ -555,7 +558,7 @@ Fields parse_config_file(const fs::path& path) {
         "MARIADB_PORT", "MARIADB_SOCKET", "MARIADB_DATABASE", "MARIADB_RESET_EXISTING",
         "MARIADB_IMPORT_EXISTING_USERS", "MARIADB_HUB_USER", "MARIADB_HUB_PASSWORD",
         "MARIADB_ROOT_USER", "MARIADB_ROOT_PASSWORD", "WEBADMIN_OWNER_LOGIN", "WEBADMIN_OWNER_EMAIL",
-        "WEBADMIN_OWNER_PASSWORD", "HUB_OWNER_LOGIN", "HUB_OWNER_CID", "HUB_OWNER_PASSWORD",
+        "WEBADMIN_OWNER_PASSWORD", "HUB_OWNER_LOGIN", "HUB_OWNER_CID", "HUB_OWNER_PASSWORD", "HUB_OWNER_ADC_PASSWORD",
         "SMTP_HOST", "SMTP_PORT", "SMTP_SSL", "SMTP_STARTTLS", "SMTP_USERNAME", "SMTP_PASSWORD",
         "CREDENTIALS_OUTPUT_FILE"
     };
@@ -708,6 +711,9 @@ InstallSettings load_install_settings(const Fields& fields, std::string detected
     settings.smtp_password = explicit_password(fields, "SMTP_PASSWORD", 12);
     settings.webadmin_password = explicit_password(fields, "WEBADMIN_OWNER_PASSWORD", 15);
     settings.hub_owner_password = explicit_password(fields, "HUB_OWNER_PASSWORD", 15);
+    if (!settings.hub_owner_cid.empty() || !configured_value(fields, "HUB_OWNER_ADC_PASSWORD").empty()) {
+        settings.hub_owner_adc_password = explicit_password(fields, "HUB_OWNER_ADC_PASSWORD", 15);
+    }
     db.password = explicit_password(fields, "MARIADB_HUB_PASSWORD", 20);
     distinct_passwords(settings);
     settings.credentials_output = required_value(fields, "CREDENTIALS_OUTPUT_FILE", credentials_path);
@@ -763,6 +769,9 @@ InstallSettings terminal_install_settings(const std::string& detected) {
     settings.db_admin_password = read_password("MariaDB administrator password (Enter for socket authentication)");
     settings.webadmin_password = read_password("Initial WebAdmin Owner password", 15, true);
     settings.hub_owner_password = read_password("Initial Hub Owner password", 15, true);
+    if (!settings.hub_owner_cid.empty()) {
+        settings.hub_owner_adc_password = read_password("Hub Owner ADCS password", 15, true);
+    }
     db.password = read_password("Hub MariaDB password", 20, true);
     distinct_passwords(settings);
     settings.credentials_output = ask("Optional .txt summary file for configured login details (Enter to skip)", credentials_path);

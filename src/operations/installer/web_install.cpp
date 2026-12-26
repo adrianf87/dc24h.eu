@@ -196,6 +196,7 @@ InstallSettings browser_settings(const WebSetupSettings& web, const Json& form, 
     settings.webadmin_owner = form.at("web_owner").get<std::string>();
     settings.hub_owner = optional_string(form.at("previous_hub_owner")).value_or(settings.webadmin_owner);
     settings.webadmin_password = form.at("owner_password").get<std::string>();
+    settings.hub_owner_adc_password = form.at("owner_adc_password").get<std::string>();
     settings.admin_email = form.at("owner_email").get<std::string>();
     settings.smtp = form.at("smtp").get<Fields>();
     settings.smtp_password = form.at("smtp_password").get<std::string>();
@@ -508,12 +509,16 @@ void run_web_install(const fs::path& source, const fs::path& support, const Stri
     std::map<std::string, std::pair<fs::path, Json>> releases;
     Json choices = Json::array();
     Json versions = Json::array();
+    Json adc_password_versions = Json::array();
     for (const auto& checkout : checkouts) {
         const auto manifest = read_upgrade_manifest(checkout);
         const auto version = manifest.at("version").get<std::string>();
         require(releases.emplace(version, std::pair{checkout, manifest}).second, "Ta sama wersja występuje w kilku katalogach");
         choices.push_back({{"version", version}, {"source", checkout.string()}});
         versions.push_back(version);
+        if (release_features(checkout).at("owner_adc_password") == true) {
+            adc_password_versions.push_back(version);
+        }
     }
     const auto web = web_terminal_settings();
     const auto saved = read_owned(installer_record);
@@ -529,6 +534,7 @@ void run_web_install(const fs::path& source, const fs::path& support, const Stri
     }
     const Json options{{"web_domain", web.domain}, {"hub_domain", hub_domain}, {"previous_web_domain", previous_domain},
         {"scheme", web.scheme}, {"can_upgrade", saved.has_value()}, {"versions", versions},
+        {"adc_password_versions", adc_password_versions},
         {"hub_home_base", "/var/lib/dc24h.eu"}, {"default_hub_name", default_hub_label},
         {"max_hub_name_bytes", text::max_hub_name_bytes}};
     const Json context{{"domain", web.domain}, {"installed", public_installation}, {"releases", choices}};

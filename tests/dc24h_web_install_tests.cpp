@@ -32,6 +32,7 @@ using dc24h::installer::web_form;
 constexpr auto panel_domain = "panel.example.test";
 constexpr auto hub_domain = "hub.example.test";
 constexpr auto panel_password = "Fixture.PanelPassword-42!";
+constexpr auto adc_password = "Fixture.AdcPassword-45!";
 constexpr auto database_password = "Fixture.DatabasePassword-43!";
 constexpr auto mail_password = "Fixture.MailPassword-44!";
 constexpr auto mail_user = "mail@example.test";
@@ -155,7 +156,8 @@ public:
     const WebSetupSettings http{"http", panel_domain, "80", "127.0.0.1", "", std::nullopt, "/opt/node24-release", "2"};
     const Json values{{"action", "new"}, {"db_name", "dc24h_test_install"}, {"db_host", "127.0.0.1"},
         {"db_port", "3306"}, {"db_user", "dc24h_app"}, {"db_password", database_password}, {"domain_mode", "keep"},
-        {"web_owner", "PanelOwner"}, {"web_password", panel_password}, {"owner_email", "owner@example.test"},
+        {"web_owner", "PanelOwner"}, {"web_password", panel_password}, {"owner_adc_password", adc_password},
+        {"owner_email", "owner@example.test"},
         {"smtp_host", "smtp.example.test"}, {"smtp_port", "465"}, {"smtp_user", mail_user},
         {"smtp_password", mail_password}, {"smtp_starttls", "false"}};
 };
@@ -273,7 +275,10 @@ void certificates(const BrowserFixture& fixture) {
 void form_and_bootstrap(const BrowserFixture& fixture) {
     const auto fresh = fixture.form(fixture.values);
     require(fresh.at("web_owner") == "PanelOwner" && fresh.at("owner_password") == panel_password &&
-        fresh.at("previous_hub_owner").is_null());
+        fresh.at("owner_adc_password") == adc_password && fresh.at("previous_hub_owner").is_null());
+    auto identical = fixture.values;
+    identical["owner_adc_password"] = panel_password;
+    rejects([&] { (void)fixture.form(identical); }, "osobnego hasła");
     require(fresh.at("hub_domain") == panel_domain && fresh.at("hub_home") == "/var/lib/dc24h.eu/panel.example.test");
     require(fresh.at("smtp").at("SMTP_FROM") == mail_user && fresh.at("smtp").at("SMTP_FROM") != fresh.at("owner_email"));
     auto split = fixture.values;
@@ -341,6 +346,7 @@ void form_and_bootstrap(const BrowserFixture& fixture) {
         settings.webadmin_owner = form->at("web_owner").get<std::string>();
         settings.hub_owner = dc24h::installer::optional_string(form->at("previous_hub_owner")).value_or(settings.webadmin_owner);
         settings.webadmin_password = form->at("owner_password").get<std::string>();
+        settings.hub_owner_adc_password = form->at("owner_adc_password").get<std::string>();
         settings.admin_email = form->at("owner_email").get<std::string>();
         settings.smtp = form->at("smtp").get<dc24h::installer::Fields>();
         settings.smtp_password = form->at("smtp_password").get<std::string>();
@@ -353,9 +359,11 @@ void form_and_bootstrap(const BrowserFixture& fixture) {
         if (keep) {
             require(body.find("KEEP_OWNERS=true\n") != body.npos && body.find("SMTP_REPLACE=true\n") != body.npos);
             require(body.find("HUB_OWNER_USERNAME=PreviousOwner\n") != body.npos);
+            require(body.find("HUB_OWNER_ADC_PASSWORD=\n") != body.npos);
         } else {
             require(body.find("KEEP_OWNERS=false\n") != body.npos && body.find("HUB_OWNER_SHARED=true\n") != body.npos);
             require(body.find("HUB_OWNER_PASSWORD=" + std::string(panel_password) + '\n') != body.npos);
+            require(body.find("HUB_OWNER_ADC_PASSWORD=" + std::string(adc_password) + '\n') != body.npos);
         }
     }
 }
@@ -370,7 +378,7 @@ void manifests(const BrowserFixture& fixture) {
         return file.at("installed_path") == "/opt/dc24h/config/apache2-webadmin-https-proxy.conf.example" &&
                file.at("source_path") == "config/apache2-webadmin-https-proxy.conf.example" && file.at("component") == "config";
     }), "Private Apache example missing from the upgrade inventory");
-    for (const auto* binary : {"dc24h", "dc24h-stage4-webadmin-bridge", "dc24h-stage4-vps-preflight",
+    for (const auto* binary : {"dc24h", "dc24h-owner", "dc24h-stage4-webadmin-bridge", "dc24h-stage4-vps-preflight",
                                "dc24h-tls-renewal", "dc24h-tls-certbot-deploy-hook"}) {
         require(std::ranges::any_of(manifest, [binary](const auto& file) {
             return file.at("installed_path") == std::string("/opt/dc24h/bin/") + binary &&
@@ -390,10 +398,12 @@ void manifests(const BrowserFixture& fixture) {
                    file.at("source_path") == "webadmin/public-stage4/" + std::string(page);
         }), "Public WebAdmin page missing from the upgrade inventory");
     }
-    require(std::ranges::any_of(manifest, [](const auto& file) {
-        return file.at("installed_path") == "/opt/dc24h/webadmin/dist/public-main.mjs" &&
-               file.at("source_path") == "webadmin/dist/public-main.mjs";
-    }), "Built WebAdmin gateway missing from the upgrade inventory");
+    for (const std::string_view name : {"public-main.mjs", "stage4-init.mjs"}) {
+        const auto artifact = "webadmin/dist/" + std::string(name);
+        require(std::ranges::any_of(manifest, [&artifact](const auto& file) {
+            return file.at("installed_path") == "/opt/dc24h/" + artifact && file.at("source_path") == artifact;
+        }), "Built WebAdmin bundle missing from the upgrade inventory");
+    }
     const auto retired = {"/opt/dc24h/scripts/dc24h_certificates.py", "/opt/dc24h/scripts/stage4_maxminddb.py",
                           "/opt/dc24h/scripts/stage4_webadmin_bridge.py"};
     Json old = Json::array({

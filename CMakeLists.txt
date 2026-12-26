@@ -706,6 +706,7 @@ if(BUILD_TESTING)
     add_dependencies(dependency_audit_tests dc24h dc24h-owner dc24h-account-admin)
     add_test(NAME dependencies.audit COMMAND dependency_audit_tests
         "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_BINARY_DIR}" "${CMAKE_CTEST_COMMAND}" "${CMAKE_READELF}"
+        "$<IF:$<BOOL:${DC24H_REQUIRE_INTEGRATION_TESTS}>,ON,OFF>"
         "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:dc24h-owner>" "$<TARGET_FILE:dc24h-account-admin>")
     set_tests_properties(dependencies.audit PROPERTIES TIMEOUT 30)
 

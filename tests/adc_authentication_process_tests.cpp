@@ -869,7 +869,7 @@ void shared_owner(const Suite& suite) {
     Hub hub(suite.options, config, true);
     for (const auto seed : {101U, 102U}) {
         Peer peer(hub, config);
-        peer.authenticate("SessionOwner", seed, owner_password);
+        peer.authenticate("SessionOwner", seed, password);
         peer.send("BINF " + peer.sid + " NIRenamed");
         peer.refused();
     }
@@ -958,7 +958,7 @@ void user_limits(const Suite& suite) {
     const auto owner_info = owner.authenticate("OwnerADC", 16);
     expect_equal(guest.line(), owner_info);
     Peer another_owner(hub, config);
-    another_owner.answer(another_owner.challenge("SessionOwner", 101), owner_password);
+    another_owner.answer(another_owner.challenge("SessionOwner", 101), password);
     refused(another_owner, another_owner.line(), role_limit);
 
     Peer administrator(hub, config);
@@ -975,7 +975,7 @@ void user_limits(const Suite& suite) {
         expect_equal(peer->line(), "IQUI " + owner.sid);
     }
     Peer replacement(hub, config);
-    const auto replacement_info = replacement.authenticate("SessionOwner", 101, owner_password);
+    const auto replacement_info = replacement.authenticate("SessionOwner", 101, password);
     for (auto* peer : {&guest, &vip}) {
         expect_equal(peer->line(), replacement_info);
     }

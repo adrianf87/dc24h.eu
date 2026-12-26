@@ -171,6 +171,7 @@ void certificate(const json& values, json& result, const string& type) {
 void configure_owner(const json& values, json& result, const json& plan, const std::filesystem::path& release) {
     result["smtp_password"] = "";
     result["smtp"] = json::object();
+    result["owner_adc_password"] = "";
     const auto& target_password = result.at("target").at("password");
     if (result.at("action") == "upgrade" && result.at("database_mode") != "fresh") {
         result["web_owner"] = plan.at("webadmin_owner");
@@ -199,16 +200,23 @@ void configure_owner(const json& values, json& result, const json& plan, const s
     result["web_owner"] = owner;
     result["previous_hub_owner"] = nullptr;
     result["owner_password"] = password(values, "web_password", 15, "Ownera");
+    const bool separate_adc = release_features(release).at("owner_adc_password") == true;
+    if (separate_adc) {
+        result["owner_adc_password"] = password(values, "owner_adc_password", 15, "ADCS");
+    }
     result["owner_email"] = lowercase(values.value("owner_email", ""));
     require(valid_email(result.at("owner_email").get<std::string>()), "Wpisz poprawny adres e-mail Ownera");
     configure_smtp(values, result);
     require(result.at("owner_password") != result.at("smtp_password") && result.at("owner_password") != target_password &&
             result.at("smtp_password") != target_password, "Użyj różnych haseł dla Ownera, SMTP i MariaDB");
+    const auto& adc = result.at("owner_adc_password");
+    require(!separate_adc || (adc != result.at("owner_password") && adc != result.at("smtp_password") && adc != target_password),
+            "Użyj osobnego hasła do ADCS");
 }
 } // namespace
 
 json web_form(const json& context, const json& values) {
-    require(values.is_object() && values.size() <= 35, "Nieprawidłowy formularz");
+    require(values.is_object() && values.size() <= 36, "Nieprawidłowy formularz");
     for (const auto& value : values) {
         require(value.is_string() && codepoints(value.get_ref<const string&>(), [](auto...) {}) <= 1024,
                 "Nieprawidłowy formularz");

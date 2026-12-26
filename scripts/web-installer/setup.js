@@ -30,6 +30,11 @@ function update() {
   document.querySelector("#database-title").textContent = upgrade && same ? "Obecna baza danych" : "Docelowa baza danych";
   submit.textContent = upgrade ? "Aktualizuj" : "Zainstaluj";
   if (options) {
+    const release = upgrade ? field("release").value : options.versions[0];
+    const distinctAdc = options.adc_password_versions.includes(release);
+    document.getElementById("owner-adc-password-label").hidden = !distinctAdc;
+    field("owner_adc_password").disabled = !distinctAdc;
+    document.getElementById("owner-password-label").textContent = distinctAdc ? "Hasło WebAdmina" : "Hasło Ownera (Hub i WebAdmin)";
     show("web-cert", options.scheme === "https");
     const webDomain = upgrade ? options.previous_web_domain : options.web_domain;
     const hubDomain = upgrade ? options.hub_domain : options.web_domain;

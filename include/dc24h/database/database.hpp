@@ -71,8 +71,9 @@ using Row = std::vector<Cell>;
 struct Result { std::vector<std::string> columns; std::vector<Row> rows; };
 struct Execution { std::uint64_t affected_rows{}, insert_id{}; };
 class Transaction;
-// Snapshot::consistent starts one InnoDB read view. Scope exit still rolls back.
-enum class Snapshot { ordinary, consistent };
+// A consistent snapshot starts one InnoDB read view. Repeatable read also
+// allows a locking read to hold the gap in an empty table until scope exit.
+enum class Snapshot { ordinary, consistent, repeatable_read };
 namespace detail { class OperationBudget; class SchemaLock; }
 
 // Synchronous, single-thread-owned connection. No use on the Network reactor.

@@ -23,9 +23,9 @@ void check_selector() {
     require(select_bottleneck(storage, 1) == std::size_t{0}, "Single span");
 
     const Span time_wins[3]{
-        {Stage::permissions, 1, 0, 8},
-        {Stage::moderation, 1000, 1000, 7},
-        {Stage::decisions, 1000, 1000, 2},
+        {Stage::permissions, 1, 0, 0, 800},
+        {Stage::moderation, 1000, 1000, 0, 700},
+        {Stage::decisions, 1000, 1000, 0, 200},
     };
     require(select_bottleneck(time_wins, 3) == std::size_t{0}, "Elapsed time wins");
 
@@ -96,10 +96,9 @@ int main() {
         const auto selected = dc24h::profile::select_bottleneck(report.spans.data(), report.spans.size());
         require(selected.has_value() && report.bottleneck == selected, "Bottleneck drifted");
         require(*report.bottleneck < dc24h::profile::stage_count, "Bottleneck index drifted");
-        const bool same_elapsed = report.spans[0].elapsed_ms == report.spans[1].elapsed_ms &&
-                                  report.spans[1].elapsed_ms == report.spans[2].elapsed_ms;
-        if (same_elapsed) { require(*report.bottleneck == std::size_t{2}, "Work rank drifted"); }
-        std::cout << "Alpha 0.8 bottleneck profile OK\n";
+        const char* stage_names[]{"permissions", "moderation", "decisions"};
+        std::cout << "Slowest stage " << stage_names[*selected]
+                  << " (" << report.spans[*selected].elapsed_ns << " ns)\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

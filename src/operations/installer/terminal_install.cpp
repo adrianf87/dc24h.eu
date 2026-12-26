@@ -97,6 +97,9 @@ std::string bootstrap_configuration(const fs::path& source, const Json& record, 
             fields[key] = value;
         }
     }
+    if (fields.contains("HUB_OWNER_ADC_PASSWORD")) {
+        fields["HUB_OWNER_ADC_PASSWORD"] = options.keep_owners ? "" : settings.hub_owner_adc_password;
+    }
     if (existing) {
         fields["MARIADB_EXISTING_USER"] = "true";
         fields["WEBADMIN_HTTPS"] = options.scheme == "https" ? "true" : "false";
@@ -154,7 +157,8 @@ void write_credentials_file(const Json& metadata, const InstallSettings& setting
     body << "[ADCS Hub Owner]\nAddress:  adcs://" << hub.domain << ':' << hub.port
          << "\nLogin:    " << settings.hub_owner
          << "\nCID:      " << (settings.hub_owner_cid.empty() ? "(not enrolled yet)" : settings.hub_owner_cid)
-         << "\nPassword: " << settings.hub_owner_password
+         << "\nAccount password: " << settings.hub_owner_password
+         << "\nADCS password: " << (settings.hub_owner_adc_password.empty() ? "(not enrolled yet)" : settings.hub_owner_adc_password)
          << "\n\n[Hub MariaDB Account]\nTarget:   " << (db.socket.empty() ? db.host + ':' + db.port : "socket " + db.socket)
          << "\nDatabase: " << db.name << "\nLogin:    " << db.user << "\nPassword: " << db.password << "\n\n"
          << "[SMTP]\nServer:   " << settings.smtp.at("SMTP_HOST") << ':' << settings.smtp.at("SMTP_PORT")

@@ -113,12 +113,19 @@ void IdentityRepository::require_schema() {
 StoredIdentity IdentityRepository::bind(AccountId account, const IdentityKey& identity, Timestamp created_at) {
     if (!identity.valid()) { fail(MappingErrorKind::invalid_identity); }
     if (created_at < 0 || created_at > max_timestamp) { fail(MappingErrorKind::invalid_time); }
-    StoredIdentity result{account,identity,created_at}; // Allocate before any SQL mutation.
     require_schema();
     auto transaction = connection_.transaction();
     const auto owner = connection_.query("SELECT id FROM dc24h_accounts WHERE id=? FOR UPDATE",
                                          parameters(account.value()),{1,1,20,20});
     if (owner.rows.empty()) { fail(MappingErrorKind::account_missing); }
+    auto result = insert(account, identity, created_at);
+    transaction.commit();
+    return result;
+}
+StoredIdentity IdentityRepository::insert(AccountId account, const IdentityKey& identity, Timestamp created_at) {
+    if (!identity.valid()) { fail(MappingErrorKind::invalid_identity); }
+    if (created_at < 0 || created_at > max_timestamp) { fail(MappingErrorKind::invalid_time); }
+    StoredIdentity result{account,identity,created_at}; // Allocate before any SQL mutation.
     try {
         const auto written = connection_.execute_prepared(
             "INSERT INTO dc24h_account_identities(account_id,nickname,cid,created_at) VALUES (?,?,?,?)",
@@ -131,12 +138,14 @@ StoredIdentity IdentityRepository::bind(AccountId account, const IdentityKey& id
         throw;
     }
     static_assert(std::is_nothrow_move_constructible_v<StoredIdentity>);
-    transaction.commit();
     return result;
 }
 std::optional<StoredIdentity> IdentityRepository::find_by_account(AccountId account) {
     require_schema();
     return decode(connection_.query(std::string(select)+"WHERE account_id=?",parameters(account.value()),limits));
+}
+std::optional<StoredIdentity> IdentityRepository::locked_by_account(AccountId account) {
+    return decode(connection_.query(std::string(select)+"WHERE account_id=? FOR UPDATE",parameters(account.value()),limits));
 }
 std::optional<StoredIdentity> IdentityRepository::find_by_nickname(std::string_view nickname) {
     if (!valid_nickname(nickname)) { fail(MappingErrorKind::invalid_identity); }

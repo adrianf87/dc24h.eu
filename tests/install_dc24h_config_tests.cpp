@@ -19,6 +19,7 @@ using dc24h::installer::parse_config_file;
 constexpr auto private_mode = fs::perms::owner_read | fs::perms::owner_write;
 constexpr auto panel_password = "ExplicitPanelPassword2026!";
 constexpr auto hub_password = "ExplicitHubOwnerPass2026!";
+constexpr auto adc_password = "ExplicitHubAdcsPass2026!";
 constexpr auto db_password = "ExplicitHubDatabasePassword2026!";
 constexpr auto smtp_password = "FixtureSmtpMailboxPassword2026!";
 
@@ -111,6 +112,10 @@ void config_and_summary(const fs::path& source, const fs::path& installer) {
         }
     }
     rejects([&] { (void)fixture.load(fixture.with("HUB_OWNER_PASSWORD", panel_password)); }, "distinct");
+    const auto mapped = fixture.with("HUB_OWNER_CID", "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFA");
+    rejects([&] { (void)fixture.load(mapped); }, "HUB_OWNER_ADC_PASSWORD");
+    rejects([&] { (void)fixture.load(mapped + "HUB_OWNER_ADC_PASSWORD=" + hub_password + "\n"); }, "distinct");
+    require(fixture.load(mapped + "HUB_OWNER_ADC_PASSWORD=" + adc_password + "\n").hub_owner_adc_password == adc_password);
     rejects([&] { (void)fixture.load(fixture.with("HUB_OWNER_PASSWORD", std::string(" ") + hub_password)); }, "whitespace");
     require(fixture.load(fixture.with("CREDENTIALS_OUTPUT_FILE", "")).credentials_output.empty());
     rejects([&] { (void)fixture.load(fixture.with("CREDENTIALS_OUTPUT_FILE", "/tmp/invalid.json")); }, "CREDENTIALS_OUTPUT_FILE");

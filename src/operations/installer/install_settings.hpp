@@ -55,6 +55,7 @@ struct InstallSettings {
     std::string hub_owner_cid;
     std::string webadmin_password;
     std::string hub_owner_password;
+    std::string hub_owner_adc_password;
     std::string smtp_password;
     Fields smtp;
     fs::path credentials_output;

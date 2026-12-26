@@ -26,10 +26,11 @@ BackupReport restore(Connection& connection, const std::string& path) {
     const auto stored = parse_body(body);
     detail::SchemaLock lock(connection);
     require_current(connection);
-    auto transaction = connection.transaction();
+    auto transaction = connection.transaction(Snapshot::repeatable_read);
     const auto rows = insert_rows(connection, stored);
     transaction.commit();
-    lock.release();
+    // The commit is confirmed. Scope exit still releases the lock and
+    // discards the session if release fails, without reporting a failed restore.
     return BackupReport{body.size() + 32, rows};
 }
 

@@ -552,8 +552,7 @@ async function main() {
           bootstrapOwner("--bootstrap", hubName, config.HUB_OWNER_PASSWORD);
         }
         if (hubName && (config.sharedOwner || config.OWNER_ADC_CID)) {
-          // New shared Owners authenticate with the account password over ADCS.
-          // Their CID is verified by the hub at login and never enrolled in SQL.
+          // The hub verifies a shared Owner's session CID at login.
           // Legacy independent Owners keep explicit nickname/CID enrollment.
           const sessionCid = config.sharedOwner && !config.OWNER_ADC_CID;
           phase = "Hub Owner credential";
@@ -571,19 +570,22 @@ async function main() {
             const adcKey = join(hubState, "adc.key");
             const password = config.sharedOwner ? config.ADMIN_INITIAL_PASSWORD : config.HUB_OWNER_PASSWORD;
             if (!password || !existingSecret(adcKey, auth.uid)) throw Error("Hub ADC key is missing");
+            if (!config.HUB_OWNER_ADC_PASSWORD) throw Error("HUB_OWNER_ADC_PASSWORD is required to enroll the Hub Owner");
             const hubScratch = mkdtempSync("/run/dc24h-stage4-init-hub-");
             try {
               chownSync(hubScratch, auth.uid, auth.gid);
               chmodSync(hubScratch, 0o700);
               const sqlPassword = join(hubScratch, "sql.password");
               const ownerPassword = join(hubScratch, "owner.password");
+              const adcPassword = join(hubScratch, "adc.password");
               publish(sqlPassword, pass, auth.uid, auth.gid);
               publish(join(hubScratch, "native.ini"), nativeConfig(endpoint, name, migrator, sqlPassword), auth.uid, auth.gid);
               publish(ownerPassword, password, auth.uid, auth.gid);
+              publish(adcPassword, config.HUB_OWNER_ADC_PASSWORD, auth.uid, auth.gid);
               command(binary("dc24h-owner"), ["--config", join(hubScratch, "native.ini"),
                 "--hub-enroll-owner", hubName,
                 ...(sessionCid ? ["--session-cid"] : ["--nickname", hubName, "--cid", config.OWNER_ADC_CID]),
-                "--adc-key-file", adcKey, "--password-file", ownerPassword,
+                "--adc-key-file", adcKey, "--password-file", ownerPassword, "--adc-password-file", adcPassword,
                 ...(config.sharedOwner ? ["--share-webadmin-owner"] : []), "--confirm-stopped"], auth);
             } finally { rmSync(hubScratch, { recursive: true, force: true }); }
           }
@@ -657,7 +659,7 @@ async function main() {
   } catch (error) {
     // The connector can include SQL text and parameters in errors. Only
     // predefined phase names, numeric server codes and fixed diagnostics leave here.
-    if (error instanceof Error && (/^(?:Existing Owner|ADMIN_INITIAL_PASSWORD|HUB_OWNER_PASSWORD)/.test(error.message) ||
+    if (error instanceof Error && (/^(?:Existing Owner|ADMIN_INITIAL_PASSWORD|HUB_OWNER_PASSWORD|HUB_OWNER_ADC_PASSWORD)/.test(error.message) ||
         error.message === "Installer database belongs to another installation")) throw error;
     const errno = (error as { errno?: unknown }).errno;
     throw Error(phase + " failed" + (Number.isInteger(errno) ? " (MariaDB " + errno + ")" : ""));

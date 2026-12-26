@@ -1,5 +1,6 @@
-# CTest names that CMake always registers. dependencies.audit requires each
-# name to be present. This list is not a vulnerability scan.
+# CTest names required by dependencies.audit. The application CI job also
+# requires entries marked integration.
+accounts.account_security
 adc.security
 adcs.tls_security
 adcs.tls_security.process
@@ -17,3 +18,8 @@ service.controller.process
 security.roles
 security.threat_model
 security.unit
+integration:accounts.adc_authentication.process
+integration:accounts.owner_cli.process
+integration:accounts.webadmin.process
+integration:database.process
+integration:systemd.sandbox

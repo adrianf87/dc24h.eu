@@ -2,6 +2,11 @@
 
 ## dc24h.eu RC.2 Build 88
 
+- Require a separate ADCS password for every new Owner enrollment, including a shared Owner created by the web installer. Save legacy identity mappings and ADC credentials in the same transaction. Data-preserving upgrades retain existing credentials.
+- Check maintenance session and CSRF binding before charging the shared POST budget. Reject malformed maintenance headers in the Vite adapter.
+- Use explicit InnoDB snapshot isolation for native backup and keep empty destination tables locked through restore commit.
+- Read process samples when a Linux process name contains a newline. Rank the fixed permission, moderation and role stages at nanosecond resolution.
+- Run the existing CI workflow on Build 88 pushes and validate registry metadata and security test registration in the dependency audit.
 - Keep ready sessions connected when a notice about the INF rate limit cannot fit in the output queue.
 - Explicitly negotiate ADCS with TLS 1.2 or 1.3 and use one reference time for certificate validity checks while loading each context.
 - Update the hub and local WebAdmin threat model. Review the ADC command profile, deterministic parser and decoder campaign, and accepted-socket settings.

@@ -9,6 +9,7 @@
 #include <array>
 #include <cerrno>
 #include <cstdlib>
+#include <fstream>
 #include <memory>
 #include <regex>
 #include <stdexcept>
@@ -151,7 +152,16 @@ void check_home(const fs::path& home, bool create) {
 }
 
 nlohmann::json release_features(const fs::path& source) {
+    std::ifstream bootstrap(source / "config/stage4-webadmin-bootstrap.env.example");
+    bool adc_password = false;
+    for (std::string line; std::getline(bootstrap, line);) {
+        if (line.starts_with("HUB_OWNER_ADC_PASSWORD=")) {
+            adc_password = true;
+            break;
+        }
+    }
     return {
+        {"owner_adc_password", adc_password},
         {"name", fs::is_regular_file(source / "include/dc24h/configuration/hub_name.hpp")},
         {"profile", fs::is_regular_file(source / "include/dc24h/configuration/hub_profile.hpp")},
         {"language", fs::is_regular_file(source / "languages/us/messages.tsv")},

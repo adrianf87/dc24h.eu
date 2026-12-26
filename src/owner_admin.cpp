@@ -41,8 +41,8 @@ int main(int argc,char* argv[]) {
             std::cout << "Stop every serving hub and maintenance process first. No listeners or migrations.\n"
                 "dc24h-owner --config maintenance.ini --bootstrap NAME --password-file FILE --confirm-stopped\n"
                 "dc24h-owner --config maintenance.ini --stage4-bootstrap NAME --password-file FILE [--email-file FILE] --confirm-stopped\n"
-                "dc24h-owner --config maintenance.ini --hub-enroll-owner NAME --nickname NICK --cid CID --adc-key-file FILE --password-file FILE [--share-webadmin-owner] --confirm-stopped\n"
-                "dc24h-owner --config maintenance.ini --hub-enroll-owner NAME --session-cid --share-webadmin-owner --adc-key-file FILE --password-file FILE --confirm-stopped\n"
+                "dc24h-owner --config maintenance.ini --hub-enroll-owner NAME --nickname NICK --cid CID --adc-key-file FILE --password-file FILE --adc-password-file FILE [--share-webadmin-owner] --confirm-stopped\n"
+                "dc24h-owner --config maintenance.ini --hub-enroll-owner NAME --session-cid --share-webadmin-owner --adc-key-file FILE --password-file FILE --adc-password-file FILE --confirm-stopped\n"
                 "dc24h-owner --config maintenance.ini --hub-enroll-pinger NAME --adc-key-file FILE --password-file FILE --adc-password-file FILE --confirm-stopped\n"
                 "dc24h-owner --config maintenance.ini --transfer OWNER_ID --revision REV --to ADMIN_ID --to-revision REV --password-file FILE --target-password-file FILE --confirm-stopped\n"
                 "Passwords must be in private same-UID regular files (0600/0400), never command arguments.\n"; return 0;
@@ -72,15 +72,15 @@ int main(int argc,char* argv[]) {
         if (pinger && (!confirmed || options.size() != 5 || enroll || shared_owner || session_cid)) {
             throw std::runtime_error("Invalid Pinger enrollment options");
         }
-        if (!pinger && (options.contains("--adc-password-file") ||
-            (!enroll && (shared_owner || session_cid || options.contains("--nickname") || options.contains("--cid") ||
-                         options.contains("--adc-key-file"))))) {
+        if (!pinger && !enroll && (shared_owner || session_cid || options.contains("--nickname") ||
+            options.contains("--cid") || options.contains("--adc-key-file") || options.contains("--adc-password-file"))) {
             throw std::runtime_error("Invalid options");
         }
-        if (enroll && (!confirmed || options.size() != (session_cid ? 4U : 6U) ||
+        if (enroll && (!confirmed || options.size() != (session_cid ? 5U : 7U) ||
                        (session_cid ? (!shared_owner || options.contains("--nickname") || options.contains("--cid"))
                                     : (!options.contains("--nickname") || !options.contains("--cid"))) ||
-                       !options.contains("--adc-key-file") || !options.contains("--password-file") || !options.contains("--config"))) {
+                       !options.contains("--adc-key-file") || !options.contains("--password-file") ||
+                       !options.contains("--adc-password-file") || !options.contains("--config"))) {
             throw std::runtime_error("Invalid options");
         }
         const bool stage4 = options.contains("--stage4-bootstrap");
@@ -116,7 +116,8 @@ int main(int argc,char* argv[]) {
             const auto identity = session_cid ? std::nullopt :
                 accounts::IdentityKey::create(options.at("--nickname"),options.at("--cid"));
             if (!name || (!session_cid && !identity)) { throw std::runtime_error("Invalid input"); }
-            Secret secret{security::read_private_secret(options.at("--password-file"))};
+            const Secret proof{security::read_private_secret(options.at("--password-file"))};
+            const Secret password{security::read_private_secret(options.at("--adc-password-file"))};
             const auto key = accounts::AdcSecretKey::load(options.at("--adc-key-file"));
             database::Connection connection(settings.database);
             auto stored = accounts::AccountRepository(connection).find_by_name(*name);
@@ -128,23 +129,9 @@ int main(int argc,char* argv[]) {
                     {std::to_string(stored->account.id().value())}) != "0";
             if (web_owner != shared_owner) { throw std::runtime_error("Invalid input"); }
             const auto enrolled_at = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-            accounts::IdentityRepository identities(connection);
-            if (session_cid) {
-                if (identities.find_by_account(stored->account.id())) { throw std::runtime_error("Conflicting identity"); }
-            } else if (const auto existing = identities.find_by_account(stored->account.id())) {
-                if (existing->identity != *identity) { throw std::runtime_error("Conflicting identity"); }
-            } else {
-                if (connection.scalar("SELECT COUNT(*) FROM dc24h_account_adc_credentials WHERE account_id=?",
-                    {std::to_string(stored->account.id().value())}) != "0") { throw std::runtime_error("Conflicting credential"); }
-                (void)identities.bind(stored->account.id(),*identity,enrolled_at);
-            }
-            accounts::AdcCredentialService credentials(connection, *key);
-            if (shared_owner) {
-                *stored = credentials.enroll_shared_owner(stored->account.id(), secret.text, enrolled_at, session_cid);
-            } else {
-                credentials.enroll(stored->account.id(), secret.text, secret.text, enrolled_at, true);
-            }
-            std::cout << i18n::translate("Owner provisioning completed",language) << '\n'; metadata("owner",*stored);
+            const auto enrolled = accounts::AdcCredentialService(connection, *key).enroll_owner(stored->account.id(),
+                proof.text, password.text, enrolled_at, shared_owner, identity ? &*identity : nullptr);
+            std::cout << i18n::translate("Owner provisioning completed",language) << '\n'; metadata("owner",enrolled);
             return 0;
         }
         // Validate all IDs/flags and read both protected files before connecting.

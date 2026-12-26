@@ -1,5 +1,7 @@
 # Account security — alpha-0.9.6
 
+Build 88 applies the separate-password rule to Owner enrollment. A browser installation can share the Owner account across both services with separate WebAdmin and ADCS passwords. The CLI takes the account proof in `--password-file` and the ADCS password in `--adc-password-file`. Existing credentials remain valid after a data-preserving upgrade. [Installation](INSTALLATION.md)
+
 Passwords, GPA/PAS and secret protection. The branch starts from main `22bc5bc`. The branch name is `alpha-0.9.6`.
 
 The hub already stores the account password as a fixed scrypt verifier and a separate AES-256-GCM ADC password. It issues one Tiger GPA per connection and limits repeated attempts. This increment adds two fixed rules. They are not optional and they are not INI keys.

@@ -8,6 +8,7 @@ Inwentarz instalacji Stage IV wymienia razem hub, usługę kont, obie wersje Web
 
 - Kreator WWW i instalator offline korzystają z [manifestu Build 88](../../config/upgrades/0.9.20-rc.2+build.88.json). Akceptuje on buildy 20–41 RC.1 i buildy 42–88 RC.2 ze zgodnym inwentarzem i historią migracji. Build 87 można zaktualizować bezpośrednio.
 - Poprawki INF i TLS znajdują się w przebudowanym programie `/opt/dc24h/bin/dc24h`. Ten sam inwentarz obejmuje stronę publicznego WebAdmina i pakiet API Stage IV. Do osobnej instalacji lokalnego panelu służy komponent CMake `WebAdmin`.
+- Aktualizuj razem hub, `dc24h-owner` i pakiet bootstrap Stage IV z tego samego commita Build 88. Instalator używa istniejącego inwentarza tych plików, także przy aktualizacji wcześniejszej rewizji Build 88. Aktualizacja z zachowaniem danych zachowuje zarejestrowane hasła. Nowa rejestracja wymaga osobnego hasła do ADCS.
 
 ## Uwagi dotyczące instalacji Build 87
 

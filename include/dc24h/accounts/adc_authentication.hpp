@@ -31,26 +31,21 @@ private:
 // proof of the existing scrypt password is additionally required. The ADC
 // password must differ byte for byte from that account password. No
 // replacement/reset or public endpoint.
+class IdentityKey;
 class AdcCredentialService final {
 public:
     AdcCredentialService(database::Connection& connection,const AdcSecretKey& key) noexcept : connection_(connection),key_(key) {}
-    // allow_same_password is an explicit trusted-installer opt-in used only to give the
-    // Owner one password on the hub and in WebAdmin. The default keeps the byte-different rule.
-    // session_cid explicitly requires no legacy identity mapping. Enrollment
-    // without a mapping is also supported by default for every account role.
-    // The verified CID belongs to the login session, never the account directory.
-    void enroll(AccountId account,std::string_view account_password,std::string_view adc_password,Timestamp created_at,
-                bool allow_same_password = false, bool session_cid = false);
+    void enroll(AccountId account,std::string_view account_password,std::string_view adc_password,Timestamp created_at);
     [[nodiscard]] StoredAccount enroll_pinger(AccountId account, std::string_view account_password, std::string_view adc_password,
         Timestamp created_at);
-    // Install the initial WebAdmin Owner's password for hub login. A pending
-    // bootstrap account becomes active with the credential in one transaction.
-    [[nodiscard]] StoredAccount enroll_shared_owner(AccountId account, std::string_view password,
-        Timestamp created_at, bool session_cid);
+    // A mapped Owner binds the legacy identity in the enrollment transaction.
+    // A pending shared Owner becomes active in the same transaction.
+    [[nodiscard]] StoredAccount enroll_owner(AccountId account, std::string_view account_password,
+        std::string_view adc_password, Timestamp created_at, bool shared, const IdentityKey* identity);
 private:
     enum class Enrollment { separate_password, owner_password, shared_owner, pinger_password };
     StoredAccount enroll_credential(AccountId account, std::string_view account_password,
-        std::string_view adc_password, Timestamp time, Enrollment mode, bool require_unmapped);
+        std::string_view adc_password, Timestamp time, Enrollment mode, const IdentityKey* owner_identity = nullptr);
     database::Connection& connection_;
     const AdcSecretKey& key_;
 };

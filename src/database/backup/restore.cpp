@@ -52,7 +52,11 @@ std::uint64_t insert_rows(Connection& connection, const std::vector<std::vector<
             verify_history(live, stored[index]);
             continue;
         }
-        if (count_rows(connection, table) != 0) { refuse(); }
+        // On an empty InnoDB table this locking read holds the insertion gap
+        // until commit, including against writers that do not use SchemaLock.
+        const auto existing = connection.query(
+            std::string("SELECT 1 FROM ") + std::string(table.name) + " LIMIT 1 FOR UPDATE");
+        if (!existing.rows.empty()) { refuse(); }
     }
     const bool legacy = stored.size() < std::size(tables);
     const auto kick_sql = insert_sql(kick_table);
