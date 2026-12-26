@@ -31,8 +31,7 @@ std::string lock_name(database::Connection& c){
     constexpr char hex[]="0123456789abcdef";std::string name="dc24h:bans:";for(unsigned i=0;i<24;++i){name+=hex[hash[i]>>4];name+=hex[hash[i]&15];}return name;
 }
 struct Unlock {database::Connection& c;const std::string& name;~Unlock(){try{(void)c.scalar("SELECT RELEASE_LOCK(?)",{name});}catch(...){}}};
-security::ModerationOperation ban_operation(Kind kind,bool revoke) noexcept {
-    if(revoke){return security::ModerationOperation::revoke_ban;}
+security::ModerationOperation ban_operation(Kind kind) noexcept {
     switch(kind){
     case Kind::account:return security::ModerationOperation::ban_account;
     case Kind::cid:return security::ModerationOperation::ban_cid;
@@ -113,8 +112,7 @@ Record Service::perform(const accounts::StoredAccount& actor,std::optional<std::
     bool revoke,Timestamp now,Session session){
     using namespace accounts;
     if(!actor.account.valid()||!actor.revision||actor.revision>=std::uint64_t(std::numeric_limits<std::int64_t>::max())||now<actor.account.times().updated_at||now<0||now>max_timestamp){fail(ErrorKind::invalid_input);}
-    const auto record_operation=ban_operation(candidate.kind,false);
-    const auto operation=revoke?security::ModerationOperation::revoke_ban:record_operation;
+    const auto operation=revoke?security::ModerationOperation::revoke_ban:ban_operation(candidate.kind);
     if(actor.account.status()!=Status::active||!security::actor_may(operation,actor.account.role())){fail(ErrorKind::forbidden);}
     if(revoke&&(candidate.revoked_at||now<candidate.created_at||candidate.revision>=std::uint64_t(std::numeric_limits<std::int64_t>::max()))){fail(ErrorKind::stale);}
     if(proof){detail::validate_password(*proof);}Repository(connection_).require_schema();
@@ -128,14 +126,27 @@ Record Service::perform(const accounts::StoredAccount& actor,std::optional<std::
         const auto result=connection_.query("SELECT account_id FROM dc24h_account_identities WHERE cid=?",params(candidate.subject),{1,1,32,64});
         return result.rows.empty()?std::nullopt:std::optional<std::uint64_t>{number(result.rows[0][0])};
     };
-    const auto target_id=mapped();if(target_id){target=accounts.find_by_id(*AccountId::from_value(*target_id));if(!target){fail(ErrorKind::not_found);}
-        security::ModerationTarget view;view.subject=ban_subject(candidate.kind);view.role=target->account.role();view.same_actor=target->account.id()==actor.account.id();view.account_bound=true;
-        if(security::moderate(record_operation,{actor.account.role()},view).refusal!=security::ModerationRefusal::none){fail(ErrorKind::forbidden);}}
-    if(revoke){
-        security::ModerationTarget view;view.subject=ban_subject(candidate.kind);view.actor_is_creator=candidate.created_by==actor.account.id().value();
-        if(!view.actor_is_creator){creator=accounts.find_by_id(*AccountId::from_value(candidate.created_by));if(!creator){fail(ErrorKind::invalid_record);}view.role=creator->account.role();view.account_bound=true;}
-        else{view.role=actor.account.role();}
-        if(security::moderate(security::ModerationOperation::revoke_ban,{actor.account.role()},view).refusal!=security::ModerationRefusal::none){fail(ErrorKind::forbidden);}}
+    security::ModerationTarget view;
+    view.subject = ban_subject(candidate.kind);
+    const auto target_id = mapped();
+    if (target_id) {
+        target = accounts.find_by_id(*AccountId::from_value(*target_id));
+        if (!target) { fail(ErrorKind::not_found); }
+        view.role = target->account.role();
+        view.same_actor = target->account.id() == actor.account.id();
+        view.account_bound = true;
+    }
+    if (revoke) {
+        view.actor_is_creator = candidate.created_by == actor.account.id().value();
+        if (!view.actor_is_creator) {
+            creator = accounts.find_by_id(*AccountId::from_value(candidate.created_by));
+            if (!creator) { fail(ErrorKind::invalid_record); }
+            view.creator_role = creator->account.role();
+        }
+    }
+    if (security::moderate(operation, {actor.account.role()}, view).refusal != security::ModerationRefusal::none) {
+        fail(ErrorKind::forbidden);
+    }
     const std::string credential_query=account_credential?"SELECT verifier,created_at FROM dc24h_account_credentials WHERE account_id=?":
         "SELECT created_at FROM dc24h_account_adc_credentials WHERE account_id=?";
     auto captured=connection_.query(credential_query,params(actor.account.id().value()),{1,2,192,256});Erase erase{captured};

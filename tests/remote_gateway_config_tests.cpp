@@ -81,14 +81,14 @@ void check_ui_and_release(SourceChecks& sources) {
         {"X-DC24H-Remote-CSRF", R"(call("logout")", R"(call("summary")", "s.mfa === true", R"(name="otp")"},
         {"localStorage", "sessionStorage", "Start/Stop/Restart"});
     sources.check("webadmin/vite.config.ts", {"remote.html"});
-    sources.check("CMakeLists.txt", {R"release(set(DC24H_VERSION "0.9.20-rc.2+build.85"))release",
+    sources.check("CMakeLists.txt", {R"release(set(DC24H_VERSION "0.9.20-rc.2+build.86"))release",
                                     "apache2.remote.gateway", "remote.pilot.preflight"});
     sources.check("cmake/source-policy/CMakeLists.txt", {"remote.gateway.config"});
-    sources.check("webadmin/src/lib/status.ts", {R"(WEBADMIN_VERSION = "0.9.20-rc.2+build.85")"});
+    sources.check("webadmin/src/lib/status.ts", {R"(WEBADMIN_VERSION = "0.9.20-rc.2+build.86")"});
     sources.check(".github/workflows/build.yml",
         {"feature/stage4-webadmin-dedicated-service", "runs-on: ${{ matrix.os }}"},
         {"runs-on: [self-hosted"});
-    sources.expect(sources.sql_file_count("database/migrations") == 13, "Unexpected number of hub migrations");
+    sources.expect(sources.sql_file_count("database/migrations") == 17, "Unexpected number of hub migrations");
     sources.expect(fs::is_regular_file(sources.root() / "database/migrations/0012_live_kick_audit.sql"),
                    "Missing live kick audit migration");
 }

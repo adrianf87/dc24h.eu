@@ -182,7 +182,7 @@ public:
         const auto no_op = cli({"--migrate-database"});
         no_op.expect(0);
         contains(no_op.out, "applied=0");
-        contains(cli({"--database-status"}).out, "version=13 latest=13 pending=0 dirty=no");
+        contains(cli({"--database-status"}).out, "version=14 latest=14 pending=0 dirty=no");
         backup_restore();
         specialized_suites();
         readonly_and_legacy();
@@ -254,7 +254,7 @@ private:
             checked.expect(0);
             no_secrets(checked);
         }
-        contains(cli({"--database-status"}).out, "version=0 latest=13 pending=13 dirty=no");
+        contains(cli({"--database-status"}).out, "version=0 latest=14 pending=14 dirty=no");
         const auto early = folder / "early.bk";
         const auto refused = cli({"--backup-database", early.string()});
         refused.expect(1);
@@ -265,13 +265,17 @@ private:
     }
 
     void erase_backup_user() const {
-        sql("DELETE FROM dc24h.dc24h_account_credentials; DELETE FROM dc24h.dc24h_accounts;");
+        sql("DELETE FROM dc24h.dc24h_live_kick_audit; DELETE FROM dc24h.dc24h_audit_events;"
+            "DELETE FROM dc24h.dc24h_account_credentials; DELETE FROM dc24h.dc24h_accounts;");
     }
 
     void backup_restore() const {
         sql("INSERT INTO dc24h.dc24h_accounts (id,name,role,status,created_at,updated_at,revision) "
             "VALUES (7,'backup-user','registered','active',1,1,1);"
-            "INSERT INTO dc24h.dc24h_account_credentials (account_id,verifier,created_at) VALUES (7,UNHEX('00FF61'),1);");
+            "INSERT INTO dc24h.dc24h_account_credentials (account_id,verifier,created_at) VALUES (7,UNHEX('00FF61'),1);"
+            "INSERT INTO dc24h.dc24h_audit_events (occurred_at,action,actor_id,target_kind,target_id,outcome) "
+            "VALUES (1,'accounts.create',7,'account',7,'succeeded');"
+            "INSERT INTO dc24h.dc24h_live_kick_audit (occurred_at,actor_id,target_id,outcome) VALUES (2,7,9,'started');");
         const auto snapshot = folder / "cli-backup.bk";
         const auto link = folder / "cli-backup.link";
         const auto backup = Arguments{"--backup-database", snapshot.string()};
@@ -312,11 +316,13 @@ private:
         excludes(loaded.out + loaded.err, folder.string());
         require(sql("SELECT HEX(verifier) FROM dc24h.dc24h_account_credentials WHERE account_id=7") == "00FF61",
                 "Restored credential bytes differ");
+        require(sql("SELECT outcome FROM dc24h.dc24h_live_kick_audit WHERE actor_id=7 AND target_id=9") == "started");
+        require(sql("SELECT action FROM dc24h.dc24h_audit_events WHERE actor_id=7") == "accounts.create");
         const auto report = environment("DC24H_VM_REPORT_DIR");
         if (!report.empty() && opts.suites.empty()) {
             save(fs::path(report) / "disposable-db-cli-restore.json",
                  {{"schema", 1}, {"evidence", "ubuntu-ci-disposable-cli-backup-restore-only"},
-                  {"backup_elapsed_ms", backup_ms}, {"restore_elapsed_ms", restore_ms}, {"verified_schema_version", 13},
+                  {"backup_elapsed_ms", backup_ms}, {"restore_elapsed_ms", restore_ms}, {"verified_schema_version", 14},
                   {"credential_bytes_revalidated", true}, {"matched_gateway_restored", false},
                   {"rpo_rto_measured", false}, {"capacity_claim", false}});
         }
@@ -450,7 +456,8 @@ private:
                 run_fixture(executable, {"--readonly"});
             }
         }
-        sql("DROP TABLE dc24h.dc24h_audit_events;"
+        sql("DROP TABLE dc24h.dc24h_live_kick_audit;"
+            "DROP TABLE dc24h.dc24h_audit_events;"
             "DROP TABLE dc24h.dc24h_bans;"
             "DROP TABLE dc24h.dc24h_account_adc_credentials;"
             "DROP TABLE dc24h.dc24h_account_identities;"
@@ -461,11 +468,11 @@ private:
         const auto refused = cli({"--migrate-database"});
         refused.expect(1);
         no_secrets(refused);
-        contains(cli({"--database-status"}).out, "version=1 latest=13 pending=12 dirty=no");
+        contains(cli({"--database-status"}).out, "version=1 latest=14 pending=13 dirty=no");
         config();
         const auto upgraded = cli({"--migrate-database"});
         upgraded.expect(0);
-        contains(upgraded.out, "applied=12");
+        contains(upgraded.out, "applied=13");
     }
 
     void wait_reachable(const ApiCredentials& api, bool expected) const {
@@ -573,7 +580,7 @@ private:
         contains(polish.out, "Połączenie z bazą");
         const auto status = cli({"--language", "pl", "--database-status"});
         status.expect(0);
-        contains(status.out, "Wersja schematu bazy danych=13");
+        contains(status.out, "Wersja schematu bazy danych=14");
 
         const auto connection_refused = [&] {
             const auto result = cli({"--check-database"});

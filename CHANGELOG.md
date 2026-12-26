@@ -1,5 +1,42 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 86
+
+- Add Polish meta descriptions to the public WebAdmin and hub terms pages. Use a single top-level heading on the public sign-in page.
+- Keep all 64 eligible WebAdmin Users rows when JSON escaping expands nicknames. Validate directory nicknames against the ADC nickname rules before showing client commands.
+- Refresh the read-only Users directory after each status check, including manual checks with identical counters. Keep the Stage IV live moderation reference out of the local Users response.
+- Preserve exact dashboard totals through the WebAdmin adapter, display the four published chat error and queue counters, and refresh the Stage IV dashboard every five seconds.
+- Keep the dashboard's CPU window between status samples when readiness or TLS probes run between them.
+- Require the password proof on maintenance account, ban and audit operations to identify the account that holds the grant. An own-password change uses that account as its target.
+- Recheck the account after password proof and verify the session and CSRF binding before charging the grant's request budget.
+- Require a grant at the WebAdmin adapter before forwarding maintenance requests. Clear the Admin Core display when a proof fails or returns a different account.
+
+- Rehearse offline upgrades with existing live kick history by comparing every affected audit row with its v14 destination.
+- Move live kick intents and outcomes into `dc24h_live_kick_audit` via native migration 14. Keep existing event IDs in SQL and cover both audit tables in database backups and restores.
+- Apply configured VIP `audit.read` in the maintenance API and allow Stage IV moderators and operators to read audit history.
+- End audit pagination on the last nonempty page, show the actor account ID in WebAdmin, and report a failed read as unavailable.
+- Use one shared target decision for ban creation and revocation. Check both the current account or mapped CID and the creator when revoking a record, including the actor's own records.
+- Use the ban rule for live bans by nickname and the unmute rule when clearing mute flags. Check live kick and mute once before preparing notices and changing the session.
+- Show the current account hierarchy and CIDR support in the bilingual WebAdmin Moderation table. The Build 86 upgrade manifest also accepts an earlier Build 86 checkout.
+- Check mute and unmute authority before reporting target availability. Refuse multiline commands and commands with MSG flags privately.
+- Serialize the mute target notice and command acknowledgement before changing session flags. Report preparation failures as temporary unavailability and keep a committed change when queueing a notice fails.
+- Show public and private mute separately in Stage IV online users. Validate the moderation snapshot before display and format exact counters in the selected WebAdmin language.
+- Show the server-clock countdown in the public Stage IV Bans panel and include `observed_at` on ban create and revoke responses from both administrative APIs.
+- Reload the current filtered ban page after a confirmed write in both WebAdmin panels to keep records and page cursors in sync. Describe live refresh in the maintenance save confirmation.
+- Refuse invalid absolute ban expiry before the Admin Core connects to storage, and use the same server timestamp to check CID and account bans at admission and calculate the retry delay for each decision.
+- Keep `CloseCause::banned` as the terminal disconnect reason after a committed CID or account ban, including queue-cap and post-commit allocation fallback, so connection logs still record `event=banned`.
+- Keep `CloseCause::kicked` as the terminal disconnect reason after a successful live kick, including queue-cap and post-commit allocation fallback, so connection logs still record `event=kicked`.
+- Describe live ban refresh and CIDR subjects on the maintenance Bans page, matching the current hub instead of the historical exact-IP restart-only text.
+- Keep Admin Core `outcome_unknown` when a MariaDB status check fails after execute, fetch or COMMIT, so a completed maintenance write is not reported as a known service failure.
+- Report a Stage IV Admin Core write as `outcome_unknown` when the engine has already accepted the command and the HTTP result cannot be built.
+- Clear the Admin Core catalog and process counters when Forget access drops the maintenance grant.
+- Refuse an Admin Core account lookup whose identifier cannot be a stored account id, instead of treating that value as a missing row.
+- Refuse `dc24h-owner --transfer` of a WebAdmin-only Owner while another Owner exists, so the `initial_owner` mailbox cannot remain on a disabled Administrator.
+- Keep Hub Owner transfer unchanged when `dc24h_emails` is present, and move the shared Owner mailbox to a successor without an email row in the same ownership transaction.
+- Refuse Hub Owner bootstrap when an enrolled shared Owner already holds the mailbox and an ADC credential.
+- Keep Pinger accounts out of SQL staff pages, and document the current hub catalog, Unicode password policy and Stage IV mailbox rules for Operators.
+- Add the Build 86 upgrade manifest for the Stage IV installation inventory with hub migration 14 and WebAdmin migration 11. Build 85 and earlier Build 86 revisions can upgrade directly.
+
 ## dc24h.eu RC.2 Build 85
 
 - Check that all hub binaries and WebAdmin assets in the Stage IV file inventory are present before copying release files over an installation.

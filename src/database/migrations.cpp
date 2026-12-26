@@ -83,7 +83,7 @@ MigrationStatus read_history(Connection& c, std::span<const detail::Entry> entri
         // An existing hub schema without its ledger is not an empty installation.
         if (c.scalar("SELECT COUNT(*) FROM information_schema.tables WHERE BINARY TABLE_SCHEMA=BINARY DATABASE() "
                 "AND TABLE_NAME IN ('dc24h_accounts','dc24h_account_credentials','dc24h_account_identities',"
-                "'dc24h_account_adc_credentials','dc24h_bans','dc24h_audit_events')") != "0") {
+                "'dc24h_account_adc_credentials','dc24h_bans','dc24h_audit_events','dc24h_live_kick_audit')") != "0") {
             fail(MigrationErrorKind::history);
         }
         return status;

@@ -113,13 +113,13 @@ void check_history(const OfflineRecoveryFixture& fixture, const fs::path& migrat
                     .preflight(migrations, sql, state).at("sql_export_applied_migration_rows") == 11,
                 "A valid MariaDB v11 export was refused");
     }
-    for (int version : {11, 12, 13}) {
+    for (int version : {11, 12, 13, 14}) {
         require(sql_migration_rows(fixture_dump(fixture.identities, version), fixture.identities) == version,
                 "A historical or current migration prefix was refused");
     }
-    const auto& latest = fixture.identities.at(13).second;
+    const auto& latest = fixture.identities.at(14).second;
     rejects([&] {
-        (void)sql_migration_rows(replace_first(fixture_dump(fixture.identities, 13), latest, std::string(64, '0')),
+        (void)sql_migration_rows(replace_first(fixture_dump(fixture.identities, 14), latest, std::string(64, '0')),
                                  fixture.identities);
     }, "migration identity");
     require(redacted_row_shape("(1,'PersonallyIdentifyingAccountName','abc',NULL,'applied');") == "fields5_nqqzq" &&
@@ -136,7 +136,7 @@ void check_legacy_archive(const OfflineRecoveryFixture& fixture, const fs::path&
     snapshot_private_state(fixture.snapshot, archive);
     const auto dump = fixture.root / "archive.sql";
     write_private_file(dump, "INSERT INTO unrelated VALUES ('" + std::string(2 * 1024 * 1024, 'x') + "');\n" +
-                       fixture_dump(fixture.identities, 13));
+                       fixture_dump(fixture.identities, 14));
     create_recovery_pair(dump, archive, pair_directory, recovery_sha);
     const auto sql = fixture.root / "archive-sql-target";
     const auto state = fixture.root / "archive-state-target";
@@ -144,7 +144,7 @@ void check_legacy_archive(const OfflineRecoveryFixture& fixture, const fs::path&
         "--private-snapshot", archive.string(), "--pair-directory", pair_directory.string(), "--commit-sha", recovery_sha,
         "--fresh-sql-destination", sql.string(), "--fresh-private-destination", state.string(), "--ack-isolated"};
     const auto result = Json::parse(checked(args, 10s));
-    require(result.at("sql_export_applied_migration_rows") == 13 && result.at("verified_components") == 6 &&
+    require(result.at("sql_export_applied_migration_rows") == 14 && result.at("verified_components") == 6 &&
             result.at("restore_performed") == false && !fs::exists(sql) && !fs::exists(state),
             "Existing archive preflight lost migration evidence or wrote a destination");
     write_private_file(dump, fixture_dump(fixture.identities, 12));

@@ -12,7 +12,7 @@ import { request } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
 import { parseSnapshot, UnsupportedStatusContract } from "../src/lib/status.ts";
-import { parseHubUsers } from "../src/lib/users.ts";
+import { MAX_USERS_RESPONSE_BYTES, parseHubUsers } from "../src/lib/users.ts";
 import { isJsonContentType } from "../src/lib/json-content-type.ts";
 import { accountMiddleware } from "./account-api.ts";
 
@@ -221,6 +221,7 @@ export function middleware(config: Credentials | null, administration = false) {
       if (response.statusCode === 401) return fail(502, "api_unauthorized");
       if (response.statusCode !== 200) return fail(502, "api_unavailable");
       if (!isJsonContentType(response.headers["content-type"])) return fail(502, "invalid_api_response");
+      const maxBytes = path === "/admin-api/v1/users" ? MAX_USERS_RESPONSE_BYTES : 16_384;
       const chunks: Buffer[] = [];
       let size = 0;
       const scrub = () => {
@@ -230,7 +231,7 @@ export function middleware(config: Credentials | null, administration = false) {
       response.on("close", scrub);
       response.on("data", (chunk: Buffer) => {
         size += chunk.length;
-        if (done || size > 16_384) {
+        if (done || size > maxBytes) {
           chunk.fill(0);
           if (!done) fail(502, "invalid_api_response");
           return;
@@ -243,7 +244,10 @@ export function middleware(config: Credentials | null, administration = false) {
         try {
           const data: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(assembled));
           if (path === "/admin-api/v1/status") reply(res, 200, parseSnapshot(data));
-          else if (path === "/admin-api/v1/users") reply(res, 200, parseHubUsers(data));
+          else if (path === "/admin-api/v1/users") {
+            const { schema, truncated, users } = parseHubUsers(data);
+            reply(res, 200, { schema, truncated, users });
+          }
           else if (data && typeof data === "object" && "status" in data && data.status === "ok") {
             reply(res, 200, { status: "ok" });
           } else {

@@ -3,18 +3,18 @@
 namespace dc24h::api::accounts_detail {
 using namespace accounts;
 
-std::string access_json(const admin::IssuedAccess& issued, accounts::Role role) {
+std::string access_json(const admin::IssuedAccess& issued, accounts::Role role, security::RolePolicy roles) {
     std::string output = "{\"maintenance\":true,\"restart_required\":true,\"actor\":{\"id\":"+json_string(std::to_string(issued.id))+
         ",\"role\":"+json_string(issued.role)+",\"status\":"+json_string(issued.status)+"},\"expires_in\":600,\"grant\":"+json_string(issued.grant)+
         ",\"session\":"+json_string(issued.session)+",\"csrf\":"+json_string(issued.csrf)+",\"permissions\":[";
-    for (const auto& fact : admin::permission_facts(role)) {
+    for (const auto& fact : admin::permission_facts(role, roles)) {
         if (output.back() != '[') { output += ','; }
         output += "{\"key\":"+json_string(fact.key)+",\"granted\":"+(fact.granted?"true":"false")+",\"implemented\":"+(fact.implemented?"true":"false")+"}";
     }
     output += "],\"routes\":[";
     for (const auto& route : admin::access_routes) {
         if (output.back() != '[') { output += ','; }
-        const bool allowed = admin::catalog_allowed(role, route.permission);
+        const bool allowed = admin::catalog_allowed(role, route.permission, roles);
         output += "{\"method\":"+json_string(route.method)+",\"path\":"+json_string(route.path)+",\"permission\":"+json_string(route.permission)+
             ",\"allowed\":"+(allowed?"true":"false")+"}";
     }
@@ -67,16 +67,16 @@ void management_contract(accounts::Role role, std::string_view body) {
     // exact routes. Never open a file or spawn a process here.
     throw HttpError{501,"not_implemented"};
 }
-std::string audit_page(const std::vector<audit::Event>& rows) {
+std::string audit_page(const audit::Page& page) {
     std::string output="{\"maintenance\":true,\"restart_required\":true,\"events\":[";
-    for(const auto& event:rows){
+    for(const auto& event:page.events){
         if(output.back()!='['){output+=',';}
         output+="{\"id\":"+json_string(std::to_string(event.id))+",\"occurred_at\":"+std::to_string(event.occurred_at)+
             ",\"action\":"+json_string(event.action)+",\"actor_id\":"+json_string(std::to_string(event.actor_id))+
             ",\"target_kind\":"+json_string(event.target_kind)+",\"target_id\":"+json_string(std::to_string(event.target_id))+
             ",\"outcome\":"+json_string(event.outcome)+"}";
     }
-    return response(200,output+"],\"next_after\":"+(rows.size()==audit::page_size?json_string(std::to_string(rows.back().id)):"null")+"}");
+    return response(200,output+"],\"next_after\":"+(page.next_after?json_string(std::to_string(*page.next_after)):"null")+"}");
 }
 
 } // namespace dc24h::api::accounts_detail

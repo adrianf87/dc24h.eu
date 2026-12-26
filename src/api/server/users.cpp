@@ -1,4 +1,6 @@
 #include "internal.hpp"
+#include "dc24h/security/roles.hpp"
+#include "dc24h/text/public_text.hpp"
 
 namespace dc24h::api {
 using namespace server_detail;
@@ -22,41 +24,40 @@ std::string user_capacity_json(const users::UserCapacity& capacity) {
     return json + '}';
 }
 
-std::string users_json(const users::PresenceDirectory& directory) {
+std::string users_json(const users::PresenceDirectory& directory, std::string_view moderation_instance) {
     std::string rows = "[";
-    bool truncated = directory.truncated;
-    bool first = true;
-    const auto cap = static_cast<std::uint32_t>(users::presence_capacity);
-    const auto limit = directory.count < cap ? directory.count : cap;
-    for (std::uint32_t index = 0; index < limit; ++index) {
+    const auto limit = std::min<std::size_t>(directory.count, directory.users.size());
+    bool truncated = directory.truncated || directory.count > limit;
+    for (std::size_t index = 0; index < limit; ++index) {
         const auto& user = directory.users[index];
-        if (user.nickname_len == 0 || static_cast<std::size_t>(user.nickname_len) > user.nickname.size()) { truncated = true; continue; }
-        bool controls = false;
-        for (std::uint8_t byte_index = 0; byte_index < user.nickname_len; ++byte_index) {
-            const auto byte = static_cast<unsigned char>(user.nickname[byte_index]);
-            controls = controls || byte < 0x20 || byte == 0x7f;
-        }
-        bool sid_ok = true;
-        for (const char value : user.sid) {
-            const auto byte = static_cast<unsigned char>(value);
-            sid_ok = sid_ok && ((byte >= 'A' && byte <= 'Z') || (byte >= '2' && byte <= '7'));
-        }
+        const auto sid_ok = std::ranges::all_of(user.sid, [](char value) {
+            return (value >= 'A' && value <= 'Z') || (value >= '2' && value <= '7');
+        });
         const auto role = accounts::role_key(user.role);
-        if (controls || !sid_ok || role.empty()) { truncated = true; continue; }
-        const std::string row = std::string("{\"session\":\"") + std::to_string(user.session_id) +
+        if (!user.session_id || !sid_ok || !security::role_rank(user.role) ||
+            !user.nickname_len || user.nickname_len > user.nickname.size() ||
+            (user.transport != users::Transport::adc && user.transport != users::Transport::adcs)) {
+            truncated = true;
+            continue;
+        }
+        const std::string_view nickname(user.nickname.data(), user.nickname_len);
+        if (!text::valid_public_text(nickname, true)) {
+            truncated = true;
+            continue;
+        }
+        if (rows.size() > 1) { rows += ','; }
+        rows += "{\"session\":\"" + std::to_string(user.session_id) +
             "\",\"sid\":" + json_text(std::string_view(user.sid.data(), user.sid.size())) +
-            ",\"nickname\":" + json_text(std::string_view(user.nickname.data(), user.nickname_len)) +
+            ",\"nickname\":" + json_text(nickname) +
             ",\"transport\":\"" + (user.transport == users::Transport::adcs ? "adcs" : "adc") +
             "\",\"role\":" + json_text(role) +
             ",\"public_muted\":" + (user.public_muted ? "true" : "false") +
             ",\"private_muted\":" + (user.private_muted ? "true" : "false") + "}";
-        if (rows.size() + row.size() > 11000) { truncated = true; break; }
-        if (!first) { rows += ','; }
-        first = false;
-        rows += row;
     }
     rows += ']';
-    return std::string("{\"schema\":1,\"truncated\":") + (truncated ? "true" : "false") + ",\"users\":" + rows + "}\n";
+    auto json = std::string("{\"schema\":1,\"truncated\":") + (truncated ? "true" : "false") + ",\"users\":" + rows;
+    if (!moderation_instance.empty()) { json += ",\"moderation_instance\":" + json_text(moderation_instance); }
+    return json + "}\n";
 }
 
 } // namespace dc24h::api

@@ -71,6 +71,10 @@ void integration(const database::Options& options){
     rejects(ErrorKind::forbidden,[&]{(void)service.create(op,"Wrong ban password!",Kind::ip,"192.0.2.1","Reason",{},15);});
     auto ban=service.create(op,password,Kind::account,std::to_string(user.account.id().value()),"Private ban reason",20,15);
     auto directory=repository.load(15);require(directory->account(user.account.id().value(),15).has_value()&&!directory->account(user.account.id().value(),20));
+    const auto promoted = accounts.update(user, std::get<accounts::Account>(user.account.with_access(Role::operator_, accounts::Status::active, 16)));
+    rejects(ErrorKind::forbidden,[&]{(void)service.revoke(op,password,ban,16);});
+    require(repository.find(ban.id) == ban);
+    (void)accounts.update(promoted, std::get<accounts::Account>(promoted.account.with_access(Role::registered, accounts::Status::active, 16)));
     const auto revoked=service.revoke(op,password,ban,16);require(revoked.revision==2&&revoked.revoked_at==16&&!repository.load(16)->account(user.account.id().value(),16));
     rejects(ErrorKind::stale,[&]{(void)service.revoke(op,password,ban,17);});
     const auto protected_ban=service.create(owner,password,Kind::ip,"::ffff:192.0.2.1","Owner reason",{},15);

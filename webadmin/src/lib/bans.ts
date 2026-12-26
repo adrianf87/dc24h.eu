@@ -61,9 +61,6 @@ export function banState(ban:Ban,now:number|null):BanState{
 export function remainingSeconds(ban:Ban,now:number|null):number|null{
  return banState(ban,now)==="temporary"?Math.ceil(ban.expires_at!-now!):null;
 }
-export function matchesFilter(ban:Ban,filter:BanFilter,now:number|null):boolean{
- const state=banState(ban,now);return filter==="all"||state===filter||filter==="active"&&(state==="permanent"||state==="temporary");
-}
 // Anchor authoritative UTC to a monotonic clock, independent of browser clock skew.
 export interface BanClock {at:number;received:number}
 export function serverTime(clock:BanClock|null,monotonic:number):number|null{

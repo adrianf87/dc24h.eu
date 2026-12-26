@@ -109,7 +109,9 @@ void check_manifest(SourceChecks& sources, const std::string& display) {
     const auto directory = sources.root() / "config/upgrades";
     const auto filename = display + ".json";
     const auto manifest = Json::parse(read_file(directory / filename));
-    const Json expected{{"version", display}, {"hub_migration", sources.sql_file_count("database/migrations")},
+    const auto native_catalog = Json::parse(sources.check("database/migrations/manifest.json")).at("migrations");
+    require(native_catalog.is_array() && !native_catalog.empty(), "Invalid native migration catalog");
+    const Json expected{{"version", display}, {"hub_migration", native_catalog.size()},
                         {"webadmin_migration", sources.sql_file_count("database/stage4")},
                         {"files", "stage4-install-inventory"}};
     for (const auto& [field, value] : expected.items()) {
@@ -143,8 +145,9 @@ void check_project(const fs::path& root) {
     check_manifest(sources, display);
 
     const std::regex releases(R"((?:alpha|beta)-\d+\.\d+(?:\.\d+)?|\d+\.\d+\.\d+-rc\.\d+\+build\.\d+)");
+    // The dashboard spec uses the versioned snapshot in fixtures.ts.
     for (const auto name : {"tests/process_tests.cpp", "webadmin/tests/fixtures.ts", "webadmin/tests/panel.spec.ts",
-                            "webadmin/tests/dashboard.spec.ts", "webadmin/tests/live-panel.mjs"}) {
+                            "webadmin/tests/live-panel.mjs"}) {
         const auto fixture = sources.check(name);
         std::set<std::string> versions;
         for (auto it = std::sregex_iterator(fixture.begin(), fixture.end(), releases); it != std::sregex_iterator(); ++it) {

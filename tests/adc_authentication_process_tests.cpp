@@ -2068,8 +2068,8 @@ void seed_web_sessions(const Suite& suite) {
 }
 
 void check_audit(const Suite& suite) {
-    require(std::stoul(suite.database.sql("SELECT COUNT(*) FROM dc24h.dc24h_audit_events WHERE action='users.kick' "
-                                         "AND target_kind='session' AND outcome='succeeded'")) >= 2,
+    require(std::stoul(suite.database.sql("SELECT COUNT(*) FROM dc24h.dc24h_live_kick_audit "
+                                         "WHERE outcome='succeeded'")) >= 2,
             "Live kick history missing after hub shutdown");
     require(std::stoul(suite.database.sql("SELECT COUNT(*) FROM dc24h.dc24h_bans WHERE reason='CommandBanTest' "
                                          "AND revoked_at IS NOT NULL")) >= 2, "ADC ban/unban history missing");
@@ -2104,6 +2104,7 @@ void run_adc(const Suite& suite, const std::string& seeder) {
     suite.database.sql("CREATE USER 'adc_runtime'@'localhost' IDENTIFIED BY '" + db_password + "';" R"SQL(
         GRANT SELECT,INSERT,UPDATE ON dc24h.dc24h_bans TO 'adc_runtime'@'localhost';
         GRANT SELECT,INSERT,UPDATE ON dc24h.dc24h_audit_events TO 'adc_runtime'@'localhost';
+        GRANT SELECT,INSERT,UPDATE (outcome) ON dc24h.dc24h_live_kick_audit TO 'adc_runtime'@'localhost';
         GRANT SELECT ON dc24h.dc24h_schema_migrations TO 'adc_runtime'@'localhost';
         GRANT SELECT ON dc24h.dc24h_accounts TO 'adc_runtime'@'localhost';
         GRANT SELECT ON dc24h.dc24h_account_identities TO 'adc_runtime'@'localhost';

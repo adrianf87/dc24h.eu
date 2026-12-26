@@ -1,3 +1,6 @@
+import { readCounter } from "./dashboard.ts";
+import type { DashboardSnapshot, StatusCounter } from "./dashboard.ts";
+
 export const SEARCH_COUNTERS = [
   "queries_received", "queries_routed", "queries_rejected", "queries_rate_limited", "queries_ignored", "query_errors",
   "query_queued", "query_unavailable", "query_refused", "query_canceled",
@@ -9,7 +12,7 @@ export const SEARCH_LIMITS = ["max_active_searches", "max_active_per_user", "sea
 export type SearchCounter = typeof SEARCH_COUNTERS[number];
 export type SearchConfigKey = typeof SEARCH_FLAGS[number] | typeof SEARCH_LIMITS[number];
 export interface SearchSnapshot {
-  statistics: Record<SearchCounter | "tracked_searches", number>;
+  statistics: Record<SearchCounter, StatusCounter> & { tracked_searches: number };
   configuration: Record<typeof SEARCH_FLAGS[number], boolean> & Record<typeof SEARCH_LIMITS[number], number>;
 }
 const record = (value: unknown): Record<string, unknown> => {
@@ -20,9 +23,15 @@ const integer = (value: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): number
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max) throw new Error("Invalid search value");
   return value;
 };
-export function parseSearch(value: unknown): SearchSnapshot {
+export function parseSearch(value: unknown, dashboard?: DashboardSnapshot): SearchSnapshot {
   const root = record(value), stats = record(root.statistics), config = record(root.configuration);
-  const statistics = Object.fromEntries(SEARCH_COUNTERS.map(key => [key, integer(stats[key])])) as SearchSnapshot["statistics"];
+  const exact: Partial<Record<SearchCounter, string>> = {
+    queries_received: dashboard?.search_queries,
+    queries_routed: dashboard?.search_routed,
+    queries_rejected: dashboard?.search_rejected,
+    results_received: dashboard?.search_results,
+  };
+  const statistics = Object.fromEntries(SEARCH_COUNTERS.map(key => [key, readCounter(stats[key], exact[key])])) as SearchSnapshot["statistics"];
   statistics.tracked_searches = integer(stats.tracked_searches, 0, 65535);
   const configuration = {} as SearchSnapshot["configuration"];
   for (const key of SEARCH_FLAGS) {

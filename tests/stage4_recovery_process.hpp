@@ -7,7 +7,6 @@
 #include <cmath>
 
 namespace beta_test {
-inline constexpr int recovery_schema = 13;
 inline constexpr double recovery_limit_seconds = 120;
 
 inline double elapsed_since(std::chrono::steady_clock::time_point start) {
@@ -17,8 +16,8 @@ inline double elapsed_since(std::chrono::steady_clock::time_point start) {
 inline double three_decimals(double value) { return std::round(value * 1000) / 1000; }
 
 inline void verify_recovered_stage4(const MariaDb& database, const fs::path& directory, const RecoveryPair& pair,
-                                    const fs::path& binary, const fs::path& config) {
-    verify_rollback(database, directory, pair, binary, config, recovery_schema);
+                                    const fs::path& binary, const fs::path& config, int schema) {
+    verify_rollback(database, directory, pair, binary, config, schema);
     const auto files = open_private_directory(directory);
     require(validate_private_audit(read_private(files.get(), "audit.jsonl", 8 * 1024 * 1024)) == 1,
             "Recovered audit chain differs from the fixture");
@@ -31,15 +30,15 @@ inline void verify_recovered_stage4(const MariaDb& database, const fs::path& dir
 }
 
 inline fs::path restore_stage4(const RecoveryPair& pair, const fs::path& migrations, MariaDb& recovery,
-                               const fs::path& destination, const fs::path& binary) {
+                               const fs::path& destination, const fs::path& binary, int schema) {
     const auto preflight = pair.preflight(migrations, recovery.directory.path / "data", destination);
     require(preflight.at("verified_components") == 6 &&
-            preflight.at("sql_export_applied_migration_rows") == recovery_schema,
+            preflight.at("sql_export_applied_migration_rows") == schema,
             "Matched SQL/private-state preflight failed");
     recovery.initialize();
     const auto config = database_config(recovery);
     pair.restore(recovery, destination);
-    verify_recovered_stage4(recovery, destination, pair, binary, config);
+    verify_recovered_stage4(recovery, destination, pair, binary, config, schema);
     return config;
 }
 } // namespace beta_test

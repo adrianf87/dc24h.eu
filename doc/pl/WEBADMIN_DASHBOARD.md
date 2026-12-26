@@ -1,5 +1,13 @@
 # Panel WebAdmin — alpha-0.8.11
 
+## RC.2 Build 86
+
+Panele konserwacyjny i Stage IV zachowują dokładne wartości liczników zbiorczych z `dashboard` powyżej granicy bezpiecznych liczb całkowitych JavaScript. Widoki szczegółowe i eksport migawki również korzystają z tych wartości. Przeglądarka oblicza różnice liczników wyszukiwania i transferów przed przeliczeniem ich na tempo do wykresu. Panel pokazuje błędy czatu i trzy wyniki kolejkowania, gdy proces publikuje te pola.
+
+Widok huba na żywo w Stage IV odświeża status co pięć sekund. Przycisk odświeżania sprawdza również żywotność i gotowość. Okno CPU jest mierzone między próbkami statusu także wtedy, gdy w międzyczasie wykonywana jest sonda gotowości lub TLS.
+
+## Pierwotny kontrakt alpha-0.8.11
+
 Ten etap dodaje panel główny WebAdmin i stałe podsumowanie statystyk. Punktem wyjścia jest main `9f72152`. Nie ma automatycznego scalenia. Nazwa gałęzi to `alpha-0.8.11`.
 
 Schemat v9 pozostaje bez zmian. Podsumowanie nie jest zapisywane w MariaDB. Nie dopisuje wiersza audytu, nie tworzy bana, nie wykonuje kick ani mute i nie zmienia konta. `GET /api/v1/status` i `GET /api/v1/health` pozostają dostępne samym tokenem procesu. Udowodniony grant administracyjny nie jest wymagany i nie jest odczytywany przez ten obiekt. Zapisy konfiguracji i bieżąca administracja huba pozostają w planach.

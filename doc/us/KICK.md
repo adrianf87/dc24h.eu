@@ -67,7 +67,9 @@ front under existing per-client/global queue caps and close/output deadlines.
 Preparation allocation failure leaves the target unchanged. After close commits,
 queue/allocation failure forces bounded immediate closure; the kick remains
 successful and a notice-failure counter records the missing notification. It is
-never retried. Slow clients cannot keep routing while terminal output drains.
+never retried. The committed `CloseCause::kicked` remains the terminal disconnect
+reason after that fallback, so connection logs keep `event=kicked`. Slow clients
+cannot keep routing while terminal output drains.
 
 The actor receives only a private success/refusal status. Commands and reasons do
 not fan out to public chat, including malformed/denied reserved commands. Other
@@ -110,8 +112,9 @@ Connect client for the actual operation.
 
 Native tests cover role hierarchy, VIP delegation, self/upward/Guest refusal,
 pending/backwards/stale targets, sender spoofing, flood limits, private command
-consumption, disabled ordinary chat, search cleanup, pinned output, allocation
-failures and queue-cap fallback. Real TCP/TLS tests verify private terminal fields,
+consumption, ME/PM/DMSG reserved-prefix handling, disabled ordinary chat, search
+and transfer cleanup, pinned output, allocation failures, queue-cap fallback and
+retained `event=kicked` after that fallback. Real TCP/TLS tests verify private terminal fields,
 exactly one public departure, no secret logs, counters and fresh GPA/PAS login.
 An actual ncdc victim displays the kick reason in both ADC and ADCS. Node/Chromium
 cover optional DTO parsing, redaction, integer precision and Polish mobile UI;

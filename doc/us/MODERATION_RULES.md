@@ -1,10 +1,10 @@
 # Moderation rules — alpha-0.8.8
 
-Kick, mute, unmute, account/CID/IP bans and ban revocation now share one
+Kick, mute, unmute, account/CID/IP bans and ban revocation share one
 allocation-free decision. The actor must hold the permission for that operation.
 The target must be the kind of subject the operation accepts, and must pass that
-operation's rank rule. This does not add a chat command, a SQL migration, a
-stored mute, a live `+ban`, or a browser button that performs moderation.
+operation's rank rule. The same ban decision checks the banned account and the
+creator on revocation.
 
 Schema v8 and migration files 1–8 stay unchanged. Wire and maintenance result
 codes stay the codes already returned by kick, mute and Ban Core. A specific
@@ -36,8 +36,8 @@ caller's checks. A disabled account still cannot maintain bans.
 | Mute and unmute | `users.mute` | Same session rule as kick. The two operations are not interchangeable with kick. VIP only when `users.mute` is delegated |
 | Ban account | `users.ban` and `blocks.manage` | Persistent account of strictly lower role. Self is refused. Guest is not an account |
 | Ban CID | `users.ban` and `blocks.manage` | A CID mapped to an account uses the account rule. An unmapped CID has no role target |
-| Ban IP address | `users.ban` and `blocks.manage` | Exact address only. There is no role target, so the block can include staff addresses |
-| Revoke ban | `users.ban` and `blocks.manage` | The actor may revoke a record they created. Otherwise the creator's account must be strictly lower. An account or mapped-CID subject must also still be strictly lower |
+| Ban IP address | `users.ban` and `blocks.manage` | An exact address or CIDR range. There is no role target, so the block can include staff addresses |
+| Revoke ban | `users.ban` and `blocks.manage` | The actor must own the record or strictly outrank its creator. In both cases, a banned account or an account linked to the CID must still have a strictly lower role |
 
 Moderator and higher roles receive kick and mute. Operator and higher roles
 receive both ban permissions together. Owner is included and does not bypass
@@ -56,7 +56,7 @@ rank as forbidden, all before password proof is accepted.
 - `KickCore` and the private `+kick` command
 - `MuteCore` and `+mute` / `+unmute`
 - `LoginHub::revoke_auth_session_as`
-- Ban create and revoke, including mapped CID and creator rank
+- Ban create and revoke, including live bans by nickname, mapped CID and creator rank
 
 `can_revoke` and `can_mute` use the same decision, with no separate identity, so
 self remains the caller's check there.
@@ -73,12 +73,6 @@ No account, nickname, address or secret is included.
 Older clients ignore the field. A malformed array clears the WebAdmin snapshot
 instead of showing a weaker rule. The bilingual Moderation page is read-only.
 It does not choose an actor or submit kick, mute or ban.
-
-## Not in this increment
-
-Persistent or timed mute, a live `+ban` command, subnet or hostname bans, an
-audit browser, and any change to who may already kick, mute or ban are not
-implemented. Publishing the table does not create those engines.
 
 ## Validation
 

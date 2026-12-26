@@ -219,7 +219,8 @@ private:
                            bool plain_bot_message);
     [[nodiscard]] bool addressed_to_bot(const Message& message) const noexcept;
     bool reply_to_command(Peer& peer, std::string_view text);
-    admin::MuteError mute_impl(Id actor, Id target, admin::MuteScope scope, bool enabled, users::TimePoint now);
+    admin::MuteError mute(Id actor, Id target, admin::MuteScope scope, bool enabled, users::TimePoint now, Peer* reply_to);
+    admin::MuteError mute_impl(Id actor, Id target, admin::MuteScope scope, bool enabled, users::TimePoint now, Peer* reply_to);
     [[nodiscard]] bool bot_nickname_reserved(std::string_view nickname) const noexcept;
     void route_chat(Id id, const Message& message, chat::Attempt& attempt);
     void relay(Peer& source, const std::shared_ptr<const PreparedFrame>& frame, bool include_source);

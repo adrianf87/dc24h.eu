@@ -20,7 +20,7 @@ This candidate extends the existing MariaDB ban service. Migration 0012 and narr
 
 ## Durable kick audit
 
-Migration `0012_live_kick_audit.sql` extends `dc24h_audit_events` with `users.kick`, target kind `session`, and started/succeeded/failed outcomes. ADC and private HTTP commit an intent before the reactor applies the kick, then save the outcome. A crash or uncertain outcome leaves a started record for review. Existing WebAdmin audit shows actor ID, process-local target lifetime ID, timestamp and outcome; lifetime IDs are not globally unique across restarts. Passwords, CID, nickname and reason are not stored. A database-free hub retains in-memory kick only. Back up, migrate and apply installer grants before updating. Older binaries cannot use schema 12; restore a compatible pre-upgrade backup before rollback.
+Migration 14 moves the kick records introduced in v12 from `dc24h_audit_events` to `dc24h_live_kick_audit`. ADC and private HTTP commit an intent before the reactor applies the kick, then save the outcome. A crash or uncertain outcome leaves a `started` record. Database operators can review the actor ID, process-local target lifetime ID, timestamp and outcome in the kick table. A database-free hub retains in-memory kick only. Apply migration 14 and grant both the hub and Stage IV account service `SELECT, INSERT, UPDATE (outcome)` on the kick table. The installer applies these grants on managed SQL accounts. [Build 86 upgrade](SERVER_UPGRADE.md)
 
 ## Qualification
 

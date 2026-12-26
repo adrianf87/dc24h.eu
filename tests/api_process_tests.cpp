@@ -739,7 +739,8 @@ void counters(const Programs& programs) {
         "parser_work_closed",
     });
     const auto metric = [](const Json& monitor, const char* key) { return std::stoll(monitor.at(key).get<std::string>()); };
-    require(sample.at("available") == true && metric(sample, "rss_bytes") > 0 && metric(sample, "cpu_window_ms") >= 0 &&
+    require(sample.at("available") == true && metric(sample, "rss_bytes") > 0 &&
+            sample.at("cpu_window_ms") == "0" && sample.at("cpu_delta_ms") == "0" &&
             sample.at("login_samples") == "0" && metric(sample, "reactor_samples") > 0 &&
             metric(sample, "reactor_max_ms") >= metric(sample, "reactor_last_ms") &&
             (sample.at("tracked_ips") == "0" || sample.at("tracked_ips") == "1"));
@@ -747,9 +748,11 @@ void counters(const Programs& programs) {
                             "tls_rate_rejected", "input_rate_closed", "parser_work_closed"}) {
         require(sample.at(key) == "0", "Unexpected monitoring counter " + std::string(key));
     }
-    std::this_thread::sleep_for(50ms);
+    constexpr auto window_minimum = 50ms;
+    std::this_thread::sleep_for(window_minimum);
+    require(fx.get(ready) == Json{{"status", "ready"}});
     const auto again = fx.get().at("monitoring");
-    require(metric(again, "cpu_window_ms") >= 1 &&
+    require(metric(again, "cpu_window_ms") >= window_minimum.count() &&
             metric(again, "cpu_user_ms") >= metric(sample, "cpu_user_ms") &&
             metric(again, "cpu_system_ms") >= metric(sample, "cpu_system_ms"));
     const auto log = fx.stop();
@@ -766,6 +769,8 @@ void counters(const Programs& programs) {
 void user_directory(const Programs& programs) {
     Fixture fx(programs);
     fx.start();
+    expect_keys(fx.get(users_route, false, 401), {"error"});
+    const auto pending = fx.peer();
     auto peer = fx.peer();
     peer.login("WebUser", 7);
     Json result;

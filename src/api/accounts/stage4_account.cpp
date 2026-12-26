@@ -4,11 +4,11 @@ namespace dc24h::api {
 using namespace accounts;
 using namespace accounts_detail;
 
-AccountHandler stage4_account_handler(database::Options options) {
+AccountHandler stage4_account_handler(database::Options options, security::RolePolicy roles) {
     // Equalize the expensive branch for unknown and ineligible identities.
     auto dummy = std::make_shared<accounts::detail::EncodedPassword>();
     accounts::detail::hash_password("stage4 dummy password proof", *dummy);
-    auto engine = admin::Engine(options,admin::Origin::stage4_session);
+    auto engine = admin::Engine(options,admin::Origin::stage4_session,roles);
     return [options=std::move(options),dummy=std::move(dummy),engine=std::move(engine)](const Request& request) mutable {
         if (request.target == webadmin_host_path) {
             try { return webadmin_host(request, options); }
@@ -24,7 +24,8 @@ AccountHandler stage4_account_handler(database::Options options) {
             catch (...) { return response(503, "{\"error\":\"tls_unavailable\"}"); }
         }
         if (request.target == "/api/v1/stage4/admin") {
-            try { return stage4_admin(request, options, engine); }
+            bool written = false;
+            try { return stage4_admin(request, options, engine, written); }
             catch (const HttpError& error) { return response(error.status,"{\"error\":"+json_string(error.key)+"}"); }
             catch (const admin::Error& error) {
                 switch (error.kind()) {
@@ -37,7 +38,7 @@ AccountHandler stage4_account_handler(database::Options options) {
                 }
             }
             catch (...) {}
-            return response(503,"{\"error\":\"unavailable\"}");
+            return response(503, written ? "{\"error\":\"outcome_unknown\"}" : "{\"error\":\"unavailable\"}");
         }
         // The Stage IV account service is not the live ADC/ADCS hub. Expose
         // only bounded account-directory aggregates over the trusted private

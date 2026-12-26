@@ -2,6 +2,7 @@
 
 #include "dc24h/accounts/account.hpp"
 #include "dc24h/database/database.hpp"
+#include "dc24h/security/roles.hpp"
 
 #include <array>
 #include <chrono>
@@ -10,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 
 namespace dc24h::admin {
 
@@ -17,8 +19,7 @@ namespace dc24h::admin {
 // process. Four grants, 600 seconds on the monotonic clock. Restart drops
 // them. They are not written to SQL and do not add an audit row.
 // Each slot also holds a public session id and a separate CSRF secret.
-// allows() is evaluated with the default role table. A configured VIP mask
-// is not applied to a grant. configuration.manage uses the restricted local
+// The configured VIP mask applies to audit.read. configuration.manage uses the restricted local
 // editor. POST /api/v1/management/authorize checks the live grant and
 // does not execute the operation. That contract is not one of the twelve routes.
 // Exact configuration edit routes and the Owner-only fixed hub status/action
@@ -39,8 +40,13 @@ struct IssuedAccess {
     std::string csrf;
 };
 
-enum class GrantCheck {
-    accepted, missing, forbidden, not_found, unavailable, outcome_unknown, csrf_required, rate_limited
+enum class GrantRefusal {
+    missing, forbidden, not_found, unavailable, outcome_unknown, csrf_required, rate_limited
+};
+
+struct AuthorizedAccess {
+    std::uint64_t actor;
+    accounts::Role role;
 };
 
 struct PermissionFact {
@@ -69,8 +75,8 @@ inline constexpr std::array<RouteTemplate, 12> access_routes{{
     {"POST", "/api/v1/audit", "audit.read"},
 }};
 
-[[nodiscard]] std::array<PermissionFact, 17> permission_facts(accounts::Role role) noexcept;
-[[nodiscard]] bool catalog_allowed(accounts::Role role, std::string_view permission) noexcept;
+[[nodiscard]] std::array<PermissionFact, 17> permission_facts(accounts::Role role, security::RolePolicy roles = {}) noexcept;
+[[nodiscard]] bool catalog_allowed(accounts::Role role, std::string_view permission, security::RolePolicy roles = {}) noexcept;
 // Concrete maintenance target. Unknown account mutations are allowed for any
 // role so the existing handler can answer 404. Paths outside maintenance are false.
 [[nodiscard]] bool route_allowed(accounts::Role role, std::string_view method, std::string_view target) noexcept;
@@ -79,22 +85,18 @@ inline constexpr std::array<RouteTemplate, 12> access_routes{{
 // that actor's grant. A full table replaces the soonest expiry.
 class AccessGate final {
 public:
-    explicit AccessGate(database::Options options);
+    explicit AccessGate(database::Options options, security::RolePolicy roles = {});
     // Active account required. Inactive accounts are refused before the password
-    // check. Empty and overlong proofs are rejected before SQL.
-    [[nodiscard]] IssuedAccess issue(std::uint64_t actor, std::string_view proof);
+    // check. Name-based proofs are restricted to Owners and Administrators.
+    [[nodiscard]] IssuedAccess issue(const std::variant<std::uint64_t, accounts::AccountName>& actor,
+        std::string_view proof);
     // Reloads the actor. A missing, expired or unknown token is missing.
     // A live account that no longer holds the route permission is forbidden.
     // Every call requires the session id and CSRF secret from the same slot.
     // The password proof does not call authorize. A full session window is rate_limited.
-    [[nodiscard]] GrantCheck authorize(std::string_view token, std::string_view method, std::string_view target,
+    [[nodiscard]] std::variant<GrantRefusal, AuthorizedAccess> authorize(
+        std::string_view token, std::string_view method, std::string_view target,
         std::string_view session, std::string_view csrf);
-    // Reloads the actor after a live grant was accepted. A missing grant, a
-    // missing row or an inactive account returns nullopt. Database failures throw.
-    [[nodiscard]] std::optional<accounts::Role> actor_role(std::string_view token);
-    // Call only after authorize() accepted the same request. The id is
-    // matched to the in-memory grant; it is never taken from the request body.
-    [[nodiscard]] std::optional<std::uint64_t> authorized_actor(std::string_view token) const noexcept;
 
 private:
     struct Slot {
@@ -117,6 +119,7 @@ private:
         void clear() noexcept;
     };
     database::Options options_;
+    security::RolePolicy roles_;
     std::array<Slot, access_grant_limit> slots_{};
     [[nodiscard]] std::size_t choose_slot(std::uint64_t actor) const noexcept;
 };

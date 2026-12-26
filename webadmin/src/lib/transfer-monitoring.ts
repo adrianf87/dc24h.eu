@@ -1,12 +1,13 @@
 import { TRANSFER_COUNTERS } from "./transfer-status.ts";
 import type { TransferCounter } from "./transfer-status.ts";
+import type { StatusCounter } from "./dashboard.ts";
 import type { HubSnapshot } from "./status.ts";
 
 export interface TransferObservation {
   at: number;
-  uptime: number;
+  uptime: StatusCounter;
   version: string;
-  counters: Record<TransferCounter, number>;
+  counters: Record<TransferCounter, StatusCounter>;
 }
 export interface TransferInterval {
   at: number;
@@ -27,8 +28,8 @@ export function observeTransfers(previous: readonly TransferObservation[], snaps
   const sample = { at, uptime: snapshot.server.uptime_seconds, version: snapshot.server.version, counters };
   const last = previous.at(-1);
   if (!last || at < last.at || at - last.at > TRANSFER_MAX_INTERVAL_MS ||
-    sample.uptime < last.uptime || sample.version !== last.version ||
-    TRANSFER_COUNTERS.some(key => counters[key] < last.counters[key])) return [sample];
+    BigInt(sample.uptime) < BigInt(last.uptime) || sample.version !== last.version ||
+    TRANSFER_COUNTERS.some(key => BigInt(counters[key]) < BigInt(last.counters[key]))) return [sample];
   // Keep the original baseline and its increments through rapid manual refreshes.
   if (at - last.at < TRANSFER_MIN_INTERVAL_MS) return [...previous];
   return [...previous, sample].slice(-TRANSFER_HISTORY_LIMIT);
@@ -38,7 +39,7 @@ export function transferIntervals(samples: readonly TransferObservation[]): Tran
   return samples.slice(1).map((sample, index) => {
     const before = samples[index];
     const seconds = (sample.at - before.at) / 1000;
-    const rate = (key: TransferCounter) => (sample.counters[key] - before.counters[key]) / seconds;
+    const rate = (key: TransferCounter) => Number(BigInt(sample.counters[key]) - BigInt(before.counters[key])) / seconds;
     return {
       at: sample.at, seconds,
       ctm: rate("ctm_received"), rcm: rate("rcm_received"),

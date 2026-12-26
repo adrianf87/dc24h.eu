@@ -20,7 +20,7 @@ Rozszerzenie istniejącej usługi banów MariaDB, z migracją 0012 i rozszerzeni
 
 ## Trwały audyt kicków
 
-Migracja `0012_live_kick_audit.sql` rozszerza istniejącą tabelę `dc24h_audit_events` o akcję `users.kick`, typ celu `session` i wyniki `started`, `succeeded`, `failed`. ADC i prywatne HTTP najpierw zapisują zamiar w SQL, następnie reaktor wykonuje operację i wynik jest zapisywany. Przy nieznanym wyniku lub awarii pozostaje wpis started do ręcznej weryfikacji. Historia jest dostępna w dotychczasowym audycie WebAdmin; zawiera ID aktora, lokalny identyfikator sesji docelowej, czas i wynik (ID sesji nie jest globalne między restartami). Nie zawiera haseł, CID, nicków ani powodów. Hub bez bazy zachowuje kick w pamięci, bez historii. Aktualizacja wymaga kopii zapasowej, migracji 12 i grantów instalatora. Starszy binarny hub nie obsługuje schematu 12; downgrade wymaga zgodnej kopii sprzed aktualizacji.
+Migracja 14 przenosi wpisy kicków wprowadzone w v12 z `dc24h_audit_events` do `dc24h_live_kick_audit`. ADC i prywatne HTTP zapisują zamiar w SQL przed wykonaniem operacji przez reaktor, a następnie zapisują wynik. Przy nieznanym wyniku lub awarii pozostaje wpis `started`. Operator bazy może sprawdzić w tabeli kicków ID aktora, identyfikator sesji w obrębie procesu, czas i wynik. Hub bez bazy obsługuje kick w pamięci. Zastosuj migrację 14 i przyznaj hubowi oraz usłudze kont Stage IV uprawnienia `SELECT, INSERT, UPDATE (outcome)` do tabeli kicków. Instalator nadaje je zarządzanym kontom SQL. [Aktualizacja Build 86](SERVER_UPGRADE.md)
 
 ## Weryfikacja
 

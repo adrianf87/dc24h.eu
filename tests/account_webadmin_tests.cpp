@@ -221,6 +221,14 @@ void run(const database::Options& options) {
     std::this_thread::sleep_for(std::chrono::milliseconds(1100));
     require(call("POST","/api/v1/accounts","actor_id="+actor_id+"&proof=Incorrect+administrator+password!&name=NoAccount&password=WebAdmin+test+password!").starts_with("HTTP/1.1 403"));
     require(repository.list_after().size()==2);
+    const auto target_id = std::to_string(target.account.id().value());
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    require(call("POST", "/api/v1/accounts", "actor_id="+target_id+
+        "&proof=WebAdmin+operator+password!&name=NoAccount&password=WebAdmin+test+password!").starts_with("HTTP/1.1 403"));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    require(call("POST", "/api/v1/bans", "actor_id="+target_id+
+        "&proof=WebAdmin+operator+password!&kind=ip&subject=192.0.2.1&reason=Policy&duration_seconds=3600")
+        .starts_with("HTTP/1.1 403"));
     actor=repository.update(actor,std::get<Account>(actor.account.with_access(Role::operator_,Status::active,now)));
     const auto limited=call("GET","/api/v1/management");
     require(limited.starts_with("HTTP/1.1 200"));
@@ -292,6 +300,9 @@ void run(const database::Options& options) {
     handler=api::account_handler(options,review);grant.clear();session.clear();csrf.clear();
     const auto proved_budget=call("POST","/api/v1/admin/access","actor_id="+actor_id+"&proof=WebAdmin+operator+password!",false);
     require(proved_budget.starts_with("HTTP/1.1 200"));take_secrets(proved_budget);
+    for (std::uint32_t i = 0; i < admin::session_request_limit; ++i) {
+        require(call("GET", "/api/v1/admin", "", true, false).find("csrf_required") != std::string::npos);
+    }
     for(std::uint32_t i=0;i<admin::session_request_limit;++i){
         require(call("GET","/api/v1/admin").starts_with("HTTP/1.1 200"));
     }

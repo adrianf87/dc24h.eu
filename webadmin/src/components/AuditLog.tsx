@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from "react";
-import {adminHeaders} from "../lib/adminAccess";
-import {parseAudit} from "../lib/audit";
+import {adminActor, adminHeaders} from "../lib/adminAccess";
+import {auditTargetLabel, parseAudit} from "../lib/audit";
 import type {AuditEvent} from "../lib/audit";
 import {readAccountResponse} from "../lib/accounts";
 import type {Copy} from "../languages/us";
@@ -14,10 +14,14 @@ export function AuditLog({t}:{t:Copy}) {
   const [serviceOnly, setServiceOnly] = useState(false);
   const proof = useRef("");
   const actor = useRef("");
-  const form = useRef<HTMLFormElement>(null);
+  const grantedActor = adminActor();
   const pending = useRef<AbortController | null>(null);
-  const visibleItems = items.filter(event => !serviceOnly || (event.target_kind === "service" && ["hub.start","hub.stop","hub.restart"].includes(event.action)));
-  useEffect(() => () => { proof.current = ""; pending.current?.abort(); }, []);
+  const visibleItems = items.filter(event => !serviceOnly || event.target_kind === "service");
+  useEffect(() => () => {
+    proof.current = "";
+    pending.current?.abort();
+    pending.current = null;
+  }, []);
   async function load(after: string) {
     if (!actor.current || !proof.current) { setMessage(t.auditUnavailable); return; }
     pending.current?.abort();
@@ -35,19 +39,28 @@ export function AuditLog({t}:{t:Copy}) {
         method: "POST", cache: "no-store", credentials: "same-origin", redirect: "error", signal: controller.signal,
         headers: {"Content-Type": "application/x-www-form-urlencoded", "X-DC24H-Admin": "1", ...adminHeaders()}, body,
       });
+      if (!response.ok) throw new Error("Audit request failed");
       const result = parseAudit(await readAccountResponse(response));
       if (pending.current !== controller) return;
-      if (!response.ok) { setItems([]); setNext(null); setMessage(t.auditUnavailable); return; }
+      if (after === "0" && result.next_after === null) proof.current = "";
       setItems(result.events);
       setNext(result.next_after);
       setCursor(after);
       setMessage(t.auditLoaded);
     } catch {
-      if (pending.current === controller) { setItems([]); setNext(null); setMessage(t.auditUnavailable); }
+      if (pending.current === controller) {
+        proof.current = "";
+        setItems([]);
+        setNext(null);
+        setMessage(t.auditUnavailable);
+      }
     } finally {
       body.forEach((_, key) => body.set(key, ""));
       clearTimeout(timer);
-      if (pending.current === controller) setBusy(false);
+      if (pending.current === controller) {
+        pending.current = null;
+        setBusy(false);
+      }
     }
   }
   function submit(event: React.FormEvent<HTMLFormElement>) {
@@ -63,18 +76,22 @@ export function AuditLog({t}:{t:Copy}) {
     <div className="card-heading"><div><h2>{t.auditTitle}</h2><p>{t.auditNote}</p></div></div>
     <p className="accounts-maintenance">{t.auditMaintenance}</p>
     {message && <p role="status">{message}</p>}
-    <form ref={form} onSubmit={submit}>
+    <form onSubmit={submit}>
       <fieldset disabled={busy}>
         <legend>{t.auditShow}</legend>
-        <label>{t.auditActor}<input name="actor_id" required pattern="[1-9][0-9]{0,18}" inputMode="numeric" autoComplete="off" /></label>
+        <label>{t.auditActor}<input name="actor_id" required pattern="[1-9][0-9]{0,18}" inputMode="numeric" autoComplete="off" defaultValue={grantedActor?.id ?? ""} readOnly={!!grantedActor} /></label>
         <label>{t.auditProof}<input name="proof" required type="password" maxLength={1024} autoComplete="off" /></label>
         <button className="button primary" type="submit">{busy ? t.accountsWorking : t.auditShow}</button>
       </fieldset>
     </form>
     <label className="configuration-confirm"><input type="checkbox" checked={serviceOnly} onChange={e => setServiceOnly(e.target.checked)}/>{t.auditServiceOnly}</label>
     <div className="accounts-table-wrap"><table><caption>{t.auditTable}</caption>
-      <thead><tr><th>ID</th><th>{t.auditWhen}</th><th>{t.auditAction}</th><th>{t.auditTarget}</th><th>{t.auditOutcome}</th></tr></thead>
-      <tbody>{visibleItems.length ? visibleItems.map(event => <tr key={event.id}><td>{event.id}</td><td>{new Date(event.occurred_at * 1000).toLocaleString()}</td><td><code>{event.action}</code></td><td>{t[event.target_kind === "account" ? "auditAccount" : event.target_kind === "ban" ? "auditBan" : event.target_kind === "service" ? "auditService" : "auditConfiguration"]} {event.target_id}</td><td>{event.outcome === "succeeded" ? t.auditSucceeded : event.outcome === "started" ? t.auditStarted : t.auditFailed}</td></tr>) : <tr><td colSpan={5}>{t.auditEmpty}</td></tr>}</tbody>
+      <thead><tr><th>ID</th><th>{t.auditWhen}</th><th>{t.auditActorId}</th><th>{t.auditAction}</th><th>{t.auditTarget}</th><th>{t.auditOutcome}</th></tr></thead>
+      <tbody>{visibleItems.length ? visibleItems.map(event => <tr key={event.id}>
+        <td>{event.id}</td><td>{new Date(event.occurred_at * 1000).toLocaleString()}</td><td>{event.actor_id}</td>
+        <td><code>{event.action}</code></td><td>{t[auditTargetLabel[event.target_kind]]} {event.target_id}</td>
+        <td>{event.outcome === "succeeded" ? t.auditSucceeded : event.outcome === "started" ? t.auditStarted : t.auditFailed}</td>
+      </tr>) : <tr><td colSpan={6}>{t.auditEmpty}</td></tr>}</tbody>
     </table></div>
     <div className="accounts-buttons">
       <button disabled={busy || cursor === "0" || !proof.current} onClick={() => void load("0")}>{t.accountsFirst}</button>

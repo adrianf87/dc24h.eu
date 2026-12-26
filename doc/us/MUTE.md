@@ -48,8 +48,8 @@ Names are exact and case-sensitive; this token syntax supports nicknames without
 spaces. Default scope is `all`. Public and private scopes are independent: muting
 public then private enables both; unmuting public leaves private muted. Repeated
 operations are idempotent and count as successful operations. There is no duration
-or reason argument in this stage. Unknown scopes, extra tokens or MSG flags are
-refused privately. Commands in DMSG/EMSG are ordinary private text and do not invoke
+or reason argument in this stage. Unknown scopes, extra tokens, line breaks and MSG
+flags are refused privately. Commands in DMSG/EMSG are ordinary private text and do not invoke
 administration. Prefixes such as `+muted` remain ordinary chat.
 
 The actor is the real current connection lifetime, never a client-supplied actor ID.
@@ -59,8 +59,9 @@ permission. VIP requires explicit `roles.vip_permissions=users.mute` and can aff
 Guest/Registered only. A `users.kick` grant alone does not grant mute, or vice versa.
 Self/equal/higher targets, missing/closing sessions and invalid time/scope are
 refused. Unknown roles and invalid policy masks fail closed. Both mute and unmute
-use the same authority checks; any authorized higher-role actor may clear a target's
-mute, regardless of who applied it. Muted staff retain authorized moderation access.
+check the actor's permission before reporting target availability. Any authorized
+higher-role actor may clear a target's mute, regardless of who applied it. Muted
+staff retain authorized moderation access.
 
 State/source/MSG checks and the existing shared message/byte flood guard run before
 command dispatch. Valid, malformed and denied reserved public commands are consumed
@@ -87,9 +88,11 @@ information. Blocked traffic remains subject to existing flood/output limits.
 Mute affects sending. Incoming public/private chat, hub notices, authenticated role,
 presence, search and transfer permissions remain available. Generic ISTA 125 reports
 a muted operation without disconnecting the sender. The target receives a fixed
-scope notice (ISTA 000) and the actor a private success/refusal. Notices are prepared
-before commit; allocation failure there leaves state unchanged. A post-commit notice
-failure does not roll back a successful change or permit automatic replay. Existing
+scope notice (ISTA 000) and the actor a private success/refusal. The hub serializes
+the target notice and the command acknowledgement before changing the flags.
+A preparation failure leaves the flags as they were and reports temporary
+unavailability. A post-commit notice failure does not roll back a successful change
+or permit automatic replay. Existing
 queue limits may close an overflowing peer. No mute subject, command or message text
 is added to logs or the status API.
 

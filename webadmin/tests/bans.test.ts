@@ -24,14 +24,12 @@ test("ban reasons accepted by the hub remain listable",()=>{
 });
 
 test("temporary lifecycle uses an exact boundary and revoke precedence",async()=>{
- const {banState,remainingSeconds,matchesFilter}=await import("../src/lib/bans.ts");
+ const {banState,remainingSeconds}=await import("../src/lib/bans.ts");
  const timed=parseBan({...ban,expires_at:20});
  assert.equal(banState(timed,19),"temporary");assert.equal(remainingSeconds(timed,19.25),1);
  assert.equal(banState(timed,20),"expired");assert.equal(remainingSeconds(timed,20),null);
  assert.equal(banState({...timed,revoked_at:10,revoked_by:"1"},30),"revoked");
  assert.equal(banState(parseBan(ban),30),"permanent");assert.equal(banState(timed,null),"unknown");
- assert.ok(matchesFilter(timed,"active",19));assert.ok(!matchesFilter(timed,"active",20));
- assert.ok(matchesFilter(timed,"expired",20));assert.ok(matchesFilter(timed,"all",null));
 });
 test("server observation survives normalization and ignores wall-clock skew",async()=>{
  const {serverTime,parseBanResult}=await import("../src/lib/bans.ts");

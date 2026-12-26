@@ -9,7 +9,7 @@
 Etap rozwija [Uprawnienia](PERMISSIONS.md) z main. Do zespołu należą Moderator,
 Operator, Administrator i Owner. Uprawnienia pochodzą ze sprawdzonej roli konta
 i uwierzytelnienia, nigdy z INF klienta ani wartości wybranej w przeglądarce.
-Registered/VIP pozostają poza spisem. Wyłączone konta zespołu są widoczne, lecz
+Konta Registered, VIP i Pinger pozostają poza spisem. Wyłączone konta zespołu są widoczne, lecz
 nie mogą się logować ani zatwierdzać operacji. Spis nie oznacza obecności online.
 
 ## Cykl życia zespołu
@@ -39,8 +39,9 @@ wykonaj w Kontach. Formularz nie nadaje ani nie odbiera Ownera.
 `dc24h-owner` instaluje się obok `dc24h` i `dc24h-account-admin`. Nie otwiera portów
 huba/API, nie wykonuje migracji i wypisuje wyłącznie stałe komunikaty oraz
 ID/rewizje. Czyta istniejącą prywatną konfigurację INI: baza włączona,
-uwierzytelnianie ADC wyłączone, aktualny czysty schemat v7. Ten etap nie zmienia
-plików migracji, manifestu ani schematu kont.
+uwierzytelnianie ADC wyłączone, aktualny czysty katalog migracji huba (odrzuca
+historię pending i dirty). Przyrost Operators nie zmieniał plików SQL; bieżące
+bazy używają migracji huba 0001–0014.
 
 Zatrzymaj **wszystkie** instancje huba i procesy zapisujące dane serwisowe.
 `--confirm-stopped` potwierdza wykonanie tej czynności; nie zatrzymuje ani nie
@@ -69,9 +70,10 @@ enabled = off
 ```
 
 Istniejący użytkownik SQL potrzebuje SELECT, INSERT, UPDATE i DELETE na właściwych
-tabelach kont/poświadczeń. Narzędzie nie nadaje grantów. Hasła kont umieść
-w osobnych prywatnych plikach; obowiązuje minimum 15 znaków i dotychczasowa
-polityka kont. Końcowe LF/CRLF jest usuwane. `[general] language = pl` włącza
+tabelach kont/poświadczeń oraz SELECT/UPDATE na `dc24h_emails`, gdy ta tabela
+Stage IV istnieje. Narzędzie nie nadaje grantów. Hasła kont umieść
+w osobnych prywatnych plikach; obowiązuje minimum 15 skalarów Unicode, maksimum
+1024 bajty UTF-8 i dotychczasowa polityka kont. Końcowe LF/CRLF jest usuwane. `[general] language = pl` włącza
 polskie komunikaty wyniku; klucze pól i opcje pozostają EN/US. `--help` opisuje
 oba polecenia, a `--version` nie czyta konfiguracji ani nie łączy się z SQL.
 
@@ -84,8 +86,11 @@ dc24h-owner --config /etc/dc24h/owner-maintenance.ini \
 ```
 
 Bootstrap tworzy **nowego aktywnego Ownera** z weryfikatorem scrypt. Odrzuca
-istnienie dowolnego Ownera, również wyłączonego. Nie awansuje istniejącego konta,
-nie resetuje zapomnianego hasła i odrzuca zajętą nazwę. Nieblokująca blokada
+istniejącego Ownera huba, również wyłączonego. Nie awansuje istniejącego konta,
+nie resetuje zapomnianego hasła i odrzuca zajętą nazwę. Gdy istnieją skrzynki
+Stage IV, Owner wyłącznie WebAdmin nie zajmuje miejsca Ownera huba. Wspólny
+Owner ze skrzynką `initial_owner` i poświadczeniem ADC zajmuje to miejsce, więc
+drugi Owner huba jest odrzucany. Nieblokująca blokada
 nazwana MariaDB zależna od bazy szereguje bootstrap/przekazanie własności.
 Dwie równoczesne próby nie mogą utworzyć dwóch pierwszych Ownerów. Zaufane
 bezpośrednie zapisy SQL pozostają poza tym protokołem i muszą być zatrzymane.
@@ -120,6 +125,13 @@ Wielu wcześniejszych Ownerów utworzonych zaufanym SQL pozostaje zachowanych;
 operacja zastępuje tylko potwierdzonego wykonawcę i nie zmienia liczby Ownerów.
 Nie scala takich kont ani nie odzyskuje do nich dostępu.
 
+Gdy istnieje `dc24h_emails`, przekazanie Ownera huba nie rusza skrzynek. Owner
+wyłącznie WebAdmin (`initial_owner=1` przy innym Ownerze) jest odrzucany, żeby
+skrzynka panelu nie została przy wyłączonym Administratorze. Przekazanie
+jedynego wspólnego Ownera przenosi skrzynkę `initial_owner` na następcę w tej
+samej transakcji, jeśli następca nie ma wiersza e-mail; następca ze skrzynką
+jest odrzucany.
+
 Hasła są sprawdzane przed blokadami; kompletne metadane i dokładne rekordy
 poświadczeń są weryfikowane ponownie pod blokadami kont w kolejności ID.
 Błędne hasła, stare rewizje, wskazanie siebie, wyłączony wykonawca, wykonawca
@@ -140,7 +152,10 @@ operatora, a nie krokami publikacji wydania.
 Testy natywne obejmują równoczesny bootstrap, wyłączonego istniejącego Ownera,
 oba hasła, hierarchię, stare dane i wyścig poświadczeń, wycofanie obu zmian przy
 braku DELETE, rewizje, zachowanie sekretów, unieważnienie ADC i stronicowanie
-zespołu mimo luk zwykłych kont. Rzeczywisty CLI działa w testach z tymczasową
+zespołu mimo luk zwykłych kont oraz kont Pinger, odmowę przekazania Ownera
+wyłącznie WebAdmin, przekazanie Ownera huba przy istniejących skrzynkach,
+przeniesienie skrzynki wspólnego Ownera i odmowę bootstrapu Ownera huba obok
+zapisanego wspólnego Ownera. Rzeczywisty CLI działa w testach z tymczasową
 MariaDB: bootstrap, przekazanie, stare żądanie, prawa plików i redakcja wyjścia.
 Prywatne HTTP, adapter Node i Chromium sprawdzają filtrowany spis, starsze API,
 degradację i polski widok mobilny. Pozostają testy rzeczywistego ncdc ADC/ADCS.

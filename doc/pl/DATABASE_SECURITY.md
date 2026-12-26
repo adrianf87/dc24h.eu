@@ -25,3 +25,7 @@ Wiersze są wstawiane w jednej zwykłej transakcji z wiązanymi parametrami. Pli
 Nie ma harmonogramu kopii, kopii poza hostem ani repliki. Uprawnienia katalogu danych MariaDB zostają przy operatorze. To nie zamyka zagrożenia szczątkowego T14. Schemat v9 pozostaje bez zmian. Nie dodano licznika statusu, strony WebAdmin, klucza INI ani ustawienia Apache. Start nadal nie migruje. `Require local` zostaje.
 
 `database.process` sprawdza czystą migawkę, tryb tylko dla właściciela, odmowę dowiązania symbolicznego, istniejącej ścieżki, pliku czytelnego dla grupy i uszkodzonej końcówki, podróż binarną poświadczenia oraz odmowę, gdy schemat nie jest bieżący albo baza jest wyłączona.
+
+## RC.2 Build 86
+
+Natywne polecenie kopii wymaga czystego schematu v14 i obejmuje obie tabele audytu. Przywracanie wczytuje natywne archiwa ze schematów v9–v14 do pustych tabel aplikacji w v14 po sprawdzeniu rejestru migracji. Wpisy kicków z archiwów v12–v13 trafiają przy przywracaniu do `dc24h_live_kick_audit`. Instalator offline korzysta z osobnego pełnego zrzutu SQL na potrzeby wycofania aktualizacji. [Aktualizacja offline](SERVER_UPGRADE.md)

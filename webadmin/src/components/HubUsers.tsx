@@ -1,37 +1,41 @@
 import { useEffect, useState } from "react";
 import type { Copy } from "../languages/us";
 import type { HubSnapshot } from "../lib/status";
-import { decideSession, parseHubUsers } from "../lib/users";
+import { MAX_USERS_RESPONSE_BYTES, decideSession, parseHubUsers } from "../lib/users";
 import type { HubUsersDirectory, SessionDecision } from "../lib/users";
 import { ROLE_KEYS } from "../lib/roles";
 import type { RoleKey } from "../lib/roles";
 import { readBoundedJson } from "../lib/read-bounded-json";
 
-export function HubUsers({ snapshot, t, enabled }: { snapshot: HubSnapshot | null; t: Copy; enabled: boolean }) {
-  const [directory, setDirectory] = useState<HubUsersDirectory | null>(null);
-  const [available, setAvailable] = useState(false);
+export function HubUsers({ snapshot, t, enabled, completedChecks }: {
+  snapshot: HubSnapshot | null; t: Copy; enabled: boolean; completedChecks: number;
+}) {
+  const [directory, setDirectory] = useState<HubUsersDirectory | null>();
   const [actor, setActor] = useState<RoleKey>("moderator");
   const roles = snapshot?.configuration?.roles;
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || completedChecks === 0) return;
     let alive = true;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    const timer = setTimeout(() => controller.abort(), 4000);
     void (async () => {
       try {
         const response = await fetch("./admin-api/v1/users", { signal: controller.signal, cache: "no-store", credentials: "same-origin", redirect: "error" });
-        if (!response.ok) throw new Error();
-        const parsed = parseHubUsers(await readBoundedJson(response));
-        if (alive) { setDirectory(parsed); setAvailable(true); }
+        if (!response.ok) {
+          void response.body?.cancel().catch(() => {});
+          throw new Error("User directory unavailable");
+        }
+        const parsed = parseHubUsers(await readBoundedJson(response, MAX_USERS_RESPONSE_BYTES));
+        if (alive) setDirectory(controller.signal.aborted ? null : parsed);
       } catch {
-        if (alive) { setDirectory(null); setAvailable(false); }
+        if (alive) setDirectory(null);
       } finally {
         clearTimeout(timer);
       }
     })();
     return () => { alive = false; controller.abort(); clearTimeout(timer); };
-  }, [enabled, snapshot?.server.uptime_seconds, snapshot?.users.online]);
+  }, [enabled, completedChecks]);
 
   function decision(target: RoleKey, operation: "kick" | "mute" | "unmute"): SessionDecision | null {
     if (!roles) return null;
@@ -48,8 +52,9 @@ export function HubUsers({ snapshot, t, enabled }: { snapshot: HubSnapshot | nul
   return <section className="card" data-testid="hub-users" aria-label={t.usersTitle}>
     <div className="card-heading"><div><h2>{t.usersTable}</h2><p>{t.usersSub}</p></div></div>
     <p className="users-note">{t.usersNote}</p>
-    {!available && <p>{t.usersUnavailable}</p>}
-    {available && directory && <>
+    {(!enabled || directory === null) && <p role="status">{t.usersUnavailable}</p>}
+    {enabled && directory === undefined && <p role="status">{t.usersLoading}</p>}
+    {enabled && directory && <>
       {directory.truncated && <p>{t.usersTruncated}</p>}
       {roles && <label>{t.usersActor}
         <select aria-label={t.usersActor} value={actor} onChange={(event) => setActor(event.target.value as RoleKey)}>
@@ -74,7 +79,7 @@ export function HubUsers({ snapshot, t, enabled }: { snapshot: HubSnapshot | nul
             <td>{user.private_muted ? t.usersMuted : t.usersOpen}</td>
             <td className="users-actions">
               {(["kick", "mute", "unmute"] as const).map((operation) => <span key={operation} data-operation={operation}>
-                <code className="users-command">{operation === "kick" ? `+kick ${user.nickname}` : operation === "mute" ? `+mute ${user.nickname}` : `+unmute ${user.nickname}`}</code>
+                <code className="users-command" dir="ltr">+{operation} <bdi>{user.nickname}</bdi></code>
                 {" "}{label(decision(user.role, operation))}
               </span>)}
             </td>

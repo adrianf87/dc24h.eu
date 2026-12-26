@@ -12,6 +12,10 @@ export function AdminCore({t}:{t:Copy}) {
  const proof=useRef<HTMLInputElement>(null);
  const catalog=useRef<AbortController|null>(null);
  const access=useRef<AbortController|null>(null);
+ function clearAccess(){
+  catalog.current?.abort();catalog.current=null;
+  clearAdminGrant();setPending([]);setSnapshot(null);setBusy(false);
+ }
  async function load(){
   catalog.current?.abort();const controller=new AbortController();catalog.current=controller;setBusy(true);
   const timer=setTimeout(()=>controller.abort(),5000);
@@ -27,7 +31,8 @@ export function AdminCore({t}:{t:Copy}) {
   event.preventDefault();if(proving)return;
   const data=new FormData(event.currentTarget);
   const body=new URLSearchParams();
-  body.set("actor_id",String(data.get("actor_id")??""));
+  const actorId=String(data.get("actor_id")??"");
+  body.set("actor_id",actorId);
   body.set("proof",String(data.get("proof")??""));
   if(proof.current)proof.current.value="";
   access.current?.abort();const controller=new AbortController();access.current=controller;
@@ -37,16 +42,16 @@ export function AdminCore({t}:{t:Copy}) {
    const response=await fetch("./admin-api/v1/admin/access",{method:"POST",signal:controller.signal,cache:"no-store",credentials:"same-origin",redirect:"error",
     headers:{"Content-Type":"application/x-www-form-urlencoded","X-DC24H-Admin":"1"},body});
    const value=parseAccess(await readAccountResponse(response));
-   if(!response.ok||access.current!==controller)throw new Error();
+   if(!response.ok||access.current!==controller||controller.signal.aborted||value.actor.id!==actorId)throw new Error();
    setAdminAccess(value);
    setPending(value.permissions.filter(item=>!item.implemented).map(item=>item.key));
    setAccessMessage(t.accessGranted);
    void load();
   }catch{
-   if(access.current===controller){clearAdminGrant();setPending([]);setAccessMessage(t.accessUnavailable);}
+   if(access.current===controller){clearAccess();setAccessMessage(t.accessUnavailable);}
   }finally{body.forEach((_,key)=>body.set(key,""));clearTimeout(timer);if(access.current===controller)setProving(false);}
  }
- function forget(){clearAdminGrant();setPending([]);setAccessMessage("");if(proof.current)proof.current.value="";}
+ function forget(){clearAccess();setAccessMessage("");if(proof.current)proof.current.value="";}
  return <section className="card accounts-card" data-testid="admin-core">
   <div className="card-heading"><div><h2>{t.adminCoreTitle}</h2><p>{t.adminCoreNote}</p></div><button className="button secondary" type="button" disabled={busy||proving} onClick={()=>void load()}>{t.accountsReload}</button></div>
   <form onSubmit={event=>void prove(event)}>

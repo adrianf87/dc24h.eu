@@ -1,6 +1,6 @@
 import { PRODUCT_NAME } from "./branding.ts";
-import { isUint64Decimal, parseDashboard } from "./dashboard.ts";
-import type { DashboardSnapshot } from "./dashboard.ts";
+import { counter, isUint64Decimal, parseDashboard, readCounter } from "./dashboard.ts";
+import type { DashboardSnapshot, StatusCounter } from "./dashboard.ts";
 import {parseMute} from "./mute.ts";
 import type {MuteSnapshot} from "./mute.ts";
 import {parseKick} from "./kick.ts";
@@ -16,9 +16,8 @@ import { parseShareLimits, parseUserLimits } from "./user-limits.ts";
 import type { ShareLimits, UserLimits } from "./user-limits.ts";
 const PRODUCT_ID = "dc24h";
 const STATUS_API_VERSION = "v1";
-export const WEBADMIN_VERSION = "0.9.20-rc.2+build.85";
-export const WEBADMIN_RELEASE_NAME = "RC.2 Build 85";
-type ChatCounter = number | string;
+export const WEBADMIN_VERSION = "0.9.20-rc.2+build.86";
+export const WEBADMIN_RELEASE_NAME = "RC.2 Build 86";
 export interface HubSnapshot {
   api_version: typeof STATUS_API_VERSION;
   server: {
@@ -36,32 +35,32 @@ export interface HubSnapshot {
     share_limits?: ShareLimits;
     user_limits?: UserLimits;
     core_running: boolean;
-    uptime_seconds: number;
+    uptime_seconds: StatusCounter;
   };
   network: {
     active_connections: number;
-    accepted_connections: number;
-    adc_frames: number;
-    adcs_handshakes: number;
-    security_rejected: number;
-    security_closed: number;
-    rejected_connections: number;
-    closed_connections: number;
-    received_bytes: number | string;
-    sent_bytes: number | string;
+    accepted_connections: StatusCounter;
+    adc_frames: StatusCounter;
+    adcs_handshakes: StatusCounter;
+    security_rejected: StatusCounter;
+    security_closed: StatusCounter;
+    rejected_connections: StatusCounter;
+    closed_connections: StatusCounter;
+    received_bytes: StatusCounter;
+    sent_bytes: StatusCounter;
     peak_connections: number;
   };
-  users: { online: number; peak_online: number; successful_logins: number };
+  users: { online: number; peak_online: number; successful_logins: StatusCounter };
   chat: {
-    received: ChatCounter;
-    public_dispatches: ChatCounter;
-    private_dispatches: ChatCounter;
-    rejected: ChatCounter;
-    flood_limited: ChatCounter;
-    errors: ChatCounter;
-    queued: ChatCounter;
-    unavailable: ChatCounter;
-    refused: ChatCounter;
+    received: StatusCounter;
+    public_dispatches: StatusCounter;
+    private_dispatches: StatusCounter;
+    rejected: StatusCounter;
+    flood_limited: StatusCounter;
+    errors: StatusCounter;
+    queued: StatusCounter;
+    unavailable: StatusCounter;
+    refused: StatusCounter;
   };
   kick?: KickSnapshot;
   ban_refresh?: BanRefreshSnapshot;
@@ -81,7 +80,7 @@ export interface RemoteStatusProjection {
   server: { version: string; running: boolean; uptime_seconds: number };
   network: { active_connections: number; accepted_connections: number; security_rejected?: number };
   users: { online: number; peak_online: number };
-  chat: { received: ChatCounter; rejected: ChatCounter };
+  chat: { received: StatusCounter; rejected: StatusCounter };
   search?: { queries: number; results: number };
   transfers?: { ctm: number; rcm: number };
 }
@@ -127,20 +126,6 @@ const record = (value: unknown): Record<string, unknown> => {
     throw new Error("Invalid API response");
   return value as Record<string, unknown>;
 };
-const counter = (value: unknown): number => {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
-    throw new Error("Invalid API counter");
-  return value;
-};
-function exactCounter(value: unknown, exact?: string): number | string {
-  if (exact === undefined) return counter(value);
-  const numeric = Number(exact);
-  if (Number.isSafeInteger(numeric) && value === numeric) return numeric;
-  // The parsed C++ number may be rounded. The validated dashboard decimal
-  // preserves the exact value through the adapter, browser and JSON export.
-  if (!Number.isSafeInteger(numeric) && (value === numeric || value === exact)) return exact;
-  throw new Error("Inconsistent dashboard");
-}
 export class UnsupportedStatusContract extends Error {}
 
 function validProductVersion(version: unknown): version is string {
@@ -165,13 +150,13 @@ export function parseRemoteSummary(value: unknown, receiptUnixMs = Date.now()): 
     !validProductVersion(server.version) ||
     typeof server.core_running !== "boolean") throw new Error("Invalid remote status schema");
 
-  const chatCounter = (value: unknown, key: "chat_received" | "chat_rejected"): ChatCounter => {
+  const chatCounter = (value: unknown, key: "chat_received" | "chat_rejected"): StatusCounter => {
     if (typeof value !== "number") throw new Error("Invalid remote chat counter");
     if (Number.isSafeInteger(value)) return counter(value);
     const dashboard = record(root.dashboard);
     const exact = dashboard[key];
     if (dashboard.schema !== 1 || !isUint64Decimal(exact)) throw new Error("Invalid remote chat counter");
-    return exactCounter(value, exact);
+    return readCounter(value, exact);
   };
 
   // Construct new objects from a fixed whitelist. Unknown upstream fields,
@@ -212,7 +197,6 @@ export function parseRemoteSummary(value: unknown, receiptUnixMs = Date.now()): 
   }
   return result;
 }
-const decimalText = /^(0|[1-9][0-9]{0,19})$/;
 const monitoringKeys = [
   "cpu_user_ms",
   "cpu_system_ms",
@@ -240,7 +224,7 @@ function parseMonitoring(value: unknown): MonitoringSample {
   const parsed = { available: sample.available } as MonitoringSample;
   for (const key of monitoringKeys) {
     const field = sample[key];
-    if (typeof field !== "string" || !decimalText.test(field)) throw new Error("Invalid monitoring sample");
+    if (!isUint64Decimal(field)) throw new Error("Invalid monitoring sample");
     parsed[key] = field;
   }
   return parsed;
@@ -278,82 +262,62 @@ export function parseSnapshot(value: unknown): HubSnapshot {
   const kick = root.kick === undefined ? undefined : parseKick(root.kick);
   const ban_refresh = root.ban_refresh === undefined ? undefined : parseBanRefresh(root.ban_refresh);
   const mute = root.mute === undefined ? undefined : parseMute(root.mute);
-  const search = root.search === undefined ? undefined : parseSearch(root.search);
-  const transfers = root.transfers === undefined ? undefined : parseTransfers(root.transfers);
   const dashboard = root.dashboard === undefined ? undefined : parseDashboard(root.dashboard);
+  const search = root.search === undefined ? undefined : parseSearch(root.search, dashboard);
+  const transfers = root.transfers === undefined ? undefined : parseTransfers(root.transfers, dashboard);
   const monitoring = root.monitoring === undefined ? undefined : parseMonitoring(root.monitoring);
-  const uptime = counter(server.uptime_seconds);
+  const uptime = readCounter(server.uptime_seconds, dashboard?.uptime_seconds);
   const networkValues = {
     active_connections: counter(network.active_connections),
-    accepted_connections: counter(network.accepted_connections),
-    adc_frames: counter(network.adc_frames),
-    adcs_handshakes: counter(network.adcs_handshakes),
-    security_rejected: counter(network.security_rejected),
-    security_closed: counter(network.security_closed),
-    rejected_connections: counter(network.rejected_connections),
-    closed_connections: counter(network.closed_connections),
-    received_bytes: exactCounter(network.received_bytes, dashboard?.bytes_received),
-    sent_bytes: exactCounter(network.sent_bytes, dashboard?.bytes_sent),
+    accepted_connections: readCounter(network.accepted_connections, dashboard?.connections_accepted),
+    adc_frames: readCounter(network.adc_frames, dashboard?.adc_frames),
+    adcs_handshakes: readCounter(network.adcs_handshakes, dashboard?.adcs_handshakes),
+    security_rejected: readCounter(network.security_rejected, dashboard?.security_rejected),
+    security_closed: readCounter(network.security_closed, dashboard?.security_closed),
+    rejected_connections: readCounter(network.rejected_connections, dashboard?.connections_rejected),
+    closed_connections: readCounter(network.closed_connections, dashboard?.connections_closed),
+    received_bytes: readCounter(network.received_bytes, dashboard?.bytes_received),
+    sent_bytes: readCounter(network.sent_bytes, dashboard?.bytes_sent),
     peak_connections: counter(network.peak_connections),
   };
   const userValues = {
     online: counter(users.online),
     peak_online: counter(users.peak_online),
-    successful_logins: counter(users.successful_logins),
+    successful_logins: readCounter(users.successful_logins, dashboard?.users_logins),
   };
   const chatValues = {
-    received: exactCounter(chat.received, dashboard?.chat_received),
-    public_dispatches: exactCounter(chat.public_dispatches, dashboard?.chat_public),
-    private_dispatches: exactCounter(chat.private_dispatches, dashboard?.chat_private),
-    rejected: exactCounter(chat.rejected, dashboard?.chat_rejected),
-    flood_limited: exactCounter(chat.flood_limited, dashboard?.chat_flood_limited),
-    errors: exactCounter(chat.errors, dashboard?.chat_errors),
-    queued: exactCounter(chat.queued, dashboard?.chat_queued),
-    unavailable: exactCounter(chat.unavailable, dashboard?.chat_unavailable),
-    refused: exactCounter(chat.refused, dashboard?.chat_refused),
+    received: readCounter(chat.received, dashboard?.chat_received),
+    public_dispatches: readCounter(chat.public_dispatches, dashboard?.chat_public),
+    private_dispatches: readCounter(chat.private_dispatches, dashboard?.chat_private),
+    rejected: readCounter(chat.rejected, dashboard?.chat_rejected),
+    flood_limited: readCounter(chat.flood_limited, dashboard?.chat_flood_limited),
+    errors: readCounter(chat.errors, dashboard?.chat_errors),
+    queued: readCounter(chat.queued, dashboard?.chat_queued),
+    unavailable: readCounter(chat.unavailable, dashboard?.chat_unavailable),
+    refused: readCounter(chat.refused, dashboard?.chat_refused),
   };
   if (dashboard) {
-    const agree = (decimal: string, value: number) => {
-      if (decimal !== String(value)) throw new Error("Inconsistent dashboard");
-    };
     if (
       dashboard.core_running !== server.core_running ||
       dashboard.database_enabled !== database.enabled ||
-      dashboard.uptime_seconds !== String(uptime)
+      dashboard.connections_active !== String(networkValues.active_connections) ||
+      dashboard.connections_peak !== String(networkValues.peak_connections) ||
+      dashboard.users_online !== String(userValues.online) ||
+      dashboard.users_peak !== String(userValues.peak_online)
     ) {
       throw new Error("Inconsistent dashboard");
     }
-    agree(dashboard.connections_active, networkValues.active_connections);
-    agree(dashboard.connections_peak, networkValues.peak_connections);
-    agree(dashboard.connections_accepted, networkValues.accepted_connections);
-    agree(dashboard.connections_rejected, networkValues.rejected_connections);
-    agree(dashboard.connections_closed, networkValues.closed_connections);
-    agree(dashboard.security_rejected, networkValues.security_rejected);
-    agree(dashboard.security_closed, networkValues.security_closed);
-    agree(dashboard.adc_frames, networkValues.adc_frames);
-    agree(dashboard.adcs_handshakes, networkValues.adcs_handshakes);
-    agree(dashboard.users_online, userValues.online);
-    agree(dashboard.users_peak, userValues.peak_online);
-    agree(dashboard.users_logins, userValues.successful_logins);
     if (!kick || !mute || !search || !transfers) throw new Error("Incomplete dashboard");
     if (
       dashboard.kicks_succeeded !== kick.succeeded ||
       dashboard.kicks_refused !== kick.refused ||
       dashboard.mutes_applied !== mute.applied ||
       dashboard.mutes_public_blocked !== mute.public_blocked ||
-      dashboard.mutes_private_blocked !== mute.private_blocked
+      dashboard.mutes_private_blocked !== mute.private_blocked ||
+      dashboard.search_tracked !== String(search.statistics.tracked_searches)
     ) {
       throw new Error("Inconsistent dashboard");
     }
-    agree(dashboard.search_queries, search.statistics.queries_received);
-    agree(dashboard.search_routed, search.statistics.queries_routed);
-    agree(dashboard.search_rejected, search.statistics.queries_rejected);
-    agree(dashboard.search_results, search.statistics.results_received);
-    agree(dashboard.search_tracked, search.statistics.tracked_searches);
-    agree(dashboard.transfers_ctm, transfers.statistics.ctm_received);
-    agree(dashboard.transfers_rcm, transfers.statistics.rcm_received);
-    agree(dashboard.transfers_peer_unsupported, transfers.statistics.peer_protocol_unsupported);
-    agree(dashboard.transfers_peer_failed, transfers.statistics.peer_connection_failed);
   }
   // Normalize the allowlisted fields; never forward unknown data or credentials.
   return {
@@ -388,13 +352,14 @@ export function parseSnapshot(value: unknown): HubSnapshot {
     ...(monitoring === undefined ? {} : { monitoring }),
   };
 }
-export function duration(seconds: number, locale = "en-US"): string {
-  const format = (value: number, unit: string) =>
+export function duration(seconds: StatusCounter, locale = "en-US"): string {
+  const format = (value: bigint, unit: string) =>
     new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: locale.startsWith("pl") ? "short" : "narrow" }).format(value);
-  const days = Math.floor(seconds / 86400);
-  const hours = Math.floor(seconds / 3600) % 24;
-  const minutes = Math.floor(seconds / 60) % 60;
-  const remainder = seconds % 60;
+  const total = BigInt(seconds);
+  const days = total / 86400n;
+  const hours = total / 3600n % 24n;
+  const minutes = total / 60n % 60n;
+  const remainder = total % 60n;
   if (days) return `${format(days, "day")} ${format(hours, "hour")}`;
   if (hours) return `${format(hours, "hour")} ${format(minutes, "minute")}`;
   if (minutes) return `${format(minutes, "minute")} ${format(remainder, "second")}`;

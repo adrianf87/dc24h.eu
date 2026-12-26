@@ -5,7 +5,6 @@ namespace dc24h::database::backup_detail {
 [[noreturn]] void refuse() { throw std::runtime_error("Database backup refused"); }
 
 void require_current(Connection& connection) {
-    constexpr unsigned int backup_schema_version = 13;
     if (migration_catalog().size() != backup_schema_version) { throw MigrationError(MigrationErrorKind::history); }
     const auto status = inspect_migrations(connection);
     if (status.dirty) { throw MigrationError(MigrationErrorKind::dirty); }

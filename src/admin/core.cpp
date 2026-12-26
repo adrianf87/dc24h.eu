@@ -26,7 +26,9 @@ struct Record {
     }
 };
 accounts::StoredAccount find(accounts::AccountRepository& repository, AccountRef ref) {
-    const auto result = repository.find_by_id(*accounts::AccountId::from_value(ref.id));
+    const auto id = accounts::AccountId::from_value(ref.id);
+    if (!id) { fail(ErrorKind::invalid_input); }
+    const auto result = repository.find_by_id(*id);
     if (!result) { fail(ErrorKind::not_found); }
     if (ref.revision && ref.revision != result->revision) { fail(ErrorKind::stale); }
     return *result;
@@ -43,6 +45,9 @@ void validate(const Command& c, bool session) {
         if(c.action==Action::ban_create){
             if(!empty(c.target)||c.subject.empty()||c.reason.empty()||!bans::parse_kind(bans::kind_key(c.ban_kind))||(c.expires_at&&c.duration_seconds)){fail(ErrorKind::invalid_input);}
             if(c.duration_seconds){(void)bans::expires_after(c.time,*c.duration_seconds);}
+            if (c.expires_at && (*c.expires_at <= c.time || *c.expires_at > accounts::max_timestamp)) {
+                fail(ErrorKind::invalid_input);
+            }
         }
         else if(!valid_id(c.target.id)||!valid_id(c.target.revision)||!c.subject.empty()||!c.reason.empty()||c.expires_at||c.duration_seconds||c.ban_kind!=bans::Kind::account){fail(ErrorKind::invalid_input);}
         return;
@@ -94,7 +99,8 @@ const char* Error::what() const noexcept {
     }
     return "Administrative command refused";
 }
-Engine::Engine(database::Options options, Origin origin) : options_(std::move(options)), origin_(origin) {
+Engine::Engine(database::Options options, Origin origin, security::RolePolicy roles)
+    : options_(std::move(options)), origin_(origin), roles_(roles) {
     database::validate(options_);
     if (origin != Origin::maintenance_api && origin != Origin::owner_cli && origin != Origin::stage4_session) {
         fail(ErrorKind::invalid_input);
@@ -181,32 +187,35 @@ std::vector<bans::Record> Engine::bans_list(std::uint64_t after,bans::Filter fil
     database::Connection connection(options_);
     return bans::Repository(connection).list(after,filter,now,limit);
 }
-std::vector<audit::Event> Engine::audit_list(std::uint64_t actor, std::string_view proof,
+audit::Page Engine::audit_list(std::uint64_t actor, std::string_view proof,
     std::uint64_t after, std::uint64_t revision) {
     const bool session = origin_ == Origin::stage4_session;
     if (!valid_id(actor) || after > maximum || revision > maximum || proof.size() > 1024 ||
-        (session && (!revision || !proof.empty()))) { fail(ErrorKind::invalid_input); }
+        (session ? (!revision || !proof.empty()) : proof.empty())) { fail(ErrorKind::invalid_input); }
     try {
         database::Connection connection(options_);
         accounts::AccountRepository repository(connection);
-        const auto stored = repository.find_by_id(*accounts::AccountId::from_value(actor));
+        const auto id = accounts::AccountId::from_value(actor);
+        if (!id) { fail(ErrorKind::invalid_input); }
+        const auto stored = repository.find_by_id(*id);
         if (!stored) { fail(ErrorKind::not_found); }
         if (revision && stored->revision != revision) { fail(ErrorKind::stale); }
-        if (stored->account.status() != accounts::Status::active || !security::allows(stored->account.role(), security::Permission::read_audit)) {
+        if (stored->account.status() != accounts::Status::active ||
+            !security::allows(stored->account.role(), security::Permission::read_audit, roles_)) {
             fail(ErrorKind::forbidden);
         }
         if (!session) {
             const auto verdict = accounts::PasswordSecurityService(connection).verify(stored->account.id(), proof);
             if (verdict == accounts::PasswordVerification::unavailable) { fail(ErrorKind::unavailable); }
             if (verdict != accounts::PasswordVerification::matched) { fail(ErrorKind::forbidden); }
-            if (revision && repository.find_by_id(stored->account.id()) != stored) { fail(ErrorKind::stale); }
+            if (repository.find_by_id(stored->account.id()) != stored) { fail(ErrorKind::stale); }
         }
         return audit::Repository(connection).list(after);
     } catch (const audit::Error&) { fail(ErrorKind::unavailable);
     } catch (const accounts::PasswordSecurityError& error) {
         fail(error.kind() == accounts::PasswordSecurityErrorKind::invalid_password ? ErrorKind::invalid_input : ErrorKind::unavailable);
     } catch (const accounts::RepositoryError&) { fail(ErrorKind::unavailable);
-    } catch (const database::Error& error) { fail(error.outcome_unknown() ? ErrorKind::outcome_unknown : ErrorKind::unavailable);
+    } catch (const database::Error&) { fail(ErrorKind::unavailable);
     } catch (const Error&) { throw; }
     catch (const std::bad_alloc&) { throw; }
     catch (...) { fail(ErrorKind::unavailable); }

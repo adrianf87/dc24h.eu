@@ -76,15 +76,10 @@ std::string Server::Impl::dispatch(const Request& request, int peer_pid, std::st
             ? response(200, "{\"status\":\"ready\"}\n")
             : response(503, "{\"error\":\"not_ready\"}\n");
     }
-    if (request.target == "/api/v1/status") { operation = "status"; return response(200, status_json(status(), counters)); }
+    if (request.target == "/api/v1/status") { operation = "status"; return status_response(); }
     if (request.target == "/api/v1/users" && users) {
         operation = "users";
-        auto json=users_json(users());
-        if(live_kick&&!moderation_instance.empty()){
-            json.resize(json.size()-2);
-            json+=",\"moderation_instance\":"+json_text(moderation_instance)+"}\n";
-        }
-        return response(200,json);
+        return response(200, users_json(users(), live_kick ? moderation_instance : std::string_view{}));
     }
     return response(404, "{\"error\":\"not_found\"}\n");
 }

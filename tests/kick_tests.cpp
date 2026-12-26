@@ -111,7 +111,12 @@ void hierarchy_and_command() {
     require(drain(hub,4).starts_with("ISTA 000 User\\skicked"));
     require(drain(hub,2).empty()&&drain(hub,8).empty());
     hub.receive(1,parse("BMSG "+reg+" Suppressed"));require(drain(hub,2).empty());
+    hub.receive(2,parse("DSCH "+mod+" "+reg+" ANAfterKick TOAfterKick"));
+    require(drain(hub,1).empty()&&hub.search_statistics().tracked_searches==0);
+    hub.receive(2,parse("DCTM "+mod+" "+reg+" ADC/1.0 1515 AfterKick"));
+    require(drain(hub,1).empty());
     require(hub.kick(4,1)==KickError::unavailable);
+    (void)drain(hub,2);
     hub.disconnect(1);require(drain(hub,2)=="IQUI "+reg+"\n");clear(hub,{3,4,5,6,8});
     // ID reuse at the trusted API boundary is already forbidden by registry.
     require(hub.kick(4,1)==KickError::unavailable);
@@ -164,6 +169,20 @@ void queued_moderation() {
     kick->state.store(admin::LiveState::complete);
     hub.poll_moderation();require(drain(hub,5).find("audit\\ssaved")!=std::string::npos);
 }
+void reserved_flags() {
+    LoginHub hub(limits());
+    const auto mod=login(hub,2,2),guest=login(hub,8,88);
+    clear(hub,{2,8});
+    hub.receive(2,parse("BMSG "+mod+" +kick\\sGuest88 ME1"));
+    require(hub.ready(8)&&drain(hub,2).find("Kick\\srefused")!=std::string::npos&&drain(hub,8).empty());
+    hub.receive(2,parse("BMSG "+mod+" +kick\\sGuest88 PM"+guest));
+    require(hub.ready(8)&&drain(hub,8).empty());
+    (void)drain(hub,2);
+    hub.receive(2,parse("DMSG "+mod+" "+guest+" +kick\\sGuest88"));
+    require(hub.ready(8));
+    require(drain(hub,8).find("+kick")!=std::string::npos);
+    require(hub.kick_statistics().values[1]==0);
+}
 void source_and_flood() {
     auto settings=limits();settings.anti_flood=chat::FloodLimits{1,1,16384,16384};
     LoginHub hub(settings);const auto mod=login(hub,2,2);const auto guest=login(hub,8,88);clear(hub,{2,8});
@@ -189,6 +208,7 @@ void pinned_output_and_failures() {
         if(result==KickError::resources){require(hub.snapshot(8)==snapshot&&hub.ready(8)&&hub.kick_statistics().values[3]==1);}
         else {
             require(result==KickError::none&&!hub.ready(8)&&hub.kick_statistics().values[1]==1);
+            require(hub.session_model(8).terminal_cause()==users::CloseCause::kicked);
             require(hub.output(8).data()==pointer&&hub.output(8).size()==size);
             if(!hub.session_model(8).immediate()){require(drain(hub,8).ends_with("IQUI "+guest+" ID"+mod+" TL0 MSReason\n"));}
         }
@@ -203,6 +223,7 @@ void queue_cap_and_chat_disabled() {
     require(std::holds_alternative<chat::DispatchReport>(queued));
     require(hub.kick(2,8,std::string(256,'x'))==KickError::none);
     require(hub.must_close(8)&&hub.ready(2)&&hub.kick_statistics().values[4]==1);
+    require(hub.session_model(8).terminal_cause()==users::CloseCause::kicked);
     // Administrative capability is independent of ordinary chat publication.
     LoginHub command(settings);const auto sender=login(command,2,2);(void)login(command,8,88);clear(command,{2,8});
     command.receive(2,parse("BMSG "+sender+" +kick\\sGuest88"));
@@ -212,5 +233,5 @@ void queue_cap_and_chat_disabled() {
 }
 
 }
-int main(){try{hierarchy_and_command();verified_actor();queued_moderation();source_and_flood();pinned_output_and_failures();queue_cap_and_chat_disabled();std::cout<<"Live kick hierarchy, private commands and queue safety passed\n";}
+int main(){try{hierarchy_and_command();verified_actor();queued_moderation();reserved_flags();source_and_flood();pinned_output_and_failures();queue_cap_and_chat_disabled();std::cout<<"Live kick hierarchy, private commands and queue safety passed\n";}
 catch(const std::exception& e){fail_after=-1;std::cerr<<e.what()<<'\n';return 1;}}

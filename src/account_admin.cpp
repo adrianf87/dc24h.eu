@@ -39,8 +39,8 @@ int main(int argc,char* argv[]) {
         const auto public_settings=dc24h::configuration::public_settings(settings,true);
         const auto review=std::make_shared<dc24h::configuration::Review>(settings);
         dc24h::api::Server api(logger,settings.api,[public_settings]{dc24h::api::Snapshot s;s.database_enabled=true;s.configuration=public_settings;return s;},
-            [&]{logger.error("Local API worker failed");stop.request_stop();}, stage4 ? dc24h::api::stage4_account_handler(settings.database)
-                                             : dc24h::api::account_handler(settings.database,review));
+            [&]{logger.error("Local API worker failed");stop.request_stop();}, stage4 ? dc24h::api::stage4_account_handler(settings.database,settings.network.roles)
+                                             : dc24h::api::account_handler(settings.database,review,settings.network.roles));
         api.start();logger.info("Account maintenance API ready; no hub listeners");
         (void)signals.wait(stop.get_token());return api.failed()?1:0;
     }catch(const std::exception&){std::cerr<<"Account maintenance startup failed\n";return 1;}

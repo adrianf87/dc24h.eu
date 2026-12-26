@@ -1,6 +1,6 @@
 import type { HubSnapshot } from "../lib/status";
 import type { Copy } from "../languages/us";
-import type { ModerationOperation, ModerationRule, ModerationSubject, ModerationTargetRule } from "../lib/moderation";
+import type { ModerationOperation, ModerationRule, ModerationSubject } from "../lib/moderation";
 
 function operationLabel(t: Copy, operation: ModerationOperation): string {
   switch (operation) {
@@ -22,10 +22,10 @@ function subjectLabel(t: Copy, subject: ModerationSubject): string {
     case "ban_record": return t.subject_ban_record;
   }
 }
-function targetLabel(t: Copy, target: ModerationTargetRule): string {
-  switch (target) {
+function targetLabel(t: Copy, rule: ModerationRule): string {
+  switch (rule.target) {
     case "lower_role": return t.target_lower_role;
-    case "lower_account_or_unmapped": return t.target_lower_account_or_unmapped;
+    case "lower_account_or_unmapped": return rule.subject === "account" ? t.target_lower_account : t.target_lower_account_or_unmapped;
     case "permission_only": return t.target_permission_only;
     case "creator_or_lower": return t.target_creator_or_lower;
   }
@@ -45,7 +45,7 @@ export function ModerationRules({ snapshot, t }: { snapshot: HubSnapshot | null;
         <td>{operationLabel(t, rule.operation)}</td>
         <td><code>{rule.permission}</code></td>
         <td>{subjectLabel(t, rule.subject)}</td>
-        <td>{targetLabel(t, rule.target)}</td>
+        <td>{targetLabel(t, rule)}</td>
         <td>{rule.forbid_self ? t.rolesYes : t.rolesNo}</td>
         <td>{rule.guest_target ? t.rolesYes : t.rolesNo}</td>
         <td>{rule.vip_delegable ? t.rolesYes : t.rolesNo}</td>

@@ -65,13 +65,14 @@ export function useHub(autoRefresh: boolean, enabled: boolean, readStatus: Statu
   const [snapshot, setSnapshot] = useState<HubSnapshot | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [checked, setChecked] = useState<number | null>(null);
+  const [completedChecks, setCompletedChecks] = useState(0);
   const [stale, setStale] = useState(false);
   const [samples, setSamples] = useState<Sample[]>([]);
   const [searchSamples, setSearchSamples] = useState<SearchObservation[]>([]);
   const [transferSamples, setTransferSamples] = useState<TransferObservation[]>([]);
   const active = useRef<AbortController | null>(null);
   const lastObservation = useRef<{ time: number; monotonic: number } | null>(null);
-  const previousUptime = useRef(0);
+  const previousUptime = useRef(0n);
 
   const snapshotAge = useCallback(() => {
     const previous = lastObservation.current;
@@ -108,9 +109,10 @@ export function useHub(autoRefresh: boolean, enabled: boolean, readStatus: Statu
       const value = result.snapshot;
       const time = Date.now();
       const monotonic = performance.now();
-      const restarted = value.server.uptime_seconds < previousUptime.current;
+      const uptime = BigInt(value.server.uptime_seconds);
+      const restarted = uptime < previousUptime.current;
       const clockReversed = time < (lastObservation.current?.time ?? time);
-      previousUptime.current = value.server.uptime_seconds;
+      previousUptime.current = uptime;
       lastObservation.current = { time, monotonic };
       setSnapshot(value);
       setLastRead("live");
@@ -129,6 +131,7 @@ export function useHub(autoRefresh: boolean, enabled: boolean, readStatus: Statu
       if (active.current === controller) {
         active.current = null;
         setRefreshing(false);
+        setCompletedChecks(previous => previous + 1);
       }
     }
   }, [enabled, readStatus]);
@@ -177,7 +180,7 @@ export function useHub(autoRefresh: boolean, enabled: boolean, readStatus: Statu
   const clearSearchSamples = useCallback(() => setSearchSamples([]), []);
   const clearTransferSamples = useCallback(() => setTransferSamples([]), []);
   return {
-    connection, snapshot, refreshing, checked, isHistorical, samples,
+    connection, snapshot, refreshing, checked, completedChecks, isHistorical, samples,
     searchSamples, clearSearchSamples, transferSamples, clearTransferSamples, refresh,
   };
 }

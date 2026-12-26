@@ -25,38 +25,10 @@ std::unique_ptr<dc24h::api::Server> make_api(dc24h::logging::Logger& logger,
                 return network.request_kick(actor,target,reason);
             });
     }
-    struct CpuWindow {
-        bool have{false};
-        std::uint64_t cpu_ms{0};
-        std::chrono::steady_clock::time_point at{};
-    };
     return std::make_unique<dc24h::api::Server>(logger, settings.api,
         [&network, &hub_profile, &stopping, &server, &started, database_enabled, &settings,
-             &transfer_settings, &public_settings, &database_reachable, window = CpuWindow{}]() mutable {
+             &transfer_settings, &public_settings, &database_reachable] {
         const auto process = dc24h::monitoring::read_process();
-        std::uint64_t window_ms = 0;
-        std::uint64_t delta_ms = 0;
-        if (!process.available) {
-            window = {};
-        } else {
-            const auto now = std::chrono::steady_clock::now();
-            const auto total = process.cpu_user_ms >
-                std::numeric_limits<std::uint64_t>::max() - process.cpu_system_ms
-                ? std::numeric_limits<std::uint64_t>::max()
-                : process.cpu_user_ms + process.cpu_system_ms;
-            if (!window.have || now < window.at || total < window.cpu_ms) {
-                window = CpuWindow{true, total, now};
-            } else {
-                const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    now - window.at).count();
-                if (elapsed > 0) {
-                    window_ms = static_cast<std::uint64_t>(elapsed);
-                    delta_ms = total - window.cpu_ms;
-                    window.cpu_ms = total;
-                    window.at = now;
-                }
-            }
-        }
         const auto stats = network.statistics();
         const auto profile = hub_profile->get();
         return dc24h::api::Snapshot{
@@ -67,7 +39,7 @@ std::unique_ptr<dc24h::api::Server> make_api(dc24h::logging::Logger& logger,
             stats.security_rejected, stats.security_closed, database_enabled,
             stats.rejected, stats.closed, stats.received_bytes, stats.sent_bytes,
             stats.peak_connections, stats.online_users, stats.peak_online_users, stats.successful_logins, stats.chat, stats.search, settings.network.search, stats.transfers, transfer_settings, public_settings, stats.kick, stats.mute,
-            process.available, process.cpu_user_ms, process.cpu_system_ms, window_ms, delta_ms, process.rss_bytes,
+            process.available, process.cpu_user_ms, process.cpu_system_ms, 0, 0, process.rss_bytes,
             stats.sessions_accepted, stats.sessions_negotiating, stats.sessions_identified,
             stats.sessions_ready, stats.sessions_closing, stats.sessions_closed,
             stats.sessions_created, stats.sessions_completed,

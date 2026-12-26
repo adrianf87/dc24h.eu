@@ -2,6 +2,7 @@
 #include "dc24h/database/database.hpp"
 #include <cstdint>
 #include <exception>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -28,6 +29,10 @@ struct Event {
     std::string outcome{"succeeded"};
     friend bool operator==(const Event&, const Event&) = default;
 };
+struct Page {
+    std::vector<Event> events;
+    std::optional<std::uint64_t> next_after;
+};
 [[nodiscard]] bool known_action(std::string_view action) noexcept;
 // Append-only history. Reads and schema checks refuse an open transaction.
 // append_in_transaction must run on the same transaction as the change it records.
@@ -49,7 +54,7 @@ public:
     // Durable intent before changing a live lifetime; unresolved intents remain started.
     [[nodiscard]] std::uint64_t begin_kick(std::uint64_t actor,std::uint64_t target,std::int64_t occurred_at);
     void finish_kick(std::uint64_t event_id,std::uint64_t actor,bool succeeded);
-    [[nodiscard]] std::vector<Event> list(std::uint64_t after);
+    [[nodiscard]] Page list(std::uint64_t after);
 private:
     database::Connection& connection_;
 };

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { snapshot, transferConfiguration } from "./fixtures.ts";
+import { dashboardSnapshot, snapshot, transferConfiguration } from "./fixtures.ts";
 import { TRANSFER_COUNTERS } from "../src/lib/transfer-status.ts";
 import { MAXMINDDB_EDITIONS } from "../src/lib/maxminddb.ts";
 import type { HublistEntry } from "../src/lib/hublist.ts";
@@ -21,14 +21,21 @@ test("Stage IV requires accepting the linked hub terms before requesting a regis
   });
 
   await page.goto("/public-stage4/index.html");
+  await expect(page.locator('head meta[name="description"]')).toHaveAttribute("content", /\S/);
+  await expect(page.locator("h1")).toHaveCount(1);
+  await expect(page.getByRole("heading", { name: "dc24h.eu WebAdmin", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Zaloguj się", level: 2 })).toBeVisible();
   await page.getByRole("button", { name: "Załóż konto" }).click();
   const form = page.getByRole("region", { name: "Załóż konto" });
+  await expect(form.getByRole("heading", { name: "Załóż konto", level: 2 })).toBeVisible();
   const terms = form.getByRole("checkbox", { name: "Akceptuję regulamin huba dc24h.eu." });
   await expect(terms).not.toBeChecked();
   const policy = page.waitForEvent("popup");
   await form.getByRole("link", { name: "Regulamin huba", exact: true }).click();
   const documents = await policy;
   await expect(documents).toHaveURL(/\/zasady\.html#regulamin$/);
+  await expect(documents.locator('head meta[name="description"]')).toHaveAttribute("content", /\S/);
+  await expect(documents.locator("h1")).toHaveCount(1);
   for (const name of ["Regulamin huba", "Informacja o przetwarzaniu danych (RODO)",
     "Zgłoszenia naruszeń, reklamacje i odwołania", "Licencja GNU GPL v3"]) {
     await expect(documents.getByRole("heading", { name, exact: true })).toBeVisible();
@@ -232,6 +239,52 @@ test("OTP-authenticated Owner sees actual read-only C++ account statistics in Re
   await expect(page.locator(".api-stats")).toHaveCount(0);
 });
 
+test("Stage IV ban history counts down from the server clock and reloads the filter after revoking", async ({ page }) => {
+  const operations: Record<string, string>[] = [];
+  const ban = { id: "7", kind: "ip", subject: "192.0.2.7", reason: "Fixture policy",
+    created_at: 90, expires_at: 103, created_by: "1", revoked_at: null, revoked_by: null, revision: "3" };
+  let revoked = false;
+  await page.addInitScript(() => { Date.now = () => 253402300000000; });
+  await page.route("**/stage4/v1/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/session")) return route.fulfill({ json: {
+      schema: 1, authenticated: true, role: "owner", csrf: "a".repeat(64),
+    } });
+    if (!path.endsWith("/admin")) return route.fulfill({ status: 404, json: { error: "not_found" } });
+    const operation = route.request().postDataJSON() as Record<string, string>;
+    operations.push(operation);
+    const metadata = { maintenance: true, restart_required: true,
+      observed_at: operation.state === "temporary" ? 100 : 104 };
+    if (operation.operation === "bans.revoke") {
+      revoked = true;
+      return route.fulfill({ json: { schema: 1, data: { ...metadata,
+        ban: { ...ban, revoked_at: 104, revoked_by: "1", revision: "4" } } } });
+    }
+    return route.fulfill({ json: { schema: 1, data: { ...metadata,
+      bans: revoked ? [] : [ban], next_after: null } } });
+  });
+  await page.goto("/public-stage4/index.html#bans");
+  const filter = page.getByLabel("Filtr stanu blokady");
+  const history = page.getByRole("region", { name: "Lista blokad" });
+  await filter.selectOption("temporary");
+  await expect(history.getByRole("cell", { name: "Czasowa", exact: true })).toBeVisible();
+  await expect(history.getByRole("cell", { name: /^[1-3] s$/ })).toBeVisible();
+  await expect(history.getByRole("cell", { name: "Wygasła", exact: true })).toBeVisible({ timeout: 6000 });
+  await filter.selectOption("expired");
+  await history.getByRole("button", { name: "7", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Potwierdzam tę zmianę." }).check();
+  const revoke = page.getByRole("button", { name: "Cofnij wybraną blokadę" });
+  await revoke.click();
+  await expect(history.getByText("Brak blokad pasujących do filtra.")).toBeVisible();
+  await expect(revoke).toBeDisabled();
+  expect(operations).toEqual([
+    { operation: "bans.list", after: "0", state: "temporary" },
+    { operation: "bans.list", after: "0", state: "expired" },
+    { operation: "bans.revoke", id: "7", revision: "3" },
+    { operation: "bans.list", after: "0", state: "expired" },
+  ]);
+});
+
 test("Stage IV links open live probes, session moderation and transfer policy directly", async ({ page }) => {
   const csrf = "a".repeat(64);
   const calls: string[] = [];
@@ -290,6 +343,53 @@ test("Stage IV links open live probes, session moderation and transfer policy di
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
   await page.goBack();
   await expect(page.getByRole("heading", { name: "Transfery", level: 1 })).toBeVisible();
+});
+
+test("Stage IV dashboard polls status without polling probes or keeping failed samples", async ({ page }) => {
+  const calls: string[] = [];
+  let valid = true;
+  let accepted = 48;
+  await page.clock.install({ time: new Date("2026-12-12T12:00:00Z") });
+  await page.clock.pauseAt(new Date("2026-12-12T12:00:01Z"));
+  await page.route("**/stage4/v1/**", route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.slice("/stage4/v1/".length);
+    if (path === "session")
+      return route.fulfill({ json: { schema: 1, authenticated: true, role: "administrator", csrf: "a".repeat(64) } });
+    if (path === "identity-summary")
+      return route.fulfill({ status: 404, json: { error: "not_found" } });
+    expect(request.method()).toBe("GET");
+    calls.push(request.headers()["x-dc24h-background-refresh"] === "1" ? path + " background" : path);
+    const envelope = (data: unknown) => route.fulfill({ json: { schema: 1, data } });
+    if (path === "hub/health") return envelope({ status: "ok" });
+    if (path === "hub/ready") return envelope({ status: "ready" });
+    expect(path).toBe("hub/status");
+    return envelope({
+      ...dashboardSnapshot,
+      network: { ...snapshot.network, accepted_connections: accepted },
+      dashboard: { ...dashboardSnapshot.dashboard, connections_accepted: valid ? String(accepted) : "invalid" },
+    });
+  });
+  await page.goto("/public-stage4/index.html#hub");
+  const network = page.getByTestId("dashboard-network");
+  await expect(network.getByText("48", { exact: true })).toBeVisible();
+  await expect(page.getByText("Gotowy", { exact: true })).toBeVisible();
+  expect(calls.sort()).toEqual(["hub/health", "hub/ready", "hub/status"]);
+  calls.length = 0;
+
+  accepted = 49;
+  await page.clock.runFor(5_000);
+  await expect(network.getByText("49", { exact: true })).toBeVisible();
+  expect(calls).toEqual(["hub/status background"]);
+
+  valid = false;
+  await page.clock.runFor(5_000);
+  await expect(page.getByText("Nieprawidłowa odpowiedź API", { exact: true })).toBeVisible();
+  await expect(network).toHaveCount(0);
+  await page.getByRole("checkbox", { name: /Auto-odświeżanie/ }).uncheck();
+  calls.length = 0;
+  await page.clock.runFor(5_000);
+  expect(calls).toEqual([]);
 });
 
 test("Stage IV Chat refreshes and exports validated counters, then clears them on failure", async ({ page }) => {

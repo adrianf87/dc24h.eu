@@ -4,9 +4,9 @@ namespace dc24h::api {
 using namespace accounts;
 using namespace accounts_detail;
 
-AccountHandler account_handler(database::Options options, std::shared_ptr<const configuration::Review> review) {
-    admin::AccessGate gate(options);
-    return [engine=admin::Engine(options,admin::Origin::maintenance_api),audit_options=std::move(options),gate=std::move(gate),review=std::move(review),next=std::chrono::steady_clock::time_point{}](const Request& request) mutable {
+AccountHandler account_handler(database::Options options, std::shared_ptr<const configuration::Review> review, security::RolePolicy roles) {
+    admin::AccessGate gate(options, roles);
+    return [engine=admin::Engine(options,admin::Origin::maintenance_api,roles),audit_options=std::move(options),gate=std::move(gate),review=std::move(review),roles,next=std::chrono::steady_clock::time_point{}](const Request& request) mutable {
         bool written=false;
         try {
             if(request.method=="POST") {
@@ -16,27 +16,18 @@ AccountHandler account_handler(database::Options options, std::shared_ptr<const 
             if(request.target=="/api/v1/admin/access") {
                 if(request.method!="POST"){throw HttpError{405,"method_not_allowed"};}
                 Fields fields;form(request.body,fields);
-                std::uint64_t actor_id{};
-                if(fields.values.contains("account_name")) {
-                    fields.exact({"account_name","proof"});
-                    auto name=AccountName::create(fields.get("account_name"));
-                    if(!name){bad();}
-                    database::Connection connection(audit_options);
-                    auto named=AccountRepository(connection).find_by_name(*name);
-                    // Never reveal whether an unknown name or non-staff account
-                    // exists. Password proof follows in AccessGate::issue.
-                    if(!named || (named->account.role()!=Role::owner &&
-                                    named->account.role()!=Role::administrator)) {
-                        throw admin::Error(admin::ErrorKind::forbidden);
+                auto issued = [&] {
+                    if (fields.values.contains("account_name")) {
+                        fields.exact({"account_name", "proof"});
+                        auto name = AccountName::create(fields.get("account_name"));
+                        if (!name) { bad(); }
+                        return gate.issue(*name, fields.get("proof"));
                     }
-                    actor_id=named->account.id().value();
-                } else {
-                    fields.exact({"actor_id","proof"});
-                    actor_id=number(fields.get("actor_id"));
-                }
-                auto issued=gate.issue(actor_id,fields.get("proof"));
+                    fields.exact({"actor_id", "proof"});
+                    return gate.issue(number(fields.get("actor_id")), fields.get("proof"));
+                }();
                 const auto role=parse_role(issued.role);if(!role){throw HttpError{503,"account_unavailable"};}
-                std::string body=access_json(issued, *role);
+                std::string body=access_json(issued, *role, roles);
                 OPENSSL_cleanse(issued.grant.data(),issued.grant.size());issued.grant.clear();
                 OPENSSL_cleanse(issued.csrf.data(),issued.csrf.size());issued.csrf.clear();
                 OPENSSL_cleanse(issued.session.data(),issued.session.size());issued.session.clear();
@@ -44,29 +35,27 @@ AccountHandler account_handler(database::Options options, std::shared_ptr<const 
                 return http;
             }
             if(request.admin_grant.empty()){throw HttpError{401,"admin_grant_required"};}
-            switch(gate.authorize(request.admin_grant,request.method,request.target,request.admin_session,request.admin_csrf)) {
-            case admin::GrantCheck::accepted: break;
-            case admin::GrantCheck::missing: throw HttpError{401,"admin_grant_required"};
-            case admin::GrantCheck::forbidden: throw admin::Error(admin::ErrorKind::forbidden);
-            case admin::GrantCheck::not_found: throw admin::Error(admin::ErrorKind::not_found);
-            case admin::GrantCheck::unavailable: throw admin::Error(admin::ErrorKind::unavailable);
-            case admin::GrantCheck::outcome_unknown: throw admin::Error(admin::ErrorKind::outcome_unknown);
-            case admin::GrantCheck::csrf_required: throw HttpError{403,"csrf_required"};
-            case admin::GrantCheck::rate_limited: throw HttpError{429,"rate_limited"};
+            const auto checked = gate.authorize(request.admin_grant, request.method, request.target,
+                request.admin_session, request.admin_csrf);
+            if (const auto* refusal = std::get_if<admin::GrantRefusal>(&checked)) {
+                switch (*refusal) {
+                case admin::GrantRefusal::missing: throw HttpError{401,"admin_grant_required"};
+                case admin::GrantRefusal::forbidden: throw admin::Error(admin::ErrorKind::forbidden);
+                case admin::GrantRefusal::not_found: throw admin::Error(admin::ErrorKind::not_found);
+                case admin::GrantRefusal::unavailable: throw admin::Error(admin::ErrorKind::unavailable);
+                case admin::GrantRefusal::outcome_unknown: throw admin::Error(admin::ErrorKind::outcome_unknown);
+                case admin::GrantRefusal::csrf_required: throw HttpError{403,"csrf_required"};
+                case admin::GrantRefusal::rate_limited: throw HttpError{429,"rate_limited"};
+                }
             }
+            const auto [actor, role] = std::get<admin::AuthorizedAccess>(checked);
             if(request.target=="/api/v1/management/configuration" || request.target=="/api/v1/management/configuration/write" ||
                request.target=="/api/v1/management/configuration/restore") {
                 if (!review) { throw HttpError{501,"not_implemented"}; }
-                const auto role=gate.actor_role(request.admin_grant);
-                if (!role || !admin::catalog_allowed(*role,"configuration.manage")) {
-                    throw admin::Error(admin::ErrorKind::forbidden);
-                }
                 if (request.target=="/api/v1/management/configuration") {
-                    return configuration_review_request(request,*review,*role);
+                    return configuration_review_request(request,*review,role);
                 }
-                const auto actor=gate.authorized_actor(request.admin_grant);
-                if (!actor) { throw admin::Error(admin::ErrorKind::forbidden); }
-                return configuration_write_request(request,*review,audit_options,*actor,*role,written);
+                return configuration_write_request(request,*review,audit_options,actor,role,written);
             }
             if(request.target=="/api/v1/management/hub/status") {
                 return hub_status_request(request);
@@ -74,21 +63,17 @@ AccountHandler account_handler(database::Options options, std::shared_ptr<const 
             if(request.target=="/api/v1/management/hub/start"||
                request.target=="/api/v1/management/hub/stop"||
                request.target=="/api/v1/management/hub/restart") {
-                const auto actor=gate.authorized_actor(request.admin_grant);
-                if(!actor){throw admin::Error(admin::ErrorKind::forbidden);}
-                return hub_action_request(request,audit_options,*actor,written);
+                return hub_action_request(request,audit_options,actor,written);
             }
             if(request.target=="/api/v1/management"||request.target=="/api/v1/management/authorize"){
-                const auto role=gate.actor_role(request.admin_grant);
-                if(!role){throw admin::Error(admin::ErrorKind::forbidden);}
                 if(request.target=="/api/v1/management/authorize"){
                     if(request.method!="POST"){return response(405,"{\"error\":\"method_not_allowed\"}",false,"POST");}
-                    management_contract(*role,request.body);
+                    management_contract(role,request.body);
                 }
                 if(request.method!="GET"){throw HttpError{405,"method_not_allowed"};}
-                return management_json(*role);
+                return management_json(role);
             }
-            return serve(request,engine,written);
+            return serve(request,engine,actor,written);
         } catch(const HttpError& e){return response(e.status,"{\"error\":"+json_string(e.key)+"}");}
         catch(const configuration::IdleDisableRefused& e){
             return e.reason == configuration::IdleDisableAuthorization::forbidden

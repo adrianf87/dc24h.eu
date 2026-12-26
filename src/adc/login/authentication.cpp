@@ -47,6 +47,7 @@ bool LoginHub::revoke_auth_session_as(Id actor, Id target, users::TimePoint now)
     security::ModerationTarget view;
     view.subject=security::ModerationSubject::session;
     view.role=auth?auth->role:accounts::Role::guest;
+    view.same_actor=auth&&auth->account_id==source->account_id;
     if(security::moderate(security::ModerationOperation::kick,{source->role},view,limits_.roles).refusal!=security::ModerationRefusal::none){return false;}
     if(sessions_.force_close(*key,users::CloseCause::authentication_revoked,now)){return false;}
     (void)search_.forget_searches(*key);return true;

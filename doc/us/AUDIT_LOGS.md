@@ -17,3 +17,9 @@ WebAdmin shows the history at `#audit` in English and Polish. The page is read-o
 Live kick and mute remain session counters. Configuration writes and live hub administration remain pending.
 
 **RC.1 Build 22:** migration 0012 extends audit with `users.kick` (session target, started/succeeded/failed). See [live moderation](LIVE_BANS.md).
+
+## RC.2 Build 86
+
+Migration 14 moves kick records to `dc24h_live_kick_audit`, preserving their IDs and outcomes. WebAdmin audit lists account, ownership, ban, configuration and hub service events. Live mute uses session state and counters. [Live moderation](LIVE_BANS.md)
+
+The maintenance API requires a live grant, its session and CSRF headers, and the password proof. To delegate `audit.read` to VIP accounts, set `[roles] vip_permissions` in the account service configuration. The public Stage IV panel offers audit history to signed-in moderators, operators, administrators and Owners. The API returns up to 16 events per page and sends `next_after` only when another event exists.

@@ -1,3 +1,6 @@
+import { readCounter } from "./dashboard.ts";
+import type { DashboardSnapshot, StatusCounter } from "./dashboard.ts";
+
 export const TRANSFER_COUNTERS = [
   "ctm_received", "ctm_routed", "ctm_rejected", "ctm_rate_limited", "ctm_recipient_limited",
   "ctm_errors", "ctm_queued", "ctm_refused", "ctm_canceled", "ctm_queue_errors",
@@ -34,19 +37,23 @@ export function parseTransferConfiguration(value: unknown): TransferConfiguratio
   return output;
 }
 export interface TransferSnapshot {
-  statistics: Record<TransferCounter, number>;
+  statistics: Record<TransferCounter, StatusCounter>;
   configuration?: TransferConfiguration;
 }
-export function parseTransfers(value: unknown): TransferSnapshot {
+export function parseTransfers(value: unknown, dashboard?: DashboardSnapshot): TransferSnapshot {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid transfer schema");
   const stats = (value as Record<string, unknown>).statistics;
   if (!stats || typeof stats !== "object" || Array.isArray(stats)) throw new Error("Invalid transfer statistics");
   const input = stats as Record<string, unknown>;
   const statistics = {} as TransferSnapshot["statistics"];
+  const exact: Partial<Record<TransferCounter, string>> = {
+    ctm_received: dashboard?.transfers_ctm,
+    rcm_received: dashboard?.transfers_rcm,
+    peer_protocol_unsupported: dashboard?.transfers_peer_unsupported,
+    peer_connection_failed: dashboard?.transfers_peer_failed,
+  };
   for (const key of TRANSFER_COUNTERS) {
-    const count = input[key];
-    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) throw new Error("Invalid transfer counter");
-    statistics[key] = count;
+    statistics[key] = readCounter(input[key], exact[key]);
   }
   const configuration = (value as Record<string, unknown>).configuration;
   return { statistics, ...(configuration === undefined ? {} : { configuration: parseTransferConfiguration(configuration) }) };

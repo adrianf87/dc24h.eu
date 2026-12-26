@@ -189,6 +189,11 @@ bool is_hex(std::string_view value, std::size_t length) {
 }
 
 void check_access(HttpClient& api, const std::string& actor) {
+    for (const auto path : {status_path, std::string_view{"/api/v1/health"}}) {
+        require(api.get(path, {.authorized = false}).status == 401);
+        require(api.get(path, {.use_grant = false}).status == 200);
+        require(api.get(path, {.grant_header = std::string(64, '0')}).status == 200);
+    }
     require(api.get(accounts_path, {.authorized = false}).status == 401);
     require(api.get(admin_path, {.authorized = false}).body.at("error") == "unauthorized");
     require(api.get(status_path, {.use_grant = false, .grant_header = "ab"}).status == 400);
@@ -329,8 +334,16 @@ void check_accounts(HttpClient& api, const Fixture& fixture) {
     payload["revision"] = field(reset.at("account"), "revision");
     const auto [active_code, active] = api.post(target_path + "/activate", payload);
     require(active_code == 200 && active.at("account").at("status") == "active");
-    require(api.post(target_path + "/password", {{"proof", replacement_password}, {"password", final_password},
-                    {"revision", field(active.at("account"), "revision")}}).status == 200);
+    const Form own_password{{"proof", replacement_password}, {"password", final_password},
+                            {"revision", field(active.at("account"), "revision")}};
+    require(api.post(target_path + "/password", own_password).status == 403);
+    const auto admin_session = api.session;
+    const auto proved = api.post(access_path, {{"actor_id", fixture.target}, {"proof", replacement_password}},
+                                 {.use_grant = false});
+    require(proved.status == 200);
+    api.session = {field(proved.body, "grant"), field(proved.body, "session"), field(proved.body, "csrf")};
+    require(api.post(target_path + "/password", own_password).status == 200);
+    api.session = admin_session;
 
     payload["revision"] = field(api.get(target_path).body.at("account"), "revision");
     payload["role"] = "vip";
@@ -417,6 +430,44 @@ void check_ban_pagination(HttpClient& api, const Fixture& fixture, const MariaDb
             last.body.at("bans").front().at("subject") == "198.51.100.17");
 }
 
+void check_stage4_ban_times(const Fixture& fixture, const char* executable, const MariaDb& database,
+                            const std::string& verified, const std::string& revision) {
+    const auto session = random_token();
+    database.sql("CREATE TABLE dc24h.dc24h_sessions (token BINARY(32) NOT NULL PRIMARY KEY,"
+                 "account_id BIGINT NOT NULL,revision BIGINT NOT NULL,seen_at BIGINT NOT NULL,"
+                 "expires_at BIGINT NOT NULL) ENGINE=InnoDB");
+    database.sql("INSERT INTO dc24h.dc24h_emails(account_id,email,verified_at) VALUES (" + fixture.actor +
+                 ",'webactor@example.test'," + verified + ")");
+    database.sql("INSERT INTO dc24h.dc24h_sessions(token,account_id,revision,seen_at,expires_at) VALUES (UNHEX('" +
+                 session + "')," + fixture.actor + "," + revision + "," + verified + "," + verified + "+900000)");
+
+    Child authority({executable, "--config", fixture.config.string(), "--stage4-serving"},
+                    database.directory.path / "stage4-authority.log");
+    const auto deadline = std::chrono::steady_clock::now() + 10s;
+    while (!fs::is_socket(fixture.socket)) {
+        require(!authority.poll() && std::chrono::steady_clock::now() < deadline,
+                "Stage IV account authority did not open its socket");
+        std::this_thread::sleep_for(20ms);
+    }
+
+    const HttpClient api(fixture);
+    constexpr std::string_view path = "/api/v1/stage4/admin";
+    const auto [create_status, created] = api.post(path, {{"operation", "bans.create"}, {"session_digest", session},
+        {"kind", "ip"}, {"subject", "192.0.2.202"}, {"reason", "Stage IV temporary fixture"}, {"expiry", "duration:3600"}});
+    require(create_status == 200, "Stage IV ban creation failed");
+    const auto& ban = created.at("ban");
+    require(ban.at("expires_at") == ban.at("created_at").get<long long>() + 3600 &&
+            created.at("observed_at").is_number_integer() && created.at("observed_at") >= ban.at("created_at"));
+    const auto [revoke_status, revoked] = api.post(path, {{"operation", "bans.revoke"}, {"session_digest", session},
+        {"id", field(ban, "id")}, {"revision", field(ban, "revision")}});
+    require(revoke_status == 200, "Stage IV ban revocation failed");
+    require(revoked.at("observed_at").is_number_integer() &&
+            revoked.at("observed_at") >= revoked.at("ban").at("revoked_at"));
+
+    authority.stop("Stage IV account authority");
+    database.sql("DROP TABLE dc24h.dc24h_sessions");
+}
+
 void check_audit(HttpClient& api, const Fixture& fixture) {
     require(api.get(audit_path).status == 405);
     Form query{{"actor_id", fixture.actor}, {"proof", operator_password}, {"after", "0"}};
@@ -469,11 +520,6 @@ void check_audit(HttpClient& api, const Fixture& fixture) {
 
 
 void exercise(const Fixture& fixture, const MariaDb& database) {
-    require(curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK, "Cannot initialize libcurl");
-    struct CurlCleanup {
-        ~CurlCleanup() { curl_global_cleanup(); }
-    } cleanup;
-
     HttpClient api(fixture);
     check_access(api, fixture.actor);
     check_maintenance(api);
@@ -485,6 +531,10 @@ void exercise(const Fixture& fixture, const MariaDb& database) {
 }
 
 void run(char** args) {
+    require(curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK, "Cannot initialize libcurl");
+    struct CurlCleanup {
+        ~CurlCleanup() { curl_global_cleanup(); }
+    } cleanup;
     MariaDb database({args[4], args[5], args[6], args[7]});
     const auto& folder = database.directory.path;
     const auto tool_log = folder / "command.log";
@@ -546,6 +596,7 @@ void run(char** args) {
     require(database.sql("SELECT revision FROM dc24h.dc24h_accounts WHERE id=" + fixture.target) != revision,
             "Lost recover acknowledgement did not leave the committed password change");
     const auto actor_revision = database.sql("SELECT revision FROM dc24h.dc24h_accounts WHERE id=" + fixture.actor);
+    check_stage4_ban_times(fixture, args[2], database, verified, actor_revision);
     database_fault_case(args[3], folder, database.socket, database.password_file, DatabaseFault::commit_ack,
                         {"change", fixture.actor, actor_revision});
     require(database.sql("SELECT revision FROM dc24h.dc24h_accounts WHERE id=" + fixture.actor) != actor_revision,

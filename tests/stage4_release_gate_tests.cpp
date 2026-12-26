@@ -21,13 +21,13 @@ int main(int argc, char** argv) {
         }
         const auto upgrade = Json::parse(checks.check(fs::path("config/upgrades") / (version + ".json")));
         const auto& from = member(upgrade, "from");
-        checks.expect(member(upgrade, "version") == version && member(upgrade, "hub_migration") == 13 &&
+        checks.expect(member(upgrade, "version") == version && member(upgrade, "hub_migration") == 14 &&
                       member(upgrade, "webadmin_migration") == 11 && from.is_array() &&
                       std::find(from.begin(), from.end(), "0.9.20-rc.2+build.71") != from.end(),
                       "Build 72 upgrade manifest must accept Build 71 and pin both schema levels");
         checks.check(".github/workflows/build.yml", {"feature/stage4-webadmin-dedicated-service", "runs-on: ubuntu-22.04",
             "sanitizer: [address, undefined]", "needs: [application, sanitizers, webadmin-static-preview]"});
-        checks.expect(checks.sql_file_count("database/migrations") == 13, "Unexpected native migration catalog size");
+        checks.expect(checks.sql_file_count("database/migrations") == 17, "Unexpected native migration catalog size");
         checks.check("webadmin/server/remote-main.ts", {"app.listen(port, \"127.0.0.1\"", "Public remote gateway is disabled"});
         checks.check("config/apache2-webadmin-remote.conf.example", {"Listen 127.0.0.1:8443", "Require local"}, {"0.0.0.0:8443"});
         checks.check("config/apache2-webadmin-https.conf.example", {}, {"/remote/v1/"});

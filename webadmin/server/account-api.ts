@@ -24,6 +24,7 @@ export function accountMiddleware(config: {socket:string; token:string}|null, so
     const hubBase="/admin-api/v1/management/hub/";
     const hubRead=path===hubBase+"status";
     const hubWrite=path===hubBase+"start" || path===hubBase+"stop" || path===hubBase+"restart";
+    const proofRoute=path==="/admin-api/v1/admin/access";
     const read=req.method === "GET" && (hubRead || path==="/admin-api/v1/admin" || path==="/admin-api/v1/management" || path===configBase || /^\/admin-api\/v1\/bans(?:\?(?:after=(?:0|[1-9]\d{0,18})(?:&state=(?:all|active|permanent|temporary|expired|revoked))?|state=(?:all|active|permanent|temporary|expired|revoked)))?$/.test(path) || /^\/admin-api\/v1\/accounts(?:\?(?:after|staff_after)=(?:0|[1-9]\d{0,18})|\/[1-9]\d{0,18})?$/.test(path));
     const write=req.method === "POST" && (hubWrite || path === "/admin-api/v1/admin/access" || path === "/admin-api/v1/audit" || path === "/admin-api/v1/management/authorize" || configRoute || /^\/admin-api\/v1\/bans(?:\/[1-9]\d{0,18}\/revoke)?$/.test(path) || /^\/admin-api\/v1\/accounts(?:\/[1-9]\d{0,18}\/(?:activate|disable|reset|password|role))?$/.test(path));
     const presented=req.headers["x-dc24h-admin-grant"];
@@ -33,29 +34,29 @@ export function accountMiddleware(config: {socket:string; token:string}|null, so
     const session=typeof presentedSession==="string" && /^[0-9a-f]{32}$/.test(presentedSession)?presentedSession:"";
     const csrf=typeof presentedCsrf==="string" && /^[0-9a-fA-F]{64}$/.test(presentedCsrf)?presentedCsrf.toLowerCase():"";
     if(!read && !write){reply(404,{error:"not_found"});return;}
-    if((configRoute || hubRead || hubWrite) && !grant){reply(403,{error:"admin_grant_required"});return;}
     if(req.headers["transfer-encoding"] || (read && req.headers["content-length"] && req.headers["content-length"] !== "0")) {reply(400,{error:"bad_request"});return;}
     if(write && (req.headers.origin !== `http://${req.headers.host}` || req.headers["x-dc24h-admin"] !== "1" ||
         req.headers["content-type"] !== "application/x-www-form-urlencoded" || !/^[1-9]\d{0,3}$/.test(String(req.headers["content-length"])) || Number(req.headers["content-length"]) > 7000)) {
       reply(403,{error:"forbidden"});return;
     }
-    if(path !== "/admin-api/v1/admin/access" && (write || grant) && (!session || !csrf)){reply(403,{error:"csrf_required"});return;}
+    if(!proofRoute && !grant){reply(401,{error:"admin_grant_required"});return;}
+    if(!proofRoute && (!session || !csrf)){reply(403,{error:"csrf_required"});return;}
     if(!config){reply(503,{error:"api_unconfigured"});return;}
     if(active >= 4){reply(429,{error:"api_busy"});return;}
     if(!socketIsCurrent()){reply(503,{error:"api_unavailable"});return;}
     active++;
-    let done=false;
+    const mutation=write && (hubWrite || path.startsWith("/admin-api/v1/accounts") ||
+      path.startsWith("/admin-api/v1/bans") || path===configBase+"/write" || path===configBase+"/restore");
+    let done=false, submitted=false;
     const chunks:Buffer[]=[]; let size=0;
     const upstream=request({socketPath:config.socket, path:path.replace("/admin-api/","/api/"), method:req.method, agent:false,
       headers:{Host:"localhost",Authorization:`Bearer ${config.token}`, Connection:"close",
-        ...(grant?{"X-DC24H-Admin-Grant":grant}:{}),
-        ...(session?{"X-DC24H-Session":session}:{}),
-        ...(csrf?{"X-DC24H-Csrf":csrf}:{}),
+        ...(!proofRoute?{"X-DC24H-Admin-Grant":grant,"X-DC24H-Session":session,"X-DC24H-Csrf":csrf}:{}),
         ...(write?{"Content-Type":"application/x-www-form-urlencoded", "Content-Length":req.headers["content-length"]}: {})}});
     const finish=()=>{if(!done){done=true;active--;clearTimeout(timer);for(const chunk of chunks)chunk.fill(0);}};
     const timer=setTimeout(()=>upstream.destroy(new Error("timeout")),hubWrite?35000:15000);
     res.once("close",()=>{finish();upstream.destroy();});
-    upstream.on("error",()=>{if(!done){finish();reply(503,{error:write?"outcome_unknown":"api_unavailable"});}});
+    upstream.on("error",()=>{if(!done){finish();reply(503,{error:mutation && submitted?"outcome_unknown":"api_unavailable"});}});
     upstream.on("response", response=>{
       const received:Buffer[]=[];let bytes=0;
       const scrub=()=>{for(const chunk of received)chunk.fill(0);received.length=0;};
@@ -79,14 +80,24 @@ export function accountMiddleware(config: {socket:string; token:string}|null, so
             (path===configBase+"/write" || path===configBase+"/restore")?parseConfigurationWrite(data):
             path==="/admin-api/v1/management"?parseManagement(data):path==="/admin-api/v1/admin/access"?parseAccess(data):path==="/admin-api/v1/audit"?parseAudit(data):path.startsWith("/admin-api/v1/bans")?(req.method==="GET"?parseBans(data):parseBanResult(data)):path==="/admin-api/v1/admin"?parseAdmin(data):data && "accounts" in data?(path.includes("?staff_after=")?parseStaff(data):parseAccounts(data)):data?.maintenance===true?{account:parseAccount(data.account),maintenance:true}:null;
           if(!safe)throw new Error();finish();reply(200,safe);
-        }catch{finish();reply(503,{error:write?"outcome_unknown":"invalid_api_response"});}
+        }catch{finish();reply(503,{error:mutation && submitted?"outcome_unknown":"invalid_api_response"});}
         finally{assembled?.fill(0);scrub();}
       });
     });
     if(read){upstream.end();return;}
-    req.on("data",(chunk:Buffer)=>{size+=chunk.length;if(size>7000){upstream.destroy();req.resume();return;}chunks.push(chunk);});
+    req.on("data",(chunk:Buffer)=>{
+      if(done){chunk.fill(0);return;}
+      size+=chunk.length;
+      if(size>7000){chunk.fill(0);upstream.destroy();return;}
+      chunks.push(chunk);
+    });
     req.on("aborted",()=>upstream.destroy());
     req.on("error",()=>upstream.destroy());
-    req.on("end",()=>{if(done)return;if(size!==Number(req.headers["content-length"])){upstream.destroy();return;}const body=Buffer.concat(chunks);upstream.end(body,()=>body.fill(0));});
+    req.on("end",()=>{
+      if(done)return;
+      if(size!==Number(req.headers["content-length"])){upstream.destroy();return;}
+      const body=Buffer.concat(chunks);submitted=true;
+      upstream.end(body,()=>body.fill(0));
+    });
   };
 }

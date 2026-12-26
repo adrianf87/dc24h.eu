@@ -23,12 +23,11 @@ BackupReport restore(Connection& connection, const std::string& path) {
     if (connection.in_transaction()) { throw Error(ErrorKind::transaction, Operation::begin); }
     const detail::OperationBudget budget(connection);
     const auto body = read_private_backup(path);
-    std::uint32_t archive_version{};
-    const auto stored = parse_body(body,archive_version);
+    const auto stored = parse_body(body);
     detail::SchemaLock lock(connection);
     require_current(connection);
     auto transaction = connection.transaction();
-    const auto rows = insert_rows(connection, stored,archive_version);
+    const auto rows = insert_rows(connection, stored);
     transaction.commit();
     lock.release();
     return BackupReport{body.size() + 32, rows};

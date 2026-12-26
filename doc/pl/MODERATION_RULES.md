@@ -1,10 +1,9 @@
 # Reguły moderacji — alpha-0.8.8
 
 Kick, mute, unmute, bany konta, CID i adresu IP oraz cofanie bana korzystają
-teraz z jednej decyzji bez alokacji. Aktor musi mieć uprawnienie danej operacji.
+z jednej decyzji bez alokacji. Aktor musi mieć uprawnienie danej operacji.
 Cel musi być rodzajem podmiotu przyjętym przez tę operację i spełniać jej regułę
-rangi. Ten etap nie dodaje polecenia czatu, migracji SQL, trwałego wyciszenia,
-żywego `+ban` ani przycisku w przeglądarce, który wykonuje moderację.
+rangi. Przy cofaniu bana ta sama decyzja sprawdza zbanowane konto i autora wpisu.
 
 Schemat v8 i pliki migracji 1–8 pozostają bez zmian. Kody wyników na łączu i w
 serwisie banów pozostają tymi, które już zwracają kick, mute i Ban Core.
@@ -36,8 +35,8 @@ Wyłączone konto nadal nie może serwisować banów.
 | Mute i unmute | `users.mute` | Ta sama reguła sesji co kick. Operacje nie zastępują kicka. VIP tylko z delegacją `users.mute` |
 | Ban konta | `users.ban` i `blocks.manage` | Trwałe konto o ściśle niższej roli. Siebie nie można zbanować. Gość nie jest kontem |
 | Ban CID | `users.ban` i `blocks.manage` | CID powiązany z kontem używa reguły konta. Niezmapowany CID nie ma roli celu |
-| Ban adresu IP | `users.ban` i `blocks.manage` | Tylko dokładny adres. Nie ma roli celu, więc blokada może objąć adres personelu |
-| Cofnięcie bana | `users.ban` i `blocks.manage` | Aktor może cofnąć własny zapis. W przeciwnym razie konto autora musi mieć ściśle niższą rolę. Konto albo zmapowany CID nadal muszą być ściśle niższe |
+| Ban adresu IP | `users.ban` i `blocks.manage` | Dokładny adres albo zakres CIDR. Nie ma roli celu, więc blokada może objąć adres personelu |
+| Cofnięcie bana | `users.ban` i `blocks.manage` | Aktor musi być autorem wpisu albo mieć ściśle wyższą rolę niż autor. W obu przypadkach zbanowane konto lub konto powiązane z CID nadal musi mieć ściśle niższą rolę |
 
 Moderator i wyższe role mają kick oraz mute. Operator i wyższe role dostają oba
 uprawnienia banów naraz. Owner podlega regule celu. Globalne przełączniki funkcji,
@@ -55,7 +54,7 @@ przyjmie dowód hasła.
 - `KickCore` i prywatne polecenie `+kick`
 - `MuteCore` oraz `+mute` / `+unmute`
 - `LoginHub::revoke_auth_session_as`
-- Tworzenie i cofanie bana, w tym zmapowany CID i ranga autora
+- Tworzenie i cofanie bana, w tym bany po nicku, powiązania CID i ranga autora
 
 `can_revoke` i `can_mute` używają tej samej decyzji bez osobnej tożsamości, więc
 odmowę wobec siebie nadal wykonuje wywołujący.
@@ -72,12 +71,6 @@ w `configuration.roles`. Nie ma w niej konta, nicka, adresu ani sekretu.
 Starsze klienty ignorują pole. Zniekształcona tablica czyści zrzut WebAdmin
 zamiast pokazać słabszą regułę. Dwujęzyczna strona Moderacja jest tylko do
 odczytu. Nie wybiera aktora i nie wysyła kicka, mute ani bana.
-
-## Poza tym etapem
-
-Trwałe albo czasowe wyciszenie, żywe polecenie `+ban`, bany podsieci i nazw
-hostów, przeglądarka audytu oraz zmiana tego, kto już może wykonać kick, mute
-albo ban, nie są zaimplementowane. Publikacja tabeli nie tworzy tych silników.
 
 ## Weryfikacja
 

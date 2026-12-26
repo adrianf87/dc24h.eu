@@ -20,24 +20,23 @@ export interface HubUsersDirectory {
 
 export type SessionDecision = "allowed" | "missing_permission" | "not_lower";
 
-const sessionId = /^(0|[1-9]\d{0,19})$/;
+// 64 rows with JSON-escaped 64-byte nicknames can exceed the status response limit.
+export const MAX_USERS_RESPONSE_BYTES = 20 * 1024;
+
+const sessionId = /^[1-9]\d{0,19}$/;
 const sidText = /^[A-Z2-7]{4}$/;
 const uint64Max = 18446744073709551615n;
+const invalidNicknameCharacter = /[\u0000-\u0020\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
 
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid user directory");
   return value as Record<string, unknown>;
 }
 
-function utf8Length(value: string): number {
-  return new TextEncoder().encode(value).length;
-}
-
 function nickname(value: unknown): string {
-  if (typeof value !== "string" || utf8Length(value) === 0 || utf8Length(value) > 64) throw new Error("Invalid user directory");
-  for (const char of value) {
-    const code = char.codePointAt(0) ?? 0;
-    if (code < 0x20 || code === 0x7f) throw new Error("Invalid user directory");
+  if (typeof value !== "string" || !value || new TextEncoder().encode(value).length > 64 ||
+      invalidNicknameCharacter.test(value) || value !== value.normalize("NFC")) {
+    throw new Error("Invalid user directory");
   }
   return value;
 }
@@ -56,18 +55,21 @@ export function parseHubUsers(value: unknown): HubUsersDirectory {
   const sids = new Set<string>();
   const users = root.users.map((item) => {
     const row = record(item);
-    const user: HubUser = {
-      session: session(row.session),
-      sid: typeof row.sid === "string" && sidText.test(row.sid) ? row.sid : "",
-      nickname: nickname(row.nickname),
-      transport: row.transport === "adc" || row.transport === "adcs" ? row.transport : "adc",
-      role: (ROLE_KEYS as readonly string[]).includes(String(row.role)) ? row.role as RoleKey : "guest",
-      public_muted: row.public_muted === true,
-      private_muted: row.private_muted === true,
-    };
-    if (!user.sid || row.transport !== user.transport || row.role !== user.role || typeof row.public_muted !== "boolean" || typeof row.private_muted !== "boolean") {
+    const role = ROLE_KEYS.find(key => key === row.role);
+    if (typeof row.sid !== "string" || !sidText.test(row.sid) ||
+        (row.transport !== "adc" && row.transport !== "adcs") || !role ||
+        typeof row.public_muted !== "boolean" || typeof row.private_muted !== "boolean") {
       throw new Error("Invalid user directory");
     }
+    const user: HubUser = {
+      session: session(row.session),
+      sid: row.sid,
+      nickname: nickname(row.nickname),
+      transport: row.transport,
+      role,
+      public_muted: row.public_muted,
+      private_muted: row.private_muted,
+    };
     if (sessions.has(user.session) || sids.has(user.sid)) throw new Error("Invalid user directory");
     sessions.add(user.session);
     sids.add(user.sid);

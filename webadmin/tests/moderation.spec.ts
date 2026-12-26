@@ -24,6 +24,9 @@ test("moderation rules are read-only, bilingual and absent on older APIs", async
   await expect(page.getByRole("heading", { name: "Moderation rules", level: 1 })).toBeVisible();
   await expect(panel.locator("tbody tr")).toHaveCount(7);
   await expect(panel.locator("tr[data-operation='kick']")).toContainText("users.kick");
+  await expect(panel.locator("tr[data-operation='ban_account']")).toContainText("Account with a strictly lower role");
+  await expect(panel.locator("tr[data-operation='ban_address']")).toContainText("IP address or CIDR");
+  await expect(panel.locator("tr[data-operation='revoke_ban']")).toContainText("A banned account or an account linked to the CID must also have a strictly lower role.");
   await expect(panel.locator("input,button,select,textarea")).toHaveCount(0);
   expect(await page.content()).not.toContain("PrivateTarget");
   mode = "old";
@@ -38,5 +41,6 @@ test("moderation rules are read-only, bilingual and absent on older APIs", async
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByLabel("Interface language").selectOption("pl");
   await expect(page.getByRole("heading", { name: "Reguły moderacji", level: 1 })).toBeVisible();
+  await expect(panel.locator("tr[data-operation='revoke_ban']")).toContainText("Zbanowane konto lub konto powiązane z CID także musi mieć ściśle niższą rolę.");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

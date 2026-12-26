@@ -226,10 +226,14 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
         const auto* duplicate = sessions_.by_cid(cid);
         if ((bot_ && cid == bot_->cid) || (duplicate && duplicate->id().value() != id)) { reject(peer, "224"); return; }
         if (before == ConnectionState::identify) {
-            if(limits_.bans){if(const auto ban=limits_.bans->cid(cid,bans::Directory::now())){
-                const auto left=ban->expires_at?std::max<std::int64_t>(1,*ban->expires_at-bans::Directory::now()):-1;
-                reject(peer,ban->expires_at?"232":"231",{},"Access blocked",users::CloseCause::banned,users::Clock::now(),left);return;
-            }}
+            if (limits_.bans) {
+                const auto now = bans::Directory::now();
+                if (const auto ban = limits_.bans->cid(cid, now)) {
+                    const auto left = ban->expires_at ? *ban->expires_at - now : -1;
+                    reject(peer, ban->expires_at ? "232" : "231", {}, "Access blocked", users::CloseCause::banned, users::Clock::now(), left);
+                    return;
+                }
+            }
             // The manager enforces this again on registration. Preflight before
             // welcome planning/queueing so a full hub discloses no user list.
             const auto nickname = *metadata.field("NI");
@@ -243,10 +247,14 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
                     if (std::holds_alternative<DeniedAuthentication>(decision)) { reject(peer,"223"); return; }
                     if (auto* required = std::get_if<PasswordAuthentication>(&decision)) {
                         if (required->account_id == 0 || required->account_id > 9223372036854775807ULL || !accounts::account_role(required->role)) { reject(peer,"210"); return; }
-                        if(limits_.bans){if(const auto ban=limits_.bans->account(required->account_id,bans::Directory::now())){
-                            const auto left=ban->expires_at?std::max<std::int64_t>(1,*ban->expires_at-bans::Directory::now()):-1;
-                            reject(peer,ban->expires_at?"232":"231",{},"Access blocked",users::CloseCause::banned,users::Clock::now(),left);return;
-                        }}
+                        if (limits_.bans) {
+                            const auto now = bans::Directory::now();
+                            if (const auto ban = limits_.bans->account(required->account_id, now)) {
+                                const auto left = ban->expires_at ? *ban->expires_at - now : -1;
+                                reject(peer, ban->expires_at ? "232" : "231", {}, "Access blocked", users::CloseCause::banned, users::Clock::now(), left);
+                                return;
+                            }
+                        }
                         if (!authentication_limiter_.admit_account(required->account_id,chat_now)) { limit_authentication(peer); return; }
                         if (required->challenge_deferred) {
                             auto issued = limits_.authentication->open_challenge(required->account_id,peer.authentication);

@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
+  <meta name="description" content="WebAdmin huba Direct Connect dc24h.eu. Zaloguj się hasłem i kodem e-mail, załóż konto lub zresetuj hasło. Sprawdź regulamin huba i zasady prywatności.">
   <title>dc24h.eu — WebAdmin</title>
   <link rel="stylesheet" href="./panel.css">
   <script src="./panel.js" defer></script>
@@ -13,16 +14,16 @@
   <main class="app">
     <div class="auth-shell">
       <div class="auth-main">
-        <div class="brand auth-brand">
+        <h1 class="brand auth-brand">
           <span class="brand-mark" aria-hidden="true"></span>
           <span class="brand-name">dc24h<span class="brand-domain">.eu</span></span>
           <span class="brand-product">WebAdmin</span>
-        </div>
+        </h1>
 
         <section id="login" class="auth-view" aria-labelledby="login-label">
           <div class="auth-heading">
             <span class="auth-kicker">Logowanie dwuetapowe</span>
-            <h1 id="login-label">Zaloguj się</h1>
+            <h2 id="login-label">Zaloguj się</h2>
             <p>Po podaniu hasła otrzymasz kod potwierdzający na adres e-mail konta.</p>
           </div>
           <form id="login-form">
@@ -43,7 +44,7 @@
 
         <section id="password-reset-request" class="auth-view" hidden aria-labelledby="password-reset-request-label">
           <div class="auth-heading">
-            <h1 id="password-reset-request-label">Zresetuj hasło</h1>
+            <h2 id="password-reset-request-label">Zresetuj hasło</h2>
             <p>Podaj login. Link do ustawienia nowego hasła wyślemy na zweryfikowany adres e-mail konta.</p>
           </div>
           <form id="password-reset-request-form" method="post">
@@ -58,7 +59,7 @@
 
         <section id="password-reset" class="auth-view" hidden aria-labelledby="password-reset-label">
           <div class="auth-heading">
-            <h1 id="password-reset-label">Ustaw nowe hasło</h1>
+            <h2 id="password-reset-label">Ustaw nowe hasło</h2>
           </div>
           <form id="password-reset-form" method="post">
             <div class="auth-field">
@@ -76,7 +77,7 @@
 
         <section id="registration" class="auth-view" hidden aria-labelledby="registration-label">
           <div class="auth-heading">
-            <h1 id="registration-label">Załóż konto</h1>
+            <h2 id="registration-label">Załóż konto</h2>
             <p>Potwierdzisz adres e-mail jednorazowym kodem.</p>
           </div>
           <form id="registration-form" method="post">
@@ -110,7 +111,7 @@
         <section id="verification" class="auth-view" hidden aria-labelledby="verification-label">
           <div class="auth-heading">
             <span class="auth-kicker">Potwierdzenie adresu e-mail</span>
-            <h1 id="verification-label">Sprawdź pocztę</h1>
+            <h2 id="verification-label">Sprawdź pocztę</h2>
             <p>Wpisz 8-cyfrowy kod z wiadomości e-mail. Kod jest ważny przez 5 minut.</p>
           </div>
           <form id="code-form">

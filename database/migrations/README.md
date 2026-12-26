@@ -28,3 +28,5 @@ alpha-0.8.5 adds explicit v8 `0008_bans.sql` for account/CID/exact-IP blocks. Ea
 alpha-0.8.9 adds explicit v9 `0009_audit_events.sql` for successful maintenance history. Earlier SQL files 1–8 are unchanged. See [Audit Logs](../../doc/us/AUDIT_LOGS.md) ([PL](../../doc/pl/AUDIT_LOGS.md)).
 
 RC.1 Build 22 adds v12 `0012_live_kick_audit.sql` for durable kick intents and outcomes; SQL files 1–11 remain immutable. See [live moderation](../../doc/us/LIVE_BANS.md).
+
+RC.2 Build 86 adds v14 `separate_live_kick_audit`. It moves kick records, including pending intents, to `dc24h_live_kick_audit` and restricts `dc24h_audit_events` to maintenance, configuration and hub service events. The manifest lists the four v14 statements in execution order.

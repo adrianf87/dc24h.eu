@@ -398,6 +398,38 @@ void users_contract() {
     const auto bad_sid = users_json(filled);
     require(bad_sid.find("\"truncated\":true") != std::string::npos);
     require(bad_sid.find("nickname") == std::string::npos);
+
+    std::memcpy(user.sid.data(), "ABCD", 4);
+    user.nickname[0] = static_cast<char>(0xff);
+    require(users_json(filled) == "{\"schema\":1,\"truncated\":true,\"users\":[]}\n");
+    user.nickname[0] = 'a';
+    user.session_id = 0;
+    require(users_json(filled) == "{\"schema\":1,\"truncated\":true,\"users\":[]}\n");
+
+    dc24h::users::PresenceDirectory full;
+    full.count = static_cast<std::uint32_t>(full.users.size());
+    constexpr std::string_view symbols = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    for (std::size_t index = 0; index < full.users.size(); ++index) {
+        auto& row = full.users[index];
+        row.session_id = std::numeric_limits<std::uint64_t>::max() - index;
+        row.sid = {'A', 'B', symbols[index / symbols.size()], symbols[index % symbols.size()]};
+        row.nickname.fill('\\');
+        row.nickname[0] = row.sid[2];
+        row.nickname[1] = row.sid[3];
+        row.nickname_len = static_cast<std::uint8_t>(row.nickname.size());
+        row.role = dc24h::accounts::Role::administrator;
+        row.transport = dc24h::users::Transport::adcs;
+    }
+    const std::string instance(32, 'f');
+    const auto full_body = users_json(full, instance);
+    require(full_body.size() > 16 * 1024 && full_body.size() < 20 * 1024);
+    require(full_body.find("\"truncated\":false") != std::string::npos);
+    for (const auto& row : full.users) {
+        require(full_body.find("\"session\":\"" + std::to_string(row.session_id) + '"') != std::string::npos);
+    }
+    require(full_body.ends_with(",\"moderation_instance\":\"" + instance + "\"}\n"));
+    ++full.count;
+    require(users_json(full).find("\"truncated\":true") != std::string::npos);
 }
 }
 int main() {

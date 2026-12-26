@@ -2,6 +2,7 @@
 #include "dc24h/accounts/management.hpp"
 #include "dc24h/audit/repository.hpp"
 #include "dc24h/bans/repository.hpp"
+#include "dc24h/security/roles.hpp"
 #include <array>
 #include <exception>
 #include <optional>
@@ -55,20 +56,21 @@ struct Statistics {
 // ownership entry point. A single caller/thread at a time owns an Engine.
 class Engine final {
 public:
-    Engine(database::Options options, Origin origin);
+    Engine(database::Options options, Origin origin, security::RolePolicy roles = {});
     [[nodiscard]] Result execute(const Command& command);
     [[nodiscard]] accounts::StoredAccount account(std::uint64_t id);
     [[nodiscard]] std::vector<accounts::StoredAccount> list(std::uint64_t after = 0, bool staff = false);
     [[nodiscard]] std::vector<bans::Record> bans_list(std::uint64_t after=0,bans::Filter filter=bans::Filter::all,
         bans::Timestamp now=bans::Directory::now(),std::size_t limit=bans::Repository::page_size);
     // Proven read. Does not append a row and does not change maintenance counters.
-    [[nodiscard]] std::vector<audit::Event> audit_list(std::uint64_t actor, std::string_view proof,
+    [[nodiscard]] audit::Page audit_list(std::uint64_t actor, std::string_view proof,
         std::uint64_t after, std::uint64_t revision = 0);
     [[nodiscard]] Statistics statistics() const noexcept { return statistics_; }
     [[nodiscard]] Origin origin() const noexcept { return origin_; }
 private:
     database::Options options_;
     Origin origin_;
+    security::RolePolicy roles_;
     Statistics statistics_;
 };
 } // namespace dc24h::admin

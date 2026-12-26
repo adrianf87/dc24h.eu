@@ -31,12 +31,13 @@ std::string checksum(std::span<const std::string_view> sql) {
 void unit() {
     const auto& entries = detail::builtin_migrations;
     detail::validate_catalog(entries);
-    require(migration_catalog().size() == 13 && entries[0].info.version == 1 && entries[1].info.version == 2);
+    require(migration_catalog().size() == 14 && entries[0].info.version == 1 && entries[1].info.version == 2);
     require(entries[8].info.version == 9 && entries[8].info.name == "audit_events");
     require(entries[9].info.version == 10 && entries[9].info.name == "configuration_audit");
     require(entries[10].info.version == 11 && entries[10].info.name == "hub_service_audit");
     require(entries[11].info.version == 12 && entries[11].info.name == "live_kick_audit");
     require(entries[12].info.version == 13 && entries[12].info.name == "pinger_role");
+    require(entries[13].info.version == 14 && entries[13].info.name == "separate_live_kick_audit");
     require(entries[10].statements.size() == 1 &&
         entries[10].statements[0].find("'hub.start','hub.stop','hub.restart'") != std::string_view::npos &&
         entries[10].statements[0].find("target_kind = 'service'") != std::string_view::npos);
@@ -125,9 +126,17 @@ void locking(Connection& c, const Options& options) {
       try { (void)migrate(c); require(false); } catch (const Error& e) { require(e.kind() == ErrorKind::transaction); }
       tx.rollback(); }
 }
+void wait_for_schema_unlock(Connection& c) {
+    // The client can finish before MariaDB tears down its interrupted session.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (c.scalar("SELECT IS_FREE_LOCK(CONCAT('dc24h:',LEFT(SHA2(DATABASE(),256),52)))") != "1") {
+        require(std::chrono::steady_clock::now() < deadline);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+}
 void compound_deadline(Connection& c, Options options) {
     constexpr std::array<std::string_view,3> delayed{
-        "DO SLEEP(0.6)", "CREATE TABLE dc24h_timed_fixture(id INT) ENGINE=InnoDB", "DO SLEEP(0.6)"};
+        "CREATE TABLE dc24h_timed_fixture(id INT) ENGINE=InnoDB", "DO SLEEP(0.6)", "DO SLEEP(0.6)"};
     const auto hash = checksum(delayed);
     const std::array<Entry,3> entries{detail::builtin_migrations[0], detail::builtin_migrations[1],
         Entry{{3, "test_timed", hash}, delayed}};
@@ -136,14 +145,9 @@ void compound_deadline(Connection& c, Options options) {
     Connection limited(options);
     try { (void)detail::run(limited, entries); require(false); }
     catch (const Error& error) { require(error.kind() == ErrorKind::connection && error.outcome_unknown()); }
+    wait_for_schema_unlock(c);
     require(c.scalar("SELECT COUNT(*) FROM dc24h_timed_fixture") == "0");
     require(detail::inspect(c, entries).dirty);
-    // The server can finish the interrupted statement before noticing EOF.
-    const auto released_by = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-    while (c.scalar("SELECT IS_FREE_LOCK(CONCAT('dc24h:',LEFT(SHA2(DATABASE(),256),52)))") != "1") {
-        require(std::chrono::steady_clock::now() < released_by);
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
     c.execute("DROP TABLE dc24h_timed_fixture");
     c.execute("DELETE FROM dc24h_schema_migrations WHERE version=3");
 }
@@ -198,6 +202,7 @@ void future(Connection& c, const Options& options) {
     catch (const Error& e) { require(e.kind() == ErrorKind::connection); }
     killer.join(); if (error) { std::rethrow_exception(error); }
     require(detail::inspect(c,crash).dirty);
+    wait_for_schema_unlock(c);
     rejects(MigrationErrorKind::dirty,[&] { (void)detail::run(c,crash); });
     c.execute("DROP TABLE dc24h_interrupted_fixture");
     c.execute("DELETE FROM dc24h_schema_migrations WHERE version=3");
@@ -282,13 +287,30 @@ void integration(const Options& options) {
     // Upgrade v8 -> v13 without changing account or ban rows.
     const auto before_accounts=c.query("SELECT id,name,role,status,revision FROM dc24h_accounts ORDER BY id");
     const auto before_ban_rows=c.query("SELECT id,kind,subject,reason,created_at,expires_at,created_by,revoked_at,revoked_by,revision FROM dc24h_bans ORDER BY id");
+    c.execute("DROP TABLE dc24h_live_kick_audit");
     c.execute("DROP TABLE dc24h_audit_events");c.execute("DELETE FROM dc24h_schema_migrations WHERE version>=9");
-    require(migrate(c)==5&&migrate(c)==0);
+    const auto v13 = std::span(detail::builtin_migrations).first(13);
+    require(detail::run(c,v13)==5&&detail::run(c,v13)==0);
     require(c.query("SELECT id,name,role,status,revision FROM dc24h_accounts ORDER BY id").rows==before_accounts.rows);
     require(c.query("SELECT id,kind,subject,reason,created_at,expires_at,created_by,revoked_at,revoked_by,revision FROM dc24h_bans ORDER BY id").rows==before_ban_rows.rows);
     require(c.scalar("SELECT COUNT(*) FROM dc24h_audit_events")=="0");
+    const auto actor = c.execute_prepared(
+        "INSERT INTO dc24h_accounts(name,role,status,created_at,updated_at) VALUES ('Audit migration','moderator','active',1,1)").insert_id;
+    require(c.execute_prepared(
+        "INSERT INTO dc24h_audit_events(id,occurred_at,action,actor_id,target_kind,target_id,outcome) VALUES "
+        "(1,10,'accounts.create',?,'account',?,'succeeded'),"
+        "(2,20,'users.kick',?,'session',101,'started'),"
+        "(3,30,'users.kick',?,'session',102,'succeeded'),"
+        "(4,40,'users.kick',?,'session',103,'failed')", {actor,actor,actor,actor,actor}).affected_rows == 4);
+    const auto maintenance = c.query("SELECT * FROM dc24h_audit_events WHERE id=1").rows;
+    const auto kicks = c.query("SELECT id,occurred_at,actor_id,target_id,outcome FROM dc24h_audit_events WHERE id>1 ORDER BY id").rows;
+    require(migrate(c) == 1 && migrate(c) == 0);
+    require(c.query("SELECT * FROM dc24h_audit_events").rows == maintenance);
+    require(c.query("SELECT id,occurred_at,actor_id,target_id,outcome FROM dc24h_live_kick_audit ORDER BY id").rows == kicks);
     // Return to the v7 prefix so the role-constraint upgrade stays contiguous.
+    c.execute("DROP TABLE dc24h_live_kick_audit");
     c.execute("DROP TABLE dc24h_audit_events");c.execute("DELETE FROM dc24h_schema_migrations WHERE version>=9");
+    require(c.execute_prepared("DELETE FROM dc24h_accounts WHERE id=?", {actor}).affected_rows == 1);
     c.execute("DROP TABLE dc24h_bans");c.execute("DELETE FROM dc24h_schema_migrations WHERE version=8");
     // Preserve old account bytes through the v6 -> v7 constraint migration.
     c.execute("DELETE FROM dc24h_schema_migrations WHERE version=7");
@@ -323,20 +345,21 @@ void integration(const Options& options) {
     rejects(MigrationErrorKind::history, [&] { (void)migrate(c); });
     require(c.scalar("SELECT COUNT(*) FROM information_schema.tables WHERE TABLE_SCHEMA=DATABASE() "
         "AND TABLE_NAME='dc24h_schema_migrations'") == "0");
+    c.execute("DROP TABLE dc24h_live_kick_audit");
     c.execute("DROP TABLE dc24h_audit_events");
     c.execute("DROP TABLE dc24h_bans");
     c.execute("DROP TABLE dc24h_account_adc_credentials");
     c.execute("DROP TABLE dc24h_account_identities");
     c.execute("DROP TABLE dc24h_account_credentials");
     c.execute("DROP TABLE dc24h_accounts");
-    require(inspect_migrations(c).current_version == 0 && inspect_migrations(c).pending == 13);
+    require(inspect_migrations(c).current_version == 0 && inspect_migrations(c).pending == 14);
     // Simulate interruption after the immutable v1 DDL and before its INSERT.
     c.execute(detail::builtin_migrations[0].statements.front());
     require(inspect_migrations(c).dirty);
     rejects(MigrationErrorKind::dirty, [&] { (void)migrate(c); });
     require(c.scalar("SELECT COUNT(*) FROM dc24h_schema_migrations") == "0");
     c.execute("DROP TABLE dc24h_schema_migrations");
-    require(migrate(c) == 13 && migrate(c) == 0);
+    require(migrate(c) == 14 && migrate(c) == 0);
 }
 }
 int main(int argc, char* argv[]) {

@@ -173,6 +173,8 @@ Kick refused; use +kick <nickname> [reason]	Kick refused; use +kick <nickname> [
 User muted	User muted
 User unmuted	User unmuted
 Mute denied	Mute denied
+Mute target unavailable	Mute target unavailable
+Mute temporarily unavailable	Mute temporarily unavailable
 Mute refused; use +mute or +unmute <nickname> [public|private|all]	Mute refused; use +mute or +unmute <nickname> [public|private|all]
 Public chat muted	Public chat muted
 Public chat unmuted	Public chat unmuted

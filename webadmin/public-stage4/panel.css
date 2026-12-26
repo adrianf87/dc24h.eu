@@ -163,7 +163,7 @@ input[type="checkbox"] {
 .auth-view { align-self: center; width: min(100%, 412px); margin: -16px auto 24px; }
 .auth-heading { margin-bottom: 1.75rem; }
 .auth-kicker { color: var(--accent); font-size: .83rem; font-weight: 720; }
-.auth-heading h1 {
+.auth-heading h2 {
   margin: .45rem 0 .85rem;
   font-size: clamp(2.45rem, 4.2vw, 3.55rem);
   font-weight: 750;
@@ -785,7 +785,7 @@ input[type="checkbox"] {
   .auth-art { display: none; }
   .auth-main { min-height: 100svh; padding: 22px 20px 34px; }
   .auth-view { margin-block: 0; }
-  .auth-heading h1 { font-size: clamp(2.3rem, 9.4vw, 3rem); }
+  .auth-heading h2 { font-size: clamp(2.3rem, 9.4vw, 3rem); }
   .workspace-bar { gap: .55rem; min-height: 60px; padding: 7px 12px; }
   .workspace-bar .brand-product { display: none; }
   .workspace-bar .brand-name { font-size: 1.04rem; }

@@ -48,8 +48,9 @@ Nazwa jest dokładna i uwzględnia wielkość liter. Składnia tokenowa obsługu
 bez spacji. Domyślny zakres to `all`. Publiczny i prywatny są niezależne: wyciszenie
 public, a potem private, ustawia oba; odciszenie public pozostawia private.
 Powtórzenia są idempotentne i liczone jako udane operacje. W tym etapie nie ma
-argumentu czasu ani powodu. Błędny zakres, dodatkowe tokeny i flagi MSG są odrzucane
-prywatnie. Polecenia w DMSG/EMSG są zwykłym prywatnym tekstem, bez administracji.
+argumentu czasu ani powodu. Błędny zakres, dodatkowe tokeny, znaki nowego wiersza
+i flagi MSG są odrzucane prywatnie. Polecenia w DMSG/EMSG są zwykłym prywatnym
+tekstem, bez administracji.
 Prefiksy takie jak `+muted` pozostają zwykłym czatem.
 
 Wykonawcą jest rzeczywista bieżąca sesja połączenia, nie ID podane przez klienta.
@@ -58,8 +59,9 @@ Moderator, Operator, Administrator i Owner mają to uprawnienie. VIP wymaga jawn
 `roles.vip_permissions=users.mute` i może objąć Guest/Registered. Samo `users.kick`
 nie nadaje mute i odwrotnie. Operacja na sobie, równej/wyższej roli, brakującym lub
 zamykanym celu i błędny czas/zakres są odrzucane. Nieznana rola i błędna maska polityki
-nie nadają praw. Mute i unmute mają te same warunki; uprawniony wykonawca wyższej
-roli może odciszyć cel niezależnie od autora wyciszenia. Wyciszony personel zachowuje
+nie nadają praw. Mute i unmute sprawdzają uprawnienie wykonawcy przed zgłoszeniem
+dostępności celu. Wykonawca wyższej roli może odciszyć cel niezależnie od autora
+wyciszenia. Wyciszony personel zachowuje
 możliwość dozwolonej moderacji.
 
 Kontrola stanu, źródła, MSG i istniejący wspólny limiter wiadomości/bajtów poprzedzają
@@ -87,8 +89,9 @@ limity flood i kolejek wyjścia.
 Mute dotyczy wysyłania. Odbiór czatu i komunikatów huba, rola, obecność, wyszukiwanie
 i uprawnienia transferów nadal działają. Ogólny ISTA 125 zgłasza wyciszenie bez
 rozłączania. Cel otrzymuje stałe powiadomienie zakresu (ISTA 000), a wykonawca prywatne
-potwierdzenie lub odmowę. Powiadomienie jest przygotowane przed zatwierdzeniem;
-błąd alokacji pozostawia stan bez zmian. Błąd powiadomienia po zatwierdzeniu nie
+potwierdzenie lub odmowę. Hub serializuje powiadomienie i potwierdzenie polecenia
+przed zmianą flag. Przy błędzie przygotowania zachowuje dotychczasowe flagi i zgłasza
+chwilową niedostępność. Błąd powiadomienia po zatwierdzeniu nie
 cofa udanej operacji i nie pozwala na automatyczne ponowienie. Istniejący limit
 kolejki może zamknąć przepełnioną sesję. Nick, polecenie i treść nie trafiają do
 nowych logów ani API statusu.

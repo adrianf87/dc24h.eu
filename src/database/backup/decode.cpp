@@ -31,16 +31,18 @@ struct Cursor {
 };
 } // namespace
 
-std::vector<std::vector<Row>> parse_body(std::string_view body, std::uint32_t& version) {
+std::vector<std::vector<Row>> parse_body(std::string_view body) {
     Cursor cursor(body);
     if (cursor.bytes(magic.size()) != magic) { refuse(); }
-    version = cursor.u32();
-    // The v9 archive uses the same table/column encoding. Its migration
-    // history is a verified prefix of v10, so it remains restorable.
-    if ((version != 9 && version != 10) || cursor.u32() != std::size(tables)) { refuse(); }
+    const auto version = cursor.u32();
+    const bool legacy = version == 9 || version == 10;
+    const auto table_count = cursor.u32();
+    if ((!legacy && version != backup_schema_version) ||
+        table_count != std::size(tables) - (legacy ? 1 : 0)) { refuse(); }
     std::vector<std::vector<Row>> stored;
-    stored.reserve(std::size(tables));
-    for (const auto& table : tables) {
+    stored.reserve(table_count);
+    for (std::size_t index = 0; index < table_count; ++index) {
+        const auto& table = tables[index];
         if (cursor.text() != table.name || cursor.u16() != table.count) { refuse(); }
         for (std::size_t column = 0; column < table.count; ++column) {
             if (cursor.text() != table.columns[column].name) { refuse(); }
@@ -65,6 +67,9 @@ std::vector<std::vector<Row>> parse_body(std::string_view body, std::uint32_t& v
         stored.push_back(std::move(rows));
     }
     if (!cursor.done()) { refuse(); }
+    const auto history_size = stored.front().size();
+    // Schema 11–13 archives shipped with the version 10 header.
+    if (history_size < version || history_size > (version == 10 ? 13 : version)) { refuse(); }
     return stored;
 }
 

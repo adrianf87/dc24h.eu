@@ -3,14 +3,15 @@
 namespace dc24h::api::accounts_detail {
 using namespace accounts;
 
-std::string stage4_admin(const Request& request, const database::Options& options, admin::Engine& engine) {
+std::string stage4_admin(const Request& request, const database::Options& options, admin::Engine& engine, bool& written) {
     if (request.method != "POST") { throw HttpError{405,"method_not_allowed"}; }
     Fields fields;
     form(request.body, fields);
     const auto operation = fields.get("operation");
     database::Connection connection(options);
     const auto now = stage4_now();
-    const auto actor = stage4_actor(connection, fields.get("session_digest"), now, operation != "accounts.password");
+    const auto actor = stage4_actor(connection, fields.get("session_digest"), now,
+        operation != "accounts.password" && operation != "audit.list");
     if (operation == "maxminddb.status" || operation == "maxminddb.install") {
         fields.exact({"operation","session_digest"});
         if (operation == "maxminddb.install" && actor.role != Role::owner) { throw HttpError{403,"forbidden"}; }
@@ -43,6 +44,7 @@ std::string stage4_admin(const Request& request, const database::Options& option
         command.password = fields.get("password");
         command.time = now / 1000;
         (void)engine.execute(command);
+        written = true;
         return response(200, "{\"changed\":true}");
     }
     if (operation == "management" || operation == "admin") {
@@ -50,7 +52,6 @@ std::string stage4_admin(const Request& request, const database::Options& option
         return operation == "management" ? management_json(actor.role) : administration(engine);
     }
     if (operation == "audit.list") {
-        require(security::Permission::read_audit);
         fields.exact({"operation","session_digest","after"});
         return audit_page(engine.audit_list(actor.account.id, {},
             number(fields.get("after"),true), actor.account.revision));
@@ -58,7 +59,7 @@ std::string stage4_admin(const Request& request, const database::Options& option
     if (operation == "accounts.list" || operation == "accounts.staff" || operation == "accounts.detail" || operation == "bans.list") {
         Request read;
         read.method = "GET";
-        bool written = false;
+        bool read_written = false;
         if (operation == "bans.list") {
             require(security::Permission::ban_users);
             fields.exact({"operation","session_digest","after","state"});
@@ -76,7 +77,7 @@ std::string stage4_admin(const Request& request, const database::Options& option
                 read.target += std::to_string(number(fields.get("after"),true));
             }
         }
-        return serve(read, engine, written);
+        return serve(read, engine, actor.account.id, read_written);
     }
 
     const auto action = admin::parse_action(operation);
@@ -106,7 +107,8 @@ std::string stage4_admin(const Request& request, const database::Options& option
             command.target = {number(fields.get("id")),number(fields.get("revision"))};
         }
         const auto result = engine.execute(command);
-        return response(200,"{\"maintenance\":true,\"restart_required\":true,\"ban\":"+ban_json(std::get<bans::Record>(result))+"}");
+        written = true;
+        return ban_write_response(std::get<bans::Record>(result));
     }
     require(security::Permission::manage_accounts);
     if (*action == admin::Action::create) {
@@ -129,6 +131,7 @@ std::string stage4_admin(const Request& request, const database::Options& option
         }
     }
     const auto result = engine.execute(command);
+    written = true;
     return response(200,"{\"account\":"+json(std::get<StoredAccount>(result))+",\"maintenance\":true}");
 }
 

@@ -46,6 +46,25 @@ const maxUint64 = 18446744073709551615n;
 export function isUint64Decimal(value: unknown): value is string {
   return typeof value === "string" && decimal.test(value) && BigInt(value) <= maxUint64;
 }
+
+export type StatusCounter = number | string;
+
+export function counter(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
+    throw new Error("Invalid API counter");
+  return value;
+}
+
+export function readCounter(value: unknown, exact?: string): StatusCounter {
+  if (exact === undefined) return counter(value);
+  const numeric = Number(exact);
+  if (Number.isSafeInteger(numeric) && value === numeric) return numeric;
+  // The native JSON number can round. The validated dashboard decimal survives
+  // both the first parse and the adapter's normalized JSON response.
+  if (!Number.isSafeInteger(numeric) && (value === numeric || value === exact)) return exact;
+  throw new Error("Inconsistent dashboard");
+}
+
 export function parseDashboard(value: unknown): DashboardSnapshot {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error("Invalid dashboard");

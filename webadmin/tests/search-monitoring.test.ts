@@ -5,7 +5,7 @@ import { SEARCH_COUNTERS } from "../src/lib/search-status.ts";
 import { parseSnapshot } from "../src/lib/status.ts";
 import { snapshot, searchSnapshot } from "./fixtures.ts";
 
-function data(changes: Record<string, number> = {}, uptime = 100) {
+function data(changes: Record<string, number | string> = {}, uptime = 100) {
   return parseSnapshot({ ...snapshot, server: { ...snapshot.server, uptime_seconds: uptime },
     search: { ...searchSnapshot, statistics: { ...searchSnapshot.statistics, ...changes } } });
 }

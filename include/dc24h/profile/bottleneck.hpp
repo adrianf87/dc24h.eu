@@ -64,7 +64,7 @@ struct ProfileDecision {
 }
 
 // Actor is five catalog steps ahead of the target. The subject is the one the
-// operation already requires. Account and CID subjects are marked account-bound.
+// operation already requires. Revocation uses a stored ban on a registered account.
 [[nodiscard]] inline ProfileModeration profile_moderation(std::uint64_t index) noexcept {
     ProfileModeration value;
     const auto& operations = security::moderation_catalog;
@@ -75,6 +75,12 @@ struct ProfileDecision {
     value.target.role = profile_role(index);
     value.target.account_bound = rule.subject == security::ModerationSubject::account ||
                                  rule.subject == security::ModerationSubject::cid;
+    if (value.operation == security::ModerationOperation::revoke_ban) {
+        value.target.subject = security::ModerationSubject::account;
+        value.target.role = accounts::Role::registered;
+        value.target.account_bound = true;
+        value.target.creator_role = accounts::Role::moderator;
+    }
     return value;
 }
 
