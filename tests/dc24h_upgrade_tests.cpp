@@ -188,6 +188,43 @@ public:
     bool is_source, fail_restore = false, bad_restore_hash = false, restored = false;
 };
 
+class AuditDatabase : public FakeDatabase {
+public:
+    using FakeDatabase::FakeDatabase;
+
+    Json tables(const std::string&) override {
+        Json result = Json::array({{{"name", "dc24h_audit_events"}, {"type", "BASE TABLE"},
+                                    {"engine", "InnoDB"}, {"next", nullptr}}});
+        if (split) {
+            result.push_back({{"name", "dc24h_live_kick_audit"}, {"type", "BASE TABLE"},
+                              {"engine", "InnoDB"}, {"next", nullptr}});
+        }
+        return result;
+    }
+
+    Strings sql(const std::string& query, const std::string& name) override {
+        if (query.starts_with("SELECT COUNT(*) FROM `dc24h_audit_events`")) {
+            return {std::to_string(maintenance.size() + (split ? 0 : kicks.size()))};
+        }
+        if (query.starts_with("SELECT COUNT(*) FROM `dc24h_live_kick_audit`")) {
+            return {std::to_string(kicks.size())};
+        }
+        if (query.find("WHERE action='users.kick'") != query.npos ||
+            query.find("FROM dc24h_live_kick_audit WHERE") != query.npos) {
+            return kicks;
+        }
+        if (query.find("FROM dc24h_audit_events WHERE") != query.npos) {
+            return maintenance;
+        }
+        return FakeDatabase::sql(query, name);
+    }
+
+    Strings maintenance{"1\t10\t6163636F756E74732E637265617465\t2\t6163636F756E74\t3\t737563636565646564"};
+    Strings kicks{"2\t11\t75736572732E6B69636B\t2\t73657373696F6E\t13\t73746172746564",
+                  "3\t12\t75736572732E6B69636B\t2\t73657373696F6E\t15\t6661696C6564"};
+    bool split = false;
+};
+
 void rebuild_cases() {
     const TestDirectory directory("dc24h-upgrade-rebuild");
     const auto source_root = directory.path / "production";
@@ -231,6 +268,37 @@ void rebuild_cases() {
     order("create-clean", "restore:migrated-data.sql");
     order("dump:clean-data.sql", "dump:prepared.sql");
     require(std::ranges::count(events, "migrate") == 2 && !has("drop-source"));
+}
+
+void audit_rebuild_cases() {
+    enum class Change { none, lost_kick, changed_kick, lost_maintenance };
+    for (const auto change : {Change::none, Change::lost_kick, Change::changed_kick, Change::lost_maintenance}) {
+        const TestDirectory directory("dc24h-upgrade-audit");
+        const auto source_root = directory.path / "production";
+        const auto scratch_root = directory.path / "scratch";
+        fs::create_directory(source_root);
+        fs::create_directory(scratch_root);
+        Strings events;
+        AuditDatabase source(source_root, events, true);
+        AuditDatabase scratch(scratch_root, events);
+        const auto migrate = [&] {
+            scratch.split = true;
+            if (change == Change::lost_kick) { scratch.kicks.pop_back(); }
+            if (change == Change::changed_kick) { scratch.kicks.front().back() = '3'; }
+            if (change == Change::lost_maintenance) { scratch.maintenance.clear(); }
+        };
+        const auto rebuild = [&] {
+            return upgrade::rebuild_database(source, scratch, "dc24h", directory.path, migrate,
+                                             directory.path / "original.sql", "backup");
+        };
+        if (change == Change::none) {
+            require(rebuild().prepared_hash == "prepared");
+        } else {
+            rejects(rebuild, "Audit rows changed during the live kick migration");
+            require(std::ranges::find(events, "drop-scratch") == events.end());
+        }
+        require(std::ranges::find(events, "drop-source") == events.end());
+    }
 }
 void installation_snapshot() {
     // The operator command requires root and rejects world-writable ancestors.
@@ -279,5 +347,6 @@ int main(int argc, char** argv) {
         installation_snapshot();
         sql_metadata();
         rebuild_cases();
+        audit_rebuild_cases();
     });
 }

@@ -2,6 +2,7 @@
 
 ## dc24h.eu RC.2 Build 86
 
+- Rehearse offline upgrades with existing live kick history by comparing every affected audit row with its v14 destination.
 - Move live kick intents and outcomes into `dc24h_live_kick_audit` via native migration 14. Keep existing event IDs in SQL and cover both audit tables in database backups and restores.
 - Apply configured VIP `audit.read` in the maintenance API and allow Stage IV moderators and operators to read audit history.
 - End audit pagination on the last nonempty page, show the actor account ID in WebAdmin, and report a failed read as unavailable.

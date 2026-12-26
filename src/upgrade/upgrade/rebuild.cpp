@@ -1,10 +1,12 @@
 #include "internal.hpp"
 
+#include <charconv>
+
 namespace dc24h::upgrade {
 using namespace upgrade_detail;
 
 namespace {
-std::uint64_t row_count(Database& db, const std::string& name, const std::string& table) {
+std::uint64_t row_count(Database& db, const std::string& name, std::string_view table) {
     const auto result = db.sql("SELECT COUNT(*) FROM " + identifier(table) + ";", name);
     require(result.size() == 1 && !result[0].empty() &&
             result[0].find_first_not_of("0123456789") == std::string::npos, "Malformed row count");
@@ -17,6 +19,48 @@ Strings table_names(const Json& tables) {
         output.push_back(table.at("name").get<std::string>());
     }
     return output;
+}
+
+constexpr std::string_view audit_table = "dc24h_audit_events";
+constexpr std::string_view kick_table = "dc24h_live_kick_audit";
+
+std::uint64_t compare_audit_rows(Database& source, Database& scratch, const std::string& name,
+                                 std::string_view original, std::string_view migrated) {
+    constexpr std::size_t page_size = 512;
+    std::uint64_t after = 0;
+    std::uint64_t checked = 0;
+    for (;;) {
+        const auto suffix = " AND id>" + std::to_string(after) + " ORDER BY id LIMIT " + std::to_string(page_size) + ';';
+        const auto before = source.sql(std::string(original) + suffix, name);
+        const auto current = scratch.sql(std::string(migrated) + suffix, name);
+        require(before == current, "Audit rows changed during the live kick migration");
+        checked += before.size();
+        if (before.size() < page_size) { return checked; }
+        const auto& last = before.back();
+        const auto separator = last.find('\t');
+        require(separator != last.npos, "Malformed audit row in upgrade rehearsal");
+        const auto* end = last.data() + separator;
+        std::uint64_t next{};
+        const auto [stop, error] = std::from_chars(last.data(), end, next);
+        require(error == std::errc{} && stop == end && next > after, "Invalid audit cursor in upgrade rehearsal");
+        after = next;
+    }
+}
+
+void verify_audit_move(Database& source, Database& scratch, const std::string& name, std::uint64_t original_count) {
+    // HEX keeps the comparison independent of client escaping and encoding.
+    constexpr auto columns = "SELECT id,occurred_at,HEX(action),actor_id,HEX(target_kind),target_id,HEX(outcome) ";
+    const auto maintenance = compare_audit_rows(source, scratch, name,
+        std::string(columns) + "FROM dc24h_audit_events WHERE action<>'users.kick'",
+        std::string(columns) + "FROM dc24h_audit_events WHERE 1=1");
+    const auto kicks = compare_audit_rows(source, scratch, name,
+        std::string(columns) + "FROM dc24h_audit_events WHERE action='users.kick'",
+        "SELECT id,occurred_at,HEX('users.kick'),actor_id,HEX('session'),target_id,HEX(outcome) "
+        "FROM dc24h_live_kick_audit WHERE 1=1");
+    require(maintenance <= original_count && kicks == original_count - maintenance &&
+            row_count(scratch, name, audit_table) == maintenance &&
+            row_count(scratch, name, kick_table) == kicks,
+            "Audit row count changed during the live kick migration");
 }
 
 void verify_foreign_keys(Database& scratch, const std::string& name) {
@@ -66,9 +110,15 @@ RebuiltDatabase rebuild_database(Database& source, Database& scratch, const std:
     const auto tables = scratch.tables(name);
     check_tables(tables);
     const auto target_names = table_names(tables);
+    const bool separates_live_kicks = !rows.contains(std::string(kick_table)) &&
+        std::ranges::find(target_names, kick_table) != target_names.end();
     for (const auto& [table, count] : rows) {
         require(std::ranges::find(target_names, table) != target_names.end(), "Migration removed an existing table");
-        require(row_count(scratch, name, table) >= count, "Migration removed existing rows: " + table);
+        if (table == audit_table && separates_live_kicks) {
+            verify_audit_move(source, scratch, name, count);
+        } else {
+            require(row_count(scratch, name, table) >= count, "Migration removed existing rows: " + table);
+        }
     }
     const auto migrated_data = folder / "migrated-data.sql";
     const auto migrated_schema = folder / "migrated-schema.sql";
