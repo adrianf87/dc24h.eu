@@ -2,6 +2,8 @@
 
 ## dc24h.eu RC.2 Build 86
 
+- Keep all 64 eligible WebAdmin Users rows when JSON escaping expands nicknames. Validate directory nicknames against the ADC nickname rules before showing client commands.
+- Refresh the read-only Users directory after each status check, including manual checks with identical counters. Keep the Stage IV live moderation reference out of the local Users response.
 - Preserve exact dashboard totals through the WebAdmin adapter, display the four published chat error and queue counters, and refresh the Stage IV dashboard every five seconds.
 - Keep the dashboard's CPU window between status samples when readiness or TLS probes run between them.
 - Require the password proof on maintenance account, ban and audit operations to identify the account that holds the grant. An own-password change uses that account as its target.

@@ -1,5 +1,13 @@
 # Użytkownicy WebAdmin
 
+## RC.2 Build 86
+
+Katalog może zwrócić wszystkie 64 prawidłowe wiersze, nawet gdy każdy nick wymaga znaków ucieczki w JSON. Lokalny adapter i strona Użytkownicy przyjmują odpowiedź do 20 KiB. Nicki muszą spełniać reguły ADC huba, w tym NFC i limit 64 bajtów. Lokalny adapter zwraca pola katalogu wymienione poniżej. Brama Stage IV nadal używa identyfikatora instancji huba w uwierzytelnionej moderacji na żywo.
+
+Lokalna strona Użytkownicy odświeża listę po każdym ręcznym lub automatycznym sprawdzeniu stanu, również gdy liczniki mają te same wartości. Polecenia kick, mute i unmute pozostają tekstem do użycia w kliencie Direct Connect. Zaktualizuj hub i WebAdmin z tego samego commita. [Pliki aktualizacji Build 86](SERVER_UPGRADE.md#metadane-i-ścieżka-aktualizacji-do-build-86)
+
+## Kontrakt alpha 0.8.12
+
 alpha-0.8.12 dodaje katalog gotowych sesji huba tylko do odczytu oraz dwujęzyczną stronę WebAdmin z decyzjami moderacyjnymi. Gałąź powstaje z main. Nie jest scalana automatycznie.
 
 `GET /api/v1/users` wymaga tylko tokenu bearer, tak jak status i health. Nie wymaga `X-DC24H-Admin-Grant`. Proces utrzymaniowy nie publikuje tej trasy. Schemat v9 pozostaje bez zmian.

@@ -769,6 +769,8 @@ void counters(const Programs& programs) {
 void user_directory(const Programs& programs) {
     Fixture fx(programs);
     fx.start();
+    expect_keys(fx.get(users_route, false, 401), {"error"});
+    const auto pending = fx.peer();
     auto peer = fx.peer();
     peer.login("WebUser", 7);
     Json result;

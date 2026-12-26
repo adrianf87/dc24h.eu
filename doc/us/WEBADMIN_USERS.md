@@ -1,5 +1,13 @@
 # WebAdmin Users
 
+## RC.2 Build 86
+
+The directory can return all 64 eligible rows even when every nickname needs JSON escaping. The local adapter and Users page accept up to 20 KiB for this response. Nicknames must follow the hub's ADC rules, including NFC and the 64-byte limit. The local adapter returns the directory fields listed below. The Stage IV gateway continues to use the hub instance reference for its authenticated live moderation flow.
+
+The local Users page refreshes after each manual or automatic status check, even when the counters are identical. Its kick, mute and unmute commands remain text for use in a Direct Connect client. Update the hub and WebAdmin from the same commit. [Build 86 upgrade files](SERVER_UPGRADE.md#build-86-upgrade-metadata-and-path)
+
+## Alpha 0.8.12 contract
+
 alpha-0.8.12 adds a read-only directory of ready hub sessions and a bilingual WebAdmin page for moderation decisions. Create the branch from main. Do not merge it automatically.
 
 `GET /api/v1/users` is bearer-only, like status and health. It does not require `X-DC24H-Admin-Grant`. The maintenance process does not publish this route. Schema v9 is unchanged.

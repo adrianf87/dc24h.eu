@@ -380,6 +380,10 @@ void manifests(const BrowserFixture& fixture) {
         return file.at("installed_path") == "/usr/local/share/dc24h/stage4/panel-react.js" &&
                file.at("source_path") == "webadmin/public-stage4/panel-react.js";
     }), "Built WebAdmin panel missing from the upgrade inventory");
+    require(std::ranges::any_of(manifest, [](const auto& file) {
+        return file.at("installed_path") == "/opt/dc24h/webadmin/dist/public-main.mjs" &&
+               file.at("source_path") == "webadmin/dist/public-main.mjs";
+    }), "Built WebAdmin gateway missing from the upgrade inventory");
     const auto retired = {"/opt/dc24h/scripts/dc24h_certificates.py", "/opt/dc24h/scripts/stage4_maxminddb.py",
                           "/opt/dc24h/scripts/stage4_webadmin_bridge.py"};
     Json old = Json::array({

@@ -620,7 +620,7 @@ export default function App({ mode }: { mode: WebAdminMode }) {
             />
           )}
           {page === "api" && <ApiHealth enabled={!staticPreview} t={t} version={snapshot?.api_version} />}
-          {page === "users" && <HubUsers enabled={!staticPreview} snapshot={snapshot} t={t} />}
+          {page === "users" && <HubUsers enabled={!staticPreview} snapshot={snapshot} completedChecks={hub.completedChecks} t={t} />}
           {page === "management" && <Management t={t} snapshot={snapshot} checked={hub.checked} refreshHub={hub.refresh} />}
           {(page === "overview" || page === "connections" || page === "security") && (
             <div className={`metrics-grid ${page === "security" ? "two" : ""}`}>

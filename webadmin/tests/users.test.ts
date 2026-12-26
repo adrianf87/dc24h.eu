@@ -18,6 +18,10 @@ test("user directory keeps public fields and drops secrets", () => {
   assert.deepEqual(parsed, { schema: 1, truncated: false, users: [user] });
   assert.equal(JSON.stringify(parsed).includes("UserSecret"), false);
   assert.throws(() => parseHubUsers({ schema: 1, truncated: false, users: [{ ...user, nickname: "bad\nname" }] }));
+  for (const nickname of ["Two Words", "bad\u0085name", "bad\u202ename", "bad\ud800name", "e\u0301"]) {
+    assert.throws(() => parseHubUsers({ schema: 1, truncated: false, users: [{ ...user, nickname }] }));
+  }
+  assert.throws(() => parseHubUsers({ schema: 1, truncated: false, users: [{ ...user, session: "0" }] }));
   assert.throws(() => parseHubUsers({ schema: 2, truncated: false, users: [] }));
   assert.throws(() => parseHubUsers({ schema: 1, truncated: false, users: [{ ...user, sid: "abc" }] }));
   const shared = parseHubUsers({

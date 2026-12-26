@@ -9,7 +9,7 @@ const directory = {
   users: [{
     session: "7",
     sid: "ABCD",
-    nickname: "Quoted Nick",
+    nickname: "QuotedNick",
     transport: "adc",
     role: "guest",
     public_muted: false,
@@ -24,10 +24,14 @@ test("users stay unavailable when the directory is absent", async ({ page }) => 
   await page.goto("/#users");
   await expect(page.getByRole("heading", { name: "Online users", exact: true })).toBeVisible();
   await expect(page.getByTestId("hub-users")).toContainText("not available");
-  await expect(page.getByText("Quoted Nick")).toHaveCount(0);
+  await expect(page.getByText("QuotedNick")).toHaveCount(0);
 });
 
 test("users show public fields, moderation decisions and Polish navigation", async ({ page }) => {
+  const writes: string[] = [];
+  page.on("request", request => {
+    if (new URL(request.url()).pathname.includes("/admin-api/") && request.method() !== "GET") writes.push(request.url());
+  });
   await page.route("**/admin-api/v1/status", (route) => route.fulfill({
     json: { ...snapshot, configuration: { ...configuration, roles: rolePolicy() } },
   }));
@@ -35,10 +39,12 @@ test("users show public fields, moderation decisions and Polish navigation", asy
   await page.goto("/#users");
   await expect(page.getByRole("link", { name: "Users", exact: true })).toHaveAttribute("aria-current", "page");
   const row = page.getByTestId("hub-user-row");
-  await expect(row).toContainText("Quoted Nick");
+  await expect(row).toContainText("QuotedNick");
   await expect(row).toContainText("ABCD");
   await expect(row).toContainText("Guest");
-  await expect(row).toContainText("+kick Quoted Nick");
+  await expect(row).toContainText("+kick QuotedNick");
+  await expect(row).toContainText("+mute QuotedNick");
+  await expect(row).toContainText("+unmute QuotedNick");
   await expect(row.locator("[data-operation='kick']")).toContainText("Allowed");
   await expect(row.locator("[data-operation='mute']")).toContainText("Allowed");
   await expect(page.getByText("UserSecret")).toHaveCount(0);
@@ -50,6 +56,7 @@ test("users show public fields, moderation decisions and Polish navigation", asy
   await page.getByRole("button", { name: "Otwórz nawigację", exact: true }).click();
   await page.getByRole("link", { name: "Użytkownicy", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Użytkownicy online", exact: true })).toBeVisible();
+  expect(writes).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
@@ -61,4 +68,24 @@ test("a malformed user directory stays unavailable", async ({ page }) => {
   await page.goto("/#users");
   await expect(page.getByTestId("hub-users")).toContainText("not available");
   await expect(page.getByText("bad\nname", { exact: true })).toHaveCount(0);
+});
+
+test("manual refresh reloads the full directory when status counters have not changed", async ({ page }) => {
+  const symbols = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const users = Array.from({ length: 64 }, (_, index) => {
+    const suffix = symbols[Math.floor(index / symbols.length)] + symbols[index % symbols.length];
+    return { ...directory.users[0], session: (18446744073709551615n - BigInt(index)).toString(),
+      sid: `AB${suffix}`, nickname: suffix + "\\".repeat(62) };
+  });
+  let latest = directory;
+  await page.route("**/admin-api/v1/status", route => route.fulfill({ json: snapshot }));
+  await page.route("**/admin-api/v1/users", route => route.fulfill({ json: latest }));
+  await page.goto("/#users");
+  const rows = page.getByTestId("hub-user-row");
+  await expect(rows).toHaveCount(1);
+  await page.getByRole("switch", { name: "Toggle automatic refresh" }).click();
+  latest = { ...directory, users };
+  await page.getByRole("button", { name: "Refresh now" }).click();
+  await expect(rows).toHaveCount(64);
+  await expect(rows.last()).toContainText(users[63].nickname);
 });

@@ -413,7 +413,7 @@ add_library(dc24h_api
 target_compile_features(dc24h_api PUBLIC cxx_std_20)
 set_target_properties(dc24h_api PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_api PUBLIC include PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
-target_link_libraries(dc24h_api PUBLIC dc24h_logging dc24h_roles PRIVATE Threads::Threads OpenSSL::Crypto dc24h_security)
+target_link_libraries(dc24h_api PUBLIC dc24h_logging dc24h_roles PRIVATE Threads::Threads OpenSSL::Crypto dc24h_security dc24h_text)
 if(DC24H_ENABLE_LIBFUZZER)
     add_executable(api_http_fuzzer tests/api_http_fuzzer.cpp src/api/http.cpp)
     target_compile_features(api_http_fuzzer PRIVATE cxx_std_20)

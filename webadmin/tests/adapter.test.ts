@@ -104,6 +104,30 @@ test("adapter reads status, health and users and always supplies its own credent
   ));
 });
 
+test("the users adapter carries all 64 heavily escaped rows and projects the read-only response", async t => {
+  const symbols = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const users = Array.from({ length: 64 }, (_, index) => {
+    const suffix = symbols[Math.floor(index / symbols.length)] + symbols[index % symbols.length];
+    return {
+      session: (18446744073709551615n - BigInt(index)).toString(),
+      sid: `AB${suffix}`, nickname: suffix + "\\".repeat(62), transport: "adcs", role: "administrator",
+      public_muted: false, private_muted: false,
+    };
+  });
+  const directory = { schema: 1, truncated: false, users };
+  const body = JSON.stringify({ ...directory, moderation_instance: "a".repeat(32),
+    users: [{ ...users[0], cid: "private", ip: "private", account: "private", description: "private" }, ...users.slice(1)],
+  });
+  assert.ok(Buffer.byteLength(JSON.stringify(directory)) > 16_384);
+  const { get } = await fixture(t, (_req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    res.end(body);
+  });
+  const response = await get("/admin-api/v1/users");
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body, directory);
+});
+
 test("read-only adapter rejects other routes, methods, GET bodies and foreign browser origins", async t => {
   const { get, backendRequests } = await fixture(t);
   for (const [path, status] of [[statusPath + "?extra=1", 404], ["/admin-api/v1/no-such-route", 404],

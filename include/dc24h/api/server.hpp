@@ -84,7 +84,7 @@ struct Snapshot {
 // strings keep the full uint64 range. No SQL, secrets, names or derived rates.
 [[nodiscard]] std::string dashboard_json(const Snapshot& value);
 // Ready-session directory. Decimal session ids. No CID, address, account or profile.
-[[nodiscard]] std::string users_json(const users::PresenceDirectory& directory);
+[[nodiscard]] std::string users_json(const users::PresenceDirectory& directory, std::string_view moderation_instance = {});
 [[nodiscard]] std::string share_limits_json(const users::ShareLimits& limits);
 [[nodiscard]] std::string user_capacity_json(const users::UserCapacity& capacity);
 using StatusProvider = std::function<Snapshot()>;
