@@ -127,7 +127,8 @@ void GatewayChecks::denied_paths() const {
         "/remote/v1/challenge/", "/remote/v1//challenge", "/remote/v1/Challenge", "/remote/v1/%73ummary",
         "/remote/v1/summary%2F", "/remote/v1/summary;ignored=1", "/remote/v1/../api/v1/status",
         "/remote/v1/%2e%2e/api/v1/status", "/.env", "/secret.ini", "/private.key", "/api.token", "/secret.sql",
-        "/index.html", "/assets/local-test.js", "/remote/v1/%2573ummary", "/remote/v1/summary%2f",
+        "/index.html", "/preview.html", "/assets/local-test.js", "/assets/main-test.js",
+        "/remote/v1/%2573ummary", "/remote/v1/summary%2f",
         "/remote/v1/summary%5c", "/remote/v1/summary;ignored", "/remote/v1/summary%00", "/remote/v1/summary%0a",
         "/remote/v1/./summary", "/remote/v1/../v1/summary", "/remote/v1/%2e/summary", "/remote/v1/%2e%2e/v1/summary",
         "/remote/v1/passkey/device/revoke/", "/remote/v1/passkey/device/%72evoke",
@@ -210,6 +211,11 @@ void GatewayChecks::tls_policy() const {
     }
     require(reply.find("200 OK") == reply.npos && reply.find("Remote portal fixture") == reply.npos &&
             backend_.count() == before, "Plaintext request reached the remote portal");
+
+    const auto wrong_sni = apache_request(gateway_.https_port(), {"GET", summary, {{"Host", host}}},
+                                          ca_, false, {}, 4000, "alternate.invalid");
+    require(wrong_sni.status == 403 || wrong_sni.status == 421, "Apache did not require the localhost SNI");
+    expect_denied(summary, before, wrong_sni);
 
     const auto trusted = trust_loopback_certificate(ca_);
     const TlsContext untrusted(SSL_CTX_new(TLS_client_method()), SSL_CTX_free);
@@ -328,13 +334,16 @@ void run(const std::string& apache, const fs::path& modules, const fs::path& exa
     };
     publish(assets / "remote.html", "<title>Remote portal fixture</title>");
     publish(assets / "index.html", "LOCAL_PRIVATE_ADMIN_UI");
+    publish(assets / "preview.html", "LOCAL_PRIVATE_ADMIN_UI");
     publish(assets / "assets" / "local-test.js", "LOCAL_PRIVATE_ADMIN_UI");
+    publish(assets / "assets" / "main-test.js", "LOCAL_PRIVATE_ADMIN_UI");
     publish(assets / "assets" / "remote-test.js", "REMOTE_SAFE_ASSET");
     for (const auto* path : {".env", "secret.ini", "private.key", "api.token", "secret.sql"}) {
         publish(assets / path, private_marker);
     }
     const TlsCredentials credentials{directory.path / "certificate.pem", directory.path / "private.pem"};
-    create_loopback_certificate(openssl, credentials.cert, credentials.key, directory.path / "openssl.log");
+    create_loopback_certificate(openssl, credentials.cert, credentials.key, directory.path / "openssl.log",
+                                "DNS:localhost,DNS:alternate.invalid");
     ApacheBackend backend(marker);
     const ApacheFixture gateway({.executable = apache, .modules = modules, .example = example, .assets = assets,
                                  .tls = credentials, .upstream_port = backend.port(), .remote = true});

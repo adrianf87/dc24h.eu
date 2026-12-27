@@ -15,9 +15,17 @@ była wylogowana. Zmiana tej sesji wymaga nowego wyzwania do logowania z TOTP
 lub passkey. Wylogowanie i zużycie wyzwania następują na serwerze. Spóźniona
 odpowiedź nie skasuje ciasteczka nowszej sesji ani nowego wyzwania. [Konfiguracja WebAdmina](../../webadmin/README.md)
 
-Jeśli trwały dziennik audytu przestanie działać podczas oczekiwania na sprawdzenie
-uprawnień w C++, brama unieważni sesje przeglądarek i wstrzyma wynik. Wpisy w pliku
-audytu i w dzienniku systemowym mają ten sam czas UTC.
+Brama sprawdza audyt i trwałe limity prób także po odpowiedzi C++. Utrata
+któregokolwiek magazynu unieważnia sesje przeglądarek i wstrzymuje wynik.
+Uprawnienie do zmiany urządzenia musi być aktualne w chwili zapisu. Brama
+odrzuca ceremonie WebAuthn w kontekście innego originu. Vhost Apache wymaga
+SNI `localhost` i nagłówka Host `localhost:8443`.
+
+Instalator dostarcza `remote-private-init.mjs`, `remote-mfa-tool.mjs` i
+`remote-passkey-recovery.mjs` w `/opt/dc24h/webadmin/dist/`. Operator uruchamia
+je na zatrzymanej bramie, z konta właściciela prywatnych plików. Po instalacji
+uruchom `/opt/dc24h/node24/bin/node /opt/dc24h/webadmin/dist/<narzędzie>.mjs`
+z opcjami opisanymi w procedurach. [Procedura TOTP](BETA_0.4_STAGE_I.md) · [Odzyskiwanie passkey](BETA_0.4_STAGE_II.md)
 
 ## Historyczny zakres beta-0.2–beta-0.3.12
 

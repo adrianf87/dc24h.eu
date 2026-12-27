@@ -299,6 +299,7 @@ std::size_t copy_private_state(const fs::path& source, const fs::path& destinati
     exact_contents(archive.fd(), snapshot);
     if (snapshot) {
         require(verified_manifest(archive.fd()).at("files") == files, "Private snapshot manifest changed during copy");
+        inspect_payloads(original.get(), &files);
     } else {
         inspect_payloads(archive.fd(), &files);
         require(verified_manifest(original.get()).at("files") == files, "Private backup changed during restore");

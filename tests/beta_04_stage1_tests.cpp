@@ -26,16 +26,17 @@ int main(int argc, char** argv) {
              "sha256", "maxBytes", "dropped", "lstatPrivateLeaf"});
         sources.check("webadmin/server/remote-main.ts",
             {"DC24H_REMOTE_AUDIT_FILE", "openRemoteAuditStore", "strictAudit: true",
-             "auditHealthy", "AUDIT_LOSS", R"(app.listen(port, "127.0.0.1")"});
+             "auditHealthy", "monitor.signal(\"audit_loss\", now)", "setInterval(auditHealthy, 15_000)",
+             R"(app.listen(port, "127.0.0.1")"});
         sources.check("webadmin/server/remote-gateway.ts",
             {R"(new Set(["challenge", "login", "session", "summary", "logout", "passkey/devices", ...passkeyPost]))",
-             "sessions.clear(); challenges.clear();", "options.strictAudit && (!mfaLogged || !loginLogged)"},
+             "const clearAuthority", "options.strictAudit && (!mfaLogged || !loginLogged)"},
             {"child_process"});
         sources.check("config/dc24h-remote-gateway.service.example", {"DC24H_REMOTE_AUDIT_FILE"});
         sources.check("config/apache2-webadmin-remote.conf.example", {}, {"0.0.0.0:8443"});
         for (const auto path : {"doc/us/BETA_0.4_STAGE_I.md", "doc/pl/BETA_0.4_STAGE_I.md"}) {
             sources.check(path, {"beta-0.4.1", "beta-0.4.2", "beta-0.4.3", "beta-0.4.4",
-                "WebAuthn", "TOTP", "replay", "0700", "0600", "AUDIT_LOSS", "8 MiB"});
+                "WebAuthn", "TOTP", "replay", "0700", "0600", "audit_loss", "8 MiB"});
         }
         sources.finish();
     });

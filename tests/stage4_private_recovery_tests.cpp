@@ -167,6 +167,16 @@ void interrupted_copies() {
     require(!fs::exists(backup));
     write_private_file(mfa, original);
 
+    rejects([&] {
+        (void)snapshot_private_state(source, backup, [&](auto name) {
+            if (name.empty()) {
+                write_private_file(mfa, changed);
+            }
+        });
+    }, "Corrupt private backup or restored payload");
+    require(!fs::exists(backup));
+    write_private_file(mfa, original);
+
     const auto interrupted = [](std::string_view name) {
         if (name == "passkeys.json") {
             throw std::runtime_error("simulated isolated disk outage");

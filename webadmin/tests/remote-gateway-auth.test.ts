@@ -230,6 +230,24 @@ test("audit loss during an upstream summary read suppresses the result and inval
   assert.equal((await h.call("/remote/v1/session", "GET", "", { cookie })).status, 401);
 });
 
+test("limiter loss during C++ authorization blocks a pending login and records the loss once", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "dc24h-gateway-pending-limit-"));
+  try {
+    const path = join(dir, "limits.json");
+    initializeRemoteRateLimitStore(path);
+    const h = harness(true, true, openRemoteRateLimitStore(path, token));
+    h.state.managementGate = async () => { chmodSync(path, 0o644); };
+    const denied = await h.login();
+    assert.equal(denied.status, 503);
+    assert.deepEqual(denied.cookies, []);
+    assert.ok(!h.events.includes("login_ok"));
+    chmodSync(path, 0o600);
+    assert.equal((await h.call("/remote/v1/challenge")).status, 503);
+    assert.equal((await h.call("/remote/v1/challenge")).status, 503);
+    assert.equal(h.events.filter(event => event === "rate_limiter_unavailable").length, 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("bad passwords, unknown accounts and lost API return generic refusals", async () => {
   for (const [actor, password] of [["7", "bad"], ["8", "correct"]]) {
     const h = harness();

@@ -50,7 +50,7 @@ Harness `tests/apache_remote_gateway_tests.cpp` sprawdza składnię i negatywne 
 
 ## Audyt, alarmy, retencja i reakcja
 
-Prywatny plik JSONL o maksymalnym rozmiarze 8 MiB ma kolejne numery i łańcuch SHA-256. Co najwyżej co 15 sekund przy kolejnych żądaniach brama ponownie sprawdza cały zapis, w tym podmiany w miejscu bez zmiany rozmiaru. Wykrycie naruszenia, zapełnienia, uszkodzenia lub utraty zapisu **blokuje dostęp**. Łańcuch bez podpisu nie chroni przed uprzywilejowanym napastnikiem, który może przepisać całą historię.
+Prywatny plik JSONL o maksymalnym rozmiarze 8 MiB ma kolejne numery i łańcuch SHA-256. W Build 88 brama ponownie sprawdza cały zapis w cyklu 15 sekund, także bez żądań. Kontrola wykrywa między innymi podmianę treści bez zmiany rozmiaru pliku. Wykrycie naruszenia, zapełnienia, uszkodzenia lub utraty zapisu **blokuje dostęp**. Łańcuch bez podpisu nie chroni przed uprzywilejowanym napastnikiem, który może przepisać całą historię.
 
 Do dziennika systemd trafiają wyłącznie stałe kody zdarzeń i powody alarmów z czasem, bez danych konta, IP, cookies, tokenów czy haseł. W ciągu minuty najwyżej jeden alarm danego typu: dziesięć odmów uwierzytelnienia, trzy awarie API, utrata magazynu limitów lub audytu. Dziennik systemd nie zastępuje trwałego audytu.
 

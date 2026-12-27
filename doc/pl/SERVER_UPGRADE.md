@@ -10,7 +10,7 @@ Inwentarz instalacji Stage IV wymienia razem hub, usługę kont, obie wersje Web
 - Poprawki INF i TLS znajdują się w przebudowanym programie `/opt/dc24h/bin/dc24h`. Ten sam inwentarz obejmuje stronę publicznego WebAdmina i pakiet API Stage IV. Do osobnej instalacji lokalnego panelu służy komponent CMake `WebAdmin`.
 - Aktualizuj razem hub, `dc24h-owner` i pakiet bootstrap Stage IV z tego samego commita Build 88. Instalator używa istniejącego inwentarza tych plików, także przy aktualizacji wcześniejszej rewizji Build 88. Aktualizacja z zachowaniem danych zachowuje zarejestrowane hasła. Nowa rejestracja wymaga osobnego hasła do ADCS.
 - Inwentarz Stage IV obejmuje niezależny kontroler `/opt/dc24h/bin/dc24h-service-controller` oraz przykłady jednostki, sysusers i reguły Polkit w `/opt/dc24h/config`. Przykłady służą do ręcznej konfiguracji na hostach z jednostką `dc24h.service`. Przy konfiguracji ustaw `ExecStart` na ścieżkę zainstalowanego kontrolera. Stage IV używa wspólnej jednostki `dc24h.eu.service`.
-- Build 88 instaluje pakiet prywatnej bramy z `webadmin/dist-server/remote-main.mjs` do `/opt/dc24h/webadmin/dist/remote-main.mjs`, a wzory lokalnego vhosta Apache i jednostki systemd umieszcza w `/opt/dc24h/config` do ręcznej konfiguracji. Zatrzymaj działającą bramę przed aktualizacją. Instalator odmówi zastąpienia ręcznie skopiowanego pakietu, którego nie ma w bieżącym inwentarzu. Komponent CMake `WebAdmin` pobiera strony statyczne z `webadmin/dist`. [Zdalny WebAdmin](REMOTE_GATEWAY.md)
+- Build 88 kopiuje pakiet prywatnej bramy i trzy narzędzia offline z `webadmin/dist-server` do `/opt/dc24h/webadmin/dist`. Wzory lokalnego vhosta Apache i jednostki systemd trafiają do `/opt/dc24h/config` do ręcznej konfiguracji. Zatrzymaj działającą bramę przed aktualizacją. Instalator odmówi zastąpienia ręcznie skopiowanego pakietu, którego nie ma w bieżącym inwentarzu. Komponent CMake `WebAdmin` pobiera strony statyczne z `webadmin/dist`. [Zdalny WebAdmin](REMOTE_GATEWAY.md)
 
 ## Uwagi dotyczące instalacji Build 87
 
@@ -84,7 +84,7 @@ Plan odczytuje bieżącą wersję i ścieżki bez czyszczenia bazy ani instalowa
 
 ## Zgoda na uruchomienie i wycofanie zdalnego WebAdmina w Build 88
 
-1. Przed zgodą Ownera na uruchomienie sprawdź dokładne SHA Git i wyniki CI. Potwierdź, że inwentarz aktualizacji obejmuje `webadmin/dist/remote-main.mjs` i oba wzory w `/opt/dc24h/config`. Osobno zainstalowany portal odśwież z tego samego checkoutu komponentem CMake `WebAdmin`.
+1. Przed zgodą Ownera na uruchomienie sprawdź dokładne SHA Git i wyniki CI. Potwierdź, że inwentarz aktualizacji obejmuje `remote-main.mjs`, `remote-private-init.mjs`, `remote-mfa-tool.mjs` i `remote-passkey-recovery.mjs` w `/opt/dc24h/webadmin/dist` oraz oba wzory w `/opt/dc24h/config`. Osobno zainstalowany portal odśwież z tego samego checkoutu komponentem CMake `WebAdmin`.
 2. Na odizolowanej stacji roboczej sprawdź TLS i ustalone trasy poleceniem `dc24h-remote-pilot-check --ca-file PLIK`. Potwierdź logowanie z MFA, wylogowanie i wpisy audytu. W teście na kopii potwierdź, że awaria prywatnego API ukrywa statystyki, a po przywróceniu API nowy autoryzowany odczyt działa. [Prywatny pilotaż](REMOTE_PILOT.md)
 3. Jeśli którykolwiek test się nie powiedzie, pozostaw bramę zatrzymaną i zamknij tunel SSH. Przy wycofaniu aktualizacji huba przywróć pasujące do siebie pliki, bazę i konfigurację usług sprzed aktualizacji. Zachowaj bieżący prywatny audyt i rejestr zużytych kodów TOTP. Ponownie sprawdź uprawnienia i zaufanie do certyfikatu przed zgodą Ownera na uruchomienie bramy.
 

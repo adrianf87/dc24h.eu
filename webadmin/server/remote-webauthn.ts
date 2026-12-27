@@ -4,6 +4,7 @@ import {
   verifyAuthenticationResponse, verifyRegistrationResponse,
 } from "@simplewebauthn/server";
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from "@simplewebauthn/server";
+import { decodeClientDataJSON } from "@simplewebauthn/server/helpers";
 import type { PasskeyStore } from "./remote-passkeys.ts";
 import { credentialForVerification } from "./remote-passkeys.ts";
 
@@ -12,6 +13,12 @@ import { credentialForVerification } from "./remote-passkeys.ts";
 // larger public key exceeds the current catalog's strict 1400-char limit.
 // Use the same set at both registration-option creation and verification.
 const supportedAlgorithmIDs = [-7, -257]; // ES256 and RS256
+
+function requireSameOriginContext(clientDataJSON: string) {
+  const { crossOrigin, topOrigin } = decodeClientDataJSON(clientDataJSON);
+  if ((crossOrigin !== undefined && crossOrigin !== false) || topOrigin !== undefined)
+    throw Error("Cross-origin passkey ceremony refused");
+}
 
 // Do not infer the RP ID from Host or X-Forwarded-* headers. The operator must
 // choose a fixed secure HTTPS origin; a changed origin needs deliberate
@@ -43,23 +50,26 @@ export function passkeyCeremonies(store: PasskeyStore, origin: string, rpID: str
     return options;
   };
   const finishEnrollment = async (actor: string, challenge: string, response: RegistrationResponseJSON, now: number,
-    beforePersist: () => Promise<boolean> = async () => true) => {
+    authorizedPersist: (persist: () => void) => Promise<boolean> = async persist => { persist(); return true; }) => {
+    requireSameOriginContext(response.response.clientDataJSON);
     const verification = await verifyRegistrationResponse({
       response, expectedChallenge: challenge, expectedOrigin: origin,
       expectedRPID: rpID, requireUserPresence: true, requireUserVerification: true,
       supportedAlgorithmIDs,
     });
-    if (!verification.verified || !await beforePersist()) return false;
+    if (!verification.verified) return false;
     const info = verification.registrationInfo;
-    const handle = store.userHandle(actor);
-    store.add({ id: info.credential.id, actor, userHandle: handle,
-      publicKey: Buffer.from(info.credential.publicKey).toString("base64url"),
-      counter: info.credential.counter,
-      deviceType: info.credentialDeviceType, backedUp: info.credentialBackedUp,
-      transports: info.credential.transports?.filter(t => ["ble", "cable", "hybrid", "internal", "nfc", "smart-card", "usb"].includes(t)) ?? [],
-      name: "Passkey", createdAt: now, lastUsedAt: null, revokedAt: null,
+    // Let the gateway check authority and commit in the same synchronous turn.
+    return authorizedPersist(() => {
+      const handle = store.userHandle(actor);
+      store.add({ id: info.credential.id, actor, userHandle: handle,
+        publicKey: Buffer.from(info.credential.publicKey).toString("base64url"),
+        counter: info.credential.counter,
+        deviceType: info.credentialDeviceType, backedUp: info.credentialBackedUp,
+        transports: info.credential.transports?.filter(t => ["ble", "cable", "hybrid", "internal", "nfc", "smart-card", "usb"].includes(t)) ?? [],
+        name: "Passkey", createdAt: now, lastUsedAt: null, revokedAt: null,
+      });
     });
-    return true;
   };
   const beginLogin = async (actor: string) => {
     const entries = store.forActor(actor);
@@ -69,15 +79,17 @@ export function passkeyCeremonies(store: PasskeyStore, origin: string, rpID: str
       allowCredentials: entries.map(c => ({ id: c.id, transports: c.transports })),
     });
   };
-  const finishLogin = async (actor: string, challenge: string, response: AuthenticationResponseJSON, now: number) => {
+  const finishLogin = async (actor: string, challenge: string, response: AuthenticationResponseJSON, now: number,
+    canRecordUse: () => boolean = () => true) => {
     const entry = store.get(actor, response.id);
     if (!entry) return false;
-    if (response.response.userHandle && response.response.userHandle !== entry.userHandle) return false;
+    if (response.response.userHandle != null && response.response.userHandle !== entry.userHandle) return false;
+    requireSameOriginContext(response.response.clientDataJSON);
     const verified = await verifyAuthenticationResponse({
       response, expectedChallenge: challenge, expectedOrigin: origin, expectedRPID: rpID,
       credential: credentialForVerification(entry), requireUserVerification: true,
     });
-    if (!verified.verified || verified.authenticationInfo.credentialID !== entry.id) return false;
+    if (!verified.verified || verified.authenticationInfo.credentialID !== entry.id || !canRecordUse()) return false;
     const info = verified.authenticationInfo;
     return store.markUsed(actor, entry.id, entry.counter, info.newCounter,
       info.credentialDeviceType, info.credentialBackedUp, now);

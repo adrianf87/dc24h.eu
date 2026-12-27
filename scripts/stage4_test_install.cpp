@@ -91,6 +91,21 @@ int exercise(const fs::path& source, const fs::path& node, const fs::path& build
     require(gateway.wait(10s, "Installed remote bundle") == 1 &&
             read_file(fixture / "remote.log").find("DC24H_REMOTE_ORIGIN is required") != std::string::npos,
             "Installed remote bundle failed to load with the runtime dependencies");
+    for (const auto& [name, refusal] : {std::pair{"remote-private-init.mjs", "Offline gateway bootstrap refused"},
+            std::pair{"remote-mfa-tool.mjs", "Offline MFA maintenance refused"},
+            std::pair{"remote-passkey-recovery.mjs", "Private offline passkey recovery refused"}}) {
+        const auto installed = bundle.parent_path() / name;
+        const auto built = bundle_source.parent_path() / name;
+        require(std::ranges::any_of(inventory, [&](const auto& file) {
+            return file.at("installed_path") == installed.string() && file.at("source_path") == built.string() &&
+                   file.at("component") == "webadmin" && file.at("is_secret") == false;
+        }), "Installed offline tool is missing from the inventory");
+        require(read_file(installed) == read_file(source / built), "Installed offline tool differs from the built bundle");
+        Child tool({"/usr/bin/env", "-i", "/opt/dc24h/node24/bin/node", installed}, fixture / "offline-tool.log");
+        require(tool.wait(10s, "Installed offline tool") == 1 &&
+                read_file(fixture / "offline-tool.log").find(refusal) != std::string::npos,
+                "Installed offline tool must refuse without explicit options");
+    }
     require(read_file(site) == ubuntu && signature(site) == original, "Reinstall changed the existing Ubuntu vhost");
     verify_apache(fixture);
     require(install(node, "7278") != 0 && read_file(fixture / "install.log").find(

@@ -44,7 +44,7 @@ Neither command enables the listener; never use `curl -k` as evidence of certifi
 
 ## Audit monitoring, retention and incident response
 
-The private 8 MiB-limited audit JSONL file remains an fsync-checked SHA-256 chain with monotonically increasing sequence numbers. Every 15 seconds (when requests arrive), the gateway re-verifies all existing records, including in-place rewrites that preserve file length. Validation is bounded by the 8 MiB file cap. A mismatch, replaced file, full file or failed append **fails closed**. This unkeyed chain detects corruption, but it is **not** a signature against a privileged attacker able to rewrite the full history and restart the service.
+The private 8 MiB-limited audit JSONL file remains an fsync-checked SHA-256 chain with monotonically increasing sequence numbers. Build 88 schedules a 15-second integrity check even during idle periods. It checks all existing records for changes, including in-place rewrites that preserve file length. Validation is bounded by the 8 MiB file cap. A mismatch, replaced file, full file or failed append **fails closed**. This unkeyed chain detects corruption, but it is **not** a signature against a privileged attacker able to rewrite the full history and restart the service.
 
 The operator journal receives only fixed event names and alerts with a fixed reason and timestamp. A one-minute window emits at most one alert per reason: 10 authentication denials, three upstream outages, detected audit loss/corruption or lost rate-limit storage. It never records account names/IDs, passwords, OTPs, source addresses, cookies or credentials. The journal is monitoring, **not** a substitute for the private durable audit authority.
 

@@ -10,7 +10,7 @@ The Stage IV installation inventory replaces the hub, account service, both WebA
 - The INF and TLS fixes are in the rebuilt `/opt/dc24h/bin/dc24h`. The updated public WebAdmin page and Stage IV API bundle are managed by the same inventory. Use the CMake `WebAdmin` component for a separate local installation.
 - Update the hub, `dc24h-owner` and the Stage IV bootstrap bundle together from the same Build 88 commit. The installer uses the existing inventory for these files, including on an upgrade from an earlier Build 88 revision. Data-preserving upgrades retain enrolled passwords. A fresh enrollment takes a separate ADCS password.
 - The Stage IV inventory includes the standalone controller at `/opt/dc24h/bin/dc24h-service-controller` and example unit, sysusers and Polkit files under `/opt/dc24h/config`. These examples are for manual configuration on hosts that use `dc24h.service`. Set the example unit's `ExecStart` to the installed binary path when provisioning that controller. Stage IV uses the unified `dc24h.eu.service` unit.
-- Build 88 installs the private gateway bundle from `webadmin/dist-server/remote-main.mjs` to `/opt/dc24h/webadmin/dist/remote-main.mjs` and copies its loopback Apache and systemd examples under `/opt/dc24h/config` for manual setup. Stop any running Remote WebAdmin gateway before upgrading. The upgrade refuses a manually copied bundle at that path if the current inventory does not own it. The CMake `WebAdmin` component loads the static release from `webadmin/dist`. [Remote WebAdmin](REMOTE_GATEWAY.md)
+- Build 88 copies the private gateway bundle and three offline tools from `webadmin/dist-server` to `/opt/dc24h/webadmin/dist`. The loopback Apache and systemd examples go in `/opt/dc24h/config` for manual setup. Stop any running Remote WebAdmin gateway before upgrading. The upgrade refuses to replace an existing bundle outside the current inventory. The CMake `WebAdmin` component loads the static release from `webadmin/dist`. [Remote WebAdmin](REMOTE_GATEWAY.md)
 
 ## Build 87 installation notes
 
@@ -83,7 +83,7 @@ Plan reads the version and paths. The config reader may tighten mode to 0600. Pr
 
 ## Build 88 Remote WebAdmin approval and rollback
 
-1. Review the exact Git SHA and CI results before the Owner approves activation. Confirm the upgrade inventory includes `webadmin/dist/remote-main.mjs` and both examples in `/opt/dc24h/config`. Refresh any separately installed portal from the same checkout with the CMake `WebAdmin` component.
+1. Review the exact Git SHA and CI results before the Owner approves activation. Confirm the upgrade inventory includes `remote-main.mjs`, `remote-private-init.mjs`, `remote-mfa-tool.mjs` and `remote-passkey-recovery.mjs` in `/opt/dc24h/webadmin/dist` and both examples in `/opt/dc24h/config`. Refresh any separately installed portal from the same checkout with the CMake `WebAdmin` component.
 2. Verify TLS and the fixed routes with `dc24h-remote-pilot-check --ca-file FILE` on the isolated workstation. Confirm MFA login, logout, and audit records. In a disposable test, confirm that a private API failure hides metrics and a new authorized read recovers once the API is healthy. [Private pilot](REMOTE_PILOT.md)
 3. If any check fails, keep the gateway stopped and close the SSH forward. For a hub rollback, restore the matching pre-upgrade files, database and service configuration. Preserve the current private audit and TOTP replay history. Verify authorization and certificate trust again before the Owner approves restarting the gateway.
 

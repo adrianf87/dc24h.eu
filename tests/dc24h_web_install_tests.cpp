@@ -406,7 +406,8 @@ void manifests(const BrowserFixture& fixture) {
                    file.at("source_path") == "webadmin/public-stage4/" + std::string(page);
         }), "Public WebAdmin page missing from the upgrade inventory");
     }
-    for (const std::string_view name : {"public-main.mjs", "stage4-init.mjs", "remote-main.mjs"}) {
+    for (const std::string_view name : {"public-main.mjs", "stage4-init.mjs", "remote-main.mjs",
+                                       "remote-private-init.mjs", "remote-mfa-tool.mjs", "remote-passkey-recovery.mjs"}) {
         require(std::ranges::any_of(manifest, [name](const auto& file) {
             return file.at("installed_path") == "/opt/dc24h/webadmin/dist/" + std::string(name) &&
                    file.at("source_path") == "webadmin/dist-server/" + std::string(name);
@@ -440,7 +441,7 @@ void manifests(const BrowserFixture& fixture) {
     require(metadata.at("release_name") == metadata.at("db_schema_version"));
     require(fixture.release.at("hub_migration") == 14 && fixture.release.at("webadmin_migration") == 11);
     require(dc24h::installer::stage4_webadmin_build_scripts(fixture.root) ==
-            std::vector<std::string>{"typecheck", "build:public:ci", "build:stage4-init", "build:remote:ci"},
+            std::vector<std::string>{"typecheck", "build:public:ci", "build:stage4-init", "build:remote:ci", "build:remote:tools"},
             "Build 88 must rehearse every published Stage IV bundle");
     const std::string rc1 = "0.9.20-rc.1+build.";
     const std::string rc2 = "0.9.20-rc.2+build.";

@@ -2,6 +2,11 @@
 
 ## dc24h.eu RC.2 Build 88
 
+- Recheck Remote WebAdmin's persistent attempt budgets after C++ authorization. Require fresh browser authentication at passkey writes and reject WebAuthn ceremonies from cross-origin contexts.
+- Detect changes to previously read TOTP replay history. Recheck the audit chain during idle periods and emit cooldown-limited audit-loss warnings.
+- Require localhost SNI and Host at the private Apache edge and restrict the local WebAdmin pages and their entry bundles.
+- Bound ADC and ADCS probe operations with a single deadline per request. Recognize Build 88 in the read-only API probe and recheck all five private files before accepting a new snapshot.
+- Include the offline TOTP, passkey recovery and first-installation tools in the Stage IV install and upgrade inventory.
 - Use one private API JSON reader for local, public and Remote WebAdmin. Reject duplicate media headers, malformed UTF-8 and incomplete replies. Clear buffered response bytes and release request slots on failure.
 - Check audit health again after Remote WebAdmin waits for authorization. Recheck audit integrity after a clock reversal inside the normal scan interval, and use the same validated timestamp in the audit file and journal.
 - Require a standalone `no-store` directive in the SSH pilot preflight. Build the public and private WebAdmin bundles during offline upgrade rehearsal so packaging errors surface before file replacement.

@@ -15,9 +15,17 @@ challenge for TOTP or passkey login. Logout and challenge consumption take effec
 on the server. Their responses leave shared browser cookies alone so a late
 response cannot erase a newer login or challenge. [WebAdmin setup](../../webadmin/README.md)
 
-If the durable audit sink becomes unavailable while a read waits for C++
-authorization, the gateway invalidates browser sessions and withholds the
-result. The audit file and journal event use the same UTC timestamp.
+The gateway checks the durable audit and attempt budgets again after C++
+authorization. Losing either store invalidates browser sessions and withholds
+the result. Device writes require fresh authentication at the time of the
+write. The gateway rejects WebAuthn ceremonies from cross-origin contexts.
+The Apache vhost requires `localhost` SNI and the `localhost:8443` Host header.
+
+The installer ships `remote-private-init.mjs`, `remote-mfa-tool.mjs` and
+`remote-passkey-recovery.mjs` in `/opt/dc24h/webadmin/dist/`. With the gateway
+stopped, the owner of the private files runs
+`/opt/dc24h/node24/bin/node /opt/dc24h/webadmin/dist/<tool>.mjs` with the
+options in the corresponding procedure. [TOTP maintenance](BETA_0.4_STAGE_I.md) · [Passkey recovery](BETA_0.4_STAGE_II.md)
 
 ## Historical beta-0.2–beta-0.3.12 scope
 

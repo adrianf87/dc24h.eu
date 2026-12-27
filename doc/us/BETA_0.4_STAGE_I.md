@@ -121,8 +121,8 @@ and request-file replacement during reading.
   a numbered JSONL record with the previous SHA-256 digest. A restart checks
   the entire bounded chain. Event payloads exclude account IDs, IP addresses,
   passwords, codes, sessions, raw requests and secrets.
-- A sink failure increments an in-memory dropped-event counter, prints the
-  fixed `AUDIT_LOSS` warning to stderr and makes the local gateway refuse
+- A sink failure increments an in-memory dropped-event counter, emits a
+  cooldown-limited `audit_loss` warning to journald and makes the local gateway refuse
   new sessions. Existing browser sessions are invalidated on subsequent
   requests. No success response can be issued when the required auth event
   could not be stored; journald is a secondary sanitized mirror.
@@ -136,14 +136,14 @@ to protected off-host storage and verify digest/sequence continuity before
 replacing a file (the running gateway refuses inode changes). Suggested
 operational starting target: 90 days available and 12 months restricted
 archives, subject to local privacy/legal review; no retention purge is
-automated. Monitor file size before 8 MiB, `AUDIT_LOSS` signals and service
+automated. Monitor file size before 8 MiB, `audit_loss` signals and service
 status. On failure stop the pilot, preserve evidence, investigate disk and
 permissions, restore a verified complete archive or establish a documented
 new audit epoch, then restart under approval. Never silently truncate.
 
 ## Release gate and rollback
 
-Run C++ CTest/ASan/UBSan, Python project/baseline/release checks, TypeScript,
+Run C++ CTest/ASan/UBSan, project and release metadata checks, TypeScript,
 Node gateway tests, Chromium e2e, browser integration and dependency audit on
 the exact final commit. Verify systemd and HTTPS on a disposable test server.
 Do not auto-merge or deploy. If checks fail, keep `main` unchanged; do not

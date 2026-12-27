@@ -47,6 +47,7 @@ TraceEnable Off
     # here, before Apache substitutes its own loopback Host for Node.
     # Only the configured HTTPS origin may reach the remote portal.
     RewriteEngine On
+    RewriteCond %{SSL:SSL_TLS_SNI} !^localhost$ [NC,OR]
     RewriteCond %{HTTP_HOST} !^localhost:8443$ [NC]
     RewriteRule ^ - [F,END]
     # The route allowlist is literal. Reject percent-encoded path segments or
@@ -125,10 +126,10 @@ TraceEnable Off
     </Directory>
     # The remote vhost must never serve the ordinary writable WebAdmin shell
     # or its local-only JS/CSS entrypoints from the shared Vite build.
-    <Files "index.html">
+    <FilesMatch "^(?:index|preview)\.html$">
         Require all denied
-    </Files>
-    <FilesMatch "^local-[A-Za-z0-9_-]+\.(?:js|css)$">
+    </FilesMatch>
+    <FilesMatch "^(?:local|main)-[A-Za-z0-9_-]+\.(?:js|css)$">
         Require all denied
     </FilesMatch>
     # Strip browser-supplied process credentials and proxy identity.

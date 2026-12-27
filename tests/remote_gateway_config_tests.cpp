@@ -22,7 +22,7 @@ void check_apache(SourceChecks& sources) {
         "RewriteCond %{REQUEST_URI} ^/remote/v1/(?:challenge|session|summary|passkey/devices)$",
         "LimitRequestBody 32768", "RewriteCond %{HTTP:Content-Length} -gt32768",
         "passkey/(?:login/(?:options|finish)|enroll/(?:options|finish)|device/(?:rename|revoke))",
-        R"(<Files "index.html">)", "^local-[A-Za-z0-9_-]+", "ProxyPassMatch",
+        "%{SSL:SSL_TLS_SNI} !^localhost$", "^(?:index|preview)", "^(?:local|main)-[A-Za-z0-9_-]+", "ProxyPassMatch",
         "challenge|login|session|summary|logout", "Require all denied", "admin-api", "api", "management",
         "frame-ancestors 'none'", R"(Cache-Control "no-store")",
         R"(Cross-Origin-Opener-Policy "same-origin")", R"(Cross-Origin-Resource-Policy "same-origin")",

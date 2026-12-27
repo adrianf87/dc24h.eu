@@ -28,15 +28,23 @@ int main() {
         }
         require(!accepts({std::string("ISUP ADBASE ") + std::string(2400, 'X') + '\n'}));
 
-        constexpr auto valid = R"({"schema":1,"mode":"read-only","server":{"version":"beta-0.4.16","running":true}})";
-        require(valid_http_response("api", 200, "application/json; charset=utf-8", valid));
-        for (const auto& [mime, body] : {
-                std::pair{"text/html", "<html>Unauthorized</html>"},
-                std::pair{"application/json", R"({"error":"unavailable"})"},
-                std::pair{"application/json", R"({"schema":1,"mode":"read-only"})"},
-                std::pair{"application/json", R"({"schema":1,"mode":"read-only","server":{}})"},
-                std::pair{"application/json", R"({"schema":1,"mode":"read-only","server":{"version":"beta-0.4.16","running":false}})"},
-                std::pair{"application/json", "not JSON"}, std::pair{"application/json-attacker", valid}}) {
+        const auto summary = [](std::string_view version) {
+            return Json{{"schema", 1}, {"mode", "read-only"}, {"server", {{"version", version}, {"running", true}}}}.dump();
+        };
+        const auto valid = summary("0.9.20-rc.2+build.88");
+        for (const auto* version : {"0.9.20-rc.2+build.88", "0.9.20", "alpha-0.5.10", "beta-0.3", "beta-0.4.16"}) {
+            require(valid_http_response("api", 200, "application/json; charset=utf-8", summary(version)));
+        }
+        for (const auto* version : {"0.9.20-rc.2+build.0", "0.9.20-rc.2+build.88 extra", "1.0"}) {
+            require(!valid_http_response("api", 200, "application/json", summary(version)));
+        }
+        for (const auto& [mime, body] : std::initializer_list<std::pair<std::string_view, std::string_view>>{
+                {"text/html", "<html>Unauthorized</html>"},
+                {"application/json", R"({"error":"unavailable"})"},
+                {"application/json", R"({"schema":1,"mode":"read-only"})"},
+                {"application/json", R"({"schema":1,"mode":"read-only","server":{}})"},
+                {"application/json", R"({"schema":1,"mode":"read-only","server":{"version":"beta-0.4.16","running":false}})"},
+                {"application/json", "not JSON"}, {"application/json-attacker", valid}}) {
             require(!valid_http_response("api", 200, mime, body));
         }
         require(valid_http_response("webadmin", 200, "text/html; charset=utf-8", "<!doctype html><html></html>"));
@@ -74,6 +82,9 @@ int main() {
         const auto cookie = "dc24h_remote=" + std::string(64, 'a');
         write_private_file(path, cookie + '\n');
         require(private_probe_cookie(path) == cookie);
+        const auto aliased_directory = directory.path / "aliased-directory";
+        fs::create_directory_symlink(directory.path, aliased_directory);
+        rejects([&] { (void)private_probe_cookie(aliased_directory / "cookie"); });
         require(::chmod(path.c_str(), 0644) == 0);
         rejects([&] { (void)private_probe_cookie(path); });
         require(::chmod(path.c_str(), 0600) == 0);

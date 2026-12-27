@@ -33,7 +33,9 @@ constexpr auto sysusers = "/etc/sysusers.d/dc24h-stage4-webadmin.conf";
 constexpr auto apache = "/etc/apache2/sites-available/dc24h-stage4-webadmin.conf";
 constexpr auto private_proxy_example = "config/apache2-webadmin-https-proxy.conf.example";
 constexpr auto remote_build = "build:remote:ci";
+constexpr auto remote_tools_build = "build:remote:tools";
 constexpr auto remote_bundle = "remote-main.mjs";
+constexpr std::array remote_tools{"remote-private-init.mjs", "remote-mfa-tool.mjs", "remote-passkey-recovery.mjs"};
 constexpr std::array public_assets{"index.html", "panel.css", "panel.js", "panel-react.js", "zasady.html"};
 constexpr std::array compatibility_scripts{"stage4_webadmin_bridge.py", "stage4_maxminddb.py"};
 
@@ -257,10 +259,10 @@ json webadmin_package(const fs::path& source) {
     return input ? json::parse(input) : json::object();
 }
 
-bool builds_remote_gateway(const fs::path& source) {
+bool has_webadmin_script(const fs::path& source, const char* name) {
     const auto package = webadmin_package(source);
     const auto scripts = package.find("scripts");
-    return scripts != package.end() && scripts->contains(remote_build);
+    return scripts != package.end() && scripts->contains(name);
 }
 
 void install_files(const Options& config, const json& manifest, const std::string& rule) {
@@ -326,8 +328,11 @@ fs::path stage4_webadmin_bundle_directory(const fs::path& source) {
 
 std::vector<std::string> stage4_webadmin_build_scripts(const fs::path& source) {
     Args scripts{"typecheck", "build:public:ci", "build:stage4-init"};
-    if (builds_remote_gateway(source)) {
+    if (has_webadmin_script(source, remote_build)) {
         scripts.emplace_back(remote_build);
+    }
+    if (has_webadmin_script(source, remote_tools_build)) {
+        scripts.emplace_back(remote_tools_build);
     }
     return scripts;
 }
@@ -366,13 +371,18 @@ json planned_manifest(const fs::path& source, const fs::path& node) {
     for (const auto* bundle : {"public-main.mjs", "stage4-init.mjs"}) {
         add_file(manifest, "webadmin", target / "webadmin/dist" / bundle, bundle_directory / bundle);
     }
-    if (builds_remote_gateway(source)) {
+    if (has_webadmin_script(source, remote_build)) {
         add_file(manifest, "webadmin", target / "webadmin/dist" / remote_bundle, bundle_directory / remote_bundle);
         for (const auto* name : {"apache2-webadmin-remote.conf.example", "dc24h-remote-gateway.service.example"}) {
             const auto path = fs::path("config") / name;
             if (fs::is_regular_file(source / path)) {
                 add_file(manifest, "config", target / path, path);
             }
+        }
+    }
+    if (has_webadmin_script(source, remote_tools_build)) {
+        for (const auto* bundle : remote_tools) {
+            add_file(manifest, "webadmin", target / "webadmin/dist" / bundle, bundle_directory / bundle);
         }
     }
     for (const auto* asset : public_assets) {

@@ -15,10 +15,12 @@ const ledgerLimit = 1024 * 1024;
 const noncePattern = /^[0-9a-f]{32}$/;
 
 type ReplayEntry = { actor: string; step: number; nonce?: string };
+type ReplayPrefix = { size: number; digest: string };
 
-function visitReplayLedger(fd: number, visit: (entry: ReplayEntry) => void): void {
+function visitReplayLedger(fd: number, visit: (entry: ReplayEntry) => void, prior?: ReplayPrefix): ReplayPrefix {
   const size = fstatSync(fd).size;
   if (size > ledgerLimit) throw new Error("MFA replay ledger full");
+  if (prior && size < prior.size) throw new Error("MFA replay history changed; restart required");
   // An explicit offset is essential: O_APPEND advances the shared descriptor
   // on write, so readFileSync(fd) would miss records written by another process.
   const bytes = Buffer.alloc(size);
@@ -29,6 +31,10 @@ function visitReplayLedger(fd: number, visit: (entry: ReplayEntry) => void): voi
       if (count === 0) throw new Error("Truncated MFA replay ledger");
       offset += count;
     }
+    // Independent verifiers may append concurrently. Every byte already
+    // observed by this verifier must survive those appends unchanged.
+    if (prior && fingerprint(bytes.subarray(0, prior.size)) !== prior.digest)
+      throw new Error("MFA replay history changed; restart required");
     const text = bytes.toString("utf8");
     if (text && !text.endsWith("\n")) throw new Error("Incomplete MFA replay ledger");
     // A single trailing newline is canonical; an empty interior record is
@@ -46,6 +52,7 @@ function visitReplayLedger(fd: number, visit: (entry: ReplayEntry) => void): voi
       visit({ actor: row.actor, step: row.step as number,
         ...("nonce" in row ? { nonce: row.nonce as string } : {}) });
     }
+    return { size, digest: fingerprint(bytes) };
   } finally { bytes.fill(0); }
 }
 
@@ -146,12 +153,14 @@ export function loadTotpVerifier(secretsPath: string, replayPath: string) {
   // partial recovery. Absence is a hard startup failure.
   try { ledgerFd = privateFile(replayPath, constants.O_RDWR | constants.O_APPEND); }
   catch (error) { for (const key of secrets.values()) key.fill(0); throw error; }
+  let replayPrefix: ReplayPrefix;
   try {
-    visitReplayLedger(ledgerFd, ({ actor, step }) => {
+    replayPrefix = visitReplayLedger(ledgerFd, ({ actor, step }) => {
       lastUsed.set(actor, Math.max(lastUsed.get(actor) ?? -1, step));
     });
   } catch (error) { closeSync(ledgerFd); for (const key of secrets.values()) key.fill(0); throw error; }
   const ledgerIdentity = fstatSync(ledgerFd);
+  let replayHealthy = true;
 
   const verify = (actor: string, code: string, now: number): boolean => {
     // A new seed must never coexist with a live verifier using cached old
@@ -166,6 +175,7 @@ export function loadTotpVerifier(secretsPath: string, replayPath: string) {
       currentFile.ctimeMs !== enrollmentIdentity.ctimeMs || (currentFile.mode & 0o077) ||
       fingerprintPrivateFile(secretsPath, enrollmentIdentity) !== enrollmentDigest)
       throw new Error("MFA enrollment changed; restart required");
+    if (!replayHealthy) throw new Error("MFA replay ledger unavailable; restart required");
     const currentLedger = lstatPrivateLeaf(replayPath);
     if (!currentLedger.isFile() || currentLedger.uid !== process.geteuid?.() || currentLedger.nlink !== 1 ||
         currentLedger.dev !== ledgerIdentity.dev || currentLedger.ino !== ledgerIdentity.ino ||
@@ -188,9 +198,11 @@ export function loadTotpVerifier(secretsPath: string, replayPath: string) {
     // A verifier may have opened this ledger before another instance used the
     // code. Re-read the on-disk records immediately before attempting a write.
     let previouslyUsed = lastUsed.get(actor) ?? -1;
-    visitReplayLedger(ledgerFd, ({ actor: usedActor, step }) => {
-      if (usedActor === actor) previouslyUsed = Math.max(previouslyUsed, step);
-    });
+    try {
+      replayPrefix = visitReplayLedger(ledgerFd, ({ actor: usedActor, step }) => {
+        if (usedActor === actor) previouslyUsed = Math.max(previouslyUsed, step);
+      }, replayPrefix);
+    } catch (error) { replayHealthy = false; throw error; }
     lastUsed.set(actor, previouslyUsed);
     if (accepted <= previouslyUsed) return false;
 
@@ -207,7 +219,7 @@ export function loadTotpVerifier(secretsPath: string, replayPath: string) {
       fsyncSync(ledgerFd);
       let ownRecordSeen = false;
       let earlierStep = -1;
-      visitReplayLedger(ledgerFd, (entry) => {
+      replayPrefix = visitReplayLedger(ledgerFd, (entry) => {
         if (entry.nonce === nonce) {
           if (ownRecordSeen || entry.actor !== actor || entry.step !== accepted)
             throw new Error("Invalid MFA replay marker");
@@ -215,11 +227,12 @@ export function loadTotpVerifier(secretsPath: string, replayPath: string) {
         } else if (!ownRecordSeen && entry.actor === actor) {
           earlierStep = Math.max(earlierStep, entry.step);
         }
-      });
+      }, replayPrefix);
       if (!ownRecordSeen) throw new Error("Missing MFA replay marker");
       lastUsed.set(actor, accepted);
       return earlierStep < accepted;
-    } finally { bytes.fill(0); }
+    } catch (error) { replayHealthy = false; throw error; }
+    finally { bytes.fill(0); }
   };
   const close = () => { closeSync(ledgerFd); for (const key of secrets.values()) key.fill(0); secrets.clear(); };
   return { verify, close };

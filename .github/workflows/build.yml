@@ -82,6 +82,7 @@ jobs:
         run: |
           npm run build
           npm run build:remote:ci
+          npm run build:remote:tools
           npm run build:public:ci
           npm run build:enrollment:ci
           npm run build:stage4-init

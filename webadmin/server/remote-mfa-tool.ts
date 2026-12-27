@@ -2,6 +2,7 @@
 // Usage: node --experimental-strip-types server/remote-mfa-tool.ts \
 //   --enrollment ABS --replay ABS --request ABS --offline-ack [--recovery]
 // Or: --replay ABS --compact-replay --offline-ack (stopped service only).
+import { pathToFileURL } from "node:url";
 import { compactTotpReplay, initializeTotpReplay, replaceTotpSecret } from "./remote-mfa.ts";
 import { readPrivateJsonRequest } from "./remote-private-request.ts";
 
@@ -60,7 +61,7 @@ function main(): void {
   process.stdout.write("TOTP enrollment replaced; restart the local gateway and verify access.\n");
 }
 
-if (process.argv[1]?.endsWith("remote-mfa-tool.ts")) {
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   try { main(); }
   catch { process.stderr.write("Offline MFA maintenance refused; inspect private files and operator procedure.\n"); process.exitCode = 1; }
 }
