@@ -2,6 +2,9 @@
 
 ## dc24h.eu RC.2 Build 88
 
+- Keep newer Remote WebAdmin incidents when an earlier hub observation arrives late.
+- Validate the built Stage IV installation files before rehearsing an offline upgrade. Check the private gateway before the browser installer takes managed services offline, and restore service availability after a preflight failure.
+- Require reports for MariaDB schema v11 and all five private stores with a completed restore and rollback in the historical Beta 0.7 and 0.8 gates.
 - Validate recovery inputs before assembling the paired manifest to avoid an exception-path leak under LeakSanitizer on Ubuntu 22.04. Match recovery reports to their Ubuntu image in the Beta 0.7 and 0.8 release gates.
 - Expire private gateway incident data 45 seconds after the source observation. The freshness deadline also applies to audit-derived incidents and continuity between samples.
 - Give the disposable MariaDB fixture a dedicated budget for replaying all 13 pending migrations from the legacy ledger. Verify the complete, clean result after migration and finish WebAdmin fixture cleanup when its MariaDB process exits early.

@@ -12,6 +12,7 @@ Inwentarz instalacji Stage IV wymienia razem hub, usługę kont, obie wersje Web
 - Aktualizuj razem hub, `dc24h-owner` i pakiet bootstrap Stage IV z tego samego commita Build 88. Instalator używa istniejącego inwentarza tych plików, także przy aktualizacji wcześniejszej rewizji Build 88. Aktualizacja z zachowaniem danych zachowuje zarejestrowane hasła. Nowa rejestracja wymaga osobnego hasła do ADCS.
 - Inwentarz Stage IV obejmuje niezależny kontroler `/opt/dc24h/bin/dc24h-service-controller` oraz przykłady jednostki, sysusers i reguły Polkit w `/opt/dc24h/config`. Przykłady służą do ręcznej konfiguracji na hostach z jednostką `dc24h.service`. Przy konfiguracji ustaw `ExecStart` na ścieżkę zainstalowanego kontrolera. Stage IV używa wspólnej jednostki `dc24h.eu.service`.
 - Build 88 kopiuje `remote-main.mjs` i trzy prywatne narzędzia odzyskiwania z `webadmin/dist-server` do `/opt/dc24h/webadmin/dist`. Poprawka ważności danych o zdarzeniach znajduje się w `remote-main.mjs`. Zbuduj hub i pakiety WebAdmin Stage IV z tego samego commita. Wzory lokalnego vhosta Apache i jednostki systemd trafiają do `/opt/dc24h/config` do ręcznej konfiguracji. Zatrzymaj bramę przed aktualizacją. Instalator sprawdza bieżący inwentarz przed zastąpieniem pakietu. [Zdalny WebAdmin](REMOTE_GATEWAY.md)
+- Próba offline sprawdza pliki huba, pakiety Stage IV i pozostałe pliki do skopiowania przed próbą odtworzenia SQL. Kreator WWW sprawdza stan prywatnej bramy przed zatrzymaniem usług huba i WebAdmina.
 
 ## Uwagi dotyczące instalacji Build 87
 

@@ -265,7 +265,7 @@ bool has_webadmin_script(const fs::path& source, const char* name) {
     return scripts != package.end() && scripts->contains(name);
 }
 
-void install_files(const Options& config, const json& manifest, const std::string& rule) {
+std::vector<Args> release_file_copies(const fs::path& checkout, const fs::path& build, const json& manifest) {
     std::vector<Args> copies;
     copies.reserve(manifest.size());
     for (const auto& entry : manifest) {
@@ -277,12 +277,17 @@ void install_files(const Options& config, const json& manifest, const std::strin
         }
         const bool program = input.begin() != input.end() && *input.begin() == "build";
         const bool executable = program || component == "runtime" || destination == bootstrap;
-        const auto source = program ? config.build / input.filename() : config.source / input;
+        const auto source = program ? build / input.filename() : checkout / input;
         if (!fs::is_regular_file(source)) {
             throw std::invalid_argument("Missing release file: " + source.string());
         }
         copies.push_back({"install", "-m", executable ? "0755" : "0644", source, destination});
     }
+    return copies;
+}
+
+void install_files(const Options& config, const json& manifest, const std::string& rule) {
+    auto copies = release_file_copies(config.source, config.build, manifest);
     run({"install", "-d", "-m", "0755", target / "bin", target / "node24/bin", target / "scripts", target / "config",
         target / "database/stage4", target / "webadmin/dist", assets_directory, "/etc/sysusers.d"});
     for (auto& copy : copies) {
@@ -316,6 +321,10 @@ void write_inventory(const fs::path& output, json manifest, const std::string& r
     stream.close();
 }
 } // namespace
+
+void validate_stage4_release_files(const fs::path& checkout, const fs::path& build, const json& manifest) {
+    (void)release_file_copies(checkout, build, manifest);
+}
 
 fs::path stage4_webadmin_bundle_directory(const fs::path& source) {
     const auto package = webadmin_package(source);

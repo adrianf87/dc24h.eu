@@ -220,6 +220,15 @@ bool evidence_matches(const Json& report, std::string_view sha, std::string_view
                              label.find_first_not_of("0123456789", 1) == label.npos);
 }
 
+void require_matched_v11_recovery(const Json& report) {
+    const auto& schema = member(report, "mariadb_schema");
+    const auto& private_files = member(report, "paired_private_files");
+    require(schema.is_number_integer() && schema == 11 && private_files.is_number_integer() && private_files == 5 &&
+            member(report, "matched_restore_completed") == true && member(report, "fresh_rollback_completed") == true &&
+            member(report, "fresh_destination_preflight_before_each_restore") == true &&
+            member(report, "production_sla_claim") == false, "Incomplete five-store recovery with MariaDB schema v11");
+}
+
 Json stage1_completion(const Json& manifest, std::string_view sha) {
     constexpr std::array manifest_keys{"schema", "head_sha", "patches", "jobs", "artifacts", "version"};
     require(exact_keys(manifest, manifest_keys) && member(manifest, "schema") == 1 && hex_string(sha, 40) &&
@@ -309,9 +318,7 @@ Json release_candidate(const Json& manifest, std::string_view sha, const fs::pat
         require(member(dpkg, "actual_dpkg_installed_upgrade_downgrade") == true &&
                 member(dpkg, "fresh_sql_and_five_store_preflight_succeeded") == true &&
                 member(dpkg, "production_package_or_rollback_claim") == false, "Incomplete disposable package rollback");
-        const auto& recovery = evidence.at("stage1-matched-recovery.json");
-        require(member(recovery, "matched_restore_completed") == true && member(recovery, "fresh_rollback_completed") == true &&
-                member(recovery, "production_sla_claim") == false, "Incomplete matched SQL/private recovery");
+        require_matched_v11_recovery(evidence.at("stage1-matched-recovery.json"));
         const auto& chaos = evidence.at("beta06-integrated-chaos.json");
         require(member(chaos, "ci_regression_gate_passed") == true && member(chaos, "production_claim") == false,
                 "Integrated chaos evidence incomplete");

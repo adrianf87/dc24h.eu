@@ -231,6 +231,7 @@ Json deploy(const fs::path& support, SetupPortal& portal, const WebSetupSettings
     const auto mode = form.at("database_mode").get<std::string>();
     const auto keep = preserves_accounts(form);
     const auto old_settings = upgrading ? form.at("source").get<DatabaseSettings>() : DatabaseSettings{};
+    check_remote_gateway_stopped();
     if (settings.db.local() || !settings.db.socket.empty() || (upgrading && (old_settings.local() || !old_settings.socket.empty()))) {
         run({"systemctl", "start", "mariadb.service"});
     }
@@ -372,7 +373,7 @@ Json deploy(const fs::path& support, SetupPortal& portal, const WebSetupSettings
             recovery_journal(backup, "rollback-required");
         }
         try {
-            if (services_changed) {
+            if (services_changed && (files_changed || db_changed)) {
                 disable_site();
                 stop_services(previous_services());
                 check_stopped();

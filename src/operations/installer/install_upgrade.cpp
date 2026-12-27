@@ -204,6 +204,7 @@ void run_offline_upgrade(const fs::path& source, const fs::path& support, const 
     const WorkDirectory build("/var/tmp", "dc24h-upgrade-build-");
     build_release(source, build.path, settings.jobs);
     npm_build_for_rehearsal(source, settings.node);
+    validate_stage4_release_files(source, build.path, planned_manifest(source, node));
     clean_source(source, commit);
     check_stopped();
     production->idle();

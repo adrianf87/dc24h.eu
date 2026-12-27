@@ -83,6 +83,9 @@ export function aggregateObservability(monotonic: () => number, journal?: Incide
       reset();
       return;
     }
+    const expiresAt = at + (sampleValidityMs - observation.source_age_ms);
+    // Ordering by source time keeps late replies from resetting newer incidents.
+    if (last && expiresAt < last.expiresAt) return;
     if (last && (at >= last.expiresAt || rejects < last.rejects ||
         sample.server.uptime_seconds < last.uptime)) {
       // Stale observations, counter reset or hub restart invalidate the previous
@@ -96,8 +99,7 @@ export function aggregateObservability(monotonic: () => number, journal?: Incide
       emit("transport_refusals", at);
       lastAlertAt = at;
     }
-    last = { running: sample.server.running, rejects,
-      uptime: sample.server.uptime_seconds, expiresAt: at + (sampleValidityMs - observation.source_age_ms) };
+    last = { running: sample.server.running, rejects, uptime: sample.server.uptime_seconds, expiresAt };
   };
   const observeAudit = (event: "login_refused" | "mfa_refused" | "passkey_login_refused" | "rate_limited") => {
     const at = monotonic();

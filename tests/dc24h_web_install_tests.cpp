@@ -505,6 +505,32 @@ void manifests(const BrowserFixture& fixture) {
     rejects([&] { (void)dc24h::installer::shipped_procedures(directory, checksums); }, "ledger");
 }
 
+void built_release_files() {
+    const TestDirectory directory("dc24h-stage4-built-files");
+    const auto checkout = directory.path / "source";
+    const auto build = directory.path / "build";
+    const auto bundle = checkout / "webadmin/dist-server/remote-main.mjs";
+    const auto node = directory.path / "node24/bin/node";
+    const auto hub = build / "dc24h";
+    const Json manifest = Json::array({
+        {{"component", "hub"}, {"installed_path", "/opt/dc24h/bin/dc24h"}, {"source_path", "build/dc24h"}},
+        {{"component", "webadmin"}, {"installed_path", "/opt/dc24h/webadmin/dist/remote-main.mjs"},
+         {"source_path", "webadmin/dist-server/remote-main.mjs"}},
+        {{"component", "runtime"}, {"installed_path", "/opt/dc24h/node24/bin/node"}, {"source_path", node.string()}},
+    });
+    for (const auto& path : {hub, bundle, node}) {
+        fs::create_directories(path.parent_path());
+        write_private_file(path, "fixture");
+    }
+    const auto validate = [&] { dc24h::installer::validate_stage4_release_files(checkout, build, manifest); };
+    validate();
+    for (const auto& path : {hub, bundle, node}) {
+        fs::remove(path);
+        rejects(validate, "Missing release file: " + path.string());
+        write_private_file(path, "fixture");
+    }
+}
+
 void setup_portal(const BrowserFixture& fixture, const fs::path& support, std::string_view scheme) {
     const TestDirectory directory("dc24h-web-setup");
     const auto socket = directory.path / "setup.sock";
@@ -575,6 +601,7 @@ int main(int argc, char** argv) {
         check("Certificate and endpoint settings", [&] { certificates(fixture); });
         check("Setup form and bootstrap configuration", [&] { form_and_bootstrap(fixture); });
         check("Upgrade manifest and file inventory", [&] { manifests(fixture); });
+        built_release_files();
         check("Unix browser setup service with HTTPS", [&] { setup_portal(fixture, argv[3], "https"); });
         check("Unix browser setup service with HTTP", [&] { setup_portal(fixture, argv[3], "http"); });
     });

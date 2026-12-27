@@ -1,6 +1,8 @@
 # Beta 0.7.17–0.7.20 — Etap V: kwalifikacja wydania i instrukcja operatora
 
-**Status: NO-GO — bez merge, wdrożenia i aktywacji operatora.** Kandydat deweloperski `beta-0.7.20` na wspólnej gałęzi `beta-0.7.x-stage-full`, [Issue #238](https://github.com/adrianf87/dc24h.eu-high-starter/issues/238), roboczy [PR #239](https://github.com/adrianf87/dc24h.eu-high-starter/pull/239). Sam commit lub uruchomienie CI nie oznacza akceptacji. Wszystkie pięć późniejszych etapów napraw i decyzja Ownera pozostają odrębne.
+**Przegląd historyczny.** Pięć etapów i pięć rund poprawek z `beta-0.7.x-stage-full` (Issue #238, PR #239) trafiło do chronionej gałęzi `main` po kwalifikacji końcowego commita i decyzji Ownera. Zapis scalenia potwierdza przejście testów C++, WebAdmina, sanitizerów, CodeQL i izolowanych prób Ubuntu. [Zapis scalenia](https://github.com/adrianf87/dc24h.eu/commit/20eae07ada1645e7caa11e0b1c3cd0d7c15b8a1f)
+
+**Wdrożenie i aktywacja produkcyjna pozostają w stanie NO-GO.** Poniższe wyniki dotyczą historycznego kandydata `beta-0.7.20`. Dla Build 88 obowiązuje bieżąca procedura aktualizacji. [Instrukcja aktualizacji](SERVER_UPGRADE.md)
 
 ## 0.7.17 — porównywalne pomiary
 
@@ -45,8 +47,6 @@ Bramka `beta_evidence beta07-stage1` sprawdza deklaracje 20 patchy, **17 wymagan
 - Audyt/obserwowalność: utrata lub brak świeżych danych oznacza `unknown`, nie stan zdrowy; historia zbiorcza nie jest trwałym dziennikiem śledczym.
 - Zależności i CI: nowe podatności, awarie CodeQL lub brak wyniku konkretnego obrazu blokują kwalifikację.
 
-## Przekazanie do kolejnych etapów
+## Weryfikacja kolejnej rewizji
 
-Po pełnym CI na **tym samym dokładnym SHA** należy pobrać i zweryfikować z GitHub Actions rzeczywiste wyniki i wyłącznie oczyszczone artefakty. Następnie wykonać osobno **Fix Pass 1–5**, ponowić końcowe CI i uzyskać decyzję Ownera. Nie wypełniaj ręcznie pozytywnych pól dla wyników pending/skipped. **Nie wykonuj merge ani wdrożenia bez wyraźnej dyspozycji.**
-
-Zgodnie z poleceniem Ownera po wypchnięciu commita i uruchomieniu testów **kończymy działanie, nie czekając na wyniki**. Status pozostaje **NO-GO** do osobnej akceptacji.
+Przed decyzją Ownera zweryfikuj wyniki GitHub Actions i oczyszczone artefakty dla SHA ocenianej rewizji. Zadania o stanie pending lub skipped blokują kwalifikację. Wdrożenie i aktywacja wymagają osobnej decyzji Ownera.

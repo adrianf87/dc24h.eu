@@ -50,8 +50,9 @@ void make_reports(const fs::path& checkout, const fs::path& reports) {
             {"all_required_fault_cases_passed", true}, {"production_sla_claim", false}}},
         {"beta07-dpkg-rollback.json", {{"actual_dpkg_installed_upgrade_downgrade", true},
             {"fresh_sql_and_five_store_preflight_succeeded", true}, {"production_package_or_rollback_claim", false}}},
-        {"stage1-matched-recovery.json", {{"matched_restore_completed", true}, {"fresh_rollback_completed", true},
-            {"production_sla_claim", false}}},
+        {"stage1-matched-recovery.json", {{"mariadb_schema", 11}, {"paired_private_files", 5},
+            {"matched_restore_completed", true}, {"fresh_rollback_completed", true},
+            {"fresh_destination_preflight_before_each_restore", true}, {"production_sla_claim", false}}},
         {"beta06-integrated-chaos.json", {{"ci_regression_gate_passed", true}, {"production_claim", false}}},
     };
     for (const auto* image : ubuntu_images) {
@@ -127,7 +128,10 @@ int main() {
                  Case{"beta07-bounded-faults.json", [](Json& d) { d["case_seconds"] = {{"adc.login.process", 0}}; }},
                  Case{"beta07-bounded-faults.json", [](Json& d) { d["case_seconds"]["adc.login.process"] = 241; }},
                  Case{"beta07-supply-chain.json", [](Json& d) { d["npm_lock_sha256"] = std::string(64, 'b'); }},
-                 Case{"beta07-supply-chain.json", [](Json& d) { d["sbom_components"][0]["integrity_sha256"] = "bad"; }}}) {
+                 Case{"beta07-supply-chain.json", [](Json& d) { d["sbom_components"][0]["integrity_sha256"] = "bad"; }},
+                 Case{"stage1-matched-recovery.json", [](Json& d) { d["mariadb_schema"] = 14; }},
+                 Case{"stage1-matched-recovery.json", [](Json& d) { d["paired_private_files"] = 4; }},
+                 Case{"stage1-matched-recovery.json", [](Json& d) { d.erase("fresh_destination_preflight_before_each_restore"); }}}) {
             const auto path = image / name;
             const auto original = read_file(path);
             auto report = Json::parse(original);

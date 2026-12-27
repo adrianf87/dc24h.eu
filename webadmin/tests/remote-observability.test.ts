@@ -104,6 +104,26 @@ test("an aged source cannot contribute to audit history or be joined to a new sa
   assert.deepEqual(monitor.read().events, [], "new sample must establish a new baseline after expiry");
 });
 
+test("an older response arriving late cannot reset newer observations or create incidents", () => {
+  let at = 10_000;
+  const append = mock.fn();
+  const monitor = aggregateObservability(() => at, {
+    append, read: () => ({ state: "available", events: [] }), unavailable: () => {},
+  });
+  monitor.observe(sample(true, 0));
+  at += 1000;
+  monitor.observe(sample(true, 5));
+
+  at += 1000;
+  monitor.observe({ ...sample(false, 0), observation: { schema: 1, source_age_ms: 1500 } });
+  assert.deepEqual(monitor.read().events, [{ kind: "transport_refusals", age_seconds: 1 }]);
+
+  at += 1000;
+  monitor.observe(sample(true, 6));
+  assert.deepEqual(monitor.read().events, [{ kind: "transport_refusals", age_seconds: 2 }]);
+  assert.equal(append.mock.callCount(), 1);
+});
+
 test("legacy downgrade, malformed sample, unavailable source and counter reset drop old alerts", () => {
   let at = 30_000;
   const monitor = aggregateObservability(() => at);

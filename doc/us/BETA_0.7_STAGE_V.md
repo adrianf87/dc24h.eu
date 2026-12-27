@@ -1,6 +1,8 @@
 # Beta 0.7.17–0.7.20 — Stage V release-candidate qualification and risk register
 
-**Status: NO-GO for merge, production deployment or operator activation.** This document describes the development candidate on `beta-0.7.x-stage-full`, [Issue #238](https://github.com/adrianf87/dc24h.eu-high-starter/issues/238), draft [PR #239](https://github.com/adrianf87/dc24h.eu-high-starter/pull/239). An implementation commit, passing local unit tests or `CI pending` is **not** acceptance. All five later fix passes and the final Owner decision remain separate requirements.
+**Historical review.** All five stages and fix passes from `beta-0.7.x-stage-full` (Issue #238, PR #239) reached protected `main` after qualification of the final commit and the Owner's merge decision. The merge records successful C++, WebAdmin, sanitizer, CodeQL and isolated Ubuntu VM checks. [Merge record](https://github.com/adrianf87/dc24h.eu/commit/20eae07ada1645e7caa11e0b1c3cd0d7c15b8a1f)
+
+**Production deployment and activation remain NO-GO.** The evidence below covers the historical `beta-0.7.20` candidate. Build 88 has its own upgrade procedure. [Server upgrade](SERVER_UPGRADE.md)
 
 ## 0.7.17 — exact-head, three-window Ubuntu baselines
 
@@ -42,13 +44,10 @@ CMake C++ server/API/service-controller version, Node/React `WEBADMIN_VERSION`, 
 | Throughput, memory and drain | Hosted short windows and bounded faults cannot predict actual Debian/Xeon load, outage or total memory exhaustion |
 | Audit and incident freshness | Aggregate history is ephemeral and deliberately unknown after loss; it is not a durable forensics log or health certification |
 | Supply chain and external scanners | npm/CodeQL may find new advisories; full runner/test provenance must still be reviewed on the final SHA |
-| Deployment authorization | **NO-GO** until all exact-head CI checks, five separate fix passes and explicit Owner approval; no automatic merge/deploy |
+| Deployment authorization | **NO-GO** pending separate production qualification and the Owner's deployment decision |
 
-## Handoff
+## Qualifying a later revision
 
-1. Confirm the final implementation SHA and three hosted Ubuntu job matrices (C++ Debug/Release, browser/API, VM, CodeQL plus ASan/UBSan). Retrieve only approved redacted reports; do not upload private data.
-2. Correlate their `source_sha`, image, workflow run, job status and artifacts with the final GitHub head. Run the offline final gate only after all required results are complete. Do not manufacture a positive manifest for a pending or skipped job.
-3. Complete **Fix Pass 1–5** separately, then repeat the exact-final-head qualification after fixes. All passes remain on the one branch/PR and require separate requests.
-4. The Owner decides whether to accept residual risk and authorize a subsequent merge/deployment. This implementation performs neither.
-
-Per Owner instruction, after pushing the current implementation and triggering CI, **stop without polling for CI results**. The handoff remains **NO-GO** until explicit later review.
+1. Confirm the revision SHA and the three hosted Ubuntu job matrices. Retrieve the approved redacted reports for C++ Debug/Release, browser/API, VM, CodeQL and ASan/UBSan.
+2. Match the report SHA, image, workflow run, job status and artifact origin to that revision. Run the offline final gate once all required results are complete. Pending or skipped jobs block qualification.
+3. Obtain a separate Owner decision before production deployment or activation.

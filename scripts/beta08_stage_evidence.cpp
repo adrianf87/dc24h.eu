@@ -162,11 +162,11 @@ Json beta08_candidate(const fs::path& checkout, std::string_view sha, const fs::
                     bounded_number(member(row, "max_observed_p99_ms"), 0, policy.max_p99), "Incomplete bounded transport samples");
         }
         const auto& fault = content.at("beta07-bounded-faults.json");
+        require_matched_v11_recovery(content.at("stage1-matched-recovery.json"));
         require(member(fault, "all_required_fault_cases_passed") == true && member(fault, "production_sla_claim") == false &&
                 member(content.at("beta07-dpkg-rollback.json"), "actual_dpkg_installed_upgrade_downgrade") == true &&
-                member(content.at("stage1-matched-recovery.json"), "matched_restore_completed") == true &&
                 member(content.at("beta06-integrated-chaos.json"), "ci_regression_gate_passed") == true,
-                "Incomplete recovery/package/chaos checks");
+                "Incomplete fault/package/chaos checks");
     }
     const auto tsan = candidate_report(hardening, "ubuntu-24.04", "tsan-provenance.json", sha);
     const auto fuzz = candidate_report(hardening, "ubuntu-24.04", "fuzz-smoke.json", sha);
