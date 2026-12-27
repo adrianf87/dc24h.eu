@@ -2,6 +2,9 @@
 
 ## dc24h.eu RC.2 Build 88
 
+- Verify local historical RC1 reports against the exact GitHub ZIP entry hashes and Ubuntu images. Accept the original eight-package APT report and check both dependency-audit summaries.
+- Preserve operator settings in `dc24h.ini` when the browser or offline installer updates the hub's managed settings and records the new file inventory.
+- Clear the Remote WebAdmin passkey list during session rotation and show a list refresh error if the updated inventory is unavailable.
 - Build and validate the Stage IV payload before the browser installer takes the hub offline. Browser and offline upgrades install the files from that build.
 - Bound reads of private WebAdmin catalogs and clear cached views in sibling tabs when a passkey operation rotates the session.
 - Read the offline recovery acceptance ledger through the same locked descriptor used for its append.

@@ -368,11 +368,12 @@ test("local passkey inventory rotates the browser session across tabs and clears
   await expect(page.getByText("The key was revoked and sessions were ended.")).toBeVisible();
 });
 
-test("device inventory outage removes stale device actions without losing read-only session", async ({ page }) => {
+test("device inventory outages on refresh and after rotation clear stale device actions", async ({ page }) => {
   let outage = false;
+  let csrf = sessionCsrf;
   await page.route("**/remote/v1/session", route => route.fulfill({
     status: 200, contentType: "application/json", body: JSON.stringify({ schema: 1,
-      authenticated: true, mfa: true, mode: "read-only", csrf: sessionCsrf, expires_in: 90 }),
+      authenticated: true, mfa: true, mode: "read-only", csrf, expires_in: 90 }),
   }));
   await page.route("**/remote/v1/summary", route => route.fulfill({
     status: 200, contentType: "application/json", body: JSON.stringify(snapshot),
@@ -384,6 +385,12 @@ test("device inventory outage removes stale device actions without losing read-o
       created_at: 1000, last_used_at: null,
     }]}),
   }));
+  await page.route("**/remote/v1/passkey/device/rename", route => {
+    csrf = "a".repeat(64);
+    outage = true;
+    return route.fulfill({ status: 200, contentType: "application/json",
+      body: JSON.stringify({ schema: 1, renamed: true, csrf }) });
+  });
   await page.goto("/remote.html");
   await expect(page.getByText(/Session time remaining \(approximate\):/)).toBeVisible();
   await page.getByRole("button", { name: "Refresh devices" }).click();
@@ -393,6 +400,16 @@ test("device inventory outage removes stale device actions without losing read-o
   await page.getByRole("button", { name: "Refresh devices" }).click();
   await expect(page.getByText("Current key")).toHaveCount(0);
   await expect(page.getByText(/Device list is unavailable/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Revoke" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+
+  outage = false;
+  await page.getByRole("button", { name: "Refresh devices" }).click();
+  await expect(page.getByText("Current key")).toBeVisible();
+  await page.getByLabel("Device name").fill("Renamed key");
+  await page.getByRole("button", { name: "Rename" }).click();
+  await expect(page.getByText(/Device list is unavailable/)).toBeVisible();
+  await expect(page.getByText("Passkey operation completed.")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Revoke" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
 });

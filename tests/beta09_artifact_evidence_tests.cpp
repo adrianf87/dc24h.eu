@@ -1,5 +1,6 @@
 #include "beta08_github_fixture.hpp"
 #include "beta09_artifact_evidence.hpp"
+#include "beta09_stage_evidence.hpp"
 
 #include <zip.h>
 
@@ -39,15 +40,22 @@ Json safe_report(std::string_view name) {
     Json report{{"schema", 1}, {"source_sha", evidence_sha}, {"redacted", true}};
     if (name == "beta09-os-provenance.json") {
         Json apt = Json::object();
-        for (const auto* package : artifact_apt_packages) {
+        for (const auto* package : required_apt) {
             apt[package] = "1.0";
         }
         report.update(Json{{"runner_environment", "github-hosted"}, {"fully_reproducible_os_build", false},
             {"apt_repository_snapshot_immutable", false}, {"selected_public_apt_versions", apt},
             {"apt_full_installed_inventory_sha256", std::string(64, 'c')}, {"npm_lock_sha256", std::string(64, 'd')}});
-    } else if (name == "beta08-build-chain-audit.json") {
-        report.update(Json{{"runtime_and_build_chain_audited", true}, {"scope_enforced_by_invoking_npm", true},
-            {"unreviewed_high_or_critical", 0}, {"dependency_exceptions", Json::array()}, {"raw_advisories_exported", false}});
+    } else if (name == "beta07-npm-audit.json" || name == "beta08-build-chain-audit.json") {
+        report.update(Json{{"unreviewed_high_or_critical", 0}, {"raw_advisories_exported", false},
+            {"production_release_approved", false}, {"advisory_totals", {{"info", 0}, {"low", 1},
+                {"moderate", 0}, {"high", 0}, {"critical", 0}}}});
+        if (name == "beta07-npm-audit.json") {
+            report["production_dependencies_audited"] = true;
+        } else {
+            report.update(Json{{"runtime_and_build_chain_audited", true}, {"scope_enforced_by_invoking_npm", true},
+                {"dependency_exceptions", Json::array()}, {"npm_lock_sha256", std::string(64, 'd')}});
+        }
     } else if (name == "beta09-security-envelope.json") {
         Json profiles = Json::object();
         for (const auto& policy : transport_policies) {
@@ -78,8 +86,16 @@ Json safe_report(std::string_view name) {
 
 Files required_reports(std::string_view artifact) {
     Files files;
+    auto image = "ubuntu-24.04";
+    for (const auto* candidate : ubuntu_images) {
+        if (artifact.find(candidate) != artifact.npos) {
+            image = candidate;
+        }
+    }
     for (const auto& name : artifact_policy(artifact).required) {
-        files.emplace(name, safe_report(name).dump());
+        auto report = safe_report(name);
+        report["os_image"] = image;
+        files.emplace(name, report.dump());
     }
     return files;
 }
@@ -190,6 +206,24 @@ void check_archives() {
     constexpr auto vm = "stage4-ubuntu-vm-ubuntu-24.04-901-1";
     const auto required = required_reports(vm);
     require(required.contains("beta09-stage3-gate.json") && required.contains("beta09-systemd-node.json"));
+    auto mismatched = required;
+    auto provenance = Json::parse(required.at("beta09-os-provenance.json"));
+    provenance["os_image"] = "ubuntu-22.04";
+    mismatched["beta09-os-provenance.json"] = provenance.dump();
+    rejects([&] { inspect(mismatched, vm); }, "Wrong Ubuntu image");
+    provenance["os_image"] = "ubuntu-24.04";
+    provenance.at("selected_public_apt_versions").erase("libcurl4-openssl-dev");
+    mismatched["beta09-os-provenance.json"] = provenance.dump();
+    const auto historical = zipped(mismatched);
+    rejects([&] { inspect_artifact(historical, artifact_metadata(vm, historical), evidence_sha); }, "apt provenance");
+    const auto verified = inspect_artifact(historical, artifact_metadata(vm, historical), evidence_sha, true);
+    require(verified.at("report_sha256").at("beta09-os-provenance.json") == sha256(provenance.dump()));
+
+    for (const auto* audit : {"beta07-npm-audit.json", "beta08-build-chain-audit.json"}) {
+        auto report = safe_report(audit);
+        report["advisory_totals"]["high"] = 1;
+        rejects([&] { verify_artifact_report(audit, report); });
+    }
     for (const auto& [name, field] : {std::pair{"beta09-stage3-gate.json", "beta_0_9_9_old_installed_cpp_auth_browser_verified"},
                                      std::pair{"beta09-systemd-node.json", "actual_systemd_start_restart_stop"}}) {
         auto files = required;

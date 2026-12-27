@@ -250,8 +250,10 @@ export function RemoteApp() {
     deviceRequest.current++;
     setCsrf(nextCsrf);
     setSessionExpiresAt(null); // Rotation may change the expiry; never invent a new lifetime.
+    setDevices(null);
     setPendingRevoke(null);
     setDeviceMutationBusy(null);
+    setActionMessage("");
     setSummaryRead(null);
     setIncidentAcknowledged(false);
     sessionChannel.current?.postMessage("session-revoked");
@@ -264,7 +266,6 @@ export function RemoteApp() {
       else if (status === 401) invalidate("expired");
     }).catch(() => { /* Remain unknown until the next explicit sign-in. */ });
     void load();
-    return epoch;
   };
   useEffect(() => {
     if (state !== "authorized") return;
@@ -355,7 +356,7 @@ export function RemoteApp() {
       } else invalidate(failure(result.status));
     } catch { if (epoch === sessionEpoch.current) invalidate("unavailable"); }
   };
-  const loadDevices = async () => {
+  const loadDevices = async (successMessage = "") => {
     const epoch = sessionEpoch.current;
     const requestId = ++deviceRequest.current;
     try {
@@ -366,7 +367,7 @@ export function RemoteApp() {
           !("devices" in result.data) || !Array.isArray(result.data.devices)) throw Error();
       const list = result.data.devices as Device[];
       if (list.length > 8 || list.some(d => !d || typeof d.id !== "string" || typeof d.name !== "string")) throw Error();
-      setDevices(list); setActionMessage("");
+      setDevices(list); setActionMessage(successMessage);
       setPendingRevoke(previous => list.some(device => device.id === previous) ? previous : null);
     } catch {
       if (epoch === sessionEpoch.current && requestId === deviceRequest.current) {
@@ -389,9 +390,8 @@ export function RemoteApp() {
       if (epoch !== sessionEpoch.current) return;
       if (!result.data || typeof result.data !== "object" || !("csrf" in result.data) ||
           typeof result.data.csrf !== "string" || !/^[0-9a-f]{64}$/.test(result.data.csrf)) throw Error();
-      const rotatedEpoch = acceptSessionRotation(result.data.csrf);
-      await loadDevices();
-      if (rotatedEpoch === sessionEpoch.current) setActionMessage(t.actionDone);
+      acceptSessionRotation(result.data.csrf);
+      await loadDevices(t.actionDone);
     } catch { if (epoch === sessionEpoch.current) setActionMessage(t.actionFailed); }
   };
   const changeDevice = async (id: string, revoke: boolean) => {
@@ -410,10 +410,9 @@ export function RemoteApp() {
       else {
         if (!result.data || typeof result.data !== "object" || !("csrf" in result.data) ||
             typeof result.data.csrf !== "string" || !/^[0-9a-f]{64}$/.test(result.data.csrf)) throw Error();
-        const rotatedEpoch = acceptSessionRotation(result.data.csrf);
+        acceptSessionRotation(result.data.csrf);
         setDeviceLabels(previous => ({ ...previous, [id]: "" }));
-        await loadDevices();
-        if (rotatedEpoch === sessionEpoch.current) setActionMessage(t.actionDone);
+        await loadDevices(t.actionDone);
       }
     } catch { if (epoch === sessionEpoch.current) setActionMessage(t.actionFailed); }
     finally { if (epoch === sessionEpoch.current) setDeviceMutationBusy(null); }

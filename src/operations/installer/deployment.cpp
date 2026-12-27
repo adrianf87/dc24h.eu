@@ -369,7 +369,14 @@ void install_hub(const fs::path& source, const InstallSettings& settings, const 
             settings.hub.domain + ':' + settings.hub.port + '\n', 0600, uid, gid);
     }
     const auto config = paths.hub / "dc24h.ini";
-    publish(config, rendered.at("config").get_ref<const std::string&>(), 0640, 0, gid, replace);
+    auto config_contents = rendered.at("config").get<std::string>();
+    if (replace) {
+        if (const auto existing = read_owned(config, 0640, 0, gid)) {
+            config_contents = merge_hub_config(*existing, config_contents);
+            require(config_contents.size() <= 65536, "Merged hub configuration exceeds 64 KiB");
+        }
+    }
+    publish(config, config_contents, 0640, 0, gid, replace);
     if (paths.home && unit == unified_unit) {
         ensure_directory(fs::path(*paths.home) / "logs", 0700, uid, gid);
     }

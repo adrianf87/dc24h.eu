@@ -4,6 +4,7 @@
 #include "beta_evidence.hpp"
 #include "beta_qualification.hpp"
 
+#include <fstream>
 #include <regex>
 #include <sstream>
 
@@ -18,23 +19,39 @@ bool exact_keys(const Json& value, const Keys& keys) {
 
 } // namespace
 
-Json read_beta09_report(const fs::path& path) {
+Json read_beta09_report(const fs::path& path, std::optional<std::string_view> expected_sha256) {
     require(fs::is_regular_file(path), "Missing beta 0.9 report");
     const auto size = fs::file_size(path);
     require(size > 0 && size <= 256 * 1024, "Empty or oversized beta 0.9 report");
-    return Json::parse(read_file(path));
+    std::ifstream input(path, std::ios::binary);
+    std::string bytes(static_cast<std::size_t>(size), '\0');
+    require(input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) &&
+            input.peek() == std::char_traits<char>::eof() && input.eof() && !input.bad(),
+            "Cannot read bounded beta 0.9 report");
+    require(!expected_sha256 || sha256(bytes) == *expected_sha256,
+            "Candidate report differs from independently verified GitHub ZIP entry");
+    return Json::parse(bytes);
 }
 
 bool beta09_report_matches(const Json& report, std::string_view sha, std::string_view image) {
     return member(report, "schema") == 1 && member(report, "source_sha") == sha && member(report, "os_image") == image;
 }
 
-bool has_public_apt_inventory(const Json& report) {
+bool has_public_apt_inventory(const Json& report, bool allow_historical) {
     const auto& digest = member(report, "apt_full_installed_inventory_sha256");
+    const auto& packages = member(report, "selected_public_apt_versions");
+    // The original High Starter collector predates the native libcurl verifier.
+    const bool historical = allow_historical && packages.is_object() && !packages.contains("libcurl4-openssl-dev") &&
+        packages.size() == required_apt.size() - 1 && std::ranges::all_of(required_apt, [&](std::string_view name) {
+            return name == "libcurl4-openssl-dev" || packages.contains(name);
+        });
     return member(report, "runner_environment") == "github-hosted" &&
         member(report, "apt_repository_snapshot_immutable") == false &&
         member(report, "fully_reproducible_os_build") == false &&
-        exact_keys(member(report, "selected_public_apt_versions"), required_apt) &&
+        (historical || exact_keys(packages, required_apt)) &&
+        std::ranges::all_of(packages, [](const Json& value) {
+            return value.is_string() && !value.get_ref<const std::string&>().empty();
+        }) &&
         digest.is_string() && hex_string(digest.get_ref<const std::string&>(), 64);
 }
 

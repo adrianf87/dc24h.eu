@@ -246,6 +246,24 @@ void rendered_config(const fs::path& source) {
         require(unit.find(line) != unit.npos, line);
     }
     require(unit.find("Environment=DC24H_MANAGED_CERTIFICATES=yes") != unit.npos);
+
+    const std::string previous = "\xEF\xBB\xBF[ network ]\r\n"
+        "# Operator limits\r\nlisten = 192.0.2.10:1500\r\n"
+        "  max_connections = 48\r\n[network]\r\nadcs_listen = 192.0.2.10:1501\r\nidle_timeout = 60\r\n"
+        "[database]\n host = localhost\nport = 3306\nread_timeout = 10\n"
+        "[hub]\nname_file = hub-name.txt\nbot_nickname = Relay\n"
+        "[logging]\nlevel = warning\n[general]\nlanguage = pl";
+    const auto merged = dc24h::installer::merge_hub_config(previous, config);
+    require(merged.starts_with("\xEF\xBB\xBF[ network ]\r\nlisten = 192.0.2.10:1511\r\n"
+                               "adcs_listen = 192.0.2.10:1512\r\n"));
+    for (const auto* setting : {"# Operator limits\r\n", "  max_connections = 48\r\n", "idle_timeout = 60\r\n",
+                                "read_timeout = 10\n", "bot_nickname = Relay\n", "level = warning\n", "language = pl\n"}) {
+        require(merged.find(setting) != merged.npos, setting);
+    }
+    for (const auto* superseded : {"192.0.2.10:1500", "192.0.2.10:1501", "host = localhost", "port = 3306", "name_file"}) {
+        require(merged.find(superseded) == merged.npos, superseded);
+    }
+    require(dc24h::installer::merge_hub_config(merged, config) == merged, "Repeated upgrade altered merged settings");
     for (const auto* invalid : {"127.0.0.1", "::ffff:192.0.2.1", "fe80::1%eth0", "fe80::1", "ff02::1", "[::1]", "hub.example"}) {
         rejects([&] { (void)dc24h::installer::resolve_bind_ipv6(invalid); }, "HUB_BIND_IPV6");
     }

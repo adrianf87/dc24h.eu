@@ -3,10 +3,14 @@
 #include "support.hpp"
 #include "upgrade.hpp"
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <fstream>
+#include <map>
+#include <set>
 #include <sstream>
+#include <vector>
 
 namespace dc24h::installer {
 namespace {
@@ -38,7 +42,96 @@ void substitute(std::string& text, std::string_view key, std::string_view replac
         text.replace(position, key.size(), replacement);
     }
 }
+
+std::string_view next_line(std::string_view& input) {
+    const auto end = input.find('\n');
+    const auto line = input.substr(0, end == input.npos ? input.size() : end + 1);
+    input.remove_prefix(line.size());
+    return line;
+}
+
+std::string_view trim_ini(std::string_view value) {
+    constexpr std::string_view whitespace = " \t\r\n\v\f";
+    const auto first = value.find_first_not_of(whitespace);
+    return first == value.npos ? std::string_view{} : value.substr(first, value.find_last_not_of(whitespace) - first + 1);
+}
+
+std::string_view ini_section(std::string_view text) {
+    return text.size() >= 3 && text.front() == '[' && text.back() == ']'
+        ? trim_ini(text.substr(1, text.size() - 2)) : std::string_view{};
+}
+
+std::string_view ini_key(std::string_view text) {
+    const auto equal = text.find('=');
+    return text.empty() || text.front() == '#' || text.front() == ';' || equal == text.npos
+        ? std::string_view{} : trim_ini(text.substr(0, equal));
+}
 } // namespace
+
+std::string merge_hub_config(std::string_view installed, std::string_view generated) {
+    std::map<std::string_view, std::vector<std::string_view>> replacements;
+    std::string_view section;
+    for (auto input = generated; !input.empty();) {
+        const auto text = trim_ini(next_line(input));
+        if (const auto heading = ini_section(text); !heading.empty()) {
+            section = heading;
+        } else if (!ini_key(text).empty()) {
+            replacements[section].push_back(text);
+        }
+    }
+
+    const auto has_key = [](const auto& lines, std::string_view key) {
+        return std::ranges::any_of(lines, [&](const auto line) { return ini_key(line) == key; });
+    };
+    std::string result;
+    constexpr std::string_view bom = "\xEF\xBB\xBF";
+    if (installed.starts_with(bom)) {
+        result += bom;
+        installed.remove_prefix(bom.size());
+    }
+    const auto append_settings = [&](const auto& lines, std::string_view newline) {
+        for (const auto line : lines) {
+            result.append(line).append(newline);
+        }
+    };
+    section = {};
+    auto active = replacements.end();
+    std::set<std::string_view> updated;
+    while (!installed.empty()) {
+        const auto line = next_line(installed);
+        const auto text = trim_ini(line);
+        if (const auto heading = ini_section(text); !heading.empty()) {
+            section = heading;
+            active = replacements.find(section);
+            result += line;
+            if (active != replacements.end() && updated.insert(section).second) {
+                if (!line.ends_with('\n')) {
+                    result += '\n';
+                }
+                append_settings(active->second, line.ends_with("\r\n") ? "\r\n" : "\n");
+            }
+        } else {
+            const auto key = ini_key(text);
+            const bool replaced = active != replacements.end() && (has_key(active->second, key) ||
+                (section == "database" && (key == "host" || key == "port")) ||
+                (section == "hub" && ((key == "name_file" && has_key(active->second, "profile_file")) ||
+                                      (key == "profile_file" && has_key(active->second, "name_file")))));
+            if (!replaced) {
+                result += line;
+            }
+        }
+    }
+    for (const auto& [heading, lines] : replacements) {
+        if (!updated.contains(heading)) {
+            if (!result.empty() && !result.ends_with('\n')) {
+                result += '\n';
+            }
+            result += '[' + std::string(heading) + "]\n";
+            append_settings(lines, "\n");
+        }
+    }
+    return result;
+}
 
 json render_hub_config(const json& request) {
     const fs::path source = value(request, "source");

@@ -208,6 +208,7 @@ Json github_evidence(const GitHubGet& get, std::string_view sha, std::string_vie
     const auto runs = collection(get(endpoint), "workflow_runs");
     const auto workflows = github_workflows(repository, branch);
     Json selected = Json::object();
+    std::set<std::uint64_t> artifact_ids;
     for (const auto& [workflow, names] : workflows) {
         const auto& latest = latest_run(runs, workflow, sha, branch, event);
         const auto repository_id = verify_run(latest, repository);
@@ -218,7 +219,6 @@ Json github_evidence(const GitHubGet& get, std::string_view sha, std::string_vie
         const auto artifacts = collection(get(artifacts_endpoint(run)), "artifacts");
         const auto expected = github_artifacts(workflow, run, attempt);
         Json observed = Json::object();
-        std::set<std::uint64_t> ids;
         for (const auto& artifact : artifacts) {
             const std::string name(string_field(artifact, "name"));
             if (!expected.contains(name)) {
@@ -229,7 +229,7 @@ Json github_evidence(const GitHubGet& get, std::string_view sha, std::string_vie
             const auto digest = string_field(artifact, "digest");
             const auto created = github_time(string_field(artifact, "created_at"));
             const auto& origin = member(artifact, "workflow_run");
-            require(!observed.contains(name) && ids.insert(id).second && member(artifact, "expired") == false &&
+            require(!observed.contains(name) && artifact_ids.insert(id).second && member(artifact, "expired") == false &&
                     size <= 64 * 1024 * 1024 && digest.starts_with("sha256:") && hex_string(digest.substr(7), 64) &&
                     positive_id(member(origin, "id")) == run && positive_id(member(origin, "repository_id")) == repository_id &&
                     positive_id(member(origin, "head_repository_id")) == repository_id &&
