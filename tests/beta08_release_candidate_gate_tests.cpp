@@ -74,6 +74,11 @@ int main() {
         require(result["authenticated_github_api_verification_still_required"] == true &&
                 result["merge_authorized"] == false && result["locally_consistent_redacted_reports"] == 26);
         rejects([&] { beta08_candidate(checkout, std::string(40, 'b'), reports, hardening); }, "Wrong-head");
+        const auto recovery_path = reports / "ubuntu-24.04/stage1-matched-recovery.json";
+        const auto original_recovery = read_file(recovery_path);
+        write_private_file(recovery_path, read_file(reports / "ubuntu-22.04/stage1-matched-recovery.json"));
+        rejects(check, "wrong-image");
+        write_private_file(recovery_path, original_recovery);
         const auto active = checkout / "webadmin/tests/remote-incident-journal.test.ts";
         write_private_file(active, "version: \"beta-0.7.20\"");
         rejects(check, "release-candidate metadata");

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { aggregateObservability } from "../server/remote-observability.ts";
 import type { RemoteStatusProjection } from "../src/lib/status.ts";
 
@@ -75,13 +75,33 @@ test("verified timeline expires after 45 seconds without new source samples", ()
   const monitor = aggregateObservability(() => at);
   monitor.observe(sample(true, 1));
   at += 1_000; monitor.observe(sample(false, 1));
+  at += 44_979;
   assert.equal(monitor.read().state, "observed");
-  at += 45_001;
+  at += 1; // The sample was already 20 ms old at receipt.
   assert.deepEqual(monitor.read(), { schema: 1, state: "unknown", events: [], alerts: [] });
   for (let n = 0; n < 20; n++) monitor.observeAudit("login_refused");
   assert.deepEqual(monitor.read().alerts, [], "stale audit signals cannot fabricate freshness");
   monitor.observe(sample(true, 2));
   assert.deepEqual(monitor.read().events, [], "first new generation sample is only a baseline");
+});
+
+test("an aged source cannot contribute to audit history or be joined to a new sample after expiry", () => {
+  let at = 10_000;
+  const append = mock.fn();
+  const monitor = aggregateObservability(() => at, {
+    append, read: () => ({ state: "available", events: [] }), unavailable: () => {},
+  });
+  const oldSample = { ...sample(true, 0), observation: { schema: 1 as const, source_age_ms: 10_000 } };
+  monitor.observe(oldSample);
+  at += 35_000;
+  for (let n = 0; n < 5; n++) monitor.observeAudit("login_refused");
+  assert.equal(append.mock.callCount(), 0, "audit must not append a retained incident for a stale source");
+
+  monitor.observe(oldSample);
+  at += 35_000;
+  monitor.observe(sample(false, 10));
+  assert.equal(monitor.read().state, "observed");
+  assert.deepEqual(monitor.read().events, [], "new sample must establish a new baseline after expiry");
 });
 
 test("legacy downgrade, malformed sample, unavailable source and counter reset drop old alerts", () => {

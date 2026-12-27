@@ -25,7 +25,7 @@ export type IncidentJournalSink = {
 
 export function aggregateObservability(monotonic: () => number, journal?: IncidentJournalSink) {
   const events: { kind: RedactedEventKind; at: number }[] = [];
-  let last: { running: boolean; rejects: number; uptime: number; at: number } | undefined;
+  let last: { running: boolean; rejects: number; uptime: number; expiresAt: number } | undefined;
   let lastClockAt: number | undefined;
   let lastAlertAt = Number.NEGATIVE_INFINITY;
   const auditWindow: Record<"login_refusals" | "rate_limit_refusals", number[]> = {
@@ -35,7 +35,7 @@ export function aggregateObservability(monotonic: () => number, journal?: Incide
     login_refusals: Number.NEGATIVE_INFINITY, rate_limit_refusals: Number.NEGATIVE_INFINITY,
   };
   const reset = () => {
-    last = undefined; lastClockAt = undefined;
+    last = undefined;
     events.length = 0; lastAlertAt = Number.NEGATIVE_INFINITY;
     auditWindow.login_refusals.length = 0; auditWindow.rate_limit_refusals.length = 0;
     lastAuditAlert.login_refusals = Number.NEGATIVE_INFINITY;
@@ -60,8 +60,11 @@ export function aggregateObservability(monotonic: () => number, journal?: Incide
     }
   };
   const validClock = (at: number) => {
-    if (!Number.isFinite(at) || at < 0 ||
-        (lastClockAt !== undefined && at < lastClockAt)) { reset(); return false; }
+    if (!Number.isFinite(at) || at < 0 || (lastClockAt !== undefined && at < lastClockAt)) {
+      reset();
+      lastClockAt = undefined;
+      return false;
+    }
     lastClockAt = at;
     return true;
   };
@@ -80,30 +83,28 @@ export function aggregateObservability(monotonic: () => number, journal?: Incide
       reset();
       return;
     }
-    if (last && at < last.at) { reset(); return; }
-    if (last && (at - last.at > sampleValidityMs || rejects < last.rejects ||
+    if (last && (at >= last.expiresAt || rejects < last.rejects ||
         sample.server.uptime_seconds < last.uptime)) {
-      // Stale receipts, counter reset or hub restart invalidate the previous
+      // Stale observations, counter reset or hub restart invalidate the previous
       // generation; never join its transport counters to the next one.
       reset();
     }
     prune(at);
     if (last && last.running !== sample.server.running)
       emit(sample.server.running ? "hub_started" : "hub_stopped", at);
-    if (last && rejects >= last.rejects + threshold && at - last.at <= 60_000 &&
-        at - lastAlertAt >= alertCooldownMs) {
+    if (last && rejects >= last.rejects + threshold && at - lastAlertAt >= alertCooldownMs) {
       emit("transport_refusals", at);
       lastAlertAt = at;
     }
     last = { running: sample.server.running, rejects,
-      uptime: sample.server.uptime_seconds, at };
+      uptime: sample.server.uptime_seconds, expiresAt: at + (sampleValidityMs - observation.source_age_ms) };
   };
   const observeAudit = (event: "login_refused" | "mfa_refused" | "passkey_login_refused" | "rate_limited") => {
     const at = monotonic();
     if (!validClock(at)) return;
     // Do not present an audit-derived alert as verified until a valid, recent
     // C++ read sample has been observed in this process. Record no identities.
-    if (!last || at - last.at > sampleValidityMs) { reset(); return; }
+    if (!last || at >= last.expiresAt) { reset(); return; }
     const kind = event === "rate_limited" ? "rate_limit_refusals" : "login_refusals";
     const window = auditWindow[kind];
     while (window.length && at - window[0]! > 60_000) window.shift();
@@ -121,7 +122,7 @@ export function aggregateObservability(monotonic: () => number, journal?: Incide
   const sourceUnavailable = () => { reset(); };
   const read = () => {
     const at = monotonic();
-    if (!validClock(at) || (last && at - last.at > sampleValidityMs)) {
+    if (!validClock(at) || (last && at >= last.expiresAt)) {
       reset();
       return { schema: 1 as const, state: "unknown" as const, events: [] as RedactedEvent[], alerts: [] as RedactedAlert[],
         ...(journal ? { retained: retained() } : {}) };

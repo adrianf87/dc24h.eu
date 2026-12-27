@@ -2,6 +2,8 @@
 
 ## dc24h.eu RC.2 Build 88
 
+- Validate recovery inputs before assembling the paired manifest to avoid an exception-path leak under LeakSanitizer on Ubuntu 22.04. Match recovery reports to their Ubuntu image in the Beta 0.7 and 0.8 release gates.
+- Expire private gateway incident data 45 seconds after the source observation. The freshness deadline also applies to audit-derived incidents and continuity between samples.
 - Give the disposable MariaDB fixture a dedicated budget for replaying all 13 pending migrations from the legacy ledger. Verify the complete, clean result after migration and finish WebAdmin fixture cleanup when its MariaDB process exits early.
 - Count delayed delivery against the private incident view's freshness budget. Apply the gateway's passkey catalog rules to native matched recovery checks and preserve the original error when the offline installer cannot enter rollback.
 - Offer HTTPS by default and an explicit HTTP mode in the installer and public Stage IV WebAdmin. Use separate cookies for HTTP and HTTPS sessions. Configure the hub's ADC and ADCS listeners independently of the WebAdmin transport.

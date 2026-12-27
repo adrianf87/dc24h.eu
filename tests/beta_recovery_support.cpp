@@ -178,9 +178,12 @@ void locked_offline_capture(bool database_ready, std::vector<std::string> client
 void record_offline_pair(const fs::path& manifest, const fs::path& dump, const fs::path& snapshot,
                          std::string_view sha, int version) {
     require(hex_string(sha, 40) && version >= 11 && version <= 14, "Exact recovery identity required");
+    // Validate before building the initializer list. On Ubuntu 22.04 the
+    // compiler can leak JSON temporaries when an element throws during setup.
+    auto dump_info = describe(private_contents(dump, max_dump));
+    auto private_files = inspect_stores(snapshot);
     save(manifest, {{"schema", 1}, {"commit_sha", sha}, {"migration_rows", version},
-                    {"mariadb_dump", describe(private_contents(dump, max_dump))},
-                    {"private_files", inspect_stores(snapshot)}});
+                    {"mariadb_dump", std::move(dump_info)}, {"private_files", std::move(private_files)}});
 }
 
 RecoveryPair::RecoveryPair(const fs::path& root, const MariaDb& database, const fs::path& gateway,

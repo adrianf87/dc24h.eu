@@ -94,6 +94,24 @@ int main() {
         rejects(evaluate);
         write_private_file(audit_file, original_audit);
 
+        const auto recovery_file = image / "stage1-matched-recovery.json";
+        const auto original_recovery = read_file(recovery_file);
+        auto recovery = Json::parse(original_recovery);
+        recovery["os_image"] = ubuntu_images.back();
+        write_private_file(recovery_file, recovery.dump());
+        rejects(evaluate, "Wrong-head or malformed");
+        recovery.erase("os_image");
+        write_private_file(recovery_file, recovery.dump());
+        rejects(evaluate, "Wrong-head or malformed");
+        recovery["ubuntu"] = "Ubuntu 24.04.3 LTS";
+        write_private_file(recovery_file, recovery.dump());
+        rejects(evaluate, "Wrong-head or malformed");
+        recovery["ubuntu"] = "Ubuntu 22.04.5 LTS";
+        write_private_file(recovery_file, recovery.dump());
+        require(evaluate().at("mandatory_redacted_reports_checked") == 21,
+                "A historical recovery report for the matching Ubuntu image was refused");
+        write_private_file(recovery_file, original_recovery);
+
         manifest["jobs"][0]["status"] = "in_progress";
         rejects(evaluate);
         manifest = complete_stage1_manifest();

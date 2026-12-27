@@ -13,17 +13,11 @@ constexpr std::array candidate_reports{
     "stage1-matched-recovery.json", "beta06-integrated-chaos.json"
 };
 
-bool identifies(const Json& report, std::string_view sha, std::string_view image) {
-    return member(report, "schema") == 1 && member(report, "source_sha") == sha &&
-        (image.empty() || member(report, "os_image") == image);
-}
-
 Json candidate_report(const fs::path& base, std::string_view image, std::string_view name, std::string_view sha) {
     const auto path = base / image / name;
     require(fs::is_regular_file(path) && fs::file_size(path) <= 262144, "Missing or oversized candidate report");
     auto report = Json::parse(read_file(path));
-    require(identifies(report, sha, name == "stage1-matched-recovery.json" ? "" : image),
-            "Wrong-head, wrong-image or malformed candidate report");
+    require(evidence_matches(report, sha, image, name), "Wrong-head, wrong-image or malformed candidate report");
     return report;
 }
 } // namespace
@@ -40,7 +34,7 @@ const std::map<std::string, std::vector<std::string>> beta08_patch_cases{
 
 Json beta08_stage1(const fs::path& junit, const Json& previous, std::string_view sha, std::string_view image) {
     require(hex_string(sha, 40) && ubuntu_image(image), "Invalid source SHA or Ubuntu image");
-    require(identifies(previous, sha, image) && member(previous, "result") == "passed" &&
+    require(evidence_matches(previous, sha, image) && member(previous, "result") == "passed" &&
             member(previous, "git_checkout_head_verified") == true, "Missing or wrong-head independent client evidence");
     std::set<std::string> required;
     for (const auto& [_, name] : client_capabilities) {
@@ -72,11 +66,11 @@ Json beta08_stage1(const fs::path& junit, const Json& previous, std::string_view
 Json beta08_stage2(const Json& restore, const Json& auth, const fs::path& browser,
                    std::string_view sha, std::string_view image) {
     require(hex_string(sha, 40) && sha != std::string(40, '0') && ubuntu_image(image), "Invalid source SHA or Ubuntu image");
-    require(identifies(restore, sha, image) && member(restore, "evidence") == "fresh-mariadb-five-store-real-reauth" &&
+    require(evidence_matches(restore, sha, image) && member(restore, "evidence") == "fresh-mariadb-five-store-real-reauth" &&
             member(restore, "production_recovery_claim") == false &&
             std::ranges::all_of(restore_flags, [&](const auto* key) { return member(restore, key) == true; }),
             "Missing or wrong-head browser and matched recovery evidence");
-    require(identifies(auth, sha, image) && member(auth, "ci_regression_gate_passed") == true &&
+    require(evidence_matches(auth, sha, image) && member(auth, "ci_regression_gate_passed") == true &&
             member(auth, "production_capacity_claim") == false, "Missing or wrong-head C++/Node/Apache authentication");
     require(fs::is_regular_file(browser) && fs::file_size(browser) <= 1048576, "Missing or oversized browser JUnit");
     const auto cases = junit_states(browser, {browser_cases.begin(), browser_cases.end()}, true);
