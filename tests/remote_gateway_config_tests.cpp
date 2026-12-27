@@ -61,8 +61,7 @@ void check_gateway(SourceChecks& sources) {
         "no-store", "login:global", "authorization", "untrustedProxyHeader",
         R"code(name.startsWith("x-forwarded-"))code", R"(name === "proxy-authorization")",
         "upstreamTimeout = 4000", "signal: AbortSignal.timeout(upstreamTimeout)",
-        R"(answer.headersDistinct["content-type"])", "isJsonContentType(mediaTypes[0])",
-        "part.fill(0)", "assembled?.fill(0)",
+        "readPrivateApiJson(answer, maxUpstreamBody)",
     }, {"parseSnapshot", "/api/v1/management/configuration/write", "/api/v1/management/hub/start",
         "child_process", "exec(", "localStorage", "sessionStorage"});
     sources.check("webadmin/server/remote-main.ts", {

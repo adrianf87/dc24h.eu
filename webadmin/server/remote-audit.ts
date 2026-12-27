@@ -1,7 +1,5 @@
 // Fixed, non-personal security-event projection for the local-only gateway.
 // Never accept a raw request, actor identifier, cookie, proof or OTP here.
-import type { RemoteEvent } from "./remote-gateway.ts";
-
 export const remoteAuditEvents = [
   "login_ok", "login_refused", "mfa_ok", "mfa_refused", "logout",
   "session_revoked", "route_refused", "api_unavailable",
@@ -9,13 +7,15 @@ export const remoteAuditEvents = [
   "passkey_device_renamed", "passkey_revoke_intent", "passkey_revoked",
   "passkey_enroll_intent", "passkey_recovery_intent", "passkey_recovered",
   "rate_limiter_unavailable", "rate_limited",
-] as const satisfies readonly RemoteEvent[];
+] as const;
 
+export type RemoteEvent = typeof remoteAuditEvents[number];
 const allowed: ReadonlySet<string> = new Set(remoteAuditEvents);
+const firstExtendedYear = Date.UTC(10_000, 0, 1);
 
 export function remoteAuditRecord(event: RemoteEvent, milliseconds: number): string {
   if (!allowed.has(event) || !Number.isSafeInteger(milliseconds) ||
-    milliseconds < 0 || milliseconds > 8_640_000_000_000_000)
+    milliseconds < 0 || milliseconds >= firstExtendedYear)
     throw new Error("Invalid local audit event");
   const at = new Date(milliseconds).toISOString();
   return JSON.stringify({ schema: 1, component: "remote-gateway", event, at }) + "\n";

@@ -214,6 +214,22 @@ test("strict durable audit refuses successful logins on missing records and revo
     "an unhealthy audit sink revokes all existing browser sessions");
 });
 
+test("audit loss during an upstream summary read suppresses the result and invalidates the session", async () => {
+  const h = harness(true, true);
+  const login = await h.login();
+  assert.equal(login.status, 200);
+  const cookie = login.cookies[0]!.split(";")[0]!;
+  h.state.statusResponse = async () => {
+    h.state.auditHealthy = false;
+    return snapshot;
+  };
+  const refused = await h.call("/remote/v1/summary", "GET", "", { cookie });
+  assert.equal(refused.status, 503);
+  assert.equal(refused.body, '{"error":"unavailable"}');
+  h.state.auditHealthy = true;
+  assert.equal((await h.call("/remote/v1/session", "GET", "", { cookie })).status, 401);
+});
+
 test("bad passwords, unknown accounts and lost API return generic refusals", async () => {
   for (const [actor, password] of [["7", "bad"], ["8", "correct"]]) {
     const h = harness();

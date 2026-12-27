@@ -11,6 +11,7 @@ struct PilotFixture {
     std::map<std::string, long> statuses{{"/remote.html", 200}, {"/remote/v1/session", 401}, {"/remote/v1/summary", 401},
                                         {"/admin-api", 403}, {"/index.html", 403}};
     std::optional<Response> reply;
+    std::string cache = "no-store";
 
     Response request(const Request& request) {
         require(request.host == "localhost" && request.port == 8443 && request.timeout_seconds == 4,
@@ -22,7 +23,7 @@ struct PilotFixture {
         if (reply) {
             return *reply;
         }
-        Response result{statuses.at(path), {{"Cache-Control", "no-store"}, {"X-Content-Type-Options", "nosniff"}}};
+        Response result{statuses.at(path), {{"Cache-Control", cache}, {"X-Content-Type-Options", "nosniff"}}};
         if (path == "/remote.html") {
             result.headers["Content-Type"] = "text/html; charset=utf-8";
         }
@@ -52,9 +53,17 @@ void pilot_contract() {
         require(denied.seen.back() == path, "Pilot continued probing after unexpected HTTP status");
     }
 
-    PilotFixture bad_cache;
-    bad_cache.reply = Response{200, {{"Cache-Control", "private"}, {"X-Content-Type-Options", "nosniff"}}};
-    rejects([&] { bad_cache.check(); }, "missing no-store");
+    for (const auto cache : {"NO-STORE", "private, no-store, no-store", R"(private="foo,bar", no-store)"}) {
+        PilotFixture checked;
+        checked.cache = cache;
+        require(checked.check() == 5, "Expected an explicit no-store directive");
+    }
+    for (const auto cache : {"private", "x-no-store", "no-store=value", "no-store, must-understand",
+                             R"(private="foo, no-store, bar")", R"(no-store, private="foo)"}) {
+        PilotFixture bad_cache;
+        bad_cache.cache = cache;
+        rejects([&] { bad_cache.check(); }, "missing no-store");
+    }
     PilotFixture bad_nosniff;
     bad_nosniff.reply = Response{200, {{"Cache-Control", "no-store"}}};
     rejects([&] { bad_nosniff.check(); }, "missing nosniff");

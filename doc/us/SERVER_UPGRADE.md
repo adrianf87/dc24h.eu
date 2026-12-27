@@ -10,7 +10,7 @@ The Stage IV installation inventory replaces the hub, account service, both WebA
 - The INF and TLS fixes are in the rebuilt `/opt/dc24h/bin/dc24h`. The updated public WebAdmin page and Stage IV API bundle are managed by the same inventory. Use the CMake `WebAdmin` component for a separate local installation.
 - Update the hub, `dc24h-owner` and the Stage IV bootstrap bundle together from the same Build 88 commit. The installer uses the existing inventory for these files, including on an upgrade from an earlier Build 88 revision. Data-preserving upgrades retain enrolled passwords. A fresh enrollment takes a separate ADCS password.
 - The Stage IV inventory includes the standalone controller at `/opt/dc24h/bin/dc24h-service-controller` and example unit, sysusers and Polkit files under `/opt/dc24h/config`. These examples are for manual configuration on hosts that use `dc24h.service`. Set the example unit's `ExecStart` to the installed binary path when provisioning that controller. Stage IV uses the unified `dc24h.eu.service` unit.
-- Build 88 installs the private gateway bundle at `/opt/dc24h/webadmin/dist/remote-main.mjs` and copies its loopback Apache and systemd examples under `/opt/dc24h/config` for manual setup. Stop any running Remote WebAdmin gateway before upgrading. The upgrade refuses a manually copied bundle at that path if the current inventory does not own it. Use the CMake `WebAdmin` component to refresh separately installed static pages. [Remote WebAdmin](REMOTE_GATEWAY.md)
+- Build 88 installs the private gateway bundle from `webadmin/dist-server/remote-main.mjs` to `/opt/dc24h/webadmin/dist/remote-main.mjs` and copies its loopback Apache and systemd examples under `/opt/dc24h/config` for manual setup. Stop any running Remote WebAdmin gateway before upgrading. The upgrade refuses a manually copied bundle at that path if the current inventory does not own it. The CMake `WebAdmin` component loads the static release from `webadmin/dist`. [Remote WebAdmin](REMOTE_GATEWAY.md)
 
 ## Build 87 installation notes
 
@@ -71,7 +71,7 @@ sudo ./build-installer/dc24h-install --config /root/install-dc24h.conf --upgrade
   --allow-legacy-inventory --confirm-upgrade
 ```
 
-Plan reads version/path metadata and does not clear or install (config reader may tighten mode to 0600). Prepare builds, backs up and rehearses restoration/reconstruction without changing production SQL or installed service files. Apply refuses a destructive reinstall of an already-installed SHA, repeats qualification and checks that the original has not changed. The legacy Build 5 inventory recorded only node_modules/.package-lock.json; explicit --allow-legacy-inventory permits replacing that dedicated npm tree after backup, not bypassing a newer complete inventory.
+Plan reads the version and paths. The config reader may tighten mode to 0600. Prepare builds the hub and all inventoried Stage IV WebAdmin bundles, backs up and rehearses restoration without changing production SQL or installed service files. Apply refuses a destructive reinstall of an already-installed SHA, repeats qualification and checks that the original has not changed. The legacy Build 5 inventory recorded only `node_modules/.package-lock.json`. Use `--allow-legacy-inventory` to replace the npm tree after backing up that older installation.
 
 ## Upgrade stages
 
@@ -80,6 +80,12 @@ Plan reads version/path metadata and does not clear or install (config reader ma
 3. Replace verified managed code and service files. Retire only old recorded non-secret code absent from the new allowlisted manifest. Preserve unknown files outside npm and protected state; modified managed files refuse. npm is a replaceable dependency tree, now inventoried including symlinks (link-target digest). OS packages and external certificates remain operator-managed.
 4. Only after successful rehearsal drop/recreate production SQL using the qualified clean-schema dump and compare restored data before reconciling grants with bootstrap. Preserve installation ID, Owners, private keys, data and version history. A changed Git SHA records an upgrade even with the same label. No activation.
 5. On handled failure after publication starts, attempt recovery of original SQL and file archive, quarantine failed installed files and restore the exact saved grants and verify the previous hub's database status. SIGKILL, host failure or failed recovery require manual matched restore. A journal status is not service-health proof. Never restart on partial state.
+
+## Build 88 Remote WebAdmin approval and rollback
+
+1. Review the exact Git SHA and CI results before the Owner approves activation. Confirm the upgrade inventory includes `webadmin/dist/remote-main.mjs` and both examples in `/opt/dc24h/config`. Refresh any separately installed portal from the same checkout with the CMake `WebAdmin` component.
+2. Verify TLS and the fixed routes with `dc24h-remote-pilot-check --ca-file FILE` on the isolated workstation. Confirm MFA login, logout, and audit records. In a disposable test, confirm that a private API failure hides metrics and a new authorized read recovers once the API is healthy. [Private pilot](REMOTE_PILOT.md)
+3. If any check fails, keep the gateway stopped and close the SSH forward. For a hub rollback, restore the matching pre-upgrade files, database and service configuration. Preserve the current private audit and TOTP replay history. Verify authorization and certificate trust again before the Owner approves restarting the gateway.
 
 ## Qualification limits
 

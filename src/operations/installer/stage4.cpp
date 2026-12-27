@@ -14,6 +14,7 @@
 #include <memory>
 #include <spawn.h>
 #include <stdexcept>
+#include <string_view>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -32,7 +33,7 @@ constexpr auto sysusers = "/etc/sysusers.d/dc24h-stage4-webadmin.conf";
 constexpr auto apache = "/etc/apache2/sites-available/dc24h-stage4-webadmin.conf";
 constexpr auto private_proxy_example = "config/apache2-webadmin-https-proxy.conf.example";
 constexpr auto remote_build = "build:remote:ci";
-constexpr auto remote_bundle = "webadmin/dist/remote-main.mjs";
+constexpr auto remote_bundle = "remote-main.mjs";
 constexpr std::array public_assets{"index.html", "panel.css", "panel.js", "panel-react.js", "zasady.html"};
 constexpr std::array compatibility_scripts{"stage4_webadmin_bridge.py", "stage4_maxminddb.py"};
 
@@ -251,12 +252,13 @@ void add_file(json& manifest, const char* component, const fs::path& destination
         {"source_path", source.string()}, {"is_secret", false}});
 }
 
-bool builds_remote_gateway(const fs::path& source) {
+json webadmin_package(const fs::path& source) {
     std::ifstream input(source / "webadmin/package.json");
-    if (!input) {
-        return false;
-    }
-    const auto package = json::parse(input);
+    return input ? json::parse(input) : json::object();
+}
+
+bool builds_remote_gateway(const fs::path& source) {
+    const auto package = webadmin_package(source);
     const auto scripts = package.find("scripts");
     return scripts != package.end() && scripts->contains(remote_build);
 }
@@ -313,6 +315,23 @@ void write_inventory(const fs::path& output, json manifest, const std::string& r
 }
 } // namespace
 
+fs::path stage4_webadmin_bundle_directory(const fs::path& source) {
+    const auto package = webadmin_package(source);
+    const auto directory = package.value("config", json::object()).value("stage4_bundle_dir", std::string("dist"));
+    if (directory != "dist" && directory != "dist-server") {
+        throw std::invalid_argument("Unsupported Stage IV WebAdmin bundle directory");
+    }
+    return fs::path("webadmin") / directory;
+}
+
+std::vector<std::string> stage4_webadmin_build_scripts(const fs::path& source) {
+    Args scripts{"typecheck", "build:public:ci", "build:stage4-init"};
+    if (builds_remote_gateway(source)) {
+        scripts.emplace_back(remote_build);
+    }
+    return scripts;
+}
+
 json planned_manifest(const fs::path& source, const fs::path& node) {
     const auto services = release_services(source);
     json manifest = json::array();
@@ -339,12 +358,16 @@ json planned_manifest(const fs::path& source, const fs::path& node) {
         add_file(manifest, "database", target / "database/stage4" / migration.filename(),
                  fs::path("database/stage4") / migration.filename());
     }
-    for (const auto* file : {"dist/public-main.mjs", "dist/stage4-init.mjs", "package.json", "package-lock.json"}) {
+    for (const auto* file : {"package.json", "package-lock.json"}) {
         const auto path = fs::path("webadmin") / file;
         add_file(manifest, "webadmin", target / path, path);
     }
+    const auto bundle_directory = stage4_webadmin_bundle_directory(source);
+    for (const auto* bundle : {"public-main.mjs", "stage4-init.mjs"}) {
+        add_file(manifest, "webadmin", target / "webadmin/dist" / bundle, bundle_directory / bundle);
+    }
     if (builds_remote_gateway(source)) {
-        add_file(manifest, "webadmin", target / remote_bundle, remote_bundle);
+        add_file(manifest, "webadmin", target / "webadmin/dist" / remote_bundle, bundle_directory / remote_bundle);
         for (const auto* name : {"apache2-webadmin-remote.conf.example", "dc24h-remote-gateway.service.example"}) {
             const auto path = fs::path("config") / name;
             if (fs::is_regular_file(source / path)) {
@@ -406,11 +429,8 @@ int stage4_install(std::span<char*> arguments) {
         const auto path = "PATH=" + config.node.parent_path().string() + ":/usr/bin:/bin";
         const auto web = config.source / "webadmin";
         run({"/usr/bin/env", path, "npm", "ci", "--no-audit", "--no-fund"}, web);
-        for (const auto* script : {"typecheck", "build:public:ci", "build:stage4-init"}) {
+        for (const auto& script : stage4_webadmin_build_scripts(config.source)) {
             run({"/usr/bin/env", path, "npm", "run", script}, web);
-        }
-        if (builds_remote_gateway(config.source)) {
-            run({"/usr/bin/env", path, "npm", "run", remote_build}, web);
         }
         check_units();
         apache_site(config, "check");

@@ -55,6 +55,11 @@ other local users can reach the read-only API. Use `DC24H_DEV_ADMIN=1` only for
 the existing authenticated local maintenance flows. Restart Vite after a hub
 restart or token rotation. Keep credentials out of `VITE_*` variables.
 
+Vite writes the browser bundle to `dist/` for the CMake `WebAdmin` component.
+The TypeScript service builds write to `dist-server/`. The Stage IV installer
+copies these bundles into `/opt/dc24h/webadmin/dist/` and records them in the
+installation inventory.
+
 `npm run preview` displays the static monitoring preview. Use
 `npm run test:static-preview` after a clean build to check the optional CMake
 install and both Apache2 and Vite previews. beta-0.2 adds

@@ -6,12 +6,18 @@ The existing passkey routes manage authentication devices. Each call to the
 private C++ API has a four-second deadline. A successful response must contain
 one `Content-Type` header with `application/json` and an optional UTF-8 charset.
 Invalid, oversized or interrupted status responses return 503 without metrics.
+The local Vite adapter and the Stage IV bridge use the same JSON reader. It
+checks UTF-8 and clears the byte buffers when a response succeeds or fails.
 
 A login challenge is bound to the session present when it was issued, including
 when the browser was signed out. A change to that session requires a fresh
 challenge for TOTP or passkey login. Logout and challenge consumption take effect
 on the server. Their responses leave shared browser cookies alone so a late
 response cannot erase a newer login or challenge. [WebAdmin setup](../../webadmin/README.md)
+
+If the durable audit sink becomes unavailable while a read waits for C++
+authorization, the gateway invalidates browser sessions and withholds the
+result. The audit file and journal event use the same UTC timestamp.
 
 ## Historical beta-0.2–beta-0.3.12 scope
 

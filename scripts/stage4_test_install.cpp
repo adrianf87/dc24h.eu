@@ -80,11 +80,13 @@ int exercise(const fs::path& source, const fs::path& node, const fs::path& build
                 std::string("Build 88 installer did not publish ") + name);
     }
     const fs::path bundle = "/opt/dc24h/webadmin/dist/remote-main.mjs";
+    const fs::path bundle_source = "webadmin/dist-server/remote-main.mjs";
     const auto inventory = Json::parse(read_file(fixture / "inventory.json"));
     require(std::ranges::any_of(inventory, [&](const auto& file) {
-        return file.at("installed_path") == bundle.string() && file.at("source_path") == "webadmin/dist/remote-main.mjs" &&
+        return file.at("installed_path") == bundle.string() && file.at("source_path") == bundle_source.string() &&
                file.at("component") == "webadmin" && file.at("is_secret") == false;
     }), "Installed remote gateway is missing from the inventory");
+    require(read_file(bundle) == read_file(source / bundle_source), "Installed remote gateway differs from the built bundle");
     Child gateway({"/usr/bin/env", "-i", "/opt/dc24h/node24/bin/node", bundle}, fixture / "remote.log");
     require(gateway.wait(10s, "Installed remote bundle") == 1 &&
             read_file(fixture / "remote.log").find("DC24H_REMOTE_ORIGIN is required") != std::string::npos,

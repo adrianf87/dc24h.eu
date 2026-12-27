@@ -36,8 +36,9 @@ void npm_build_for_rehearsal(const fs::path& source, const fs::path& node) {
     options.path = (node / "bin").string() + ":/usr/bin:/bin";
     const auto npm = (node / "bin/npm").string();
     run({npm, "ci", "--no-audit", "--no-fund"}, options);
-    run({npm, "run", "typecheck"}, options);
-    run({npm, "run", "build:stage4-init"}, options);
+    for (const auto& script : stage4_webadmin_build_scripts(source)) {
+        run({npm, "run", script}, options);
+    }
 }
 
 Strings enabled_units() {
@@ -217,7 +218,8 @@ void run_offline_upgrade(const fs::path& source, const fs::path& support, const 
 
     const auto migrate = [&] {
         upgrade::assert_scratch(*production, *scratch, name, false);
-        run({node, (source / "webadmin/dist/stage4-init.mjs").string(), "--upgrade-schema", options.scratch_socket,
+        const auto initializer = source / stage4_webadmin_bundle_directory(source) / "stage4-init.mjs";
+        run({node, initializer, "--upgrade-schema", options.scratch_socket,
             name, id, (build.path / "dc24h").string(), source.string(), production->info().at("datadir").get<std::string>()});
     };
     const auto prepared = upgrade::rebuild_database(*production, *scratch, name, folder, migrate, old_sql, old_hash);

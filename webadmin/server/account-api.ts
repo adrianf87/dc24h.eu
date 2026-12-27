@@ -8,7 +8,14 @@ import {parseManagement} from "../src/lib/management.ts";
 import { parseAccount, parseAccounts, parseStaff } from "../src/lib/accounts.ts";
 import {parseConfigurationReview,parseConfigurationValidation,parseConfigurationWrite} from "../src/lib/configuration-editor.ts";
 import {parseHubServiceResult,parseHubServiceStatus} from "../src/lib/hub-service.ts";
-import { isJsonContentType } from "../src/lib/json-content-type.ts";
+import { InvalidPrivateApiResponse, readPrivateApiJson } from "./private-api-json.ts";
+
+const upstreamErrors = new Set([
+  "outcome_unknown", "stale", "rate_limited", "unauthorized", "admin_grant_required", "csrf_required",
+  "management_refused", "owner_required", "confirmation_required", "service_refused", "service_unavailable",
+  "invalid_registration", "invalid_input", "invalid_configuration", "not_implemented", "account_unavailable",
+  "database_unavailable",
+]);
 
 export function accountMiddleware(config: {socket:string; token:string}|null, socketIsCurrent: () => boolean) {
   let active = 0;
@@ -56,51 +63,74 @@ export function accountMiddleware(config: {socket:string; token:string}|null, so
       headers:{Host:"localhost",Authorization:`Bearer ${config.token}`, Connection:"close",
         ...(!proofRoute?{"X-DC24H-Admin-Grant":grant,"X-DC24H-Session":session,"X-DC24H-Csrf":csrf}:{}),
         ...(write?{"Content-Type":"application/x-www-form-urlencoded", "Content-Length":req.headers["content-length"]}: {})}});
-    const finish=()=>{if(!done){done=true;active--;clearTimeout(timer);for(const chunk of chunks)chunk.fill(0);}};
-    const timer=setTimeout(()=>upstream.destroy(new Error("timeout")),hubWrite?35000:15000);
-    res.once("close",()=>{finish();upstream.destroy();});
-    upstream.on("error",()=>{if(!done){finish();reply(503,{error:mutation && submitted?"outcome_unknown":"api_unavailable"});}});
-    upstream.on("response", response=>{
-      const received:Buffer[]=[];let bytes=0;
-      const scrub=()=>{for(const chunk of received)chunk.fill(0);received.length=0;};
-      response.on("close",scrub);
-      response.on("data",(chunk:Buffer)=>{bytes+=chunk.length;if(bytes>16384){chunk.fill(0);upstream.destroy();return;}received.push(chunk);});
-      response.on("error",()=>upstream.destroy());
-      response.on("end",()=>{
-        if(done){scrub();return;}
-        let assembled:Buffer|undefined;
-        try {
-          if(!isJsonContentType(response.headers["content-type"]))throw new Error();
-          assembled=Buffer.concat(received);
-          const data=JSON.parse(assembled.toString("utf8"));
-          if(response.statusCode!==200){
-            const status=[400,401,403,404,409,422,429,501,503].includes(response.statusCode ?? 0)?response.statusCode!:503;
-            const error=["outcome_unknown","stale","rate_limited","unauthorized","admin_grant_required","csrf_required","management_refused","owner_required","confirmation_required","service_refused","service_unavailable","invalid_registration","invalid_input","invalid_configuration","not_implemented","account_unavailable","database_unavailable"].includes(data?.error)?data.error:"api_unavailable";
-            finish();reply(status,{error});return;
-          }
-          const safe=hubRead?parseHubServiceStatus(data):hubWrite?parseHubServiceResult(data,hubOperation):
-            path===configBase?(req.method==="GET"?parseConfigurationReview(data):parseConfigurationValidation(data)):
-            (path===configBase+"/write" || path===configBase+"/restore")?parseConfigurationWrite(data):
-            path==="/admin-api/v1/management"?parseManagement(data):path==="/admin-api/v1/admin/access"?parseAccess(data):path==="/admin-api/v1/audit"?parseAudit(data):path.startsWith("/admin-api/v1/bans")?(req.method==="GET"?parseBans(data):parseBanResult(data)):path==="/admin-api/v1/admin"?parseAdmin(data):data && "accounts" in data?(path.includes("?staff_after=")?parseStaff(data):parseAccounts(data)):data?.maintenance===true?{account:parseAccount(data.account),maintenance:true}:null;
-          if(!safe)throw new Error();finish();reply(200,safe);
-        }catch{finish();reply(503,{error:mutation && submitted?"outcome_unknown":"invalid_api_response"});}
-        finally{assembled?.fill(0);scrub();}
-      });
+    const finish = () => {
+      if (done) return false;
+      done = true;
+      active--;
+      clearTimeout(timer);
+      for (const chunk of chunks) chunk.fill(0);
+      chunks.length = 0;
+      return true;
+    };
+    const fail = (error = "api_unavailable") => {
+      if (finish()) reply(503, { error: mutation && submitted ? "outcome_unknown" : error });
+      upstream.destroy();
+    };
+    const timer = setTimeout(fail, hubWrite ? 35_000 : 15_000);
+    res.once("close", () => { finish(); upstream.destroy(); });
+    upstream.on("error", () => fail());
+    upstream.on("response", async response => {
+      if (done) { response.destroy(); return; }
+      let data: unknown;
+      try { data = await readPrivateApiJson(response, 16_384); }
+      catch (reason) {
+        fail(reason instanceof InvalidPrivateApiResponse ? "invalid_api_response" : "api_unavailable");
+        return;
+      }
+      if (done) return;
+      const fields = data && typeof data === "object" ? data as Record<string, unknown> : {};
+      try {
+        const status = response.statusCode ?? 503;
+        if (status !== 200) {
+          const browserStatus = [400, 401, 403, 404, 409, 422, 429, 501, 503].includes(status) ? status : 503;
+          const code = fields.error;
+          const error = typeof code === "string" && upstreamErrors.has(code) ? code : "api_unavailable";
+          finish();
+          reply(browserStatus, { error });
+          return;
+        }
+        const safe = hubRead ? parseHubServiceStatus(data) :
+          hubWrite ? parseHubServiceResult(data, hubOperation) :
+          path === configBase ? (read ? parseConfigurationReview(data) : parseConfigurationValidation(data)) :
+          configRoute ? parseConfigurationWrite(data) :
+          path === "/admin-api/v1/management" ? parseManagement(data) :
+          proofRoute ? parseAccess(data) :
+          path === "/admin-api/v1/audit" ? parseAudit(data) :
+          path.startsWith("/admin-api/v1/bans") ? (read ? parseBans(data) : parseBanResult(data)) :
+          path === "/admin-api/v1/admin" ? parseAdmin(data) :
+          "accounts" in fields ? (path.includes("?staff_after=") ? parseStaff(data) : parseAccounts(data)) :
+          fields.maintenance === true ? { account: parseAccount(fields.account), maintenance: true } : null;
+        if (!safe) throw new InvalidPrivateApiResponse();
+        finish();
+        reply(200, safe);
+      } catch { fail("invalid_api_response"); }
     });
     if(read){upstream.end();return;}
     req.on("data",(chunk:Buffer)=>{
       if(done){chunk.fill(0);return;}
       size+=chunk.length;
-      if(size>7000){chunk.fill(0);upstream.destroy();return;}
+      if(size>7000){chunk.fill(0);fail();return;}
       chunks.push(chunk);
     });
-    req.on("aborted",()=>upstream.destroy());
-    req.on("error",()=>upstream.destroy());
+    req.on("aborted",()=>fail());
+    req.on("error",()=>fail());
     req.on("end",()=>{
       if(done)return;
-      if(size!==Number(req.headers["content-length"])){upstream.destroy();return;}
+      if(size!==Number(req.headers["content-length"])){fail();return;}
       const body=Buffer.concat(chunks);submitted=true;
-      upstream.end(body,()=>body.fill(0));
+      const scrubBody = () => { body.fill(0); };
+      upstream.once("close", scrubBody);
+      upstream.end(body, scrubBody);
     });
   };
 }

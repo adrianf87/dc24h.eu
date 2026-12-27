@@ -51,8 +51,8 @@ test("audit integrity rechecks immediately after a backwards clock adjustment", 
   assert.equal(check(205_000), true);
   assert.equal(scans, 1, "normal 15-second window avoids unnecessary rescanning");
   valid = false;
-  assert.equal(check(100_000), false, "a rollback must not postpone corruption detection");
+  assert.equal(check(204_000), false, "a rollback within the scan window must trigger verification");
   assert.equal(scans, 2);
-  assert.equal(check(100_001), false, "a failed audit integrity check permanently revokes availability");
+  assert.equal(check(204_001), false, "a failed audit integrity check permanently revokes availability");
   assert.equal(check(-1), false, "invalid clock values fail closed");
 });

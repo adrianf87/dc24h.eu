@@ -28,9 +28,11 @@ test("invalid event or clock values are refused, not interpolated into journal o
   for (const item of ["login_ok\npassword=secret", "otp=123456", "unaudited_success", ""]) {
     assert.throws(() => remoteAuditRecord(item as RemoteEvent, Date.now()), /Invalid local audit event/);
   }
-  for (const item of [-1, NaN, Infinity, 1.5, Number.MAX_SAFE_INTEGER]) {
+  for (const item of [-1, NaN, Infinity, 1.5, Date.UTC(10_000, 0, 1), Number.MAX_SAFE_INTEGER]) {
     assert.throws(() => remoteAuditRecord("login_refused", item), /Invalid local audit event/);
   }
+  assert.equal(JSON.parse(remoteAuditRecord("login_ok", Date.UTC(10_000, 0, 1) - 1)).at,
+    "9999-12-31T23:59:59.999Z");
 });
 
 test("durable gateway audit persists a sequential privacy-limited hash chain across restart", () => {

@@ -225,10 +225,12 @@ void check_management(SourceChecks& sources) {
         {"parseHubServiceStatus", "parseHubServiceResult", R"("dc24h.service")"});
     sources.check("webadmin/src/lib/json-content-type.ts",
         {"isJsonContentType", R"(application\/json)", "charset", "utf-8"});
-    for (const auto adapter : {"local-api.ts", "account-api.ts"}) {
-        sources.check(fs::path("webadmin/server") / adapter,
-            {R"(isJsonContentType(response.headers["content-type"]))", "assembled", "scrub", R"(response.on("close",)"});
+    for (const auto adapter : {"local-api.ts", "account-api.ts", "public-backend.ts", "remote-gateway.ts"}) {
+        sources.check(fs::path("webadmin/server") / adapter, {"readPrivateApiJson("});
     }
+    sources.check("webadmin/server/private-api-json.ts",
+        {R"(response.headersDistinct["content-type"])", "isJsonContentType(mediaTypes[0])", "assembled?.fill(0)",
+         "part.fill(0)", "fatal: true", R"(response.once("close",)"});
     sources.check("doc/us/HUB_WEBADMIN.md", {"beta-0.1.7", "Owner", "outcome_unknown", "Apache"});
     sources.check("doc/pl/HUB_WEBADMIN.md", {"beta-0.1.7", "Owner", "outcome_unknown", "Apache"});
 }

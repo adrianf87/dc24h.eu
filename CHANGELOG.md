@@ -2,6 +2,10 @@
 
 ## dc24h.eu RC.2 Build 88
 
+- Use one private API JSON reader for local, public and Remote WebAdmin. Reject duplicate media headers, malformed UTF-8 and incomplete replies. Clear buffered response bytes and release request slots on failure.
+- Check audit health again after Remote WebAdmin waits for authorization. Recheck audit integrity after a clock reversal inside the normal scan interval, and use the same validated timestamp in the audit file and journal.
+- Require a standalone `no-store` directive in the SSH pilot preflight. Build the public and private WebAdmin bundles during offline upgrade rehearsal so packaging errors surface before file replacement.
+- Store compiled Node services in `webadmin/dist-server` in the source checkout. The installer copies them to the existing service paths. Vite produces the static installation tree in `webadmin/dist`.
 - Bind TOTP and passkey login challenges to the browser session that requested them. Ignore late session checks after revocation and keep delayed logout responses from overwriting newer cookies.
 - Build and record the private Remote WebAdmin bundle and configuration examples in the Stage IV installation and upgrade inventory.
 - Reject duplicate JSON media headers, malformed UTF-8 and incomplete private API replies in Remote WebAdmin. Wipe the buffer that crosses the response limit, and keep late session refusals from clearing a newer login cookie.

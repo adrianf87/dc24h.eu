@@ -129,6 +129,10 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm run build
+          npm run build:remote:ci
+          npm run build:public:ci
+          npm run build:stage4-init
+          npm run build:enrollment:ci
           npm audit --audit-level=high
           npx playwright install chromium
           npm run test:static-preview

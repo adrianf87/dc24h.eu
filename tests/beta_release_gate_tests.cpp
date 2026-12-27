@@ -48,7 +48,7 @@ int main(int argc, char** argv) {
             {R"("/api/v1/management/configuration/write")", R"("/api/v1/management/hub/start")"});
         sources.check("webadmin/server/remote-main.ts",
             {R"(app.listen(port, "127.0.0.1")", "Public remote gateway is disabled", "mfaVerify: mfa.verify",
-             "remoteAuditRecord(event, Date.now())"});
+             "remoteAuditRecord(event, now)"});
         sources.check("config/apache2-webadmin-remote.conf.example",
             {"Listen 127.0.0.1:8443", "ProxyRequests Off", "Require local"}, {"0.0.0.0:8443"});
         sources.check("config/apache2-webadmin-https.conf.example", {}, {"/remote/v1/", "ProxyPass /remote"});
@@ -62,6 +62,7 @@ int main(int argc, char** argv) {
         sources.check("doc/us/RELEASE_BETA_0.3.md", {"beta-0.3.12", "CI", "MFA", "rollback", "manual"});
         sources.check("doc/pl/RELEASE_BETA_0.3.md", {"beta-0.3.12", "CI", "MFA", "wycofanie", "ręczna"});
         sources.check("src/operations/remote_pilot_main.cpp", {"--ca-file"});
+        sources.check("src/operations/installer/install_upgrade.cpp", {"stage4_webadmin_build_scripts(source)"});
         check_upgrade(sources, version);
         sources.finish();
     });

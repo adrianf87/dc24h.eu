@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
+import type { ServerResponse } from "node:http";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -16,6 +17,7 @@ test("real Unix-socket bridge rechecks a scoped C++ grant and projects only publ
   const token = "c".repeat(64), grant = "d".repeat(64);
   const cSession = "e".repeat(32), csrf = "f".repeat(64);
   let roleRevoked = false;
+  let statusReply: ((res: ServerResponse) => void) | undefined;
   const seen: string[] = [];
   const api = createServer((req, res) => {
     seen.push(`${req.method} ${req.url}`);
@@ -61,6 +63,7 @@ test("real Unix-socket bridge rechecks a scoped C++ grant and projects only publ
         })); return;
       }
       if (req.url === "/api/v1/status") {
+        if (statusReply) { statusReply(res); return; }
         res.end(JSON.stringify({ ...snapshot, server: { ...snapshot.server, private_key: "HIDDEN" },
           private_token: token, sensitive_actor: "owner@example.org" })); return;
       }
@@ -127,6 +130,23 @@ test("real Unix-socket bridge rechecks a scoped C++ grant and projects only publ
     assert.ok(!serialized.includes("HIDDEN"));
     assert.ok(!serialized.includes(token));
     assert.ok(!serialized.includes("owner@example.org"));
+    const json = JSON.stringify(snapshot);
+    for (const faulty of [
+      (res: ServerResponse) => res.setHeader("Content-Type", ["application/json", "application/json"]).end(json),
+      (res: ServerResponse) => res.end(Buffer.concat([
+        Buffer.from('{"sample":"'), Buffer.of(0xff), Buffer.from('",' + json.slice(1)),
+      ])),
+      (res: ServerResponse) => res.end(Buffer.alloc(65_537, 0x20)),
+      (res: ServerResponse) => {
+        res.setHeader("Content-Length", Buffer.byteLength(json) + 1);
+        res.write(json, () => res.socket?.end());
+      },
+    ]) {
+      statusReply = faulty;
+      await assert.rejects(adapter.summary(account), /^Error: upstream_unavailable$/);
+      statusReply = undefined;
+      assert.deepEqual(await adapter.summary(account), summary);
+    }
     const identities = await adapter.identitySummary();
     assert.deepEqual(identities, { schema: 1, source: "stage4-account-service",
       accounts: { total: 7, active: 6, owners: 1, administrators: 2, registered: 4 },

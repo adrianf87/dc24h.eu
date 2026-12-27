@@ -7,11 +7,17 @@ Każde wywołanie prywatnego API C++ ma limit czterech sekund. Poprawna odpowied
 wymaga jednego nagłówka `Content-Type` o wartości `application/json`
 z opcjonalnym kodowaniem UTF-8. Niepoprawna, za duża lub przerwana odpowiedź
 statusu daje 503 bez statystyk.
+Lokalny adapter Vite i most Stage IV używają tego samego czytnika JSON.
+Sprawdza on UTF-8 i zeruje bufory zarówno po poprawnym odczycie, jak i po błędzie.
 
 Wyzwanie logowania wiąże się z sesją z chwili wystawienia, także gdy przeglądarka
 była wylogowana. Zmiana tej sesji wymaga nowego wyzwania do logowania z TOTP
 lub passkey. Wylogowanie i zużycie wyzwania następują na serwerze. Spóźniona
 odpowiedź nie skasuje ciasteczka nowszej sesji ani nowego wyzwania. [Konfiguracja WebAdmina](../../webadmin/README.md)
+
+Jeśli trwały dziennik audytu przestanie działać podczas oczekiwania na sprawdzenie
+uprawnień w C++, brama unieważni sesje przeglądarek i wstrzyma wynik. Wpisy w pliku
+audytu i w dzienniku systemowym mają ten sam czas UTC.
 
 ## Historyczny zakres beta-0.2–beta-0.3.12
 

@@ -407,11 +407,16 @@ void manifests(const BrowserFixture& fixture) {
         }), "Public WebAdmin page missing from the upgrade inventory");
     }
     for (const std::string_view name : {"public-main.mjs", "stage4-init.mjs", "remote-main.mjs"}) {
-        const auto artifact = "webadmin/dist/" + std::string(name);
-        require(std::ranges::any_of(manifest, [&artifact](const auto& file) {
-            return file.at("installed_path") == "/opt/dc24h/" + artifact && file.at("source_path") == artifact;
+        require(std::ranges::any_of(manifest, [name](const auto& file) {
+            return file.at("installed_path") == "/opt/dc24h/webadmin/dist/" + std::string(name) &&
+                   file.at("source_path") == "webadmin/dist-server/" + std::string(name);
         }), "Built WebAdmin bundle missing from the upgrade inventory");
     }
+    const TestDirectory older("stage4-bundle-path");
+    fs::create_directory(older.path / "webadmin");
+    write_private_file(older.path / "webadmin/package.json", R"({"name":"older-stage4"})");
+    require(dc24h::installer::stage4_webadmin_bundle_directory(older.path) == "webadmin/dist",
+            "Older checkouts still build into the original bundle directory");
     for (const auto* name : {"apache2-webadmin-remote.conf.example", "dc24h-remote-gateway.service.example"}) {
         const auto example = std::string("config/") + name;
         require(std::ranges::any_of(manifest, [&example](const auto& file) {
@@ -434,6 +439,9 @@ void manifests(const BrowserFixture& fixture) {
     require(metadata.at("hub_version") == fixture.version && metadata.at("webadmin_version") == fixture.version);
     require(metadata.at("release_name") == metadata.at("db_schema_version"));
     require(fixture.release.at("hub_migration") == 14 && fixture.release.at("webadmin_migration") == 11);
+    require(dc24h::installer::stage4_webadmin_build_scripts(fixture.root) ==
+            std::vector<std::string>{"typecheck", "build:public:ci", "build:stage4-init", "build:remote:ci"},
+            "Build 88 must rehearse every published Stage IV bundle");
     const std::string rc1 = "0.9.20-rc.1+build.";
     const std::string rc2 = "0.9.20-rc.2+build.";
     const auto number = std::stoi(fixture.version.substr(rc2.size()));

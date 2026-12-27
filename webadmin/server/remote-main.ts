@@ -81,7 +81,7 @@ const app = createServer(remoteGateway(config, {
     }
     if (auditStore.capacity().near_limit) monitor.signal("audit_near_capacity", now);
     monitor.observe(event, now);
-    try { process.stdout.write(remoteAuditRecord(event, Date.now())); }
+    try { process.stdout.write(remoteAuditRecord(event, now)); }
     catch { /* Journald mirror is secondary to the durable audit store. */ }
   },
 }));

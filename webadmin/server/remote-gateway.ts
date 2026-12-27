@@ -7,20 +7,17 @@ import { performance } from "node:perf_hooks";
 import { parseAccess } from "../src/lib/access.ts";
 import { parseManagement } from "../src/lib/management.ts";
 import { parseRemoteSummary } from "../src/lib/status.ts";
-import { isJsonContentType } from "../src/lib/json-content-type.ts";
+import { decodeJson, readPrivateApiJson } from "./private-api-json.ts";
 import type { PasskeyCeremonies } from "./remote-webauthn.ts";
 import type { PasskeyStore } from "./remote-passkeys.ts";
 import type { RemoteRateLimitStore } from "./remote-rate-limit-store.ts";
 import { aggregateObservability } from "./remote-observability.ts";
 import type { IncidentJournalSink } from "./remote-observability.ts";
+import type { RemoteEvent } from "./remote-audit.ts";
 export { isJsonContentType } from "../src/lib/json-content-type.ts";
+export type { RemoteEvent } from "./remote-audit.ts";
 
 type Credentials = { socket: string; token: string };
-export type RemoteEvent = "login_ok" | "login_refused" | "mfa_ok" | "mfa_refused" | "logout" | "session_revoked" | "route_refused" | "api_unavailable" |
-  "passkey_enrolled" | "passkey_enroll_refused" | "passkey_login_ok" | "passkey_login_refused" |
-  "passkey_device_renamed" | "passkey_revoke_intent" | "passkey_revoked" |
-  "passkey_enroll_intent" | "passkey_recovery_intent" | "passkey_recovered" |
-  "rate_limiter_unavailable" | "rate_limited";
 export interface RemoteOptions {
   origin: string;
   now?: () => number;
@@ -117,49 +114,22 @@ async function upstream(config: Credentials, path: "/api/v1/admin/access" | "/ap
     // The socket's idle timeout alone is not a total deadline: a peer that
     // trickles bytes could otherwise hold a private-API request indefinitely.
     const deadline = performance.now() + upstreamTimeout;
-    const chunks: Buffer[] = [];
-    const scrub = () => { for (const chunk of chunks) chunk.fill(0); chunks.length = 0; };
     const fail = (error: Error) => {
-      scrub();
       reject(error);
       call.destroy();
     };
     const call = request({ socketPath: config.socket, path, method, agent: false, headers,
-      signal: AbortSignal.timeout(upstreamTimeout) }, (answer) => {
-      let bytes = 0;
-      answer.once("error", fail);
-      answer.once("close", () => {
-        if (!answer.complete) fail(new Error("upstream_truncated"));
-      });
+      signal: AbortSignal.timeout(upstreamTimeout) }, async (answer) => {
       // Preserve a denial even when the response has no usable JSON body.
       if (answer.statusCode !== 200) {
         fail(Object.assign(new Error("upstream_status"), { status: answer.statusCode ?? 503 }));
         return;
       }
-      const mediaTypes = answer.headersDistinct["content-type"];
-      if (mediaTypes?.length !== 1 || !isJsonContentType(mediaTypes[0])) {
-        fail(new Error("upstream_invalid"));
-        return;
-      }
-      answer.on("data", (part: Buffer) => {
-        bytes += part.length;
-        if (bytes > maxUpstreamBody) {
-          part.fill(0);
-          fail(new Error("upstream_size"));
-          return;
-        }
-        chunks.push(part);
-      });
-      answer.once("end", () => {
-        let assembled: Buffer | undefined;
-        try {
-          if (performance.now() >= deadline) throw Error();
-          assembled = Buffer.concat(chunks);
-          const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(assembled));
-          resolve(value);
-        } catch { reject(new Error("upstream_invalid")); }
-        finally { assembled?.fill(0); scrub(); }
-      });
+      try {
+        const value = await readPrivateApiJson(answer, maxUpstreamBody);
+        if (performance.now() >= deadline) throw Error();
+        resolve(value);
+      } catch { fail(new Error("upstream_invalid")); }
     });
     call.on("error", fail);
     call.end(body);
@@ -179,6 +149,23 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
   const requestIds = new WeakMap<ServerResponse, string>();
   const observability = aggregateObservability(() => performance.now(), options.incidentJournal);
 
+  const clearAuthority = () => {
+    sessions.clear();
+    challenges.clear();
+    passkeyLogins.clear();
+    enrollments.clear();
+  };
+  const auditLost = () => {
+    observability.auditLost();
+    if (options.strictAudit) clearAuthority();
+  };
+  const auditReady = (): boolean => {
+    if (!options.strictAudit) return true;
+    try { if (options.auditHealthy?.() === true) return true; }
+    catch { /* Treat an unreadable audit sink as unavailable. */ }
+    auditLost();
+    return false;
+  };
   const log = (event: RemoteEvent): boolean => {
     // Audit integrations are external observers; a failed sink must not crash
     // the HTTP handler or change the decision to reject a request.
@@ -187,14 +174,14 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
       if (written && typeof written === "object" && "then" in written &&
           typeof written.then === "function") {
         void Promise.resolve(written).catch(() => {});
-        if (options.strictAudit) observability.auditLost();
+        if (options.strictAudit) auditLost();
         return !options.strictAudit;
       }
       if (event === "login_refused" || event === "mfa_refused" ||
           event === "passkey_login_refused" || event === "rate_limited")
         observability.observeAudit(event);
       return true;
-    } catch { observability.auditLost(); return false; }
+    } catch { auditLost(); return false; }
   };
   const expired = (session: Session, at: number): boolean =>
     // A wall-clock rollback must revoke the old authority immediately.
@@ -295,6 +282,7 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
         return "revoked";
       }
       const catalog = parseManagement(await callUpstream(config, "/api/v1/management", "GET", "", value));
+      if (!auditReady()) return "unavailable";
       if (catalog.areas[0].allowed && catalog.areas[1].allowed) {
         // A concurrent request may have revoked this session while the API
         // request was in flight. Never restore authority from a late success.
@@ -331,7 +319,7 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
       }
       if (size !== Number(length)) throw new Error("bad_body");
       const assembled = Buffer.concat(chunks);
-      try { return JSON.parse(assembled.toString("utf8")) as unknown; }
+      try { return decodeJson(assembled); }
       finally { assembled.fill(0); }
     } finally { for (const chunk of chunks) chunk.fill(0); }
   };
@@ -378,14 +366,7 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
       (req.headers["content-length"] && req.headers["content-length"] !== "0"))) {
       reply(res, 400, { error: "bad_request" }); return;
     }
-    let auditAvailable = !options.strictAudit;
-    if (options.strictAudit) {
-      try { auditAvailable = options.auditHealthy?.() === true; }
-      catch { auditAvailable = false; }
-    }
-    if (!auditAvailable) {
-      observability.auditLost();
-      sessions.clear(); challenges.clear(); passkeyLogins.clear(); enrollments.clear();
+    if (!auditReady()) {
       reply(res, 503, { error: "unavailable" }); return;
     }
     let limiterHealthy = true;
@@ -394,7 +375,7 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
       catch { limiterHealthy = false; }
     }
     if (!limiterHealthy) {
-      sessions.clear(); challenges.clear(); passkeyLogins.clear(); enrollments.clear();
+      clearAuthority();
       log("rate_limiter_unavailable");
       reply(res, 503, { error: "unavailable" }); return;
     }

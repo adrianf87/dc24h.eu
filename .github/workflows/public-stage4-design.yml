@@ -25,6 +25,7 @@ on:
       - 'webadmin/server/public-msmtp.ts'
       - 'webadmin/server/public-verified-email.ts'
       - 'webadmin/server/public-backend.ts'
+      - 'webadmin/server/private-api-json.ts'
       - 'webadmin/server/public-bridge-credentials.ts'
       - 'webadmin/server/public-gateway.ts'
       - 'webadmin/server/public-main.ts'
