@@ -80,9 +80,45 @@ void verify_branch(const GitHubGet& get, std::string_view sha, std::string_view 
             "Source SHA is no longer the current development branch HEAD");
 }
 
+const Json& latest_run(const Json& runs, std::string_view workflow, std::string_view sha,
+                       std::string_view branch, std::string_view event) {
+    const auto expected_path = ".github/workflows/" + std::string(workflow);
+    const Json* latest = nullptr;
+    std::set<std::uint64_t> ids;
+    std::uint64_t latest_id = 0;
+    for (const auto& entry : runs) {
+        const auto path = string_field(entry, "path");
+        if (path.substr(0, path.find('@')) != expected_path || member(entry, "head_sha") != sha ||
+            member(entry, "head_branch") != branch || member(entry, "event") != event) {
+            continue;
+        }
+        const auto id = positive_id(member(entry, "id"));
+        require(ids.insert(id).second, "Duplicate GitHub workflow run");
+        if (id > latest_id) {
+            latest = &entry;
+            latest_id = id;
+        }
+    }
+    require(latest, "Required exact-head workflow run absent");
+    return *latest;
+}
+
+std::uint64_t verify_run(const Json& run, std::string_view repository) {
+    const auto& base = member(run, "repository");
+    const auto& head = member(run, "head_repository");
+    require(member(run, "status") == "completed" && member(run, "conclusion") == "success" &&
+            member(base, "full_name") == repository && member(head, "full_name") == repository,
+            "Pending/failed/wrong-repository workflow run");
+    const auto id = positive_id(member(base, "id"));
+    require(positive_id(member(head, "id")) == id, "Wrong source repository ID");
+    return id;
+}
+
 std::pair<Time, Time> verify_jobs(const Json& jobs, const std::set<std::string>& expected,
-                                std::string_view sha, std::uint64_t run) {
+                                std::string_view sha, std::string_view branch, std::uint64_t run,
+                                std::uint64_t attempt) {
     std::set<std::string> found;
+    std::set<std::uint64_t> ids;
     auto earliest = Time::max(), latest = Time::min();
     for (const auto& job : jobs) {
         const std::string name(string_field(job, "name"));
@@ -95,9 +131,12 @@ std::pair<Time, Time> verify_jobs(const Json& jobs, const std::set<std::string>&
         }
         const auto& labels = member(job, "labels");
         require(expected.contains(name) && found.insert(name).second && member(job, "head_sha") == sha &&
-                member(job, "run_id") == run && member(job, "status") == "completed" &&
+                member(job, "head_branch") == branch && positive_id(member(job, "run_id")) == run &&
+                positive_id(member(job, "run_attempt")) == attempt &&
+                ids.insert(positive_id(member(job, "id"))).second && member(job, "status") == "completed" &&
                 member(job, "conclusion") == "success" && labels.is_array() &&
-                std::ranges::any_of(labels, [&](const Json& label) { return label == image; }),
+                std::ranges::any_of(labels, [&](const Json& label) { return label == image; }) &&
+                std::ranges::none_of(labels, [](const Json& label) { return label == "self-hosted"; }),
                 "Missing, skipped, foreign or non-hosted CI job");
         const auto start = github_time(string_field(job, "started_at"));
         const auto end = github_time(string_field(job, "completed_at"));
@@ -165,29 +204,17 @@ Json github_evidence(const GitHubGet& get, std::string_view sha, std::string_vie
     require(hex_string(sha, 40) && sha != std::string(40, '0') && allowed_source(repository, branch, event),
             "Invalid repository, exact source head or development branch");
     verify_branch(get, sha, branch);
-    const auto runs = collection(get(runs_endpoint(sha)), "workflow_runs");
+    const auto endpoint = runs_endpoint(sha);
+    const auto runs = collection(get(endpoint), "workflow_runs");
+    const auto workflows = github_workflows(repository, branch);
     Json selected = Json::object();
-    for (const auto& [workflow, names] : github_workflows(repository, branch)) {
-        const Json* latest = nullptr;
-        std::uint64_t run = 0;
-        for (const auto& entry : runs) {
-            const auto path = string_field(entry, "path");
-            if (path.substr(0, path.find('@')) != ".github/workflows/" + workflow ||
-                member(entry, "head_sha") != sha || member(entry, "head_branch") != branch || member(entry, "event") != event) {
-                continue;
-            }
-            const auto id = positive_id(member(entry, "id"));
-            require(id != run, "Duplicate GitHub workflow run");
-            if (id > run) {
-                latest = &entry;
-                run = id;
-            }
-        }
-        require(latest, "Required exact-head workflow run absent");
-        require(member(*latest, "status") == "completed" && member(*latest, "conclusion") == "success" &&
-                member(member(*latest, "repository"), "full_name") == repository, "Pending/failed/wrong-repository workflow run");
-        const auto attempt = positive_id(member(*latest, "run_attempt"));
-        const auto [start, end] = verify_jobs(collection(get(jobs_endpoint(run, attempt)), "jobs"), names, sha, run);
+    for (const auto& [workflow, names] : workflows) {
+        const auto& latest = latest_run(runs, workflow, sha, branch, event);
+        const auto repository_id = verify_run(latest, repository);
+        const auto run = positive_id(member(latest, "id"));
+        const auto attempt = positive_id(member(latest, "run_attempt"));
+        const auto [start, end] = verify_jobs(collection(get(jobs_endpoint(run, attempt)), "jobs"), names, sha, branch,
+                                              run, attempt);
         const auto artifacts = collection(get(artifacts_endpoint(run)), "artifacts");
         const auto expected = github_artifacts(workflow, run, attempt);
         Json observed = Json::object();
@@ -204,7 +231,9 @@ Json github_evidence(const GitHubGet& get, std::string_view sha, std::string_vie
             const auto& origin = member(artifact, "workflow_run");
             require(!observed.contains(name) && ids.insert(id).second && member(artifact, "expired") == false &&
                     size <= 64 * 1024 * 1024 && digest.starts_with("sha256:") && hex_string(digest.substr(7), 64) &&
-                    member(origin, "id") == run && member(origin, "head_sha") == sha && member(origin, "head_branch") == branch &&
+                    positive_id(member(origin, "id")) == run && positive_id(member(origin, "repository_id")) == repository_id &&
+                    positive_id(member(origin, "head_repository_id")) == repository_id &&
+                    member(origin, "head_sha") == sha && member(origin, "head_branch") == branch &&
                     created >= start - std::chrono::minutes(2) && created <= end + std::chrono::minutes(2),
                     "Unverified artifact digest, origin or attempt");
             observed[name] = digest;
@@ -214,6 +243,14 @@ Json github_evidence(const GitHubGet& get, std::string_view sha, std::string_vie
         }
         require(observed.size() == expected.size(), "Missing exact-attempt redacted artifact with digest");
         selected[workflow] = {{"run_id", run}, {"attempt", attempt}, {"jobs", names.size()}, {"artifact_digests", observed}};
+    }
+    const auto final_runs = collection(get(endpoint), "workflow_runs");
+    for (const auto& [workflow, evidence] : selected.items()) {
+        const auto& before = latest_run(runs, workflow, sha, branch, event);
+        const auto& after = latest_run(final_runs, workflow, sha, branch, event);
+        require(member(after, "id") == evidence.at("run_id") && member(after, "run_attempt") == evidence.at("attempt") &&
+                verify_run(after, repository) == positive_id(member(member(before, "repository"), "id")),
+                "Workflow run or attempt changed during verification");
     }
     verify_branch(get, sha, branch);
     return {{"schema", 1}, {"source_sha", sha}, {"branch", branch}, {"repository", repository},

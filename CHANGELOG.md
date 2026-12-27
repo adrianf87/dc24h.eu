@@ -2,6 +2,10 @@
 
 ## dc24h.eu RC.2 Build 88
 
+- Build and validate the Stage IV payload before the browser installer takes the hub offline. Browser and offline upgrades install the files from that build.
+- Bound reads of private WebAdmin catalogs and clear cached views in sibling tabs when a passkey operation rotates the session.
+- Read the offline recovery acceptance ledger through the same locked descriptor used for its append.
+- Check repository IDs and job attempts in historical GitHub evidence, recheck the selected runs, and bound fuzz corpus and diagnostic reads. Audit runtime and development npm dependencies explicitly on each hosted Ubuntu image.
 - Keep newer Remote WebAdmin incidents when an earlier hub observation arrives late.
 - Validate the built Stage IV installation files before rehearsing an offline upgrade. Check the private gateway before the browser installer takes managed services offline, and restore service availability after a preflight failure.
 - Require reports for MariaDB schema v11 and all five private stores with a completed restore and rollback in the historical Beta 0.7 and 0.8 gates.

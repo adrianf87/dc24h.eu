@@ -60,13 +60,18 @@ int exercise(const fs::path& source, const fs::path& node, const fs::path& build
     write_private_file(fixture / "ubuntu.conf", ubuntu);
     checked({"install", "-m", "0640", fixture / "ubuntu.conf", site});
     const auto original = signature(site);
-    const auto install = [&](const fs::path& node_directory, const char* port) {
-        Child child({build / "dc24h-install-support", "stage4-install", "--source", source,
-                     "--manifest-out", fixture / "inventory.json", node_directory, build, port}, fixture / "install.log");
+    const auto install = [&](const fs::path& node_directory, const char* port, bool prepared = false) {
+        std::vector<std::string> args{build / "dc24h-install-support", "stage4-install", "--source", source,
+                                      "--manifest-out", fixture / "inventory.json"};
+        if (prepared) {
+            args.emplace_back("--prepared");
+        }
+        args.insert(args.end(), {node_directory, build, port});
+        Child child(std::move(args), fixture / "install.log");
         return child.wait(10min, "Stage IV installer");
     };
     for (int repeat = 0; repeat < 2; ++repeat) {
-        if (const auto status = install(node, "7178"); status != 0) {
+        if (const auto status = install(node, "7178", repeat > 0); status != 0) {
             std::cerr << "Stage IV Ubuntu fixture install returned " << status << '\n'
                       << read_file(fixture / "install.log");
             return status;

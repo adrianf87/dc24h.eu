@@ -3,12 +3,10 @@
 // This intentionally does not give the Node gateway SQL credentials or add a
 // second authority capable of minting password-free C++ admin grants.
 import { randomBytes } from "node:crypto";
-import {
-  closeSync, constants, fstatSync, fsyncSync, readFileSync, writeSync,
-} from "node:fs";
+import { closeSync, constants, fsyncSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { WebAuthnCredential } from "@simplewebauthn/server";
-import { fingerprint, fingerprintPrivateFile } from "./private-catalog-integrity.ts";
+import { fingerprint, fingerprintPrivateFile, parsePrivateCatalog } from "./private-catalog-integrity.ts";
 import { assertPrivateParent, lstatPrivateLeaf, openPrivateLeaf, renamePrivateLeaf,
   syncPrivateParent, unlinkPrivateLeaf } from "./remote-private-path.ts";
 
@@ -125,22 +123,11 @@ export function openPasskeyStore(path: string, rpID: string) {
   if (!/^(?:localhost|[a-z0-9]+(?:[.-][a-z0-9]+)*)$/.test(rpID) || rpID.length > 253)
     throw Error("Invalid passkey RP ID");
   privateParent(path);
-  let doc: Document;
-  let digest = "";
-  const before = safeStat(path);
-  const fd = openPrivateLeaf(path, constants.O_RDONLY);
-  try {
-    const opened = fstatSync(fd);
-    if (opened.dev !== before.dev || opened.ino !== before.ino) throw Error("Passkey file changed");
-    const bytes = readFileSync(fd);
-    try {
-      if (bytes.length !== opened.size) throw Error("Passkey file changed");
-      doc = JSON.parse(bytes.toString("utf8")) as Document;
-      digest = fingerprint(bytes);
-    } finally { bytes.fill(0); }
-  } finally { closeSync(fd); }
-  if (!validDocument(doc!, rpID)) throw Error("Invalid passkey catalog");
   let identity = safeStat(path);
+  const { document, digest: initialDigest } = parsePrivateCatalog(path, identity);
+  if (!validDocument(document, rpID)) throw Error("Invalid passkey catalog");
+  let doc = document;
+  let digest = initialDigest;
   if (fingerprintPrivateFile(path, identity) !== digest) throw Error("Passkey file changed during open");
   let healthy = true;
   const check = () => {

@@ -13,12 +13,15 @@ inline Json github_fixture(std::string_view branch = beta08_branch, std::string_
     Json runs = Json::array();
     std::uint64_t id = 700;
     constexpr int attempt = 2;
+    constexpr int repo_id = 12345;
+    const Json repo{{"id", repo_id}, {"full_name", repository}};
     for (const auto& [workflow, names] : github_workflows(repository, branch)) {
         ++id;
         runs.push_back({{"id", id}, {"run_attempt", attempt}, {"path", ".github/workflows/" + workflow + "@refs/pull/241/merge"},
-            {"head_sha", evidence_sha}, {"head_branch", branch}, {"event", event}, {"repository", {{"full_name", repository}}},
+            {"head_sha", evidence_sha}, {"head_branch", branch}, {"event", event}, {"repository", repo}, {"head_repository", repo},
             {"status", "completed"}, {"conclusion", "success"}});
         Json jobs = Json::array();
+        auto job_id = id * 100;
         for (const auto& name : names) {
             std::string_view image = "ubuntu-24.04";
             for (const auto* candidate : ubuntu_images) {
@@ -26,7 +29,8 @@ inline Json github_fixture(std::string_view branch = beta08_branch, std::string_
                     image = candidate;
                 }
             }
-            jobs.push_back({{"name", name}, {"head_sha", evidence_sha}, {"run_id", id}, {"labels", {image}},
+            jobs.push_back({{"id", ++job_id}, {"name", name}, {"head_sha", evidence_sha}, {"head_branch", branch},
+                {"run_id", id}, {"run_attempt", attempt}, {"labels", {image}},
                 {"started_at", "2026-11-24T20:00:00Z"}, {"completed_at", "2026-11-24T20:05:00Z"},
                 {"status", "completed"}, {"conclusion", "success"}});
         }
@@ -36,7 +40,8 @@ inline Json github_fixture(std::string_view branch = beta08_branch, std::string_
         for (const auto& name : github_artifacts(workflow, id, attempt)) {
             artifacts.push_back({{"id", ++artifact_id}, {"name", name}, {"digest", "sha256:" + std::string(64, 'b')},
                 {"expired", false}, {"size_in_bytes", 100}, {"created_at", "2026-11-24T20:04:00Z"},
-                {"workflow_run", {{"id", id}, {"head_sha", evidence_sha}, {"head_branch", branch}}}});
+                {"workflow_run", {{"id", id}, {"repository_id", repo_id}, {"head_repository_id", repo_id},
+                    {"head_sha", evidence_sha}, {"head_branch", branch}}}});
         }
         data[artifacts_endpoint(id)] = {{"total_count", artifacts.size()}, {"artifacts", artifacts}};
     }

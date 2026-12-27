@@ -29,6 +29,9 @@ int main() {
         auto foreign = twilight;
         foreign[runs]["workflow_runs"][0]["repository"]["full_name"] = historical_repository;
         rejects([&] { check(foreign, twilight_branch, "pull_request", twilight_repository); }, "wrong-repository");
+        foreign = twilight;
+        foreign[runs]["workflow_runs"][0]["head_repository"]["full_name"] = historical_repository;
+        rejects([&] { check(foreign, twilight_branch, "pull_request", twilight_repository); }, "wrong-repository");
         auto stale = twilight;
         stale["/branches/" + std::string(twilight_branch)]["commit"]["sha"] = std::string(40, 'c');
         rejects([&] { check(stale, twilight_branch, "pull_request", twilight_repository); }, "current development branch HEAD");
@@ -60,10 +63,13 @@ int main() {
             [&](Json& data) { data[build_artifacts]["artifacts"][0]["name"] = "older-attempt-artifact"; },
             [&](Json& data) { data[build_artifacts]["artifacts"][0]["digest"] = nullptr; },
             [&](Json& data) { data[jobs_endpoint(vm_id, 2)]["jobs"][0]["head_sha"] = std::string(40, 'c'); },
-            [&](Json& data) { data[jobs_endpoint(codeql_id, 2)]["jobs"][0]["labels"] = {"self-hosted"}; },
+            [&](Json& data) { data[jobs_endpoint(codeql_id, 2)]["jobs"][0]["labels"].push_back("self-hosted"); },
+            [&](Json& data) { data[build_jobs]["jobs"][0]["run_attempt"] = 1; },
             [&](Json& data) { data[runs]["total_count"] = 100; },
             [&](Json& data) { data[branch_path]["commit"]["sha"] = std::string(40, 'c'); },
             [&](Json& data) { data[build_artifacts]["artifacts"][0]["workflow_run"]["head_branch"] = "main"; },
+            [&](Json& data) { data[build_artifacts]["artifacts"][0]["workflow_run"]["repository_id"] = 67890; },
+            [&](Json& data) { data[build_artifacts]["artifacts"][0]["workflow_run"]["head_repository_id"] = 67890; },
             [&](Json& data) { data[build_artifacts]["artifacts"][0]["created_at"] = "2026-11-23T20:04:00Z"; },
             [&](Json& data) {
                 auto& artifacts = data[build_artifacts]["artifacts"];
@@ -75,6 +81,16 @@ int main() {
             change(data);
             rejects([&] { check(data); });
         }
+        int run_reads = 0;
+        rejects([&] {
+            github_evidence([&](const std::string& path) {
+                auto response = original.at(path);
+                if (path == runs && ++run_reads == 2) {
+                    response["workflow_runs"][0]["run_attempt"] = 3;
+                }
+                return response;
+            }, evidence_sha);
+        }, "attempt changed");
         int branch_reads = 0;
         rejects([&] {
             github_evidence([&](const std::string& path) {

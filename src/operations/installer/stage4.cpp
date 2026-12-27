@@ -60,13 +60,14 @@ try {
 
 constexpr auto usage =
     "Usage: dc24h-install-support stage4-install --source SOURCE [--manifest-out PATH] "
-    "[--scheme http|https] [--hub-home PATH] NODE24_DIRECTORY CMAKE_BUILD_DIRECTORY PUBLIC_PORT "
+    "[--scheme http|https] [--hub-home PATH] [--prepared] NODE24_DIRECTORY CMAKE_BUILD_DIRECTORY PUBLIC_PORT "
     "[HOSTNAME BIND_IPV4 FULLCHAIN PRIVATE_KEY]";
 
 struct Options {
     fs::path source;
     fs::path manifest;
     std::optional<std::string> hub_home;
+    bool prepared = false;
     std::string scheme = "https";
     fs::path node;
     fs::path build;
@@ -95,6 +96,8 @@ Options options(std::span<char*> arguments) {
         } else if (argument == "--scheme" && !scheme_seen) {
             result.scheme = value();
             scheme_seen = true;
+        } else if (argument == "--prepared" && !result.prepared) {
+            result.prepared = true;
         } else if (argument.starts_with("--")) {
             throw std::invalid_argument(usage);
         } else {
@@ -272,14 +275,17 @@ std::vector<Args> release_file_copies(const fs::path& checkout, const fs::path& 
         const fs::path destination(entry.at("installed_path").get<std::string>());
         const fs::path input(entry.at("source_path").get<std::string>());
         const auto component = entry.at("component").get<std::string>();
-        if (component == "apache" || component == "systemd") {
-            continue;
-        }
         const bool program = input.begin() != input.end() && *input.begin() == "build";
         const bool executable = program || component == "runtime" || destination == bootstrap;
         const auto source = program ? build / input.filename() : checkout / input;
         if (!fs::is_regular_file(source)) {
             throw std::invalid_argument("Missing release file: " + source.string());
+        }
+        if (fs::file_size(source) == 0) {
+            throw std::invalid_argument("Empty release file: " + source.string());
+        }
+        if (component == "apache" || component == "systemd") {
+            continue;
         }
         copies.push_back({"install", "-m", executable ? "0755" : "0644", source, destination});
     }
@@ -445,14 +451,16 @@ int stage4_install(std::span<char*> arguments) {
         }
         apache_site(config, "check");
         check_units();
-        const auto path = "PATH=" + config.node.parent_path().string() + ":/usr/bin:/bin";
-        const auto web = config.source / "webadmin";
-        run({"/usr/bin/env", path, "npm", "ci", "--no-audit", "--no-fund"}, web);
-        for (const auto& script : stage4_webadmin_build_scripts(config.source)) {
-            run({"/usr/bin/env", path, "npm", "run", script}, web);
+        if (!config.prepared) {
+            const auto path = "PATH=" + config.node.parent_path().string() + ":/usr/bin:/bin";
+            const auto web = config.source / "webadmin";
+            run({"/usr/bin/env", path, "npm", "ci", "--no-audit", "--no-fund"}, web);
+            for (const auto& script : stage4_webadmin_build_scripts(config.source)) {
+                run({"/usr/bin/env", path, "npm", "run", script}, web);
+            }
+            check_units();
+            apache_site(config, "check");
         }
-        check_units();
-        apache_site(config, "check");
         const auto manifest = planned_manifest(config.source, config.node);
         const fs::path mail = paths.at("web_mail").get<std::string>();
         const auto rule = "owner " + (mail / ".msmtprc").string() + " r,";

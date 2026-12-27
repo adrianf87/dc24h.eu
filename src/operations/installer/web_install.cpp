@@ -255,6 +255,8 @@ Json deploy(const fs::path& support, SetupPortal& portal, const WebSetupSettings
     const auto build = temporary / "build";
     portal.update("Kompilacja huba " + version);
     build_release(source, build, web.jobs);
+    portal.update("Kompilacja WebAdmin " + version);
+    prepare_stage4_release(source, build, web.node);
     const auto units = release_services(source).at("units").get<Strings>();
     const auto previous = previous_services();
     auto backup = temporary;
@@ -331,7 +333,7 @@ Json deploy(const fs::path& support, SetupPortal& portal, const WebSetupSettings
             }
         }
         configure_certificates(source, settings, paths, requested);
-        auto manifest = publish_release(support, source, build, settings);
+        auto manifest = publish_release(support, source, build, settings, true);
         if (previous_database) {
             auto new_paths = inventory_paths(manifest);
             new_paths.insert((systemd_directory / units.front()).string());

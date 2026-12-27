@@ -289,14 +289,14 @@ test("remote read-only screen needs a session, supports EN/PL and never offers h
   await expect(page.getByRole("region", { name: "Prywatny przegląd incydentów" })).toHaveCount(0);
 });
 
-test("local passkey inventory exposes only this account's device actions and revokes the browser session", async ({ page }) => {
+test("local passkey inventory rotates the browser session across tabs and clears it on revocation", async ({ page, context }) => {
   let revoked = false;
   let name = "My phone";
   let holdSummary = false;
   let staleSummary!: Route;
   let signalStale!: () => void;
   const staleStarted = new Promise<void>(resolve => { signalStale = resolve; });
-  await page.route("**/remote/v1/session", route => route.fulfill({
+  await context.route("**/remote/v1/session", route => route.fulfill({
     status: revoked ? 401 : 200, contentType: "application/json",
     body: revoked ? '{"error":"unauthorized"}' : JSON.stringify({
       schema: 1, authenticated: true, mfa: true, mode: "read-only", csrf: sessionCsrf, expires_in: 600,
@@ -308,6 +308,9 @@ test("local passkey inventory exposes only this account's device actions and rev
       status: 200, contentType: "application/json", body: JSON.stringify(snapshot),
     });
   });
+  await context.route("**/remote/v1/summary", route => route.fulfill({
+    status: 200, contentType: "application/json", body: JSON.stringify(snapshot),
+  }));
   await page.route("**/remote/v1/passkey/devices", route => route.fulfill({
     status: 200, contentType: "application/json", body: JSON.stringify({ schema: 1, devices: [{
       id: "p".repeat(32), name, device_type: "multiDevice", backed_up: true,
@@ -331,6 +334,9 @@ test("local passkey inventory exposes only this account's device actions and rev
   await page.goto("/remote.html");
   await expect(page.getByText("Passkeys / trusted devices")).toBeVisible();
   await expect(page.getByText("Active connections")).toBeVisible();
+  const sibling = await context.newPage();
+  await sibling.goto("/remote.html");
+  await expect(sibling.getByText("Active connections")).toBeVisible();
   await page.getByRole("button", { name: "Refresh devices" }).click();
   await expect(page.getByText("My phone")).toBeVisible();
   holdSummary = true;
@@ -339,6 +345,8 @@ test("local passkey inventory exposes only this account's device actions and rev
   await page.getByLabel("Device name").fill("Work laptop");
   await page.getByRole("button", { name: "Rename" }).click();
   await expect(page.getByText("Work laptop")).toBeVisible();
+  await expect(sibling.getByText("Your session expired or was revoked. Sign in again.")).toBeVisible();
+  await expect(sibling.getByText("Active connections")).toHaveCount(0);
   // The delayed read still belongs to the old session cookie, revoked by
   // the rename. Its 403 must not invalidate the successful rotated session.
   const oldResponse = page.waitForResponse(response =>

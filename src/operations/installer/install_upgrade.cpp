@@ -31,17 +31,6 @@ void require_unchanged(Database& database, const std::string& name, const Json& 
             read_owned(installer_record) == record, "Installation changed during upgrade");
 }
 
-void npm_build_for_rehearsal(const fs::path& source, const fs::path& node) {
-    CommandOptions options;
-    options.cwd = source / "webadmin";
-    options.path = (node / "bin").string() + ":/usr/bin:/bin";
-    const auto npm = (node / "bin/npm").string();
-    run({npm, "ci", "--no-audit", "--no-fund"}, options);
-    for (const auto& script : stage4_webadmin_build_scripts(source)) {
-        run({npm, "run", script}, options);
-    }
-}
-
 Strings enabled_units() {
     Strings result;
     for (const auto& unit : managed_units()) {
@@ -203,8 +192,7 @@ void run_offline_upgrade(const fs::path& source, const fs::path& support, const 
     journal(folder, "preparing", {{"database", name}, {"old", current}, {"target", metadata}});
     const WorkDirectory build("/var/tmp", "dc24h-upgrade-build-");
     build_release(source, build.path, settings.jobs);
-    npm_build_for_rehearsal(source, settings.node);
-    validate_stage4_release_files(source, build.path, planned_manifest(source, node));
+    prepare_stage4_release(source, build.path, settings.node);
     clean_source(source, commit);
     check_stopped();
     production->idle();
@@ -262,7 +250,7 @@ void run_offline_upgrade(const fs::path& source, const fs::path& support, const 
         }
         run({"systemctl", "daemon-reload"});
         configure_certificates(source, settings, paths);
-        auto published = publish_release(support, source, build.path, settings);
+        auto published = publish_release(support, source, build.path, settings, true);
         auto new_paths = inventory_paths(published);
         new_paths.insert((systemd_directory / units.front()).string());
         require(std::ranges::includes(new_paths, planned), "Published manifest is incomplete");

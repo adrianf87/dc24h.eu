@@ -165,6 +165,7 @@ export function RemoteApp() {
     deviceRequest.current++;
     setSummaryRead(null);
     setDevices(null);
+    setDeviceLabels({});
     setPendingRevoke(null);
     setDeviceMutationBusy(null);
     setSessionExpiresAt(null);
@@ -253,6 +254,7 @@ export function RemoteApp() {
     setDeviceMutationBusy(null);
     setSummaryRead(null);
     setIncidentAcknowledged(false);
+    sessionChannel.current?.postMessage("session-revoked");
     // Only the server can establish the lifetime of the rotated cookie. A
     // stale or failed inspection cannot overwrite the new CSRF identifier.
     void call("session").then(({ status, data }) => {
@@ -378,6 +380,7 @@ export function RemoteApp() {
     setActionMessage("");
     try {
       const options = await passkeyRequest("passkey/enroll/options", {}, csrf);
+      if (epoch !== sessionEpoch.current) return;
       if (options.status !== 200) throw Error();
       const answer = await startRegistration({ optionsJSON: options.data as Parameters<typeof startRegistration>[0]["optionsJSON"] });
       if (epoch !== sessionEpoch.current) return;

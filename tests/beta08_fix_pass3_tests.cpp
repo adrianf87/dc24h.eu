@@ -1,5 +1,7 @@
 #include "beta_recovery_fixtures.hpp"
 
+#include <fcntl.h>
+
 using namespace beta_test;
 
 int main(int argc, char** argv) {
@@ -33,6 +35,10 @@ int main(int argc, char** argv) {
         constexpr auto original = "original synthetic SQL fixture\n";
         write_private_file(input, original);
         write_private_file(replacement, original);
+        const Fd held(::openat(root.get(), input.filename().c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+        require(read_open_private(held, root.get(), input.filename(), 1024) == original);
+        rejects([&] { (void)read_open_private(held, root.get(), replacement.filename(), 1024); },
+                "identity changed while reading");
         rejects([&] {
             (void)read_private(root.get(), input.filename(), 1024, false, [&] { fs::rename(replacement, input); });
         }, "identity changed while reading");

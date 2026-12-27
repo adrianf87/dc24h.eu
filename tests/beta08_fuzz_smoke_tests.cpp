@@ -31,7 +31,8 @@ int main() {
         struct BadRun { int status; const char* log; double duration; };
         for (const auto& [status, log, duration] : std::array{
                  BadRun{1, "#1024 DONE", 4}, BadRun{0, "#100 pulse", 4}, BadRun{0, "#1024 DONE", 181},
-                 BadRun{0, "ERROR: AddressSanitizer\n#1024 DONE", 4}, BadRun{0, "#1024 DONE", 0}}) {
+                 BadRun{0, "ERROR: AddressSanitizer\n#1024 DONE", 4}, BadRun{0, "#1024 DONE", 0},
+                 BadRun{0, "#1024\nDONE", 4}, BadRun{0, "message #1024 DONE", 4}, BadRun{0, "#1025 DONE", 4}}) {
             rejects([&] { (void)completed_smoke_runs(status, log, duration); });
         }
 
@@ -61,5 +62,9 @@ printf '#1024 DONE\n' >&2
         rejects([&] { (void)bounded_smoke(executable, corpus, 4096); }, "Unbounded");
         fs::create_symlink(corpus / "seed", corpus / "alias");
         rejects([&] { (void)bounded_smoke(executable, corpus, 4096); }, "seed corpus");
+        fs::remove(corpus / "alias");
+        const auto redirected = directory.path / "linked-corpus";
+        fs::create_directory_symlink(corpus, redirected);
+        rejects([&] { (void)bounded_smoke(executable, redirected, 4096); }, "seed corpus");
     });
 }

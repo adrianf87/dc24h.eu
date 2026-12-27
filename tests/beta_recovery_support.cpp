@@ -352,7 +352,7 @@ Json RecoveryPair::accept_detached(const fs::path& authentication, const fs::pat
     struct stat pinned{}, current{};
     require(ledger.get() >= 0 && ::flock(ledger.get(), LOCK_EX) == 0 && ::fstat(ledger.get(), &pinned) == 0,
             "Could not lock recovery acceptance ledger");
-    const auto raw = read_private(directory.get(), ledger_path.filename(), 1048576, true);
+    const auto raw = read_open_private(ledger, directory.get(), ledger_path.filename(), 1048576, true);
     require(raw.empty() || raw.ends_with('\n'), "Invalid recovery acceptance ledger");
     std::istringstream entries(raw);
     std::set<std::string> seen;

@@ -1,9 +1,9 @@
-// Fingerprint a bounded, already-validated private file using an O_NOFOLLOW
+// Read and fingerprint a bounded, already-validated private file using an O_NOFOLLOW
 // descriptor. Metadata alone cannot identify same-length in-place edits when
 // an outside writer restores the previous mtime. This is an in-process
 // consistency guard, NOT an offline authenticity signature or a recovery MAC.
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, readSync } from "node:fs";
 import type { Stats } from "node:fs";
 import { lstatPrivateLeaf, openPrivateLeaf } from "./remote-private-path.ts";
 
@@ -15,17 +15,35 @@ const same = (a: Stats, b: Stats): boolean =>
 export const fingerprint = (bytes: Buffer | string): string =>
   createHash("sha256").update(bytes).digest("hex");
 
-export function fingerprintPrivateFile(path: string, identity: Stats): string {
+function inspectPrivateCatalog<T>(path: string, identity: Stats, inspect: (bytes: Buffer) => T): T {
   const fd = openPrivateLeaf(path, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     const before = fstatSync(fd);
     if (!same(identity, before)) throw Error("Private catalog changed outside gateway");
-    const bytes = readFileSync(fd);
+    // The caller already bounded the size in identity. Read only those bytes
+    // even if the file grows while the descriptor is open.
+    const bytes = Buffer.alloc(identity.size);
     try {
-      if (bytes.length !== identity.size || !same(identity, fstatSync(fd)) ||
-          !same(identity, lstatPrivateLeaf(path)))
+      let offset = 0;
+      while (offset < bytes.length) {
+        const count = readSync(fd, bytes, offset, bytes.length - offset, offset);
+        if (count === 0) throw Error("Private catalog truncated during read");
+        offset += count;
+      }
+      if (!same(identity, fstatSync(fd)) || !same(identity, lstatPrivateLeaf(path)))
         throw Error("Private catalog changed during read");
-      return fingerprint(bytes);
+      return inspect(bytes);
     } finally { bytes.fill(0); }
   } finally { closeSync(fd); }
+}
+
+export function fingerprintPrivateFile(path: string, identity: Stats): string {
+  return inspectPrivateCatalog(path, identity, fingerprint);
+}
+
+export function parsePrivateCatalog(path: string, identity: Stats): { document: unknown; digest: string } {
+  return inspectPrivateCatalog(path, identity, bytes => ({
+    document: JSON.parse(bytes.toString("utf8")),
+    digest: fingerprint(bytes),
+  }));
 }

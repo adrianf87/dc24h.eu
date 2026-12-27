@@ -88,6 +88,7 @@ jobs:
           npm run build:stage4-init
           npm test
           npm audit --omit=dev --audit-level=high
+          npm audit --include=dev --include=prod --audit-level=high
       - name: Test Chromium browser flows
         working-directory: webadmin
         env:
@@ -134,7 +135,7 @@ jobs:
           npm run build:public:ci
           npm run build:stage4-init
           npm run build:enrollment:ci
-          npm audit --audit-level=high
+          npm audit --include=dev --include=prod --audit-level=high
           npx playwright install chromium
           npm run test:static-preview
 

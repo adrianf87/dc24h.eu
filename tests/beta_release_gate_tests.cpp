@@ -40,7 +40,8 @@ int main(int argc, char** argv) {
         sources.check(".github/workflows/build.yml",
             {"ctest --test-dir", "npm test", "npm run test:e2e", "npm run test:integration",
              "npm run test:static-preview", "DC24H_REQUIRE_APACHE_TESTS=ON",
-             "npm audit --omit=dev --audit-level=high", "sanitizer: [address, undefined]",
+             "npm audit --omit=dev --audit-level=high", "npm audit --include=dev --include=prod --audit-level=high",
+             "sanitizer: [address, undefined]",
              "needs: [application, sanitizers, webadmin-static-preview]", R"(test "$STATIC_PREVIEW_RESULT" = success)"});
         sources.check("webadmin/server/remote-gateway.ts",
             {R"(new Set(["challenge", "login", "session", "summary", "logout", "passkey/devices", ...passkeyPost]))",
@@ -62,7 +63,7 @@ int main(int argc, char** argv) {
         sources.check("doc/us/RELEASE_BETA_0.3.md", {"beta-0.3.12", "CI", "MFA", "rollback", "manual"});
         sources.check("doc/pl/RELEASE_BETA_0.3.md", {"beta-0.3.12", "CI", "MFA", "wycofanie", "ręczna"});
         sources.check("src/operations/remote_pilot_main.cpp", {"--ca-file"});
-        sources.check("src/operations/installer/install_upgrade.cpp", {"stage4_webadmin_build_scripts(source)"});
+        sources.check("src/operations/installer/install_upgrade.cpp", {"prepare_stage4_release(source, build.path, settings.node)"});
         check_upgrade(sources, version);
         sources.finish();
     });

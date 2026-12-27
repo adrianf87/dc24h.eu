@@ -510,23 +510,28 @@ void built_release_files() {
     const auto checkout = directory.path / "source";
     const auto build = directory.path / "build";
     const auto bundle = checkout / "webadmin/dist-server/remote-main.mjs";
+    const auto apache = checkout / "config/apache2-webadmin-public.conf.example";
     const auto node = directory.path / "node24/bin/node";
     const auto hub = build / "dc24h";
     const Json manifest = Json::array({
         {{"component", "hub"}, {"installed_path", "/opt/dc24h/bin/dc24h"}, {"source_path", "build/dc24h"}},
         {{"component", "webadmin"}, {"installed_path", "/opt/dc24h/webadmin/dist/remote-main.mjs"},
          {"source_path", "webadmin/dist-server/remote-main.mjs"}},
+        {{"component", "apache"}, {"installed_path", "/etc/apache2/sites-available/dc24h-stage4-webadmin.conf"},
+         {"source_path", "config/apache2-webadmin-public.conf.example"}},
         {{"component", "runtime"}, {"installed_path", "/opt/dc24h/node24/bin/node"}, {"source_path", node.string()}},
     });
-    for (const auto& path : {hub, bundle, node}) {
+    for (const auto& path : {hub, bundle, apache, node}) {
         fs::create_directories(path.parent_path());
         write_private_file(path, "fixture");
     }
     const auto validate = [&] { dc24h::installer::validate_stage4_release_files(checkout, build, manifest); };
     validate();
-    for (const auto& path : {hub, bundle, node}) {
+    for (const auto& path : {hub, bundle, apache, node}) {
         fs::remove(path);
         rejects(validate, "Missing release file: " + path.string());
+        write_private_file(path, "");
+        rejects(validate, "Empty release file: " + path.string());
         write_private_file(path, "fixture");
     }
 }

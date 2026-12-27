@@ -53,8 +53,9 @@ Json database_operation(const std::string& mode, const DatabaseSettings& db, con
 Json record_inventory(const fs::path& source, const Json& record, const InstallSettings& settings, Json files);
 void write_credentials_file(const Json& metadata, const InstallSettings& settings, uid_t uid = 0, gid_t gid = 0);
 void build_release(const fs::path& source, const fs::path& build, const std::string& jobs, bool quiet = false);
+void prepare_stage4_release(const fs::path& source, const fs::path& build, const fs::path& node_directory);
 Json publish_release(const fs::path& support, const fs::path& source, const fs::path& build,
-                     const InstallSettings& settings);
+                     const InstallSettings& settings, bool prepared = false);
 void terminal_install(const fs::path& source, const fs::path& support, const fs::path& config, bool reset);
 
 } // namespace dc24h::installer

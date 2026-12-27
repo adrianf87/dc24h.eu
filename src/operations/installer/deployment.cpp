@@ -3,6 +3,7 @@
 #include "dc24h/text/public_text.hpp"
 #include "hub_config.hpp"
 #include "release.hpp"
+#include "stage4.hpp"
 #include "support.hpp"
 
 #include <openssl/hmac.h>
@@ -435,9 +436,12 @@ void build_release(const fs::path& source, const fs::path& build, const std::str
 }
 
 Json publish_release(const fs::path& support, const fs::path& source, const fs::path& build,
-                     const InstallSettings& settings) {
+                     const InstallSettings& settings, bool prepared) {
     const auto manifest = build / "installed-files.json";
     Strings args{support, "stage4-install", "--source", source, "--manifest-out", manifest, "--scheme", settings.web_scheme};
+    if (prepared) {
+        args.emplace_back("--prepared");
+    }
     if (settings.hub_home) {
         args.insert(args.end(), {"--hub-home", *settings.hub_home});
     }
@@ -447,6 +451,20 @@ Json publish_release(const fs::path& support, const fs::path& source, const fs::
     options.umask = 0022;
     run(std::move(args), options);
     return read_json(read_file(manifest));
+}
+
+void prepare_stage4_release(const fs::path& source, const fs::path& build, const fs::path& node_directory) {
+    CommandOptions options;
+    options.cwd = source / "webadmin";
+    options.path = (node_directory / "bin").string() + ":/usr/bin:/bin";
+    options.umask = 0022;
+    const auto npm = (node_directory / "bin/npm").string();
+    run({npm, "ci", "--no-audit", "--no-fund"}, options);
+    for (const auto& script : stage4_webadmin_build_scripts(source)) {
+        run({npm, "run", script}, options);
+    }
+    const auto node = node_directory / "bin/node";
+    validate_stage4_release_files(source, build, planned_manifest(source, node));
 }
 
 } // namespace dc24h::installer

@@ -1,8 +1,7 @@
 // Read-only, owner-provisioned binding of active C++ account IDs to independently
 // verified email addresses. The public browser cannot register or change these.
-import { closeSync, constants, fstatSync, readFileSync } from "node:fs";
-import { fingerprint, fingerprintPrivateFile } from "./private-catalog-integrity.ts";
-import { assertPrivateParent, lstatPrivateLeaf, openPrivateLeaf } from "./remote-private-path.ts";
+import { fingerprintPrivateFile, parsePrivateCatalog } from "./private-catalog-integrity.ts";
+import { assertPrivateParent, lstatPrivateLeaf } from "./remote-private-path.ts";
 import { isSafeMailbox } from "./public-msmtp.ts";
 
 type Row = { actor: string; email: string; verified: true };
@@ -12,22 +11,11 @@ const exact = (object: object, keys: string[]) =>
 
 export function openVerifiedEmailCatalog(path: string) {
   assertPrivateParent(path);
-  const initial = lstatPrivateLeaf(path);
-  if (!initial.isFile() || initial.uid !== process.geteuid?.() || initial.nlink !== 1 ||
-      (initial.mode & 0o077) || initial.size < 2 || initial.size > 32768)
+  const atOpen = lstatPrivateLeaf(path);
+  if (!atOpen.isFile() || atOpen.uid !== process.geteuid?.() || atOpen.nlink !== 1 ||
+      (atOpen.mode & 0o077) || atOpen.size < 2 || atOpen.size > 32768)
     throw Error("Unsafe verified email catalog");
-  const fd = openPrivateLeaf(path, constants.O_RDONLY);
-  let document: unknown, digest = "";
-  try {
-    const opened = fstatSync(fd);
-    if (opened.dev !== initial.dev || opened.ino !== initial.ino) throw Error("Catalog replaced");
-    const bytes = readFileSync(fd);
-    try {
-      if (bytes.length !== opened.size) throw Error("Catalog changed");
-      digest = fingerprint(bytes);
-      document = JSON.parse(bytes.toString("utf8")) as unknown;
-    } finally { bytes.fill(0); }
-  } finally { closeSync(fd); }
+  const { document, digest } = parsePrivateCatalog(path, atOpen);
   if (!document || typeof document !== "object" || Array.isArray(document) ||
       !exact(document, ["schema", "accounts"])) throw Error("Invalid verified email catalog");
   const catalog = document as Catalog;
@@ -42,7 +30,6 @@ export function openVerifiedEmailCatalog(path: string) {
       throw Error("Invalid verified email binding");
     actors.add(row.actor); addresses.add(row.email.toLowerCase());
   }
-  const atOpen = lstatPrivateLeaf(path);
   if (fingerprintPrivateFile(path, atOpen) !== digest) throw Error("Catalog changed during open");
   let healthy = true;
   const check = () => {
