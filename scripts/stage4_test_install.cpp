@@ -66,9 +66,17 @@ int exercise(const fs::path& source, const fs::path& node, const fs::path& build
     };
     for (int repeat = 0; repeat < 2; ++repeat) {
         if (const auto status = install(node, "7178"); status != 0) {
-            std::cerr << "Stage IV Ubuntu fixture install returned " << status << '\n';
+            std::cerr << "Stage IV Ubuntu fixture install returned " << status << '\n'
+                      << read_file(fixture / "install.log");
             return status;
         }
+    }
+    require(::access("/opt/dc24h/bin/dc24h-service-controller", X_OK) == 0,
+            "Build 88 installer did not publish the standalone controller");
+    for (const auto* name : {"dc24h-control.service.example", "dc24h-control.sysusers.example",
+                             "49-dc24h-control.rules.example"}) {
+        require(read_file(fs::path("/opt/dc24h/config") / name) == read_file(source / "config" / name),
+                std::string("Build 88 installer did not publish ") + name);
     }
     require(read_file(site) == ubuntu && signature(site) == original, "Reinstall changed the existing Ubuntu vhost");
     verify_apache(fixture);
@@ -99,7 +107,8 @@ int exercise(const fs::path& source, const fs::path& node, const fs::path& build
     require(install(failed, "7278") == 27 && !present(site), "npm failure did not leave the Apache site unpublished");
     std::cout << "PASS failed installation left no new Apache configuration\n";
     if (const auto status = install(node, "7278"); status != 0) {
-        std::cerr << "Stage IV Debian fixture install returned " << status << '\n';
+        std::cerr << "Stage IV Debian fixture install returned " << status << '\n'
+                  << read_file(fixture / "install.log");
         return status;
     }
     require(read_file(site) == read_file(example), "Debian fixture vhost differs from the checked-in site");

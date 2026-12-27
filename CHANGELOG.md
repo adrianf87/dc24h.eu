@@ -2,6 +2,8 @@
 
 ## dc24h.eu RC.2 Build 88
 
+- Reject duplicate JSON media headers, malformed UTF-8 and incomplete private API replies in Remote WebAdmin. Wipe the buffer that crosses the response limit, and keep late session refusals from clearing a newer login cookie.
+- Build the complete Stage IV installer inventory in CI, including the native service controller. Verify installation of its executable and configuration examples.
 - Preserve the previous INI backup when a configuration proposal changes no values. Keep unchanged fields intact and report an unknown outcome if the audit cannot confirm a completed write or restore.
 - Keep the WebAdmin preview and confirmations available after rate limiting. Use the documented 600-second idle timeout when re-enabling it.
 - Allow the Owner to start a failed standalone service. Verify that the response matches the requested action, expire old online-user counts, and report unverified systemd outcomes as unknown.

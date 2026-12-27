@@ -36,6 +36,7 @@ on:
       - 'config/dc24h.eu.service.example'
       - 'src/operations/installer/**'
       - 'src/service/**'
+      - 'src/service_control/**'
       - 'scripts/stage4_test_install.cpp'
       - 'scripts/stage4_test_database.cpp'
       - 'tests/stage4_msmtp_process.cpp'
@@ -255,12 +256,11 @@ jobs:
       - name: Populate the npm cache for the Stage IV installer
         working-directory: webadmin
         run: npm ci --no-audit --no-fund --prefer-offline --fetch-retries=4
-      - name: Compile the native account executables
+      - name: Compile the installer and native test fixtures
         run: |
           cmake -S . -B "$RUNNER_TEMP/stage4-build" -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/stage4-build" --parallel "$(nproc)" \
-            --target dc24h dc24h-owner dc24h-account-admin dc24h-service dc24h-install dc24h-stage4-vps-preflight \
-              dc24h-tls-renewal dc24h-tls-certbot-deploy-hook stage4_test_install stage4_test_database stage4_msmtp_process
+            --target stage4_test_install stage4_test_database stage4_msmtp_process
       - name: Verify Stage IV install, reinstall, refusal and rollback on disposable Ubuntu
         env:
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}

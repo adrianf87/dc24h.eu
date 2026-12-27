@@ -60,8 +60,9 @@ void check_gateway(SourceChecks& sources) {
         "api_unavailable", "session_revoked", "login_refused", "mfaVerify", "mfaVerified", "mfa_ok", "mfa_refused",
         "no-store", "login:global", "authorization", "untrustedProxyHeader",
         R"code(name.startsWith("x-forwarded-"))code", R"(name === "proxy-authorization")",
-        "signal: AbortSignal.timeout(4000)", R"code(isJsonContentType(answer.headers["content-type"]))code",
-        R"code(answer.on("close", scrub))code",
+        "upstreamTimeout = 4000", "signal: AbortSignal.timeout(upstreamTimeout)",
+        R"(answer.headersDistinct["content-type"])", "isJsonContentType(mediaTypes[0])",
+        "part.fill(0)", "assembled?.fill(0)",
     }, {"parseSnapshot", "/api/v1/management/configuration/write", "/api/v1/management/hub/start",
         "child_process", "exec(", "localStorage", "sessionStorage"});
     sources.check("webadmin/server/remote-main.ts", {

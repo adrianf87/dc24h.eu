@@ -1,4 +1,15 @@
-# Zdalny WebAdmin — beta-0.3.12 (lokalne MFA, tylko odczyt)
+# Zdalny WebAdmin — dc24h.eu RC.2 Build 88
+
+Kompilacja `0.9.20-rc.2+build.88` zachowuje lokalną bramę HTTPS i jej pięć
+podstawowych tras do logowania, sprawdzania sesji, odczytu zbiorczych statystyk
+i wylogowania. Istniejące trasy passkey obsługują urządzenia uwierzytelniające.
+Każde wywołanie prywatnego API C++ ma limit czterech sekund. Poprawna odpowiedź
+wymaga jednego nagłówka `Content-Type` o wartości `application/json`
+z opcjonalnym kodowaniem UTF-8. Niepoprawna,
+za duża lub przerwana odpowiedź statusu daje 503 bez statystyk. Spóźniona
+odmowa sesji zachowuje ciasteczko nowszego logowania. [Konfiguracja WebAdmina](../../webadmin/README.md)
+
+## Historyczny zakres beta-0.2–beta-0.3.12
 
 **Wersja rozwojowa.** beta-0.2 dodaje, a beta-0.2.2–beta-0.3.12 uszczelniają **osobną** bramę WebAdmin:
 /remote.html i pięć ściśle określonych tras /remote/v1. Działa **tylko

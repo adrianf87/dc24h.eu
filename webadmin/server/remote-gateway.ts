@@ -68,6 +68,8 @@ const absoluteTime = 10 * 60_000;
 const challengeTime = 2 * 60_000;
 const maxBody = 2048;
 const maxCeremonyBody = 32768;
+const upstreamTimeout = 4000;
+const maxUpstreamBody = 65536;
 const passkeyPost = new Set(["passkey/login/options", "passkey/login/finish", "passkey/enroll/options",
   "passkey/enroll/finish", "passkey/device/rename", "passkey/device/revoke"]);
 const safePath = new Set(["challenge", "login", "session", "summary", "logout", "passkey/devices", ...passkeyPost]);
@@ -114,39 +116,52 @@ async function upstream(config: Credentials, path: "/api/v1/admin/access" | "/ap
     }
     // The socket's idle timeout alone is not a total deadline: a peer that
     // trickles bytes could otherwise hold a private-API request indefinitely.
+    const deadline = performance.now() + upstreamTimeout;
+    const chunks: Buffer[] = [];
+    const scrub = () => { for (const chunk of chunks) chunk.fill(0); chunks.length = 0; };
+    const fail = (error: Error) => {
+      scrub();
+      reject(error);
+      call.destroy();
+    };
     const call = request({ socketPath: config.socket, path, method, agent: false, headers,
-      signal: AbortSignal.timeout(4000) }, (answer) => {
-      const chunks: Buffer[] = [];
+      signal: AbortSignal.timeout(upstreamTimeout) }, (answer) => {
       let bytes = 0;
-      const scrub = () => { for (const chunk of chunks) chunk.fill(0); chunks.length = 0; };
-      // 'end' is not emitted on truncated, aborted or oversized responses.
-      answer.on("close", scrub);
+      answer.once("error", fail);
+      answer.once("close", () => {
+        if (!answer.complete) fail(new Error("upstream_truncated"));
+      });
+      // Preserve a denial even when the response has no usable JSON body.
+      if (answer.statusCode !== 200) {
+        fail(Object.assign(new Error("upstream_status"), { status: answer.statusCode ?? 503 }));
+        return;
+      }
+      const mediaTypes = answer.headersDistinct["content-type"];
+      if (mediaTypes?.length !== 1 || !isJsonContentType(mediaTypes[0])) {
+        fail(new Error("upstream_invalid"));
+        return;
+      }
       answer.on("data", (part: Buffer) => {
         bytes += part.length;
-        if (bytes > 65536) { call.destroy(new Error("upstream_size")); return; }
+        if (bytes > maxUpstreamBody) {
+          part.fill(0);
+          fail(new Error("upstream_size"));
+          return;
+        }
         chunks.push(part);
       });
-      answer.on("end", () => {
+      answer.once("end", () => {
         let assembled: Buffer | undefined;
         try {
-          // Preserve the HTTP denial status even if an upstream proxy returns
-          // plain text or invalid JSON. The caller must revoke the session.
-          if (answer.statusCode !== 200) {
-            const error = new Error("upstream_status");
-            (error as Error & { status: number }).status = answer.statusCode ?? 503;
-            reject(error);
-            return;
-          }
-          if (!isJsonContentType(answer.headers["content-type"])) throw Error();
+          if (performance.now() >= deadline) throw Error();
           assembled = Buffer.concat(chunks);
-          const value: unknown = JSON.parse(assembled.toString("utf8"));
+          const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(assembled));
           resolve(value);
         } catch { reject(new Error("upstream_invalid")); }
         finally { assembled?.fill(0); scrub(); }
       });
     });
-    call.setTimeout(4000, () => call.destroy(new Error("upstream_timeout")));
-    call.on("error", reject);
+    call.on("error", fail);
     call.end(body);
   });
 }
@@ -181,12 +196,18 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
       return true;
     } catch { observability.auditLost(); return false; }
   };
+  const expired = (session: Session, at: number): boolean =>
+    // A wall-clock rollback must revoke the old authority immediately.
+    at < session.created || at < session.used ||
+    session.created + absoluteTime <= at || session.used + idleTime <= at;
+  const validChallenge = (value: Pick<Challenge, "issued" | "expires">, at: number): boolean =>
+    value.issued <= at && at < value.expires;
   const prune = (now: number) => {
     for (const [id, value] of sessions) {
-      if (value.created + absoluteTime <= now || value.used + idleTime <= now) sessions.delete(id);
+      if (expired(value, now)) sessions.delete(id);
     }
-    for (const [id, value] of challenges) if (value.expires <= now) challenges.delete(id);
-    for (const [id, value] of passkeyLogins) if (value.expires <= now) passkeyLogins.delete(id);
+    for (const [id, value] of challenges) if (!validChallenge(value, now)) challenges.delete(id);
+    for (const [id, value] of passkeyLogins) if (!validChallenge(value, now)) passkeyLogins.delete(id);
     for (const [id, value] of enrollments) if (value.expires <= now) enrollments.delete(id);
     for (const [id, value] of budgets) if (value.starts + 60_000 <= now) budgets.delete(id);
   };
@@ -205,13 +226,6 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
     entry.count++;
     return entry.count > limit;
   };
-  const expired = (session: Session, at: number): boolean =>
-    // A wall-clock rollback must revoke the old authority immediately, not
-    // extend its 2-minute idle / 10-minute absolute lifetime indefinitely.
-    at < session.created || at < session.used ||
-    session.created + absoluteTime <= at || session.used + idleTime <= at;
-  const validChallenge = (value: Challenge, at: number): boolean =>
-    value.issued <= at && at < value.expires;
   const reply = (res: ServerResponse, status: number, data: unknown, cookies: string[] = []) => {
     if (res.writableEnded || res.destroyed) return;
     // Fixed audit enum only. Never record the triggering actor, cookie or IP.
@@ -235,6 +249,8 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
     });
     res.end(JSON.stringify(data));
   };
+  // Only successful explicit logout or credential revocation may clear the
+  // shared cookie. A stale refusal may arrive after a newer login has set it.
   const clearSession = () => [setCookie("dc24h_remote", "", 0)];
   const rotateSession = (oldKey: string, session: Session, revokePeers = false) => {
     if (sessions.get(oldKey) !== session || session.pendingLogouts > 0 || expired(session, clock()))
@@ -365,7 +381,7 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
     if (!auditAvailable) {
       observability.auditLost();
       sessions.clear(); challenges.clear(); passkeyLogins.clear(); enrollments.clear();
-      reply(res, 503, { error: "unavailable" }, clearSession()); return;
+      reply(res, 503, { error: "unavailable" }); return;
     }
     let limiterHealthy = true;
     if (options.rateLimits) {
@@ -375,7 +391,7 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
     if (!limiterHealthy) {
       sessions.clear(); challenges.clear(); passkeyLogins.clear(); enrollments.clear();
       log("rate_limiter_unavailable");
-      reply(res, 503, { error: "unavailable" }, clearSession()); return;
+      reply(res, 503, { error: "unavailable" }); return;
     }
     if (name === "challenge") {
       if (limited("challenge", 20, now) || challenges.size >= 128) {
@@ -470,7 +486,7 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
       const p = options.passkeys;
       if (!p || !p.store.healthy()) {
         sessions.clear(); passkeyLogins.clear(); enrollments.clear();
-        reply(res, 503, { error: "unavailable" }, clearSession()); return;
+        reply(res, 503, { error: "unavailable" }); return;
       }
       // Challenge-based password proof is mandatory to obtain a C++ grant.
       // Passkeys replace TOTP here, not the C++ password authorization boundary.
@@ -555,7 +571,7 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
         return;
       }
       const entry = active(req, clock());
-      if (!entry) { reply(res, 401, { error: "unauthorized" }, clearSession()); return; }
+      if (!entry) { reply(res, 401, { error: "unauthorized" }); return; }
       const [key, session] = entry;
       const checked = await authorized(key, session, true);
       if (checked !== "ok" || sessions.get(key) !== session || expired(session, clock())) {
@@ -673,7 +689,7 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
       }
     }
     const entry = active(req, now);
-    if (!entry) { reply(res, 401, { error: "unauthorized" }, clearSession()); return; }
+    if (!entry) { reply(res, 401, { error: "unauthorized" }); return; }
     const [key, session] = entry;
     if (name === "logout") {
       if (typeof req.headers["x-dc24h-remote-csrf"] !== "string" ||
@@ -688,7 +704,7 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
       catch { reply(res, 400, { error: "bad_request" }); return; }
       finally { session.pendingLogouts--; }
       if (sessions.get(key) !== session) {
-        reply(res, 401, { error: "unauthorized" }, clearSession());
+        reply(res, 401, { error: "unauthorized" });
         return;
       }
       sessions.delete(key);
@@ -697,18 +713,18 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
       return;
     }
     const check = await authorized(key, session, true);
-    if (check === "revoked") { reply(res, 403, { error: "forbidden" }, clearSession()); return; }
+    if (check === "revoked") { reply(res, 403, { error: "forbidden" }); return; }
     if (check !== "ok") { reply(res, 503, { error: "unavailable" }); return; }
     // An upstream read may complete after the original request's session
     // deadline. Recheck the clock after awaiting authorization.
     const checkedAt = clock();
     if (sessions.get(key) !== session) {
-      reply(res, 403, { error: "forbidden" }, clearSession());
+      reply(res, 403, { error: "forbidden" });
       return;
     }
     if (expired(session, checkedAt)) {
       sessions.delete(key);
-      reply(res, 401, { error: "unauthorized" }, clearSession());
+      reply(res, 401, { error: "unauthorized" });
       return;
     }
     session.used = checkedAt;
@@ -727,12 +743,12 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
       // otherwise a delayed response can masquerade as a fresh observation.
       const sourceReceipt = performance.now();
       if (sessions.get(key) !== session) {
-        reply(res, 403, { error: "forbidden" }, clearSession());
+        reply(res, 403, { error: "forbidden" });
         return;
       }
       if (expired(session, clock())) {
         sessions.delete(key);
-        reply(res, 401, { error: "unauthorized" }, clearSession());
+        reply(res, 401, { error: "unauthorized" });
         return;
       }
       // Permission can be revoked while the status request is in flight.
@@ -740,7 +756,7 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
       // to expose metrics even after the upstream has withdrawn access.
       const finalCheck = await authorized(key, session, true);
       if (finalCheck === "revoked") {
-        reply(res, 403, { error: "forbidden" }, clearSession());
+        reply(res, 403, { error: "forbidden" });
         return;
       }
       if (finalCheck !== "ok") {
@@ -748,12 +764,12 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
         return;
       }
       if (sessions.get(key) !== session) {
-        reply(res, 403, { error: "forbidden" }, clearSession());
+        reply(res, 403, { error: "forbidden" });
         return;
       }
       if (expired(session, clock())) {
         sessions.delete(key);
-        reply(res, 401, { error: "unauthorized" }, clearSession());
+        reply(res, 401, { error: "unauthorized" });
         return;
       }
       if (data.observation) {

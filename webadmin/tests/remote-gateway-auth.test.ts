@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { test } from "node:test";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { remoteGateway } from "../server/remote-gateway.ts";
+import type { RemoteOptions } from "../server/remote-gateway.ts";
 import type { IncidentJournalSink } from "../server/remote-observability.ts";
 import { initializeIncidentJournal, openIncidentJournal } from "../server/remote-incident-journal.ts";
 import { PERMISSION_KEYS } from "../src/lib/roles.ts";
@@ -22,7 +25,7 @@ type Failure = Error & { status?: number };
 const failure = (status: number): Failure => Object.assign(new Error("private_failure"), { status });
 
 function harness(mfaConfigured = true, strictAudit = false, rateLimits?: RemoteRateLimitStore,
-  incidentJournal?: IncidentJournalSink) {
+  incidentJournal?: IncidentJournalSink, socket?: string) {
   let time = 100_000;
   const calls: string[] = [];
   const events: string[] = [];
@@ -34,7 +37,45 @@ function harness(mfaConfigured = true, strictAudit = false, rateLimits?: RemoteR
     managementGate: async () => {},
     statusResponse: async () => snapshot as unknown,
   };
-  const gateway = remoteGateway({ socket: "/private/test-only.sock", token }, {
+  const fakeUpstream: NonNullable<RemoteOptions["upstream"]> = async (_config, path, method, body, session) => {
+    calls.push(method + " " + path);
+    if (path === "/api/v1/admin/access") {
+      if (state.loginFailure) throw failure(state.loginFailure);
+      const form = new URLSearchParams(body);
+      if (form.get("actor_id") !== "7" || form.get("proof") !== "correct") throw failure(403);
+      return {
+        maintenance: true, restart_required: true, expires_in: 600,
+        actor: { id: state.actor, role: state.role, status: state.active ? "active" : "disabled" },
+        grant, session: apiSession, csrf: apiCsrf,
+        permissions: PERMISSION_KEYS.map((key) => ({
+          key, granted: true, implemented: true,
+        })),
+        routes: ACCESS_ROUTES.map(([verb, target, permission]) => ({
+          method: verb, path: target, permission, allowed: true,
+        })),
+      };
+    }
+    if (path === "/api/v1/management") {
+      await state.managementGate();
+      assert.equal(session?.grant, grant);
+      assert.equal(session?.apiSession, apiSession);
+      assert.equal(session?.apiCsrf, apiCsrf);
+      if (state.managementFailure) throw failure(state.managementFailure);
+      return {
+        schema: 2, maintenance: true, restart_required: true,
+        areas: [
+          { key: "accounts", permission: "accounts.manage", implemented: true, allowed: state.allowed },
+          { key: "roles", permission: "roles.manage", implemented: true, allowed: state.allowed },
+          { key: "bans", permission: "users.ban+blocks.manage", implemented: true, allowed: state.allowed },
+          { key: "configuration", permission: "configuration.manage", implemented: true, allowed: state.allowed },
+          { key: "hub", permission: "hub.manage", implemented: true, allowed: state.allowed },
+        ],
+      };
+    }
+    if (path === "/api/v1/status") return state.statusResponse();
+    throw new Error("unexpected_private_route");
+  };
+  const gateway = remoteGateway({ socket: socket ?? "/private/test-only.sock", token }, {
     origin, now: () => time,
     rateLimits,
     incidentJournal,
@@ -47,44 +88,7 @@ function harness(mfaConfigured = true, strictAudit = false, rateLimits?: RemoteR
       if (state.mfaFailure) throw Error("private_mfa_failure");
       return state.mfaAccepted && code === "000000";
     } } : {}),
-    upstream: async (_config, path, method, body, session) => {
-      calls.push(method + " " + path);
-      if (path === "/api/v1/admin/access") {
-        if (state.loginFailure) throw failure(state.loginFailure);
-        const form = new URLSearchParams(body);
-        if (form.get("actor_id") !== "7" || form.get("proof") !== "correct") throw failure(403);
-        return {
-          maintenance: true, restart_required: true, expires_in: 600,
-          actor: { id: state.actor, role: state.role, status: state.active ? "active" : "disabled" },
-          grant, session: apiSession, csrf: apiCsrf,
-          permissions: PERMISSION_KEYS.map((key) => ({
-            key, granted: true, implemented: true,
-          })),
-          routes: ACCESS_ROUTES.map(([verb, target, permission]) => ({
-            method: verb, path: target, permission, allowed: true,
-          })),
-        };
-      }
-      if (path === "/api/v1/management") {
-        await state.managementGate();
-        assert.equal(session?.grant, grant);
-        assert.equal(session?.apiSession, apiSession);
-        assert.equal(session?.apiCsrf, apiCsrf);
-        if (state.managementFailure) throw failure(state.managementFailure);
-        return {
-          schema: 2, maintenance: true, restart_required: true,
-          areas: [
-            { key: "accounts", permission: "accounts.manage", implemented: true, allowed: state.allowed },
-            { key: "roles", permission: "roles.manage", implemented: true, allowed: state.allowed },
-            { key: "bans", permission: "users.ban+blocks.manage", implemented: true, allowed: state.allowed },
-            { key: "configuration", permission: "configuration.manage", implemented: true, allowed: state.allowed },
-            { key: "hub", permission: "hub.manage", implemented: true, allowed: state.allowed },
-          ],
-        };
-      }
-      if (path === "/api/v1/status") return state.statusResponse();
-      throw new Error("unexpected_private_route");
-    },
+    ...(socket ? {} : { upstream: fakeUpstream }),
   });
   async function call(path: string, method = "GET", body = "", extra: Record<string, string> = {}, bodyGate?: Promise<void>) {
     const headers = {
@@ -120,7 +124,7 @@ function harness(mfaConfigured = true, strictAudit = false, rateLimits?: RemoteR
       "x-dc24h-remote-csrf": challenge,
     });
   }
-  return { state, calls, events, call, login, advance: (milliseconds: number) => { time += milliseconds; } };
+  return { state, calls, events, call, login, fakeUpstream, advance: (milliseconds: number) => { time += milliseconds; } };
 }
 
 test("password and passkey login budgets cannot reset by restarting the gateway", async () => {
@@ -815,20 +819,129 @@ test("backwards clock jumps revoke sessions and previously issued login challeng
   const authenticated = await h.login();
   assert.equal(authenticated.status, 200);
   const session = authenticated.cookies[0]!.split(";")[0]!;
-  h.advance(-30_000);
-  assert.equal((await h.call("/remote/v1/session", "GET", "", { cookie: session })).status, 401,
-    "a wall-clock rollback cannot extend an already authenticated browser session");
   const issued = await h.call("/remote/v1/challenge");
   assert.equal(issued.status, 200);
   const challenge = JSON.parse(issued.body).csrf as string;
   const accessBefore = h.calls.filter(c => c === "POST /api/v1/admin/access").length;
   h.advance(-5_000);
+  assert.equal((await h.call("/remote/v1/challenge")).status, 200);
+  h.advance(5_000);
+  assert.equal((await h.call("/remote/v1/session", "GET", "", { cookie: session })).status, 401,
+    "an old browser session remains revoked after the clock recovers");
   const result = await h.call("/remote/v1/login", "POST",
     JSON.stringify({ actor_id: "7", password: "correct", otp: "000000" }), {
       cookie: issued.cookies[0]!.split(";")[0]!, "x-dc24h-remote-csrf": challenge,
     });
   assert.equal(result.status, 403, "old challenge cannot become valid for a longer period");
   assert.equal(h.calls.filter(c => c === "POST /api/v1/admin/access").length, accessBefore);
+});
+
+test("a delayed summary refusal leaves a replacement browser cookie intact", async () => {
+  const h = harness();
+  const initial = await h.login();
+  const oldCookie = initial.cookies[0]!.split(";")[0]!;
+  let release!: () => void;
+  let entered!: () => void;
+  const waiting = new Promise<void>((resolve) => { entered = resolve; });
+  h.state.statusResponse = async () => {
+    await new Promise<void>((resolve) => { release = resolve; entered(); });
+    return snapshot;
+  };
+  const pending = h.call("/remote/v1/summary", "GET", "", { cookie: oldCookie });
+  await waiting;
+  const replacement = await h.login("7", "correct", oldCookie);
+  release();
+  assert.equal(replacement.status, 200);
+  const stale = await pending;
+  assert.equal(stale.status, 403);
+  assert.equal(stale.body, '{"error":"forbidden"}');
+  assert.deepEqual(stale.cookies, []);
+  const oldSession = await h.call("/remote/v1/session", "GET", "", { cookie: oldCookie });
+  assert.equal(oldSession.status, 401);
+  assert.deepEqual(oldSession.cookies, []);
+  const cookie = replacement.cookies[0]!.split(";")[0]!;
+  assert.equal((await h.call("/remote/v1/session", "GET", "", { cookie })).status, 200);
+});
+
+test("private Unix HTTP rejects invalid, oversized, truncated and slow status responses and recovers", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "dc24h-remote-api-"));
+  const socket = join(dir, "api.sock");
+  const h = harness(true, false, undefined, undefined, socket);
+  const validStatus = JSON.stringify(snapshot);
+  const sendStatus = (res: ServerResponse) => res.end(validStatus);
+  let statusResponse: (res: ServerResponse) => void = sendStatus;
+  const server = createServer(async (req, res) => {
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    if (req.url === "/api/v1/status") {
+      statusResponse(res);
+      return;
+    }
+    let response: unknown;
+    try {
+      const config = { socket, token };
+      if (req.url === "/api/v1/admin/access") {
+        const parts = [];
+        for await (const part of req) parts.push(part as Buffer);
+        response = await h.fakeUpstream(config, req.url, "POST", Buffer.concat(parts).toString());
+      } else if (req.url === "/api/v1/management") {
+        const session = {
+          grant: String(req.headers["x-dc24h-admin-grant"]), apiSession: String(req.headers["x-dc24h-session"]),
+          apiCsrf: String(req.headers["x-dc24h-csrf"]), mfaVerified: true as const,
+          actor: "7", csrf: "", created: 0, used: 0, pendingLogouts: 0, passkeyEpoch: 0,
+        };
+        response = await h.fakeUpstream(config, req.url, "GET", "", session);
+      }
+      res.end(JSON.stringify(response));
+    } catch (error) {
+      res.writeHead((error as Failure).status ?? 500, { "Content-Type": "text/plain" }).end("private denial");
+    }
+  });
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => { server.close(() => resolve()); });
+    rmSync(dir, { recursive: true, force: true });
+  });
+  server.listen(socket);
+  await once(server, "listening");
+
+  const login = await h.login();
+  assert.equal(login.status, 200);
+  const cookie = login.cookies[0]!.split(";")[0]!;
+  const summary = () => h.call("/remote/v1/summary", "GET", "", { cookie });
+  assert.equal((await summary()).status, 200);
+  const failures: Record<string, (res: ServerResponse) => void> = {
+    "duplicate media type": (res) => res.setHeader("Content-Type", ["application/json", "text/plain"]).end(validStatus),
+    "invalid UTF-8": (res) => res.end(Buffer.concat([Buffer.from('{"private":"'), Buffer.of(0xff),
+      Buffer.from('",' + validStatus.slice(1))])),
+    oversized: (res) => res.end(Buffer.alloc(65_537, 0x20)),
+    truncated: (res) => {
+      res.setHeader("Content-Length", 100);
+      res.write('{"private":"truncated"', () => res.socket?.end());
+    },
+    "absolute deadline": (res) => {
+      res.write(" ");
+      const interval = setInterval(() => res.write(" "), 100);
+      const finish = setTimeout(() => res.end(validStatus), 5500);
+      res.once("close", () => { clearInterval(interval); clearTimeout(finish); });
+    },
+  };
+  for (const [name, respond] of Object.entries(failures)) {
+    statusResponse = respond;
+    const refused = await summary();
+    assert.equal(refused.status, 503, name);
+    assert.equal(refused.body, '{"error":"unavailable"}', name);
+    statusResponse = sendStatus;
+    assert.equal((await summary()).status, 200, name);
+  }
+  h.state.managementFailure = 403;
+  const revoked = await summary();
+  assert.equal(revoked.status, 403);
+  assert.equal(revoked.body, '{"error":"forbidden"}');
+  h.state.managementFailure = 0;
+  assert.equal((await summary()).status, 401);
+  const fresh = await h.login();
+  assert.equal(fresh.status, 200);
+  assert.equal((await h.call("/remote/v1/summary", "GET", "", { cookie: fresh.cookies[0]!.split(";")[0]! })).status, 200);
 });
 
 test("concurrent reuse of a login challenge authenticates at most once", async () => {

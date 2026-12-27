@@ -1,4 +1,15 @@
-# Remote WebAdmin — beta-0.3.12 (local-only MFA, read-only)
+# Remote WebAdmin — dc24h.eu RC.2 Build 88
+
+Build `0.9.20-rc.2+build.88` keeps the loopback HTTPS gateway and its five
+core routes for sign-in, session inspection, aggregate monitoring and logout.
+The existing passkey routes manage authentication devices. Each call to the
+private C++ API has a four-second deadline. A successful response must contain
+one `Content-Type` header with `application/json` and an optional UTF-8 charset.
+Invalid, oversized or interrupted
+status responses return 503 without metrics. Late session refusals leave a newer
+login cookie intact. [WebAdmin setup](../../webadmin/README.md)
+
+## Historical beta-0.2–beta-0.3.12 scope
 
 **Development-only.** The beta-0.2 gateway, hardened through beta-0.3.12, is an **independent** WebAdmin entry
 point: /remote.html and five precisely defined /remote/v1 routes. It is

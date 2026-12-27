@@ -761,6 +761,9 @@ if(BUILD_TESTING)
         target_link_libraries(${target} PRIVATE beta_test_support)
         dc24h_beta_fixture(${target})
     endforeach()
+    add_dependencies(stage4_test_install dc24h dc24h-owner dc24h-account-admin dc24h-service-controller
+        dc24h-service dc24h-install-support dc24h-install dc24h-stage4-init dc24h-stage4-webadmin-bridge
+        dc24h-stage4-vps-preflight dc24h-tls-renewal dc24h-tls-certbot-deploy-hook)
 
     set(stage1_loopback_reference "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/stage1_ubuntu_loopback_reference.json")
     add_beta_fixture_test(beta.05.stage1.perf.gate stage1_perf_gate_tests stage4_performance_support)
