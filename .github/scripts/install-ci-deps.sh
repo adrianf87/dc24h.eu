@@ -120,7 +120,7 @@ fi
 # scripts. Use the same signed indexes and package request on every attempt.
 if (
   . /etc/os-release
-  [[ "$ID" == debian && ( "$VERSION_ID" == 12 || "$VERSION_ID" == 13 ) ]]
+  [[ "$ID" == debian && ( "$VERSION_ID" == 11 || "$VERSION_ID" == 12 || "$VERSION_ID" == 13 ) ]]
 ); then
   download_status=0
   for attempt in 1 2 3; do

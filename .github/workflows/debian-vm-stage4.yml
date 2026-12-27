@@ -34,13 +34,14 @@ jobs:
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           . /etc/os-release
-          test "$ID" = ubuntu && test "$VERSION_ID" = 24.04
+          test "$ID" = ubuntu
+          test "$VERSION_ID" = 24.04
           test "$(uname -m)" = x86_64
           test -c /dev/kvm
           bash -n .github/scripts/debian-vm-pilot.sh
           bash -n .github/scripts/debian-vm-stage2.sh
           bash -n .github/scripts/debian-vm-stage4.sh
-          bash .github/scripts/install-ci-deps.sh qemu-system-x86 qemu-utils cloud-image-utils acl
+          bash .github/scripts/install-ci-deps.sh qemu-system-x86 qemu-utils cloud-image-utils acl jq
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'

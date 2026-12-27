@@ -212,15 +212,16 @@ void terminal_install(const fs::path& source, const fs::path& support, const fs:
     const InstallPaths paths(settings.hub_home);
     paths.check();
     check_install_endpoints(source, settings, reset ? InstallPaths(std::nullopt) : paths);
+    const WorkDirectory build("/var/tmp", "dc24h-build-");
+    build_release(source, build.path, settings.jobs);
+    prepare_stage4_release(source, build.path, settings.node);
     const auto record = prepare_installation_record(installation_plan(settings), reset);
     configure_certificates(source, settings, paths);
     if (settings.db.local() || !settings.db.socket.empty()) {
         run({"systemctl", "start", "mariadb.service"});
     }
     create_hub_user(paths);
-    const WorkDirectory build("/var/tmp", "dc24h-build-");
-    build_release(source, build.path, settings.jobs);
-    auto files = publish_release(support, source, build.path, settings);
+    auto files = publish_release(support, source, build.path, settings, true);
     prepare_hub_state(record, settings.db.password);
     const auto [backup, users] = prepare_existing_database(record, settings, interactive);
     BootstrapOptions options;
