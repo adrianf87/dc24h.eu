@@ -1,6 +1,7 @@
 #include "beta_recovery_support.hpp"
 #include "beta_private_files.hpp"
 #include "dc24h/version.hpp"
+#include "stage4_private_recovery.hpp"
 
 #include <openssl/crypto.h>
 
@@ -9,7 +10,6 @@
 #include <charconv>
 #include <csignal>
 #include <fcntl.h>
-#include <regex>
 #include <set>
 #include <sstream>
 #include <sys/file.h>
@@ -20,9 +20,6 @@ namespace beta_test {
 namespace {
 
 constexpr auto max_dump = 16 * 1024 * 1024;
-constexpr std::array stores{std::pair{"mfa.json", 16384}, std::pair{"replay.jsonl", 1024 * 1024},
-    std::pair{"audit.jsonl", 8 * 1024 * 1024}, std::pair{"passkeys.json", 1024 * 1024},
-    std::pair{"rate-limits.json", 65536}};
 
 std::array<Fd, 2> make_pipe() {
     int descriptors[2]{};
@@ -42,57 +39,6 @@ bool actor_id(std::string_view actor) {
            end == actor.data() + actor.size() && error == std::errc{} && id > 0;
 }
 
-void validate_store(std::string_view name, const std::string& data) {
-    if (name == "replay.jsonl" || name == "audit.jsonl") {
-        require(data.ends_with('\n'), "Truncated private journal");
-        std::istringstream input(data);
-        std::string previous(64, '0');
-        std::size_t sequence = 1;
-        for (std::string line; std::getline(input, line);) {
-            const auto row = Json::parse(line);
-            if (name == "replay.jsonl") {
-                require(row.is_object() && (row.size() == 2 || row.size() == 3) &&
-                        member(row, "actor").is_string() && actor_id(row.at("actor").get<std::string>()) &&
-                        member(row, "step").is_number_integer() && row.at("step") >= 0 &&
-                        row.at("step") <= 9007199254740991LL &&
-                        (row.size() == 2 || (member(row, "nonce").is_string() &&
-                         hex_string(row.at("nonce").get<std::string>(), 32))), "Invalid MFA replay journal");
-            } else {
-                require(row.is_object() && row.size() == 6 && member(row, "schema").is_number_integer() &&
-                        row.at("schema") == 1 && member(row, "sequence").is_number_integer() &&
-                        row.at("sequence") == sequence && member(row, "previous") == previous &&
-                        member(row, "event").is_string() && member(row, "at").is_string(), "Broken gateway audit chain");
-                const auto digest = sha256(Json::array({1, sequence, previous, row.at("event"), row.at("at")}).dump());
-                require(member(row, "digest") == digest, "Broken gateway audit digest");
-                previous = digest;
-                ++sequence;
-            }
-        }
-        return;
-    }
-    const auto catalog = Json::parse(data);
-    require(catalog.is_object() && member(catalog, "schema").is_number_integer() &&
-            catalog.at("schema") == 1, "Invalid private store schema");
-    if (name == "rate-limits.json") {
-        (void)limiter_buckets(catalog);
-    } else if (name == "mfa.json") {
-        const auto& accounts = member(catalog, "accounts");
-        require(catalog.size() == 2 && accounts.is_object() && !accounts.empty() && accounts.size() <= 64,
-                "Invalid synthetic MFA catalog");
-        static const std::regex seed("[A-Z2-7]{32}([A-Z2-7]{8}){0,4}");
-        std::set<std::string> distinct;
-        for (const auto& [actor, value] : accounts.items()) {
-            require(actor_id(actor) && value.is_string() && std::regex_match(value.get<std::string>(), seed) &&
-                    distinct.insert(value.get<std::string>()).second, "Invalid synthetic MFA account");
-        }
-    } else {
-        require(catalog.size() == 4 && member(catalog, "rpID") == "localhost" &&
-                member(catalog, "credentials").is_array() && member(catalog, "users").is_array() &&
-                catalog.at("credentials").size() <= 256 && catalog.at("users").size() <= 64,
-                "Invalid synthetic passkey store");
-    }
-}
-
 Json describe(std::string_view contents) {
     return {{"size", contents.size()}, {"sha256", sha256(contents)}};
 }
@@ -101,10 +47,13 @@ Json inspect_stores(const fs::path& directory, const fs::path& copy_to = {}) {
     const auto source = open_private_directory(directory);
     const auto target = copy_to.empty() ? Fd{} : open_private_directory(copy_to);
     Json files = Json::object();
-    for (const auto& [name, maximum] : stores) {
-        const auto payload = read_private(source.get(), name, static_cast<std::size_t>(maximum));
-        validate_store(name, payload);
-        files[name] = describe(payload);
+    for (const auto& [name, maximum] : private_recovery_files) {
+        const auto payload = read_private(source.get(), name, maximum, name.ends_with(".jsonl"));
+        validate_private_store(name, payload);
+        if (name == "passkeys.json") {
+            require(Json::parse(payload).at("rpID") == "localhost", "Invalid isolated passkey relying party");
+        }
+        files[std::string(name)] = describe(payload);
         if (target.get() >= 0) {
             create_private(target.get(), name, payload);
         }
@@ -306,7 +255,7 @@ Json RecoveryPair::preflight(const fs::path& migrations, const fs::path& sql_tar
         after_sql_check();
     }
     verify_pair();
-    return {{"schema", 1}, {"source_sha", source_sha_}, {"verified_components", stores.size() + 1},
+    return {{"schema", 1}, {"source_sha", source_sha_}, {"verified_components", private_recovery_files.size() + 1},
             {"pair_sha256", sha256(private_contents(manifest_, 4096))}, {"fresh_targets_checked", 2},
             {"sql_export_applied_migration_rows", rows}, {"sql_export_shape_checked", true},
             {"sql_export_migration_identity_checked", true}, {"schema_v11_verified_after_import", false},
@@ -425,7 +374,7 @@ Json RecoveryPair::accept_detached(const fs::path& authentication, const fs::pat
         require(::fsync(ledger.get()) == 0, "Could not sync recovery acceptance ledger");
         require(same_ledger(), "Recovery acceptance ledger replaced during append");
     }
-    return {{"schema", 1}, {"source_sha", source_sha_}, {"verified_components", stores.size() + 1},
+    return {{"schema", 1}, {"source_sha", source_sha_}, {"verified_components", private_recovery_files.size() + 1},
             {"authenticated", true}, {"key_id", key_id}, {"anti_reuse_recorded", consume}, {"restore_performed", false}};
 }
 

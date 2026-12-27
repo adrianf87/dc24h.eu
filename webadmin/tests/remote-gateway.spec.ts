@@ -600,6 +600,28 @@ test("source-age budget expires early even with a fresh browser receipt", async 
   expect(reads).toBeGreaterThan(1);
 });
 
+test("delayed summary delivery consumes the source-age budget", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-11-24T12:00:00Z") });
+  await page.route("**/remote/v1/session", route => route.fulfill({ status: 200,
+    contentType: "application/json", body: JSON.stringify({ schema: 1, authenticated: true,
+      mfa: true, mode: "read-only", csrf: sessionCsrf, expires_in: 600 }) }));
+  let firstRead: Route | undefined;
+  await page.route("**/remote/v1/summary", route => { firstRead ??= route; });
+  await page.goto("/remote.html");
+  await expect.poll(() => !!firstRead).toBe(true);
+  await page.clock.runFor(6_000);
+  await firstRead!.fulfill({ status: 200, contentType: "application/json",
+    body: JSON.stringify({ ...snapshot, observation: { schema: 1, source_age_ms: 10_000 } }) });
+  const metrics = page.getByText("Active connections");
+  await expect(metrics).toBeVisible();
+  await page.clock.runFor(28_000);
+  await expect(metrics).toBeVisible();
+  await page.clock.runFor(2_000);
+  await expect(metrics).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Private incident overview" })).toHaveCount(0);
+  await expect(page.getByText("Read expired; old counters are hidden until a verified refresh.")).toBeVisible();
+});
+
 test("remote view clears previously displayed metrics after session expiration", async ({ page }) => {
   let expired = false;
   await page.route("**/remote/v1/session", async (route) => route.fulfill({

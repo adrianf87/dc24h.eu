@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { once } from "node:events";
@@ -46,9 +46,12 @@ function post(port: number, path: string, body: unknown, headers: Record<string,
   });
 }
 
-async function waitForSocket(socket: string) {
+async function waitForSocket(socket: string, daemon: ChildProcess) {
   const deadline = Date.now() + 15000;
   while (Date.now() < deadline) {
+    if (daemon.exitCode !== null || daemon.signalCode !== null) {
+      throw new Error("disposable MariaDB exited before becoming ready");
+    }
     try {
       const db = await mariadb.createConnection({ socketPath: socket, user: "root" });
       await db.end();
@@ -168,10 +171,11 @@ test("Stage IV reports a rolled-back pre-commit database error as unavailable", 
     "--no-defaults", `--datadir=${data}`, `--socket=${socket}`, `--pid-file=${join(directory, "db.pid")}`,
     "--skip-networking", "--skip-grant-tables",
   ], { stdio: "ignore" });
+  const stopped = once(mariadbd, "close").catch(() => undefined);
   let store: ReturnType<typeof openStage4Store> | undefined;
   let server: ReturnType<typeof createServer> | undefined;
   try {
-    await waitForSocket(socket);
+    await waitForSocket(socket, mariadbd);
     const root = await mariadb.createConnection({ socketPath: socket, user: "root" });
     try {
       await root.query("CREATE DATABASE dc24h");
@@ -194,10 +198,13 @@ test("Stage IV reports a rolled-back pre-commit database error as unavailable", 
     assert.equal(reply.status, 503);
     assert.equal(reply.body.error, "unavailable");
   } finally {
-    if (store) await store.close();
-    if (server) await new Promise<void>((resolve, reject) => server!.close(error => error ? reject(error) : resolve()));
-    mariadbd.kill("SIGTERM");
-    await once(mariadbd, "exit").catch(() => {});
-    rmSync(directory, { recursive: true, force: true });
+    try {
+      if (store) await store.close();
+      if (server) await new Promise<void>((resolve, reject) => server!.close(error => error ? reject(error) : resolve()));
+    } finally {
+      mariadbd.kill("SIGTERM");
+      await stopped;
+      rmSync(directory, { recursive: true, force: true });
+    }
   }
 });

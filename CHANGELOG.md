@@ -2,6 +2,8 @@
 
 ## dc24h.eu RC.2 Build 88
 
+- Give the disposable MariaDB fixture a dedicated budget for replaying all 13 pending migrations from the legacy ledger. Verify the complete, clean result after migration and finish WebAdmin fixture cleanup when its MariaDB process exits early.
+- Count delayed delivery against the private incident view's freshness budget. Apply the gateway's passkey catalog rules to native matched recovery checks and preserve the original error when the offline installer cannot enter rollback.
 - Offer HTTPS by default and an explicit HTTP mode in the installer and public Stage IV WebAdmin. Use separate cookies for HTTP and HTTPS sessions. Configure the hub's ADC and ADCS listeners independently of the WebAdmin transport.
 - Select WebAdmin documentation links from the supported locales. Pass installer command and test credentials through private standard input.
 - Validate the ADCS leaf certificate before loading the private key. Keep the undersized RSA key rejection test with a public-key fixture.

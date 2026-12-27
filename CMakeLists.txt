@@ -1920,7 +1920,7 @@ if(BUILD_TESTING)
         message(STATUS "apache2.https unavailable. Missing: ${apache_https_missing_text}")
     endif()
     add_library(beta_recovery_support STATIC tests/beta_recovery_support.cpp tests/beta_sql_history.cpp)
-    target_link_libraries(beta_recovery_support PUBLIC beta_test_support)
+    target_link_libraries(beta_recovery_support PUBLIC stage4_private_recovery_support)
     dc24h_beta_fixture(beta_recovery_support)
     add_beta_fixture_test(beta.09.stage2.cold.start beta09_stage2_cold_start_tests beta_recovery_support
         "${CMAKE_CURRENT_SOURCE_DIR}/database/migrations")

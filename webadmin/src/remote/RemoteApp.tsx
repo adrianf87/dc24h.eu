@@ -9,6 +9,9 @@ type Session = { schema: 1; authenticated: true; mfa: true; mode: "read-only"; c
 type Status = "loading" | "unauthorized" | "authorized" | "forbidden" | "unavailable" | "expired" | "rate-limited";
 type Device = { id: string; name: string; device_type: "singleDevice" | "multiDevice";
   backed_up: boolean; created_at: number; last_used_at: number | null };
+type SummaryRead = { summary: Summary; receivedAt: number; ageAtReceiptMs: number };
+
+const summaryFreshnessMs = 45_000;
 
 const labels = {
   us: {
@@ -127,8 +130,7 @@ export function RemoteApp() {
   const [actor, setActor] = useState("");
   const [password, setPassword] = useState("");
   const [otp, setOtp] = useState("");
-  const [summary, setSummary] = useState<Summary | null>(null);
-  const [summaryFetchedAt, setSummaryFetchedAt] = useState<number | null>(null);
+  const [summaryRead, setSummaryRead] = useState<SummaryRead | null>(null);
   const [devices, setDevices] = useState<Device[] | null>(null);
   const [deviceLabels, setDeviceLabels] = useState<Record<string, string>>({});
   const [pendingRevoke, setPendingRevoke] = useState<string | null>(null);
@@ -161,8 +163,7 @@ export function RemoteApp() {
     sessionEpoch.current++;
     summaryRequest.current++;
     deviceRequest.current++;
-    setSummary(null);
-    setSummaryFetchedAt(null);
+    setSummaryRead(null);
     setDevices(null);
     setPendingRevoke(null);
     setDeviceMutationBusy(null);
@@ -195,21 +196,40 @@ export function RemoteApp() {
     return () => { canceled = true; };
   }, []);
   useEffect(() => {
-    // Incident and metric reads expire after 45 seconds. Re-evaluate freshness
-    // every second so a hung refresh cannot extend the display by 30 seconds.
-    const timer = window.setInterval(() => setClock(performance.now()), 1_000);
-    return () => window.clearInterval(timer);
+    const updateClock = () => setClock(performance.now());
+    const timer = window.setInterval(updateClock, 1_000);
+    document.addEventListener("visibilitychange", updateClock);
+    window.addEventListener("pageshow", updateClock);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", updateClock);
+      window.removeEventListener("pageshow", updateClock);
+    };
   }, []);
+  const summaryDeadline = summaryRead ? summaryRead.receivedAt + summaryFreshnessMs - summaryRead.ageAtReceiptMs : null;
+  useEffect(() => {
+    if (summaryDeadline === null) return;
+    const remaining = Math.ceil(summaryDeadline - performance.now());
+    const timer = window.setTimeout(() => setClock(performance.now()), Math.max(0, remaining));
+    return () => window.clearTimeout(timer);
+  }, [summaryDeadline]);
   const load = async () => {
     const epoch = sessionEpoch.current;
     const requestId = ++summaryRequest.current;
+    const startedAt = performance.now();
     try {
       const { status, data } = await call("summary");
       if (epoch !== sessionEpoch.current || requestId !== summaryRequest.current) return;
       const parsed = status === 200 ? parseRemoteSummaryResponse(data) : null;
       if (parsed) {
-        const fetchedAt = performance.now();
-        setClock(fetchedAt); setSummaryFetchedAt(fetchedAt); setSummary(parsed);
+        const receivedAt = performance.now();
+        // The gateway reports age when it builds the reply. The whole
+        // request gives a conservative bound on time spent delivering it.
+        const ageAtReceiptMs = parsed.observation
+          ? parsed.observation.source_age_ms + receivedAt - startedAt
+          : 0;
+        setClock(receivedAt);
+        setSummaryRead({ summary: parsed, receivedAt, ageAtReceiptMs });
         // An acknowledgment belongs to what was on screen, not to a future
         // source refresh. Never persist it or send a mutation to the hub.
         setIncidentAcknowledged(false);
@@ -231,8 +251,7 @@ export function RemoteApp() {
     setSessionExpiresAt(null); // Rotation may change the expiry; never invent a new lifetime.
     setPendingRevoke(null);
     setDeviceMutationBusy(null);
-    setSummary(null);
-    setSummaryFetchedAt(null);
+    setSummaryRead(null);
     setIncidentAcknowledged(false);
     // Only the server can establish the lifetime of the rotated cookie. A
     // stale or failed inspection cannot overwrite the new CSRF identifier.
@@ -396,11 +415,11 @@ export function RemoteApp() {
     } catch { if (epoch === sessionEpoch.current) setActionMessage(t.actionFailed); }
     finally { if (epoch === sessionEpoch.current) setDeviceMutationBusy(null); }
   };
-  // Independently validated C++ source age is optional for legacy v1; advance
-  // it monotonically from receipt and never invent a recovery state.
-  const freshSummary = summary && summaryFetchedAt !== null &&
-    clock >= summaryFetchedAt &&
-    clock - summaryFetchedAt + (summary.observation?.source_age_ms ?? 0) <= 45_000 ? summary : null;
+  const sinceReceiptMs = summaryRead ? clock - summaryRead.receivedAt : 0;
+  const freshSummary = summaryRead && summaryDeadline !== null && sinceReceiptMs >= 0 && clock < summaryDeadline
+    ? summaryRead.summary : null;
+  const sourceAgeSeconds = summaryRead ? Math.floor((summaryRead.ageAtReceiptMs + sinceReceiptMs) / 1000) : 0;
+  const secondsSinceReceipt = Math.floor(sinceReceiptMs / 1000);
   const rows: [string, string | number][] = freshSummary ? [
     [t.version, freshSummary.server.version], [t.running, freshSummary.server.running ? t.yes : t.no],
     [t.uptime, freshSummary.server.uptime_seconds], [t.connections, freshSummary.network.active_connections],
@@ -452,9 +471,7 @@ export function RemoteApp() {
               <div><dt>{t.gatewayReady}</dt><dd>{t.incidentReady}</dd></div>
               <div><dt>{t.serviceReady}</dt><dd>{!freshSummary.observation ? t.sourceUnknown :
                 freshSummary.server.running ? t.incidentReady : t.incidentDegraded}</dd></div>
-              <div><dt>{t.lastUpdated}</dt><dd>{freshSummary.observation ?
-                `${Math.max(0, Math.floor((freshSummary.observation.source_age_ms + clock - summaryFetchedAt!) / 1000))} s` :
-                t.sourceUnknown}</dd></div>
+              <div><dt>{t.lastUpdated}</dt><dd>{freshSummary.observation ? `${sourceAgeSeconds} s` : t.sourceUnknown}</dd></div>
               <div><dt>{t.chatDenied}</dt><dd>{freshSummary.chat.rejected}</dd></div>
               <div><dt>{t.maintenance}</dt><dd className="remote-unknown">{t.maintenanceUnknown}</dd></div>
             </dl>
@@ -466,8 +483,7 @@ export function RemoteApp() {
             {freshSummary.incidents?.state === "observed" && <div className="remote-timeline">
               <h3>{t.timeline}</h3>
               {freshSummary.incidents.events.length ? <ul>{freshSummary.incidents.events.map((event, i) =>
-                <li key={`${i}-${event.kind}`}>{eventName(event.kind)} · {event.age_seconds +
-                  Math.floor((clock - summaryFetchedAt!) / 1000)} {t.secondsAgo}</li>)}</ul> :
+                <li key={`${i}-${event.kind}`}>{eventName(event.kind)} · {event.age_seconds + secondsSinceReceipt} {t.secondsAgo}</li>)}</ul> :
                 <p className="remote-hint">{t.noEvents}</p>}
               {freshSummary.incidents.alerts.length > 0 && <p role="status">{t.alertTitle}: {freshSummary.incidents.alerts.length}</p>}
             </div>}
@@ -479,14 +495,13 @@ export function RemoteApp() {
                 <p role="status" className="remote-unknown">{t.retainedUnknown}</p> :
                 freshSummary.incidents.retained.events.length ?
                   <ul>{freshSummary.incidents.retained.events.map((event, i) =>
-                    <li key={`${i}-${event.kind}`}>{eventName(event.kind)} · {event.age_seconds +
-                      Math.floor((clock - summaryFetchedAt!) / 1000)} {t.secondsAgo}</li>)}</ul> :
+                    <li key={`${i}-${event.kind}`}>{eventName(event.kind)} · {event.age_seconds + secondsSinceReceipt} {t.secondsAgo}</li>)}</ul> :
                   <p className="remote-hint">{t.retainedEmpty}</p>}
             </section>}
           </section>}
           {freshSummary ? <dl className="remote-grid">{rows.map(([key, value]) =>
-            <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl> : <p>{t.loading}</p>}
-          {summary && !freshSummary && <p role="status">{t.stale}</p>}
+            <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl> :
+            <p role="status">{summaryRead ? t.stale : t.loading}</p>}
           {freshSummary && !freshSummary.search && !freshSummary.transfers && <p className="remote-hint">{t.noData}</p>}
           <section className="remote-devices">
             <h2>{t.devices}</h2>

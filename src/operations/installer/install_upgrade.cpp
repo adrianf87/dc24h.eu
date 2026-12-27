@@ -8,6 +8,7 @@
 #include "support.hpp"
 
 #include <algorithm>
+#include <exception>
 #include <iostream>
 
 namespace dc24h::installer {
@@ -292,13 +293,15 @@ void run_offline_upgrade(const fs::path& source, const fs::path& support, const 
         journal(folder, "installed-offline", {{"result", summary}});
         std::cout << summary.dump(2) << "\nUpgrade prepared offline; verify services before explicitly activating.\n";
     } catch (...) {
+        const auto failure = std::current_exception();
         recover_from_interrupt();
         recovery_journal(folder, "rollback-required");
         try {
             check_stopped();
-        } catch (const std::exception&) {
+        } catch (const std::exception& error) {
             recovery_journal(folder, "rollback-failed", {{"failure", "services-not-stopped"}});
-            throw;
+            std::cerr << "Cannot begin rollback: " << error.what() << '\n';
+            std::rethrow_exception(failure);
         }
         Strings failures;
         if (db_changed) {
