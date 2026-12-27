@@ -135,7 +135,7 @@ Resume with the same settings and original secrets. Do not remove the private in
 
 The hub handles registered authentication, chat, search requests and results, transfer coordination, moderation, persistent bans, and account and role maintenance. Clients search their own shares and transfer file data directly. [Search routing](doc/us/SEARCH_ROUTING.md) · [Result routing](doc/us/RESULT_ROUTING.md)
 
-The seven roles are Guest, Registered, VIP, Moderator, Operator, Administrator, and Owner. Global limits apply to all roles. Use the documented maintenance workflow for account, role, and ADC credential changes. [Permissions (EN)](doc/us/PERMISSIONS.md) · [PL](doc/pl/PERMISSIONS.md) · [Live bans](doc/us/LIVE_BANS.md)
+The seven public roles are Guest, Registered, VIP, Moderator, Operator, Administrator, and Owner. Global limits apply to all roles. The running hub refreshes accounts, ADC credentials and bans from MariaDB. It updates eligible online sessions when their roles change. [ADC authentication](doc/us/ADC_AUTHENTICATION.md) · [Permissions (EN)](doc/us/PERMISSIONS.md) · [PL](doc/pl/PERMISSIONS.md) · [Live bans](doc/us/LIVE_BANS.md)
 
 ## Development history
 

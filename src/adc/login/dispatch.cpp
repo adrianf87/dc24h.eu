@@ -238,13 +238,19 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             // The manager enforces this again on registration. Preflight before
             // welcome planning/queueing so a full hub discloses no user list.
             const auto nickname = *metadata.field("NI");
-            if (sessions_.users_full() && !(limits_.authentication && limits_.authentication->is_pinger(nickname))) {
+            if (sessions_.users_full() &&
+                !(authentication_available_ && limits_.authentication && limits_.authentication->is_pinger(nickname))) {
                 reject(peer,"211",{},"Hub user limit reached"); return;
             }
             if (limits_.authentication) {
                 try {
                     if (!authentication_limiter_.admit_ip(peer.peer_address,chat_now)) { limit_authentication(peer); return; }
-                    auto decision = limits_.authentication->prepare(nickname,cid,peer.lifecycle.transport(),peer.authentication);
+                    AuthenticationPreparation decision = GuestAuthentication{};
+                    if (authentication_available_) {
+                        decision = limits_.authentication->prepare(nickname, cid, peer.lifecycle.transport(), peer.authentication);
+                    } else if (!limits_.authentication->allows_identity(nickname, cid, {})) {
+                        decision = DeniedAuthentication{};
+                    }
                     if (std::holds_alternative<DeniedAuthentication>(decision)) { reject(peer,"223"); return; }
                     if (auto* required = std::get_if<PasswordAuthentication>(&decision)) {
                         if (required->account_id == 0 || required->account_id > 9223372036854775807ULL || !accounts::account_role(required->role)) { reject(peer,"210"); return; }

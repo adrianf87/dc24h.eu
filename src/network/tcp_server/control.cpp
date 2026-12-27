@@ -22,7 +22,14 @@ std::optional<admin::KickError> TcpServer::request_kick(admin::VerifiedKickActor
 }
 
 void TcpServer::publish_bans(std::shared_ptr<const bans::Directory> policy) noexcept {
-    if(policy){std::atomic_store(&pending_bans_,std::move(policy));}
+    if (!policy) { return; }
+    std::atomic_store(&pending_bans_, std::move(policy));
+    wake_reactor();
+}
+
+void TcpServer::publish_authentication(std::shared_ptr<const adc::AuthenticationSource> policy) noexcept {
+    std::atomic_store(&pending_authentication_, std::move(policy));
+    wake_reactor();
 }
 
 bool TcpServer::reload_tls() {

@@ -17,8 +17,9 @@ nie mogą się logować ani zatwierdzać operacji. Spis nie oznacza obecności o
 Prywatne serwisowe API/WebAdmin pozwala utworzyć wyłączone konto Registered,
 zmienić rolę i po weryfikacji aktywować konto. Administrator nadaje Moderator,
 Operator i niższe role; Owner może dodatkowo nadać Administrator. Cel i nadawana
-rola muszą być ściśle niższe od wykonawcy. Zmiana roli wyłącza konto i usuwa
-poświadczenie ADC. Po aktywacji nadaj nowe, osobne hasło ADC i uruchom hub ponownie.
+rola muszą być ściśle niższe od wykonawcy. Hub stosuje zwykłe zmiany rangi przy
+następnym odświeżeniu kont. Nadanie lub odebranie roli Pinger wymaga ponownej
+aktywacji i ustawienia hasła ADC.
 
 Strona Operatorzy wywołuje `GET /api/v1/accounts?staff_after=0`, następnie korzysta
 z kursora `next_after`. SQL filtruje role przed ograniczeniem strony do 25 kont,
@@ -43,10 +44,9 @@ uwierzytelnianie ADC wyłączone, aktualny czysty katalog migracji huba (odrzuca
 historię pending i dirty). Przyrost Operators nie zmieniał plików SQL; bieżące
 bazy używają migracji huba 0001–0014.
 
-Zatrzymaj **wszystkie** instancje huba i procesy zapisujące dane serwisowe.
-`--confirm-stopped` potwierdza wykonanie tej czynności; nie zatrzymuje ani nie
-wykrywa innych procesów. Katalogi uwierzytelniania są niezmienne od startu,
-więc istniejące sesje nie otrzymują nowych ról. Konfigurację, hasła i katalogi
+Przed utworzeniem lub przekazaniem własności zatrzymaj wszystkie instancje
+huba i procesy zapisujące dane serwisowe, a następnie użyj `--confirm-stopped`.
+Nowe poświadczenie ADC hub wczytuje podczas pracy. Konfigurację, hasła i katalogi
 utrzymuj pod zaufanym UID usługi. Plik hasła musi być zwykły, należeć do tego
 samego UID, mieć prywatne prawa 0600/0400, jedno dowiązanie i nie być symlinkiem.
 Hasła nie są wartościami argumentów procesu. Narzędzie czyści własne bufory
@@ -97,9 +97,8 @@ bezpośrednie zapisy SQL pozostają poza tym protokołem i muszą być zatrzyman
 
 Konto i weryfikator powstają atomowo. Nowy Owner nie otrzymuje tożsamości ADC,
 hasła ADC ani sesji. Przed logowaniem do huba jawnie powiąż sprawdzoną tożsamość
-i nadaj osobne hasło ADC przez istniejące zaufane interfejsy `IdentityRepository`
-i `AdcCredentialService`, następnie uruchom hub. Nadawanie ADC w przeglądarce
-i ogólne narzędzie kont dla użytkownika pozostają planowane. Hasło konta może
+i nadaj osobne hasło ADC zaufanym lokalnym poleceniem dla właściciela.
+Szczegóły opisuje [uwierzytelnianie ADC](ADC_AUTHENTICATION.md). Hasło konta może
 od razu zatwierdzać serwisowe zarządzanie kontami/zespołem. Bootstrap nie jest
 udostępniony przez HTTP, WebAdmin ani polecenia klienta ADC.
 

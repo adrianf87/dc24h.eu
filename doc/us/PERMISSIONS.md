@@ -60,8 +60,8 @@ Ranks are explicit, not the underlying C++ enum numbers. Capability inheritance
 never bypasses global feature switches, guest restrictions where applicable,
 connection permissions, source/identity checks, ADCS requirements or flood/resource
 limits. Owner receives all recognized capabilities, not an OS privilege or a
-bypass of security controls. Account roles remain immutable within each startup
-authentication directory; edits require stopped-hub maintenance and restart.
+bypass of security controls. Build 88 applies stored account roles to running
+sessions at the next account refresh.
 
 | Permission key | Enforcing mechanism available in this increment |
 | --- | --- |
@@ -131,11 +131,10 @@ This increment does not provision a production Owner or change existing accounts
 
 `AccountManagementService::change_role` reuses the transactional management service:
 validate/prove before locking, lock actor/target in ID order, recheck complete
-snapshots and the exact verifier, increment revision, change role, disable the
-target and delete its encrypted ADC credential in the same transaction. The account
-password verifier and identity mappings are preserved. Stale snapshots, failed
-proof, SQL/permission failures and uncertain commit outcomes do not trigger replay.
-Existing account maintenance still requires all serving instances to be stopped.
+snapshots and the exact verifier, then increment the revision and change the
+role. Ordinary role changes preserve the account status, credential and identity.
+Moving to or from Pinger disables the target and removes its ADC credential.
+Stale snapshots, failed proof and uncertain outcomes require a fresh read before retrying.
 
 The local maintenance HTTP route is:
 
@@ -151,10 +150,8 @@ limits and redacted responses. GET account metadata is authorized by the private
 service token; it is not a new browser account-login session. Mutation authority
 comes from the freshly proven actor, never a role string supplied by the browser.
 
-After a role change, review the returned revision/status, explicitly reactivate
-when appropriate, enroll a fresh separate ADC password through the existing trusted
-service after activation, then stop maintenance and restart the serving hub. Role
-changes do not silently upgrade an existing network session.
+The hub publishes the new role and ADC flag after the next database refresh.
+For a Pinger transition, activate the account and enroll a fresh separate ADC password.
 
 ## Schema, API and panel
 

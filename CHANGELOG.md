@@ -2,6 +2,8 @@
 
 ## dc24h.eu RC.2 Build 88
 
+- Refresh registered accounts and bans from MariaDB during operation. Apply role changes to active sessions and their ADC flags. Close sessions and cancel pending logins when their ADC access is revoked.
+- Add trusted local ADC password enrollment for active accounts and update WebAdmin account and ban messages for live refresh.
 - Verify local historical RC1 reports against the exact GitHub ZIP entry hashes and Ubuntu images. Accept the original eight-package APT report and check both dependency-audit summaries.
 - Preserve operator settings in `dc24h.ini` when the browser or offline installer updates the hub's managed settings and records the new file inventory.
 - Clear the Remote WebAdmin passkey list during session rotation and show a list refresh error if the updated inventory is unavailable.

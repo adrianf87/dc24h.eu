@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace dc24h::i18n::us {
-inline constexpr std::array<std::string_view, 267> messages{{
+inline constexpr std::array<std::string_view, 269> messages{{
     "Invalid ban input",
     "Ban authorization refused",
     "Ban revision is stale",
@@ -31,6 +31,8 @@ inline constexpr std::array<std::string_view, 267> messages{{
     "Ownership transfer completed",
     "Ownership outcome unknown; inspect storage before retrying",
     "Ownership operation refused",
+    "ADC enrollment outcome unknown. Inspect storage before retrying.",
+    "ADC enrollment refused",
 
     "Invalid role permission configuration",
     "Invalid ADC authentication configuration",

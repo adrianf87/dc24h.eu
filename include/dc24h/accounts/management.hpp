@@ -14,11 +14,9 @@ public:
 private:
     ManagementErrorKind kind_;
 };
-// Trusted synchronous maintenance API, never a reactor/public HTTP operation.
-// Stop the hub before writes: startup directories retain old secrets/access.
-// Existing-account operations atomically increment the target revision and delete
-// its ADC credential. Creation inserts a new disabled account and verifier.
-// Re-enroll a separate ADC password and restart before serving again.
+// Trusted synchronous account management. Existing-account operations atomically
+// increment the target revision. Password and activation changes revoke the ADC
+// credential. Creation inserts a new disabled account and verifier.
 // Borrowed plaintext stays caller-owned; the service wipes its verifier buffers.
 // No migration, automatic retry, live grant or secret in the result.
 class AccountManagementService final {
@@ -43,8 +41,8 @@ public:
     [[nodiscard]] StoredAccount activate_account(const StoredAccount& actor,
         std::optional<std::string_view> actor_password, const StoredAccount& expected, Timestamp changed_at);
     // Stronger actor and strictly lower proposed rank. The proposed role must
-    // differ from the current role. Disables the target and removes ADC
-    // credentials; ownership bootstrap/transfer is not this operation.
+    // differ from the current role. Ordinary role changes preserve status and
+    // credentials. A transition to or from Pinger requires fresh enrollment.
     [[nodiscard]] StoredAccount change_role(const StoredAccount& actor,
         std::optional<std::string_view> actor_password, const StoredAccount& expected, Role role, Timestamp changed_at);
     // Local trusted provisioning only, never exposed through HTTP. First Owner

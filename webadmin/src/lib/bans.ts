@@ -42,11 +42,11 @@ export function parseBan(value:unknown):Ban{
 }
 export function parseBans(value:unknown){
  if(!value||typeof value!=="object")throw new Error("Invalid bans");const r=value as Record<string,unknown>;
- if(r.maintenance!==true||r.restart_required!==true||!Array.isArray(r.bans)||r.bans.length>16||!(r.next_after===null||id(r.next_after)))throw new Error("Invalid bans");
+ if(r.maintenance!==true||typeof r.restart_required!=="boolean"||!Array.isArray(r.bans)||r.bans.length>16||!(r.next_after===null||id(r.next_after)))throw new Error("Invalid bans");
  const bans=r.bans.map(parseBan);
  if(bans.some((b,i)=>i&&BigInt(b.id)<=BigInt(bans[i-1].id))||(r.next_after!==null&&(bans.length!==16||r.next_after!==bans.at(-1)?.id)))throw new Error("Invalid bans page");
  const observed_at=parseObservedAt(r.observed_at);
- return {maintenance:true as const,restart_required:true as const,bans,next_after:r.next_after as string|null,...(observed_at===undefined?{}:{observed_at})};
+ return {maintenance:true as const,restart_required:r.restart_required,bans,next_after:r.next_after as string|null,...(observed_at===undefined?{}:{observed_at})};
 }
 
 export type BanState="permanent"|"temporary"|"expired"|"revoked"|"unknown";
@@ -72,9 +72,9 @@ export function parseObservedAt(value:unknown):number|undefined{
 }
 export function parseBanResult(value:unknown){
  if(!value||typeof value!=="object")throw new Error("Invalid ban response");const r=value as Record<string,unknown>;
- if(r.maintenance!==true||r.restart_required!==true)throw new Error("Invalid ban response");
+ if(r.maintenance!==true||typeof r.restart_required!=="boolean")throw new Error("Invalid ban response");
  const observed_at=parseObservedAt(r.observed_at);
- return {maintenance:true as const,restart_required:true as const,ban:parseBan(r.ban),...(observed_at===undefined?{}:{observed_at})};
+ return {maintenance:true as const,restart_required:r.restart_required,ban:parseBan(r.ban),...(observed_at===undefined?{}:{observed_at})};
 }
 export const DURATION_UNITS={seconds:1,minutes:60,hours:3600,days:86400} as const;
 export function durationSeconds(value:string,unit:string):number{

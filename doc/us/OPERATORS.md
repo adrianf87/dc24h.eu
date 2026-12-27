@@ -20,8 +20,8 @@ Use the existing private maintenance Accounts API/WebAdmin to create a disabled
 Registered account, change its role and activate it after review. Administrator
 may assign Moderator/Operator and lower roles; Owner may additionally assign
 Administrator. Actors and proposed roles must follow the strictly lower-rank
-rules. Role change disables the account and removes its ADC credential. After
-activation, enroll a fresh separate ADC password and restart serving instances.
+rules. The hub applies ordinary role changes during the next account refresh.
+Moving to or from Pinger requires activation and new ADC password enrollment.
 
 The Operators page requests `GET /api/v1/accounts?staff_after=0`, then uses the
 returned `next_after` cursor. Filtering occurs in SQL before each bounded page of
@@ -46,10 +46,9 @@ enabled and ADC authentication disabled. It requires the current clean hub
 catalog (pending and dirty migration history refused). The Operators increment
 itself did not change SQL files; current databases use hub migrations 0001–0014.
 
-Stop **every** serving hub and maintenance writer before use. The explicit
-`--confirm-stopped` acknowledges this requirement; it does not stop or detect
-other processes. Startup authentication directories are immutable, so an existing
-session must never be treated as updated by maintenance. Keep configuration,
+For ownership bootstrap and transfer, stop every serving hub and maintenance
+writer and use `--confirm-stopped`. For ADC enrollment, the running hub reads
+the new credential on the next refresh. Keep configuration,
 database credentials, account proofs and runtime paths under the trusted service
 UID. Password files must be regular, same-UID, private (0600/0400), single-link and
 not symlinks. Passwords are not accepted as command-line values. File contents and
@@ -103,9 +102,8 @@ must remain stopped: they are outside this application lock protocol.
 
 Creation is atomic with credential insertion. The new Owner has no ADC identity,
 ADC password or live session. For hub login, explicitly bind a checked identity
-and enroll a separate ADC password through the existing trusted
-`IdentityRepository`/`AdcCredentialService` interfaces before restarting. Browser
-ADC enrollment and a general end-user provisioning CLI remain future work.
+and enroll a separate ADC password through the trusted local Owner enrollment
+command. [ADC authentication](ADC_AUTHENTICATION.md)
 The account password can prove maintenance account/staff operations immediately.
 Bootstrap is unavailable through HTTP, WebAdmin and ADC client commands.
 

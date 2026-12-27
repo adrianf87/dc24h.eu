@@ -13,7 +13,7 @@ test("accounts selection, confirmed writes, stale errors and Polish mobile",asyn
  await page.goto("/#accounts");
  await expect(page.getByRole("heading",{name:"Account management",level:1})).toBeVisible();
  await page.getByRole("button",{name:account.name,exact:true}).click();
- const hubSnapshot="A running hub keeps the previous ADC credential and role until restart.";
+ const hubSnapshot="The running hub applies saved account changes on the next refresh.";
  await page.getByLabel("Operation",{exact:true}).selectOption("disable");
  await expect(page.getByText(hubSnapshot)).toBeVisible();
  await page.getByLabel("Operation",{exact:true}).selectOption("reset");
@@ -37,7 +37,7 @@ test("accounts selection, confirmed writes, stale errors and Polish mobile",asyn
  await page.setViewportSize({width:390,height:844});await page.getByLabel("Interface language").selectOption("pl");
  await expect(page.getByRole("heading",{name:"Zarządzanie kontami",level:1})).toBeVisible();
  await page.getByLabel("Operacja",{exact:true}).selectOption("disable");
- await expect(page.getByText("Działający hub zachowuje poprzednie poświadczenie ADC i rolę do restartu.")).toBeVisible();
+ await expect(page.getByText("Działający hub stosuje zapisane zmiany konta przy następnym odświeżeniu.")).toBeVisible();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
 test("unavailable account service disables writes",async({page})=>{

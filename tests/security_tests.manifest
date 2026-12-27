@@ -19,6 +19,7 @@ security.roles
 security.threat_model
 security.unit
 integration:accounts.adc_authentication.process
+integration:accounts.live_refresh.process
 integration:accounts.owner_cli.process
 integration:accounts.webadmin.process
 integration:database.process

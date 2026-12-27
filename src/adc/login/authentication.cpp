@@ -1,4 +1,4 @@
-#include "internal.hpp"
+#include "output.hpp"
 
 namespace dc24h::adc {
 using namespace login_detail;
@@ -16,6 +16,79 @@ void LoginHub::limit_authentication(Peer& peer) {
     reject(peer,"223",{}, {},users::CloseCause::authentication_limit);
 }
 
+void LoginHub::replace_authentication(std::shared_ptr<const AuthenticationSource> policy) {
+    const bool available = bool(policy);
+    if (available == authentication_available_ &&
+        (!available || policy == limits_.authentication)) { return; }
+    if (!available && !limits_.authentication) { return; }
+    const auto previous = limits_.authentication;
+    if (available) { limits_.authentication = std::move(policy); }
+    authentication_available_ = available;
+
+    for (auto& [id, owned] : peers_) {
+        auto& peer = *owned;
+        if (peer.lifecycle.closing() || peer.lifecycle.immediate() || !peer.session.info()) { continue; }
+        const auto& info = *peer.session.info();
+        const auto nickname = *info.field("NI");
+        auto account = peer.pending_account;
+        if (const auto auth = peer.lifecycle.authentication()) { account = auth->account_id.value(); }
+        else if (peer.verified_account) { account = peer.verified_account->value(); }
+
+        if (!account && limits_.authentication->allows_identity(nickname, *info.field("ID"), {})) { continue; }
+        std::optional<accounts::Role> role;
+        if (available && account && previous) {
+            role = limits_.authentication->revalidate(*previous, nickname, peer.lifecycle.transport(), *account);
+        }
+        if (role && *role == peer.authentication_role) { continue; }
+
+        const auto now = std::max(users::Clock::now(), peer.lifecycle.last_mutation());
+        // A pending login may already have queued a welcome with the old role.
+        // Cancel it before it can become ready. A ready user can change in place.
+        if (role && peer.lifecycle.ready() && *role != accounts::Role::pinger) {
+            try {
+                if (update_authenticated_role(peer, *role, now)) { continue; }
+            } catch (const std::bad_alloc&) {
+                // Close this lifetime if its updated presence cannot be staged.
+            }
+        }
+        peer.authentication.cancel();
+        check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::authentication_revoked, now));
+    }
+}
+
+bool LoginHub::update_authenticated_role(Peer& peer, accounts::Role role, users::TimePoint now) {
+    const auto& previous = *peer.session.info();
+    const auto share = limits_.hub_profile.share_limits.effective(role);
+    if (share.violation(previous.integer("SS").value_or(0))) { return false; }
+
+    auto candidate = previous;
+    candidate.authenticated_role_ = role;
+    Message delta{MessageType::broadcast, "INF", Command::inf, candidate.source().str(), {}, {}, {}, 0};
+    for (const std::string_view field : {"CT", "DE"}) {
+        auto parameter = candidate.public_parameter(field);
+        if (parameter != previous.public_parameter(field)) {
+            delta.parameters.push_back(parameter ? std::move(*parameter) : std::string(field));
+        }
+    }
+    std::shared_ptr<const PreparedFrame> frame;
+    if (!delta.parameters.empty()) {
+        const auto snapshot = serialize(candidate.public_message(candidate.source()));
+        const auto* complete = std::get_if<std::string>(&snapshot);
+        if (!complete || complete->size() > limits_.output_per_client) { return false; }
+        auto encoded = serialize(delta);
+        auto* wire = std::get_if<std::string>(&encoded);
+        if (!wire) { return false; }
+        frame = std::make_shared<const PreparedFrame>(PreparedFrame{std::move(delta), std::move(*wire)});
+    }
+
+    if (sessions_.update_authenticated_role(peer.lifecycle.id(), role, now)) { return false; }
+    // Search and transfer defaults are identical for all public account roles.
+    // Keep this lifetime's permission overrides, rate limits and mute state.
+    peer.authentication_role = role;
+    peer.session.commit_update(std::move(candidate));
+    if (frame) { relay(peer, frame, true); }
+    return true;
+}
 
 std::optional<users::AuthSession> LoginHub::authenticated_session(Id id) const noexcept {
     const auto key = users::SessionId::from_value(id);

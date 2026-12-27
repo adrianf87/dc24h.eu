@@ -145,7 +145,6 @@ StoredAccount AccountManagementService::perform(Action action,const StoredAccoun
             (action != Action::change && (actor.account.id() == target.account.id() ||
              !security::can_manage(actor.account.role(),target.account.role())))) { fail(ManagementErrorKind::unauthorized); }
         if(action==Action::role&&!security::can_assign(actor.account.role(),target.account.role(),role)){fail(ManagementErrorKind::unauthorized);}
-        // A same-role write would still disable the account and wipe ADC credentials.
         if(action==Action::role&&role==target.account.role()){fail(ManagementErrorKind::invalid_input);}
         if (time < actor.account.times().updated_at || time < target.account.times().updated_at || time > max_timestamp) {
             fail(ManagementErrorKind::invalid_input);
@@ -154,8 +153,15 @@ StoredAccount AccountManagementService::perform(Action action,const StoredAccoun
         const bool changes_password = action == Action::change || action == Action::reset;
         if (changes_password) { detail::validate_password(replacement); }
         if (action == Action::change && proof == replacement) { fail(ManagementErrorKind::invalid_password); }
-        const auto next = std::get<Account>(target.account.with_access(action==Action::role?role:target.account.role(),
-            action == Action::change ? target.account.status() : action == Action::activate ? Status::active : Status::disabled,time));
+        // Pinger credentials can be deployed to external monitors, separate
+        // from the credentials used for public hub access.
+        const bool preserve_role_access = action == Action::role && role != Role::pinger &&
+            target.account.role() != Role::pinger;
+        auto status = Status::disabled;
+        if (action == Action::activate) { status = Status::active; }
+        else if (action == Action::change || preserve_role_access) { status = target.account.status(); }
+        const auto next = std::get<Account>(target.account.with_access(
+            action == Action::role ? role : target.account.role(), status, time));
         AccountRepository repository(connection_);
         repository.require_schema();
         RegistrationService(connection_).require_credentials_schema();
@@ -199,7 +205,7 @@ StoredAccount AccountManagementService::perform(Action action,const StoredAccoun
                 "ON DUPLICATE KEY UPDATE verifier=VALUES(verifier),created_at=VALUES(created_at)",bound);
             if (written.affected_rows < 1 || written.affected_rows > 2) { fail(ManagementErrorKind::invalid_record); }
         }
-        if (connection_.execute_prepared("DELETE FROM dc24h_account_adc_credentials WHERE account_id=?",
+        if (!preserve_role_access && connection_.execute_prepared("DELETE FROM dc24h_account_adc_credentials WHERE account_id=?",
             parameters(target.account.id().value())).affected_rows > 1) { fail(ManagementErrorKind::invalid_record); }
         if (!recovery_digest.empty()) {
             // The new revision also invalidates existing sessions and login codes.

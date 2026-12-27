@@ -133,7 +133,7 @@ export function Accounts({t,staff=false}:{t:Copy;staff?:boolean}) {
           <option value="">{t.accountsRoleChoose}</option>
           {roleChoices.map(r=><option key={r} value={r}>{t[`role_${r}`]}</option>)}
         </select></label>}
-        {(action==="reset"||action==="disable"||action==="role")&&<p className="accounts-maintenance">{t.accountsHubSnapshot}</p>}
+        {(action==="password"||action==="reset"||action==="disable"||action==="role")&&<p className="accounts-maintenance">{t.accountsHubSnapshot}</p>}
         {action!=="password"&&<label>{t.accountsActor}<input name="actor_id" required inputMode="numeric" pattern="[1-9][0-9]{0,18}" autoComplete="off" defaultValue={actor?.id??""} readOnly={!!actor}/></label>}
         <label>{action==="password"?t.accountsCurrentProof:t.accountsAdminProof}<input name="proof" type="password" required maxLength={1024} autoComplete="off"/></label>
         {["create","password","reset"].includes(action)&&<label>{t.accountsNewPassword}<input name="password" type="password" required minLength={15} maxLength={1024} autoComplete="new-password"/></label>}

@@ -41,8 +41,8 @@ Plik zawiera dokładnie 64 małe cyfry szesnastkowe i opcjonalnie końcowy znak 
 ## Przygotowanie i konfiguracja
 
 1. Jawnie wykonaj `dc24h --config /etc/dc24h/dc24h.ini --migrate-database` z uprawnieniami migracji. SQL 1–5 pozostaje bez zmian; v6 dodaje wyłącznie tabelę szyfrowanych haseł ADC. Start huba nie migruje bazy automatycznie.
-2. Użyj istniejących zaufanych API C++ Registration, AccountRepository i IdentityRepository: utwórz konto, jawnie je aktywuj i powiąż dokładny nick ADC oraz Tiger CID. Zachowaj PID/CID klienta. Nazwa konta może różnić się od nicka ADC.
-3. Wczytaj `AdcSecretKey::load(path)` i wywołaj `AdcCredentialService(connection, *key).enroll(account_id, account_password, adc_password, created_at)`. Wywołujący autoryzuje operację administracyjną; serwis dodatkowo sprawdza oryginalne hasło scrypt. Wymaga powiązania tożsamości, sprawdza dane/czas i prowadzi własną transakcję INSERT. Odmawia ponownego zapisu, bez nadpisania/resetu. Konto może być wyłączone podczas przygotowania, lecz logowanie wymaga statusu active. Hasła są pożyczone; za ich wymazanie odpowiada wywołujący. SQL/scrypt wykonuj poza reactorem.
+2. Utwórz i aktywuj konto. Wcześniejsze powiązanie może wskazywać inny nick ADC. Dla kont bez powiązania użyj nazwy konta i ADCS.
+3. Ustaw hasło ADC opisanym niżej poleceniem lokalnym albo przez zaufane API C++ `AdcCredentialService`. Usługa sprawdza hasło konta i wymagania hasła ADC, a następnie zapisuje nowe poświadczenie w jednej transakcji. Aby wymienić poświadczenie, zmień lub zresetuj hasło konta, a potem ustaw nowe hasło ADC. [Zarządzanie kontami](ACCOUNT_MANAGEMENT.md)
 4. Włącz poniższą konfigurację i uruchom hub ponownie. Schemat musi być aktualny i czysty. Ograniczony katalog startowy sprawdza szyfrogramy przed otwarciem portów; błędna baza, klucz lub zapis zatrzymują start z błędem bez danych poufnych. `--check-config` sprawdza plik klucza i TLS bez połączenia z MariaDB, więc nie potwierdza zgodności szyfrogramów. Polecenia statusu/migracji nie wczytują sekretów kont.
 
 ```ini
@@ -53,9 +53,23 @@ max_accounts = 1024
 require_tls = on
 ```
 
-Skonfiguruj również bazę i działający nasłuch ADCS z certyfikatami (zobacz [Konfiguracja](CONFIGURATION.md)). Uwierzytelnianie domyślnie jest wyłączone, bez domyślnego klucza. Ścieżka względna jest liczona od katalogu INI. `max_accounts` przyjmuje 1–4096 i obejmuje wszystkie powiązane konta, także wyłączone i bez hasła ADC; przekroczenie limitu zatrzymuje start, zamiast pomijać zastrzeżone tożsamości. Odczyt katalogu wymaga SELECT metadanych migracji, kont, powiązań i haseł ADC, bez tabeli oryginalnych weryfikatorów scrypt. Przygotowanie hasła dodatkowo wymaga uprawnień weryfikacji i zapisu. Nie ma haseł w argumentach CLI, HTTP ani WebAdmin; w tym etapie administrację zapewnia zaufane API C++.
+Skonfiguruj również MariaDB i nasłuch ADCS z certyfikatami. Uwierzytelnianie jest domyślnie wyłączone i wymaga wskazania pliku klucza. Ścieżka względna jest liczona od katalogu INI. `max_accounts` przyjmuje 1–4096 i obejmuje wszystkie konta, również wyłączone i oczekujące na ustawienie hasła ADC. Przekroczenie limitu powoduje niedostępność katalogu. Hub odczytuje metadane migracji, konta, powiązania i poświadczenia ADC. Do ustawienia hasła służy oddzielne zaufane połączenie SQL z uprawnieniami weryfikacji i zapisu. [Konfiguracja](CONFIGURATION.md)
 
-**Statusy, powiązania i hasła są migawką startową. Po zmianie lub odebraniu dostępu zrestartuj hub, aby zastąpić katalog i rozłączyć stare sesje.** Nie ma przeładowania, rotacji ani unieważniania na żywo. Reactor nie wykonuje SQL ani scrypt; odszyfrowuje ograniczony zapis przy tworzeniu wyzwania, natychmiast wymazuje hasło i przechowuje wyłącznie oczekiwany skrót do obsługi PAS.
+## Zmiany kont w Build 88
+
+Hub pobiera spójną listę kont z MariaDB mniej więcej co sekundę. Zapisana zmiana rangi aktualizuje uprawnienia sesji, listę online w WebAdminie i flagę ADC `CT`. Hub rozłącza sesję, jeśli użytkownik nie mieści się w limicie sesji nowej rangi lub nie spełnia jej limitów rozmiaru udostępnianych plików. Zmiana rangi lub poświadczenia w trakcie logowania wymaga ponownego połączenia. Wyłączenie konta, usunięcie lub wymiana hasła ADC oraz zmiana przypisanego nicka unieważniają powiązane sesje. Zarejestrowanie nicka rozłącza gościa, który już go używa.
+
+Po błędzie odczytu hub zawiesza dostęp zarejestrowanych kont do czasu poprawnego odczytu. Znane nicki pozostają zastrzeżone. Hub zapisuje zdarzenia `account_refresh_unavailable` i `account_refresh_recovered`. Odczyt banów działa niezależnie.
+
+Po utworzeniu i aktywacji zwykłego konta lub zmianie jego hasła ustaw oddzielne hasło ADC lokalnym poleceniem. Konfiguracja serwisowa wskazuje bazę huba i zaufane konto SQL z uprawnieniami do zapisania poświadczenia.
+
+```sh
+dc24h-owner --config /etc/dc24h/owner-maintenance.ini --hub-enroll-account NAZWA \
+  --adc-key-file /etc/dc24h/adc.key --password-file account.password \
+  --adc-password-file adc.password
+```
+
+Użyj prywatnych plików haseł i dotychczasowego klucza ADC. Hasło konta potwierdza ustawienie hasła ADC. Klient używa osobnego hasła ADC po następnym odświeżeniu. Hub korzysta z nazwy konta lub z przypisanego wcześniej nicka ADC. Owner i Pinger mają osobne polecenia. [Operatorzy](OPERATORS.md) · [Pinger](HUB_COMMANDS.md#konta-pinger)
 
 ## Protokół i dostęp
 

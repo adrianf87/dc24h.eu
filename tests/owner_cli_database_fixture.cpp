@@ -71,8 +71,8 @@ std::string bootstrap_hub_owner(const OwnerFixture& f) {
     const std::string cid = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFA";
     const Arguments enroll{"--hub-enroll-owner", "HubOwnerCLI", "--nickname", "HubOwnerCLI", "--cid", cid,
                            "--adc-key-file", f.key.string(), "--adc-password-file", f.adc.string(), "--password-file", proof};
-    f.call(enroll);
     auto invalid = enroll;
+    f.call(append(enroll, {"--hub-enroll-account", "HubOwnerCLI"}));
     invalid[1] = "OwnerCLISuccessor";
     f.stopped(invalid);
     invalid = enroll;
@@ -86,7 +86,7 @@ std::string bootstrap_hub_owner(const OwnerFixture& f) {
     fs::permissions(f.key, private_mode);
     require(f.database.sql("SELECT COUNT(*) FROM dc24h.dc24h_account_adc_credentials") == "0");
     require(f.database.sql("SELECT COUNT(*) FROM dc24h.dc24h_account_identities WHERE account_id=" + owner) == "0");
-    contains(f.stopped(enroll, true), "owner_id=" + owner + " owner_revision=1");
+    contains(f.call(enroll, true), "owner_id=" + owner + " owner_revision=1");
     require(f.database.sql("SELECT COUNT(*) FROM dc24h.dc24h_account_adc_credentials") == "1");
     require(f.database.sql("SELECT CONCAT(nickname,':',cid) FROM dc24h.dc24h_account_identities WHERE account_id=" +
                            owner) == "HubOwnerCLI:" + cid);
@@ -232,11 +232,10 @@ void enroll_pinger(const OwnerFixture& f, const std::string& owner) {
            pinger + ",verifier,created_at FROM dc24h.dc24h_account_credentials WHERE account_id=" + owner + ';');
     const Arguments enroll{"--hub-enroll-pinger", "MonitorCLI", "--adc-key-file", f.key.string(),
                            "--password-file", f.proof.string(), "--adc-password-file", f.wrong.string()};
-    f.call(enroll);
     auto invalid = enroll;
     invalid[1] = "OwnerCLISuccessor";
     f.stopped(invalid);
-    contains(f.stopped(enroll, true), "pinger_id=" + pinger + " pinger_revision=1");
+    contains(f.call(enroll, true), "pinger_id=" + pinger + " pinger_revision=1");
     require(db.sql("SELECT COUNT(*) FROM dc24h.dc24h_account_adc_credentials WHERE account_id=" + pinger) == "1");
     require(db.sql("SELECT COUNT(*) FROM dc24h.dc24h_schema_migrations") == "14");
 }

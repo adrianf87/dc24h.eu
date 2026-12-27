@@ -79,6 +79,8 @@ public:
     // own-INF LF. Atomic, no-throw binding plus readiness; never upgrades guests.
     [[nodiscard]] MutationResult mark_authenticated_ready(SessionId id, accounts::AccountId account, TimePoint now,
         accounts::Role role = accounts::Role::registered) noexcept;
+    // A verified, ready account can move to another public role in place.
+    [[nodiscard]] MutationResult update_authenticated_role(SessionId id, accounts::Role role, TimePoint now) noexcept;
     // Trusted moderation adapter only; authorization belongs to Admin Core.
     [[nodiscard]] MutationResult set_chat_mute(SessionId id,ChatMute state,TimePoint now) noexcept;
     [[nodiscard]] std::optional<AuthSession> authenticated(SessionId id) const noexcept;

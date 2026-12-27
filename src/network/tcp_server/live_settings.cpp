@@ -4,6 +4,7 @@ namespace dc24h::network {
 using namespace tcp_detail;
 
 void TcpServer::Reactor::update_running_hub() {
+    update_access_policy();
     if (server.options_.current_live_settings) {
         auto settings = server.options_.current_live_settings();
         if (settings && settings != active_settings) {
@@ -28,6 +29,10 @@ void TcpServer::Reactor::update_running_hub() {
             job->done.notify_one();
         }
     }
+    if (server.listener_state_.load() == ListenerState::cooldown && Clock::now() >= resume_accepting) { rearm_listeners(); }
+}
+
+void TcpServer::Reactor::update_access_policy() {
     if(auto policy=std::atomic_load(&server.pending_bans_);policy!=current_bans){
         const auto closed=static_cast<std::uint64_t>(login.replace_bans(policy));
         current_bans=std::move(policy);
@@ -36,7 +41,7 @@ void TcpServer::Reactor::update_running_hub() {
         server.ban_closed_.store(before+std::min(closed,std::numeric_limits<std::uint64_t>::max()-before));
         if (closed != 0) { server.logger_.event_json(JsonCategory::admin, "ban_policy_enforced", {{"connections_closed", closed}}); }
     }
-    if (server.listener_state_.load() == ListenerState::cooldown && Clock::now() >= resume_accepting) { rearm_listeners(); }
+    login.replace_authentication(std::atomic_load(&server.pending_authentication_));
 }
 
 } // namespace dc24h::network

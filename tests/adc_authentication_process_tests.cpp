@@ -1,5 +1,7 @@
 #include "process_test_support.hpp"
 
+#include "dc24h/accounts/management.hpp"
+
 #include <gcrypt.h>
 #include <nlohmann/json.hpp>
 #include <openssl/ssl.h>
@@ -201,6 +203,7 @@ struct Options {
     std::string openssl;
     std::string ncdc;
     fs::path source;
+    std::string owner_cli;
 };
 
 class Socket {
@@ -226,7 +229,7 @@ private:
 
 struct Config {
     Config(const Options& options, std::string_view database, const fs::path& key,
-           bool require_tls = true, std::string_view policy = {});
+           bool require_tls = true, std::string_view policy = {}, unsigned login_timeout = 2);
     void append(std::string_view text) const;
     void enable_api();
     Json api(std::string_view path = "/api/v1/status", const Form& form = {}, int status = 200) const;
@@ -277,7 +280,7 @@ public:
     std::string finish();
     void refused(std::string first, std::string_view status = "ISTA 223 ");
     void refused();
-    void terminal(bool close_notify = false);
+    void terminal(bool close_notify = false, std::source_location where = std::source_location::current());
     void silence(std::chrono::milliseconds duration);
     void close();
     void timeout(std::chrono::milliseconds duration) const { socket_.timeout(duration); }
@@ -396,7 +399,7 @@ std::string Socket::read_all() const {
 }
 
 Config::Config(const Options& options, std::string_view database, const fs::path& key,
-               bool require_tls, std::string_view policy)
+               bool require_tls, std::string_view policy, unsigned login_timeout)
     : directory("dc24h-adc"), ini(directory.path / "hub.ini"),
       cert(directory.path / "certificate.pem"), api_socket(directory.path / "admin.sock") {
     const auto private_key = directory.path / "private.pem";
@@ -405,7 +408,7 @@ Config::Config(const Options& options, std::string_view database, const fs::path
                        "[tls]\ncertificate=" + cert.string() + "\nprivate_key=" + private_key.string() + "\n" +
                        std::string(database) + "[authentication]\nenabled=on\nkey_file=" + key.string() +
                        "\nrequire_tls=" + (require_tls ? "on" : "off") +
-                       "\n[security]\nlogin_timeout=2\nmax_accepts_per_minute=1000\n"
+                       "\n[security]\nlogin_timeout=" + std::to_string(login_timeout) + "\nmax_accepts_per_minute=1000\n"
                        "[chat]\nwelcome_message=Authentication ready.\n" + std::string(policy));
 }
 
@@ -657,13 +660,15 @@ void Peer::refused(std::string first, std::string_view status) {
 
 void Peer::refused() { refused(line()); }
 
-void Peer::terminal(bool close_notify) {
-    expect_equal(pending_, "");
+void Peer::terminal(bool close_notify, std::source_location where) {
+    require(pending_.empty(), "Unexpected buffered ADC data before transport close", where);
     if (tls_ && !close_notify) {
         // The hub may close the transport during a controlled shutdown.
         SSL_set_options(tls_.get(), SSL_OP_IGNORE_UNEXPECTED_EOF);
     }
-    expect_equal(receive(), std::optional(std::string{}));
+    const auto reply = receive();
+    require(reply.has_value(), "Timed out waiting for ADC transport close", where);
+    require(reply->empty(), "Unexpected ADC data before transport close", where);
     if (tls_ && close_notify) {
         expect_equal(SSL_shutdown(tls_.get()), 1);
         close();
@@ -1999,6 +2004,128 @@ void revocation(const Suite& suite) {
     excludes(recovered.log(), {password, "HPAS", "IGPA"});
 }
 
+void live_accounts(const Suite& suite) {
+    using namespace dc24h::accounts;
+    constexpr auto nickname = "LiveRegisteredADC";
+    constexpr unsigned seed = 193;
+    constexpr auto new_account_password = "Updated account password 73!";
+    constexpr auto new_adc_password = "Updated ADC password 74!";
+    Config config(suite.options, suite.database.config(), suite.key, true, {}, 8);
+    config.enable_api();
+    Hub hub(suite.options, config, true);
+
+    dc24h::database::Options options;
+    options.enabled = true;
+    options.socket = suite.database.socket;
+    options.password_file = suite.database.password_file;
+    dc24h::database::Connection database(options);
+    AccountManagementService management(database);
+    const auto owner = AccountRepository(database).find_by_name(*AccountName::create("RoleOwnerAccount"));
+    require(owner.has_value());
+    const auto now = [] {
+        return std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+    };
+    const auto enrollment_ini = config.directory.path / "enrollment.ini";
+    write_private_file(enrollment_ini, suite.database.config());
+    const auto enroll = [&](std::string_view proof, std::string_view adc_password) {
+        const auto proof_file = config.directory.path / "account-password";
+        const auto password_file = config.directory.path / "adc-password";
+        write_private_file(proof_file, std::string(proof) + '\n');
+        write_private_file(password_file, std::string(adc_password) + '\n');
+        run_command({suite.options.owner_cli, "--config", enrollment_ini.string(), "--hub-enroll-account", nickname,
+                     "--adc-key-file", suite.key.string(), "--password-file", proof_file.string(),
+                     "--adc-password-file", password_file.string()},
+                    config.directory.path / "enrollment.log", "Live ADC password enrollment");
+    };
+
+    Peer witness(hub, config, false);
+    witness.login("AccountObserver", 192);
+    Peer former_guest(hub, config, false);
+    former_guest.login(nickname, seed);
+    joined(witness, former_guest);
+    auto account = management.create_account(*owner, owner_password, nickname, owner_password, now());
+    former_guest.terminal();
+    expect_equal(witness.line(), "IQUI " + former_guest.sid);
+    Peer disabled(hub, config);
+    disabled.refused(disabled.identify(nickname, seed));
+
+    account = management.activate_account(*owner, owner_password, account, now());
+    enroll(owner_password, password);
+    const auto login_with_current_policy = [&](std::string_view proof, bool accepted) {
+        std::unique_ptr<Peer> peer;
+        const auto deadline = std::chrono::steady_clock::now() + 5s;
+        do {
+            peer = std::make_unique<Peer>(hub, config);
+            const auto response = peer->identify(nickname, seed);
+            if (response.starts_with("IGPA ")) {
+                peer->answer(response.substr(5), proof);
+                if (accepted) { has_field(split(peer->finish(), " "), "CT2"); }
+                else { peer->refused(); }
+                return peer;
+            }
+            peer->refused(response);
+            std::this_thread::sleep_for(250ms);
+        } while (std::chrono::steady_clock::now() < deadline);
+        throw std::runtime_error("Live ADC credential did not become available");
+    };
+
+    auto target = login_with_current_policy(password, true);
+    joined(witness, *target);
+    const auto published = [&](std::string_view role) {
+        std::string session;
+        hub.wait_for([&] {
+            const auto directory = config.api("/api/v1/users");
+            for (const auto& entry : directory.at("users")) {
+                if (entry.at("sid") == target->sid && entry.at("role") == role) {
+                    session = entry.at("session").get<std::string>();
+                    return true;
+                }
+            }
+            return false;
+        });
+        return session;
+    };
+    const auto session = published("registered");
+    account = management.change_role(*owner, owner_password, account, Role::operator_, now());
+    const auto promoted = "BINF " + target->sid + R"( CT6 DEHello\sworld)";
+    expect_equal(witness.line(), promoted);
+    expect_equal(target->line(), promoted);
+    expect_equal(published("operator"), session);
+
+    account = management.change_role(*owner, owner_password, account, Role::registered, now());
+    const auto demoted = "BINF " + target->sid + R"( CT2 DE🔒\sHello\sworld)";
+    expect_equal(witness.line(), demoted);
+    expect_equal(target->line(), demoted);
+    expect_equal(published("registered"), session);
+    expect_equal(target->command("!banlist"), R"(Ban\slist\srequires\sthe\susers.ban\spermission)");
+
+    target->close();
+    expect_equal(witness.line(), "IQUI " + target->sid);
+    Peer pending(hub, config);
+    (void)pending.challenge(nickname, seed);
+    target = login_with_current_policy(password, true);
+    joined(witness, *target);
+    account = management.change_password(account, owner_password, new_account_password, now());
+    target->terminal();
+    pending.terminal();
+    expect_equal(witness.line(), "IQUI " + target->sid);
+    Peer revoked(hub, config);
+    revoked.refused(revoked.identify(nickname, seed));
+
+    enroll(new_account_password, new_adc_password);
+    (void)login_with_current_policy(password, false);
+    auto updated = login_with_current_policy(new_adc_password, true);
+    joined(witness, *updated);
+    (void)management.disable_account(*owner, owner_password, account, now());
+    updated->terminal();
+    expect_equal(witness.line(), "IQUI " + updated->sid);
+
+    hub.stop();
+    expect_equal(count(hub.log(), "ADCS listening on "), 1U);
+    excludes(hub.log(), {password, new_account_password, new_adc_password, "HPAS", "IGPA"});
+}
+
 void wrong_key(const Suite& suite) {
     {
         const Config config(suite.options, suite.database.config(), suite.key.string() + ".wrong");
@@ -2099,7 +2226,7 @@ std::string fixture_database_password(const MariaDb& database) {
     return value;
 }
 
-void run_adc(const Suite& suite, const std::string& seeder) {
+void run_adc(const Suite& suite, const std::string& seeder, bool live_only) {
     const auto db_password = fixture_database_password(suite.database);
     suite.database.sql("CREATE USER 'adc_runtime'@'localhost' IDENTIFIED BY '" + db_password + "';" R"SQL(
         GRANT SELECT,INSERT,UPDATE ON dc24h.dc24h_bans TO 'adc_runtime'@'localhost';
@@ -2114,6 +2241,10 @@ void run_adc(const Suite& suite, const std::string& seeder) {
     run_command({seeder, suite.database.socket.string(), suite.database.password_file.string(), suite.key.string()},
                 log, "ADC credential fixture seeding", 45s);
     excludes(read_file(log), {password, owner_password, db_password, "Access denied"});
+    if (live_only) {
+        live_accounts(suite);
+        return;
+    }
     seed_web_sessions(suite);
     // Keep case names in CTest output without logging wire data or the terminal transcript.
     for (const auto& [name, test] : {std::pair{"raw challenges", &raw_challenges},
@@ -2156,12 +2287,12 @@ void run_management(const Suite& suite, const std::string& seeder) {
 
 int main(int argc, char** argv) {
     try {
-        require(argc == 12, "Expected test binaries, fixture tools, source directory and mode");
+        require(argc == 13, "Expected test binaries, fixture tools, source directory and mode");
         ::signal(SIGPIPE, SIG_IGN);
-        const Options options{argv[1], argv[2], argv[3], argv[4], argv[5]};
+        const Options options{argv[1], argv[2], argv[3], argv[4], argv[5], argv[12]};
         const MariaDbTools tools{argv[6], argv[7], argv[8], argv[9]};
         const std::string_view mode = argv[11];
-        require(mode == "adc" || mode == "management", "Unknown process test mode");
+        require(mode == "adc" || mode == "live" || mode == "management", "Unknown process test mode");
         MariaDb database(tools);
         const auto base = database.directory.path / "hub.ini";
         write_private_file(base, "[network]\nlisten=127.0.0.1:0\n" + database.config());
@@ -2170,8 +2301,8 @@ int main(int argc, char** argv) {
         const auto key = database.directory.path / "adc.key";
         write_private_file(key, replaced(std::string(32, 'x'), "x", mode == "adc" ? "01" : "02") + "\n");
         const Suite suite{options, database, key};
-        if (mode == "adc") {
-            run_adc(suite, argv[10]);
+        if (mode != "management") {
+            run_adc(suite, argv[10], mode == "live");
         } else {
             run_management(suite, argv[10]);
         }

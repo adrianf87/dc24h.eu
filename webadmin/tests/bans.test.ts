@@ -12,7 +12,8 @@ test("ban metadata preserves IDs and rejects malformed subjects, times and secre
  assert.equal(parseBan({...ban,kind:"cid",subject:"A".repeat(39)}).kind,"cid");
  assert.throws(()=>parseBan({...ban,kind:"cid",subject:"B".repeat(39)}));
  assert.deepEqual(parseBans({maintenance:true,restart_required:true,bans:[ban],next_after:null,proof:"secret"}),{maintenance:true,restart_required:true,bans:[ban],next_after:null});
- assert.throws(()=>parseBans({maintenance:true,restart_required:false,bans:[],next_after:null}));
+ assert.equal(parseBans({maintenance:true,restart_required:false,bans:[],next_after:null}).restart_required,false);
+ assert.throws(()=>parseBans({maintenance:true,restart_required:"false",bans:[],next_after:null}));
 });
 
 test("ban reasons accepted by the hub remain listable",()=>{
@@ -37,6 +38,7 @@ test("server observation survives normalization and ignores wall-clock skew",asy
  assert.equal(serverTime({at:100,received:500},0),100);assert.equal(serverTime(null,1500),null);
  const envelope={maintenance:true,restart_required:true,ban,observed_at:100,proof:"secret"};
  assert.deepEqual(parseBanResult(envelope),{maintenance:true,restart_required:true,ban,observed_at:100});
+ assert.equal(parseBanResult({...envelope,restart_required:false}).restart_required,false);
  assert.equal(parseBans({maintenance:true,restart_required:true,bans:[ban],next_after:null,observed_at:100}).observed_at,100);
  for(const at of [null,-1,1.2,"100",Infinity,253402300800]){
   assert.throws(()=>parseBanResult({...envelope,observed_at:at}));

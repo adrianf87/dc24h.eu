@@ -458,7 +458,7 @@ target_compile_definitions(dc24h_core PRIVATE _POSIX_C_SOURCE=200809L)
 
 set(dc24h_main_sources
     src/main/api.cpp
-    src/main/ban_refresh.cpp
+    src/main/database_refresh.cpp
     src/main/configuration.cpp
     src/main/database.cpp
     src/main/diagnostics.cpp
@@ -1752,9 +1752,9 @@ if(BUILD_TESTING)
             set_target_properties(adc_authentication_process_tests PROPERTIES CXX_EXTENSIONS OFF)
             target_compile_options(adc_authentication_process_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
             target_link_libraries(adc_authentication_process_tests PRIVATE process_test_support
-                Gcrypt::Gcrypt nlohmann_json::nlohmann_json)
+                Gcrypt::Gcrypt nlohmann_json::nlohmann_json dc24h_account_management)
             add_dependencies(adc_authentication_process_tests
-                dc24h core_startup_test_hub adc_credential_tests account_management_tests)
+                dc24h dc24h-owner core_startup_test_hub adc_credential_tests account_management_tests)
 
             set(ADC_AUTH_TEST_NCDC "-")
             if(NCDC_EXECUTABLE)
@@ -1776,11 +1776,13 @@ if(BUILD_TESTING)
                 "${MARIADB_INSTALL_DB_EXECUTABLE}" "${MARIADBD_EXECUTABLE}"
                 "${MARIADB_CLIENT_EXECUTABLE}" "${MARIADB_ADMIN_EXECUTABLE}")
             add_test(NAME accounts.adc_authentication.process COMMAND adc_authentication_process_tests
-                ${adc_auth_test_arguments} "$<TARGET_FILE:adc_credential_tests>" adc)
+                ${adc_auth_test_arguments} "$<TARGET_FILE:adc_credential_tests>" adc "$<TARGET_FILE:dc24h-owner>")
+            add_test(NAME accounts.live_refresh.process COMMAND adc_authentication_process_tests
+                ${adc_auth_test_arguments} "$<TARGET_FILE:adc_credential_tests>" live "$<TARGET_FILE:dc24h-owner>")
             add_test(NAME accounts.management.process COMMAND adc_authentication_process_tests
-                ${adc_auth_test_arguments} "$<TARGET_FILE:account_management_tests>" management)
+                ${adc_auth_test_arguments} "$<TARGET_FILE:account_management_tests>" management "$<TARGET_FILE:dc24h-owner>")
             # Keep login deadlines and concurrent password derivations independent of other fixtures.
-            set_tests_properties(accounts.adc_authentication.process accounts.management.process PROPERTIES
+            set_tests_properties(accounts.adc_authentication.process accounts.live_refresh.process accounts.management.process PROPERTIES
                 RUN_SERIAL TRUE TIMEOUT 240 ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
         endif()
 

@@ -94,27 +94,14 @@ and bound verifier bytes are wiped on normal and exceptional exits. Caller
 buffers, database connector/provider internals, OS dumps and backups remain
 outside this guarantee.
 
-## Required maintenance workflow and ADC credentials
+## Account operations while the hub runs
 
-**Stop the hub before performing these operations.** Existing network instances
-keep immutable startup account/role/credential directories; a database write does
-not itself change that directory, cancel a pending GPA or disconnect live sockets.
-Per-session revocation alone cannot stop fresh login against an old directory.
-This stage does not implement hot reload or a background management command queue.
-
-1. Stop the serving hub and use a separate maintenance connection with only the
-   required database privileges. Read fresh account snapshots.
-2. Perform the selected operation. Account ownership passwords and ADC passwords
-   are separate: all three operations deliberately delete the old ADC envelope.
-3. For a password change, enroll a fresh distinct ADC password with
-   `AdcCredentialService::enroll` using the new account-password proof and the
-   existing external key. For a reset, first explicitly reactivate the account
-   through trusted AccountRepository administration if intended, then enroll
-   using the reset password. Disabling alone needs no reenrollment or activation.
-4. Restart the hub to load the new policy and secrets. Missing ADC credentials and
-   disabled/mismatched mapped accounts remain reserved and fail authentication;
-   they do not fall back to guest access. Clients use the newly enrolled ADC
-   password, never the account ownership password.
+1. Use WebAdmin or a trusted maintenance connection to read the current account and revision.
+2. Save the change. A password change, reset or disable removes the old ADC credential.
+   The next account refresh closes the revoked sessions and cancels pending logins.
+3. After a password change, enroll a fresh, separate ADC password with the new
+   account password and existing ADC key. After a reset, activate the account
+   before enrolling. [Local enrollment](ADC_AUTHENTICATION.md#account-changes-in-build-88)
 
 The API borrows passwords and returns metadata only:
 
@@ -123,16 +110,14 @@ The API borrows passwords and returns metadata only:
 // connection, current snapshot, borrowed secrets and UTC time are trusted inputs.
 auto updated = dc24h::accounts::AccountManagementService(connection)
     .change_password(current, old_secret, new_secret, utc_changed_at);
-// Re-enrollment and restart are explicit maintenance steps described above.
 ```
 
 Management needs SELECT on migration metadata/accounts/credentials, UPDATE on
 accounts, INSERT/UPDATE on scrypt credentials for change/reset, and DELETE on ADC
 credentials. Disable does not write the scrypt table. It needs no decryption key
 or ADC plaintext. Reenrollment separately requires the existing private key and
-its own documented privileges. Startup runtime readers need no new write grants.
-No passwords are accepted by a new CLI option or public endpoint, emailed or
-logged. Reset never automatically activates a user or grants a role.
+its own documented privileges. The running hub uses read grants for the catalog.
+Reset leaves the account disabled until it is explicitly activated.
 
 ## Verification
 

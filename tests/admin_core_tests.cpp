@@ -83,7 +83,7 @@ void integration(const database::Options& options) {
     c.action=Action::password;c.actor={};c.target=ref(managed);c.password=replacement;
     managed=account(api.execute(c));
     c.action=Action::role;c.actor=ref(owner);c.target=ref(managed);c.password={};c.role=Role::operator_;
-    managed=account(api.execute(c));require(managed.account.role()==Role::operator_&&managed.account.status()==Status::disabled);
+    managed=account(api.execute(c));require(managed.account.role()==Role::operator_&&managed.account.status()==Status::active);
     c.action=Action::activate;c.target=ref(managed);c.role=Role::registered;
     managed=account(api.execute(c));
     c.action=Action::reset;c.target=ref(managed);c.password=proof;

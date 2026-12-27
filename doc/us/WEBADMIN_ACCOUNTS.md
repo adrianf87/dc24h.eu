@@ -15,8 +15,7 @@ editor, first-administrator bootstrap or public self-registration in this stage.
 
 ## Maintenance lifecycle
 
-The serving hub still loads its authentication directory once at startup. Stop
-all serving hub processes sharing the database before account writes. The new
+Build 88 refreshes account data from MariaDB while serving users. The
 `dc24h-account-admin` executable opens only a private local API socket: it creates
 no ADC/ADCS listener and loads no authentication directory. It refuses disabled
 SQL/API settings, ADC authentication enabled in its configuration, dirty/pending
@@ -44,7 +43,7 @@ procedure. The socket parent must belong to the effective UID with mode 0700;
 password/token files require private owner-only permissions. The maintenance SQL
 account needs SELECT on the schema, INSERT/UPDATE on dc24h_accounts and
 dc24h_account_credentials, and DELETE on dc24h_account_adc_credentials; no DDL
-privileges are needed after explicit migrations. Stop the hub, then:
+privileges are needed after explicit migrations. Start the private account service and adapter.
 
 ```sh
 dc24h-account-admin --config /etc/dc24h/maintenance.ini
@@ -55,7 +54,7 @@ DC24H_API_TOKEN_FILE=/etc/dc24h/maintenance.token npm run dev
 
 Open the local panel's Accounts page. The adapter reads the API token server-side;
 the browser never supplies or receives it. Review the account and operation,
-enter the applicable account password and confirm that the hub is stopped. New
+enter the applicable account password and confirm the operation. New
 accounts are registered/disabled. Create/activate/disable/reset require an existing
 active administrator and fresh password proof. Administrators cannot manage their
 own access or other administrators. Password change proves the selected account's
@@ -65,11 +64,8 @@ in the transaction that inserts the account and verifier.
 
 Reset leaves its target disabled. Activation, disabling and password changes
 invalidate stored ADC credentials atomically with metadata updates. Enroll a fresh
-separate ADC password using the trusted existing enrollment service when needed;
-this stage does not add browser ADC enrollment. Stop maintenance and restart the
-serving hub to load the final checked account snapshot. The maintenance process
-cannot detect a separate hub on another host: stopping all serving instances is
-an operator requirement, and the panel makes this precondition explicit.
+separate ADC password with the local enrollment command when needed. The hub
+applies saved changes on the next account refresh. [ADC password enrollment](ADC_AUTHENTICATION.md#account-changes-in-build-88)
 
 ## Local HTTP contract
 
