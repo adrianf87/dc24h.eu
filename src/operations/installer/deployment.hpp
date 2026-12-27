@@ -54,7 +54,7 @@ Json record_inventory(const fs::path& source, const Json& record, const InstallS
 void write_credentials_file(const Json& metadata, const InstallSettings& settings, uid_t uid = 0, gid_t gid = 0);
 void build_release(const fs::path& source, const fs::path& build, const std::string& jobs, bool quiet = false);
 Json publish_release(const fs::path& support, const fs::path& source, const fs::path& build,
-                     const InstallSettings& settings, const std::string& scheme = "https");
+                     const InstallSettings& settings);
 void terminal_install(const fs::path& source, const fs::path& support, const fs::path& config, bool reset);
 
 } // namespace dc24h::installer

@@ -191,7 +191,7 @@ std::optional<EndpointCertificate> current_certificate(const fs::path& source, c
 }
 
 void check_install_endpoints(const fs::path& source, const InstallSettings& settings, const InstallPaths& paths) {
-    check_bindings(settings.web, settings.hub, "https");
+    check_bindings(settings.web, settings.hub, settings.web_scheme);
     const auto verify = [&](std::string_view target, const Endpoint& endpoint) {
         try {
             verify_certificate(current_certificate(source, paths, target, endpoint.domain).value_or(
@@ -201,7 +201,7 @@ void check_install_endpoints(const fs::path& source, const InstallSettings& sett
                 " and a readable matching key.");
         }
     };
-    verify("webadmin", settings.web);
+    if (settings.web_scheme == "https") { verify("webadmin", settings.web); }
     verify("hub", settings.hub);
 }
 
@@ -435,9 +435,9 @@ void build_release(const fs::path& source, const fs::path& build, const std::str
 }
 
 Json publish_release(const fs::path& support, const fs::path& source, const fs::path& build,
-                     const InstallSettings& settings, const std::string& scheme) {
+                     const InstallSettings& settings) {
     const auto manifest = build / "installed-files.json";
-    Strings args{support, "stage4-install", "--source", source, "--manifest-out", manifest, "--scheme", scheme};
+    Strings args{support, "stage4-install", "--source", source, "--manifest-out", manifest, "--scheme", settings.web_scheme};
     if (settings.hub_home) {
         args.insert(args.end(), {"--hub-home", *settings.hub_home});
     }

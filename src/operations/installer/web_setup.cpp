@@ -291,8 +291,9 @@ public:
             return;
         }
         origin_ = first->at("origin").get<std::string>();
-        if (!origin_.starts_with("https://")) {
-            throw std::invalid_argument("Installer origin requires HTTPS");
+        const auto scheme = options_.value("scheme", "https");
+        if ((scheme != "https" && scheme != "http") || !origin_.starts_with(scheme + "://")) {
+            throw std::invalid_argument("Installer origin must match the selected HTTP or HTTPS mode");
         }
 
         for (;;) {

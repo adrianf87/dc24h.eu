@@ -16,15 +16,18 @@ INSTALL_MISSING_PACKAGES=true
 # Discard leftover inactive files and /etc/dc24h/installer.json from an aborted previous install (true/false)
 RESET_EXISTING_INSTALL=false
 
-# WebAdmin HTTPS endpoint (WAN by default: "auto", "wan", or "0.0.0.0" binds to the server's WAN IPv4)
+# WebAdmin endpoint. Set WEBADMIN_HTTPS=false for HTTP.
+# "auto", "wan", or "0.0.0.0" selects the server's WAN IPv4 for binding.
 WEBADMIN_DOMAIN=hub.dc24h.eu
 WEBADMIN_PUBLIC_IPV4=auto
 WEBADMIN_BIND_IPV4=auto
 WEBADMIN_PORT=7178
+WEBADMIN_HTTPS=true
+# The WebAdmin certificate and key are used in HTTPS mode.
 WEBADMIN_TLS_FULLCHAIN=/etc/letsencrypt/live/hub.dc24h.eu/fullchain.pem
 WEBADMIN_TLS_PRIVATE_KEY=/etc/letsencrypt/live/hub.dc24h.eu/privkey.pem
 
-# ADC and ADCS hub listeners (reuse WebAdmin domain, public IPv4 and TLS files if desired)
+# ADC and ADCS hub listeners. Reuse the WebAdmin TLS files when HTTPS is enabled, or specify the hub certificate below.
 HUB_REUSE_WEBADMIN=true
 HUB_DOMAIN=
 # Public name shown in ADC/ADCS clients, e.g. Polska or Europe (up to 64 UTF-8 bytes).

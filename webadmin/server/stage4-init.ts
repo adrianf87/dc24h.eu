@@ -641,6 +641,7 @@ async function main() {
           ...(endpoint.socketPath ? { socketPath: endpoint.socketPath } : { host: endpoint.host, port: endpoint.port }),
           user: config.MARIADB_APP_USERNAME, password: config.MARIADB_APP_PASSWORD, key,
           origin: config.fromInstaller ? config.publicOrigin : undefined,
+          ...(config.allowHttp ? { allowHttp: true } : {}),
           ...(config.externalDatabase ? { externalDatabase: true, mailFrom } : {}),
         }) + "\n"));
       if (production) publish(join(state, "stage4-activation.env"),

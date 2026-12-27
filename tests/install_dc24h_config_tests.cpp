@@ -75,6 +75,7 @@ void config_and_summary(const fs::path& source, const fs::path& installer) {
     const auto settings = load_install_settings(parse_config_file(fixture.config), "8");
     require(fs::status(fixture.config).permissions() == private_mode);
     require(settings.jobs == "8" && settings.smtp.at("SMTP_PORT") == "465" && settings.smtp.at("SMTP_STARTTLS") == "false");
+    require(settings.web_scheme == "https");
     require(settings.webadmin_owner == "PanelOwner" && settings.hub_owner == "HubOwner");
     require(settings.hub.port == "8615" && settings.hub.adc_port == "1511" && settings.hub.bind_ipv6 == "2001:db8::10");
     require(settings.db.name == "dc24heu_db" && settings.reset_database && settings.import_existing_users);
@@ -90,6 +91,18 @@ void config_and_summary(const fs::path& source, const fs::path& installer) {
     }
     require(body.find(smtp_password) == body.npos);
 
+    const auto plain = fixture.load(fixture.with("WEBADMIN_PORT", "") + "WEBADMIN_HTTPS=false\n" +
+        "HUB_TLS_FULLCHAIN=" + settings.hub.fullchain + "\nHUB_TLS_PRIVATE_KEY=" + settings.hub.private_key + '\n');
+    require(plain.web_scheme == "http" && plain.web.port == "80" && plain.web.fullchain.empty() && plain.web.private_key.empty());
+    require(plain.hub.fullchain == settings.hub.fullchain && plain.hub.private_key == settings.hub.private_key &&
+            plain.hub.adc_port == settings.hub.adc_port && plain.hub.port == settings.hub.port);
+    const auto plan = dc24h::installer::installation_plan(plain);
+    require(plan.at("webadmin").at("scheme") == "http");
+    auto legacy_plan = dc24h::installer::installation_plan(settings);
+    legacy_plan["webadmin"].erase("scheme");
+    require(dc24h::installer::plan_with_added_listeners(legacy_plan, legacy_plan.at("hub")) ==
+            dc24h::installer::installation_plan(settings));
+
     require(fixture.load(fixture.source + "HUB_NAME=Polska Północ\n").hub_name == "Polska Północ");
     require(dc24h::installer::default_hub_home("Polska Północ") == "/var/lib/dc24h.eu/polska-polnoc");
     require(fixture.load(fixture.source + "HUB_HOME=/srv/dc24h/hub-one\n").hub_home == "/srv/dc24h/hub-one");
@@ -98,7 +111,7 @@ void config_and_summary(const fs::path& source, const fs::path& installer) {
         require(fixture.load(fixture.source + "HUB_ADC_PORT=" + number + '\n').hub.adc_port == number);
     }
     for (const auto& [number, reason] : {std::pair{"0", "HUB_ADC_PORT"}, {"3306", "HUB_ADC_PORT"},
-                                        {"8615", "ADC and ADCS"}, {"2741", "HTTPS and ADC"}}) {
+                                        {"8615", "ADC and ADCS"}, {"2741", "WebAdmin and ADC"}}) {
         rejects([&] { (void)fixture.load(fixture.source + "HUB_ADC_PORT=" + number + '\n'); }, reason);
     }
     require(dc24h::installer::default_adc_port("1511", "1512") == "1513");

@@ -21,9 +21,9 @@ Install Apache2 and MariaDB before running the wizard on Debian or Ubuntu with s
 sudo ./build-installer/dc24h-install
 ```
 
-In the terminal choose `1` for a custom HTTPS certificate or `2` for Let's Encrypt. Enter the WebAdmin domain and certificate directory. The Let's Encrypt default is `/etc/letsencrypt/live/<domain>` with `fullchain.pem` and `privkey.pem`. A custom directory can contain `cert.pem` or `fullchain.pem` and `privkey.pem`. The certificate must list the domain in a DNS SAN and be trusted by the browser.
+Choose `1` for HTTPS or `2` for HTTP. HTTPS is the default. For HTTPS, select a custom certificate or Let's Encrypt and enter the WebAdmin domain and certificate directory. The Let's Encrypt default is `/etc/letsencrypt/live/<domain>` with `fullchain.pem` and `privkey.pem`. A custom directory can contain `cert.pem` or `fullchain.pem` and `privkey.pem`. The certificate must list the domain in a DNS SAN and be trusted by the browser.
 
-Open the printed Apache HTTPS URL and enter the setup code from the terminal. The temporary wizard has its own port. Use `--setup-port PORT` when the firewall requires a fixed port. The WebAdmin installed by the wizard also uses HTTPS.
+Open the printed Apache URL and enter the setup code from the terminal. The temporary wizard has its own port. Use `--setup-port PORT` when the firewall requires a fixed port. Both the wizard and the installed WebAdmin use the selected protocol. HTTP transmits setup and login details without encryption.
 
 - For a new installation, enter the database host, port, name, username and password. WebAdmin requires an email address and SMTP settings for its sign-in codes.
 - The browser installer creates one shared Owner account for the hub and WebAdmin. Choose one username, separate passwords for WebAdmin and ADCS, and an email address for login codes. The hub verifies the client's PID and CID and keeps the CID in the live session. WebAdmin requires an email code for each login, including the first one. Terminal and configuration-file modes support separate Owner accounts.
@@ -32,8 +32,6 @@ Open the printed Apache HTTPS URL and enter the setup code from the terminal. Th
 - For an upgrade, choose a target release and whether to upgrade the current database, copy data to a different empty database, or use an empty database without old data. Enter the old database details for the backup when using a different database. Data-preserving upgrades retain accounts and mail settings, including previously separate Owner accounts (no automatic merging). An empty deployment prompts for one new shared Owner account.
 
 Upgrades check the existing installation record and inventory, then save the old database and managed files under `/var/backups/dc24h/`. The browser upgrade supports the dedicated dc24h InnoDB schema with shipped procedures. To offer another trusted checkout with a release manifest, pass `--release-source DIRECTORY`.
-
-If the previous WebAdmin used HTTP, prepare a trusted certificate and select an HTTPS port before upgrading.
 
 Build `dc24h-install-support` before generating a manifest. For a version bump, add the schema changes under `database/migrations/` or `database/stage4/` and update the installed file inventory in `src/operations/installer/stage4.cpp` if needed. Run `./build-installer/dc24h-install-support upgrade-manifest --source . --from-version VERSION` to write the release manifest. Repeat `--from-version` for every supported source version.
 
@@ -62,8 +60,8 @@ Copy the [configuration template](../../config/install-dc24h.conf.example) only 
 - SMTP defaults to direct **SSL/TLS on port `465`** (`SMTP_SSL=true`, `msmtp` `tls_starttls off`). Set `SMTP_SSL=false` for STARTTLS; leave `SMTP_PORT` blank to select 587 automatically or set the provider's actual port. Conflicting `SMTP_SSL` and legacy `SMTP_STARTTLS` values are rejected.
 
 - Prepare a verified Node.js 24 LTS distribution with npm. The default location is `/opt/node24-release`. See the [Stage IV operations guide](STAGE_IV_DEDICATED_SERVICE.md) for release verification.
-- Have a trusted TLS certificate and matching key for each selected domain. The same certificate files can serve both endpoints when they share a domain. Enter the server's local interface IPv4 when NAT forwards traffic from the public IPv4.
-- Configure the TCP ports with `WEBADMIN_PORT` (HTTPS, default `7178`), `HUB_PORT` (ADCS, default `1512`) and `HUB_ADC_PORT` (ADC, default `1511`). If `HUB_ADC_PORT` is omitted, the installer selects the first of `1511`, `1512` and `1513` outside the configured HTTPS and ADCS ports. Set `HUB_ADC_PORT=none` for an ADCS-only hub. WebAdmin port `443` uses Apache's standard shared HTTPS listener.
+- Set `WEBADMIN_HTTPS=false` to use HTTP. HTTPS is the default and uses the WebAdmin certificate and key. ADCS uses its own certificate and key and can share the WebAdmin certificate when HTTPS is enabled and the domains match. Enter the server's local interface IPv4 when NAT forwards traffic from the public IPv4.
+- Configure the TCP ports with `WEBADMIN_PORT` (default `7178` for HTTPS and `80` for HTTP), `HUB_PORT` (ADCS, default `1512`) and `HUB_ADC_PORT` (ADC, default `1511`). If `HUB_ADC_PORT` is omitted, the installer selects the first of `1511`, `1512` and `1513` outside the configured WebAdmin and ADCS ports. Set `HUB_ADC_PORT=none` for an ADCS-only hub. WebAdmin uses the standard Apache listeners on ports `443` for HTTPS and `80` for HTTP.
 - When resuming or upgrading an installation with an older record, the installer can add the selected ADC port and IPv6 address alongside the existing endpoints.
 - Supply the MariaDB connection parameters: host (`127.0.0.1` for local or a hostname/IPv4 for an existing server), TCP port (`3306` by default), Unix socket (`/run/mysqld/mysqld.sock` for local socket auth, or `none` to use TCP `host:port`), database name and dedicated hub login (up to 27 lowercase letters, digits, and underscores, beginning with a letter; may be a new or already pre-created database/account), plus the MariaDB administrator login and password (press Enter for local root socket authentication). The hub, WebAdmin and the WebAdmin account service use distinct SQL accounts in the same database.
 - If the selected database already exists and contains tables or routines from another installation, the installer can (after interactive confirmation or explicit MARIADB_RESET_EXISTING=true in config mode) create a root-only SQL backup under `/var/backups/dc24h/` via `mariadb-dump`, optionally export (MARIADB_IMPORT_EXISTING_USERS=true) existing non-owner `dc24h` users (accounts, password verifiers, verified emails, hub identities and bans), completely wipe all old tables/views/routines/events from that database, recreate the fresh schema, and import the exported users into the new tables (skipping an account only when the exact name bytes already exist, including a conflict with the newly created WebAdmin Owner or Hub Owner; imported hub identities must re-enroll ADC passwords under the new hub key).
@@ -130,7 +128,7 @@ apache2ctl configtest && systemctl reload apache2
 ```
 
 Use the printed `adc://` URL for guest access, `adcs://` for TLS and registered
-accounts, and HTTPS for WebAdmin. Keep MariaDB, the WebAdmin loopback backend, and the
+accounts, and the selected HTTP or HTTPS address for WebAdmin. Keep MariaDB, the WebAdmin loopback backend, and the
 hub's Unix API private. Manage DNS, NAT, firewall and certificate renewal
 through the host's deployment procedures.
 

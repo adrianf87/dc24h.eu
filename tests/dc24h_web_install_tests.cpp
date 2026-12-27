@@ -211,6 +211,10 @@ void certificates(const BrowserFixture& fixture) {
     invalid_setup.scheme = "https";
     invalid_setup.certificate.reset();
     rejects([&] { (void)setup_apache_config(invalid_setup, "/run/setup.sock", "17178"); }, "HTTPS");
+    const WebSetupSettings http{"http", panel_domain, "80", "127.0.0.1", "", std::nullopt, "/usr", "1"};
+    const auto http_vhost = setup_apache_config(http, "/run/setup.sock", "17178");
+    process_test::require(http_vhost.find("Listen 127.0.0.1:17178 http\n") != http_vhost.npos &&
+        http_vhost.find("SSLEngine") == http_vhost.npos && http_vhost.find("SSLCertificate") == http_vhost.npos);
     rejects([&] { (void)reserve_setup_port(https, "443"); }, "Port kreatora");
     const auto wildcard = directory.path / "wildcard.pem";
     const auto wildcard_key = directory.path / "wildcard.key";
@@ -278,10 +282,19 @@ void certificates(const BrowserFixture& fixture) {
         InstallSettings settings;
         settings.web = endpoints.web;
         settings.hub = endpoints.hub;
-        const auto result = browser_result(settings, false, "https");
+        const auto result = browser_result(settings, false);
         const auto url = result.at("adcs").get<std::string>();
         process_test::require(url.starts_with("adcs://hub.example.test:1512/?kp=SHA256/") &&
             std::regex_match(url.substr(url.rfind('/') + 1), std::regex("[A-Z2-7]{52}")));
+        const auto plain = browser_endpoints(fixture.root, http, fixture.form(split), nullptr);
+        process_test::require(plain.web.fullchain.empty() && plain.web.private_key.empty() &&
+            plain.hub.fullchain == endpoints.hub.fullchain && plain.hub.adc_port == "1511");
+        settings.web = plain.web;
+        settings.web_scheme = http.scheme;
+        settings.hub = plain.hub;
+        const auto plain_result = browser_result(settings, false);
+        process_test::require(plain_result.at("webadmin") == "http://panel.example.test" &&
+            plain_result.at("adc") == "adc://hub.example.test:1511" && plain_result.at("adcs") == url);
     }
 }
 
@@ -368,6 +381,10 @@ void form_and_bootstrap(const BrowserFixture& fixture) {
         const auto body = dc24h::installer::bootstrap_configuration(fixture.root, record, settings,
             {.existing_database_account = true, .keep_owners = keep});
         require(body.find("SMTP_FROM=mail@example.test\n") != body.npos && body.find("WEBADMIN_HTTPS=true\n") != body.npos);
+        settings.web_scheme = "http";
+        const auto http = dc24h::installer::bootstrap_configuration(fixture.root, record, settings,
+            {.existing_database_account = true, .keep_owners = keep});
+        require(http.find("WEBADMIN_HTTPS=false\n") != http.npos);
         require(body.find("HUB_HOME=" + *settings.hub_home + '\n') != body.npos);
         if (keep) {
             require(body.find("KEEP_OWNERS=true\n") != body.npos && body.find("SMTP_REPLACE=true\n") != body.npos);
@@ -488,13 +505,13 @@ void manifests(const BrowserFixture& fixture) {
     rejects([&] { (void)dc24h::installer::shipped_procedures(directory, checksums); }, "ledger");
 }
 
-void setup_portal(const BrowserFixture& fixture, const fs::path& support) {
+void setup_portal(const BrowserFixture& fixture, const fs::path& support, std::string_view scheme) {
     const TestDirectory directory("dc24h-web-setup");
     const auto socket = directory.path / "setup.sock";
-    constexpr auto origin = "https://panel.example.test:17178";
+    const auto origin = dc24h::installer::origin(scheme, panel_domain, "17178");
     constexpr auto token = "fixture-token";
     SetupPortal portal(support, socket, fixture.root / "scripts/web-installer", token,
-        {{"versions", Json::array({fixture.version})}}, fixture.context());
+        {{"scheme", scheme}, {"versions", Json::array({fixture.version})}}, fixture.context());
     portal.start(origin);
     const auto request = [&](std::string_view method, std::string_view route, std::string_view body = "",
                              std::string_view host = "", std::string_view supplied = "", std::size_t declared = 0) {
@@ -558,6 +575,7 @@ int main(int argc, char** argv) {
         check("Certificate and endpoint settings", [&] { certificates(fixture); });
         check("Setup form and bootstrap configuration", [&] { form_and_bootstrap(fixture); });
         check("Upgrade manifest and file inventory", [&] { manifests(fixture); });
-        check("Unix browser setup service", [&] { setup_portal(fixture, argv[3]); });
+        check("Unix browser setup service with HTTPS", [&] { setup_portal(fixture, argv[3], "https"); });
+        check("Unix browser setup service with HTTP", [&] { setup_portal(fixture, argv[3], "http"); });
     });
 }

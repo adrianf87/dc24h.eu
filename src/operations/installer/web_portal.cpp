@@ -88,17 +88,19 @@ EndpointCertificate certificate_from(const fs::path& directory, const std::strin
 WebSetupSettings web_terminal_settings() {
     const auto valid_choice = [](std::string_view value) { return value == "1" || value == "2"; };
     WebSetupSettings web;
-    web.scheme = "https";
-    web.certificate_mode = ask("Certyfikat HTTPS\n1. Własny (w tym self-signed)\n2. Let's Encrypt", valid_choice) == "1"
-        ? "custom" : "letsencrypt";
+    web.scheme = ask("Protokół WebAdmin\n1. HTTPS\n2. HTTP", valid_choice, "1") == "1" ? "https" : "http";
     web.domain = lowercase(ask("Domena WebAdmin", dns_name));
-    const auto fallback = web.certificate_mode == "letsencrypt"
-        ? std::optional((fs::path(certbot_live) / web.domain).string()) : std::nullopt;
-    web.certificate = certificate_from(ask("Katalog certyfikatu i klucza", tls_path_syntax, fallback),
-                                       web.domain, web.certificate_mode);
+    if (web.scheme == "https") {
+        web.certificate_mode = ask("Certyfikat HTTPS\n1. Własny (w tym self-signed)\n2. Let's Encrypt", valid_choice) == "1"
+            ? "custom" : "letsencrypt";
+        const auto fallback = web.certificate_mode == "letsencrypt"
+            ? std::optional((fs::path(certbot_live) / web.domain).string()) : std::nullopt;
+        web.certificate = certificate_from(ask("Katalog certyfikatu i klucza", tls_path_syntax, fallback),
+                                           web.domain, web.certificate_mode);
+    }
     web.port = ask("Port WebAdmin", [&](std::string_view value) {
-        return listener_port(value) && value != "80";
-    }, "443");
+        return listener_port(value) && value != (web.scheme == "https" ? "80" : "443");
+    }, web.scheme == "https" ? "443" : "80");
     auto node = default_node_dir();
     if (!node_directory_valid(node)) {
         node = ask("Katalog Node.js 24 LTS z npm", node_directory_valid);
@@ -112,7 +114,8 @@ WebSetupSettings web_terminal_settings() {
 }
 
 std::string setup_apache_config(const WebSetupSettings& web, const fs::path& socket, const std::string& port) {
-    require(web.scheme == "https" && web.certificate, "Kreator wymaga certyfikatu HTTPS");
+    require((web.scheme == "https" && web.certificate) || (web.scheme == "http" && !web.certificate),
+            "Nieprawidłowe ustawienia HTTP lub HTTPS dla kreatora");
     std::string authority;
     for (const auto letter : web.domain) {
         if (letter == '.') {
@@ -120,13 +123,15 @@ std::string setup_apache_config(const WebSetupSettings& web, const fs::path& soc
         }
         authority += letter;
     }
-    authority += ':' + port;
+    authority += port == (web.scheme == "https" ? "443" : "80") ? "(?::" + port + ")?" : ':' + port;
     const auto endpoint = web.bind + ':' + port;
     std::string result(site_header);
-    result += "Listen " + endpoint + " https\n<VirtualHost " + endpoint + ">\n    ServerName " + web.domain + '\n';
-    result += "    SSLEngine On\n    SSLCertificateFile \"" + web.certificate->chain.string() +
-        "\"\n    SSLCertificateKeyFile \"" + web.certificate->key.string() +
-        "\"\n    SSLProtocol -all +TLSv1.2 +TLSv1.3\n";
+    result += "Listen " + endpoint + ' ' + web.scheme + "\n<VirtualHost " + endpoint + ">\n    ServerName " + web.domain + '\n';
+    if (web.certificate) {
+        result += "    SSLEngine On\n    SSLCertificateFile \"" + web.certificate->chain.string() +
+            "\"\n    SSLCertificateKeyFile \"" + web.certificate->key.string() +
+            "\"\n    SSLProtocol -all +TLSv1.2 +TLSv1.3\n";
+    }
     result += "    ProxyRequests Off\n    ProxyAddHeaders Off\n    TraceEnable Off\n    RewriteEngine On\n"
         "    RewriteCond %{HTTP_HOST} !^" + authority + "$ [NC]\n"
         "    RewriteRule ^ - [F,END]\n    LimitRequestBody 16384\n    ProxyTimeout 8\n"
@@ -169,7 +174,9 @@ SetupApacheSite::SetupApacheSite(const WebSetupSettings& web, const fs::path& so
     publish(site_path, setup_apache_config(web, socket, port), 0644);
     published_ = true;
     try {
-        run({"a2enmod", "proxy", "proxy_http", "rewrite", "headers", "ssl"});
+        Strings modules{"a2enmod", "proxy", "proxy_http", "rewrite", "headers"};
+        if (web.certificate) { modules.emplace_back("ssl"); }
+        run(std::move(modules));
         run({"a2ensite", site_name});
         configure_apache();
         origin_ = installer::origin(web.scheme, web.domain, port);

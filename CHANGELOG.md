@@ -2,7 +2,7 @@
 
 ## dc24h.eu RC.2 Build 88
 
-- Require HTTPS for the browser installer and public Stage IV WebAdmin. Keep Stage IV session cookies marked `Secure` on every deployment.
+- Offer HTTPS by default and an explicit HTTP mode in the installer and public Stage IV WebAdmin. Use separate cookies for HTTP and HTTPS sessions. Configure the hub's ADC and ADCS listeners independently of the WebAdmin transport.
 - Select WebAdmin documentation links from the supported locales. Pass installer command and test credentials through private standard input.
 - Validate the ADCS leaf certificate before loading the private key. Keep the undersized RSA key rejection test with a public-key fixture.
 - Recheck Remote WebAdmin's persistent attempt budgets after C++ authorization. Require fresh browser authentication at passkey writes and reject WebAuthn ceremonies from cross-origin contexts.

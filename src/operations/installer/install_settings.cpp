@@ -269,7 +269,8 @@ std::string read_password(const std::string& label, std::size_t minimum = 0, boo
     }
 }
 
-Endpoint ask_endpoint(const std::string& label, const std::string& default_port, const Endpoint* shared = nullptr) {
+Endpoint ask_endpoint(const std::string& label, const std::string& default_port, const Endpoint* shared = nullptr,
+                      bool tls = true) {
     std::cout << "Enter the " << label << " endpoint (WAN).\n";
     Endpoint result;
     std::optional<std::string> detected;
@@ -297,7 +298,8 @@ Endpoint ask_endpoint(const std::string& label, const std::string& default_port,
     }, detected);
     result.bind_ipv4 = bind_ipv4(bind, result.public_ipv4, label.c_str());
     result.port = ask(label + " TCP port (except 3306 and 4278)", listener_port, default_port);
-    if (shared && confirm("Use the WebAdmin TLS certificate for " + label, true)) {
+    if (!tls) { return result; }
+    if (shared && !shared->fullchain.empty() && confirm("Use the WebAdmin TLS certificate for " + label, true)) {
         result.fullchain = shared->fullchain;
         result.private_key = shared->private_key;
     } else {
@@ -367,6 +369,7 @@ Json installation_plan(const InstallSettings& settings) {
     Json plan{{"webadmin", settings.web}, {"hub", settings.hub}, {"webadmin_owner", settings.webadmin_owner},
         {"hub_owner", settings.hub_owner}, {"database", settings.db.name}, {"hub_user", settings.db.user},
         {"db_host", settings.db.host}, {"db_port", settings.db.port}, {"socket", settings.db.socket}};
+    plan["webadmin"]["scheme"] = settings.web_scheme;
     if (settings.hub_home) {
         plan["hub_home"] = *settings.hub_home;
     }
@@ -374,6 +377,9 @@ Json installation_plan(const InstallSettings& settings) {
 }
 
 Json plan_with_added_listeners(Json plan, const Json& hub) {
+    if (auto web = plan.find("webadmin"); web != plan.end() && web->is_object() && !web->contains("scheme")) {
+        (*web)["scheme"] = "https";
+    }
     auto& saved = plan["hub"];
     if (!saved.contains("adc_port")) {
         saved["adc_port"] = hub.at("adc_port");
@@ -488,9 +494,10 @@ void validate_listener_conflicts(const Endpoint& web, const HubEndpoint& hub) {
     require(hub.adc_port != hub.port, "Select distinct TCP ports for ADC and ADCS.");
     const bool shared = web.public_ipv4 == hub.public_ipv4 || web.public_ipv4 == hub.bind_ipv4 ||
         web.bind_ipv4 == hub.public_ipv4 || web.bind_ipv4 == hub.bind_ipv4;
+    const bool shared_web_port = web.port == "443" || web.port == "80";
     for (const auto& [protocol, number] : hub.listeners()) {
-        require(web.port != number || (web.port != "443" && !shared),
-                "Select distinct HTTPS and " + protocol + " listener addresses or ports.");
+        require(web.port != number || (!shared_web_port && !shared),
+                "Select distinct WebAdmin and " + protocol + " listener addresses or ports.");
     }
 }
 
@@ -523,6 +530,8 @@ void verify_tcp_listener(std::string_view protocol, const std::string& address, 
 }
 
 void check_bindings(const Endpoint& web, const HubEndpoint& hub, std::string_view scheme) {
+    require((scheme == "https" && web.port != "80") || (scheme == "http" && web.port != "443"),
+            "Invalid port for the selected WebAdmin transport.");
     validate_listener_conflicts(web, hub);
     const auto assigned = assigned_addresses(false);
     for (const auto* endpoint : {&web, static_cast<const Endpoint*>(&hub)}) {
@@ -551,7 +560,7 @@ std::string origin(std::string_view scheme, const std::string& domain, const std
 Fields parse_config_file(const fs::path& path) {
     static const std::set<std::string_view> keys{
         "NODE_DIR", "BUILD_JOBS", "INSTALL_MISSING_PACKAGES", "RESET_EXISTING_INSTALL",
-        "WEBADMIN_DOMAIN", "WEBADMIN_PUBLIC_IPV4", "WEBADMIN_BIND_IPV4", "WEBADMIN_PORT",
+        "WEBADMIN_DOMAIN", "WEBADMIN_PUBLIC_IPV4", "WEBADMIN_BIND_IPV4", "WEBADMIN_PORT", "WEBADMIN_HTTPS",
         "WEBADMIN_TLS_FULLCHAIN", "WEBADMIN_TLS_PRIVATE_KEY", "HUB_REUSE_WEBADMIN", "HUB_DOMAIN",
         "HUB_PUBLIC_IPV4", "HUB_BIND_IPV4", "HUB_PORT", "HUB_ADC_PORT", "HUB_BIND_IPV6",
         "HUB_TLS_FULLCHAIN", "HUB_TLS_PRIVATE_KEY", "HUB_HOME", "HUB_NAME", "MARIADB_HOST",
@@ -651,15 +660,19 @@ InstallSettings load_install_settings(const Fields& fields, std::string detected
     }
     require(build_jobs(settings.jobs), "Invalid configuration value for BUILD_JOBS");
 
+    const bool web_tls = parse_bool(configured_value(fields, "WEBADMIN_HTTPS", "true"), "WEBADMIN_HTTPS");
+    settings.web_scheme = web_tls ? "https" : "http";
     auto& web = settings.web;
     web.domain = lowercase(required_value(fields, "WEBADMIN_DOMAIN", dns_name));
     const auto web_public = configured_value(fields, "WEBADMIN_PUBLIC_IPV4");
     web.public_ipv4 = auto_address(web_public) ? detect_wan_ipv4() : required_value(fields, "WEBADMIN_PUBLIC_IPV4", ipv4);
     web.bind_ipv4 = bind_ipv4(configured_value(fields, "WEBADMIN_BIND_IPV4"), web.public_ipv4, "WEBADMIN_BIND_IPV4");
-    web.port = required_value(fields, "WEBADMIN_PORT", listener_port, "7178");
-    const auto cert_dir = "/etc/letsencrypt/live/" + web.domain + '/';
-    web.fullchain = required_value(fields, "WEBADMIN_TLS_FULLCHAIN", certificate, cert_dir + "fullchain.pem");
-    web.private_key = required_value(fields, "WEBADMIN_TLS_PRIVATE_KEY", certificate, cert_dir + "privkey.pem");
+    web.port = required_value(fields, "WEBADMIN_PORT", listener_port, web_tls ? "7178" : "80");
+    if (web_tls) {
+        const auto cert_dir = "/etc/letsencrypt/live/" + web.domain + '/';
+        web.fullchain = required_value(fields, "WEBADMIN_TLS_FULLCHAIN", certificate, cert_dir + "fullchain.pem");
+        web.private_key = required_value(fields, "WEBADMIN_TLS_PRIVATE_KEY", certificate, cert_dir + "privkey.pem");
+    }
 
     auto& hub = settings.hub;
     const auto reuse = parse_bool(configured_value(fields, "HUB_REUSE_WEBADMIN", "true"), "HUB_REUSE_WEBADMIN");
@@ -668,8 +681,8 @@ InstallSettings load_install_settings(const Fields& fields, std::string detected
     hub.public_ipv4 = reuse ? web.public_ipv4 : (auto_address(hub_public) ?
         detect_wan_ipv4() : required_value(fields, "HUB_PUBLIC_IPV4", ipv4));
     const auto hub_cert_dir = "/etc/letsencrypt/live/" + hub.domain + '/';
-    hub.fullchain = required_value(fields, "HUB_TLS_FULLCHAIN", certificate, reuse ? web.fullchain : hub_cert_dir + "fullchain.pem");
-    hub.private_key = required_value(fields, "HUB_TLS_PRIVATE_KEY", certificate, reuse ? web.private_key : hub_cert_dir + "privkey.pem");
+    hub.fullchain = required_value(fields, "HUB_TLS_FULLCHAIN", certificate, reuse && web_tls ? web.fullchain : hub_cert_dir + "fullchain.pem");
+    hub.private_key = required_value(fields, "HUB_TLS_PRIVATE_KEY", certificate, reuse && web_tls ? web.private_key : hub_cert_dir + "privkey.pem");
     const auto hub_bind = configured_value(fields, "HUB_BIND_IPV4");
     hub.bind_ipv4 = reuse && hub_bind.empty() ? web.bind_ipv4 : bind_ipv4(hub_bind, hub.public_ipv4, "HUB_BIND_IPV4");
     hub.port = required_value(fields, "HUB_PORT", listener_port, "1512");
@@ -724,7 +737,9 @@ InstallSettings terminal_install_settings(const std::string& detected) {
     InstallSettings settings;
     settings.node = fs::canonical(ask("Verified Node.js 24 LTS installation directory", node_directory_valid, default_node_dir()));
     settings.jobs = ask("Parallel CMake build jobs", build_jobs, detected);
-    settings.web = ask_endpoint("WebAdmin", "7178");
+    const auto web_tls = confirm("Use HTTPS for WebAdmin", true);
+    settings.web_scheme = web_tls ? "https" : "http";
+    settings.web = ask_endpoint("WebAdmin", web_tls ? "7178" : "80", nullptr, web_tls);
     const bool reuse = confirm("Use the WebAdmin domain and public IPv4 for the hub", true);
     auto& hub = settings.hub;
     static_cast<Endpoint&>(hub) = ask_endpoint("ADCS hub", "1512", reuse ? &settings.web : nullptr);

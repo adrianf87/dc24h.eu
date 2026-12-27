@@ -292,9 +292,50 @@ test("the user limits API requires a positive global limit and accepts a disable
   assert.equal(readAdminInput({ ...command, max_users: "65536" }), null);
 });
 
-test("the Stage IV gateway refuses an HTTP origin during startup", () => {
-  assert.throws(() => databasePublicGateway({
-    db: {} as Stage4Store, backend: {} as PublicBackend, sendCode: async () => false,
-    sendResetLink: async () => false, origin: "http://stage4.example.test",
-  }), /requires an HTTPS origin/);
+test("Stage IV requires explicit HTTP configuration and keeps the two cookie namespaces separate", async () => {
+  const httpOrigin = "http://stage4.example.test";
+  const db = {
+    allowed: async () => true,
+    csrf: () => csrf,
+    session: async (token: string) => token === sessionToken ? user : null,
+    touch: async () => 1800,
+  } as unknown as Stage4Store;
+  const dependencies = { db, backend: {} as PublicBackend, sendCode: async () => false, sendResetLink: async () => false };
+  assert.throws(() => databasePublicGateway({ ...dependencies, origin: httpOrigin }), /Invalid WebAdmin origin/);
+
+  const server = createServer(databasePublicGateway({ ...dependencies, origin: httpOrigin, allowHttp: true }));
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    assert(address && typeof address !== "string");
+    const query = (endpoint: string, browserOrigin = httpOrigin, cookie = "") =>
+      new Promise<{ status: number | undefined; cookies: string[]; transport?: string }>((resolve, reject) => {
+        const req = request({ hostname: "127.0.0.1", port: address.port, path: "/stage4/v1/" + endpoint,
+          headers: { Host: host, Origin: browserOrigin, "X-DC24H-Stage4-IP": "192.0.2.10", Cookie: cookie },
+        }, async res => {
+          try {
+            const chunks: Buffer[] = [];
+            for await (const chunk of res) chunks.push(chunk as Buffer);
+            const data = JSON.parse(Buffer.concat(chunks).toString()) as { transport?: string };
+            resolve({ status: res.statusCode, cookies: res.headers["set-cookie"] ?? [], transport: data.transport });
+          } catch (error) { reject(error); }
+        });
+        req.on("error", reject);
+        req.end();
+      });
+    assert.equal((await query("challenge", origin)).status, 403);
+    const challenge = await query("challenge");
+    assert.equal(challenge.status, 200);
+    assert.equal(challenge.transport, "http");
+    assert.match(challenge.cookies[0]!, /^dc24h_stage4_email_init_http=/);
+    assert.match(challenge.cookies[0]!, /; HttpOnly; SameSite=Strict$/);
+    assert.doesNotMatch(challenge.cookies[0]!, /; Secure\b/);
+    assert.equal((await query("session", httpOrigin, "__Host-dc24h_stage4_session=" + sessionToken)).status, 401);
+    const session = await query("session", httpOrigin, "dc24h_stage4_session_http=" + sessionToken);
+    assert.equal(session.status, 200);
+    assert.equal(session.transport, "http");
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
 });

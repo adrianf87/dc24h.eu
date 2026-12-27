@@ -48,8 +48,9 @@ const secret = () => randomBytes(32).toString("hex");
 const sameSecret = (actual: unknown, expected: string) =>
   typeof actual === "string" && /^[0-9a-f]{64}$/.test(actual) &&
   timingSafeEqual(Buffer.from(actual, "hex"), Buffer.from(expected, "hex"));
-const cookie = (name: string, value: string, age: number) =>
-  `${name}=${value}; Path=/; Max-Age=${age}; Secure; HttpOnly; SameSite=Strict`;
+const formatCookie = (name: string, value: string, age: number, secure: boolean) =>
+  `${name}=${value}; Path=/; Max-Age=${age};${secure ? " Secure;" : ""} HttpOnly; SameSite=Strict`;
+const cookie = (name: string, value: string, age: number) => formatCookie(name, value, age, true);
 const clear = (name: string) => cookie(name, "", 0);
 const readCookie = (req: IncomingMessage, name: string): string => {
   const raw = req.headers.cookie;
@@ -317,14 +318,21 @@ type DatabaseGateway = {
   sendResetLink(email: string, link: string): Promise<boolean>;
   now?: () => number;
   origin?: string;
+  allowHttp?: boolean;
 };
 
 export function databasePublicGateway({ db, backend, sendCode, sendResetLink, now = Date.now,
-  origin = PUBLIC_WEBADMIN_ORIGIN }: DatabaseGateway) {
-  if (!isWebAdminOrigin(origin)) throw Error("WebAdmin requires an HTTPS origin");
+  origin = PUBLIC_WEBADMIN_ORIGIN, allowHttp = false }: DatabaseGateway) {
+  if (!isWebAdminOrigin(origin, allowHttp)) throw Error("Invalid WebAdmin origin for the selected transport");
+  const secure = origin.startsWith("https://");
+  const transport = secure ? {} : { transport: "http" };
+  const cookieName = (name: string) => secure ? name : name.slice("__Host-".length) + "_http";
+  const cookie = (name: string, value: string, age: number) => formatCookie(cookieName(name), value, age, secure);
+  const clear = (name: string) => cookie(name, "", 0);
+  const readSiteCookie = (req: IncomingMessage, name: string) => readCookie(req, cookieName(name));
   const initials = new Map<string, number>();
   const takeInitial = (req: IncomingMessage, supplied: unknown) => {
-    const token = readCookie(req, initialCookie);
+    const token = readSiteCookie(req, initialCookie);
     if ((initials.get(token) ?? 0) <= now() || !db.isCsrf("init", token, supplied)) return false;
     return initials.delete(token);
   };
@@ -408,7 +416,7 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
         if (!await limited(endpoint, ip, 120, 20) || initials.size >= 128) return rateLimited();
         const token = opaque();
         initials.set(token, t + minutes);
-        return reply(res, 200, { schema: 1, csrf: db.csrf("init", token) },
+        return reply(res, 200, { schema: 1, csrf: db.csrf("init", token), ...transport },
           [cookie(initialCookie, token, 60)]);
       }
       if (endpoint === "login/send" || endpoint === "register/send") {
@@ -452,7 +460,7 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
       }
       if (endpoint === "login/verify" || endpoint === "register/verify") {
         const registration = endpoint === "register/verify";
-        const ticket = readCookie(req, pendingCookie);
+        const ticket = readSiteCookie(req, pendingCookie);
         if (!validToken(ticket) || !db.isCsrf(registration ? "register" : "login", ticket, supplied))
           return reply(res, 403, { error: "csrf_required" });
         const data = await body(req).catch(() => null);
@@ -500,7 +508,7 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
           [clear(initialCookie), clear(sessionCookie), clear(pendingCookie)]);
       }
 
-      const token = readCookie(req, sessionCookie);
+      const token = readSiteCookie(req, sessionCookie);
       const active = validToken(token) && await db.session(token);
       if (!active) return sessionExpired(res);
       if (endpoint === "maxminddb" || endpoint === "maxminddb/automatic") {
@@ -631,7 +639,7 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
       if (endpoint === "session") {
         const idleSeconds = await db.touch(token);
         if (idleSeconds === null) return sessionExpired(res);
-        return sessionRenewed(res, token, idleSeconds, sessionOutput(active, idleSeconds));
+        return sessionRenewed(res, token, idleSeconds, { ...sessionOutput(active, idleSeconds), ...transport });
       }
       const data = await body(req).catch(() => null);
       if (endpoint === "password/change") {

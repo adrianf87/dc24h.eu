@@ -570,13 +570,14 @@ test("wrong password never sends a verification email or exposes the dashboard",
   expect(await page.locator("body").innerText()).not.toContain("incorrect-password");
 });
 
-test("an insecure browser context sends no login or registration requests", async ({ page, baseURL }) => {
+test("a browser on HTTP sends no credentials without an HTTP challenge", async ({ page, baseURL }) => {
   const origin = "http://stage4.example.test";
   const requests: string[] = [];
   await page.route(`${origin}/**`, async route => {
     const url = new URL(route.request().url());
     if (url.pathname.startsWith("/stage4/v1/")) {
-      requests.push(url.pathname);
+      if (route.request().method() === "POST") requests.push(url.pathname);
+      if (url.pathname.endsWith("/challenge")) return route.fulfill({ json: { schema: 1, csrf: "a".repeat(64) } });
       return route.fulfill({ status: 401, json: { error: "unauthorized" } });
     }
     const response = await route.fetch({ url: new URL(url.pathname + url.search, baseURL).href });
@@ -600,6 +601,30 @@ test("an insecure browser context sends no login or registration requests", asyn
   await expect(page.locator("#new-password")).toHaveValue("");
   await expect(page.locator("#verification")).toBeHidden();
   expect(requests).toEqual([]);
+});
+
+test("a browser can sign in to a WebAdmin explicitly configured for HTTP", async ({ page, baseURL }) => {
+  const origin = "http://stage4.example.test";
+  const csrf = "a".repeat(64);
+  await page.route(`${origin}/**`, async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/stage4/v1/session") return route.fulfill({ status: 401, json: { error: "unauthorized" } });
+    if (url.pathname === "/stage4/v1/challenge") return route.fulfill({ json: { schema: 1, csrf, transport: "http" } });
+    if (url.pathname === "/stage4/v1/login/send") {
+      expect(route.request().headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
+      expect(route.request().postDataJSON()).toEqual({ username: "Owner", password: "Synthetic passphrase 42!" });
+      return route.fulfill({ status: 202, json: { schema: 1, csrf: "b".repeat(64) } });
+    }
+    const response = await route.fetch({ url: new URL(url.pathname + url.search, baseURL).href });
+    await route.fulfill({ response });
+  });
+  await page.goto(`${origin}/public-stage4/index.html`);
+  expect(await page.evaluate(() => window.isSecureContext)).toBe(false);
+  await page.locator("#actor").fill("Owner");
+  await page.locator("#password").fill("Synthetic passphrase 42!");
+  await page.getByRole("button", { name: "Wyślij kod e-mail" }).click();
+  await expect(page.locator("#verification")).toBeVisible();
+  await expect(page.locator("#password")).toHaveValue("");
 });
 
 test("registration requires mailbox proof and a separate fresh login", async ({ page }) => {

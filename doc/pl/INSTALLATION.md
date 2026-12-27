@@ -21,9 +21,9 @@ Na Debianie lub Ubuntu z systemd przygotuj Apache2, MariaDB, Node.js 24 LTS z np
 sudo ./build-installer/dc24h-install
 ```
 
-Wybierz `1` dla własnego certyfikatu HTTPS lub `2` dla Let's Encrypt. Następnie wpisz domenę WebAdmin i katalog certyfikatu. Dla Let's Encrypt domyślny katalog to `/etc/letsencrypt/live/<domena>` z plikami `fullchain.pem` i `privkey.pem`. Dla własnego certyfikatu możesz użyć `cert.pem` albo `fullchain.pem`, oraz `privkey.pem`. Certyfikat musi zawierać domenę w DNS SAN i być zaufany przez przeglądarkę.
+Wybierz `1` dla HTTPS albo `2` dla HTTP. Domyślny tryb to HTTPS. Przy HTTPS wybierz certyfikat własny lub Let's Encrypt, podaj domenę WebAdmin i katalog certyfikatu. Dla Let's Encrypt domyślny katalog to `/etc/letsencrypt/live/<domena>` z plikami `fullchain.pem` i `privkey.pem`. Dla własnego certyfikatu możesz użyć `cert.pem` albo `fullchain.pem` oraz `privkey.pem`. Certyfikat musi zawierać domenę w DNS SAN i być zaufany przez przeglądarkę.
 
-Otwórz wypisany adres HTTPS tymczasowego kreatora Apache i wprowadź kod z terminala. Kreator korzysta z osobnego portu, także podczas aktualizacji. Jeśli zapora przepuszcza tylko wybrane porty, możesz wskazać port kreatora przez `--setup-port PORT`. Zainstalowany przez kreator WebAdmin również korzysta z HTTPS.
+Otwórz wypisany adres tymczasowego kreatora Apache i wprowadź kod z terminala. Kreator korzysta z osobnego portu, także podczas aktualizacji. Jeśli zapora przepuszcza tylko wybrane porty, możesz wskazać port kreatora przez `--setup-port PORT`. Kreator i zainstalowany WebAdmin używają wybranego protokołu. HTTP przesyła formularze i dane logowania bez szyfrowania.
 
 - Przy nowej instalacji podaj host, port, nazwę pustej bazy, login i hasło konta SQL. Dane logowania WebAdmin obejmują adres e-mail i konto SMTP do wysyłania jednorazowych kodów.
 - Kreator WWW tworzy jedno wspólne konto Ownera dla huba i WebAdmina. Wybierz jeden login, osobne hasła do WebAdmina i ADCS oraz adres e-mail do kodów logowania. Hub weryfikuje PID i CID klienta, a CID przechowuje w bieżącej sesji. WebAdmin wymaga kodu z e-maila przy każdym logowaniu, również pierwszym. Tryb terminalowy i plik konfiguracyjny obsługują osobne konta Ownera.
@@ -31,8 +31,6 @@ Otwórz wypisany adres HTTPS tymczasowego kreatora Apache i wprowadź kod z term
 - Przy aktualizacji wybierz wydanie docelowe i sposób użycia bazy. Możesz zaktualizować obecną bazę, skopiować dane do pustej bazy albo użyć pustej bazy bez danych. W dwóch ostatnich trybach podaj również dane starej bazy do kopii zapasowej. Przy zachowaniu danych pozostają konta i konfiguracja poczty, także wcześniej utworzone osobne konta Ownera (nie są automatycznie scalane). Wariant z pustą bazą prosi o jedno nowe wspólne konto.
 
 Przed aktualizacją instalator sprawdza istniejący rekord i inwentarz oraz zapisuje kopię bazy i zarządzanych plików pod `/var/backups/dc24h/`. Aktualizacja obsługuje dedykowany schemat dc24h z tabelami InnoDB i dostarczonymi procedurami. Menu korzysta z manifestów wydania. Dodatkowe zaufane checkouty możesz przekazać przez `--release-source KATALOG`.
-
-Jeśli poprzedni WebAdmin działał po HTTP, przed aktualizacją przygotuj zaufany certyfikat i wybierz port HTTPS.
 
 Zbuduj cel `dc24h-install-support` przed wygenerowaniem manifestu. Dla nowej wersji dołącz migracje do `database/migrations/` lub `database/stage4/` oraz zaktualizuj inwentarz w `src/operations/installer/stage4.cpp`, jeśli zmienia się lista instalowanych plików. Wygeneruj manifest poleceniem `./build-installer/dc24h-install-support upgrade-manifest --source . --from-version WERSJA`. Parametr `--from-version` można powtórzyć dla każdej obsługiwanej wersji źródłowej.
 
@@ -58,17 +56,17 @@ Skopiuj [przykład konfiguracji](../../config/install-dc24h.conf.example) do now
 | Obszar | Klucze i wartości domyślne |
 | --- | --- |
 | Budowanie | `NODE_DIR=/opt/node24-release`, `BUILD_JOBS=auto` (liczba logicznych CPU z nproc), `INSTALL_MISSING_PACKAGES=true` zezwala na instalację brakujących pakietów apt bez pytania. |
-| WebAdmin | `WEBADMIN_DOMAIN`, `WEBADMIN_PUBLIC_IPV4`, `WEBADMIN_BIND_IPV4=auto`, `WEBADMIN_PORT=7178`, `WEBADMIN_TLS_FULLCHAIN`, `WEBADMIN_TLS_PRIVATE_KEY`. Port 443 korzysta ze standardowego nasłuchu HTTPS Apache. |
-| Hub ADC/ADCS | `HUB_REUSE_WEBADMIN=true` współdzieli domenę, publiczny IPv4 i certyfikat. `HUB_BIND_IPV4=auto`, `HUB_BIND_IPV6=auto`, `HUB_ADC_PORT=1511` dla ADC i `HUB_PORT=1512` dla ADCS. |
+| WebAdmin | `WEBADMIN_DOMAIN`, `WEBADMIN_PUBLIC_IPV4`, `WEBADMIN_BIND_IPV4=auto` i `WEBADMIN_PORT`. Domyślne `WEBADMIN_HTTPS=true` używa `WEBADMIN_TLS_FULLCHAIN` i `WEBADMIN_TLS_PRIVATE_KEY`. Ustaw `WEBADMIN_HTTPS=false` dla HTTP. Standardowe porty Apache to 443 dla HTTPS i 80 dla HTTP. |
+| Hub ADC/ADCS | `HUB_REUSE_WEBADMIN=true` współdzieli domenę i publiczny IPv4 oraz umożliwia użycie certyfikatu WebAdmin w trybie HTTPS. Przy HTTP ustaw `HUB_TLS_FULLCHAIN` i `HUB_TLS_PRIVATE_KEY`, jeśli certyfikat ADCS jest w innym miejscu niż `/etc/letsencrypt/live/<domena-huba>/`. Domyślne porty to `HUB_ADC_PORT=1511` i `HUB_PORT=1512`. |
 | MariaDB | `MARIADB_HOST=127.0.0.1`, `MARIADB_PORT=3306`, `MARIADB_SOCKET=/run/mysqld/mysqld.sock` (dla TCP: none), `MARIADB_DATABASE=dc24h`, `MARIADB_HUB_USER=dc24h_hub`, `MARIADB_ROOT_USER=root`. Puste hasło administratora przy lokalnym uwierzytelnianiu przez socket. |
 | SMTP | `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD`; domyślnie `SMTP_PORT=465`, `SMTP_SSL=true` (bezpośredni TLS, msmtp tls_starttls off). Dla STARTTLS ustaw `SMTP_SSL=false`; puste `SMTP_PORT` dobierze 587 (465 dla bezpośredniego TLS). Można podać jawny port dostawcy. Sprzeczne wartości `SMTP_SSL` i starszego `SMTP_STARTTLS` są odrzucane. |
 | Podsumowanie | Opcjonalne `CREDENTIALS_OUTPUT_FILE` — bezwzględna ścieżka do pliku .txt, np. /root/dc24h-credentials.txt; pusta wartość oznacza brak pliku. |
 
-Domyślnie HTTPS oraz oba protokoły huba korzystają z interfejsu WAN IPv4. Wartości `auto`, `wan`, `0.0.0.0` lub puste oznaczają automatyczny wybór IPv4 interfejsu. Przy `HUB_REUSE_WEBADMIN=true` pusty `HUB_BIND_IPV4` dziedziczy adres nasłuchu WebAdmin. Za NAT podaj publiczny IPv4 osobno. Sprawdź DNS, routing, firewall, porty i certyfikaty. Backend WebAdmin i API huba pozostają prywatne.
+Domyślnie WebAdmin oraz oba protokoły huba korzystają z interfejsu WAN IPv4. Wartości `auto`, `wan`, `0.0.0.0` lub puste oznaczają automatyczny wybór IPv4 interfejsu. Przy `HUB_REUSE_WEBADMIN=true` pusty `HUB_BIND_IPV4` dziedziczy adres nasłuchu WebAdmin. Za NAT podaj publiczny IPv4 osobno. Sprawdź DNS, routing, firewall, porty i certyfikaty. Backend WebAdmin i API huba pozostają prywatne.
 
 `HUB_BIND_IPV6=auto` włącza dodatkowy nasłuch huba, jeśli aktywny interfejs ma stabilny adres IPv6. Możesz podać przypisany adres IPv6 bez nawiasów, `::` dla wszystkich interfejsów IPv6 albo `none` dla samego IPv4. ADC i ADCS używają ustawionych portów TCP w obu rodzinach. Skieruj rekord AAAA domeny huba na adres IPv6 i udostępnij porty w zaporze IPv6.
 
-Jeśli pominiesz `HUB_ADC_PORT`, instalator wybierze pierwszy z portów `1511`, `1512` i `1513` spoza ustawionych portów HTTPS i ADCS. Ustaw `HUB_ADC_PORT=none`, aby udostępnić wyłącznie ADCS. Przy wznowieniu lub aktualizacji instalacji ze starszym rekordem instalator może dodać port ADC i adres IPv6 do zapisanych ustawień.
+Jeśli pominiesz `HUB_ADC_PORT`, instalator wybierze pierwszy z portów `1511`, `1512` i `1513` spoza ustawionych portów WebAdmin i ADCS. Ustaw `HUB_ADC_PORT=none`, aby udostępnić wyłącznie ADCS. Przy wznowieniu lub aktualizacji instalacji ze starszym rekordem instalator może dodać port ADC i adres IPv6 do zapisanych ustawień.
 
 ### Profil i katalog domowy huba
 
@@ -132,7 +130,7 @@ a2ensite dc24h-stage4-webadmin
 apache2ctl configtest && systemctl reload apache2
 ```
 
-Użyj wypisanego adresu `adc://` dla gości, `adcs://` dla połączeń TLS i kont zarejestrowanych oraz HTTPS dla WebAdmin. [Procedury Stage IV](STAGE_IV_DEDICATED_SERVICE.md) opisują dodatkową kwalifikację SMTP. Przygotowanie instalacji ani test statyczny nie oznaczają zgody na produkcję.
+Użyj wypisanego adresu `adc://` dla gości, `adcs://` dla połączeń TLS i kont zarejestrowanych oraz wybranego adresu HTTP lub HTTPS dla WebAdmin. [Procedury Stage IV](STAGE_IV_DEDICATED_SERVICE.md) opisują dodatkową kwalifikację SMTP. Przygotowanie instalacji ani test statyczny nie oznaczają zgody na produkcję.
 
 ## Budowanie do lokalnych testów
 

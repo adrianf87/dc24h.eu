@@ -90,9 +90,14 @@ for (const name of ["pointerdown", "pointermove", "keydown", "wheel", "input"]) 
   document.addEventListener(name, noteActivity, { passive: true });
 }
 
+let httpTransportApproved = false;
+
 async function call(path, data, token = "") {
-  if (!window.isSecureContext) throw Error("Wymagane HTTPS.");
   const post = data !== undefined;
+  const needsTransportApproval = !window.isSecureContext && !httpTransportApproved;
+  if (needsTransportApproval && (window.location.protocol !== "http:" || post || (path !== "challenge" && path !== "session"))) {
+    throw Error("Wymagane HTTPS.");
+  }
   const sessionCsrf = csrf;
   const response = await fetch(api + path, {
     method: post ? "POST" : "GET", credentials: "same-origin", cache: "no-store",
@@ -100,6 +105,10 @@ async function call(path, data, token = "") {
     ...(post ? { body: JSON.stringify(data) } : {}),
   });
   const result = await response.json();
+  if (needsTransportApproval) {
+    if (result.transport !== "http") throw Error("Wymagane HTTPS.");
+    httpTransportApproved = true;
+  }
   if (response.status === 401 && sessionCsrf) {
     if (csrf === sessionCsrf) expireSession();
     throw Error("Sesja wygasła. Zaloguj się ponownie.");

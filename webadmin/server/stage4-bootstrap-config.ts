@@ -105,14 +105,15 @@ export function loadBootstrap(path: string | undefined) {
   }
   if (sharedOwner && values.HUB_OWNER_SHARED === "false")
     throw Error("Invalid bootstrap field HUB_OWNER_SHARED");
-  requireField("WEBADMIN_HTTPS", values.WEBADMIN_HTTPS === "true");
+  const allowHttp = fromInstaller && values.WEBADMIN_HTTPS === "false";
+  requireField("WEBADMIN_HTTPS", values.WEBADMIN_HTTPS === "true" || allowHttp);
   // WebAdmin Owner login chosen by the server administrator (same rule as the WebAdmin login form).
   const loginName = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
   requireField("ADMIN_USERNAME", loginName.test(values.ADMIN_USERNAME ?? "") &&
     (values.ADMIN_USERNAME ?? "").toLowerCase() !== "guest");
   const webHost = values.WEBADMIN_HOST ?? "";
   const bindAddress = fromInstaller ? values.WEBADMIN_BIND_IPV4 : undefined;
-  const publicOrigin = fromInstaller ? webAdminOrigin(webHost, values.WEBADMIN_PUBLIC_PORT) :
+  const publicOrigin = fromInstaller ? webAdminOrigin(webHost, values.WEBADMIN_PUBLIC_PORT, allowHttp ? "http" : "https") :
     approvedStage4Origin(values.WEBADMIN_PUBLIC_PORT);
   if (fromInstaller) {
     requireField("WEBADMIN_BIND_IPV4", isStage4BindAddress(bindAddress ?? ""));
@@ -193,7 +194,7 @@ export function loadBootstrap(path: string | undefined) {
     values.MARIADB_APP_PASSWORD, externalDatabase ? "" : values.MARIADB_HUB_PASSWORD].filter(Boolean);
   if (new Set(passwords).size !== passwords.length) throw Error("Use distinct Stage IV credentials");
   if (!checkStage4ApacheSite(publicOrigin, undefined, bindAddress)) throw Error("Stage IV Apache site is missing");
-  return Object.assign(values, { publicOrigin, fromInstaller, externalDatabase, sharedOwner, keepOwners, replaceSmtp });
+  return Object.assign(values, { publicOrigin, fromInstaller, externalDatabase, allowHttp, sharedOwner, keepOwners, replaceSmtp });
 }
 
 export function msmtpConfig(values: ReturnType<typeof loadBootstrap>) {
