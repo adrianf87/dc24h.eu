@@ -122,6 +122,7 @@ void publish_installation_record(const Json& record, bool replace) {
 }
 
 Json prepare_installation_record(const Json& plan, bool reset, bool persist) {
+    check_remote_gateway_stopped();
     const InstallPaths paths(optional_string(plan.value("hub_home", Json(nullptr))));
     paths.check();
     if (exists_entry(config_directory)) {
