@@ -73,6 +73,9 @@ int main() {
         require(contents(temp.ini).find("# unmodified comment")!=std::string::npos);
         const fs::path backup=temp.ini.string()+".dc24h.bak";
         require(contents(backup)==original && mode(backup)==0600 && mode(temp.ini)==0600);
+        const auto saved = contents(temp.ini);
+        rejects([&] { (void)review.write_candidate(updated, {{"network_max_connections", "0256"}}); });
+        require(contents(temp.ini) == saved && contents(backup) == original);
         rejects([&] { (void)review.write_candidate(before.revision,{{"network_max_connections","300"}}); });
         const auto restored=review.restore_backup(updated);
         require(restored==before.revision && contents(temp.ini)==original);
@@ -88,6 +91,12 @@ int main() {
         require(already_restored);
         require(contents(temp.ini.string()+".dc24h.undo")==undo_before);
         require(contents(temp.ini)==original);
+        // An unchanged field in a mixed proposal keeps its original formatting.
+        fs::path mixed_ini = temp.path / "mixed.ini";
+        fs::copy_file(temp.ini, mixed_ini);
+        Review mixed(load_file(mixed_ini.string()));
+        (void)mixed.write_candidate(mixed.read().revision, {{"logging_level", "info"}, {"network_max_connections", "300"}});
+        require(contents(mixed_ini).find("\nlevel=info\n") != std::string::npos);
         require(::chmod(temp.ini.c_str(),0666)==0);
         rejects([&] { (void)review.write_candidate(restored,{{"network_idle_timeout","160"}}); });
         require(::chmod(temp.ini.c_str(),0600)==0);

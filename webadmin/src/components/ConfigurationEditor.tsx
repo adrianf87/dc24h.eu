@@ -14,9 +14,9 @@ const defaultIdleDuration = "600";
 
 type Notice = "configEditAuth" | "configEditUnavailable" | "configEditInvalid" | "configEditNoChanges" |
   "configEditValidated" | "configEditRejected" | "configEditStale" | "configEditUnknown" |
-  "configEditSaved" | "configEditRestored" | "configEditIdleOwner" | "configEditIdleConfirmation";
+  "configEditSaved" | "configEditRestored" | "configEditIdleOwner" | "configEditIdleConfirmation" | "configEditBusy";
 
-async function failure(response: Response): Promise<Notice> {
+async function failure(response: Response, mutation: boolean): Promise<Notice> {
   if (response.status === 400 || response.status === 403) {
     const detail = await response.json().catch(() => null);
     if (response.status === 403 && detail?.error === "owner_required") return "configEditIdleOwner";
@@ -25,7 +25,8 @@ async function failure(response: Response): Promise<Notice> {
   if (response.status === 401 || response.status === 403) return "configEditAuth";
   if (response.status === 409) return "configEditStale";
   if (response.status === 422) return "configEditRejected";
-  return "configEditUnknown";
+  if (response.status === 429) return "configEditBusy";
+  return mutation ? "configEditUnknown" : "configEditUnavailable";
 }
 
 function label(key: EditableSetting, t: Copy): string {
@@ -55,7 +56,10 @@ export function ConfigurationEditor({t}: {t: Copy}) {
   useEffect(() => () => pending.current?.abort(), []);
 
   async function run<T>(path: string, body: URLSearchParams | null, parse: (value: unknown) => T): Promise<T> {
-    if (!adminHeaders()["X-DC24H-Admin-Grant"]) throw new Error("configEditAuth");
+    const headers = adminHeaders();
+    if (!headers["X-DC24H-Admin-Grant"]) throw new Error("configEditAuth");
+    const mutation = path === paths.write || path === paths.restore;
+    const unavailable = () => { throw new Error(mutation ? "configEditUnknown" : "configEditUnavailable"); };
     pending.current?.abort();
     const controller = new AbortController();
     pending.current = controller;
@@ -64,10 +68,10 @@ export function ConfigurationEditor({t}: {t: Copy}) {
       const response = await fetch(path, {
         method: body ? "POST" : "GET", body: body ?? undefined, signal: controller.signal,
         cache: "no-store", credentials: "same-origin", redirect: "error",
-        headers: {...adminHeaders(), ...(body ? {"Content-Type": "application/x-www-form-urlencoded", "X-DC24H-Admin": "1"} : {})},
-      });
-      if (!response.ok) throw new Error(await failure(response));
-      return parse(await response.json());
+        headers: {...headers, ...(body ? {"Content-Type": "application/x-www-form-urlencoded", "X-DC24H-Admin": "1"} : {})},
+      }).catch(unavailable);
+      if (!response.ok) throw new Error(await failure(response, mutation));
+      return await response.json().then(parse).catch(unavailable);
     } finally {
       clearTimeout(timer);
       if (pending.current === controller) pending.current = null;
@@ -81,10 +85,11 @@ export function ConfigurationEditor({t}: {t: Copy}) {
   function failed(error: unknown) {
     const key = error instanceof Error ? error.message : "";
     const known: Notice[] = ["configEditAuth", "configEditStale", "configEditRejected", "configEditUnknown",
-      "configEditIdleOwner", "configEditIdleConfirmation"];
+      "configEditIdleOwner", "configEditIdleConfirmation", "configEditBusy"];
     const next = known.includes(key as Notice) ? key as Notice : "configEditUnavailable";
     setNotice(next);
-    if (next === "configEditStale" || next === "configEditUnknown") {
+    if (next === "configEditBusy") return;
+    if (next === "configEditStale" || next === "configEditUnknown" || next === "configEditAuth") {
       setReview(null); setDraft(null);
     }
     clearPreview();
@@ -165,7 +170,10 @@ export function ConfigurationEditor({t}: {t: Copy}) {
       if (error instanceof Error && error.message === "configEditIdleConfirmation" && review.can_disable_idle_timeout) {
         setRestoreIdleAck("required"); setNotice("configEditIdleConfirmation");
       } else {
-        setConfirmRestore(false); setRestoreIdleAck("unknown"); failed(error);
+        if (!(error instanceof Error && error.message === "configEditBusy")) {
+          setConfirmRestore(false); setRestoreIdleAck("unknown");
+        }
+        failed(error);
       }
     }
     finally { setBusy(false); }

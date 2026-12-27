@@ -23,7 +23,8 @@ export function accountMiddleware(config: {socket:string; token:string}|null, so
     const configRoute=path===configBase || path===configBase+"/write" || path===configBase+"/restore";
     const hubBase="/admin-api/v1/management/hub/";
     const hubRead=path===hubBase+"status";
-    const hubWrite=path===hubBase+"start" || path===hubBase+"stop" || path===hubBase+"restart";
+    const hubOperation=(["start","stop","restart"] as const).find(operation=>path===hubBase+operation);
+    const hubWrite=hubOperation!==undefined;
     const proofRoute=path==="/admin-api/v1/admin/access";
     const read=req.method === "GET" && (hubRead || path==="/admin-api/v1/admin" || path==="/admin-api/v1/management" || path===configBase || /^\/admin-api\/v1\/bans(?:\?(?:after=(?:0|[1-9]\d{0,18})(?:&state=(?:all|active|permanent|temporary|expired|revoked))?|state=(?:all|active|permanent|temporary|expired|revoked)))?$/.test(path) || /^\/admin-api\/v1\/accounts(?:\?(?:after|staff_after)=(?:0|[1-9]\d{0,18})|\/[1-9]\d{0,18})?$/.test(path));
     const write=req.method === "POST" && (hubWrite || path === "/admin-api/v1/admin/access" || path === "/admin-api/v1/audit" || path === "/admin-api/v1/management/authorize" || configRoute || /^\/admin-api\/v1\/bans(?:\/[1-9]\d{0,18}\/revoke)?$/.test(path) || /^\/admin-api\/v1\/accounts(?:\/[1-9]\d{0,18}\/(?:activate|disable|reset|password|role))?$/.test(path));
@@ -77,7 +78,7 @@ export function accountMiddleware(config: {socket:string; token:string}|null, so
             const error=["outcome_unknown","stale","rate_limited","unauthorized","admin_grant_required","csrf_required","management_refused","owner_required","confirmation_required","service_refused","service_unavailable","invalid_registration","invalid_input","invalid_configuration","not_implemented","account_unavailable","database_unavailable"].includes(data?.error)?data.error:"api_unavailable";
             finish();reply(status,{error});return;
           }
-          const safe=hubRead?parseHubServiceStatus(data):hubWrite?parseHubServiceResult(data):
+          const safe=hubRead?parseHubServiceStatus(data):hubWrite?parseHubServiceResult(data,hubOperation):
             path===configBase?(req.method==="GET"?parseConfigurationReview(data):parseConfigurationValidation(data)):
             (path===configBase+"/write" || path===configBase+"/restore")?parseConfigurationWrite(data):
             path==="/admin-api/v1/management"?parseManagement(data):path==="/admin-api/v1/admin/access"?parseAccess(data):path==="/admin-api/v1/audit"?parseAudit(data):path.startsWith("/admin-api/v1/bans")?(req.method==="GET"?parseBans(data):parseBanResult(data)):path==="/admin-api/v1/admin"?parseAdmin(data):data && "accounts" in data?(path.includes("?staff_after=")?parseStaff(data):parseAccounts(data)):data?.maintenance===true?{account:parseAccount(data.account),maintenance:true}:null;

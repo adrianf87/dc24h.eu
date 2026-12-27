@@ -25,6 +25,9 @@ std::size_t receive(char* data, std::size_t size, std::size_t count, void* conte
 nlohmann::json release_services(const std::filesystem::path& source) {
     using nlohmann::json;
     json programs = {"dc24h", "dc24h-owner", "dc24h-account-admin"};
+    if (std::filesystem::is_regular_file(source / "src/service_control/controller.cpp")) {
+        programs.push_back("dc24h-service-controller");
+    }
     if (std::filesystem::is_regular_file(source / "src/service/main.cpp")) {
         programs.push_back("dc24h-service");
     }

@@ -39,7 +39,7 @@ test("account adapter requires same-origin forms and redacts service credentials
   if(req.url==="/api/v1/management/hub/status"){
    res.setHeader("Content-Type","application/json");res.end(JSON.stringify({schema:1,available:true,unit:"dc24h.service",load_state:"loaded",active_state:"active",sub_state:"running",result:"success",token}));return;
   }
-  if(req.url==="/api/v1/management/hub/stop"){
+  if(req.url==="/api/v1/management/hub/stop" || req.url==="/api/v1/management/hub/start"){
    res.setHeader("Content-Type","application/json");res.end(JSON.stringify({operation:"stop",outcome:"succeeded",active_state:"inactive",token}));return;
   }
   if(req.url==="/api/v1/management" && managementMime!=="application/json"){
@@ -149,6 +149,9 @@ test("account adapter requires same-origin forms and redacts service credentials
   const stopped=await call("POST",serviceHeaders,serviceForm,servicePath+"stop");
   assert.equal(stopped.code,200);assert.deepEqual(JSON.parse(stopped.text),{operation:"stop",outcome:"succeeded",active_state:"inactive"});
   assert.equal(observed,serviceForm);assert.ok(!stopped.text.includes(token));
+  const startForm="confirm=START";
+  const mismatched=await call("POST",{...serviceHeaders,"Content-Length":String(startForm.length)},startForm,servicePath+"start");
+  assert.equal(mismatched.code,503);assert.deepEqual(JSON.parse(mismatched.text),{error:"outcome_unknown"});
   assert.equal((await call("GET",configHeaders,"",servicePath+"stop")).code,404);
   assert.equal((await call("POST",serviceHeaders,serviceForm,servicePath+"status")).code,404);
   assert.equal((await call("GET",configHeaders,"",servicePath+"status?unit=other.service")).code,404);

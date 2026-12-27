@@ -89,6 +89,32 @@ std::string patch_ini(std::string source, const std::vector<std::pair<std::strin
 void authorize_idle_disable(IdleDisableAuthorization authorization) {
     if (authorization != IdleDisableAuthorization::confirmed) { throw IdleDisableRefused(authorization); }
 }
+
+using Changes = std::vector<std::pair<std::string, std::string>>;
+
+std::string edit_candidate(const std::string& filename, const std::string& data, Settings candidate,
+    const Changes& changes, std::optional<IdleDisableAuthorization> idle_disable = std::nullopt) {
+    const auto saved = review_options(candidate);
+    for (const auto& [key, value] : changes) {
+        if (!apply_review_change(candidate, key, value)) { throw std::invalid_argument("Invalid proposed setting"); }
+    }
+
+    const auto proposed = review_options(candidate);
+    Changes effective;
+    for (std::size_t i = 0; i < saved.size(); ++i) {
+        if (saved[i].value == proposed[i].value) { continue; }
+        if (idle_disable && proposed[i].key == "network_idle_timeout" && proposed[i].value == "0") {
+            authorize_idle_disable(*idle_disable);
+        }
+        effective.emplace_back(proposed[i].key, proposed[i].value);
+    }
+    if (effective.empty()) { throw std::invalid_argument("No configuration changes"); }
+
+    // Validate the actual serialized bytes, including INI line and file limits.
+    auto updated = patch_ini(data, effective);
+    validate(parse_file_data(filename, updated));
+    return updated;
+}
 } // namespace
 
 Review::Review(const Settings& active)
@@ -148,14 +174,8 @@ bool Review::validate_candidate(std::string_view revision,
     if (revision_for(data) != revision) { throw StaleReview(); }
     auto candidate = parse_file_data(filename_, data);
     validate(candidate); // Reject an already invalid saved file.
-    for (const auto& [key, value] : changes) {
-        if (!apply_review_change(candidate, key, value)) { return false; }
-    }
     try {
-        validate(candidate);
-        // The review must check the bytes that would actually be written:
-        // appending a missing INI key can overflow file or line limits.
-        validate(parse_file_data(filename_, patch_ini(data, changes)));
+        (void)edit_candidate(filename_, data, std::move(candidate), changes);
     } catch (const std::invalid_argument&) {
         return false;
     }
@@ -175,20 +195,13 @@ std::string Review::write_candidate(std::string_view revision,
     if (revision_for(current.text) != revision) { throw StaleReview(); }
     auto candidate = parse_file_data(filename_, current.text);
     validate(candidate);
-    for (const auto& [key, value] : changes) {
-        if (!apply_review_change(candidate, key, value)) { throw std::invalid_argument("Invalid proposed setting"); }
-        if (key == "network_idle_timeout" && candidate.network.idle_timeout.count() == 0) {
-            authorize_idle_disable(idle_disable);
-        }
-    }
-    validate(candidate);
-    const auto updated = patch_ini(current.text, changes);
-    validate(parse_file_data(filename_, updated));
+    const auto updated = edit_candidate(filename_, current.text, std::move(candidate), changes, idle_disable);
+    const auto new_revision = revision_for(updated);
     storage.check_primary(current.state);
     storage.persist_backup(current.text);
     storage.check_primary(current.state);
     storage.persist_primary(updated, current.state.st_mode);
-    return revision_for(updated);
+    return new_revision;
 }
 
 std::string Review::restore_backup(std::string_view revision, IdleDisableAuthorization idle_disable) const {
@@ -202,11 +215,12 @@ std::string Review::restore_backup(std::string_view revision, IdleDisableAuthori
     // with the already-restored configuration, losing the pre-restore state.
     if (backup.text == current.text) { throw StaleReview(); }
     if (candidate.network.idle_timeout.count() == 0) { authorize_idle_disable(idle_disable); }
+    const auto new_revision = revision_for(backup.text);
     storage.check_primary(current.state);
     storage.persist_undo(current.text);
     storage.check_primary(current.state);
     storage.persist_primary(backup.text, current.state.st_mode);
-    return revision_for(backup.text);
+    return new_revision;
 }
 
 } // namespace dc24h::configuration

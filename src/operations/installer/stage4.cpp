@@ -337,6 +337,13 @@ json planned_manifest(const fs::path& source, const fs::path& node) {
         }
     }
     add_file(manifest, "config", sysusers, "config/dc24h-stage4-webadmin.sysusers.example");
+    for (const auto* file : {"dc24h-control.service.example", "dc24h-control.sysusers.example",
+                             "49-dc24h-control.rules.example"}) {
+        const auto path = fs::path("config") / file;
+        if (fs::is_regular_file(source / path)) {
+            add_file(manifest, "config", target / path, path);
+        }
+    }
     if (fs::is_regular_file(source / private_proxy_example)) {
         add_file(manifest, "config", target / private_proxy_example, private_proxy_example);
     }

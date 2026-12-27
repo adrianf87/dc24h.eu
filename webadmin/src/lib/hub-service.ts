@@ -27,15 +27,18 @@ export function parseHubServiceStatus(value: unknown): HubServiceStatus {
     active_state: data.active_state, sub_state: data.sub_state, result: data.result};
 }
 
-export function parseHubServiceResult(value: unknown): HubServiceResult {
+export function parseHubServiceResult(value: unknown, expected?: ServiceOperation): HubServiceResult {
   const data = record(value);
-  if (data.outcome !== "succeeded" || !["start", "stop", "restart"].includes(String(data.operation)) ||
-      data.active_state !== (data.operation === "stop" ? "inactive" : "active"))
+  if (data.outcome !== "succeeded" || (data.operation !== "start" && data.operation !== "stop" && data.operation !== "restart") ||
+      (expected !== undefined && data.operation !== expected))
     throw new Error("Invalid service response");
-  return {operation: data.operation as ServiceOperation, outcome: "succeeded", active_state: data.active_state as "active" | "inactive"};
+  const active_state = data.operation === "stop" ? "inactive" : "active";
+  if (data.active_state !== active_state) throw new Error("Invalid service state");
+  return {operation: data.operation, outcome: "succeeded", active_state};
 }
 
 export const serviceConfirmation = (operation: ServiceOperation): string => operation.toUpperCase();
+export const MAX_SERVICE_SAMPLE_AGE = 15000;
 
 // Even a recently fetched hub count becomes stale when systemd may have
 // restarted the serving process. Only a post-action observation is usable.
@@ -45,6 +48,6 @@ export function currentServiceUsers(
 ): number | null {
   if (!active || !snapshot?.server.core_running || checked === null ||
       (freshAfterAction !== null && checked <= freshAfterAction) ||
-      checked > now || now - checked >= 15000) return null;
+      checked > now || now - checked >= MAX_SERVICE_SAMPLE_AGE) return null;
   return snapshot.users.online;
 }

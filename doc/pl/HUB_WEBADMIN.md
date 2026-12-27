@@ -1,13 +1,13 @@
 # Lokalne zarządzanie usługą huba — beta-0.1.7
 
-Ta wersja rozwojowa dodaje panel usługi dostępny wyłącznie dla Ownera na stronie **Zarządzanie** w istniejącym React WebAdmin. Wykorzystuje stały, niezależny kontroler systemd z beta-0.1.5 oraz audytowane lokalne operacje z beta-0.1.6. Nie udostępnia publicznej administracji zdalnej.
+Beta-0.1.7 wprowadziła panel usługi w React WebAdmin dostępny wyłącznie dla Ownera. W Build 88 panel jest dostępny lokalnie w sekcji **Usługa huba**. Korzysta z niezależnego kontrolera systemd z beta-0.1.5 oraz audytowanych lokalnych operacji z beta-0.1.6.
 
 ## Lokalna obsługa
 
 1. Skonfiguruj osobny proces utrzymaniowy, prywatny socket API, konta `dc24h-maintenance`/`dc24h-control` i politykę stałej jednostki `dc24h.service` zgodnie z dokumentem [Operacje na usłudze](SERVICE_OPERATIONS.md). Ta wersja nie instaluje jednostek na hoście.
-2. Otwórz WebAdmin **lokalnie**, potwierdź konto aktywnego **Ownera** w Rdzeniu administracyjnym i przejdź do Zarządzania. Administrator i niższe role nie mają dostępu do stanu i operacji usługi.
+2. Otwórz WebAdmin **lokalnie**, potwierdź konto aktywnego **Ownera** w Rdzeniu administracyjnym i przejdź do sekcji **Usługa huba**. Administrator i niższe role nie mają dostępu do stanu i operacji usługi.
 3. Odśwież stan. `GET /admin-api/v1/management/hub/status` korzysta z prywatnego adaptera Bearer oraz powiązania grantu, sesji i CSRF. API utrzymaniowe C++ odczytuje stałe polecenie `STATUS` przez socket kontrolera z kontrolą tożsamości procesu. Można odczytać wyłącznie jednostkę `dc24h.service`. Panel działa niezależnie od zatrzymanego procesu huba.
-4. Start jest dostępny tylko dla stanu `inactive`, Stop i Restart tylko dla `active`. Nieznane, przejściowe, niezaładowane i niedostępne stany blokują operacje. Wybierz operację, przeczytaj ostrzeżenie o rozłączeniu i odzyskiwaniu, zaznacz potwierdzenie i zatwierdź. Przeglądarka wysyła wyłącznie `confirm=START`, `confirm=STOP` lub `confirm=RESTART` na odpowiednią stałą trasę. Serwer ponownie sprawdza rolę Ownera i stan systemd; sam interfejs nie stanowi zabezpieczenia autoryzacji.
+4. Start jest dostępny dla stanów `inactive` i `failed`. Stop i Restart są dostępne dla stanu `active`. Nieznane, przejściowe, niezaładowane i niedostępne stany blokują operacje. Wybierz operację, przeczytaj ostrzeżenie o rozłączeniu i odzyskiwaniu, zaznacz pole i zatwierdź. Przeglądarka wysyła `confirm=START`, `confirm=STOP` lub `confirm=RESTART` na odpowiednią trasę. Serwer ponownie sprawdza rolę Ownera i stan systemd.
 5. W czasie działania przyciski są zablokowane. Po potwierdzeniu operacji panel ponownie pobiera stan systemd. Timeout, utrata odpowiedzi i `outcome_unknown` **nie powodują automatycznego ponowienia**. Przed kolejną próbą sprawdź systemd i trwały audyt. Sama odpowiedź sukcesu nie gwarantuje późniejszej dostępności usługi.
 
 ## Użytkownicy i historia

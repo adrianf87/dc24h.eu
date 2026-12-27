@@ -378,12 +378,20 @@ void manifests(const BrowserFixture& fixture) {
         return file.at("installed_path") == "/opt/dc24h/config/apache2-webadmin-https-proxy.conf.example" &&
                file.at("source_path") == "config/apache2-webadmin-https-proxy.conf.example" && file.at("component") == "config";
     }), "Private Apache example missing from the upgrade inventory");
-    for (const auto* binary : {"dc24h", "dc24h-owner", "dc24h-stage4-webadmin-bridge", "dc24h-stage4-vps-preflight",
+    for (const auto* binary : {"dc24h", "dc24h-owner", "dc24h-service-controller", "dc24h-stage4-webadmin-bridge", "dc24h-stage4-vps-preflight",
                                "dc24h-tls-renewal", "dc24h-tls-certbot-deploy-hook"}) {
         require(std::ranges::any_of(manifest, [binary](const auto& file) {
             return file.at("installed_path") == std::string("/opt/dc24h/bin/") + binary &&
                    file.at("source_path") == std::string("build/") + binary;
         }), "Native Stage IV executable missing from the upgrade inventory");
+    }
+    for (const auto* file : {"dc24h-control.service.example", "dc24h-control.sysusers.example",
+                             "49-dc24h-control.rules.example"}) {
+        const auto source = std::string("config/") + file;
+        require(std::ranges::any_of(manifest, [&](const auto& entry) {
+            return entry.at("installed_path") == "/opt/dc24h/" + source &&
+                   entry.at("source_path") == source && entry.at("component") == "config";
+        }), "Service controller example missing from the upgrade inventory");
     }
     require(std::ranges::any_of(manifest, [](const auto& file) {
         return file.at("installed_path") == "/usr/local/sbin/dc24h-stage4-init" && file.at("source_path") == "build/dc24h-stage4-init";
