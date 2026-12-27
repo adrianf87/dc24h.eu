@@ -263,7 +263,7 @@ test("passkey gateway binds login and enrollment to one-use challenges, password
 
     // A password-authorized passkey re-login must not survive logout of its
     // predecessor while the *final* C++ permission recheck is still pending.
-    const raceStart = await call("challenge");
+    const raceStart = await call("challenge", "GET", {}, { cookie: freshSession });
     const raceCsrf = JSON.parse(raceStart.body).csrf as string;
     const raceOptions = await call("passkey/login/options", "POST", { actor_id: "7", password: "correct" },
       csrfHeader(raceCsrf, raceStart.cookies[0]!.split(";")[0]! + "; " + freshSession));
@@ -295,6 +295,7 @@ test("passkey gateway binds login and enrollment to one-use challenges, password
     assert.equal(nextLogin.status, 200);
     const nextSession = nextLogin.cookies[0]!.split(";")[0]!;
     const nextSessionCsrf = JSON.parse(nextLogin.body).csrf as string;
+    const beforeLogout = await call("challenge", "GET", {}, { cookie: nextSession });
     let signalEnrollment!: () => void;
     let resumeEnrollment!: () => void;
     const enteredEnrollment = new Promise<void>(resolve => { signalEnrollment = resolve; });
@@ -306,6 +307,11 @@ test("passkey gateway binds login and enrollment to one-use challenges, password
     resumeEnrollment();
     assert.equal((await lateOptions).status, 403,
       "logout during ceremony generation must not expose enrollment options");
+    const callsBefore = called.length;
+    const lateLoginOptions = await call("passkey/login/options", "POST", { actor_id: "7", password: "correct" },
+      csrfHeader(JSON.parse(beforeLogout.body).csrf as string, beforeLogout.cookies[0]!.split(";")[0]!));
+    assert.equal(lateLoginOptions.status, 403, "a challenge issued before logout must not start a new passkey login");
+    assert.equal(called.length, callsBefore, "the stale challenge must not reach C++ password verification");
 
     // A wall-clock reversal must invalidate a password-authorized pending
     // WebAuthn assertion instead of prolonging the challenge lifetime.

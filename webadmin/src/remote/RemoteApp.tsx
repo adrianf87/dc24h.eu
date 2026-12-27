@@ -183,14 +183,15 @@ export function RemoteApp() {
   }, []);
   useEffect(() => {
     let canceled = false;
+    const epoch = sessionEpoch.current;
     call("session").then(({ status, data }) => {
-      if (canceled) return;
+      if (canceled || epoch !== sessionEpoch.current) return;
       if (status === 200 && validSession(data)) {
         setCsrf(data.csrf); updateSessionLifetime(data.expires_in);
         setState("authorized");
       }
       else setState(status === 401 ? "unauthorized" : failure(status));
-    }).catch(() => { if (!canceled) setState("unavailable"); });
+    }).catch(() => { if (!canceled && epoch === sessionEpoch.current) setState("unavailable"); });
     return () => { canceled = true; };
   }, []);
   useEffect(() => {

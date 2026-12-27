@@ -406,11 +406,18 @@ void manifests(const BrowserFixture& fixture) {
                    file.at("source_path") == "webadmin/public-stage4/" + std::string(page);
         }), "Public WebAdmin page missing from the upgrade inventory");
     }
-    for (const std::string_view name : {"public-main.mjs", "stage4-init.mjs"}) {
+    for (const std::string_view name : {"public-main.mjs", "stage4-init.mjs", "remote-main.mjs"}) {
         const auto artifact = "webadmin/dist/" + std::string(name);
         require(std::ranges::any_of(manifest, [&artifact](const auto& file) {
             return file.at("installed_path") == "/opt/dc24h/" + artifact && file.at("source_path") == artifact;
         }), "Built WebAdmin bundle missing from the upgrade inventory");
+    }
+    for (const auto* name : {"apache2-webadmin-remote.conf.example", "dc24h-remote-gateway.service.example"}) {
+        const auto example = std::string("config/") + name;
+        require(std::ranges::any_of(manifest, [&example](const auto& file) {
+            return file.at("installed_path") == "/opt/dc24h/" + example &&
+                   file.at("source_path") == example && file.at("component") == "config";
+        }), "Remote WebAdmin example missing from the upgrade inventory");
     }
     const auto retired = {"/opt/dc24h/scripts/dc24h_certificates.py", "/opt/dc24h/scripts/stage4_maxminddb.py",
                           "/opt/dc24h/scripts/stage4_webadmin_bridge.py"};

@@ -10,6 +10,7 @@ The Stage IV installation inventory replaces the hub, account service, both WebA
 - The INF and TLS fixes are in the rebuilt `/opt/dc24h/bin/dc24h`. The updated public WebAdmin page and Stage IV API bundle are managed by the same inventory. Use the CMake `WebAdmin` component for a separate local installation.
 - Update the hub, `dc24h-owner` and the Stage IV bootstrap bundle together from the same Build 88 commit. The installer uses the existing inventory for these files, including on an upgrade from an earlier Build 88 revision. Data-preserving upgrades retain enrolled passwords. A fresh enrollment takes a separate ADCS password.
 - The Stage IV inventory includes the standalone controller at `/opt/dc24h/bin/dc24h-service-controller` and example unit, sysusers and Polkit files under `/opt/dc24h/config`. These examples are for manual configuration on hosts that use `dc24h.service`. Set the example unit's `ExecStart` to the installed binary path when provisioning that controller. Stage IV uses the unified `dc24h.eu.service` unit.
+- Build 88 installs the private gateway bundle at `/opt/dc24h/webadmin/dist/remote-main.mjs` and copies its loopback Apache and systemd examples under `/opt/dc24h/config` for manual setup. Stop any running Remote WebAdmin gateway before upgrading. The upgrade refuses a manually copied bundle at that path if the current inventory does not own it. Use the CMake `WebAdmin` component to refresh separately installed static pages. [Remote WebAdmin](REMOTE_GATEWAY.md)
 
 ## Build 87 installation notes
 

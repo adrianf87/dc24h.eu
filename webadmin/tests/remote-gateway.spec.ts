@@ -34,6 +34,55 @@ test("a successful logout in one tab clears a sibling's private metrics and acti
   } finally { await sibling.close(); }
 });
 
+test("a late initial session response cannot revive a session revoked by a sibling tab", async ({ page }) => {
+  await page.addInitScript(() => {
+    const fetch = window.fetch.bind(window);
+    let started = 0;
+    let completed = 0;
+    window.fetch = async (...args) => {
+      const sessionProbe = args[0] === "/remote/v1/session";
+      if (sessionProbe) document.documentElement.dataset.sessionProbesStarted = String(++started);
+      const response = await fetch(...args);
+      if (sessionProbe) {
+        const json = response.json.bind(response);
+        response.json = async () => {
+          const value: unknown = await json();
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            document.documentElement.dataset.sessionProbesCompleted = String(++completed);
+          }));
+          return value;
+        };
+      }
+      return response;
+    };
+  });
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/remote/v1/session", async route => {
+    await pending;
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
+      schema: 1, authenticated: true, mfa: true, mode: "read-only", csrf: sessionCsrf, expires_in: 600,
+    }) });
+  });
+  await page.route("**/remote/v1/summary", route => route.fulfill({ status: 200,
+    contentType: "application/json", body: JSON.stringify(snapshot) }));
+  await page.goto("/remote.html");
+  const html = page.locator("html");
+  await expect(html).toHaveAttribute("data-session-probes-started", /[1-9]/);
+  const started = (await html.getAttribute("data-session-probes-started"))!;
+  await page.evaluate(() => {
+    const sibling = new BroadcastChannel("dc24h-remote-session");
+    sibling.postMessage("session-revoked");
+    sibling.close();
+  });
+  const expired = page.getByText("Your session expired or was revoked. Sign in again.");
+  await expect(expired).toBeVisible();
+  release();
+  await expect(html).toHaveAttribute("data-session-probes-completed", started);
+  await expect(expired).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign out" })).toHaveCount(0);
+});
+
 test("a new password plus TOTP login invalidates the prior sibling view in EN and PL", async ({ page, context }) => {
   const sibling = await context.newPage();
   try {

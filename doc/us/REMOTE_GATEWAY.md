@@ -5,9 +5,13 @@ core routes for sign-in, session inspection, aggregate monitoring and logout.
 The existing passkey routes manage authentication devices. Each call to the
 private C++ API has a four-second deadline. A successful response must contain
 one `Content-Type` header with `application/json` and an optional UTF-8 charset.
-Invalid, oversized or interrupted
-status responses return 503 without metrics. Late session refusals leave a newer
-login cookie intact. [WebAdmin setup](../../webadmin/README.md)
+Invalid, oversized or interrupted status responses return 503 without metrics.
+
+A login challenge is bound to the session present when it was issued, including
+when the browser was signed out. A change to that session requires a fresh
+challenge for TOTP or passkey login. Logout and challenge consumption take effect
+on the server. Their responses leave shared browser cookies alone so a late
+response cannot erase a newer login or challenge. [WebAdmin setup](../../webadmin/README.md)
 
 ## Historical beta-0.2–beta-0.3.12 scope
 
@@ -279,19 +283,20 @@ existing local WebAdmin or its maintenance routes.
    ```
 
    Configure `DC24H_REMOTE_MFA_FILE` and `DC24H_REMOTE_MFA_REPLAY_FILE` as
-   absolute paths in that same private directory. The second file is created
-   mode 0600 on first startup. Both paths and parent directory must be owned
-   by the gateway UID. Protect both files from backups accessible to others.
+   absolute paths in that same private directory. On first installation,
+   initialize the replay, audit, passkey and rate-limit files offline before
+   starting the gateway. The state directory and its files must be owned by
+   the gateway UID. [Private state initialization](BETA_0.5_STAGE_II.md)
    Enrollment edits require gateway restart. **Never reset/roll back the replay
    ledger** while retaining a secret: this permits old TOTP reuse. At the
    1 MiB ledger limit, fail closed and schedule a controlled offline
    compaction preserving the greatest consumed step for each account; do
    not simply truncate it. Align the host clock with trusted time.
-4. Set DC24H_REMOTE_ORIGIN=https://localhost:8443. Run
-   npm run remote:local inside webadmin/ with those server-side variables.
-   The listener is hard-coded to 127.0.0.1:4182. Public bind switches are
-   rejected. Review config/dc24h-remote-gateway.service.example if a
-   separately managed unit is desired; it is only a template.
+4. Set `DC24H_REMOTE_ORIGIN=https://localhost:8443`. Run
+   `npm run remote:local` inside `webadmin/` for a source checkout, or use the
+   example unit from `/opt/dc24h/config` with the Stage IV installed bundle.
+   The installer ships the bundle and examples for manual setup. The listener
+   binds to `127.0.0.1` and defaults to port `4182`. [Build 88 upgrade](SERVER_UPGRADE.md)
 5. Review config/apache2-webadmin-remote.conf.example, install a trusted
    **local** HTTPS certificate and key outside the web root, enable
    mod_ssl, mod_headers, mod_proxy and mod_proxy_http, and start a
@@ -325,7 +330,6 @@ weaken the bind or proxy an unprotected port to make the feature reachable.
 
 Residual risks: localhost users/processes with access to the socket or token,
 compromised browsers or servers, stolen account passwords and TOTP codes, phishing, and local TLS trust
-configuration. Rate limits are **per gateway process** and reset on restart;
-they are not a distributed identity defense. The gateway has **TOTP only and no
-Internet exposure mode**. A localhost-only implementation is not a secure
-public-access deployment. Schema v11 and package tuple 0.1.0 are unchanged.
+configuration. The current gateway stores login limits locally across restarts
+and supports password plus TOTP or an enrolled passkey. The gateway serves only
+the loopback interface. Build 88 uses hub migration 14 and WebAdmin migration 11.

@@ -2,6 +2,8 @@
 
 ## dc24h.eu RC.2 Build 88
 
+- Bind TOTP and passkey login challenges to the browser session that requested them. Ignore late session checks after revocation and keep delayed logout responses from overwriting newer cookies.
+- Build and record the private Remote WebAdmin bundle and configuration examples in the Stage IV installation and upgrade inventory.
 - Reject duplicate JSON media headers, malformed UTF-8 and incomplete private API replies in Remote WebAdmin. Wipe the buffer that crosses the response limit, and keep late session refusals from clearing a newer login cookie.
 - Build the complete Stage IV installer inventory in CI, including the native service controller. Verify installation of its executable and configuration examples.
 - Preserve the previous INI backup when a configuration proposal changes no values. Keep unchanged fields intact and report an unknown outcome if the audit cannot confirm a completed write or restore.

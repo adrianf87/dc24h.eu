@@ -115,7 +115,7 @@ function harness(mfaConfigured = true, strictAudit = false, rateLimits?: RemoteR
     return response;
   }
   async function login(actor = "7", password = "correct", priorCookie = "", otp = "000000") {
-    const issued = await call("/remote/v1/challenge");
+    const issued = await call("/remote/v1/challenge", "GET", "", { cookie: priorCookie });
     assert.equal(issued.status, 200);
     const challenge = JSON.parse(issued.body).csrf as string;
     const body = JSON.stringify({ actor_id: actor, password, otp });
@@ -767,7 +767,7 @@ test("browser sessions have independent CSRF tokens and logout revokes only its 
     cookie: firstCookie, "x-dc24h-remote-csrf": firstCsrf,
   });
   assert.equal(logout.status, 200);
-  assert.match(logout.cookies[0]!, /Path=\/remote\/v1; HttpOnly; Secure; SameSite=Strict; Max-Age=0/);
+  assert.deepEqual(logout.cookies, []);
   assert.equal((await h.call("/remote/v1/session", "GET", "", { cookie: firstCookie })).status, 401);
   assert.equal((await h.call("/remote/v1/session", "GET", "", { cookie: secondCookie })).status, 200);
 });
@@ -1036,6 +1036,47 @@ test("logout cancels an in-flight re-login tied to the same session", async () =
   release();
   assert.equal((await pending).status, 403);
   assert.equal((await h.call("/remote/v1/session", "GET", "", { cookie: oldCookie })).status, 401);
+});
+
+test("a challenge issued before logout cannot sign the browser back in", async () => {
+  const h = harness();
+  const initial = await h.login();
+  assert.equal(initial.status, 200);
+  const oldCookie = initial.cookies[0]!.split(";")[0]!;
+  const issued = await h.call("/remote/v1/challenge", "GET", "", { cookie: oldCookie });
+  assert.equal(issued.status, 200);
+  const logout = await h.call("/remote/v1/logout", "POST", "{}", {
+    cookie: oldCookie, "x-dc24h-remote-csrf": (JSON.parse(initial.body) as { csrf: string }).csrf,
+  });
+  assert.equal(logout.status, 200);
+
+  const before = h.calls.length;
+  const late = await h.call("/remote/v1/login", "POST", JSON.stringify({ actor_id: "7", password: "correct", otp: "000000" }), {
+    cookie: issued.cookies[0]!.split(";")[0]!,
+    "x-dc24h-remote-csrf": (JSON.parse(issued.body) as { csrf: string }).csrf,
+  });
+  assert.equal(late.status, 403);
+  assert.equal(h.calls.length, before, "a stale challenge must not reach password verification");
+  assert.deepEqual(late.cookies, [], "a refusal must not clear a newer challenge cookie");
+  const fresh = await h.login("7", "correct", oldCookie);
+  assert.equal(fresh.status, 200, "a new challenge may start with a revoked cookie still in the browser");
+  assert.deepEqual(logout.cookies, [], "a delayed logout response must not clear a newer session cookie");
+});
+
+test("an older signed-out challenge cannot replace a sibling tab's active login", async () => {
+  const h = harness();
+  const issued = await h.call("/remote/v1/challenge");
+  const accepted = await h.login();
+  assert.equal(accepted.status, 200);
+  const cookie = accepted.cookies[0]!.split(";")[0]!;
+  const before = h.calls.length;
+  const late = await h.call("/remote/v1/login", "POST", JSON.stringify({ actor_id: "7", password: "correct", otp: "000000" }), {
+    cookie: issued.cookies[0]!.split(";")[0]! + "; " + cookie,
+    "x-dc24h-remote-csrf": (JSON.parse(issued.body) as { csrf: string }).csrf,
+  });
+  assert.equal(late.status, 403);
+  assert.equal(h.calls.length, before);
+  assert.equal((await h.call("/remote/v1/session", "GET", "", { cookie })).status, 200);
 });
 
 test("a delayed logout prevents a replacement login while its body is pending", async () => {

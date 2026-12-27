@@ -55,9 +55,9 @@ type Session = {
   pendingLogouts: number;
   passkeyEpoch: number;
 };
-type Challenge = { token: string; issued: number; expires: number };
-type PasskeyPending = { actor: string; session: Session; challenge: string; csrf: string;
-  issued: number; expires: number; oldKey: string; oldSession?: Session };
+type LoginCeremony = { issued: number; expires: number; previousKey: string | null };
+type Challenge = LoginCeremony & { token: string };
+type PasskeyPending = LoginCeremony & { actor: string; session: Session; challenge: string; csrf: string };
 type Budget = { count: number; starts: number };
 
 const prefix = "/remote/v1/";
@@ -200,7 +200,7 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
     // A wall-clock rollback must revoke the old authority immediately.
     at < session.created || at < session.used ||
     session.created + absoluteTime <= at || session.used + idleTime <= at;
-  const validChallenge = (value: Pick<Challenge, "issued" | "expires">, at: number): boolean =>
+  const validChallenge = (value: LoginCeremony, at: number): boolean =>
     value.issued <= at && at < value.expires;
   const prune = (now: number) => {
     for (const [id, value] of sessions) {
@@ -249,11 +249,9 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
     });
     res.end(JSON.stringify(data));
   };
-  // Only successful explicit logout or credential revocation may clear the
-  // shared cookie. A stale refusal may arrive after a newer login has set it.
-  const clearSession = () => [setCookie("dc24h_remote", "", 0)];
   const rotateSession = (oldKey: string, session: Session, revokePeers = false) => {
-    if (sessions.get(oldKey) !== session || session.pendingLogouts > 0 || expired(session, clock()))
+    const now = clock();
+    if (sessions.get(oldKey) !== session || session.pendingLogouts > 0 || expired(session, now))
       throw Error("Session was revoked during credential mutation");
     const nextKey = randomBytes(32).toString("hex");
     const nextCsrf = randomBytes(32).toString("hex");
@@ -263,9 +261,10 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
       for (const [id, other] of sessions) if (other.actor === session.actor) sessions.delete(id);
     } else sessions.delete(oldKey);
     session.csrf = nextCsrf;
-    session.used = clock();
+    session.used = now;
     sessions.set(nextKey, session);
-    return { csrf: nextCsrf, cookie: setCookie("dc24h_remote", nextKey, 600) };
+    const remaining = Math.ceil((session.created + absoluteTime - now) / 1000);
+    return { csrf: nextCsrf, cookie: setCookie("dc24h_remote", nextKey, remaining) };
   };
   const active = (req: IncomingMessage, now: number): [string, Session] | null => {
     const id = cookie(req, "dc24h_remote");
@@ -281,6 +280,12 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
       }
     } catch { sessions.delete(id); return null; }
     return [id, session];
+  };
+  const canCompleteLogin = (req: IncomingMessage, ceremony: LoginCeremony): boolean => {
+    const now = clock();
+    if (!validChallenge(ceremony, now)) return false;
+    const entry = active(req, now);
+    return (entry?.[0] ?? null) === ceremony.previousKey && (entry?.[1].pendingLogouts ?? 0) === 0;
   };
   const authorized = async (id: string, value: Session, existing = false): Promise<"ok" | "revoked" | "unavailable"> => {
     if (!config) return "unavailable";
@@ -399,21 +404,20 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
       }
       const id = randomBytes(32).toString("hex");
       const token = randomBytes(32).toString("hex");
-      challenges.set(id, { token, issued: now, expires: now + challengeTime });
+      challenges.set(id, { token, issued: now, expires: now + challengeTime, previousKey: active(req, now)?.[0] ?? null });
       reply(res, 200, { schema: 1, csrf: token }, [setCookie("dc24h_remote_init", id, 120)]);
       return;
     }
     if (name === "login") {
       // A challenge is one-use even if request framing or JSON is invalid.
-      const previousSession = cookie(req, "dc24h_remote");
-      const prior = /^[0-9a-f]{64}$/.test(previousSession)
-        ? sessions.get(previousSession) : undefined;
+      // Consumed cookies expire on their own. A response that deletes a shared
+      // cookie could arrive after a newer challenge or login has replaced it.
       const init = cookie(req, "dc24h_remote_init");
       const challenge = challenges.get(init);
       challenges.delete(init);
       let fields: Record<string, unknown>;
       try { fields = object(await readBody(req)); }
-      catch { reply(res, 400, { error: "bad_request" }, [setCookie("dc24h_remote_init", "", 0)]); return; }
+      catch { reply(res, 400, { error: "bad_request" }); return; }
       const actor = fields.actor_id;
       const proof = fields.password;
       const otp = fields.otp;
@@ -422,9 +426,8 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
         BigInt(actor) > 9223372036854775807n ||
         typeof proof !== "string" || !proof.length || proof.length > 1024 ||
         typeof otp !== "string" || !/^\d{6}$/.test(otp) || Object.keys(fields).length !== 3 ||
-        typeof csrf !== "string" || !challenge || !validChallenge(challenge, clock()) ||
-        !sameSecret(challenge.token, csrf)) {
-        log("login_refused"); reply(res, 403, { error: "login_refused" }, [setCookie("dc24h_remote_init", "", 0)]); return;
+        typeof csrf !== "string" || !challenge || !sameSecret(challenge.token, csrf) || !canCompleteLogin(req, challenge)) {
+        log("login_refused"); reply(res, 403, { error: "login_refused" }); return;
       }
       if (limited("login:global", 12, now) || limited("login:" + actor, 4, now)) {
         log("login_refused"); reply(res, 429, { error: "rate_limited" }); return;
@@ -432,6 +435,7 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
       if (!config) { reply(res, 503, { error: "unavailable" }); return; }
       try {
         const session = await provePassword(actor, proof);
+        if (!canCompleteLogin(req, challenge)) throw new Error("login_context_changed");
         const key = randomBytes(32).toString("hex");
         if (!options.mfaVerify) {
           const fault = new Error("mfa_not_configured") as Error & { status: number };
@@ -446,20 +450,14 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
           throw fault;
         }
         if (!verified) { log("mfa_refused"); throw new Error("mfa_refused"); }
-        if (!validChallenge(challenge, clock())) throw new Error("challenge_expired_during_login");
-        // A concurrent logout or earlier re-login may have removed this
-        // browser session while credentials were being verified. Do not
-        // create an orphaned new session from the revoked predecessor.
-        if (prior && (sessions.get(previousSession) !== prior || prior.pendingLogouts > 0)) {
-          throw new Error("prior_session_revoked");
-        }
+        if (!canCompleteLogin(req, challenge)) throw new Error("login_context_changed");
         // Begin the session only after the asynchronous proof and permission
         // recheck succeed. A slow upstream must not issue an expired cookie.
         session.created = clock();
         session.used = session.created;
         // Re-authentication replaces the session presented by this browser;
         // a previously issued cookie must never remain usable in parallel.
-        if (prior) sessions.delete(previousSession);
+        if (challenge.previousKey !== null) sessions.delete(challenge.previousKey);
         if (sessions.size >= maxSessions) sessions.delete(sessions.keys().next().value!);
         sessions.set(key, session);
         const mfaLogged = log("mfa_ok"), loginLogged = log("login_ok");
@@ -467,18 +465,17 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
           // A successful login must never be issued without its durable
           // authentication records; revoke the just-created session.
           sessions.delete(key);
-          reply(res, 503, { error: "unavailable" }, [setCookie("dc24h_remote_init", "", 0)]);
+          reply(res, 503, { error: "unavailable" });
           return;
         }
         reply(res, 200, { schema: 1, authenticated: true, mfa: true, mode: "read-only", csrf: session.csrf, expires_in: 600 },
-          [setCookie("dc24h_remote", key, 600), setCookie("dc24h_remote_init", "", 0)]);
+          [setCookie("dc24h_remote", key, 600)]);
       } catch (error) {
         log("login_refused");
         const status = (error as { status?: number }).status;
         const outage = typeof status === "number" && status >= 500;
         reply(res, status === 429 ? 429 : outage ? 503 : 403,
-          { error: status === 429 ? "rate_limited" : outage ? "unavailable" : "login_refused" },
-          [setCookie("dc24h_remote_init", "", 0)]);
+          { error: status === 429 ? "rate_limited" : outage ? "unavailable" : "login_refused" });
       }
       return;
     }
@@ -502,26 +499,22 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
         if (typeof actor !== "string" || !/^[1-9]\d{0,18}$/.test(actor) ||
             BigInt(actor) > 9223372036854775807n || typeof proof !== "string" ||
             !proof || proof.length > 1024 || Object.keys(fields).length !== 2 ||
-            typeof csrf !== "string" || !initial || !validChallenge(initial, clock()) ||
-            !sameSecret(initial.token, csrf)) {
+            typeof csrf !== "string" || !initial || !sameSecret(initial.token, csrf) || !canCompleteLogin(req, initial)) {
           log("passkey_login_refused"); reply(res, 403, { error: "login_refused" }); return;
         }
         if (limited("login:global", 12, now) || limited("login:" + actor, 4, now) || passkeyLogins.size >= 64) {
           reply(res, 429, { error: "rate_limited" }); return;
         }
         try {
-          const previousKey = cookie(req, "dc24h_remote");
-          const prior = sessions.get(previousKey);
           const session = await provePassword(actor, proof);
+          if (!canCompleteLogin(req, initial)) throw Error();
           const opts = await p.ceremonies.beginLogin(actor);
-          if (!opts || !validChallenge(initial, clock())) {
-            log("passkey_login_refused"); reply(res, 403, { error: "login_refused" }); return;
-          }
+          if (!opts || !canCompleteLogin(req, initial)) throw Error();
           const token = randomBytes(32).toString("hex");
           const issued = clock();
           passkeyLogins.set(token, { actor, session, challenge: opts.challenge, csrf: initial.token,
-            issued, expires: issued + 60_000, oldKey: previousKey, oldSession: prior });
-          reply(res, 200, opts, [setCookie("dc24h_remote_passkey", token, 60), setCookie("dc24h_remote_init", "", 0)]);
+            issued, expires: issued + 60_000, previousKey: initial.previousKey });
+          reply(res, 200, opts, [setCookie("dc24h_remote_passkey", token, 60)]);
         } catch {
           log("passkey_login_refused"); reply(res, 403, { error: "login_refused" });
         }
@@ -531,29 +524,25 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
         const token = cookie(req, "dc24h_remote_passkey");
         const pending = passkeyLogins.get(token);
         passkeyLogins.delete(token); // consume before parsing/awaiting verification
-        const clear = [setCookie("dc24h_remote_passkey", "", 0)];
         const csrf = req.headers["x-dc24h-remote-csrf"];
-        if (!pending || clock() < pending.issued || pending.expires <= clock() ||
-            typeof csrf !== "string" || !sameSecret(pending.csrf, csrf)) {
-          log("passkey_login_refused"); reply(res, 403, { error: "login_refused" }, clear); return;
+        if (!pending || typeof csrf !== "string" || !sameSecret(pending.csrf, csrf) || !canCompleteLogin(req, pending)) {
+          log("passkey_login_refused"); reply(res, 403, { error: "login_refused" }); return;
         }
-        const predecessorActive = () => !pending.oldSession ||
-          (sessions.get(pending.oldKey) === pending.oldSession && pending.oldSession.pendingLogouts === 0 &&
-            !expired(pending.oldSession, clock()));
         try {
           const fields = object(await readBody(req, maxCeremonyBody));
-          if (Object.keys(fields).length !== 1 || !fields.response || typeof fields.response !== "object") throw Error();
+          if (Object.keys(fields).length !== 1 || !fields.response || typeof fields.response !== "object" ||
+              !canCompleteLogin(req, pending)) throw Error();
           const verified = await p.ceremonies.finishLogin(pending.actor, pending.challenge,
             fields.response as Parameters<PasskeyCeremonies["finishLogin"]>[2], clock());
           // Verification may await an authenticator or crypto worker. A
           // challenge that expires during that wait cannot mint a session.
-          if (!verified || clock() < pending.issued || pending.expires <= clock() || !predecessorActive()) throw Error();
+          if (!verified || !canCompleteLogin(req, pending)) throw Error();
           const key = randomBytes(32).toString("hex");
           if (await authorized(key, pending.session) !== "ok" ||
-              clock() < pending.issued || pending.expires <= clock() || !predecessorActive() ||
+              !canCompleteLogin(req, pending) ||
               pending.session.passkeyEpoch !== p.store.epoch(pending.actor)) throw Error();
           pending.session.created = clock(); pending.session.used = pending.session.created;
-          if (pending.oldSession) sessions.delete(pending.oldKey);
+          if (pending.previousKey !== null) sessions.delete(pending.previousKey);
           if (sessions.size >= maxSessions) sessions.delete(sessions.keys().next().value!);
           sessions.set(key, pending.session);
           if (!log("passkey_login_ok") || !log("login_ok")) {
@@ -561,12 +550,12 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
           }
           reply(res, 200, { schema: 1, authenticated: true, mfa: true, mode: "read-only",
             csrf: pending.session.csrf, expires_in: 600 },
-            [setCookie("dc24h_remote", key, 600), ...clear]);
+            [setCookie("dc24h_remote", key, 600)]);
         } catch {
           // If a post-verification audit failed, revoke the newly-created
           // slot rather than leave a live cookie with unlogged authority.
           for (const [id, s] of sessions) if (s === pending.session) sessions.delete(id);
-          log("passkey_login_refused"); reply(res, 403, { error: "login_refused" }, clear);
+          log("passkey_login_refused"); reply(res, 403, { error: "login_refused" });
         }
         return;
       }
@@ -682,7 +671,7 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
             if (!p.store.revoke(session.actor, fields.id, clock())) throw Error();
             for (const [id, s] of sessions) if (s.actor === session.actor) sessions.delete(id);
             if (!log("passkey_revoked") && options.strictAudit) throw Error();
-            reply(res, 200, { schema: 1, revoked: true }, clearSession());
+            reply(res, 200, { schema: 1, revoked: true });
           }
         } catch { reply(res, 403, { error: "device_refused" }); }
         return;
@@ -709,7 +698,7 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
       }
       sessions.delete(key);
       log("logout");
-      reply(res, 200, { schema: 1, authenticated: false }, clearSession());
+      reply(res, 200, { schema: 1, authenticated: false });
       return;
     }
     const check = await authorized(key, session, true);

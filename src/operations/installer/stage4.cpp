@@ -31,6 +31,8 @@ constexpr auto bootstrap = "/usr/local/sbin/dc24h-stage4-init";
 constexpr auto sysusers = "/etc/sysusers.d/dc24h-stage4-webadmin.conf";
 constexpr auto apache = "/etc/apache2/sites-available/dc24h-stage4-webadmin.conf";
 constexpr auto private_proxy_example = "config/apache2-webadmin-https-proxy.conf.example";
+constexpr auto remote_build = "build:remote:ci";
+constexpr auto remote_bundle = "webadmin/dist/remote-main.mjs";
 constexpr std::array public_assets{"index.html", "panel.css", "panel.js", "panel-react.js", "zasady.html"};
 constexpr std::array compatibility_scripts{"stage4_webadmin_bridge.py", "stage4_maxminddb.py"};
 
@@ -187,6 +189,7 @@ void check_units() {
             throw std::invalid_argument("Stop " + unit + " before installing replacement programs");
         }
     }
+    check_remote_gateway_stopped();
 }
 
 bool env_equals(const char* key, std::string_view value) {
@@ -246,6 +249,16 @@ void configure_msmtp_apparmor(const std::string& rule) {
 void add_file(json& manifest, const char* component, const fs::path& destination, const fs::path& source) {
     manifest.push_back({{"component", component}, {"installed_path", destination.string()},
         {"source_path", source.string()}, {"is_secret", false}});
+}
+
+bool builds_remote_gateway(const fs::path& source) {
+    std::ifstream input(source / "webadmin/package.json");
+    if (!input) {
+        return false;
+    }
+    const auto package = json::parse(input);
+    const auto scripts = package.find("scripts");
+    return scripts != package.end() && scripts->contains(remote_build);
 }
 
 void install_files(const Options& config, const json& manifest, const std::string& rule) {
@@ -330,6 +343,15 @@ json planned_manifest(const fs::path& source, const fs::path& node) {
         const auto path = fs::path("webadmin") / file;
         add_file(manifest, "webadmin", target / path, path);
     }
+    if (builds_remote_gateway(source)) {
+        add_file(manifest, "webadmin", target / remote_bundle, remote_bundle);
+        for (const auto* name : {"apache2-webadmin-remote.conf.example", "dc24h-remote-gateway.service.example"}) {
+            const auto path = fs::path("config") / name;
+            if (fs::is_regular_file(source / path)) {
+                add_file(manifest, "config", target / path, path);
+            }
+        }
+    }
     for (const auto* asset : public_assets) {
         const auto path = fs::path("webadmin/public-stage4") / asset;
         if (native || fs::is_regular_file(source / path)) {
@@ -386,6 +408,9 @@ int stage4_install(std::span<char*> arguments) {
         run({"/usr/bin/env", path, "npm", "ci", "--no-audit", "--no-fund"}, web);
         for (const auto* script : {"typecheck", "build:public:ci", "build:stage4-init"}) {
             run({"/usr/bin/env", path, "npm", "run", script}, web);
+        }
+        if (builds_remote_gateway(config.source)) {
+            run({"/usr/bin/env", path, "npm", "run", remote_build}, web);
         }
         check_units();
         apache_site(config, "check");

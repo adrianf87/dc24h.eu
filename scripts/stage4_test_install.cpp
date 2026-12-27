@@ -1,5 +1,6 @@
 #include "beta_test_support.hpp"
 
+#include <algorithm>
 #include <regex>
 #include <sys/stat.h>
 #include <tuple>
@@ -61,7 +62,7 @@ int exercise(const fs::path& source, const fs::path& node, const fs::path& build
     const auto original = signature(site);
     const auto install = [&](const fs::path& node_directory, const char* port) {
         Child child({build / "dc24h-install-support", "stage4-install", "--source", source,
-                     node_directory, build, port}, fixture / "install.log");
+                     "--manifest-out", fixture / "inventory.json", node_directory, build, port}, fixture / "install.log");
         return child.wait(10min, "Stage IV installer");
     };
     for (int repeat = 0; repeat < 2; ++repeat) {
@@ -78,6 +79,16 @@ int exercise(const fs::path& source, const fs::path& node, const fs::path& build
         require(read_file(fs::path("/opt/dc24h/config") / name) == read_file(source / "config" / name),
                 std::string("Build 88 installer did not publish ") + name);
     }
+    const fs::path bundle = "/opt/dc24h/webadmin/dist/remote-main.mjs";
+    const auto inventory = Json::parse(read_file(fixture / "inventory.json"));
+    require(std::ranges::any_of(inventory, [&](const auto& file) {
+        return file.at("installed_path") == bundle.string() && file.at("source_path") == "webadmin/dist/remote-main.mjs" &&
+               file.at("component") == "webadmin" && file.at("is_secret") == false;
+    }), "Installed remote gateway is missing from the inventory");
+    Child gateway({"/usr/bin/env", "-i", "/opt/dc24h/node24/bin/node", bundle}, fixture / "remote.log");
+    require(gateway.wait(10s, "Installed remote bundle") == 1 &&
+            read_file(fixture / "remote.log").find("DC24H_REMOTE_ORIGIN is required") != std::string::npos,
+            "Installed remote bundle failed to load with the runtime dependencies");
     require(read_file(site) == ubuntu && signature(site) == original, "Reinstall changed the existing Ubuntu vhost");
     verify_apache(fixture);
     require(install(node, "7278") != 0 && read_file(fixture / "install.log").find(

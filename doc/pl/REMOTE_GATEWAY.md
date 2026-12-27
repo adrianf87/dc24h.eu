@@ -5,9 +5,13 @@ podstawowych tras do logowania, sprawdzania sesji, odczytu zbiorczych statystyk
 i wylogowania. Istniejące trasy passkey obsługują urządzenia uwierzytelniające.
 Każde wywołanie prywatnego API C++ ma limit czterech sekund. Poprawna odpowiedź
 wymaga jednego nagłówka `Content-Type` o wartości `application/json`
-z opcjonalnym kodowaniem UTF-8. Niepoprawna,
-za duża lub przerwana odpowiedź statusu daje 503 bez statystyk. Spóźniona
-odmowa sesji zachowuje ciasteczko nowszego logowania. [Konfiguracja WebAdmina](../../webadmin/README.md)
+z opcjonalnym kodowaniem UTF-8. Niepoprawna, za duża lub przerwana odpowiedź
+statusu daje 503 bez statystyk.
+
+Wyzwanie logowania wiąże się z sesją z chwili wystawienia, także gdy przeglądarka
+była wylogowana. Zmiana tej sesji wymaga nowego wyzwania do logowania z TOTP
+lub passkey. Wylogowanie i zużycie wyzwania następują na serwerze. Spóźniona
+odpowiedź nie skasuje ciasteczka nowszej sesji ani nowego wyzwania. [Konfiguracja WebAdmina](../../webadmin/README.md)
 
 ## Historyczny zakres beta-0.2–beta-0.3.12
 
@@ -273,18 +277,19 @@ poza bramą. Logowanie tutaj nie otwiera starego lokalnego WebAdmin.
 
    Przykładowy tekst to tylko symbol zastępczy — nie zadziała jako sekret.
    Ustaw bezwzględne ścieżki `DC24H_REMOTE_MFA_FILE` oraz
-   `DC24H_REMOTE_MFA_REPLAY_FILE` w prywatnym katalogu. Dziennik replay
-   powstaje przy pierwszym uruchomieniu z trybem 0600. Chroń oba pliki
-   i kopie zapasowe; po zmianie rejestru kont zrestartuj bramę. **Nie
+   `DC24H_REMOTE_MFA_REPLAY_FILE` w prywatnym katalogu. Podczas pierwszej
+   instalacji utwórz pliki powtórek TOTP, audytu, passkey i limitów prób offline
+   przed uruchomieniem bramy. [Inicjalizacja stanu prywatnego](BETA_0.5_STAGE_II.md)
+
+   Chroń te pliki i kopie zapasowe. Po zmianie rejestru kont zrestartuj bramę. **Nie
    zeruj ani nie przywracaj starej wersji dziennika** przy tym samym
    sekrecie. Po osiągnięciu limitu 1 MiB brama odmówi logowania;
    bezpieczna kompakcja offline musi zachować największy wykorzystany
    krok każdego konta. Zadbaj o synchronizację czasu systemowego.
-4. Ustaw DC24H_REMOTE_ORIGIN=https://localhost:8443 i uruchom
-   npm run remote:local w webadmin/. Proces nasłuchuje wyłącznie
-   127.0.0.1:4182; próby ustawienia adresu publicznego są odrzucane.
-   Przykład config/dc24h-remote-gateway.service.example nie jest
-   instalowany jako działająca usługa.
+4. Ustaw `DC24H_REMOTE_ORIGIN=https://localhost:8443`. W kopii źródeł uruchom
+   `npm run remote:local` w `webadmin/`. W instalacji Stage IV użyj pakietu bramy
+   i wzoru jednostki z `/opt/dc24h/config` do ręcznej konfiguracji. Proces
+   nasłuchuje na `127.0.0.1`, domyślnie na porcie `4182`. [Aktualizacja do Build 88](SERVER_UPGRADE.md)
 5. Skonfiguruj **lokalny** certyfikat HTTPS i osobny vhost z pliku
    config/apache2-webadmin-remote.conf.example. Potrzebne są moduły
    ssl, headers, proxy i proxy_http. Sprawdź zgodność Origin oraz
@@ -311,8 +316,6 @@ konfigurację i niezmienioną listę migracji.
 
 Pozostałe ryzyka: lokalne procesy z dostępem do gniazda lub tokenu,
 przejęcie serwera albo przeglądarki, kradzież hasła oraz zarządzanie
-lokalnym zaufaniem TLS. Limity logowania są **lokalne dla procesu**
-i zerują się po jego restarcie. **TOTP jest dostępne wyłącznie lokalnie;
-brak publicznego trybu dostępu oraz MFA odpornego na phishing.**
-To nie jest wdrożenie produkcyjne. Schemat v11 i numer pakietu 0.1.0
-nie ulegają zmianie.
+lokalnym zaufaniem TLS. Aktualna brama zachowuje lokalne limity logowania po
+restarcie i obsługuje hasło z TOTP lub z zarejestrowanym kluczem passkey. Brama
+działa wyłącznie na interfejsie loopback. Build 88 używa migracji huba 14 i WebAdmina 11.
