@@ -761,6 +761,7 @@ if(BUILD_TESTING)
         target_link_libraries(${target} PRIVATE beta_test_support)
         dc24h_beta_fixture(${target})
     endforeach()
+    target_include_directories(stage4_test_database PRIVATE include)
     add_dependencies(stage4_test_install dc24h dc24h-owner dc24h-account-admin dc24h-service-controller
         dc24h-service dc24h-install-support dc24h-install dc24h-stage4-init dc24h-stage4-webadmin-bridge
         dc24h-stage4-vps-preflight dc24h-tls-renewal dc24h-tls-certbot-deploy-hook)

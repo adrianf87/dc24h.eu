@@ -291,8 +291,8 @@ public:
             return;
         }
         origin_ = first->at("origin").get<std::string>();
-        if (origin_.empty()) {
-            throw std::invalid_argument("Missing installer origin");
+        if (!origin_.starts_with("https://")) {
+            throw std::invalid_argument("Installer origin requires HTTPS");
         }
 
         for (;;) {

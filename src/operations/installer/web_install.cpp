@@ -349,7 +349,6 @@ Json deploy(const fs::path& support, SetupPortal& portal, const WebSetupSettings
         }
         db_changed = true;
         BootstrapOptions options;
-        options.scheme = web.scheme;
         options.existing_database_account = true;
         options.keep_owners = keep;
         bootstrap(source, record, settings, options);

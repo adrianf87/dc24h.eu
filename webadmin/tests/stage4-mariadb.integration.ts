@@ -22,7 +22,8 @@ test("disposable C++/MariaDB authorization and mock SMTP through the gateway", a
   const state = "/etc/dc24h/stage4-test";
   const settings = JSON.parse(readFileSync(join(state, "stage4-runtime.json"), "utf8")) as RuntimeConfiguration;
   assert.equal(settings.environment, "test");
-  const adminPassword = readFileSync(join(apiDir, "fixture.password"), "utf8");
+  const adminPassword = readFileSync(0, "utf8");
+  assert(/^[a-f0-9]{48}$/.test(adminPassword), "Missing Stage IV fixture password on standard input");
   const nextPassword = "Updated Cpp passphrase 456!";
   const backend = publicBackend({ socket: join(apiDir, "auth.sock"),
     token: readFileSync(join(state, "api.token"), "utf8") });

@@ -521,9 +521,7 @@ export default function App({ mode }: { mode: WebAdminMode }) {
               <select
                 aria-label={t.language}
                 value={language}
-                onChange={(event) =>
-                  setLanguage(event.target.value as "us" | "pl")
-                }
+                onChange={(event) => setLanguage(event.currentTarget.value === "pl" ? "pl" : "us")}
               >
                 <option value="us">EN / US</option>
                 <option value="pl">PL / Polski</option>

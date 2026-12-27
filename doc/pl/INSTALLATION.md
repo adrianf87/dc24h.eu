@@ -21,9 +21,9 @@ Na Debianie lub Ubuntu z systemd przygotuj Apache2, MariaDB, Node.js 24 LTS z np
 sudo ./build-installer/dc24h-install
 ```
 
-Wybierz `1` dla HTTP lub `2` dla HTTPS. Przy HTTPS wybierz `1` dla własnego certyfikatu lub `2` dla Let's Encrypt. Następnie wpisz domenę WebAdmin i katalog certyfikatu. Dla Let's Encrypt domyślny katalog to `/etc/letsencrypt/live/<domena>` z plikami `fullchain.pem` i `privkey.pem`. Dla własnego certyfikatu możesz użyć `cert.pem` albo `fullchain.pem`, oraz `privkey.pem`. Certyfikat musi zawierać domenę w DNS SAN.
+Wybierz `1` dla własnego certyfikatu HTTPS lub `2` dla Let's Encrypt. Następnie wpisz domenę WebAdmin i katalog certyfikatu. Dla Let's Encrypt domyślny katalog to `/etc/letsencrypt/live/<domena>` z plikami `fullchain.pem` i `privkey.pem`. Dla własnego certyfikatu możesz użyć `cert.pem` albo `fullchain.pem`, oraz `privkey.pem`. Certyfikat musi zawierać domenę w DNS SAN i być zaufany przez przeglądarkę.
 
-Otwórz wypisany adres tymczasowego kreatora Apache i wprowadź kod z terminala. Kreator korzysta z osobnego portu, także podczas aktualizacji. Jeśli zapora przepuszcza tylko wybrane porty, możesz wskazać port kreatora przez `--setup-port PORT`. Wybrany protokół obowiązuje również w WebAdmin. HTTP przesyła dane formularza i logowania bez szyfrowania.
+Otwórz wypisany adres HTTPS tymczasowego kreatora Apache i wprowadź kod z terminala. Kreator korzysta z osobnego portu, także podczas aktualizacji. Jeśli zapora przepuszcza tylko wybrane porty, możesz wskazać port kreatora przez `--setup-port PORT`. Zainstalowany przez kreator WebAdmin również korzysta z HTTPS.
 
 - Przy nowej instalacji podaj host, port, nazwę pustej bazy, login i hasło konta SQL. Dane logowania WebAdmin obejmują adres e-mail i konto SMTP do wysyłania jednorazowych kodów.
 - Kreator WWW tworzy jedno wspólne konto Ownera dla huba i WebAdmina. Wybierz jeden login, osobne hasła do WebAdmina i ADCS oraz adres e-mail do kodów logowania. Hub weryfikuje PID i CID klienta, a CID przechowuje w bieżącej sesji. WebAdmin wymaga kodu z e-maila przy każdym logowaniu, również pierwszym. Tryb terminalowy i plik konfiguracyjny obsługują osobne konta Ownera.
@@ -31,6 +31,8 @@ Otwórz wypisany adres tymczasowego kreatora Apache i wprowadź kod z terminala.
 - Przy aktualizacji wybierz wydanie docelowe i sposób użycia bazy. Możesz zaktualizować obecną bazę, skopiować dane do pustej bazy albo użyć pustej bazy bez danych. W dwóch ostatnich trybach podaj również dane starej bazy do kopii zapasowej. Przy zachowaniu danych pozostają konta i konfiguracja poczty, także wcześniej utworzone osobne konta Ownera (nie są automatycznie scalane). Wariant z pustą bazą prosi o jedno nowe wspólne konto.
 
 Przed aktualizacją instalator sprawdza istniejący rekord i inwentarz oraz zapisuje kopię bazy i zarządzanych plików pod `/var/backups/dc24h/`. Aktualizacja obsługuje dedykowany schemat dc24h z tabelami InnoDB i dostarczonymi procedurami. Menu korzysta z manifestów wydania. Dodatkowe zaufane checkouty możesz przekazać przez `--release-source KATALOG`.
+
+Jeśli poprzedni WebAdmin działał po HTTP, przed aktualizacją przygotuj zaufany certyfikat i wybierz port HTTPS.
 
 Zbuduj cel `dc24h-install-support` przed wygenerowaniem manifestu. Dla nowej wersji dołącz migracje do `database/migrations/` lub `database/stage4/` oraz zaktualizuj inwentarz w `src/operations/installer/stage4.cpp`, jeśli zmienia się lista instalowanych plików. Wygeneruj manifest poleceniem `./build-installer/dc24h-install-support upgrade-manifest --source . --from-version WERSJA`. Parametr `--from-version` można powtórzyć dla każdej obsługiwanej wersji źródłowej.
 

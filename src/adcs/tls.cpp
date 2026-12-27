@@ -215,7 +215,9 @@ Context::Context(const std::string& certificate_chain, const std::string& privat
         load_pem(certificate_chain, shutdown, "Cannot load TLS certificate chain", [this, shutdown, no_password, now](BIO* bio, const char* error) {
             std::unique_ptr<X509, decltype(&X509_free)> cert(
                 PEM_read_bio_X509_AUX(bio, nullptr, no_password, nullptr), X509_free);
-            if (!cert || SSL_CTX_use_certificate(context_, cert.get()) != 1) { throw std::runtime_error(error); }
+            if (!cert) { throw std::runtime_error(error); }
+            require_leaf(cert.get(), now);
+            if (SSL_CTX_use_certificate(context_, cert.get()) != 1) { throw std::runtime_error(error); }
             for (;;) {
                 check_running(shutdown);
                 ERR_clear_error();
@@ -241,7 +243,6 @@ Context::Context(const std::string& certificate_chain, const std::string& privat
         if (SSL_CTX_check_private_key(context_) != 1) {
             throw std::runtime_error("TLS certificate and private key do not match");
         }
-        require_leaf(SSL_CTX_get0_certificate(context_), now);
         if (!trusted_hostname.empty()) { require_trust(context_, trusted_hostname); }
         check_running(shutdown);
     } catch (...) {

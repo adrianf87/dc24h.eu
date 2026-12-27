@@ -1,4 +1,5 @@
 #include "install_host.hpp"
+#include "dc24h/storage/private_input.hpp"
 
 #include <openssl/rand.h>
 
@@ -146,18 +147,6 @@ std::optional<std::string> read_owned(const fs::path& path, mode_t mode, uid_t u
     }
 }
 
-void write_all(int fd, std::string_view contents) {
-    require(fd >= 0, "Cannot open installer output");
-    while (!contents.empty()) {
-        const auto count = ::write(fd, contents.data(), contents.size());
-        if (count < 0 && errno == EINTR) {
-            continue;
-        }
-        require(count > 0, "Cannot write installer output");
-        contents.remove_prefix(static_cast<std::size_t>(count));
-    }
-}
-
 void sync_directory(const fs::path& path) {
     const FileDescriptor fd(::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
     require(fd && ::fsync(fd.get()) == 0, "Cannot sync directory " + path.string());
@@ -173,7 +162,7 @@ void publish(const fs::path& path, std::string_view contents, mode_t mode, uid_t
     const FileDescriptor fd(::mkostemp(temporary.data(), O_CLOEXEC));
     require(static_cast<bool>(fd), "Cannot stage " + path.string());
     try {
-        write_all(fd.get(), contents);
+        storage::write_new_file(fd, contents);
         require(::fchown(fd.get(), uid, gid) == 0 && ::fchmod(fd.get(), mode) == 0 && ::fsync(fd.get()) == 0,
                 "Cannot set ownership or sync " + path.string());
         if (existing) {
@@ -275,11 +264,7 @@ CommandResult execute_command(Strings args, const CommandOptions& options) {
     }
     const FileDescriptor null(::open("/dev/null", O_RDWR | O_CLOEXEC));
     require(static_cast<bool>(null), "Cannot open /dev/null");
-    const AnonymousStream input(!options.input.empty());
-    if (input.fd() >= 0) {
-        write_all(input.fd(), options.input);
-        require(::lseek(input.fd(), 0, SEEK_SET) == 0, "Cannot rewind installer command input");
-    }
+    const auto input = options.input.empty() ? FileDescriptor{} : storage::private_input(options.input);
     const AnonymousStream output(options.capture);
     auto path = "PATH=" + options.path;
     char locale[] = "LANG=C.UTF-8";
@@ -297,7 +282,7 @@ CommandResult execute_command(Strings args, const CommandOptions& options) {
         // Keep a foreground command group local to this operation, so an
         // interrupted build or SMTP check cannot leave background children.
         if (::setpgid(0, 0) != 0 ||
-            ::dup2(input.fd() >= 0 ? input.fd() : null.get(), STDIN_FILENO) < 0 ||
+            ::dup2(input ? input.get() : null.get(), STDIN_FILENO) < 0 ||
             ((options.capture || options.quiet) && ::dup2(options.capture ? output.fd() : null.get(), STDOUT_FILENO) < 0) ||
             (options.quiet && ::dup2(null.get(), STDERR_FILENO) < 0) ||
             (!options.cwd.empty() && ::chdir(options.cwd.c_str()) != 0)) {

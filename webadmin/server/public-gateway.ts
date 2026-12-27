@@ -10,6 +10,7 @@ import { PublicUpstreamError } from "./public-backend.ts";
 import type { HubRead, PublicBackend, PublicBackendGrant } from "./public-backend.ts";
 import { readAdminInput } from "./public-admin.ts";
 import { createPublicEmailCodeGate, PUBLIC_WEBADMIN_ORIGIN } from "./public-email-code.ts";
+import { isWebAdminOrigin } from "./stage4-apache-site.ts";
 import type { RemoteRateLimitStore } from "./remote-rate-limit-store.ts";
 import type { RemoteEvent } from "./remote-gateway.ts";
 import { accountPassword } from "../src/lib/account-password.ts";
@@ -47,9 +48,8 @@ const secret = () => randomBytes(32).toString("hex");
 const sameSecret = (actual: unknown, expected: string) =>
   typeof actual === "string" && /^[0-9a-f]{64}$/.test(actual) &&
   timingSafeEqual(Buffer.from(actual, "hex"), Buffer.from(expected, "hex"));
-const formatCookie = (name: string, value: string, age: number, secure: boolean) =>
-  `${name}=${value}; Path=/; Max-Age=${age};${secure ? " Secure;" : ""} HttpOnly; SameSite=Strict`;
-const cookie = (name: string, value: string, age: number) => formatCookie(name, value, age, true);
+const cookie = (name: string, value: string, age: number) =>
+  `${name}=${value}; Path=/; Max-Age=${age}; Secure; HttpOnly; SameSite=Strict`;
 const clear = (name: string) => cookie(name, "", 0);
 const readCookie = (req: IncomingMessage, name: string): string => {
   const raw = req.headers.cookie;
@@ -321,14 +321,10 @@ type DatabaseGateway = {
 
 export function databasePublicGateway({ db, backend, sendCode, sendResetLink, now = Date.now,
   origin = PUBLIC_WEBADMIN_ORIGIN }: DatabaseGateway) {
-  const secure = !origin.startsWith("http://");
-  const cookieName = (name: string) => secure ? name : name.replace("__Host-", "") + "_http";
-  const cookie = (name: string, value: string, age: number) => formatCookie(cookieName(name), value, age, secure);
-  const clear = (name: string) => cookie(name, "", 0);
-  const readSiteCookie = (req: IncomingMessage, name: string) => readCookie(req, cookieName(name));
+  if (!isWebAdminOrigin(origin)) throw Error("WebAdmin requires an HTTPS origin");
   const initials = new Map<string, number>();
   const takeInitial = (req: IncomingMessage, supplied: unknown) => {
-    const token = readSiteCookie(req, initialCookie);
+    const token = readCookie(req, initialCookie);
     if ((initials.get(token) ?? 0) <= now() || !db.isCsrf("init", token, supplied)) return false;
     return initials.delete(token);
   };
@@ -412,7 +408,7 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
         if (!await limited(endpoint, ip, 120, 20) || initials.size >= 128) return rateLimited();
         const token = opaque();
         initials.set(token, t + minutes);
-        return reply(res, 200, { schema: 1, csrf: db.csrf("init", token), ...(!secure ? { transport: "http" } : {}) },
+        return reply(res, 200, { schema: 1, csrf: db.csrf("init", token) },
           [cookie(initialCookie, token, 60)]);
       }
       if (endpoint === "login/send" || endpoint === "register/send") {
@@ -456,7 +452,7 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
       }
       if (endpoint === "login/verify" || endpoint === "register/verify") {
         const registration = endpoint === "register/verify";
-        const ticket = readSiteCookie(req, pendingCookie);
+        const ticket = readCookie(req, pendingCookie);
         if (!validToken(ticket) || !db.isCsrf(registration ? "register" : "login", ticket, supplied))
           return reply(res, 403, { error: "csrf_required" });
         const data = await body(req).catch(() => null);
@@ -504,7 +500,7 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
           [clear(initialCookie), clear(sessionCookie), clear(pendingCookie)]);
       }
 
-      const token = readSiteCookie(req, sessionCookie);
+      const token = readCookie(req, sessionCookie);
       const active = validToken(token) && await db.session(token);
       if (!active) return sessionExpired(res);
       if (endpoint === "maxminddb" || endpoint === "maxminddb/automatic") {

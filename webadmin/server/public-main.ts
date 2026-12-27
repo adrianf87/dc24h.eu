@@ -20,7 +20,7 @@ async function main() {
   const credentials = process.env.CREDENTIALS_DIRECTORY;
   if (!credentials || !dedicatedMsmtpConfigReady()) throw Error("Private Stage IV runtime settings unavailable");
   const settings = JSON.parse(readFileSync(join(credentials, "stage4-runtime.json"), "utf8")) as RuntimeConfiguration;
-  if (!isWebAdminOrigin(origin, settings.allowHttp === true)) throw Error("Invalid WebAdmin origin");
+  if (!isWebAdminOrigin(origin)) throw Error("WebAdmin requires an HTTPS origin");
   const deploymentMatches = settings.origin === undefined ?
     [PUBLIC_WEBADMIN_ORIGIN, UBUNTU_WEBADMIN_ORIGIN].includes(origin) && settings.database === "dc24h_stage4_production" :
     settings.origin === origin && installerDatabase(settings.database);

@@ -21,9 +21,9 @@ Install Apache2 and MariaDB before running the wizard on Debian or Ubuntu with s
 sudo ./build-installer/dc24h-install
 ```
 
-In the terminal choose `1` for HTTP or `2` for HTTPS. For HTTPS select `1` for a custom certificate or `2` for Let's Encrypt. Enter the WebAdmin domain and certificate directory. The Let's Encrypt default is `/etc/letsencrypt/live/<domain>` with `fullchain.pem` and `privkey.pem`. A custom directory can contain `cert.pem` or `fullchain.pem` and `privkey.pem`. The certificate must list the domain in a DNS SAN.
+In the terminal choose `1` for a custom HTTPS certificate or `2` for Let's Encrypt. Enter the WebAdmin domain and certificate directory. The Let's Encrypt default is `/etc/letsencrypt/live/<domain>` with `fullchain.pem` and `privkey.pem`. A custom directory can contain `cert.pem` or `fullchain.pem` and `privkey.pem`. The certificate must list the domain in a DNS SAN and be trusted by the browser.
 
-Open the printed Apache URL and enter the setup code from the terminal. The temporary wizard has its own port. Use `--setup-port PORT` when the firewall requires a fixed port. The installed WebAdmin uses the selected protocol. HTTP transmits setup and login details without encryption.
+Open the printed Apache HTTPS URL and enter the setup code from the terminal. The temporary wizard has its own port. Use `--setup-port PORT` when the firewall requires a fixed port. The WebAdmin installed by the wizard also uses HTTPS.
 
 - For a new installation, enter the database host, port, name, username and password. WebAdmin requires an email address and SMTP settings for its sign-in codes.
 - The browser installer creates one shared Owner account for the hub and WebAdmin. Choose one username, separate passwords for WebAdmin and ADCS, and an email address for login codes. The hub verifies the client's PID and CID and keeps the CID in the live session. WebAdmin requires an email code for each login, including the first one. Terminal and configuration-file modes support separate Owner accounts.
@@ -32,6 +32,8 @@ Open the printed Apache URL and enter the setup code from the terminal. The temp
 - For an upgrade, choose a target release and whether to upgrade the current database, copy data to a different empty database, or use an empty database without old data. Enter the old database details for the backup when using a different database. Data-preserving upgrades retain accounts and mail settings, including previously separate Owner accounts (no automatic merging). An empty deployment prompts for one new shared Owner account.
 
 Upgrades check the existing installation record and inventory, then save the old database and managed files under `/var/backups/dc24h/`. The browser upgrade supports the dedicated dc24h InnoDB schema with shipped procedures. To offer another trusted checkout with a release manifest, pass `--release-source DIRECTORY`.
+
+If the previous WebAdmin used HTTP, prepare a trusted certificate and select an HTTPS port before upgrading.
 
 Build `dc24h-install-support` before generating a manifest. For a version bump, add the schema changes under `database/migrations/` or `database/stage4/` and update the installed file inventory in `src/operations/installer/stage4.cpp` if needed. Run `./build-installer/dc24h-install-support upgrade-manifest --source . --from-version VERSION` to write the release manifest. Repeat `--from-version` for every supported source version.
 

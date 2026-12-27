@@ -26,7 +26,6 @@ struct InstallPaths {
 };
 
 struct BootstrapOptions {
-    std::string scheme = "https";
     bool update_hub_password = false;
     bool existing_database_account = false;
     bool keep_owners = false;

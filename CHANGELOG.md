@@ -2,6 +2,9 @@
 
 ## dc24h.eu RC.2 Build 88
 
+- Require HTTPS for the browser installer and public Stage IV WebAdmin. Keep Stage IV session cookies marked `Secure` on every deployment.
+- Select WebAdmin documentation links from the supported locales. Pass installer command and test credentials through private standard input.
+- Validate the ADCS leaf certificate before loading the private key. Keep the undersized RSA key rejection test with a public-key fixture.
 - Recheck Remote WebAdmin's persistent attempt budgets after C++ authorization. Require fresh browser authentication at passkey writes and reject WebAuthn ceremonies from cross-origin contexts.
 - Detect changes to previously read TOTP replay history. Recheck the audit chain during idle periods and emit cooldown-limited audit-loss warnings.
 - Require localhost SNI and Host at the private Apache edge and restrict the local WebAdmin pages and their entry bundles.

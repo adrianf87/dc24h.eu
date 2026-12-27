@@ -91,6 +91,7 @@ for (const name of ["pointerdown", "pointermove", "keydown", "wheel", "input"]) 
 }
 
 async function call(path, data, token = "") {
+  if (!window.isSecureContext) throw Error("Wymagane HTTPS.");
   const post = data !== undefined;
   const sessionCsrf = csrf;
   const response = await fetch(api + path, {
@@ -121,7 +122,6 @@ async function call(path, data, token = "") {
 
 async function initialChallenge() {
   const initial = await call("challenge");
-  if (window.location.protocol !== "https:" && initial.transport !== "http") throw Error("Wymagane HTTPS.");
   return initial.csrf;
 }
 

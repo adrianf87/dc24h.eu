@@ -102,7 +102,7 @@ std::string bootstrap_configuration(const fs::path& source, const Json& record, 
     }
     if (existing) {
         fields["MARIADB_EXISTING_USER"] = "true";
-        fields["WEBADMIN_HTTPS"] = options.scheme == "https" ? "true" : "false";
+        fields["WEBADMIN_HTTPS"] = "true";
         fields["HUB_OWNER_SHARED"] = settings.webadmin_owner == hub_owner ? "true" : "false";
         fields["KEEP_OWNERS"] = options.keep_owners ? "true" : "false";
         if (options.keep_owners && !settings.smtp.empty()) {

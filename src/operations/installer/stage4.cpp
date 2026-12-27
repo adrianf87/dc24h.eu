@@ -41,12 +41,12 @@ constexpr std::array compatibility_scripts{"stage4_webadmin_bridge.py", "stage4_
 
 constexpr auto apache_site_js = R"js(
 import { pathToFileURL } from "node:url";
-const [source, port, mode, hostname, bindAddress, certificate, privateKey, scheme] = process.argv.slice(2);
+const [source, port, mode, hostname, bindAddress, certificate, privateKey] = process.argv.slice(2);
 const { approvedStage4Origin, prepareStage4ApacheSite, webAdminOrigin } =
   await import(pathToFileURL(source + "/webadmin/server/stage4-apache-site.ts"));
 try {
   const custom = hostname || bindAddress || certificate || privateKey;
-  const origin = custom ? webAdminOrigin(hostname, port, scheme) : approvedStage4Origin(port);
+  const origin = custom ? webAdminOrigin(hostname, port) : approvedStage4Origin(port);
   if (!origin) throw Error(custom ? "Invalid WebAdmin hostname or port" :
     "Select Stage IV public port 7178 (Ubuntu) or 7278 (historical Debian)");
   const state = prepareStage4ApacheSite(origin, source + "/config/apache2-webadmin-public.conf.example",
@@ -60,14 +60,13 @@ try {
 
 constexpr auto usage =
     "Usage: dc24h-install-support stage4-install --source SOURCE [--manifest-out PATH] "
-    "[--scheme http|https] [--hub-home PATH] NODE24_DIRECTORY CMAKE_BUILD_DIRECTORY PUBLIC_PORT "
+    "[--scheme https] [--hub-home PATH] NODE24_DIRECTORY CMAKE_BUILD_DIRECTORY PUBLIC_PORT "
     "[HOSTNAME BIND_IPV4 FULLCHAIN PRIVATE_KEY]";
 
 struct Options {
     fs::path source;
     fs::path manifest;
     std::optional<std::string> hub_home;
-    std::string scheme = "https";
     fs::path node;
     fs::path build;
     std::string port;
@@ -93,7 +92,7 @@ Options options(std::span<char*> arguments) {
         } else if (argument == "--hub-home" && !result.hub_home) {
             result.hub_home = value();
         } else if (argument == "--scheme" && !scheme_seen) {
-            result.scheme = value();
+            if (value() != "https") { throw std::invalid_argument("Stage IV WebAdmin requires HTTPS"); }
             scheme_seen = true;
         } else if (argument.starts_with("--")) {
             throw std::invalid_argument(usage);
@@ -102,8 +101,7 @@ Options options(std::span<char*> arguments) {
         }
     }
     const auto custom = positional.size() == 7;
-    if (::geteuid() != 0 || result.source.empty() || (positional.size() != 3 && !custom) ||
-        (result.scheme != "https" && !(result.scheme == "http" && custom))) {
+    if (::geteuid() != 0 || result.source.empty() || (positional.size() != 3 && !custom)) {
         throw std::invalid_argument(usage);
     }
     result.source = fs::canonical(result.source);
@@ -178,7 +176,6 @@ void run(Args command, const fs::path& cwd = {}, std::string_view input = {}) {
 void apache_site(const Options& config, std::string mode) {
     Args command{config.node, "--input-type=module", "-", config.source, config.port, std::move(mode)};
     command.insert(command.end(), config.endpoints.begin(), config.endpoints.end());
-    command.push_back(config.scheme);
     run(std::move(command), {}, apache_site_js);
 }
 

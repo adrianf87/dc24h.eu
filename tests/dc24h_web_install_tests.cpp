@@ -153,7 +153,6 @@ public:
     const std::string openssl;
     const Json release;
     const std::string version;
-    const WebSetupSettings http{"http", panel_domain, "80", "127.0.0.1", "", std::nullopt, "/opt/node24-release", "2"};
     const Json values{{"action", "new"}, {"db_name", "dc24h_test_install"}, {"db_host", "127.0.0.1"},
         {"db_port", "3306"}, {"db_user", "dc24h_app"}, {"db_password", database_password}, {"domain_mode", "keep"},
         {"web_owner", "PanelOwner"}, {"web_password", panel_password}, {"owner_adc_password", adc_password},
@@ -182,6 +181,15 @@ void installer_record_publication() {
             "Publishing the record left a temporary file");
 }
 
+void command_input() {
+    dc24h::installer::CommandOptions options;
+    const std::string contents = std::string(65536, 'x') + "\n";
+    options.input = contents;
+    options.capture = true;
+    const auto result = dc24h::installer::execute_command({"/bin/cat"}, options);
+    require(result.status == 0 && result.output == contents, "Private installer input changed before the child read it");
+}
+
 void certificates(const BrowserFixture& fixture) {
     using namespace dc24h::installer;
     const TestDirectory directory("dc24h-web-certs");
@@ -195,9 +203,14 @@ void certificates(const BrowserFixture& fixture) {
     const auto vhost = setup_apache_config(https, "/run/setup.sock", "17178");
     process_test::require(vhost.find("Listen 127.0.0.1:17178 https") != vhost.npos &&
         vhost.find("SSLCertificateFile \"" + chain.string() + '"') != vhost.npos &&
-        vhost.find("!^panel\\.example\\.test:17178$") != vhost.npos);
-    auto http = setup_apache_config(fixture.http, "/run/setup.sock", reserve_setup_port(fixture.http, ""));
-    process_test::require(http.find("SSLEngine") == http.npos);
+        vhost.find("!^panel\\.example\\.test:17178$") != vhost.npos &&
+        vhost.find("SSLProtocol -all +TLSv1.2 +TLSv1.3") != vhost.npos);
+    auto invalid_setup = https;
+    invalid_setup.scheme = "http";
+    rejects([&] { (void)setup_apache_config(invalid_setup, "/run/setup.sock", "17178"); }, "HTTPS");
+    invalid_setup.scheme = "https";
+    invalid_setup.certificate.reset();
+    rejects([&] { (void)setup_apache_config(invalid_setup, "/run/setup.sock", "17178"); }, "HTTPS");
     rejects([&] { (void)reserve_setup_port(https, "443"); }, "Port kreatora");
     const auto wildcard = directory.path / "wildcard.pem";
     const auto wildcard_key = directory.path / "wildcard.key";
@@ -341,7 +354,7 @@ void form_and_bootstrap(const BrowserFixture& fixture) {
     const auto record = dc24h::installer::new_installation_record(Json::object());
     for (const auto* form : {&fresh, &replaced}) {
         InstallSettings settings;
-        settings.web = {panel_domain, "127.0.0.1", "127.0.0.1", "80", "", ""};
+        settings.web = {panel_domain, "127.0.0.1", "127.0.0.1", "443", "", ""};
         settings.db = form->at("target").get<dc24h::installer::DatabaseSettings>();
         settings.webadmin_owner = form->at("web_owner").get<std::string>();
         settings.hub_owner = dc24h::installer::optional_string(form->at("previous_hub_owner")).value_or(settings.webadmin_owner);
@@ -353,8 +366,8 @@ void form_and_bootstrap(const BrowserFixture& fixture) {
         settings.hub_home = dc24h::installer::optional_string(form->at("hub_home"));
         const bool keep = form == &replaced;
         const auto body = dc24h::installer::bootstrap_configuration(fixture.root, record, settings,
-            {.scheme = "http", .existing_database_account = true, .keep_owners = keep});
-        require(body.find("SMTP_FROM=mail@example.test\n") != body.npos && body.find("WEBADMIN_HTTPS=false\n") != body.npos);
+            {.existing_database_account = true, .keep_owners = keep});
+        require(body.find("SMTP_FROM=mail@example.test\n") != body.npos && body.find("WEBADMIN_HTTPS=true\n") != body.npos);
         require(body.find("HUB_HOME=" + *settings.hub_home + '\n') != body.npos);
         if (keep) {
             require(body.find("KEEP_OWNERS=true\n") != body.npos && body.find("SMTP_REPLACE=true\n") != body.npos);
@@ -400,11 +413,11 @@ void manifests(const BrowserFixture& fixture) {
         return file.at("installed_path") == "/usr/local/share/dc24h/stage4/panel-react.js" &&
                file.at("source_path") == "webadmin/public-stage4/panel-react.js";
     }), "Built WebAdmin panel missing from the upgrade inventory");
-    for (const std::string_view page : {"index.html", "zasady.html"}) {
-        require(std::ranges::any_of(manifest, [page](const auto& file) {
-            return file.at("installed_path") == "/usr/local/share/dc24h/stage4/" + std::string(page) &&
-                   file.at("source_path") == "webadmin/public-stage4/" + std::string(page);
-        }), "Public WebAdmin page missing from the upgrade inventory");
+    for (const std::string_view asset : {"index.html", "zasady.html", "panel.js"}) {
+        require(std::ranges::any_of(manifest, [asset](const auto& file) {
+            return file.at("installed_path") == "/usr/local/share/dc24h/stage4/" + std::string(asset) &&
+                   file.at("source_path") == "webadmin/public-stage4/" + std::string(asset);
+        }), "Public WebAdmin asset missing from the upgrade inventory");
     }
     for (const std::string_view name : {"public-main.mjs", "stage4-init.mjs", "remote-main.mjs",
                                        "remote-private-init.mjs", "remote-mfa-tool.mjs", "remote-passkey-recovery.mjs"}) {
@@ -475,10 +488,10 @@ void manifests(const BrowserFixture& fixture) {
     rejects([&] { (void)dc24h::installer::shipped_procedures(directory, checksums); }, "ledger");
 }
 
-void setup_http(const BrowserFixture& fixture, const fs::path& support) {
+void setup_portal(const BrowserFixture& fixture, const fs::path& support) {
     const TestDirectory directory("dc24h-web-setup");
     const auto socket = directory.path / "setup.sock";
-    constexpr auto origin = "http://panel.example.test:17178";
+    constexpr auto origin = "https://panel.example.test:17178";
     constexpr auto token = "fixture-token";
     SetupPortal portal(support, socket, fixture.root / "scripts/web-installer", token,
         {{"versions", Json::array({fixture.version})}}, fixture.context());
@@ -504,7 +517,7 @@ void setup_http(const BrowserFixture& fixture, const fs::path& support) {
     const auto body = fixture.values.dump();
     require(request("GET", "/").status == 200);
     require(request("GET", "/status").status == 403);
-    require(request("POST", "/install", "", "http://other.test", token, body.size()).status == 403);
+    require(request("POST", "/install", "", "https://other.test", token, body.size()).status == 403);
     require(request("POST", "/install", "", origin, "invalid", body.size()).status == 403);
     require(request("POST", "/install", R"({"action":[]})", origin, token).status == 400);
     require(request("POST", "/install", R"({"action":"new","action":"upgrade"})", origin, token).status == 400);
@@ -541,9 +554,10 @@ int main(int argc, char** argv) {
         };
         listeners();
         installer_record_publication();
+        command_input();
         check("Certificate and endpoint settings", [&] { certificates(fixture); });
         check("Setup form and bootstrap configuration", [&] { form_and_bootstrap(fixture); });
         check("Upgrade manifest and file inventory", [&] { manifests(fixture); });
-        check("Unix browser setup service", [&] { setup_http(fixture, argv[3]); });
+        check("Unix browser setup service", [&] { setup_portal(fixture, argv[3]); });
     });
 }

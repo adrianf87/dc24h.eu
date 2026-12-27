@@ -69,14 +69,14 @@ struct Material { std::string certificate; std::string key; };
 
 Material issue(Workspace& workspace, const std::string& stem, EVP_PKEY* key, const EVP_MD* digest,
                long not_before, long not_after, const char* usage, const char* extended,
-               const char* basic_constraints = nullptr) {
+               const char* basic_constraints = nullptr, EVP_PKEY* subject_key = nullptr) {
     Certificate certificate(X509_new(), &X509_free);
     require(certificate != nullptr, "Cannot allocate test certificate");
     require(X509_set_version(certificate.get(), 2L) == 1, "Cannot set certificate version");
     require(ASN1_INTEGER_set(X509_get_serialNumber(certificate.get()), 1L) == 1, "Cannot set serial");
     require(X509_gmtime_adj(X509_getm_notBefore(certificate.get()), not_before) != nullptr, "Cannot set notBefore");
     require(X509_gmtime_adj(X509_getm_notAfter(certificate.get()), not_after) != nullptr, "Cannot set notAfter");
-    require(X509_set_pubkey(certificate.get(), key) == 1, "Cannot set public key");
+    require(X509_set_pubkey(certificate.get(), subject_key ? subject_key : key) == 1, "Cannot set public key");
     X509_NAME* name = X509_get_subject_name(certificate.get());
     require(X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC,
                 reinterpret_cast<const unsigned char*>("localhost"), -1, -1, 0) == 1,
@@ -118,7 +118,6 @@ void policy() {
     constexpr long day = 24L * 60L * 60L;
     constexpr const char* server_usage = "digitalSignature,keyEncipherment";
     const Key rsa = generate(EVP_PKEY_RSA, 2048);
-    const Key small = generate(EVP_PKEY_RSA, 1024);
     const Key curve = generate(EVP_PKEY_EC, NID_X9_62_prime256v1);
     const Key bitcoin = generate(EVP_PKEY_EC, NID_secp256k1);
     const Key edwards = generate(EVP_PKEY_ED25519, 0);
@@ -140,10 +139,20 @@ void policy() {
            {"TLS certificate is not valid at startup"});
     reject(issue(workspace, "sha1", rsa.get(), EVP_sha1(), 0, day, server_usage, "serverAuth"),
            {"TLS certificate signature is too weak"});
-    // OpenSSL security level 2 refuses this key while loading. Level 1 would load it,
-    // and the hub policy still has to refuse it.
-    reject(issue(workspace, "rsa1024", small.get(), EVP_sha256(), 0, day, server_usage, "serverAuth"),
-           {"TLS certificate public key is too weak", "Cannot load TLS certificate chain"});
+    // The test certificate contains only the undersized RSA public key. Sign it with the regular test key.
+    constexpr char small_rsa_public_key[] = R"pem(-----BEGIN PUBLIC KEY-----
+MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCuCYVzWieGH+mqbwyajf8tov1l
++3VCQSwsefXd6HCJylfXj/h7KL2wp9PJWPLgXGF3JR4aIZpsPE1b0Z5ebOY4hjLv
+WHVT+y4Aa2/rSssoNcE9aWzAzdvWovClkL84nWzR4N8ynh0KVGQfved5yeYJuDjN
+NGS0okvEzS3PyjSPRwIDAQAB
+-----END PUBLIC KEY-----
+)pem";
+    const std::unique_ptr<BIO, decltype(&BIO_free)> public_key_bio(BIO_new_mem_buf(small_rsa_public_key, -1), &BIO_free);
+    const Key small(public_key_bio ? PEM_read_bio_PUBKEY(public_key_bio.get(), nullptr, nullptr, nullptr) : nullptr,
+                    &EVP_PKEY_free);
+    require(small && EVP_PKEY_get_bits(small.get()) == 1024, "Cannot load RSA rejection fixture");
+    reject(issue(workspace, "rsa1024", rsa.get(), EVP_sha256(), 0, day, server_usage, "serverAuth", nullptr, small.get()),
+           {"TLS certificate public key is too weak"});
     reject(issue(workspace, "secp256k1", bitcoin.get(), EVP_sha256(), 0, day, "digitalSignature", "serverAuth"),
            {"TLS certificate public key is too weak"});
     reject(issue(workspace, "client", rsa.get(), EVP_sha256(), 0, day, server_usage, "clientAuth"),
