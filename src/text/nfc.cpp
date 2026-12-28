@@ -14,7 +14,7 @@ using Codepoint = utf8proc_int32_t;
 constexpr auto nfc_options = static_cast<utf8proc_option_t>(UTF8PROC_STABLE | UTF8PROC_COMPOSE);
 
 bool take_codepoint(std::string_view& input, Codepoint& codepoint) noexcept {
-    const unsigned char byte = input.front();
+    const auto byte = static_cast<unsigned char>(input.front());
     if (byte < 0x80) {
         codepoint = byte;
         input.remove_prefix(1);

@@ -244,9 +244,9 @@ struct AdcAuthenticationDirectory::Impl {
         std::optional<std::string> secret;
         Timestamp created_at;
 
-        [[nodiscard]] bool admits(bool require_tls, users::Transport transport) const noexcept {
+        [[nodiscard]] bool admits(bool tls_required, users::Transport transport) const noexcept {
             return status == Status::active && secret &&
-                (!(require_tls || session_cid) || transport == users::Transport::adcs);
+                (!(tls_required || session_cid) || transport == users::Transport::adcs);
         }
         [[nodiscard]] bool same_credential(const Record& other) const noexcept {
             return created_at == other.created_at && secret == other.secret;

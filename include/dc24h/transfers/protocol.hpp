@@ -10,7 +10,10 @@ namespace dc24h::transfers {
 inline constexpr std::size_t max_protocol_bytes = 32;
 [[nodiscard]] constexpr bool valid_wire_protocol(std::string_view name) noexcept {
     if (name.empty() || name.size() > max_protocol_bytes) { return false; }
-    for (const unsigned char c : name) { if (c < 33 || c > 126) { return false; } }
+    for (const char byte : name) {
+        const auto c = static_cast<unsigned char>(byte);
+        if (c < 33 || c > 126) { return false; }
+    }
     return true;
 }
 enum class ProtocolKind { adc_1_0, adcs_1_0, extension };

@@ -43,7 +43,8 @@ std::string request_host_settings(const Options& account_api, accounts::AccountI
     if (value) {
         body += "&value=";
         constexpr std::string_view hex = "0123456789ABCDEF";
-        for (const unsigned char byte : *value) {
+        for (const char character : *value) {
+            const auto byte = static_cast<unsigned char>(character);
             body += '%';
             body += hex[byte >> 4];
             body += hex[byte & 15];

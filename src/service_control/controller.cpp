@@ -65,7 +65,7 @@ std::string query_systemd() {
     while(std::chrono::steady_clock::now()<deadline && output.size()<4096) {
         struct pollfd pfd{read_end.value,POLLIN,0};
         const auto remaining=std::chrono::duration_cast<std::chrono::milliseconds>(deadline-std::chrono::steady_clock::now()).count();
-        const int ready=::poll(&pfd,1,static_cast<int>(std::max(0L,remaining)));
+        const int ready=::poll(&pfd,1,static_cast<int>(std::max<std::chrono::milliseconds::rep>(0,remaining)));
         if(ready<0){if(errno==EINTR)continue;break;}
         if(ready==0)break;
         char buffer[512];
@@ -102,7 +102,9 @@ std::string field(std::string_view source,std::string_view key) {
     const auto end=source.find('\n',position);
     const auto value=source.substr(position,end==std::string_view::npos?end:end-position);
     if(value.empty()||value.size()>48)return "unknown";
-    for(const unsigned char c:value)if(!((c>='a'&&c<='z')||c=='-'))return "unknown";
+    for (const char c : value) {
+        if (!((c >= 'a' && c <= 'z') || c == '-')) { return "unknown"; }
+    }
     return std::string(value);
 }
 
@@ -126,7 +128,7 @@ std::optional<std::string> read_command(int fd) {
     while(command.size()<32 && std::chrono::steady_clock::now()<deadline) {
         struct pollfd pfd{fd,POLLIN,0};
         const auto remaining=std::chrono::duration_cast<std::chrono::milliseconds>(deadline-std::chrono::steady_clock::now()).count();
-        const int ready=::poll(&pfd,1,static_cast<int>(std::max(0L,remaining)));
+        const int ready=::poll(&pfd,1,static_cast<int>(std::max<std::chrono::milliseconds::rep>(0,remaining)));
         if(ready<0){if(errno==EINTR)continue;return std::nullopt;}
         if(ready==0)return std::string{};
         char bytes[32];

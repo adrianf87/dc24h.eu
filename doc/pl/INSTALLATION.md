@@ -13,6 +13,32 @@ cmake -S src/operations/installer -B build-installer -DCMAKE_BUILD_TYPE=Release
 cmake --build build-installer --parallel --target dc24h-install
 ```
 
+### Debian 11 amd64
+
+Użyj profilu Bullseye w maszynie wirtualnej Debian 11. Najpierw skonfiguruj
+podpisane repozytoria Bullseye i końcowe archiwum `bullseye-security`.
+Wsparcie Debian 11 LTS zakończyło się w sierpniu 2026 r. [Informacje o wydaniu Bullseye](https://www.debian.org/releases/bullseye/)
+
+Użyj tego wpisu dla archiwum bezpieczeństwa w źródłach APT gościa.
+
+```text
+deb [check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://archive.debian.org/debian-security bullseye-security main
+```
+
+```sh
+sudo bash scripts/install-bullseye-toolchain.sh
+sudo apt-get install libcurl4-openssl-dev libutf8proc-dev iproute2
+export PATH="/opt/dc24h-bullseye/bin:$PATH"
+export CMAKE_TOOLCHAIN_FILE=/opt/dc24h-bullseye/share/dc24h/cmake/bullseye.cmake
+cmake -S src/operations/installer -B build-installer -DCMAKE_BUILD_TYPE=Release
+cmake --build build-installer --parallel "$(nproc)" --target dc24h-install
+```
+
+Instalator terminalowy, kreator WWW i aktualizator offline wybierają na
+Debianie 11 ten zestaw należący do roota. Zainstalowany hub i instalator
+korzystają z profilu w `/opt/dc24h-bullseye`. Biblioteki libcurl i MariaDB
+Connector/C używają zależności swoich pakietów Debiana. [Zakres CI](GITHUB_CI.md#debian-11-bullseye)
+
 ## Instalator w przeglądarce
 
 Na Debianie lub Ubuntu z systemd przygotuj Apache2, MariaDB, Node.js 24 LTS z npm oraz konto z uprawnieniami do utworzonej wcześniej bazy MariaDB. Konto SQL potrzebuje uprawnień do tabel i procedur w tej bazie. Uruchom instalator w terminalu jako root.
@@ -34,7 +60,7 @@ Przed aktualizacją instalator sprawdza istniejący rekord i inwentarz oraz zapi
 
 Zbuduj cel `dc24h-install-support` przed wygenerowaniem manifestu. Dla nowej wersji dołącz migracje do `database/migrations/` lub `database/stage4/` oraz zaktualizuj inwentarz w `src/operations/installer/stage4.cpp`, jeśli zmienia się lista instalowanych plików. Wygeneruj manifest poleceniem `./build-installer/dc24h-install-support upgrade-manifest --source . --from-version WERSJA`. Parametr `--from-version` można powtórzyć dla każdej obsługiwanej wersji źródłowej.
 
-## Instalacja huba ADC/ADCS i WebAdmin (RC.2 Build 88)
+## Instalacja huba ADC/ADCS i WebAdmin (RC.2 Build 89)
 
 Instalator przygotowuje instalację testową na świeżym Debianie lub Ubuntu z systemd. Wymaga uprawnień root, sprawdzonego checkoutu, Node.js 24 LTS z npm (domyślnie /opt/node24-release), certyfikatów TLS z kluczami, dostępu do MariaDB i działającego konta SMTP. Dla istniejącej instalacji stosuj [procedurę migracji i wycofania](REBRAND_MIGRATION.md).
 
@@ -134,7 +160,7 @@ Użyj wypisanego adresu `adc://` dla gości, `adcs://` dla połączeń TLS i kon
 
 ## Budowanie do lokalnych testów
 
-Zbuduj 0.9.20-rc.2+build.88 do lokalnych testów i uruchom hub na adresie loopback. Przy aktualizacji z Twilight lub zastanej instalacji systemd skorzystaj z [instrukcji migracji i wycofania](REBRAND_MIGRATION.md).
+Zbuduj 0.9.20-rc.2+build.89 do lokalnych testów i uruchom hub na adresie loopback. Przy aktualizacji z Twilight lub zastanej instalacji systemd skorzystaj z [instrukcji migracji i wycofania](REBRAND_MIGRATION.md).
 
 **alpha-0.8.5 Ban Core:** [Trwałe blokady wejścia kont/CID/IP](BAN_CORE.md) dodają jawny schemat v8, dodawanie/cofanie z hasłem, egzekwowanie ze startu i wygaśnięcie. Admin Core ma dziesięć poleceń; users.ban/blocks.manage działają. Zastępuje wcześniejsze opisy v7/planowanych banów.
 

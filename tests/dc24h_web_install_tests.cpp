@@ -477,7 +477,7 @@ void manifests(const BrowserFixture& fixture) {
     require(fixture.release.at("hub_migration") == 14 && fixture.release.at("webadmin_migration") == 11);
     require(dc24h::installer::stage4_webadmin_build_scripts(fixture.root) ==
             std::vector<std::string>{"typecheck", "build:public:ci", "build:stage4-init", "build:remote:ci", "build:remote:tools"},
-            "Build 88 must rehearse every published Stage IV bundle");
+            "The upgrade must rehearse every published Stage IV bundle");
     const std::string rc1 = "0.9.20-rc.1+build.";
     const std::string rc2 = "0.9.20-rc.2+build.";
     const auto number = std::stoi(fixture.version.substr(rc2.size()));

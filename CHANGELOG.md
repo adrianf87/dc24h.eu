@@ -1,5 +1,11 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 89
+
+- Add a native Debian 11 amd64 build profile for the hub, WebAdmin installer and offline upgrades. The manual QEMU/KVM Stage I–V workflows can exercise the profile on Ubuntu 24.04 hosts.
+- Fix the service controller's clock type for libc++ and verify CTest results against the selected tests with the existing Expat parser.
+- Add the Build 89 upgrade manifest for Builds 87 and 88, retaining hub migration 14 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 88
 
 - Preserve the configured ADC account limit when updating the hub INI. Require both Remote WebAdmin configuration examples in the installation inventory.

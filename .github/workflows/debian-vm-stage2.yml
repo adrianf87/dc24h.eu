@@ -2,7 +2,16 @@ name: Debian Stage II C++ compatibility
 
 on:
   workflow_call:
+    inputs:
+      include_bullseye:
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      include_bullseye:
+        description: Include Debian 11 amd64
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -19,13 +28,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ['12', '13']
+        version: ${{ fromJSON(inputs.include_bullseye && '["11","12","13"]' || '["12","13"]') }}
         mode: [release, address, undefined, thread, fuzz]
-        include:
-          - version: '12'
-            suite: bookworm
-          - version: '13'
-            suite: trixie
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -50,7 +54,7 @@ jobs:
       - name: Run C++ compatibility inside Debian
         env:
           DEBIAN_VERSION: ${{ matrix.version }}
-          DEBIAN_SUITE: ${{ matrix.suite }}
+          DEBIAN_SUITE: ${{ fromJSON('{"11":"bullseye","12":"bookworm","13":"trixie"}')[matrix.version] }}
           DEBIAN_TEST_MODE: ${{ matrix.mode }}
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: bash .github/scripts/debian-vm-pilot.sh
@@ -63,7 +67,7 @@ jobs:
           retention-days: 7
 
   stage2:
-    name: Debian 12 and 13 QEMU/KVM - Stage II C++ Compatibility
+    name: Debian QEMU/KVM - Stage II C++ Compatibility
     needs: compatibility
     if: ${{ always() }}
     runs-on: ubuntu-24.04

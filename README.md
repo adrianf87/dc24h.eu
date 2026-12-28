@@ -2,7 +2,7 @@
 
 dc24h.eu is a Direct Connect hub with IPv4 and IPv6 support for both ADC (`adc://`) and ADCS (`adcs://`, ADC over TLS).
 
-**Current code version: 0.9.20-rc.2+build.88 (dc24h.eu RC.2 Build 88).** The hub and installer report this release identifier.
+**Current code version: 0.9.20-rc.2+build.89 (dc24h.eu RC.2 Build 89).** The hub and installer report this release identifier.
 
 [Quick start](#install-dc24heu--quick-start) · [Local build](#build) · [WebAdmin](#webadmin) · [Docs (EN)](doc/us/README.md) · [Dokumentacja (PL)](doc/pl/README.md) · [Changelog](CHANGELOG.md)
 
@@ -20,6 +20,8 @@ The Build 59–64 acceptance checklist tracks installation, recovery and release
 [![dc24h.eu Check status on main](https://github.com/adrianf87/dc24h.eu/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/adrianf87/dc24h.eu/actions/workflows/build.yml)
 
 GitHub Actions runs the C++ and WebAdmin checks on hosted Ubuntu runners. Separate QEMU/KVM workflows qualify Debian 12 and 13. Check the run for the commit you plan to use. [GitHub Actions](https://github.com/adrianf87/dc24h.eu/actions) · [Ubuntu CI](https://github.com/adrianf87/dc24h.eu/actions/workflows/build.yml) · [Debian qualification](https://github.com/adrianf87/dc24h.eu/actions/workflows/debian-vm-stage5.yml) · [CI guide (EN)](doc/us/GITHUB_CI.md) · [PL](doc/pl/GITHUB_CI.md)
+
+Build 89 adds a Debian 11 amd64 profile for native builds, installation and upgrading. Bullseye is available for manual Stage I–V KVM qualification. [Installer profile](doc/us/INSTALLATION.md#debian-11-amd64) · [CI coverage](doc/us/GITHUB_CI.md#debian-11-bullseye)
 
 Release and production activation require Owner approval. The project started from the [High Starter v0.9.20-rc.1 pre-release](https://github.com/adrianf87/dc24h.eu-high-starter/releases/tag/v0.9.20-rc.1) and continued through Twilight.
 

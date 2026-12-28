@@ -19,3 +19,19 @@ Jedna grupa współbieżności na workflow i ref ma `cancel-in-progress: false`.
 Bramki `Debian 12 QEMU/KVM — Full Qualification` i `Debian 13 QEMU/KVM — Full Qualification` wymagają sukcesu wszystkich etapów, ośmiu raportów na dystrybucję z identycznego SHA, ID przebiegu i numeru próby. Po błędzie należy ponowić cały workflow. Raport JSON ma manifest SHA-256. CI pobiera konkretną kompilację obrazu dla każdej dystrybucji i porównuje jej sumę SHA-512 z oficjalnym manifestem oraz plikiem `.github/debian-cloud-images.json`. Aktualizacja obrazu wymaga zmiany identyfikatora kompilacji i sumy kontrolnej w tym pliku.
 
 Początkowe limity izolowanego endurance: ADC p99 ≤ 200 ms, ADCS ≤ 500 ms, minimum 3,2 udanych żądań/s i wzrost RSS ≤ 32 MiB. To pomiar referencyjny Debiana, nie deklaracja wydajności produkcyjnej. Dodaj checks do Rulesetu po zaliczeniu Stage V i scaleniu workflow. Kwalifikacja CI nie zatwierdza wydania ani wdrożenia na VPS.
+
+## Debian 11 Bullseye
+
+[Workflow etapów I–V](../../.github/workflows/debian-vm-stage5.yml)
+udostępniają ręczne przebiegi dla Debiana 11 amd64 na Ubuntu 24.04 z KVM.
+Pilot buduje programy z inwentarza wydania i zapisuje wersje narzędzi gościa,
+SHA źródła i sumę obrazu. Stage II uruchamia CTest, ASan, UBSan, TSAN i
+ograniczone przebiegi fuzzingu. Gość buduje ncdc z przypiętego wydania źródłowego.
+[Manifest obrazu Debiana](https://cloud.debian.org/images/cloud/bullseye/20260821-2577/SHA512SUMS)
+
+Wersja Playwright z lockfile pobiera dla Bullseye Chromium Headless Shell
+przeznaczony dla Debiana 12. Przeglądarka, test startu i test WebAuthn
+działają w gościu Debian 11 na jego bibliotekach. Ręczny Stage V wymaga
+ośmiu zgodnych raportów dla każdej wybranej dystrybucji. Automatyczna
+macierz Stage V obejmuje Debiana 12 i 13.
+[Wymagania Playwright](https://playwright.dev/docs/intro#system-requirements)

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <curl/curl.h>
 #include <fstream>
+#include <locale>
 #include <map>
 #include <mutex>
 #include <netinet/in.h>
@@ -18,6 +19,7 @@
 #include <sstream>
 #include <sys/socket.h>
 #include <thread>
+#include <type_traits>
 #include <unistd.h>
 
 namespace beta_test {
@@ -27,8 +29,14 @@ using Clock = std::chrono::steady_clock;
 template<typename Number>
 Number parse_number(std::string_view text) {
     Number value{};
-    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
-    require(parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size(), "Invalid probe argument");
+    if constexpr (std::is_floating_point_v<Number>) {
+        std::istringstream input{std::string(text)};
+        input.imbue(std::locale::classic());
+        require(!text.starts_with('+') && (input >> std::noskipws >> value) && input.eof(), "Invalid probe argument");
+    } else {
+        const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+        require(parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size(), "Invalid probe argument");
+    }
     return value;
 }
 

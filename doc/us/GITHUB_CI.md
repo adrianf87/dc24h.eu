@@ -19,3 +19,19 @@ Concurrency uses one group per workflow and ref with `cancel-in-progress: false`
 `Debian 12 QEMU/KVM — Full Qualification` and `Debian 13 QEMU/KVM — Full Qualification` require every constituent workflow and eight reports per distribution with matching source SHA, run ID and attempt. Rerun the whole workflow after a failure. JSON evidence includes a SHA-256 manifest. CI downloads the dated build for each distribution and verifies its SHA-512 against the official manifest and `.github/debian-cloud-images.json`. Updating an image requires updating both the build ID and digest in that file.
 
 Initial isolated endurance limits: ADC p99 ≤ 200 ms, ADCS ≤ 500 ms, minimum 3.2 successful requests/s and RSS growth ≤ 32 MiB. Reports establish a Debian observation baseline, not a production capacity claim. Add the ruleset checks after successful Stage V and merging the workflow. CI qualification does not approve a release or VPS deployment.
+
+## Debian 11 Bullseye
+
+The [Stage I–V workflows](../../.github/workflows/debian-vm-stage5.yml) offer
+Debian 11 amd64 for manual runs on Ubuntu 24.04 with KVM. The pilot builds
+the release inventory and reports guest tool versions, the source commit
+and the image digest. Stage II runs CTest, ASan, UBSan, TSAN and bounded
+fuzz jobs. The guest builds ncdc from its pinned source.
+[Debian image manifest](https://cloud.debian.org/images/cloud/bullseye/20260821-2577/SHA512SUMS)
+
+The locked Playwright release downloads its Debian 12 Chromium headless
+shell for Bullseye. The browser and its launch and WebAuthn checks run
+inside the Debian 11 guest with native Bullseye libraries. Manual Stage V
+requires all eight matching reports for each selected distribution. The
+automatic Stage V matrix covers Debian 12 and 13.
+[Playwright system requirements](https://playwright.dev/docs/intro#system-requirements)

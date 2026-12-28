@@ -5,6 +5,15 @@
 #include <stdexcept>
 #include <thread>
 
+#ifdef __has_feature
+#if __has_feature(address_sanitizer)
+#define DC24H_CLANG_ASAN
+#endif
+#if __has_feature(thread_sanitizer)
+#define DC24H_CLANG_TSAN
+#endif
+#endif
+
 namespace {
 
 void require(bool value, const char* reason) {
@@ -60,9 +69,9 @@ const char* mode() {
 }
 
 void check_instrumentation() {
-#if defined(DC24H_SANITIZE_ADDRESS) && !defined(__SANITIZE_ADDRESS__)
+#if defined(DC24H_SANITIZE_ADDRESS) && !defined(__SANITIZE_ADDRESS__) && !defined(DC24H_CLANG_ASAN)
     throw std::runtime_error("AddressSanitizer was requested but this unit is not instrumented");
-#elif defined(DC24H_SANITIZE_THREAD) && !defined(__SANITIZE_THREAD__)
+#elif defined(DC24H_SANITIZE_THREAD) && !defined(__SANITIZE_THREAD__) && !defined(DC24H_CLANG_TSAN)
     throw std::runtime_error("ThreadSanitizer was requested but this unit is not instrumented");
 #endif
 }

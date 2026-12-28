@@ -30,7 +30,7 @@ inline nlohmann::json validate_auth_report_impl(const nlohmann::json& report, st
     const Json workload = {{"requests", 24}, {"concurrency", 2}, {"max_ci_p99_ms", 2000},
                            {"request_spacing_ms", 1100}, {"batch_spacing_ms", 2200}};
     check(valid_source_sha(sha), "Invalid source SHA");
-    check((debian_guest ? (image == "debian-12" || image == "debian-13") :
+    check((debian_guest ? (image == "debian-11" || image == "debian-12" || image == "debian-13") :
           (image == "ubuntu-22.04" || image == "ubuntu-24.04" || image == "ubuntu-26.04")) &&
           member(report, "schema") == 1 && member(report, "source_sha") == sha &&
           member(report, "os_image") == image &&
