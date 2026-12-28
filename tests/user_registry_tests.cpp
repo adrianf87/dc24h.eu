@@ -6,7 +6,9 @@
 #include <limits>
 #include <new>
 #include <stdexcept>
+#include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -40,7 +42,7 @@ bool error(MutationResult result, Error expected) {
 void standalone_contract() {
     static_assert(!std::is_copy_constructible_v<UserRegistry> && !std::is_move_constructible_v<UserRegistry>);
     static_assert(std::is_same_v<decltype(std::declval<const UserRegistry&>().by_sid("")),std::optional<SessionId>>);
-    static_assert(noexcept(std::declval<const UserRegistry&>().by_cid("")));
+    static_assert(noexcept(std::declval<const UserRegistry&>().by_cid(std::declval<std::string_view>())));
     for (const auto limit : {std::size_t{0},UserRegistry::max_capacity + 1}) {
         bool rejected = false;
         try { UserRegistry invalid(limit); } catch (const std::invalid_argument&) { rejected = true; }

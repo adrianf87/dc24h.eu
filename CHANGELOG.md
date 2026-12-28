@@ -1,5 +1,12 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 90
+
+- Fix the user registry's compile-time `noexcept` check for libc++.
+- Link Clang's shared ThreadSanitizer runtime so allocation-failure tests can supply `new` and `delete`.
+- Link libstdc++ when the installed libFuzzer archive requires it. This applies to the isolated parser tests.
+- Add the Build 90 upgrade manifest for Builds 87, 88 and 89 with hub migration 14 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 89
 
 - Add a native Debian 11 amd64 build profile for the hub, WebAdmin installer and offline upgrades. The manual QEMU/KVM Stage I–V workflows can exercise the profile on Ubuntu 24.04 hosts.
