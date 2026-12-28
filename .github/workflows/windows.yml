@@ -1,0 +1,117 @@
+name: Windows Server
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, '0.9.20-rc.2\+build.92']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  windows:
+    name: Native hub and WebAdmin / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            build: '20348'
+            generator: Visual Studio 17 2022
+          - os: windows-2025
+            build: '26100'
+            generator: Visual Studio 18 2026
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - name: Verify the hosted server image and checkout
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem
+          $sha = git rev-parse HEAD
+          Write-Host "$($os.Caption) $($os.BuildNumber) image $env:ImageVersion source $sha"
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_ARCH -ne 'X64' -or
+              $os.ProductType -ne 3 -or $os.BuildNumber -ne '${{ matrix.build }}' -or
+              $sha -ne $env:SOURCE_SHA) { throw 'Unexpected Windows image or source' }
+          cmake --version
+      - name: Configure C++20 limits with MSVC
+        run: cmake -S cmake/portable -B build-msvc -G "${{ matrix.generator }}" -A x64
+      - name: Compile the portable C++ tests
+        run: cmake --build build-msvc --config Release --parallel 4
+      - name: Require both MSVC tests
+        run: |
+          ctest --test-dir build-msvc -C Release --output-on-failure --no-tests=error --output-junit msvc.xml
+          if ($LASTEXITCODE) { throw 'MSVC test failure' }
+          [xml]$report = Get-Content -Raw build-msvc/msvc.xml
+          $passed = @($report.testsuite.testcase | Where-Object status -eq 'run' | ForEach-Object name)
+          if ($passed.Count -ne 2 -or 'security.unit' -notin $passed -or 'security.negotiation' -notin $passed) {
+            throw 'Incomplete portable test report'
+          }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Install WebAdmin dependencies
+        working-directory: webadmin
+        run: npm ci --no-audit --no-fund
+      - name: Build React, Vite and service bundles
+        working-directory: webadmin
+        run: |
+          foreach ($script in 'build', 'build:windows', 'build:public:ci', 'build:remote:ci', 'build:remote:tools', 'build:enrollment:ci', 'build:stage4-init') {
+            npm run $script
+            if ($LASTEXITCODE) { throw "Failed script $script" }
+          }
+      - name: Check WebAdmin data contracts
+        working-directory: webadmin
+        run: node --import tsx --test tests/status.test.ts tests/users.test.ts tests/transfer-status.test.ts
+      - name: Install Chromium
+        working-directory: webadmin
+        run: npx playwright install chromium
+      - name: Check the React panel in Chromium
+        working-directory: webadmin
+        run: npx playwright test panel.spec.ts
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
+        id: msys
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-libgcrypt
+            mingw-w64-ucrt-x86_64-libutf8proc
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-libmariadbclient
+            mingw-w64-ucrt-x86_64-nlohmann-json
+            mingw-w64-ucrt-x86_64-curl
+            mingw-w64-ucrt-x86_64-libmaxminddb
+      - name: Build native Winsock and IOCP hubs with and without Connector/C
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          cmake --version
+          g++ --version
+          cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release -DDC24H_ENABLE_DATABASE=ON
+          cmake --build build-win --parallel 4
+          ctest --test-dir build-win --output-on-failure --no-tests=error
+          cmake -S . -B build-no-db -G Ninja -DCMAKE_BUILD_TYPE=Release -DDC24H_ENABLE_DATABASE=OFF
+          cmake --build build-no-db --parallel 4 --target dc24h
+      - name: Check ADC, ADCS, private status, MariaDB and service rollback
+        env:
+          MSYS_ROOT: ${{ steps.msys.outputs.msys2-location }}
+        run: ./.github/scripts/windows-native.ps1
+      - name: Save tested Windows package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dc24h-${{ matrix.os }}-x64
+          path: ${{ runner.temp }}/dc24h-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 7

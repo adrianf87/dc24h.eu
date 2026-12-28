@@ -1,11 +1,13 @@
-# Offline upgrade — RC.2 Build 91
+# Offline upgrade — RC.2 Build 92
 
-**Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). The release label is dc24h.eu RC.2 Build 91. The hub and WebAdmin each have a separate numeric migration version.
+[Windows Server 2022 and 2025 x64 — installation and upgrade](WINDOWS.md)
 
-## Build 91 upgrade metadata and path
+**Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). The release label is dc24h.eu RC.2 Build 92. The hub and WebAdmin each have a separate numeric migration version.
 
-The [Build 91 manifest](../../config/upgrades/0.9.20-rc.2+build.91.json) allows
-direct upgrades from Builds 87, 88, 89 and 90. Apply the Stage IV inventory from
+## Build 92 upgrade metadata and path
+
+The [Build 92 manifest](../../config/upgrades/0.9.20-rc.2+build.92.json) allows
+direct upgrades from Builds 87, 88, 89, 90 and 91. Apply the Stage IV inventory from
 the target checkout, including the hub executables, WebAdmin bundles,
 both language catalogs and generated service configuration. The target
 uses hub migration 14 and WebAdmin migration 11. On Bullseye, prepare the

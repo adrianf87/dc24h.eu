@@ -4,7 +4,7 @@
 namespace dc24h::adc {
 using namespace login_detail;
 
-LoginHub::LoginHub(LoginLimits limits, logging::Logger* logger, TransportObserver transport_changed)
+LoginHub::LoginHub(LoginLimits limits, logging::EventSink* logger, TransportObserver transport_changed)
     : limits_(limits), logger_(logger), authentication_limiter_(limits.authentication_limits),
     pool_(std::make_shared<SidPool>(limits.command_bot ? CommandBot::sid_value - 1 : max_sid_value)),
     bot_(limits.command_bot ? std::make_unique<CommandBot>(limits.hub_profile) : nullptr),

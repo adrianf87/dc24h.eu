@@ -9,19 +9,29 @@ void check_upgrade(SourceChecks& sources, const std::string& version) {
     const auto manifest = Json::parse(sources.check("config/upgrades/" + version + ".json"));
     const auto& from = manifest.at("from");
     sources.expect(manifest.at("version") == version && manifest.at("files") == "stage4-install-inventory",
-                   "Build 91 upgrade manifest does not match the shipped installer contract");
-    sources.expect(from.is_array(), "Build 91 upgrade sources must be an array");
+                   "Build 92 upgrade manifest does not match the shipped installer contract");
+    sources.expect(from.is_array(), "Build 92 upgrade sources must be an array");
     for (const auto* supported : {"0.9.20-rc.2+build.75", "0.9.20-rc.2+build.86",
                                   "0.9.20-rc.2+build.87", "0.9.20-rc.2+build.88",
                                   "0.9.20-rc.2+build.89", "0.9.20-rc.2+build.90",
-                                  version.c_str()}) {
+                                  "0.9.20-rc.2+build.91", version.c_str()}) {
         sources.expect(std::find(from.begin(), from.end(), supported) != from.end(),
-                       std::string("Build 91 is missing a direct upgrade from ") + supported);
+                       std::string("Build 92 is missing a direct upgrade from ") + supported);
     }
+    const auto windows = Json::parse(sources.check("packaging/windows/profile.json"));
+    sources.expect(windows.at("schema") == 1 && windows.at("platform") == "windows-x64" &&
+                   windows.at("version") == version && windows.at("from") == Json::array({version}) &&
+                   windows.at("hub_migration") == manifest.at("hub_migration") &&
+                   windows.at("webadmin_migration") == manifest.at("webadmin_migration"),
+                   "Windows must use a separate inventory and matching migration levels");
+    sources.check(".github/workflows/windows.yml",
+                  {"windows-2022", "windows-2025", "20348", "26100", "contents: read",
+                   "persist-credentials: false", "security.unit", "security.negotiation",
+                   "panel.spec.ts", "DC24H_ENABLE_DATABASE=OFF", "windows-native.ps1"});
     sources.expect(manifest.at("hub_migration") == 14 && sources.sql_file_count("database/migrations") == 17,
-                   "Build 91 native migration level differs from its manifest");
+                   "Build 92 native migration level differs from its manifest");
     sources.expect(manifest.at("webadmin_migration") == 11 && sources.sql_file_count("database/stage4") == 11,
-                   "Build 91 WebAdmin migration level differs from its manifest");
+                   "Build 92 WebAdmin migration level differs from its manifest");
 }
 } // namespace
 
@@ -30,7 +40,7 @@ int main(int argc, char** argv) {
     return test_main([&] {
         require(argc == 2, "Expected the project source directory");
         SourceChecks sources(argv[1]);
-        const std::string version = "0.9.20-rc.2+build.91";
+        const std::string version = "0.9.20-rc.2+build.92";
         sources.check("CMakeLists.txt", {"set(DC24H_VERSION \"" + version + "\")",
             "add_beta_fixture_test(beta.baseline ", "add_test(NAME beta.release.gate COMMAND beta_release_gate_tests ",
             "add_subdirectory(cmake/source-policy)", "add_test(NAME remote.pilot.preflight "});

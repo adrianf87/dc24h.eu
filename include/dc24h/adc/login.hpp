@@ -34,7 +34,7 @@
 #include <memory>
 #include <unordered_map>
 
-namespace dc24h::logging { class Logger; }
+namespace dc24h::logging { class EventSink; }
 
 namespace dc24h::adc {
 struct UserLocation {
@@ -76,7 +76,7 @@ public:
     // Signals new output or a closing transition on the owner thread. The
     // callback cannot throw or re-enter LoginHub.
     using TransportObserver = users::SessionManager::ClosingObserver;
-    explicit LoginHub(LoginLimits limits = {}, logging::Logger* logger = nullptr, TransportObserver transport_changed = {});
+    explicit LoginHub(LoginLimits limits = {}, logging::EventSink* logger = nullptr, TransportObserver transport_changed = {});
     ~LoginHub();
     LoginHub(const LoginHub&) = delete;
     LoginHub& operator=(const LoginHub&) = delete;
@@ -231,7 +231,7 @@ private:
     void announce_departure(const Departure& departure, std::uint64_t recipient_cutoff);
     LoginLimits limits_;
     bool authentication_available_{true};
-    logging::Logger* const logger_;
+    logging::EventSink* const logger_;
     security::AuthenticationLimiter authentication_limiter_;
     std::shared_ptr<SidPool> pool_;
     struct CommandBot;

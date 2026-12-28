@@ -1,6 +1,6 @@
 #include "dc24h/security/authentication_limits.hpp"
 #include <algorithm>
-#include <arpa/inet.h>
+#include "dc24h/platform/inet.hpp"
 #include <limits>
 #include <stdexcept>
 #include <type_traits>

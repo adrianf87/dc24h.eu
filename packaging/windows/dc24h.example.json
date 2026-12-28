@@ -1,0 +1,8 @@
+{
+  "address": "127.0.0.1",
+  "adc_port": 1511,
+  "adcs_port": 0,
+  "hub_name": "dc24h.eu",
+  "max_connections": 1024,
+  "api_token_file": "api.token"
+}

@@ -1,7 +1,7 @@
 #include "dc24h/bans/bans.hpp"
 #include "dc24h/adc/tiger_identity.hpp"
 #include "dc24h/text/public_text.hpp"
-#include <arpa/inet.h>
+#include "dc24h/platform/inet.hpp"
 #include <algorithm>
 #include <charconv>
 #include <chrono>

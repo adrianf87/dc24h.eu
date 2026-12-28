@@ -5,10 +5,12 @@
 #include <mysql.h>
 #include <errmsg.h>
 #include <openssl/crypto.h>
-#include <arpa/inet.h>
+#include "dc24h/platform/inet.hpp"
+#ifndef _WIN32
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <atomic>

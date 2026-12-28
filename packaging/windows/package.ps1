@@ -1,0 +1,54 @@
+#requires -Version 7.2
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$Build,
+    [Parameter(Mandatory)][string]$Destination,
+    [string]$Runtime = 'C:\msys64\ucrt64\bin',
+    [string]$Objdump = (Join-Path $Runtime 'objdump.exe')
+)
+$ErrorActionPreference = 'Stop'
+$root = [IO.Path]::GetFullPath($Destination)
+if ((Test-Path -LiteralPath $root) -or (Test-Path -LiteralPath "$root.zip")) {
+    throw 'Select an unused staging directory'
+}
+$payload = Join-Path $root 'payload'
+cmake --install $Build --prefix $payload --config Release
+if ($LASTEXITCODE) { throw 'Windows staging failed' }
+$profile = Get-Content -Raw -LiteralPath "$payload/profile.json" | ConvertFrom-Json
+$panel = Get-Content -Raw -LiteralPath "$payload/webadmin/dist/.dc24h-build.json" | ConvertFrom-Json -AsHashtable
+if ($panel.version -cne $profile.version -or $panel.schema -ne 1 -or !$panel.files.Contains('index.html')) {
+    throw 'Wrong panel build'
+}
+foreach ($key in $panel.files.Keys) {
+    if ($key.Contains('\') -or $key.Contains('..') -or $key.Contains(':') -or $key.StartsWith('/') -or
+        (Get-FileHash -LiteralPath "$payload/webadmin/dist/$key").Hash -ne $panel.files[$key]) {
+        throw 'Invalid WebAdmin manifest'
+    }
+}
+# Resolve transitive imports from this UCRT64 prefix only. System DLLs stay on the host.
+$queue = [Collections.Generic.Queue[string]]::new()
+$queue.Enqueue("$payload/bin/dc24h.exe")
+while ($queue.Count) {
+    $binary = $queue.Dequeue()
+    $imports = & $Objdump -p $binary
+    if ($LASTEXITCODE) { throw 'Cannot inspect imports' }
+    foreach ($line in $imports) {
+        if ($line -notmatch '^\s*DLL Name:\s+([A-Za-z0-9._+-]+\.dll)\s*$') { continue }
+        $name = $Matches[1]
+        $source = Join-Path $Runtime $name
+        $target = Join-Path "$payload/bin" $name
+        if ((Test-Path -LiteralPath $target) -or !(Test-Path -LiteralPath $source -PathType Leaf)) { continue }
+        Copy-Item -LiteralPath $source -Destination $target
+        $queue.Enqueue($target)
+    }
+}
+Copy-Item -LiteralPath "$PSScriptRoot/install.ps1" -Destination $root
+$files = [ordered]@{}
+foreach ($file in Get-ChildItem -LiteralPath $payload -File -Recurse -Force | Sort-Object FullName) {
+    $key = [IO.Path]::GetRelativePath($payload, $file.FullName).Replace('\', '/')
+    $files[$key] = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+}
+[ordered]@{ schema = 1; version = $profile.version; files = $files } | ConvertTo-Json -Depth 4 |
+    Set-Content -Encoding utf8NoBOM -LiteralPath "$root/inventory.json"
+[IO.Compression.ZipFile]::CreateFromDirectory($root, "$root.zip")
+Get-FileHash -LiteralPath "$root.zip"

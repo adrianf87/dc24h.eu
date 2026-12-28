@@ -40,8 +40,15 @@ private:
 
 class Connection final {
 public:
+#ifdef _WIN32
+    // IOCP transports encrypted bytes. No SOCKET is passed through an int.
+    explicit Connection(const Context& context);
+    [[nodiscard]] bool feed(std::string_view encrypted) noexcept;
+    [[nodiscard]] std::string drain();
+#else
     // The fd must outlive this Connection. SSL_new retains the native context.
     Connection(const Context& context, int fd);
+#endif
     ~Connection();
     Connection(const Connection&) = delete;
     Connection& operator=(const Connection&) = delete;

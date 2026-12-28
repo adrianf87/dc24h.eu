@@ -1,4 +1,6 @@
-# WebAdmin — 0.9.20-rc.2+build.91
+# WebAdmin — 0.9.20-rc.2+build.92
+
+[Windows Server 2022 and 2025 x64 — installation and upgrade](WINDOWS.md)
 
 The language switch opens the corresponding guide from the Git revision used
 to build the UI. See the [WebAdmin development history](WEBADMIN_HISTORY.md)

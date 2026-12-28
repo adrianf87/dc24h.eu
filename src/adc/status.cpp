@@ -3,7 +3,7 @@
 #include "dc24h/adc/serializer.hpp"
 #include "connection_fields.hpp"
 
-#include <arpa/inet.h>
+#include "dc24h/platform/inet.hpp"
 #include <algorithm>
 #include <set>
 #include <stdexcept>

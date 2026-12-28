@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { WEBADMIN_VERSION } from "../src/lib/status.ts";
 
 const source = join(import.meta.dirname, "../..");
@@ -14,7 +14,9 @@ for (const entry of readdirSync(dist, { recursive: true, withFileTypes: true })
   .filter(entry => !entry.isDirectory())) {
   if (!entry.isFile()) throw new Error("Unexpected entry in WebAdmin dist");
   const path = join(entry.parentPath, entry.name);
-  files[path.slice(dist.length + 1)] = createHash("sha256").update(readFileSync(path)).digest("hex");
+  const key = relative(dist, path).split(sep).join("/");
+  if (key === ".dc24h-build.json") continue;
+  files[key] = createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
 writeFileSync(join(dist, ".dc24h-build.json"), JSON.stringify({

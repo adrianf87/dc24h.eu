@@ -30,7 +30,11 @@ void library() {
 
 void close_session(MYSQL* handle) noexcept {
     const auto socket = mysql_get_socket(handle);
+#ifdef _WIN32
+    if (socket != INVALID_SOCKET) { (void)::shutdown(socket, SD_BOTH); }
+#else
     if (socket >= 0) { (void)::shutdown(socket, SHUT_RDWR); }
+#endif
     mysql_close(handle);
 }
 

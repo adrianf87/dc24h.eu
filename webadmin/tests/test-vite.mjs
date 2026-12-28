@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createServer as createVite } from "vite";
 
 if (process.argv.includes("--fixtures")) {
+  delete process.env.DC24H_API_BRIDGE;
   delete process.env.DC24H_API_SOCKET;
   delete process.env.DC24H_API_TOKEN_FILE;
   process.env.DC24H_DEV_ADMIN = "1";

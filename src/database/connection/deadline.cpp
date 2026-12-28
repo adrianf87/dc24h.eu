@@ -17,9 +17,15 @@ int Connection::Impl::events(Operation operation, int wanted) {
         const auto interval = std::chrono::ceil<std::chrono::milliseconds>(
             std::min({deadline, io_timeout, stop_check}) - now);
         pollfd socket{mysql_get_socket(handle), events, 0};
+#ifdef _WIN32
+        const auto ready = ::WSAPoll(&socket, 1,
+            static_cast<int>(std::max(interval, std::chrono::milliseconds::zero()).count()));
+        if (ready == SOCKET_ERROR && WSAGetLastError() != WSAEINTR) { connection_lost(operation, true); }
+#else
         const auto ready = ::poll(&socket, 1,
             static_cast<int>(std::max(interval, std::chrono::milliseconds::zero()).count()));
         if (ready < 0 && errno != EINTR) { connection_lost(operation, true); }
+#endif
         if (ready <= 0) { continue; }
         check_progress(operation, true);
         if (socket.revents & POLLNVAL) { connection_lost(operation, true); }

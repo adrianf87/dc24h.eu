@@ -1,11 +1,13 @@
-# Aktualizacja offline — RC.2 Build 91
+# Aktualizacja offline — RC.2 Build 92
 
-**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Nazwa wydania to dc24h.eu RC.2 Build 91. Hub i WebAdmin mają odrębne numery wersji migracji.
+[Windows Server 2022 i 2025 x64 — instalacja i aktualizacja](WINDOWS.md)
 
-## Metadane i ścieżka aktualizacji do Build 91
+**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Nazwa wydania to dc24h.eu RC.2 Build 92. Hub i WebAdmin mają odrębne numery wersji migracji.
 
-[Manifest Build 91](../../config/upgrades/0.9.20-rc.2+build.91.json) dopuszcza
-bezpośrednią aktualizację z Build 87, 88, 89 i 90. Użyj inwentarza Stage IV
+## Metadane i ścieżka aktualizacji do Build 92
+
+[Manifest Build 92](../../config/upgrades/0.9.20-rc.2+build.92.json) dopuszcza
+bezpośrednią aktualizację z Build 87, 88, 89, 90 i 91. Użyj inwentarza Stage IV
 z docelowego checkoutu, razem z programami huba, pakietami WebAdmina,
 oboma katalogami tłumaczeń i wygenerowaną konfiguracją usługi. Wydanie
 używa migracji huba 14 i WebAdmina 11. Na Bullseye przygotuj zestaw

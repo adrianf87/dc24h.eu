@@ -9,7 +9,7 @@ struct FrameReport {
     std::uint64_t queued{}, unavailable{}, refused{}, canceled{}, queue_errors{};
 };
 
-void log_frame(logging::Logger& logger, std::string_view event, std::uint64_t id, users::Transport transport,
+void log_frame(logging::EventSink& logger, std::string_view event, std::uint64_t id, users::Transport transport,
                const Message& message, std::size_t bytes, const FrameReport& report = {},
                std::string_view hub_command = {}) noexcept;
 
