@@ -90,6 +90,7 @@ std::string bootstrap_configuration(const fs::path& source, const Json& record, 
         {"HUB_OWNER_PASSWORD", existing ? (options.keep_owners ? "" : settings.webadmin_password) : settings.hub_owner_password},
         {"SMTP_PASSWORD", settings.smtp_password}, {"WEBADMIN_HOST", web.domain},
         {"WEBADMIN_PUBLIC_PORT", web.port}, {"WEBADMIN_BIND_IPV4", web.bind_ipv4},
+        {"WEBADMIN_HTTPS", settings.web_scheme == "https" ? "true" : "false"},
         {"INSTALLATION_ID", id}, {"OWNER_ADC_CID", existing ? "" : settings.hub_owner_cid}
     };
     for (const auto& values : {std::cref(overrides), std::cref(settings.smtp)}) {
@@ -97,9 +98,11 @@ std::string bootstrap_configuration(const fs::path& source, const Json& record, 
             fields[key] = value;
         }
     }
+    if (fields.contains("HUB_OWNER_ADC_PASSWORD")) {
+        fields["HUB_OWNER_ADC_PASSWORD"] = options.keep_owners ? "" : settings.hub_owner_adc_password;
+    }
     if (existing) {
         fields["MARIADB_EXISTING_USER"] = "true";
-        fields["WEBADMIN_HTTPS"] = options.scheme == "https" ? "true" : "false";
         fields["HUB_OWNER_SHARED"] = settings.webadmin_owner == hub_owner ? "true" : "false";
         fields["KEEP_OWNERS"] = options.keep_owners ? "true" : "false";
         if (options.keep_owners && !settings.smtp.empty()) {
@@ -146,7 +149,7 @@ void write_credentials_file(const Json& metadata, const InstallSettings& setting
          << "\nHub version: " << metadata.at("hub_version").get<std::string>() << " | WebAdmin version: "
          << metadata.at("webadmin_version").get<std::string>() << " | DB schema: "
          << metadata.at("db_schema_version").get<std::string>()
-         << "\n\n[WebAdmin Owner]\nURL:      " << origin("https", web.domain, web.port) << "\nLogin:    " << settings.webadmin_owner
+         << "\n\n[WebAdmin Owner]\nURL:      " << origin(settings.web_scheme, web.domain, web.port) << "\nLogin:    " << settings.webadmin_owner
          << "\nEmail:    " << settings.admin_email << "\nPassword: " << settings.webadmin_password << "\n\n";
     if (hub.adc_port != "none") {
         body << "ADC guest address: adc://" << hub.domain << ':' << hub.adc_port << "\n\n";
@@ -154,7 +157,8 @@ void write_credentials_file(const Json& metadata, const InstallSettings& setting
     body << "[ADCS Hub Owner]\nAddress:  adcs://" << hub.domain << ':' << hub.port
          << "\nLogin:    " << settings.hub_owner
          << "\nCID:      " << (settings.hub_owner_cid.empty() ? "(not enrolled yet)" : settings.hub_owner_cid)
-         << "\nPassword: " << settings.hub_owner_password
+         << "\nAccount password: " << settings.hub_owner_password
+         << "\nADCS password: " << (settings.hub_owner_adc_password.empty() ? "(not enrolled yet)" : settings.hub_owner_adc_password)
          << "\n\n[Hub MariaDB Account]\nTarget:   " << (db.socket.empty() ? db.host + ':' + db.port : "socket " + db.socket)
          << "\nDatabase: " << db.name << "\nLogin:    " << db.user << "\nPassword: " << db.password << "\n\n"
          << "[SMTP]\nServer:   " << settings.smtp.at("SMTP_HOST") << ':' << settings.smtp.at("SMTP_PORT")
@@ -183,7 +187,7 @@ void terminal_install(const fs::path& source, const fs::path& support, const fs:
         settings.hub_name = default_hub_name(settings.hub.domain);
     }
     std::cout << "Preparing " << meta.at("release_name").get<std::string>() << '\n'
-              << "WebAdmin " << origin("https", settings.web.domain, settings.web.port) << ", Owner " << settings.webadmin_owner
+              << "WebAdmin " << origin(settings.web_scheme, settings.web.domain, settings.web.port) << ", Owner " << settings.webadmin_owner
               << "\nADCS hub adcs://" << settings.hub.domain << ':' << settings.hub.port << ", Owner " << settings.hub_owner << '\n';
     if (settings.hub.adc_port != "none") {
         std::cout << "ADC guest access adc://" << settings.hub.domain << ':' << settings.hub.adc_port << '\n';
@@ -208,15 +212,16 @@ void terminal_install(const fs::path& source, const fs::path& support, const fs:
     const InstallPaths paths(settings.hub_home);
     paths.check();
     check_install_endpoints(source, settings, reset ? InstallPaths(std::nullopt) : paths);
+    const WorkDirectory build("/var/tmp", "dc24h-build-");
+    build_release(source, build.path, settings.jobs);
+    prepare_stage4_release(source, build.path, settings.node);
     const auto record = prepare_installation_record(installation_plan(settings), reset);
     configure_certificates(source, settings, paths);
     if (settings.db.local() || !settings.db.socket.empty()) {
         run({"systemctl", "start", "mariadb.service"});
     }
     create_hub_user(paths);
-    const WorkDirectory build("/var/tmp", "dc24h-build-");
-    build_release(source, build.path, settings.jobs);
-    auto files = publish_release(support, source, build.path, settings);
+    auto files = publish_release(support, source, build.path, settings, true);
     prepare_hub_state(record, settings.db.password);
     const auto [backup, users] = prepare_existing_database(record, settings, interactive);
     BootstrapOptions options;

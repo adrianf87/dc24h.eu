@@ -35,11 +35,11 @@ namespace {
 
 ProcessSample parse_stat(std::string_view text, long ticks_per_second, long page_size) noexcept {
     if (ticks_per_second <= 0 || page_size <= 0) { return {}; }
-    const auto newline = text.find('\n');
-    if (newline != std::string_view::npos) { text = text.substr(0, newline); }
     const auto mark = text.rfind(')');
     if (mark == std::string_view::npos || mark + 1 >= text.size()) { return {}; }
     text.remove_prefix(mark + 1);
+    const auto newline = text.find('\n');
+    if (newline != std::string_view::npos) { text = text.substr(0, newline); }
     // Field 3 is the first token after comm. utime, stime and rss are fields 14, 15 and 24.
     std::array<std::string_view, 22> tokens{};
     std::size_t count = 0;

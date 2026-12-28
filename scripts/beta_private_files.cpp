@@ -62,6 +62,12 @@ std::string read_private(int directory, const fs::path& filename, std::size_t ma
                          const std::function<void()>& after_read) {
     check_name(filename);
     const Fd fd(::openat(directory, filename.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+    return read_open_private(fd, directory, filename, maximum, allow_empty, after_read);
+}
+
+std::string read_open_private(const Fd& fd, int directory, const fs::path& filename, std::size_t maximum,
+                              bool allow_empty, const std::function<void()>& after_read) {
+    check_name(filename);
     struct stat before{};
     require(::fstat(fd.get(), &before) == 0 && S_ISREG(before.st_mode) && before.st_uid == ::geteuid() &&
             before.st_nlink == 1 && !(before.st_mode & 0077) && (before.st_size > 0 || allow_empty) &&

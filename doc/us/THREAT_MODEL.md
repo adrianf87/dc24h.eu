@@ -1,5 +1,25 @@
 # Threat model — alpha-0.9.1
 
+## RC.2 Build 88 review
+
+The hub handles peer identities, routing state and account credentials. Anonymous and
+authenticated ADC and ADCS peers cross the TCP listener and the ADC parser before the
+hub can update session state. The accepted address and the validated session SID identify
+the transport and the command source, respectively. Distributed connection or command
+load can still exhaust shared resources. See [network security](NETWORK_SECURITY.md),
+[ADC security](ADC_SECURITY.md) and [traffic limits](TRAFFIC_LIMITS.md).
+
+Local WebAdmin operators cross Apache's loopback boundary, the fixed-route adapter and
+the private Unix socket. The adapter holds the service token. The browser holds the
+maintenance grant, session ID and CSRF secret in memory. Same-UID or root processes and
+a compromised operator browser can reach secrets inside those boundaries. See
+[Apache proxy](APACHE2_PROXY.md) and [maintenance sessions](SECURITY_SESSIONS.md).
+
+The analysis below records the original release and its follow-ups. For the separately
+deployed public Stage IV service, see [Public WebAdmin](HUB_WEBADMIN.md).
+
+## Historical analysis
+
 This analysis records how the hub and WebAdmin can be attacked, which controls already exist, and which risks remain. The branch starts from main `7872471`. The branch name is `alpha-0.9.1`.
 
 **beta-0.3.8–beta-0.3.10 private pilot follow-up:** The independent

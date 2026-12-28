@@ -10,8 +10,8 @@ import { passkeyCeremonies, relyingParty } from "../server/remote-webauthn.ts";
 
 const origin = "https://localhost:8443", rpID = "localhost";
 const toBase64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64url");
-const client = (type: string, challenge: string, from = origin) =>
-  Buffer.from(JSON.stringify({ type, challenge, origin: from, crossOrigin: false }));
+const client = (type: string, challenge: string, from = origin, crossOrigin = false) =>
+  Buffer.from(JSON.stringify({ type, challenge, origin: from, crossOrigin }));
 const sha = (data: string | Uint8Array) => createHash("sha256").update(data).digest();
 
 function authenticator() {
@@ -22,21 +22,21 @@ function authenticator() {
   ]));
   const id = randomBytes(32);
   const counter = (num: number) => { const b = Buffer.alloc(4); b.writeUInt32BE(num); return b; };
-  const registration = (challenge: string, from = origin, flags = 0x45, rp = rpID) => {
+  const registration = (challenge: string, from = origin, flags = 0x45, rp = rpID, crossOrigin = false) => {
     const data = Buffer.concat([sha(rp), Buffer.from([flags]), counter(0), Buffer.alloc(16),
       Buffer.from([0, id.length]), id, Buffer.from(cose)]);
     const attestationObject = isoCBOR.encode(new Map<string, string | Uint8Array | Map<string, string>>([
       ["fmt", "none"], ["attStmt", new Map<string, string>()], ["authData", data],
     ]));
     return { id: toBase64(id), rawId: toBase64(id), type: "public-key" as const,
-      response: { clientDataJSON: toBase64(client("webauthn.create", challenge, from)),
+      response: { clientDataJSON: toBase64(client("webauthn.create", challenge, from, crossOrigin)),
         attestationObject: toBase64(attestationObject), transports: ["internal"] },
       clientExtensionResults: {}, };
   };
   const assertion = (challenge: string, userHandle: string, num = 1, from = origin,
-    flags = 0x05, rp = rpID, type = "webauthn.get") => {
+    flags = 0x05, rp = rpID, type = "webauthn.get", crossOrigin = false) => {
     const data = Buffer.concat([sha(rp), Buffer.from([flags]), counter(num)]);
-    const json = client(type, challenge, from);
+    const json = client(type, challenge, from, crossOrigin);
     const signature = createSign("SHA256").update(Buffer.concat([data, sha(json)])).sign(privateKey);
     return { id: toBase64(id), rawId: toBase64(id), type: "public-key" as const,
       response: { clientDataJSON: toBase64(json), authenticatorData: toBase64(data),
@@ -64,6 +64,7 @@ test("genuine ES256 WebAuthn registration and assertion reject wrong Origin, cha
       ["missing user verification", device.registration(opts.challenge, origin, 0x41)],
       ["missing user presence", device.registration(opts.challenge, origin, 0x44)],
       ["wrong challenge", device.registration("replayed-registration-challenge")],
+      ["cross-origin context", device.registration(opts.challenge, origin, 0x45, rpID, true)],
     ] as const) {
       await assert.rejects(() => service.finishEnrollment("7", opts.challenge, response, 1000), label);
       assert.equal(store.forActor("7").length, 0, label + " must not persist a credential");
@@ -82,10 +83,15 @@ test("genuine ES256 WebAuthn registration and assertion reject wrong Origin, cha
       ["missing user verification", device.assertion(login!.challenge, handle, 1, origin, 0x01)],
       ["missing user presence", device.assertion(login!.challenge, handle, 1, origin, 0x04)],
       ["wrong ceremony type", device.assertion(login!.challenge, handle, 1, origin, 0x05, rpID, "webauthn.create")],
+      ["cross-origin context", device.assertion(login!.challenge, handle, 1, origin, 0x05, rpID, "webauthn.get", true)],
     ] as const) {
       await assert.rejects(() => service.finishLogin("7", login!.challenge, response, 2000), label);
       assert.equal(store.forActor("7")[0]!.counter, 0, label + " must not advance the counter");
     }
+    assert.equal(await service.finishLogin("7", login!.challenge, device.assertion(login!.challenge, ""), 2000), false);
+    assert.equal(await service.finishLogin("7", login!.challenge, device.assertion(login!.challenge, handle),
+      2000, () => false), false);
+    assert.equal(store.forActor("7")[0]!.counter, 0, "expired authority must not advance the counter");
     assert.equal(await service.finishLogin("7", login!.challenge, device.assertion(login!.challenge, handle), 2000), true);
     await assert.rejects(() => service.finishLogin("7", login!.challenge, device.assertion(login!.challenge, handle), 2001));
     const otherHandle = store.userHandle("8");

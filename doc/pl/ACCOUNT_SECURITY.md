@@ -1,5 +1,7 @@
 # Bezpieczeństwo konta — alpha-0.9.6
 
+Build 88 wymaga osobnego hasła ADCS także przy rejestracji Ownera. Kreator WWW może utworzyć wspólne konto z osobnymi hasłami do WebAdmina i ADCS. CLI pobiera hasło konta z `--password-file`, a hasło ADCS z `--adc-password-file`. Aktualizacja z zachowaniem danych zachowuje dotychczasowe poświadczenia. [Instalacja](INSTALLATION.md)
+
 Hasła, GPA/PAS i ochrona sekretów. Gałąź powstaje z main `22bc5bc`. Nazwa gałęzi to `alpha-0.9.6`.
 
 Hub już przechowuje hasło konta jako weryfikator scrypt o stałym koszcie i osobne hasło ADC w AES-256-GCM. Wystawia jedno wyzwanie Tiger GPA na połączenie i ogranicza powtarzane próby. Ten etap dodaje dwie stałe reguły. Nie są opcjonalne i nie są kluczami INI.

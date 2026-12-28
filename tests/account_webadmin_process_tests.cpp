@@ -348,7 +348,7 @@ void check_accounts(HttpClient& api, const Fixture& fixture) {
     payload["revision"] = field(api.get(target_path).body.at("account"), "revision");
     payload["role"] = "vip";
     const auto [role_code, role] = api.post(target_path + "/role", payload);
-    require(role_code == 200 && role.at("account").at("role") == "vip" && role.at("account").at("status") == "disabled");
+    require(role_code == 200 && role.at("account").at("role") == "vip" && role.at("account").at("status") == "active");
     payload["revision"] = field(role.at("account"), "revision");
     payload["role"] = "owner";
     require(api.post(target_path + "/role", payload).status == 403);
@@ -364,11 +364,11 @@ void check_bans(HttpClient& api, const Fixture& fixture) {
         {"actor_id", fixture.actor}, {"proof", operator_password}, {"kind", "account"},
         {"subject", fixture.target}, {"reason", "Private account ban"}, {"expires_at", ""},
     });
-    require(created_code == 200 && created.at("restart_required") == true &&
+    require(created_code == 200 && created.at("restart_required") == false &&
             created.at("ban").at("subject") == fixture.target);
     const auto [list_code, list] = api.get("/api/v1/bans?after=0");
     require(list_code == 200 && list.at("bans").size() == 1 &&
-            list.at("maintenance") == true && list.at("restart_required") == true);
+            list.at("maintenance") == true && list.at("restart_required") == false);
     require(api.get(bans_path, {.authorized = false}).status == 401);
 
     const auto& ban = created.at("ban");

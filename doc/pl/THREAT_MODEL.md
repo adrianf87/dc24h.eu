@@ -1,5 +1,27 @@
 # Model zagrożeń — alpha-0.9.1
 
+## Przegląd RC.2 Build 88
+
+Hub przetwarza tożsamości klientów, stan routingu i dane uwierzytelniające. Anonimowi
+i uwierzytelnieni klienci ADC oraz ADCS przechodzą przez nasłuch TCP i parser ADC,
+zanim hub może zmienić stan sesji. Adres zaakceptowanego połączenia identyfikuje
+transport, a zweryfikowany SID sesji określa źródło polecenia. Rozproszony ruch
+połączeń lub poleceń nadal może wyczerpać wspólne zasoby. Zobacz
+[bezpieczeństwo sieci](NETWORK_SECURITY.md), [bezpieczeństwo ADC](ADC_SECURITY.md)
+i [limity ruchu](TRAFFIC_LIMITS.md).
+
+Operator lokalnego WebAdmina przechodzi przez interfejs loopback Apache, adapter
+o ustalonych trasach i prywatne gniazdo Unix. Adapter przechowuje token usługi.
+Przeglądarka trzyma w pamięci grant konserwacyjny, identyfikator sesji i sekret CSRF.
+Procesy z tym samym UID lub uprawnieniami root oraz przejęta przeglądarka operatora
+mogą uzyskać dostęp do sekretów wewnątrz tych granic. Zobacz [proxy Apache](APACHE2_PROXY.md)
+i [sesje konserwacyjne](SECURITY_SESSIONS.md).
+
+Poniższa analiza opisuje pierwotne wydanie i późniejsze uzupełnienia. Osobno wdrażaną
+usługę publiczną Stage IV opisuje [publiczny WebAdmin](HUB_WEBADMIN.md).
+
+## Analiza historyczna
+
 **Aktualizacja beta-0.2.7–beta-0.2.12 High Starter:** Czterosekundowy limit
 całkowitego czasu zmniejsza ryzyko blokowania bramy przez powolną odpowiedź
 prywatnego API. Ścisły typ JSON i zerowanie buforów ograniczają ryzyko

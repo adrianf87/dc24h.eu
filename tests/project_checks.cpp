@@ -155,6 +155,9 @@ void check_project(const fs::path& root) {
         }
         sources.expect(versions == std::set{display}, std::string(name) + ": release fixtures differ from DC24H_VERSION");
     }
+    constexpr auto incident_fixture = "webadmin/tests/remote-incident-journal.test.ts";
+    const auto journal = sources.check(incident_fixture, {"version: WEBADMIN_VERSION"});
+    sources.expect(!std::regex_search(journal, releases), std::string(incident_fixture) + ": use the current WebAdmin version");
 
     check_documentation(sources, display);
     sources.finish();

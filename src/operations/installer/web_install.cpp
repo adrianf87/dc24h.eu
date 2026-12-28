@@ -187,6 +187,7 @@ InstallSettings browser_settings(const WebSetupSettings& web, const Json& form, 
     settings.node = web.node;
     settings.jobs = web.jobs;
     settings.web = endpoints.web;
+    settings.web_scheme = web.scheme;
     settings.hub = endpoints.hub;
     settings.hub_home = optional_string(form.at("hub_home"));
     settings.hub_name = form.at("hub_name").get<std::string>();
@@ -196,6 +197,7 @@ InstallSettings browser_settings(const WebSetupSettings& web, const Json& form, 
     settings.webadmin_owner = form.at("web_owner").get<std::string>();
     settings.hub_owner = optional_string(form.at("previous_hub_owner")).value_or(settings.webadmin_owner);
     settings.webadmin_password = form.at("owner_password").get<std::string>();
+    settings.hub_owner_adc_password = form.at("owner_adc_password").get<std::string>();
     settings.admin_email = form.at("owner_email").get<std::string>();
     settings.smtp = form.at("smtp").get<Fields>();
     settings.smtp_password = form.at("smtp_password").get<std::string>();
@@ -224,12 +226,12 @@ Json deploy(const fs::path& support, SetupPortal& portal, const WebSetupSettings
     const InstallPaths paths(settings.hub_home);
     paths.check();
     auto plan = installation_plan(settings);
-    plan["webadmin"]["scheme"] = web.scheme;
     plan["hub"]["public_trust"] = endpoints.certificate.public_trust;
     const auto upgrading = form.at("action") == "upgrade";
     const auto mode = form.at("database_mode").get<std::string>();
     const auto keep = preserves_accounts(form);
     const auto old_settings = upgrading ? form.at("source").get<DatabaseSettings>() : DatabaseSettings{};
+    check_remote_gateway_stopped();
     if (settings.db.local() || !settings.db.socket.empty() || (upgrading && (old_settings.local() || !old_settings.socket.empty()))) {
         run({"systemctl", "start", "mariadb.service"});
     }
@@ -253,6 +255,8 @@ Json deploy(const fs::path& support, SetupPortal& portal, const WebSetupSettings
     const auto build = temporary / "build";
     portal.update("Kompilacja huba " + version);
     build_release(source, build, web.jobs);
+    portal.update("Kompilacja WebAdmin " + version);
+    prepare_stage4_release(source, build, web.node);
     const auto units = release_services(source).at("units").get<Strings>();
     const auto previous = previous_services();
     auto backup = temporary;
@@ -272,7 +276,7 @@ Json deploy(const fs::path& support, SetupPortal& portal, const WebSetupSettings
             disable_site();
             stop_services(previous);
             check_stopped();
-            check_bindings(settings.web, settings.hub, web.scheme);
+            check_bindings(settings.web, settings.hub, settings.web_scheme);
             require(previous_database->call("installed-release", {installed.at("id")}) == previous_release &&
                     previous_database->call("inventory", {previous_release}) == inventory,
                     "Stan starej instalacji zmienił się podczas przygotowania aktualizacji");
@@ -306,7 +310,7 @@ Json deploy(const fs::path& support, SetupPortal& portal, const WebSetupSettings
                         "Kopia bazy ma inny stan instalacji");
             }
         } else {
-            check_bindings(settings.web, settings.hub, web.scheme);
+            check_bindings(settings.web, settings.hub, settings.web_scheme);
             record = prepare_installation_record(plan, false, false);
             files = snapshot(backup, tracked_paths, false);
             files_changed = true;
@@ -329,7 +333,7 @@ Json deploy(const fs::path& support, SetupPortal& portal, const WebSetupSettings
             }
         }
         configure_certificates(source, settings, paths, requested);
-        auto manifest = publish_release(support, source, build, settings, web.scheme);
+        auto manifest = publish_release(support, source, build, settings, true);
         if (previous_database) {
             auto new_paths = inventory_paths(manifest);
             new_paths.insert((systemd_directory / units.front()).string());
@@ -348,7 +352,6 @@ Json deploy(const fs::path& support, SetupPortal& portal, const WebSetupSettings
         }
         db_changed = true;
         BootstrapOptions options;
-        options.scheme = web.scheme;
         options.existing_database_account = true;
         options.keep_owners = keep;
         bootstrap(source, record, settings, options);
@@ -361,7 +364,7 @@ Json deploy(const fs::path& support, SetupPortal& portal, const WebSetupSettings
         portal.update("Uruchamianie usług");
         services_changed = true;
         activate(units);
-        auto result = browser_result(settings, endpoints.certificate.public_trust, web.scheme);
+        auto result = browser_result(settings, endpoints.certificate.public_trust);
         if (preserve_backup) {
             upgrade::journal(backup, "installed", {{"version", version}});
         }
@@ -372,7 +375,7 @@ Json deploy(const fs::path& support, SetupPortal& portal, const WebSetupSettings
             recovery_journal(backup, "rollback-required");
         }
         try {
-            if (services_changed) {
+            if (services_changed && (files_changed || db_changed)) {
                 disable_site();
                 stop_services(previous_services());
                 check_stopped();
@@ -481,14 +484,14 @@ BrowserEndpoints browser_endpoints(const fs::path& source, const WebSetupSetting
     return {std::move(web_endpoint), std::move(hub), *certificate, generate};
 }
 
-Json browser_result(const InstallSettings& settings, bool public_trust, const std::string& scheme) {
+Json browser_result(const InstallSettings& settings, bool public_trust) {
     const auto& hub = settings.hub;
     auto adcs = "adcs://" + hub.domain + ':' + hub.port;
     if (!public_trust) {
         adcs += "/?kp=SHA256/" + certificate_pin(hub.fullchain);
     }
     return {{"state", "done"}, {"message", "Instalacja zakończona"},
-            {"webadmin", origin(scheme, settings.web.domain, settings.web.port)}, {"adcs", adcs},
+            {"webadmin", origin(settings.web_scheme, settings.web.domain, settings.web.port)}, {"adcs", adcs},
             {"adc", hub.adc_port == "none" ? Json(nullptr) : Json("adc://" + hub.domain + ':' + hub.adc_port)}};
 }
 
@@ -508,12 +511,16 @@ void run_web_install(const fs::path& source, const fs::path& support, const Stri
     std::map<std::string, std::pair<fs::path, Json>> releases;
     Json choices = Json::array();
     Json versions = Json::array();
+    Json adc_password_versions = Json::array();
     for (const auto& checkout : checkouts) {
         const auto manifest = read_upgrade_manifest(checkout);
         const auto version = manifest.at("version").get<std::string>();
         require(releases.emplace(version, std::pair{checkout, manifest}).second, "Ta sama wersja występuje w kilku katalogach");
         choices.push_back({{"version", version}, {"source", checkout.string()}});
         versions.push_back(version);
+        if (release_features(checkout).at("owner_adc_password") == true) {
+            adc_password_versions.push_back(version);
+        }
     }
     const auto web = web_terminal_settings();
     const auto saved = read_owned(installer_record);
@@ -529,6 +536,7 @@ void run_web_install(const fs::path& source, const fs::path& support, const Stri
     }
     const Json options{{"web_domain", web.domain}, {"hub_domain", hub_domain}, {"previous_web_domain", previous_domain},
         {"scheme", web.scheme}, {"can_upgrade", saved.has_value()}, {"versions", versions},
+        {"adc_password_versions", adc_password_versions},
         {"hub_home_base", "/var/lib/dc24h.eu"}, {"default_hub_name", default_hub_label},
         {"max_hub_name_bytes", text::max_hub_name_bytes}};
     const Json context{{"domain", web.domain}, {"installed", public_installation}, {"releases", choices}};

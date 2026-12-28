@@ -59,6 +59,16 @@ void check_integrity(const OfflineRecoveryFixture& fixture, const fs::path& migr
     fs::remove(replay);
     rejects([&] { (void)pair.preflight(migrations, sql, state); });
     write_private_file(replay, saved);
+    const auto passkeys_path = fixture.snapshot / "passkeys.json";
+    const auto passkeys = read_file(passkeys_path);
+    auto invalid_passkeys = Json::parse(passkeys);
+    invalid_passkeys["credentials"][0]["transports"] = Json::array({"internal", "internal"});
+    write_private_file(passkeys_path, invalid_passkeys.dump() + '\n');
+    const auto invalid_pair = fixture.pair / "invalid-passkeys.json";
+    rejects([&] { record_offline_pair(invalid_pair, fixture.dump, fixture.snapshot, recovery_sha, 11); },
+            "Invalid private passkey catalog");
+    require(!fs::exists(invalid_pair), "Recovery recorded a catalog the gateway cannot load");
+    write_private_file(passkeys_path, passkeys);
     rejects([&] {
         (void)pair.preflight(migrations, sql, state, [&] {
             write_private_file(fixture.dump, contents + "-- changed after SQL validation\n");

@@ -9,6 +9,9 @@ type Session = { schema: 1; authenticated: true; mfa: true; mode: "read-only"; c
 type Status = "loading" | "unauthorized" | "authorized" | "forbidden" | "unavailable" | "expired" | "rate-limited";
 type Device = { id: string; name: string; device_type: "singleDevice" | "multiDevice";
   backed_up: boolean; created_at: number; last_used_at: number | null };
+type SummaryRead = { summary: Summary; receivedAt: number; ageAtReceiptMs: number };
+
+const summaryFreshnessMs = 45_000;
 
 const labels = {
   us: {
@@ -127,8 +130,7 @@ export function RemoteApp() {
   const [actor, setActor] = useState("");
   const [password, setPassword] = useState("");
   const [otp, setOtp] = useState("");
-  const [summary, setSummary] = useState<Summary | null>(null);
-  const [summaryFetchedAt, setSummaryFetchedAt] = useState<number | null>(null);
+  const [summaryRead, setSummaryRead] = useState<SummaryRead | null>(null);
   const [devices, setDevices] = useState<Device[] | null>(null);
   const [deviceLabels, setDeviceLabels] = useState<Record<string, string>>({});
   const [pendingRevoke, setPendingRevoke] = useState<string | null>(null);
@@ -161,9 +163,9 @@ export function RemoteApp() {
     sessionEpoch.current++;
     summaryRequest.current++;
     deviceRequest.current++;
-    setSummary(null);
-    setSummaryFetchedAt(null);
+    setSummaryRead(null);
     setDevices(null);
+    setDeviceLabels({});
     setPendingRevoke(null);
     setDeviceMutationBusy(null);
     setSessionExpiresAt(null);
@@ -183,32 +185,52 @@ export function RemoteApp() {
   }, []);
   useEffect(() => {
     let canceled = false;
+    const epoch = sessionEpoch.current;
     call("session").then(({ status, data }) => {
-      if (canceled) return;
+      if (canceled || epoch !== sessionEpoch.current) return;
       if (status === 200 && validSession(data)) {
         setCsrf(data.csrf); updateSessionLifetime(data.expires_in);
         setState("authorized");
       }
       else setState(status === 401 ? "unauthorized" : failure(status));
-    }).catch(() => { if (!canceled) setState("unavailable"); });
+    }).catch(() => { if (!canceled && epoch === sessionEpoch.current) setState("unavailable"); });
     return () => { canceled = true; };
   }, []);
   useEffect(() => {
-    // Incident and metric reads expire after 45 seconds. Re-evaluate freshness
-    // every second so a hung refresh cannot extend the display by 30 seconds.
-    const timer = window.setInterval(() => setClock(performance.now()), 1_000);
-    return () => window.clearInterval(timer);
+    const updateClock = () => setClock(performance.now());
+    const timer = window.setInterval(updateClock, 1_000);
+    document.addEventListener("visibilitychange", updateClock);
+    window.addEventListener("pageshow", updateClock);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", updateClock);
+      window.removeEventListener("pageshow", updateClock);
+    };
   }, []);
+  const summaryDeadline = summaryRead ? summaryRead.receivedAt + summaryFreshnessMs - summaryRead.ageAtReceiptMs : null;
+  useEffect(() => {
+    if (summaryDeadline === null) return;
+    const remaining = Math.ceil(summaryDeadline - performance.now());
+    const timer = window.setTimeout(() => setClock(performance.now()), Math.max(0, remaining));
+    return () => window.clearTimeout(timer);
+  }, [summaryDeadline]);
   const load = async () => {
     const epoch = sessionEpoch.current;
     const requestId = ++summaryRequest.current;
+    const startedAt = performance.now();
     try {
       const { status, data } = await call("summary");
       if (epoch !== sessionEpoch.current || requestId !== summaryRequest.current) return;
       const parsed = status === 200 ? parseRemoteSummaryResponse(data) : null;
       if (parsed) {
-        const fetchedAt = performance.now();
-        setClock(fetchedAt); setSummaryFetchedAt(fetchedAt); setSummary(parsed);
+        const receivedAt = performance.now();
+        // The gateway reports age when it builds the reply. The whole
+        // request gives a conservative bound on time spent delivering it.
+        const ageAtReceiptMs = parsed.observation
+          ? parsed.observation.source_age_ms + receivedAt - startedAt
+          : 0;
+        setClock(receivedAt);
+        setSummaryRead({ summary: parsed, receivedAt, ageAtReceiptMs });
         // An acknowledgment belongs to what was on screen, not to a future
         // source refresh. Never persist it or send a mutation to the hub.
         setIncidentAcknowledged(false);
@@ -228,11 +250,13 @@ export function RemoteApp() {
     deviceRequest.current++;
     setCsrf(nextCsrf);
     setSessionExpiresAt(null); // Rotation may change the expiry; never invent a new lifetime.
+    setDevices(null);
     setPendingRevoke(null);
     setDeviceMutationBusy(null);
-    setSummary(null);
-    setSummaryFetchedAt(null);
+    setActionMessage("");
+    setSummaryRead(null);
     setIncidentAcknowledged(false);
+    sessionChannel.current?.postMessage("session-revoked");
     // Only the server can establish the lifetime of the rotated cookie. A
     // stale or failed inspection cannot overwrite the new CSRF identifier.
     void call("session").then(({ status, data }) => {
@@ -242,7 +266,6 @@ export function RemoteApp() {
       else if (status === 401) invalidate("expired");
     }).catch(() => { /* Remain unknown until the next explicit sign-in. */ });
     void load();
-    return epoch;
   };
   useEffect(() => {
     if (state !== "authorized") return;
@@ -333,7 +356,7 @@ export function RemoteApp() {
       } else invalidate(failure(result.status));
     } catch { if (epoch === sessionEpoch.current) invalidate("unavailable"); }
   };
-  const loadDevices = async () => {
+  const loadDevices = async (successMessage = "") => {
     const epoch = sessionEpoch.current;
     const requestId = ++deviceRequest.current;
     try {
@@ -344,7 +367,7 @@ export function RemoteApp() {
           !("devices" in result.data) || !Array.isArray(result.data.devices)) throw Error();
       const list = result.data.devices as Device[];
       if (list.length > 8 || list.some(d => !d || typeof d.id !== "string" || typeof d.name !== "string")) throw Error();
-      setDevices(list); setActionMessage("");
+      setDevices(list); setActionMessage(successMessage);
       setPendingRevoke(previous => list.some(device => device.id === previous) ? previous : null);
     } catch {
       if (epoch === sessionEpoch.current && requestId === deviceRequest.current) {
@@ -358,6 +381,7 @@ export function RemoteApp() {
     setActionMessage("");
     try {
       const options = await passkeyRequest("passkey/enroll/options", {}, csrf);
+      if (epoch !== sessionEpoch.current) return;
       if (options.status !== 200) throw Error();
       const answer = await startRegistration({ optionsJSON: options.data as Parameters<typeof startRegistration>[0]["optionsJSON"] });
       if (epoch !== sessionEpoch.current) return;
@@ -366,9 +390,8 @@ export function RemoteApp() {
       if (epoch !== sessionEpoch.current) return;
       if (!result.data || typeof result.data !== "object" || !("csrf" in result.data) ||
           typeof result.data.csrf !== "string" || !/^[0-9a-f]{64}$/.test(result.data.csrf)) throw Error();
-      const rotatedEpoch = acceptSessionRotation(result.data.csrf);
-      await loadDevices();
-      if (rotatedEpoch === sessionEpoch.current) setActionMessage(t.actionDone);
+      acceptSessionRotation(result.data.csrf);
+      await loadDevices(t.actionDone);
     } catch { if (epoch === sessionEpoch.current) setActionMessage(t.actionFailed); }
   };
   const changeDevice = async (id: string, revoke: boolean) => {
@@ -387,19 +410,18 @@ export function RemoteApp() {
       else {
         if (!result.data || typeof result.data !== "object" || !("csrf" in result.data) ||
             typeof result.data.csrf !== "string" || !/^[0-9a-f]{64}$/.test(result.data.csrf)) throw Error();
-        const rotatedEpoch = acceptSessionRotation(result.data.csrf);
+        acceptSessionRotation(result.data.csrf);
         setDeviceLabels(previous => ({ ...previous, [id]: "" }));
-        await loadDevices();
-        if (rotatedEpoch === sessionEpoch.current) setActionMessage(t.actionDone);
+        await loadDevices(t.actionDone);
       }
     } catch { if (epoch === sessionEpoch.current) setActionMessage(t.actionFailed); }
     finally { if (epoch === sessionEpoch.current) setDeviceMutationBusy(null); }
   };
-  // Independently validated C++ source age is optional for legacy v1; advance
-  // it monotonically from receipt and never invent a recovery state.
-  const freshSummary = summary && summaryFetchedAt !== null &&
-    clock >= summaryFetchedAt &&
-    clock - summaryFetchedAt + (summary.observation?.source_age_ms ?? 0) <= 45_000 ? summary : null;
+  const sinceReceiptMs = summaryRead ? clock - summaryRead.receivedAt : 0;
+  const freshSummary = summaryRead && summaryDeadline !== null && sinceReceiptMs >= 0 && clock < summaryDeadline
+    ? summaryRead.summary : null;
+  const sourceAgeSeconds = summaryRead ? Math.floor((summaryRead.ageAtReceiptMs + sinceReceiptMs) / 1000) : 0;
+  const secondsSinceReceipt = Math.floor(sinceReceiptMs / 1000);
   const rows: [string, string | number][] = freshSummary ? [
     [t.version, freshSummary.server.version], [t.running, freshSummary.server.running ? t.yes : t.no],
     [t.uptime, freshSummary.server.uptime_seconds], [t.connections, freshSummary.network.active_connections],
@@ -451,9 +473,7 @@ export function RemoteApp() {
               <div><dt>{t.gatewayReady}</dt><dd>{t.incidentReady}</dd></div>
               <div><dt>{t.serviceReady}</dt><dd>{!freshSummary.observation ? t.sourceUnknown :
                 freshSummary.server.running ? t.incidentReady : t.incidentDegraded}</dd></div>
-              <div><dt>{t.lastUpdated}</dt><dd>{freshSummary.observation ?
-                `${Math.max(0, Math.floor((freshSummary.observation.source_age_ms + clock - summaryFetchedAt!) / 1000))} s` :
-                t.sourceUnknown}</dd></div>
+              <div><dt>{t.lastUpdated}</dt><dd>{freshSummary.observation ? `${sourceAgeSeconds} s` : t.sourceUnknown}</dd></div>
               <div><dt>{t.chatDenied}</dt><dd>{freshSummary.chat.rejected}</dd></div>
               <div><dt>{t.maintenance}</dt><dd className="remote-unknown">{t.maintenanceUnknown}</dd></div>
             </dl>
@@ -465,8 +485,7 @@ export function RemoteApp() {
             {freshSummary.incidents?.state === "observed" && <div className="remote-timeline">
               <h3>{t.timeline}</h3>
               {freshSummary.incidents.events.length ? <ul>{freshSummary.incidents.events.map((event, i) =>
-                <li key={`${i}-${event.kind}`}>{eventName(event.kind)} · {event.age_seconds +
-                  Math.floor((clock - summaryFetchedAt!) / 1000)} {t.secondsAgo}</li>)}</ul> :
+                <li key={`${i}-${event.kind}`}>{eventName(event.kind)} · {event.age_seconds + secondsSinceReceipt} {t.secondsAgo}</li>)}</ul> :
                 <p className="remote-hint">{t.noEvents}</p>}
               {freshSummary.incidents.alerts.length > 0 && <p role="status">{t.alertTitle}: {freshSummary.incidents.alerts.length}</p>}
             </div>}
@@ -478,14 +497,13 @@ export function RemoteApp() {
                 <p role="status" className="remote-unknown">{t.retainedUnknown}</p> :
                 freshSummary.incidents.retained.events.length ?
                   <ul>{freshSummary.incidents.retained.events.map((event, i) =>
-                    <li key={`${i}-${event.kind}`}>{eventName(event.kind)} · {event.age_seconds +
-                      Math.floor((clock - summaryFetchedAt!) / 1000)} {t.secondsAgo}</li>)}</ul> :
+                    <li key={`${i}-${event.kind}`}>{eventName(event.kind)} · {event.age_seconds + secondsSinceReceipt} {t.secondsAgo}</li>)}</ul> :
                   <p className="remote-hint">{t.retainedEmpty}</p>}
             </section>}
           </section>}
           {freshSummary ? <dl className="remote-grid">{rows.map(([key, value]) =>
-            <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl> : <p>{t.loading}</p>}
-          {summary && !freshSummary && <p role="status">{t.stale}</p>}
+            <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl> :
+            <p role="status">{summaryRead ? t.stale : t.loading}</p>}
           {freshSummary && !freshSummary.search && !freshSummary.transfers && <p className="remote-hint">{t.noData}</p>}
           <section className="remote-devices">
             <h2>{t.devices}</h2>

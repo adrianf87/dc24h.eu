@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, feature/stage4-webadmin-dedicated-service, '0.9.20-rc.2\+build.46', '0.9.20-rc.2\+build.47', '0.9.20-rc.2\+build.48', '0.9.20-rc.2\+build.49', '0.9.20-rc.2\+build.50', '0.9.20-rc.2\+build.51', '0.9.20-rc.2\+build.52', '0.9.20-rc.2\+build.53', '0.9.20-rc.2\+build.54', '0.9.20-rc.2\+build.55', '0.9.20-rc.2\+build.56', '0.9.20-rc.2\+build.57', '0.9.20-rc.2\+build.58']
+    branches: [main, feature/stage4-webadmin-dedicated-service, '0.9.20-rc.2\+build.46', '0.9.20-rc.2\+build.47', '0.9.20-rc.2\+build.48', '0.9.20-rc.2\+build.49', '0.9.20-rc.2\+build.50', '0.9.20-rc.2\+build.51', '0.9.20-rc.2\+build.52', '0.9.20-rc.2\+build.53', '0.9.20-rc.2\+build.54', '0.9.20-rc.2\+build.55', '0.9.20-rc.2\+build.56', '0.9.20-rc.2\+build.57', '0.9.20-rc.2\+build.58', '0.9.20-rc.2\+build.88']
   workflow_dispatch:
 
 permissions:
@@ -82,11 +82,13 @@ jobs:
         run: |
           npm run build
           npm run build:remote:ci
+          npm run build:remote:tools
           npm run build:public:ci
           npm run build:enrollment:ci
           npm run build:stage4-init
           npm test
           npm audit --omit=dev --audit-level=high
+          npm audit --include=dev --include=prod --audit-level=high
       - name: Test Chromium browser flows
         working-directory: webadmin
         env:
@@ -129,7 +131,11 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm run build
-          npm audit --audit-level=high
+          npm run build:remote:ci
+          npm run build:public:ci
+          npm run build:stage4-init
+          npm run build:enrollment:ci
+          npm audit --include=dev --include=prod --audit-level=high
           npx playwright install chromium
           npm run test:static-preview
 

@@ -84,6 +84,7 @@ int serve_hub(dc24h::configuration::Settings& current, std::optional<HubRestart>
         std::atomic<bool> database_reachable{false};
         auto database_options = settings.database;
         database_options.shutdown = stopping;
+        std::shared_ptr<const dc24h::accounts::AdcAuthenticationDirectory> initial_accounts;
         if (stopping.stop_requested()) { return stopped(signal_result()); }
         if (database_enabled) {
             shutdown.phase("MariaDB startup");
@@ -96,8 +97,9 @@ int serve_hub(dc24h::configuration::Settings& current, std::optional<HubRestart>
             logger.info("Ban policy loaded");
             if (settings.authentication.enabled && !stopping.stop_requested()) {
                 const auto key = dc24h::accounts::AdcSecretKey::load(settings.authentication.key_file);
-                settings.network.authentication = dc24h::accounts::AdcAuthenticationDirectory::load(database, key,
+                initial_accounts = dc24h::accounts::AdcAuthenticationDirectory::load(database, key,
                     settings.authentication.max_accounts, settings.authentication.require_tls);
+                settings.network.authentication = initial_accounts;
                 logger.info("ADC account authentication enabled");
                 logger.event_json(JsonCategory::hub, "account_authentication_enabled");
             }
@@ -136,6 +138,7 @@ int serve_hub(dc24h::configuration::Settings& current, std::optional<HubRestart>
         const auto started = std::chrono::steady_clock::now();
         std::unique_ptr<dc24h::api::Server> api;
         std::jthread ban_thread;
+        std::jthread account_thread;
         std::jthread moderation_thread;
         std::jthread hub_commands_thread;
         const auto begin_drain = [&] {
@@ -156,6 +159,8 @@ int serve_hub(dc24h::configuration::Settings& current, std::optional<HubRestart>
             if (moderation_thread.joinable()) { moderation_thread.join(); }
             shutdown.phase("ban refresh worker");
             if (ban_thread.joinable()) { ban_thread.join(); }
+            shutdown.phase("account refresh worker");
+            if (account_thread.joinable()) { account_thread.join(); }
             shutdown.phase("hublist registration worker");
             registrar.reset();
         };
@@ -192,6 +197,9 @@ int serve_hub(dc24h::configuration::Settings& current, std::optional<HubRestart>
         // Sample MariaDB reachability on the existing SQL worker.
         if(database_enabled && !stopping.stop_requested()){
             ban_thread = start_ban_refresh(logger, network, database_options, database_reachable, initial_bans, stopping);
+        }
+        if (initial_accounts && !stopping.stop_requested()) {
+            account_thread = start_account_refresh(logger, network, database_options, std::move(initial_accounts), stopping);
         }
         // The SQL worker owns credential revalidation and durable writes.
         // A kick is only applied after its intent has committed. A crash or

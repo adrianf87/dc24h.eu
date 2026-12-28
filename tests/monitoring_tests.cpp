@@ -24,6 +24,8 @@ void parser() {
     require(sample.available, "well-formed record unavailable");
     require(sample.cpu_user_ms == 1000 && sample.cpu_system_ms == 500 && sample.rss_bytes == 8192,
             "tick or page conversion");
+    const auto multiline = dc24h::monitoring::parse_stat("42 (dc)\n24h) " + tail() + "\n", 100, 4096);
+    require(multiline.available && multiline.rss_bytes == sample.rss_bytes, "newline in process name");
     require(!dc24h::monitoring::parse_stat("", 100, 4096).available, "empty record accepted");
     require(!dc24h::monitoring::parse_stat("42 (only-comm)\n", 100, 4096).available, "short record accepted");
     require(!dc24h::monitoring::parse_stat(record("R 1"), 100, 4096).available, "truncated fields accepted");

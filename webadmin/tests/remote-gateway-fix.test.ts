@@ -57,7 +57,7 @@ test("malformed login consumes its one-time challenge", async () => {
     ...headers, "content-length": "5",
   });
   assert.equal(malformed.status, 400);
-  assert.ok(malformed.cookies.some((item) => item.startsWith("dc24h_remote_init=;")));
+  assert.deepEqual(malformed.cookies, []);
 
   const valid = JSON.stringify({ actor_id: "7", password: "correct", otp: "000000" });
   const replay = await call("/remote/v1/login", "POST", valid, {

@@ -33,6 +33,7 @@ struct Span {
     std::uint64_t operations{};
     std::uint64_t accepted{};
     std::uint64_t elapsed_ms{};
+    std::uint64_t elapsed_ns{};
 };
 
 struct Report {
@@ -108,9 +109,9 @@ struct ProfileDecision {
     return false;
 }
 
-// Greatest elapsed_ms wins. Equal elapsed time uses the greater operation
+// Greatest elapsed time wins. Equal elapsed time uses the greater operation
 // count. A remaining tie keeps the earlier span. Accepted counts do not rank.
-// An empty range has no bottleneck. Zero milliseconds is a tie, not a gap.
+// An empty range has no bottleneck.
 [[nodiscard]] inline std::optional<std::size_t> select_bottleneck(const Span* spans,
                                                                   std::size_t count) noexcept {
     if (spans == nullptr || count == 0) { return std::nullopt; }
@@ -118,8 +119,8 @@ struct ProfileDecision {
     for (std::size_t index = 1; index < count; ++index) {
         const Span& candidate = spans[index];
         const Span& current = spans[best];
-        if (candidate.elapsed_ms > current.elapsed_ms ||
-            (candidate.elapsed_ms == current.elapsed_ms &&
+        if (candidate.elapsed_ns > current.elapsed_ns ||
+            (candidate.elapsed_ns == current.elapsed_ns &&
              candidate.operations > current.operations)) {
             best = index;
         }
@@ -127,9 +128,7 @@ struct ProfileDecision {
     return best;
 }
 
-// Times the fixed stages and names the bottleneck. A zero elapsed_ms means the
-// stage finished inside one millisecond. The function does not log, allocate a
-// report file, or open a socket.
+// Times the fixed stages. The returned index identifies the slowest stage.
 [[nodiscard]] Report profile() noexcept;
 
 } // namespace dc24h::profile

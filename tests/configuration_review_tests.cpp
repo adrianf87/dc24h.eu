@@ -54,6 +54,7 @@ int main() {
         require(first.revision.size() == 64);
         require(first.saved.size() == 4 && first.saved[0].key == "network_max_connections");
         require(first.saved[0].value == "128" && first.active[0].value == "128");
+        require(!review.validate_candidate(first.revision, {{"network_max_connections", "128"}, {"logging_level", "info"}}));
         for (const auto& field : first.saved) {
             require(field.value.find("secret-marker") == std::string::npos);
         }

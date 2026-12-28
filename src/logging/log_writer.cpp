@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <sys/file.h>
 #include <sys/prctl.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <system_error>
 #include <thread>
@@ -34,6 +35,18 @@ bool child_running(pid_t pid) noexcept {
     pid_t result;
     do { result = ::waitpid(pid, nullptr, WNOHANG); } while (result < 0 && errno == EINTR);
     return result == 0;
+}
+
+void close_worker_descriptors(int fd_limit) noexcept {
+#ifdef SYS_close_range
+    // Older glibc headers lack close_range even when the kernel supports it.
+    if (::syscall(SYS_close_range, static_cast<unsigned int>(first_unused_fd), UINT_MAX, 0U) == 0) {
+        return;
+    }
+#endif
+    for (int fd = first_unused_fd; fd < fd_limit; ++fd) {
+        ::close(fd);
+    }
 }
 } // namespace
 
@@ -261,9 +274,7 @@ LogWriter::LogWriter(int fd, bool socket, LogFile* file) {
     } else { ::close(worker_directory); }
     ::close(STDIN_FILENO);
     ::close(STDOUT_FILENO);
-    if (::close_range(first_unused_fd, UINT_MAX, 0) != 0) {
-        for (int open_fd = first_unused_fd; open_fd < fd_limit; ++open_fd) { ::close(open_fd); }
-    }
+    close_worker_descriptors(fd_limit);
     struct sigaction action{};
     action.sa_handler = SIG_IGN;
     ::sigemptyset(&action.sa_mask);

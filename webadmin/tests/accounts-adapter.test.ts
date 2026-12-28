@@ -4,17 +4,19 @@ import {administration} from "./admin-fixture.ts";
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {createServer,request} from "node:http";
+import type {ServerResponse} from "node:http";
 import {chmodSync,mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {once} from "node:events";
 import type {AddressInfo} from "node:net";
 import {middleware} from "../server/local-api.ts";
-test("account adapter requires same-origin forms and redacts service credentials",async()=>{
+test("account adapter requires same-origin forms and redacts service credentials", { timeout: 12_000 }, async()=>{
  const dir=mkdtempSync(join(tmpdir(),"dc24h-accounts-adapter-")),socket=join(dir,"api.sock"),token="b".repeat(64);
  const ban={id:"7",kind:"ip",subject:"192.0.2.1",reason:"Policy",created_at:1,expires_at:null,created_by:"1",revoked_at:null,revoked_by:null,revision:"1"};
  const account={id:"1",name:"Test",role:"registered",status:"disabled",revision:"1",created_at:1,updated_at:1,last_login_at:null};
- let writes=0, observed="", authorization="", staffMode=true, backendPath="", grantHeader="", sessionHeader="", csrfHeader="", managementMime="application/json";
+ let writes=0, observed="", authorization="", staffMode=true, backendPath="", grantHeader="", sessionHeader="", csrfHeader="";
+ let managementReply: ((res: ServerResponse) => void) | undefined;
  const sessionId="ab".repeat(16), csrfToken="ef".repeat(32);
  const grant={"X-DC24H-Admin-Grant":"AB".repeat(32)};
  const bound={...grant,"X-DC24H-Session":sessionId,"X-DC24H-Csrf":csrfToken};
@@ -39,11 +41,11 @@ test("account adapter requires same-origin forms and redacts service credentials
   if(req.url==="/api/v1/management/hub/status"){
    res.setHeader("Content-Type","application/json");res.end(JSON.stringify({schema:1,available:true,unit:"dc24h.service",load_state:"loaded",active_state:"active",sub_state:"running",result:"success",token}));return;
   }
-  if(req.url==="/api/v1/management/hub/stop"){
+  if(req.url==="/api/v1/management/hub/stop" || req.url==="/api/v1/management/hub/start"){
    res.setHeader("Content-Type","application/json");res.end(JSON.stringify({operation:"stop",outcome:"succeeded",active_state:"inactive",token}));return;
   }
-  if(req.url==="/api/v1/management" && managementMime!=="application/json"){
-   res.setHeader("Content-Type",managementMime);res.end(JSON.stringify(managementBody));return;
+  if(req.url==="/api/v1/management" && managementReply){
+   managementReply(res);return;
   }
   const audit={maintenance:true,restart_required:true,events:[{id:"4",occurred_at:10,action:"accounts.create",actor_id:"1",target_kind:"account",target_id:"2",outcome:"succeeded",proof:"hidden-proof"}],next_after:null,token};
   res.setHeader("Content-Type","application/json");res.end(JSON.stringify(req.url==="/api/v1/management"?managementBody:req.url==="/api/v1/admin/access"?accessBody:req.url==="/api/v1/audit"?audit:req.url?.startsWith("/api/v1/bans")?(req.method==="GET"?{bans:[ban],next_after:null,maintenance:true,restart_required:true,observed_at:100,token}:{ban:{...ban,proof:"private"},maintenance:true,restart_required:true,observed_at:100,token}):req.url==="/api/v1/admin"?{...administration,token}:req.method==="POST"?{account:{...account,verifier:"private"},maintenance:true,token}:{accounts:[staffMode&&req.url?.includes("staff_after")?{...account,role:"owner"}:account],staff_only:staffMode&&req.url?.includes("staff_after"),next_after:null,maintenance:true,token}));
@@ -72,7 +74,7 @@ test("account adapter requires same-origin forms and redacts service credentials
   assert.equal((await call("POST",{...headers,"X-DC24H-Admin":""},body)).code,403);assert.equal(writes,0);
   const noGrant=await call("POST",headers,body);assert.equal(noGrant.code,401);assert.equal(JSON.parse(noGrant.text).error,"admin_grant_required");assert.equal(writes,0);
   const unbound=await call("POST",{...headers,...grant},body);assert.equal(unbound.code,403);assert.equal(JSON.parse(unbound.text).error,"csrf_required");assert.equal(writes,0);
-  const malformed=await call("POST",{...headers,...bound,"X-DC24H-Session":"CD".repeat(16)},body);assert.equal(malformed.code,403);assert.equal(writes,0);
+  const malformed=await call("POST",{...headers,...bound,"X-DC24H-Session":"CD".repeat(16)},body);assert.equal(malformed.code,400);assert.equal(writes,0);
   const result=await call("POST",{...headers,...bound},body);assert.equal(result.code,200);assert.deepEqual(JSON.parse(result.text),{account,maintenance:true});
   assert.equal(observed,body);assert.equal(authorization,`Bearer ${token}`);assert.equal(sessionHeader,sessionId);assert.equal(csrfHeader,csrfToken);assert.equal(writes,1);assert.ok(!result.text.includes("private")&&!result.text.includes(token));
   const listedBans=await call("GET",bound,"","/admin-api/v1/bans?after=0");assert.equal(listedBans.code,200);assert.equal(JSON.parse(listedBans.text).bans[0].id,"7");assert.ok(!listedBans.text.includes(token));
@@ -91,7 +93,8 @@ test("account adapter requires same-origin forms and redacts service credentials
   assert.equal(proved.code,403);assert.equal(JSON.parse(proved.text).error,"csrf_required");assert.ok(!proved.text.includes(token));
   const boundRead=await call("GET",bound,"","/admin-api/v1/accounts");
   assert.equal(boundRead.code,200);assert.equal(grantHeader,"ab".repeat(32));assert.equal(sessionHeader,sessionId);assert.equal(csrfHeader,csrfToken);
-  assert.equal((await call("GET",{...bound,"X-DC24H-Admin-Grant":"zz"},"","/admin-api/v1/accounts")).code,401);
+  assert.equal((await call("GET",{...bound,"X-DC24H-Admin-Grant":"zz"},"","/admin-api/v1/accounts")).code,400);
+  assert.equal((await call("GET",{...bound,"X-DC24H-Csrf":"zz"},"","/admin-api/v1/accounts")).code,400);
   const accessForm="actor_id=1&proof=account+proof";
   const provedAccess=await call("POST",{...headers,...bound,"Content-Length":String(Buffer.byteLength(accessForm))},accessForm,"/admin-api/v1/admin/access");
   assert.equal(provedAccess.code,200);assert.equal(JSON.parse(provedAccess.text).grant,"cd".repeat(32));assert.equal(JSON.parse(provedAccess.text).session,sessionId);assert.ok(!provedAccess.text.includes(token));assert.equal(grantHeader,"");assert.equal(csrfHeader,"");assert.equal(sessionHeader,"");
@@ -101,13 +104,27 @@ test("account adapter requires same-origin forms and redacts service credentials
   assert.equal(listedManagement.code,200);assert.equal(backendPath,"/api/v1/management");assert.equal(grantHeader,"ab".repeat(32));assert.equal(sessionHeader,sessionId);assert.equal(csrfHeader,csrfToken);
   assert.deepEqual(JSON.parse(listedManagement.text).areas.map((area:{key:string;allowed:boolean;implemented:boolean})=>[area.key,area.allowed,area.implemented]),[["accounts",true,true],["roles",false,true],["bans",true,true],["configuration",true,true],["hub",false,true]]);
   assert.ok(!listedManagement.text.includes("MgmtSecret")&&!listedManagement.text.includes(token));
-  const mimeHeaders=bound;
-  managementMime="application/json-attacker";
-  const refusedMime=await call("GET",mimeHeaders,"","/admin-api/v1/management");
-  assert.equal(refusedMime.code,503);assert.equal(JSON.parse(refusedMime.text).error,"invalid_api_response");
-  managementMime="application/json; charset=utf-8";
-  assert.equal((await call("GET",mimeHeaders,"","/admin-api/v1/management")).code,200);
-  managementMime="application/json";
+  const management = () => call("GET", bound, "", "/admin-api/v1/management");
+  const managementJson = JSON.stringify(managementBody);
+  for (const type of ["application/jsonp", ["application/json", "application/json"]]) {
+    managementReply = res => res.writeHead(200, { "Content-Type": type }).end(managementJson);
+    const refused = await management();
+    assert.equal(refused.code, 503);
+    assert.deepEqual(JSON.parse(refused.text), { error: "invalid_api_response" });
+  }
+  managementReply = res => res.writeHead(200, { "Content-Type": "application/json" }).end(
+    Buffer.concat([Buffer.from('{"sample":"'), Buffer.of(0xff), Buffer.from('",' + managementJson.slice(1))]));
+  assert.deepEqual(JSON.parse((await management()).text), { error: "invalid_api_response" });
+  managementReply = res => res.writeHead(200, { "Content-Type": "application/json" }).end(Buffer.alloc(16_385, 0x20));
+  assert.deepEqual(JSON.parse((await management()).text), { error: "invalid_api_response" });
+  managementReply = res => {
+    res.writeHead(200, { "Content-Type": "application/json", "Content-Length": managementJson.length + 1 });
+    res.write(managementJson, () => res.socket?.end());
+  };
+  assert.deepEqual(JSON.parse((await management()).text), { error: "api_unavailable" });
+  managementReply = res => res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" }).end(managementJson);
+  assert.equal((await management()).code, 200);
+  managementReply = undefined;
   const configPath="/admin-api/v1/management/configuration",configHeaders=bound;
   assert.equal((await call("GET",{},"",configPath)).code,401);
   assert.equal((await call("GET",{"X-DC24H-Admin-Grant":"AB".repeat(32)},"",configPath)).code,403);
@@ -148,6 +165,9 @@ test("account adapter requires same-origin forms and redacts service credentials
   const stopped=await call("POST",serviceHeaders,serviceForm,servicePath+"stop");
   assert.equal(stopped.code,200);assert.deepEqual(JSON.parse(stopped.text),{operation:"stop",outcome:"succeeded",active_state:"inactive"});
   assert.equal(observed,serviceForm);assert.ok(!stopped.text.includes(token));
+  const startForm="confirm=START";
+  const mismatched=await call("POST",{...serviceHeaders,"Content-Length":String(startForm.length)},startForm,servicePath+"start");
+  assert.equal(mismatched.code,503);assert.deepEqual(JSON.parse(mismatched.text),{error:"outcome_unknown"});
   assert.equal((await call("GET",configHeaders,"",servicePath+"stop")).code,404);
   assert.equal((await call("POST",serviceHeaders,serviceForm,servicePath+"status")).code,404);
   assert.equal((await call("GET",configHeaders,"",servicePath+"status?unit=other.service")).code,404);

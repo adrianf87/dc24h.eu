@@ -11,6 +11,13 @@ void require_current(Connection& connection) {
     if (status.current_version != backup_schema_version || status.latest_version != backup_schema_version || status.pending != 0) {
         throw MigrationError(MigrationErrorKind::history);
     }
+    // The read view and restore's empty-table locks require transactional tables.
+    for (const auto& table : tables) {
+        if (connection.scalar("SELECT ENGINE FROM information_schema.TABLES "
+                "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?", {std::string(table.name)}) != "InnoDB") {
+            throw MigrationError(MigrationErrorKind::history);
+        }
+    }
 }
 
 std::uint64_t count_rows(Connection& connection, const Table& table) {

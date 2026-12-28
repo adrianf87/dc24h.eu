@@ -129,6 +129,9 @@ public:
     void poll_moderation();
     [[nodiscard]] std::optional<users::SessionId> poll_hub_commands();
     std::size_t replace_bans(std::shared_ptr<const bans::Directory> policy);
+    // Null while a configured SQL policy is unavailable. Keep known nickname
+    // reservations and revoke authenticated access until a complete read succeeds.
+    void replace_authentication(std::shared_ptr<const AuthenticationSource> policy);
     [[nodiscard]] chat::Statistics chat_statistics() const noexcept { return chat_statistics_; }
     [[nodiscard]] transfers::Statistics transfer_statistics() const noexcept { return transfer_statistics_; }
     [[nodiscard]] bool closing(Id id) const;
@@ -182,11 +185,12 @@ private:
     struct OutputFrame;
     struct ReceiveAttempts;
     enum class Completion { observe, support, authentication, own_inf, welcome_notice };
-    enum class OutputPolicy { ordinary, required, presence };
+    enum class OutputPolicy { ordinary, required, presence, best_effort };
     void complete_login(Peer& peer);
     void queue_welcome_notice(Peer& peer);
     void send_user_info(Peer& peer);
     void limit_authentication(Peer& peer);
+    bool update_authenticated_role(Peer& peer, accounts::Role role, users::TimePoint now);
     bool enqueue(Peer& peer, Message message, Completion completion = Completion::observe,
         OutputPolicy policy = OutputPolicy::ordinary);
     bool enqueue_prepared(Peer& peer, Message message, std::string wire, Completion completion,
@@ -226,6 +230,7 @@ private:
     void relay(Peer& source, const std::shared_ptr<const PreparedFrame>& frame, bool include_source);
     void announce_departure(const Departure& departure, std::uint64_t recipient_cutoff);
     LoginLimits limits_;
+    bool authentication_available_{true};
     logging::Logger* const logger_;
     security::AuthenticationLimiter authentication_limiter_;
     std::shared_ptr<SidPool> pool_;

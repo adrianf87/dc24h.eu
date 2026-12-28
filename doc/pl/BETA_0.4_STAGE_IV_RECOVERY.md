@@ -41,4 +41,4 @@ Przykłady na **zatrzymanej instalacji testowej**; katalogi nadrzędne prywatne 
 
 Każde odstępstwo wpisz do końcowego rejestru ryzyka.
 
-Wyniki testów Python dotyczą jedynie bezpiecznego działania **narzędzia offline**. Nie dowodzą działania MariaDB ani prawdziwego RPO/RTO. Wymagane niezależne sprawdzenie i ręczne zatwierdzenie. Dokument źródłowy: [EN/US](../us/BETA_0.4_STAGE_IV_RECOVERY.md). Lista zatwierdzeń: [Etap IV](BETA_0.4_STAGE_IV.md).
+Testy C++ sprawdzają kopię i przywracanie pięciu prywatnych plików w katalogach tymczasowych. Build 88 sprawdza ponownie wszystkie pliki źródłowe przed zatwierdzeniem migawki. Odtworzenie MariaDB, RPO i RTO wymagają prób na docelowym hoście oraz niezależnej akceptacji. [Przewodnik EN/US](../us/BETA_0.4_STAGE_IV_RECOVERY.md) · [Lista zatwierdzeń Etapu IV](BETA_0.4_STAGE_IV.md)

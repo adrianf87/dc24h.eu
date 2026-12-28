@@ -66,15 +66,15 @@ Changes apply to subsequent logins. Read the values with `!webadmin get config` 
 
 ## Pinger accounts
 
-Select **Pinger (-1)** when changing an account's role in **WebAdmin → Accounts**. The account API uses the role key `pinger`. Activate the account before enrolling its ADC password. Role changes disable the account and clear its previous ADC credential.
+Select **Pinger (-1)** when changing an account's role in **WebAdmin → Accounts**. The account API uses the role key `pinger`. Moving to or from Pinger disables the account and clears its previous ADC credential. Activate the account before enrolling its ADC password.
 
-Stop the hub and enroll a separate ADC password with the maintenance configuration. Both password files must be owned by the CLI user with mode `0600`. Start the hub again to load the updated account directory.
+Enroll a separate ADC password with the maintenance configuration. Both password files must be owned by the CLI user with mode `0600`. The hub reads the credential at the next account refresh.
 
 ```bash
 dc24h-owner --config maintenance.ini --hub-enroll-pinger PingerTest \
   --adc-key-file "$HUB_HOME/hub/state/adc.key" \
   --password-file pinger-account.password \
-  --adc-password-file pinger-adc.password --confirm-stopped
+  --adc-password-file pinger-adc.password
 ```
 
 After password verification the hub sends the configured Hublist `IINF` fields and closes the connection after delivery. Pingers can obtain the snapshot with a full public user list. Connection, login and rate limits still bound their requests.

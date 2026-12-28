@@ -1,5 +1,9 @@
 #pragma once
 
+#include <cerrno>
+#include <stdexcept>
+#include <string_view>
+#include <system_error>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
@@ -27,6 +31,21 @@ public:
 private:
     int fd_;
 };
+
+// For newly created files. Positional writes leave the offset at zero for a reader.
+inline void write_new_file(const FileDescriptor& file, std::string_view bytes) {
+    off_t offset = 0;
+    while (!bytes.empty()) {
+        const auto count = ::pwrite(file.get(), bytes.data(), bytes.size(), offset);
+        if (count < 0) {
+            if (errno == EINTR) { continue; }
+            throw std::system_error(errno, std::generic_category(), "Cannot write local file");
+        }
+        if (count == 0) { throw std::runtime_error("Incomplete local file write"); }
+        offset += count;
+        bytes.remove_prefix(static_cast<std::size_t>(count));
+    }
+}
 
 struct FileIdentity {
     dev_t device;

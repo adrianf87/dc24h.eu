@@ -3,8 +3,8 @@
 // a raw actor ID, password, IP address, credential ID or recovery identity.
 import { createHmac, randomBytes } from "node:crypto";
 import { basename, dirname, join } from "node:path";
-import { closeSync, constants, fstatSync, fsyncSync, readFileSync, writeSync } from "node:fs";
-import { fingerprint, fingerprintPrivateFile } from "./private-catalog-integrity.ts";
+import { closeSync, constants, fsyncSync, writeSync } from "node:fs";
+import { fingerprint, fingerprintPrivateFile, parsePrivateCatalog } from "./private-catalog-integrity.ts";
 import { assertPrivateParent, lstatPrivateLeaf, openPrivateLeaf, renamePrivateLeaf,
   syncPrivateParent, unlinkPrivateLeaf } from "./remote-private-path.ts";
 
@@ -77,22 +77,11 @@ function persist(path: string, state: State) {
 export function openRemoteRateLimitStore(path: string, serviceToken: string) {
   if (!/^[0-9a-f]{64}$/.test(serviceToken)) throw Error("Invalid private limiter key");
   parentSafe(path);
-  let state: State;
-  let digest = "";
-  const prior = fileSafe(path);
-  const fd = openPrivateLeaf(path, constants.O_RDONLY);
-  try {
-    const opened = fstatSync(fd);
-    if (opened.dev !== prior.dev || opened.ino !== prior.ino) throw Error("Rate-limit file changed");
-    const bytes = readFileSync(fd);
-    try {
-      if (bytes.length !== opened.size) throw Error("Rate-limit file changed");
-      state = JSON.parse(bytes.toString("utf8")) as State;
-      digest = fingerprint(bytes);
-    } finally { bytes.fill(0); }
-  } finally { closeSync(fd); }
-  if (!validate(state!)) throw Error("Invalid rate-limit catalog");
   let identity = fileSafe(path);
+  const { document, digest: initialDigest } = parsePrivateCatalog(path, identity);
+  if (!validate(document)) throw Error("Invalid rate-limit catalog");
+  let state = document;
+  let digest = initialDigest;
   if (fingerprintPrivateFile(path, identity) !== digest) throw Error("Rate-limit file changed during open");
   let healthy = true;
   const check = () => {

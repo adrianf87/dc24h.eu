@@ -126,6 +126,7 @@ void check_stopped() {
         require(state && (*state == "ActiveState=inactive\nDropInPaths=" || *state == "DropInPaths=\nActiveState=inactive"),
                 "Stop services and review drop-ins: " + unit);
     }
+    check_remote_gateway_stopped();
 }
 
 Strings recovery_paths(const std::optional<std::string>& home) {

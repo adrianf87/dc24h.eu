@@ -205,10 +205,11 @@ public:
 private:
     std::string sql(const std::string& query) const { return db.sql(query); }
 
-    void config(std::string_view extra = {}, const std::string& user = "dc24h", const std::string& file = {}) const {
+    void config(std::string_view extra = {}, const std::string& user = "dc24h", const std::string& file = {},
+                unsigned timeout = 2) const {
         write_private_file(path, "[network]\nlisten=127.0.0.1:0\n[database]\nenabled=on\nsocket=" +
             db.socket.string() + "\nuser=" + user + "\npassword_file=" +
-            (file.empty() ? password.string() : file) + "\ntimeout=2\n" + std::string(extra));
+            (file.empty() ? password.string() : file) + "\ntimeout=" + std::to_string(timeout) + '\n' + std::string(extra));
     }
 
     CapturedCommand cli(const Arguments& args) const {
@@ -469,10 +470,17 @@ private:
         refused.expect(1);
         no_secrets(refused);
         contains(cli({"--database-status"}).out, "version=1 latest=14 pending=13 dirty=no");
-        config();
+        // All 13 durable migrations share one deadline, including DDL and
+        // migration journal writes on runners with busy disks.
+        config({}, "dc24h", {}, 20);
         const auto upgraded = cli({"--migrate-database"});
+        no_secrets(upgraded);
         upgraded.expect(0);
         contains(upgraded.out, "applied=13");
+        const auto status = cli({"--database-status"});
+        status.expect(0);
+        contains(status.out, "version=14 latest=14 pending=0 dirty=no");
+        config();
     }
 
     void wait_reachable(const ApiCredentials& api, bool expected) const {

@@ -141,7 +141,7 @@ test("Stage IV public read adapters enforce OTP session, role, method and revoca
   assert(address && typeof address !== "string");
   const query = (path: string, options: { cookie?: boolean; method?: string; origin?: string;
       forwarded?: boolean; body?: string; background?: boolean } = {}) =>
-    new Promise<{ code: number; text: string; cookies?: string[] }>((resolve, reject) => {
+    new Promise<{ code: number; text: string; cookies?: string[]; robots?: string | string[] }>((resolve, reject) => {
     const incoming = request({ hostname: "127.0.0.1", port: address.port,
       path: path.startsWith("/") ? path : "/stage4/v1/" + path, method: options.method ?? "GET",
       headers: { Host: host, "X-DC24H-Stage4-IP": "192.0.2.10",
@@ -156,12 +156,15 @@ test("Stage IV public read adapters enforce OTP session, role, method and revoca
       const chunks: Buffer[] = [];
       res.on("data", piece => chunks.push(piece as Buffer));
       res.on("end", () => resolve({ code: res.statusCode ?? 0,
-        text: Buffer.concat(chunks).toString("utf8"), cookies: res.headers["set-cookie"] }));
+        text: Buffer.concat(chunks).toString("utf8"), cookies: res.headers["set-cookie"],
+        robots: res.headers["x-robots-tag"] }));
     });
     incoming.on("error", reject); incoming.end(options.body);
   });
   try {
-    assert.equal((await query("identity-summary", { cookie: false })).code, 401);
+    const anonymous = await query("identity-summary", { cookie: false });
+    assert.equal(anonymous.code, 401);
+    assert.equal(anonymous.robots, "noindex, nofollow");
     assert.equal((await query("identity-summary", { forwarded: true })).code, 403);
     assert.equal((await query("identity-summary", { origin: "https://evil.example" })).code, 403);
     assert.equal((await query("identity-summary", { method: "POST" })).code, 404);
@@ -289,7 +292,7 @@ test("the user limits API requires a positive global limit and accepts a disable
   assert.equal(readAdminInput({ ...command, max_users: "65536" }), null);
 });
 
-test("the explicitly configured HTTP gateway keeps its cookies scoped to the HTTP flow", async () => {
+test("Stage IV requires explicit HTTP configuration and keeps the two cookie namespaces separate", async () => {
   const httpOrigin = "http://stage4.example.test";
   const db = {
     allowed: async () => true,
@@ -297,42 +300,41 @@ test("the explicitly configured HTTP gateway keeps its cookies scoped to the HTT
     session: async (token: string) => token === sessionToken ? user : null,
     touch: async () => 1800,
   } as unknown as Stage4Store;
-  const server = createServer(databasePublicGateway({
-    db, backend: {} as PublicBackend, sendCode: async () => false, sendResetLink: async () => false, origin: httpOrigin,
-  }));
+  const dependencies = { db, backend: {} as PublicBackend, sendCode: async () => false, sendResetLink: async () => false };
+  assert.throws(() => databasePublicGateway({ ...dependencies, origin: httpOrigin }), /Invalid WebAdmin origin/);
+
+  const server = createServer(databasePublicGateway({ ...dependencies, origin: httpOrigin, allowHttp: true }));
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  const address = server.address();
-  assert(address && typeof address !== "string");
-  const query = (path: string, browserOrigin: string, cookie = "") =>
-    new Promise<{ status: number | undefined; cookies: string[]; data: { transport?: string } }>((resolve, reject) => {
-      const req = request({
-        hostname: "127.0.0.1", port: address.port, path: "/stage4/v1/" + path,
-        headers: { Host: host, Origin: browserOrigin, "X-DC24H-Stage4-IP": "192.0.2.10", Cookie: cookie },
-      }, response => {
-        const chunks: Buffer[] = [];
-        response.on("data", chunk => chunks.push(chunk));
-        response.on("error", reject);
-        response.on("end", () => {
+  try {
+    const address = server.address();
+    assert(address && typeof address !== "string");
+    const query = (endpoint: string, browserOrigin = httpOrigin, cookie = "") =>
+      new Promise<{ status: number | undefined; cookies: string[]; transport?: string }>((resolve, reject) => {
+        const req = request({ hostname: "127.0.0.1", port: address.port, path: "/stage4/v1/" + endpoint,
+          headers: { Host: host, Origin: browserOrigin, "X-DC24H-Stage4-IP": "192.0.2.10", Cookie: cookie },
+        }, async res => {
           try {
-            resolve({ status: response.statusCode, cookies: response.headers["set-cookie"] ?? [],
-              data: JSON.parse(Buffer.concat(chunks).toString()) as { transport?: string } });
+            const chunks: Buffer[] = [];
+            for await (const chunk of res) chunks.push(chunk as Buffer);
+            const data = JSON.parse(Buffer.concat(chunks).toString()) as { transport?: string };
+            resolve({ status: res.statusCode, cookies: res.headers["set-cookie"] ?? [], transport: data.transport });
           } catch (error) { reject(error); }
         });
+        req.on("error", reject);
+        req.end();
       });
-      req.on("error", reject);
-      req.end();
-    });
-  try {
     assert.equal((await query("challenge", origin)).status, 403);
-    const challenge = await query("challenge", httpOrigin);
+    const challenge = await query("challenge");
     assert.equal(challenge.status, 200);
-    assert.equal(challenge.data.transport, "http");
+    assert.equal(challenge.transport, "http");
     assert.match(challenge.cookies[0]!, /^dc24h_stage4_email_init_http=/);
     assert.match(challenge.cookies[0]!, /; HttpOnly; SameSite=Strict$/);
     assert.doesNotMatch(challenge.cookies[0]!, /; Secure\b/);
     assert.equal((await query("session", httpOrigin, "__Host-dc24h_stage4_session=" + sessionToken)).status, 401);
-    assert.equal((await query("session", httpOrigin, "dc24h_stage4_session_http=" + sessionToken)).status, 200);
+    const session = await query("session", httpOrigin, "dc24h_stage4_session_http=" + sessionToken);
+    assert.equal(session.status, 200);
+    assert.equal(session.transport, "http");
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }

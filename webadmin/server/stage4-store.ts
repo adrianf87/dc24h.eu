@@ -6,11 +6,11 @@ import { isSafeMailbox } from "./public-msmtp.ts";
 export type Kind = "owner" | "login" | "register";
 export type Identity = { id: string; role: string; status: string; revision: string };
 export type RuntimeConfiguration = {
+  allowHttp?: boolean;
   environment: "test" | "production";
   socketPath?: string; host?: string; port?: number;
   database: string; user: string; password: string; key: string;
   origin?: string;
-  allowHttp?: boolean;
   externalDatabase?: boolean;
   mailFrom?: string;
 };

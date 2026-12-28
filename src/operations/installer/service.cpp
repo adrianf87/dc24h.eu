@@ -1,9 +1,12 @@
 #include "support.hpp"
 
+#include "../command.hpp"
+
 #include <curl/curl.h>
 
 #include <array>
 #include <memory>
+#include <stdexcept>
 
 namespace dc24h::installer {
 namespace {
@@ -25,6 +28,9 @@ std::size_t receive(char* data, std::size_t size, std::size_t count, void* conte
 nlohmann::json release_services(const std::filesystem::path& source) {
     using nlohmann::json;
     json programs = {"dc24h", "dc24h-owner", "dc24h-account-admin"};
+    if (std::filesystem::is_regular_file(source / "src/service_control/controller.cpp")) {
+        programs.push_back("dc24h-service-controller");
+    }
     if (std::filesystem::is_regular_file(source / "src/service/main.cpp")) {
         programs.push_back("dc24h-service");
     }
@@ -60,6 +66,15 @@ std::vector<std::string> installation_units() {
         result.emplace_back("dc24h-twilight-" + std::string(unit.substr(6)));
     }
     return result;
+}
+
+void check_remote_gateway_stopped() {
+    for (const std::string unit : {"dc24h-remote-gateway.service", "dc24h-twilight-remote-gateway.service"}) {
+        const auto state = operations::command({"/usr/bin/systemctl", "show", "-p", "ActiveState", "--value", unit});
+        if (!state || *state != "inactive") {
+            throw std::invalid_argument("Stop " + unit + " before replacing WebAdmin files");
+        }
+    }
 }
 
 bool webadmin_ready() {

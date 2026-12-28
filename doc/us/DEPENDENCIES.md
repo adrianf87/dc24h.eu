@@ -1,5 +1,7 @@
 # Dependencies — alpha-0.9.17
 
+Build 88 checks the direct package versions and requires the npm registry URL and SHA-512 integrity for each locked package. The existing CI application job also checks registration of the account, database and systemd integration tests.
+
 Library control and automatic security tests. The branch starts from main `6940992`. The branch name is `alpha-0.9.17`.
 
 Configuration requires OpenSSL 3 and libcurl 7.68 or later. All three native executables directly link OpenSSL, libgcrypt, MariaDB and one utf8proc SONAME. The serving `dc24h` executable also links libcurl for hublist registration. The audit checks exact npm versions, lockfile integrity and the required security test names.

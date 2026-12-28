@@ -63,6 +63,7 @@ struct TcpServer::Reactor {
     bool finish_terminal_close(Iterator iterator, std::optional<std::uint32_t> readiness);
     void refresh_client(Iterator entry, Clock::time_point now);
     void note_reactor(std::uint64_t milliseconds) noexcept;
+    void update_access_policy();
     void update_running_hub();
     void admit_client(tcp_detail::Fd& client, const sockaddr_storage& remote, bool secure);
     void process_events(const EventBatch& events, int ready_count, ListenerEvents& listener_events);

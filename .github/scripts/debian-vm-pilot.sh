@@ -48,20 +48,12 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 # Use the dated build so all jobs download the same image during upstream rotations.
-image_lock=$(python3 - "$DEBIAN_VERSION" "$DEBIAN_SUITE" <<'PY'
-import json
-import re
-import sys
-with open(".github/debian-cloud-images.json") as stream:
-    lock = json.load(stream)
-image = lock["images"][sys.argv[1]]
-if (lock["schema"] != 1 or image["suite"] != sys.argv[2]
-        or not re.fullmatch(r"[0-9]{8}-[0-9]+", image["build"])
-        or not re.fullmatch(r"[a-f0-9]{128}", image["sha512"])):
-    sys.exit("Invalid Debian image lock")
-print(image["build"], image["sha512"])
-PY
-)
+image_lock=$(jq -ser --arg version "$DEBIAN_VERSION" --arg suite "$DEBIAN_SUITE" '
+  select(length == 1) | .[0] | select(.schema == 1) | .images[$version]
+  | select(.suite == $suite and (.build | test("^[0-9]{8}-[0-9]+\\z")) and
+      (.sha512 | test("^[a-f0-9]{128}\\z")))
+  | [.build, .sha512] | @tsv
+' .github/debian-cloud-images.json) || fail "Invalid Debian image lock for $DEBIAN_VERSION:$DEBIAN_SUITE"
 read -r image_build expected_image_digest <<< "$image_lock"
 image=debian-$DEBIAN_VERSION-generic-amd64-$image_build.qcow2
 base=https://cloud.debian.org/images/cloud/$DEBIAN_SUITE/$image_build
@@ -143,59 +135,38 @@ echo "Guest SSH ready; waiting for cloud-init"
 # Newer cloud-init (Debian 13) reports warnings as exit 2 even when done.
 # Never ignore that exit blindly: only warning/deprecation-only completion
 # is acceptable for this pilot, and all required provisioning checks must pass.
-ssh "${ssh_opts[@]}" -p 2222 "$guest" bash -s <<'CLOUD_WAIT'
-set -Eeuo pipefail
 rc=0
-timeout 180 cloud-init status --wait || rc=$?
+ssh "${ssh_opts[@]}" -p 2222 "$guest" timeout 180 cloud-init status --wait || rc=$?
 case "$rc" in
   0) ;;
   2)
-    python3 - <<'PY'
-import json
-import subprocess
-import sys
-
-result = subprocess.run(
-    ["cloud-init", "status", "--format", "json"],
-    capture_output=True, text=True, timeout=30,
-)
-if result.returncode != 2:
-    sys.exit("Unexpected cloud-init status on diagnostic query")
-try:
-    status = json.loads(result.stdout)
-except (ValueError, TypeError):
-    sys.exit("Could not parse cloud-init status")
-if status.get("status") != "done" or status.get("extended_status") != "degraded done":
-    sys.exit("Cloud-init did not finish in a warning-only degraded state")
-stages = ("init-local", "init", "config", "final", "modules-config", "modules-final")
-counts = {}
-for name, record in [("aggregate", status)] + [(s, status[s]) for s in stages if s in status]:
-    if not isinstance(record, dict) or record.get("errors") or record.get("error"):
-        sys.exit(f"Cloud-init reports a provisioning error in {name}")
-    errors = record.get("recoverable_errors", {})
-    if not isinstance(errors, dict):
-        sys.exit(f"Invalid cloud-init recoverable error data in {name}")
-    for level, messages in errors.items():
-        if not isinstance(messages, list) or not all(isinstance(m, str) for m in messages):
-            sys.exit(f"Invalid cloud-init diagnostic in {name}")
-        # Do not log raw messages: cloud-config contains a disposable SSH host key.
-        print(f"cloud-init {name}: {level} count={len(messages)}")
-        if messages and level not in {"WARNING", "DEPRECATED"}:
-            sys.exit(f"Cloud-init reports a non-warning error in {name}")
-        if name == "aggregate":
-            counts[level] = len(messages)
-if not any(counts.values()):
-    sys.exit("Cloud-init exit 2 had no classified warning")
-print("Cloud-init completed with warnings only; validating provisioning")
-PY
+    # Keep raw cloud-init diagnostics private because cloud-config holds an SSH key.
+    status_rc=0
+    ssh "${ssh_opts[@]}" -p 2222 "$guest" timeout 30 cloud-init status --format json \
+      > "$dir/cloud-status.json" 2>/dev/null || status_rc=$?
+    test "$status_rc" = 2 || fail "Unexpected cloud-init status on diagnostic query"
+    jq -se '
+      def no_diagnostic: . == null or . == [] or . == {} or . == "" or . == false or . == 0;
+      def warnings_only:
+        type == "object" and (.errors | no_diagnostic) and (.error | no_diagnostic) and
+        ((if has("recoverable_errors") then .recoverable_errors else {} end) |
+          type == "object" and all(to_entries[];
+            (.value | type == "array" and all(.[]; type == "string")) and
+            ((.value | length) == 0 or .key == "WARNING" or .key == "DEPRECATED")));
+      length == 1 and (.[0] | . as $status | .status == "done" and .extended_status == "degraded done" and
+        warnings_only and (.recoverable_errors | any(.[]; length > 0)) and
+        all(("init-local", "init", "config", "final", "modules-config", "modules-final");
+          . as $stage | $status | if has($stage) then .[$stage] | warnings_only else true end))
+    ' "$dir/cloud-status.json" >/dev/null 2>&1 || fail "Cloud-init did not finish with classified warnings only"
     # Validate submitted config without printing it or private key material.
-    sudo -n cloud-init schema --system >/dev/null 2>&1 || {
-      echo "Cloud-init configuration schema validation failed" >&2
-      exit 1
-    }
+    ssh "${ssh_opts[@]}" -p 2222 "$guest" sudo -n cloud-init schema --system >/dev/null 2>&1 ||
+      fail "Cloud-init configuration schema validation failed"
+    echo "Cloud-init completed with warnings only; validating provisioning"
     ;;
   *) echo "Cloud-init failed or timed out (exit $rc)" >&2; exit "$rc" ;;
 esac
+ssh "${ssh_opts[@]}" -p 2222 "$guest" bash -s <<'CLOUD_CHECK'
+set -Eeuo pipefail
 test -f /run/dc24h-cloud-init-complete
 test "$(id -un)" = ci
 test "$(id -u)" != 0
@@ -203,7 +174,7 @@ sudo -n true
 test "$(ps -p 1 -o comm=)" = systemd
 sudo -n /usr/sbin/sshd -T | grep -Fx 'passwordauthentication no'
 echo "Cloud-init provisioning checks passed"
-CLOUD_WAIT
+CLOUD_CHECK
 
 # Bundle only committed source/history; no credentials or local worktree files.
 git bundle create "$dir/source.bundle" HEAD
@@ -223,7 +194,8 @@ expected_vcpus=$3
 mode=$4
 trap 'rc=$?; printf "Guest failed at line %s (exit %s)\n" "$LINENO" "$rc" >&2' ERR
 . /etc/os-release
-test "$ID" = debian && test "$VERSION_ID" = "$expected_version"
+test "$ID" = debian
+test "$VERSION_ID" = "$expected_version"
 test "$(uname -m)" = x86_64
 test "$(ps -p 1 -o comm=)" = systemd
 test "$(systemd-detect-virt)" = kvm
@@ -256,7 +228,7 @@ if [[ "$mode" != pilot ]]; then
   exec bash .github/scripts/debian-vm-stage2.sh "$mode" "$expected_sha" "$expected_version" "$expected_vcpus"
 fi
 bash .github/scripts/install-ci-deps.sh \
-  build-essential cmake python3 libutf8proc-dev libgcrypt20-dev libssl-dev \
+  build-essential cmake jq libutf8proc-dev libgcrypt20-dev libssl-dev \
   libcurl4-openssl-dev libmaxminddb-dev libarchive-dev zlib1g-dev libmariadb-dev nlohmann-json3-dev \
   libexpat1-dev libzip-dev pkg-config
 c++ --version
@@ -266,19 +238,12 @@ cmake -S . -B "$HOME/dc24h-build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 cmake --build "$HOME/dc24h-build" --parallel "$(nproc)" --target dc24h
 test -x "$HOME/dc24h-build/dc24h"
 echo "Pilot native build succeeded for Debian $expected_version at $expected_sha"
-python3 - "$expected_sha" "$expected_version" "$jobs" <<'PY'
-import json
-import pathlib
-import platform
-import sys
-sha, version, jobs = sys.argv[1:]
-summary = {"schema": 1, "scope": "stage1-infrastructure", "mode": "pilot",
-           "source_sha": sha, "guest_os": "debian", "guest_version": version,
-           "guest_kernel": platform.release(), "architecture": platform.machine(),
-           "virtualization": "kvm", "guest_vcpus": int(jobs),
-           "native_build": True, "systemd_pid1": True}
-(pathlib.Path.home() / "stage1-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-PY
+jq -n --arg sha "$expected_sha" --arg os "$ID" --arg version "$VERSION_ID" \
+  --arg kernel "$(uname -r)" --arg arch "$(uname -m)" --argjson jobs "$jobs" '
+    {schema: 1, scope: "stage1-infrastructure", mode: "pilot", source_sha: $sha, guest_os: $os,
+      guest_version: $version, guest_kernel: $kernel, architecture: $arch, virtualization: "kvm",
+      guest_vcpus: $jobs, native_build: true, systemd_pid1: true}
+  ' > "$HOME/stage1-summary.json"
 GUEST
 
 (
@@ -289,22 +254,14 @@ GUEST
   output="$RUNNER_TEMP/debian-$stage-evidence"
   mkdir -p "$output"
   scp "${ssh_opts[@]}" -P 2222 "$guest:$stage-summary.json" "$dir/summary.json"
-  python3 - "$dir" "$output" "$SOURCE_SHA" "$DEBIAN_VERSION" "$mode" "$vcpus" <<'PY'
-import json
-import os
-import pathlib
-import sys
-
-directory, output, sha, version, mode, vcpus = sys.argv[1:]
-directory = pathlib.Path(directory)
-summary = json.loads((directory / "summary.json").read_text())
-expected = {"source_sha": sha, "guest_os": "debian", "guest_version": version,
-            "mode": mode, "guest_vcpus": int(vcpus), "virtualization": "kvm"}
-if any(summary.get(k) != v for k, v in expected.items()):
-    sys.exit("Guest summary identity mismatch")
-summary.update({"host_os": "ubuntu-24.04", "host_runner": "github-hosted",
-                "run_id": os.environ["GITHUB_RUN_ID"], "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
-                "cloud_image_sha512": (directory / "image.digest").read_text().split()[0]})
-(pathlib.Path(output) / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-PY
+  jq -se --arg sha "$SOURCE_SHA" --arg version "$DEBIAN_VERSION" --arg mode "$mode" \
+    --argjson vcpus "$vcpus" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+    --arg digest "$expected_image_digest" '
+      select(length == 1) | .[0]
+      | select(.source_sha == $sha and .guest_os == "debian" and .guest_version == $version and
+          .mode == $mode and .guest_vcpus == $vcpus and .virtualization == "kvm")
+      | . + {host_os: "ubuntu-24.04", host_runner: "github-hosted", run_id: $run,
+          run_attempt: $attempt, cloud_image_sha512: $digest}
+    ' "$dir/summary.json" > "$dir/host-summary.json" || fail "Guest summary identity mismatch"
+  mv -- "$dir/host-summary.json" "$output/summary.json"
 )

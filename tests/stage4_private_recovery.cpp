@@ -118,12 +118,15 @@ void validate_passkeys(const Json& document) {
         const auto& backed_up = item.at("backedUp");
         const auto name = string_value(item.at("name"));
         const auto& transports = item.at("transports");
-        const auto codepoints = std::count_if(name.begin(), name.end(), [](unsigned char ch) { return (ch & 0xc0) != 0x80; });
+        // JSON guarantees UTF-8. Supplementary characters use two code units
+        // in the WebAdmin passkey store's JavaScript string length check.
+        const auto name_length = std::count_if(name.begin(), name.end(), [](unsigned char ch) { return (ch & 0xc0) != 0x80; }) +
+            std::count_if(name.begin(), name.end(), [](unsigned char ch) { return ch >= 0xf0; });
         require(actors.contains(actor) && item.at("userHandle") == actors.at(actor) && canonical_identifier(id) &&
                 ids.insert(id).second && canonical_identifier(string_value(item.at("publicKey"))) && safe_integer(item.at("counter")) &&
                 (type == "singleDevice" || type == "multiDevice") && backed_up.is_boolean() &&
                 !(type == "singleDevice" && backed_up == true) && transports.is_array() && transports.size() <= 7 &&
-                codepoints <= 64 && name.find_first_of(invalid) == name.npos &&
+                name_length <= 64 && name.find_first_of(invalid) == name.npos &&
                 std::none_of(name.begin(), name.end(), [](unsigned char ch) { return ch < 32 || ch == 127; }) &&
                 safe_integer(item.at("createdAt")) && (item.at("lastUsedAt").is_null() || safe_integer(item.at("lastUsedAt"))) &&
                 (item.at("revokedAt").is_null() || safe_integer(item.at("revokedAt"))), failure);
@@ -299,6 +302,7 @@ std::size_t copy_private_state(const fs::path& source, const fs::path& destinati
     exact_contents(archive.fd(), snapshot);
     if (snapshot) {
         require(verified_manifest(archive.fd()).at("files") == files, "Private snapshot manifest changed during copy");
+        inspect_payloads(original.get(), &files);
     } else {
         inspect_payloads(archive.fd(), &files);
         require(verified_manifest(original.get()).at("files") == files, "Private backup changed during restore");

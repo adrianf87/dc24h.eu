@@ -4,7 +4,8 @@ namespace dc24h::network {
 using namespace tcp_detail;
 
 TcpServer::TcpServer(logging::Logger& logger, Options options)
-    : logger_(logger), options_(std::move(options)), pending_bans_(options_.bans) {
+    : logger_(logger), options_(std::move(options)), pending_bans_(options_.bans),
+      pending_authentication_(options_.authentication) {
     if ((options_.listeners.empty() && options_.tls_listeners.empty()) ||
         options_.listeners.size() + options_.tls_listeners.size() > max_listeners ||
         options_.max_connections == 0 || options_.max_connections > 65535 ||
@@ -38,7 +39,9 @@ TcpServer::TcpServer(logging::Logger& logger, Options options)
 TcpServer::~TcpServer() { ::close(wake_fd_); }
 
 void TcpServer::request_stop() noexcept {
-    if (!stop_.request_stop()) { return; }
+    if (stop_.request_stop()) { wake_reactor(); }
+}
+void TcpServer::wake_reactor() noexcept {
     const std::uint64_t value = 1;
     // EAGAIN means a wakeup is already queued. The eventfd stays valid until join.
     while (::write(wake_fd_, &value, sizeof(value)) == -1 && errno == EINTR) {}

@@ -1,4 +1,5 @@
 #include "beta_test_support.hpp"
+#include "dc24h/storage/private_input.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -68,10 +69,10 @@ bool identical(const fs::path& left, const fs::path& right) {
 }
 
 void new_private_file(const fs::path& path, std::string_view contents) {
-    const Fd file(::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600));
-    require(file.get() >= 0, "Cannot create private Stage IV fixture file");
+    const dc24h::storage::FileDescriptor file(::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600));
+    require(static_cast<bool>(file), "Cannot create private Stage IV fixture file");
     try {
-        write_all(file.get(), contents);
+        dc24h::storage::write_new_file(file, contents);
     } catch (...) {
         (void)::unlink(path.c_str());
         throw;
@@ -318,11 +319,11 @@ private:
             std::this_thread::sleep_for(200ms);
         }
         require(fs::is_socket(socket), "Stage IV native account socket unavailable");
-        new_private_file(api_.path / "fixture.password", password);
         const auto node = tool("node");
         require(!node.empty(), "Node is unavailable to the Stage IV fixture");
-        const Fd input(::open("/dev/null", O_RDONLY | O_CLOEXEC));
-        Child browser({node, "--import", "tsx", "--test", "tests/stage4-mariadb.integration.ts"},
+        const auto input = dc24h::storage::private_input(password);
+        // Run node:test in this process so it reads the inherited standard input.
+        Child browser({node, "--import", "tsx", "tests/stage4-mariadb.integration.ts"},
                       input.get(), STDOUT_FILENO, STDERR_FILENO,
                       {"STAGE4_FIXTURE_API_DIR=" + api_.path.string(), "STAGE4_FIXTURE_PORT=" + port_,
                        std::string("STAGE4_FIXTURE_ADMIN_EMAIL=") + admin_email}, false, source_ / "webadmin");

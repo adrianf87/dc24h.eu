@@ -1,5 +1,6 @@
 #include "beta_test_support.hpp"
 
+#include <algorithm>
 #include <regex>
 #include <sys/stat.h>
 #include <tuple>
@@ -59,16 +60,56 @@ int exercise(const fs::path& source, const fs::path& node, const fs::path& build
     write_private_file(fixture / "ubuntu.conf", ubuntu);
     checked({"install", "-m", "0640", fixture / "ubuntu.conf", site});
     const auto original = signature(site);
-    const auto install = [&](const fs::path& node_directory, const char* port) {
-        Child child({build / "dc24h-install-support", "stage4-install", "--source", source,
-                     node_directory, build, port}, fixture / "install.log");
+    const auto install = [&](const fs::path& node_directory, const char* port, bool prepared = false) {
+        std::vector<std::string> args{build / "dc24h-install-support", "stage4-install", "--source", source,
+                                      "--manifest-out", fixture / "inventory.json"};
+        if (prepared) {
+            args.emplace_back("--prepared");
+        }
+        args.insert(args.end(), {node_directory, build, port});
+        Child child(std::move(args), fixture / "install.log");
         return child.wait(10min, "Stage IV installer");
     };
     for (int repeat = 0; repeat < 2; ++repeat) {
-        if (const auto status = install(node, "7178"); status != 0) {
-            std::cerr << "Stage IV Ubuntu fixture install returned " << status << '\n';
+        if (const auto status = install(node, "7178", repeat > 0); status != 0) {
+            std::cerr << "Stage IV Ubuntu fixture install returned " << status << '\n'
+                      << read_file(fixture / "install.log");
             return status;
         }
+    }
+    require(::access("/opt/dc24h/bin/dc24h-service-controller", X_OK) == 0,
+            "Build 88 installer did not publish the standalone controller");
+    for (const auto* name : {"dc24h-control.service.example", "dc24h-control.sysusers.example",
+                             "49-dc24h-control.rules.example"}) {
+        require(read_file(fs::path("/opt/dc24h/config") / name) == read_file(source / "config" / name),
+                std::string("Build 88 installer did not publish ") + name);
+    }
+    const fs::path bundle = "/opt/dc24h/webadmin/dist/remote-main.mjs";
+    const fs::path bundle_source = "webadmin/dist-server/remote-main.mjs";
+    const auto inventory = Json::parse(read_file(fixture / "inventory.json"));
+    require(std::ranges::any_of(inventory, [&](const auto& file) {
+        return file.at("installed_path") == bundle.string() && file.at("source_path") == bundle_source.string() &&
+               file.at("component") == "webadmin" && file.at("is_secret") == false;
+    }), "Installed remote gateway is missing from the inventory");
+    require(read_file(bundle) == read_file(source / bundle_source), "Installed remote gateway differs from the built bundle");
+    Child gateway({"/usr/bin/env", "-i", "/opt/dc24h/node24/bin/node", bundle}, fixture / "remote.log");
+    require(gateway.wait(10s, "Installed remote bundle") == 1 &&
+            read_file(fixture / "remote.log").find("DC24H_REMOTE_ORIGIN is required") != std::string::npos,
+            "Installed remote bundle failed to load with the runtime dependencies");
+    for (const auto& [name, refusal] : {std::pair{"remote-private-init.mjs", "Offline gateway bootstrap refused"},
+            std::pair{"remote-mfa-tool.mjs", "Offline MFA maintenance refused"},
+            std::pair{"remote-passkey-recovery.mjs", "Private offline passkey recovery refused"}}) {
+        const auto installed = bundle.parent_path() / name;
+        const auto built = bundle_source.parent_path() / name;
+        require(std::ranges::any_of(inventory, [&](const auto& file) {
+            return file.at("installed_path") == installed.string() && file.at("source_path") == built.string() &&
+                   file.at("component") == "webadmin" && file.at("is_secret") == false;
+        }), "Installed offline tool is missing from the inventory");
+        require(read_file(installed) == read_file(source / built), "Installed offline tool differs from the built bundle");
+        Child tool({"/usr/bin/env", "-i", "/opt/dc24h/node24/bin/node", installed}, fixture / "offline-tool.log");
+        require(tool.wait(10s, "Installed offline tool") == 1 &&
+                read_file(fixture / "offline-tool.log").find(refusal) != std::string::npos,
+                "Installed offline tool must refuse without explicit options");
     }
     require(read_file(site) == ubuntu && signature(site) == original, "Reinstall changed the existing Ubuntu vhost");
     verify_apache(fixture);
@@ -99,7 +140,8 @@ int exercise(const fs::path& source, const fs::path& node, const fs::path& build
     require(install(failed, "7278") == 27 && !present(site), "npm failure did not leave the Apache site unpublished");
     std::cout << "PASS failed installation left no new Apache configuration\n";
     if (const auto status = install(node, "7278"); status != 0) {
-        std::cerr << "Stage IV Debian fixture install returned " << status << '\n';
+        std::cerr << "Stage IV Debian fixture install returned " << status << '\n'
+                  << read_file(fixture / "install.log");
         return status;
     }
     require(read_file(site) == read_file(example), "Debian fixture vhost differs from the checked-in site");

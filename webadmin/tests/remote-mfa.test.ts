@@ -87,6 +87,27 @@ test("MFA replay ledger preserves legacy records and rejects malformed append ma
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("truncated or changed replay history disables an open TOTP verifier", () => {
+  const dir = mkdtempSync(join(tmpdir(), "dc24h-replay-history-"));
+  const enrollment = join(dir, "mfa.json"), replay = join(dir, "replay.jsonl");
+  const original = '{"actor":"7","step":2}\n';
+  try {
+    writeFileSync(enrollment, JSON.stringify({ schema: 1, accounts: { "7": secret } }), { mode: 0o600 });
+    for (const damaged of ["", '{"actor":"7","step":1}\n']) {
+      writeFileSync(replay, original, { mode: 0o600 });
+      const verifier = loadTotpVerifier(enrollment, replay);
+      try {
+        writeFileSync(replay, damaged);
+        const code = totpCodeForTest(secret, 120_000);
+        assert.throws(() => verifier.verify("7", code, 120_000), /replay history changed/);
+        assert.equal(readFileSync(replay, "utf8"), damaged);
+        writeFileSync(replay, original);
+        assert.throws(() => verifier.verify("7", code, 120_000), /replay ledger unavailable/);
+      } finally { verifier.close(); }
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("MFA enrollment and replay ledger reject loose permissions and symlink attacks", () => {
   const dir = mkdtempSync(join(tmpdir(), "dc24h-mfa-sec-"));
   const enrollment = join(dir, "mfa.json"), replay = join(dir, "replay.jsonl");

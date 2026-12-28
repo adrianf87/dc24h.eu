@@ -66,15 +66,15 @@ Zmiany obowiązują przy kolejnych logowaniach. Zapisane wartości można odczyt
 
 ## Konta Pinger
 
-W **WebAdmin → Konta** wybierz przy zmianie rangi **Pinger (-1)**. Klucz roli w API to `pinger`. Zmiana rangi wyłącza konto i usuwa dotychczasowe poświadczenie ADC. Aktywuj konto przed zapisaniem hasła ADC.
+W **WebAdmin → Konta** wybierz przy zmianie rangi **Pinger (-1)**. Klucz roli w API to `pinger`. Nadanie lub odebranie roli Pinger wyłącza konto i usuwa dotychczasowe poświadczenie ADC. Aktywuj konto przed zapisaniem hasła ADC.
 
-Zatrzymaj hub i zapisz odrębne hasło ADC za pomocą konfiguracji obsługowej. Oba pliki haseł muszą należeć do użytkownika uruchamiającego polecenie i mieć tryb `0600`. Ponowne uruchomienie huba wczyta aktualny katalog kont.
+Zapisz odrębne hasło ADC za pomocą konfiguracji serwisowej. Oba pliki haseł muszą należeć do użytkownika uruchamiającego polecenie i mieć tryb `0600`. Hub wczyta poświadczenie przy następnym odświeżeniu kont.
 
 ```bash
 dc24h-owner --config maintenance.ini --hub-enroll-pinger PingerTest \
   --adc-key-file "$HUB_HOME/hub/state/adc.key" \
   --password-file pinger-account.password \
-  --adc-password-file pinger-adc.password --confirm-stopped
+  --adc-password-file pinger-adc.password
 ```
 
 Po potwierdzeniu hasła hub wysyła skonfigurowane pola Hublist w `IINF` i zamyka połączenie po dostarczeniu odpowiedzi. Pinger może odebrać dane także przy pełnej liście użytkowników. Obowiązują limity połączeń, logowania i częstotliwości żądań.

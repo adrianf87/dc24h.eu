@@ -43,6 +43,13 @@ const passkeyStore = openPasskeyStore(passkeyFile, rpID);
 const rateLimits = openRemoteRateLimitStore(rateLimitFile, config.token);
 const monitor = createRemoteSecurityMonitor(line => { process.stderr.write(line); });
 const verifyAudit = createPeriodicAuditVerifier(() => auditStore.verify());
+const auditHealthy = () => {
+  const now = Date.now();
+  if (!auditStore.health().healthy) { monitor.signal("audit_loss", now); return false; }
+  if (!verifyAudit(now)) { monitor.signal("audit_corruption", now); return false; }
+  if (auditStore.capacity().near_limit) monitor.signal("audit_near_capacity", now);
+  return true;
+};
 let nextDiagnosticLogAt = 0;
 const app = createServer(remoteGateway(config, {
   origin,
@@ -60,15 +67,7 @@ const app = createServer(remoteGateway(config, {
   mfaVerify: mfa.verify,
   rateLimits,
   strictAudit: true,
-  auditHealthy: () => {
-    const now = Date.now();
-    if (!auditStore.health().healthy) { monitor.signal("audit_loss", now); return false; }
-    // Rehash the complete (8 MiB maximum) chain periodically, including
-    // periods without authentication writes. A detected gap fails closed.
-    if (!verifyAudit(now)) { monitor.signal("audit_corruption", now); return false; }
-    if (auditStore.capacity().near_limit) monitor.signal("audit_near_capacity", now);
-    return true;
-  },
+  auditHealthy,
   // Durable fsync-checked file first. journald mirrors fixed, privacy-limited
   // events only; it never receives credentials, identifiers or raw requests.
   audit: (event) => {
@@ -76,12 +75,11 @@ const app = createServer(remoteGateway(config, {
     try { auditStore.append(event, now); }
     catch {
       monitor.signal("audit_loss", now);
-      process.stderr.write("[remote-gateway] AUDIT_LOSS: sink unavailable; authenticated access refused\n");
       throw new Error("Gateway audit unavailable");
     }
     if (auditStore.capacity().near_limit) monitor.signal("audit_near_capacity", now);
     monitor.observe(event, now);
-    try { process.stdout.write(remoteAuditRecord(event, Date.now())); }
+    try { process.stdout.write(remoteAuditRecord(event, now)); }
     catch { /* Journald mirror is secondary to the durable audit store. */ }
   },
 }));
@@ -91,4 +89,5 @@ app.maxRequestsPerSocket = 100;
 app.listen(port, "127.0.0.1", () => {
   process.stdout.write("[remote-gateway] local-only listener ready\n");
 });
-process.once("SIGTERM", () => { app.close(); mfa.close(); auditStore.close(); });
+const auditTimer = setInterval(auditHealthy, 15_000).unref();
+process.once("SIGTERM", () => { clearInterval(auditTimer); app.close(); mfa.close(); auditStore.close(); });

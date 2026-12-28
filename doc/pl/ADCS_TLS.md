@@ -18,7 +18,7 @@ ADCS szyfruje strumień ADC przez TLS, bez zmiany składni i bez STARTTLS. Źró
 
 `adcs::Context` przed otwarciem portów wczytuje aktualny łańcuch certyfikatów PEM i zgodny, nieszyfrowany klucz prywatny PEM. Każda ścieżka musi prowadzić do zwykłego pliku o wielkości do 1 MiB. Zarządzane odnawianie może wymieniać pliki przez dowiązania symboliczne. Błędne lub niezgodne pliki uniemożliwiają start. Dla zarządzanych nasłuchów hub sprawdza również oczekiwany DNS SAN i systemowy łańcuch zaufania. Klient niezależnie weryfikuje tożsamość serwera.
 
-Minimum to TLS 1.2. Kompresja, renegocjacja, cache sesji i bilety sesyjne (również TLS 1.3) są wyłączone. Nasłuch używa wyłącznie wybranych szyfrów AEAD. Certyfikat końcowy nie może mieć `CA:TRUE`; jawne użycie klucza musi dopuszczać `digitalSignature`. Klient nadal weryfikuje łańcuch zaufania i nazwę serwera. TLS nie nadaje uprawnień kontom ADC.
+Transport obsługuje TLS 1.2 i TLS 1.3 z wybranymi szyframi AEAD. Kompresja, renegocjacja, cache sesji i bilety sesyjne są wyłączone. Nasłuch wymaga certyfikatu końcowego. Jawne rozszerzenie użycia klucza musi dopuszczać `digitalSignature` dla wybranych szyfrów ECDHE. Klient sprawdza łańcuch zaufania i nazwę serwera. Hub weryfikuje konta ADC i ich uprawnienia.
 
 ```sh
 ./build/dc24h --adcs-listen 127.0.0.1:1512 \

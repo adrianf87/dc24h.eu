@@ -9,16 +9,16 @@ void check_upgrade(SourceChecks& sources, const std::string& version) {
     const auto manifest = Json::parse(sources.check("config/upgrades/" + version + ".json"));
     const auto& from = manifest.at("from");
     sources.expect(manifest.at("version") == version && manifest.at("files") == "stage4-install-inventory",
-                   "Build 87 upgrade manifest does not match the shipped installer contract");
-    sources.expect(from.is_array(), "Build 87 upgrade sources must be an array");
-    for (const auto* supported : {"0.9.20-rc.2+build.75", "0.9.20-rc.2+build.85", "0.9.20-rc.2+build.86", version.c_str()}) {
+                   "Build 88 upgrade manifest does not match the shipped installer contract");
+    sources.expect(from.is_array(), "Build 88 upgrade sources must be an array");
+    for (const auto* supported : {"0.9.20-rc.2+build.75", "0.9.20-rc.2+build.86", "0.9.20-rc.2+build.87", version.c_str()}) {
         sources.expect(std::find(from.begin(), from.end(), supported) != from.end(),
-                       std::string("Build 87 is missing a direct upgrade from ") + supported);
+                       std::string("Build 88 is missing a direct upgrade from ") + supported);
     }
     sources.expect(manifest.at("hub_migration") == 14 && sources.sql_file_count("database/migrations") == 17,
-                   "Build 87 native migration level differs from its manifest");
+                   "Build 88 native migration level differs from its manifest");
     sources.expect(manifest.at("webadmin_migration") == 11 && sources.sql_file_count("database/stage4") == 11,
-                   "Build 87 WebAdmin migration level differs from its manifest");
+                   "Build 88 WebAdmin migration level differs from its manifest");
 }
 } // namespace
 
@@ -27,7 +27,7 @@ int main(int argc, char** argv) {
     return test_main([&] {
         require(argc == 2, "Expected the project source directory");
         SourceChecks sources(argv[1]);
-        const std::string version = "0.9.20-rc.2+build.87";
+        const std::string version = "0.9.20-rc.2+build.88";
         sources.check("CMakeLists.txt", {"set(DC24H_VERSION \"" + version + "\")",
             "add_beta_fixture_test(beta.baseline ", "add_test(NAME beta.release.gate COMMAND beta_release_gate_tests ",
             "add_subdirectory(cmake/source-policy)", "add_test(NAME remote.pilot.preflight "});
@@ -40,7 +40,8 @@ int main(int argc, char** argv) {
         sources.check(".github/workflows/build.yml",
             {"ctest --test-dir", "npm test", "npm run test:e2e", "npm run test:integration",
              "npm run test:static-preview", "DC24H_REQUIRE_APACHE_TESTS=ON",
-             "npm audit --omit=dev --audit-level=high", "sanitizer: [address, undefined]",
+             "npm audit --omit=dev --audit-level=high", "npm audit --include=dev --include=prod --audit-level=high",
+             "sanitizer: [address, undefined]",
              "needs: [application, sanitizers, webadmin-static-preview]", R"(test "$STATIC_PREVIEW_RESULT" = success)"});
         sources.check("webadmin/server/remote-gateway.ts",
             {R"(new Set(["challenge", "login", "session", "summary", "logout", "passkey/devices", ...passkeyPost]))",
@@ -48,7 +49,7 @@ int main(int argc, char** argv) {
             {R"("/api/v1/management/configuration/write")", R"("/api/v1/management/hub/start")"});
         sources.check("webadmin/server/remote-main.ts",
             {R"(app.listen(port, "127.0.0.1")", "Public remote gateway is disabled", "mfaVerify: mfa.verify",
-             "remoteAuditRecord(event, Date.now())"});
+             "remoteAuditRecord(event, now)"});
         sources.check("config/apache2-webadmin-remote.conf.example",
             {"Listen 127.0.0.1:8443", "ProxyRequests Off", "Require local"}, {"0.0.0.0:8443"});
         sources.check("config/apache2-webadmin-https.conf.example", {}, {"/remote/v1/", "ProxyPass /remote"});
@@ -62,6 +63,7 @@ int main(int argc, char** argv) {
         sources.check("doc/us/RELEASE_BETA_0.3.md", {"beta-0.3.12", "CI", "MFA", "rollback", "manual"});
         sources.check("doc/pl/RELEASE_BETA_0.3.md", {"beta-0.3.12", "CI", "MFA", "wycofanie", "ręczna"});
         sources.check("src/operations/remote_pilot_main.cpp", {"--ca-file"});
+        sources.check("src/operations/installer/install_upgrade.cpp", {"prepare_stage4_release(source, build.path, settings.node)"});
         check_upgrade(sources, version);
         sources.finish();
     });

@@ -1,9 +1,10 @@
 import { test, expect, type Route } from "@playwright/test";
+import { WEBADMIN_VERSION } from "../src/lib/status.ts";
 
 const sessionCsrf = "d".repeat(64);
 const snapshot = {
   schema: 1, mode: "read-only",
-  server: { version: "0.9.20-rc.1+build.38", running: true, uptime_seconds: 123 },
+  server: { version: WEBADMIN_VERSION, running: true, uptime_seconds: 123 },
   network: { active_connections: 5, accepted_connections: 22 },
   users: { online: 4, peak_online: 7 },
   chat: { received: 10, rejected: 1 },
@@ -32,6 +33,55 @@ test("a successful logout in one tab clears a sibling's private metrics and acti
     await expect(sibling.getByText("Active connections")).toHaveCount(0);
     await expect(sibling.getByRole("button", { name: "Sign out" })).toHaveCount(0);
   } finally { await sibling.close(); }
+});
+
+test("a late initial session response cannot revive a session revoked by a sibling tab", async ({ page }) => {
+  await page.addInitScript(() => {
+    const fetch = window.fetch.bind(window);
+    let started = 0;
+    let completed = 0;
+    window.fetch = async (...args) => {
+      const sessionProbe = args[0] === "/remote/v1/session";
+      if (sessionProbe) document.documentElement.dataset.sessionProbesStarted = String(++started);
+      const response = await fetch(...args);
+      if (sessionProbe) {
+        const json = response.json.bind(response);
+        response.json = async () => {
+          const value: unknown = await json();
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            document.documentElement.dataset.sessionProbesCompleted = String(++completed);
+          }));
+          return value;
+        };
+      }
+      return response;
+    };
+  });
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/remote/v1/session", async route => {
+    await pending;
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
+      schema: 1, authenticated: true, mfa: true, mode: "read-only", csrf: sessionCsrf, expires_in: 600,
+    }) });
+  });
+  await page.route("**/remote/v1/summary", route => route.fulfill({ status: 200,
+    contentType: "application/json", body: JSON.stringify(snapshot) }));
+  await page.goto("/remote.html");
+  const html = page.locator("html");
+  await expect(html).toHaveAttribute("data-session-probes-started", /[1-9]/);
+  const started = (await html.getAttribute("data-session-probes-started"))!;
+  await page.evaluate(() => {
+    const sibling = new BroadcastChannel("dc24h-remote-session");
+    sibling.postMessage("session-revoked");
+    sibling.close();
+  });
+  const expired = page.getByText("Your session expired or was revoked. Sign in again.");
+  await expect(expired).toBeVisible();
+  release();
+  await expect(html).toHaveAttribute("data-session-probes-completed", started);
+  await expect(expired).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign out" })).toHaveCount(0);
 });
 
 test("a new password plus TOTP login invalidates the prior sibling view in EN and PL", async ({ page, context }) => {
@@ -209,7 +259,7 @@ test("remote read-only screen needs a session, supports EN/PL and never offers h
   await page.getByLabel("Hasło konta").fill("example-proof");
   await page.getByLabel("Kod uwierzytelniający (6 cyfr)").fill("123456");
   await page.getByRole("button", { name: "Zaloguj", exact: true }).click();
-  await expect(page.getByText("0.9.20-rc.1+build.38")).toBeVisible();
+  await expect(page.getByText(WEBADMIN_VERSION, { exact: true })).toBeVisible();
   await expect(page.getByText(/Pozostały czas sesji \(orientacyjny\):/)).toBeVisible();
   await expect(page.getByText("Aktywne połączenia")).toBeVisible();
   await expect(page.getByText("Użytkownicy online")).toBeVisible();
@@ -239,14 +289,14 @@ test("remote read-only screen needs a session, supports EN/PL and never offers h
   await expect(page.getByRole("region", { name: "Prywatny przegląd incydentów" })).toHaveCount(0);
 });
 
-test("local passkey inventory exposes only this account's device actions and revokes the browser session", async ({ page }) => {
+test("local passkey inventory rotates the browser session across tabs and clears it on revocation", async ({ page, context }) => {
   let revoked = false;
   let name = "My phone";
   let holdSummary = false;
   let staleSummary!: Route;
   let signalStale!: () => void;
   const staleStarted = new Promise<void>(resolve => { signalStale = resolve; });
-  await page.route("**/remote/v1/session", route => route.fulfill({
+  await context.route("**/remote/v1/session", route => route.fulfill({
     status: revoked ? 401 : 200, contentType: "application/json",
     body: revoked ? '{"error":"unauthorized"}' : JSON.stringify({
       schema: 1, authenticated: true, mfa: true, mode: "read-only", csrf: sessionCsrf, expires_in: 600,
@@ -258,6 +308,9 @@ test("local passkey inventory exposes only this account's device actions and rev
       status: 200, contentType: "application/json", body: JSON.stringify(snapshot),
     });
   });
+  await context.route("**/remote/v1/summary", route => route.fulfill({
+    status: 200, contentType: "application/json", body: JSON.stringify(snapshot),
+  }));
   await page.route("**/remote/v1/passkey/devices", route => route.fulfill({
     status: 200, contentType: "application/json", body: JSON.stringify({ schema: 1, devices: [{
       id: "p".repeat(32), name, device_type: "multiDevice", backed_up: true,
@@ -281,6 +334,9 @@ test("local passkey inventory exposes only this account's device actions and rev
   await page.goto("/remote.html");
   await expect(page.getByText("Passkeys / trusted devices")).toBeVisible();
   await expect(page.getByText("Active connections")).toBeVisible();
+  const sibling = await context.newPage();
+  await sibling.goto("/remote.html");
+  await expect(sibling.getByText("Active connections")).toBeVisible();
   await page.getByRole("button", { name: "Refresh devices" }).click();
   await expect(page.getByText("My phone")).toBeVisible();
   holdSummary = true;
@@ -289,6 +345,8 @@ test("local passkey inventory exposes only this account's device actions and rev
   await page.getByLabel("Device name").fill("Work laptop");
   await page.getByRole("button", { name: "Rename" }).click();
   await expect(page.getByText("Work laptop")).toBeVisible();
+  await expect(sibling.getByText("Your session expired or was revoked. Sign in again.")).toBeVisible();
+  await expect(sibling.getByText("Active connections")).toHaveCount(0);
   // The delayed read still belongs to the old session cookie, revoked by
   // the rename. Its 403 must not invalidate the successful rotated session.
   const oldResponse = page.waitForResponse(response =>
@@ -310,11 +368,12 @@ test("local passkey inventory exposes only this account's device actions and rev
   await expect(page.getByText("The key was revoked and sessions were ended.")).toBeVisible();
 });
 
-test("device inventory outage removes stale device actions without losing read-only session", async ({ page }) => {
+test("device inventory outages on refresh and after rotation clear stale device actions", async ({ page }) => {
   let outage = false;
+  let csrf = sessionCsrf;
   await page.route("**/remote/v1/session", route => route.fulfill({
     status: 200, contentType: "application/json", body: JSON.stringify({ schema: 1,
-      authenticated: true, mfa: true, mode: "read-only", csrf: sessionCsrf, expires_in: 90 }),
+      authenticated: true, mfa: true, mode: "read-only", csrf, expires_in: 90 }),
   }));
   await page.route("**/remote/v1/summary", route => route.fulfill({
     status: 200, contentType: "application/json", body: JSON.stringify(snapshot),
@@ -326,6 +385,12 @@ test("device inventory outage removes stale device actions without losing read-o
       created_at: 1000, last_used_at: null,
     }]}),
   }));
+  await page.route("**/remote/v1/passkey/device/rename", route => {
+    csrf = "a".repeat(64);
+    outage = true;
+    return route.fulfill({ status: 200, contentType: "application/json",
+      body: JSON.stringify({ schema: 1, renamed: true, csrf }) });
+  });
   await page.goto("/remote.html");
   await expect(page.getByText(/Session time remaining \(approximate\):/)).toBeVisible();
   await page.getByRole("button", { name: "Refresh devices" }).click();
@@ -335,6 +400,16 @@ test("device inventory outage removes stale device actions without losing read-o
   await page.getByRole("button", { name: "Refresh devices" }).click();
   await expect(page.getByText("Current key")).toHaveCount(0);
   await expect(page.getByText(/Device list is unavailable/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Revoke" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+
+  outage = false;
+  await page.getByRole("button", { name: "Refresh devices" }).click();
+  await expect(page.getByText("Current key")).toBeVisible();
+  await page.getByLabel("Device name").fill("Renamed key");
+  await page.getByRole("button", { name: "Rename" }).click();
+  await expect(page.getByText(/Device list is unavailable/)).toBeVisible();
+  await expect(page.getByText("Passkey operation completed.")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Revoke" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
 });
@@ -548,6 +623,28 @@ test("source-age budget expires early even with a fresh browser receipt", async 
   await expect(page.getByText("Odczyt nieaktualny; poprzednie liczniki ukryto do czasu weryfikacji.")).toBeVisible();
   await expect(page.getByRole("region", { name: "Zachowana lokalna historia incydentów (nie na żywo)" })).toHaveCount(0);
   expect(reads).toBeGreaterThan(1);
+});
+
+test("delayed summary delivery consumes the source-age budget", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-11-24T12:00:00Z") });
+  await page.route("**/remote/v1/session", route => route.fulfill({ status: 200,
+    contentType: "application/json", body: JSON.stringify({ schema: 1, authenticated: true,
+      mfa: true, mode: "read-only", csrf: sessionCsrf, expires_in: 600 }) }));
+  let firstRead: Route | undefined;
+  await page.route("**/remote/v1/summary", route => { firstRead ??= route; });
+  await page.goto("/remote.html");
+  await expect.poll(() => !!firstRead).toBe(true);
+  await page.clock.runFor(6_000);
+  await firstRead!.fulfill({ status: 200, contentType: "application/json",
+    body: JSON.stringify({ ...snapshot, observation: { schema: 1, source_age_ms: 10_000 } }) });
+  const metrics = page.getByText("Active connections");
+  await expect(metrics).toBeVisible();
+  await page.clock.runFor(28_000);
+  await expect(metrics).toBeVisible();
+  await page.clock.runFor(2_000);
+  await expect(metrics).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Private incident overview" })).toHaveCount(0);
+  await expect(page.getByText("Read expired; old counters are hidden until a verified refresh.")).toBeVisible();
 });
 
 test("remote view clears previously displayed metrics after session expiration", async ({ page }) => {

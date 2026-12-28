@@ -13,7 +13,7 @@ std::string ban_json(const bans::Record& r){
 
 std::string ban_write_response(const bans::Record& record) {
     const auto now = bans::Directory::now();
-    return response(200, "{\"maintenance\":true,\"restart_required\":true,\"observed_at\":" +
+    return response(200, "{\"maintenance\":true,\"restart_required\":false,\"observed_at\":" +
         std::to_string(now) + ",\"ban\":" + ban_json(record) + "}");
 }
 
@@ -36,7 +36,7 @@ std::string serve_bans(const Request& request, admin::Engine& engine, std::uint6
         auto rows=engine.bans_list(after,filter,now,page_size+1);
         const bool more=rows.size()>page_size;
         if(more){rows.pop_back();}
-        std::string output="{\"maintenance\":true,\"restart_required\":true,\"observed_at\":"+std::to_string(now)+",\"bans\":[";
+        std::string output="{\"maintenance\":true,\"restart_required\":false,\"observed_at\":"+std::to_string(now)+",\"bans\":[";
         for(const auto& r:rows){if(output.back()!='['){output+=',';}output+=ban_json(r);}
         return response(200,output+"],\"next_after\":"+(more?json_string(std::to_string(rows.back().id)):"null")+"}");
     }

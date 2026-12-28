@@ -149,6 +149,8 @@ int fake_apt(const Arguments& args) {
         return arg == "indextargets" || arg == "update" || arg == "install";
     });
     require(kind != args.end(), "Unexpected APT invocation");
+    const bool downloading = std::ranges::find(args, "--download-only") != args.end();
+    const std::string action = *kind == "install" && downloading ? "download" : *kind;
     constexpr std::string_view prefix = "Dir::Etc::sourcelist=";
     const auto scoped = std::ranges::find_if(args, [&](std::string_view arg) { return arg.starts_with(prefix); });
 
@@ -158,23 +160,29 @@ int fake_apt(const Arguments& args) {
         source = scoped->substr(prefix.size());
         content = read_file(source);
     }
-    const auto previous = std::ranges::count_if(history, [&](const Json& call) { return call.at(0) == *kind; });
-    history.push_back(Json::array({*kind, source.string(), content, args}));
+    const auto previous = static_cast<std::size_t>(std::ranges::count_if(history, [&](const Json& call) {
+        return call.at(0) == action;
+    }));
+    history.push_back(Json::array({action, source.string(), content, args}));
     write_private_file(history_path, history.dump());
 
     if (*kind == "indextargets") {
         require(args.size() >= 3 && Arguments(args.end() - 3, args.end()) ==
                 Arguments{"--no-release-info", "--format", "$(IDENTIFIER)"}, "Unexpected index options");
-        std::cout << Json::parse(variable("DC24H_APT_INDEX_RESULTS"))
-                         .at(static_cast<std::size_t>(previous)).get<std::string>() << '\n';
-    } else if (*kind == "update") {
-        return Json::parse(variable("DC24H_APT_UPDATES")).at(static_cast<std::size_t>(previous)).get<int>();
-    } else {
-        require(args.size() >= 4 && Arguments(args.end() - 4, args.end()) ==
-                Arguments{"install", "-y", "--no-install-recommends", "test-package"}, "Unexpected install options");
-        return Json::parse(variable("DC24H_APT_INSTALL_STATUS")).get<int>();
+        std::cout << Json::parse(variable("DC24H_APT_INDEX_RESULTS")).at(previous).get<std::string>() << '\n';
+        return 0;
     }
-    return 0;
+    if (*kind == "update") {
+        return Json::parse(variable("DC24H_APT_UPDATES")).at(previous).get<int>();
+    }
+    const bool cache_only = std::ranges::find(args, "--no-download") != args.end();
+    require(downloading != cache_only, "APT must use --download-only for acquisition and --no-download for installation");
+    require(args.size() >= 4 && Arguments(args.end() - 4, args.end()) ==
+            Arguments{"install", "-y", "--no-install-recommends", "test-package"}, "Unexpected install options");
+    if (downloading) {
+        return Json::parse(variable("DC24H_APT_DOWNLOADS")).at(previous).get<int>();
+    }
+    return Json::parse(variable("DC24H_APT_INSTALL_STATUS")).get<int>();
 }
 
 struct AptFixture {
@@ -203,13 +211,15 @@ struct AptFixture {
         fs::create_symlink(binary, work.path / "apt-get");
     }
 
-    std::pair<CapturedCommand, Json> run(bool hosted, const Json& indexes, const Json& updates, int install_status = 0) {
+    std::pair<CapturedCommand, Json> run(bool hosted, const Json& indexes, const Json& updates,
+                                         const Json& downloads, int install_status = 0) {
         const auto result = capture({"/bin/bash", script.string(), "test-package"}, 10s, {},
             {"PATH=" + work.path.string() + ':' + variable("PATH"),
              hosted ? "GITHUB_ACTIONS=true" : "GITHUB_ACTIONS=false",
              hosted ? "RUNNER_ENVIRONMENT=github-hosted" : "RUNNER_ENVIRONMENT=",
              "DC24H_APT_HISTORY=" + history_path.string(), "DC24H_APT_INDEX_RESULTS=" + indexes.dump(),
-             "DC24H_APT_UPDATES=" + updates.dump(), "DC24H_APT_INSTALL_STATUS=" + std::to_string(install_status)});
+             "DC24H_APT_UPDATES=" + updates.dump(), "DC24H_APT_DOWNLOADS=" + downloads.dump(),
+             "DC24H_APT_INSTALL_STATUS=" + std::to_string(install_status)});
         return {result, fs::exists(history_path) ? Json::parse(read_file(history_path)) : Json::array()};
     }
 };
@@ -223,12 +233,13 @@ std::vector<std::string> call_order(const Json& history) {
 }
 
 std::pair<CapturedCommand, Json> run_hosted_apt(const fs::path& root, const fs::path& binary,
-    const std::optional<std::string>& original, std::string_view codename, const Json& indexes) {
+    const std::optional<std::string>& original, std::string_view codename, const Json& indexes,
+    const Json& downloads = {0}) {
     AptFixture fixture(root, binary, codename);
     if (original) {
         write_private_file(fixture.source, *original);
     }
-    auto [result, calls] = fixture.run(true, indexes, {0});
+    auto [result, calls] = fixture.run(true, indexes, {0}, downloads);
     if (original) {
         require(read_file(fixture.source) == *original, "APT modified the runner's Ubuntu sources");
     } else {
@@ -242,9 +253,12 @@ std::pair<CapturedCommand, Json> run_hosted_apt(const fs::path& root, const fs::
     return {std::move(result), std::move(calls)};
 }
 
-void same_sources(const Json& probe, const Json& update, const Json& install) {
-    require(probe.at(1) == update.at(1) && update.at(1) == install.at(1) &&
-            probe.at(2) == update.at(2) && update.at(2) == install.at(2), "APT selected inconsistent sources");
+void same_sources(const Json& calls, std::size_t selected_probe) {
+    const auto& probe = calls.at(selected_probe);
+    for (auto index = selected_probe + 1; index < calls.size(); ++index) {
+        const auto& call = calls.at(index);
+        require(probe.at(1) == call.at(1) && probe.at(2) == call.at(2), "APT selected inconsistent sources");
+    }
 }
 
 void apt_uses_https(const fs::path& root, const fs::path& binary) {
@@ -253,14 +267,17 @@ void apt_uses_https(const fs::path& root, const fs::path& binary) {
         "Suites: noble noble-updates\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n"
         "\nTypes: deb\nURIs: http://security.ubuntu.com/ubuntu\nSuites: noble-security\n"
         "Components: main\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n";
-    const auto [result, calls] = run_hosted_apt(root, binary, original, "noble", {"Packages"});
+    const auto [result, calls] = run_hosted_apt(root, binary, original, "noble", {"Packages"}, {100, 0});
     result.expect(0);
-    require(call_order(calls) == Arguments{"indextargets", "update", "install"}, "Unexpected hosted APT order");
-    same_sources(calls.at(0), calls.at(1), calls.at(2));
+    require(call_order(calls) == Arguments{"indextargets", "update", "download", "download", "install"},
+            "Unexpected hosted APT order");
+    same_sources(calls, 0);
     const auto update = calls.at(1).at(3).get<Arguments>();
-    const auto install = calls.at(2).at(3).get<Arguments>();
     require(std::ranges::find(update, "APT::Update::Error-Mode=any") != update.end(), "APT update can use stale indexes");
-    require(std::ranges::find(install, "APT::Update::Error-Mode=any") == install.end(), "Unexpected APT install option");
+    for (auto index = std::size_t{2}; index < calls.size(); ++index) {
+        const auto args = calls.at(index).at(3).get<Arguments>();
+        require(std::ranges::find(args, "APT::Update::Error-Mode=any") == args.end(), "Unexpected APT install option");
+    }
 
     auto expected = original;
     replace_all(expected, "mirror+file:/etc/apt/apt-mirrors.txt", "https://archive.ubuntu.com/ubuntu/");
@@ -282,11 +299,11 @@ void apt_fallback(const fs::path& root, const fs::path& binary) {
         const auto [result, calls] = run_hosted_apt(root, binary, original, "resolute", targets);
         result.expect(0);
         auto expected_order = Arguments(targets.size(), "indextargets");
-        expected_order.insert(expected_order.end(), {"update", "install"});
+        expected_order.insert(expected_order.end(), {"update", "download", "install"});
         require(call_order(calls) == expected_order, "Unexpected hosted fallback APT order");
-        const auto& probe = calls.at(calls.size() - 3);
-        const auto& update = calls.at(calls.size() - 2);
-        same_sources(probe, update, calls.back());
+        const auto& probe = calls.at(targets.size() - 1);
+        const auto& update = calls.at(targets.size());
+        same_sources(calls, targets.size() - 1);
         require(update.at(2) == "Types: deb\nURIs: https://archive.ubuntu.com/ubuntu/\n"
                 "Suites: resolute resolute-updates resolute-backports resolute-security\n"
                 "Components: main restricted universe multiverse\n"
@@ -302,24 +319,28 @@ void apt_fallback(const fs::path& root, const fs::path& binary) {
 }
 
 void apt_retries(const fs::path& root, const fs::path& binary) {
-    struct Case { Json updates; int install; int status; Arguments calls; };
+    struct Case { Json updates; Json downloads; int install; int status; Arguments calls; };
     const std::vector<Case> cases{
-        {{0}, 0, 0, {"update", "install"}},
-        {{124, 0}, 0, 0, {"update", "update", "install"}},
-        {{100, 0}, 0, 0, {"update", "update", "install"}},
-        {{124, 124}, 0, 124, {"update", "update"}},
-        {{100, 124}, 0, 124, {"update", "update"}},
-        {{0}, 100, 100, {"update", "install"}},
-        {{0}, 124, 124, {"update", "install"}},
+        {{0}, {0}, 0, 0, {"update", "download", "install"}},
+        {{124, 0}, {0}, 0, 0, {"update", "update", "download", "install"}},
+        {{100, 0}, {0}, 0, 0, {"update", "update", "download", "install"}},
+        {{124, 124}, {}, 0, 124, {"update", "update"}},
+        {{100, 124}, {}, 0, 124, {"update", "update"}},
+        {{0}, {124, 100, 0}, 0, 0, {"update", "download", "download", "download", "install"}},
+        {{0}, {124, 100, 124}, 0, 124, {"update", "download", "download", "download"}},
+        {{0}, {0}, 100, 100, {"update", "download", "install"}},
+        {{0}, {0}, 124, 124, {"update", "download", "install"}},
     };
     for (const auto& fixture : cases) {
         AptFixture apt(root, binary, "noble");
-        const auto [result, calls] = apt.run(false, Json::array(), fixture.updates, fixture.install);
+        const auto [result, calls] = apt.run(false, Json::array(), fixture.updates, fixture.downloads, fixture.install);
         result.expect(fixture.status);
         require(call_order(calls) == fixture.calls, "Unexpected APT retry or install");
         require(result.out.empty(), "APT helper wrote unexpected stdout");
         if (fixture.calls.back() == "update") {
             contains(result.err, "refusing package installation");
+        } else if (fixture.calls.back() == "download") {
+            contains(result.err, "APT archive download attempts exhausted; refusing installation");
         }
     }
 }

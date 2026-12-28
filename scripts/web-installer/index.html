@@ -108,10 +108,11 @@
 
     <fieldset id="accounts" hidden disabled>
       <legend>Jedno konto Ownera — Hub i WebAdmin</legend>
-      <p>Wybierz wspólny login i hasło. To samo konto Właściciela służy do logowania do huba i WebAdmin. WebAdmin nadal wymaga potwierdzenia kodem e-mail.</p>
+      <p>Wybierz wspólny login. WebAdmin wymaga potwierdzenia kodem e-mail.</p>
       <div class="grid">
         <label>Login Ownera (Hub i WebAdmin) <input name="web_owner" autocomplete="username" required></label>
-        <label>Hasło Ownera (Hub i WebAdmin) <input name="web_password" type="password" autocomplete="new-password" minlength="15" required></label>
+        <label><span id="owner-password-label">Hasło WebAdmina</span> <input name="web_password" type="password" autocomplete="new-password" minlength="15" required></label>
+        <label id="owner-adc-password-label">Hasło ADCS <input name="owner_adc_password" type="password" autocomplete="new-password" minlength="15" required></label>
         <label>E-mail do kodów logowania <input name="owner_email" type="email" required></label>
       </div>
       <p>CID zostanie pobrany i zweryfikowany automatycznie podczas logowania klienta ADCS. Nie zapisujemy powiązania CID z kontem w bazie. Najpierw potwierdź kod e-mail w WebAdmin, następnie zrestartuj hub i połącz się z nim wybranym loginem i hasłem przez ADCS.</p>

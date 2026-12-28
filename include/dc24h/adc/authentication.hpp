@@ -34,7 +34,7 @@ struct PasswordAuthentication {
     bool challenge_deferred{false};
 };
 using AuthenticationPreparation = std::variant<GuestAuthentication,DeniedAuthentication,PasswordAuthentication>;
-// Immutable trusted startup policy: no SQL, blocking work or password KDF on
+// Immutable trusted policy: no SQL, blocking work or password KDF on
 // the reactor. prepare may identify an account without decrypting. A bounded
 // secret is decrypted only in open_challenge, after admission has been granted.
 class AuthenticationSource {
@@ -51,5 +51,9 @@ public:
     }
     [[nodiscard]] virtual bool allows_identity(std::string_view nickname, std::string_view cid,
         std::optional<std::uint64_t> account) const noexcept = 0;
+    // Keep an authenticated lifetime only if the new snapshot still admits its
+    // identity and the credential used for its proof is unchanged.
+    [[nodiscard]] virtual std::optional<accounts::Role> revalidate(const AuthenticationSource&,
+        std::string_view, users::Transport, std::uint64_t) const noexcept { return std::nullopt; }
 };
 } // namespace dc24h::adc

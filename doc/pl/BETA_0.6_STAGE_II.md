@@ -1,6 +1,6 @@
 # beta-0.6.1–beta-0.6.16 — Etap II: wspólny przegląd i poprawki
 
-Jedna gałąź: `beta-0.6.x-stage-full` · [Issue #236](https://github.com/adrianf87/dc24h.eu-high-starter/issues/236) · [roboczy PR #237](https://github.com/adrianf87/dc24h.eu-high-starter/pull/237). Etap I przeszedł CI dla `ea3cd114`. **Etap II czeka na osobne, pełne testy GitHub CI dla nowego SHA.** Bez wdrożenia, scalenia i zatwierdzenia produkcyjnego.
+Etap I przeszedł CI dla `ea3cd114`. Zachowany commit scalenia odnotowuje zaliczenie testów Etapu II dla `2cb8935a`, scalenie PR #237 z gałęzi `beta-0.6.x-stage-full` i zamknięcie #236. Build 88 wymaga kwalifikacji dla własnego commita. [Historyczne scalenie](https://github.com/adrianf87/dc24h.eu/commit/620026216f2f7e19cb55d832b0c91aa26f94d8b2)
 
 ## Wyniki przeglądu wszystkich 16 zadań
 
@@ -20,7 +20,7 @@ Jedna gałąź: `beta-0.6.x-stage-full` · [Issue #236](https://github.com/adria
 
 Lokalne testy obejmują awarie snapshot/restore, guardy provenance/authenticated-gate/token-rotation/chaos/endurance, parser statusu/audytu React, TypeScript i produkcyjny build WebAdmin. Uruchomienie przeglądarki lub procesów sieciowych w ograniczonym lokalnym workspace nie stanowi dowodu PASS; dowód pochodzi z hosted CI.
 
-## Warunki zakończenia Etapu II
+## Historyczne warunki zakończenia Etapu II
 
 1. Pełne CI na **identycznym końcowym SHA**: C++ Debug/Release, WebAdmin, Playwright i audyt npm na Ubuntu 22.04/24.04/26.04; ASan/UBSan, CodeQL, rzeczywisty systemd, ADC/ADCS/TLS, oddzielne próby awarii, uwierzytelniony prywatny HTTPS, MariaDB v11 + pięć plików, świeże logowanie i historyczny rollback. Żaden wymagany job nie może być pominięty, anulowany, niekompletny, z nieaktualnego SHA ani niezaliczony.
 2. W Issue/PR zapisać SHA, linki do przebiegów oraz zanonimizowane wyniki: 24/24 żądania HTTPS hasło+TOTP przez prywatny C++→Node→Apache z p50/p95/p99/RPS/CPU/RSS, po 12/12 ADC i ADCS, trzy okna obciążeniowe dla każdego profilu, sześć prób awarii, wynik kopii/odtworzenia i rollbacku. Wyniki testowe **nie są** pomiarem produkcyjnej pojemności ani RPO/RTO.

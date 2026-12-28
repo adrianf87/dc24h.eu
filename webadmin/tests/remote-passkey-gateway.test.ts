@@ -23,28 +23,31 @@ test("passkey gateway binds login and enrollment to one-use challenges, password
       createdAt: 10, lastUsedAt: null, revokedAt: null });
     const ceremonies = {
       beginLogin: async () => ({ challenge: "passkey-challenge", allowCredentials: [{ id }] }),
-      finishLogin: async (_actor: string, challenge: string, response: { valid: boolean; expireBeforeReturn?: boolean }) => {
+      finishLogin: async (_actor: string, challenge: string, response: { valid: boolean; expireBeforeReturn?: boolean },
+        _at: number, canRecordUse: () => boolean) => {
         if (response.expireBeforeReturn) now += 61_000;
-        return challenge === "passkey-challenge" && response.valid;
+        return challenge === "passkey-challenge" && response.valid && canRecordUse();
       },
       beginEnrollment: async () => {
         const hold = pausedEnrollment;
         if (hold) { pausedEnrollment = null; hold.entered(); await hold.resume; }
         return { challenge: "enrollment-challenge", rp: { id: "localhost" } };
       },
-      finishEnrollment: async (_actor: string, challenge: string, response: { valid: boolean; expireBeforePersist?: boolean }, at: number,
-        beforePersist: () => Promise<boolean>) => {
-        if (response.expireBeforePersist) now += 51_000;
-        if (challenge !== "enrollment-challenge" || !response.valid || !await beforePersist()) return false;
-        store.add({ id: "z".repeat(32), actor: "7", userHandle: handle, publicKey: "q".repeat(60),
-          counter: 0, deviceType: "singleDevice", backedUp: false, transports: [],
-          name: "Passkey", createdAt: at, lastUsedAt: null, revokedAt: null });
-        return true;
+      finishEnrollment: async (_actor: string, challenge: string, response: { valid: boolean }, at: number,
+        authorizedPersist: (persist: () => void) => Promise<boolean>) => {
+        if (challenge !== "enrollment-challenge" || !response.valid) return false;
+        onEnrollmentVerified?.();
+        return authorizedPersist(() => {
+          store.add({ id: "z".repeat(32), actor: "7", userHandle: handle, publicKey: "q".repeat(60),
+            counter: 0, deviceType: "singleDevice", backedUp: false, transports: [],
+            name: "Passkey", createdAt: at, lastUsedAt: null, revokedAt: null });
+        });
       },
     } as unknown as PasskeyCeremonies;
     const events: string[] = [], called: string[] = [];
     let now = 100_000;
     let grantsAllowed = true;
+    let onEnrollmentVerified: (() => void) | undefined;
     let pausedAuthorization: { entered: () => void; resume: Promise<void> } | null = null;
     let pausedEnrollment: { entered: () => void; resume: Promise<void> } | null = null;
     let pausedBody: { name: string; entered: () => void; resume: Promise<void> } | null = null;
@@ -249,21 +252,29 @@ test("passkey gateway binds login and enrollment to one-use challenges, password
     const freshSession = freshLogin.cookies[0]!.split(";")[0]!;
     const freshSessionCsrf = JSON.parse(freshLogin.body).csrf as string;
 
-    // Issue the enrollment challenge 10s after login, then let verification
-    // finish 51s later: the challenge is valid, but re-verification is stale.
+    // Let freshness expire during the final C++ check, while the
+    // authenticator's enrollment challenge is still valid.
     now += 10_000;
     const staleEnrollment = await call("passkey/enroll/options", "POST", {},
       csrfHeader(freshSessionCsrf, freshSession));
     assert.equal(staleEnrollment.status, 200);
-    assert.equal((await call("passkey/enroll/finish", "POST",
-      { response: { valid: true, expireBeforePersist: true } },
-      csrfHeader(freshSessionCsrf, freshSession))).status, 403,
-    "expired re-verification cannot register a credential even with a valid challenge");
+    let enteredCommitCheck!: () => void, releaseCommitCheck!: () => void;
+    const commitCheckStarted = new Promise<void>(resolve => { enteredCommitCheck = resolve; });
+    const commitCheckRelease = new Promise<void>(resolve => { releaseCommitCheck = resolve; });
+    onEnrollmentVerified = () => { pausedAuthorization = { entered: enteredCommitCheck, resume: commitCheckRelease }; };
+    const delayedEnrollment = call("passkey/enroll/finish", "POST", { response: { valid: true } },
+      csrfHeader(freshSessionCsrf, freshSession));
+    await commitCheckStarted;
+    now += 51_000;
+    releaseCommitCheck();
+    assert.equal((await delayedEnrollment).status, 403,
+      "stale browser authentication invalidates a verified enrollment before persistence");
+    onEnrollmentVerified = undefined;
     assert.equal(store.forActor("7").length, 1, "stale enrollment must not persist a key");
 
     // A password-authorized passkey re-login must not survive logout of its
     // predecessor while the *final* C++ permission recheck is still pending.
-    const raceStart = await call("challenge");
+    const raceStart = await call("challenge", "GET", {}, { cookie: freshSession });
     const raceCsrf = JSON.parse(raceStart.body).csrf as string;
     const raceOptions = await call("passkey/login/options", "POST", { actor_id: "7", password: "correct" },
       csrfHeader(raceCsrf, raceStart.cookies[0]!.split(";")[0]! + "; " + freshSession));
@@ -295,6 +306,7 @@ test("passkey gateway binds login and enrollment to one-use challenges, password
     assert.equal(nextLogin.status, 200);
     const nextSession = nextLogin.cookies[0]!.split(";")[0]!;
     const nextSessionCsrf = JSON.parse(nextLogin.body).csrf as string;
+    const beforeLogout = await call("challenge", "GET", {}, { cookie: nextSession });
     let signalEnrollment!: () => void;
     let resumeEnrollment!: () => void;
     const enteredEnrollment = new Promise<void>(resolve => { signalEnrollment = resolve; });
@@ -306,6 +318,11 @@ test("passkey gateway binds login and enrollment to one-use challenges, password
     resumeEnrollment();
     assert.equal((await lateOptions).status, 403,
       "logout during ceremony generation must not expose enrollment options");
+    const callsBefore = called.length;
+    const lateLoginOptions = await call("passkey/login/options", "POST", { actor_id: "7", password: "correct" },
+      csrfHeader(JSON.parse(beforeLogout.body).csrf as string, beforeLogout.cookies[0]!.split(";")[0]!));
+    assert.equal(lateLoginOptions.status, 403, "a challenge issued before logout must not start a new passkey login");
+    assert.equal(called.length, callsBefore, "the stale challenge must not reach C++ password verification");
 
     // A wall-clock reversal must invalidate a password-authorized pending
     // WebAuthn assertion instead of prolonging the challenge lifetime.
@@ -400,13 +417,14 @@ test("a passkey persisted before audit failure revokes every older actor session
     const ceremonies = {
       beginEnrollment: async () => ({ challenge: "enroll-audit-challenge" }),
       finishEnrollment: async (actor: string, challenge: string, _response: unknown, now: number,
-        beforePersist: () => Promise<boolean>) => {
-        if (challenge !== "enroll-audit-challenge" || !await beforePersist()) return false;
-        store.add({ actor, id: (++nextDevice === 1 ? "x" : "y").repeat(32), userHandle: store.userHandle(actor),
-          publicKey: "q".repeat(60), counter: 0, deviceType: "singleDevice", backedUp: false,
-          transports: [], name: "Device", createdAt: now, lastUsedAt: null, revokedAt: null });
-        if (throwAfterWrite) throw new Error("completion failed after persistent credential write");
-        return true;
+        authorizedPersist: (persist: () => void) => Promise<boolean>) => {
+        if (challenge !== "enroll-audit-challenge") return false;
+        return authorizedPersist(() => {
+          store.add({ actor, id: (++nextDevice === 1 ? "x" : "y").repeat(32), userHandle: store.userHandle(actor),
+            publicKey: "q".repeat(60), counter: 0, deviceType: "singleDevice", backedUp: false,
+            transports: [], name: "Device", createdAt: now, lastUsedAt: null, revokedAt: null });
+          if (throwAfterWrite) throw new Error("completion failed after persistent credential write");
+        });
       },
     } as unknown as PasskeyCeremonies;
     const gateway = remoteGateway({ socket: "/private/test.sock", token: "a".repeat(64) }, {

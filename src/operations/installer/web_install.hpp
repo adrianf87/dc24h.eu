@@ -14,7 +14,7 @@ struct BrowserEndpoints {
 
 BrowserEndpoints browser_endpoints(const fs::path& source, const WebSetupSettings& web, const Json& form,
                                    const Json& installed);
-Json browser_result(const InstallSettings& settings, bool public_trust, const std::string& scheme);
+Json browser_result(const InstallSettings& settings, bool public_trust);
 void run_web_install(const fs::path& source, const fs::path& support, const Strings& additional_sources,
                      const std::string& port);
 

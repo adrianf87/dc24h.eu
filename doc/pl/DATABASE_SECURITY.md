@@ -1,5 +1,7 @@
 # Bezpieczeństwo bazy danych — alpha-0.9.8
 
+W Build 88 natywna kopia jawnie używa poziomu izolacji repeatable read i sprawdza, czy tabele katalogu korzystają z InnoDB. Przywracanie blokuje puste tabele docelowe do zatwierdzenia transakcji. Obsługiwane wersje archiwów opisano poniżej.
+
 Obsługa awarii MariaDB i kopia zapasowa. Gałąź powstaje z main `2a2737b`. Nazwa gałęzi to `alpha-0.9.8`.
 
 Hub już trzyma jedną sesję bazy na skonfigurowanym gnieździe Unix albo transporcie TCP, wycofuje ją po utracie potwierdzenia i łączy ponownie tylko na żądanie właściciela. Ten etap dodaje jedną jawną kopię. To nie jest harmonogram, replika ani klucz INI.

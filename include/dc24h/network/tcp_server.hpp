@@ -165,6 +165,7 @@ public:
     [[nodiscard]] bool reload_tls();
     // Worker publishes only complete immutable SQL snapshots; reactor owns application.
     void publish_bans(std::shared_ptr<const bans::Directory> policy) noexcept;
+    void publish_authentication(std::shared_ptr<const adc::AuthenticationSource> policy) noexcept;
     void note_ban_refresh(bool success) noexcept;
     // Bounded single-slot handoff; the reactor alone changes live sessions.
     [[nodiscard]] std::optional<admin::KickError> request_kick(admin::VerifiedKickActor actor,
@@ -179,6 +180,7 @@ private:
     bool restart_requested_{};
     struct KickJob;
     struct Reactor;
+    void wake_reactor() noexcept;
     std::mutex kick_mu_;
     std::shared_ptr<KickJob> kick_job_;
     logging::Logger& logger_;
@@ -198,6 +200,7 @@ private:
     // Use the shared_ptr atomic free functions for compatibility with libstdc++ 11.
     std::shared_ptr<const adcs::Context> tls_context_;
     std::shared_ptr<const bans::Directory> pending_bans_;
+    std::shared_ptr<const adc::AuthenticationSource> pending_authentication_;
     std::atomic<bool> ban_degraded_{false};
     std::atomic<std::uint64_t> ban_reads_{0},ban_failures_{0},ban_applied_{0},ban_closed_{0};
     std::atomic<bans::Timestamp> ban_last_success_{0};

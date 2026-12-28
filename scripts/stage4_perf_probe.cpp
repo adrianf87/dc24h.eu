@@ -1,5 +1,7 @@
 #include "stage4_performance.hpp"
 
+#include <csignal>
+
 int main(int argc, char** argv) {
     using namespace beta_test;
     constexpr auto usage = "Usage: stage4_perf_probe --profile adc|adcs|webadmin|api --port PORT --ack-isolated "
@@ -17,6 +19,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     try {
+        require(std::signal(SIGPIPE, SIG_IGN) != SIG_ERR, "Cannot protect the probe from a closed connection");
         const auto report = run_stage4_probe(options);
         std::cout << report.dump() << '\n';
         return report.at("failure") == 0 ? 0 : 1;

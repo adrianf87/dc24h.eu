@@ -1,11 +1,12 @@
 // Local-only TOTP enrollment is deliberately out of band. Neither the seed
 // nor the replay ledger is ever returned by the browser gateway.
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { constants, closeSync, fstatSync, fsyncSync, readFileSync, readSync, writeSync } from "node:fs";
+import { constants, closeSync, fstatSync, fsyncSync, readSync, writeSync } from "node:fs";
+import type { Stats } from "node:fs";
 import { dirname, basename, join } from "node:path";
 import { assertPrivateParent, lstatPrivateLeaf, openPrivateLeaf, renamePrivateLeaf,
   syncPrivateParent, unlinkPrivateLeaf } from "./remote-private-path.ts";
-import { fingerprint, fingerprintPrivateFile } from "./private-catalog-integrity.ts";
+import { fingerprint, fingerprintPrivateFile, parsePrivateCatalog } from "./private-catalog-integrity.ts";
 
 type Secrets = Map<string, Buffer>;
 const actorPattern = /^[1-9][0-9]{0,18}$/;
@@ -15,10 +16,12 @@ const ledgerLimit = 1024 * 1024;
 const noncePattern = /^[0-9a-f]{32}$/;
 
 type ReplayEntry = { actor: string; step: number; nonce?: string };
+type ReplayPrefix = { size: number; digest: string };
 
-function visitReplayLedger(fd: number, visit: (entry: ReplayEntry) => void): void {
+function visitReplayLedger(fd: number, visit: (entry: ReplayEntry) => void, prior?: ReplayPrefix): ReplayPrefix {
   const size = fstatSync(fd).size;
   if (size > ledgerLimit) throw new Error("MFA replay ledger full");
+  if (prior && size < prior.size) throw new Error("MFA replay history changed; restart required");
   // An explicit offset is essential: O_APPEND advances the shared descriptor
   // on write, so readFileSync(fd) would miss records written by another process.
   const bytes = Buffer.alloc(size);
@@ -29,6 +32,10 @@ function visitReplayLedger(fd: number, visit: (entry: ReplayEntry) => void): voi
       if (count === 0) throw new Error("Truncated MFA replay ledger");
       offset += count;
     }
+    // Independent verifiers may append concurrently. Every byte already
+    // observed by this verifier must survive those appends unchanged.
+    if (prior && fingerprint(bytes.subarray(0, prior.size)) !== prior.digest)
+      throw new Error("MFA replay history changed; restart required");
     const text = bytes.toString("utf8");
     if (text && !text.endsWith("\n")) throw new Error("Incomplete MFA replay ledger");
     // A single trailing newline is canonical; an empty interior record is
@@ -46,17 +53,26 @@ function visitReplayLedger(fd: number, visit: (entry: ReplayEntry) => void): voi
       visit({ actor: row.actor, step: row.step as number,
         ...("nonce" in row ? { nonce: row.nonce as string } : {}) });
     }
+    return { size, digest: fingerprint(bytes) };
   } finally { bytes.fill(0); }
 }
 
+function checkPrivateFile(file: Stats): void {
+  if (!file.isFile() || file.uid !== process.geteuid?.() || file.nlink !== 1 || (file.mode & 0o077))
+    throw new Error("Unsafe MFA file");
+}
+
+function readEnrollment(path: string) {
+  const identity = lstatPrivateLeaf(path);
+  checkPrivateFile(identity);
+  if (identity.size > 16_384) throw new Error("MFA enrollment file too large");
+  return { identity, ...parsePrivateCatalog(path, identity) };
+}
+
 function privateFile(path: string, flags: number, create = false): number {
-  assertPrivateParent(path);
-  const uid = process.geteuid?.();
   const fd = openPrivateLeaf(path, flags, create ? 0o600 : undefined);
   try {
-    const file = fstatSync(fd);
-    if (!file.isFile() || file.uid !== uid || file.nlink !== 1 || (file.mode & 0o077))
-      throw new Error("Unsafe MFA file");
+    checkPrivateFile(fstatSync(fd));
     return fd;
   } catch (error) { closeSync(fd); throw error; }
 }
@@ -104,18 +120,8 @@ export function totpCodeForTest(seed: string, milliseconds: number): string {
 export function loadTotpVerifier(secretsPath: string, replayPath: string) {
   const secrets: Secrets = new Map();
   const lastUsed = new Map<string, number>();
-  const seedFd = privateFile(secretsPath, constants.O_RDONLY | constants.O_NONBLOCK);
-  const enrollmentIdentity = fstatSync(seedFd);
-  let enrollmentDigest = "";
+  const { identity: enrollmentIdentity, document: body, digest: enrollmentDigest } = readEnrollment(secretsPath);
   try {
-    if (enrollmentIdentity.size > 16_384) throw new Error("MFA enrollment file too large");
-    const bytes = readFileSync(seedFd);
-    let body: unknown;
-    try {
-      if (bytes.length !== enrollmentIdentity.size) throw new Error("MFA enrollment changed during read");
-      enrollmentDigest = fingerprint(bytes);
-      body = JSON.parse(bytes.toString("utf8"));
-    } finally { bytes.fill(0); }
     if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("Invalid MFA enrollment");
     const root = body as Record<string, unknown>;
     if (root.schema !== 1 || !root.accounts || typeof root.accounts !== "object" ||
@@ -129,11 +135,6 @@ export function loadTotpVerifier(secretsPath: string, replayPath: string) {
       distinct.add(value);
       secrets.set(actor, base32Decode(value));
     }
-  } catch (error) {
-    for (const key of secrets.values()) key.fill(0);
-    throw error;
-  } finally { closeSync(seedFd); }
-  try {
     if (fingerprintPrivateFile(secretsPath, enrollmentIdentity) !== enrollmentDigest)
       throw new Error("MFA enrollment changed during open");
   } catch (error) {
@@ -146,12 +147,14 @@ export function loadTotpVerifier(secretsPath: string, replayPath: string) {
   // partial recovery. Absence is a hard startup failure.
   try { ledgerFd = privateFile(replayPath, constants.O_RDWR | constants.O_APPEND); }
   catch (error) { for (const key of secrets.values()) key.fill(0); throw error; }
+  let replayPrefix: ReplayPrefix;
   try {
-    visitReplayLedger(ledgerFd, ({ actor, step }) => {
+    replayPrefix = visitReplayLedger(ledgerFd, ({ actor, step }) => {
       lastUsed.set(actor, Math.max(lastUsed.get(actor) ?? -1, step));
     });
   } catch (error) { closeSync(ledgerFd); for (const key of secrets.values()) key.fill(0); throw error; }
   const ledgerIdentity = fstatSync(ledgerFd);
+  let replayHealthy = true;
 
   const verify = (actor: string, code: string, now: number): boolean => {
     // A new seed must never coexist with a live verifier using cached old
@@ -166,6 +169,7 @@ export function loadTotpVerifier(secretsPath: string, replayPath: string) {
       currentFile.ctimeMs !== enrollmentIdentity.ctimeMs || (currentFile.mode & 0o077) ||
       fingerprintPrivateFile(secretsPath, enrollmentIdentity) !== enrollmentDigest)
       throw new Error("MFA enrollment changed; restart required");
+    if (!replayHealthy) throw new Error("MFA replay ledger unavailable; restart required");
     const currentLedger = lstatPrivateLeaf(replayPath);
     if (!currentLedger.isFile() || currentLedger.uid !== process.geteuid?.() || currentLedger.nlink !== 1 ||
         currentLedger.dev !== ledgerIdentity.dev || currentLedger.ino !== ledgerIdentity.ino ||
@@ -188,9 +192,11 @@ export function loadTotpVerifier(secretsPath: string, replayPath: string) {
     // A verifier may have opened this ledger before another instance used the
     // code. Re-read the on-disk records immediately before attempting a write.
     let previouslyUsed = lastUsed.get(actor) ?? -1;
-    visitReplayLedger(ledgerFd, ({ actor: usedActor, step }) => {
-      if (usedActor === actor) previouslyUsed = Math.max(previouslyUsed, step);
-    });
+    try {
+      replayPrefix = visitReplayLedger(ledgerFd, ({ actor: usedActor, step }) => {
+        if (usedActor === actor) previouslyUsed = Math.max(previouslyUsed, step);
+      }, replayPrefix);
+    } catch (error) { replayHealthy = false; throw error; }
     lastUsed.set(actor, previouslyUsed);
     if (accepted <= previouslyUsed) return false;
 
@@ -207,7 +213,7 @@ export function loadTotpVerifier(secretsPath: string, replayPath: string) {
       fsyncSync(ledgerFd);
       let ownRecordSeen = false;
       let earlierStep = -1;
-      visitReplayLedger(ledgerFd, (entry) => {
+      replayPrefix = visitReplayLedger(ledgerFd, (entry) => {
         if (entry.nonce === nonce) {
           if (ownRecordSeen || entry.actor !== actor || entry.step !== accepted)
             throw new Error("Invalid MFA replay marker");
@@ -215,11 +221,12 @@ export function loadTotpVerifier(secretsPath: string, replayPath: string) {
         } else if (!ownRecordSeen && entry.actor === actor) {
           earlierStep = Math.max(earlierStep, entry.step);
         }
-      });
+      }, replayPrefix);
       if (!ownRecordSeen) throw new Error("Missing MFA replay marker");
       lastUsed.set(actor, accepted);
       return earlierStep < accepted;
-    } finally { bytes.fill(0); }
+    } catch (error) { replayHealthy = false; throw error; }
+    finally { bytes.fill(0); }
   };
   const close = () => { closeSync(ledgerFd); for (const key of secrets.values()) key.fill(0); secrets.clear(); };
   return { verify, close };
@@ -254,29 +261,22 @@ export function replaceTotpSecret(options: TotpReplacement): void {
   expected.fill(0); supplied.fill(0);
   if (!match) throw new Error("New MFA authenticator proof failed");
 
-  const fd = privateFile(enrollmentPath, constants.O_RDONLY);
-  let old: ReturnType<typeof fstatSync>;
-  let encoded: string;
-  try {
-    old = fstatSync(fd);
-    if (old.size > 16_384) throw new Error("MFA enrollment file too large");
-    const body: unknown = JSON.parse(readFileSync(fd, "utf8"));
-    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("Invalid MFA enrollment");
-    const data = body as Record<string, unknown>;
-    if (data.schema !== 1 || !data.accounts || typeof data.accounts !== "object" ||
-        Array.isArray(data.accounts) || Object.keys(data).length !== 2)
-      throw new Error("Invalid MFA enrollment");
-    const accounts = data.accounts as Record<string, unknown>;
-    if (!Object.hasOwn(accounts, actor) || Object.keys(accounts).length < 1 || Object.keys(accounts).length > 64 ||
-        Object.entries(accounts).some(([id, v]) => !safeActor(id) || typeof v !== "string" || !seedPattern.test(v)) ||
-        new Set(Object.values(accounts)).size !== Object.keys(accounts).length)
-      throw new Error("Invalid MFA accounts");
-    if (Object.entries(accounts).some(([id, seed]) => id !== actor && seed === newSeed))
-      throw new Error("MFA secrets must differ by account");
-    if (accounts[actor] === newSeed) throw new Error("MFA rotation must change the seed");
-    encoded = JSON.stringify({ schema: 1, accounts: { ...accounts, [actor]: newSeed } }) + "\n";
-    if (Buffer.byteLength(encoded) > 16_384) throw new Error("MFA enrollment file too large");
-  } finally { closeSync(fd); }
+  const { identity: old, document: body, digest } = readEnrollment(enrollmentPath);
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("Invalid MFA enrollment");
+  const data = body as Record<string, unknown>;
+  if (data.schema !== 1 || !data.accounts || typeof data.accounts !== "object" ||
+      Array.isArray(data.accounts) || Object.keys(data).length !== 2)
+    throw new Error("Invalid MFA enrollment");
+  const accounts = data.accounts as Record<string, unknown>;
+  if (!Object.hasOwn(accounts, actor) || Object.keys(accounts).length < 1 || Object.keys(accounts).length > 64 ||
+      Object.entries(accounts).some(([id, v]) => !safeActor(id) || typeof v !== "string" || !seedPattern.test(v)) ||
+      new Set(Object.values(accounts)).size !== Object.keys(accounts).length)
+    throw new Error("Invalid MFA accounts");
+  if (Object.entries(accounts).some(([id, seed]) => id !== actor && seed === newSeed))
+    throw new Error("MFA secrets must differ by account");
+  if (accounts[actor] === newSeed) throw new Error("MFA rotation must change the seed");
+  const encoded = JSON.stringify({ schema: 1, accounts: { ...accounts, [actor]: newSeed } }) + "\n";
+  if (Buffer.byteLength(encoded) > 16_384) throw new Error("MFA enrollment file too large");
 
   // A malformed or missing replay ledger blocks rotation and recovery.
   // Preserve it without truncation, even when the old authenticator is lost.
@@ -307,11 +307,7 @@ export function replaceTotpSecret(options: TotpReplacement): void {
         fsyncSync(tmpFd);
       } finally { bytes.fill(0); }
     } finally { closeSync(tmpFd); }
-    const current = lstatPrivateLeaf(enrollmentPath);
-    if (current.dev !== old.dev || current.ino !== old.ino || current.size !== old.size ||
-        current.mtimeMs !== old.mtimeMs || current.ctimeMs !== old.ctimeMs ||
-        current.uid !== process.geteuid?.() || current.nlink !== 1 ||
-        !current.isFile() || (current.mode & 0o077))
+    if (fingerprintPrivateFile(enrollmentPath, old) !== digest)
       throw new Error("MFA enrollment changed during replacement");
     assertPrivateParent(enrollmentPath);
     renamePrivateLeaf(tmp, enrollmentPath);

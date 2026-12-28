@@ -26,10 +26,6 @@ bool nonnegative(const Json& value) {
     return bounded_number(value, 0, std::numeric_limits<double>::max());
 }
 
-bool contains_exact_head(const Json& value, std::string_view sha, std::string_view image) {
-    return member(value, "schema") == 1 && member(value, "source_sha") == sha && member(value, "os_image") == image;
-}
-
 void validate_candidate_checkout(const fs::path& checkout) {
     constexpr std::array metadata{
         std::pair{"CMakeLists.txt", "set(DC24H_VERSION \"beta-0.7.20\")"},
@@ -197,6 +193,42 @@ bool bounded_number(const Json& value, double minimum, double maximum) {
     return std::isfinite(number) && number >= minimum && number <= maximum;
 }
 
+bool evidence_matches(const Json& report, std::string_view sha, std::string_view image, std::string_view filename) {
+    if (member(report, "schema") != 1 || member(report, "source_sha") != sha) {
+        return false;
+    }
+    if (filename != "stage1-matched-recovery.json" || report.contains("os_image")) {
+        return member(report, "os_image") == image;
+    }
+    // Older matched recovery reports recorded Ubuntu's PRETTY_NAME.
+    const auto legacy = report.find("ubuntu");
+    if (!ubuntu_image(image) || legacy == report.end() || !legacy->is_string()) {
+        return false;
+    }
+    const auto prefix = "Ubuntu " + std::string(image.substr(std::string_view("ubuntu-").size()));
+    auto label = std::string_view(legacy->get_ref<const std::string&>());
+    if (!label.starts_with(prefix)) {
+        return false;
+    }
+    label.remove_prefix(prefix.size());
+    constexpr std::string_view suffix = " LTS";
+    if (!label.ends_with(suffix)) {
+        return false;
+    }
+    label.remove_suffix(suffix.size());
+    return label.empty() || (label.size() > 1 && label.front() == '.' &&
+                             label.find_first_not_of("0123456789", 1) == label.npos);
+}
+
+void require_matched_v11_recovery(const Json& report) {
+    const auto& schema = member(report, "mariadb_schema");
+    const auto& private_files = member(report, "paired_private_files");
+    require(schema.is_number_integer() && schema == 11 && private_files.is_number_integer() && private_files == 5 &&
+            member(report, "matched_restore_completed") == true && member(report, "fresh_rollback_completed") == true &&
+            member(report, "fresh_destination_preflight_before_each_restore") == true &&
+            member(report, "production_sla_claim") == false, "Incomplete five-store recovery with MariaDB schema v11");
+}
+
 Json stage1_completion(const Json& manifest, std::string_view sha) {
     constexpr std::array manifest_keys{"schema", "head_sha", "patches", "jobs", "artifacts", "version"};
     require(exact_keys(manifest, manifest_keys) && member(manifest, "schema") == 1 && hex_string(sha, 40) &&
@@ -231,8 +263,8 @@ Json stage1_completion(const Json& manifest, std::string_view sha) {
 }
 
 Json ubuntu_performance(std::string_view sha, std::string_view image, const Json& adc, const Json& https) {
-    require(hex_string(sha, 40) && ubuntu_image(image) && contains_exact_head(adc, sha, image) &&
-            contains_exact_head(https, sha, image), "Wrong-head or wrong-image performance evidence");
+    require(hex_string(sha, 40) && ubuntu_image(image) && evidence_matches(adc, sha, image) &&
+            evidence_matches(https, sha, image), "Wrong-head or wrong-image performance evidence");
     const auto& native = member(adc, "windows");
     constexpr std::array profiles{"adc", "adcs"};
     require(exact_keys(native, profiles), "Incomplete transport profile matrix");
@@ -257,9 +289,7 @@ Json release_candidate(const Json& manifest, std::string_view sha, const fs::pat
             const auto path = reports / image / name;
             require(fs::is_regular_file(path) && fs::file_size(path) <= 262144, "Missing or oversized final-head report");
             auto report = Json::parse(read_file(path));
-            require(member(report, "schema") == 1 && member(report, "source_sha") == sha &&
-                    (std::string_view(name) == "stage1-matched-recovery.json" || member(report, "os_image") == image),
-                    "Wrong-head or malformed final-head report");
+            require(evidence_matches(report, sha, image, name), "Wrong-head or malformed final-head report");
             evidence.emplace(name, std::move(report));
         }
         validate_supply_report(evidence.at("beta07-supply-chain.json"), lock_hash);
@@ -288,9 +318,7 @@ Json release_candidate(const Json& manifest, std::string_view sha, const fs::pat
         require(member(dpkg, "actual_dpkg_installed_upgrade_downgrade") == true &&
                 member(dpkg, "fresh_sql_and_five_store_preflight_succeeded") == true &&
                 member(dpkg, "production_package_or_rollback_claim") == false, "Incomplete disposable package rollback");
-        const auto& recovery = evidence.at("stage1-matched-recovery.json");
-        require(member(recovery, "matched_restore_completed") == true && member(recovery, "fresh_rollback_completed") == true &&
-                member(recovery, "production_sla_claim") == false, "Incomplete matched SQL/private recovery");
+        require_matched_v11_recovery(evidence.at("stage1-matched-recovery.json"));
         const auto& chaos = evidence.at("beta06-integrated-chaos.json");
         require(member(chaos, "ci_regression_gate_passed") == true && member(chaos, "production_claim") == false,
                 "Integrated chaos evidence incomplete");

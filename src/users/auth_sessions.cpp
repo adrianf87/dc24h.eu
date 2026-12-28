@@ -31,6 +31,24 @@ MutationResult SessionManager::mark_authenticated_ready(SessionId id, accounts::
         return {};
     });
 }
+MutationResult SessionManager::update_authenticated_role(SessionId id, accounts::Role role, TimePoint now) noexcept {
+    auto* model = mutable_find(id);
+    if (!model) { return RegistryError::missing; }
+    if (!model->ready() || !model->authentication_) { return SessionError::invalid_state; }
+    if (!model->valid_time(now)) { return SessionError::backwards_time; }
+    const auto rank = security::role_rank(role);
+    if (!rank || role == accounts::Role::guest) { return SessionError::invalid_role; }
+    const auto previous = model->admission_rank_;
+    if (previous == *rank) { return {}; }
+    if (rank_full(*rank)) { return RegistryError::role_capacity_reached; }
+    --users_by_rank_[previous];
+    ++users_by_rank_[*rank];
+    model->admission_rank_ = *rank;
+    model->authentication_->role = role;
+    model->last_ = now;
+    ++presence_revision_;
+    return {};
+}
 std::optional<AuthSession> SessionManager::authenticated(SessionId id) const noexcept {
     const auto* model = find(id);
     return model && model->ready() ? model->authentication() : std::nullopt;

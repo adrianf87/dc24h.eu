@@ -1,13 +1,59 @@
 #include "beta_fuzz_smoke.hpp"
 
+#include <cerrno>
 #include <charconv>
-#include <cctype>
 #include <cmath>
 #include <csignal>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace beta_test {
+namespace {
+std::string read_exact(int fd, std::size_t size, std::string_view refusal) {
+    std::string contents(size, '\0');
+    std::size_t offset = 0;
+    while (offset < size) {
+        const auto count = ::pread(fd, contents.data() + offset, size - offset, static_cast<off_t>(offset));
+        if (count < 0 && errno == EINTR) {
+            continue;
+        }
+        require(count > 0, refusal);
+        offset += static_cast<std::size_t>(count);
+    }
+    return contents;
+}
+
+void copy_smoke_corpus(const fs::path& corpus, const fs::path& destination, std::size_t input_limit) {
+    constexpr auto refusal = "Unreviewed or oversized fuzzer seed corpus";
+    constexpr int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+    Fd directory(::open("/", flags));
+    require(directory.get() >= 0, refusal);
+    for (const auto& part : fs::absolute(corpus).relative_path()) {
+        if (!part.empty()) {
+            directory = Fd(::openat(directory.get(), part.c_str(), flags));
+            require(directory.get() >= 0, refusal);
+        }
+    }
+    const auto pinned = fs::path("/proc/self/fd") / std::to_string(directory.get());
+    std::size_t seeds = 0;
+    for (const auto& entry : fs::directory_iterator(pinned)) {
+        require(++seeds <= 16, refusal);
+        const auto name = entry.path().filename();
+        const Fd seed(::openat(directory.get(), name.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+        struct stat before{};
+        require(::fstat(seed.get(), &before) == 0 && S_ISREG(before.st_mode) && before.st_size > 0 &&
+                static_cast<std::uintmax_t>(before.st_size) <= input_limit, refusal);
+        const auto contents = read_exact(seed.get(), static_cast<std::size_t>(before.st_size), refusal);
+        struct stat after{};
+        require(::fstat(seed.get(), &after) == 0 && after.st_size == before.st_size &&
+                after.st_ctim.tv_sec == before.st_ctim.tv_sec && after.st_ctim.tv_nsec == before.st_ctim.tv_nsec, refusal);
+        write_private_file(destination / name, contents);
+    }
+    require(seeds > 0, refusal);
+}
+} // namespace
+
 void verify_smoke_runner(std::string_view image, std::string_view sha, std::string_view head,
                          const Json& env, const Json& host) {
     require(ubuntu_image(image) && member(env, "GITHUB_ACTIONS") == "true" &&
@@ -23,7 +69,7 @@ int completed_smoke_runs(int status, const std::string& diagnostic, double elaps
         require(diagnostic.find(marker) == std::string::npos, refusal);
     }
     const std::string_view log(diagnostic);
-    constexpr std::string_view whitespace = " \t\r\n\v\f";
+    constexpr std::string_view whitespace = " \t\r";
     int observed = 0;
     for (std::size_t offset = 0; offset < log.size();) {
         const auto newline = log.find('\n', offset);
@@ -31,28 +77,24 @@ int completed_smoke_runs(int status, const std::string& diagnostic, double elaps
         const auto summary = line.find("SUMMARY:");
         require(summary == line.npos || line.find("Sanitizer", summary + 8) == line.npos, refusal);
         offset += line.size() + 1;
-    }
-    for (auto mark = log.find('#'); mark != log.npos; mark = log.find('#', mark + 1)) {
-        const auto start = log.find_first_not_of(whitespace, mark + 1);
-        if (start == log.npos || log[start] < '0' || log[start] > '9') {
+        if (!line.starts_with('#')) {
             continue;
         }
         int count = 0;
-        const auto parsed = std::from_chars(log.data() + start, log.data() + log.size(), count);
-        const auto end = static_cast<std::size_t>(parsed.ptr - log.data());
-        const auto done = log.find_first_not_of(whitespace, end);
-        if (done == log.npos || done == end || !log.substr(done).starts_with("DONE")) {
+        const auto parsed = std::from_chars(line.data() + 1, line.data() + line.size(), count);
+        const auto end = static_cast<std::size_t>(parsed.ptr - line.data());
+        const auto done = line.find_first_not_of(whitespace, end);
+        if (done == line.npos || done == end || !line.substr(done).starts_with("DONE")) {
             continue;
         }
         const auto after_done = done + 4;
-        if (after_done < log.size() &&
-            (std::isalnum(static_cast<unsigned char>(log[after_done])) || log[after_done] == '_')) {
+        if (after_done < line.size() && whitespace.find(line[after_done]) == whitespace.npos) {
             continue;
         }
-        require(parsed.ec == std::errc{}, "Invalid smoke run count");
+        require(parsed.ec == std::errc{} && count == smoke_runs && observed == 0, "Invalid smoke run count");
         observed = count;
     }
-    require(observed >= smoke_runs, refusal);
+    require(observed == smoke_runs, refusal);
     return observed;
 }
 
@@ -65,14 +107,6 @@ std::size_t smoke_input_limit(std::string_view profile) {
 }
 
 std::pair<int, double> bounded_smoke(const fs::path& executable, const fs::path& corpus, std::size_t input_limit) {
-    std::vector<fs::path> seeds;
-    for (const auto& entry : fs::directory_iterator(corpus)) {
-        require(fs::is_regular_file(entry.symlink_status()) && entry.file_size() > 0 && entry.file_size() <= input_limit,
-                "Unreviewed or oversized fuzzer seed corpus");
-        seeds.push_back(entry.path());
-        require(seeds.size() <= 16, "Unreviewed or oversized fuzzer seed corpus");
-    }
-    require(!seeds.empty(), "Unreviewed or oversized fuzzer seed corpus");
     const auto binary = fs::canonical(executable);
     const auto limiter = tool("prlimit");
     require(fs::is_regular_file(binary) && !tool(binary.string()).empty() && !limiter.empty(),
@@ -80,12 +114,10 @@ std::pair<int, double> bounded_smoke(const fs::path& executable, const fs::path&
     const TestDirectory sandbox("dc24h-smoke");
     const auto copy = sandbox.path / "corpus";
     fs::create_directory(copy);
-    for (const auto& seed : seeds) {
-        fs::copy_file(seed, copy / seed.filename());
-    }
+    copy_smoke_corpus(corpus, copy, input_limit);
     const auto output = sandbox.path / "diagnostics";
     const Fd null(::open("/dev/null", O_RDWR | O_CLOEXEC));
-    const Fd log(::open(output.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
+    const Fd log(::open(output.c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
     require(null.get() >= 0 && log.get() >= 0, "Cannot open private smoke diagnostic");
     const auto started = std::chrono::steady_clock::now();
     Child child({"/usr/bin/env", "-C", sandbox.path.string(), limiter, "--fsize=" + std::to_string(smoke_log_limit),
@@ -101,8 +133,11 @@ std::pair<int, double> bounded_smoke(const fs::path& executable, const fs::path&
         throw;
     }
     const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-    require(fs::file_size(output) < smoke_log_limit, "Unbounded fuzzer diagnostic output");
-    return {completed_smoke_runs(status, read_file(output), elapsed), elapsed};
+    struct stat diagnostic{};
+    require(::fstat(log.get(), &diagnostic) == 0 && diagnostic.st_size >= 0 &&
+            static_cast<std::uintmax_t>(diagnostic.st_size) < smoke_log_limit, "Unbounded fuzzer diagnostic output");
+    const auto contents = read_exact(log.get(), static_cast<std::size_t>(diagnostic.st_size), "Truncated fuzzer diagnostic");
+    return {completed_smoke_runs(status, contents, elapsed), elapsed};
 }
 
 Json smoke_report(std::string_view image, std::string_view sha, std::string_view profile,

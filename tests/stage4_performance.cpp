@@ -1,18 +1,22 @@
 #include "stage4_performance.hpp"
+#include "beta_private_files.hpp"
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <charconv>
 #include <cmath>
 #include <curl/curl.h>
-#include <fcntl.h>
 #include <fstream>
 #include <map>
+#include <mutex>
+#include <netinet/in.h>
+#include <openssl/err.h>
+#include <poll.h>
 #include <regex>
 #include <set>
 #include <sstream>
 #include <sys/socket.h>
-#include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
 
@@ -153,47 +157,121 @@ std::string http_probe(const ProbeOptions& options, const std::string& cookie) {
     return valid_http_response(options.profile, status, mime ? mime : "", body) ? "ok" : "http_unexpected";
 }
 
-void socket_timeout(int fd, Clock::duration duration) {
-    const auto us = std::max(1us, std::chrono::duration_cast<std::chrono::microseconds>(duration));
-    const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(us);
-    const timeval window{seconds.count(), (us - seconds).count()};
-    require(::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &window, sizeof(window)) == 0 &&
-            ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &window, sizeof(window)) == 0,
-            "Cannot configure the loopback probe timeout");
+struct ProbeTimeout {};
+
+void check_deadline(Clock::time_point deadline) {
+    if (Clock::now() >= deadline) {
+        throw ProbeTimeout{};
+    }
+}
+
+void wait_for_socket(int fd, short events, Clock::time_point deadline) {
+    pollfd ready{fd, events, 0};
+    for (;;) {
+        const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now());
+        if (remaining <= 0ms) {
+            throw ProbeTimeout{};
+        }
+        const auto result = ::poll(&ready, 1, static_cast<int>(remaining.count()));
+        if (result > 0) {
+            return;
+        }
+        if (result == 0) {
+            throw ProbeTimeout{};
+        }
+        require(errno == EINTR, "Loopback probe poll failed");
+    }
+}
+
+Fd connect_probe(unsigned port, Clock::time_point deadline) {
+    Fd socket(::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
+    require(socket.get() >= 0, "Cannot open loopback probe socket");
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address.sin_port = htons(static_cast<std::uint16_t>(port));
+    if (::connect(socket.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) {
+        require(errno == EINPROGRESS, "Cannot connect to loopback probe listener");
+        wait_for_socket(socket.get(), POLLOUT, deadline);
+        int error = 0;
+        socklen_t length = sizeof(error);
+        require(::getsockopt(socket.get(), SOL_SOCKET, SO_ERROR, &error, &length) == 0 && error == 0,
+                "Loopback probe connection failed");
+    }
+    return socket;
+}
+
+template<typename Action>
+int tls_probe_io(SSL* tls, int fd, Clock::time_point deadline, const Action& operation) {
+    for (;;) {
+        check_deadline(deadline);
+        ERR_clear_error();
+        const auto result = operation();
+        if (result > 0) {
+            return result;
+        }
+        switch (SSL_get_error(tls, result)) {
+            case SSL_ERROR_WANT_READ: wait_for_socket(fd, POLLIN, deadline); break;
+            case SSL_ERROR_WANT_WRITE: wait_for_socket(fd, POLLOUT, deadline); break;
+            case SSL_ERROR_ZERO_RETURN: return 0;
+            default: return -1;
+        }
+    }
+}
+
+template<typename Action>
+ssize_t plain_probe_io(int fd, short events, Clock::time_point deadline, const Action& operation) {
+    for (;;) {
+        check_deadline(deadline);
+        const auto result = operation();
+        if (result >= 0) {
+            return result;
+        }
+        if (errno != EINTR) {
+            require(errno == EAGAIN || errno == EWOULDBLOCK, "Loopback probe I/O failed");
+            wait_for_socket(fd, events, deadline);
+        }
+    }
 }
 
 std::string adc_probe(const ProbeOptions& options, const TlsContext& context) {
     const auto timeout = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(options.timeout));
-    const auto socket = connect_ipv4_loopback(options.port, std::chrono::ceil<std::chrono::seconds>(timeout));
-    socket_timeout(socket.get(), timeout);
+    const auto deadline = Clock::now() + timeout;
+    const auto socket = connect_probe(options.port, deadline);
+    const auto fd = socket.get();
     TlsSession tls(nullptr, SSL_free);
     constexpr std::string_view greeting("HSUP ADBASE ADTIGR\n");
     if (context) {
-        try {
-            tls = connect_loopback_tls(context, socket.get());
-        } catch (const std::runtime_error&) {
-            return "tls_failure";
-        }
-        if (SSL_write(tls.get(), greeting.data(), static_cast<int>(greeting.size())) !=
+        tls.reset(SSL_new(context.get()));
+        if (!tls || SSL_set_fd(tls.get(), fd) != 1 || SSL_set_tlsext_host_name(tls.get(), "localhost") != 1 ||
+            SSL_set1_host(tls.get(), "localhost") != 1 ||
+            tls_probe_io(tls.get(), fd, deadline, [&] { return SSL_connect(tls.get()); }) != 1 ||
+            tls_probe_io(tls.get(), fd, deadline, [&] {
+                return SSL_write(tls.get(), greeting.data(), static_cast<int>(greeting.size()));
+            }) !=
             static_cast<int>(greeting.size())) {
             return "tls_failure";
         }
     } else {
-        send_all(socket.get(), greeting);
+        auto remaining = greeting;
+        while (!remaining.empty()) {
+            const auto sent = plain_probe_io(fd, POLLOUT, deadline, [&] {
+                return ::send(fd, remaining.data(), remaining.size(), MSG_NOSIGNAL);
+            });
+            require(sent > 0, "Loopback probe write failed");
+            remaining.remove_prefix(static_cast<std::size_t>(sent));
+        }
     }
-    const auto deadline = Clock::now() + timeout;
     std::string reason = "invalid_protocol";
     const auto valid = adc_greeting([&](std::size_t maximum) {
-        if (Clock::now() >= deadline) {
-            reason = "timeout";
-            return std::string{};
-        }
-        socket_timeout(socket.get(), deadline - Clock::now());
         std::string data(maximum, '\0');
-        const auto count = tls ? SSL_read(tls.get(), data.data(), static_cast<int>(data.size()))
-                               : ::recv(socket.get(), data.data(), data.size(), 0);
+        const auto count = tls ? tls_probe_io(tls.get(), fd, deadline, [&] {
+            return SSL_read(tls.get(), data.data(), static_cast<int>(data.size()));
+        }) : plain_probe_io(fd, POLLIN, deadline, [&] {
+            return ::recv(fd, data.data(), data.size(), 0);
+        });
         if (count < 0) {
-            reason = errno == EAGAIN || errno == EWOULDBLOCK ? "timeout" : "transport_failure";
+            reason = "tls_failure";
         }
         data.resize(count > 0 ? static_cast<std::size_t>(count) : 0);
         return data;
@@ -207,6 +285,8 @@ ProbeSample sample(const ProbeOptions& options, const TlsContext& context, const
     try {
         reason = options.profile == "adc" || options.profile == "adcs" ? adc_probe(options, context)
                                                                       : http_probe(options, cookie);
+    } catch (const ProbeTimeout&) {
+        reason = "timeout";
     } catch (const std::runtime_error&) {
         reason = "transport_failure";
     }
@@ -278,7 +358,9 @@ bool valid_http_response(std::string_view profile, long status, std::string_view
         return false;
     }
     const auto& server = payload.at("server");
-    static const std::regex version(R"(beta-[0-9]+\.[0-9]+\.[0-9]+)");
+    // Keep the accepted versions aligned with the Remote WebAdmin status projection.
+    static const std::regex version(
+        R"((?:alpha-\d{1,3}\.\d{1,3}\.\d{1,3}|beta-\d{1,3}\.\d{1,3}(?:\.\d{1,3})?|\d{1,3}\.\d{1,3}\.\d{1,3}(?:-rc\.[1-9]\d{0,2}\+build\.[1-9]\d{0,5})?))");
     return server.contains("version") && server.at("version").is_string() &&
            std::regex_match(server.at("version").get_ref<const std::string&>(), version) &&
            server.contains("running") && server.at("running") == true;
@@ -286,15 +368,8 @@ bool valid_http_response(std::string_view profile, long status, std::string_view
 
 std::string private_probe_cookie(const fs::path& path) {
     require(path.is_absolute(), "Absolute cookie file required");
-    const Fd file(::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
-    struct stat status{};
-    require(::fstat(file.get(), &status) == 0 && S_ISREG(status.st_mode) && status.st_uid == ::geteuid() &&
-            status.st_nlink == 1 && !(status.st_mode & 0077) && status.st_size >= 77 && status.st_size <= 128,
-            "Unsafe private cookie file");
-    std::array<char, 129> buffer{};
-    const auto count = ::read(file.get(), buffer.data(), buffer.size());
-    require(count >= 77 && count <= 128, "Invalid private cookie file size");
-    const auto value = trim({buffer.data(), static_cast<std::size_t>(count)});
+    const auto directory = open_private_directory(path.parent_path());
+    const auto value = trim(read_private(directory.get(), path.filename(), 128));
     require(value.starts_with("dc24h_remote=") && hex_string(std::string_view(value).substr(13), 64),
             "Invalid private session cookie");
     return value;
@@ -341,13 +416,20 @@ Json run_stage4_probe(const ProbeOptions& options) {
     const auto before = probe_rss(options.target_pid);
     const auto cpu_before = probe_cpu(options.target_pid);
     const auto started = Clock::now();
+    const auto interval = std::chrono::ceil<Clock::duration>(std::chrono::duration<double>(1.0 / options.rate));
+    auto next_start = started;
+    std::mutex pacing;
     std::vector<ProbeSample> samples(static_cast<std::size_t>(options.requests));
     std::vector<std::jthread> workers;
     for (int worker = 0; worker < std::min(options.concurrency, options.requests); ++worker) {
         workers.emplace_back([&, worker] {
             for (int n = worker; n < options.requests; n += options.concurrency) {
-                std::this_thread::sleep_until(started + std::chrono::duration_cast<Clock::duration>(
-                    std::chrono::duration<double>(static_cast<double>(n) / options.rate)));
+                {
+                    // Idle or slow workers must not accumulate a burst of missed slots.
+                    const std::lock_guard lock(pacing);
+                    std::this_thread::sleep_until(next_start);
+                    next_start = Clock::now() + interval;
+                }
                 samples[static_cast<std::size_t>(n)] = sample(options, context, cookie);
             }
         });

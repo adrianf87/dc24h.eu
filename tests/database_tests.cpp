@@ -195,6 +195,14 @@ void integration(char* argv[]) {
     require(connection.execute_prepared(
         "INSERT INTO dc24h_account_credentials (account_id,verifier,created_at) VALUES (?,?,?)",
         {std::int64_t{7}, verifier, std::int64_t{1}}).affected_rows == 1);
+    connection.execute("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED");
+    {
+        auto snapshot = connection.transaction(Snapshot::consistent);
+        rival.execute("UPDATE dc24h_accounts SET revision=2 WHERE id=7");
+        require(connection.scalar("SELECT revision FROM dc24h_accounts WHERE id=7") == "1");
+        snapshot.rollback();
+        require(connection.scalar("SELECT revision FROM dc24h_accounts WHERE id=7") == "2");
+    }
     const auto snap = dir / "backup-roundtrip.bk";
     const auto report = backup(connection, snap.string());
     require(report.rows == migration_catalog().size() + 2 && report.bytes > 32 &&

@@ -1,13 +1,13 @@
 # Local hub service management — beta-0.1.7
 
-This development increment adds an Owner-only service panel to the existing React WebAdmin **Management** page. It builds on the fixed, independent systemd controller from beta-0.1.5 and the audited local service actions from beta-0.1.6. It does not expose public remote administration.
+Beta-0.1.7 introduced the Owner-only service panel in React WebAdmin. Build 88 exposes it on the local **Hub service** page. The panel uses the independent systemd controller from beta-0.1.5 and the audited local service actions from beta-0.1.6.
 
 ## Local workflow
 
 1. Configure the separate maintenance process, its private API socket, the dedicated `dc24h-maintenance`/`dc24h-control` identities and the fixed `dc24h.service` policy as documented in [Service operations](SERVICE_OPERATIONS.md). No host unit is installed by this increment.
-2. Open the WebAdmin **locally**, prove an active **Owner** account in Admin Core, and open Management. Administrator and lower roles cannot access service status or actions.
+2. Open WebAdmin **locally**, prove an active **Owner** account in Admin Core, and open **Hub service**. Administrator and lower roles cannot access service status or actions.
 3. Refresh service state. `GET /admin-api/v1/management/hub/status` uses the existing private bearer adapter, grant, session and CSRF binding. The C++ maintenance API reads the fixed `STATUS` command through the peer-verified controller socket. Only the fixed unit `dc24h.service` can be returned. The panel does not depend on the hub process remaining online.
-4. Start is available only when systemd reports `inactive`. Stop and Restart are available only when systemd reports `active`. Unknown, transitional, unloaded or unavailable states disable all actions. Choose an action, read the disconnection/recovery warning, tick the confirmation checkbox, then confirm. The browser submits only `confirm=START`, `confirm=STOP` or `confirm=RESTART` to the exact corresponding route. The server rechecks the current Owner and systemd state; browser controls are **not** authorization.
+4. Start is available when systemd reports `inactive` or `failed`. Stop and Restart are available when systemd reports `active`. Unknown, transitional, unloaded or unavailable states disable all actions. Choose an action, read the disconnection and recovery warning, tick the checkbox, then confirm. The browser submits `confirm=START`, `confirm=STOP` or `confirm=RESTART` to the corresponding route. The server rechecks the current Owner and systemd state.
 5. During an action the controls are disabled. After an acknowledged result, the panel fetches systemd status again. A timeout, lost response or `outcome_unknown` is **not automatically retried**. Inspect systemd and the durable audit before taking further action. A success response is not itself a claim about subsequent availability of the service.
 
 ## Users and history

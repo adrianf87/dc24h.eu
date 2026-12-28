@@ -11,7 +11,7 @@ import { MAXMINDDB_UPLOAD_TIMEOUT, parseMaxMindStatus } from "../src/lib/maxmind
 import type { MaxMindCommand } from "../src/lib/maxminddb.ts";
 import { parseTlsRenewal } from "../src/lib/tls-renewal.ts";
 import type { TlsRenewalOperation } from "../src/lib/tls-renewal.ts";
-import { isJsonContentType } from "../src/lib/json-content-type.ts";
+import { readPrivateApiJson } from "./private-api-json.ts";
 import type { Identity } from "./stage4-store.ts";
 import type { PublicAdminRole, PublicPasswordGrant } from "./public-email-code.ts";
 import type { PublicAdminOperation } from "./public-admin.ts";
@@ -82,30 +82,17 @@ export function publicBackend(config: PublicBackendCredentials) {
         headers["Content-Length"] = upload ? body.headers["content-length"]! : String(Buffer.byteLength(body));
       }
       const upstream = request({ socketPath: config.socket, path, method, headers,
-        agent: false, signal: AbortSignal.timeout(timeout) }, res => {
-        const chunks: Buffer[] = [];
-        let size = 0;
-        const wipe = () => { for (const chunk of chunks) chunk.fill(0); chunks.length = 0; };
-        res.once("close", wipe);
-        res.once("error", reject);
-        res.on("data", (part: Buffer) => {
-          size += part.length;
-          if (size > 65536) { upstream.destroy(Error("invalid_upstream")); return; }
-          chunks.push(part);
-        });
-        res.on("end", () => {
-          let combined: Buffer | undefined;
-          try {
-            if (!isJsonContentType(res.headers["content-type"])) throw Error("upstream_unavailable");
-            combined = Buffer.concat(chunks);
-            const data: unknown = JSON.parse(combined.toString("utf8"));
-            if (res.statusCode !== 200) {
-              const code = data && typeof data === "object" && "error" in data ? data.error : undefined;
-              reject(new PublicUpstreamError(res.statusCode ?? 503, code));
-            } else resolve(data);
-          } catch { reject(Error("upstream_unavailable")); }
-          finally { combined?.fill(0); wipe(); }
-        });
+        agent: false, signal: AbortSignal.timeout(timeout) }, async res => {
+        try {
+          const data = await readPrivateApiJson(res, 65_536);
+          if (res.statusCode !== 200) {
+            const code = data && typeof data === "object" && "error" in data ? data.error : undefined;
+            reject(new PublicUpstreamError(res.statusCode ?? 503, code));
+          } else resolve(data);
+        } catch {
+          reject(Error("upstream_unavailable"));
+          upstream.destroy();
+        }
       });
       upstream.setTimeout(timeout, () => upstream.destroy(Error("upstream_timeout")));
       upstream.on("error", reject);

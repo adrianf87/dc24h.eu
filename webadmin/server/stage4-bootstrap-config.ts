@@ -19,6 +19,7 @@ const variable = [
   "SMTP_PORT", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_STARTTLS", "MARIADB_HOST", "MARIADB_PORT",
   "MARIADB_SOCKET", "MARIADB_ROOT_USERNAME", "MARIADB_ROOT_PASSWORD", "MARIADB_DATABASE",
   "MARIADB_APP_USERNAME", "MARIADB_APP_PASSWORD", "WEBADMIN_HOST", "WEBADMIN_PUBLIC_PORT", "WEBADMIN_HTTPS", "SMTP_FROM",
+  "HUB_OWNER_ADC_PASSWORD",
 ] as const;
 const installerFields = ["WEBADMIN_BIND_IPV4", "MARIADB_HUB_USERNAME", "MARIADB_HUB_PASSWORD",
   "MARIADB_HUB_UPDATE_PASSWORD", "INSTALLATION_ID",
@@ -104,7 +105,7 @@ export function loadBootstrap(path: string | undefined) {
   }
   if (sharedOwner && values.HUB_OWNER_SHARED === "false")
     throw Error("Invalid bootstrap field HUB_OWNER_SHARED");
-  const allowHttp = externalDatabase && values.WEBADMIN_HTTPS === "false";
+  const allowHttp = fromInstaller && values.WEBADMIN_HTTPS === "false";
   requireField("WEBADMIN_HTTPS", values.WEBADMIN_HTTPS === "true" || allowHttp);
   // WebAdmin Owner login chosen by the server administrator (same rule as the WebAdmin login form).
   const loginName = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
@@ -179,6 +180,8 @@ export function loadBootstrap(path: string | undefined) {
     const cid = values.OWNER_ADC_CID ?? "";
     if (cid && !/^[A-Z2-7]{38}[AIQY]$/.test(cid)) throw Error("Invalid bootstrap field OWNER_ADC_CID");
   }
+  const adcPassword = values.HUB_OWNER_ADC_PASSWORD ?? "";
+  if (adcPassword && !passwordOK(adcPassword, 15)) throw Error("Invalid bootstrap field HUB_OWNER_ADC_PASSWORD");
   if (!keepOwners || replaceSmtp) {
     requireField("SMTP_FROM", externalDatabase ? isSafeMailbox(values.SMTP_FROM) : values.SMTP_FROM === "admin@dc24h.eu");
     requireField("SMTP_HOST", /^[a-zA-Z0-9](?:[a-zA-Z0-9.-]{0,251}[a-zA-Z0-9])?$/.test(values.SMTP_HOST ?? ""));
@@ -187,7 +190,7 @@ export function loadBootstrap(path: string | undefined) {
     requireField("SMTP_USERNAME", /^[a-zA-Z0-9@._+%-]{1,254}$/.test(values.SMTP_USERNAME ?? ""));
     requireField("SMTP_PASSWORD", passwordOK(values.SMTP_PASSWORD ?? "", 12));
   }
-  const passwords = [values.ADMIN_INITIAL_PASSWORD, sharedOwner ? "" : values.HUB_OWNER_PASSWORD, values.SMTP_PASSWORD,
+  const passwords = [values.ADMIN_INITIAL_PASSWORD, sharedOwner ? "" : values.HUB_OWNER_PASSWORD, adcPassword, values.SMTP_PASSWORD,
     values.MARIADB_APP_PASSWORD, externalDatabase ? "" : values.MARIADB_HUB_PASSWORD].filter(Boolean);
   if (new Set(passwords).size !== passwords.length) throw Error("Use distinct Stage IV credentials");
   if (!checkStage4ApacheSite(publicOrigin, undefined, bindAddress)) throw Error("Stage IV Apache site is missing");

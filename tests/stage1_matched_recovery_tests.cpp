@@ -13,9 +13,9 @@ int main(int argc, char** argv) {
         const auto migrations = fs::canonical(argv[2]);
         const auto recovery_schema = latest_migration_version(migrations);
         const auto hosted = environment("GITHUB_ACTIONS") == "true";
+        const auto image = hosted ? hosted_image() : "local";
         auto sha = environment("SOURCE_SHA");
         if (hosted) {
-            (void)hosted_image();
             sha = required_source_sha(sha);
         } else if (!hex_string(sha, 40)) {
             sha = std::string(40, '0');
@@ -60,7 +60,8 @@ int main(int argc, char** argv) {
         rollback.stop();
 
         report_if_requested("stage1-matched-recovery.json", {{"schema", 1}, {"evidence", "disposable-ubuntu-matched-recovery"},
-            {"source_sha", sha}, {"ubuntu", os_release_value("PRETTY_NAME")}, {"mariadb_schema", recovery_schema},
+            {"source_sha", sha}, {"os_image", image}, {"ubuntu", os_release_value("PRETTY_NAME")},
+            {"mariadb_schema", recovery_schema},
             {"paired_private_files", 5}, {"credential_bytes_revalidated", true}, {"grants_and_revocation_state_checked", true},
             {"audit_and_replay_integrity_checked", true}, {"fresh_destination_preflight_before_each_restore", true},
             {"matched_restore_completed", true}, {"fresh_rollback_completed", true}, {"rpo_lost_acknowledged_writes", 0},

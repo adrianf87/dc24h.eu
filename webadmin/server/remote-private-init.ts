@@ -1,6 +1,7 @@
 // Explicit first-installation-only bootstrap for the four non-secret remote
 // gateway state files. A lost file on an active installation MUST be restored
 // from its matched backup; this command is never a recovery/reset operation.
+import { pathToFileURL } from "node:url";
 import { isAbsolute, join } from "node:path";
 import { assertPrivateDirectory, lstatPrivateLeaf } from "./remote-private-path.ts";
 import { initializeTotpReplay } from "./remote-mfa.ts";
@@ -34,7 +35,7 @@ export function initializeRemotePrivateState(directory: string, rpID: string): v
   initializeRemoteRateLimitStore(join(directory, names[3]));
 }
 
-if (process.argv[1]?.endsWith("remote-private-init.ts")) {
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   try {
     const args = process.argv.slice(2);
     if (args.length !== 6 || args[0] !== "--directory" || args[2] !== "--rp-id" ||

@@ -1,6 +1,6 @@
 # Database Migrations — alpha-0.7.2
 
-## Current RC.2 Build 87 schema
+## Current RC.2 Build 88 schema
 
 The hub migration catalog covers 0001–0014 ([manifest](../../database/migrations/manifest.json)); the separate Stage IV catalog covers 0001–0011. Historical v6–v9 entries below do not describe the current schema. Stage IV [0004](../../database/stage4/0004_dc24h_table_names.sql) introduces dc24h_ table names and the distinct dc24h_webadmin_schema_migrations ledger. [0005](../../database/stage4/0005_webadmin_owner_login.sql) updates the WebAdmin Owner activation procedure to use the initial_owner flag. [0006](../../database/stage4/0006_installation_inventory.sql) adds dc24h_installed_releases, dc24h_schema_versions and dc24h_installed_files to record release/schema versions and file metadata, not secret contents. Hashes of files marked secret are omitted.
 

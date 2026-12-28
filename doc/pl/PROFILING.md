@@ -16,7 +16,7 @@ Profil działa w procesie. Mierzy trzy stałe etapy i nazywa najwolniejszy. Nie 
 
 ## Szeregowanie
 
-Wąskim gardłem jest etap z największym `elapsed_ms`. Przy równym czasie wygrywa większa liczba operacji, więc próbka skończona w ciągu jednej milisekundy nadal ma stabilną kolejność. Pozostały remis zostawia wcześniejszy etap. Zero oznacza, że etap skończył się w ciągu jednej milisekundy. Kolejność nie jest CPU hosta, procentem ani zapisaną historią.
+Build 88 porównuje etapy według `elapsed_ns`, także gdy kończą się w ciągu jednej milisekundy. Przy równym czasie wygrywa większa liczba operacji. Jeśli nadal jest remis, wygrywa wcześniejszy etap. `profile.unit` wypisuje nazwę wybranego etapu i jego czas.
 
 ## Granice
 

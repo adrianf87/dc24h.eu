@@ -13,7 +13,7 @@ test("Stage IV requires accepting the linked hub terms before requesting a regis
     const request = route.request();
     const endpoint = new URL(request.url()).pathname.slice("/stage4/v1/".length);
     if (endpoint === "session") return route.fulfill({ status: 401, json: { error: "unauthorized" } });
-    if (endpoint === "challenge") return route.fulfill({ json: { schema: 1, csrf, transport: "http" } });
+    if (endpoint === "challenge") return route.fulfill({ json: { schema: 1, csrf } });
     expect(endpoint).toBe("register/send");
     expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
     sent.push(request.postDataJSON());
@@ -152,7 +152,7 @@ test("Stage IV recovers a forgotten password by login and opens the emailed link
     const request = route.request();
     const path = new URL(request.url()).pathname.slice("/stage4/v1/".length);
     if (path === "session") return route.fulfill({ status: 401, json: { error: "unauthorized" } });
-    if (path === "challenge") return route.fulfill({ json: { schema: 1, csrf, transport: "http" } });
+    if (path === "challenge") return route.fulfill({ json: { schema: 1, csrf } });
     expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
     if (path === "password/reset/send") {
       expect(request.postDataJSON()).toEqual({ username: "FixtureLogin" });
@@ -493,7 +493,7 @@ test("public WebAdmin waits for a mailed code after C++ password proof", async (
         code = authenticated ? 200 : 401;
         response = authenticated ? { authenticated: true, role: "owner", csrf: "c".repeat(64) } :
           { error: "unauthorized" }; break;
-      case "/stage4/v1/challenge": response = { schema: 1, csrf: "a".repeat(64), transport: "http" }; break;
+      case "/stage4/v1/challenge": response = { schema: 1, csrf: "a".repeat(64) }; break;
       case "/stage4/v1/login/send":
         expect(data).toEqual({ username: "Owner", password: "synthetic-password" });
         expect(route.request().headers()["x-dc24h-stage4-csrf"]).toBe("a".repeat(64));
@@ -541,7 +541,7 @@ test("public WebAdmin reports database unavailability without asking to check th
       return route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "unauthorized" }) });
     if (path.endsWith("/challenge"))
       return route.fulfill({ status: 200, contentType: "application/json",
-        body: JSON.stringify({ schema: 1, csrf: "a".repeat(64), transport: "http" }) });
+        body: JSON.stringify({ schema: 1, csrf: "a".repeat(64) }) });
     return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "unavailable" }) });
   });
   await page.goto("/public-stage4/index.html");
@@ -558,7 +558,7 @@ test("wrong password never sends a verification email or exposes the dashboard",
     const path = new URL(route.request().url()).pathname;
     await route.fulfill({ status: path.endsWith("/challenge") ? 200 : 403,
       contentType: "application/json",
-      body: JSON.stringify(path.endsWith("/challenge") ? { csrf: "a".repeat(64), transport: "http" } : { error: "login_refused" }) });
+      body: JSON.stringify(path.endsWith("/challenge") ? { csrf: "a".repeat(64) } : { error: "login_refused" }) });
   });
   await page.goto("/public-stage4/index.html");
   await page.locator("#actor").fill("Owner");
@@ -570,16 +570,21 @@ test("wrong password never sends a verification email or exposes the dashboard",
   expect(await page.locator("body").innerText()).not.toContain("incorrect-password");
 });
 
-test("HTTP login and registration require explicit transport approval", async ({ page }) => {
-  const posts: string[] = [];
-  await page.route("**/stage4/v1/**", async route => {
-    const endpoint = new URL(route.request().url()).pathname;
-    if (route.request().method() === "POST") posts.push(endpoint);
-    const challenge = endpoint.endsWith("/challenge");
-    await route.fulfill({ status: challenge ? 200 : 401, contentType: "application/json",
-      body: JSON.stringify(challenge ? { schema: 1, csrf: "a".repeat(64) } : { error: "unauthorized" }) });
+test("a browser on HTTP sends no credentials without an HTTP challenge", async ({ page, baseURL }) => {
+  const origin = "http://stage4.example.test";
+  const requests: string[] = [];
+  await page.route(`${origin}/**`, async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.startsWith("/stage4/v1/")) {
+      if (route.request().method() === "POST") requests.push(url.pathname);
+      if (url.pathname.endsWith("/challenge")) return route.fulfill({ json: { schema: 1, csrf: "a".repeat(64) } });
+      return route.fulfill({ status: 401, json: { error: "unauthorized" } });
+    }
+    const response = await route.fetch({ url: new URL(url.pathname + url.search, baseURL).href });
+    await route.fulfill({ response });
   });
-  await page.goto("/public-stage4/index.html");
+  await page.goto(`${origin}/public-stage4/index.html`);
+  expect(await page.evaluate(() => window.isSecureContext)).toBe(false);
   await page.locator("#actor").fill("Owner");
   await page.locator("#password").fill("synthetic-password");
   await page.getByRole("button", { name: "Wyślij kod e-mail" }).click();
@@ -595,7 +600,31 @@ test("HTTP login and registration require explicit transport approval", async ({
   await expect(page.locator("#message")).toHaveText("Wymagane HTTPS.");
   await expect(page.locator("#new-password")).toHaveValue("");
   await expect(page.locator("#verification")).toBeHidden();
-  expect(posts).toEqual([]);
+  expect(requests).toEqual([]);
+});
+
+test("a browser can sign in to a WebAdmin explicitly configured for HTTP", async ({ page, baseURL }) => {
+  const origin = "http://stage4.example.test";
+  const csrf = "a".repeat(64);
+  await page.route(`${origin}/**`, async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/stage4/v1/session") return route.fulfill({ status: 401, json: { error: "unauthorized" } });
+    if (url.pathname === "/stage4/v1/challenge") return route.fulfill({ json: { schema: 1, csrf, transport: "http" } });
+    if (url.pathname === "/stage4/v1/login/send") {
+      expect(route.request().headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
+      expect(route.request().postDataJSON()).toEqual({ username: "Owner", password: "Synthetic passphrase 42!" });
+      return route.fulfill({ status: 202, json: { schema: 1, csrf: "b".repeat(64) } });
+    }
+    const response = await route.fetch({ url: new URL(url.pathname + url.search, baseURL).href });
+    await route.fulfill({ response });
+  });
+  await page.goto(`${origin}/public-stage4/index.html`);
+  expect(await page.evaluate(() => window.isSecureContext)).toBe(false);
+  await page.locator("#actor").fill("Owner");
+  await page.locator("#password").fill("Synthetic passphrase 42!");
+  await page.getByRole("button", { name: "Wyślij kod e-mail" }).click();
+  await expect(page.locator("#verification")).toBeVisible();
+  await expect(page.locator("#password")).toHaveValue("");
 });
 
 test("registration requires mailbox proof and a separate fresh login", async ({ page }) => {
@@ -611,7 +640,7 @@ test("registration requires mailbox proof and a separate fresh login", async ({ 
         status = 401;
         payload = { error: "unauthorized" };
         break;
-      case "challenge": payload = { csrf: "a".repeat(64), transport: "http" }; break;
+      case "challenge": payload = { csrf: "a".repeat(64) }; break;
       case "register/send":
         expect(body).toEqual({ username: "SyntheticUser", email: "fixture@example.test",
           password: "synthetic registration phrase", termsVersion: "1" });
@@ -1169,7 +1198,7 @@ test("Stage IV explains a password that passes the browser length but fails the 
           role: "registered", status: "active", revision: "1", created_at: 1, updated_at: 1, last_login_at: null } } } });
       }
     }
-    if (path.endsWith("/challenge")) return route.fulfill({ json: { schema: 1, csrf: "a".repeat(64), transport: "http" } });
+    if (path.endsWith("/challenge")) return route.fulfill({ json: { schema: 1, csrf: "a".repeat(64) } });
     return route.fulfill({ status: 500, json: { error: "unexpected" } });
   });
 
@@ -1211,7 +1240,7 @@ test("Stage IV explains a password that passes the browser length but fails the 
   await expect(actions.getByRole("status")).toHaveText(passwordRule);
 
   await page.getByRole("button", { name: "MemberFixture" }).click();
-  const hubSnapshot = "Działający hub zachowuje poprzednie poświadczenie ADC i rolę do restartu.";
+  const hubSnapshot = "Działający hub stosuje zapisane zmiany konta przy następnym odświeżeniu.";
   await actions.getByLabel("Operacja").selectOption("disable");
   await expect(actions.getByText(hubSnapshot)).toBeVisible();
   await actions.getByLabel("Operacja").selectOption("role");

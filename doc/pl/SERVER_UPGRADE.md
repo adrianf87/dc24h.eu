@@ -1,10 +1,23 @@
-# Aktualizacja offline — RC.2 Build 87
+# Aktualizacja offline — RC.2 Build 88
 
-**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Ten tryb jest odrębny od resetu i świeżej instalacji. CMake i WebAdmin podają nazwę dc24h.eu RC.2 Build 87. Każda baza ma osobną wersję migracji.
+**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Nazwa wydania to dc24h.eu RC.2 Build 88. Hub i WebAdmin mają odrębne numery wersji migracji.
 
-## Metadane i ścieżka aktualizacji do Build 87
+## Metadane i ścieżka aktualizacji do Build 88
 
 Inwentarz instalacji Stage IV wymienia razem hub, usługę kont, obie wersje WebAdmina oraz angielski i polski katalog komunikatów huba. Ta rewizja korzysta z migracji natywnej 14 i migracji WebAdmina 11.
+
+- Kreator WWW i instalator offline korzystają z [manifestu Build 88](../../config/upgrades/0.9.20-rc.2+build.88.json). Akceptuje on buildy 20–41 RC.1 i buildy 42–88 RC.2 ze zgodnym inwentarzem i historią migracji. Build 87 można zaktualizować bezpośrednio.
+- Inwentarz Stage IV instaluje odświeżanie kont i banów w `/opt/dc24h/bin/dc24h`, zgodną usługę kont i `dc24h-owner` oraz przebudowany panel i pakiet API Stage IV. Dla osobnej instalacji WebAdmina zbuduj i zainstaluj zasoby Vite z tego samego commita przez komponent CMake `WebAdmin`. Hub używa dotychczasowych uprawnień SQL do odczytu. [Uwierzytelnianie ADC](ADC_AUTHENTICATION.md)
+- Zbuduj `dc24h-install` z docelowej rewizji Build 88, aby uzyskać poprawione komunikaty wycofywania aktualizacji offline. Z tej samej rewizji zainstaluj komponent CMake `WebAdmin`, który aktualizuje prywatną stronę `remote.html` i jej zasoby. [Budowanie instalatora](INSTALLATION.md) · [Zasoby WebAdmin](WEBADMIN.md)
+- Poprawki INF i TLS znajdują się w przebudowanym programie `/opt/dc24h/bin/dc24h`. Ten sam inwentarz obejmuje stronę publicznego WebAdmina i pakiet API Stage IV. Do osobnej instalacji lokalnego panelu służy komponent CMake `WebAdmin`.
+- Aktualizuj razem hub, `dc24h-owner` i pakiet bootstrap Stage IV z tego samego commita Build 88. Instalator używa istniejącego inwentarza tych plików, także przy aktualizacji wcześniejszej rewizji Build 88. Aktualizacja z zachowaniem danych zachowuje zarejestrowane hasła. Nowa rejestracja wymaga osobnego hasła do ADCS.
+- Inwentarz Stage IV obejmuje niezależny kontroler `/opt/dc24h/bin/dc24h-service-controller` oraz przykłady jednostki, sysusers i reguły Polkit w `/opt/dc24h/config`. Przykłady służą do ręcznej konfiguracji na hostach z jednostką `dc24h.service`. Przy konfiguracji ustaw `ExecStart` na ścieżkę zainstalowanego kontrolera. Stage IV używa wspólnej jednostki `dc24h.eu.service`.
+- Build 88 kopiuje `remote-main.mjs` i trzy prywatne narzędzia odzyskiwania z `webadmin/dist-server` do `/opt/dc24h/webadmin/dist`. Poprawka ważności danych o zdarzeniach znajduje się w `remote-main.mjs`. Zbuduj hub i pakiety WebAdmin Stage IV z tego samego commita. Wzory lokalnego vhosta Apache i jednostki systemd trafiają do `/opt/dc24h/config` do ręcznej konfiguracji. Zatrzymaj bramę przed aktualizacją. Instalator sprawdza bieżący inwentarz przed zastąpieniem pakietu. [Zdalny WebAdmin](REMOTE_GATEWAY.md)
+- Kreator WWW kompiluje hub i pakiety WebAdmin Stage IV oraz sprawdza pliki instalacji przed zatrzymaniem usług. Instalator offline sprawdza ten sam zestaw przed próbą odtworzenia SQL. Sprawdzenie obejmuje również szablon jednostki systemd huba i oba pliki `messages.tsv`. Obie ścieżki instalują przygotowane wcześniej pakiety.
+- Instalator terminalowy przygotowuje i sprawdza te pliki przed zapisaniem rekordu instalacji. Sprawdza stan bramy Remote WebAdmin przed zapisem rekordu lub resetem przerwanej instalacji.
+- Obie ścieżki aktualizacji nanoszą zarządzane ustawienia nasłuchu, usług i bazy na istniejący `dc24h.ini`. Zachowują ustawienia operatora, w tym limity połączeń, poziom logowania i język. Instalator zapisuje wynikowy plik w nowym inwentarzu.
+
+## Uwagi dotyczące instalacji Build 87
 
 - Kreator WWW i instalator offline korzystają z manifestu Build 87 dla huba i WebAdmina. Akceptuje on buildy 20–41 RC.1 oraz buildy 42–87 RC.2 ze zgodnym inwentarzem instalacji i historią migracji. Build 86 można zaktualizować bezpośrednio przy poziomie migracji 14 dla huba i 11 dla WebAdmina. [Manifest Build 87](../../config/upgrades/0.9.20-rc.2+build.87.json)
 - Poprawka Zarządzania wymaga nowego programu `/opt/dc24h/bin/dc24h` i przebudowanego pakietu Vite z tego samego commita Build 87. Inwentarz Stage IV wymienia plik wykonywalny, także przy aktualizacji wcześniejszego commita Build 87. Dla lokalnego WebAdmina przebuduj i zainstaluj zasoby Vite przez komponent CMake `WebAdmin`. [Zarządzanie WebAdmin](WEBADMIN_MANAGEMENT.md#rc2-build-87) · [Instalacja zasobów WebAdmin](WEBADMIN.md)
@@ -64,7 +77,7 @@ sudo ./build-installer/dc24h-install --config /root/install-dc24h.conf --upgrade
   --allow-legacy-inventory --confirm-upgrade
 ```
 
-Plan odczytuje bieżącą wersję i ścieżki; nie czyści bazy ani nie instaluje plików (czytnik konfiguracji może ograniczyć prawa do 0600). Prepare buduje kod, zapisuje prywatną kopię SQL i plików oraz wykonuje próbę na scratch; nie zmienia produkcyjnej bazy ani plików usług. Apply odmawia ponownej destrukcyjnej instalacji już zapisanego SHA; ponawia całą kwalifikację, sprawdza czy źródło nie zmieniło się, instaluje kod i dopiero potem przebudowuje bazę. Stare Build 5 rejestrowały tylko .package-lock.json z node_modules; jawne --allow-legacy-inventory dopuszcza zastąpienie całego drzewa npm po backupie. Nie używaj tej flagi do obchodzenia nowszego, kompletnego manifestu.
+Plan odczytuje bieżącą wersję i ścieżki bez czyszczenia bazy ani instalowania plików. Czytnik konfiguracji może ograniczyć prawa do 0600. Prepare buduje hub i wszystkie pakiety Stage IV WebAdmin z inwentarza, zapisuje prywatną kopię SQL i plików oraz wykonuje próbę na instancji pomocniczej bez zmiany produkcyjnej bazy ani plików usług. Apply odmawia ponownej destrukcyjnej instalacji już zapisanego SHA. Ponawia kwalifikację, kontroluje źródło, instaluje kod i dopiero potem przebudowuje bazę. Inwentarz Build 5 rejestrował z `node_modules` wyłącznie `.package-lock.json`. Flaga `--allow-legacy-inventory` pozwala zastąpić całe drzewo npm po wykonaniu kopii zapasowej w tej starszej instalacji.
 
 ## Mechanizm
 
@@ -73,6 +86,12 @@ Plan odczytuje bieżącą wersję i ścieżki; nie czyści bazy ani nie instaluj
 3. Kod i pliki usług są wymieniane po weryfikacji wcześniejszego hasha. Usuwane są wyłącznie wycofane, wcześniej zarejestrowane niesekretne pliki kodu z dozwolonych katalogów. Sekrety i nieznane pliki poza npm pozostają chronione; niezgodność pliku zarządzanego blokuje operację. Npm jest dedykowanym drzewem wymienialnym; nowy manifest zapisuje jego pliki i linki (hash celu linku, nie zawartości). Pakiety systemowe i zewnętrzne certyfikaty pozostają zarządzane przez operatora.
 4. Po udanej próbie docelowa baza jest usuwana i odtwarzana z przygotowanego dumpu czystego schematu i pełnych danych. Weryfikacja porównuje dane przed uruchomieniem bootstrapu, który odnawia uprawnienia. Identyfikator instalacji, konta Owner, klucze, dane i historia pozostają. Nowe SHA Git nawet przy tej samej etykiecie tworzy rekord upgrade. Nie włącza usług.
 5. Przy obsłużonym błędzie po rozpoczęciu wymiany próbuje przywrócić oryginalny SQL i archiwum, przenosi nieudaną instalację do prywatnej kwarantanny i odtwarza dokładnie zapisane granty trzech kont i sprawdza --database-status poprzedniego huba. Przerwanie procesu przez SIGKILL, brak zasilania lub nieudany rollback wymaga ręcznego odzyskania dopasowanej kopii; stan journal nie jest dowodem sprawności usług. Nie restartuj na częściowym stanie.
+
+## Zgoda na uruchomienie i wycofanie zdalnego WebAdmina w Build 88
+
+1. Przed zgodą Ownera na uruchomienie sprawdź dokładne SHA Git i wyniki CI. Potwierdź, że inwentarz aktualizacji obejmuje `remote-main.mjs`, `remote-private-init.mjs`, `remote-mfa-tool.mjs` i `remote-passkey-recovery.mjs` w `/opt/dc24h/webadmin/dist` oraz oba wzory w `/opt/dc24h/config`. Osobno zainstalowany portal odśwież z tego samego checkoutu komponentem CMake `WebAdmin`.
+2. Na odizolowanej stacji roboczej sprawdź TLS i ustalone trasy poleceniem `dc24h-remote-pilot-check --ca-file PLIK`. Potwierdź logowanie z MFA, wylogowanie i wpisy audytu. W teście na kopii potwierdź, że awaria prywatnego API ukrywa statystyki, a po przywróceniu API nowy autoryzowany odczyt działa. [Prywatny pilotaż](REMOTE_PILOT.md)
+3. Jeśli którykolwiek test się nie powiedzie, pozostaw bramę zatrzymaną i zamknij tunel SSH. Przy wycofaniu aktualizacji huba przywróć pasujące do siebie pliki, bazę i konfigurację usług sprzed aktualizacji. Zachowaj bieżący prywatny audyt i rejestr zużytych kodów TOTP. Ponownie sprawdź uprawnienia i zaufanie do certyfikatu przed zgodą Ownera na uruchomienie bramy.
 
 ## Ograniczenia kwalifikacji
 

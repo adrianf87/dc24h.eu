@@ -5,11 +5,11 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { aggregateObservability } from "../server/remote-observability.ts";
 import { initializeIncidentJournal, openIncidentJournal } from "../server/remote-incident-journal.ts";
-import type { RemoteStatusProjection } from "../src/lib/status.ts";
+import { WEBADMIN_VERSION, type RemoteStatusProjection } from "../src/lib/status.ts";
 
 const sample = (running: boolean): RemoteStatusProjection => ({
   observation: { schema: 1, source_age_ms: 5 },
-  server: { version: "0.9.20-rc.1+build.38", running, uptime_seconds: 30 },
+  server: { version: WEBADMIN_VERSION, running, uptime_seconds: 30 },
   network: { active_connections: 1, accepted_connections: 2, security_rejected: 0 },
   users: { online: 1, peak_online: 1 }, chat: { received: 0, rejected: 0 },
 });

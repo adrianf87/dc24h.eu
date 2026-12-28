@@ -8,13 +8,15 @@ AccountHandler account_handler(database::Options options, std::shared_ptr<const 
     admin::AccessGate gate(options, roles);
     return [engine=admin::Engine(options,admin::Origin::maintenance_api,roles),audit_options=std::move(options),gate=std::move(gate),review=std::move(review),roles,next=std::chrono::steady_clock::time_point{}](const Request& request) mutable {
         bool written=false;
+        const auto admit_post = [&] {
+            const auto now = std::chrono::steady_clock::now();
+            if (now < next) { throw HttpError{429,"rate_limited"}; }
+            next = now + std::chrono::seconds(1);
+        };
         try {
-            if(request.method=="POST") {
-                const auto now=std::chrono::steady_clock::now();if(now<next){throw HttpError{429,"rate_limited"};}
-                next=now+std::chrono::seconds(1);
-            }
             if(request.target=="/api/v1/admin/access") {
                 if(request.method!="POST"){throw HttpError{405,"method_not_allowed"};}
+                admit_post();
                 Fields fields;form(request.body,fields);
                 auto issued = [&] {
                     if (fields.values.contains("account_name")) {
@@ -49,6 +51,7 @@ AccountHandler account_handler(database::Options options, std::shared_ptr<const 
                 }
             }
             const auto [actor, role] = std::get<admin::AuthorizedAccess>(checked);
+            if (request.method == "POST") { admit_post(); }
             if(request.target=="/api/v1/management/configuration" || request.target=="/api/v1/management/configuration/write" ||
                request.target=="/api/v1/management/configuration/restore") {
                 if (!review) { throw HttpError{501,"not_implemented"}; }

@@ -2,7 +2,7 @@
 
 dc24h.eu is a Direct Connect hub with IPv4 and IPv6 support for both ADC (`adc://`) and ADCS (`adcs://`, ADC over TLS).
 
-**Current code version: 0.9.20-rc.2+build.87 (dc24h.eu RC.2 Build 87).** The hub and installer report this release identifier.
+**Current code version: 0.9.20-rc.2+build.88 (dc24h.eu RC.2 Build 88).** The hub and installer report this release identifier.
 
 [Quick start](#install-dc24heu--quick-start) · [Local build](#build) · [WebAdmin](#webadmin) · [Docs (EN)](doc/us/README.md) · [Dokumentacja (PL)](doc/pl/README.md) · [Changelog](CHANGELOG.md)
 
@@ -135,7 +135,7 @@ Resume with the same settings and original secrets. Do not remove the private in
 
 The hub handles registered authentication, chat, search requests and results, transfer coordination, moderation, persistent bans, and account and role maintenance. Clients search their own shares and transfer file data directly. [Search routing](doc/us/SEARCH_ROUTING.md) · [Result routing](doc/us/RESULT_ROUTING.md)
 
-The seven roles are Guest, Registered, VIP, Moderator, Operator, Administrator, and Owner. Global limits apply to all roles. Use the documented maintenance workflow for account, role, and ADC credential changes. [Permissions (EN)](doc/us/PERMISSIONS.md) · [PL](doc/pl/PERMISSIONS.md) · [Live bans](doc/us/LIVE_BANS.md)
+The seven public roles are Guest, Registered, VIP, Moderator, Operator, Administrator, and Owner. Global limits apply to all roles. The running hub refreshes accounts, ADC credentials and bans from MariaDB. It updates eligible online sessions when their roles change. [ADC authentication](doc/us/ADC_AUTHENTICATION.md) · [Permissions (EN)](doc/us/PERMISSIONS.md) · [PL](doc/pl/PERMISSIONS.md) · [Live bans](doc/us/LIVE_BANS.md)
 
 ## Development history
 
@@ -171,14 +171,14 @@ The following collapsed entries are historical milestones, not the current featu
 <details>
 <summary>Beta 0.7.x</summary>
 
-- **beta-0.7.1–beta-0.7.20 — five implementation stages merged on protected main** ([Issue #238](https://github.com/adrianf87/dc24h.eu-high-starter/issues/238), [PR #239](https://github.com/adrianf87/dc24h.eu-high-starter/pull/239), branch `beta-0.7.x-stage-full`): independent ADC/ADCS interoperability evidence; WebAuthn/MFA sessions; matched MariaDB-v11/five-store disaster recovery; disposable dpkg upgrade/failure/downgrade; private redacted status and incident freshness; three-window hosted performance, provenance and fail-closed release qualification. The beta-0.7 final-head gate and Owner merge decision were completed before its protected-main merge. No Debian/Xeon performance claim, public gateway, hub-control grant write, automatic merge or deployment. [Stage V release review](doc/us/BETA_0.7_STAGE_V.md) | [PL operator runbook](doc/pl/BETA_0.7_STAGE_V.md).
+- **beta-0.7.1–beta-0.7.20 — historical merge of all five stages and fix passes** (Issue #238, PR #239, branch `beta-0.7.x-stage-full`). Qualification of the final commit and the Owner's merge decision preceded the merge into protected `main`. The merge records successful C++, WebAdmin, sanitizer, CodeQL and isolated Ubuntu VM checks. The stages cover independent ADC/ADCS interoperability, WebAuthn/MFA sessions, matched MariaDB v11 and five-store recovery, disposable dpkg upgrade and rollback, private incident freshness, three-window GitHub-hosted Ubuntu performance and release qualification. Remote WebAdmin remained private and read-only. [Merge record](https://github.com/adrianf87/dc24h.eu/commit/20eae07ada1645e7caa11e0b1c3cd0d7c15b8a1f) · [Stage V development review](doc/us/BETA_0.7_STAGE_V.md) · [PL operator runbook](doc/pl/BETA_0.7_STAGE_V.md).
 
 </details>
 
 <details>
 <summary>Beta 0.6.x</summary>
 
-- **beta-0.6.1–beta-0.6.16 — Stage 1 completed; Stage 2 consolidated fix pass in progress** ([Issue #236](https://github.com/adrianf87/dc24h.eu-high-starter/issues/236), draft [PR #237](https://github.com/adrianf87/dc24h.eu-high-starter/pull/237), branch `beta-0.6.x-stage-full`): provenance-aware Ubuntu gates, authenticated real private HTTPS workload, diagnostic correlation, MariaDB v11/five-store recovery and historic 0.5.16 rollback, offline token rotation, ADC/ADCS/TLS/backpressure/drain regression corpus, redacted incident view and synthetic fault evidence. Stage 2 reviews all 16 patches together; its fixes cover interrupted private restore diagnostics and the incident view's stale-counter deadline. **Stage 2 and the final merge gate remain blocked until the new exact-head** Ubuntu 22.04/24.04/26.04 C++/WebAdmin/Playwright/ASan/UBSan/CodeQL/systemd/security/recovery CI checks pass. No production deployment, public WebAdmin, passwordless auth, hub-control writes or SQL schema migration. [EN/US Stage 2 review](doc/us/BETA_0.6_STAGE_II.md) | [PL Etap II](doc/pl/BETA_0.6_STAGE_II.md) | [EN/US Stage 1](doc/us/BETA_0.6_STAGE_I.md) | [PL runbook](doc/pl/BETA_0.6_STAGE_I.md).
+- **beta-0.6.1–beta-0.6.16 — historical Stage I and Stage II merge**. The preserved merge record reports that the Ubuntu 22.04/24.04/26.04 gates passed for the historical Stage II head and records PR #237 and the closure of issue #236. The series covers authenticated private HTTPS, redacted diagnostics and incidents, MariaDB v11 and five-store recovery, the beta-0.5.16 rollback, offline token rotation, and ADC/ADCS/TLS load and shutdown tests. Build 88 requires CI for its own commit. [Merge record](https://github.com/adrianf87/dc24h.eu/commit/620026216f2f7e19cb55d832b0c91aa26f94d8b2) · [EN/US Stage II](doc/us/BETA_0.6_STAGE_II.md) · [PL Etap II](doc/pl/BETA_0.6_STAGE_II.md) · [EN/US Stage I](doc/us/BETA_0.6_STAGE_I.md) · [PL runbook](doc/pl/BETA_0.6_STAGE_I.md).
 
 </details>
 

@@ -14,6 +14,7 @@
 #include <memory>
 #include <spawn.h>
 #include <stdexcept>
+#include <string_view>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -31,6 +32,10 @@ constexpr auto bootstrap = "/usr/local/sbin/dc24h-stage4-init";
 constexpr auto sysusers = "/etc/sysusers.d/dc24h-stage4-webadmin.conf";
 constexpr auto apache = "/etc/apache2/sites-available/dc24h-stage4-webadmin.conf";
 constexpr auto private_proxy_example = "config/apache2-webadmin-https-proxy.conf.example";
+constexpr auto remote_build = "build:remote:ci";
+constexpr auto remote_tools_build = "build:remote:tools";
+constexpr auto remote_bundle = "remote-main.mjs";
+constexpr std::array remote_tools{"remote-private-init.mjs", "remote-mfa-tool.mjs", "remote-passkey-recovery.mjs"};
 constexpr std::array public_assets{"index.html", "panel.css", "panel.js", "panel-react.js", "zasady.html"};
 constexpr std::array compatibility_scripts{"stage4_webadmin_bridge.py", "stage4_maxminddb.py"};
 
@@ -55,13 +60,14 @@ try {
 
 constexpr auto usage =
     "Usage: dc24h-install-support stage4-install --source SOURCE [--manifest-out PATH] "
-    "[--scheme http|https] [--hub-home PATH] NODE24_DIRECTORY CMAKE_BUILD_DIRECTORY PUBLIC_PORT "
+    "[--scheme http|https] [--hub-home PATH] [--prepared] NODE24_DIRECTORY CMAKE_BUILD_DIRECTORY PUBLIC_PORT "
     "[HOSTNAME BIND_IPV4 FULLCHAIN PRIVATE_KEY]";
 
 struct Options {
     fs::path source;
     fs::path manifest;
     std::optional<std::string> hub_home;
+    bool prepared = false;
     std::string scheme = "https";
     fs::path node;
     fs::path build;
@@ -90,6 +96,8 @@ Options options(std::span<char*> arguments) {
         } else if (argument == "--scheme" && !scheme_seen) {
             result.scheme = value();
             scheme_seen = true;
+        } else if (argument == "--prepared" && !result.prepared) {
+            result.prepared = true;
         } else if (argument.starts_with("--")) {
             throw std::invalid_argument(usage);
         } else {
@@ -187,6 +195,7 @@ void check_units() {
             throw std::invalid_argument("Stop " + unit + " before installing replacement programs");
         }
     }
+    check_remote_gateway_stopped();
 }
 
 bool env_equals(const char* key, std::string_view value) {
@@ -248,24 +257,47 @@ void add_file(json& manifest, const char* component, const fs::path& destination
         {"source_path", source.string()}, {"is_secret", false}});
 }
 
-void install_files(const Options& config, const json& manifest, const std::string& rule) {
+json webadmin_package(const fs::path& source) {
+    std::ifstream input(source / "webadmin/package.json");
+    return input ? json::parse(input) : json::object();
+}
+
+bool has_webadmin_script(const fs::path& source, const char* name) {
+    const auto package = webadmin_package(source);
+    const auto scripts = package.find("scripts");
+    return scripts != package.end() && scripts->contains(name);
+}
+
+void require_release_file(const fs::path& source) {
+    if (!fs::is_regular_file(source)) {
+        throw std::invalid_argument("Missing release file: " + source.string());
+    }
+    if (fs::file_size(source) == 0) {
+        throw std::invalid_argument("Empty release file: " + source.string());
+    }
+}
+
+std::vector<Args> release_file_copies(const fs::path& checkout, const fs::path& build, const json& manifest) {
     std::vector<Args> copies;
     copies.reserve(manifest.size());
     for (const auto& entry : manifest) {
         const fs::path destination(entry.at("installed_path").get<std::string>());
         const fs::path input(entry.at("source_path").get<std::string>());
         const auto component = entry.at("component").get<std::string>();
+        const bool program = input.begin() != input.end() && *input.begin() == "build";
+        const bool executable = program || component == "runtime" || destination == bootstrap;
+        const auto source = program ? build / input.filename() : checkout / input;
+        require_release_file(source);
         if (component == "apache" || component == "systemd") {
             continue;
         }
-        const bool program = input.begin() != input.end() && *input.begin() == "build";
-        const bool executable = program || component == "runtime" || destination == bootstrap;
-        const auto source = program ? config.build / input.filename() : config.source / input;
-        if (!fs::is_regular_file(source)) {
-            throw std::invalid_argument("Missing release file: " + source.string());
-        }
         copies.push_back({"install", "-m", executable ? "0755" : "0644", source, destination});
     }
+    return copies;
+}
+
+void install_files(const Options& config, const json& manifest, const std::string& rule) {
+    auto copies = release_file_copies(config.source, config.build, manifest);
     run({"install", "-d", "-m", "0755", target / "bin", target / "node24/bin", target / "scripts", target / "config",
         target / "database/stage4", target / "webadmin/dist", assets_directory, "/etc/sysusers.d"});
     for (auto& copy : copies) {
@@ -300,6 +332,38 @@ void write_inventory(const fs::path& output, json manifest, const std::string& r
 }
 } // namespace
 
+void validate_stage4_release_files(const fs::path& checkout, const fs::path& build, const json& manifest) {
+    (void)release_file_copies(checkout, build, manifest);
+    const auto unit = release_services(checkout).at("units").at(0).get<std::string>();
+    require_release_file(checkout / "config" / (unit + ".example"));
+    const auto features = release_features(checkout);
+    if (features.at("profile") == true && features.at("language") == true) {
+        for (const auto* code : hub_language_codes) {
+            require_release_file(checkout / "languages" / code / "messages.tsv");
+        }
+    }
+}
+
+fs::path stage4_webadmin_bundle_directory(const fs::path& source) {
+    const auto package = webadmin_package(source);
+    const auto directory = package.value("config", json::object()).value("stage4_bundle_dir", std::string("dist"));
+    if (directory != "dist" && directory != "dist-server") {
+        throw std::invalid_argument("Unsupported Stage IV WebAdmin bundle directory");
+    }
+    return fs::path("webadmin") / directory;
+}
+
+std::vector<std::string> stage4_webadmin_build_scripts(const fs::path& source) {
+    Args scripts{"typecheck", "build:public:ci", "build:stage4-init"};
+    if (has_webadmin_script(source, remote_build)) {
+        scripts.emplace_back(remote_build);
+    }
+    if (has_webadmin_script(source, remote_tools_build)) {
+        scripts.emplace_back(remote_tools_build);
+    }
+    return scripts;
+}
+
 json planned_manifest(const fs::path& source, const fs::path& node) {
     const auto services = release_services(source);
     json manifest = json::array();
@@ -326,9 +390,25 @@ json planned_manifest(const fs::path& source, const fs::path& node) {
         add_file(manifest, "database", target / "database/stage4" / migration.filename(),
                  fs::path("database/stage4") / migration.filename());
     }
-    for (const auto* file : {"dist/public-main.mjs", "dist/stage4-init.mjs", "package.json", "package-lock.json"}) {
+    for (const auto* file : {"package.json", "package-lock.json"}) {
         const auto path = fs::path("webadmin") / file;
         add_file(manifest, "webadmin", target / path, path);
+    }
+    const auto bundle_directory = stage4_webadmin_bundle_directory(source);
+    for (const auto* bundle : {"public-main.mjs", "stage4-init.mjs"}) {
+        add_file(manifest, "webadmin", target / "webadmin/dist" / bundle, bundle_directory / bundle);
+    }
+    if (has_webadmin_script(source, remote_build)) {
+        add_file(manifest, "webadmin", target / "webadmin/dist" / remote_bundle, bundle_directory / remote_bundle);
+        for (const auto* name : {"apache2-webadmin-remote.conf.example", "dc24h-remote-gateway.service.example"}) {
+            const auto path = fs::path("config") / name;
+            add_file(manifest, "config", target / path, path);
+        }
+    }
+    if (has_webadmin_script(source, remote_tools_build)) {
+        for (const auto* bundle : remote_tools) {
+            add_file(manifest, "webadmin", target / "webadmin/dist" / bundle, bundle_directory / bundle);
+        }
     }
     for (const auto* asset : public_assets) {
         const auto path = fs::path("webadmin/public-stage4") / asset;
@@ -337,6 +417,13 @@ json planned_manifest(const fs::path& source, const fs::path& node) {
         }
     }
     add_file(manifest, "config", sysusers, "config/dc24h-stage4-webadmin.sysusers.example");
+    for (const auto* file : {"dc24h-control.service.example", "dc24h-control.sysusers.example",
+                             "49-dc24h-control.rules.example"}) {
+        const auto path = fs::path("config") / file;
+        if (fs::is_regular_file(source / path)) {
+            add_file(manifest, "config", target / path, path);
+        }
+    }
     if (fs::is_regular_file(source / private_proxy_example)) {
         add_file(manifest, "config", target / private_proxy_example, private_proxy_example);
     }
@@ -374,14 +461,16 @@ int stage4_install(std::span<char*> arguments) {
         }
         apache_site(config, "check");
         check_units();
-        const auto path = "PATH=" + config.node.parent_path().string() + ":/usr/bin:/bin";
-        const auto web = config.source / "webadmin";
-        run({"/usr/bin/env", path, "npm", "ci", "--no-audit", "--no-fund"}, web);
-        for (const auto* script : {"typecheck", "build:public:ci", "build:stage4-init"}) {
-            run({"/usr/bin/env", path, "npm", "run", script}, web);
+        if (!config.prepared) {
+            const auto path = "PATH=" + config.node.parent_path().string() + ":/usr/bin:/bin";
+            const auto web = config.source / "webadmin";
+            run({"/usr/bin/env", path, "npm", "ci", "--no-audit", "--no-fund"}, web);
+            for (const auto& script : stage4_webadmin_build_scripts(config.source)) {
+                run({"/usr/bin/env", path, "npm", "run", script}, web);
+            }
+            check_units();
+            apache_site(config, "check");
         }
-        check_units();
-        apache_site(config, "check");
         const auto manifest = planned_manifest(config.source, config.node);
         const fs::path mail = paths.at("web_mail").get<std::string>();
         const auto rule = "owner " + (mail / ".msmtprc").string() + " r,";

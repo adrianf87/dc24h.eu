@@ -114,18 +114,19 @@ void passkey_contract() {
     TestDirectory root("dc24h-private-passkeys");
     const auto source = private_recovery_fixture(root.path);
     const auto handle = std::string(42, 'a') + "Y";
+    const auto maximum_name = std::string(62, 'a') + "\xf0\x9f\x94\x91";
     const Json record{{"schema", 1}, {"rpID", "localhost"},
         {"users", Json::array({Json{{"actor", "7"}, {"handle", handle}, {"epoch", 1}}})},
         {"credentials", Json::array({Json{{"actor", "7"}, {"id", std::string(32, 'c')}, {"userHandle", handle},
             {"publicKey", std::string(60, 'b')}, {"counter", 2}, {"deviceType", "multiDevice"}, {"backedUp", true},
-            {"transports", Json::array({"internal", "hybrid"})}, {"name", "Laptop key"},
+            {"transports", Json::array({"internal", "hybrid"})}, {"name", maximum_name},
             {"createdAt", 1000}, {"lastUsedAt", 2000}, {"revokedAt", nullptr}}})}};
     store_json(source / "passkeys.json", record);
     require(snapshot_private_state(source, root.path / "backup") == 5);
     require(restore_private_state(root.path / "backup", root.path / "restored") == 5);
     require(read_file(source / "passkeys.json") == read_file(root.path / "restored/passkeys.json"));
     const auto noncanonical = std::string(42, 'A') + "B";
-    for (const auto* field : {"handle", "id", "publicKey", "transports"}) {
+    for (const auto* field : {"handle", "id", "publicKey", "transports", "name"}) {
         auto changed = record;
         auto& credential = changed["credentials"][0];
         if (std::string_view(field) == "handle") {
@@ -133,6 +134,8 @@ void passkey_contract() {
             credential["userHandle"] = noncanonical;
         } else if (std::string_view(field) == "transports") {
             credential["transports"] = Json::array({"internal", "internal"});
+        } else if (std::string_view(field) == "name") {
+            credential["name"] = maximum_name + 'a';
         } else {
             credential[field] = noncanonical;
         }
@@ -164,6 +167,16 @@ void interrupted_copies() {
             }
         });
     }, "changed after preflight");
+    require(!fs::exists(backup));
+    write_private_file(mfa, original);
+
+    rejects([&] {
+        (void)snapshot_private_state(source, backup, [&](auto name) {
+            if (name.empty()) {
+                write_private_file(mfa, changed);
+            }
+        });
+    }, "Corrupt private backup or restored payload");
     require(!fs::exists(backup));
     write_private_file(mfa, original);
 

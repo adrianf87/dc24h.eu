@@ -38,8 +38,8 @@ else()
 endif()
 
 # The VERSION tuple above is the package number; operators see the RC build identity.
-set(DC24H_VERSION "0.9.20-rc.2+build.87")
-set(DC24H_RELEASE_NAME "RC.2 Build 87")
+set(DC24H_VERSION "0.9.20-rc.2+build.88")
+set(DC24H_RELEASE_NAME "RC.2 Build 88")
 configure_file(cmake/version.hpp.in generated/dc24h/version.hpp @ONLY)
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
@@ -458,7 +458,7 @@ target_compile_definitions(dc24h_core PRIVATE _POSIX_C_SOURCE=200809L)
 
 set(dc24h_main_sources
     src/main/api.cpp
-    src/main/ban_refresh.cpp
+    src/main/database_refresh.cpp
     src/main/configuration.cpp
     src/main/database.cpp
     src/main/diagnostics.cpp
@@ -706,6 +706,7 @@ if(BUILD_TESTING)
     add_dependencies(dependency_audit_tests dc24h dc24h-owner dc24h-account-admin)
     add_test(NAME dependencies.audit COMMAND dependency_audit_tests
         "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_BINARY_DIR}" "${CMAKE_CTEST_COMMAND}" "${CMAKE_READELF}"
+        "$<IF:$<BOOL:${DC24H_REQUIRE_INTEGRATION_TESTS}>,ON,OFF>"
         "$<TARGET_FILE:dc24h>" "$<TARGET_FILE:dc24h-owner>" "$<TARGET_FILE:dc24h-account-admin>")
     set_tests_properties(dependencies.audit PROPERTIES TIMEOUT 30)
 
@@ -760,6 +761,10 @@ if(BUILD_TESTING)
         target_link_libraries(${target} PRIVATE beta_test_support)
         dc24h_beta_fixture(${target})
     endforeach()
+    target_include_directories(stage4_test_database PRIVATE include)
+    add_dependencies(stage4_test_install dc24h dc24h-owner dc24h-account-admin dc24h-service-controller
+        dc24h-service dc24h-install-support dc24h-install dc24h-stage4-init dc24h-stage4-webadmin-bridge
+        dc24h-stage4-vps-preflight dc24h-tls-renewal dc24h-tls-certbot-deploy-hook)
 
     set(stage1_loopback_reference "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/stage1_ubuntu_loopback_reference.json")
     add_beta_fixture_test(beta.05.stage1.perf.gate stage1_perf_gate_tests stage4_performance_support)
@@ -867,7 +872,7 @@ if(BUILD_TESTING)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(BETA_TEST_LIBZIP REQUIRED IMPORTED_TARGET libzip>=1.7)
     add_library(beta_github_support STATIC scripts/beta08_github_evidence.cpp scripts/beta09_artifact_evidence.cpp)
-    target_link_libraries(beta_github_support PUBLIC beta08_stage_support PRIVATE PkgConfig::BETA_TEST_LIBZIP)
+    target_link_libraries(beta_github_support PUBLIC beta09_stage_support PRIVATE PkgConfig::BETA_TEST_LIBZIP)
     dc24h_beta_fixture(beta_github_support)
     add_beta_fixture_test(beta.08.github.evidence beta08_github_evidence_tests beta_github_support)
     add_beta_fixture_test(beta.09.artifact.evidence beta09_artifact_evidence_tests beta_github_support)
@@ -1747,9 +1752,9 @@ if(BUILD_TESTING)
             set_target_properties(adc_authentication_process_tests PROPERTIES CXX_EXTENSIONS OFF)
             target_compile_options(adc_authentication_process_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
             target_link_libraries(adc_authentication_process_tests PRIVATE process_test_support
-                Gcrypt::Gcrypt nlohmann_json::nlohmann_json)
+                Gcrypt::Gcrypt nlohmann_json::nlohmann_json dc24h_account_management)
             add_dependencies(adc_authentication_process_tests
-                dc24h core_startup_test_hub adc_credential_tests account_management_tests)
+                dc24h dc24h-owner core_startup_test_hub adc_credential_tests account_management_tests)
 
             set(ADC_AUTH_TEST_NCDC "-")
             if(NCDC_EXECUTABLE)
@@ -1771,11 +1776,13 @@ if(BUILD_TESTING)
                 "${MARIADB_INSTALL_DB_EXECUTABLE}" "${MARIADBD_EXECUTABLE}"
                 "${MARIADB_CLIENT_EXECUTABLE}" "${MARIADB_ADMIN_EXECUTABLE}")
             add_test(NAME accounts.adc_authentication.process COMMAND adc_authentication_process_tests
-                ${adc_auth_test_arguments} "$<TARGET_FILE:adc_credential_tests>" adc)
+                ${adc_auth_test_arguments} "$<TARGET_FILE:adc_credential_tests>" adc "$<TARGET_FILE:dc24h-owner>")
+            add_test(NAME accounts.live_refresh.process COMMAND adc_authentication_process_tests
+                ${adc_auth_test_arguments} "$<TARGET_FILE:adc_credential_tests>" live "$<TARGET_FILE:dc24h-owner>")
             add_test(NAME accounts.management.process COMMAND adc_authentication_process_tests
-                ${adc_auth_test_arguments} "$<TARGET_FILE:account_management_tests>" management)
+                ${adc_auth_test_arguments} "$<TARGET_FILE:account_management_tests>" management "$<TARGET_FILE:dc24h-owner>")
             # Keep login deadlines and concurrent password derivations independent of other fixtures.
-            set_tests_properties(accounts.adc_authentication.process accounts.management.process PROPERTIES
+            set_tests_properties(accounts.adc_authentication.process accounts.live_refresh.process accounts.management.process PROPERTIES
                 RUN_SERIAL TRUE TIMEOUT 240 ENVIRONMENT "PATH=/usr/sbin:/usr/bin:/sbin:/bin:$ENV{PATH}")
         endif()
 
@@ -1915,7 +1922,7 @@ if(BUILD_TESTING)
         message(STATUS "apache2.https unavailable. Missing: ${apache_https_missing_text}")
     endif()
     add_library(beta_recovery_support STATIC tests/beta_recovery_support.cpp tests/beta_sql_history.cpp)
-    target_link_libraries(beta_recovery_support PUBLIC beta_test_support)
+    target_link_libraries(beta_recovery_support PUBLIC stage4_private_recovery_support)
     dc24h_beta_fixture(beta_recovery_support)
     add_beta_fixture_test(beta.09.stage2.cold.start beta09_stage2_cold_start_tests beta_recovery_support
         "${CMAKE_CURRENT_SOURCE_DIR}/database/migrations")

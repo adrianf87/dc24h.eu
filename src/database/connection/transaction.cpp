@@ -15,6 +15,9 @@ Transaction::Transaction(const std::shared_ptr<Connection::Impl>& impl, Snapshot
     const detail::OperationBudget budget(*impl);
     if (impl->transaction_active) { throw Error(ErrorKind::transaction, Operation::begin); }
     try {
+        if (snapshot != Snapshot::ordinary) {
+            impl->control("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ", Operation::begin);
+        }
         impl->control(snapshot == Snapshot::consistent ? "START TRANSACTION WITH CONSISTENT SNAPSHOT" : "START TRANSACTION", Operation::begin);
         impl->transaction_active = true;
         impl->after(Operation::begin);

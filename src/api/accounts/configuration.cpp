@@ -85,7 +85,8 @@ std::string configuration_write_request(const Request& request, const configurat
         throw;
     }
     written = true; // A later audit failure must never imply that the INI stayed unchanged.
-    audit.finish_configuration(entry,actor,true);
+    try { audit.finish_configuration(entry,actor,true); }
+    catch (...) { throw configuration::WriteOutcomeUnknown(); }
     return response(200,"{\"written\":true,\"restart_required\":true,\"revision\":"+
         json_string(new_revision)+",\"backup_available\":true}");
 }

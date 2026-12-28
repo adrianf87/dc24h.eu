@@ -106,7 +106,9 @@ export function AccountsPanel({ csrf, role }: { csrf: string; role: "owner" | "a
             <input name="password" type="password" required minLength={15} maxLength={1024} autoComplete="new-password"/>
           </label>}
           {action === "create" && !staff && <p className="api-note">{local("Creates a disabled account without email enrollment.", "Tworzy wyłączone konto bez rejestracji adresu e-mail.")}</p>}
-          {(action === "reset" || action === "disable" || action === "role") && <p className="api-note">{local("A running hub keeps the previous ADC credential and role until restart.", "Działający hub zachowuje poprzednie poświadczenie ADC i rolę do restartu.")}</p>}
+          {(action === "reset" || action === "disable" || action === "role") && <p className="api-note">
+            {t.accountsHubSnapshot} {action === "role" && t.accountsRoleNote}
+          </p>}
           {action === "role" && selected && <label>{t.accountsNewRole}<select name="role" required defaultValue="">
             <option value="">{t.accountsRoleChoose}</option>
             {ACCOUNT_ROLES.filter(candidate => candidate !== selected.role && roleRank[candidate] < roleRank[role]).map(candidate =>
@@ -213,8 +215,8 @@ export function BansPanel({ csrf }: { csrf: string }) {
     </section>
     <section className="surface operation-card action-card" aria-labelledby="ban-action-heading">
       <h2 id="ban-action-heading">{selected ? t.bansRevoke : t.bansCreate}</h2>
-      <p className="api-note">{local("Changes are saved to the account database. Enforcement requires a hub using that database and a refreshed ban snapshot.",
-        "Zmiany trafiają do bazy kont. Wyegzekwowanie bana wymaga huba korzystającego z tej bazy i odświeżenia listy banów.")}</p>
+      <p className="api-note">{local("The hub applies bans from this database on its next refresh.",
+        "Hub stosuje zapisane w tej bazie blokady przy następnym odświeżeniu.")}</p>
       {selected && <div className="selection-note api-actions"><p>{t.accountsSelected} <strong>{selected.id}</strong> · {selected.subject}
         {selectedOutsidePage && <> · {t[`bansState_${banState(selected, now)}`]}{selectedRemaining !== null && ` · ${selectedRemaining} ${t.bansSecondsShort}`}</>}
       </p><button type="button" disabled={activity.busy} onClick={() => {

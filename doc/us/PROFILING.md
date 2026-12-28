@@ -16,7 +16,7 @@ The profile runs in process. It times three fixed stages and names the slowest o
 
 ## Ranking
 
-The bottleneck is the stage with the greatest `elapsed_ms`. Equal elapsed time uses the greater operation count, so a sample that finishes inside one millisecond still has a stable rank. A remaining tie keeps the earlier stage. Zero means the stage finished inside one millisecond. The rank is not host CPU, not a percentage, and not a stored history.
+Build 88 ranks stages by `elapsed_ns`, including stages that finish within one millisecond. Equal durations use the greater operation count. The earlier stage wins a remaining tie. `profile.unit` prints the selected stage and its duration.
 
 ## Limits
 

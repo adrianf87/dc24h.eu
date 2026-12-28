@@ -42,6 +42,35 @@ std::string header(const Response& response, std::string_view name) {
     return {};
 }
 
+bool forbids_caching(std::string_view value) {
+    std::size_t start = 0;
+    bool quoted = false;
+    bool no_store = false;
+    const auto directive = [&](std::string_view item) {
+        item = trim(item);
+        const auto name = trim(item.substr(0, item.find('=')));
+        // A cache that understands the status can ignore no-store under must-understand.
+        if (name == "must-understand" || (name == "no-store" && item != name)) {
+            return false;
+        }
+        no_store = no_store || item == "no-store";
+        return true;
+    };
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        if (quoted && value[i] == '\\') {
+            ++i;
+        } else if (value[i] == '"') {
+            quoted = !quoted;
+        } else if (!quoted && value[i] == ',') {
+            if (!directive(value.substr(start, i - start))) {
+                return false;
+            }
+            start = i + 1;
+        }
+    }
+    return !quoted && directive(value.substr(start)) && no_store;
+}
+
 using CurlHandle = std::unique_ptr<CURL, decltype(&curl_easy_cleanup)>;
 using HeaderList = std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)>;
 
@@ -160,7 +189,7 @@ std::size_t check_endpoints(const Connector& connect) {
         if (response.status != route.status && (route.alternative == 0 || response.status != route.alternative)) {
             throw CheckError(std::string(route.path) + ": unexpected HTTP status");
         }
-        if (header(response, "cache-control").find("no-store") == std::string::npos) {
+        if (!forbids_caching(header(response, "cache-control"))) {
             throw CheckError(std::string(route.path) + ": missing no-store cache policy");
         }
         if (header(response, "x-content-type-options") != "nosniff") {

@@ -85,7 +85,7 @@ remain confidential and should not enter CI artifacts or Git.
 | RPO | Difference between incident time and newest verified, consistent recovery point | **NOT MEASURED** |
 | RTO | Time from incident/service loss to independently validated safe recovery | **NOT MEASURED** |
 
-Every deviation must enter the final risk register. A Python unit test using
-temporary private directories proves the **tool's** negative and positive
-paths; it does not prove MariaDB backup consistency, service recovery or
-target-host RPO/RTO. Those require actual operator-run evidence.
+Record each deviation in the final risk register. The C++ tests cover copying
+and restoring the five private files in disposable directories. Build 88 also
+rechecks every source file before accepting a snapshot. MariaDB recovery and
+target-host RPO/RTO require operator-run evidence and independent review.

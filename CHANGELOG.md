@@ -1,5 +1,56 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 88
+
+- Preserve the configured ADC account limit when updating the hub INI. Require both Remote WebAdmin configuration examples in the installation inventory.
+- Discard in-flight hub telemetry after a service operation and request a fresh snapshot before showing the online user count.
+- Refresh registered accounts and bans from MariaDB during operation. Apply role changes to active sessions and their ADC flags. Close sessions and cancel pending logins when their ADC access is revoked.
+- Add trusted local ADC password enrollment for active accounts and update WebAdmin account and ban messages for live refresh.
+- Verify local historical RC1 reports against the exact GitHub ZIP entry hashes and Ubuntu images. Accept the original eight-package APT report and check both dependency-audit summaries.
+- Preserve operator settings in `dc24h.ini` when the browser or offline installer updates the hub's managed settings and records the new file inventory.
+- Clear the Remote WebAdmin passkey list during session rotation and show a list refresh error if the updated inventory is unavailable.
+- Build and validate the Stage IV payload before the browser installer takes the hub offline. Browser and offline upgrades install the files from that build.
+- Bound reads of private WebAdmin catalogs and clear cached views in sibling tabs when a passkey operation rotates the session.
+- Read the offline recovery acceptance ledger through the same locked descriptor used for its append.
+- Check repository IDs and job attempts in historical GitHub evidence, recheck the selected runs, and bound fuzz corpus and diagnostic reads. Audit runtime and development npm dependencies explicitly on each hosted Ubuntu image.
+- Keep newer Remote WebAdmin incidents when an earlier hub observation arrives late.
+- Validate the built Stage IV installation files before rehearsing an offline upgrade. Check the private gateway before the browser installer takes managed services offline, and restore service availability after a preflight failure.
+- Require reports for MariaDB schema v11 and all five private stores with a completed restore and rollback in the historical Beta 0.7 and 0.8 gates.
+- Validate recovery inputs before assembling the paired manifest to avoid an exception-path leak under LeakSanitizer on Ubuntu 22.04. Match recovery reports to their Ubuntu image in the Beta 0.7 and 0.8 release gates.
+- Expire private gateway incident data 45 seconds after the source observation. The freshness deadline also applies to audit-derived incidents and continuity between samples.
+- Give the disposable MariaDB fixture a dedicated budget for replaying all 13 pending migrations from the legacy ledger. Verify the complete, clean result after migration and finish WebAdmin fixture cleanup when its MariaDB process exits early.
+- Count delayed delivery against the private incident view's freshness budget. Apply the gateway's passkey catalog rules to native matched recovery checks and preserve the original error when the offline installer cannot enter rollback.
+- Offer HTTPS by default and an explicit HTTP mode in the installer and public Stage IV WebAdmin. Use separate cookies for HTTP and HTTPS sessions. Configure the hub's ADC and ADCS listeners independently of the WebAdmin transport.
+- Select WebAdmin documentation links from the supported locales. Pass installer command and test credentials through private standard input.
+- Validate the ADCS leaf certificate before loading the private key. Keep the undersized RSA key rejection test with a public-key fixture.
+- Recheck Remote WebAdmin's persistent attempt budgets after C++ authorization. Require fresh browser authentication at passkey writes and reject WebAuthn ceremonies from cross-origin contexts.
+- Detect changes to previously read TOTP replay history. Recheck the audit chain during idle periods and emit cooldown-limited audit-loss warnings.
+- Require localhost SNI and Host at the private Apache edge and restrict the local WebAdmin pages and their entry bundles.
+- Bound ADC and ADCS probe operations with a single deadline per request. Recognize Build 88 in the read-only API probe and recheck all five private files before accepting a new snapshot.
+- Include the offline TOTP, passkey recovery and first-installation tools in the Stage IV install and upgrade inventory.
+- Use one private API JSON reader for local, public and Remote WebAdmin. Reject duplicate media headers, malformed UTF-8 and incomplete replies. Clear buffered response bytes and release request slots on failure.
+- Check audit health again after Remote WebAdmin waits for authorization. Recheck audit integrity after a clock reversal inside the normal scan interval, and use the same validated timestamp in the audit file and journal.
+- Require a standalone `no-store` directive in the SSH pilot preflight. Build the public and private WebAdmin bundles during offline upgrade rehearsal so packaging errors surface before file replacement.
+- Store compiled Node services in `webadmin/dist-server` in the source checkout. The installer copies them to the existing service paths. Vite produces the static installation tree in `webadmin/dist`.
+- Bind TOTP and passkey login challenges to the browser session that requested them. Ignore late session checks after revocation and keep delayed logout responses from overwriting newer cookies.
+- Build and record the private Remote WebAdmin bundle and configuration examples in the Stage IV installation and upgrade inventory.
+- Reject duplicate JSON media headers, malformed UTF-8 and incomplete private API replies in Remote WebAdmin. Wipe the buffer that crosses the response limit, and keep late session refusals from clearing a newer login cookie.
+- Build the complete Stage IV installer inventory in CI, including the native service controller. Verify installation of its executable and configuration examples.
+- Preserve the previous INI backup when a configuration proposal changes no values. Keep unchanged fields intact and report an unknown outcome if the audit cannot confirm a completed write or restore.
+- Keep the WebAdmin preview and confirmations available after rate limiting. Use the documented 600-second idle timeout when re-enabling it.
+- Allow the Owner to start a failed standalone service. Verify that the response matches the requested action, expire old online-user counts, and report unverified systemd outcomes as unknown.
+- Include the standalone controller and its deployment examples in the browser and offline installer inventories.
+- Require a separate ADCS password for every new Owner enrollment, including a shared Owner created by the web installer. Save legacy identity mappings and ADC credentials in the same transaction. Data-preserving upgrades retain existing credentials.
+- Check maintenance session and CSRF binding before charging the shared POST budget. Reject malformed maintenance headers in the Vite adapter.
+- Use explicit InnoDB snapshot isolation for native backup and keep empty destination tables locked through restore commit.
+- Read process samples when a Linux process name contains a newline. Rank the fixed permission, moderation and role stages at nanosecond resolution.
+- Run the existing CI workflow on Build 88 pushes and validate registry metadata and security test registration in the dependency audit.
+- Keep ready sessions connected when a notice about the INF rate limit cannot fit in the output queue.
+- Explicitly negotiate ADCS with TLS 1.2 or 1.3 and use one reference time for certificate validity checks while loading each context.
+- Update the hub and local WebAdmin threat model. Review the ADC command profile, deterministic parser and decoder campaign, and accepted-socket settings.
+- Describe the public WebAdmin account page in its HTML and mark Stage IV API responses with `X-Robots-Tag: noindex, nofollow`.
+- Add the Build 88 installer manifest for direct upgrades from Build 87 with hub migration 14 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 87
 
 - Point the HTTPS proxy at the loopback Vite adapter, restrict proxy authorization to loopback peers and the supported methods and query parameters, and strip proxy identity headers. Include the private example in the browser and offline installer inventories.

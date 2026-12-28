@@ -19,7 +19,7 @@ Osobne poprawki na gałęzi `beta-0.9.x-stage-full-fix-pass`, w tym przegląd CI
 
 Przekierowanie REST ZIP jest śledzone bez przekazywania bearer token do podpisanego URL object storage. Obowiązują limity pobierania, limity pojedynczego wpisu i sumy dekompresji, kontrola ścieżek, nazw, dowiązań, duplikatów, szyfrowania i współczynnika kompresji oraz UTF-8/JSON/schema/source-head. Pole `legacy_reports_without_embedded_sha` liczy starsze raporty powiązane tylko z uwierzytelnionym zadaniem. Nie są indywidualnie podpisane.
 
-Korzeniami zaufania nadal są API, posiadacz tokenu, środowisko CI i digest GitHub. Nie jest to dowód autentyczności prywatnego stanu produkcyjnego, urządzenia fizycznego ani decyzji Ownera. Spójność wewnętrzna nie dowodzi pomiaru rzeczywistego. Błąd digestu ZIP blokuje nawet przy success w metadanych. Wynik zawiera tylko liczby/ID/próby, bez surowych raportów.
+Korzeniami zaufania nadal są API, posiadacz tokenu, środowisko CI i digest GitHub. Nie jest to dowód autentyczności prywatnego stanu produkcyjnego, urządzenia fizycznego ani decyzji Ownera. Spójność wewnętrzna nie dowodzi pomiaru rzeczywistego. Błąd digestu ZIP blokuje nawet przy success w metadanych. Obecny weryfikator C++ porównuje obraz Ubuntu z nazwą archiwum i zapisuje sumy SHA-256 wpisów JSON obok identyfikatorów przebiegu i próby. Po przekazaniu wyniku weryfikatora bramka offline porównuje z tymi sumami oryginalne bajty lokalnych raportów.
 
 C++/WebAdmin, izolowane Ubuntu VM, CodeQL i TSAN/fuzz mają push: main; dopiero przyszły osobny ręczny przegląd po autoryzowanym merge daje wyniki dla finalnego main.
 
@@ -28,6 +28,8 @@ C++/WebAdmin, izolowane Ubuntu VM, CodeQL i TSAN/fuzz mają push: main; dopiero 
 `beta_evidence beta09-os-provenance` kanonizuje ograniczony pełny inwentarz `dpkg-query` i jego SHA-256, osiem krytycznych pakietów C++/TLS/ncdc, digest i liczność przypiętych referencji Actions, npm-lock SHA-256 i wersje GCC/CMake/Node/npm. Bramka porównuje zgodne SHA, lock, kompilator/Node i digest APT w pomiarach tego samego zadania. Audyt produkcyjny i dev/build-chain npm, high/critical i inwentarz przypiętych Actions pozostają obowiązkowe.
 
 Digest jednorazowego obrazu nie jest snapshotem mirror APT, inwentarzem hashy .deb, poświadczeniem podpisów, odtwarzalnym binarium kompilatora ani pełnym SBOM OS. Aktualizacje bezpieczeństwa i obrazy GitHub mogą zmieniać wersje; bramka odrzuca brakujące/niejednoznaczne wartości i rozbieżności, nie deklaruje pełnej reprodukowalności.
+
+High Starter RC1 zapisywał osiem krytycznych pakietów. Weryfikacja historycznych archiwów akceptuje ten wykaz. Obecny natywny kolektor zapisuje również `libcurl4-openssl-dev`.
 
 ### 0.9.19 — ograniczone i osobno interpretowane dowody bezpieczeństwa
 
@@ -47,7 +49,7 @@ C++ binary/API/controller, React/Node, npm package+lock, aktywne testy, README/c
 3. Po zakończeniu workflow, z tokenem tylko do odczytu i tymczasowym katalogiem wyników:
    - `./build/beta_github_evidence artifact --root . --sha <full-branch-sha> --mode pr --output <private-report>`
    - Po osobno zatwierdzonym merge przyszły przegląd main używa `--mode main`.
-   - Zebrać zanonimizowane raporty z potwierdzonych ZIP według obrazu Ubuntu: `/path/to/build/beta_evidence beta09-candidate --root /path/to/historical-beta-0.9.20 --reports <isolated-ubuntu-reports> --hardening <isolated-hardening-reports> --github <private-report> --output <private-NO-GO-report>`. Bramka offline nie jest poleceniem merge.
+   - Zachować oryginalne bajty zanonimizowanych raportów JSON z potwierdzonych ZIP. Dla każdego obrazu Ubuntu użyć archiwum VM oraz pliku `beta08-build-chain-audit.json` z archiwum audytu zależności. Uruchomić `/path/to/build/beta_evidence beta09-candidate --root /path/to/historical-beta-0.9.20 --reports <isolated-ubuntu-reports> --hardening <isolated-hardening-reports> --github <private-report> --output <private-NO-GO-report>`. Bramka offline nie jest poleceniem merge.
 4. Rollback wymaga zatrzymania **wszystkich** procesów zapisujących; zachować zgodną parę SQL MariaDB v11 i pięć plików prywatnych (`mfa.json`, `replay.jsonl`, `audit.jsonl`, `passkeys.json`, `rate-limits.json`) z pełnym łańcuchem audytu. Sprawdzić manifest, HMAC/ledger jeśli zatwierdzone oraz prawa własności w **nowym pustym katalogu**. Nie nadpisywać oryginałów, nie resetować licznika MFA ani audytu.
 5. Przed jakąkolwiek zmianą produkcyjną sprawdzić role/granty C++, wycofane konta po kontrolowanym restarcie, uwierzytelnianie TOTP/passkey, niezgodność starszej binarki i utrzymanie dziennika. Tymczasowy pakiet `.deb` i lokalny serwis nie dowodzą RPO/RTO ani gotowości produkcyjnej.
 

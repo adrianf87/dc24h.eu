@@ -16,11 +16,11 @@ export function approvedStage4Origin(port: string): string | undefined {
 export function webAdminOrigin(hostname: string, port: string, scheme = "https"): string | undefined {
   const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
   const labels = hostname.split(".");
-  if ((scheme !== "http" && scheme !== "https") ||
+  if ((scheme !== "https" && scheme !== "http") || port === (scheme === "https" ? "80" : "443") ||
       hostname.length > 253 || labels.length < 2 || !/^[a-z]/.test(labels.at(-1)!) ||
       !labels.every(part => label.test(part)) || !/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535)
     return undefined;
-  return scheme + "://" + hostname + (port === (scheme === "https" ? "443" : "80") ? "" : ":" + port);
+  return `${scheme}://${hostname}${port === (scheme === "https" ? "443" : "80") ? "" : ":" + port}`;
 }
 
 export function isWebAdminOrigin(origin: unknown, allowHttp = false): origin is string {
@@ -48,17 +48,16 @@ function siteContract(origin: string, bindAddress?: string): ReadonlyArray<reado
   const port = explicitPort || defaultPort;
   const authority = host.replaceAll(".", "\\.");
   const originRule = `RewriteCond %{HTTP:Origin} !^${protocol}//${authority}$`;
-  // Apache's ports.conf supplies the standard shared HTTP and HTTPS listeners.
-  const listen = bindAddress ? (port === defaultPort ? [] : [`Listen ${bindAddress}:${port} ${protocol.slice(0, -1)}`]) :
-    [`Listen ${port}`];
-  const vhostAddress = !secure && port === defaultPort ? "*" : bindAddress ?? "*";
+  // Apache's ports.conf supplies the standard shared listeners.
+  const listen = bindAddress ? (explicitPort ? [`Listen ${bindAddress}:${port} ${protocol.slice(0, -1)}`] : []) : [`Listen ${port}`];
   return [
     [/^Listen\b/i, listen],
-    [/^<VirtualHost\b/i, [`<VirtualHost ${vhostAddress}:${port}>`]],
+    [/^<VirtualHost\b/i, [`<VirtualHost ${bindAddress ?? "*"}:${port}>`]],
     [/^ServerName\b/i, [`ServerName ${hostname}`]],
     [/^SSLEngine\b/i, secure ? ["SSLEngine On"] : []],
+    [/^SSLProtocol\b/i, secure ? ["SSLProtocol -all +TLSv1.2 +TLSv1.3"] : []],
     [/^RewriteCond %{HTTP_HOST}(?: |$)/i, [
-      `RewriteCond %{HTTP_HOST} !^${authority}${explicitPort ? "" : "(?::" + defaultPort + ")?"}$`,
+      `RewriteCond %{HTTP_HOST} !^${authority}${explicitPort ? "" : `(?::${defaultPort})?`}$`,
     ]],
     [/^RewriteCond %{HTTP:Origin}(?: |$)/i, ["RewriteCond %{HTTP:Origin} !^$", originRule, originRule]],
   ];

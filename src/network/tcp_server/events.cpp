@@ -11,7 +11,7 @@ void TcpServer::Reactor::process_events(const EventBatch& events, int ready_coun
         if (token == 0) {
             std::uint64_t wakeups{};
             if (::read(server.wake_fd_, &wakeups, sizeof(wakeups)) < 0 && errno != EAGAIN && errno != EINTR) {
-                system_failure("read stop eventfd");
+                system_failure("read reactor eventfd");
             }
             continue;
         }

@@ -2,6 +2,7 @@
 
 #include "beta07_ci_deb.hpp"
 #include "beta08_stage_evidence.hpp"
+#include "beta09_stage_evidence.hpp"
 #include "beta_qualification.hpp"
 
 #include <zip.h>
@@ -37,6 +38,26 @@ bool flags(const Json& report, bool expected, std::initializer_list<const char*>
 bool hex_field(const Json& report, std::string_view name) {
     const auto& field = member(report, name);
     return field.is_string() && hex_string(field.get_ref<const std::string&>(), 64);
+}
+
+std::string_view artifact_image(std::string_view name) {
+    for (const std::string_view image : ubuntu_images) {
+        if (name.find(image) != name.npos) {
+            return image;
+        }
+    }
+    return "ubuntu-24.04";
+}
+
+bool successful_advisory_totals(const Json& report) {
+    const auto& totals = member(report, "advisory_totals");
+    constexpr std::array levels{"info", "low", "moderate", "high", "critical"};
+    return totals.is_object() && totals.size() == levels.size() &&
+        std::ranges::all_of(levels, [&](std::string_view level) {
+            const auto& count = member(totals, level);
+            return count.is_number_integer() && count >= 0 &&
+                ((level != "high" && level != "critical") || count == 0);
+        });
 }
 
 void no_sensitive_fields(const Json& value, unsigned depth = 0) {
@@ -154,7 +175,7 @@ ArtifactPolicy artifact_policy(std::string_view name) {
     throw std::runtime_error("Unreviewed artifact family");
 }
 
-void verify_artifact_report(std::string_view name, const Json& report) {
+void verify_artifact_report(std::string_view name, const Json& report, bool historical) {
     if (name == "dc24h-rebrand-preflight.json" || name == "twilight-stage6-preflight.json") {
         verify_preflight(name, report);
     } else if (name == "twilight-stage4-name-migration.json") {
@@ -176,15 +197,18 @@ void verify_artifact_report(std::string_view name, const Json& report) {
                 "actual_old_new_old_package_and_unit_rehearsal_verified", "github_hosted_ci_only"}) &&
                 member(report, "production_upgrade_or_migration_authorized") == false, "Unreviewed Stage IV transition acceptance");
     } else if (name == "beta09-os-provenance.json") {
-        const auto& apt = member(report, "selected_public_apt_versions");
-        require(member(report, "runner_environment") == "github-hosted" &&
-                flags(report, false, {"fully_reproducible_os_build", "apt_repository_snapshot_immutable"}) &&
-                apt.is_object() && apt.size() == artifact_apt_packages.size() &&
-                std::ranges::all_of(artifact_apt_packages, [&](const auto* package) { return apt.contains(package); }) &&
-                hex_field(report, "apt_full_installed_inventory_sha256") && hex_field(report, "npm_lock_sha256"),
+        require(has_public_apt_inventory(report, historical) && hex_field(report, "npm_lock_sha256"),
                 "Missing or exaggerated GitHub-hosted build/apt provenance");
+    } else if (name == "beta07-npm-audit.json") {
+        const auto& unresolved = member(report, "unreviewed_high_or_critical");
+        require(flags(report, true, {"production_dependencies_audited"}) &&
+                flags(report, false, {"raw_advisories_exported", "production_release_approved"}) &&
+                unresolved.is_number_integer() && unresolved == 0 && successful_advisory_totals(report),
+                "Missing successful production dependency audit");
     } else if (name == "beta08-build-chain-audit.json") {
         require_build_chain_audit(report);
+        require(hex_field(report, "npm_lock_sha256") && successful_advisory_totals(report),
+                "Missing audited lockfile or invalid build-chain advisory totals");
     } else if (name == "beta09-security-envelope.json") {
         verify_performance(report);
     } else if (name == "beta09-stage3-gate.json") {
@@ -212,13 +236,15 @@ void verify_artifact_report(std::string_view name, const Json& report) {
     }
 }
 
-Json inspect_artifact(std::string_view bytes, const Json& artifact, std::string_view sha) {
+Json inspect_artifact(std::string_view bytes, const Json& artifact, std::string_view sha, bool historical) {
     const auto& digest = member(artifact, "digest");
     const auto& name = member(artifact, "name");
     require(!bytes.empty() && bytes.size() <= artifact_max_archive && hex_string(sha, 40) &&
             member(artifact, "size_in_bytes") == bytes.size() && digest.is_string() && name.is_string() &&
             digest == "sha256:" + sha256(bytes), "Missing ZIP bytes or GitHub artifact SHA-256 mismatch");
-    const auto policy = artifact_policy(name.get_ref<const std::string&>());
+    const auto& artifact_name = name.get_ref<const std::string&>();
+    const auto policy = artifact_policy(artifact_name);
+    const auto image = artifact_image(artifact_name);
     const auto source = zip_source_buffer_create(bytes.data(), bytes.size(), 0, nullptr);
     require(source != nullptr, "Cannot read artifact ZIP source");
     std::unique_ptr<zip_t, decltype(&zip_discard)> archive(zip_open_from_source(source, ZIP_RDONLY | ZIP_CHECKCONS, nullptr),
@@ -231,6 +257,7 @@ Json inspect_artifact(std::string_view bytes, const Json& artifact, std::string_
     require(entries > 0 && entries <= static_cast<zip_int64_t>(max_entries), "Missing or excessive archive entries");
     std::set<std::string> seen;
     std::size_t total = 0, unbound = 0;
+    Json report_sha256 = Json::object();
     for (zip_uint64_t index = 0; index < static_cast<zip_uint64_t>(entries); ++index) {
         zip_stat_t stat{};
         constexpr auto fields = ZIP_STAT_NAME | ZIP_STAT_SIZE | ZIP_STAT_COMP_SIZE | ZIP_STAT_ENCRYPTION_METHOD;
@@ -246,12 +273,15 @@ Json inspect_artifact(std::string_view bytes, const Json& artifact, std::string_
                 "Unreviewed path, symlink, unbounded ZIP member or raw report");
         total += static_cast<std::size_t>(stat.size);
         require(total <= max_uncompressed, "Excessive decompressed report bytes");
-        const auto report = Json::parse(read_zip_entry(archive.get(), index, static_cast<std::size_t>(stat.size)),
+        const auto raw = read_zip_entry(archive.get(), index, static_cast<std::size_t>(stat.size));
+        const auto report = Json::parse(raw,
             [](int depth, Json::parse_event_t, const Json&) {
                 require(depth <= 17, "Unbounded report nesting");
                 return true;
             });
         require(report.is_object() && member(report, "schema") == 1, "Malformed redacted report");
+        require(!report.contains("os_image") || report.at("os_image") == image,
+                "Wrong Ubuntu image inside genuine ZIP bytes");
         bool bound = false;
         for (const auto* identity : {"source_sha", "commit_sha", "head_sha"}) {
             if (report.contains(identity)) {
@@ -264,10 +294,12 @@ Json inspect_artifact(std::string_view bytes, const Json& artifact, std::string_
             ++unbound;
         }
         no_sensitive_fields(report);
-        verify_artifact_report(filename, report);
+        verify_artifact_report(filename, report, historical);
+        report_sha256[filename] = sha256(raw);
     }
     require(std::ranges::includes(seen, policy.required), "Missing mandatory redacted report from GitHub archive");
-    return {{"reports", seen.size()}, {"uncompressed_bytes", total}, {"legacy_unbound_reports", unbound}};
+    return {{"reports", seen.size()}, {"uncompressed_bytes", total}, {"legacy_unbound_reports", unbound},
+            {"report_sha256", std::move(report_sha256)}};
 }
 
 Json artifact_evidence(const GitHubGet& get, const ArtifactDownload& download, std::string_view sha,
@@ -295,9 +327,11 @@ Json artifact_evidence(const GitHubGet& get, const ArtifactDownload& download, s
         verify_pull(get, sha, repository, branch, pr_number);
     }
     std::size_t count = 0, size = 0, reports = 0, unbound = 0;
+    Json report_sha256 = Json::object();
     const auto metadata = github_evidence(get, sha, branch, event, repository, [&](const Json& artifact) {
         const auto data = download(artifact["id"].get<std::uint64_t>());
-        const auto inspected = inspect_artifact(data, artifact, sha);
+        auto inspected = inspect_artifact(data, artifact, sha, repository == historical_repository);
+        report_sha256[artifact.at("name").get_ref<const std::string&>()] = std::move(inspected.at("report_sha256"));
         ++count;
         size += data.size();
         reports += inspected["reports"].get<std::size_t>();
@@ -315,6 +349,6 @@ Json artifact_evidence(const GitHubGet& get, const ArtifactDownload& download, s
             {"redacted_reports_parsed", reports}, {"legacy_reports_without_embedded_sha", unbound},
             {"artifact_sha256_independently_verified", true}, {"raw_credentials_exported", false},
             {"owner_release_approval", false}, {"merge_authorized", false}, {"production_deployment_authorized", false},
-            {"workflow_run_ids", runs}};
+            {"workflow_run_ids", runs}, {"report_sha256", std::move(report_sha256)}};
 }
 } // namespace beta_test

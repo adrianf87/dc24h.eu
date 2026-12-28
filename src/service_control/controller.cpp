@@ -165,7 +165,13 @@ bool change_unit(Action action, bool& uncertain) {
     int status=0;
     while(std::chrono::steady_clock::now()<deadline) {
         const auto result=::waitpid(pid,&status,WNOHANG);
-        if(result==pid)return WIFEXITED(status)&&WEXITSTATUS(status)==0;
+        if(result==pid) {
+            if(WIFEXITED(status)&&WEXITSTATUS(status)==0)return true;
+            // A failed systemd job can leave the unit changed, for example
+            // when restart stops the old process and its replacement fails.
+            uncertain=true;
+            return false;
+        }
         if(result<0&&errno!=EINTR){uncertain=true;return false;}
         (void)::usleep(20000);
     }
@@ -179,7 +185,7 @@ std::string action_response(Action action) {
     const auto before=query_systemd();
     if(before.empty()||field(before,"LoadState")!="loaded")return "ERROR unavailable\n";
     const auto state=field(before,"ActiveState");
-    if(state=="unknown"||state=="activating"||state=="deactivating"||state=="reloading")return "ERROR busy\n";
+    if(state!="active"&&state!="inactive"&&state!="failed")return "ERROR busy\n";
     if(action==Action::start&&state=="active")return "ERROR already_active\n";
     if(action!=Action::start&&state!="active")return "ERROR already_inactive\n";
     bool uncertain=false;

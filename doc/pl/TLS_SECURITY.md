@@ -16,6 +16,8 @@ Liść wygasły, jeszcze nieważny, słaby albo o złym przeznaczeniu przerywa s
 
 ## Szyfry
 
+RC.2 Build 88 ustawia TLS 1.2 jako wersję minimalną i TLS 1.3 jako maksymalną.
+
 TLS 1.2 oferuje tylko ECDHE z AES-GCM albo ChaCha20-Poly1305. TLS 1.3 oferuje AES-128-GCM, AES-256-GCM i ChaCha20-Poly1305. Hub preferuje tę kolejność. Bilety sesji są wyłączone, a pamięć sesji serwera pozostaje wyłączona, więc późniejsze połączenie nie wznawia sesji. Zestawy CBC, anonimowe i inne niż ECDHE nie są oferowane.
 
 ## Bez zmian

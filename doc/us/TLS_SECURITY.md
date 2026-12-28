@@ -16,6 +16,8 @@ An expired, not-yet-valid, weak or mis-scoped leaf fails startup and `--check-co
 
 ## Ciphers
 
+RC.2 Build 88 sets TLS 1.2 as the minimum and TLS 1.3 as the maximum.
+
 TLS 1.2 offers only ECDHE with AES-GCM or ChaCha20-Poly1305. TLS 1.3 offers AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305. The hub prefers that order. Session tickets are off and the server session cache stays off, so a later connection cannot resume. CBC, anonymous and non-ECDHE suites are not offered.
 
 ## Unchanged

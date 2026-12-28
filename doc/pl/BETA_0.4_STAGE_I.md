@@ -114,7 +114,7 @@ dostępnego pliku żądania.
   ograniczony łańcuch. Nie ma identyfikatorów kont, IP, haseł, OTP, cookie,
   surowych żądań ani sesji.
 - Awaria zapisu zwiększa licznik pominiętych wpisów w pamięci i zgłasza
-  `AUDIT_LOSS` na stderr. Brama odmawia nowego logowania bez trwałych
+  `audit_loss` w journald z limitem jednego alarmu na minutę. Brama odmawia nowego logowania bez trwałych
   rekordów, a kolejne żądanie unieważnia istniejące sesje. Journald jest
   pomocniczą, pozbawioną sekretów kopią zdarzeń.
 - To **fundament integralności i wykrywania utraty**, nie pełny audyt
@@ -125,13 +125,13 @@ dostępnego pliku żądania.
 numery i hashe, zanim zastąpi plik po zatrzymaniu usługi. Proponowany punkt
 startowy do decyzji prawnej: 90 dni dostępności i 12 miesięcy archiwum z
 ograniczonym dostępem; brak automatycznego kasowania. Obserwuj rozmiar przed
-8 MiB, alarm `AUDIT_LOSS` i stan usługi. Po awarii zatrzymaj pilotaż,
+8 MiB, alarm `audit_loss` i stan usługi. Po awarii zatrzymaj pilotaż,
 zachowaj ślady, sprawdź dysk/prawa i przywróć zweryfikowane archiwum lub
 zatwierdź nową epokę dziennika. Nie obcinaj wpisów po cichu.
 
 ## Brama wydania i wycofanie
 
-Dokładny końcowy commit musi przejść C++ CTest/ASan/UBSan, testy Python,
+Dokładny końcowy commit musi przejść C++ CTest/ASan/UBSan, kontrole metadanych wydania,
 TypeScript, Node, Chromium, integrację i audyt zależności. Sprawdź systemd
 i HTTPS na serwerze testowym. Nie scalać ani nie wdrażać automatycznie.
 Przy wycofaniu kodu zachowaj dziennik anty-replay i archiwa audytu.

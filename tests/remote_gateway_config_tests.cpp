@@ -22,7 +22,7 @@ void check_apache(SourceChecks& sources) {
         "RewriteCond %{REQUEST_URI} ^/remote/v1/(?:challenge|session|summary|passkey/devices)$",
         "LimitRequestBody 32768", "RewriteCond %{HTTP:Content-Length} -gt32768",
         "passkey/(?:login/(?:options|finish)|enroll/(?:options|finish)|device/(?:rename|revoke))",
-        R"(<Files "index.html">)", "^local-[A-Za-z0-9_-]+", "ProxyPassMatch",
+        "%{SSL:SSL_TLS_SNI} !^localhost$", "^(?:index|preview)", "^(?:local|main)-[A-Za-z0-9_-]+", "ProxyPassMatch",
         "challenge|login|session|summary|logout", "Require all denied", "admin-api", "api", "management",
         "frame-ancestors 'none'", R"(Cache-Control "no-store")",
         R"(Cross-Origin-Opener-Policy "same-origin")", R"(Cross-Origin-Resource-Policy "same-origin")",
@@ -60,8 +60,8 @@ void check_gateway(SourceChecks& sources) {
         "api_unavailable", "session_revoked", "login_refused", "mfaVerify", "mfaVerified", "mfa_ok", "mfa_refused",
         "no-store", "login:global", "authorization", "untrustedProxyHeader",
         R"code(name.startsWith("x-forwarded-"))code", R"(name === "proxy-authorization")",
-        "signal: AbortSignal.timeout(4000)", R"code(isJsonContentType(answer.headers["content-type"]))code",
-        R"code(answer.on("close", scrub))code",
+        "upstreamTimeout = 4000", "signal: AbortSignal.timeout(upstreamTimeout)",
+        "readPrivateApiJson(answer, maxUpstreamBody)",
     }, {"parseSnapshot", "/api/v1/management/configuration/write", "/api/v1/management/hub/start",
         "child_process", "exec(", "localStorage", "sessionStorage"});
     sources.check("webadmin/server/remote-main.ts", {
@@ -81,10 +81,10 @@ void check_ui_and_release(SourceChecks& sources) {
         {"X-DC24H-Remote-CSRF", R"(call("logout")", R"(call("summary")", "s.mfa === true", R"(name="otp")"},
         {"localStorage", "sessionStorage", "Start/Stop/Restart"});
     sources.check("webadmin/vite.config.ts", {"remote.html"});
-    sources.check("CMakeLists.txt", {R"release(set(DC24H_VERSION "0.9.20-rc.2+build.87"))release",
+    sources.check("CMakeLists.txt", {R"release(set(DC24H_VERSION "0.9.20-rc.2+build.88"))release",
                                     "apache2.remote.gateway", "remote.pilot.preflight"});
     sources.check("cmake/source-policy/CMakeLists.txt", {"remote.gateway.config"});
-    sources.check("webadmin/src/lib/status.ts", {R"(WEBADMIN_VERSION = "0.9.20-rc.2+build.87")"});
+    sources.check("webadmin/src/lib/status.ts", {R"(WEBADMIN_VERSION = "0.9.20-rc.2+build.88")"});
     sources.check(".github/workflows/build.yml",
         {"feature/stage4-webadmin-dedicated-service", "runs-on: ${{ matrix.os }}"},
         {"runs-on: [self-hosted"});

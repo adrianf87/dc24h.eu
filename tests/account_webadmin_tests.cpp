@@ -207,7 +207,7 @@ void run(const database::Options& options) {
     handler=api::account_handler(options,review);grant.clear();session.clear();csrf.clear();
     const auto proved_again=call("POST","/api/v1/admin/access","actor_id="+actor_id+"&proof=WebAdmin+operator+password!",false);
     require(proved_again.starts_with("HTTP/1.1 200"));take_secrets(proved_again);
-    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    // A missing binding still fails during an active POST cooldown.
     require(call("POST","/api/v1/accounts","x=y",true,false).find("csrf_required")!=std::string::npos);
     std::this_thread::sleep_for(std::chrono::milliseconds(1100));
     const auto saved_csrf=csrf;csrf[0]=csrf[0]=='a'?'b':'a';
@@ -220,7 +220,7 @@ void run(const database::Options& options) {
     require(call("POST","/api/v1/accounts","x=y").find("csrf_required")!=std::string::npos);
     session=saved_session;
     require(call("GET","/api/v1/admin").starts_with("HTTP/1.1 200"));
-    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    // An unbound request did not consume the POST budget.
     require(call("POST","/api/v1/management","x=y").starts_with("HTTP/1.1 405"));
     std::this_thread::sleep_for(std::chrono::milliseconds(1100));
     require(call("POST","/api/v1/accounts","actor_id="+actor_id+"&proof=Incorrect+administrator+password!&name=NoAccount&password=WebAdmin+test+password!").starts_with("HTTP/1.1 403"));

@@ -1,6 +1,8 @@
 # dc24h.eu WebAdmin
 
-WebAdmin 0.9.20-rc.2+build.87 (dc24h.eu RC.2 Build 87, testing only) provides local, remote read-only, and public Stage IV interfaces for dc24h.eu. The private local and remote administration flows use password plus passkey or TOTP. The public interface uses password plus an eight-digit email code and a MariaDB-backed session. C++ determines account grants. Use a matched hub and WebAdmin build when upgrading or rolling back the v1 status identity. See the [migration and rollback guide](../doc/us/REBRAND_MIGRATION.md).
+WebAdmin 0.9.20-rc.2+build.88 (dc24h.eu RC.2 Build 88, testing only) provides local, remote read-only, and public Stage IV interfaces for dc24h.eu. The private local and remote administration flows use password plus passkey or TOTP. The public interface uses password plus an eight-digit email code and a MariaDB-backed session. C++ determines account grants. Use a matched hub and WebAdmin build when upgrading or rolling back the v1 status identity. See the [migration and rollback guide](../doc/us/REBRAND_MIGRATION.md).
+
+The public sign-in and terms pages include titles, descriptions, canonical links and content in the initial HTML for Google and Bing. Private panel entry points use a `noindex` meta tag, and Stage IV JSON responses use `X-Robots-Tag: noindex, nofollow`.
 
 alpha-0.8.1: see [Permissions](../doc/us/PERMISSIONS.md) for the seven-role catalog, pending-action flags, safe VIP delegation and stopped-hub role changes.
 
@@ -52,6 +54,11 @@ this WebAdmin root. Keep the Vite listener on a trusted workstation because
 other local users can reach the read-only API. Use `DC24H_DEV_ADMIN=1` only for
 the existing authenticated local maintenance flows. Restart Vite after a hub
 restart or token rotation. Keep credentials out of `VITE_*` variables.
+
+Vite writes the browser bundle to `dist/` for the CMake `WebAdmin` component.
+The TypeScript service builds write to `dist-server/`. The Stage IV installer
+copies these bundles into `/opt/dc24h/webadmin/dist/` and records them in the
+installation inventory.
 
 `npm run preview` displays the static monitoring preview. Use
 `npm run test:static-preview` after a clean build to check the optional CMake

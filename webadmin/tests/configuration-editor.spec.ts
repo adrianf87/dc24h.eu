@@ -25,6 +25,7 @@ async function proveLocalAccess(page: Page) {
 
 test("maintenance editor validates, previews, confirms, writes and restores in English and Polish",async({page})=>{
   const calls:{path:string;body:string;grant:string;csrf:string}[]=[];
+  let writeAttempts=0;
   await page.route("**/admin-api/v1/**",async route=>{
     const request=route.request(),url=new URL(request.url());
     if(url.pathname==="/admin-api/v1/admin/access")return route.fulfill({json:access});
@@ -33,6 +34,8 @@ test("maintenance editor validates, previews, confirms, writes and restores in E
       calls.push({path:url.pathname,body:request.postData()??"",grant:request.headers()["x-dc24h-admin-grant"]??"",
         csrf:request.headers()["x-dc24h-csrf"]??""});
       if(request.method()==="GET")return route.fulfill({json:review});
+      if(url.pathname.endsWith("/write") && ++writeAttempts===1)
+        return route.fulfill({status:429,json:{error:"rate_limited"}});
       if(url.pathname.endsWith("/write")||url.pathname.endsWith("/restore"))return route.fulfill({json:{written:true,restart_required:true,revision:after,backup_available:true}});
       return route.fulfill({json:{valid:true,written:false,restart_required:true}});
     }
@@ -56,6 +59,11 @@ test("maintenance editor validates, previews, confirms, writes and restores in E
   expect(calls.at(-1)?.body).toBe("revision="+revision+"&network_max_connections=256&general_language=pl");
   await expect(page.getByRole("button",{name:"Save configuration"})).toBeDisabled();
   await page.getByText("I have reviewed the changes").click();
+  await page.getByRole("button",{name:"Save configuration"}).click();
+  await expect(page.getByTestId("configuration-editor-status")).toContainText("rate-limited");
+  await expect(page.getByTestId("configuration-preview")).toContainText("256");
+  await expect(page.getByRole("button",{name:"Save configuration"})).toBeEnabled();
+  expect(writeAttempts).toBe(1);
   await page.getByRole("button",{name:"Save configuration"}).click();
   await expect(page.getByTestId("configuration-editor-status")).toContainText("saved atomically");
   await expect(page.getByRole("alert")).toContainText("Restart required");
@@ -95,6 +103,7 @@ test("Off configuration re-enables idle disconnects with the 600-second default"
 test("Owner confirms Off on save and when restoring an Off backup", async ({page}) => {
   const calls: URLSearchParams[] = [];
   const reenabled = "c".repeat(64);
+  let confirmedRestoreAttempts = 0;
   await page.route("**/admin-api/v1/**", async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -106,6 +115,9 @@ test("Owner confirms Off on save and when restoring an Off backup", async ({page
     calls.push(body);
     if (path.endsWith("/restore") && !body.has("confirm_idle_off")) {
       return route.fulfill({status:400, json:{error:"confirmation_required"}});
+    }
+    if (path.endsWith("/restore") && ++confirmedRestoreAttempts === 1) {
+      return route.fulfill({status:429, json:{error:"rate_limited"}});
     }
     if (path.endsWith("/write") || path.endsWith("/restore")) {
       const updatedRevision = body.get("network_idle_timeout") === "600" ? reenabled : after;
@@ -154,6 +166,10 @@ test("Owner confirms Off on save and when restoring an Off backup", async ({page
   await expect(restore).toBeDisabled();
   expect(calls.at(-1)?.toString()).toBe(`revision=${reenabled}`);
   await risk.check();
+  await restore.click();
+  await expect(page.getByTestId("configuration-editor-status")).toContainText("rate-limited");
+  await expect(risk).toBeChecked();
+  await expect(restore).toBeEnabled();
   await restore.click();
   await expect(page.getByTestId("configuration-editor-status")).toContainText("backup was restored");
   expect(calls.at(-1)?.toString()).toBe(`revision=${reenabled}&confirm_idle_off=1`);

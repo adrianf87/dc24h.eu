@@ -22,7 +22,7 @@ Zbiór ramek przyjmowanych na łączu pozostaje ten sam. Nieznane rozszerzenia n
 
 Składnia argumentów i tekstu zostaje w [parserze](ADC_PROTOCOL.md). Parser nadal przyjmuje nieznane rozszerzenia i ramki legalne dla huba, w tym ISID i GET. Serializator nadal parsuje ponownie ramki huba. Nieznana komenda nadal trafia do dotychczasowej ścieżki logowania i może dać dotychczasowy status nieobsługiwanej komendy. Nie jest przeklasyfikowana na niepoprawną ramkę.
 
-Wychodzące PAS już było odrzucane. Profil zgłasza teraz `invalid_type` przed sprawdzeniem stanu, także gdy stan też byłby niepoprawny. Przyjmowane ramki się nie zmieniają. Status kierowany poza NORMAL pozostaje `invalid_type` automatu, po profilu. Sprawdzenia stanu, sekwencji i źródła zostają w [automacie](ADC_STATE.md).
+Profil zgłasza `invalid_type` dla wychodzącego PAS przed sprawdzeniem stanu. Dla kierowanego STA poza stanem NORMAL profil akceptuje typ, po czym automat zgłasza `invalid_state`. [Automat](ADC_STATE.md) sprawdza również sekwencję i źródło.
 
 ## Kampania fuzzingu
 

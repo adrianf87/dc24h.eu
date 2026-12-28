@@ -10,6 +10,7 @@ import { PublicUpstreamError } from "./public-backend.ts";
 import type { HubRead, PublicBackend, PublicBackendGrant } from "./public-backend.ts";
 import { readAdminInput } from "./public-admin.ts";
 import { createPublicEmailCodeGate, PUBLIC_WEBADMIN_ORIGIN } from "./public-email-code.ts";
+import { isWebAdminOrigin } from "./stage4-apache-site.ts";
 import type { RemoteRateLimitStore } from "./remote-rate-limit-store.ts";
 import type { RemoteEvent } from "./remote-gateway.ts";
 import { accountPassword } from "../src/lib/account-password.ts";
@@ -123,6 +124,7 @@ export function publicGateway(deps: PublicGatewayDependencies) {
     if (res.writableEnded || res.destroyed) return;
     res.writeHead(status, {
       "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store",
+      "X-Robots-Tag": "noindex, nofollow",
       "Pragma": "no-cache", "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
       "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
@@ -316,12 +318,15 @@ type DatabaseGateway = {
   sendResetLink(email: string, link: string): Promise<boolean>;
   now?: () => number;
   origin?: string;
+  allowHttp?: boolean;
 };
 
 export function databasePublicGateway({ db, backend, sendCode, sendResetLink, now = Date.now,
-  origin = PUBLIC_WEBADMIN_ORIGIN }: DatabaseGateway) {
-  const secure = !origin.startsWith("http://");
-  const cookieName = (name: string) => secure ? name : name.replace("__Host-", "") + "_http";
+  origin = PUBLIC_WEBADMIN_ORIGIN, allowHttp = false }: DatabaseGateway) {
+  if (!isWebAdminOrigin(origin, allowHttp)) throw Error("Invalid WebAdmin origin for the selected transport");
+  const secure = origin.startsWith("https://");
+  const transport = secure ? {} : { transport: "http" };
+  const cookieName = (name: string) => secure ? name : name.slice("__Host-".length) + "_http";
   const cookie = (name: string, value: string, age: number) => formatCookie(cookieName(name), value, age, secure);
   const clear = (name: string) => cookie(name, "", 0);
   const readSiteCookie = (req: IncomingMessage, name: string) => readCookie(req, cookieName(name));
@@ -337,6 +342,7 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
     if (res.writableEnded || res.destroyed) return;
     res.writeHead(status, {
       "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store",
+      "X-Robots-Tag": "noindex, nofollow",
       "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
       "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin",
       "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
@@ -410,7 +416,7 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
         if (!await limited(endpoint, ip, 120, 20) || initials.size >= 128) return rateLimited();
         const token = opaque();
         initials.set(token, t + minutes);
-        return reply(res, 200, { schema: 1, csrf: db.csrf("init", token), ...(!secure ? { transport: "http" } : {}) },
+        return reply(res, 200, { schema: 1, csrf: db.csrf("init", token), ...transport },
           [cookie(initialCookie, token, 60)]);
       }
       if (endpoint === "login/send" || endpoint === "register/send") {
@@ -633,7 +639,7 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
       if (endpoint === "session") {
         const idleSeconds = await db.touch(token);
         if (idleSeconds === null) return sessionExpired(res);
-        return sessionRenewed(res, token, idleSeconds, sessionOutput(active, idleSeconds));
+        return sessionRenewed(res, token, idleSeconds, { ...sessionOutput(active, idleSeconds), ...transport });
       }
       const data = await body(req).catch(() => null);
       if (endpoint === "password/change") {

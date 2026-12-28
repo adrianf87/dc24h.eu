@@ -7,6 +7,7 @@ test("read-only DB/login policy reflects startup values, safe export and Polish 
  await page.goto("/#configuration");
  await expect(page.getByRole("heading",{level:1,name:"Configuration"})).toBeVisible();
  const view=page.getByTestId("startup-configuration");
+ await expect(view.getByText("Serving hub",{exact:true})).toBeVisible();
  await expect(view.locator('[data-configuration-setting="connect_timeout_seconds"] dd')).toHaveText("8");
  await expect(view.locator('[data-configuration-setting="read_timeout_seconds"] dd')).toHaveText("2");
  await expect(view.locator('[data-configuration-setting="attempts_per_account"] dd')).toHaveText("10");
@@ -15,9 +16,10 @@ test("read-only DB/login policy reflects startup values, safe export and Polish 
  const stream=await download.createReadStream();let output="";for await(const chunk of stream!)output+=chunk;
  expect(JSON.parse(output).configuration).toEqual(configuration);
  policy={...configuration,mode:"maintenance"};await page.getByRole("button",{name:"Refresh now"}).click();
- await expect(view.getByText("Account maintenance (hub stopped)",{exact:true})).toBeVisible();
+ await expect(view.getByText("Account administration",{exact:true})).toBeVisible();
  await page.setViewportSize({width:390,height:844});await page.getByLabel("Interface language").selectOption("pl");
  await expect(page.getByRole("heading",{level:1,name:"Konfiguracja"})).toBeVisible();
+ await expect(view.getByText("Zarządzanie kontami",{exact:true})).toBeVisible();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
 test("older APIs and malformed policy never fabricate configuration",async({page})=>{

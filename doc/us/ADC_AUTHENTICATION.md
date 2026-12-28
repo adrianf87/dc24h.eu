@@ -41,8 +41,8 @@ The file contains exactly 64 lowercase hex characters and optionally one final n
 ## Provisioning and startup
 
 1. Explicitly run `dc24h --config /etc/dc24h/dc24h.ini --migrate-database` with migration privileges. SQL 1–5 is unchanged; v6 adds only the encrypted ADC credential table. Startup never migrates automatically.
-2. Use the existing trusted C++ Registration, AccountRepository and IdentityRepository APIs to create an account, activate it explicitly and bind its exact ADC nickname/Tiger CID. Keep the client's PID/CID stable. Account name and ADC nickname may differ.
-3. Load `AdcSecretKey::load(path)` and call `AdcCredentialService(connection, *key).enroll(account_id, account_password, adc_password, created_at)`. The caller authorizes this administrative operation; the service also proves the original scrypt password. It requires an existing mapping, validates input/time and owns the insert transaction. It refuses existing credentials and never overwrites/reset them. The account may be disabled during provisioning; it must be active to log in. Caller plaintext is borrowed and must be erased by the caller. Enrollment may block on SQL/scrypt and must stay outside the reactor.
+2. Create and activate the account. A legacy mapping can supply a different ADC nickname. For unmapped accounts, use the account name and ADCS.
+3. Use trusted local enrollment as described below, or the `AdcCredentialService` C++ API. Enrollment proves the account password, validates the requested ADC password and inserts a credential in one transaction. Rotate a credential through the account password change or reset workflow before re-enrolling. [Account management](ACCOUNT_MANAGEMENT.md)
 4. Enable the configuration below and restart. The schema must be current/clean. The bounded immutable startup directory validates encrypted records before listeners open; invalid storage, key or credentials aborts startup with redacted errors. `--check-config` checks key safety/encoding and TLS files without connecting to MariaDB; it cannot verify database ciphertext. Database status/migration commands do not load account secrets.
 
 ```ini
@@ -53,9 +53,23 @@ max_accounts = 1024
 require_tls = on
 ```
 
-Database settings and working ADCS listeners/certificates must also be configured (see [Configuration](CONFIGURATION.md)). Authentication defaults off; the key has no default. Relative key paths resolve from the INI directory. `max_accounts` accepts 1–4096 and counts mapped accounts, including disabled/unprovisioned ones; exceeding it aborts startup rather than omitting reserved identities. Runtime loading needs SELECT on migration metadata, accounts, mappings and ADC credentials; it does not need the original scrypt table. Enrollment additionally needs its existing credential-verification and write privileges. No password is accepted through CLI arguments, HTTP or WebAdmin; trusted C++ provisioning is the administrative integration surface in this stage.
+Configure MariaDB and ADCS listeners with their certificates. Authentication defaults off and requires an explicit key path. Relative key paths resolve from the INI directory. `max_accounts` accepts 1–4096 and counts all account rows, including disabled accounts and those awaiting enrollment. Exceeding it makes the catalog unavailable. The hub reads migration metadata, accounts, mappings and ADC credentials. Enrollment uses a separate trusted SQL connection with credential-verification and write privileges. [Configuration](CONFIGURATION.md)
 
-**Account status, mappings and credential changes are startup snapshots. Restart the hub after any change or revocation to replace the directory and disconnect old sessions.** There is no hot reload, automatic key rotation or live revocation. SQL and scrypt never run in the network reactor; it decrypts a bounded record only while preparing a challenge, immediately wipes the plaintext and retains only the expected digest until PAS completes.
+## Account changes in Build 88
+
+The hub reads a consistent account snapshot from MariaDB about once a second. A committed role change updates the live account role, WebAdmin presence and the ADC `CT` flag. The hub closes sessions that cannot satisfy the new role's user or share limits. A pending login affected by a role or credential change must reconnect. Disabling an account, removing or replacing its ADC credential, and changing its mapped nickname revoke the affected sessions. Registering a nickname also closes a guest session using that nickname.
+
+The hub suspends registered access if the account refresh fails and resumes it after a complete read. Existing nickname reservations stay in effect during the failure. The hub logs `account_refresh_unavailable` and `account_refresh_recovered`. Ban refresh runs independently.
+
+After creating and activating a normal account, or changing its account password, use the local enrollment command to set its separate ADC password. The maintenance INI uses the hub database with a trusted SQL account that can enroll credentials.
+
+```sh
+dc24h-owner --config /etc/dc24h/owner-maintenance.ini --hub-enroll-account NAME \
+  --adc-key-file /etc/dc24h/adc.key --password-file account.password \
+  --adc-password-file adc.password
+```
+
+Use owner-only password files and the existing ADC key. The account password proves enrollment. Clients log in with the separate ADC password after the next refresh. The hub uses the account name unless a legacy ADC nickname is mapped. Owner and Pinger have dedicated enrollment commands. [Operators](OPERATORS.md) · [Pinger](HUB_COMMANDS.md#pinger-accounts)
 
 ## Wire behavior
 

@@ -8,7 +8,8 @@ export SOURCE_SHA=$2
 expected_version=$3
 expected_vcpus=$4
 . /etc/os-release
-test "$ID" = debian && test "$VERSION_ID" = "$expected_version"
+test "$ID" = debian
+test "$VERSION_ID" = "$expected_version"
 test "$(systemd-detect-virt)" = kvm
 test "$(ps -p 1 -o comm=)" = systemd
 test "$(id -u)" != 0

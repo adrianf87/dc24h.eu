@@ -1,6 +1,7 @@
 // Offline-only controlled revocation; this tool has no HTTP endpoint.
 // The two operator names are acknowledgments, not cryptographic approvals.
 // The operator must verify identity and authorization independently.
+import { pathToFileURL } from "node:url";
 import { openPasskeyStore } from "./remote-passkeys.ts";
 import { openRemoteAuditStore } from "./remote-audit-store.ts";
 import { readPrivateJsonRequest } from "./remote-private-request.ts";
@@ -32,7 +33,7 @@ function main(args: string[]) {
   } finally { audit.close(); }
 }
 
-if (process.argv[1]?.endsWith("remote-passkey-recovery.ts")) {
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   try { main(process.argv.slice(2)); }
   catch { process.stderr.write("Private offline passkey recovery refused; no browser override.\n"); process.exitCode = 1; }
 }

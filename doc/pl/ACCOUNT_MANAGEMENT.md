@@ -89,26 +89,14 @@ Usługa zeruje własne odczytane/zablokowane weryfikatory, bufor nowego weryfika
 i bajty parametrów SQL przy sukcesie oraz wyjątku. Bufory wywołującego, biblioteki
 SQL/kryptografii, zrzuty systemu i kopie zapasowe pozostają poza tą gwarancją.
 
-## Wymagana przerwa serwisowa i hasła ADC
+## Zarządzanie kontami podczas pracy huba
 
-**Zatrzymaj hub przed tymi operacjami.** Działający proces zachowuje niezmienny
-katalog startowy kont/ról/haseł; sam zapis SQL nie zmienia katalogu, nie anuluje
-oczekującego GPA i nie rozłącza gniazd. Unieważnienie samej sesji nie blokuje
-świeżego logowania wobec starego katalogu. Bez przeładowania na żywo i kolejki
-administracyjnych poleceń reaktora w tym etapie.
-
-1. Zatrzymaj hub; użyj osobnego połączenia serwisowego z potrzebnymi uprawnieniami
-   SQL i odczytaj świeże migawki kont.
-2. Wykonaj operację. Hasło właściciela konta i hasło ADC są oddzielne: każda
-   z trzech operacji celowo usuwa stary zaszyfrowany rekord ADC.
-3. Po zmianie hasła zapisz świeże, odrębne hasło ADC przez
-   `AdcCredentialService::enroll` z nowym hasłem konta i dotychczasowym kluczem.
-   Po resecie najpierw jawnie aktywuj konto przez zaufane AccountRepository,
-   jeśli taki jest zamiar, a potem zapisz ADC z potwierdzeniem hasła po resecie.
-   Samo wyłączenie nie wymaga aktywacji ani ponownego zapisania hasła.
-4. Uruchom hub ponownie. Brak danych ADC, konto wyłączone lub niezgodne mapowanie
-   oznaczają odmowę logowania bez przejścia na gościa. Klient używa nowo zapisanego
-   hasła ADC, a nie hasła właściciela konta.
+1. Użyj WebAdmina lub zaufanego połączenia serwisowego, aby odczytać bieżące konto i jego rewizję.
+2. Zapisz zmianę. Zmiana hasła, reset lub wyłączenie usuwa poprzednie poświadczenie ADC.
+   Przy następnym odświeżeniu hub zamyka unieważnione sesje i przerywa trwające logowania.
+3. Po zmianie hasła ustaw oddzielne hasło ADC, potwierdzając nowe hasło konta
+   i korzystając z dotychczasowego klucza ADC. Po resecie najpierw aktywuj konto.
+   [Lokalne ustawianie hasła ADC](ADC_AUTHENTICATION.md#zmiany-kont-w-build-88)
 
 API pożycza hasła i zwraca tylko metadane:
 
@@ -117,16 +105,14 @@ API pożycza hasła i zwraca tylko metadane:
 // connection, current, pozyczone sekrety i czas UTC sa zaufanymi danymi.
 auto updated = dc24h::accounts::AccountManagementService(connection)
     .change_password(current, old_secret, new_secret, utc_changed_at);
-// Ponowne zapisanie hasla ADC i restart sa osobnymi krokami serwisowymi.
 ```
 
 Zarządzanie wymaga SELECT metadanych migracji/kont/danych uwierzytelniających,
 UPDATE kont, INSERT/UPDATE scrypt dla zmiany/resetu i DELETE rekordów ADC.
 Wyłączenie nie zapisuje tabeli scrypt. Usługa nie wymaga klucza odszyfrowania
 ani tekstu hasła ADC. Ponowny zapis ADC osobno wymaga dotychczasowego klucza
-i uprawnień. Czytnik startowy nie potrzebuje nowych praw zapisu. Brak nowych
-argumentów CLI i publicznego endpointu haseł, wysyłania e-mail i logowania sekretów.
-Reset nie aktywuje automatycznie użytkownika i nie nadaje roli.
+i uprawnień. Działający hub używa uprawnień do odczytu katalogu. Reset pozostawia
+konto wyłączone do jawnej aktywacji.
 
 ## Weryfikacja
 

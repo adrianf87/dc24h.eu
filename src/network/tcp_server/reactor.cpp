@@ -104,7 +104,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
     login_limits.motd_text = active_settings->motd;
     login_limits.connections=options_.max_connections;
     login_limits.users=options_.users;
-    login_limits.authentication=options_.authentication;
+    login_limits.authentication=std::move(options_.authentication);
     login_limits.authentication_limits=options_.authentication_limits;
     auto current_bans=std::atomic_load(&pending_bans_);
     login_limits.roles=options_.roles;login_limits.bans=current_bans;
@@ -119,7 +119,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
     login_limits.locate_user = [&maxmind](const std::string& address) { return maxmind.lookup(address); };
     ClientQueue modified, buffered;
     Deadlines deadlines;
-    adc::LoginHub login(login_limits, &logger_, [&](users::SessionId id) noexcept {
+    adc::LoginHub login(std::move(login_limits), &logger_, [&](users::SessionId id) noexcept {
         if (const auto found = connections.find(id.value()); found != connections.end()) {
             modified.push(found->second.modified);
         }
@@ -299,6 +299,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         // An API write can complete while epoll waits. Read the current profile
         // before handling the next client command or connection.
         if (!drain_deadline && !reactor.processing()) { continue; }
+        if (!drain_deadline) { reactor.update_access_policy(); }
         if (!drain_deadline && options_.current_hub_profile) {
             auto profile = options_.current_hub_profile();
             if (profile && profile != active_profile) {

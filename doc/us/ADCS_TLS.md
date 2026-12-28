@@ -18,7 +18,7 @@ ADCS wraps the ADC byte stream in TLS; it does not add a second ADC dialect or S
 
 `adcs::Context` loads a current PEM certificate chain and matching unencrypted PEM private key before opening ports. Each path must resolve to a regular file of at most 1 MiB. Managed renewal can use symlinks to rotate files. Invalid or mismatched credentials prevent startup. Managed listeners also check the expected DNS SAN and system trust. Clients independently verify the server's identity.
 
-The transport requires TLS 1.2 or newer, disables compression and renegotiation, and disables the server's in-memory session cache **and TLS session tickets** (including TLS 1.3). The listener offers only the configured AEAD suites. A CA certificate cannot be used as the listener leaf; an explicit key-usage extension must permit digitalSignature for the configured ECDHE suites. Clients still independently verify the certificate chain, expected host and trust anchor. TLS alone does not provide ADC account authentication or permission grants.
+The transport supports TLS 1.2 and TLS 1.3 with the configured AEAD suites. Compression, renegotiation, the server's in-memory session cache and TLS session tickets are disabled. The listener requires an end-entity certificate. An explicit key-usage extension must permit digitalSignature for the configured ECDHE suites. Clients independently verify the certificate chain, expected host and trust anchor. ADC accounts and permissions are checked by the hub.
 
 ```sh
 # TLS only; no plaintext listener is implicitly retained.

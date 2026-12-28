@@ -51,6 +51,7 @@ public:
 private:
     friend class InfValidator;
     friend class ClientSession;
+    friend class LoginHub;
     explicit ClientInfo(Sid source) : source_(source) {}
     Sid source_;
     std::map<std::string, std::string, std::less<>> fields_;

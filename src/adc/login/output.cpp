@@ -72,12 +72,14 @@ bool LoginHub::enqueue_frame(Peer& peer, OutputFrame frame, OutputPolicy policy,
     if (peer.lifecycle.immediate() || peer.quit_queued ||
             (peer.lifecycle.closing() && policy != OutputPolicy::required)) { return false; }
     const auto size = frame.wire().size();
-    if (size > limits_.output_per_client - peer.queued ||
-            (policy == OutputPolicy::required && size > limits_.output_total - queued_)) {
+    const bool peer_full = size > limits_.output_per_client - peer.queued;
+    const bool total_full = size > limits_.output_total - queued_;
+    if (policy == OutputPolicy::best_effort && (peer_full || total_full)) { return false; }
+    if (peer_full || (policy == OutputPolicy::required && total_full)) {
         force_close_for_output(peer, users::CloseCause::output_limit);
         return false;
     }
-    if (policy == OutputPolicy::ordinary && size > limits_.output_total - queued_) { return false; }
+    if (policy == OutputPolicy::ordinary && total_full) { return false; }
     if (policy == OutputPolicy::presence && !make_room_for_presence(peer, size)) { return false; }
     const bool notify = peer.output.empty();
     if (front) { peer.output.push_front(std::move(frame)); }

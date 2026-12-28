@@ -31,9 +31,9 @@ struct ToolchainVersions {
 };
 
 extern const std::map<std::string, std::vector<std::string>> beta09_patch_cases;
-Json read_beta09_report(const fs::path& path);
+Json read_beta09_report(const fs::path& path, std::optional<std::string_view> expected_sha256 = std::nullopt);
 bool beta09_report_matches(const Json& report, std::string_view sha, std::string_view image);
-bool has_public_apt_inventory(const Json& report);
+bool has_public_apt_inventory(const Json& report, bool allow_historical = false);
 Json beta09_os_provenance(const fs::path& root, std::string_view sha, std::string_view checkout, std::string_view image,
                           std::string_view os_version, const Json& runner, std::string_view raw_apt,
                           const ToolchainVersions& versions);

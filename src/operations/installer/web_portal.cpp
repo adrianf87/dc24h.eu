@@ -88,13 +88,11 @@ EndpointCertificate certificate_from(const fs::path& directory, const std::strin
 WebSetupSettings web_terminal_settings() {
     const auto valid_choice = [](std::string_view value) { return value == "1" || value == "2"; };
     WebSetupSettings web;
-    web.scheme = ask("Protokół WebAdmin\n1. HTTP\n2. HTTPS", valid_choice) == "1" ? "http" : "https";
-    if (web.scheme == "https") {
-        web.certificate_mode = ask("Certyfikat\n1. Własny (w tym self-signed)\n2. Let's Encrypt", valid_choice) == "1"
-            ? "custom" : "letsencrypt";
-    }
+    web.scheme = ask("Protokół WebAdmin\n1. HTTPS\n2. HTTP", valid_choice, "1") == "1" ? "https" : "http";
     web.domain = lowercase(ask("Domena WebAdmin", dns_name));
-    if (!web.certificate_mode.empty()) {
+    if (web.scheme == "https") {
+        web.certificate_mode = ask("Certyfikat HTTPS\n1. Własny (w tym self-signed)\n2. Let's Encrypt", valid_choice) == "1"
+            ? "custom" : "letsencrypt";
         const auto fallback = web.certificate_mode == "letsencrypt"
             ? std::optional((fs::path(certbot_live) / web.domain).string()) : std::nullopt;
         web.certificate = certificate_from(ask("Katalog certyfikatu i klucza", tls_path_syntax, fallback),
@@ -116,6 +114,8 @@ WebSetupSettings web_terminal_settings() {
 }
 
 std::string setup_apache_config(const WebSetupSettings& web, const fs::path& socket, const std::string& port) {
+    require((web.scheme == "https" && web.certificate) || (web.scheme == "http" && !web.certificate),
+            "Nieprawidłowe ustawienia HTTP lub HTTPS dla kreatora");
     std::string authority;
     for (const auto letter : web.domain) {
         if (letter == '.') {
@@ -123,7 +123,7 @@ std::string setup_apache_config(const WebSetupSettings& web, const fs::path& soc
         }
         authority += letter;
     }
-    authority += ':' + port;
+    authority += port == (web.scheme == "https" ? "443" : "80") ? "(?::" + port + ")?" : ':' + port;
     const auto endpoint = web.bind + ':' + port;
     std::string result(site_header);
     result += "Listen " + endpoint + ' ' + web.scheme + "\n<VirtualHost " + endpoint + ">\n    ServerName " + web.domain + '\n';
@@ -175,9 +175,7 @@ SetupApacheSite::SetupApacheSite(const WebSetupSettings& web, const fs::path& so
     published_ = true;
     try {
         Strings modules{"a2enmod", "proxy", "proxy_http", "rewrite", "headers"};
-        if (web.certificate) {
-            modules.push_back("ssl");
-        }
+        if (web.certificate) { modules.emplace_back("ssl"); }
         run(std::move(modules));
         run({"a2ensite", site_name});
         configure_apache();

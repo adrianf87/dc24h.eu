@@ -12,6 +12,10 @@ Every ready-state INF that passes those checks is charged, including unknown-onl
 
 STA stays outside this bucket, so a peer can still report a connection result inside the existing frame quota. Keepalives stay on that frame quota. An ordering test that needs many markers uses STA rather than INF.
 
+Since RC.2 Build 88, the hub skips the INF limit notice if the per-client
+or total output queue has insufficient space. The pending output and session
+stay available. `adc.presence` exercises the per-client queue case.
+
 ## Unchanged
 
 Schema v9 is unchanged. No status counter, WebAdmin page, language string, INI key or Apache setting is added. Check status stays on GitHub-hosted Ubuntu 24.04. This is not a bandwidth cap, not DDoS protection, and it does not close residual threat T13. A client that passes admission can still spend CPU on TLS and password hashing. HTTP/2, OCSP, automatic renewal and a public authenticated gateway remain unimplemented.

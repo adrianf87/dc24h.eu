@@ -46,7 +46,9 @@ int main() {
                 {"dependency_exceptions", Json::array()}, {"raw_advisories_exported", false}}},
             {"beta07-bounded-faults.json", {{"all_required_fault_cases_passed", true}, {"production_sla_claim", false}}},
             {"beta07-dpkg-rollback.json", {{"actual_dpkg_installed_upgrade_downgrade", true}}},
-            {"stage1-matched-recovery.json", {{"matched_restore_completed", true}}},
+            {"stage1-matched-recovery.json", {{"mariadb_schema", 11}, {"paired_private_files", 5},
+                {"matched_restore_completed", true}, {"fresh_rollback_completed", true},
+                {"fresh_destination_preflight_before_each_restore", true}, {"production_sla_claim", false}}},
             {"beta06-integrated-chaos.json", {{"ci_regression_gate_passed", true}}}
         };
         const auto identity = [&](std::string_view image) -> Json {
@@ -74,6 +76,15 @@ int main() {
         require(result["authenticated_github_api_verification_still_required"] == true &&
                 result["merge_authorized"] == false && result["locally_consistent_redacted_reports"] == 26);
         rejects([&] { beta08_candidate(checkout, std::string(40, 'b'), reports, hardening); }, "Wrong-head");
+        const auto recovery_path = reports / "ubuntu-24.04/stage1-matched-recovery.json";
+        const auto original_recovery = read_file(recovery_path);
+        write_private_file(recovery_path, read_file(reports / "ubuntu-22.04/stage1-matched-recovery.json"));
+        rejects(check, "wrong-image");
+        auto recovery = Json::parse(original_recovery);
+        recovery["fresh_rollback_completed"] = false;
+        write_private_file(recovery_path, recovery.dump());
+        rejects(check, "five-store recovery");
+        write_private_file(recovery_path, original_recovery);
         const auto active = checkout / "webadmin/tests/remote-incident-journal.test.ts";
         write_private_file(active, "version: \"beta-0.7.20\"");
         rejects(check, "release-candidate metadata");

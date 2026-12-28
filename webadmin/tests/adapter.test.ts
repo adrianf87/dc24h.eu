@@ -149,7 +149,7 @@ test("read-only adapter rejects other routes, methods, GET bodies and foreign br
 });
 
 test("upstream errors use fixed responses and JSON must have the expected media type and schema", async t => {
-  let type: string | undefined = "application/json";
+  let type: string | string[] | undefined = "application/json";
   let body = JSON.stringify(snapshot);
   let status = 200;
   const { get } = await fixture(t, (_req, res) => {
@@ -162,7 +162,7 @@ test("upstream errors use fixed responses and JSON must have the expected media 
     assert.equal((await get()).status, 200);
   }
   for (const mediaType of [undefined, "text/html", "application/jsonp", "application/json; charset=latin1",
-    "application/json, text/plain", "application/problem+json"]) {
+    "application/json, text/plain", "application/problem+json", ["application/json", "application/json"]]) {
     type = mediaType;
     assert.deepEqual((await get()).body, { error: "invalid_api_response" });
   }

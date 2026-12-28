@@ -18,8 +18,8 @@ All target measurements and acceptance limits remain **NOT MEASURED**.
 3. Test idle baseline, then one bounded workload per profile. Collect
    `systemd-cgtop`, `pidstat`, MariaDB status and network counters separately;
    the probe only snapshots `/proc/PID/status` `VmRSS` before/after (not peak).
-4. Keep the session cookie in a transient owner-only `0600` file containing
-   exactly `dc24h_remote=<64 lowercase hex chars>` and remove it securely
+4. Keep exactly `dc24h_remote=<64 lowercase hex chars>` in a transient `0600`
+   file inside an owner-only `0700` directory. Remove the cookie file securely
    after the run. It is never included in the report. Do not commit it.
 
 ## Repeatable commands on the **target**
@@ -37,9 +37,11 @@ certificate trust anchor (never `--insecure` or TLS verification disabled):
 The probe connects only to localhost/127.0.0.1, never to an arbitrary host.
 It refuses to start without the explicit isolation acknowledgment, enforces
 at most 1,000 requests, 20 starts/s, eight concurrent workers and five-second
-per-operation timeouts, and never sends administrative writes. ADC/ADCS send
+per-request timeouts, and never sends administrative writes. ADC/ADCS send
 only the bounded initial `HSUP ADBASE ADTIGR` and require a complete `ISUP`
 advertisement with `ADBASE`; an ADC error/status line does not count as success.
+The deadline covers the connection, TLS handshake, greeting and reply. The
+private API probe accepts the current `0.9.20-rc.2+build.88` version string.
 WebAdmin fetches only `/remote.html` with an HTML media type; the API profile
 fetches only the authorized read-only `/remote/v1/summary` and requires the
 versioned read-only JSON response. A missing, expired or rejected session counts

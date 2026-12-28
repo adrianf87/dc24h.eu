@@ -64,7 +64,41 @@ test("Owner sees status, confirms Stop, and observes verified state and audit li
   expect(writes[0]).toMatchObject({path:"/admin-api/v1/management/hub/stop",body:"confirm=STOP",grant,csrf});
 });
 
-test("unknown service outcome is never retried",async({page})=>{
+test("Owner can start a failed service and verifies the recovered state", async ({page}) => {
+  let started = false;
+  await page.route("**/admin-api/v1/**", route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/admin-api/v1/admin/access") return route.fulfill({json:access});
+    if (path === "/admin-api/v1/admin") return route.fulfill({json:administration});
+    if (path === "/admin-api/v1/status") return route.fulfill({json:snapshot});
+    if (path === "/admin-api/v1/management/hub/status") {
+      return route.fulfill({json:started ? systemd(true) :
+        {...systemd(false), active_state:"failed", sub_state:"failed", result:"exit-code"}});
+    }
+    if (path === "/admin-api/v1/management/hub/start") {
+      expect(request.postData()).toBe("confirm=START");
+      started = true;
+      return route.fulfill({json:{operation:"start",outcome:"succeeded",active_state:"active"}});
+    }
+    return route.fallback();
+  });
+  await page.goto("/#adminCore");
+  await page.getByLabel("Active account ID").fill("1");
+  await page.getByLabel("Account password").fill("Valid proof");
+  await page.getByRole("button",{name:"Prove access",exact:true}).click();
+  await expect(page.getByTestId("admin-access-result")).toContainText("Access proved");
+  await page.getByRole("link",{name:"Hub service",exact:true}).click();
+  await expect(page.getByTestId("hub-service-state")).toHaveText("failed");
+  await expect(page.getByTestId("hub-restart")).toBeDisabled();
+  await page.getByTestId("hub-start").click();
+  await page.getByText("I understand the impact").click();
+  await page.getByRole("button",{name:"Confirm operation"}).click();
+  await expect(page.getByTestId("hub-service-state")).toHaveText("active");
+  await expect(page.getByTestId("hub-service-notice")).toContainText("succeeded");
+});
+
+test("a service write with an unrecognized gateway response is treated as unknown and never retried",async({page})=>{
   let calls=0;
   await page.route("**/admin-api/v1/**",route=>{
     const path=new URL(route.request().url()).pathname;
@@ -75,7 +109,7 @@ test("unknown service outcome is never retried",async({page})=>{
     if(path==="/admin-api/v1/management/hub/status")return route.fulfill({json:systemd(true)});
     if(path==="/admin-api/v1/management/hub/restart"){
       calls++;
-      return route.fulfill({status:503,json:{error:"outcome_unknown"}});
+      return route.fulfill({status:502,body:"Bad gateway"});
     }
     return route.fallback();
   });
@@ -95,7 +129,11 @@ test("unknown service outcome is never retried",async({page})=>{
 });
 
 test("restart never displays pre-restart user count and refreshes hub telemetry",async({page})=>{
+  await page.clock.install();
   let restarted=false, telemetryReads=0;
+  let holdNextRead = false;
+  let finishOldRead = () => {};
+  const oldRead = new Promise<void>(resolve => { finishOldRead = resolve; });
   await page.route("**/admin-api/v1/**",async route=>{
     const request=route.request(),path=new URL(request.url()).pathname;
     if(path==="/admin-api/v1/admin/access")return route.fulfill({json:access});
@@ -103,6 +141,11 @@ test("restart never displays pre-restart user count and refreshes hub telemetry"
     if(path==="/admin-api/v1/management")return route.fulfill({json:{schema:2,maintenance:true,restart_required:true,areas}});
     if(path==="/admin-api/v1/status"){
       telemetryReads++;
+      if (holdNextRead) {
+        holdNextRead = false;
+        await oldRead;
+        return route.fulfill({json:{...snapshot,users:{...snapshot.users,online:4}}}).catch(() => undefined);
+      }
       if(restarted)await new Promise(resolve=>setTimeout(resolve,400));
       return route.fulfill({json:{...snapshot,users:{...snapshot.users,online:restarted?0:4}}});
     }
@@ -122,13 +165,22 @@ test("restart never displays pre-restart user count and refreshes hub telemetry"
   await expect(page.getByTestId("admin-access-result")).toContainText("Access proved");
   await page.evaluate(()=>{location.hash="#hubService";});
   await expect(page.getByTestId("hub-service-online")).toHaveText("4");
-  await page.getByTestId("hub-restart").click();
-  await page.getByText("I understand the impact").click();
-  await page.getByRole("button",{name:"Confirm operation"}).click();
-  await expect(page.getByTestId("hub-service-notice")).toContainText("succeeded");
-  await expect(page.getByTestId("hub-service-online")).toHaveText("—");
+  try {
+    holdNextRead = true;
+    await page.getByRole("button", {name: "Refresh now", exact: true}).click();
+    await expect.poll(() => holdNextRead).toBe(false);
+    await page.getByTestId("hub-restart").click();
+    await page.getByText("I understand the impact").click();
+    await page.getByRole("button",{name:"Confirm operation"}).click();
+    await expect(page.getByTestId("hub-service-notice")).toContainText("succeeded");
+    await expect(page.getByTestId("hub-service-online")).toHaveText("—");
+    await expect.poll(() => telemetryReads).toBeGreaterThanOrEqual(3);
+  } finally {
+    finishOldRead();
+  }
   await expect(page.getByTestId("hub-service-online")).toHaveText("0");
-  expect(telemetryReads).toBeGreaterThanOrEqual(2);
+  await page.clock.fastForward(15001);
+  await expect(page.getByTestId("hub-service-online")).toHaveText("—");
 });
 
 test("the hub service page requires an Owner grant",async({page})=>{

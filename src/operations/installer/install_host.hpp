@@ -31,7 +31,6 @@ std::string lowercase(std::string value);
 std::string read_file(const fs::path& path);
 Json read_json(std::string_view contents);
 std::optional<std::string> read_owned(const fs::path& path, mode_t mode = 0600, uid_t uid = 0, gid_t gid = 0);
-void write_all(int fd, std::string_view contents);
 void publish(const fs::path& path, std::string_view contents, mode_t mode = 0600, uid_t uid = 0,
              gid_t gid = 0, bool replace = false);
 void ensure_directory(const fs::path& path, mode_t mode, uid_t uid = 0, gid_t gid = 0);

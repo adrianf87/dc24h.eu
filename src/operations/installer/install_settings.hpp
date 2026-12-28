@@ -43,6 +43,7 @@ struct InstallSettings {
     fs::path node;
     std::string jobs;
     Endpoint web;
+    std::string web_scheme = "https";
     HubEndpoint hub;
     std::optional<std::string> hub_home;
     std::string hub_name;
@@ -55,6 +56,7 @@ struct InstallSettings {
     std::string hub_owner_cid;
     std::string webadmin_password;
     std::string hub_owner_password;
+    std::string hub_owner_adc_password;
     std::string smtp_password;
     Fields smtp;
     fs::path credentials_output;

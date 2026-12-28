@@ -19,6 +19,7 @@ using dc24h::installer::parse_config_file;
 constexpr auto private_mode = fs::perms::owner_read | fs::perms::owner_write;
 constexpr auto panel_password = "ExplicitPanelPassword2026!";
 constexpr auto hub_password = "ExplicitHubOwnerPass2026!";
+constexpr auto adc_password = "ExplicitHubAdcsPass2026!";
 constexpr auto db_password = "ExplicitHubDatabasePassword2026!";
 constexpr auto smtp_password = "FixtureSmtpMailboxPassword2026!";
 
@@ -74,6 +75,7 @@ void config_and_summary(const fs::path& source, const fs::path& installer) {
     const auto settings = load_install_settings(parse_config_file(fixture.config), "8");
     require(fs::status(fixture.config).permissions() == private_mode);
     require(settings.jobs == "8" && settings.smtp.at("SMTP_PORT") == "465" && settings.smtp.at("SMTP_STARTTLS") == "false");
+    require(settings.web_scheme == "https");
     require(settings.webadmin_owner == "PanelOwner" && settings.hub_owner == "HubOwner");
     require(settings.hub.port == "8615" && settings.hub.adc_port == "1511" && settings.hub.bind_ipv6 == "2001:db8::10");
     require(settings.db.name == "dc24heu_db" && settings.reset_database && settings.import_existing_users);
@@ -89,6 +91,18 @@ void config_and_summary(const fs::path& source, const fs::path& installer) {
     }
     require(body.find(smtp_password) == body.npos);
 
+    const auto plain = fixture.load(fixture.with("WEBADMIN_PORT", "") + "WEBADMIN_HTTPS=false\n" +
+        "HUB_TLS_FULLCHAIN=" + settings.hub.fullchain + "\nHUB_TLS_PRIVATE_KEY=" + settings.hub.private_key + '\n');
+    require(plain.web_scheme == "http" && plain.web.port == "80" && plain.web.fullchain.empty() && plain.web.private_key.empty());
+    require(plain.hub.fullchain == settings.hub.fullchain && plain.hub.private_key == settings.hub.private_key &&
+            plain.hub.adc_port == settings.hub.adc_port && plain.hub.port == settings.hub.port);
+    const auto plan = dc24h::installer::installation_plan(plain);
+    require(plan.at("webadmin").at("scheme") == "http");
+    auto legacy_plan = dc24h::installer::installation_plan(settings);
+    legacy_plan["webadmin"].erase("scheme");
+    require(dc24h::installer::plan_with_added_listeners(legacy_plan, legacy_plan.at("hub")) ==
+            dc24h::installer::installation_plan(settings));
+
     require(fixture.load(fixture.source + "HUB_NAME=Polska Północ\n").hub_name == "Polska Północ");
     require(dc24h::installer::default_hub_home("Polska Północ") == "/var/lib/dc24h.eu/polska-polnoc");
     require(fixture.load(fixture.source + "HUB_HOME=/srv/dc24h/hub-one\n").hub_home == "/srv/dc24h/hub-one");
@@ -97,7 +111,7 @@ void config_and_summary(const fs::path& source, const fs::path& installer) {
         require(fixture.load(fixture.source + "HUB_ADC_PORT=" + number + '\n').hub.adc_port == number);
     }
     for (const auto& [number, reason] : {std::pair{"0", "HUB_ADC_PORT"}, {"3306", "HUB_ADC_PORT"},
-                                        {"8615", "ADC and ADCS"}, {"2741", "HTTPS and ADC"}}) {
+                                        {"8615", "ADC and ADCS"}, {"2741", "WebAdmin and ADC"}}) {
         rejects([&] { (void)fixture.load(fixture.source + "HUB_ADC_PORT=" + number + '\n'); }, reason);
     }
     require(dc24h::installer::default_adc_port("1511", "1512") == "1513");
@@ -111,6 +125,10 @@ void config_and_summary(const fs::path& source, const fs::path& installer) {
         }
     }
     rejects([&] { (void)fixture.load(fixture.with("HUB_OWNER_PASSWORD", panel_password)); }, "distinct");
+    const auto mapped = fixture.with("HUB_OWNER_CID", "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFA");
+    rejects([&] { (void)fixture.load(mapped); }, "HUB_OWNER_ADC_PASSWORD");
+    rejects([&] { (void)fixture.load(mapped + "HUB_OWNER_ADC_PASSWORD=" + hub_password + "\n"); }, "distinct");
+    require(fixture.load(mapped + "HUB_OWNER_ADC_PASSWORD=" + adc_password + "\n").hub_owner_adc_password == adc_password);
     rejects([&] { (void)fixture.load(fixture.with("HUB_OWNER_PASSWORD", std::string(" ") + hub_password)); }, "whitespace");
     require(fixture.load(fixture.with("CREDENTIALS_OUTPUT_FILE", "")).credentials_output.empty());
     rejects([&] { (void)fixture.load(fixture.with("CREDENTIALS_OUTPUT_FILE", "/tmp/invalid.json")); }, "CREDENTIALS_OUTPUT_FILE");
@@ -228,6 +246,26 @@ void rendered_config(const fs::path& source) {
         require(unit.find(line) != unit.npos, line);
     }
     require(unit.find("Environment=DC24H_MANAGED_CERTIFICATES=yes") != unit.npos);
+
+    const std::string previous = "\xEF\xBB\xBF[ network ]\r\n"
+        "# Operator limits\r\nlisten = 192.0.2.10:1500\r\n"
+        "  max_connections = 48\r\n[network]\r\nadcs_listen = 192.0.2.10:1501\r\nidle_timeout = 60\r\n"
+        "[database]\n host = localhost\nport = 3306\nread_timeout = 10\n"
+        "[hub]\nname_file = hub-name.txt\nbot_nickname = Relay\n"
+        "[authentication]\nmax_accounts = 2048\n"
+        "[logging]\nlevel = warning\n[general]\nlanguage = pl";
+    const auto merged = dc24h::installer::merge_hub_config(previous, config);
+    require(merged.starts_with("\xEF\xBB\xBF[ network ]\r\nlisten = 192.0.2.10:1511\r\n"
+                               "adcs_listen = 192.0.2.10:1512\r\n"));
+    for (const auto* setting : {"# Operator limits\r\n", "  max_connections = 48\r\n", "idle_timeout = 60\r\n",
+                                "read_timeout = 10\n", "bot_nickname = Relay\n", "max_accounts = 2048\n",
+                                "level = warning\n", "language = pl\n"}) {
+        require(merged.find(setting) != merged.npos, setting);
+    }
+    for (const auto* superseded : {"192.0.2.10:1500", "192.0.2.10:1501", "host = localhost", "port = 3306", "name_file"}) {
+        require(merged.find(superseded) == merged.npos, superseded);
+    }
+    require(dc24h::installer::merge_hub_config(merged, config) == merged, "Repeated upgrade altered merged settings");
     for (const auto* invalid : {"127.0.0.1", "::ffff:192.0.2.1", "fe80::1%eth0", "fe80::1", "ff02::1", "[::1]", "hub.example"}) {
         rejects([&] { (void)dc24h::installer::resolve_bind_ipv6(invalid); }, "HUB_BIND_IPV6");
     }

@@ -73,6 +73,7 @@ test("the site validator rejects mismatched listeners, vhosts, host and Origin r
     debian.replace("!^server-747585786\\.dc24h\\.eu:7278$", "!^server-747585786\\.dc24h\\.eu:7178$"),
     debian.replace("!^https://", "!^http://"),
     debian.replace("SSLEngine On", "SSLEngine Off"),
+    debian.replace("SSLProtocol -all +TLSv1.2 +TLSv1.3", "SSLProtocol all"),
     debian + "Listen 7178\n",
   ]) {
     assert.notEqual(altered, debian);
@@ -130,25 +131,21 @@ test("the standard HTTPS port shares Apache's listener and uses the canonical br
     { ...options, privateKey: "/srv/key.pem\"\nInclude /tmp/other.conf" }), /Invalid Stage IV TLS file/);
 });
 
-test("the browser installer can explicitly select HTTP on the standard or a custom port", t => {
+test("the Stage IV installer binds an explicit HTTP site without TLS on standard and custom ports", t => {
   const { site } = fixture(t);
   const options = { bindAddress: "192.0.2.28", certificate: "", privateKey: "" };
-  const origin = webAdminOrigin("control.example.net", "80", "http")!;
-  assert.equal(origin, "http://control.example.net");
-  assert.equal(isWebAdminOrigin(origin), false);
-  assert.equal(isWebAdminOrigin(origin, true), true);
-  assert.equal(isWebAdminOrigin(origin + ":80", true), false);
-  assert.equal(prepareStage4ApacheSite(origin, template, true, site, options), "created");
-  const rendered = readFileSync(site, "utf8");
-  assert.doesNotMatch(rendered, /^\s*(?:Listen|SSL)/m);
-  assert.ok(rendered.includes("<VirtualHost *:80>"));
-  assert.ok(rendered.includes("RewriteCond %{HTTP_HOST} !^control\\.example\\.net(?::80)?$"));
-  assert.ok(rendered.includes("RewriteCond %{HTTP:Origin} !^http://control\\.example\\.net$"));
-  assert.equal(checkStage4ApacheSite(origin, site, options.bindAddress), true);
-  assert.throws(() => prepareStage4ApacheSite(origin, template, false, site + ".implicit"), /Invalid Stage IV endpoint/);
-
-  const custom = webAdminOrigin("control.example.net", "8080", "http")!;
-  const customSite = site + ".custom";
-  prepareStage4ApacheSite(custom, template, true, customSite, options);
-  assert.match(readFileSync(customSite, "utf8"), /^Listen 192\.0\.2\.28:8080 http$/m);
+  for (const port of ["80", "8080"]) {
+    const origin = webAdminOrigin("control.example.net", port, "http")!;
+    const output = `${site}.${port}`;
+    assert.equal(isWebAdminOrigin(origin), false);
+    assert.throws(() => prepareStage4ApacheSite(origin, template, true, output), /Invalid Stage IV endpoint/);
+    assert.equal(prepareStage4ApacheSite(origin, template, true, output, options), "created");
+    const rendered = readFileSync(output, "utf8");
+    assert.ok(rendered.includes(`<VirtualHost ${options.bindAddress}:${port}>`));
+    assert.ok(rendered.includes(`RewriteCond %{HTTP:Origin} !^http://control\\.example\\.net${port === "80" ? "" : ":8080"}$`));
+    assert.doesNotMatch(rendered, /^\s*SSL\w+/m);
+    assert.equal(rendered.includes(`Listen ${options.bindAddress}:${port} http`), port !== "80");
+    assert.equal(checkStage4ApacheSite(origin, output, options.bindAddress), true);
+  }
+  assert.equal(webAdminOrigin("control.example.net", "443", "http"), undefined);
 });

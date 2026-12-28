@@ -3,6 +3,7 @@
 #include "dc24h/text/public_text.hpp"
 #include "hub_config.hpp"
 #include "release.hpp"
+#include "stage4.hpp"
 #include "support.hpp"
 
 #include <openssl/hmac.h>
@@ -121,6 +122,7 @@ void publish_installation_record(const Json& record, bool replace) {
 }
 
 Json prepare_installation_record(const Json& plan, bool reset, bool persist) {
+    check_remote_gateway_stopped();
     const InstallPaths paths(optional_string(plan.value("hub_home", Json(nullptr))));
     paths.check();
     if (exists_entry(config_directory)) {
@@ -191,7 +193,7 @@ std::optional<EndpointCertificate> current_certificate(const fs::path& source, c
 }
 
 void check_install_endpoints(const fs::path& source, const InstallSettings& settings, const InstallPaths& paths) {
-    check_bindings(settings.web, settings.hub, "https");
+    check_bindings(settings.web, settings.hub, settings.web_scheme);
     const auto verify = [&](std::string_view target, const Endpoint& endpoint) {
         try {
             verify_certificate(current_certificate(source, paths, target, endpoint.domain).value_or(
@@ -201,7 +203,7 @@ void check_install_endpoints(const fs::path& source, const InstallSettings& sett
                 " and a readable matching key.");
         }
     };
-    verify("webadmin", settings.web);
+    if (settings.web_scheme == "https") { verify("webadmin", settings.web); }
     verify("hub", settings.hub);
 }
 
@@ -341,7 +343,7 @@ void install_hub(const fs::path& source, const InstallSettings& settings, const 
         }
         if (features.at("language") == true) {
             ensure_directory(paths.hub_language, 0755);
-            for (const auto* lang : {"us", "pl"}) {
+            for (const auto* lang : hub_language_codes) {
                 const auto directory = paths.hub_language / lang;
                 const auto catalog = directory / "messages.tsv";
                 ensure_directory(directory, 0755);
@@ -368,7 +370,14 @@ void install_hub(const fs::path& source, const InstallSettings& settings, const 
             settings.hub.domain + ':' + settings.hub.port + '\n', 0600, uid, gid);
     }
     const auto config = paths.hub / "dc24h.ini";
-    publish(config, rendered.at("config").get_ref<const std::string&>(), 0640, 0, gid, replace);
+    auto config_contents = rendered.at("config").get<std::string>();
+    if (replace) {
+        if (const auto existing = read_owned(config, 0640, 0, gid)) {
+            config_contents = merge_hub_config(*existing, config_contents);
+            require(config_contents.size() <= 65536, "Merged hub configuration exceeds 64 KiB");
+        }
+    }
+    publish(config, config_contents, 0640, 0, gid, replace);
     if (paths.home && unit == unified_unit) {
         ensure_directory(fs::path(*paths.home) / "logs", 0700, uid, gid);
     }
@@ -410,7 +419,7 @@ Json record_inventory(const fs::path& source, const Json& record, const InstallS
         add_inventory(files, "config", paths.hub_name_file, "generated:hub-name");
     }
     if (features.at("language") == true) {
-        for (const auto* language : {"us", "pl"}) {
+        for (const auto* language : hub_language_codes) {
             add_inventory(files, "config", paths.hub_language / language / "messages.tsv",
                           std::string("languages/") + language + "/messages.tsv");
         }
@@ -435,9 +444,12 @@ void build_release(const fs::path& source, const fs::path& build, const std::str
 }
 
 Json publish_release(const fs::path& support, const fs::path& source, const fs::path& build,
-                     const InstallSettings& settings, const std::string& scheme) {
+                     const InstallSettings& settings, bool prepared) {
     const auto manifest = build / "installed-files.json";
-    Strings args{support, "stage4-install", "--source", source, "--manifest-out", manifest, "--scheme", scheme};
+    Strings args{support, "stage4-install", "--source", source, "--manifest-out", manifest, "--scheme", settings.web_scheme};
+    if (prepared) {
+        args.emplace_back("--prepared");
+    }
     if (settings.hub_home) {
         args.insert(args.end(), {"--hub-home", *settings.hub_home});
     }
@@ -447,6 +459,20 @@ Json publish_release(const fs::path& support, const fs::path& source, const fs::
     options.umask = 0022;
     run(std::move(args), options);
     return read_json(read_file(manifest));
+}
+
+void prepare_stage4_release(const fs::path& source, const fs::path& build, const fs::path& node_directory) {
+    CommandOptions options;
+    options.cwd = source / "webadmin";
+    options.path = (node_directory / "bin").string() + ":/usr/bin:/bin";
+    options.umask = 0022;
+    const auto npm = (node_directory / "bin/npm").string();
+    run({npm, "ci", "--no-audit", "--no-fund"}, options);
+    for (const auto& script : stage4_webadmin_build_scripts(source)) {
+        run({npm, "run", script}, options);
+    }
+    const auto node = node_directory / "bin/node";
+    validate_stage4_release_files(source, build, planned_manifest(source, node));
 }
 
 } // namespace dc24h::installer

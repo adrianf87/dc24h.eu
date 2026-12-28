@@ -20,7 +20,8 @@ async function main() {
   const credentials = process.env.CREDENTIALS_DIRECTORY;
   if (!credentials || !dedicatedMsmtpConfigReady()) throw Error("Private Stage IV runtime settings unavailable");
   const settings = JSON.parse(readFileSync(join(credentials, "stage4-runtime.json"), "utf8")) as RuntimeConfiguration;
-  if (!isWebAdminOrigin(origin, settings.allowHttp === true)) throw Error("Invalid WebAdmin origin");
+  const allowHttp = settings.allowHttp === true;
+  if (!isWebAdminOrigin(origin, allowHttp)) throw Error("Invalid WebAdmin origin for the selected transport");
   const deploymentMatches = settings.origin === undefined ?
     [PUBLIC_WEBADMIN_ORIGIN, UBUNTU_WEBADMIN_ORIGIN].includes(origin) && settings.database === "dc24h_stage4_production" :
     settings.origin === origin && installerDatabase(settings.database);
@@ -52,7 +53,7 @@ async function main() {
     await db.close();
     throw error;
   }
-  const app = createServer(databasePublicGateway({ backend, db, origin,
+  const app = createServer(databasePublicGateway({ backend, db, origin, allowHttp,
     sendCode: createMsmtpSender(undefined, settings.mailFrom),
     sendResetLink: createMsmtpPasswordResetSender(undefined, settings.mailFrom),
   }));

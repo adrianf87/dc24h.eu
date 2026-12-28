@@ -1,6 +1,6 @@
 # beta-0.6.1–beta-0.6.16 — Stage II consolidated review and fix pass
 
-Single development branch: `beta-0.6.x-stage-full` · [Issue #236](https://github.com/adrianf87/dc24h.eu-high-starter/issues/236) · [draft PR #237](https://github.com/adrianf87/dc24h.eu-high-starter/pull/237). Stage I passed at `ea3cd114`. **Stage II remains pending new exact-head hosted CI.** Neither review constitutes release approval, a production deployment or a request to merge.
+Stage I passed at `ea3cd114`. The preserved merge commit records passing hosted checks for Stage II head `2cb8935a`, the merge of PR #237 from `beta-0.6.x-stage-full` and the closure of issue #236. Build 88 requires qualification at its own commit. [Historical merge](https://github.com/adrianf87/dc24h.eu/commit/620026216f2f7e19cb55d832b0c91aa26f94d8b2)
 
 ## Full-series disposition
 
@@ -11,7 +11,7 @@ Single development branch: `beta-0.6.x-stage-full` · [Issue #236](https://githu
 | 0.6.9–0.6.12 | ADC/ADCS valid and negative wire corpus, backpressure/slow peer, TLS policy/certificate cutover, bounded close/reconnect | No additional defect reproduced in the loopback process-test paths. The Python TLS client floor stays TLS 1.2; the tests still reject legacy ciphers, wrong trust, bad hostname and mismatched key. Hosted C++/sanitizer/TLS-process checks must rerun; this is not third-party client certification. |
 | 0.6.13–0.6.16 | Read-only incident display, local-only acknowledgment, refresh/expiry races, synthetic chaos gate, release metadata | **Fixed:** the incident/metric receipt-age validity is 45 s, but React evaluated it every 30 s, allowing a hung refresh to display stale counters up to ~30 s beyond the limit. The monotonic freshness check now updates every second. A controlled-clock Playwright test freezes subsequent summary responses, advances 46 s, and verifies the incident and counters disappear. No privileged mutation was added. |
 
-## Verification and gates
+## Historical verification and gates
 
 - Locally exercise private recovery snapshot/restore failures, CI provenance/authenticated-gate/token-rotation/chaos/endurance guard tests, React status/audit parsing, TypeScript type checking and the production WebAdmin build. Browser/network-process execution inside restricted local workspaces is **not** proof of passing; use hosted CI instead.
 - Required **same-PR-head** GitHub Actions results: Ubuntu 22.04/24.04/26.04 C++ Debug+Release and WebAdmin/Playwright; ASan+UBSan; CodeQL and production npm advisory audit; isolated VM systemd, TLS/ADC/ADCS/fault tests, private C++→Node→Apache password+TOTP HTTPS, MariaDB v11 and five private stores, fresh login and genuine pinned older-binary rollback. No failed, skipped, stale, incomplete or cancelled required checks.

@@ -18,8 +18,9 @@ export function createPeriodicAuditVerifier(verify: () => boolean) {
   let healthy = true;
   return (now: number): boolean => {
     if (!healthy || !Number.isSafeInteger(now) || now < 0 || now > 8_640_000_000_000_000) return false;
-    if (now < last || now >= next) {
-      last = now;
+    const reversed = now < last;
+    last = now;
+    if (reversed || now >= next) {
       next = now + 15_000;
       try { healthy = verify() === true; }
       catch { healthy = false; }

@@ -60,8 +60,8 @@ Ranga jest jawna, niezależna od liczbowej wartości enum C++. Dziedziczenie nie
 omija globalnych przełączników, odpowiednich reguł gości, uprawnień sesji,
 sprawdzenia źródła/tożsamości, wymagań ADCS ani limitów ruchu i zasobów.
 Owner ma pełny katalog uprawnień, ale nie przywileje systemu operacyjnego ani
-obejście zabezpieczeń. Katalog kont przy starcie jest niezmienny; zapis roli
-wymaga prac przy zatrzymanym hubie i restartu.
+obejście zabezpieczeń. W Build 88 działający hub stosuje zapisane role kont
+przy następnym odświeżeniu.
 
 | Klucz uprawnienia | Dostępny mechanizm w tym etapie |
 | --- | --- |
@@ -129,11 +129,10 @@ produkcyjnego ani nie zmienia istniejących kont.
 
 `AccountManagementService::change_role` wykorzystuje istniejący mechanizm
 transakcyjny: sprawdza dane i hasło przed blokadami, blokuje konta według ID,
-ponownie sprawdza pełne migawki i rekord hasła, zwiększa rewizję, zmienia rolę,
-wyłącza cel i usuwa poświadczenie ADC w jednej transakcji. Hasło konta i mapowania
-tożsamości pozostają. Nieaktualne migawki, błędy hasła/uprawnień/SQL i niepewny
-COMMIT nie powodują automatycznego powtórzenia zapisu. Nadal trzeba zatrzymać
-wszystkie instancje huba korzystające z bazy.
+ponownie sprawdza pełne migawki i rekord hasła, zwiększa rewizję i zmienia rolę.
+Zwykła zmiana rangi zachowuje stan, poświadczenie i tożsamość konta. Nadanie
+lub odebranie roli Pinger wyłącza konto i usuwa jego poświadczenie ADC.
+Po nieaktualnym odczycie, błędzie hasła lub niepewnym zatwierdzeniu trzeba odczytać stan bazy.
 
 Lokalna trasa administracyjna:
 
@@ -149,10 +148,8 @@ zapisów i bezpieczne komunikaty. GET metadanych kont wymaga prywatnego tokenu
 usługi; nie jest nową sesją logowania użytkownika w przeglądarce. Zapis wymaga
 świeżo potwierdzonego konta wykonawcy, nie roli przesłanej przez klienta.
 
-Po zmianie sprawdź rewizję i stan, jawnie aktywuj konto, jeżeli ma działać,
-następnie zapisz świeże osobne hasło ADC przez istniejącą zaufaną usługę.
-Zatrzymaj administrację i uruchom hub, aby wczytać nowe role. Bieżąca sesja
-sieciowa nie jest po cichu awansowana.
+Hub publikuje nową rolę i flagę ADC przy następnym odświeżeniu bazy.
+Po nadaniu lub odebraniu roli Pinger aktywuj konto i ustaw nowe oddzielne hasło ADC.
 
 ## Schemat, API i panel
 

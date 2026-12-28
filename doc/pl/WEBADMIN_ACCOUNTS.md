@@ -15,8 +15,7 @@ eksport poświadczeń i publiczna rejestracja nie należą do tego etapu.
 
 ## Tryb administracyjny
 
-Hub ładuje katalog uwierzytelniania przy starcie. Przed zapisem zatrzymaj wszystkie
-instancje huba korzystające z tej bazy. Nowy program `dc24h-account-admin` otwiera
+W Build 88 hub odświeża dane kont z MariaDB podczas pracy. Program `dc24h-account-admin` otwiera
 wyłącznie prywatne gniazdo lokalnego API: nie otwiera ADC/ADCS i nie ładuje migawki
 kont. Wymaga włączonej bazy i API, wyłączonego uwierzytelniania ADC w konfiguracji
 oraz czystego, aktualnego katalogu migracji 0001–0014. Nie uruchamia migracji automatycznie.
@@ -42,7 +41,7 @@ Schemat i dedykowane konto bazy przygotuj według istniejącej instrukcji instal
 Katalog gniazda musi należeć do użytkownika procesu i mieć tryb 0700, a pliki hasła
 i tokenu — prywatne uprawnienia właściciela. Konto SQL wymaga SELECT w schemacie,
 INSERT/UPDATE dla dc24h_accounts i dc24h_account_credentials oraz DELETE dla
-dc24h_account_adc_credentials. Po jawnych migracjach nie potrzebuje DDL. Po zatrzymaniu huba uruchom:
+dc24h_account_adc_credentials. Po jawnych migracjach nie potrzebuje DDL. Uruchom prywatną usługę kont i adapter.
 
 ```sh
 dc24h-account-admin --config /etc/dc24h/maintenance.ini
@@ -53,7 +52,7 @@ DC24H_API_TOKEN_FILE=/etc/dc24h/maintenance.token npm run dev
 
 W lokalnym panelu wybierz Konta. Token API odczytuje adapter po stronie serwera;
 nie trafia do przeglądarki. Sprawdź konto i operację, podaj odpowiednie hasło
-konta i potwierdź zatrzymanie huba. Tworzenie, aktywacja, wyłączenie i reset
+konta i potwierdź operację. Tworzenie, aktywacja, wyłączenie i reset
 wymagają istniejącego aktywnego administratora i aktualnego hasła. Administrator
 nie może zarządzać własnym dostępem ani innym administratorem. Zmiana hasła
 wymaga obecnego hasła wybranego konta. Obowiązują dotychczasowe zasady uprawnień. Tworzenie konta ponownie sprawdza
@@ -62,11 +61,8 @@ w tej samej transakcji co zapis nowego konta i skrótu hasła.
 
 Nowe konta są registered/disabled. Reset pozostawia konto wyłączone. Aktywacja,
 wyłączenie oraz zmiana hasła atomowo usuwają poświadczenia ADC i aktualizują
-metadane. W razie potrzeby ustaw świeże osobne hasło ADC przez istniejącą zaufaną
-usługę; ten etap nie dodaje tej operacji do przeglądarki. Zatrzymaj program
-administracyjny i ponownie uruchom hub, aby wczytać końcową migawkę kont.
-Program nie wykrywa instancji huba na innym hoście: zatrzymanie wszystkich
-instancji jest obowiązkiem operatora i jawnym warunkiem operacji w panelu.
+metadane. W razie potrzeby ustaw świeże osobne hasło ADC lokalnym poleceniem.
+Hub stosuje zapisane zmiany przy następnym odświeżeniu kont. [Ustawianie hasła ADC](ADC_AUTHENTICATION.md#zmiany-kont-w-build-88)
 
 ## Lokalne API HTTP
 

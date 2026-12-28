@@ -1,6 +1,7 @@
 #include "stage4_performance.hpp"
 
 #include <csignal>
+#include <sys/socket.h>
 
 using namespace beta_test;
 
@@ -22,6 +23,16 @@ int main(int argc, char** argv) {
         const auto log = root.path / "hub.log";
         const auto configuration = root.path / "hub.ini";
         create_loopback_certificate(argv[2], certificate, key, root.path / "openssl.log");
+        {
+            const auto listener = bind_ipv4_loopback();
+            require(::listen(listener.get(), 4) == 0, "Cannot listen on the idle probe fixture");
+            const auto port = ipv4_socket_port(listener);
+            for (const auto* profile : {"adc", "adcs"}) {
+                const auto report = run_stage4_probe({profile, port, 1, 1, 1, 0.2, certificate, {}, {}});
+                require(report.at("error_kinds") == Json{{"timeout", 1}} && report.at("elapsed_seconds").get<double>() < 2,
+                        "A stalled loopback connection must respect the probe deadline");
+            }
+        }
         write_private_file(configuration, "[network]\nlisten=127.0.0.1:0\nadcs_listen=127.0.0.1:0\n"
                                          "[tls]\ncertificate=certificate.pem\nprivate_key=private.pem\n");
         Child hub({fs::absolute(argv[1]).string(), "--config", configuration.string()}, log);

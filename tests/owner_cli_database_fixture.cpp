@@ -23,28 +23,32 @@ public:
         : database(db), base{binary, "--config", config.string()} {
         write_private_file(proof, "Owner CLI private password 42!\n");
         write_private_file(wrong, "Wrong CLI private password 42!\n");
+        write_private_file(adc, "Owner ADC private password 17!\n");
         write_private_file(key, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n");
     }
 
-    std::string call(const Arguments& args, bool success = false) const {
+    std::string call(const Arguments& args, bool success = false,
+                     std::source_location where = std::source_location::current()) const {
         const auto result = capture(append(base, args), 20s);
-        require((result.status == 0) == success && result.status < 126, "Unexpected owner CLI exit");
+        require((result.status == 0) == success && result.status < 126, "Unexpected owner CLI exit", where);
         for (const std::string& secret : {std::string("Owner CLI private password"),
                 std::string("Wrong CLI private password"), std::string("WebAdmin Owner separate password"),
-                std::string("$dc24h-scrypt$"), proof.string()}) {
+                std::string("Owner ADC private password"), std::string("$dc24h-scrypt$"), proof.string(), adc.string()}) {
             excludes(result.out + result.err, secret);
         }
         return result.out;
     }
 
-    std::string stopped(const Arguments& args, bool success = false) const {
-        return call(append(args, {"--confirm-stopped"}), success);
+    std::string stopped(const Arguments& args, bool success = false,
+                        std::source_location where = std::source_location::current()) const {
+        return call(append(args, {"--confirm-stopped"}), success, where);
     }
 
     const MariaDb& database;
     const Arguments base;
     const fs::path proof = database.directory.path / "owner-account.password";
     const fs::path wrong = database.directory.path / "owner-wrong.password";
+    const fs::path adc = database.directory.path / "owner-adc.password";
     const fs::path key = database.directory.path / "adc.key";
 };
 
@@ -66,19 +70,23 @@ std::string bootstrap_hub_owner(const OwnerFixture& f) {
 
     const std::string cid = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFA";
     const Arguments enroll{"--hub-enroll-owner", "HubOwnerCLI", "--nickname", "HubOwnerCLI", "--cid", cid,
-                           "--adc-key-file", f.key.string(), "--password-file", proof};
-    f.call(enroll);
+                           "--adc-key-file", f.key.string(), "--adc-password-file", f.adc.string(), "--password-file", proof};
     auto invalid = enroll;
+    f.call(append(enroll, {"--hub-enroll-account", "HubOwnerCLI"}));
     invalid[1] = "OwnerCLISuccessor";
     f.stopped(invalid);
     invalid = enroll;
     invalid.back() = f.wrong.string();
     f.stopped(invalid);
+    invalid = enroll;
+    invalid[9] = proof;
+    f.stopped(invalid);
     fs::permissions(f.key, public_mode);
     f.stopped(enroll);
     fs::permissions(f.key, private_mode);
     require(f.database.sql("SELECT COUNT(*) FROM dc24h.dc24h_account_adc_credentials") == "0");
-    contains(f.stopped(enroll, true), "owner_id=" + owner + " owner_revision=1");
+    require(f.database.sql("SELECT COUNT(*) FROM dc24h.dc24h_account_identities WHERE account_id=" + owner) == "0");
+    contains(f.call(enroll, true), "owner_id=" + owner + " owner_revision=1");
     require(f.database.sql("SELECT COUNT(*) FROM dc24h.dc24h_account_adc_credentials") == "1");
     require(f.database.sql("SELECT CONCAT(nickname,':',cid) FROM dc24h.dc24h_account_identities WHERE account_id=" +
                            owner) == "HubOwnerCLI:" + cid);
@@ -133,7 +141,7 @@ void shared_web_owner(const OwnerFixture& f, const fs::path& source) {
     const std::string cid = "BBCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFI";
     const auto enroll = [&](const std::string& name, const std::string& password) -> Arguments {
         return {"--hub-enroll-owner", name, "--nickname", name, "--cid", cid, "--adc-key-file",
-                f.key.string(), "--password-file", password};
+                f.key.string(), "--adc-password-file", f.adc.string(), "--password-file", password};
     };
     f.stopped(enroll("WebPanelOwner", proof));
     f.stopped(enroll("OwnerCLISuccessor", proof));
@@ -142,10 +150,13 @@ void shared_web_owner(const OwnerFixture& f, const fs::path& source) {
     require(db.sql("SELECT COUNT(*) FROM dc24h.dc24h_accounts WHERE role='owner'") == "2");
 
     const Arguments session{"--hub-enroll-owner", "WebPanelOwner", "--session-cid", "--adc-key-file",
-                           f.key.string(), "--password-file", proof};
+                           f.key.string(), "--adc-password-file", f.adc.string(), "--password-file", proof};
     f.stopped(session);
     auto invalid = session;
     invalid.back() = f.wrong.string();
+    f.stopped(append(invalid, {"--share-webadmin-owner"}));
+    invalid = session;
+    invalid[6] = proof;
     f.stopped(append(invalid, {"--share-webadmin-owner"}));
     const auto identities = "SELECT COUNT(*) FROM dc24h.dc24h_account_identities WHERE account_id=" + owner;
     const auto state = "SELECT CONCAT(status,':',revision) FROM dc24h.dc24h_accounts WHERE id=" + owner;
@@ -221,11 +232,10 @@ void enroll_pinger(const OwnerFixture& f, const std::string& owner) {
            pinger + ",verifier,created_at FROM dc24h.dc24h_account_credentials WHERE account_id=" + owner + ';');
     const Arguments enroll{"--hub-enroll-pinger", "MonitorCLI", "--adc-key-file", f.key.string(),
                            "--password-file", f.proof.string(), "--adc-password-file", f.wrong.string()};
-    f.call(enroll);
     auto invalid = enroll;
     invalid[1] = "OwnerCLISuccessor";
     f.stopped(invalid);
-    contains(f.stopped(enroll, true), "pinger_id=" + pinger + " pinger_revision=1");
+    contains(f.call(enroll, true), "pinger_id=" + pinger + " pinger_revision=1");
     require(db.sql("SELECT COUNT(*) FROM dc24h.dc24h_account_adc_credentials WHERE account_id=" + pinger) == "1");
     require(db.sql("SELECT COUNT(*) FROM dc24h.dc24h_schema_migrations") == "14");
 }

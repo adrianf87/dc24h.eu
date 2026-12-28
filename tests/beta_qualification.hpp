@@ -32,6 +32,8 @@ inline constexpr std::array transport_policies{
 };
 
 bool bounded_number(const Json& value, double minimum, double maximum);
+bool evidence_matches(const Json& report, std::string_view sha, std::string_view image, std::string_view filename = {});
+void require_matched_v11_recovery(const Json& report);
 bool action_pin(const Json& value);
 bool npm_version(const Json& value);
 Json npm_audit(const Json& raw, std::string_view sha, std::string_view checkout, std::string_view image, int status);

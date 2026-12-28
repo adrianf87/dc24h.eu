@@ -8,6 +8,7 @@
 #include "support.hpp"
 
 #include <algorithm>
+#include <exception>
 #include <iostream>
 
 namespace dc24h::installer {
@@ -28,16 +29,6 @@ void require_unchanged(Database& database, const std::string& name, const Json& 
                        const Json& inventory, const std::string& record) {
     require(current_release(database, name) == current && current_inventory(database, name) == inventory &&
             read_owned(installer_record) == record, "Installation changed during upgrade");
-}
-
-void npm_build_for_rehearsal(const fs::path& source, const fs::path& node) {
-    CommandOptions options;
-    options.cwd = source / "webadmin";
-    options.path = (node / "bin").string() + ":/usr/bin:/bin";
-    const auto npm = (node / "bin/npm").string();
-    run({npm, "ci", "--no-audit", "--no-fund"}, options);
-    run({npm, "run", "typecheck"}, options);
-    run({npm, "run", "build:stage4-init"}, options);
 }
 
 Strings enabled_units() {
@@ -201,7 +192,7 @@ void run_offline_upgrade(const fs::path& source, const fs::path& support, const 
     journal(folder, "preparing", {{"database", name}, {"old", current}, {"target", metadata}});
     const WorkDirectory build("/var/tmp", "dc24h-upgrade-build-");
     build_release(source, build.path, settings.jobs);
-    npm_build_for_rehearsal(source, settings.node);
+    prepare_stage4_release(source, build.path, settings.node);
     clean_source(source, commit);
     check_stopped();
     production->idle();
@@ -217,7 +208,8 @@ void run_offline_upgrade(const fs::path& source, const fs::path& support, const 
 
     const auto migrate = [&] {
         upgrade::assert_scratch(*production, *scratch, name, false);
-        run({node, (source / "webadmin/dist/stage4-init.mjs").string(), "--upgrade-schema", options.scratch_socket,
+        const auto initializer = source / stage4_webadmin_bundle_directory(source) / "stage4-init.mjs";
+        run({node, initializer, "--upgrade-schema", options.scratch_socket,
             name, id, (build.path / "dc24h").string(), source.string(), production->info().at("datadir").get<std::string>()});
     };
     const auto prepared = upgrade::rebuild_database(*production, *scratch, name, folder, migrate, old_sql, old_hash);
@@ -258,7 +250,7 @@ void run_offline_upgrade(const fs::path& source, const fs::path& support, const 
         }
         run({"systemctl", "daemon-reload"});
         configure_certificates(source, settings, paths);
-        auto published = publish_release(support, source, build.path, settings);
+        auto published = publish_release(support, source, build.path, settings, true);
         auto new_paths = inventory_paths(published);
         new_paths.insert((systemd_directory / units.front()).string());
         require(std::ranges::includes(new_paths, planned), "Published manifest is incomplete");
@@ -290,13 +282,15 @@ void run_offline_upgrade(const fs::path& source, const fs::path& support, const 
         journal(folder, "installed-offline", {{"result", summary}});
         std::cout << summary.dump(2) << "\nUpgrade prepared offline; verify services before explicitly activating.\n";
     } catch (...) {
+        const auto failure = std::current_exception();
         recover_from_interrupt();
         recovery_journal(folder, "rollback-required");
         try {
             check_stopped();
-        } catch (const std::exception&) {
+        } catch (const std::exception& error) {
             recovery_journal(folder, "rollback-failed", {{"failure", "services-not-stopped"}});
-            throw;
+            std::cerr << "Cannot begin rollback: " << error.what() << '\n';
+            std::rethrow_exception(failure);
         }
         Strings failures;
         if (db_changed) {
