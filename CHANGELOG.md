@@ -1,5 +1,10 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 91
+
+- Run Debian 11 QEMU/KVM qualification automatically on pull requests and configured pushes. Manual Stage V runs can still omit Debian 11.
+- Add the Build 91 upgrade manifest with a direct upgrade from Build 90. The hub and WebAdmin use migration levels 14 and 11.
+
 ## dc24h.eu RC.2 Build 90
 
 - Fix the user registry's compile-time `noexcept` check for libc++.

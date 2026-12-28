@@ -2,7 +2,7 @@
 
 Testy ncdc z konfliktem interfejsów rezerwują porty na obu adresach loopback i zachowują drugi nasłuch do gotowości klienta. Wyłącznie kolizja EADDRINUSE przy przydziale wybiera nową parę w ograniczonej pętli; sam test nie jest ponawiany. `integration.ncdc_ports` sprawdza deterministyczne kolizje TCP/UDP i sprzątanie.
 
-Workflow `Check status` działa na runnerach GitHub-hosted `ubuntu-22.04`, `ubuntu-24.04` i `ubuntu-26.04`. Uruchamia się po pushu do `main` lub wskazanej gałęzi wydania, w tym `0.9.20-rc.2+build.88`, po otwarciu lub aktualizacji PR do `main` oraz ręcznie. Workflow ma uprawnienia tylko do odczytu i nie zachowuje poświadczeń po pobraniu kodu. [Definicja workflow](../../.github/workflows/build.yml)
+Workflow `Check status` działa na runnerach GitHub-hosted `ubuntu-22.04`, `ubuntu-24.04` i `ubuntu-26.04`. Uruchamia się po pushu do `main` lub wskazanej gałęzi wydania, w tym `0.9.20-rc.2+build.91`, po otwarciu lub aktualizacji PR do `main` oraz ręcznie. Workflow ma uprawnienia tylko do odczytu i nie zachowuje poświadczeń po pobraniu kodu. [Definicja workflow](../../.github/workflows/build.yml)
 
 Zadanie aplikacji kompiluje C++ Release, uruchamia pełny CTest wraz z testami systemd, buduje i testuje WebAdmin na Node.js 24 oraz uruchamia Chromium/Playwright na każdym obrazie Ubuntu. Osobno sprawdza zależności wykonawcze i uruchamia pełny audyt `npm audit --include=dev --include=prod --audit-level=high`. ASan i UBSan działają na wszystkich trzech obrazach i warunkują check `CI (C++ and WebAdmin)`. Osobne workflow obejmują CodeQL, TSAN i fuzzing, testy offline i loopback Etapu III oraz testy pamięci masowej i integracji Etapu IV. Publiczne testy Etapu III działają na Ubuntu 22.04 po ręcznym uruchomieniu przez właściciela. [Zależności](DEPENDENCIES.md) · [Linia beta](BETA.md)
 
@@ -12,18 +12,18 @@ Test instalatora Etapu IV kompiluje programy wymagane przez inwentarz instalacji
 
 Jedna grupa współbieżności na workflow i ref ma `cancel-in-progress: false`. Zadanie aplikacji ma limit 120 minut, a sanitizery 90 minut. Każdy przebieg potwierdza zapisany w nim SHA źródła. [Bieżące wyniki GitHub Actions](https://github.com/adrianf87/dc24h.eu/actions)
 
-## Debian 12 i 13 — kwalifikacja QEMU/KVM
+## Debian 11, 12 i 13 — kwalifikacja QEMU/KVM
 
-[Stage V](../../.github/workflows/debian-vm-stage5.yml) wywołuje etapy I–IV w jednym przebiegu (16 maszyn testowych), dodając testy granic bezpieczeństwa, pinów ncdc i trzy okna ADC oraz ADCS po 32 żądania na profil. Wszystkie VM wykorzystują KVM i dostępne vCPU (nproc). Wcześniejsze workflow Debian pozostają uruchamialne ręcznie; Ubuntu pozostaje niezależne.
+[Stage V](../../.github/workflows/debian-vm-stage5.yml) uruchamia etapy I–IV dla trzech dystrybucji w 24 zadaniach gościa. Automat działa dla PR do `main` oraz po pushu do `main` lub wskazanej gałęzi wydania. Testy obejmują granice bezpieczeństwa, piny ncdc oraz po trzy okna ADC i ADCS z 32 żądaniami na profil. Wszystkie VM wykorzystują KVM i dostępne vCPU (`nproc`).
 
-Bramki `Debian 12 QEMU/KVM — Full Qualification` i `Debian 13 QEMU/KVM — Full Qualification` wymagają sukcesu wszystkich etapów, ośmiu raportów na dystrybucję z identycznego SHA, ID przebiegu i numeru próby. Po błędzie należy ponowić cały workflow. Raport JSON ma manifest SHA-256. CI pobiera konkretną kompilację obrazu dla każdej dystrybucji i porównuje jej sumę SHA-512 z oficjalnym manifestem oraz plikiem `.github/debian-cloud-images.json`. Aktualizacja obrazu wymaga zmiany identyfikatora kompilacji i sumy kontrolnej w tym pliku.
+Każda kontrola `Full Qualification` wymaga sukcesu etapów I–IV dla całej macierzy oraz ośmiu raportów dla swojej dystrybucji z identycznym SHA, ID przebiegu i numerem próby. Po błędzie należy ponowić cały workflow. Raport JSON ma manifest SHA-256. CI pobiera konkretną kompilację obrazu dla każdej dystrybucji i porównuje jej sumę SHA-512 z oficjalnym manifestem oraz plikiem `.github/debian-cloud-images.json`. Aktualizacja obrazu wymaga zmiany identyfikatora kompilacji i sumy kontrolnej w tym pliku.
 
 Początkowe limity izolowanego endurance: ADC p99 ≤ 200 ms, ADCS ≤ 500 ms, minimum 3,2 udanych żądań/s i wzrost RSS ≤ 32 MiB. To pomiar referencyjny Debiana, nie deklaracja wydajności produkcyjnej. Dodaj checks do Rulesetu po zaliczeniu Stage V i scaleniu workflow. Kwalifikacja CI nie zatwierdza wydania ani wdrożenia na VPS.
 
 ## Debian 11 Bullseye
 
 [Workflow etapów I–V](../../.github/workflows/debian-vm-stage5.yml)
-udostępniają ręczne przebiegi dla Debiana 11 amd64 na Ubuntu 24.04 z KVM.
+sprawdzają Debiana 11 amd64 na runnerze Ubuntu 24.04 z KVM.
 Pilot buduje programy z inwentarza wydania i zapisuje wersje narzędzi gościa,
 SHA źródła i sumę obrazu. Stage II uruchamia CTest, ASan, UBSan, TSAN i
 ograniczone przebiegi fuzzingu. Gość buduje ncdc z przypiętego wydania źródłowego.
@@ -31,7 +31,9 @@ ograniczone przebiegi fuzzingu. Gość buduje ncdc z przypiętego wydania źród
 
 Wersja Playwright z lockfile pobiera dla Bullseye Chromium Headless Shell
 przeznaczony dla Debiana 12. Przeglądarka, test startu i test WebAuthn
-działają w gościu Debian 11 na jego bibliotekach. Ręczny Stage V wymaga
-ośmiu zgodnych raportów dla każdej wybranej dystrybucji. Automatyczna
-macierz Stage V obejmuje Debiana 12 i 13.
+działają w gościu Debian 11 na jego bibliotekach. Ręczny Stage V domyślnie
+obejmuje wszystkie trzy dystrybucje. Ustaw `include_bullseye=false`, aby
+w ręcznym przebiegu sprawdzić Debiana 12 i 13. Po zielonym przebiegu PR
+i scaleniu workflow można dodać `Debian 11 QEMU/KVM — Full Qualification`
+do istniejącego Rulesetu.
 [Wymagania Playwright](https://playwright.dev/docs/intro#system-requirements)

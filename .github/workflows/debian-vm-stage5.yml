@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, '0.9.20-rc.2\+build.89', '0.9.20-rc.2\+build.90']
+    branches: [main, '0.9.20-rc.2\+build.89', '0.9.20-rc.2\+build.90', '0.9.20-rc.2\+build.91']
   workflow_dispatch:
     inputs:
       include_bullseye:
@@ -23,19 +23,19 @@ jobs:
   infrastructure:
     uses: ./.github/workflows/debian-vm-pilot.yml
     with:
-      include_bullseye: ${{ inputs.include_bullseye == true }}
+      include_bullseye: ${{ github.event_name != 'workflow_dispatch' || inputs.include_bullseye == true }}
   cpp:
     uses: ./.github/workflows/debian-vm-stage2.yml
     with:
-      include_bullseye: ${{ inputs.include_bullseye == true }}
+      include_bullseye: ${{ github.event_name != 'workflow_dispatch' || inputs.include_bullseye == true }}
   integration:
     uses: ./.github/workflows/debian-vm-stage3.yml
     with:
-      include_bullseye: ${{ inputs.include_bullseye == true }}
+      include_bullseye: ${{ github.event_name != 'workflow_dispatch' || inputs.include_bullseye == true }}
   security:
     uses: ./.github/workflows/debian-vm-stage4.yml
     with:
-      include_bullseye: ${{ inputs.include_bullseye == true }}
+      include_bullseye: ${{ github.event_name != 'workflow_dispatch' || inputs.include_bullseye == true }}
   qualify:
     name: Debian ${{ matrix.version }} QEMU/KVM — Full Qualification
     needs: [infrastructure, cpp, integration, security]
@@ -45,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ${{ fromJSON(inputs.include_bullseye && '["11","12","13"]' || '["12","13"]') }}
+        version: ${{ fromJSON((github.event_name != 'workflow_dispatch' || inputs.include_bullseye == true) && '["11","12","13"]' || '["12","13"]') }}
     env:
       SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       DEBIAN_VERSION: ${{ matrix.version }}
