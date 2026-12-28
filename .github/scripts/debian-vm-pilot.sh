@@ -266,6 +266,10 @@ jq -e '.files == "stage4-install-inventory" and (.from | length > 0)' <<< "$mani
 for target in "${targets[@]}" dc24h-stage4-init; do
   linked=$(ldd "$build/$target")
   [[ "$linked" != *"not found"* ]]
+  if [[ "$expected_version" == 11 ]]; then
+    dynamic=$(LC_ALL=C readelf -d "$build/$target")
+    [[ "$dynamic" == *'Library runpath: [/opt/dc24h-bullseye/lib]'* ]]
+  fi
 done
 linked_hub=$(ldd "$build/dc24h")
 [[ "$linked_hub" == *libcrypto.so.3* && "$linked_hub" == *libssl.so.3* ]]

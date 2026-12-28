@@ -29,10 +29,11 @@ Libraries needed_entries(const fs::path& binary, const std::string& readelf, boo
     const auto result = capture({readelf, "-d", binary.string()}, 5s, {}, {"LC_ALL=C"});
     require(result.status == 0, "Cannot read dynamic section of " + binary.filename().string());
     const auto runpath = result.out.find("(RUNPATH)");
+    const auto exact_bullseye_path = runpath != result.out.npos &&
+        result.out.substr(runpath, result.out.find('\n', runpath) - runpath)
+            .ends_with("Library runpath: [/opt/dc24h-bullseye/lib]");
     require(result.out.find("(RPATH)") == result.out.npos &&
-            (bullseye ? runpath != result.out.npos &&
-                result.out.find("Library runpath: [/opt/dc24h-bullseye/lib]", runpath) != result.out.npos
-                : runpath == result.out.npos),
+            (bullseye ? exact_bullseye_path : runpath == result.out.npos),
             binary.filename().string() + " has an unexpected runtime search path");
     const std::regex needed(R"(\(NEEDED\)\s+Shared library: \[([^\]]+)\])");
     Libraries libraries;
