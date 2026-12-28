@@ -9,18 +9,19 @@ void check_upgrade(SourceChecks& sources, const std::string& version) {
     const auto manifest = Json::parse(sources.check("config/upgrades/" + version + ".json"));
     const auto& from = manifest.at("from");
     sources.expect(manifest.at("version") == version && manifest.at("files") == "stage4-install-inventory",
-                   "Build 90 upgrade manifest does not match the shipped installer contract");
-    sources.expect(from.is_array(), "Build 90 upgrade sources must be an array");
+                   "Build 91 upgrade manifest does not match the shipped installer contract");
+    sources.expect(from.is_array(), "Build 91 upgrade sources must be an array");
     for (const auto* supported : {"0.9.20-rc.2+build.75", "0.9.20-rc.2+build.86",
                                   "0.9.20-rc.2+build.87", "0.9.20-rc.2+build.88",
-                                  "0.9.20-rc.2+build.89", version.c_str()}) {
+                                  "0.9.20-rc.2+build.89", "0.9.20-rc.2+build.90",
+                                  version.c_str()}) {
         sources.expect(std::find(from.begin(), from.end(), supported) != from.end(),
-                       std::string("Build 90 is missing a direct upgrade from ") + supported);
+                       std::string("Build 91 is missing a direct upgrade from ") + supported);
     }
     sources.expect(manifest.at("hub_migration") == 14 && sources.sql_file_count("database/migrations") == 17,
-                   "Build 90 native migration level differs from its manifest");
+                   "Build 91 native migration level differs from its manifest");
     sources.expect(manifest.at("webadmin_migration") == 11 && sources.sql_file_count("database/stage4") == 11,
-                   "Build 90 WebAdmin migration level differs from its manifest");
+                   "Build 91 WebAdmin migration level differs from its manifest");
 }
 } // namespace
 
@@ -29,7 +30,7 @@ int main(int argc, char** argv) {
     return test_main([&] {
         require(argc == 2, "Expected the project source directory");
         SourceChecks sources(argv[1]);
-        const std::string version = "0.9.20-rc.2+build.90";
+        const std::string version = "0.9.20-rc.2+build.91";
         sources.check("CMakeLists.txt", {"set(DC24H_VERSION \"" + version + "\")",
             "add_beta_fixture_test(beta.baseline ", "add_test(NAME beta.release.gate COMMAND beta_release_gate_tests ",
             "add_subdirectory(cmake/source-policy)", "add_test(NAME remote.pilot.preflight "});

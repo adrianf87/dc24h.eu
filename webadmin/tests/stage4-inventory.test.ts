@@ -53,10 +53,10 @@ function samplePayload() {
   };
 }
 
-test("release metadata matches dc24h.eu RC.2 Build 90 and validates inventory payloads", () => {
-  assert.equal(CURRENT_RELEASE_NAME, "dc24h.eu RC.2 Build 90");
-  assert.equal(CURRENT_HUB_VERSION, "0.9.20-rc.2+build.90");
-  assert.equal(CURRENT_WEBADMIN_VERSION, "0.9.20-rc.2+build.90");
+test("release metadata matches dc24h.eu RC.2 Build 91 and validates inventory payloads", () => {
+  assert.equal(CURRENT_RELEASE_NAME, "dc24h.eu RC.2 Build 91");
+  assert.equal(CURRENT_HUB_VERSION, "0.9.20-rc.2+build.91");
+  assert.equal(CURRENT_WEBADMIN_VERSION, "0.9.20-rc.2+build.91");
 
   const parsed = validateInventoryPayload(samplePayload());
   assert.equal(parsed.files.length, 2);

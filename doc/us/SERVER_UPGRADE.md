@@ -1,16 +1,20 @@
-# Offline upgrade — RC.2 Build 90
+# Offline upgrade — RC.2 Build 91
 
-**Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). The release label is dc24h.eu RC.2 Build 90. The hub and WebAdmin each have a separate numeric migration version.
+**Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). The release label is dc24h.eu RC.2 Build 91. The hub and WebAdmin each have a separate numeric migration version.
 
-## Build 90 upgrade metadata and path
+## Build 91 upgrade metadata and path
 
-The [Build 90 manifest](../../config/upgrades/0.9.20-rc.2+build.90.json) allows
-direct upgrades from Builds 87, 88 and 89. Apply the Stage IV inventory from
+The [Build 91 manifest](../../config/upgrades/0.9.20-rc.2+build.91.json) allows
+direct upgrades from Builds 87, 88, 89 and 90. Apply the Stage IV inventory from
 the target checkout, including the hub executables, WebAdmin bundles,
 both language catalogs and generated service configuration. The target
 uses hub migration 14 and WebAdmin migration 11. On Bullseye, prepare the
 root-owned toolchain before building the target installer.
 [Debian 11 profile](INSTALLATION.md#debian-11-amd64)
+
+## Build 90 upgrade metadata and path
+
+The [Build 90 manifest](../../config/upgrades/0.9.20-rc.2+build.90.json) allows direct upgrades from Builds 87, 88 and 89.
 
 ## Build 89 upgrade metadata and path
 

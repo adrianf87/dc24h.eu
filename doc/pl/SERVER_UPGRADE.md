@@ -1,16 +1,20 @@
-# Aktualizacja offline — RC.2 Build 90
+# Aktualizacja offline — RC.2 Build 91
 
-**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Nazwa wydania to dc24h.eu RC.2 Build 90. Hub i WebAdmin mają odrębne numery wersji migracji.
+**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Nazwa wydania to dc24h.eu RC.2 Build 91. Hub i WebAdmin mają odrębne numery wersji migracji.
 
-## Metadane i ścieżka aktualizacji do Build 90
+## Metadane i ścieżka aktualizacji do Build 91
 
-[Manifest Build 90](../../config/upgrades/0.9.20-rc.2+build.90.json) dopuszcza
-bezpośrednią aktualizację z Build 87, 88 i 89. Użyj inwentarza Stage IV
+[Manifest Build 91](../../config/upgrades/0.9.20-rc.2+build.91.json) dopuszcza
+bezpośrednią aktualizację z Build 87, 88, 89 i 90. Użyj inwentarza Stage IV
 z docelowego checkoutu, razem z programami huba, pakietami WebAdmina,
 oboma katalogami tłumaczeń i wygenerowaną konfiguracją usługi. Wydanie
 używa migracji huba 14 i WebAdmina 11. Na Bullseye przygotuj zestaw
 narzędzi należący do roota przed zbudowaniem docelowego instalatora.
 [Profil Debian 11](INSTALLATION.md#debian-11-amd64)
+
+## Metadane i ścieżka aktualizacji do Build 90
+
+[Manifest Build 90](../../config/upgrades/0.9.20-rc.2+build.90.json) dopuszcza bezpośrednią aktualizację z Build 87, 88 i 89.
 
 ## Metadane i ścieżka aktualizacji do Build 89
 
