@@ -160,11 +160,16 @@ nlohmann::json release_features(const fs::path& source) {
             break;
         }
     }
+    // Older checkouts with catalogs keep the language loader in configuration.cpp.
+    const bool language = fs::is_regular_file(source / "src/configuration/hub_profile.cpp") ||
+        std::ranges::any_of(hub_language_codes, [&](const auto* code) {
+            return fs::exists(fs::symlink_status(source / "languages" / code / "messages.tsv"));
+        });
     return {
         {"owner_adc_password", adc_password},
         {"name", fs::is_regular_file(source / "include/dc24h/configuration/hub_name.hpp")},
         {"profile", fs::is_regular_file(source / "include/dc24h/configuration/hub_profile.hpp")},
-        {"language", fs::is_regular_file(source / "languages/us/messages.tsv")},
+        {"language", language},
         {"home", fs::is_regular_file(source / "src/operations/installer/home.cpp") ||
                  fs::is_regular_file(source / "scripts/dc24h_home.py")},
         {"certificates", fs::is_regular_file(source / "src/operations/installer/certificates.cpp") ||

@@ -343,7 +343,7 @@ void install_hub(const fs::path& source, const InstallSettings& settings, const 
         }
         if (features.at("language") == true) {
             ensure_directory(paths.hub_language, 0755);
-            for (const auto* lang : {"us", "pl"}) {
+            for (const auto* lang : hub_language_codes) {
                 const auto directory = paths.hub_language / lang;
                 const auto catalog = directory / "messages.tsv";
                 ensure_directory(directory, 0755);
@@ -419,7 +419,7 @@ Json record_inventory(const fs::path& source, const Json& record, const InstallS
         add_inventory(files, "config", paths.hub_name_file, "generated:hub-name");
     }
     if (features.at("language") == true) {
-        for (const auto* language : {"us", "pl"}) {
+        for (const auto* language : hub_language_codes) {
             add_inventory(files, "config", paths.hub_language / language / "messages.tsv",
                           std::string("languages/") + language + "/messages.tsv");
         }

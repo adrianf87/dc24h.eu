@@ -511,6 +511,12 @@ void built_release_files() {
     const auto build = directory.path / "build";
     const auto bundle = checkout / "webadmin/dist-server/remote-main.mjs";
     const auto apache = checkout / "config/apache2-webadmin-public.conf.example";
+    const auto unit = checkout / "config/dc24h.eu.service.example";
+    const auto legacy_unit = checkout / "config/dc24h-stage3-adcs.service.example";
+    const auto profile = checkout / "include/dc24h/configuration/hub_profile.hpp";
+    const auto language_loader = checkout / "src/configuration/hub_profile.cpp";
+    const auto english = checkout / "languages/us/messages.tsv";
+    const auto polish = checkout / "languages/pl/messages.tsv";
     const auto node = directory.path / "node24/bin/node";
     const auto hub = build / "dc24h";
     const Json manifest = Json::array({
@@ -521,19 +527,29 @@ void built_release_files() {
          {"source_path", "config/apache2-webadmin-public.conf.example"}},
         {{"component", "runtime"}, {"installed_path", "/opt/dc24h/node24/bin/node"}, {"source_path", node.string()}},
     });
-    for (const auto& path : {hub, bundle, apache, node}) {
+    for (const auto& path : {hub, bundle, apache, unit, profile, language_loader, english, polish, node}) {
         fs::create_directories(path.parent_path());
         write_private_file(path, "fixture");
     }
     const auto validate = [&] { dc24h::installer::validate_stage4_release_files(checkout, build, manifest); };
     validate();
-    for (const auto& path : {hub, bundle, apache, node}) {
+    for (const auto& path : {hub, bundle, apache, english, polish, node}) {
         fs::remove(path);
         rejects(validate, "Missing release file: " + path.string());
         write_private_file(path, "");
         rejects(validate, "Empty release file: " + path.string());
         write_private_file(path, "fixture");
     }
+    write_private_file(unit, "");
+    rejects(validate, "Empty release file: " + unit.string());
+    fs::remove(unit);
+    rejects(validate, "Missing release file: " + legacy_unit.string());
+    write_private_file(legacy_unit, "fixture");
+    fs::remove(english);
+    fs::remove(polish);
+    rejects(validate, "Missing release file: " + english.string());
+    fs::remove(language_loader);
+    validate();
 }
 
 void setup_portal(const BrowserFixture& fixture, const fs::path& support, std::string_view scheme) {

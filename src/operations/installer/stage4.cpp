@@ -268,6 +268,15 @@ bool has_webadmin_script(const fs::path& source, const char* name) {
     return scripts != package.end() && scripts->contains(name);
 }
 
+void require_release_file(const fs::path& source) {
+    if (!fs::is_regular_file(source)) {
+        throw std::invalid_argument("Missing release file: " + source.string());
+    }
+    if (fs::file_size(source) == 0) {
+        throw std::invalid_argument("Empty release file: " + source.string());
+    }
+}
+
 std::vector<Args> release_file_copies(const fs::path& checkout, const fs::path& build, const json& manifest) {
     std::vector<Args> copies;
     copies.reserve(manifest.size());
@@ -278,12 +287,7 @@ std::vector<Args> release_file_copies(const fs::path& checkout, const fs::path& 
         const bool program = input.begin() != input.end() && *input.begin() == "build";
         const bool executable = program || component == "runtime" || destination == bootstrap;
         const auto source = program ? build / input.filename() : checkout / input;
-        if (!fs::is_regular_file(source)) {
-            throw std::invalid_argument("Missing release file: " + source.string());
-        }
-        if (fs::file_size(source) == 0) {
-            throw std::invalid_argument("Empty release file: " + source.string());
-        }
+        require_release_file(source);
         if (component == "apache" || component == "systemd") {
             continue;
         }
@@ -330,6 +334,14 @@ void write_inventory(const fs::path& output, json manifest, const std::string& r
 
 void validate_stage4_release_files(const fs::path& checkout, const fs::path& build, const json& manifest) {
     (void)release_file_copies(checkout, build, manifest);
+    const auto unit = release_services(checkout).at("units").at(0).get<std::string>();
+    require_release_file(checkout / "config" / (unit + ".example"));
+    const auto features = release_features(checkout);
+    if (features.at("profile") == true && features.at("language") == true) {
+        for (const auto* code : hub_language_codes) {
+            require_release_file(checkout / "languages" / code / "messages.tsv");
+        }
+    }
 }
 
 fs::path stage4_webadmin_bundle_directory(const fs::path& source) {
