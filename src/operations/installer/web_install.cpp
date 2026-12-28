@@ -50,9 +50,13 @@ void generate_certificate(const EndpointCertificate& certificate, const InstallP
     const WorkDirectory temporary("/var/tmp", "dc24h-adcs-tls-");
     const auto chain = temporary.path / "fullchain.pem";
     const auto key = temporary.path / "privkey.pem";
+    const auto request_config = temporary.path / "request.cnf";
+    // OpenSSL 1.1 appends -addext to the distribution's v3_ca defaults.
+    publish(request_config, "[req]\ndistinguished_name = subject\n[subject]\n");
     CommandOptions options;
     options.quiet = true;
-    run({"openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "365", "-subj", "/CN=" + domain,
+    run({"openssl", "req", "-config", request_config, "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "365",
+        "-subj", "/CN=" + domain,
         "-addext", "subjectAltName=DNS:" + domain, "-addext", "basicConstraints=critical,CA:FALSE",
         "-addext", "extendedKeyUsage=serverAuth", "-out", chain, "-keyout", key}, options);
     check_web_certificate({chain, key, false}, domain);

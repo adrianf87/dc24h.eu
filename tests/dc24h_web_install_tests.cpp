@@ -221,6 +221,16 @@ void certificates(const BrowserFixture& fixture) {
     fixture.certificate(wildcard, wildcard_key, "*.example.test");
     verify_certificate({wildcard, wildcard_key, false}, panel_domain, false);
     rejects([&] { verify_certificate({wildcard, wildcard_key, false}, panel_domain, true); }, "validation");
+    const auto ca = directory.path / "ca.pem";
+    const auto ca_key = directory.path / "ca.key";
+    const auto request_config = directory.path / "request.cnf";
+    write_private_file(request_config, "[req]\ndistinguished_name = subject\n[subject]\n");
+    process_test::run_command({fixture.openssl, "req", "-config", request_config, "-x509", "-newkey", "rsa:2048",
+        "-nodes", "-days", "1",
+        "-subj", "/CN=" + std::string(panel_domain), "-addext", "subjectAltName=DNS:" + std::string(panel_domain),
+        "-addext", "basicConstraints=critical,CA:TRUE", "-out", ca.string(), "-keyout", ca_key.string()},
+        directory.path / "ca.log", "Generate an installer certificate fixture");
+    rejects([&] { verify_certificate({ca, ca_key, false}, panel_domain, false); }, "server leaf");
 
     const auto uid = ::geteuid();
     const auto live = directory.path / "letsencrypt/live";

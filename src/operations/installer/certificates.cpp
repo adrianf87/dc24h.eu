@@ -183,6 +183,8 @@ void verify(const Files& files, std::string_view domain, bool public_trust,
         key(PEM_read_bio_PrivateKey(key_pem.get(), nullptr, no_password, nullptr), EVP_PKEY_free);
     require(leaf && key && X509_check_private_key(leaf.get(), key.get()) == 1,
             "Certificate requires a DNS SAN and a matching key");
+    require((X509_get_extension_flags(leaf.get()) & (EXFLAG_INVALID | EXFLAG_CA)) == 0,
+            "Certificate is not a valid server leaf");
 
     const auto free_chain = [](STACK_OF(X509)* chain) { sk_X509_pop_free(chain, X509_free); };
     const std::unique_ptr<STACK_OF(X509), decltype(free_chain)> chain(sk_X509_new_null(), free_chain);
