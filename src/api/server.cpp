@@ -46,8 +46,6 @@ Server::Impl::Impl(logging::Logger& log, Options config, StatusProvider provider
 }
 
 Server::Impl::~Impl() {
-    worker.request_stop();
-    if (worker.joinable()) { worker.join(); }
     OPENSSL_cleanse(token.data(), token.size());
 }
 
@@ -63,7 +61,11 @@ Server::Server(logging::Logger& logger, Options options, StatusProvider status, 
                                   std::move(accounts), std::move(users), std::move(tls_reload),
                                   std::move(live_kick),std::move(moderation_instance),std::move(hub_profile),std::move(hublist),
                                   std::move(shutdown))) {}
-Server::~Server() = default;
+Server::~Server() {
+    // The worker accesses impl_ through this Server. Join before destroying it.
+    impl_->worker.request_stop();
+    if (impl_->worker.joinable()) { impl_->worker.join(); }
+}
 void Server::start() {
     if (impl_->started) { throw std::logic_error("Local API start may only be called once"); }
     impl_->started = true;

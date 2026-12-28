@@ -6,8 +6,9 @@
 #include <atomic>
 #include <cstdio>
 #include <fcntl.h>
-#include <future>
+#include <memory>
 #include <pthread.h>
+#include <semaphore>
 #include <signal.h>
 #include <string>
 #include <sys/stat.h>
@@ -42,7 +43,8 @@ void write_diagnostic_to_stderr(std::string_view line) noexcept {
     try {
         storage::FileDescriptor fd(::fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, 3));
         if (!fd) { diagnostic_active.clear(); return; }
-        std::packaged_task<void()> write([file = std::move(fd), bytes = std::string(line), deadline]() mutable {
+        const auto done = std::make_shared<std::binary_semaphore>(0);
+        std::thread([file = std::move(fd), bytes = std::string(line), deadline, done]() mutable {
             {
                 const StderrSink sink(true, file.get());
                 // Thread scheduling and sink setup have their own allowance.
@@ -51,10 +53,9 @@ void write_diagnostic_to_stderr(std::string_view line) noexcept {
             }
             file = storage::FileDescriptor{};
             diagnostic_active.clear();
-        });
-        auto done = write.get_future();
-        std::thread(std::move(write)).detach();
-        (void)done.wait_until(deadline);
+            done->release();
+        }).detach();
+        (void)done->try_acquire_until(deadline);
     } catch (...) {
         diagnostic_active.clear();
     }

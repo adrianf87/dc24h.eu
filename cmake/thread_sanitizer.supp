@@ -1,5 +1,6 @@
 # OpenSSL 3 is thread-safe. Its locks live in the uninstrumented library, so
 # ThreadSanitizer reports simultaneous password derivations as races.
 # called_from_lib matches the interceptor caller, not hub frames.
-called_from_lib:libcrypto.so
-called_from_lib:libssl.so
+# Bullseye can also load OpenSSL 1.1 through its system dependencies.
+called_from_lib:libcrypto.so.3
+called_from_lib:libssl.so.3

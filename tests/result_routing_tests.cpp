@@ -245,19 +245,23 @@ void queues_and_failure_isolation() {
     require(hub.must_close(1) && hub.ready(2) && hub.ready(3) && hub.output(1).data()==pointer+5,"Slow result recipient affected healthy peers");
     require(hub.queued_bytes()==2*(body.size()+1),"Refused result was charged");
     hub.disconnect(1,false); require(hub.queued_bytes()==0 && hub.chat_statistics()==chat::Statistics{},"Result cleanup leaked charge/chat counters");
-    // Walk allocation failures through frame preparation and target queue growth.
+    // Cover frame preparation and queue growth with both standard libraries' deque block sizes.
+    constexpr int queue_positions = 128;
     bool source_failure=false,target_failure=false,success=false;
-    for (int prefill=0;prefill<8 && !(source_failure && target_failure && success);++prefill) {
+    for (int prefill=0;prefill<queue_positions && !(source_failure && target_failure && success);++prefill) {
       for (long budget=0;budget<120 && !(source_failure && target_failure && success);++budget) {
         LoginHub isolated; const auto a=join(isolated,1), b=join(isolated,2); drain(isolated,1);
         const auto message=parse("DRES "+b+" "+a+" FN/share/"+std::string(128,'x')+" SI0 TR"+root);
         // deque block expansion is exercised over enough queued result frames.
         for (int n=0;n<prefill;++n) { isolated.receive(2,message); }
-        allocation_budget=budget; isolated.receive(2,message); allocation_budget=-1;
+        allocation_budget=budget; isolated.receive(2,message);
+        const bool budget_left = allocation_budget > 0;
+        allocation_budget=-1;
         source_failure=source_failure || isolated.must_close(2);
         target_failure=target_failure || (isolated.must_close(1) && isolated.ready(2));
         success=success || (isolated.ready(1) && isolated.ready(2));
         require(!(isolated.must_close(1) && isolated.must_close(2)),"Target queue allocation failure also closed source");
+        if (budget_left) { break; }
     }
     }
     require(source_failure && target_failure && success,"Receive allocation campaign missed source/target failure or success");

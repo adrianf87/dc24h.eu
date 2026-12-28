@@ -5,6 +5,9 @@
 - Fix the user registry's compile-time `noexcept` check for libc++.
 - Link Clang's shared ThreadSanitizer runtime so allocation-failure tests can supply `new` and `delete`.
 - Link libstdc++ when the installed libFuzzer archive requires it. This applies to the isolated parser tests.
+- Match ThreadSanitizer suppressions to OpenSSL 3 when OpenSSL 1.1 is also loaded. Use a timed semaphore to synchronize diagnostic writes to stderr.
+- Join the local API worker before destroying its owning pointer. Exercise queue allocation failures and the diagnostic setup delay with Bullseye's libc++ and glibc.
+- Check that MariaDB 10.5 refuses unowned transactions during statement preparation.
 - Add the Build 90 upgrade manifest for Builds 87, 88 and 89 with hub migration 14 and WebAdmin migration 11.
 
 ## dc24h.eu RC.2 Build 89

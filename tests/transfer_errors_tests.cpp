@@ -104,17 +104,22 @@ std::string join(LoginHub& hub,unsigned who){
     (void)drain(hub,who);return sid;
 }
 void live_allocation_isolation(){
+    // libc++ can fit more queued frames in a deque block than libstdc++.
+    constexpr unsigned queue_positions = 128;
     bool source_fault=false,target_fault=false,success=false;
-    for(unsigned fill=0;fill<4;++fill)for(long budget=0;budget<100;++budget){
-        LoginHub hub;const auto a=join(hub,1),b=join(hub,2);(void)join(hub,3);(void)drain(hub,1);(void)drain(hub,2);
-        for(unsigned n=0;n<fill;++n){hub.receive(1,parse("DMSG "+a+" "+b+" Prefill"));}
-        const auto message=parse("ESTA "+a+" "+b+" 242 "+std::string(128,'P')+" PRADCS/1.0 TOTransferPrivate");
-        const auto before=faults;fail_after=budget;hub.receive(1,message);fail_after=-1;
-        require(hub.ready(3),"STA allocation fault affected bystander");
-        source_fault|=!hub.ready(1);target_fault|=!hub.ready(2);success|=before==faults;
-        if(!hub.ready(2)){require(hub.ready(1),"Target insertion fault closed source");}
-        for(unsigned n=1;n<=3;++n){hub.disconnect(n,false);}
-        require(hub.queued_bytes()==0&&hub.users()==0,"STA fault leaked output/identity");
+    for (unsigned fill=0; fill<queue_positions && !(source_fault&&target_fault&&success); ++fill) {
+        for (long budget=0; budget<100; ++budget) {
+            LoginHub hub;const auto a=join(hub,1),b=join(hub,2);(void)join(hub,3);(void)drain(hub,1);(void)drain(hub,2);
+            for(unsigned n=0;n<fill;++n){hub.receive(1,parse("DMSG "+a+" "+b+" Prefill"));}
+            const auto message=parse("ESTA "+a+" "+b+" 242 "+std::string(128,'P')+" PRADCS/1.0 TOTransferPrivate");
+            const auto before=faults;fail_after=budget;hub.receive(1,message);fail_after=-1;
+            require(hub.ready(3),"STA allocation fault affected bystander");
+            source_fault|=!hub.ready(1);target_fault|=!hub.ready(2);success|=before==faults;
+            if(!hub.ready(2)){require(hub.ready(1),"Target insertion fault closed source");}
+            for(unsigned n=1;n<=3;++n){hub.disconnect(n,false);}
+            require(hub.queued_bytes()==0&&hub.users()==0,"STA fault leaked output/identity");
+            if (before == faults) { break; }
+        }
     }
     require(source_fault&&target_fault&&success,"Status fault sweep missed preparation/queue/success phases");
     // Validation during completed output is a recipient-local fault as well.
