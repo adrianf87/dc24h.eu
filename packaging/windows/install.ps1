@@ -60,6 +60,18 @@ if (!$IsWindows -or ![Environment]::Is64BitProcess -or
 $os = Get-CimInstance Win32_OperatingSystem
 if ($os.ProductType -eq 1 -or $os.BuildNumber -notin $profile.builds) { throw 'Unsupported server version' }
 
+# Serialize the complete service and directory transaction, including checks
+# of the previous installation. Distinct staging names alone cannot prevent
+# another installer from changing the live service between those checks.
+$lock = [Threading.Mutex]::new($false, 'Global\dc24h-install-v1')
+$owned = $false
+try {
+    try { $owned = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] {
+        $owned = $true
+        throw 'Previous installer ended unexpectedly; inspect the installation before retrying'
+    }
+    if (!$owned) { throw 'Another dc24h installer is running' }
+
 $program = Join-Path $env:ProgramFiles 'dc24h'
 $data = Join-Path $env:ProgramData 'dc24h'
 $stage = "$program.stage-$([guid]::NewGuid())"
@@ -84,14 +96,15 @@ if ($upgrade) {
 }
 
 $created = $madeData = $moved = $published = $stopped = $false
+$temporary = $null
 try {
     Copy-Item -LiteralPath $source -Destination $stage -Recurse -Force
     Assert-Inventory $stage $inventory
     $version = & "$stage/bin/dc24h.exe" --version
     if ($LASTEXITCODE -or $version -cne "dc24h.eu $($profile.version)") { throw 'Unexpected hub version' }
     if ($upgrade) {
-        Stop-Service -Name dc24h
         $stopped = $true
+        Stop-Service -Name dc24h
         [IO.Directory]::Move($program, $backup)
         $moved = $true
     } else {
@@ -137,6 +150,11 @@ try {
     }
     throw
 } finally {
+    if ($temporary -and (Test-Path -LiteralPath $temporary)) { Remove-Item -LiteralPath $temporary -Force }
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 }
 if ($moved) { Remove-Item -LiteralPath $backup -Recurse -Force }
+} finally {
+    if ($owned) { $lock.ReleaseMutex() }
+    $lock.Dispose()
+}

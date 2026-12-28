@@ -42,6 +42,8 @@ Use a trusted ZIP from the intended commit. The SHA-256 inventory detects change
 
 Back up data and private files before an update. Close the local panel, extract the new package and run its installer. Build 92 is the first Windows profile and accepts another Build 92 revision with matching migration levels. The installer verifies the payload and existing inventory, stops the service, swaps directories and restarts the hub. A failed startup or status check restores the former directory and restarts a previously running service. Compatible updates leave SQL, secrets, ACLs and operator settings in place. Cross-platform upgrades and automatic schema changes are unsupported.
 
+The installer refuses concurrent `dc24h` installation or upgrade attempts. Do not start a second installer during the file swap. After an unexpected termination, inspect the service, program directories and inventory before retrying. Rebuild the ZIP and inventory for every corrected Build 92 revision, including the EXE, DLLs and `windows-local.mjs` adapter. Migration levels remain 14 for the hub and 11 for WebAdmin.
+
 ## Configuration
 
 Use `--config FILE` for the console. Service settings start from [dc24h.example.json](../../packaging/windows/dc24h.example.json). File paths resolve relative to the JSON file. Restart the service after changes with `Restart-Service dc24h`.

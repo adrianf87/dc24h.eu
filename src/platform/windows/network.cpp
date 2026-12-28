@@ -1,4 +1,5 @@
 #include "hub.hpp"
+#include "deadlines.hpp"
 #ifdef DC24H_WINDOWS_DATABASE
 #include "policy.hpp"
 #endif
@@ -68,7 +69,7 @@ struct Peer {
     std::array<char, 8192> input{};
     std::size_t received{}, sent{}, commit{};
     std::string wire;
-    Clock::time_point accepted, last, output_deadline{Clock::time_point::max()}, closing{Clock::time_point::max()};
+    Clock::time_point accepted, last, output_deadline{Clock::time_point::max()};
     adc::StreamDecoder decoder;
     security::TokenBucket bytes;
     security::NegotiationBudget login;
@@ -225,12 +226,18 @@ private:
         const bool read = operation == &peer.rx;
         (read ? peer.reading : peer.writing) = false;
         if (!peer.alive()) { return true; }
+        // A completion can arrive after the deadline, or after a policy update
+        // forced this session closed. Never publish a late login or retry its
+        // remaining output merely because the kernel completed a write.
+        const auto now = Clock::now();
+        if (!timely(id, peer, now)) { disconnect(id, peer); return true; }
         if (!ok || (!read && !size)) { disconnect(id, peer); }
         else if (read) {
             peer.received = size;
             peer.eof = !size;
         } else {
             peer.sent += size;
+            peer.output_deadline = now + limits.output_timeout;
             if (peer.sent == peer.wire.size()) {
                 peer.wire.clear();
                 peer.sent = 0;
@@ -239,10 +246,11 @@ private:
                 // its encrypted records) has completed, never at WSASend.
                 if (peer.commit) {
                     counts.sent += peer.commit;
-                    if (!hub.must_close(id) && hub.consume(id, peer.commit)) {
+                    if (!hub.must_close(id) && hub.consume(id, peer.commit, now)) {
                         peer.negotiating = false;
                         limiter.complete_login(peer.ip);
                     }
+                    if (hub.ready(id)) { peer.last = now; }
                     peer.commit = 0;
                 }
             }
@@ -251,10 +259,9 @@ private:
     }
 
     bool timely(Id id, Peer& peer, Clock::time_point now) {
-        if (hub.closing(id) && peer.closing == Clock::time_point::max()) { peer.closing = now + limits.close_timeout; }
-        return now < peer.closing && now < peer.output_deadline && now < peer.partial.next() &&
-               (!peer.handshake || now < peer.accepted + limits.tls_handshake_timeout) &&
-               (!peer.negotiating || now < peer.accepted + limits.login_timeout) && now < peer.last + 10min;
+        const auto& session = hub.session_model(id);
+        return TransportDeadlines{peer.accepted, peer.last, peer.output_deadline, peer.partial.next(),
+            session.timeline().closing, session.immediate(), peer.handshake, peer.negotiating}.permits(now, limits);
     }
 
     bool decode(Id id, Peer& peer, std::string_view input, Clock::time_point now) {
@@ -321,10 +328,12 @@ private:
                 ++counts.security_closed;
                 return false;
             }
+            if (hub.session_model(id).immediate()) { return false; }
             if (peer.tls) { peer.wire = peer.tls->drain(); }
         }
         if (peer.wire.empty() && !peer.handshake) {
             const auto frame = hub.output_for_write(id);
+            if (hub.session_model(id).immediate()) { return false; }
             if (!frame.empty()) {
                 peer.commit = frame.size();
                 if (peer.tls) {

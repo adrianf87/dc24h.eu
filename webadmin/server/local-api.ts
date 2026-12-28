@@ -16,6 +16,7 @@ import { parseSnapshot, UnsupportedStatusContract } from "../src/lib/status.ts";
 import { MAX_USERS_RESPONSE_BYTES, parseHubUsers } from "../src/lib/users.ts";
 import { accountMiddleware } from "./account-api.ts";
 import { InvalidPrivateApiResponse, readPrivateApiJson } from "./private-api-json.ts";
+import { MAX_WINDOWS_STATUS_BYTES, parseWindowsStatus } from "./windows-status.ts";
 
 interface Credentials {
   socket: string;
@@ -195,15 +196,17 @@ export function middleware(source: Credentials | WindowsBridge | null, administr
       // itself never enters the Node process or a command line.
       active++;
       const child = execFile(bridge.executable, ["--status", bridge.tokenFile], {
-        timeout: 3500, windowsHide: true, encoding: "utf8", maxBuffer: 16384,
+        timeout: 3500, windowsHide: true, encoding: "buffer", maxBuffer: MAX_WINDOWS_STATUS_BYTES,
       }, (reason, stdout) => {
         active--;
-        if (reason) return error(502, "api_unavailable");
         try {
-          const snapshot = parseSnapshot(JSON.parse(stdout));
+          if (reason) return error(502, "api_unavailable");
+          const snapshot = parseWindowsStatus(stdout);
           reply(res, 200, path === "/admin-api/v1/status" ? snapshot : { status: "ok" });
-        } catch {
-          error(502, "invalid_api_response");
+        } catch (reason) {
+          error(502, reason instanceof UnsupportedStatusContract ? "incompatible_api_version" : "invalid_api_response");
+        } finally {
+          stdout.fill(0);
         }
       });
       res.once("close", () => { if (!res.writableEnded) child.kill(); });
