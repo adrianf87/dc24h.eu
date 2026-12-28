@@ -1,6 +1,7 @@
 #include "files.hpp"
 
 #include "../command.hpp"
+#include "../private_files.hpp"
 #include "dc24h/storage/file.hpp"
 
 #include <arpa/inet.h>
@@ -243,8 +244,13 @@ std::string Host::application(const Configuration& config, const Certificate& ce
 }
 
 void Host::renew(const Configuration& config, const std::string& nonce) const {
-    execute({certbot, "renew", "--cert-name", config.lineage, "--config", "/dev/null", "--config-dir", letsencrypt,
-        "--work-dir", certbot_work, "--logs-dir", certbot_logs, "--no-random-sleep-on-renew", "--server", acme_directory,
+    root_directory(state_dir);
+    const auto command_config = state_dir / "certbot-cli.ini";
+    // Older Certbot versions require --config to name a regular file.
+    operations::replace_private_file(command_config, {});
+    execute({certbot, "renew", "--cert-name", config.lineage, "--config", command_config,
+        "--config-dir", letsencrypt, "--work-dir", certbot_work, "--logs-dir", certbot_logs,
+        "--no-random-sleep-on-renew", "--server", acme_directory,
         "--standalone", "--preferred-challenges", "http-01", "--http-01-address", config.ipv4, "--http-01-port",
         std::to_string(http_port), "--non-interactive", "--no-directory-hooks", "--deploy-hook", hook},
         480s, false, {"DC24H_TLS_HOOK_NONCE=" + nonce});

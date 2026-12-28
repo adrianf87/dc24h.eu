@@ -287,8 +287,11 @@ void exercise(const fs::path& source, const std::string& executable, const char*
     require(::chmod((root / "state").c_str(), 0700) == 0, "Cannot protect renewal state");
     write_private_file(root / "config/renewal.json", Json{{"approval", tls::approval},
         {"hostname", hostname}, {"lineage", hostname}, {"ipv4", ip}}.dump());
-    checked_command({"/usr/bin/certbot", "certonly", "--config", "/dev/null", "--config-dir", (root / "certbot").string(),
-        "--work-dir", (root / "certbot-work").string(), "--logs-dir", (root / "certbot-logs").string(),
+    const auto empty_certbot_config = root / "certbot-fixture.ini";
+    write_private_file(empty_certbot_config, "");
+    checked_command({"/usr/bin/certbot", "certonly", "--config", empty_certbot_config.string(),
+        "--config-dir", (root / "certbot").string(), "--work-dir", (root / "certbot-work").string(),
+        "--logs-dir", (root / "certbot-logs").string(),
         "--agree-tos", "--register-unsafely-without-email", "--non-interactive", "--no-directory-hooks",
         "--standalone", "--preferred-challenges", "http-01", "--http-01-address", ip, "--server", acme_directory,
         "-d", hostname}, 40s, {"REQUESTS_CA_BUNDLE=" + transport.cert.string()});

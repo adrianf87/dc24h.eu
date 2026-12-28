@@ -49,17 +49,30 @@ WriteFaults& shared_faults() {
 WriteFaults& faults = shared_faults();
 constexpr int disconnect_writer = std::numeric_limits<int>::min();
 std::atomic<bool> move_credential_before_open{false};
-}
 
-extern "C" int __real_fstat(int fd, struct stat* status);
-extern "C" int __wrap_fstat(int fd, struct stat* status) {
-    const auto result = __real_fstat(fd, status);
+int apply_diagnostic_setup_delay(int result, const struct stat* status) {
     if (result == 0 && faults.delay_diagnostic_setup.load() &&
         dc24h::storage::identity(*status) == faults.write_target && faults.delay_diagnostic_setup.exchange(false)) {
         std::this_thread::sleep_for(std::chrono::milliseconds(40));
     }
     return result;
 }
+}
+
+extern "C" int __real_fstat(int fd, struct stat* status);
+extern "C" int __wrap_fstat(int fd, struct stat* status) {
+    return apply_diagnostic_setup_delay(__real_fstat(fd, status), status);
+}
+
+#if defined(__GLIBC__)
+#if !__GLIBC_PREREQ(2, 33)
+// Older glibc headers inline fstat as a call to __fxstat in optimized builds.
+extern "C" int __real___fxstat(int version, int fd, struct stat* status);
+extern "C" int __wrap___fxstat(int version, int fd, struct stat* status) {
+    return apply_diagnostic_setup_delay(__real___fxstat(version, fd, status), status);
+}
+#endif
+#endif
 
 extern "C" ssize_t __real_write(int, const void*, size_t);
 extern "C" ssize_t __wrap_write(int fd, const void* data, size_t bytes) {

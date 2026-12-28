@@ -258,8 +258,10 @@ void terminal_close_before_first_byte() {
     require(hub.queued_bytes() == 0 && hub.output(3).empty(), "Terminal close leaked private output or its queue charge");
 }
 void enqueue_faults() {
+    // Reach deque growth with libc++ as well as libstdc++.
+    constexpr unsigned queue_positions = 128;
     bool preparation=false,isolated=false,success=false;
-    for (unsigned warmup=0;warmup<4 && !(preparation && isolated && success);++warmup) {
+    for (unsigned warmup=0;warmup<queue_positions && !(preparation && isolated && success);++warmup) {
         for (long budget=0;budget<180;++budget) {
             adc::LoginHub hub;const auto source=login(hub,1),target=login(hub,2);login(hub,3);drain(hub,1);drain(hub,2);
             for (unsigned n=0;n<warmup;++n) { hub.receive(2,parse("HMSG Warmup"));drain(hub,2); }

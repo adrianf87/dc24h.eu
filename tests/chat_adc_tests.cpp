@@ -94,9 +94,9 @@ void bounded_slow_recipient() {
 }
 void allocation_failures() {
     bool prepared_failure=false,isolated_failure=false,success=false;
-    // Shared public frames often enqueue without allocation. Advance one deque
-    // through several block positions so the campaign also reaches block growth.
-    for (unsigned warmup=0;warmup<4 && !(prepared_failure && isolated_failure && success);++warmup) {
+    // Advance one deque far enough to grow with libc++ or libstdc++.
+    constexpr unsigned queue_positions = 128;
+    for (unsigned warmup=0;warmup<queue_positions && !(prepared_failure && isolated_failure && success);++warmup) {
     for (long budget=0;budget<160;++budget) {
         adc::LoginHub hub;const auto sid=login(hub,1);login(hub,2);login(hub,3);drain(hub,1);drain(hub,2);
         for (unsigned step=0;step<warmup;++step) { hub.receive(2,parse("HMSG Warmup"));drain(hub,2); }

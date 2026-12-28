@@ -223,7 +223,17 @@ void integration(const Options& options) {
     (void)rejects(ErrorKind::result_shape,[&]{(void)c.query("CALL dc24h_core_multiple_results()");});
     require(c.scalar("SELECT 42")=="42");
     Connection manual(options);
-    (void)rejects(ErrorKind::result_shape,[&]{(void)manual.query("START TRANSACTION");});
+    bool manual_transaction_refused = false;
+    try {
+        (void)manual.query("START TRANSACTION");
+    } catch (const Error& error) {
+        // MariaDB 10.5 refuses this command at PREPARE with ER_UNSUPPORTED_PS.
+        constexpr unsigned unsupported_prepared_statement = 1295;
+        manual_transaction_refused = error.kind() == ErrorKind::result_shape ||
+            (error.kind() == ErrorKind::statement && error.operation() == Operation::prepare &&
+                error.native_code() == unsupported_prepared_statement);
+    }
+    require(manual_transaction_refused);
     manual.ping();
     const auto before = c.query("SELECT id,number_value FROM dc24h_core_fixture ORDER BY id").rows;
     (void)rejects(ErrorKind::result_shape, [&] {

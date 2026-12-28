@@ -18,7 +18,10 @@ TlsCredentials TlsTestCredentials::authority(std::string_view name, std::string_
     const auto folder = directory_ / name;
     fs::create_directory(folder);
     const TlsCredentials result{folder / "certificate.pem", folder / "private.key"};
-    command({"req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
+    const auto request_config = folder / "request.cnf";
+    // OpenSSL 1.1 appends -addext to the system configuration's default v3_ca extensions.
+    write_private_file(request_config, "[req]\ndistinguished_name = subject\n[subject]\n");
+    command({"req", "-config", request_config.string(), "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
              "-subj", "/CN=" + std::string(common_name), "-addext", "basicConstraints=critical,CA:TRUE,pathlen:1",
              "-addext", "keyUsage=critical,keyCertSign,cRLSign",
              "-keyout", result.key.string(), "-out", result.cert.string()}, folder);

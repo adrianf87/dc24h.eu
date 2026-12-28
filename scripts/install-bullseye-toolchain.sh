@@ -29,7 +29,7 @@ if [[ -e "$prefix" || -L "$prefix" ]]; then
       cmp -s "$source_root/cmake/toolchains/bullseye.cmake" "$prefix/share/dc24h/cmake/bullseye.cmake"; then
     exit 0
   fi
-  echo "The existing toolchain in $prefix differs from the Build 89 profile." >&2
+  echo "The existing toolchain in $prefix differs from the pinned Bullseye profile." >&2
   exit 1
 fi
 
