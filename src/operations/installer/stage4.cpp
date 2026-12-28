@@ -402,9 +402,7 @@ json planned_manifest(const fs::path& source, const fs::path& node) {
         add_file(manifest, "webadmin", target / "webadmin/dist" / remote_bundle, bundle_directory / remote_bundle);
         for (const auto* name : {"apache2-webadmin-remote.conf.example", "dc24h-remote-gateway.service.example"}) {
             const auto path = fs::path("config") / name;
-            if (fs::is_regular_file(source / path)) {
-                add_file(manifest, "config", target / path, path);
-            }
+            add_file(manifest, "config", target / path, path);
         }
     }
     if (has_webadmin_script(source, remote_tools_build)) {

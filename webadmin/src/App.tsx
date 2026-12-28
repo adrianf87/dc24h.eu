@@ -625,7 +625,7 @@ export default function App({ mode }: { mode: WebAdminMode }) {
           {page === "users" && <HubUsers enabled={!staticPreview} snapshot={snapshot} completedChecks={hub.completedChecks} t={t} />}
           {page === "management" && <Management t={t} />}
           {page === "hubService" && (adminActor()?.role === "owner"
-            ? <HubService t={t} snapshot={snapshot} checked={hub.checked} refreshHub={hub.refresh} />
+            ? <HubService t={t} snapshot={snapshot} checked={hub.checked} refreshAfterServiceChange={hub.refreshAfterServiceChange} />
             : <section className="card"><p>{t.hubServiceAuth}</p><a href="#adminCore">{t.adminCore}</a></section>)}
           {(page === "overview" || page === "connections" || page === "security") && (
             <div className={`metrics-grid ${page === "security" ? "two" : ""}`}>

@@ -9,8 +9,8 @@ const path = "./admin-api/v1/management/hub/";
 type Notice = "hubServiceAuth" | "hubServiceUnavailable" | "hubServiceRefused" | "hubServiceConflict" |
   "hubServiceUnknown" | "hubServiceSucceeded" | "hubServiceVerifyUnknown" | "hubServiceBusy";
 
-export function HubService({t, snapshot, checked, refreshHub}: {
-  t: Copy; snapshot: HubSnapshot | null; checked: number | null; refreshHub: () => Promise<void>;
+export function HubService({t, snapshot, checked, refreshAfterServiceChange}: {
+  t: Copy; snapshot: HubSnapshot | null; checked: number | null; refreshAfterServiceChange: () => Promise<void>;
 }) {
   const [service, setService] = useState<HubServiceStatus | null>(null);
   const [selected, setSelected] = useState<ServiceOperation | null>(null);
@@ -18,7 +18,6 @@ export function HubService({t, snapshot, checked, refreshHub}: {
   const [phase, setPhase] = useState<"idle" | "loading" | "working" | "verifying">("idle");
   const [notice, setNotice] = useState<Notice | null>(null);
   const [lastResult, setLastResult] = useState<ServiceOperation | null>(null);
-  const [freshAfterAction, setFreshAfterAction] = useState<number | null>(null);
   const [expiredCheck, setExpiredCheck] = useState<number | null>(null);
   const pending = useRef<AbortController | null>(null);
   const loadEpoch = useRef(0);
@@ -94,9 +93,6 @@ export function HubService({t, snapshot, checked, refreshHub}: {
     if (phase !== "idle" || pending.current || !selected || !confirmed || !service?.available || service.load_state !== "loaded") return;
     if (!(selected === "start" ? startable : active)) return;
     const action = selected;
-    // A successful service start/restart invalidates all previously observed
-    // hub user counts, even if the previous snapshot was only seconds old.
-    setFreshAfterAction(Date.now());
     setPhase("working"); setNotice(null); setService(null); setSelected(null); setConfirmed(false); setLastResult(null);
     try {
       const result = await request(action, action, value => parseHubServiceResult(value, action));
@@ -111,10 +107,7 @@ export function HubService({t, snapshot, checked, refreshHub}: {
       catch { setNotice("hubServiceVerifyUnknown"); }
     } catch (error) { setNotice(errorNotice(error, true)); }
     finally {
-      // Cancel a possibly in-flight pre-action snapshot and fetch a new one.
-      // A reading taken during the action is not evidence of the new service.
-      setFreshAfterAction(Date.now());
-      void refreshHub();
+      void refreshAfterServiceChange();
       setPhase("idle");
     }
   }
@@ -122,7 +115,7 @@ export function HubService({t, snapshot, checked, refreshHub}: {
   const ready = service?.available === true && service.load_state === "loaded";
   const active = ready && service.active_state === "active";
   const startable = ready && (service.active_state === "inactive" || service.active_state === "failed");
-  const online = expiredCheck === checked ? null : currentServiceUsers(snapshot, checked, freshAfterAction, active);
+  const online = expiredCheck === checked ? null : currentServiceUsers(snapshot, checked, active);
   useEffect(() => {
     if (online === null || checked === null) return;
     const timer = setTimeout(() => setExpiredCheck(checked), checked + MAX_SERVICE_SAMPLE_AGE - Date.now());

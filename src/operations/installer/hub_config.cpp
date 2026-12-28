@@ -177,8 +177,9 @@ json render_hub_config(const json& request) {
     }
     config << "\nname = " << value(request, "database") << "\nuser = " << value(request, "user")
            << "\npassword_file = " << state << "/database.password\n"
-           << "\n[api]\nenabled = on\nsocket = /run/dc24h-stage3-api/hub.sock\ntoken_file = " << state << "/api.token\n"
-           << "\n[authentication]\nenabled = on\nkey_file = " << state << "/adc.key\nmax_accounts = 1024\nrequire_tls = on\n";
+           << "\n[api]\nenabled = on\nsocket = /run/dc24h-stage3-api/hub.sock\ntoken_file = " << state << "/api.token\n";
+    // Let upgrades keep the operator's account limit and fresh installs use the hub default.
+    config << "\n[authentication]\nenabled = on\nkey_file = " << state << "/adc.key\nrequire_tls = on\n";
     if (home) {
         config << "\n[chat]\nmotd_file = motd\n";
     }

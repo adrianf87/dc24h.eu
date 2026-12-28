@@ -40,14 +40,11 @@ export function parseHubServiceResult(value: unknown, expected?: ServiceOperatio
 export const serviceConfirmation = (operation: ServiceOperation): string => operation.toUpperCase();
 export const MAX_SERVICE_SAMPLE_AGE = 15000;
 
-// Even a recently fetched hub count becomes stale when systemd may have
-// restarted the serving process. Only a post-action observation is usable.
 export function currentServiceUsers(
   snapshot: {server: {core_running: boolean}; users: {online: number}} | null,
-  checked: number | null, freshAfterAction: number | null, active: boolean, now = Date.now(),
+  checked: number | null, active: boolean, now = Date.now(),
 ): number | null {
   if (!active || !snapshot?.server.core_running || checked === null ||
-      (freshAfterAction !== null && checked <= freshAfterAction) ||
       checked > now || now - checked >= MAX_SERVICE_SAMPLE_AGE) return null;
   return snapshot.users.online;
 }

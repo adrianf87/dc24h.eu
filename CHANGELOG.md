@@ -2,6 +2,8 @@
 
 ## dc24h.eu RC.2 Build 88
 
+- Preserve the configured ADC account limit when updating the hub INI. Require both Remote WebAdmin configuration examples in the installation inventory.
+- Discard in-flight hub telemetry after a service operation and request a fresh snapshot before showing the online user count.
 - Refresh registered accounts and bans from MariaDB during operation. Apply role changes to active sessions and their ADC flags. Close sessions and cancel pending logins when their ADC access is revoked.
 - Add trusted local ADC password enrollment for active accounts and update WebAdmin account and ban messages for live refresh.
 - Verify local historical RC1 reports against the exact GitHub ZIP entry hashes and Ubuntu images. Accept the original eight-package APT report and check both dependency-audit summaries.

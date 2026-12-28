@@ -445,15 +445,20 @@ void manifests(const BrowserFixture& fixture) {
     }
     const TestDirectory older("stage4-bundle-path");
     fs::create_directory(older.path / "webadmin");
-    write_private_file(older.path / "webadmin/package.json", R"({"name":"older-stage4"})");
+    write_private_file(older.path / "webadmin/package.json", R"({"scripts":{"build:remote:ci":"esbuild"}})");
     require(dc24h::installer::stage4_webadmin_bundle_directory(older.path) == "webadmin/dist",
             "Older checkouts still build into the original bundle directory");
+    fs::create_directories(older.path / "database/stage4");
+    write_private_file(older.path / "database/stage4/0001_schema.sql", "fixture");
+    const auto older_files = dc24h::installer::inventory_paths(
+        dc24h::installer::planned_manifest(older.path, "/opt/node24/bin/node"));
     for (const auto* name : {"apache2-webadmin-remote.conf.example", "dc24h-remote-gateway.service.example"}) {
         const auto example = std::string("config/") + name;
         require(std::ranges::any_of(manifest, [&example](const auto& file) {
             return file.at("installed_path") == "/opt/dc24h/" + example &&
                    file.at("source_path") == example && file.at("component") == "config";
         }), "Remote WebAdmin example missing from the upgrade inventory");
+        require(older_files.contains("/opt/dc24h/" + example), "Missing source example must fail release preflight");
     }
     const auto retired = {"/opt/dc24h/scripts/dc24h_certificates.py", "/opt/dc24h/scripts/stage4_maxminddb.py",
                           "/opt/dc24h/scripts/stage4_webadmin_bridge.py"};

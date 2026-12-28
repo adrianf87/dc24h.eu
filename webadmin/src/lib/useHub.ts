@@ -136,6 +136,15 @@ export function useHub(autoRefresh: boolean, enabled: boolean, readStatus: Statu
     }
   }, [enabled, readStatus]);
 
+  const refreshAfterServiceChange = useCallback(async () => {
+    const previous = active.current;
+    active.current = null;
+    previous?.abort();
+    setSnapshot(null);
+    setLastRead("connecting");
+    await refresh();
+  }, [refresh]);
+
   useEffect(() => {
     if (!enabled) return;
     let mounted = true;
@@ -181,6 +190,6 @@ export function useHub(autoRefresh: boolean, enabled: boolean, readStatus: Statu
   const clearTransferSamples = useCallback(() => setTransferSamples([]), []);
   return {
     connection, snapshot, refreshing, checked, completedChecks, isHistorical, samples,
-    searchSamples, clearSearchSamples, transferSamples, clearTransferSamples, refresh,
+    searchSamples, clearSearchSamples, transferSamples, clearTransferSamples, refresh, refreshAfterServiceChange,
   };
 }
