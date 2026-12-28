@@ -19,6 +19,9 @@ void assert_scratch(Database& source, Database& scratch, const std::string& name
     require(!fs::equivalent(old, target) && !inside(fs::canonical(old), fs::canonical(target)) &&
             !inside(fs::canonical(target), fs::canonical(old)) && prod.at("version") == test.at("version"),
             "Scratch must use a distinct datadir and the same MariaDB version");
+    // MariaDB records the connection collation of stored procedures in DDL.
+    require(prod.at("charset") == test.at("charset") && prod.at("collation") == test.at("collation"),
+            "Scratch must match the source MariaDB character_set_server and collation_server");
     auto events = sql_token(test.at("events"));
     std::ranges::transform(events, events.begin(), [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
     require(sql_token(test.at("network")) == "1" && sql_token(test.at("binlog")) == "0" &&
