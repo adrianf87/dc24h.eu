@@ -42,6 +42,8 @@ Użyj zaufanego archiwum ZIP z wybranego commitu. Inwentarz SHA-256 wykrywa zmia
 
 Przed aktualizacją wykonaj kopię danych i plików prywatnych. Zamknij panel lokalny, rozpakuj nowy pakiet i uruchom jego instalator. Build 92 to pierwszy profil Windows. Obsługuje wymianę na inną rewizję Build 92 z tymi samymi poziomami migracji. Instalator weryfikuje pliki i dotychczasowy inwentarz, zatrzymuje usługę, wymienia katalogi i uruchamia hub. Przy błędzie startu lub kontroli stanu przywraca poprzedni katalog i wznawia wcześniej działającą usługę. Zgodna aktualizacja zachowuje SQL, sekrety, ACL i konfigurację operatora. Aktualizacja między platformami i automatyczna zmiana schematu są poza zakresem tego profilu.
 
+Instalator blokuje równoległą instalację lub aktualizację `dc24h`. Nie uruchamiaj go ponownie podczas wymiany plików. Po nieoczekiwanym przerwaniu procesu sprawdź stan usługi, katalogi programu i inwentarz, zanim wznowisz pracę. Każda poprawiona rewizja Build 92 wymaga od nowa wygenerowanego ZIP i inwentarza, wraz z EXE, DLL i adapterem `windows-local.mjs`. Poziomy migracji pozostają 14 dla huba i 11 dla WebAdmina.
+
 ## Konfiguracja
 
 Dla konsoli użyj `--config PLIK`. Usługa korzysta początkowo z [dc24h.example.json](../../packaging/windows/dc24h.example.json). Ścieżki względne odnoszą się do katalogu pliku JSON. Po zmianach wykonaj `Restart-Service dc24h`.

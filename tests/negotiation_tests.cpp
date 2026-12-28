@@ -1,4 +1,5 @@
 #include "dc24h/security/limits.hpp"
+#include "../src/platform/windows/deadlines.hpp"
 #include <chrono>
 #include <iostream>
 #include <limits>
@@ -88,8 +89,24 @@ void identity_windows() {
     require(deferred.identity_check("4:B",start+119s),"Charged IP window did not expire");
     deferred.release("4:A");deferred.release("4:B");
 }
+void windows_completion_deadlines() {
+    const Limits limits;
+    const Clock::time_point start{};
+    const auto forever = Clock::time_point::max();
+    dc24h::windows::TransportDeadlines times{start, start, forever, forever, {}, false, true, true};
+    require(times.permits(start + limits.tls_handshake_timeout - 1ms, limits), "Early TLS completion rejected");
+    require(!times.permits(start + limits.tls_handshake_timeout, limits), "Late TLS completion accepted");
+    times.handshake = false;
+    require(times.permits(start + limits.login_timeout - 1ms, limits), "Early login completion rejected");
+    require(!times.permits(start + limits.login_timeout, limits), "Late login completion accepted");
+    times.closing = start + limits.login_timeout;
+    require(times.permits(*times.closing + limits.close_timeout - 1ms, limits), "Graceful terminal output discarded at login deadline");
+    require(!times.permits(*times.closing + limits.close_timeout, limits), "Terminal deadline restarted by late completion");
+    times.immediate = true;
+    require(!times.permits(*times.closing, limits), "Forced close retried pending output");
+}
 }
 int main() {
-    try { budgets();pending();tls_handshakes();identity_windows();std::cout<<"PASS: negotiation budgets, TLS reservations and shared identity windows\n"; }
+    try { budgets();pending();tls_handshakes();identity_windows();windows_completion_deadlines();std::cout<<"PASS: negotiation budgets, TLS reservations, completion deadlines and shared identity windows\n"; }
     catch (const std::exception& error) { std::cerr<<"FAIL: "<<error.what()<<'\n';return 1; }
 }

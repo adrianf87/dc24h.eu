@@ -2,7 +2,7 @@ name: Windows Server
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, '0.9.20-rc.2\+build.92']
   push:
     branches: [main, '0.9.20-rc.2\+build.92']
   workflow_dispatch:
@@ -70,7 +70,7 @@ jobs:
           }
       - name: Check WebAdmin data contracts
         working-directory: webadmin
-        run: node --import tsx --test tests/status.test.ts tests/users.test.ts tests/transfer-status.test.ts
+        run: node --import tsx --test tests/status.test.ts tests/users.test.ts tests/transfer-status.test.ts tests/windows-status.test.ts
       - name: Install Chromium
         working-directory: webadmin
         run: npx playwright install chromium

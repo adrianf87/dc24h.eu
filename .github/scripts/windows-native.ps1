@@ -17,6 +17,22 @@ New-Item -ItemType Directory -Path $root | Out-Null
 & ./packaging/windows/package.ps1 -Build build-win -Destination $full -Runtime $runtime
 & ./packaging/windows/package.ps1 -Build build-no-db -Destination $minimal -Runtime $runtime
 & "$full/install.ps1" -VerifyOnly
+$installLock = [Threading.Mutex]::new($false, 'Global\dc24h-install-v1')
+if (!$installLock.WaitOne(0)) { throw 'Unexpected installer lock on empty runner' }
+try {
+    # A separate process must not touch the live installation while another
+    # installer owns the mutex (mutex acquisition is reentrant on one thread).
+    $errors = "$root/installer-lock-errors.txt"
+    $blocked = Start-Process pwsh -ArgumentList '-NoProfile', '-NonInteractive', '-File', "`"$full/install.ps1`"" `
+        -RedirectStandardError $errors -Wait -PassThru
+    if (!$blocked.ExitCode -or (Get-Content -Raw -LiteralPath $errors) -notmatch 'Another dc24h installer is running' -or
+        (Get-Service dc24h -ErrorAction SilentlyContinue) -or (Test-Path $state) -or (Test-Path $program)) {
+        throw 'Concurrent installer was not safely refused'
+    }
+} finally {
+    $installLock.ReleaseMutex()
+    $installLock.Dispose()
+}
 $hub = "$full/payload/bin/dc24h.exe"
 $noDbHub = "$minimal/payload/bin/dc24h.exe"
 

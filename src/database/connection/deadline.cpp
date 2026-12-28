@@ -18,10 +18,19 @@ int Connection::Impl::events(Operation operation, int wanted) {
         const auto stop_check = options.shutdown.stop_possible() ? now + stop_poll_interval : deadline;
         const auto interval = std::max(std::chrono::ceil<std::chrono::milliseconds>(
             std::min({deadline, io_timeout, stop_check}) - now), std::chrono::milliseconds::zero()).count();
+        // A timeout-only continuation has no socket readiness to wait for.
+        // Winsock select rejects three empty fd_sets (WSAEINVAL), and an
+        // invalid socket must not be added to poll/select on either platform.
+        if (!(wanted & (MYSQL_WAIT_READ | MYSQL_WAIT_WRITE | MYSQL_WAIT_EXCEPT))) {
+            if (!(wanted & MYSQL_WAIT_TIMEOUT)) { connection_lost(operation, true); }
+            std::this_thread::sleep_for(std::chrono::milliseconds(interval));
+            continue;
+        }
 #ifdef _WIN32
         // Connector/C requests MYSQL_WAIT_EXCEPT during nonblocking connect.
         // Winsock select reports failed connects through exceptfds. WSAPoll rejects POLLPRI.
         const auto socket = mysql_get_socket(handle);
+        if (socket == INVALID_SOCKET) { connection_lost(operation, true); }
         fd_set read{}, write{}, except{};
         if (wanted & MYSQL_WAIT_READ) { FD_SET(socket, &read); }
         if (wanted & MYSQL_WAIT_WRITE) { FD_SET(socket, &write); }
