@@ -17,17 +17,24 @@ const Libraries product{"libcrypto.so.3", "libgcrypt.so.20", "libmariadb.so.3", 
 // Ubuntu 22.04 uses SONAME 2. Debian 12/13 and Ubuntu 24.04/26.04 use 3.
 const Libraries utf8proc{"libutf8proc.so.2", "libutf8proc.so.3"};
 const Libraries runtime{"libc.so.6", "libgcc_s.so.1", "libm.so.6", "libstdc++.so.6"};
+const Libraries bullseye_runtime{"libc++.so.1", "libc++abi.so.1", "libunwind.so.1", "libpthread.so.0",
+                                 "libdl.so.2", "librt.so.1"};
 const std::map<std::string, Libraries> sanitizers{
     {"address", {"libasan.so.6", "libasan.so.8"}},
     {"undefined", {"libubsan.so.1"}},
     {"thread", {"libtsan.so.0", "libtsan.so.2"}}
 };
 
-Libraries needed_entries(const fs::path& binary, const std::string& readelf) {
+Libraries needed_entries(const fs::path& binary, const std::string& readelf, bool bullseye) {
     const auto result = capture({readelf, "-d", binary.string()}, 5s, {}, {"LC_ALL=C"});
     require(result.status == 0, "Cannot read dynamic section of " + binary.filename().string());
-    require(result.out.find("(RPATH)") == result.out.npos && result.out.find("(RUNPATH)") == result.out.npos,
-            binary.filename().string() + " has a runtime search path");
+    const auto runpath = result.out.find("(RUNPATH)");
+    const auto exact_bullseye_path = runpath != result.out.npos &&
+        result.out.substr(runpath, result.out.find('\n', runpath) - runpath)
+            .ends_with("Library runpath: [/opt/dc24h-bullseye/lib]");
+    require(result.out.find("(RPATH)") == result.out.npos &&
+            (bullseye ? exact_bullseye_path : runpath == result.out.npos),
+            binary.filename().string() + " has an unexpected runtime search path");
     const std::regex needed(R"(\(NEEDED\)\s+Shared library: \[([^\]]+)\])");
     Libraries libraries;
     for (std::sregex_iterator item(result.out.begin(), result.out.end(), needed), end; item != end; ++item) {
@@ -36,7 +43,8 @@ Libraries needed_entries(const fs::path& binary, const std::string& readelf) {
     return libraries;
 }
 
-bool check_libraries(std::string_view name, const Libraries& needed, const std::string& mode, std::ostream& errors) {
+bool check_libraries(std::string_view name, const Libraries& needed, const std::string& mode, std::ostream& errors,
+                     bool bullseye = false) {
     auto required = product;
     if (name == "dc24h") {
         required.insert("libcurl.so.4");
@@ -49,6 +57,9 @@ bool check_libraries(std::string_view name, const Libraries& needed, const std::
     }
     auto allowed = required;
     allowed.insert(runtime.begin(), runtime.end());
+    if (bullseye) {
+        allowed.insert(bullseye_runtime.begin(), bullseye_runtime.end());
+    }
     const auto selected_utf8 = std::count_if(utf8proc.begin(), utf8proc.end(), [&](const auto& library) {
         return needed.contains(library);
     });
@@ -66,7 +77,8 @@ bool check_libraries(std::string_view name, const Libraries& needed, const std::
             return needed.contains(library);
         });
         if (sanitizer == mode) {
-            if (count != 1) {
+            // The Debian 11 Clang driver links its sanitizer runtime into the executable.
+            if (count != (bullseye ? 0 : 1)) {
                 errors << name << " must link exactly one " << mode << " sanitizer runtime\n";
                 return false;
             }
@@ -83,6 +95,15 @@ bool check_libraries(std::string_view name, const Libraries& needed, const std::
         }
     }
     return true;
+}
+
+void check_clang_sanitizer(const fs::path& binary, const std::string& readelf, const std::string& mode) {
+    const std::map<std::string, std::string> symbols{{"address", "__asan_init"}, {"thread", "__tsan_init"},
+        {"undefined", "__ubsan_handle_type_mismatch_v1_abort"}};
+    const auto result = capture({readelf, "--syms", "--wide", binary.string()}, 10s, {}, {"LC_ALL=C"});
+    require(result.status == 0, "Cannot read Clang sanitizer symbols");
+    const auto pattern = std::regex("\\bFUNC\\s+\\w+\\s+\\w+\\s+[0-9]+\\s+" + symbols.at(mode) + "\\b");
+    require(std::regex_search(result.out, pattern), "Missing linked Clang " + mode + " sanitizer runtime");
 }
 
 void check_policy_regressions() {
@@ -183,12 +204,17 @@ int main(int argc, char** argv) {
         check_security_tests(argv[1], argv[2], argv[3], std::string_view(argv[5]) == "ON");
         check_webadmin(argv[1]);
         const auto* sanitizer = std::getenv("DC24H_SANITIZER");
+        const std::string mode = sanitizer ? sanitizer : "";
+        const bool bullseye = os_release_value("ID") == "debian" && os_release_value("VERSION_ID") == "11";
         bool valid = true;
         for (int index = 6; index < argc; ++index) {
             const process_test::fs::path binary = argv[index];
             process_test::require(process_test::fs::is_regular_file(binary), "Missing audited binary: " + binary.filename().string());
-            valid = check_libraries(binary.filename().string(), needed_entries(binary, argv[4]),
-                                    sanitizer ? sanitizer : "", std::cerr) && valid;
+            valid = check_libraries(binary.filename().string(), needed_entries(binary, argv[4], bullseye),
+                                    mode, std::cerr, bullseye) && valid;
+            if (bullseye && !mode.empty()) {
+                check_clang_sanitizer(binary, argv[4], mode);
+            }
         }
         process_test::require(valid, "Dependency audit failed");
         std::cout << "Dependency audit OK\n";

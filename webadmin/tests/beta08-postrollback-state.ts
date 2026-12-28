@@ -20,11 +20,11 @@ function authorizedDebianGuest(): boolean {
   try {
     const marker = "/run/dc24h-debian-stage4";
     const info = lstatSync(marker);
-    if (!info.isFile() || info.uid !== 0 || (info.mode & 0o7777) !== 0o444 ||
+    if (!info.isFile() || info.uid !== 0 || info.gid !== 0 || (info.mode & 0o7777) !== 0o444 ||
         info.size !== 40 || readFileSync(marker, "utf8") !== sha) return false;
     const release = readFileSync("/etc/os-release", "utf8");
     if (!/^ID=(?:debian|"debian")$/m.test(release) ||
-        !/^VERSION_ID=(?:12|13|"12"|"13")$/m.test(release) ||
+        !/^VERSION_ID=(?:1[123]|"1[123]")$/m.test(release) ||
         readFileSync("/proc/1/comm", "utf8") !== "systemd\n") return false;
     return execFileSync("/usr/bin/systemd-detect-virt", [], {
       encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"],

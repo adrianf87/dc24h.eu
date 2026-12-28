@@ -1,6 +1,16 @@
-# Offline upgrade — RC.2 Build 88
+# Offline upgrade — RC.2 Build 89
 
-**Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). The release label is dc24h.eu RC.2 Build 88. The hub and WebAdmin each have a separate numeric migration version.
+**Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). The release label is dc24h.eu RC.2 Build 89. The hub and WebAdmin each have a separate numeric migration version.
+
+## Build 89 upgrade metadata and path
+
+The [Build 89 manifest](../../config/upgrades/0.9.20-rc.2+build.89.json) allows
+direct upgrades from Builds 87 and 88. Apply the Stage IV inventory from
+the target checkout, including the hub executables, WebAdmin bundles,
+both language catalogs and generated service configuration. The target
+uses hub migration 14 and WebAdmin migration 11. On Bullseye, prepare the
+root-owned toolchain before building the target installer.
+[Debian 11 profile](INSTALLATION.md#debian-11-amd64)
 
 ## Build 88 upgrade metadata and path
 
@@ -58,7 +68,7 @@ The Stage IV installation inventory replaces the hub, account service, both WebA
 
 - Dedicated Debian/Ubuntu installation prepared in terminal or configuration-file mode, with a private installer.json, one current SQL release and file inventory. Supply the original config, endpoints, accounts and hub SQL password; both reset flags must be false. No host/account/config migration or remote DB. The three existing service SQL accounts must be localhost-only with grants limited to the application DB; the instance must be dedicated to dc24h.
 - Local root socket authentication under /run. During maintenance disable TCP, binlog, event scheduler and replication; quiesce every SQL client, including local writers. Galera is unsupported. Do not start services or concurrent installers.
-- Provision a separate empty disposable MariaDB instance of the same version with a different datadir, a socket under /run, no TCP/binlog/events, and only system schemas. The installer does not create/start this server. Treat restored data as confidential and securely dispose of the scratch instance under the backup policy.
+- Provision a separate empty disposable MariaDB instance with the same version, `character_set_server` and `collation_server` as the source. Use a different datadir, a socket under `/run`, no TCP, binlog or events, and only system schemas. Confirm the settings with `SELECT @@GLOBAL.character_set_server, @@GLOBAL.collation_server;`. MariaDB stores the connection collation in the procedure definitions checked by the rehearsal. Treat restored data as confidential and securely dispose of the scratch instance under the backup policy.
 - Clean reviewed Git checkout, Node 24 LTS, all OS dependencies already installed, sufficient disk for multiple SQL copies and file archive. Keep a separate off-host backup.
 - Disable and reload the Stage IV Apache site, stop the hub and WebAdmin/bridge/auth and any legacy units, and record the original service enablement. Drop-ins, untracked destinations and locally changed managed files block the upgrade. Do not restart services automatically.
 

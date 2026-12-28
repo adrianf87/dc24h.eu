@@ -221,6 +221,16 @@ void certificates(const BrowserFixture& fixture) {
     fixture.certificate(wildcard, wildcard_key, "*.example.test");
     verify_certificate({wildcard, wildcard_key, false}, panel_domain, false);
     rejects([&] { verify_certificate({wildcard, wildcard_key, false}, panel_domain, true); }, "validation");
+    const auto ca = directory.path / "ca.pem";
+    const auto ca_key = directory.path / "ca.key";
+    const auto request_config = directory.path / "request.cnf";
+    write_private_file(request_config, "[req]\ndistinguished_name = subject\n[subject]\n");
+    process_test::run_command({fixture.openssl, "req", "-config", request_config, "-x509", "-newkey", "rsa:2048",
+        "-nodes", "-days", "1",
+        "-subj", "/CN=" + std::string(panel_domain), "-addext", "subjectAltName=DNS:" + std::string(panel_domain),
+        "-addext", "basicConstraints=critical,CA:TRUE", "-out", ca.string(), "-keyout", ca_key.string()},
+        directory.path / "ca.log", "Generate an installer certificate fixture");
+    rejects([&] { verify_certificate({ca, ca_key, false}, panel_domain, false); }, "server leaf");
 
     const auto uid = ::geteuid();
     const auto live = directory.path / "letsencrypt/live";
@@ -477,7 +487,7 @@ void manifests(const BrowserFixture& fixture) {
     require(fixture.release.at("hub_migration") == 14 && fixture.release.at("webadmin_migration") == 11);
     require(dc24h::installer::stage4_webadmin_build_scripts(fixture.root) ==
             std::vector<std::string>{"typecheck", "build:public:ci", "build:stage4-init", "build:remote:ci", "build:remote:tools"},
-            "Build 88 must rehearse every published Stage IV bundle");
+            "The upgrade must rehearse every published Stage IV bundle");
     const std::string rc1 = "0.9.20-rc.1+build.";
     const std::string rc2 = "0.9.20-rc.2+build.";
     const auto number = std::stoi(fixture.version.substr(rc2.size()));

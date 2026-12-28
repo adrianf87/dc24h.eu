@@ -42,6 +42,11 @@ int main(int argc, char** argv) {
             return;
         }
         const fs::path output = options.at("--output");
+        if (gate == "ci-ctest-selection") {
+            require(options.size() == 3, "Expected CTest JUnit, selection and summary paths");
+            save(output, ci_ctest_selection_summary(options.at("--junit"), options.at("--selection")));
+            return;
+        }
         if (gate == "ci-junit-summary" || gate == "ci-timing-summary") {
             const auto save_summary = [&](const Json& report) {
                 if (output.has_parent_path()) {

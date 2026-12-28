@@ -5,6 +5,7 @@
 #include <cmath>
 #include <csignal>
 #include <iomanip>
+#include <locale>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -82,8 +83,9 @@ void offline(Suite& suite, const fs::path& build, const fs::path& work, const st
                 const auto& time = item->second.time;
                 double elapsed = 0;
                 if (!time.empty()) {
-                    const auto parsed = std::from_chars(time.data(), time.data() + time.size(), elapsed);
-                    expect(parsed.ec == std::errc{} && parsed.ptr == time.data() + time.size() &&
+                    std::istringstream input(time);
+                    input.imbue(std::locale::classic());
+                    expect(!time.starts_with('+') && (input >> std::noskipws >> elapsed) && input.eof() &&
                            std::isfinite(elapsed) && elapsed >= 0, "Invalid CTest duration");
                 }
                 std::ostringstream message;

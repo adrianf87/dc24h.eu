@@ -9,8 +9,10 @@
 #include <numeric>
 #include <exception>
 #include <fstream>
+#include <locale>
 #include <regex>
 #include <set>
+#include <sstream>
 #include <type_traits>
 
 namespace beta_test {
@@ -206,7 +208,9 @@ double round_report_duration(double value) {
                                            std::chars_format::fixed, 3);
     require(error == std::errc{}, "Cannot format test duration");
     double rounded = 0;
-    require(std::from_chars(buffer.data(), end, rounded).ec == std::errc{}, "Cannot round test duration");
+    std::istringstream input(std::string(buffer.data(), end));
+    input.imbue(std::locale::classic());
+    require((input >> rounded) && input.eof(), "Cannot round test duration");
     return rounded;
 }
 
@@ -279,6 +283,30 @@ Json ci_junit_summary(const fs::path& junit, std::string_view suite, std::string
     auto report = suite_summary(junit, DurationGroups::none);
     report.update(Json{{"schema", 1}, {"suite", suite}, {"commit_sha", sha}});
     return report;
+}
+
+Json ci_ctest_selection_summary(const fs::path& junit, const fs::path& selection) {
+    std::set<std::string> expected;
+    const auto catalog = Json::parse(read_file(selection));
+    for (const auto& test : catalog.at("tests")) {
+        const auto name = test.at("name").get<std::string>();
+        require(!name.empty() && expected.insert(name).second, "Invalid or duplicate CTest selection");
+    }
+    const auto cases = read_junit_cases(junit, nullptr, true);
+    require(!expected.empty() && cases.size() == expected.size(), "Incomplete CTest evidence");
+    Json skipped = Json::array();
+    for (const auto& test : cases) {
+        require(expected.erase(test.name) == 1, "Unexpected or duplicate CTest result");
+        require(!test.failed, "CTest reported a failure");
+        if (test.skipped || test.status == "notrun" || test.status == "disabled") {
+            skipped.push_back(test.name);
+        } else {
+            require(test.status == "run", "Unexpected CTest status");
+        }
+    }
+    std::sort(skipped.begin(), skipped.end());
+    return {{"registered", cases.size()}, {"passed", cases.size() - skipped.size()},
+            {"skipped", skipped}, {"failed", 0}, {"live_systemd_qualification", false}};
 }
 
 Json ci_timing_summary(const fs::path& ctest, const fs::path& browser, std::string_view image, std::string_view sha) {

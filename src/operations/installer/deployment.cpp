@@ -14,6 +14,8 @@
 #include <iostream>
 #include <regex>
 #include <set>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace dc24h::installer {
 namespace {
@@ -436,8 +438,24 @@ Json record_inventory(const fs::path& source, const Json& record, const InstallS
 void build_release(const fs::path& source, const fs::path& build, const std::string& jobs, bool quiet) {
     CommandOptions options;
     options.quiet = quiet;
-    run({"cmake", "-S", source, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=OFF"}, options);
-    Strings build_args{"cmake", "--build", build, "--parallel", jobs, "--target"};
+    std::string cmake = "cmake";
+    Strings profile;
+    if (bullseye_host()) {
+        const auto cmake_path = bullseye_build_prefix / "bin/cmake";
+        const auto toolchain = bullseye_build_prefix / "share/dc24h/cmake/bullseye.cmake";
+        for (const auto& file : {cmake_path, toolchain}) {
+            struct stat info{};
+            require(::lstat(file.c_str(), &info) == 0 && S_ISREG(info.st_mode) && info.st_uid == 0 &&
+                (info.st_mode & 0022) == 0 && approved_checkout(file.parent_path()) == file.parent_path(),
+                "Install the root-owned Debian 11 build profile with scripts/install-bullseye-toolchain.sh.");
+        }
+        cmake = cmake_path.string();
+        profile.push_back("-DCMAKE_TOOLCHAIN_FILE=" + toolchain.string());
+    }
+    Strings configure{cmake, "-S", source, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=OFF"};
+    configure.insert(configure.end(), profile.begin(), profile.end());
+    run(std::move(configure), options);
+    Strings build_args{cmake, "--build", build, "--parallel", jobs, "--target"};
     const auto programs = release_services(source).at("programs").get<Strings>();
     build_args.insert(build_args.end(), programs.begin(), programs.end());
     run(std::move(build_args), options);

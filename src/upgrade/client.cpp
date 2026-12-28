@@ -147,7 +147,8 @@ public:
     Json info() override {
         const auto result = rows("SELECT JSON_OBJECT('datadir',@@datadir,'socket',@@socket,"
             "'network',IF(@@skip_networking,1,0),'events',CAST(@@event_scheduler AS CHAR),"
-            "'binlog',IF(@@log_bin,1,0),'version',@@version);");
+            "'binlog',IF(@@log_bin,1,0),'version',@@version,"
+            "'charset',@@GLOBAL.character_set_server,'collation',@@GLOBAL.collation_server);");
         require(result.size() == 1, "MariaDB endpoint identity missing");
         const auto reported = result.at(0).at("socket").get<std::string>();
         struct stat expected_socket{}, reported_socket{};

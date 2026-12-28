@@ -143,7 +143,8 @@ public:
         : datadir(std::move(root)), events(trace), is_source(source) {}
 
     Json info() override {
-        return {{"datadir", datadir.string()}, {"version", "11"}, {"network", 1}, {"binlog", 0}, {"events", "OFF"}};
+        return {{"datadir", datadir.string()}, {"version", "11"}, {"network", 1}, {"binlog", 0}, {"events", "OFF"},
+                {"charset", "utf8mb4"}, {"collation", collation}};
     }
 
     std::set<std::string> schemas() override { return restored ? std::set<std::string>{"dc24h"} : std::set<std::string>{}; }
@@ -185,6 +186,7 @@ public:
 
     fs::path datadir;
     Strings& events;
+    std::string collation = "utf8mb4_general_ci";
     bool is_source, fail_restore = false, bad_restore_hash = false, restored = false;
 };
 
@@ -236,6 +238,9 @@ void rebuild_cases() {
     FakeDatabase scratch(source_root, events);
     rejects([&] { upgrade::assert_scratch(source, scratch, "dc24h", true); }, "distinct datadir");
     scratch.datadir = scratch_root;
+    scratch.collation = "utf8mb4_unicode_ci";
+    rejects([&] { upgrade::assert_scratch(source, scratch, "dc24h", true); }, "collation_server");
+    scratch.collation = source.collation;
     const auto migrate = [&] { events.push_back("migrate"); };
     const auto rebuild = [&] {
         return upgrade::rebuild_database(source, scratch, "dc24h", directory.path, migrate,

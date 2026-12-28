@@ -168,6 +168,14 @@ void validate(const Json& reports, const Identity& identity) {
 
     const auto& first = reports.at("stage1");
     require(first.at("native_build").get<bool>() && first.at("systemd_pid1").get<bool>(), "Infrastructure incomplete");
+    if (identity.version == "11") {
+        const auto& tools = first.at("tools");
+        require(tools.at("glibc") == "glibc 2.31" &&
+                tools.at("cmake").get_ref<const std::string&>().starts_with("cmake version ") &&
+                tools.at("compiler").get_ref<const std::string&>().starts_with("Debian clang version ") &&
+                tools.at("openssl").get_ref<const std::string&>().starts_with("OpenSSL 3."),
+                "Bullseye build tool provenance incomplete");
+    }
     verify_ctest(reports.at("stage2-release"), 250, release_skips);
     verify_ctest(reports.at("stage2-address"), 150, sanitizer_skips);
     verify_ctest(reports.at("stage2-undefined"), 150, sanitizer_skips);
@@ -353,6 +361,18 @@ void self_test() {
                               {"storage_faults", node}, {"stage5", stage5}});
     validate(reports, identity);
 
+    auto bullseye = identity;
+    bullseye.version = "11";
+    bullseye.digest = image_digest(bullseye.version);
+    auto bullseye_reports = reports;
+    for (const auto& spec : specs) {
+        bullseye_reports[spec.key].update(report_identity(spec, bullseye));
+    }
+    expect_rejected([&] { validate(bullseye_reports, bullseye); }, "missing Bullseye tool versions");
+    bullseye_reports["stage1"]["tools"] = {{"glibc", "glibc 2.31"}, {"cmake", "cmake version 3.31.11"},
+        {"compiler", "Debian clang version 19.1.7"}, {"openssl", "OpenSSL 3.5.10"}};
+    validate(bullseye_reports, bullseye);
+
     struct Mutation { const char* report; const char* field; Json value; };
     for (const auto& [key, field, value] : std::array{
              Mutation{"stage1", "source_sha", std::string(40, '0')},
@@ -395,7 +415,7 @@ void self_test() {
     std::cout << "PASS Stage V verifier positive and negative regression cases\n";
 }
 
-constexpr auto usage = "Usage: debian_stage5_verify --input DIR --output DIR --sha SHA --version 12|13 --run ID --attempt ID\n"
+constexpr auto usage = "Usage: debian_stage5_verify --input DIR --output DIR --sha SHA --version 11|12|13 --run ID --attempt ID\n"
                        "       debian_stage5_verify --self-test\n";
 
 } // namespace
@@ -420,7 +440,8 @@ int main(int argc, char** argv) {
         }
         Identity identity{options.at("--sha"), options.at("--version"), options.at("--run"), options.at("--attempt"), {}};
         require(lower_hex(identity.sha, 40) && identity.sha != std::string(40, '0') &&
-                (identity.version == "12" || identity.version == "13") && positive_decimal(identity.run) &&
+                (identity.version == "11" || identity.version == "12" || identity.version == "13") &&
+                positive_decimal(identity.run) &&
                 positive_decimal(identity.attempt), "Invalid identity");
         identity.digest = image_digest(identity.version);
         publish(options.at("--output"), collect(options.at("--input"), identity));

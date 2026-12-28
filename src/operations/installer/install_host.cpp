@@ -347,6 +347,17 @@ void require_install_host(std::string_view root_message) {
     throw upgrade::Error("The installer requires Debian or Ubuntu with systemd.");
 }
 
+bool bullseye_host() {
+    std::istringstream release(read_file("/etc/os-release"));
+    bool debian = false;
+    bool version_11 = false;
+    for (std::string line; std::getline(release, line);) {
+        debian |= line == "ID=debian" || line == "ID=\"debian\"";
+        version_11 |= line == "VERSION_ID=11" || line == "VERSION_ID=\"11\"";
+    }
+    return debian && version_11;
+}
+
 bool package_installed(const std::string& package) {
     CommandOptions options;
     options.capture = options.quiet = true;
@@ -355,12 +366,18 @@ bool package_installed(const std::string& package) {
 }
 
 Strings missing_packages(std::optional<bool> auto_install) {
+    Strings dependencies{"build-essential", "libgcrypt20-dev", "libutf8proc-dev", "libmariadb-dev",
+        "libcurl4-openssl-dev", "libmaxminddb-dev", "libarchive-dev", "zlib1g-dev",
+        "msmtp", "ca-certificates", "openssl", "iproute2"};
+    if (bullseye_host()) {
+        dependencies.insert(dependencies.end(), {"clang-19", "libc++-19-dev", "libc++abi-19-dev"});
+    } else {
+        dependencies.insert(dependencies.end(), {"cmake", "libssl-dev", "nlohmann-json3-dev"});
+    }
     const std::vector<std::pair<std::string, Strings>> groups{
         {"Apache2", {"apache2"}},
         {"MariaDB", {"mariadb-server", "mariadb-client"}},
-        {"Build and runtime dependencies", {"build-essential", "cmake", "libssl-dev", "libgcrypt20-dev",
-            "libutf8proc-dev", "libmariadb-dev", "libcurl4-openssl-dev", "nlohmann-json3-dev",
-            "libmaxminddb-dev", "libarchive-dev", "zlib1g-dev", "msmtp", "ca-certificates", "openssl", "iproute2"}}
+        {"Build and runtime dependencies", std::move(dependencies)}
     };
     Strings approved;
     for (const auto& [group, packages] : groups) {

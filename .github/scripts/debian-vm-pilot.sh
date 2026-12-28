@@ -7,7 +7,7 @@ trap 'rc=$?; printf "Pilot failed at line %s (exit %s)\n" "$LINENO" "$rc" >&2' E
 mode=${DEBIAN_TEST_MODE:-pilot}
 case "$mode" in pilot|release|address|undefined|thread|fuzz|integration|security) ;; *) fail "Invalid test mode" ;; esac
 case "$DEBIAN_VERSION:$DEBIAN_SUITE" in
-  12:bookworm|13:trixie) ;;
+  11:bullseye|12:bookworm|13:trixie) ;;
   *) echo "Unsupported guest" >&2; exit 2 ;;
 esac
 [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid source SHA"
@@ -186,16 +186,18 @@ if [[ "$mode" == release || "$mode" == integration || "$mode" == security ]]; th
   tar -czf "$dir/node24.tar.gz" -C "$node_home" .
   scp "${ssh_opts[@]}" -P 2222 "$dir/node24.tar.gz" "$guest:node24.tar.gz"
 fi
-ssh "${ssh_opts[@]}" -p 2222 "$guest" bash -s -- "$SOURCE_SHA" "$DEBIAN_VERSION" "$vcpus" "$mode" <<'GUEST'
+ssh "${ssh_opts[@]}" -p 2222 "$guest" bash -s -- "$SOURCE_SHA" "$DEBIAN_VERSION" "$DEBIAN_SUITE" "$vcpus" "$mode" <<'GUEST'
 set -Eeuo pipefail
 expected_sha=$1
 expected_version=$2
-expected_vcpus=$3
-mode=$4
+expected_suite=$3
+expected_vcpus=$4
+mode=$5
 trap 'rc=$?; printf "Guest failed at line %s (exit %s)\n" "$LINENO" "$rc" >&2' ERR
 . /etc/os-release
 test "$ID" = debian
 test "$VERSION_ID" = "$expected_version"
+test "$VERSION_CODENAME" = "$expected_suite"
 test "$(uname -m)" = x86_64
 test "$(ps -p 1 -o comm=)" = systemd
 test "$(systemd-detect-virt)" = kvm
@@ -211,6 +213,14 @@ printf 'Guest available build threads: %s\n' "$jobs"
 
 # Do not impersonate a GitHub-hosted Ubuntu runner. Installation is scoped
 # to this disposable Debian guest, not the production VPS.
+if [[ "$expected_version" == 11 ]]; then
+  # Bullseye's final signed security index and packages are now archived.
+  # Expiration is disabled for this frozen suite only; signatures still apply.
+  sudo -n sed -i -E \
+    's@^(deb(-src)?) http://security\.debian\.org/debian-security bullseye-security main$@\1 [check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://archive.debian.org/debian-security bullseye-security main@' \
+    /etc/apt/sources.list
+  grep -Eq '^deb \[.*\] https://archive.debian.org/debian-security bullseye-security main$' /etc/apt/sources.list
+fi
 sudo -n apt-get -o Acquire::Retries=2 -o APT::Update::Error-Mode=any update
 sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates
 git init -q source
@@ -218,6 +228,15 @@ cd source
 git fetch "$HOME/source.bundle" HEAD
 git checkout --detach FETCH_HEAD
 test "$(git rev-parse HEAD)" = "$expected_sha"
+native_deps=(cmake libssl-dev nlohmann-json3-dev)
+compiler=c++
+if [[ "$expected_version" == 11 ]]; then
+  sudo -n bash scripts/install-bullseye-toolchain.sh
+  export PATH="/opt/dc24h-bullseye/bin:$PATH"
+  export CMAKE_TOOLCHAIN_FILE=/opt/dc24h-bullseye/share/dc24h/cmake/bullseye.cmake
+  native_deps=()
+  compiler=clang++-19
+fi
 if [[ "$mode" == security ]]; then
   exec bash .github/scripts/debian-vm-stage4.sh "$expected_sha" "$expected_version" "$expected_vcpus"
 fi
@@ -228,21 +247,42 @@ if [[ "$mode" != pilot ]]; then
   exec bash .github/scripts/debian-vm-stage2.sh "$mode" "$expected_sha" "$expected_version" "$expected_vcpus"
 fi
 bash .github/scripts/install-ci-deps.sh \
-  build-essential cmake jq libutf8proc-dev libgcrypt20-dev libssl-dev \
-  libcurl4-openssl-dev libmaxminddb-dev libarchive-dev zlib1g-dev libmariadb-dev nlohmann-json3-dev \
-  libexpat1-dev libzip-dev pkg-config
-c++ --version
+  build-essential jq libutf8proc-dev libgcrypt20-dev libcurl4-openssl-dev libmaxminddb-dev \
+  libarchive-dev zlib1g-dev libmariadb-dev libexpat1-dev libzip-dev pkg-config "${native_deps[@]}"
+"$compiler" --version
 cmake --version
 openssl version
-cmake -S . -B "$HOME/dc24h-build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
-cmake --build "$HOME/dc24h-build" --parallel "$(nproc)" --target dc24h
-test -x "$HOME/dc24h-build/dc24h"
+build="$HOME/dc24h-build"
+cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+cmake --build "$build" --parallel "$(nproc)" --target dc24h-install-support
+programs_json=$(jq -cn --arg source "$PWD" '[$source]' | "$build/dc24h-install-support" release-services)
+programs=$(jq -er '.programs | if length > 0 then .[] else error("Missing release programs") end' <<< "$programs_json")
+mapfile -t targets <<< "$programs"
+cmake --build "$build" --parallel "$(nproc)" --target "${targets[@]}" dc24h-stage4-init
+"$build/dc24h" --version
+"$build/dc24h-install" --help >/dev/null
+manifest=$(jq -cn --arg source "$PWD" '[$source]' | "$build/dc24h-install-support" read-upgrade-manifest)
+jq -e '.files == "stage4-install-inventory" and (.from | length > 0)' <<< "$manifest" >/dev/null
+for target in "${targets[@]}" dc24h-stage4-init; do
+  linked=$(ldd "$build/$target")
+  [[ "$linked" != *"not found"* ]]
+  if [[ "$expected_version" == 11 ]]; then
+    dynamic=$(LC_ALL=C readelf -d "$build/$target")
+    [[ "$dynamic" == *'Library runpath: [/opt/dc24h-bullseye/lib]'* ]]
+  fi
+done
+linked_hub=$(ldd "$build/dc24h")
+[[ "$linked_hub" == *libcrypto.so.3* && "$linked_hub" == *libssl.so.3* ]]
+readelf --version-info "$build/dc24h" | grep -Eo 'GLIBC_[0-9.]+' | sort -Vu
 echo "Pilot native build succeeded for Debian $expected_version at $expected_sha"
 jq -n --arg sha "$expected_sha" --arg os "$ID" --arg version "$VERSION_ID" \
-  --arg kernel "$(uname -r)" --arg arch "$(uname -m)" --argjson jobs "$jobs" '
+  --arg kernel "$(uname -r)" --arg arch "$(uname -m)" --argjson jobs "$jobs" \
+  --arg cmake "$(cmake --version | sed -n '1p')" --arg compiler "$("$compiler" --version | sed -n '1p')" \
+  --arg glibc "$(getconf GNU_LIBC_VERSION)" --arg openssl "$(openssl version)" '
     {schema: 1, scope: "stage1-infrastructure", mode: "pilot", source_sha: $sha, guest_os: $os,
       guest_version: $version, guest_kernel: $kernel, architecture: $arch, virtualization: "kvm",
-      guest_vcpus: $jobs, native_build: true, systemd_pid1: true}
+      guest_vcpus: $jobs, native_build: true, systemd_pid1: true,
+      tools: {cmake: $cmake, compiler: $compiler, glibc: $glibc, openssl: $openssl}}
   ' > "$HOME/stage1-summary.json"
 GUEST
 

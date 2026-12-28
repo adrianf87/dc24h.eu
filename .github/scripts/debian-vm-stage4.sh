@@ -13,9 +13,10 @@ test "$(ps -p 1 -o comm=)" = systemd
 test "$(id -u)" != 0
 test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
 test "$(nproc)" = "$expected_vcpus"
-test "$(stat -c '%u:%a:%F' /run/dc24h-debian-stage4)" = '0:444:regular file'
+test "$(stat -c '%u:%g:%a:%F' /run/dc24h-debian-stage4)" = '0:0:444:regular file'
 test "$(cat /run/dc24h-debian-stage4)" = "$SOURCE_SHA"
 test -z "${GITHUB_ACTIONS:-}" && test -z "${RUNNER_ENVIRONMENT:-}"
+. .github/scripts/debian-vm-evidence.sh
 export CI=true CMAKE_BUILD_PARALLEL_LEVEL="$(nproc)" CTEST_PARALLEL_LEVEL="$(nproc)"
 work="$HOME/stage4-private"
 build="$HOME/stage2-build"
@@ -23,7 +24,7 @@ mkdir -p "$work/reports"
 # Use the known Release build/test suite first, then explicitly qualify the
 # privileged fixtures, including the rollback deferred by Stage II.
 bash .github/scripts/debian-vm-stage2.sh release "$SOURCE_SHA" "$expected_version" "$expected_vcpus"
-export PATH="$HOME/node24/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export PATH="$HOME/node24/bin:$HOME/stage2-tools/bin:$PATH:/usr/local/sbin:/usr/sbin:/sbin"
 export DC24H_DEBIAN_STAGE4=1 DC24H_VM_REPORT_DIR="$work/reports"
 test "$(node -p 'process.versions.node.split(".")[0]')" = 24
 sudo -n true
@@ -45,22 +46,19 @@ sudo -n systemctl disable --now certbot.timer
 sudo -n env DC24H_DEBIAN_STAGE4=1 "SOURCE_SHA=$SOURCE_SHA" \
   "$build/tls_renewal_systemd_tests" "$PWD"
 
-ctest --test-dir "$build" --parallel "$(nproc)" --no-tests=error --output-on-failure \
-  -R '^beta\.05\.stage4\.rollback$' --output-junit "$work/rollback.xml"
-python3 - "$work/rollback.xml" <<'PY'
-import sys
-import xml.etree.ElementTree as ET
-cases = ET.parse(sys.argv[1]).getroot().findall(".//testcase")
-if len(cases) != 1 or cases[0].get("name") != "beta.05.stage4.rollback" or any(
-    cases[0].find(tag) is not None for tag in ("skipped", "failure", "error")
-) or cases[0].get("status") in {"notrun", "disabled"}:
-    sys.exit("Required rollback did not execute successfully")
-PY
+required_ctest() {
+  local name=$1 expression=$2
+  ctest --test-dir "$build" -R "$expression" --show-only=json-v1 > "$work/$name-selected.json"
+  ctest --test-dir "$build" --parallel "$(nproc)" --no-tests=error --output-on-failure \
+    -R "$expression" --output-junit "$work/$name.xml"
+  "$build/beta_evidence" ci-ctest-selection --junit "$work/$name.xml" \
+    --selection "$work/$name-selected.json" --output "$work/$name-summary.json"
+  jq -e '.registered == 1 and .passed == 1' "$work/$name-summary.json" > /dev/null
+}
+required_ctest rollback '^beta\.05\.stage4\.rollback$'
 # Stage V isolated network and security regressions. No production host.
-ctest --test-dir "$build" --parallel "$(nproc)" --no-tests=error --output-on-failure \
-  -R '^adcs\.keyprint\.ncdc$' --output-junit "$work/stage5-pin.xml"
-ctest --test-dir "$build" --parallel "$(nproc)" --no-tests=error --output-on-failure \
-  -R '^beta\.04\.stage4\.vm\.probe$' --output-junit "$work/stage5-endurance.xml"
+required_ctest stage5-pin '^adcs\.keyprint\.ncdc$'
+required_ctest stage5-endurance '^beta\.04\.stage4\.vm\.probe$'
 
 # Build the pinned historical fixture using the same native compiler.
 previous_sha=5cd7b571fd974cbb7d59d8e4478185ff819e248a
@@ -75,29 +73,7 @@ cmake --build "$previous" --parallel "$(nproc)" \
 # Authenticated HTTPS recovery also launches a real Chromium WebAuthn client
 # (including the historical rollback fixture). Provision the pinned browser
 # and native guest libraries BEFORE any of these fixtures, not after them.
-(
-  cd webadmin
-  npx playwright install --with-deps chromium
-  timeout 60s node --input-type=module <<'JS'
-import assert from "node:assert/strict";
-import { chromium } from "@playwright/test";
-const browser = await chromium.launch({ headless: true });
-try {
-  const page = await browser.newPage();
-  await page.setContent("<title>Debian Chromium preflight</title>");
-  assert.equal(await page.title(), "Debian Chromium preflight");
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("WebAuthn.enable");
-  await cdp.send("WebAuthn.addVirtualAuthenticator", { options: {
-    protocol: "ctap2", transport: "internal", hasResidentKey: true,
-    hasUserVerification: true, isUserVerified: true,
-  } });
-  console.log("PASS Chromium launch and virtual WebAuthn authenticator preflight");
-} finally {
-  await browser.close();
-}
-JS
-)
+bash .github/scripts/debian-vm-chromium.sh
 
 # Each fixture keeps its original negative assertions and workload budget.
 # Use the separate Debian authorization; do not set hosted Ubuntu variables.
@@ -167,98 +143,26 @@ sudo -n env "PATH=$PATH" "$build/stage4_test_database" 7178
 ctest --test-dir "$build" --parallel "$(nproc)" --no-tests=error --output-on-failure \
   -R '^beta\.04\.stage4\.msmtp$'
 
-python3 - "$work" "$SOURCE_SHA" "$VERSION_ID" "$expected_vcpus" "$previous_sha" <<'PY'
-import json
-import pathlib
-import platform
-import re
-import sys
-
-work, sha, version, jobs, prior = sys.argv[1:]
-work = pathlib.Path(work)
-tap = (work / "storage.tap").read_text()
-counts = {}
-for key in ("tests", "pass", "fail", "skipped", "cancelled", "todo"):
-    matches = re.findall(rf"(?m)^# {key} (\d+)\s*$", tap)
-    if not matches:
-        sys.exit(f"Missing storage test statistic: {key}")
-    counts[key] = int(matches[-1])
-if counts["tests"] != 4 or counts["pass"] != 4 or any(counts[k] for k in ("fail", "skipped", "cancelled", "todo")):
-    sys.exit("Storage fault suite incomplete")
-import math
-import xml.etree.ElementTree as ET
-for filename, expected in (("stage5-pin.xml", "adcs.keyprint.ncdc"),
-                           ("stage5-endurance.xml", "beta.04.stage4.vm.probe")):
-    cases = ET.parse(work / filename).getroot().findall(".//testcase")
-    if len(cases) != 1 or cases[0].get("name") != expected or any(
-        cases[0].find(tag) is not None for tag in ("skipped", "failure", "error")
-    ) or cases[0].get("status") in {"notrun", "disabled"}:
-        sys.exit(f"Required Stage V test not executed: {expected}")
-node = {}
-for key in ("tests", "pass", "fail", "skipped", "cancelled", "todo"):
-    matches = re.findall(rf"(?m)^# {key} (\d+)\s*$", (work / "stage5-node.tap").read_text())
-    if not matches:
-        sys.exit(f"Missing Stage V Node statistic: {key}")
-    node[key] = int(matches[-1])
-if not node["tests"] or node["tests"] != node["pass"] or any(node[k] for k in ("fail", "skipped", "cancelled", "todo")):
-    sys.exit("Stage V Node boundary tests incomplete")
-browser = json.loads((work / "stage5-browser.json").read_text())["stats"]
-if not browser.get("expected") or any(browser.get(k) != 0 for k in ("unexpected", "flaky", "skipped")):
-    sys.exit("Stage V browser qualification incomplete")
-windows = json.loads((work / "reports/debian-kvm-adc-adcs-windows.json").read_text())
-if windows.get("schema") != 1 or windows.get("source_sha") != sha or windows.get("os_image") != f"debian-{version}":
-    sys.exit("Wrong Debian endurance evidence")
-if set(windows["windows"]) != {"adc", "adcs"}:
-    sys.exit("Missing ADC/ADCS endurance profile")
-# Initial isolated Debian policy, not production capacity or Ubuntu regression.
-endurance = {}
-def number(row, field):
-    value = row[field]
-    if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
-        sys.exit(f"Invalid endurance metric: {field}")
-    return value
-for profile, maximum in (("adc", 200), ("adcs", 500)):
-    records = windows["windows"][profile]
-    if len(records) != 3:
-        sys.exit("Incomplete endurance windows")
-    for record in records:
-        required = {"schema": 1, "profile": profile, "target": "127.0.0.1 only",
-                    "requests": 32, "success": 32, "failure": 0, "error_rate": 0,
-                    "capacity_claim": False, "concurrency": 4, "configured_rate_per_second": 8}
-        if any(record.get(k) != v for k, v in required.items()):
-            sys.exit("Wrong endurance workload or failed request")
-        p50, p95, p99, max_ms = (number(record, k) for k in ("p50_ms", "p95_ms", "p99_ms", "max_ms"))
-        elapsed, rps = (number(record, k) for k in ("elapsed_seconds", "successful_requests_per_second"))
-        if not (p50 <= p95 <= p99 <= max_ms and p99 <= maximum and elapsed > 0 and rps >= 3.2 and
-                abs(rps - 32 / elapsed) <= max(0.005, 0.01 * max(rps, 32 / elapsed))):
-            sys.exit("Debian endurance latency/throughput policy failed")
-        if not number(record, "target_rss_before_kib") or not number(record, "target_rss_after_kib"):
-            sys.exit("Missing endurance RSS data")
-        number(record, "target_cpu_mean_percent_one_core")
-    growth = max(0, max(r["target_rss_after_kib"] for r in records) - min(r["target_rss_before_kib"] for r in records))
-    if growth > 32768:
-        sys.exit("Debian endurance memory-growth limit exceeded")
-    endurance[profile] = {"windows": 3, "requests": 96, "failures": 0,
-                          "observed_max_p99_ms": max(r["p99_ms"] for r in records),
-                          "observed_min_rps": min(r["successful_requests_per_second"] for r in records),
-                          "observed_rss_growth_kib": growth,
-                          "max_ci_p99_ms": maximum, "min_ci_rps": 3.2, "max_ci_rss_growth_kib": 32768}
-summary = {
-    "schema": 1, "scope": "stage4-security-recovery", "mode": "security",
-    "stage5": {"ncdc_certificate_pins": True, "node_boundary": node,
-               "browser": {k: browser[k] for k in ("expected", "unexpected", "flaky", "skipped")},
-               "endurance": endurance, "capacity_claim": False, "production_approval": False},
-    "source_sha": sha, "guest_os": "debian", "guest_version": version,
-    "guest_kernel": platform.release(), "architecture": platform.machine(),
-    "virtualization": "kvm", "guest_vcpus": int(jobs), "historical_source_sha": prior,
-    "storage_faults": counts,
-    "passed_checks": ["live-systemd-sandbox", "persistent-systemd-timer", "matched-release-ctest",
-                      "explicit-rollback", "authenticated-https", "historical-rollback",
-                      "dpkg-rollback", "package-name-migration", "private-storage-faults",
-                      "webadmin-public-browser", "native-installer", "disposable-mariadb",
-                      "smtp-loopback"],
-    "production_qualification": False, "ubuntu_endurance_baseline_claim": False,
-}
-(pathlib.Path.home() / "stage4-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-print(json.dumps(summary, sort_keys=True))
-PY
+storage=$(debian_tap_counts "$work/storage.tap")
+node=$(debian_tap_counts "$work/stage5-node.tap")
+browser=$(debian_browser_counts "$work/stage5-browser.json" false)
+endurance=$(jq -e --arg sha "$SOURCE_SHA" --arg version "$VERSION_ID" \
+  -f .github/scripts/debian-vm-endurance.jq "$work/reports/debian-kvm-adc-adcs-windows.json")
+jq -en --arg sha "$SOURCE_SHA" --arg version "$VERSION_ID" --arg prior "$previous_sha" \
+  --arg kernel "$(uname -r)" --arg architecture "$(uname -m)" --argjson jobs "$expected_vcpus" \
+  --argjson storage "$storage" --argjson node "$node" --argjson browser "$browser" --argjson endurance "$endurance" '
+  if $storage.tests != 4 or $storage.pass != 4 or $node.tests != $node.pass
+  then error("Incomplete storage or Stage V Node results")
+  else {schema: 1, scope: "stage4-security-recovery", mode: "security",
+        stage5: {ncdc_certificate_pins: true, node_boundary: $node, browser: $browser,
+                 endurance: $endurance, capacity_claim: false, production_approval: false},
+        source_sha: $sha, guest_os: "debian", guest_version: $version, guest_kernel: $kernel,
+        architecture: $architecture, virtualization: "kvm", guest_vcpus: $jobs, historical_source_sha: $prior,
+        storage_faults: $storage,
+        passed_checks: ["live-systemd-sandbox", "persistent-systemd-timer", "matched-release-ctest",
+                        "explicit-rollback", "authenticated-https", "historical-rollback",
+                        "dpkg-rollback", "package-name-migration", "private-storage-faults",
+                        "webadmin-public-browser", "native-installer", "disposable-mariadb", "smtp-loopback"],
+        production_qualification: false, ubuntu_endurance_baseline_claim: false}
+  end
+' | tee "$HOME/stage4-summary.json"

@@ -1,6 +1,16 @@
-# Aktualizacja offline — RC.2 Build 88
+# Aktualizacja offline — RC.2 Build 89
 
-**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Nazwa wydania to dc24h.eu RC.2 Build 88. Hub i WebAdmin mają odrębne numery wersji migracji.
+**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Nazwa wydania to dc24h.eu RC.2 Build 89. Hub i WebAdmin mają odrębne numery wersji migracji.
+
+## Metadane i ścieżka aktualizacji do Build 89
+
+[Manifest Build 89](../../config/upgrades/0.9.20-rc.2+build.89.json) dopuszcza
+bezpośrednią aktualizację z Build 87 i 88. Użyj inwentarza Stage IV
+z docelowego checkoutu, razem z programami huba, pakietami WebAdmina,
+oboma katalogami tłumaczeń i wygenerowaną konfiguracją usługi. Wydanie
+używa migracji huba 14 i WebAdmina 11. Na Bullseye przygotuj zestaw
+narzędzi należący do roota przed zbudowaniem docelowego instalatora.
+[Profil Debian 11](INSTALLATION.md#debian-11-amd64)
 
 ## Metadane i ścieżka aktualizacji do Build 88
 
@@ -57,7 +67,7 @@ Inwentarz instalacji Stage IV wymienia razem hub, usługę kont, obie wersje Web
 
 - Dedykowana instalacja na Debianie lub Ubuntu przygotowana w trybie terminalowym lub z plikiem konfiguracji, z istniejącym prywatnym installer.json, jednym bieżącym rekordem SQL i inwentarzem. Użyj tego samego pliku konfiguracji, domen, portów, kont i hasła SQL. Obie opcje resetu muszą być false. Tryb nie obsługuje zmiany hosta, nazw kont ani zdalnej bazy. Trzy dotychczasowe konta usług SQL muszą mieć wyłącznie host localhost i uprawnienia ograniczone do tej bazy. Baza MariaDB musi być dedykowana dc24h.
 - MariaDB z lokalnym uwierzytelnianiem root przez socket pod /run. Na czas aktualizacji wyłącz nasłuch TCP, binlog, scheduler zdarzeń i replikację; zatrzymaj wszystkich klientów SQL, także lokalnych. Klaster Galera nie jest obsługiwany. Nie uruchamiaj usług ani innych instalatorów w trakcie.
-- Przygotuj oddzielną, pustą, jednorazową instancję MariaDB tej samej wersji z innym datadir i socketem pod /run, bez TCP, binlogu i zdarzeń, dostępną wyłącznie lokalnie dla administratora. Może zawierać tylko schematy systemowe. Instalator nie tworzy ani nie uruchamia tej instancji. Dane z backupu w niej są poufne; po zakończeniu bezpiecznie usuń całą instancję testową zgodnie z polityką kopii.
+- Przygotuj oddzielną, pustą, jednorazową instancję MariaDB z tą samą wersją oraz ustawieniami `character_set_server` i `collation_server` co instancja źródłowa. Użyj innego katalogu danych, socketu pod `/run` i tylko schematów systemowych. Wyłącz TCP, binlog oraz zdarzenia. Ustawienia sprawdzisz przez `SELECT @@GLOBAL.character_set_server, @@GLOBAL.collation_server;`. MariaDB zapisuje porządek sortowania połączenia w definicjach procedur porównywanych podczas próby. Dane z kopii są poufne. Po zakończeniu bezpiecznie usuń instancję testową zgodnie z polityką kopii.
 - Zatwierdzony czysty checkout Git, Node.js 24 LTS, wszystkie wymagane pakiety już zainstalowane oraz miejsce na kilka kopii SQL i archiwum plików. Tryb nie instaluje pakietów apt. Zachowaj dodatkową kopię poza hostem.
 - Wyłącz witrynę Apache Stage IV, przeładuj Apache, zatrzymaj hub i trzy usługi WebAdmin/bridge/auth (oraz dawne jednostki) i sprawdź stan. Drop-iny, nieznane lub zmienione pliki zarządzane blokują aktualizację. Zachowaj listę aktywnych/włączonych usług przed oknem serwisowym. Nie uruchamiaj ich automatycznie.
 

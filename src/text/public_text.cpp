@@ -35,7 +35,8 @@ bool valid_hub_name(std::string_view value) {
 }
 bool valid_chat_text(std::string_view value) {
     if (value.empty() || value.size()>max_chat_text_bytes) { return false; }
-    for (const unsigned char c:value) {
+    for (const char byte : value) {
+        const auto c = static_cast<unsigned char>(byte);
         if ((c<32 && c!='\n') || c==127) { return false; }
     }
     return check_nfc(value) == NfcCheck::valid;

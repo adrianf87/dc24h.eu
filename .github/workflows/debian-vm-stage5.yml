@@ -4,8 +4,13 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, '0.9.20-rc.2\+build.89']
   workflow_dispatch:
+    inputs:
+      include_bullseye:
+        description: Include Debian 11 amd64
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -17,12 +22,20 @@ concurrency:
 jobs:
   infrastructure:
     uses: ./.github/workflows/debian-vm-pilot.yml
+    with:
+      include_bullseye: ${{ inputs.include_bullseye == true }}
   cpp:
     uses: ./.github/workflows/debian-vm-stage2.yml
+    with:
+      include_bullseye: ${{ inputs.include_bullseye == true }}
   integration:
     uses: ./.github/workflows/debian-vm-stage3.yml
+    with:
+      include_bullseye: ${{ inputs.include_bullseye == true }}
   security:
     uses: ./.github/workflows/debian-vm-stage4.yml
+    with:
+      include_bullseye: ${{ inputs.include_bullseye == true }}
   qualify:
     name: Debian ${{ matrix.version }} QEMU/KVM — Full Qualification
     needs: [infrastructure, cpp, integration, security]
@@ -32,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ['12', '13']
+        version: ${{ fromJSON(inputs.include_bullseye && '["11","12","13"]' || '["12","13"]') }}
     env:
       SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       DEBIAN_VERSION: ${{ matrix.version }}
@@ -66,7 +79,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           bash .github/scripts/install-ci-deps.sh build-essential cmake nlohmann-json3-dev libssl-dev
           cmake -S cmake/source-policy -B "$RUNNER_TEMP/debian-stage5-build" -DCMAKE_BUILD_TYPE=Release
-          cmake --build "$RUNNER_TEMP/debian-stage5-build" --target debian_stage5_verify
+          cmake --build "$RUNNER_TEMP/debian-stage5-build" --parallel "$(nproc)" --target debian_stage5_verify
       - name: Verify exact-head same-attempt evidence and publish qualification
         run: |
           verifier="$RUNNER_TEMP/debian-stage5-build/debian_stage5_verify"

@@ -28,9 +28,9 @@ inline bool authorized() {
         const auto version = os_release_value("VERSION_ID");
         struct stat info{};
         constexpr auto marker = "/run/dc24h-debian-stage4";
-        if (os_release_value("ID") != "debian" || (version != "12" && version != "13") ||
-            ::lstat(marker, &info) != 0 || !S_ISREG(info.st_mode) || info.st_uid != 0 ||
-            (info.st_mode & 0777) != 0444 || read_file(marker) != revision ||
+        if (os_release_value("ID") != "debian" || (version != "11" && version != "12" && version != "13") ||
+            ::lstat(marker, &info) != 0 || !S_ISREG(info.st_mode) || info.st_uid != 0 || info.st_gid != 0 ||
+            (info.st_mode & 07777) != 0444 || info.st_size != 40 || read_file(marker) != revision ||
             read_file("/proc/1/comm") != "systemd\n") {
             return false;
         }

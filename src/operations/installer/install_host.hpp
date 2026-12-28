@@ -24,6 +24,7 @@ inline const fs::path backup_directory("/var/backups/dc24h");
 inline const fs::path systemd_directory("/etc/systemd/system");
 inline const fs::path apache_site("/etc/apache2/sites-available/dc24h-stage4-webadmin.conf");
 inline const fs::path apache_enabled("/etc/apache2/sites-enabled/dc24h-stage4-webadmin.conf");
+inline const fs::path bullseye_build_prefix("/opt/dc24h-bullseye");
 inline constexpr auto stage4_bootstrap = "/usr/local/sbin/dc24h-stage4-init";
 
 std::string_view trim(std::string_view value);
@@ -80,6 +81,7 @@ void check_interrupted();
 void recover_from_interrupt();
 
 void require_install_host(std::string_view root_message);
+bool bullseye_host();
 bool package_installed(const std::string& package);
 Strings missing_packages(std::optional<bool> auto_install);
 void install_packages(const Strings& packages);

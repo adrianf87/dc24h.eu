@@ -1,6 +1,11 @@
 {
   "schema": 1,
   "images": {
+    "11": {
+      "suite": "bullseye",
+      "build": "20260821-2577",
+      "sha512": "9f2b86f7f3f58c3ad418dcbe4aadd4a1f37159100f31a94203d22416f8a57f715e974248914b45fd6c636e1e7afe0f8c853aac3ec1dd85e27f401ed5b99b9c19"
+    },
     "12": {
       "suite": "bookworm",
       "build": "20261217-2695",

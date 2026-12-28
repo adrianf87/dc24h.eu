@@ -48,5 +48,17 @@ int main(int argc, char** argv) {
         fs::remove(output);
         require(command(arguments, 5s).status == 0, "CLI rejected a passing report");
         require(Json::parse(read_file(output)) == passed);
+
+        const auto selected = directory.path / "selection.json";
+        write_private_file(selected, R"({"tests":[{"name":"ok"},{"name":"disabled"}]})");
+        const auto selected_summary = [&] { return ci_ctest_selection_summary(report, selected); };
+        rejects(selected_summary);
+        write_private_file(report, R"(<testsuite><testcase name="ok" />)"
+            R"(<testcase name="disabled" status="notrun" /></testsuite>)");
+        require(selected_summary() == Json{{"registered", 2}, {"passed", 1}, {"failed", 0},
+            {"skipped", Json::array({"disabled"})}, {"live_systemd_qualification", false}});
+        write_private_file(report, R"(<testsuite><testcase name="ok" />)"
+            R"(<testcase name="disabled"><error /></testcase></testsuite>)");
+        rejects(selected_summary);
     });
 }

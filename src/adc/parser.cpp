@@ -130,7 +130,8 @@ ParseResult parse_line(std::string_view body) {
     if (body.size() > max_frame_bytes) { return ParseError::frame_too_long; }
     if (body.empty()) { return KeepAlive{}; }
     bool ascii = true;
-    for (const unsigned char byte : body) {
+    for (const char character : body) {
+        const auto byte = static_cast<unsigned char>(character);
         if (wire::control(byte)) { return ParseError::control_character; }
         ascii &= byte < 0x80;
     }

@@ -2,7 +2,16 @@ name: Debian VM compatibility pilot
 
 on:
   workflow_call:
+    inputs:
+      include_bullseye:
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      include_bullseye:
+        description: Include Debian 11 amd64
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -15,11 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - version: '12'
-            suite: bookworm
-          - version: '13'
-            suite: trixie
+        version: ${{ fromJSON(inputs.include_bullseye && '["11","12","13"]' || '["12","13"]') }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -45,7 +50,7 @@ jobs:
       - name: Boot Debian and build exact source inside guest
         env:
           DEBIAN_VERSION: ${{ matrix.version }}
-          DEBIAN_SUITE: ${{ matrix.suite }}
+          DEBIAN_SUITE: ${{ fromJSON('{"11":"bullseye","12":"bookworm","13":"trixie"}')[matrix.version] }}
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: bash .github/scripts/debian-vm-pilot.sh
       - name: Upload sanitized exact-head pilot evidence

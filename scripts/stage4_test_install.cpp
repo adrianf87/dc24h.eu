@@ -78,11 +78,11 @@ int exercise(const fs::path& source, const fs::path& node, const fs::path& build
         }
     }
     require(::access("/opt/dc24h/bin/dc24h-service-controller", X_OK) == 0,
-            "Build 88 installer did not publish the standalone controller");
+            "The installer did not publish the standalone controller");
     for (const auto* name : {"dc24h-control.service.example", "dc24h-control.sysusers.example",
                              "49-dc24h-control.rules.example"}) {
         require(read_file(fs::path("/opt/dc24h/config") / name) == read_file(source / "config" / name),
-                std::string("Build 88 installer did not publish ") + name);
+                std::string("The installer did not publish ") + name);
     }
     const fs::path bundle = "/opt/dc24h/webadmin/dist/remote-main.mjs";
     const fs::path bundle_source = "webadmin/dist-server/remote-main.mjs";
