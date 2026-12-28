@@ -59,6 +59,9 @@ bool check_libraries(std::string_view name, const Libraries& needed, const std::
     allowed.insert(runtime.begin(), runtime.end());
     if (bullseye) {
         allowed.insert(bullseye_runtime.begin(), bullseye_runtime.end());
+        // The statically linked Clang runtimes use these glibc components on Bullseye.
+        if (mode == "address" || mode == "undefined") { allowed.insert("libresolv.so.2"); }
+        if (mode == "undefined") { allowed.insert("ld-linux-x86-64.so.2"); }
     }
     const auto selected_utf8 = std::count_if(utf8proc.begin(), utf8proc.end(), [&](const auto& library) {
         return needed.contains(library);
@@ -117,12 +120,13 @@ void check_policy_regressions() {
                 normal.insert("libcurl.so.4");
             }
             const auto check = [&](std::string_view label, bool expected, const std::string& mode = "",
-                                   std::initializer_list<std::string> add = {}, const std::string& remove = "") {
+                                   std::initializer_list<std::string> add = {}, const std::string& remove = "",
+                                   bool bullseye = false) {
                 auto fixture = normal;
                 fixture.erase(remove);
                 fixture.insert(add);
                 std::ostringstream errors;
-                require(check_libraries(name, fixture, mode, errors) == expected,
+                require(check_libraries(name, fixture, mode, errors, bullseye) == expected,
                         "Dependency policy regression for " + std::string(name) + ": " + std::string(label));
             };
             check("required libraries", true);
@@ -138,6 +142,12 @@ void check_policy_regressions() {
             check("selected TSan 2", true, "thread", {"libtsan.so.2"});
             check("missing selected sanitizer", false, "undefined");
             check("foreign sanitizer", false, "undefined", {"libubsan.so.1", "libasan.so.8"});
+            check("Bullseye ASan resolver", true, "address", {"libresolv.so.2"}, "", true);
+            check("Bullseye UBSan loader and resolver", true, "undefined", {"ld-linux-x86-64.so.2", "libresolv.so.2"}, "", true);
+            check("Bullseye release resolver", false, "", {"libresolv.so.2"}, "", true);
+            check("Bullseye release loader", false, "", {"ld-linux-x86-64.so.2"}, "", true);
+            check("unexpected Bullseye ASan dependency", false, "address", {"ld-linux-x86-64.so.2"}, "", true);
+            check("unexpected Bullseye thread dependency", false, "thread", {"libresolv.so.2"}, "", true);
         }
     }
 }

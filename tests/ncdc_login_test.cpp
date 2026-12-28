@@ -414,6 +414,8 @@ void LoginScenario::chat_and_reconnect() {
 
     const auto initial_sid = replacement_sid_;
     const auto initial_join = replacement_join_;
+    // Login and status waits can already read the terminal's reconnect update.
+    const auto reconnect_output = ncdc_.mark();
     ncdc_.command("/nick " + renamed);
     ncdc_.command("/reconnect");
     wait_logins(3);
@@ -427,8 +429,7 @@ void LoginScenario::chat_and_reconnect() {
     snapshot([](const Json& stats) {
         return stats["users"] == Json{{"online", 2}, {"peak_online", 2}, {"successful_logins", 3}};
     });
-    ncdc_.clear();
-    ncdc_.expect_text(renamed + " @ ");
+    ncdc_.expect_text(renamed + " @ ", reconnect_output);
     ncdc_.clear();
     ncdc_.command("dc24hRenamedProbe");
     expect("BMSG " + replacement_sid_ + " dc24hRenamedProbe");
