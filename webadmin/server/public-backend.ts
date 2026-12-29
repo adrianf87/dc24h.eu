@@ -13,7 +13,7 @@ import type { TlsRenewalOperation } from "../src/lib/tls-renewal.ts";
 import { readPrivateApiJson } from "./private-api-json.ts";
 import type { Identity } from "./stage4-store.ts";
 import type { PublicAdminRole, PublicPasswordGrant } from "./public-email-code.ts";
-import type { PublicAdminOperation } from "./public-admin.ts";
+import { liveModerationOperation, type PublicAdminOperation } from "./public-admin.ts";
 
 export type PublicBackendGrant = PublicPasswordGrant & {
   grant: string;
@@ -196,8 +196,8 @@ export function publicBackend(config: PublicBackendCredentials | PublicBackendTr
       return parseIdentitySummary(await call("/api/v1/stage4/identity-summary", "GET"));
     },
     async adminOperation(operation: PublicAdminOperation, values: Record<string, string>, sessionDigest: string) {
-      if (operation === "kick.live") return call("/api/v1/stage4/hub/kick", "POST",
-        new URLSearchParams({ ...values, session_digest: sessionDigest }).toString());
+      if (liveModerationOperation(operation)) return call("/api/v1/stage4/hub/kick", "POST",
+        new URLSearchParams({ ...values, ...(operation === "kick.live" ? {} : { operation }), session_digest: sessionDigest }).toString());
       if (operation === "hub.name.set") return call("/api/v1/stage4/hub/name", "POST",
         new URLSearchParams({ ...values, session_digest: sessionDigest }).toString());
       if (operation === "hub.profile.set") return call("/api/v1/stage4/hub/profile", "POST",

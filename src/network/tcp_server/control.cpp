@@ -3,22 +3,20 @@
 namespace dc24h::network {
 using namespace tcp_detail;
 
-std::optional<admin::KickError> TcpServer::request_kick(admin::VerifiedKickActor actor,std::uint64_t target,
-                                                       std::string_view reason) {
-    if(!listeners_started()){return std::nullopt;}
-    if(reason.size()>admin::max_kick_reason_bytes){return admin::KickError::invalid_reason;}
-    auto job=std::make_shared<KickJob>(actor,target,reason);
+bool TcpServer::run_moderation(std::function<void(adc::LoginHub&)> action) {
+    if (!listeners_started()) { return false; }
+    auto job = std::make_shared<ModerationJob>(std::move(action));
     {
-        std::lock_guard lock(kick_mu_);
-        if(kick_job_||!listeners_started()){return std::nullopt;}
-        kick_job_=job;
+        std::lock_guard lock(moderation_mu_);
+        if (moderation_job_ || !listeners_started()) { return false; }
+        moderation_job_ = job;
     }
+    wake_reactor();
     std::unique_lock lock(job->mutex);
-    if(!job->done.wait_for(lock,std::chrono::milliseconds(1500),[&]{return job->result.has_value()||job->cancelled;})){
-        job->cancelled=true; // cancellation precedes execution under this same lock
-        return std::nullopt;
+    if (!job->done.wait_for(lock, std::chrono::milliseconds(1500), [&]{ return job->completed || job->cancelled; })) {
+        job->cancelled = true;
     }
-    return job->result;
+    return job->completed;
 }
 
 void TcpServer::publish_bans(std::shared_ptr<const bans::Directory> policy) noexcept {

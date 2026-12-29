@@ -72,8 +72,8 @@ else()
 endif()
 
 # The VERSION tuple above is the package number; operators see the RC build identity.
-set(DC24H_VERSION "0.9.20-rc.2+build.94")
-set(DC24H_RELEASE_NAME "RC.2 Build 94")
+set(DC24H_VERSION "0.9.20-rc.2+build.95")
+set(DC24H_RELEASE_NAME "RC.2 Build 95")
 configure_file(cmake/version.hpp.in generated/dc24h/version.hpp @ONLY)
 include(cmake/Portable.cmake)
 find_package(Threads REQUIRED)
@@ -152,7 +152,7 @@ add_library(dc24h_moderation src/admin/kick.cpp src/admin/mute.cpp)
 target_compile_features(dc24h_moderation PUBLIC cxx_std_20)
 set_target_properties(dc24h_moderation PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_moderation PUBLIC include)
-target_link_libraries(dc24h_moderation PUBLIC dc24h_users dc24h_roles)
+target_link_libraries(dc24h_moderation PUBLIC dc24h_users dc24h_roles PRIVATE OpenSSL::Crypto)
 target_compile_options(dc24h_moderation PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 add_library(dc24h_hublist src/hublist/settings.cpp)
 target_compile_features(dc24h_hublist PUBLIC cxx_std_20)
@@ -170,6 +170,7 @@ add_library(dc24h_adc src/adc/authentication.cpp src/adc/hublist.cpp src/adc/con
     src/adc/login/diagnostics.cpp
     src/adc/login/dispatch.cpp
     src/adc/login/moderation.cpp
+    src/adc/login/moderation_commands.cpp
     src/adc/login/output.cpp
     src/adc/login/presence.cpp
     src/adc/login/search.cpp
@@ -326,7 +327,7 @@ target_include_directories(dc24h_account_management PUBLIC include PRIVATE src/a
 target_link_libraries(dc24h_account_management PUBLIC dc24h_account_authentication dc24h_roles PRIVATE OpenSSL::Crypto dc24h_audit)
 target_compile_options(dc24h_account_management PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 
-add_library(dc24h_bans src/bans/repository.cpp)
+add_library(dc24h_bans src/bans/repository.cpp src/bans/plans.cpp)
 target_compile_features(dc24h_bans PUBLIC cxx_std_20)
 set_target_properties(dc24h_bans PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_bans PUBLIC include PRIVATE src/accounts)
@@ -468,6 +469,11 @@ add_library(dc24h_account_api
     src/api/accounts.cpp
     src/api/accounts/active_owner.cpp
     src/api/accounts/bans.cpp
+    src/api/accounts/ban_projection.cpp
+    src/api/accounts/live_bans.cpp
+    src/api/accounts/ban_decisions.cpp
+    src/api/accounts/moderation_cases.cpp
+    src/api/accounts/moderation_controls.cpp
     src/api/accounts/certificates.cpp
     src/api/accounts/configuration.cpp
     src/api/accounts/form.cpp
@@ -475,6 +481,7 @@ add_library(dc24h_account_api
     src/api/accounts/hub_profile.cpp
     src/api/accounts/hublist.cpp
     src/api/accounts/kick.cpp
+    src/api/accounts/kick_history.cpp
     src/api/accounts/live_language.cpp
     src/api/accounts/maintenance.cpp
     src/api/accounts/management.cpp
@@ -490,7 +497,7 @@ add_library(dc24h_account_api
 )
 target_compile_features(dc24h_account_api PUBLIC cxx_std_20)
 target_include_directories(dc24h_account_api PUBLIC include)
-target_link_libraries(dc24h_account_api PUBLIC dc24h_api dc24h_admin dc24h_configuration)
+target_link_libraries(dc24h_account_api PUBLIC dc24h_api dc24h_admin dc24h_configuration PRIVATE dc24h_adc dc24h_text nlohmann_json::nlohmann_json)
 target_compile_options(dc24h_account_api PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 add_executable(dc24h-owner src/owner_admin.cpp)
 target_include_directories(dc24h-owner PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")

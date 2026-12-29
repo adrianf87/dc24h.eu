@@ -452,12 +452,22 @@ void check_stage4_ban_times(const Fixture& fixture, const char* executable, cons
 
     const HttpClient api(fixture);
     constexpr std::string_view path = "/api/v1/stage4/admin";
-    const auto [create_status, created] = api.post(path, {{"operation", "bans.create"}, {"session_digest", session},
-        {"kind", "ip"}, {"subject", "192.0.2.202"}, {"reason", "Stage IV temporary fixture"}, {"expiry", "duration:3600"}});
+    const std::string operation_id = "cca82b00-b2d0-41bd-b36a-94cc645ad373";
+    Form draft{{"operation", "bans.create"}, {"session_digest", session}, {"operation_id", operation_id},
+        {"kind", "ip"}, {"subject", "192.0.2.202"}, {"reason", "Stage IV temporary fixture"}, {"expiry", "duration:3600"}};
+    const auto [create_status, created] = api.post(path, draft);
     require(create_status == 200, "Stage IV ban creation failed");
     const auto& ban = created.at("ban");
     require(ban.at("expires_at") == ban.at("created_at").get<long long>() + 3600 &&
             created.at("observed_at").is_number_integer() && created.at("observed_at") >= ban.at("created_at"));
+    const auto replay = api.post(path, draft);
+    require(replay.status == 200 && replay.body.at("ban") == ban);
+    const auto receipt = api.post(path, {{"operation", "bans.operation"}, {"session_digest", session},
+        {"operation_id", operation_id}});
+    require(receipt.status == 200 && receipt.body.at("ban") == ban);
+    draft["reason"] = "Different Stage IV decision";
+    const auto conflict = api.post(path, draft);
+    require(conflict.status == 409 && conflict.body.at("error") == "operation_conflict");
     const auto [revoke_status, revoked] = api.post(path, {{"operation", "bans.revoke"}, {"session_digest", session},
         {"id", field(ban, "id")}, {"revision", field(ban, "revision")}});
     require(revoke_status == 200, "Stage IV ban revocation failed");

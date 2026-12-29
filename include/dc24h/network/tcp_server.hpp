@@ -32,7 +32,7 @@
 
 namespace dc24h::logging { class Logger; }
 namespace dc24h::admin { class LiveHubCommands; }
-namespace dc24h::adc { class AuthenticationSource; }
+namespace dc24h::adc { class AuthenticationSource; class LoginHub; }
 namespace dc24h::adcs { class Context; }
 
 namespace dc24h::network {
@@ -168,8 +168,7 @@ public:
     void publish_authentication(std::shared_ptr<const adc::AuthenticationSource> policy) noexcept;
     void note_ban_refresh(bool success) noexcept;
     // Bounded single-slot handoff; the reactor alone changes live sessions.
-    [[nodiscard]] std::optional<admin::KickError> request_kick(admin::VerifiedKickActor actor,
-        std::uint64_t target,std::string_view reason);
+    [[nodiscard]] bool run_moderation(std::function<void(adc::LoginHub&)> action);
     // Plain copy of ready sessions. The mutex guards this copy only.
     // Session models stay on the reactor thread.
     [[nodiscard]] users::PresenceDirectory presence() const;
@@ -178,11 +177,11 @@ public:
 
 private:
     bool restart_requested_{};
-    struct KickJob;
+    struct ModerationJob;
     struct Reactor;
     void wake_reactor() noexcept;
-    std::mutex kick_mu_;
-    std::shared_ptr<KickJob> kick_job_;
+    std::mutex moderation_mu_;
+    std::shared_ptr<ModerationJob> moderation_job_;
     logging::Logger& logger_;
     Options options_;
     int wake_fd_{-1};

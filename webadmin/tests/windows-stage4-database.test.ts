@@ -33,7 +33,7 @@ test("Windows Stage IV database input selects distinct local SQL identities and 
 test("Windows verifies exact native catalog bytes including multi-statement migration framing", () => {
   const root = new URL("../../", import.meta.url);
   const history = nativeMigrationHistory(fileURLToPath(root));
-  assert.equal(history.length, 14);
+  assert.equal(history.length, 15);
   const manifest = JSON.parse(readFileSync(new URL("database/migrations/manifest.json", root), "utf8"));
   const inputs = manifest.migrations[13].files.map((file: string) => {
     const sql = readFileSync(new URL("database/migrations/" + file, root));

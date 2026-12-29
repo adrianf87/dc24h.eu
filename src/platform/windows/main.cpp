@@ -61,8 +61,8 @@ void prepare_runtime_settings(Settings& settings) {
     if (settings.database.enabled) {
         database::Connection db(settings.database);
         const auto schema = database::inspect_migrations(db);
-        if (schema.dirty || schema.pending || schema.current_version != 14) {
-            throw std::runtime_error("MariaDB requires a clean version 14 schema");
+        if (schema.dirty || schema.pending || schema.current_version != schema.latest_version) {
+            throw std::runtime_error("MariaDB requires the current, clean schema");
         }
         settings.login.bans = bans::Repository(db).load(bans::Directory::now());
         if (!settings.account_key.empty()) {

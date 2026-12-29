@@ -1,4 +1,5 @@
 #include "dc24h/bans/repository.hpp"
+#include "dc24h/bans/plans.hpp"
 #include "dc24h/accounts/registration.hpp"
 #include "dc24h/accounts/password_security.hpp"
 #include "dc24h/accounts/identity_mapping.hpp"
@@ -61,6 +62,15 @@ void unit(){
     require(overlap.ip("192.0.2.1",100).has_value()&&!overlap.ip("192.0.2.1",100)->expires_at);
     require(overlap.cid(cid,29).has_value()&&!overlap.cid(cid,30)&&overlap.account(8,29).has_value()&&!overlap.account(8,30));
     Record bad{1,Kind::ip,"127.0.0.1","bad\nreason",1,{},1,{},{},1};rejects(ErrorKind::invalid_record,[&]{validate(bad);});
+    const auto address = *security::AuthenticationAddress::parse("192.0.2.4");
+    Directory exceptions({{Kind::ip,"192.0.2.0/24",{},19,1},{Kind::ip,"192.0.2.4",20,20,1}},42,
+        {{7,Feature::public_chat,20,31}},{{19,7,30}});
+    require(exceptions.maybe_excepted(address,19) && exceptions.ip_for_account(address,7,19)->expires_at==20);
+    require(!exceptions.ip_for_account(address,7,20) && exceptions.ip_for_account(address,8,20).has_value());
+    require(exceptions.ip_for_account(address,7,30).has_value());
+    require(exceptions.restricted(7,Feature::public_chat,20) && !exceptions.restricted(7,Feature::search,20));
+    require(!exceptions.restricted(7,Feature::public_chat,31));
+    require(exceptions.policy_revision()==42 && exceptions.contains(19,1,100) && !exceptions.contains(20,1,20));
 }
 accounts::StoredAccount create(database::Connection& db,std::string name,accounts::Role role){auto r=accounts::RegistrationService(db).create_account(name,password,10);return accounts::AccountRepository(db).update(r,std::get<accounts::Account>(r.account.with_access(role,accounts::Status::active,10)));}
 void integration(const database::Options& options){
@@ -120,6 +130,60 @@ void integration(const database::Options& options){
     auto next=service.create(op,password,Kind::ip,"192.0.2.102","Replacement",40,35);
     require(repository.load(35)->ip("192.0.2.102",35).has_value());(void)service.revoke(op,password,next,36);
     db.execute("DELETE FROM dc24h_bans WHERE reason IN ('Expired paging','Relative fixture')");
+    const std::string user_id = std::to_string(user.account.id().value());
+    const std::string owner_id = std::to_string(owner.account.id().value());
+    const std::array invalid_group{Proposal{Kind::account,user_id,"Valid target",100},
+        Proposal{Kind::account,owner_id,"Forbidden target",100}};
+    rejects(ErrorKind::forbidden,[&] { (void)service.change_authenticated(op,invalid_group,{},50,{}); });
+    require(repository.list(0,Filter::active,50).empty());
+    const std::array group{Proposal{Kind::account,user_id,"Batch fixture",100},
+        Proposal{Kind::ip,"192.0.2.22","Batch fixture",100}};
+    constexpr RequestKey batch{"c3b121ef-7c35-4bdb-acc9-a20cc9e582bb","first intent"};
+    const auto created = service.change_authenticated(op,group,{},50,batch);
+    require(created.size()==2 && service.change_authenticated(op,group,{},50,batch)==created);
+    rejects(ErrorKind::conflict,[&] {
+        (void)service.change_authenticated(op,group,{},50,{batch.operation_id,"different intent"});
+    });
+    const auto policy = repository.load(50);
+    const Proposal replacement{Kind::account,user_id,"Shorter replacement",80};
+    const auto corrected = service.change_authenticated(op,std::span(&replacement,1),created[0],51,{}).front();
+    const auto observed = repository.load(51);
+    require(observed->policy_revision()>policy->policy_revision() && !observed->contains(created[0].id,1,51) &&
+        observed->contains(corrected.id,1,51) && corrected.expires_at==80 && repository.find(created[0].id)->revoked_at==51);
+    (void)service.revoke_authenticated(op,corrected,52,Service::Session::webadmin);
+    (void)service.revoke_authenticated(op,created[1],52,Service::Session::webadmin);
+
+    Plans plans(db);
+    require(!plans.approval_enabled());
+    plans.set_approval(owner,true);
+    const Proposal permanent{Kind::ip,"192.0.2.24","Approval fixture",{}};
+    rejects(ErrorKind::approval_required,[&] {
+        (void)service.change_authenticated(op,std::span(&permanent,1),{},60,{});
+    });
+    constexpr auto approval_key = "fb46c045-9d6c-4c12-8d56-a7ed648e362a";
+    const auto pending = plans.submit(op,approval_key,permanent,{},{},60);
+    require(pending.requires_approval && pending.state=="pending" &&
+        plans.submit(op,approval_key,permanent,{},{},61).id==pending.id);
+    rejects(ErrorKind::forbidden,[&] { (void)plans.decide(op,pending.id,pending.revision,"approve",61); });
+    const auto approved = plans.decide(owner,pending.id,pending.revision,"approve",61);
+    require(approved.state=="active" && approved.result && repository.find(*approved.result)->subject==permanent.subject);
+    (void)service.revoke_authenticated(op,*repository.find(*approved.result),62,Service::Session::webadmin);
+    plans.set_approval(owner,false);
+
+    db.execute_prepared("INSERT INTO dc24h_moderation_duties "
+        "(account_id,starts_at,ends_at,max_seconds,channels,scope) VALUES (?,60,70,900,'webadmin','account')",
+        {op.account.id().value()});
+    const Proposal scheduled{Kind::account,user_id,"Expired duty fixture",90};
+    const auto planned = plans.submit(op,"04a90914-9e97-4c51-a885-0a6fb8065812",scheduled,68,{},65);
+    plans.activate_due(70);
+    require(plans.list(0).front().id==planned.id && plans.list(0).front().state=="refused");
+    db.execute_prepared("DELETE FROM dc24h_moderation_duties WHERE account_id=?", {op.account.id().value()});
+    db.execute_prepared("INSERT INTO dc24h_moderation_mail_preferences(account_id,enabled) VALUES (?,1)",
+        {user.account.id().value()});
+    const auto notice = service.change_authenticated(op,std::span(&scheduled,1),{},71,{}).front();
+    (void)service.revoke_authenticated(op,notice,72,Service::Session::webadmin);
+    require(db.scalar("SELECT COUNT(*) FROM dc24h_moderation_mail WHERE ban_id=? AND state='pending'",
+        {std::to_string(notice.id)})=="2");
     require(!db.in_transaction());
 }
 void lost_commit(const database::Options& options,std::uint64_t actor){

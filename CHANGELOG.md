@@ -1,5 +1,14 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 95
+
+- Add private warnings, session-specific kick previews, cancellable delayed kicks, flood observations, technical reconnect checks, approved redirects and small groups of independently resolved kicks.
+- Show kick history with categories, instance IDs, reason text, role-gated staff notes and the outcome of the original request after a retry.
+- Preview normalized ban targets and their observed impact. Show the database decision and the policy accepted by the running instance, including overlapping rules and earlier observed activation.
+- Add short cooldowns, atomic replacements and batches, checked imports, scheduled bans, independent approval and review queues.
+- Add moderation cases, appeals, an account inbox with optional email notices, bounded staff duties, account feature restrictions and rule-specific exceptions for authenticated ADCS users.
+- Ship migration 15 and the Build 95 upgrade inventory for Linux and Windows. Stage IV keeps schema version 11.
+
 ## dc24h.eu RC.2 Build 94
 
 - Use shared INI hub policies on Windows and allow multiple IPv4 and IPv6 listeners in one instance. Run the command bot, durable ADC moderation and hublist registration with the shared C++ logic.

@@ -297,6 +297,16 @@ test("Stage IV ban history counts down from the server clock and reloads the fil
       return route.fulfill({ json: { schema: 1, data: { ...metadata,
         ban: { ...ban, revoked_at: 104, revoked_by: "1", revision: "4" } } } });
     }
+    if (operation.operation === "bans.status") {
+      return route.fulfill({ json: { schema: 1, data: {
+        ban: revoked ? { ...ban, revoked_at: 104, revoked_by: "1", revision: "4" } : ban,
+        state: revoked ? "revoked" : "expired",
+        sql_revision: revoked ? "4" : "3", hub_revision: revoked ? "4" : "3",
+        observation: revoked ? "2" : "1", instance: "b".repeat(32), observed_at: 104,
+        applied_at: revoked ? 104 : 100, previously_applied_at: revoked ? 100 : null,
+        applied: true, active_in_hub: false, degraded: false,
+      } } });
+    }
     return route.fulfill({ json: { schema: 1, data: { ...metadata,
       bans: revoked ? [] : [ban], next_after: null } } });
   });
@@ -309,17 +319,79 @@ test("Stage IV ban history counts down from the server clock and reloads the fil
   await expect(history.getByRole("cell", { name: "Wygasła", exact: true })).toBeVisible({ timeout: 6000 });
   await filter.selectOption("expired");
   await history.getByRole("button", { name: "7", exact: true }).click();
-  await page.getByRole("checkbox", { name: "Potwierdzam tę zmianę." }).check();
-  const revoke = page.getByRole("button", { name: "Cofnij wybraną blokadę" });
+  await expect(page.getByText(/Bieżąca decyzja zastosowana/)).toBeVisible();
+  const action = page.getByRole("region", { name: "Cofnij wybraną blokadę" });
+  await action.getByRole("checkbox", { name: "Potwierdzam tę zmianę." }).check();
+  const revoke = action.getByRole("button", { name: "Cofnij wybraną blokadę" });
   await revoke.click();
-  await expect(history.getByText("Brak blokad pasujących do filtra.")).toBeVisible();
-  await expect(revoke).toBeDisabled();
+  await expect(history.getByText("Brak pasujących blokad.")).toBeVisible();
+  await expect(revoke).toHaveCount(0);
+  await expect(page.getByText(/Zaobserwowano wcześniejszą aktywację/)).toBeVisible();
   expect(operations).toEqual([
     { operation: "bans.list", after: "0", state: "temporary" },
     { operation: "bans.list", after: "0", state: "expired" },
-    { operation: "bans.revoke", id: "7", revision: "3" },
+    { operation: "bans.status", id: "7" },
+    { operation: "bans.revoke", id: "7", revision: "3", operation_id: expect.stringMatching(/^[0-9a-f-]{36}$/) },
     { operation: "bans.list", after: "0", state: "expired" },
+    { operation: "bans.status", id: "7" },
   ]);
+});
+
+test("Stage IV requires fresh confirmation when an IP ban affects more sessions", async ({ page }) => {
+  const instance = "b".repeat(32);
+  const subject = "192.0.2.0/24";
+  const ban = { id: "8", kind: "ip", subject, reason: "Test preview", created_at: 101, expires_at: 1001,
+    created_by: "1", revoked_at: null, revoked_by: null, revision: "1" };
+  let previews = 0;
+  let writes = 0;
+  await page.route("**/stage4/v1/**", async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith("/session")) return route.fulfill({ json: {
+      schema: 1, authenticated: true, role: "owner", csrf: "a".repeat(64),
+    } });
+    if (!path.endsWith("/admin")) return route.fulfill({ status: 404, json: { error: "not_found" } });
+    const envelope = (data: unknown) => route.fulfill({ json: { schema: 1, data } });
+    const operation = request.postDataJSON();
+    switch (operation.operation) {
+    case "bans.preview":
+      ++previews;
+      return envelope({ kind: "ip", subject, family: 4, prefix: 24, ready: Math.min(previews, 2),
+        logging_in: 0, staff: 0, sampled: 8, truncated: false, observed_at: previews === 1 ? 100 : 101,
+        instance, expires_at: 1001 });
+    case "bans.create":
+      expect(operation.subject).toBe(subject);
+      ++writes;
+      return envelope({ ban, observed_at: 101, maintenance: true, restart_required: false });
+    case "bans.list":
+      return envelope({ bans: [ban], next_after: null, observed_at: 101 });
+    case "bans.status":
+      return envelope({ ban, state: "temporary", sql_revision: "1", hub_revision: "1", observation: "1",
+        instance, observed_at: 101, applied_at: 101, previously_applied_at: null, applied: true,
+        active_in_hub: true, degraded: false });
+    default:
+      return route.fulfill({ status: 404, json: { error: "not_found" } });
+    }
+  });
+  await page.goto("/public-stage4/index.html#bans");
+  const action = page.getByRole("region", { name: "Dodaj blokadę" });
+  await action.getByLabel("Typ blokady").selectOption("ip");
+  await action.getByLabel("ID konta, CID lub adres IP").fill("192.0.2.127/24");
+  await action.getByLabel("Powód").fill("Test preview");
+  await action.getByRole("button", { name: "Sprawdź wpływ" }).click();
+  await expect(action.getByText(/^1 gotowe/)).toBeVisible();
+  const confirm = action.getByRole("checkbox", { name: "Potwierdzam tę zmianę." });
+  const save = action.getByRole("button", { name: "Dodaj blokadę" });
+  await confirm.check();
+  await save.click();
+  await expect(page.getByText(/Podgląd się zmienił/)).toBeVisible();
+  await expect(action.getByText(/^2 gotowe/)).toBeVisible();
+  await expect(confirm).not.toBeChecked();
+  expect(writes).toBe(0);
+  await confirm.check();
+  await save.click();
+  await expect(page.getByRole("region", { name: "Lista blokad" }).getByText("Zapisano zmianę.")).toBeVisible();
+  expect(writes).toBe(1);
 });
 
 test("Stage IV links open live probes, session moderation and transfer policy directly", async ({ page }) => {
@@ -346,6 +418,7 @@ test("Stage IV links open live probes, session moderation and transfer policy di
       expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
       expect(request.postDataJSON()).toEqual({
         operation: "kick.live", target_session: "1", instance, reason: "Synthetic test", confirm: "KICK",
+        operation_id: expect.stringMatching(/^[0-9a-f-]{36}$/), category: "other", rule_reference: "", staff_note: "",
       });
       return envelope({ kicked: true });
     }
@@ -365,7 +438,7 @@ test("Stage IV links open live probes, session moderation and transfer policy di
   await page.getByLabel("Powód").fill("Synthetic test");
   await page.getByLabel("Potwierdzam tę zmianę.").check();
   await page.getByRole("button", { name: "Rozłącz użytkownika" }).click();
-  await expect(page.getByText("Zapisano zmianę.")).toBeVisible();
+  await expect(page.getByText("Rozpoczęto zamykanie sesji.")).toBeVisible();
   await expect(page.getByText("GuestFixture")).toHaveCount(0);
   await expect(page.getByText("AdminFixture")).toBeVisible();
 

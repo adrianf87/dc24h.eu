@@ -96,6 +96,7 @@ const char* Error::what() const noexcept {
     case ErrorKind::not_found: return "Administrative account not found";
     case ErrorKind::unavailable: return "Administrative service unavailable";
     case ErrorKind::outcome_unknown: return "Administrative write outcome unknown";
+    case ErrorKind::approval_required: return "Another moderator must approve the ban";
     }
     return "Administrative command refused";
 }
@@ -119,12 +120,17 @@ Result Engine::execute(const Command& command) {
             Result result = [&]() -> Result {
                 if(command.action==Action::ban_create||command.action==Action::ban_revoke){
                     const auto actor=find(repository,command.actor);bans::Service bans(connection);
+                    if (session) {
+                        if (auto existing = bans.request_result(actor.account.id().value(), command.ban_request)) {
+                            return std::move(*existing);
+                        }
+                    }
                     if (command.action == Action::ban_create) {
                         const auto expires = command.duration_seconds ?
                             std::optional{bans::expires_after(command.time, *command.duration_seconds)} : command.expires_at;
                         if (session) {
                             return bans.create_authenticated(actor, command.ban_kind, command.subject, command.reason,
-                                expires, command.time, bans::Service::Session::webadmin);
+                                expires, command.time, bans::Service::Session::webadmin, command.ban_request);
                         }
                         return bans.create(actor, command.proof, command.ban_kind, command.subject, command.reason,
                             expires, command.time);
@@ -132,7 +138,8 @@ Result Engine::execute(const Command& command) {
                     const auto expected=dc24h::bans::Repository(connection).find(command.target.id);
                     if(!expected){fail(ErrorKind::not_found);}if(expected->revision!=command.target.revision){fail(ErrorKind::stale);}
                     if (session) {
-                        return bans.revoke_authenticated(actor, *expected, command.time, bans::Service::Session::webadmin);
+                        return bans.revoke_authenticated(actor, *expected, command.time, bans::Service::Session::webadmin,
+                            command.ban_request);
                     }
                     return bans.revoke(actor,command.proof,*expected,command.time);
                 }
@@ -156,7 +163,11 @@ Result Engine::execute(const Command& command) {
             static_assert(std::is_nothrow_move_constructible_v<Result>);
             record.success = true; return result;
         } catch(const bans::Error& e){
-            fail(e.kind()==bans::ErrorKind::forbidden?ErrorKind::forbidden:e.kind()==bans::ErrorKind::stale?ErrorKind::stale:e.kind()==bans::ErrorKind::not_found?ErrorKind::not_found:e.kind()==bans::ErrorKind::invalid_input?ErrorKind::invalid_input:ErrorKind::unavailable);
+            fail(e.kind()==bans::ErrorKind::forbidden?ErrorKind::forbidden:
+                e.kind()==bans::ErrorKind::stale || e.kind()==bans::ErrorKind::conflict?ErrorKind::stale:
+                e.kind()==bans::ErrorKind::not_found?ErrorKind::not_found:
+                e.kind()==bans::ErrorKind::approval_required?ErrorKind::approval_required:
+                e.kind()==bans::ErrorKind::invalid_input?ErrorKind::invalid_input:ErrorKind::unavailable);
         } catch (const accounts::ManagementError& e) {
             fail(e.kind()==accounts::ManagementErrorKind::stale ? ErrorKind::stale :
                  e.kind()==accounts::ManagementErrorKind::unauthorized ? ErrorKind::forbidden :

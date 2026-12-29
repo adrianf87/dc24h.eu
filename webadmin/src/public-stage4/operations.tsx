@@ -4,10 +4,15 @@ import {
   Activity, ArrowRightLeft, Ban, ClipboardList, Database, Gavel, Globe2, LayoutDashboard, LockKeyhole,
   MessageSquare, RefreshCw, Search, Server, Settings2, ShieldCheck, UserRound, UsersRound,
 } from "lucide-react";
-import { AccountsPanel, AuditPanel, BansPanel, PermissionsPanel } from "./operations/access.tsx";
+import { AccountsPanel, AuditPanel, PermissionsPanel } from "./operations/access.tsx";
+import { BansPanel } from "./operations/bans.tsx";
+import { AccountRestrictions, BanBatch, BanPlans, BanReviews } from "./operations/ban-advanced.tsx";
 import { CertificateSettings, TlsPanel } from "./operations/certificates.tsx";
 import { HublistPanel } from "./operations/hublist.tsx";
-import { ChatPanel, HubMetricsPanel, HubPanel, OnlineUsersPanel } from "./operations/live.tsx";
+import { KickHistory } from "./operations/kick-history.tsx";
+import { ModerationCases, ModerationRecords } from "./operations/moderation-cases.tsx";
+import { ApprovedRedirects, BanExceptions, ModerationDuties } from "./operations/moderation-settings.tsx";
+import { ChatPanel, HubMetricsPanel, HubPanel, OnlineUsersPanel, type SelectedBan } from "./operations/live.tsx";
 import { MaxMindPanel } from "./operations/maxmind.tsx";
 import { HubProfilePanel } from "./operations/profile.tsx";
 import { WindowsHubService, WindowsStartupSettings } from "./operations/windows-maintenance.tsx";
@@ -26,6 +31,7 @@ const views = {
   moderation: { title: local("Moderation rules and counters", "Reguły i statystyki moderacji"),
     label: local("Rules and counters", "Reguły i statystyki"), icon: Gavel },
   bans: { title: t.bansTitle, label: t.bans, icon: Ban },
+  cases: { title: local("Moderation cases", "Sprawy moderacyjne"), label: local("Cases", "Sprawy"), icon: ClipboardList },
   audit: { title: t.auditTitle, label: t.audit, icon: ClipboardList },
   profile: { title: local("Hub profile", "Profil huba"), icon: Server },
   configuration: { title: local("Startup configuration", "Konfiguracja startowa"),
@@ -39,7 +45,7 @@ type View = keyof typeof views;
 const navigation: { label: string; items: View[] }[] = [
   { label: t.monitoring, items: ["overview", "hub", "users", "chat", "search", "transfers"] },
   { label: t.navAccess, items: ["accounts", "permissions"] },
-  { label: t.navModeration, items: ["moderation", "bans", "audit"] },
+  { label: t.navModeration, items: ["moderation", "bans", "cases", "audit"] },
   { label: t.navSettings, items: ["profile", "configuration", "hublist", "maxminddb", "certificates", "renewal"] },
 ];
 const viewLabel = (view: typeof views[View]) => "label" in view ? view.label : view.title;
@@ -51,11 +57,12 @@ const currentView = (): View => {
 export function Operations({ csrf, role, overview, capabilities }:
   { csrf: string; role: "owner" | "administrator"; overview: ReactNode; capabilities: Stage4Capabilities }) {
   const [requested, setRequested] = useState(currentView);
+  const [banDraft, setBanDraft] = useState<SelectedBan | null>(null);
   const content = useRef<HTMLDivElement>(null);
   const owner = role === "owner";
   const available = (view: View) => {
     if (view === "hub" || view === "configuration") return capabilities.hubMonitor || capabilities.windowsMaintenance === true;
-    if (["users", "chat", "search", "transfers", "moderation"].includes(view)) return capabilities.hubMonitor;
+    if (["users", "chat", "search", "transfers"].includes(view)) return capabilities.hubMonitor;
     if (["profile", "hublist"].includes(view)) return capabilities.hubControl;
     if (["certificates", "renewal"].includes(view)) return capabilities.tlsControl;
     return view !== "maxminddb" || capabilities.geoip !== "none";
@@ -111,13 +118,26 @@ export function Operations({ csrf, role, overview, capabilities }:
         {section === "overview" && overview}
         {section === "hub" && capabilities.hubMonitor && <HubPanel/>}
         {section === "hub" && capabilities.windowsMaintenance && <WindowsHubService csrf={csrf} owner={owner}/>}
-        {section === "users" && <OnlineUsersPanel csrf={csrf} role={role} canKick={capabilities.hubControl}/>}
+        {section === "users" && <OnlineUsersPanel csrf={csrf} role={role} canKick={capabilities.hubControl} prepareBan={draft => {
+          setBanDraft(draft);
+          window.location.hash = "bans";
+        }}/>}
         {section === "chat" && <ChatPanel/>}
         {(section === "search" || section === "transfers" ||
           section === "moderation" || section === "configuration") && capabilities.hubMonitor && <HubMetricsPanel view={section}/>}
         {section === "configuration" && capabilities.windowsMaintenance && <WindowsStartupSettings csrf={csrf} owner={owner}/>}
         {section === "accounts" && <AccountsPanel csrf={csrf} role={role}/>}
-        {section === "bans" && <BansPanel csrf={csrf}/>}
+        {section === "bans" && <div className="view-stack">
+          <BansPanel csrf={csrf} live={capabilities.hubControl} prepared={banDraft}/>
+          <div className="operation-split balanced-split"><BanPlans csrf={csrf} owner={owner}/><BanBatch csrf={csrf} owner={owner}/></div>
+          <div className="operation-split balanced-split"><BanReviews csrf={csrf}/><AccountRestrictions csrf={csrf}/></div>
+          {owner && <BanExceptions csrf={csrf}/>}
+        </div>}
+        {section === "moderation" && <KickHistory csrf={csrf}/>}
+        {section === "moderation" && <ModerationDuties csrf={csrf} owner={owner}/>}
+        {section === "moderation" && owner && <ApprovedRedirects csrf={csrf}/>}
+        {section === "moderation" && owner && <ModerationRecords csrf={csrf}/>}
+        {section === "cases" && <ModerationCases csrf={csrf} owner={owner}/>}
         {section === "audit" && <AuditPanel csrf={csrf}/>}
         {section === "permissions" && <PermissionsPanel csrf={csrf}/>}
         {section === "profile" && <HubProfilePanel csrf={csrf}/>}

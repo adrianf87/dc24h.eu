@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "dc24h/admin/moderation_reason.hpp"
 
 namespace dc24h::api::accounts_detail {
 using namespace accounts;
@@ -6,12 +7,29 @@ using namespace accounts;
 std::string stage4_admin(const Request& request, const database::Options& options, admin::Engine& engine, bool& written) {
     if (request.method != "POST") { throw HttpError{405,"method_not_allowed"}; }
     Fields fields;
-    form(request.body, fields);
+    form(request.body, fields, 12);
     const auto operation = fields.get("operation");
     database::Connection connection(options);
+    if (operation == "appeals.public") { return public_appeal(fields,connection,written); }
     const auto now = stage4_now();
     const auto actor = stage4_actor(connection, fields.get("session_digest"), now,
-        operation != "accounts.password" && operation != "audit.list");
+        operation != "accounts.password" && operation != "audit.list" && !operation.starts_with("kicks.") &&
+        !operation.starts_with("my."));
+    if (operation == "kicks.list" || operation == "kicks.detail" || operation == "kicks.operation") {
+        return kick_history(fields, connection, actor);
+    }
+    if (operation.starts_with("cases.") || operation.starts_with("my.")) {
+        return moderation_cases(fields, connection, actor, written);
+    }
+    if (operation.starts_with("restrictions.") || operation.starts_with("duties.") ||
+        operation.starts_with("exceptions.") || operation.starts_with("redirects.") ||
+        operation == "bans.reviews" || operation == "bans.review.set") {
+        return moderation_controls(fields, connection, actor, written);
+    }
+    if (operation.starts_with("bans.") && operation != "bans.create" && operation != "bans.revoke" &&
+        operation != "bans.list" && operation != "bans.operation") {
+        return ban_decisions(fields, connection, actor, written);
+    }
     if (operation == "maxminddb.status") {
         fields.exact({"operation","session_digest"});
         return response(200, "{\"authorized\":true}");
@@ -38,6 +56,16 @@ std::string stage4_admin(const Request& request, const database::Options& option
     const auto require = [&](security::Permission permission) {
         if (!security::allows(actor.role, permission)) { throw HttpError{403,"forbidden"}; }
     };
+    if (operation == "bans.operation") {
+        require(security::Permission::ban_users);
+        require(security::Permission::manage_blocks);
+        fields.exact({"operation","session_digest","operation_id"});
+        const auto id = fields.get("operation_id");
+        if (!admin::moderation_operation_id(id)) { bad(); }
+        const auto record = bans::Service(connection).request_result(actor.account.id, {id, {}});
+        if (!record) { throw HttpError{404,"not_found"}; }
+        return ban_write_response(*record);
+    }
     if (operation == "session.idle.get" || operation == "session.idle.set") {
         require(security::Permission::manage_configuration);
         if (operation == "session.idle.set") {
@@ -104,8 +132,13 @@ std::string stage4_admin(const Request& request, const database::Options& option
     if (*action == admin::Action::ban_create || *action == admin::Action::ban_revoke) {
         require(security::Permission::ban_users);
         require(security::Permission::manage_blocks);
+        std::string intent;
+        std::optional<std::string> canonical;
+        const bool tracked = fields.values.contains("operation_id");
+        if (tracked && !admin::moderation_operation_id(fields.get("operation_id"))) { bad(); }
         if (*action == admin::Action::ban_create) {
-            fields.exact({"operation","session_digest","kind","subject","reason","expiry"});
+            if (tracked) { fields.exact({"operation","session_digest","kind","subject","reason","expiry","operation_id"}); }
+            else { fields.exact({"operation","session_digest","kind","subject","reason","expiry"}); }
             const auto kind = bans::parse_kind(fields.get("kind"));
             if (!kind) { bad(); }
             command.ban_kind = *kind;
@@ -115,10 +148,22 @@ std::string stage4_admin(const Request& request, const database::Options& option
             if (expiry.starts_with("duration:")) { command.duration_seconds = number(expiry.substr(9)); }
             else if (expiry.starts_with("until:")) { command.expires_at = static_cast<bans::Timestamp>(number(expiry.substr(6))); }
             else if (expiry != "permanent") { bad(); }
+            if (tracked) {
+                canonical = bans::canonical_subject(*kind, command.subject);
+                if (!canonical) { bad(); }
+                command.subject = *canonical;
+                intent = "create\n" + std::string(bans::kind_key(*kind)) + "\n" + *canonical + "\n" +
+                    std::string(expiry) + "\n" + std::string(command.reason);
+            }
         } else {
-            fields.exact({"operation","session_digest","id","revision"});
+            if (tracked) { fields.exact({"operation","session_digest","id","revision","operation_id"}); }
+            else { fields.exact({"operation","session_digest","id","revision"}); }
             command.target = {number(fields.get("id")),number(fields.get("revision"))};
+            if (tracked) {
+                intent = "revoke\n" + std::to_string(command.target.id) + "\n" + std::to_string(command.target.revision);
+            }
         }
+        if (tracked) { command.ban_request = {fields.get("operation_id"), intent}; }
         const auto result = engine.execute(command);
         written = true;
         return ban_write_response(std::get<bans::Record>(result));

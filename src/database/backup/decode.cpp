@@ -35,10 +35,11 @@ std::vector<std::vector<Row>> parse_body(std::string_view body) {
     Cursor cursor(body);
     if (cursor.bytes(magic.size()) != magic) { refuse(); }
     const auto version = cursor.u32();
-    const bool legacy = version == 9 || version == 10;
+    const auto expected = version == backup_schema_version ? std::size(tables) :
+        version == 14 ? pre_moderation_table_count :
+        version == 9 || version == 10 ? pre_moderation_table_count - 1 : 0;
     const auto table_count = cursor.u32();
-    if ((!legacy && version != backup_schema_version) ||
-        table_count != std::size(tables) - (legacy ? 1 : 0)) { refuse(); }
+    if (expected == 0 || table_count != expected) { refuse(); }
     std::vector<std::vector<Row>> stored;
     stored.reserve(table_count);
     for (std::size_t index = 0; index < table_count; ++index) {

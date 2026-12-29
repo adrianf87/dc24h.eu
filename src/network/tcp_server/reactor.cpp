@@ -229,15 +229,15 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
             if (stop_.stop_requested() || restart_requested_) {
                 reactor_exit.begin();
                 listeners.clear();
-                std::shared_ptr<KickJob> kick;
+                std::shared_ptr<ModerationJob> moderation;
                 {
-                    const std::lock_guard lock(kick_mu_);
-                    kick = std::move(kick_job_);
+                    const std::lock_guard lock(moderation_mu_);
+                    moderation = std::move(moderation_job_);
                 }
-                if (kick) {
-                    const std::lock_guard lock(kick->mutex);
-                    kick->cancelled = true;
-                    kick->done.notify_one();
+                if (moderation) {
+                    const std::lock_guard lock(moderation->mutex);
+                    moderation->cancelled = true;
+                    moderation->done.notify_one();
                 }
                 const auto now = Clock::now();
                 drain_deadline = now + drain_budget;

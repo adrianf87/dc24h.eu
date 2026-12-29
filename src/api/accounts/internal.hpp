@@ -54,6 +54,7 @@ std::string json(const accounts::StoredAccount& stored);
 void form(std::string_view body, Fields& fields, std::size_t maximum_fields = 7);
 
 std::string ban_write_response(const bans::Record& record);
+std::string ban_record_json(const bans::Record& record);
 std::string serve_bans(const Request& request, admin::Engine& engine, std::uint64_t actor, bool& written);
 std::string access_json(const admin::IssuedAccess& issued, accounts::Role role, security::RolePolicy roles);
 std::string issue_access(const Request& request, admin::AccessGate& gate, security::RolePolicy roles);
@@ -85,5 +86,12 @@ std::string select_certificate(database::Connection& connection, std::uint64_t a
 std::string stage4_certificate_selection(const Fields& fields, database::Connection& connection, const Stage4Actor& actor);
 std::string webadmin_host(const Request& request, const database::Options& options);
 std::string stage4_admin(const Request& request, const database::Options& options, admin::Engine& engine, bool& written);
+std::string kick_history(const Fields& fields, database::Connection& connection, Stage4Actor actor);
+std::string live_bans(const Fields& fields, database::Connection& connection, Stage4Actor actor,
+    const LiveModerator& live, std::string_view instance, bool degraded);
+std::string ban_decisions(const Fields& fields, database::Connection& connection, Stage4Actor actor, bool& written);
+std::string moderation_cases(const Fields& fields, database::Connection& connection, Stage4Actor actor, bool& written);
+std::string public_appeal(const Fields& fields, database::Connection& connection, bool& written);
+std::string moderation_controls(const Fields& fields, database::Connection& connection, Stage4Actor actor, bool& written);
 
 } // namespace dc24h::api::accounts_detail

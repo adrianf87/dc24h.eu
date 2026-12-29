@@ -1000,6 +1000,10 @@ void user_limits(const Suite& suite) {
     includes(newcomer.command("!hubinfo"), R"(Users:\s4\s/\s2)");
     Peer blocked(hub, config, false);
     refused(blocked, blocked.identify("GlobalLimit", 83), global_limit);
+    expect_equal(replacement.command("!webadmin set users.max_users default"), R"(Saved\susers.max_users)");
+    expect_equal(replacement.command("!webadmin get users.max_users"), "users.max_users=3");
+    expect_equal(replacement.command("!webadmin set users.max_users_0  default"), R"(Saved\susers.max_users_0)");
+    expect_equal(replacement.command("!webadmin get users.max_users_0"), "users.max_users_0=1");
     hub.stop();
 }
 
@@ -2232,6 +2236,14 @@ void run_adc(const Suite& suite, const std::string& seeder, bool live_only) {
         GRANT SELECT,INSERT,UPDATE ON dc24h.dc24h_bans TO 'adc_runtime'@'localhost';
         GRANT SELECT,INSERT,UPDATE ON dc24h.dc24h_audit_events TO 'adc_runtime'@'localhost';
         GRANT SELECT,INSERT,UPDATE (outcome) ON dc24h.dc24h_live_kick_audit TO 'adc_runtime'@'localhost';
+        GRANT SELECT,INSERT,UPDATE (result,resolved_at) ON dc24h.dc24h_live_kick_details TO 'adc_runtime'@'localhost';
+        GRANT SELECT ON dc24h.dc24h_account_restrictions TO 'adc_runtime'@'localhost';
+        GRANT SELECT ON dc24h.dc24h_ban_ip_exceptions TO 'adc_runtime'@'localhost';
+        GRANT SELECT ON dc24h.dc24h_moderation_duties TO 'adc_runtime'@'localhost';
+        GRANT SELECT ON dc24h.dc24h_moderation_settings TO 'adc_runtime'@'localhost';
+        GRANT SELECT ON dc24h.dc24h_ban_plans TO 'adc_runtime'@'localhost';
+        GRANT SELECT ON dc24h.dc24h_moderation_mail_preferences TO 'adc_runtime'@'localhost';
+        GRANT SELECT, INSERT ON dc24h.dc24h_moderation_mail TO 'adc_runtime'@'localhost';
         GRANT SELECT ON dc24h.dc24h_schema_migrations TO 'adc_runtime'@'localhost';
         GRANT SELECT ON dc24h.dc24h_accounts TO 'adc_runtime'@'localhost';
         GRANT SELECT ON dc24h.dc24h_account_identities TO 'adc_runtime'@'localhost';

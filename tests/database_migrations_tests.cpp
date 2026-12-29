@@ -31,7 +31,7 @@ std::string checksum(std::span<const std::string_view> sql) {
 void unit() {
     const auto& entries = detail::builtin_migrations;
     detail::validate_catalog(entries);
-    require(migration_catalog().size() == 14 && entries[0].info.version == 1 && entries[1].info.version == 2);
+    require(migration_catalog().size() == 15 && entries[0].info.version == 1 && entries[1].info.version == 2);
     require(entries[8].info.version == 9 && entries[8].info.name == "audit_events");
     require(entries[9].info.version == 10 && entries[9].info.name == "configuration_audit");
     require(entries[10].info.version == 11 && entries[10].info.name == "hub_service_audit");
@@ -287,6 +287,7 @@ void integration(const Options& options) {
     // Upgrade v8 -> v13 without changing account or ban rows.
     const auto before_accounts=c.query("SELECT id,name,role,status,revision FROM dc24h_accounts ORDER BY id");
     const auto before_ban_rows=c.query("SELECT id,kind,subject,reason,created_at,expires_at,created_by,revoked_at,revoked_by,revision FROM dc24h_bans ORDER BY id");
+    c.execute("DROP TABLE dc24h_moderation_mail,dc24h_moderation_mail_preferences,dc24h_ban_ip_exceptions,dc24h_moderation_case_events,dc24h_moderation_cases,dc24h_moderation_redirects,dc24h_moderation_duties,dc24h_moderation_settings,dc24h_account_restrictions,dc24h_ban_reviews,dc24h_ban_plans,dc24h_ban_replacements,dc24h_ban_requests,dc24h_live_kick_details");
     c.execute("DROP TABLE dc24h_live_kick_audit");
     c.execute("DROP TABLE dc24h_audit_events");c.execute("DELETE FROM dc24h_schema_migrations WHERE version>=9");
     const auto v13 = std::span(detail::builtin_migrations).first(13);
@@ -304,10 +305,11 @@ void integration(const Options& options) {
         "(4,40,'users.kick',?,'session',103,'failed')", {actor,actor,actor,actor,actor}).affected_rows == 4);
     const auto maintenance = c.query("SELECT * FROM dc24h_audit_events WHERE id=1").rows;
     const auto kicks = c.query("SELECT id,occurred_at,actor_id,target_id,outcome FROM dc24h_audit_events WHERE id>1 ORDER BY id").rows;
-    require(migrate(c) == 1 && migrate(c) == 0);
+    require(migrate(c) == 2 && migrate(c) == 0);
     require(c.query("SELECT * FROM dc24h_audit_events").rows == maintenance);
     require(c.query("SELECT id,occurred_at,actor_id,target_id,outcome FROM dc24h_live_kick_audit ORDER BY id").rows == kicks);
     // Return to the v7 prefix so the role-constraint upgrade stays contiguous.
+    c.execute("DROP TABLE dc24h_moderation_mail,dc24h_moderation_mail_preferences,dc24h_ban_ip_exceptions,dc24h_moderation_case_events,dc24h_moderation_cases,dc24h_moderation_redirects,dc24h_moderation_duties,dc24h_moderation_settings,dc24h_account_restrictions,dc24h_ban_reviews,dc24h_ban_plans,dc24h_ban_replacements,dc24h_ban_requests,dc24h_live_kick_details");
     c.execute("DROP TABLE dc24h_live_kick_audit");
     c.execute("DROP TABLE dc24h_audit_events");c.execute("DELETE FROM dc24h_schema_migrations WHERE version>=9");
     require(c.execute_prepared("DELETE FROM dc24h_accounts WHERE id=?", {actor}).affected_rows == 1);
@@ -345,6 +347,7 @@ void integration(const Options& options) {
     rejects(MigrationErrorKind::history, [&] { (void)migrate(c); });
     require(c.scalar("SELECT COUNT(*) FROM information_schema.tables WHERE TABLE_SCHEMA=DATABASE() "
         "AND TABLE_NAME='dc24h_schema_migrations'") == "0");
+    c.execute("DROP TABLE dc24h_moderation_mail,dc24h_moderation_mail_preferences,dc24h_ban_ip_exceptions,dc24h_moderation_case_events,dc24h_moderation_cases,dc24h_moderation_redirects,dc24h_moderation_duties,dc24h_moderation_settings,dc24h_account_restrictions,dc24h_ban_reviews,dc24h_ban_plans,dc24h_ban_replacements,dc24h_ban_requests,dc24h_live_kick_details");
     c.execute("DROP TABLE dc24h_live_kick_audit");
     c.execute("DROP TABLE dc24h_audit_events");
     c.execute("DROP TABLE dc24h_bans");
@@ -352,14 +355,14 @@ void integration(const Options& options) {
     c.execute("DROP TABLE dc24h_account_identities");
     c.execute("DROP TABLE dc24h_account_credentials");
     c.execute("DROP TABLE dc24h_accounts");
-    require(inspect_migrations(c).current_version == 0 && inspect_migrations(c).pending == 14);
+    require(inspect_migrations(c).current_version == 0 && inspect_migrations(c).pending == 15);
     // Simulate interruption after the immutable v1 DDL and before its INSERT.
     c.execute(detail::builtin_migrations[0].statements.front());
     require(inspect_migrations(c).dirty);
     rejects(MigrationErrorKind::dirty, [&] { (void)migrate(c); });
     require(c.scalar("SELECT COUNT(*) FROM dc24h_schema_migrations") == "0");
     c.execute("DROP TABLE dc24h_schema_migrations");
-    require(migrate(c) == 14 && migrate(c) == 0);
+    require(migrate(c) == 15 && migrate(c) == 0);
 }
 }
 int main(int argc, char* argv[]) {

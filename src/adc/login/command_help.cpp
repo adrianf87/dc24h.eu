@@ -16,6 +16,14 @@ constexpr HubCommandInfo hub_commands[]{
     {HubCommand::restart, "!restart", "!restart", "Restart the hub with the saved configuration and disconnect all hub sessions."},
     {HubCommand::banlist, "!banlist", "!banlist", "List ban records in all states."},
     {HubCommand::kick, "+kick", "+kick <nickname> [reason]", "Disconnect a user."},
+    {HubCommand::warn, "+warn", "+warn <nickname> [@category] <reason>", "Warn one ready session in a private bot message."},
+    {HubCommand::kickcheck, "!kickcheck", "!kickcheck <nickname>", "Preview a specific login for 30 seconds."},
+    {HubCommand::kickconfirm, "!kickconfirm", "!kickconfirm <session> [@category] [reason]", "Confirm a previewed login."},
+    {HubCommand::kicklater, "!kicklater", "!kicklater <nickname> [@category] <reason>", "Schedule a disconnect in 20 seconds."},
+    {HubCommand::kickcancel, "!kickcancel", "!kickcancel", "Cancel your scheduled disconnect."},
+    {HubCommand::kickwatch, "!kickwatch", "!kickwatch <nickname> <reason>", "Warn and observe public chat flood for 60 seconds."},
+    {HubCommand::modstatus, "!modstatus", "!modstatus <kick|ban> <id>", "Check your saved moderation decision privately."},
+    {HubCommand::kickpause, "+kickpause", "+kickpause <nickname> <120|300|900> [reason]", "Block the selected identity briefly."},
     {HubCommand::mute, "+mute", "+mute <nickname> [public|private|all]", "Mute a user's chat for this session."},
     {HubCommand::unmute, "+unmute", "+unmute <nickname> [public|private|all]", "Restore a user's chat for this session."},
     {HubCommand::ban, "+ban", "+ban <nick|account:id|cid:CID|ip:address> [reason]", "Create a permanent ban."},
@@ -56,10 +64,15 @@ bool command_visible(HubCommand command, accounts::Role role, const LoginLimits&
         return role == accounts::Role::owner && limits.hub_commands != nullptr;
     case HubCommand::banlist:
         return limits.moderation && security::allows(role, security::Permission::ban_users, limits.roles);
-    case HubCommand::kick: return security::actor_may(ModerationOperation::kick, role, limits.roles);
+    case HubCommand::kick: case HubCommand::warn: case HubCommand::kickcheck: case HubCommand::kickconfirm:
+    case HubCommand::kicklater: case HubCommand::kickcancel: case HubCommand::kickwatch:
+        return security::actor_may(ModerationOperation::kick, role, limits.roles);
+    case HubCommand::modstatus:
+        return limits.moderation && (security::actor_may(ModerationOperation::kick, role, limits.roles) ||
+            security::actor_may(ModerationOperation::ban_cid, role, limits.roles));
     case HubCommand::mute: return security::actor_may(ModerationOperation::mute, role, limits.roles);
     case HubCommand::unmute: return security::actor_may(ModerationOperation::unmute, role, limits.roles);
-    case HubCommand::ban: case HubCommand::tempban:
+    case HubCommand::ban: case HubCommand::tempban: case HubCommand::kickpause:
         return limits.moderation && security::actor_may(ModerationOperation::ban_cid, role, limits.roles);
     case HubCommand::unban:
         return limits.moderation && security::actor_may(ModerationOperation::ban_cid, role, limits.roles) &&
@@ -155,7 +168,8 @@ std::string hub_help(std::string_view name, accounts::Role role, const LoginLimi
                 return std::string(key) + "= " + share_help(*setting);
             }
             if (const auto setting = users::user_capacity_key(key.substr(6))) {
-                return std::string(key) + "= " + user_capacity_help(*setting);
+                return std::string(key).append("= ").append(user_capacity_help(*setting))
+                    .append(" ").append(t("Use default to restore the value from configuration."));
             }
         }
     }
@@ -166,6 +180,7 @@ std::string hub_help(std::string_view name, accounts::Role role, const LoginLimi
             reply.append("\n").append(t("!webadmin get config lists editable settings and their current values."))
                 .append(" ").append(t("Use !webadmin get <key> to read one value."))
                 .append(" ").append(t("Use !webadmin set <key> <value> to save it. Omit the value to clear an optional setting."))
+                .append("\n").append(t("For user count limits, use !webadmin set <key> default to restore the configured value."))
                 .append("\n").append(t("Set a one-hour interval with !webadmin set hublist.registration_interval 3600"))
                 .append("\n").append(t("Use !webadmin set język us or !webadmin set język pl to change the hub language."))
                 .append("\n").append(t("Use !help api to read descriptions of the settings."));

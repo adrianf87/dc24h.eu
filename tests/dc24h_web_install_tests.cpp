@@ -484,7 +484,7 @@ void manifests(const BrowserFixture& fixture) {
     require(changes.at("existing") == Json::array({"/opt/dc24h/bin/dc24h", "/usr/local/sbin/dc24h-stage4-init"}));
     require(metadata.at("hub_version") == fixture.version && metadata.at("webadmin_version") == fixture.version);
     require(metadata.at("release_name") == metadata.at("db_schema_version"));
-    require(fixture.release.at("hub_migration") == 14 && fixture.release.at("webadmin_migration") == 11);
+    require(fixture.release.at("hub_migration") == 15 && fixture.release.at("webadmin_migration") == 11);
     require(dc24h::installer::stage4_webadmin_build_scripts(fixture.root) ==
             std::vector<std::string>{"typecheck", "build:public:ci", "build:stage4-init", "build:remote:ci", "build:remote:tools"},
             "The upgrade must rehearse every published Stage IV bundle");

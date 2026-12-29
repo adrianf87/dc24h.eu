@@ -1,6 +1,7 @@
 #include "policy.hpp"
 #include "dc24h/accounts/adc_authentication.hpp"
 #include "dc24h/bans/repository.hpp"
+#include "dc24h/bans/plans.hpp"
 
 #include <utility>
 
@@ -27,6 +28,7 @@ PolicyUpdates::PolicyUpdates(const Settings& settings, logging::Logger& logger) 
             try {
                 database::Connection db(options);
                 reachable = true;
+                try { bans::Plans(db).activate_due(now); } catch (...) {}
                 next = bans::Repository(db).load(now);
             } catch (const database::Error& error) {
                 if (error.kind() == database::ErrorKind::connection) { reachable = false; }

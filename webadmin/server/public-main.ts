@@ -8,7 +8,7 @@ import { publicBackend } from "./public-backend.ts";
 import { databasePublicGateway } from "./public-gateway.ts";
 import { isWebAdminOrigin } from "./stage4-apache-site.ts";
 import { PUBLIC_WEBADMIN_ORIGIN, UBUNTU_WEBADMIN_ORIGIN } from "./public-email-code.ts";
-import { createMsmtpPasswordResetSender, createMsmtpSender, dedicatedMsmtpConfigReady, isSafeMailbox } from "./public-msmtp.ts";
+import { createMsmtpModerationSender, createMsmtpPasswordResetSender, createMsmtpSender, dedicatedMsmtpConfigReady, isSafeMailbox } from "./public-msmtp.ts";
 import { installerDatabase, openStage4Store, stage4Identifier } from "./stage4-store.ts";
 import type { RuntimeConfiguration } from "./stage4-store.ts";
 
@@ -59,6 +59,9 @@ async function main() {
   }));
   const cleanup = setInterval(() => { void db.clean().catch(() => {}); }, 60_000);
   cleanup.unref();
+  const sendModeration = createMsmtpModerationSender(undefined,settings.mailFrom);
+  const moderationMail = setInterval(() => { void db.deliverModerationMail(sendModeration).catch(() => {}); }, 15_000);
+  moderationMail.unref();
   app.requestTimeout = MAXMINDDB_UPLOAD_TIMEOUT;
   app.headersTimeout = 10_000;
   app.maxRequestsPerSocket = 50;
@@ -66,11 +69,13 @@ async function main() {
     process.stderr.write("Stage IV gateway listener failed\n");
     process.exitCode = 1;
     clearInterval(cleanup);
+    clearInterval(moderationMail);
     void db.close();
   });
   app.listen(4278, "127.0.0.1", () => process.stdout.write("[stage4] loopback gateway ready\n"));
   process.once("SIGTERM", () => {
     clearInterval(cleanup);
+    clearInterval(moderationMail);
     app.close(() => { void db.close(); });
   });
 }

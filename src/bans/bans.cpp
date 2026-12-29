@@ -66,7 +66,9 @@ const char* Error::what() const noexcept {
     case ErrorKind::invalid_input:return "Invalid ban input";case ErrorKind::forbidden:return "Ban authorization refused";
     case ErrorKind::stale:return "Ban revision is stale";case ErrorKind::not_found:return "Ban target not found";
     case ErrorKind::schema:return "Bans require current compatible storage";case ErrorKind::invalid_record:return "Invalid stored ban";
-    case ErrorKind::capacity:return "Active ban capacity reached";}
+    case ErrorKind::capacity:return "Active ban capacity reached";
+    case ErrorKind::approval_required:return "Another moderator must approve the ban";
+    case ErrorKind::conflict:return "Ban operation ID is already bound to another decision";}
     return "Invalid ban input";
 }
 std::string_view kind_key(Kind kind) noexcept {switch(kind){case Kind::account:return "account";case Kind::cid:return "cid";case Kind::ip:return "ip";}return {};}
@@ -115,6 +117,27 @@ Timestamp expires_after(Timestamp now,std::uint64_t seconds){
         seconds>static_cast<std::uint64_t>(accounts::max_timestamp-now)){fail(ErrorKind::invalid_input);}
     return now+static_cast<Timestamp>(seconds);
 }
+bool high_impact(Kind kind, std::string_view subject, std::optional<Timestamp> end, Timestamp now) noexcept {
+    if (!end || *end - now > 7 * 86400) { return true; }
+    if (kind != Kind::ip) { return false; }
+    const auto slash = subject.find('/');
+    if (slash == std::string_view::npos) { return false; }
+    const bool v6 = subject.find(':') != std::string_view::npos;
+    const auto width = prefix_length(subject.substr(slash + 1), v6 ? 128U : 32U);
+    return width && *width < (v6 ? 64U : 24U);
+}
+bool narrower_address(std::string_view current, std::string_view replacement) {
+    const auto current_slash = current.find('/');
+    if (current_slash == std::string_view::npos) { return false; }
+    const auto candidate_slash = replacement.find('/');
+    const bool v6 = current.find(':') != std::string_view::npos;
+    const auto bits = v6 ? 128U : 32U;
+    const auto old_width = prefix_length(current.substr(current_slash + 1), bits);
+    const auto new_width = candidate_slash == std::string_view::npos ? std::optional{bits} :
+        prefix_length(replacement.substr(candidate_slash + 1), bits);
+    return old_width && new_width && *new_width > *old_width &&
+        Directory({{Kind::ip, std::string(current), {}}}).ip(replacement.substr(0, candidate_slash), 0).has_value();
+}
 void validate(const Record& r){
     const auto subject=canonical_subject(r.kind,r.subject);
     if(!r.id||r.id>maximum||!subject||*subject!=r.subject||r.reason.empty()||r.reason.size()>256||!text::valid_public_text(r.reason)||
@@ -123,23 +146,100 @@ void validate(const Record& r){
         bool(r.revoked_at)!=bool(r.revoked_by)||(r.revoked_at&&(*r.revoked_at<r.created_at||*r.revoked_at>accounts::max_timestamp))||
         (r.revoked_by&&(!*r.revoked_by||*r.revoked_by>maximum))){fail(ErrorKind::invalid_record);}
 }
-Directory::Directory(const std::vector<Rule>& rules){
+std::optional<Feature> parse_feature(std::string_view key) noexcept {
+    if (key == "public") { return Feature::public_chat; }
+    if (key == "private") { return Feature::private_chat; }
+    if (key == "search") { return Feature::search; }
+    return {};
+}
+bool Duty::allows(std::string_view channel, std::optional<Kind> ban_kind, std::optional<Timestamp> end, Timestamp now) const noexcept {
+    if (revoked || now < starts_at || now >= ends_at || (channels != "both" && channels != channel)) { return false; }
+    if (!ban_kind) { return scope == "kick" || scope == "combined"; }
+    return (scope == "account" || scope == "combined") && *ban_kind == Kind::account &&
+        end && *end >= now && std::uint64_t(*end - now) <= max_seconds;
+}
+bool Directory::IpRecord::matches(const security::AuthenticationAddress& address, Timestamp now) const noexcept {
+    return active(expiry, now) && network == network_key(address, network[17]);
+}
+Directory::Directory(const std::vector<Rule>& rules, std::uint64_t policy_revision, const std::vector<FeatureRule>& features,
+    const std::vector<IpException>& exceptions, const std::vector<Duty>& duties) : exceptions_(exceptions), policy_revision_(policy_revision) {
     if(rules.size()>max_active_bans){fail(ErrorKind::capacity);}
     for(const auto& rule:rules){const auto subject=canonical_subject(rule.kind,rule.subject);
         if(!subject||*subject!=rule.subject||(rule.expires_at&&(*rule.expires_at<=0||*rule.expires_at>accounts::max_timestamp))){fail(ErrorKind::invalid_record);}
+        if (rule.id && !entries_.emplace(rule.id, Entry{rule.revision, rule.expires_at}).second) { fail(ErrorKind::invalid_record); }
         switch(rule.kind){case Kind::account:merge(accounts_,*account_subject(rule.subject),rule.expires_at);break;
         case Kind::cid:merge(cids_,rule.subject,rule.expires_at);break;
         case Kind::ip:{
             const auto slash=rule.subject.find('/');
-            if(slash==std::string::npos){merge(ips_,*security::AuthenticationAddress::parse(rule.subject),rule.expires_at);}
+            const auto address=*security::AuthenticationAddress::parse(std::string_view(rule.subject).substr(0,slash));
+            const bool v4=address.bytes()[0]==4;
+            const auto bits = v4 ? 32U : 128U;
+            const auto prefix = slash == std::string::npos ? bits :
+                *prefix_length(std::string_view(rule.subject).substr(slash+1), bits);
+            const auto key = network_key(address,prefix);
+            if (rule.id && !exceptions.empty()) { ip_records_.emplace(rule.id, IpRecord{key,rule.expires_at}); }
+            if (slash == std::string::npos) { merge(ips_,address,rule.expires_at); }
             else {
-                const auto address=*security::AuthenticationAddress::parse(std::string_view(rule.subject).substr(0,slash));
-                const bool v4=address.bytes()[0]==4;
-                const auto prefix=*prefix_length(std::string_view(rule.subject).substr(slash+1),v4?32U:128U);
-                merge(networks_,network_key(address,prefix),rule.expires_at);
+                merge(networks_,key,rule.expires_at);
                 (v4?v4_prefixes_:v6_prefixes_)[prefix]=true;
             }
             break;}}}
+    for (const auto& feature : features) {
+        if (!feature.account_id || feature.starts_at < 0 || feature.starts_at >= feature.ends_at ||
+            feature.ends_at > accounts::max_timestamp) { fail(ErrorKind::invalid_record); }
+        auto& current = features_[feature.account_id];
+        if (current.size() >= 16) { fail(ErrorKind::capacity); }
+        current.push_back(feature);
+    }
+    for (const auto& duty : duties) {
+        if (!duty.account_id || duty.starts_at < 0 || duty.starts_at >= duty.ends_at ||
+            (duty.channels != "adc" && duty.channels != "webadmin" && duty.channels != "both") ||
+            (duty.scope != "kick" && duty.scope != "account" && duty.scope != "combined") ||
+            duty.max_seconds > max_duration_seconds || !duties_.emplace(duty.account_id,duty).second) {
+            fail(ErrorKind::invalid_record);
+        }
+    }
+}
+bool Directory::duty_allows(std::uint64_t actor, std::string_view channel, std::optional<Kind> ban_kind,
+    std::optional<Timestamp> end, Timestamp now) const noexcept {
+    const auto duty = duties_.find(actor);
+    return duty == duties_.end() || duty->second.allows(channel,ban_kind,end,now);
+}
+bool Directory::maybe_excepted(const security::AuthenticationAddress& address, Timestamp now) const noexcept {
+    return std::ranges::any_of(exceptions_, [&](const IpException& exception) {
+        const auto rule = ip_records_.find(exception.ban_id);
+        return exception.ends_at > now && rule != ip_records_.end() && rule->second.matches(address,now);
+    });
+}
+std::optional<Decision> Directory::ip_for_account(const security::AuthenticationAddress& address,
+    std::optional<std::uint64_t> account_id, Timestamp now) const noexcept {
+    if (!account_id || !std::ranges::any_of(exceptions_, [&](const IpException& exception) {
+            const auto rule = ip_records_.find(exception.ban_id);
+            return exception.account_id == *account_id && exception.ends_at > now && rule != ip_records_.end() &&
+                rule->second.matches(address,now);
+        })) { return ip(address,now); }
+    std::optional<Decision> decision;
+    for (const auto& [id,rule] : ip_records_) {
+        if (rule.matches(address,now) && !std::ranges::any_of(exceptions_, [&](const IpException& exception) {
+                return exception.ban_id == id && exception.account_id == *account_id && now < exception.ends_at;
+            })) { combine(decision, active(rule.expiry,now)); }
+    }
+    return decision;
+}
+bool Directory::restricted(std::uint64_t account_id, Feature feature, Timestamp now) const noexcept {
+    const auto entry = features_.find(account_id);
+    return entry != features_.end() && std::ranges::any_of(entry->second, [&](const FeatureRule& rule) {
+        return rule.feature == feature && rule.starts_at <= now && now < rule.ends_at;
+    });
+}
+bool Directory::contains(std::uint64_t id, std::uint64_t revision, Timestamp time) const noexcept {
+    const auto entry = entries_.find(id);
+    return entry != entries_.end() && entry->second.revision == revision && active(entry->second.expiry, time).has_value();
+}
+bool Directory::same_enforcement(const Directory& previous) const {
+    return ips_ == previous.ips_ && networks_ == previous.networks_ &&
+        cids_ == previous.cids_ && accounts_ == previous.accounts_ && exceptions_ == previous.exceptions_ &&
+        ip_records_ == previous.ip_records_;
 }
 std::optional<Decision> Directory::ip(std::string_view value,Timestamp time) const noexcept {const auto key=security::AuthenticationAddress::parse(value);return key?ip(*key,time):std::nullopt;}
 std::optional<Decision> Directory::ip(const security::AuthenticationAddress& address,Timestamp time) const noexcept {

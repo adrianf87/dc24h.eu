@@ -21,7 +21,7 @@ Save UTF-8 JSON with `database`, `port`, and `admin`, `authority` and `gateway` 
   & "$env:ProgramFiles\nodejs\node.exe" "$env:ProgramFiles\dc24h\webadmin\windows-stage4-database.mjs"
 ```
 
-Check for `native_schema: 14`, `webadmin_schema: 11` and `sql_grants: "PASS"` in the result. Use the `authority` credentials for the native account service and the `gateway` credentials for the gateway runtime JSON.
+Check for `native_schema: 15`, `webadmin_schema: 11` and `sql_grants: "PASS"` in the result. Use the `authority` credentials for the native account service and the `gateway` credentials for the gateway runtime JSON.
 
 For a separate least-privilege hub SQL account, include `hub` with `user` and `password` fields and point the installed hub configuration to that account. The initializer grants the hub access to the ADC identities, verified-email and session checks, moderation and audit tables within the selected schema. An existing account with broader permissions requires a different dedicated username.
 

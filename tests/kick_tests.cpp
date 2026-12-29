@@ -231,7 +231,32 @@ void queue_cap_and_chat_disabled() {
     require(command.chat_statistics().values[0]==0);
     (void)mod;(void)guest;
 }
+void moderation_lifetimes() {
+    LoginHub hub(limits());
+    const auto moderator = login(hub,2,2);
+    (void)login(hub,8,88);
+    clear(hub,{2,8});
+    const admin::VerifiedKickActor staff{*accounts::AccountId::from_value(2),Role::moderator};
+    require(hub.warn_verified(staff,8,"Private warning")==admin::KickError::none);
+    require(drain(hub,8).find("Private\\swarning")!=std::string::npos && hub.last_warning(8));
+    require(drain(hub,2).empty());
+    hub.receive(2,parse("BMSG "+moderator+" !kickcheck\\sGuest88"));
+    require(drain(hub,2).find("!kickconfirm\\s8")!=std::string::npos);
+    hub.disconnect(8);
+    (void)login(hub,9,88);
+    clear(hub,{2,9});
+    hub.receive(2,parse("BMSG "+moderator+" !kickconfirm\\s8"));
+    require(hub.ready(9) && drain(hub,2).find("Previewed\\ssession\\sended")!=std::string::npos);
+    (void)login(hub,10,1);
+    require(hub.kick_verified(staff,10,"Reconnect")==admin::KickError::none);
+    require(hub.kick_verified(staff,10,"Duplicate")==admin::KickError::already_closing);
+    hub.expect_reconnect(1,1,10);
+    require(hub.reconnect_state(1)=="waiting");
+    hub.disconnect(10);
+    (void)login(hub,11,1);
+    require(hub.reconnect_state(1)=="returned");
+}
 
 }
-int main(){try{hierarchy_and_command();verified_actor();queued_moderation();reserved_flags();source_and_flood();pinned_output_and_failures();queue_cap_and_chat_disabled();std::cout<<"Live kick hierarchy, private commands and queue safety passed\n";}
+int main(){try{hierarchy_and_command();verified_actor();queued_moderation();reserved_flags();source_and_flood();pinned_output_and_failures();queue_cap_and_chat_disabled();moderation_lifetimes();std::cout<<"Live kick hierarchy, private commands and queue safety passed\n";}
 catch(const std::exception& e){fail_after=-1;std::cerr<<e.what()<<'\n';return 1;}}

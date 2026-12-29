@@ -45,6 +45,8 @@ public:
     // and creation time; update/login times cannot go backwards or lose login.
     // Missing or superseded rows report stale, including same-second changes.
     [[nodiscard]] StoredAccount update(const StoredAccount& expected, const Account& replacement);
+    // Lock an account for authorization inside a caller-owned transaction.
+    [[nodiscard]] std::optional<StoredAccount> locked_in_transaction(AccountId id);
 private:
     friend class RegistrationService;
     friend class IdentityRepository;
@@ -52,7 +54,6 @@ private:
     friend class AccountManagementService;
     friend class dc24h::bans::Service;
     friend class AdcCredentialService;
-    [[nodiscard]] std::optional<StoredAccount> locked_in_transaction(AccountId id);
     [[nodiscard]] StoredAccount update_in_transaction(const StoredAccount& expected, const Account& replacement);
     // Internal composition point; caller owns rollback and commit. Never public.
     [[nodiscard]] StoredAccount insert_in_transaction(const NewAccount& account);

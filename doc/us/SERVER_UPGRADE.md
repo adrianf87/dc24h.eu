@@ -1,8 +1,16 @@
-# Offline upgrade — RC.2 Build 94
+# Offline upgrade — RC.2 Build 95
 
 [Windows Server 2022 and 2025 x64 — installation and upgrade](WINDOWS.md)
 
 **Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). The hub and WebAdmin each have a separate numeric migration version.
+
+## Build 95 upgrade metadata and path
+
+Build 95 supports a direct upgrade from Build 94. Use the Build 95 inventory
+with the hub, installer, account service and WebAdmin bundles. The managed
+installer applies hub migration 15 and updates the MariaDB grants for
+moderation and the email queue. The WebAdmin migration level is 11.
+[Build 95 manifest](../../config/upgrades/0.9.20-rc.2+build.95.json)
 
 ## Build 94 upgrade metadata and path
 

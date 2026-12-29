@@ -48,6 +48,10 @@ void LoginHub::route_hub_command(Id id, const Message& message, HubCommand comma
     case HubCommand::kick: route_kick(id, message, now); return;
     case HubCommand::mute: case HubCommand::unmute: route_mute(id, message, now); return;
     case HubCommand::ban: case HubCommand::tempban: case HubCommand::unban: route_ban(id, message, now); return;
+    case HubCommand::kickpause: route_ban(id, message, now); return;
+    case HubCommand::warn: case HubCommand::kickcheck: case HubCommand::kickconfirm:
+    case HubCommand::kicklater: case HubCommand::kickcancel: case HubCommand::kickwatch: case HubCommand::modstatus:
+        route_moderation_command(id, message, command, now, plain_bot_message); return;
     default: break;
     }
     auto& sender = *peers_.at(id);

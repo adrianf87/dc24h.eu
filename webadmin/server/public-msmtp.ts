@@ -46,6 +46,14 @@ export function createPasswordResetMessage(recipient: string, link: string, send
     "\n\nThe link expires after 15 minutes and can be used once. " +
     "If you did not request a reset, you can ignore this message.\n";
 }
+export function createModerationMessage(recipient: string, _value: string, sender = "admin@dc24h.eu"): string {
+  if (!isSafeMailbox(sender) || !isSafeMailbox(recipient)) throw Error("Unsafe email message");
+  return "From: " + sender + "\nTo: " + recipient +
+    "\nSubject: dc24h.eu account access update\n" +
+    "MIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\n" +
+    "\nSign in to WebAdmin and open My hub access to read the decision.\n" +
+    "Zaloguj się do WebAdmina i otwórz Mój dostęp do huba, aby odczytać decyzję.\n";
+}
 
 /** Matches `printf 'From: ...\nTo: ...\n...' | msmtp -t` without a shell.
  * The gateway supplies the recipient from its verified account records.
@@ -98,4 +106,8 @@ export function createMsmtpSender(binary = "/usr/bin/msmtp", sender = "admin@dc2
 
 export function createMsmtpPasswordResetSender(binary = "/usr/bin/msmtp", sender = "admin@dc24h.eu") {
   return createMailer(binary, sender, createPasswordResetMessage);
+}
+export function createMsmtpModerationSender(binary = "/usr/bin/msmtp", sender = "admin@dc24h.eu") {
+  const mail = createMailer(binary,sender,createModerationMessage);
+  return (recipient: string) => mail(recipient,"");
 }

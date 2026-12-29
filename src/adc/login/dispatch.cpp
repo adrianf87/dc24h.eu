@@ -304,6 +304,7 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             // Denied traffic never constructs a fanout plan or private echo.
             const auto decision = peer.anti_flood->admit(message.parameters[0].size(), chat_now);
             if (!decision.allowed) {
+                if (!command && message.type == MessageType::broadcast) { kick_increment(peer.public_flood_rejections); }
                 outcome = "rate_limited";
                 attempt.flood_limited(chat_statistics_);
                 if (decision.notify) {

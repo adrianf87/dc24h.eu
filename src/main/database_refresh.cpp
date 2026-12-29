@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "dc24h/bans/plans.hpp"
 
 namespace dc24h::main_detail {
 
@@ -23,7 +24,9 @@ std::jthread start_ban_refresh(dc24h::logging::Logger& logger, dc24h::network::T
                 try {
                     dc24h::database::Connection reader(database_options);
                     reachable = true;
-                    auto next = dc24h::bans::Repository(reader).load(dc24h::bans::Directory::now());
+                    const auto now = dc24h::bans::Directory::now();
+                    try { dc24h::bans::Plans(reader).activate_due(now); } catch (...) {}
+                    auto next = dc24h::bans::Repository(reader).load(now);
                     if (stop.stop_requested()) { return false; }
                     if (!previous || *next != *previous) {
                         network.publish_bans(next);

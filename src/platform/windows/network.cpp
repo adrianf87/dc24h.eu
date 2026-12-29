@@ -184,52 +184,34 @@ adc::LoginLimits with_location(adc::LoginLimits login, network::MaxMindLocation&
 }
 
 #ifdef DC24H_WINDOWS_DATABASE
-std::string moderation_instance() {
-    std::array<unsigned char, 16> random{};
-    if (RAND_bytes(random.data(), static_cast<int>(random.size())) != 1) {
-        throw std::runtime_error("Cannot initialize Windows live moderation");
-    }
-    constexpr char hex[] = "0123456789abcdef";
-    std::string instance;
-    instance.reserve(2 * random.size());
-    for (const auto byte : random) {
-        instance += hex[byte >> 4];
-        instance += hex[byte & 15];
-    }
-    return instance;
-}
-
-class LiveKick final {
+class LiveModerationCall final {
 public:
-    std::optional<admin::KickError> request(admin::VerifiedKickActor actor, Id target, std::string_view reason,
-        std::stop_token stop) {
-        if (reason.size() > admin::max_kick_reason_bytes) { return admin::KickError::invalid_reason; }
+    bool request(std::function<void(adc::LoginHub&)> action, std::stop_token stop) {
         std::unique_lock lock(mutex_);
-        if (job_ || stop.stop_requested()) { return {}; }
+        if (job_ || stop.stop_requested()) { return false; }
         const auto deadline = Clock::now() + 1500ms;
-        job_.emplace(Job{actor, target, std::string(reason), deadline, {}});
+        job_.emplace(Job{std::move(action), deadline, {}});
         // Clear the slot under the same lock used for execution.
         struct ClearJob { std::optional<Job>& job; ~ClearJob() { job.reset(); } } clear{job_};
         const auto done = changed_.wait_until(lock, stop, deadline, [&] { return job_->result.has_value(); });
-        return done ? job_->result : std::nullopt;
+        return done && *job_->result;
     }
 
     void apply(adc::LoginHub& hub, std::stop_token stop) {
         std::lock_guard lock(mutex_);
         const auto now = Clock::now();
         if (job_ && !job_->result && !stop.stop_requested() && now < job_->deadline) {
-            job_->result = hub.kick_verified(job_->actor, job_->target, job_->reason, now);
+            try { job_->action(hub); job_->result = true; }
+            catch (...) { job_->result = false; }
             changed_.notify_one();
         }
     }
 
 private:
     struct Job {
-        admin::VerifiedKickActor actor;
-        Id target;
-        std::string reason;
+        std::function<void(adc::LoginHub&)> action;
         Clock::time_point deadline;
-        std::optional<admin::KickError> result;
+        std::optional<bool> result;
     };
     std::mutex mutex_;
     std::condition_variable_any changed_;
@@ -346,12 +328,13 @@ public:
                 });
         }
 #ifdef DC24H_WINDOWS_DATABASE
-        LiveKick live_kick;
+        LiveModerationCall live_kick;
         std::jthread live_api;
         if (!settings.live_token.empty()) {
-            status.moderation_instance = moderation_instance();
+            status.moderation_instance = settings.login.moderation
+                ? settings.login.moderation->instance() : admin::make_moderation_instance();
             live_api = start_stage4_live_api(settings.live_token, live_principals(),
-                live_handler(registrar.get(), live_kick, status.moderation_instance, stop));
+                live_handler(registrar.get(), live_kick, status, stop));
         }
         OwnerCommandUpdates owner_updates;
         auto owner_worker = start_owner_commands(settings, owner_commands, read_settings, owner_updates, logger, stop);
@@ -527,7 +510,9 @@ private:
                 return;
             }
             if (peers.size() >= connection_limit) { reject("connection_limit"); return; }
-            if (hub.ip_banned(ip)) { ++counts.security_rejected; reject("ip_banned"); return; }
+            const auto banned = hub.admission_ip_banned(ip, tls != nullptr);
+            hub.observe_ip_admission(ip, banned);
+            if (banned) { ++counts.security_rejected; reject("ip_banned"); return; }
             if (tls && !starts.available(now)) {
                 ++counts.transport.tls_rate_rejected;
                 ++counts.security_rejected;
@@ -993,7 +978,7 @@ private:
         return {authority, private_pipe::lookup_service_sid(L"NT SERVICE\\dc24h-stage4")};
     }
 
-    api::AccountHandler live_handler(const hublist::Registrar* registrar, LiveKick& kick, const std::string& instance,
+    api::AccountHandler live_handler(const hublist::Registrar* registrar, LiveModerationCall& kick, Status& status,
         std::stop_token stop) {
         auto options = settings.database;
         options.shutdown = stop;
@@ -1001,9 +986,11 @@ private:
         auto hublist = settings.editable_hublist ? api::hublist_handler(settings.editable_hublist, options, [registrar] {
             return registrar ? registrar->status() : nullptr;
         }) : api::AccountHandler{};
-        auto moderation = api::stage4_kick_handler(options, instance,
-            [&kick, stop](admin::VerifiedKickActor actor, std::uint64_t target, std::string_view reason) {
-                return kick.request(actor, target, reason, stop);
+        auto moderation = api::stage4_kick_handler(options, status.moderation_instance,
+            [&kick, stop](auto action) { return kick.request(std::move(action), stop); },
+            [&status] {
+                std::lock_guard lock(status.mutex);
+                return status.ban_degraded;
             });
         return [profile = std::move(profile), hublist = std::move(hublist), moderation = std::move(moderation)]
             (const api::Request& request) {
@@ -1118,6 +1105,7 @@ private:
         status.hublist_statistics = hub.hublist_statistics(now);
         status.sampled_hublist = active_hublist;
         status.ready = view.listeners_ready;
+        status.ban_degraded = view.ban_refresh.degraded;
     }
 };
 } // namespace

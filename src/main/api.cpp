@@ -16,14 +16,11 @@ std::unique_ptr<dc24h::api::Server> make_api(dc24h::logging::Logger& logger,
     std::string moderation_instance;
     dc24h::api::AccountHandler live_kick;
     if(database_enabled){
-        unsigned char random[16]{};
-        if(RAND_bytes(random,sizeof(random))!=1){throw std::runtime_error("Moderation instance generation failed");}
-        constexpr char hex[]="0123456789abcdef";
-        for(auto b:random){moderation_instance+=hex[b>>4];moderation_instance+=hex[b&15];}
+        moderation_instance = settings.network.moderation
+            ? settings.network.moderation->instance() : dc24h::admin::make_moderation_instance();
         live_kick=dc24h::api::stage4_kick_handler(database_options,moderation_instance,
-            [&network](dc24h::admin::VerifiedKickActor actor,std::uint64_t target,std::string_view reason){
-                return network.request_kick(actor,target,reason);
-            });
+            [&network](auto action) { return network.run_moderation(std::move(action)); },
+            [&network] { return network.statistics().ban_refresh.degraded; });
     }
     return std::make_unique<dc24h::api::Server>(logger, settings.api,
         [&network, &hub_profile, &stopping, &server, &started, database_enabled, &settings,

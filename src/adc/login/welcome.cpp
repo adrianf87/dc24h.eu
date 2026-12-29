@@ -111,6 +111,16 @@ void LoginHub::complete_login(Peer& peer) {
         while (peer.output.size() > previous_frames) { peer.output.pop_back(); }
     };
     try {
+        if (limits_.bans) {
+            const auto now = bans::Directory::now();
+            const auto account = peer.lifecycle.transport() == users::Transport::adcs && peer.verified_account ?
+                std::optional{peer.verified_account->value()} : std::nullopt;
+            if (const auto ban = limits_.bans->ip_for_account(peer.peer_address, account, now)) {
+                reject(peer,ban->expires_at ? "232" : "231",{},"Access blocked",users::CloseCause::banned,
+                    users::Clock::now(),ban->expires_at ? *ban->expires_at-now : -1);
+                return;
+            }
+        }
         const auto& info = *peer.session.info();
         const auto nickname = *info.field("NI");
         if (bot_nickname_reserved(nickname)) { reject(peer, "222"); return; }

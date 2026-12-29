@@ -42,7 +42,7 @@ struct Status {
     std::string moderation_instance;
     hublist::Statistics hublist_statistics;
     std::shared_ptr<const hublist::Settings> sampled_hublist;
-    bool ready{};
+    bool ready{}, ban_degraded{};
     // Set before start_api() so the pipe worker can use it without the snapshot lock.
     std::function<bool()> reload_tls;
     std::function<std::string()> maxmind_status;

@@ -154,7 +154,7 @@ $inventory = Get-Content -Raw -LiteralPath "$PSScriptRoot/inventory.json" | Conv
 Assert-Inventory $source $inventory -CurrentRelease
 $profile = Get-Content -Raw -LiteralPath "$source/profile.json" | ConvertFrom-Json
 if ($profile.version -cne $inventory.version -or $profile.platform -cne 'windows-x64' -or
-    $profile.schema -ne 1 -or $profile.hub_migration -ne 14 -or $profile.webadmin_migration -ne 11 -or
+    $profile.schema -ne 1 -or $profile.hub_migration -ne 15 -or $profile.webadmin_migration -ne 11 -or
     $profile.service -cne 'dc24h' -or $profile.account -cne 'NT SERVICE\dc24h') { throw 'Incompatible Windows profile' }
 if ($VerifyOnly) {
     if ($Configuration -or $CheckConfiguration -or $UpgradePlan) { throw 'Use -VerifyOnly on its own' }

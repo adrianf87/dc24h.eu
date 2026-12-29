@@ -21,7 +21,7 @@ Zapisz w prywatnym pliku NTFS dane JSON w UTF-8 z polami `database`, `port` i ob
   & "$env:ProgramFiles\nodejs\node.exe" "$env:ProgramFiles\dc24h\webadmin\windows-stage4-database.mjs"
 ```
 
-W wyniku sprawdź pola `native_schema: 14`, `webadmin_schema: 11` i `sql_grants: "PASS"`. Użyj danych `authority` dla natywnej usługi kont, a danych `gateway` dla pliku JSON bramy.
+W wyniku sprawdź pola `native_schema: 15`, `webadmin_schema: 11` i `sql_grants: "PASS"`. Użyj danych `authority` dla natywnej usługi kont, a danych `gateway` dla pliku JSON bramy.
 
 Aby użyć osobnego konta SQL huba z minimalnymi uprawnieniami, dodaj obiekt `hub` z polami `user` i `password` i wskaż to konto w konfiguracji zainstalowanego huba. Inicjalizator nadaje mu dostęp w wybranym schemacie do tożsamości ADC, weryfikacji adresów e-mail i sesji oraz tabel moderacji i audytu. Jeśli istniejące konto ma szersze uprawnienia, użyj innej dedykowanej nazwy.
 

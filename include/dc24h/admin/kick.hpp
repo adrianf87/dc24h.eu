@@ -2,11 +2,18 @@
 #include "dc24h/users/session_manager.hpp"
 #include "dc24h/security/roles.hpp"
 #include <array>
+#include <string>
 #include <string_view>
 
 namespace dc24h::admin {
-enum class KickError { none, forbidden, unavailable, invalid_time, invalid_reason, resources };
+enum class KickError { none, forbidden, unavailable, invalid_time, invalid_reason, resources, already_closing };
+[[nodiscard]] inline constexpr std::string_view kick_result_key(KickError error) noexcept {
+    constexpr std::array<std::string_view,7> keys{
+        "closing", "forbidden", "session_ended", "stale", "invalid_reason", "unavailable", "already_closing"};
+    return keys[static_cast<std::size_t>(error)];
+}
 inline constexpr std::size_t max_kick_reason_bytes=256;
+[[nodiscard]] std::string make_moderation_instance();
 inline constexpr std::array<std::string_view,5> kick_statistic_names{"attempts","succeeded","refused","errors","notice_failures"};
 // The private API verifies the account and its current WebAdmin session before
 // constructing this value. Never populate it from client-supplied role data.

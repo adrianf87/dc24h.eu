@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Operations } from "./operations.tsx";
+import { KickHistory } from "./operations/kick-history.tsx";
+import { MyModeration, PublicAppeal } from "./operations/moderation-cases.tsx";
 import { AuditPanel } from "./operations/access.tsx";
 import { t } from "./operations/shared.tsx";
 import { AccountOverview } from "./overview.tsx";
@@ -88,13 +90,18 @@ function ReadOnlyDashboard() {
     <p>Zmień hasło lub zarządzaj swoimi sesjami w ustawieniach konta.</p>
     <button className="button-primary" type="button" aria-haspopup="dialog"
       onClick={() => document.querySelector<HTMLButtonElement>("#show-settings")?.click()}>Ustawienia konta</button>
+    {csrf && <MyModeration csrf={csrf}/>}
     {role === "audit-reader" && csrf && <section>
       <h2>{t.auditTitle}</h2><AuditPanel csrf={csrf}/>
+      <KickHistory csrf={csrf}/>
     </section>}
   </div>;
-  const overview = <AccountOverview snapshot={snapshot} error={error} onRefresh={() => setSequence(value => value + 1)}/>;
+  const overview = <><AccountOverview snapshot={snapshot} error={error} onRefresh={() => setSequence(value => value + 1)}/>
+    {csrf && <MyModeration csrf={csrf}/>}</>;
   return csrf ? <Operations csrf={csrf} role={role} overview={overview} capabilities={capabilities}/> : null;
 }
 
 const element = document.querySelector("#stage4-react");
 if (element) createRoot(element).render(<ReadOnlyDashboard />);
+const appeal = document.querySelector("#appeal");
+if (appeal) createRoot(appeal).render(<PublicAppeal/>);

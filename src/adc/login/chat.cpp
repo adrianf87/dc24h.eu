@@ -10,6 +10,7 @@ void LoginHub::update_chat(chat::Policy policy, std::optional<std::string> welco
     auto next_welcome = default_welcome(welcome) ? SharedHubMessageFrame{} : welcome_packet(welcome);
     auto next_motd = welcome_packet(motd);
     message_router_.update_policy(policy);
+    kick_increment(chat_policy_sequence_);
     limits_.welcome_text = std::move(welcome);
     welcome_message_ = std::move(next_welcome);
     motd_message_ = std::move(next_motd);
@@ -19,6 +20,11 @@ void LoginHub::route_chat(Id id, const Message& message, chat::Attempt& attempt)
     auto& sender=*peers_.at(id);
     try {
         const std::string command=std::string(1,static_cast<char>(message.type))+"MSG";
+        const auto feature = message.type == MessageType::broadcast ? bans::Feature::public_chat : bans::Feature::private_chat;
+        if (feature_restricted(sender, feature)) {
+            (void)enqueue(sender, localized_status(*StatusCode::parse("125"), "Chat is temporarily restricted for this account", command));
+            return;
+        }
         const auto unavailable=[&] {
             (void)enqueue(sender,localized_status(*StatusCode::parse("140"),"Private message recipient unavailable",command));
         };

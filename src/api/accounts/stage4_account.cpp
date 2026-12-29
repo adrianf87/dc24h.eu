@@ -36,6 +36,7 @@ AccountHandler stage4_account_handler(database::Options options, security::RoleP
                 case admin::ErrorKind::stale: return response(409,"{\"error\":\"stale\"}");
                 case admin::ErrorKind::not_found: return response(404,"{\"error\":\"not_found\"}");
                 case admin::ErrorKind::outcome_unknown: return response(503,"{\"error\":\"outcome_unknown\"}");
+                case admin::ErrorKind::approval_required: return response(409,"{\"error\":\"approval_required\"}");
                 case admin::ErrorKind::unavailable: break;
                 }
             }

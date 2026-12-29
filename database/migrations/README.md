@@ -30,3 +30,9 @@ alpha-0.8.9 adds explicit v9 `0009_audit_events.sql` for successful maintenance 
 RC.1 Build 22 adds v12 `0012_live_kick_audit.sql` for durable kick intents and outcomes; SQL files 1–11 remain immutable. See [live moderation](../../doc/us/LIVE_BANS.md).
 
 RC.2 Build 86 adds v14 `separate_live_kick_audit`. It moves kick records, including pending intents, to `dc24h_live_kick_audit` and restricts `dc24h_audit_events` to maintenance, configuration and hub service events. The manifest lists the four v14 statements in execution order.
+
+RC.2 Build 95 adds v15 `moderation`. It preserves existing kick and ban rows,
+adds kick details and a ban-policy index, and creates the tables for request
+receipts, ban replacements, plans, reviews, restrictions, cases, redirects,
+duties, exceptions and the email queue. The native backup reader accepts
+schema 14 archives when restoring into an empty, migrated schema 15 database.

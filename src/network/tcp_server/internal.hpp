@@ -183,14 +183,12 @@ void log_adc_input(logging::Logger& logger, std::string_view event, std::uint64_
 } // namespace dc24h::network::tcp_detail
 
 namespace dc24h::network {
-struct TcpServer::KickJob {
-    admin::VerifiedKickActor actor;
-    std::uint64_t target;
-    std::string reason;
+struct TcpServer::ModerationJob {
+    std::function<void(adc::LoginHub&)> action;
     std::mutex mutex;
     std::condition_variable done;
-    std::optional<admin::KickError> result;
+    bool completed{false};
     bool cancelled{false};
-    KickJob(admin::VerifiedKickActor a,std::uint64_t t,std::string_view r):actor(a),target(t),reason(r){}
+    explicit ModerationJob(std::function<void(adc::LoginHub&)> operation) : action(std::move(operation)) {}
 };
 } // namespace dc24h::network

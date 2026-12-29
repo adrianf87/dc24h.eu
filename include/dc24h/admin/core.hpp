@@ -19,7 +19,7 @@ inline constexpr std::array<Action,10> action_catalog{Action::create,Action::act
 [[nodiscard]] std::optional<Action> parse_action(std::string_view key) noexcept;
 // Entry-point availability only; never a replacement for account authorization.
 [[nodiscard]] bool available(Action action, Origin origin) noexcept;
-enum class ErrorKind { invalid_input, forbidden, stale, not_found, unavailable, outcome_unknown };
+enum class ErrorKind { invalid_input, forbidden, stale, not_found, unavailable, outcome_unknown, approval_required };
 class Error final : public std::exception {
 public:
     explicit Error(ErrorKind kind) noexcept : kind_(kind) {}
@@ -42,6 +42,7 @@ struct Command {
     std::string_view subject,reason;
     std::optional<bans::Timestamp> expires_at;
     std::optional<std::uint64_t> duration_seconds;
+    bans::RequestKey ban_request;
 };
 using Result = std::variant<accounts::StoredAccount,accounts::OwnershipTransfer,bans::Record>;
 struct Statistics {

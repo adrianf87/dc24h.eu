@@ -237,6 +237,7 @@ bool LoginHub::consume(Id id, std::size_t bytes, users::TimePoint completed_at) 
                                          security::allows(auth->role,security::Permission::receive_transfers,limits_.roles)};
         }
         peer.verified_account.reset();
+        observe_moderation_login(peer);
         if (limits_.hub_profile.send_user_info()) {
             // Deliver the optional notice on a best-effort basis after readiness.
             try { send_user_info(peer); }

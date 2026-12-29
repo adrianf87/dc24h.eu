@@ -57,6 +57,19 @@ export const labels = {
 };
 function errorMessage(error: unknown, writes: boolean) {
   if (error instanceof ApiError) {
+    if (error.code === "already_closing")
+      return local("The selected session is already closing.", "Wybrana sesja jest już zamykana.");
+    if (error.code === "stale_session")
+      return local("The selected session has changed or ended.", "Wybrana sesja zmieniła się lub zakończyła.");
+    if (error.code === "operation_conflict")
+      return local("This request ID belongs to an earlier decision.", "Ten identyfikator należy do wcześniejszej decyzji.");
+    if (error.code === "ban_capacity")
+      return local("The active ban catalog is full.", "Katalog aktywnych blokad jest pełny.");
+    if (error.code === "ban_preview_changed")
+      return local("The preview changed. Check the latest matches and confirm again.",
+        "Podgląd się zmienił. Sprawdź bieżące dopasowania i potwierdź ponownie.");
+    if (error.code === "approval_required")
+      return local("Submit this ban for a second approval.", "Przekaż tę blokadę do drugiej akceptacji.");
     if (error.code === "maxminddb_unavailable")
       return local("MaxMindDB storage is unavailable.", "Magazyn MaxMindDB jest niedostępny.");
     if (error.code === "maxminddb_busy")
@@ -143,4 +156,20 @@ export function RecordStatus({ children, tone }: { children: ReactNode; tone: "p
 export function useAdmin(csrf: string) {
   return <K extends PublicAdminOperation>(operation: K, input: PublicAdminInput<K>, signal: AbortSignal) =>
     api<PublicAdminResult<K>>("admin", signal, csrf, { ...input, operation });
+}
+
+export function useModerationRequest(kind: "kick" | "ban") {
+  const key = "dc24h.stage4.last-" + kind;
+  const [current, setCurrent] = useState(() => {
+    try { return sessionStorage.getItem(key); }
+    catch { return null; }
+  });
+  function remember(id: string | null) {
+    setCurrent(id);
+    try {
+      if (id) sessionStorage.setItem(key, id);
+      else sessionStorage.removeItem(key);
+    } catch { /* The current page still holds the request ID. */ }
+  }
+  return { current, remember };
 }

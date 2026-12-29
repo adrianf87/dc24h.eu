@@ -182,7 +182,7 @@ public:
         const auto no_op = cli({"--migrate-database"});
         no_op.expect(0);
         contains(no_op.out, "applied=0");
-        contains(cli({"--database-status"}).out, "version=14 latest=14 pending=0 dirty=no");
+        contains(cli({"--database-status"}).out, "version=15 latest=15 pending=0 dirty=no");
         backup_restore();
         specialized_suites();
         readonly_and_legacy();
@@ -255,7 +255,7 @@ private:
             checked.expect(0);
             no_secrets(checked);
         }
-        contains(cli({"--database-status"}).out, "version=0 latest=14 pending=14 dirty=no");
+        contains(cli({"--database-status"}).out, "version=0 latest=15 pending=15 dirty=no");
         const auto early = folder / "early.bk";
         const auto refused = cli({"--backup-database", early.string()});
         refused.expect(1);
@@ -323,7 +323,7 @@ private:
         if (!report.empty() && opts.suites.empty()) {
             save(fs::path(report) / "disposable-db-cli-restore.json",
                  {{"schema", 1}, {"evidence", "ubuntu-ci-disposable-cli-backup-restore-only"},
-                  {"backup_elapsed_ms", backup_ms}, {"restore_elapsed_ms", restore_ms}, {"verified_schema_version", 14},
+                  {"backup_elapsed_ms", backup_ms}, {"restore_elapsed_ms", restore_ms}, {"verified_schema_version", 15},
                   {"credential_bytes_revalidated", true}, {"matched_gateway_restored", false},
                   {"rpo_rto_measured", false}, {"capacity_claim", false}});
         }
@@ -457,7 +457,8 @@ private:
                 run_fixture(executable, {"--readonly"});
             }
         }
-        sql("DROP TABLE dc24h.dc24h_live_kick_audit;"
+        sql("DROP TABLE dc24h.dc24h_moderation_mail,dc24h.dc24h_moderation_mail_preferences,dc24h.dc24h_moderation_case_events,dc24h.dc24h_moderation_cases,dc24h.dc24h_moderation_redirects,dc24h.dc24h_moderation_duties,dc24h.dc24h_moderation_settings,dc24h.dc24h_ban_ip_exceptions,dc24h.dc24h_account_restrictions,dc24h.dc24h_ban_reviews,dc24h.dc24h_ban_plans,dc24h.dc24h_ban_replacements,dc24h.dc24h_ban_requests,dc24h.dc24h_live_kick_details;"
+            "DROP TABLE dc24h.dc24h_live_kick_audit;"
             "DROP TABLE dc24h.dc24h_audit_events;"
             "DROP TABLE dc24h.dc24h_bans;"
             "DROP TABLE dc24h.dc24h_account_adc_credentials;"
@@ -469,17 +470,17 @@ private:
         const auto refused = cli({"--migrate-database"});
         refused.expect(1);
         no_secrets(refused);
-        contains(cli({"--database-status"}).out, "version=1 latest=14 pending=13 dirty=no");
-        // All 13 durable migrations share one deadline, including DDL and
+        contains(cli({"--database-status"}).out, "version=1 latest=15 pending=14 dirty=no");
+        // All 14 durable migrations share one deadline, including DDL and
         // migration journal writes on runners with busy disks.
         config({}, "dc24h", {}, 20);
         const auto upgraded = cli({"--migrate-database"});
         no_secrets(upgraded);
         upgraded.expect(0);
-        contains(upgraded.out, "applied=13");
+        contains(upgraded.out, "applied=14");
         const auto status = cli({"--database-status"});
         status.expect(0);
-        contains(status.out, "version=14 latest=14 pending=0 dirty=no");
+        contains(status.out, "version=15 latest=15 pending=0 dirty=no");
         config();
     }
 
@@ -588,7 +589,7 @@ private:
         contains(polish.out, "Połączenie z bazą");
         const auto status = cli({"--language", "pl", "--database-status"});
         status.expect(0);
-        contains(status.out, "Wersja schematu bazy danych=14");
+        contains(status.out, "Wersja schematu bazy danych=15");
 
         const auto connection_refused = [&] {
             const auto result = cli({"--check-database"});

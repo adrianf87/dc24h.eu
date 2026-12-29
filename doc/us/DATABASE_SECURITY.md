@@ -30,4 +30,4 @@ There is no scheduled backup, no off-host copy, and no replica. MariaDB datadir 
 
 ## RC.2 Build 86
 
-The native backup command uses a clean schema v14 and includes both audit tables. Restore accepts native archives from schemas v9–v14 into empty application tables on v14 after verifying the migration ledger. Kick events from v12–v13 archives go into `dc24h_live_kick_audit` during restore. The offline installer uses a separate full SQL dump for rollback. [Offline upgrade](SERVER_UPGRADE.md)
+The native backup command requires a clean schema v15 and includes both audit tables and the new moderation tables. Restore accepts native archives from schemas v9–v15 into empty application tables on v15 after verifying the migration ledger. Kick events from v12–v13 archives go into `dc24h_live_kick_audit` during restore. The offline installer uses a full SQL dump for rollback. [Offline upgrade](SERVER_UPGRADE.md)

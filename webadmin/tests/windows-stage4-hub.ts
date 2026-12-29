@@ -272,7 +272,7 @@ try {
     const bootstrap = join(dirname(executable), "../webadmin/windows-stage4-database.mjs");
     for (let attempt = 0; attempt < 2; attempt++) {
       const result = execFileSync(process.execPath, [bootstrap], { input: provisioning, encoding: "utf8", timeout: 30_000 });
-      assert.deepEqual(JSON.parse(result), { database: "dc24h", native_schema: 14, webadmin_schema: 11, sql_grants: "PASS" });
+      assert.deepEqual(JSON.parse(result), { database: "dc24h", native_schema: 15, webadmin_schema: 11, sql_grants: "PASS" });
     }
   } finally {
     provisioning.fill(0);
