@@ -68,7 +68,7 @@ import type { Connection } from "./lib/useHub";
 import { ConnectionChart } from "./components/ConnectionChart";
 import { webadminDocumentation } from "./lib/documentation";
 
-export type WebAdminMode = "read-only" | "local-admin" | "static-preview";
+export type WebAdminMode = "read-only" | "local-admin" | "static-preview" | "windows-read-only";
 
 const navigation = [
   { label: "monitoring", items: [
@@ -106,8 +106,10 @@ const navigation = [
 type Page = typeof navigation[number]["items"][number]["page"];
 const pages = navigation.flatMap<Page>(group => group.items.map(item => item.page));
 const adminPages: readonly Page[] = ["accounts", "operators", "management", "hubService", "bans", "adminCore", "audit"];
+const windowsPages: readonly Page[] = ["overview", "connections", "chat", "api", "security", "database"];
 const pageAllowed = (page: Page, mode: WebAdminMode) =>
-  pages.includes(page) && (mode === "local-admin" || !adminPages.includes(page));
+  mode === "windows-read-only" ? windowsPages.includes(page) :
+    pages.includes(page) && (mode === "local-admin" || !adminPages.includes(page));
 
 const currentPage = (mode: WebAdminMode): Page => {
   const page = location.hash.slice(1) as Page;
@@ -292,13 +294,14 @@ export default function App({ mode }: { mode: WebAdminMode }) {
   const locale = language === "pl" ? "pl-PL" : "en-US";
   const staticPreview = mode === "static-preview";
   const admin = mode === "local-admin";
+  const windows = mode === "windows-read-only";
   const hub = useHub(autoRefresh, !staticPreview);
   const snapshot = hub.snapshot;
   const formatter = new Intl.NumberFormat(locale);
   const timeFormatter = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   const number = (value: number | string | undefined) =>
     value === undefined ? "—" : formatter.format(typeof value === "string" ? BigInt(value) : value);
-  const documentation = webadminDocumentation(language);
+  const documentation = webadminDocumentation(language, windows);
 
   useEffect(() => {
     document.documentElement.lang = language === "pl" ? "pl" : "en-US";
@@ -381,7 +384,11 @@ export default function App({ mode }: { mode: WebAdminMode }) {
     timeout: [t.timeoutTitle, t.timeoutSub],
   };
   const banner = hub.connection === "live" ? null : connectionCopy[hub.connection];
-  const activeGroup = navigation.find(group => group.items.some(item => item.page === page));
+  const visibleNavigation = navigation.map(group => ({
+    label: group.label,
+    items: group.items.filter(item => pageAllowed(item.page, mode)),
+  })).filter(group => group.items.length > 0);
+  const activeGroup = visibleNavigation.find(group => group.items.some(item => item.page === page));
   const titles = {
     overview: [t.overviewTitle, t.overviewSub],
     dashboard: [t.dashboardTitle, t.dashboardSub],
@@ -455,11 +462,11 @@ export default function App({ mode }: { mode: WebAdminMode }) {
           <X size={19} aria-hidden="true" />
         </button>
         <nav className="sidebar-nav" aria-label={t.navigation}>
-          {navigation.map(group => (
+          {visibleNavigation.map(group => (
             <section className="nav-group" key={group.label} aria-labelledby={`nav-${group.label}`}>
               <h2 className="nav-label" id={`nav-${group.label}`}>{t[group.label]}</h2>
               <ul>
-                {group.items.filter(item => pageAllowed(item.page, mode)).map(item => (
+                {group.items.map(item => (
                   <li key={item.page}>
                     <a
                       href={`#${item.page}`}
@@ -605,7 +612,7 @@ export default function App({ mode }: { mode: WebAdminMode }) {
               </a>
             </section>
           )}
-          {page === "overview" && (
+          {page === "overview" && pageAllowed("dashboard", mode) && (
             <div className="section-heading">
               <h2>{t.dashboardTitle}</h2>
               <a href="#dashboard">
@@ -727,9 +734,11 @@ export default function App({ mode }: { mode: WebAdminMode }) {
                 value={number(snapshot?.network.sent_bytes)} hint={t.bytesHint} color="violet" />
             </div>
           )}
-          {page === "connections" && <TransferMonitoring samples={hub.transferSamples} available={!!snapshot?.transfers} autoRefresh={autoRefresh} clear={hub.clearTransferSamples} t={t} locale={locale} />}
-          {page === "connections" && <TransferStatistics snapshot={snapshot} t={t} number={number} />}
-          {page === "connections" && <TransferConfiguration snapshot={snapshot} t={t} number={number} />}
+          {page === "connections" && !windows && <>
+            <TransferMonitoring samples={hub.transferSamples} available={!!snapshot?.transfers} autoRefresh={autoRefresh} clear={hub.clearTransferSamples} t={t} locale={locale} />
+            <TransferStatistics snapshot={snapshot} t={t} number={number} />
+            <TransferConfiguration snapshot={snapshot} t={t} number={number} />
+          </>}
           {(page === "overview" || page === "connections") && (
             <div className="overview-grid">
               <ConnectionChart samples={hub.samples} t={t} locale={locale} />

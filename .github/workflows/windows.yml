@@ -2,9 +2,9 @@ name: Windows Server
 
 on:
   pull_request:
-    branches: [main, '0.9.20-rc.2\+build.92']
+    branches: [main, '0.9.20-rc.2\+build.92', '0.9.20-rc.2\+build.93']
   push:
-    branches: [main, '0.9.20-rc.2\+build.92']
+    branches: [main, '0.9.20-rc.2\+build.92', '0.9.20-rc.2\+build.93']
   workflow_dispatch:
 
 permissions:
@@ -77,6 +77,22 @@ jobs:
       - name: Check the React panel in Chromium
         working-directory: webadmin
         run: npx playwright test panel.spec.ts
+      - name: Check out the published Build 92 upgrade source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: adrianf87/dc24h.eu
+          ref: fc8688eed1ac5b2205b1e6d09add1515814cf294
+          path: windows-build92
+          persist-credentials: false
+      - name: Build the Build 92 WebAdmin payload
+        working-directory: windows-build92/webadmin
+        run: |
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE) { throw 'Build 92 WebAdmin dependency installation failed' }
+          npm run build
+          if ($LASTEXITCODE) { throw 'Build 92 WebAdmin build failed' }
+          npm run build:windows
+          if ($LASTEXITCODE) { throw 'Build 92 Windows WebAdmin adapter build failed' }
       - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
         id: msys
         with:
@@ -104,7 +120,13 @@ jobs:
           ctest --test-dir build-win --output-on-failure --no-tests=error
           cmake -S . -B build-no-db -G Ninja -DCMAKE_BUILD_TYPE=Release -DDC24H_ENABLE_DATABASE=OFF
           cmake --build build-no-db --parallel 4 --target dc24h
-      - name: Check ADC, ADCS, private status, MariaDB and service rollback
+      - name: Build the Build 92 hub for upgrade testing
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          cmake -S windows-build92 -B build-win92 -G Ninja -DCMAKE_BUILD_TYPE=Release -DDC24H_ENABLE_DATABASE=ON -DBUILD_TESTING=OFF
+          cmake --build build-win92 --parallel 4 --target dc24h
+      - name: Check ADC, ADCS, private status, MariaDB and Build 92 upgrade with rollback
         env:
           MSYS_ROOT: ${{ steps.msys.outputs.msys2-location }}
         run: ./.github/scripts/windows-native.ps1

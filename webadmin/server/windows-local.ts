@@ -9,7 +9,8 @@ import { WEBADMIN_VERSION } from "../src/lib/status.ts";
 const root = join(import.meta.dirname, "dist");
 const config = credentials({
   DC24H_API_BRIDGE: resolve(import.meta.dirname, "../bin/dc24h.exe"),
-  DC24H_API_TOKEN_FILE: join(process.env.ProgramData ?? "C:\\ProgramData", "dc24h", "api.token"),
+  DC24H_API_TOKEN_FILE: process.env.DC24H_API_TOKEN_FILE ??
+    join(process.env.ProgramData ?? "C:\\ProgramData", "dc24h", "api.token"),
 }, root);
 if (!config) throw new Error("Missing Windows status bridge");
 const api = middleware(config);
@@ -20,9 +21,14 @@ for (const [key, sha256] of Object.entries(manifest.files)) {
   if (!/^(?:index\.html|favicon\.svg|assets\/[A-Za-z0-9._-]+\.(?:js|css|woff2|svg))$/.test(key)) continue;
   const data = readFileSync(join(root, key));
   if (createHash("sha256").update(data).digest("hex") !== sha256) throw new Error("WebAdmin checksum mismatch");
-  assets.set("/" + key, key === "index.html"
-    ? Buffer.from(data.toString().replace('data-webadmin-mode="local-admin"', 'data-webadmin-mode="read-only"'))
-    : data);
+  if (key === "index.html") {
+    const html = data.toString("utf8");
+    const panel = html.replace('data-webadmin-mode="local-admin"', 'data-webadmin-mode="windows-read-only"');
+    if (panel === html) throw new Error("Missing WebAdmin mode marker");
+    assets.set("/index.html", Buffer.from(panel));
+  } else {
+    assets.set("/" + key, data);
+  }
 }
 if (!assets.has("/index.html")) throw new Error("Missing WebAdmin index");
 const types = new Map([[".js", "text/javascript"], [".css", "text/css"], [".html", "text/html"],

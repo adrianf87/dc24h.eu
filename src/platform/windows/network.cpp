@@ -8,9 +8,10 @@
 #include "dc24h/adcs/tls.hpp"
 #include "dc24h/version.hpp"
 
-#include <nlohmann/json.hpp>
+#include <algorithm>
 #include <array>
 #include <map>
+#include <nlohmann/json.hpp>
 #include <utility>
 
 namespace dc24h::windows {
@@ -63,13 +64,14 @@ struct Peer {
     Socket socket;
     std::string ip;
     std::optional<adcs::Connection> tls;
-    bool handshake{}, negotiating{true}, notify_sent{}, eof{};
+    bool handshake{}, negotiating{true}, notify_sent{};
     OVERLAPPED rx{}, tx{};
     bool reading{}, writing{};
     std::array<char, 8192> input{};
     std::size_t received{}, sent{}, commit{};
     std::string wire;
-    Clock::time_point accepted, last, output_deadline{Clock::time_point::max()};
+    Clock::time_point accepted, last, received_at{}, output_deadline{Clock::time_point::max()};
+    std::optional<Clock::time_point> eof;
     adc::StreamDecoder decoder;
     security::TokenBucket bytes;
     security::NegotiationBudget login;
@@ -149,16 +151,17 @@ public:
         ready();
         auto next_status = started;
         while (!stop.stop_requested()) {
-            accept_clients(plain.value, nullptr);
-            if (context) { accept_clients(secure.value, &*context); }
-            const auto now = Clock::now();
 #ifdef DC24H_WINDOWS_DATABASE
             changes.apply(hub);
 #endif
+            accept_clients(plain.value, nullptr);
+            if (context) { accept_clients(secure.value, &*context); }
+            const auto now = Clock::now();
             hub.expire_searches(now);
             for (auto it = peers.begin(); it != peers.end();) {
                 auto& [id, peer] = *it;
-                if (peer.alive() && (!timely(id, peer, now) || !advance(id, peer, now))) {
+                const auto peer_now = Clock::now();
+                if (peer.alive() && (!timely(id, peer, peer_now) || !advance(id, peer))) {
                     disconnect(id, peer);
                 }
                 if (!peer.alive() && !peer.reading && !peer.writing) { it = peers.erase(it); }
@@ -181,8 +184,12 @@ private:
             int length = sizeof address;
             Socket client(accept(listener, reinterpret_cast<sockaddr*>(&address), &length));
             if (client.value == INVALID_SOCKET) {
-                if (WSAGetLastError() == WSAEWOULDBLOCK) { return; }
-                if (WSAGetLastError() == WSAECONNRESET) { continue; }
+                const auto error = WSAGetLastError();
+                if (error == WSAEWOULDBLOCK || error == WSAEMFILE || error == WSAENOBUFS) { return; }
+                if (error == WSAECONNRESET || error == WSAECONNABORTED) {
+                    (void)attempts.admit(Clock::now());
+                    continue;
+                }
                 throw std::runtime_error("Windows accept failed");
             }
             const auto now = Clock::now();
@@ -194,8 +201,8 @@ private:
             const void* bytes = family == AF_INET ? static_cast<const void*>(&ipv4->sin_addr) : &ipv6->sin6_addr;
             const std::string_view prefix(static_cast<const char*>(bytes), family == AF_INET6 ? 8 : 0);
             const auto id = ++sequence;
-            if (peers.size() >= settings.login.connections || (tls && !starts.admit(now)) ||
-                !inet_ntop(family, bytes, ip, sizeof ip) ||
+            if (peers.size() >= settings.login.connections || !inet_ntop(family, bytes, ip, sizeof ip) ||
+                hub.ip_banned(ip) || (tls && !starts.admit(now)) ||
                 !CreateIoCompletionPort(reinterpret_cast<HANDLE>(client.value), port.get(), id, 0) ||
                 limiter.admit(ip, now, tls != nullptr, prefix) != security::PeerLimiter::Admission::accepted) {
                 ++counts.rejected;
@@ -234,7 +241,8 @@ private:
         if (!ok || (!read && !size)) { disconnect(id, peer); }
         else if (read) {
             peer.received = size;
-            peer.eof = !size;
+            peer.received_at = now;
+            if (!size) { peer.eof = now; }
         } else {
             peer.sent += size;
             peer.output_deadline = now + limits.output_timeout;
@@ -261,14 +269,17 @@ private:
     bool timely(Id id, Peer& peer, Clock::time_point now) {
         const auto& session = hub.session_model(id);
         return TransportDeadlines{peer.accepted, peer.last, peer.output_deadline, peer.partial.next(),
-            session.timeline().closing, session.immediate(), peer.handshake, peer.negotiating}.permits(now, limits);
+            session.timeline().closing, peer.eof, session.immediate(), peer.handshake, peer.negotiating}.permits(now, limits);
     }
 
-    bool decode(Id id, Peer& peer, std::string_view input, Clock::time_point now) {
+    bool decode(Id id, Peer& peer, std::string_view input, Clock::time_point read_at) {
         counts.received += input.size();
-        if (!peer.bytes.admit(now, input.size()) || !limiter.admit_bytes(peer.ip, input.size(), now) ||
+        if (!peer.bytes.admit(read_at, input.size()) || !limiter.admit_bytes(peer.ip, input.size(), read_at) ||
             (peer.negotiating && !peer.login.admit_bytes(input.size()))) { return false; }
         while (!input.empty() && !hub.closing(id)) {
+            peer.partial.observe(read_at, limits.partial_frame_timeout);
+            const auto now = Clock::now();
+            if (!timely(id, peer, now)) { return false; }
             const auto lf = input.find('\n');
             const auto body = input.substr(0, lf);
             const auto size = body.size() + peer.decoder.buffered_bytes();
@@ -276,15 +287,16 @@ private:
             if (size > adc::max_frame_bytes) { return false; }
             if (end && (!peer.frames.admit(now) || (peer.negotiating && !peer.login.admit_frame()) ||
                         !work.admit(now, security::parser_work_units(static_cast<std::uint32_t>(size))))) { return false; }
-            peer.partial.observe(now, limits.partial_frame_timeout);
             const auto result = peer.decoder.feed_part(body, end);
-            peer.partial.decoded(now, Clock::now(), peer.decoder.in_progress(), false, limits.discard_timeout);
+            const auto decoded_at = Clock::now();
+            if (!timely(id, peer, decoded_at)) { return false; }
+            peer.partial.decoded(now, decoded_at, peer.decoder.in_progress(), false, limits.discard_timeout);
             input.remove_prefix(body.size() + (end ? 1 : 0));
             if (!result) { break; }
             if (const auto* message = std::get_if<adc::Message>(&*result)) {
-                if (hub.needs_identity_check(id, *message) && !limiter.identity_check(peer.ip, now)) { return false; }
+                if (hub.needs_identity_check(id, *message) && !limiter.identity_check(peer.ip, decoded_at)) { return false; }
                 ++counts.frames;
-                hub.receive(id, *message, chat::FloodClock::now(), size + 1);
+                hub.receive(id, *message, decoded_at, size + 1);
             } else if (std::holds_alternative<adc::ParseError>(*result) && ++peer.invalid >= limits.max_invalid_frames) {
                 return false;
             }
@@ -292,19 +304,20 @@ private:
         return true;
     }
 
-    bool input(Id id, Peer& peer, Clock::time_point now) {
-        peer.last = now;
+    bool input(Id id, Peer& peer) {
+        peer.last = std::max(peer.last, peer.received_at);
         std::string_view bytes(peer.input.data(), std::exchange(peer.received, 0));
-        if (!peer.tls) { return decode(id, peer, bytes, now); }
+        if (!peer.tls) { return decode(id, peer, bytes, peer.received_at); }
         if (!peer.tls->feed(bytes)) { return false; }
         if (peer.handshake) {
             const auto result = peer.tls->handshake();
             if (result.status == Io::want_read) { return true; }
-            if (result.status != Io::complete) { return false; }
+            const auto completed_at = Clock::now();
+            if (result.status != Io::complete || !timely(id, peer, completed_at)) { return false; }
             peer.handshake = false;
             ++counts.handshakes;
             limiter.release_tls_handshake(peer.ip);
-            hub.transport_ready(id, now, peer.tls->negotiated_version());
+            hub.transport_ready(id, completed_at, peer.tls->negotiated_version());
         }
         while (!hub.closing(id)) {
             std::array<char, 8192> clear{};
@@ -314,21 +327,22 @@ private:
                 hub.close(id, adc::CloseReason::tls_closed);
                 break;
             }
-            if (result.status != Io::complete || !decode(id, peer, {clear.data(), result.bytes}, now)) { return false; }
+            if (result.status != Io::complete ||
+                !decode(id, peer, {clear.data(), result.bytes}, peer.received_at)) { return false; }
         }
         return true;
     }
 
-    bool advance(Id id, Peer& peer, Clock::time_point now) {
+    bool advance(Id id, Peer& peer) {
         if (peer.writing) { return true; }
         if (!peer.wire.empty()) { return peer.send(); } // partial completion
         if (peer.notify_sent) { return false; }
         if (peer.received && !hub.closing(id)) {
-            if (!input(id, peer, now)) {
+            if (!input(id, peer)) {
                 ++counts.security_closed;
                 return false;
             }
-            if (hub.session_model(id).immediate()) { return false; }
+            if (!timely(id, peer, Clock::now())) { return false; }
             if (peer.tls) { peer.wire = peer.tls->drain(); }
         }
         if (peer.wire.empty() && !peer.handshake) {
@@ -352,7 +366,9 @@ private:
             if (peer.wire.empty()) { return false; }
         }
         if (!peer.wire.empty()) {
-            peer.output_deadline = now + limits.output_timeout;
+            const auto write_at = Clock::now();
+            if (!timely(id, peer, write_at)) { return false; }
+            peer.output_deadline = write_at + limits.output_timeout;
             if (!peer.send()) { return false; }
         }
         return peer.eof || hub.closing(id) || peer.reading || peer.receive();

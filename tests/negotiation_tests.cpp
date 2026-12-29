@@ -93,7 +93,7 @@ void windows_completion_deadlines() {
     const Limits limits;
     const Clock::time_point start{};
     const auto forever = Clock::time_point::max();
-    dc24h::windows::TransportDeadlines times{start, start, forever, forever, {}, false, true, true};
+    dc24h::windows::TransportDeadlines times{start, start, forever, forever, {}, {}, false, true, true};
     require(times.permits(start + limits.tls_handshake_timeout - 1ms, limits), "Early TLS completion rejected");
     require(!times.permits(start + limits.tls_handshake_timeout, limits), "Late TLS completion accepted");
     times.handshake = false;
@@ -104,6 +104,14 @@ void windows_completion_deadlines() {
     require(!times.permits(*times.closing + limits.close_timeout, limits), "Terminal deadline restarted by late completion");
     times.immediate = true;
     require(!times.permits(*times.closing, limits), "Forced close retried pending output");
+
+    times = {start, start, forever, forever, {}, start + 1s, false, false, false};
+    const auto eof_deadline = *times.eof + limits.close_timeout;
+    require(times.permits(eof_deadline - 1ms, limits), "TCP half-close discarded pending output before grace expired");
+    times.last = eof_deadline - 1ms;
+    times.output = times.last + limits.output_timeout;
+    times.closing = times.last;
+    require(!times.permits(eof_deadline, limits), "Output progress or protocol close extended the TCP half-close deadline");
 }
 }
 int main() {

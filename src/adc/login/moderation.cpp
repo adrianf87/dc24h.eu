@@ -21,6 +21,10 @@ constexpr std::array<std::string_view, 6> mute_outcomes{
 
 } // namespace
 
+bool LoginHub::ip_banned(std::string_view numeric_peer, bans::Timestamp now) const noexcept {
+    return limits_.bans && limits_.bans->ip(numeric_peer, now).has_value();
+}
+
 std::size_t LoginHub::replace_bans(std::shared_ptr<const bans::Directory> policy) {
     if(!policy){throw std::invalid_argument("Missing ban snapshot");}
     limits_.bans=std::move(policy);

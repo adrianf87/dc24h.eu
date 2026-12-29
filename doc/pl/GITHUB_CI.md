@@ -4,7 +4,7 @@
 
 Testy ncdc z konfliktem interfejsów rezerwują porty na obu adresach loopback i zachowują drugi nasłuch do gotowości klienta. Wyłącznie kolizja EADDRINUSE przy przydziale wybiera nową parę w ograniczonej pętli; sam test nie jest ponawiany. `integration.ncdc_ports` sprawdza deterministyczne kolizje TCP/UDP i sprzątanie.
 
-Workflow `Check status` działa na runnerach GitHub-hosted `ubuntu-22.04`, `ubuntu-24.04` i `ubuntu-26.04`. Uruchamia się po pushu do `main` lub wskazanej gałęzi wydania, w tym `0.9.20-rc.2+build.92`, po otwarciu lub aktualizacji PR do `main` oraz ręcznie. Workflow ma uprawnienia tylko do odczytu i nie zachowuje poświadczeń po pobraniu kodu. [Definicja workflow](../../.github/workflows/build.yml)
+Workflow `Check status` działa na runnerach GitHub-hosted `ubuntu-22.04`, `ubuntu-24.04` i `ubuntu-26.04`. Uruchamia się po pushu do `main` lub wskazanej gałęzi wydania, w tym `0.9.20-rc.2+build.93`, po otwarciu lub aktualizacji PR do `main` oraz ręcznie. Workflow ma uprawnienia tylko do odczytu i nie zachowuje poświadczeń po pobraniu kodu. [Definicja workflow](../../.github/workflows/build.yml)
 
 Zadanie aplikacji kompiluje C++ Release, uruchamia pełny CTest wraz z testami systemd, buduje i testuje WebAdmin na Node.js 24 oraz uruchamia Chromium/Playwright na każdym obrazie Ubuntu. Osobno sprawdza zależności wykonawcze i uruchamia pełny audyt `npm audit --include=dev --include=prod --audit-level=high`. ASan i UBSan działają na wszystkich trzech obrazach i warunkują check `CI (C++ and WebAdmin)`. Osobne workflow obejmują CodeQL, TSAN i fuzzing, testy offline i loopback Etapu III oraz testy pamięci masowej i integracji Etapu IV. Publiczne testy Etapu III działają na Ubuntu 22.04 po ręcznym uruchomieniu przez właściciela. [Zależności](DEPENDENCIES.md) · [Linia beta](BETA.md)
 
@@ -13,6 +13,22 @@ Workflow bezpieczeństwa i testów end-to-end Etapu V obejmuje izolowane testy C
 Test instalatora Etapu IV kompiluje programy wymagane przez inwentarz instalacji, w tym `dc24h-service-controller`. Sprawdza instalację, ponowną instalację, odmowę i wycofanie na wszystkich trzech obrazach Ubuntu. [Workflow Etapu IV](../../.github/workflows/public-stage4-design.yml)
 
 Jedna grupa współbieżności na workflow i ref ma `cancel-in-progress: false`. Zadanie aplikacji ma limit 120 minut, a sanitizery 90 minut. Każdy przebieg potwierdza zapisany w nim SHA źródła. [Bieżące wyniki GitHub Actions](https://github.com/adrianf87/dc24h.eu/actions)
+
+## Windows Server 2022 i 2025 x64
+
+Workflow `Windows Server` uruchamia dwie kontrole GitHub Actions dla rewizji PR
+do `main`. Każda weryfikuje obraz i SHA, buduje natywny hub i WebAdmin oraz
+sprawdza ADC, ADCS, lokalny status, MariaDB i wycofanie aktualizacji z przypiętego
+Build 92. [Workflow Windows](../../.github/workflows/windows.yml)
+
+Po pomyślnym przebiegu obu kontroli na aktualnym commicie PR dodaj do aktywnego
+Rulesetu `main` osobne pozycje z GitHub Actions jako źródłem:
+
+- `Native hub and WebAdmin / windows-2022`
+- `Native hub and WebAdmin / windows-2025`
+
+GitHub wymaga udanego przebiegu danej kontroli w repozytorium z ostatnich siedmiu
+dni. [Wymagane kontrole w GitHub](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
 
 ## Debian 11, 12 i 13 — kwalifikacja QEMU/KVM
 

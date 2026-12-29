@@ -1,8 +1,15 @@
-# Aktualizacja offline — RC.2 Build 92
+# Aktualizacja offline — RC.2 Build 93
 
 [Windows Server 2022 i 2025 x64 — instalacja i aktualizacja](WINDOWS.md)
 
-**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Nazwa wydania to dc24h.eu RC.2 Build 92. Hub i WebAdmin mają odrębne numery wersji migracji.
+**Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Hub i WebAdmin mają odrębne numery wersji migracji.
+
+## Metadane i ścieżka aktualizacji do Build 93
+
+[Manifest Build 93](../../config/upgrades/0.9.20-rc.2+build.93.json) obejmuje bezpośrednią
+aktualizację z Build 92 na Debianie i Ubuntu. Przygotuj inwentarz Stage IV z rewizji Build 93,
+programy huba i instalatora, pakiety WebAdmina, tłumaczenia PL/US oraz konfigurację usługi.
+Poziomy migracji wynoszą 14 dla huba i 11 dla WebAdmina.
 
 ## Metadane i ścieżka aktualizacji do Build 92
 

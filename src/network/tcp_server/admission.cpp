@@ -34,7 +34,7 @@ void TcpServer::Reactor::admit_client(Fd& client, const sockaddr_storage& remote
         const auto admitted_at = Clock::now();
         const auto key = peer_identity(remote);
         const auto address = std::string_view(key).substr(2);
-        if (current_bans && current_bans->ip(address, bans::Directory::now())) {
+        if (login.ip_banned(address)) {
             reject("ip_banned");
             server.security_rejected_.fetch_add(1);
             return;

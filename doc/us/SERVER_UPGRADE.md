@@ -1,8 +1,16 @@
-# Offline upgrade — RC.2 Build 92
+# Offline upgrade — RC.2 Build 93
 
 [Windows Server 2022 and 2025 x64 — installation and upgrade](WINDOWS.md)
 
-**Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). The release label is dc24h.eu RC.2 Build 92. The hub and WebAdmin each have a separate numeric migration version.
+**Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). The hub and WebAdmin each have a separate numeric migration version.
+
+## Build 93 upgrade metadata and path
+
+The [Build 93 manifest](../../config/upgrades/0.9.20-rc.2+build.93.json) supports
+a direct upgrade from Build 92 on Debian and Ubuntu. Prepare the Stage IV inventory
+from the Build 93 revision with the hub and installer executables, WebAdmin bundles,
+PL/US translations and service configuration. The migration levels are 14 for the hub
+and 11 for WebAdmin.
 
 ## Build 92 upgrade metadata and path
 

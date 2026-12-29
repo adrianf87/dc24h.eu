@@ -109,6 +109,22 @@ void live_policy(){
     require(hub.replace_bans(std::make_shared<const bans::Directory>(std::vector<bans::Rule>{{bans::Kind::ip,"127.0.0.0/8",{}}}))==2);
     require(hub.closing(2)&&hub.closing(4));
 }
+void transport_admission() {
+    auto settings = limits();
+    const auto now = bans::Directory::now();
+    settings.bans = std::make_shared<const bans::Directory>(std::vector<bans::Rule>{
+        {bans::Kind::ip, "127.0.0.0/8", {}},
+        {bans::Kind::ip, "2001:db8::/32", now + 60},
+    });
+    LoginHub hub(settings);
+    require(hub.ip_banned("127.0.0.1", now) && hub.ip_banned("2001:db8::1", now));
+    require(!hub.ip_banned("192.0.2.1", now));
+    require(!hub.ip_banned("2001:db8::1", now + 60));
+    require(hub.replace_bans(std::make_shared<const bans::Directory>(std::vector<bans::Rule>{
+        {bans::Kind::ip, "192.0.2.1", {}},
+    })) == 0);
+    require(!hub.ip_banned("127.0.0.1", now) && hub.ip_banned("192.0.2.1", now));
+}
 void queue_cap_keeps_banned(){
     auto settings=limits();settings.output_per_client=512;settings.output_total=4096;
     LoginHub hub(settings);(void)login(hub,8,88);clear(hub,{8});
@@ -121,4 +137,4 @@ void queue_cap_keeps_banned(){
         hub.session_model(8).terminal_cause()==users::CloseCause::banned);
 }
 }
-int main(){try{admission();live_policy();queue_cap_keeps_banned();std::cout<<"Ban admission precedes account challenge and public presence\n";}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main(){try{admission();live_policy();transport_admission();queue_cap_keeps_banned();std::cout<<"Ban admission precedes account challenge and public presence\n";}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
