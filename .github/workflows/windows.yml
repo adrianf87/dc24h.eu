@@ -2,9 +2,9 @@ name: Windows Server
 
 on:
   pull_request:
-    branches: [main, '0.9.20-rc.2\+build.92', '0.9.20-rc.2\+build.93', '0.9.20-rc.2\+build.94', '0.9.20-rc.2\+build.95']
+    branches: [main, '0.9.20-rc.2\+build.92', '0.9.20-rc.2\+build.93', '0.9.20-rc.2\+build.94', '0.9.20-rc.2\+build.95', '0.9.20-rc.2\+build.96']
   push:
-    branches: [main, '0.9.20-rc.2\+build.92', '0.9.20-rc.2\+build.93', '0.9.20-rc.2\+build.94', '0.9.20-rc.2\+build.95']
+    branches: [main, '0.9.20-rc.2\+build.92', '0.9.20-rc.2\+build.93', '0.9.20-rc.2\+build.94', '0.9.20-rc.2\+build.95', '0.9.20-rc.2\+build.96']
   workflow_dispatch:
 
 permissions:
@@ -80,22 +80,22 @@ jobs:
       - name: Check the React panel in Chromium
         working-directory: webadmin
         run: npx playwright test panel.spec.ts
-      - name: Check out the published Build 93 upgrade source
+      - name: Check out the published Build 95 upgrade source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           repository: adrianf87/dc24h.eu
-          ref: 558082b7273a71b57769000c5eb0496dbcb00de4
-          path: windows-build93
+          ref: d3321c731d1e1ae204a3b117bd0c3b41ac806b15
+          path: windows-build95
           persist-credentials: false
-      - name: Build the Build 93 WebAdmin payload
-        working-directory: windows-build93/webadmin
+      - name: Build the Build 95 WebAdmin payload
+        working-directory: windows-build95/webadmin
         run: |
           npm ci --no-audit --no-fund
-          if ($LASTEXITCODE) { throw 'Build 93 WebAdmin dependency installation failed' }
-          npm run build
-          if ($LASTEXITCODE) { throw 'Build 93 WebAdmin build failed' }
-          npm run build:windows
-          if ($LASTEXITCODE) { throw 'Build 93 Windows WebAdmin adapter build failed' }
+          if ($LASTEXITCODE) { throw 'Build 95 WebAdmin dependency installation failed' }
+          foreach ($script in 'build', 'build:windows', 'build:windows-stage4', 'build:stage4:ui', 'build:windows-remote') {
+            npm run $script
+            if ($LASTEXITCODE) { throw "Build 95 script failed: $script" }
+          }
       - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
         id: msys
         with:
@@ -125,12 +125,12 @@ jobs:
           ctest --test-dir build-win --output-on-failure --no-tests=error
           cmake -S . -B build-no-db -G Ninja -DCMAKE_BUILD_TYPE=Release -DDC24H_ENABLE_DATABASE=OFF
           cmake --build build-no-db --parallel 4 --target dc24h dc24h-service-controller dc24h-maxmind
-      - name: Build the Build 93 hub for upgrade testing
+      - name: Build the Build 95 package for upgrade testing
         shell: msys2 {0}
         run: |
           set -euo pipefail
-          cmake -S windows-build93 -B build-win93 -G Ninja -DCMAKE_BUILD_TYPE=Release -DDC24H_ENABLE_DATABASE=ON -DBUILD_TESTING=OFF
-          cmake --build build-win93 --parallel 4 --target dc24h
+          cmake -S windows-build95 -B build-win95 -G Ninja -DCMAKE_BUILD_TYPE=Release -DDC24H_ENABLE_DATABASE=ON -DBUILD_TESTING=OFF
+          cmake --build build-win95 --parallel 4
       - name: Stage the Node.js 24 runtime used by the Windows services
         run: |
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Expected a disposable GitHub runner' }

@@ -72,8 +72,8 @@ else()
 endif()
 
 # The VERSION tuple above is the package number; operators see the RC build identity.
-set(DC24H_VERSION "0.9.20-rc.2+build.95")
-set(DC24H_RELEASE_NAME "RC.2 Build 95")
+set(DC24H_VERSION "0.9.20-rc.2+build.96")
+set(DC24H_RELEASE_NAME "RC.2 Build 96")
 configure_file(cmake/version.hpp.in generated/dc24h/version.hpp @ONLY)
 include(cmake/Portable.cmake)
 find_package(Threads REQUIRED)

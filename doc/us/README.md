@@ -2,7 +2,7 @@
 
 [Windows Server 2022 and 2025 x64 — installation and upgrade](WINDOWS.md)
 
-**Current code:** 0.9.20-rc.2+build.95 (dc24h.eu RC.2 Build 95; testing only). See the [installation guide](INSTALLATION.md), [rebranding migration and rollback guide](REBRAND_MIGRATION.md), and [historical Twilight records](DC24H_STAGE_V.md).
+**Current code:** 0.9.20-rc.2+build.96 (dc24h.eu RC.2 Build 96; testing only). See the [installation guide](INSTALLATION.md), [rebranding migration and rollback guide](REBRAND_MIGRATION.md), and [historical Twilight records](DC24H_STAGE_V.md).
 
 ## Current documentation
 

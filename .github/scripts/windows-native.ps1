@@ -11,7 +11,7 @@ $runtime = Join-Path $env:MSYS_ROOT 'ucrt64/bin'
 $root = Join-Path $env:RUNNER_TEMP 'dc24h test'
 $full = Join-Path $env:RUNNER_TEMP 'dc24h-windows-x64'
 $minimal = Join-Path $env:RUNNER_TEMP 'dc24h-no-db'
-$previous = Join-Path $env:RUNNER_TEMP 'dc24h-build93'
+$previous = Join-Path $env:RUNNER_TEMP 'dc24h-build95'
 $state = Join-Path $env:ProgramData 'dc24h'
 $program = Join-Path $env:ProgramFiles 'dc24h'
 if ((Get-Service dc24h,dc24h-stage4,dc24h-webadmin,dc24h-maintenance,dc24h-remote -ErrorAction SilentlyContinue) -or
@@ -27,11 +27,11 @@ New-Item -ItemType Directory -Path $root | Out-Null
 if ($StagedPackages) {
     $full = Join-Path $StagedPackages 'db-on'
     $minimal = Join-Path $StagedPackages 'db-off'
-    $previous = Join-Path $StagedPackages 'build93'
+    $previous = Join-Path $StagedPackages 'build95'
 } else {
     & ./packaging/windows/package.ps1 -Build build-win -Destination $full -Runtime $runtime
     & ./packaging/windows/package.ps1 -Build build-no-db -Destination $minimal -Runtime $runtime
-    & ./windows-build93/packaging/windows/package.ps1 -Build build-win93 -Destination $previous -Runtime $runtime
+    & ./windows-build95/packaging/windows/package.ps1 -Build build-win95 -Destination $previous -Runtime $runtime
 }
 & "$full/install.ps1" -VerifyOnly
 & "$minimal/install.ps1" -VerifyOnly
@@ -55,11 +55,16 @@ try {
 $hub = "$full/payload/bin/dc24h.exe"
 $noDbHub = "$minimal/payload/bin/dc24h.exe"
 $oldHub = "$previous/payload/bin/dc24h.exe"
-$oldVersion = '0.9.20-rc.2+build.93'
+$oldVersion = '0.9.20-rc.2+build.95'
 $previousProfile = Get-Content -Raw -LiteralPath "$previous/payload/profile.json" | ConvertFrom-Json
-if ($previousProfile.version -cne $oldVersion) { throw 'Upgrade fixture requires the published Build 93 package' }
-$newVersion = (Get-Content -Raw -LiteralPath "$full/payload/profile.json" | ConvertFrom-Json).version
-if ($newVersion -eq $oldVersion) { throw 'Upgrade requires a distinct previous release' }
+if ($previousProfile.version -cne $oldVersion) { throw 'Upgrade fixture requires the published Build 95 package' }
+$candidateProfile = Get-Content -Raw -LiteralPath "$full/payload/profile.json" | ConvertFrom-Json
+$newVersion = $candidateProfile.version
+if ($newVersion -eq $oldVersion -or $oldVersion -cnotin $candidateProfile.from -or
+    $previousProfile.hub_migration -ne $candidateProfile.hub_migration -or
+    $previousProfile.webadmin_migration -ne $candidateProfile.webadmin_migration) {
+    throw 'Upgrade fixture requires compatible migration levels and a supported previous release'
+}
 Copy-Item -LiteralPath "$full/payload/dc24h.ini.example" -Destination "$root/example.ini"
 & $hub --config "$root/example.ini" --check-config
 if ($LASTEXITCODE) { throw 'Packaged Windows INI example refused' }
@@ -173,7 +178,7 @@ GRANT ALL ON dc24h.* TO 'dc24h'@'127.0.0.1';
     Remove-Item Env:MYSQL_PWD
     $settings.database = @{ user = 'dc24h'; name = 'dc24h'; port = 16119; password_file = 'db.password' }
     $settings | ConvertTo-Json | Set-Content "$root/config.json" -Encoding utf8NoBOM
-    foreach ($expected in 14, 0) {
+    foreach ($expected in $candidateProfile.hub_migration, 0) {
         $message = & $hub --config "$root/config.json" --migrate
         if ($LASTEXITCODE -or $message -ne "Applied migrations $expected") { throw 'Unexpected migration result' }
     }
@@ -253,7 +258,7 @@ password_file = db.password
             --execute="INSERT INTO dc24h_accounts (name, created_at, updated_at) VALUES ('upgrade-preservation', 1, 1)"
         if ($LASTEXITCODE) { throw 'Cannot create disposable account state' }
     } finally { Remove-Item Env:MYSQL_PWD }
-    # Build 94 without Connector/C fails its service startup after the swap.
+    # A package without Connector/C fails its service startup after the swap.
     $refused = $false
     try { & "$minimal/install.ps1" } catch { $refused = $true }
     if (!$refused -or (Get-Service dc24h).Status -ne 'Running') { throw 'Rollback failed' }

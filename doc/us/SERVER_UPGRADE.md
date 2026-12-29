@@ -1,8 +1,16 @@
-# Offline upgrade — RC.2 Build 95
+# Offline upgrade — RC.2 Build 96
 
 [Windows Server 2022 and 2025 x64 — installation and upgrade](WINDOWS.md)
 
 **Status: experimental implementation, production NO-GO until qualified.** See the [audit and acceptance gates](SERVER_UPGRADE_AUDIT.md). The hub and WebAdmin each have a separate numeric migration version.
+
+## Build 96 upgrade metadata and path
+
+The Linux manifest supports direct upgrades from Build 94 and Build 95.
+The Windows profile supports upgrades from Build 95 with matching migration
+levels. Use the Build 96 inventory, hub, installer, account service, and
+WebAdmin bundles. The target migration levels are 15 for the hub and 11 for
+WebAdmin. [Linux manifest](../../config/upgrades/0.9.20-rc.2+build.96.json) · [Windows profile](../../packaging/windows/profile.json)
 
 ## Build 95 upgrade metadata and path
 

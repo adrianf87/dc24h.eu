@@ -5,12 +5,10 @@
     "20348",
     "26100"
   ],
-  "version": "0.9.20-rc.2+build.95",
+  "version": "0.9.20-rc.2+build.96",
   "from": [
-    "0.9.20-rc.2+build.92",
-    "0.9.20-rc.2+build.93",
-    "0.9.20-rc.2+build.94",
-    "0.9.20-rc.2+build.95"
+    "0.9.20-rc.2+build.95",
+    "0.9.20-rc.2+build.96"
   ],
   "hub_migration": 15,
   "webadmin_migration": 11,

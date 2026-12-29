@@ -1,4 +1,4 @@
-# Moderacja na żywo — RC.2 Build 95
+# Moderacja na żywo — RC.2 Build 96
 
 ## Praca w Stage IV
 
@@ -38,7 +38,7 @@
 
 Nowe komendy ADC i ADCS obejmują `+warn`, `!kickcheck`, `!kickconfirm`,
 `!kicklater`, `!kickcancel`, `!kickwatch`, `+kickpause` i `!modstatus`.
-Składnię udostępnia `!help`. Natywna instalacja Build 95 stosuje migrację 15.
+Składnię udostępnia `!help`. Natywna instalacja Build 96 stosuje migrację 15.
 [Aktualizacja offline](SERVER_UPGRADE.md)
 
 ## Podstawy egzekwowania i instalacje wcześniejszych wersji

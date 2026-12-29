@@ -1,8 +1,16 @@
-# Aktualizacja offline — RC.2 Build 95
+# Aktualizacja offline — RC.2 Build 96
 
 [Windows Server 2022 i 2025 x64 — instalacja i aktualizacja](WINDOWS.md)
 
 **Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Hub i WebAdmin mają odrębne numery wersji migracji.
+
+## Metadane i ścieżka aktualizacji do Build 96
+
+Manifest Linuksa umożliwia bezpośrednią aktualizację z Build 94 i Build 95.
+Profil Windows obsługuje aktualizację z Build 95 przy zgodnych poziomach migracji.
+Użyj inwentarza, programów huba, instalatora, usługi kont oraz pakietów WebAdmina
+z Build 96. Docelowy poziom migracji huba wynosi 15, a WebAdmina 11.
+[Manifest Linuksa](../../config/upgrades/0.9.20-rc.2+build.96.json) · [Profil Windows](../../packaging/windows/profile.json)
 
 ## Metadane i ścieżka aktualizacji do Build 95
 
