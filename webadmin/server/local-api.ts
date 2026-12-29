@@ -305,8 +305,9 @@ export function localApiPlugin(): Plugin {
       server.middlewares.use(middleware(config, administration));
     },
     transformIndexHtml(html, context) {
+      const mode = process.platform === "win32" && process.env.DC24H_API_BRIDGE ? "windows-read-only" : "read-only";
       return context.server && !administration
-        ? html.replace('data-webadmin-mode="local-admin"', 'data-webadmin-mode="read-only"')
+        ? html.replace('data-webadmin-mode="local-admin"', `data-webadmin-mode="${mode}"`)
         : html;
     },
     configurePreviewServer(server) {

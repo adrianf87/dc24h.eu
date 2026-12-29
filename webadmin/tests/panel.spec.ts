@@ -9,7 +9,7 @@ const data = {
   server: {
     product_id: "dc24h",
     name: "dc24h.eu",
-    version: "0.9.20-rc.2+build.92",
+    version: "0.9.20-rc.2+build.93",
     core_running: true,
     uptime_seconds: 3661,
   },
@@ -79,6 +79,27 @@ test("unconfigured panel stays honest, readable and bilingual with working navig
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBe(true);
+});
+
+test("the Windows monitoring panel offers the views backed by the status bridge", async ({ page }) => {
+  await page.route(/\/$/, async route => {
+    const response = await route.fetch();
+    const html = await response.text();
+    await route.fulfill({ response, body: html.replace('data-webadmin-mode="local-admin"', 'data-webadmin-mode="windows-read-only"') });
+  });
+  await page.route("**/admin-api/v1/status", route => route.fulfill({ json: data }));
+  await page.route("**/admin-api/v1/health", route => route.fulfill({ json: { status: "ok" } }));
+  await page.goto("/#users");
+  await expect(page.getByText("API connected", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("user-statistics").locator(".metric-value")).toHaveText(["4", "6", "23", "41"]);
+  const nav = page.getByRole("navigation", { name: "WebAdmin navigation" });
+  await expect(nav.getByRole("link")).toHaveCount(6);
+  await expect(nav.getByRole("link", { name: "Users", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Documentation" }).first()).toHaveAttribute("href", /\/doc\/us\/WINDOWS\.md$/);
+  await nav.getByRole("link", { name: "API status", exact: true }).click();
+  await expect(page.getByText("API is responding", { exact: true })).toBeVisible();
+  await page.getByRole("combobox").selectOption("pl");
+  await expect(page.locator("a.documentation")).toHaveAttribute("href", /\/doc\/pl\/WINDOWS\.md$/);
 });
 
 test("the API status page refreshes the health probe without treating invalid data as live", async ({ page }) => {

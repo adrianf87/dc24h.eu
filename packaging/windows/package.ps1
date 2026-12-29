@@ -15,16 +15,21 @@ $payload = Join-Path $root 'payload'
 cmake --install $Build --prefix $payload --config Release
 if ($LASTEXITCODE) { throw 'Windows staging failed' }
 $profile = Get-Content -Raw -LiteralPath "$payload/profile.json" | ConvertFrom-Json
-$panel = Get-Content -Raw -LiteralPath "$payload/webadmin/dist/.dc24h-build.json" | ConvertFrom-Json -AsHashtable
+$dist = Join-Path $payload 'webadmin/dist'
+$panel = Get-Content -Raw -LiteralPath "$dist/.dc24h-build.json" | ConvertFrom-Json -AsHashtable
 if ($panel.version -cne $profile.version -or $panel.schema -ne 1 -or !$panel.files.Contains('index.html')) {
     throw 'Wrong panel build'
 }
-foreach ($key in $panel.files.Keys) {
-    if ($key.Contains('\') -or $key.Contains('..') -or $key.Contains(':') -or $key.StartsWith('/') -or
-        (Get-FileHash -LiteralPath "$payload/webadmin/dist/$key").Hash -ne $panel.files[$key]) {
-        throw 'Invalid WebAdmin manifest'
+$entries = 0
+foreach ($file in Get-ChildItem -LiteralPath $dist -File -Recurse -Force) {
+    $key = [IO.Path]::GetRelativePath($dist, $file.FullName).Replace('\', '/')
+    if ($key -ceq '.dc24h-build.json') { continue }
+    if (!$panel.files.Contains($key) -or (Get-FileHash -LiteralPath $file.FullName).Hash -ne $panel.files[$key]) {
+        throw "Unexpected or modified WebAdmin file $key"
     }
+    ++$entries
 }
+if ($entries -ne $panel.files.Count) { throw 'Incomplete WebAdmin manifest' }
 # Resolve transitive imports from this UCRT64 prefix only. System DLLs stay on the host.
 $queue = [Collections.Generic.Queue[string]]::new()
 $queue.Enqueue("$payload/bin/dc24h.exe")
@@ -44,7 +49,9 @@ while ($queue.Count) {
 }
 Copy-Item -LiteralPath "$PSScriptRoot/install.ps1" -Destination $root
 $files = [ordered]@{}
-foreach ($file in Get-ChildItem -LiteralPath $payload -File -Recurse -Force | Sort-Object FullName) {
+foreach ($file in Get-ChildItem -LiteralPath $payload -Recurse -Force | Sort-Object FullName) {
+    if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected reparse point $($file.FullName)" }
+    if ($file.PSIsContainer) { continue }
     $key = [IO.Path]::GetRelativePath($payload, $file.FullName).Replace('\', '/')
     $files[$key] = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
 }

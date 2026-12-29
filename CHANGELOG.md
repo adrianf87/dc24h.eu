@@ -1,5 +1,12 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 93
+
+- Enforce IP bans for new Windows ADC and ADCS connections. Bound IOCP shutdown for half-closed connections and recheck time limits before processing late work.
+- Match Windows WebAdmin navigation to the available monitoring pages and support a configured local status token path.
+- Add direct Build 92 upgrades for the Windows package and Linux Stage IV inventory. The hub and WebAdmin use migration levels 14 and 11.
+- Test the Build 92 to Build 93 service upgrade and rollback on Windows Server 2022 and 2025.
+
 ## dc24h.eu RC.2 Build 92
 
 - Add an experimental Windows Server 2022 and 2025 x64 hub with Winsock, IOCP, IPv4/IPv6, ADC and ADCS. Share the protocol, quotas, account and ban policies, MariaDB migrations and TLS certificate checks with Linux.

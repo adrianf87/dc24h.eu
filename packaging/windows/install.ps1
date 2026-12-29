@@ -4,6 +4,7 @@ param([switch]$VerifyOnly)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandArgumentPassing = 'Standard'
 Set-StrictMode -Version Latest
+$serviceTimeout = [TimeSpan]::FromSeconds(35)
 
 function Assert-PlainPath([string]$Path) {
     if ((Get-Item -LiteralPath $Path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
@@ -25,7 +26,7 @@ function Assert-Inventory([string]$Root, $Inventory) {
         ++$seen
     }
     if ($Inventory.schema -ne 1 -or $seen -ne $Inventory.files.Count) { throw 'Incomplete installation inventory' }
-    foreach ($name in 'bin/dc24h.exe', 'profile.json', 'dc24h.example.json', 'languages/pl/messages.tsv',
+    foreach ($name in 'bin/dc24h.exe', 'LICENSE', 'profile.json', 'dc24h.example.json', 'languages/pl/messages.tsv',
         'languages/us/messages.tsv', 'database/migrations/manifest.json', 'webadmin/dist/index.html',
         'webadmin/dist/.dc24h-build.json', 'webadmin/windows-local.mjs') {
         if (!$Inventory.files.Contains($name)) { throw "Required file missing $name" }
@@ -37,16 +38,56 @@ function Invoke-ServiceControl {
     if ($LASTEXITCODE) { throw 'Cannot configure the dc24h service' }
 }
 
-function Start-CheckedHub {
-    Start-Service -Name dc24h
-    (Get-Service -Name dc24h).WaitForStatus('Running', [TimeSpan]::FromSeconds(35))
-    $state = & "$program/bin/dc24h.exe" --status "$data/api.token"
-    if ($LASTEXITCODE -or ($state | ConvertFrom-Json).server.version -cne $profile.version) {
+function Get-StatusToken {
+    $config = Join-Path $data 'dc24h.json'
+    Assert-PlainPath $config
+    $settings = Get-Content -Raw -LiteralPath $config | ConvertFrom-Json -AsHashtable
+    $path = $settings['api_token_file']
+    if ($path -isnot [string] -or [string]::IsNullOrWhiteSpace($path)) {
+        throw 'Configure api_token_file to enable the service health check'
+    }
+    return [IO.Path]::GetFullPath($path, $data)
+}
+
+function Wait-ForServiceTransition($Controller, [string]$Pending) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $Controller.Refresh()
+    while ($Controller.Status -eq $Pending -and $timer.Elapsed -lt $serviceTimeout) {
+        Start-Sleep -Milliseconds 250
+        $Controller.Refresh()
+    }
+    if ($Controller.Status -eq $Pending) { throw "Timed out waiting for the dc24h service ($Pending)" }
+}
+
+function Stop-CheckedHub {
+    $controller = Get-Service -Name dc24h
+    Wait-ForServiceTransition $controller 'StartPending'
+    $processId = (Get-CimInstance Win32_Service -Filter "Name='dc24h'").ProcessId
+    $process = if ($processId) { Get-Process -Id $processId -ErrorAction SilentlyContinue }
+    if ($controller.Status -notin 'Stopped', 'StopPending') {
+        Stop-Service -InputObject $controller -NoWait
+    }
+    $controller.WaitForStatus('Stopped', $serviceTimeout)
+    if ($process -and !$process.WaitForExit([int]$serviceTimeout.TotalMilliseconds)) {
+        throw 'Timed out waiting for the dc24h process to release its files'
+    }
+}
+
+function Start-CheckedHub([string]$ExpectedVersion, [string]$Token) {
+    $controller = Get-Service -Name dc24h
+    if ($controller.Status -ne 'Running') {
+        $controller.Start()
+        Wait-ForServiceTransition $controller 'StartPending'
+    }
+    if ($controller.Status -ne 'Running') { throw 'dc24h service failed to start' }
+    $state = & "$program/bin/dc24h.exe" --status $Token
+    if ($LASTEXITCODE -or ($state | ConvertFrom-Json).server.version -cne $ExpectedVersion) {
         throw 'Hub did not report the expected version'
     }
 }
 
 $source = Join-Path $PSScriptRoot 'payload'
+Assert-PlainPath "$PSScriptRoot/inventory.json"
 $inventory = Get-Content -Raw -LiteralPath "$PSScriptRoot/inventory.json" | ConvertFrom-Json -AsHashtable
 Assert-Inventory $source $inventory
 $profile = Get-Content -Raw -LiteralPath "$source/profile.json" | ConvertFrom-Json
@@ -72,88 +113,108 @@ try {
     }
     if (!$owned) { throw 'Another dc24h installer is running' }
 
-$program = Join-Path $env:ProgramFiles 'dc24h'
-$data = Join-Path $env:ProgramData 'dc24h'
-$stage = "$program.stage-$([guid]::NewGuid())"
-$backup = "$program.previous-$([guid]::NewGuid())"
-$command = '"{0}\bin\dc24h.exe" --service --config "{1}\dc24h.json"' -f $program, $data
-$service = Get-CimInstance Win32_Service -Filter "Name='dc24h'"
-$upgrade = $null -ne $service
-if ($upgrade) {
-    if ($service.PathName -ne $command -or $service.StartName -ne $profile.account) { throw 'Unmanaged service' }
-    Assert-PlainPath $data
-    Assert-PlainPath $program
-    $installed = Get-Content -Raw -LiteralPath "$program/profile.json" | ConvertFrom-Json
-    if ($installed.version -notin $profile.from -or $installed.hub_migration -ne $profile.hub_migration -or
-        $installed.webadmin_migration -ne $profile.webadmin_migration -or $installed.platform -ne $profile.platform) {
-        throw 'Unsupported upgrade or database migration'
-    }
-    $previous = Get-Content -Raw -LiteralPath "$data/inventory.json" | ConvertFrom-Json -AsHashtable
-    if ($previous.version -cne $installed.version) { throw 'Installed version mismatch' }
-    Assert-Inventory $program $previous
-} elseif ((Test-Path -LiteralPath $program) -or (Test-Path -LiteralPath $data)) {
-    throw 'Refusing to overwrite an unmanaged installation'
-}
-
-$created = $madeData = $moved = $published = $stopped = $false
-$temporary = $null
-try {
-    Copy-Item -LiteralPath $source -Destination $stage -Recurse -Force
-    Assert-Inventory $stage $inventory
-    $version = & "$stage/bin/dc24h.exe" --version
-    if ($LASTEXITCODE -or $version -cne "dc24h.eu $($profile.version)") { throw 'Unexpected hub version' }
+    $program = Join-Path $env:ProgramFiles 'dc24h'
+    $data = Join-Path $env:ProgramData 'dc24h'
+    $stage = "$program.stage-$([guid]::NewGuid())"
+    $backup = "$program.previous-$([guid]::NewGuid())"
+    $command = '"{0}\bin\dc24h.exe" --service --config "{1}\dc24h.json"' -f $program, $data
+    $service = Get-CimInstance Win32_Service -Filter "Name='dc24h'"
+    $upgrade = $null -ne $service
     if ($upgrade) {
-        $stopped = $true
-        Stop-Service -Name dc24h
-        [IO.Directory]::Move($program, $backup)
-        $moved = $true
-    } else {
-        Invoke-ServiceControl create dc24h binPath= $command start= auto obj= $profile.account
-        $created = $true
-        Invoke-ServiceControl sidtype dc24h unrestricted
-        New-Item -ItemType Directory -Path $data | Out-Null
-        $madeData = $true
+        if ($service.PathName -ne $command -or $service.StartName -ne $profile.account) { throw 'Unmanaged service' }
         Assert-PlainPath $data
-        $acl = [Security.AccessControl.DirectorySecurity]::new()
-        $acl.SetAccessRuleProtection($true, $false)
-        foreach ($id in 'S-1-5-18', 'S-1-5-32-544') {
-            $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
-                [Security.Principal.SecurityIdentifier]::new($id), 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+        Assert-PlainPath $program
+        Assert-PlainPath "$data/inventory.json"
+        $previous = Get-Content -Raw -LiteralPath "$data/inventory.json" | ConvertFrom-Json -AsHashtable
+        Assert-Inventory $program $previous
+        $installed = Get-Content -Raw -LiteralPath "$program/profile.json" | ConvertFrom-Json
+        if ($installed.version -cne $previous.version -or $installed.version -cnotin $profile.from -or
+            $installed.schema -ne $profile.schema -or $installed.platform -cne $profile.platform -or
+            $installed.hub_migration -ne $profile.hub_migration -or
+            $installed.webadmin_migration -ne $profile.webadmin_migration) {
+            throw 'Unsupported upgrade or database migration'
         }
-        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
-            $profile.account, 'ReadAndExecute', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
-        Set-Acl -LiteralPath $data -AclObject $acl
-        Copy-Item -LiteralPath "$stage/dc24h.example.json" -Destination "$data/dc24h.json"
-        [IO.File]::WriteAllText("$data/api.token", [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)))
-        # A virtual service account must be able to verify the owner even when
-        # the administrator's personal SID is the default creator/owner.
-        icacls.exe "$data/api.token" /setowner '*S-1-5-32-544' | Out-Null
-        if ($LASTEXITCODE) { throw 'Cannot set API token owner' }
+        $token = Get-StatusToken
+    } elseif ((Test-Path -LiteralPath $program) -or (Test-Path -LiteralPath $data)) {
+        throw 'Refusing to overwrite an unmanaged installation'
     }
-    [IO.Directory]::Move($stage, $program)
-    $published = $true
-    Start-CheckedHub
-    # A compatible upgrade never edits SQL, account keys, tokens, ACLs or operator configuration.
-    $temporary = "$data/inventory-$([guid]::NewGuid()).json"
-    Copy-Item -LiteralPath "$PSScriptRoot/inventory.json" -Destination $temporary
-    [IO.File]::Move($temporary, "$data/inventory.json", $true)
-} catch {
-    if ($created -or $stopped) { Stop-Service -Name dc24h -ErrorAction SilentlyContinue }
-    if ($published) { [IO.Directory]::Move($program, $stage) }
-    if ($moved) { [IO.Directory]::Move($backup, $program) }
-    if ($stopped -and $service.State -eq 'Running') { Start-Service -Name dc24h }
-    if ($created) { Invoke-ServiceControl delete dc24h }
-    if ($madeData) {
-        # Only the installer-created files from this failed first run.
-        Remove-Item -LiteralPath "$data/dc24h.json", "$data/api.token" -ErrorAction SilentlyContinue
-        if (!(Get-ChildItem -LiteralPath $data -Force)) { [IO.Directory]::Delete($data) }
+
+    $created = $madeData = $moved = $published = $wasRunning = $false
+    $cleanup = $true
+    $temporary = $null
+    try {
+        Copy-Item -LiteralPath $source -Destination $stage -Recurse -Force
+        Assert-Inventory $stage $inventory
+        $version = & "$stage/bin/dc24h.exe" --version
+        if ($LASTEXITCODE -or $version -cne "dc24h.eu $($profile.version)") { throw 'Unexpected hub version' }
+        if ($upgrade) {
+            $status = (Get-Service -Name dc24h).Status
+            if ($status -notin 'Running', 'Stopped') { throw 'Wait for the dc24h service transition before upgrading' }
+            $wasRunning = $status -eq 'Running'
+            Stop-CheckedHub
+            [IO.Directory]::Move($program, $backup)
+            $moved = $true
+        } else {
+            Invoke-ServiceControl create dc24h binPath= $command start= auto obj= $profile.account
+            $created = $true
+            Invoke-ServiceControl sidtype dc24h unrestricted
+            New-Item -ItemType Directory -Path $data | Out-Null
+            $madeData = $true
+            Assert-PlainPath $data
+            $acl = [Security.AccessControl.DirectorySecurity]::new()
+            $acl.SetAccessRuleProtection($true, $false)
+            foreach ($id in 'S-1-5-18', 'S-1-5-32-544') {
+                $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+                    [Security.Principal.SecurityIdentifier]::new($id), 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+            }
+            $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+                $profile.account, 'ReadAndExecute', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+            Set-Acl -LiteralPath $data -AclObject $acl
+            Copy-Item -LiteralPath "$stage/dc24h.example.json" -Destination "$data/dc24h.json"
+            [IO.File]::WriteAllText("$data/api.token", [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)))
+            # The virtual service account checks the secret file owner.
+            icacls.exe "$data/api.token" /setowner '*S-1-5-32-544' | Out-Null
+            if ($LASTEXITCODE) { throw 'Cannot set API token owner' }
+            $token = Get-StatusToken
+        }
+        [IO.Directory]::Move($stage, $program)
+        $published = $true
+        Start-CheckedHub $profile.version $token
+        if ($upgrade -and !$wasRunning) { Stop-CheckedHub }
+        # Publish exactly the inventory used to validate both payload copies.
+        $temporary = "$data/inventory-$([guid]::NewGuid()).json"
+        $inventory | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8NoBOM -LiteralPath $temporary
+        [IO.File]::Move($temporary, "$data/inventory.json", $true)
+    } catch {
+        $failure = $_
+        try {
+            if ($published) {
+                Stop-CheckedHub
+                [IO.Directory]::Move($program, $stage)
+                $published = $false
+            }
+            if ($moved) { [IO.Directory]::Move($backup, $program) }
+            if ($wasRunning) { Start-CheckedHub $installed.version $token }
+            if ($created) { Invoke-ServiceControl delete dc24h }
+            if ($madeData) {
+                # Only remove files made by the installer during this attempt.
+                Remove-Item -LiteralPath "$data/dc24h.json", "$data/api.token" -ErrorAction SilentlyContinue
+            }
+        } catch {
+            $cleanup = $false
+            throw "Installation failed ($($failure.Exception.Message)). Rollback also failed ($($_.Exception.Message)). Check the service, staged payload at $stage, and previous payload at $backup."
+        }
+        throw
+    } finally {
+        if ($cleanup) {
+            if ($temporary -and (Test-Path -LiteralPath $temporary)) {
+                Remove-Item -LiteralPath $temporary -Force -ErrorAction Continue
+            }
+            if ($madeData -and !$published -and !(Get-ChildItem -LiteralPath $data -Force)) { [IO.Directory]::Delete($data) }
+            if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Continue }
+        }
     }
-    throw
-} finally {
-    if ($temporary -and (Test-Path -LiteralPath $temporary)) { Remove-Item -LiteralPath $temporary -Force }
-    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
-}
-if ($moved) { Remove-Item -LiteralPath $backup -Recurse -Force }
+    if ($moved) { Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction Continue }
 } finally {
     if ($owned) { $lock.ReleaseMutex() }
     $lock.Dispose()

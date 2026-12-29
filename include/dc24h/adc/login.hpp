@@ -129,6 +129,7 @@ public:
     void poll_moderation();
     [[nodiscard]] std::optional<users::SessionId> poll_hub_commands();
     std::size_t replace_bans(std::shared_ptr<const bans::Directory> policy);
+    [[nodiscard]] bool ip_banned(std::string_view numeric_peer, bans::Timestamp now = bans::Directory::now()) const noexcept;
     // Null while a configured SQL policy is unavailable. Keep known nickname
     // reservations and revoke authenticated access until a complete read succeeds.
     void replace_authentication(std::shared_ptr<const AuthenticationSource> policy);
