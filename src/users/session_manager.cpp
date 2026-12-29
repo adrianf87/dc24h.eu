@@ -40,6 +40,15 @@ void SessionManager::set_user_capacity(const UserCapacity& capacity) {
     }
 }
 
+CapacityUsage SessionManager::capacity_usage() const noexcept {
+    CapacityUsage usage{{capacity(), size()}, {user_capacity(), identified_users()}};
+    for (std::size_t rank = 0; rank < usage.by_rank.size(); ++rank) {
+        const auto cap = limits_.max_users_by_rank[rank];
+        usage.by_rank[rank] = {cap == 0 ? usage.global.maximum : std::min(cap, usage.global.maximum), users_by_rank_[rank]};
+    }
+    return usage;
+}
+
 Registration SessionManager::add(SessionId id, Transport transport, TimePoint accepted,
                                  const std::function<void(const Session&)>& prepare) {
     if (id.value() <= greatest_id_) { return RegistryError::stale_id; }

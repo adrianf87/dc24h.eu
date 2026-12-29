@@ -6,9 +6,9 @@ import {
   isBotNickname, isHubName, isHubProfileField, MAX_HUB_NAME_BYTES, MAX_HUB_PROFILE_FIELD_BYTES,
 } from "../../lib/hub-name.ts";
 import { isLimitScope, isShareBytes, isUserLimitCount, LIMIT_SCOPES } from "../../lib/user-limits.ts";
-import type { LimitScope, ShareLimits, UserLimits } from "../../lib/user-limits.ts";
+import type { LimitScope, ShareLimits, UserCapacityUsage, UserLimitOverrides, UserLimits } from "../../lib/user-limits.ts";
 import { useHubSnapshot } from "./live.tsx";
-import { Notice, RecordStatus, labels, local, t, useAdmin, useOperation } from "./shared.tsx";
+import { Notice, RecordStatus, formatter, labels, local, t, useAdmin, useOperation } from "./shared.tsx";
 
 function LimitScopeSelect({ scope, change, disabled }: { scope: LimitScope; change: (scope: LimitScope) => void; disabled: boolean }) {
   return <label>{local("Scope", "Zakres")}<select value={scope} disabled={disabled} onChange={event => {
@@ -63,13 +63,20 @@ function ShareLimitsPanel({ csrf, limits, editable, onSaved }: {
   </section>;
 }
 
-function UserLimitsPanel({ csrf, limits, editable, onSaved }: {
-  csrf: string; limits: UserLimits; editable: boolean; onSaved: (limits: UserLimits) => void;
+function UserLimitsPanel({ csrf, limits, overrides, capacity, editable, onSaved }: {
+  csrf: string; limits: UserLimits; overrides?: UserLimitOverrides; capacity?: UserCapacityUsage;
+  editable: boolean; onSaved: (saved: PublicAdminResult<"hub.users.set">) => void;
 }) {
   const request = useAdmin(csrf);
   const work = useOperation();
   const [scope, setScope] = useState<LimitScope>("global");
   const title = local("User count limits", "Limity liczby użytkowników");
+  const slots = scope === "global" ? capacity?.global : capacity?.roles[scope];
+  const override = overrides?.[scope];
+
+  function write(maximum: string) {
+    void work.run(signal => request("hub.users.set", { scope, max_users: maximum }, signal), onSaved, true);
+  }
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -81,21 +88,41 @@ function UserLimitsPanel({ csrf, limits, editable, onSaved }: {
       maximum.reportValidity();
       return;
     }
-    const data = { scope, max_users: maximum.value };
-    void work.run(signal => request("hub.users.set", data, signal), saved => onSaved(saved.limits), true);
+    write(maximum.value);
   }
 
   return <section aria-label={title}>
     <h3>{title}</h3>
-    <p>{local("The global limit applies to all roles. Enter 0 to disable the additional cap for a role.",
-      "Limit globalny obowiązuje wszystkie rangi. Wpisz 0, aby wyłączyć dodatkowy limit danej rangi.")}</p>
     <Notice {...work}/>
     <LimitScopeSelect scope={scope} change={setScope} disabled={work.busy}/>
-    <form key={JSON.stringify([scope, limits[scope]])} onSubmit={save}>
+    {slots && <>
+      <p className="api-note">{local("Capacity at last refresh", "Pojemność z ostatniego odczytu")}</p>
+      <dl className="tls-details">
+        <dt>{local("Effective limit", "Efektywny limit")}</dt><dd>{formatter.format(slots.maximum)}</dd>
+        <dt>{local("Occupied user slots", "Zajęte miejsca")}</dt><dd>{formatter.format(slots.reserved)}</dd>
+        <dt>{local("Available user slots", "Wolne miejsca")}</dt><dd>{formatter.format(slots.available)}</dd>
+        {scope === "global" && capacity && <>
+          <dt>{local("Sessions in use", "Zajęte sesje")}</dt>
+          <dd>{formatter.format(capacity.sessions.reserved)} / {formatter.format(capacity.sessions.maximum)}</dd>
+        </>}
+      </dl>
+    </>}
+    {override !== undefined && override !== limits[scope] && <p className="api-note">{local(
+      `The startup option limits this setting to ${limits[scope]}.`,
+      `Opcja uruchomienia ogranicza to ustawienie do ${limits[scope]}.`,
+    )}</p>}
+    <form key={JSON.stringify([scope, limits[scope], override])} onSubmit={save}>
       <fieldset disabled={work.busy || !editable}>
         <label>{local("Maximum users", "Maksymalna liczba użytkowników")}<input name="max_users" required inputMode="numeric"
-          maxLength={5} defaultValue={limits[scope]} onInput={event => event.currentTarget.setCustomValidity("")}/></label>
-        {editable && <button type="submit">{local("Save user limits", "Zapisz limity użytkowników")}</button>}
+          maxLength={5} defaultValue={override ?? limits[scope]} onInput={event => event.currentTarget.setCustomValidity("")}/></label>
+        {editable && scope !== "global" && <p className="api-note">{local("Enter 0 to disable this role's additional cap.",
+          "Wpisz 0, aby wyłączyć dodatkowy limit tej rangi.")}</p>}
+        {editable && <div className="api-actions">
+          <button type="submit">{local("Save user limits", "Zapisz limity użytkowników")}</button>
+          {override !== undefined && <button type="button" onClick={() => write("default")}>
+            {local("Restore configured limit", "Przywróć limit z konfiguracji")}
+          </button>}
+        </div>}
       </fieldset>
     </form>
   </section>;
@@ -210,8 +237,10 @@ export function HubProfilePanel({ csrf }: { csrf: string }) {
     {server?.hub_profile_editable && <HubLanguageSettings csrf={csrf}/>}
     {server?.share_limits && <ShareLimitsPanel csrf={csrf} limits={server.share_limits} editable={!!server.hub_profile_editable}
       onSaved={limits => work.setSnapshot(current => current && { ...current, server: { ...current.server, share_limits: limits } })}/>}
-    {server?.user_limits && <UserLimitsPanel csrf={csrf} limits={server.user_limits} editable={!!server.hub_profile_editable}
-      onSaved={limits => work.setSnapshot(current => current && { ...current, server: { ...current.server, user_limits: limits } })}/>}
+    {server?.user_limits && <UserLimitsPanel csrf={csrf} limits={server.user_limits} overrides={server.user_limit_overrides}
+      capacity={work.snapshot?.user_capacity} editable={!!server.hub_profile_editable}
+      onSaved={saved => work.setSnapshot(current => current && { ...current, server: { ...current.server,
+        user_limits: saved.limits, user_limit_overrides: saved.overrides } })}/>}
   </section>;
 }
 

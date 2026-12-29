@@ -12,8 +12,8 @@ import type { SearchSnapshot } from "./search-status.ts";
 import { parseConfiguration } from "./configuration.ts";
 import type { StartupConfiguration } from "./configuration.ts";
 import { isHubName, isHubProfileField, isSendUserInfo, parseBotProfile } from "./hub-name.ts";
-import { parseShareLimits, parseUserLimits } from "./user-limits.ts";
-import type { ShareLimits, UserLimits } from "./user-limits.ts";
+import { parseShareLimits, parseUserCapacityUsage, parseUserLimitOverrides, parseUserLimits } from "./user-limits.ts";
+import type { ShareLimits, UserCapacityUsage, UserLimitOverrides, UserLimits } from "./user-limits.ts";
 const PRODUCT_ID = "dc24h";
 const STATUS_API_VERSION = "v1";
 export const WEBADMIN_VERSION = "0.9.20-rc.2+build.96";
@@ -34,6 +34,7 @@ export interface HubSnapshot {
     bot_description?: string;
     share_limits?: ShareLimits;
     user_limits?: UserLimits;
+    user_limit_overrides?: UserLimitOverrides;
     core_running: boolean;
     uptime_seconds: StatusCounter;
   };
@@ -51,6 +52,7 @@ export interface HubSnapshot {
     peak_connections: number;
   };
   users: { online: number; peak_online: number; successful_logins: StatusCounter };
+  user_capacity?: UserCapacityUsage;
   chat: {
     received: StatusCounter;
     public_dispatches: StatusCounter;
@@ -339,11 +341,13 @@ export function parseSnapshot(value: unknown): HubSnapshot {
       ...parseBotProfile(server.bot_nickname, server.bot_description),
       ...(server.share_limits === undefined ? {} : { share_limits: parseShareLimits(server.share_limits) }),
       ...(server.user_limits === undefined ? {} : { user_limits: parseUserLimits(server.user_limits) }),
+      ...(server.user_limit_overrides === undefined ? {} : { user_limit_overrides: parseUserLimitOverrides(server.user_limit_overrides) }),
       core_running: server.core_running,
       uptime_seconds: uptime,
     },
     network: networkValues,
     users: userValues,
+    ...(root.user_capacity === undefined ? {} : { user_capacity: parseUserCapacityUsage(root.user_capacity) }),
     chat: chatValues,
     database: { enabled: database.enabled },
     ...(configuration === undefined ? {} : {configuration}),

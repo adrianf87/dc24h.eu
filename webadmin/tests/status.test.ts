@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseSnapshot, parseRemoteSummary, duration, UnsupportedStatusContract } from "../src/lib/status.ts";
 import { parseRemoteSummaryResponse } from "../src/lib/remote-status.ts";
+import { ROLE_KEYS } from "../src/lib/roles.ts";
 import { snapshot } from "./fixtures.ts";
 test("accepts the C++ status contract and strips unrecognized fields", () => {
   assert.deepEqual(
@@ -57,6 +58,24 @@ test("the public hub name is independent of the software identity", () => {
   for (const hub_name of ["", "Polska\nEurope", "Po\u200blska", "ą".repeat(33)]) {
     assert.throws(() => parseSnapshot({ ...snapshot, server: { ...server, hub_name } }));
   }
+});
+test("local status preserves reservations above a newly lowered limit", () => {
+  const capacity = {
+    sessions: { maximum: 6, reserved: 3, available: 3 },
+    global: { maximum: 2, reserved: 3, available: 0 },
+    roles: Object.fromEntries(ROLE_KEYS.map(role =>
+      [role, { maximum: role === "guest" ? 1 : 2, reserved: role === "guest" ? 3 : 0, available: 0 }])),
+  };
+  const server = { ...snapshot.server, user_limit_overrides: { guest: 0, global: 5 } };
+  const status = { ...snapshot, server, user_capacity: capacity };
+  const parsed = parseSnapshot(status);
+  assert.deepEqual(parsed.user_capacity, capacity);
+  assert.deepEqual(parsed.users, snapshot.users);
+  assert.deepEqual(parsed.server.user_limit_overrides, { global: 5, guest: 0 });
+  assert.deepEqual(parseRemoteSummary(status), parseRemoteSummary(snapshot));
+  assert.throws(() => parseSnapshot({ ...status, user_capacity: {
+    ...capacity, roles: { ...capacity.roles, owner: { maximum: 2, reserved: 0, available: 2 } },
+  } }), /Invalid user slot availability/);
 });
 test("local and remote WebAdmin reject the pre-rebrand hub at the same software version", () => {
   const { version, core_running, uptime_seconds } = snapshot.server;

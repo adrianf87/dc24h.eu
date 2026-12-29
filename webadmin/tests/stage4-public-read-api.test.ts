@@ -355,13 +355,17 @@ test("the share limits API validates role keys and exact byte counts", () => {
   assert.equal(readAdminInput({ ...command, min_share: "-1" }), null);
 });
 
-test("the user limits API requires a positive global limit and accepts a disabled role cap", () => {
+test("the user limits API accepts role cap zero and supports restoring configured values", () => {
   const command = { operation: "hub.users.set", scope: "global", max_users: "100" };
   assert.equal(readAdminInput(command)?.values.max_users, "100");
   assert.equal(readAdminInput({ ...command, max_users: "0" }), null);
   assert.ok(readAdminInput({ ...command, scope: "guest", max_users: "0" }));
+  for (const scope of ["global", "guest"]) {
+    assert.equal(readAdminInput({ ...command, scope, max_users: "default" })?.values.max_users, "default");
+  }
   assert.equal(readAdminInput({ ...command, scope: "unknown" }), null);
   assert.equal(readAdminInput({ ...command, max_users: "65536" }), null);
+  assert.equal(readAdminInput({ ...command, max_users: "defaults" }), null);
 });
 
 test("Stage IV requires explicit HTTP configuration and keeps the two cookie namespaces separate", async () => {

@@ -119,6 +119,7 @@ public:
     // Apply to future admissions while preserving existing session reservations.
     void set_user_capacity(const UserCapacity& capacity);
     [[nodiscard]] std::size_t user_capacity() const noexcept { return limits_.max_users; }
+    [[nodiscard]] CapacityUsage capacity_usage() const noexcept;
     // Includes identified, ready and closing/closed registrations until remove.
     [[nodiscard]] bool users_full() const noexcept { return identified_users() >= user_capacity(); }
     [[nodiscard]] bool role_full(accounts::Role role) const noexcept;

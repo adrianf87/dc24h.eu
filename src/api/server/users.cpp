@@ -27,6 +27,35 @@ std::string user_capacity_json(const users::UserCapacity& capacity) {
     return json + '}';
 }
 
+std::string user_capacity_overrides_json(const users::UserCapacity& capacity) {
+    std::string json = "{";
+    if (const auto saved = capacity.global.saved) { json += "\"global\":" + std::to_string(*saved); }
+    for (std::size_t rank = 0; rank < accounts::role_catalog.size(); ++rank) {
+        if (const auto saved = capacity.by_rank[rank].saved) {
+            if (json.size() > 1) { json += ','; }
+            json += json_text(accounts::role_key(accounts::role_catalog[rank])) + ':' + std::to_string(*saved);
+        }
+    }
+    return json + '}';
+}
+
+std::string user_capacity_usage_json(const users::CapacityUsage& usage) {
+    const auto slots_json = [](const users::CapacityUsage::Slots& slots, std::size_t available) {
+        return "{\"maximum\":" + std::to_string(slots.maximum) + ",\"reserved\":" + std::to_string(slots.reserved) +
+            ",\"available\":" + std::to_string(available) + '}';
+    };
+    const auto shared_available = usage.global.available();
+    std::string json = "{\"sessions\":" + slots_json(usage.sessions, usage.sessions.available()) +
+        ",\"global\":" + slots_json(usage.global, shared_available) + ",\"roles\":{";
+    for (std::size_t rank = 0; rank < accounts::role_catalog.size(); ++rank) {
+        if (rank != 0) { json += ','; }
+        const auto& slots = usage.by_rank[rank];
+        json += json_text(accounts::role_key(accounts::role_catalog[rank])) + ':' +
+            slots_json(slots, std::min(shared_available, slots.available()));
+    }
+    return json + "}}";
+}
+
 std::string users_json(const users::PresenceDirectory& directory, std::string_view moderation_instance) {
     std::string rows = "[";
     const auto limit = std::min<std::size_t>(directory.count, directory.users.size());

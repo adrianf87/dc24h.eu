@@ -223,7 +223,8 @@ void user_limits() {
         }
     }
     for (const auto* entry : {"max_users_7=1", "max_users_00=1", "max_users_owner=1", "max_users_6=65536",
-                             "max_users_0=-1", "max_users_1=", "max_users_2=1x", "max_users_6=0\nmax_users_6=1"}) {
+                             "max_users_0=-1", "max_users_1=", "max_users_2=1x", "max_users=default",
+                             "max_users_0=default", "max_users_6=0\nmax_users_6=1"}) {
         const auto bad = fx.write("[users]\n" + std::string(entry) + '\n');
         invalid([&] { (void)parse({"dc24h", "--config", bad.string()}); });
     }

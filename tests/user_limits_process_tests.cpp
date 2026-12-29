@@ -16,13 +16,19 @@ void check_effective_limits(const AdcHub& hub, int connections, int sessions, in
     const auto session_limit = std::min(connections, sessions);
     contains(hub.log(), "max_connections=" + std::to_string(connections) + " max_sessions=" +
              std::to_string(session_limit) + " max_users=" + std::to_string(std::min(session_limit, users)));
+    const auto capacity = hub.status().at("user_capacity");
+    require(capacity.at("sessions").at("maximum") == session_limit &&
+        capacity.at("global").at("maximum") == std::min(session_limit, users) &&
+        capacity.at("global").at("reserved") == 0, "Startup capacity did not match the live limits");
 }
 
 Json wait_active(const AdcHub& hub, int expected) {
     Json result;
     wait_for([&] {
-        result = hub.status().at("network");
-        return result.at("active_connections") == expected;
+        const auto status = hub.status();
+        result = status.at("network");
+        return result.at("active_connections") == expected &&
+            status.at("user_capacity").at("sessions").at("reserved") == expected;
     }, 3s, "Active connections did not reach " + std::to_string(expected));
     return result;
 }
@@ -64,6 +70,11 @@ void check_user_ceiling(const char* binary, const char* openssl, bool encrypted)
     owner->login("Owner", 2);
     expect_prefix(*watcher, "BINF " + owner->sid + ' ');
     wait_active(hub, 2);
+    wait_for([&] {
+        const auto capacity = hub.status().at("user_capacity");
+        return capacity.at("global").at("reserved") == 2 && capacity.at("global").at("available") == 0 &&
+            capacity.at("roles").at("guest").at("reserved") == 2;
+    }, 3s, "Mixed ADC/ADCS occupancy did not share the quota");
     for (int cycle = 0; cycle < 3; ++cycle) {
         const auto rejected = hub.connect(encrypted);
         rejected->handshake();

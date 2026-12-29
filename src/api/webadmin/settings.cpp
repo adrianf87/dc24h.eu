@@ -77,7 +77,7 @@ void edit_hub_settings(configuration::HubProfile& profile, configuration::Hublis
             const auto bytes = users::parse_share_size(value);
             profile.edit([&](auto& current) { share->set(current.share_limits, bytes); });
         } else if (const auto capacity = users::user_capacity_key(name)) {
-            const auto maximum = capacity->parse(value);
+            const auto maximum = capacity->parse_override(value);
             profile.edit([&](auto& current) { capacity->set(current.user_capacity.value(), maximum); });
         } else {
             throw std::invalid_argument("Invalid user limit key");

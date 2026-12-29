@@ -3,6 +3,7 @@
 ## dc24h.eu RC.2 Build 96
 
 - Carry forward the Build 95 moderation workflows, including replayable Stage IV ban receipts and consistent reads of ban records and policy revisions.
+- Report effective user and session capacity in the API and WebAdmin. Restore configured user limits from WebAdmin or the hub command.
 - Add Build 96 upgrade metadata for Linux and Windows. The Linux installer supports upgrades from Build 94 and Build 95. The Windows package supports Build 95 with matching migration levels. Build 96 uses hub schema 15 and WebAdmin schema 11.
 
 ## dc24h.eu RC.2 Build 95

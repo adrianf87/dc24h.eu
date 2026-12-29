@@ -7,6 +7,14 @@
 #include <stdexcept>
 
 namespace dc24h::users {
+namespace {
+std::string_view trim_spaces(std::string_view value) noexcept {
+    const auto first = value.find_first_not_of(' ');
+    if (first == std::string_view::npos) { return {}; }
+    return value.substr(first, value.find_last_not_of(' ') - first + 1);
+}
+} // namespace
+
 void validate(const Limits& limits) {
     if (limits.max_sessions==0 || limits.max_sessions>Limits::max_capacity ||
         limits.max_users==0 || limits.max_users>Limits::max_capacity ||
@@ -45,21 +53,25 @@ const UserCapacityLimit& UserCapacityKey::limit(const UserCapacity& capacity) co
     return rank ? capacity.by_rank[*rank] : capacity.global;
 }
 
-void UserCapacityKey::set(UserCapacity& capacity, std::size_t value) const noexcept {
+void UserCapacityKey::set(UserCapacity& capacity, std::optional<std::size_t> value) const noexcept {
     auto& limit = rank ? capacity.by_rank[*rank] : capacity.global;
     limit.saved = value;
 }
 
 std::size_t UserCapacityKey::parse(std::string_view value) const {
-    const auto first = value.find_first_not_of(' ');
-    if (first == std::string_view::npos) { throw std::invalid_argument("Missing user limit"); }
-    value = value.substr(first, value.find_last_not_of(' ') - first + 1);
+    value = trim_spaces(value);
+    if (value.empty()) { throw std::invalid_argument("Missing user limit"); }
     std::size_t count{};
     const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), count);
     if (error != std::errc{} || end != value.data() + value.size() || count > Limits::max_capacity || (count == 0 && !rank)) {
         throw std::invalid_argument("Invalid user limit");
     }
     return count;
+}
+
+std::optional<std::size_t> UserCapacityKey::parse_override(std::string_view value) const {
+    if (trim_spaces(value) == "default") { return std::nullopt; }
+    return parse(value);
 }
 
 std::optional<UserCapacityKey> user_capacity_key(std::string_view name) noexcept {
@@ -142,8 +154,7 @@ std::array<ShareSetting, 2 * (1 + accounts::role_catalog.size())> share_settings
 }
 
 std::int64_t parse_share_size(std::string_view value) {
-    const auto start = value.find_first_not_of(' ');
-    if (start != std::string_view::npos) { value = value.substr(start, value.find_last_not_of(' ') - start + 1); }
+    value = trim_spaces(value);
     if (value.empty() || value.front() < '0' || value.front() > '9') {
         throw std::invalid_argument("Invalid share size");
     }

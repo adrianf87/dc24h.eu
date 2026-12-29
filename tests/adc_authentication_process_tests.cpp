@@ -1000,6 +1000,10 @@ void user_limits(const Suite& suite) {
     includes(newcomer.command("!hubinfo"), R"(Users:\s4\s/\s2)");
     Peer blocked(hub, config, false);
     refused(blocked, blocked.identify("GlobalLimit", 83), global_limit);
+    expect_equal(replacement.command("!webadmin set users.max_users default"), R"(Saved\susers.max_users)");
+    expect_equal(replacement.command("!webadmin get users.max_users"), "users.max_users=3");
+    expect_equal(replacement.command("!webadmin set users.max_users_0  default"), R"(Saved\susers.max_users_0)");
+    expect_equal(replacement.command("!webadmin get users.max_users_0"), "users.max_users_0=1");
     hub.stop();
 }
 

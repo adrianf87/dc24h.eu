@@ -24,6 +24,18 @@ struct Limits {
 };
 void validate(const Limits& limits);
 
+// Owner-thread sample. Reservations can exceed a newly lowered limit.
+struct CapacityUsage {
+    struct Slots {
+        std::size_t maximum{}, reserved{};
+        [[nodiscard]] std::size_t available() const noexcept { return maximum - std::min(maximum, reserved); }
+        friend bool operator==(const Slots&, const Slots&) = default;
+    };
+    Slots sessions, global;
+    std::array<Slots, accounts::role_catalog.size()> by_rank{};
+    friend bool operator==(const CapacityUsage&, const CapacityUsage&) = default;
+};
+
 struct UserCapacityLimit {
     std::size_t configured{};
     std::optional<std::size_t> saved;
@@ -47,8 +59,9 @@ struct UserCapacityKey {
     std::optional<std::size_t> rank;
     [[nodiscard]] std::string name() const;
     [[nodiscard]] const UserCapacityLimit& limit(const UserCapacity& capacity) const noexcept;
-    void set(UserCapacity& capacity, std::size_t value) const noexcept;
+    void set(UserCapacity& capacity, std::optional<std::size_t> value) const noexcept;
     [[nodiscard]] std::size_t parse(std::string_view value) const;
+    [[nodiscard]] std::optional<std::size_t> parse_override(std::string_view value) const;
 };
 [[nodiscard]] std::optional<UserCapacityKey> user_capacity_key(std::string_view name) noexcept;
 [[nodiscard]] std::array<UserCapacityKey, 1 + accounts::role_catalog.size()> user_capacity_keys() noexcept;

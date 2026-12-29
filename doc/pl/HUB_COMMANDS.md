@@ -60,9 +60,10 @@ Hub sprawdza deklarowany udział przy logowaniu i przy zmianie udziału przez kl
 !webadmin set users.max_users 100
 !webadmin set users.max_users_0 25
 !webadmin set users.max_users_5 10
+!webadmin set users.max_users_0 default
 ```
 
-Zmiany obowiązują przy kolejnych logowaniach. Zapisane wartości można odczytać przez `!webadmin get config` albo zmienić w **WebAdmin → Ustawienia → Profil huba → Limity liczby użytkowników**. [Web API](API.md)
+`default` usuwa nadpisanie danego klucza z profilu, więc hub wraca do wartości z konfiguracji uruchomienia. Zmiany obowiązują przy kolejnych logowaniach. `!webadmin get config` pokazuje wybrane wartości ustawień. **WebAdmin → Ustawienia → Profil huba → Limity liczby użytkowników** umożliwia ich zmianę i pokazuje faktyczną pojemność z ostatniego odczytu. [Web API](API.md)
 
 ## Konta Pinger
 

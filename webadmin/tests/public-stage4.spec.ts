@@ -974,22 +974,30 @@ test("WebAdmin saves global and per-role share limits", async ({ page }) => {
   expect(writes).toEqual(["global", "administrator"]);
 });
 
-test("WebAdmin saves user count limits for a role", async ({ page }) => {
+test("WebAdmin shows capacity and restores the configured user limit for a role", async ({ page }) => {
   const csrf = "a".repeat(64);
   const limits = { global: 100, guest: 10, registered: 0, vip: 0, moderator: 0, operator: 0, administrator: 0, owner: 0 };
+  const overrides = { global: 150 };
   const server = { ...snapshot.server, hub_name: "Polska", hub_description: "Direct Connect", hub_topic: "",
-    hub_name_editable: true, hub_profile_editable: true, user_limits: limits };
+    hub_name_editable: true, hub_profile_editable: true, user_limits: limits, user_limit_overrides: overrides };
+  const capacity = { sessions: { maximum: 80, reserved: 2, available: 78 }, global: { maximum: 80, reserved: 2, available: 78 },
+    roles: Object.fromEntries(Object.keys(limits).filter(scope => scope !== "global").map(scope => [scope,
+      scope === "guest" ? { maximum: 10, reserved: 2, available: 8 } : { maximum: 80, reserved: 0, available: 78 }])) };
+  const writes: string[] = [];
   await page.route("**/stage4/v1/**", async route => {
     const request = route.request();
     const endpoint = new URL(request.url()).pathname;
     if (endpoint.endsWith("/session"))
       return route.fulfill({ json: { schema: 1, authenticated: true, role: "owner", csrf } });
     if (endpoint.endsWith("/hub/status"))
-      return route.fulfill({ json: { schema: 1, data: { ...snapshot, server } } });
+      return route.fulfill({ json: { schema: 1, data: { ...snapshot, server, user_capacity: capacity } } });
     if (endpoint.endsWith("/admin") && request.postDataJSON().operation === "hub.users.set") {
       expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
-      expect(request.postDataJSON()).toEqual({ operation: "hub.users.set", scope: "guest", max_users: "20" });
-      return route.fulfill({ json: { schema: 1, data: { limits: { ...limits, guest: 20 }, editable: true } } });
+      const max_users = writes.length === 0 ? "20" : "default";
+      expect(request.postDataJSON()).toEqual({ operation: "hub.users.set", scope: "guest", max_users });
+      writes.push(max_users);
+      return route.fulfill({ json: { schema: 1, data: max_users === "default" ? { limits, overrides, editable: true } :
+        { limits: { ...limits, guest: 20 }, overrides: { ...overrides, guest: 20 }, editable: true } } });
     }
     return route.fulfill({ status: 404, json: { error: "not_found" } });
   });
@@ -998,16 +1006,25 @@ test("WebAdmin saves user count limits for a role", async ({ page }) => {
   const panel = page.getByRole("region", { name: "Limity liczby użytkowników" });
   const scope = panel.getByLabel("Zakres");
   const maximum = panel.getByLabel("Maksymalna liczba użytkowników");
-  await expect(maximum).toHaveValue("100");
+  const reset = panel.getByRole("button", { name: "Przywróć limit z konfiguracji" });
+  await expect(maximum).toHaveValue("150");
+  await expect(panel.locator("dl").getByText("80", { exact: true })).toBeVisible();
+  await expect(panel.getByText(/Opcja uruchomienia ogranicza to ustawienie do 100/)).toBeVisible();
   await scope.selectOption("guest");
   await expect(maximum).toHaveValue("10");
+  await expect(panel.locator("dl").getByText("10", { exact: true })).toBeVisible();
+  await expect(reset).toHaveCount(0);
   await maximum.fill("20");
   await panel.getByRole("button", { name: "Zapisz limity użytkowników" }).click();
   await expect(panel.getByRole("status")).toHaveText("Zapisano zmianę.");
   await scope.selectOption("global");
-  await expect(maximum).toHaveValue("100");
+  await expect(maximum).toHaveValue("150");
   await scope.selectOption("guest");
   await expect(maximum).toHaveValue("20");
+  await reset.click();
+  await expect(maximum).toHaveValue("10");
+  await expect(reset).toHaveCount(0);
+  expect(writes).toEqual(["20", "default"]);
 });
 
 test("certificate settings save the selected Certbot directory for WebAdmin only", async ({ page }) => {

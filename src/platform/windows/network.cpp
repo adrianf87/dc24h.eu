@@ -509,7 +509,10 @@ private:
                 reject("invalid_peer_address", WSAGetLastError());
                 return;
             }
-            if (peers.size() >= connection_limit) { reject("connection_limit"); return; }
+            if (peers.size() >= connection_limit) {
+                reject(connection_limit == settings.login.connections ? "connection_limit" : "session_limit");
+                return;
+            }
             const auto banned = hub.admission_ip_banned(ip, tls != nullptr);
             hub.observe_ip_admission(ip, banned);
             if (banned) { ++counts.security_rejected; reject("ip_banned"); return; }
@@ -1088,6 +1091,7 @@ private:
         view.bot_description = profile.bot_description;
         view.share_limits = profile.share_limits;
         view.user_capacity = profile.user_capacity;
+        view.user_capacity_usage = hub.sessions().capacity_usage();
         view.hub_send_user_info = profile.send_user_info();
         sample_process(view, now);
 

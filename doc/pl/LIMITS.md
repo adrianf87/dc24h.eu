@@ -30,13 +30,19 @@ Przykład: max_connections=100, max_sessions=60 i max_users=40 pozwalają utrzym
 
 Konfiguracja stosuje kolejność wartości domyślne → INI → CLI. Zapisany profil może ustawić limit użytkowników ponad wartość z INI. Jawne `--max-users` zastępuje wartość z INI i stanowi górny pułap dla zapisanego profilu. Profil może obniżyć działający limit i zachowuje wartość zapisaną na potrzeby uruchomienia bez tej flagi. Każda wartość jest sprawdzana przed ograniczeniem pułapów. Log startowy podaje efektywne wartości.
 
+## Odczyt pojemności i przywracanie konfiguracji
+
+WebAdmin pokazuje zapisany limit i efektywną pojemność z ostatniego odczytu. Do zajętości wlicza rezerwacje od identyfikacji aż do usunięcia sesji, w tym oczekiwanie na powitanie i zamykanie. Dla każdej rangi liczba wolnych miejsc uwzględnia jej limit oraz wolne miejsca wspólne. Jeśli limit obniżono poniżej bieżącej zajętości, liczba wolnych miejsc wynosi zero, a zarezerwowane miejsca pozostają zajęte aż do ich zwykłego zwolnienia. Wolne miejsce użytkownika jest dostępne dla już negocjującej sesji, nawet gdy wszystkie miejsca sesji są zajęte. [Web API](API.md)
+
+W profilu konfigurowalnym przez WebAdmin opcja **Przywróć limit z konfiguracji** usuwa zapisane nadpisanie wybranego zakresu. To samo robi `!webadmin set users.max_users_0 default` dla rangi Guest. Hub wraca do wartości z pliku INI lub opcji startowej. Zapisanie zera dla rangi utrzymuje jawne wyłączenie jej dodatkowego limitu, również po kolejnych przeładowaniach. [Polecenia huba](HUB_COMMANDS.md)
+
 ## Przyjęcie i zwolnienie
 
 Po accept Network sprawdza limit połączeń i efektywny limit sesji SessionManager przed przyjęciem per-IP oraz alokacją tokena transportu, TLS, obserwacji, Peer protokołu i modelu Session. Nadmiarowe gniazdo jest od razu zamykane bez danych aplikacji i zdarzenia cyklu życia. Dotyczy to TCP i niedokończonego TLS. Połączenie TCP w jądrze mogło już się udać. Odrzucenia zwiększają istniejący ogólny licznik rejected i używają ograniczanych ostrzeżeń; nie są odrzuceniami limitów security ani udanymi przyjęciami per-IP.
 
 `users::Limits::bounded_by` oblicza efektywne limity sesji i użytkowników. `SessionManager` rozlicza wspólną pojemność i miejsca przypisane poszczególnym rangom. `SessionManager::add` zwraca `capacity_reached` przed alokacją modelu i przesunięciem granicy ID. Konstruktor `SessionManager(capacity)` ustawia równe limity sesji i użytkowników.
 
-`SessionManager::identify` sprawdza stan/czas/tożsamość i dotychczasowe kolizje SID/CID/nicka, po czym przy pełnym rejestrze zwraca nowe typowane RegistryError::user_capacity_reached przed alokacją indeksów i mutacją modelu. UserRegistry i NickManager mają efektywną pojemność użytkowników. Wstawianie indeksów pozostaje transakcyjne; błąd alokacji wycofuje rezerwacje, umożliwiając ponowienie na dostępnym miejscu. Zarejestrowany użytkownik może aktualizować dane/nick przy pełnym rejestrze bez zajmowania drugiego miejsca.
+`SessionManager::identify` sprawdza stan, czas, tożsamość i kolizje SID/CID/nicka. Przy wyczerpaniu wspólnego limitu lub limitu rangi zwraca odpowiednio `user_capacity_reached` lub `role_capacity_reached` przed alokacją indeksów i zmianą modelu. Maksymalny rozmiar `UserRegistry` i `NickManager` odpowiada pojemności sesji, więc można zwiększyć limit użytkowników w trakcie pracy huba. Błąd przy wstawianiu indeksów wycofuje rezerwacje i umożliwia ponowienie na dostępnym miejscu. Zarejestrowany użytkownik może aktualizować dane lub nick przy pełnym rejestrze bez zajmowania drugiego miejsca.
 
 `LoginHub` sprawdza limit ogólny po weryfikacji początkowego INF. Przed przygotowaniem powitania oraz listy użytkowników sprawdza ponownie limit ogólny i limit ustalonej rangi. Dla konta ranga pochodzi z poprawnie uwierzytelnionej sesji. `SessionManager` rezerwuje miejsce tej rangi podczas rejestracji i zwalnia je podczas usuwania modelu. Po osiągnięciu limitu hub wysyła status `ISTA 211`, własne `IQUI` i zamyka połączenie. [ADC STA](https://adc.sourceforge.io/ADC.html#_sta)
 
@@ -46,7 +52,7 @@ Miejsca sesji obejmują accepted, negotiating, identified, ready, closing i zako
 
 Nadal działają limity aktywnych/pending per-IP, globalny pending, tempo przyjęć/tożsamości/ramek, łączne budżety negocjacji, bajty wyjścia i terminy cyklu życia. Mogą one odrzucić połączenie przed nową bramką użytkowników; podniesienie jednego pułapu nie wyłącza pozostałych. CID pozostaje unikalny, a lokalne SessionId nie są używane ponownie. Etap nie wprowadza reguł wielu sesji konta, trwałych kwot, automatycznego skalowania ani miejsc zarezerwowanych dla operatora.
 
-Domyślny runtime pozostaje EN/US. languages/us i languages/pl zawierają nowe ostrzeżenie limitu sesji, diagnostykę walidacji i pomoc. Opisy statusów ADC pozostają stałe EN/US, bez treści klienta. Nie dodano zależności, migracji SQL, pola JSON API ani funkcji WebAdmin. Zaktualizowano metadane/dane testowe wersji; istniejące liczniki API active/accepted służą integracji.
+Domyślny język huba to EN/US. `languages/us` i `languages/pl` zawierają ostrzeżenia, diagnostykę walidacji, pomoc i opisy odmowy ADC. Uwierzytelniony Pinger korzysta z miejsca sesji na czas odczytu statystyk i omija bramkę publicznej rejestracji użytkownika.
 
 ## Weryfikacja
 

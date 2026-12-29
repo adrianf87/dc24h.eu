@@ -54,11 +54,15 @@ Statistics TcpServer::statistics() const noexcept {
     result.transport_security = {tracked_ips_.load(), tracked_ipv6_64_.load(), tracked_ipv6_48_.load(),
         history_rejected_.load(), accept_rate_pauses_.load(), tls_rate_rejected_.load(),
         input_rate_closed_.load(), parser_work_closed_.load()};
+    {
+        std::lock_guard lock(user_snapshot_mu_);
+        result.user_capacity_usage = user_capacity_usage_;
+    }
     return result;
 }
 
 users::PresenceDirectory TcpServer::presence() const {
-    std::lock_guard lock(presence_mu_);
+    std::lock_guard lock(user_snapshot_mu_);
     return presence_;
 }
 

@@ -45,7 +45,7 @@ void HubProfile::update(hub::Profile profile) {
     edit([&](auto& current) { current = std::move(profile); });
 }
 
-void HubProfile::edit(const std::function<void(hub::Profile&)>& change) {
+std::shared_ptr<const hub::Profile> HubProfile::edit(const std::function<void(hub::Profile&)>& change) {
     if (!editable()) { throw std::invalid_argument("Hub profile is read-only"); }
     std::lock_guard lock(write_mutex_);
     const auto previous = get();
@@ -85,7 +85,8 @@ void HubProfile::edit(const std::function<void(hub::Profile&)>& change) {
         std::atomic_store(&current_, std::move(updated));
         throw;
     }
-    std::atomic_store(&current_, std::move(updated));
+    std::atomic_store(&current_, updated);
+    return updated;
 }
 
 } // namespace dc24h::configuration

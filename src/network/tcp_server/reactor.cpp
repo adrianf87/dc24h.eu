@@ -126,7 +126,8 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
     });
     auto next_hublist_sample = Clock::time_point{};
     std::uint64_t published_presence{};
-    auto publish_users = [&](bool final = false) noexcept {
+    std::optional<users::CapacityUsage> published_capacity;
+    auto publish_users = [&](bool wait_for_readers = false) noexcept {
         const auto value = login.sessions().statistics();
         peak_online_users_.store(value.peak_online);
         successful_logins_.store(value.successful_logins);
@@ -153,15 +154,20 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         const auto chat = login.chat_statistics();
         for (std::size_t i = 0; i < chat_statistics_.size(); ++i) { chat_statistics_[i].store(chat.values[i]); }
         const auto revision = login.sessions().presence_revision();
-        if (revision != published_presence) {
-            users::PresenceDirectory directory;
-            login.sessions().export_presence(directory);
-            std::unique_lock lock(presence_mu_, std::defer_lock);
-            if (final) { lock.lock(); }
+        const auto capacity_usage = login.sessions().capacity_usage();
+        if (revision != published_presence || capacity_usage != published_capacity) {
+            std::optional<users::PresenceDirectory> directory;
+            if (revision != published_presence) { login.sessions().export_presence(directory.emplace()); }
+            std::unique_lock lock(user_snapshot_mu_, std::defer_lock);
+            if (wait_for_readers) { lock.lock(); }
             else { (void)lock.try_lock(); }
             if (lock.owns_lock()) {
-                presence_ = directory;
-                published_presence = revision;
+                if (directory) {
+                    presence_ = *directory;
+                    published_presence = revision;
+                }
+                user_capacity_usage_ = capacity_usage;
+                published_capacity = capacity_usage;
             }
         }
     };
@@ -211,6 +217,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
 
     // All listener and session/transport initialization is complete.
     if (!stop_.stop_requested()) {
+        publish_users(true);
         listener_state_.store(ListenerState::accepting);
         if (ready_callback) { ready_callback(); }
         for (std::size_t i = 0; i < addresses.size(); ++i) {

@@ -25,6 +25,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -133,6 +134,7 @@ struct Statistics {
     bool listeners_started{}, accepting{}, accept_cooldown{}, connection_capacity_available{};
     std::uint64_t accept_pauses{};
     security::TransportStatistics transport_security{};
+    std::optional<users::CapacityUsage> user_capacity_usage{};
 };
 
 class TcpServer final {
@@ -229,8 +231,9 @@ private:
     std::array<std::atomic<std::uint64_t>, transfers::statistic_names.size()> transfer_statistics_{};
     std::array<std::atomic<std::uint64_t>, admin::kick_statistic_names.size()> kick_statistics_{};
     std::array<std::atomic<std::uint64_t>, admin::mute_statistic_names.size()> mute_statistics_{};
-    mutable std::mutex presence_mu_;
+    mutable std::mutex user_snapshot_mu_;
     users::PresenceDirectory presence_{};
+    std::optional<users::CapacityUsage> user_capacity_usage_{};
 };
 
 } // namespace dc24h::network

@@ -398,8 +398,9 @@ void share_limits(const Programs& programs) {
 }
 
 void user_limits(const Programs& programs) {
-    Fixture fx(programs, "[hub]\nprofile_file=hub-profile.ini\n[users]\nmax_users=4\nmax_users_0=1\n");
-    write_private_file(fx.folder / "hub-profile.ini", "name=Limits Hub\ndescription=Direct Connect\ntopic=\n");
+    Fixture fx(programs, "[hub]\nprofile_file=hub-profile.ini\n[users]\nmax_sessions=5\nmax_users=4\nmax_users_0=1\n");
+    const auto profile = fx.folder / "hub-profile.ini";
+    write_private_file(profile, "name=Limits Hub\ndescription=Direct Connect\ntopic=\n");
     fx.start();
     constexpr auto route = "/api/v1/hub/user-limits";
     const auto save = [&](const char* scope, const char* limit, unsigned code = 200, bool auth = true) {
@@ -408,13 +409,51 @@ void user_limits(const Programs& programs) {
     const auto check = [](const Json& limits, int global, int guest) {
         require(limits.at("global") == global && limits.at("guest") == guest);
     };
-    check(fx.get(route).at("limits"), 4, 1);
+    const auto slots = [](int maximum, int reserved, int available) {
+        return Json{{"maximum", maximum}, {"reserved", reserved}, {"available", available}};
+    };
+    const auto capacity = [&](int maximum, int reserved) {
+        const auto deadline = std::chrono::steady_clock::now() + 3s;
+        for (;;) {
+            const auto status = fx.status();
+            const auto sample = status.find("user_capacity");
+            if (sample != status.end() && sample->at("global") == slots(maximum, reserved, std::max(0, maximum - reserved))) {
+                return *sample;
+            }
+            require(std::chrono::steady_clock::now() < deadline, "User capacity did not reflect the live reservations");
+            std::this_thread::sleep_for(20ms);
+        }
+    };
+    const auto initial = fx.get(route);
+    check(initial.at("limits"), 4, 1);
+    require(initial.at("overrides") == Json::object());
+    require(capacity(4, 0).at("roles").at("guest") == slots(1, 0, 1));
     save("global", "5", 401, false);
+    save("global", "default", 401, false);
     save("global", "0", 400);
     save("owner", "65536", 400);
-    const auto saved = save("guest", "3").at("limits");
-    check(saved, 4, 3);
-    require(fx.status().at("server").at("user_limits") == saved);
+    save("guest", "defaults", 400);
+    const auto saved = save("guest", "3");
+    check(saved.at("limits"), 4, 3);
+    require(saved.at("overrides") == Json{{"guest", 3}});
+    const auto status = fx.status().at("server");
+    require(status.at("user_limits") == saved.at("limits") && status.at("user_limit_overrides") == saved.at("overrides"));
+    {
+        auto first = fx.peer();
+        auto second = fx.peer();
+        first.login("QuotaOne", 44, {.hub_name = "Limits Hub"});
+        second.login("QuotaTwo", 45, {.hub_name = "Limits Hub"});
+        const auto occupied = capacity(4, 2);
+        require(occupied.at("sessions") == slots(5, 2, 3));
+        require(occupied.at("roles").at("guest") == slots(3, 2, 1));
+        require(occupied.at("roles").at("owner") == slots(4, 0, 2));
+        save("global", "1");
+        require(capacity(1, 2).at("roles").at("guest") == slots(1, 2, 0));
+        const auto reset = save("global", "default");
+        check(reset.at("limits"), 4, 3);
+        require(reset.at("overrides") == Json{{"guest", 3}});
+        require(capacity(4, 2).at("roles").at("guest") == slots(3, 2, 1));
+    }
     fx.stop();
 
     auto config = read_file(fx.ini);
@@ -422,11 +461,25 @@ void user_limits(const Programs& programs) {
     write_private_file(fx.ini, config);
     fx.start();
     check(fx.get(route).at("limits"), 6, 3);
-    save("global", "7");
-    save("guest", "0");
+    require(capacity(5, 0).at("sessions") == slots(5, 0, 5));
+    save("global", "2");
+    require(save("guest", "0").at("overrides") == Json{{"global", 2}, {"guest", 0}});
     fx.stop();
+
+    fx.start({"--max-users", "3"});
+    check(fx.get(route).at("limits"), 2, 0);
+    const auto lowered = save("global", "7");
+    check(lowered.at("limits"), 3, 0);
+    require(lowered.at("overrides") == Json{{"global", 7}, {"guest", 0}});
+    check(save("global", "default").at("limits"), 3, 0);
+    const auto reset = save("guest", "default");
+    check(reset.at("limits"), 3, 1);
+    require(reset.at("overrides") == Json::object());
+    excludes(read_file(profile), "users.max_users");
+    fx.stop();
+
     fx.start();
-    check(fx.get(route).at("limits"), 7, 0);
+    check(fx.get(route).at("limits"), 6, 1);
 }
 
 void hublist_settings(const Programs& programs) {
