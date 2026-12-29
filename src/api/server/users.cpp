@@ -75,12 +75,21 @@ std::string user_capacity_status_json(const users::CapacityStatus& status) {
     json += "},\"denials\":{\"connections\":" + counter_json(denials.connections) +
         ",\"sessions\":" + counter_json(denials.sessions) + ",\"global\":" + counter_json(denials.global) +
         ",\"role_changes\":" + counter_json(denials.role_changes) +
-        ",\"welcome_output\":" + counter_json(denials.welcome_output) + ",\"roles\":{";
+        ",\"welcome_output\":" + counter_json(denials.welcome_output) +
+        ",\"pending_logins\":" + counter_json(denials.pending_logins) +
+        ",\"tls_handshakes\":" + counter_json(denials.tls_handshakes) + ",\"roles\":{";
     for (std::size_t rank = 0; rank < accounts::role_catalog.size(); ++rank) {
         if (rank != 0) { json += ','; }
         json += json_text(accounts::role_key(accounts::role_catalog[rank])) + ':' + counter_json(denials.by_rank[rank]);
     }
-    return json + "}},\"pressure\":{\"threshold_percent\":" + std::to_string(users::CapacityPressure::threshold_percent) +
+    const auto& negotiation = status.negotiation;
+    json += "}},\"transports\":{\"adc\":" + std::to_string(usage.adc_sessions) +
+        ",\"adcs\":" + std::to_string(usage.adcs_sessions) + "},\"negotiation\":{\"pending_logins\":" +
+        slots_json(negotiation.pending_logins, negotiation.pending_logins.available());
+    if (const auto& slots = negotiation.tls_handshakes) {
+        json += ",\"tls_handshakes\":" + slots_json(*slots, slots->available());
+    }
+    return json + "},\"pressure\":{\"threshold_percent\":" + std::to_string(users::CapacityPressure::threshold_percent) +
         ",\"sessions_seconds\":\"" + std::to_string(status.pressure.sessions_seconds) +
         "\",\"global_seconds\":\"" + std::to_string(status.pressure.global_seconds) +
         "\"},\"output\":{\"per_client_bytes\":" + std::to_string(status.output.per_client_bytes) +

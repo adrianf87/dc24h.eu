@@ -13,17 +13,21 @@ type CapacitySlots = { maximum: number; reserved: number; available: number };
 type DenialCounter = { total: string; last_minute: string };
 type CapacityDenials = {
   connections: DenialCounter; sessions: DenialCounter; global: DenialCounter; role_changes: DenialCounter;
-  welcome_output?: DenialCounter;
+  welcome_output?: DenialCounter; pending_logins?: DenialCounter; tls_handshakes?: DenialCounter;
   roles: Record<RoleKey, DenialCounter>;
 };
 type CapacityPressure = { threshold_percent: number; sessions_seconds: string; global_seconds: string };
 type CapacityOutput = { per_client_bytes: number; total_bytes: number; queued_bytes: number };
+type CapacityTransports = { adc: number; adcs: number };
+type CapacityNegotiation = { pending_logins: CapacitySlots; tls_handshakes?: CapacitySlots };
 export type UserCapacityUsage = {
   sessions: CapacitySlots; global: CapacitySlots; roles: Record<RoleKey, CapacitySlots>;
   applied_revision?: string;
   denials?: CapacityDenials;
   pressure?: CapacityPressure;
   output?: CapacityOutput;
+  transports?: CapacityTransports;
+  negotiation?: CapacityNegotiation;
 };
 
 const MAX_USERS = 65535;
@@ -125,6 +129,8 @@ function parseCapacityDenials(value: unknown): CapacityDenials {
     global: parseDenialCounter(data.global),
     role_changes: parseDenialCounter(data.role_changes),
     ...(data.welcome_output === undefined ? {} : { welcome_output: parseDenialCounter(data.welcome_output) }),
+    ...(data.pending_logins === undefined ? {} : { pending_logins: parseDenialCounter(data.pending_logins) }),
+    ...(data.tls_handshakes === undefined ? {} : { tls_handshakes: parseDenialCounter(data.tls_handshakes) }),
     roles: Object.fromEntries(ROLE_KEYS.map(role => [role, parseDenialCounter(roles[role])])) as Record<RoleKey, DenialCounter>,
   };
 }
@@ -147,11 +153,33 @@ function parseCapacityPressure(value: unknown): CapacityPressure {
   return { threshold_percent, global_seconds, sessions_seconds };
 }
 
+function parseCapacityTransports(value: unknown, sessions: CapacitySlots): CapacityTransports {
+  const data = record(value);
+  const adc = userCount(data.adc);
+  const adcs = userCount(data.adcs);
+  if (adc + adcs !== sessions.reserved) throw Error("Invalid session transport counts");
+  return { adc, adcs };
+}
+
+function parseCapacityNegotiation(value: unknown, sessions: CapacitySlots, adcs?: number): CapacityNegotiation {
+  const data = record(value);
+  const pendingLogins = parseCapacitySlots(data.pending_logins);
+  if (pendingLogins.reserved > Math.min(pendingLogins.maximum, sessions.reserved))
+    throw Error("Invalid pending login capacity");
+  if (data.tls_handshakes === undefined) return { pending_logins: pendingLogins };
+  const tlsHandshakes = parseCapacitySlots(data.tls_handshakes);
+  if (tlsHandshakes.maximum > Math.min(sessions.maximum, pendingLogins.maximum) ||
+      tlsHandshakes.reserved > Math.min(tlsHandshakes.maximum, pendingLogins.reserved, adcs ?? MAX_USERS))
+    throw Error("Invalid TLS handshake capacity");
+  return { pending_logins: pendingLogins, tls_handshakes: tlsHandshakes };
+}
+
 export function parseUserCapacityUsage(value: unknown): UserCapacityUsage {
   const data = record(value);
   const sessions = parseCapacitySlots(data.sessions);
   const global = parseCapacitySlots(data.global);
   const roles = record(data.roles);
+  const transports = data.transports === undefined ? undefined : parseCapacityTransports(data.transports, sessions);
   if (data.applied_revision !== undefined && !isUint64Decimal(data.applied_revision))
     throw Error("Invalid applied user limit revision");
   return {
@@ -161,6 +189,8 @@ export function parseUserCapacityUsage(value: unknown): UserCapacityUsage {
     ...(data.denials === undefined ? {} : { denials: parseCapacityDenials(data.denials) }),
     ...(data.pressure === undefined ? {} : { pressure: parseCapacityPressure(data.pressure) }),
     ...(data.output === undefined ? {} : { output: parseCapacityOutput(data.output) }),
+    ...(transports === undefined ? {} : { transports }),
+    ...(data.negotiation === undefined ? {} : { negotiation: parseCapacityNegotiation(data.negotiation, sessions, transports?.adcs) }),
   };
 }
 

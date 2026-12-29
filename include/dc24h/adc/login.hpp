@@ -38,6 +38,7 @@
 #include <unordered_map>
 
 namespace dc24h::logging { class EventSink; }
+namespace dc24h::security { class PeerLimiter; }
 
 namespace dc24h::adc {
 struct LoginLimits {
@@ -121,10 +122,8 @@ public:
     void note_capacity_denial(users::CapacityDenialTracker::Gate gate, users::TimePoint now) noexcept {
         capacity_denials_.record(gate, now);
     }
-    [[nodiscard]] users::CapacityStatus capacity_status(users::TimePoint now) noexcept {
-        return {sessions_.capacity_usage(), capacity_denials_.sample(now), sessions_.capacity_pressure(now),
-            {limits_.output_per_client, limits_.output_total, queued_}, limits_.hub_profile.user_limit_revision};
-    }
+    [[nodiscard]] users::CapacityStatus capacity_status(users::TimePoint now, const security::PeerLimiter& limiter,
+                                                        bool tls_listener) noexcept;
     void expire_searches(users::TimePoint now) noexcept { (void)search_.expire_searches(now); }
     [[nodiscard]] search::Statistics search_statistics() const noexcept {
         auto value=search_statistics_;value.tracked_searches=search_.tracked_searches();return value;
@@ -232,13 +231,18 @@ private:
     void observe_moderation_login(const Peer& peer) noexcept;
     struct OutputFrame;
     struct ReceiveAttempts;
+    struct RoleUpdate {
+        Peer* peer;
+        accounts::Role role;
+        std::shared_ptr<const PreparedFrame> announcement;
+    };
     enum class Completion { observe, support, authentication, own_inf, welcome_notice };
     enum class OutputPolicy { ordinary, required, presence, best_effort };
     void complete_login(Peer& peer);
     void queue_welcome_notice(Peer& peer);
     void send_user_info(Peer& peer);
     void limit_authentication(Peer& peer);
-    bool update_authenticated_role(Peer& peer, accounts::Role role, users::TimePoint now);
+    [[nodiscard]] std::optional<RoleUpdate> prepare_role_update(Peer& peer, accounts::Role role) const;
     bool enqueue(Peer& peer, Message message, Completion completion = Completion::observe,
         OutputPolicy policy = OutputPolicy::ordinary);
     bool enqueue_prepared(Peer& peer, Message message, std::string wire, Completion completion,

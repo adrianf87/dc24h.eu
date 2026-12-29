@@ -59,6 +59,12 @@ allowed_protocols = any
 [security]
 tls_handshake_timeout = 10
 login_timeout = 30
+# Shared by ADC and ADCS until the client receives its own INF or disconnects.
+max_pending_logins = 256
+max_pending_per_ip = 64
+# The hub keeps one slot outside the TLS budget when the shared limits allow it.
+max_tls_handshakes = 128
+max_tls_handshakes_per_ip = 16
 
 [logging]
 # Hub lifecycle messages on inherited stderr. Levels: info, warning, error, off.

@@ -1016,17 +1016,21 @@ void user_limits(const Suite& suite) {
 
 void pinger(const Suite& suite) {
     Config config(suite.options, suite.database.config(), suite.key, true,
-                        "[hub]\nname=Pinger Hub\n[users]\nmax_users=1\nmin_share=1024\n"
-                        "[hublist.identity]\naddress=adcs://hub.example.test:1512\nowner=Test Owner\n");
+                        "[hub]\nname=Pinger Hub\n[users]\nmax_sessions=2\nmax_users=1\nmin_share=1024\n"
+                        "[hublist.identity]\naddress=adcs://hub.example.test:1512\nowner=Test Owner\n", 8);
     config.enable_api();
     Hub hub(suite.options, config, true);
     Peer member(hub, config);
     member.login("ListedGuest", 81, welcome, 1024);
     Peer ordinary(hub, config);
     includes(ordinary.identify("OwnerADC", 16), "ISTA 211 ");
+    ordinary.close();
+    const auto sessions_in_use = [&] { return config.api().at("user_capacity").at("sessions").at("reserved"); };
+    hub.wait_for([&] { return sessions_in_use() == 1; });
     Peer refused(hub, config);
     refused.answer(refused.challenge("PingerADC", 19), "Wrong fixture password!");
     refused.refused();
+    hub.wait_for([&] { return sessions_in_use() == 1; });
     Peer pinger_peer(hub, config);
     pinger_peer.answer(pinger_peer.challenge("PingerADC", 19));
     const auto info = pinger_peer.line();
@@ -1038,6 +1042,13 @@ void pinger(const Suite& suite) {
     }
     pinger_peer.terminal();
     includes(member.command("!hubinfo"), R"(Users:\s1\s/\s1)");
+    hub.wait_for([&] { return sessions_in_use() == 1; });
+    Peer occupied(hub, config, false);
+    occupied.handshake();
+    hub.wait_for([&] { return sessions_in_use() == 2; });
+    const auto blocked_pinger = Socket::tcp(hub.port(true), nullptr);
+    expect_equal(blocked_pinger.read_all(), "");
+    hub.wait_for([&] { return config.api().at("user_capacity").at("denials").at("sessions").at("total") == "1"; });
     const auto denials = config.api().at("user_capacity").at("denials");
     expect_equal(denials.at("global").at("total"), "1");
     require(std::ranges::all_of(denials.at("roles"), [](const auto& role) { return role.at("total") == "0"; }),
@@ -2032,7 +2043,7 @@ void live_accounts(const Suite& suite) {
     constexpr unsigned seed = 193;
     constexpr auto new_account_password = "Updated account password 73!";
     constexpr auto new_adc_password = "Updated ADC password 74!";
-    Config config(suite.options, suite.database.config(), suite.key, true, "[users]\nmax_users_4=1\n", 8);
+    Config config(suite.options, suite.database.config(), suite.key, true, "[users]\nmax_users_1=1\nmax_users_4=1\n", 8);
     config.enable_api();
     Hub hub(suite.options, config, true);
 
@@ -2094,12 +2105,12 @@ void live_accounts(const Suite& suite) {
 
     auto target = login_with_current_policy(password, true);
     joined(witness, *target);
-    const auto published = [&](std::string_view role) {
+    const auto published = [&](const Peer& peer, std::string_view role) {
         std::string session;
         hub.wait_for([&] {
             const auto directory = config.api("/api/v1/users");
             for (const auto& entry : directory.at("users")) {
-                if (entry.at("sid") == target->sid && entry.at("role") == role) {
+                if (entry.at("sid") == peer.sid && entry.at("role") == role) {
                     session = entry.at("session").get<std::string>();
                     return true;
                 }
@@ -2108,18 +2119,18 @@ void live_accounts(const Suite& suite) {
         });
         return session;
     };
-    const auto session = published("registered");
+    const auto session = published(*target, "registered");
     account = management.change_role(*owner, owner_password, account, Role::operator_, now());
     const auto promoted = "BINF " + target->sid + R"( CT6 DEHello\sworld)";
     expect_equal(witness.line(), promoted);
     expect_equal(target->line(), promoted);
-    expect_equal(published("operator"), session);
+    expect_equal(published(*target, "operator"), session);
 
     account = management.change_role(*owner, owner_password, account, Role::registered, now());
     const auto demoted = "BINF " + target->sid + R"( CT2 DE🔒\sHello\sworld)";
     expect_equal(witness.line(), demoted);
     expect_equal(target->line(), demoted);
-    expect_equal(published("registered"), session);
+    expect_equal(published(*target, "registered"), session);
     expect_equal(target->command("!banlist"), R"(Ban\slist\srequires\sthe\susers.ban\spermission)");
 
     target->close();
@@ -2150,12 +2161,34 @@ void live_accounts(const Suite& suite) {
     const auto moving_info = moving.authenticate("RegisteredADC", 7);
     expect_equal(witness.line(), moving_info);
     expect_equal(operator_peer.line(), moving_info);
-    const auto moving_account = AccountRepository(database).find_by_name(*AccountName::create("AuthAccountOne"));
-    require(moving_account.has_value());
-    (void)management.change_role(*owner, owner_password, *moving_account, Role::operator_, now());
-    moving.terminal();
-    expect_equal(witness.line(), "IQUI " + moving.sid);
-    expect_equal(operator_peer.line(), "IQUI " + moving.sid);
+    const auto operator_session = published(operator_peer, "operator");
+    const auto registered_session = published(moving, "registered");
+
+    // Both rows become visible in one database snapshot.
+    const auto swapped = database.execute_prepared(
+        "UPDATE dc24h_accounts SET role=CASE name WHEN 'RoleOperatorAccount' THEN 'registered' ELSE 'operator' END,"
+        "updated_at=?,revision=revision+1 WHERE name IN ('RoleOperatorAccount','AuthAccountOne')", {now()});
+    expect_equal(swapped.affected_rows, 2U);
+    const std::set exchanged{"BINF " + operator_peer.sid + R"( CT2 DE🔒\sHello\sworld)",
+        "BINF " + moving.sid + R"( CT6 DEHello\sworld)"};
+    for (auto* peer : {&operator_peer, &moving, &witness}) {
+        expect_equal((std::set{peer->line(), peer->line()}), exchanged);
+    }
+    expect_equal(published(operator_peer, "registered"), operator_session);
+    expect_equal(published(moving, "operator"), registered_session);
+    expect_equal(operator_peer.command("!banlist"), R"(Ban\slist\srequires\sthe\susers.ban\spermission)");
+    expect_equal(moving.command("!banlist"), R"(Ban\slist\sis\sempty.)");
+    const auto exchanged_capacity = config.api().at("user_capacity");
+    expect_equal(exchanged_capacity.at("roles").at("registered").at("reserved"), 1);
+    expect_equal(exchanged_capacity.at("roles").at("operator").at("reserved"), 1);
+    expect_equal(exchanged_capacity.at("denials").at("role_changes").at("total"), "0");
+
+    const auto former_operator = AccountRepository(database).find_by_name(*AccountName::create("RoleOperatorAccount"));
+    require(former_operator.has_value());
+    (void)management.change_role(*owner, owner_password, *former_operator, Role::operator_, now());
+    operator_peer.terminal();
+    expect_equal(witness.line(), "IQUI " + operator_peer.sid);
+    expect_equal(moving.line(), "IQUI " + operator_peer.sid);
     const auto denied = config.api().at("user_capacity").at("denials");
     expect_equal(denied.at("role_changes").at("total"), "1");
     expect_equal(denied.at("roles").at("operator").at("total"), "0");

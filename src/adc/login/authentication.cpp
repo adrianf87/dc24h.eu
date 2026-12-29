@@ -25,6 +25,12 @@ void LoginHub::replace_authentication(std::shared_ptr<const AuthenticationSource
     if (available) { limits_.authentication = std::move(policy); }
     authentication_available_ = available;
 
+    std::vector<RoleUpdate> updates;
+    const auto revoke = [this](Peer& peer) {
+        peer.authentication.cancel();
+        const auto now = std::max(users::Clock::now(), peer.lifecycle.last_mutation());
+        check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::authentication_revoked, now));
+    };
     for (auto& [id, owned] : peers_) {
         auto& peer = *owned;
         if (peer.lifecycle.closing() || peer.lifecycle.immediate() || !peer.session.info()) { continue; }
@@ -41,25 +47,65 @@ void LoginHub::replace_authentication(std::shared_ptr<const AuthenticationSource
         }
         if (role && *role == peer.authentication_role) { continue; }
 
-        const auto now = std::max(users::Clock::now(), peer.lifecycle.last_mutation());
         // A pending login may already have queued a welcome with the old role.
         // Cancel it before it can become ready. A ready user can change in place.
         if (role && peer.lifecycle.ready() && *role != accounts::Role::pinger) {
             try {
-                if (update_authenticated_role(peer, *role, now)) { continue; }
+                if (auto update = prepare_role_update(peer, *role)) {
+                    updates.push_back(std::move(*update));
+                    continue;
+                }
             } catch (const std::bad_alloc&) {
-                // Close this lifetime if its updated presence cannot be staged.
+                // A failed update still owns its old reservation until cleanup.
             }
         }
-        peer.authentication.cancel();
-        check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::authentication_revoked, now));
+        revoke(peer);
+    }
+    if (updates.empty()) { return; }
+    std::ranges::sort(updates, {}, [](const auto& update) { return update.peer->lifecycle.id().value(); });
+    std::vector<users::AuthenticatedRoleChange> requests;
+    const auto now = users::Clock::now();
+    try {
+        requests.reserve(updates.size());
+        for (const auto& update : updates) {
+            const auto time = std::max(now, update.peer->lifecycle.last_mutation());
+            requests.push_back({update.peer->lifecycle.id(), update.role, time});
+        }
+        sessions_.update_authenticated_roles(requests);
+    } catch (const std::bad_alloc&) {
+        for (const auto& update : updates) { revoke(*update.peer); }
+        return;
+    }
+
+    // Install every accepted role before relaying any frame. A relay can close
+    // recipients under output pressure, and they must release the correct slot.
+    for (std::size_t index = 0; index < updates.size(); ++index) {
+        const auto& update = updates[index];
+        auto& peer = *update.peer;
+        if (const auto& error = requests[index].error) {
+            if (const auto* failure = std::get_if<users::RegistryError>(&*error);
+                failure && *failure == users::RegistryError::role_capacity_reached) {
+                note_capacity_denial(users::CapacityDenialTracker::Gate::role_change, now);
+            }
+            revoke(peer);
+        } else {
+            // Public metadata and verified role change together. Keep the
+            // lifetime's permission overrides, rate limits and mute state.
+            peer.authentication_role = update.role;
+            peer.session.info_->authenticated_role_ = update.role;
+        }
+    }
+    for (const auto& update : updates) {
+        if (update.announcement && update.peer->lifecycle.ready()) {
+            relay(*update.peer, update.announcement, true);
+        }
     }
 }
 
-bool LoginHub::update_authenticated_role(Peer& peer, accounts::Role role, users::TimePoint now) {
+std::optional<LoginHub::RoleUpdate> LoginHub::prepare_role_update(Peer& peer, accounts::Role role) const {
     const auto& previous = *peer.session.info();
     const auto share = limits_.hub_profile.share_limits.effective(role);
-    if (share.violation(previous.integer("SS").value_or(0))) { return false; }
+    if (share.violation(previous.integer("SS").value_or(0))) { return {}; }
 
     auto candidate = previous;
     candidate.authenticated_role_ = role;
@@ -74,26 +120,14 @@ bool LoginHub::update_authenticated_role(Peer& peer, accounts::Role role, users:
     if (!delta.parameters.empty()) {
         const auto snapshot = serialize(candidate.public_message(candidate.source()));
         const auto* complete = std::get_if<std::string>(&snapshot);
-        if (!complete || complete->size() > limits_.output_per_client) { return false; }
+        if (!complete || complete->size() > limits_.output_per_client) { return {}; }
         auto encoded = serialize(delta);
         auto* wire = std::get_if<std::string>(&encoded);
-        if (!wire) { return false; }
+        if (!wire) { return {}; }
         frame = std::make_shared<const PreparedFrame>(PreparedFrame{std::move(delta), std::move(*wire)});
     }
 
-    if (const auto error = sessions_.update_authenticated_role(peer.lifecycle.id(), role, now)) {
-        if (const auto* failure = std::get_if<users::RegistryError>(&*error);
-            failure && *failure == users::RegistryError::role_capacity_reached) {
-            note_capacity_denial(users::CapacityDenialTracker::Gate::role_change, now);
-        }
-        return false;
-    }
-    // Search and transfer defaults are identical for all public account roles.
-    // Keep this lifetime's permission overrides, rate limits and mute state.
-    peer.authentication_role = role;
-    peer.session.commit_update(std::move(candidate));
-    if (frame) { relay(peer, frame, true); }
-    return true;
+    return RoleUpdate{&peer, role, std::move(frame)};
 }
 
 std::optional<users::AuthSession> LoginHub::authenticated_session(Id id) const noexcept {

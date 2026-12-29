@@ -4,7 +4,6 @@ namespace dc24h::network {
 using namespace tcp_detail;
 
 void TcpServer::Reactor::update_running_hub() {
-    update_access_policy();
     if (server.options_.current_live_settings) {
         auto settings = server.options_.current_live_settings();
         if (settings && settings != active_settings) {

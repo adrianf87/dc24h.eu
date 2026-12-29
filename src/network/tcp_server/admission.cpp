@@ -51,9 +51,14 @@ void TcpServer::Reactor::admit_client(Fd& client, const sockaddr_storage& remote
             warn_once(Warning::tls_rate, "ADCS handshake start rate reached; peer rejected");
             return;
         }
-        const auto admitted = peer_limiter.admit(key, admitted_at, secure, peer_ipv6_prefix(remote));
+        const auto [admitted, shared_limit] = peer_limiter.admit_with_details(key, admitted_at, secure, peer_ipv6_prefix(remote));
         if (admitted != Admission::accepted) {
+            using Gate = users::CapacityDenialTracker::Gate;
             server.security_rejected_.fetch_add(1);
+            if (shared_limit) {
+                login.note_capacity_denial(admitted == Admission::tls_handshake_limit ? Gate::tls_handshake : Gate::pending_login,
+                                           admitted_at);
+            }
             if (admitted == Admission::tls_handshake_limit) {
                 ++tls_handshake_rejections;
                 reject("tls_handshake_limit");

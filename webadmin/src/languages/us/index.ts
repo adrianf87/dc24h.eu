@@ -582,6 +582,8 @@ export const us = {
   dashboardLogins: "Successful logins",
   dashboardUserSlots: "Reserved user slots",
   dashboardSessionSlots: "Reserved session slots",
+  dashboardPendingLogins: "Pending logins",
+  dashboardTlsHandshakesInProgress: "TLS handshakes in progress",
   dashboardFreeSlots: "Free slots",
   dashboardActive: "Active connections",
   dashboardPeakConnections: "Peak connections",

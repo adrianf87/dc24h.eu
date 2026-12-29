@@ -1,5 +1,6 @@
 #include "login/internal.hpp"
 #include "login/welcome.hpp"
+#include "dc24h/security/limits.hpp"
 
 namespace dc24h::adc {
 using namespace login_detail;
@@ -32,5 +33,15 @@ LoginHub::LoginHub(LoginLimits limits, logging::EventSink* logger, TransportObse
     if (limits.hub_profile.user_capacity) { sessions_.set_user_capacity(*limits.hub_profile.user_capacity); }
 }
 LoginHub::~LoginHub() = default;
+
+users::CapacityStatus LoginHub::capacity_status(users::TimePoint now, const security::PeerLimiter& limiter,
+                                                bool tls_listener) noexcept {
+    users::CapacityNegotiation negotiation{{limiter.pending_login_limit(), limiter.pending_logins()}, {}};
+    if (tls_listener) {
+        negotiation.tls_handshakes = users::CapacityUsage::Slots{limiter.tls_handshake_limit(), limiter.tls_handshakes()};
+    }
+    return {sessions_.capacity_usage(), capacity_denials_.sample(now), sessions_.capacity_pressure(now),
+        {limits_.output_per_client, limits_.output_total, queued_}, limits_.hub_profile.user_limit_revision, negotiation};
+}
 
 } // namespace dc24h::adc

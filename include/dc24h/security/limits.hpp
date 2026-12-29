@@ -123,6 +123,11 @@ private:
 class PeerLimiter final {
 public:
     enum class Admission { accepted, quota, tls_handshake_limit, history_full };
+    struct AdmissionResult {
+        Admission status;
+        // A shared pending-login or TLS handshake limit rejected the reservation.
+        bool shared_limit{};
+    };
 
     explicit PeerLimiter(Limits limits, std::size_t connection_capacity = 65535,
                          std::size_t history_capacity = max_tracked_peers);
@@ -133,6 +138,8 @@ public:
     }
     [[nodiscard]] Admission admit(std::string_view peer, Clock::time_point now, bool tls_handshake,
                                   std::string_view ipv6_prefix = {});
+    [[nodiscard]] AdmissionResult admit_with_details(std::string_view peer, Clock::time_point now,
+                                                     bool tls_handshake, std::string_view ipv6_prefix = {});
     // Cancel a reservation before transport/session admission commits, on the
     // owner thread and before any other operation on this peer.
     void cancel_admission(const std::string& peer, bool tls_handshake = false) noexcept;
@@ -150,6 +157,9 @@ public:
     [[nodiscard]] std::size_t tracked_ipv6_64() const noexcept { return subnets_.entries.size(); }
     [[nodiscard]] std::size_t tracked_ipv6_48() const noexcept { return networks_.entries.size(); }
     [[nodiscard]] std::size_t pending_logins() const noexcept { return pending_; }
+    [[nodiscard]] std::size_t pending_login_limit() const noexcept { return limits_.max_pending_logins; }
+    [[nodiscard]] std::size_t tls_handshakes() const noexcept { return tls_handshakes_; }
+    [[nodiscard]] std::size_t tls_handshake_limit() const noexcept { return handshake_limit_; }
 
 private:
     using Expirations = std::multimap<Clock::time_point, std::string_view>;

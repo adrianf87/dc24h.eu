@@ -8,10 +8,14 @@ using Json = nlohmann::json;
 
 Json denials(std::string_view count) { return Json{{"total", count}, {"last_minute", count}}; }
 
-AdcHubOptions options(int connections, int sessions, int users) {
+Json slots(int maximum, int reserved) {
+    return Json{{"maximum", maximum}, {"reserved", reserved}, {"available", maximum - reserved}};
+}
+
+AdcHubOptions options(int connections, int sessions, int users, int pending = 8) {
     return {.api = true, .log_connections = true, .network_settings = "max_connections=" + std::to_string(connections) + '\n',
         .extra_sections = "[users]\nmax_sessions=" + std::to_string(sessions) + "\nmax_users=" + std::to_string(users) +
-            "\n[security]\nmax_connections_per_ip=8\nmax_pending_logins=8\n"};
+            "\n[security]\nmax_connections_per_ip=8\nmax_pending_logins=" + std::to_string(pending) + '\n'};
 }
 
 void check_effective_limits(const AdcHub& hub, int connections, int sessions, int users) {
@@ -49,6 +53,11 @@ void check_connection_ceiling(const char* binary, const char* openssl, int conne
         const auto snapshot = wait_active(hub, 2);
         require(snapshot.at("accepted_connections") == 2 && snapshot.at("adcs_handshakes") == 0 &&
                 snapshot.at("security_rejected") == 0, "Excess connections reached security or TLS processing");
+        const auto capacity = hub.status().at("user_capacity");
+        require(capacity.at("sessions") == slots(2, 2) && capacity.at("global") == slots(2, 0) &&
+                capacity.at("transports") == Json{{"adc", 1}, {"adcs", 1}} &&
+                capacity.at("negotiation").at("pending_logins") == slots(8, 2),
+            "A full session pool obscured the remaining user and pending-login slots");
     }
     wait_active(hub, 1);
     auto replacement = hub.connect(true);
@@ -66,6 +75,63 @@ void check_connection_ceiling(const char* binary, const char* openssl, int conne
     require(count_text(log, connections_full ? "Network connection limit reached" : "User session limit reached") == 1,
             "Capacity warning was not limited");
     contains(log, "accepted=3 rejected=2");
+}
+
+void check_negotiation_ceilings(const char* binary, const char* openssl) {
+    AdcHub hub(binary, openssl, "dc24h-negotiation-capacity", options(8, 6, 4, 2));
+    {
+        const auto stalled = hub.connect_socket(true);
+        wait_active(hub, 1);
+        const auto capacity = hub.status().at("user_capacity");
+        require(capacity.at("negotiation").at("pending_logins") == slots(2, 1) &&
+                capacity.at("negotiation").at("tls_handshakes") == slots(1, 1),
+            "The effective TLS limit did not reserve a place for a plain negotiation");
+        AdcPeer(hub.connect_socket(true, 3s, "127.0.0.2")).expect_eof();
+        const auto plain = hub.connect();
+        plain->handshake();
+        wait_active(hub, 2);
+        for (const bool encrypted : {false, true}) {
+            AdcPeer(hub.connect_socket(encrypted, 3s, "127.0.0.2")).expect_eof();
+        }
+        wait_for([&] {
+            const auto view = hub.status().at("user_capacity");
+            return view.at("denials").at("pending_logins") == denials("2") &&
+                view.at("denials").at("tls_handshakes") == denials("1");
+        }, 3s, "Negotiation denials did not identify the saturated gate");
+        const auto view = hub.status().at("user_capacity");
+        require(view.at("negotiation").at("pending_logins") == slots(2, 2) &&
+                view.at("sessions") == slots(6, 2) && view.at("global") == slots(4, 0) &&
+                view.at("denials").at("sessions") == denials("0") && view.at("denials").at("global") == denials("0"),
+            "Negotiation refusals were confused with session or identified-user capacity");
+    }
+    wait_active(hub, 0);
+    const auto secure = hub.connect(true);
+    secure->handshake();
+    wait_active(hub, 1);
+    const auto view = hub.status().at("user_capacity");
+    require(view.at("transports") == Json{{"adc", 0}, {"adcs", 1}} &&
+            view.at("negotiation").at("pending_logins") == slots(2, 1) &&
+            view.at("negotiation").at("tls_handshakes") == slots(1, 0),
+        "TLS completion did not independently release the handshake reservation");
+    secure->send(secure->identity("ReadyAfterWait", adc_identity(5)));
+    (void)secure->read_roster();
+    wait_for([&] {
+        const auto ready = hub.status().at("user_capacity");
+        return ready.at("negotiation").at("pending_logins") == slots(2, 0) && ready.at("global") == slots(4, 1);
+    }, 3s, "Delivery of the own INF did not release pending capacity");
+}
+
+void check_plain_listener(const char* binary, const char* openssl) {
+    auto configuration = options(8, 6, 4);
+    configuration.adcs = false;
+    AdcHub hub(binary, openssl, "dc24h-plain-capacity", std::move(configuration));
+    auto peer = hub.connect();
+    peer->login("PlainOnly", 6);
+    wait_active(hub, 1);
+    const auto capacity = hub.status().at("user_capacity");
+    require(capacity.at("transports") == Json{{"adc", 1}, {"adcs", 0}} &&
+            !capacity.at("negotiation").contains("tls_handshakes"),
+        "Plain-only hub reported TLS negotiation slots");
 }
 
 void check_user_ceiling(const char* binary, const char* openssl, bool encrypted) {
@@ -157,6 +223,8 @@ int main(int argc, char** argv) {
         check_connection_ceiling(binary, openssl, 2, 4);
         check_connection_ceiling(binary, openssl, 4, 2);
         check_connection_ceiling(binary, openssl, 2, 2);
+        check_negotiation_ceilings(binary, openssl);
+        check_plain_listener(binary, openssl);
         for (const bool encrypted : {false, true}) {
             check_user_ceiling(binary, openssl, encrypted);
         }

@@ -982,10 +982,19 @@ test("WebAdmin shows denials, tracks applied limits, and restores the configured
   const server = { ...snapshot.server, hub_name: "Polska", hub_description: "Direct Connect", hub_topic: "",
     hub_name_editable: true, hub_profile_editable: true, user_limits: limits, user_limit_overrides: overrides,
     user_limit_configuration: configuration };
-  const capacity = { sessions: { maximum: 80, reserved: 2, available: 78 }, global: { maximum: 80, reserved: 2, available: 78 } };
+  const capacity = {
+    sessions: { maximum: 80, reserved: 2, available: 78 },
+    global: { maximum: 80, reserved: 2, available: 78 },
+    transports: { adc: 1, adcs: 1 },
+    negotiation: {
+      pending_logins: { maximum: 16, reserved: 1, available: 15 },
+      tls_handshakes: { maximum: 1, reserved: 1, available: 0 },
+    },
+  };
   const roleKeys = Object.keys(limits).filter(scope => scope !== "global");
   const zero = { total: "0", last_minute: "0" };
   const denials = { connections: zero, sessions: zero, global: { total: "9", last_minute: "2" }, role_changes: zero,
+    pending_logins: { total: "12", last_minute: "4" }, tls_handshakes: { total: "7", last_minute: "1" },
     roles: Object.fromEntries(roleKeys.map(key => [key, key === "guest" ? { total: "5", last_minute: "3" } : zero])) };
   let savedGuest = 10;
   let appliedGuest = 10;
@@ -1001,7 +1010,9 @@ test("WebAdmin shows denials, tracks applied limits, and restores the configured
       const current = { ...server, user_limits: { ...limits, guest: savedGuest }, user_limit_revision: revision,
         user_limit_overrides: savedGuest === 10 ? overrides : { ...overrides, guest: savedGuest } };
       const roles = Object.fromEntries(roleKeys.map(key => [key, key === "guest" ?
-        { maximum: appliedGuest, reserved: 2, available: appliedGuest - 2 } : { maximum: 80, reserved: 0, available: 78 }]));
+        { maximum: Math.min(appliedGuest, capacity.global.maximum), reserved: 2,
+          available: Math.min(appliedGuest - 2, capacity.global.available) } :
+        { maximum: capacity.global.maximum, reserved: 0, available: capacity.global.available }]));
       return route.fulfill({ json: { schema: 1, data: { ...snapshot, server: current,
         user_capacity: { ...capacity, roles, denials, applied_revision: appliedRevision } } } });
     }
@@ -1028,6 +1039,12 @@ test("WebAdmin shows denials, tracks applied limits, and restores the configured
   await expect(maximum).toHaveValue("150");
   await expect(panel.locator("dl").getByText("80", { exact: true })).toBeVisible();
   await expect(panel.getByText("2 / 9", { exact: true })).toBeVisible();
+  await expect(panel.getByText("ADC 1 · ADCS 1", { exact: true })).toBeVisible();
+  await expect(panel.getByText("1 / 16", { exact: true })).toBeVisible();
+  await expect(panel.getByText("1 / 1", { exact: true })).toBeVisible();
+  await expect(panel.getByText("4 / 12", { exact: true })).toBeVisible();
+  await expect(panel.getByText("1 / 7", { exact: true })).toBeVisible();
+  await expect(panel.getByText("Limit negocjacji TLS blokuje nowe połączenia ADCS.")).toBeVisible();
   await expect(panel.getByText(/Opcja uruchomienia ogranicza to ustawienie do 100/)).toBeVisible();
   await maximum.fill("200");
   await expect(panel.getByText(/Efektywny limit po zapisie 80.*Pułap wynika z limitu sesji/)).toBeVisible();
@@ -1061,6 +1078,25 @@ test("WebAdmin shows denials, tracks applied limits, and restores the configured
   appliedRevision = revision;
   await expect(pending).toHaveCount(0);
   expect(writes).toEqual(["20", "default"]);
+
+  const refresh = page.getByRole("button", { name: "Odśwież", exact: true });
+  capacity.sessions = { maximum: 2, reserved: 2, available: 0 };
+  await refresh.click();
+  await expect(panel.getByText("Pełna pula sesji blokuje nowe połączenia, w tym połączenia Pinger.")).toBeVisible();
+  capacity.sessions = { maximum: 80, reserved: 2, available: 78 };
+  capacity.negotiation.pending_logins = { maximum: 2, reserved: 2, available: 0 };
+  await refresh.click();
+  await expect(panel.getByText("Limit oczekujących logowań blokuje nowe połączenia ADC i ADCS.")).toBeVisible();
+  capacity.negotiation.pending_logins = { maximum: 16, reserved: 0, available: 16 };
+  capacity.negotiation.tls_handshakes = { maximum: 1, reserved: 0, available: 1 };
+  capacity.global = { maximum: 2, reserved: 2, available: 0 };
+  await refresh.click();
+  await expect(panel.getByText("Wspólna pula użytkowników jest pełna.")).toBeVisible();
+  capacity.global = { maximum: 80, reserved: 2, available: 78 };
+  appliedGuest = 2;
+  await refresh.click();
+  await scope.selectOption("guest");
+  await expect(panel.getByText("Pula wybranej rangi jest pełna.")).toBeVisible();
 });
 
 test("certificate settings save the selected Certbot directory for WebAdmin only", async ({ page }) => {

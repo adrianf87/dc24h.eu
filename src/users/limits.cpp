@@ -80,7 +80,8 @@ CapacityDenials CapacityDenialTracker::sample(TimePoint now) noexcept {
     CapacityDenials result{
         at(static_cast<std::size_t>(Gate::connection)), at(static_cast<std::size_t>(Gate::session)),
         at(static_cast<std::size_t>(Gate::global)), at(static_cast<std::size_t>(Gate::role_change)),
-        at(static_cast<std::size_t>(Gate::welcome_output))
+        at(static_cast<std::size_t>(Gate::welcome_output)), at(static_cast<std::size_t>(Gate::pending_login)),
+        at(static_cast<std::size_t>(Gate::tls_handshake))
     };
     for (std::size_t rank = 0; rank < result.by_rank.size(); ++rank) {
         result.by_rank[rank] = at(gate_count + rank);

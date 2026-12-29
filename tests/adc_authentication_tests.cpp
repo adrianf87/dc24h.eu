@@ -95,6 +95,7 @@ void codec() {
 struct Source final : AuthenticationSource {
     std::string cid;
     bool bind_cid{true};
+    dc24h::accounts::Role role{dc24h::accounts::Role::registered};
     Source() { TigerDigest pid{}; for (std::size_t i = 0; i < pid.size(); ++i) { pid[i] = static_cast<unsigned char>(i+7); } cid = tiger_base32(*tiger192(pid)); }
     AuthenticationPreparation prepare(std::string_view nick,std::string_view supplied,dc24h::users::Transport transport,PasswordChallenge& challenge) const override {
         const bool reserved_cid = bind_cid && supplied == cid;
@@ -102,12 +103,18 @@ struct Source final : AuthenticationSource {
         if (nick != "RegisteredADC" || (bind_cid && !reserved_cid) || transport != dc24h::users::Transport::adcs) {
             return DeniedAuthentication{};
         }
-        return PasswordAuthentication{42,std::get<Message>(challenge.issue(password,SessionHash::tiger192))};
+        return PasswordAuthentication{42,std::get<Message>(challenge.issue(password,SessionHash::tiger192)),role};
     }
     bool allows_identity(std::string_view nick,std::string_view supplied,std::optional<std::uint64_t> account) const noexcept override {
         const bool registered = nick == "RegisteredADC";
         const bool reserved_cid = bind_cid && supplied == cid;
         return account ? *account == 42 && registered && (!bind_cid || reserved_cid) : !registered && !reserved_cid;
+    }
+    std::optional<dc24h::accounts::Role> revalidate(const AuthenticationSource& previous, std::string_view nick,
+        dc24h::users::Transport transport, std::uint64_t account) const noexcept override {
+        if (dynamic_cast<const Source*>(&previous) && nick == "RegisteredADC" &&
+            transport == dc24h::users::Transport::adcs && account == 42) { return role; }
+        return {};
     }
 };
 std::string drain(LoginHub& hub,std::uint64_t id) {
@@ -247,6 +254,41 @@ void auth_sessions() {
     require(hub.ready(4) && !hub.authenticated_session(4) && !hub.revoke_auth_session(4));
     hub.disconnect(4,false);
 }
+
+void role_change_during_welcome() {
+    using dc24h::accounts::Role;
+    using dc24h::users::Transport;
+    const auto initial = std::make_shared<const Source>();
+    auto updated = std::make_shared<Source>();
+    updated->role = Role::vip;
+    LoginLimits limits;
+    limits.authentication = initial;
+    limits.users.max_users_by_rank[1] = 1;
+    limits.users.max_users_by_rank[2] = 1;
+    LoginHub hub(limits);
+    const auto sid = identify(hub, 1, Transport::adcs);
+    require(drain(hub, 1).starts_with("IGPA "));
+    hub.receive(1, parse("HPAS " + std::string(response)));
+    const auto info = hub.output_for_write(1);
+    require(info.starts_with("IINF "));
+    (void)hub.consume(1, info.size());
+    const auto own = hub.output_for_write(1);
+    require(own.starts_with("BINF " + sid) && !hub.consume(1, own.size() - 1));
+    require(hub.sessions().role_full(Role::registered) && !hub.authenticated_session(1));
+
+    hub.replace_authentication(std::move(updated));
+    require(hub.must_close(1) && hub.output_for_write(1).empty() && !hub.authenticated_session(1));
+    require(hub.session_model(1).terminal_cause() == dc24h::users::CloseCause::authentication_revoked &&
+        hub.sessions().role_full(Role::registered) && !hub.sessions().role_full(Role::vip));
+    hub.disconnect(1, false);
+    require(!hub.sessions().role_full(Role::registered));
+
+    (void)identify(hub, 2, Transport::adcs);
+    require(drain(hub, 2).starts_with("IGPA "));
+    hub.receive(2, parse("HPAS " + std::string(response)));
+    (void)drain(hub, 2);
+    require(hub.authenticated_session(2)->role == Role::vip && hub.sessions().role_full(Role::vip));
+}
 }
 int main(int argc, char** argv) {
     try {
@@ -269,6 +311,7 @@ int main(int argc, char** argv) {
         duplicate_pending_login(7,"ISTA 224 ");
         duplicate_pending_login(8,"ISTA 222 ");
         auth_sessions();
+        role_change_during_welcome();
         std::cout << "ADC challenge and login checks passed\n";
     }
     catch (const std::exception& error) { fail_after = -1; std::cerr << error.what() << '\n'; return 1; }

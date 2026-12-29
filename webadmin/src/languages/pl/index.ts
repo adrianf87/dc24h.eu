@@ -583,6 +583,8 @@ export const pl = {
   dashboardLogins: "Udane logowania",
   dashboardUserSlots: "Zajęte miejsca użytkowników",
   dashboardSessionSlots: "Zajęte miejsca sesji",
+  dashboardPendingLogins: "Oczekujące logowania",
+  dashboardTlsHandshakesInProgress: "Trwające negocjacje TLS",
   dashboardFreeSlots: "Wolne miejsca",
   dashboardActive: "Aktywne połączenia",
   dashboardPeakConnections: "Szczyt połączeń",

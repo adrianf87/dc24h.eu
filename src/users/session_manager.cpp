@@ -43,6 +43,8 @@ void SessionManager::set_user_capacity(const UserCapacity& capacity, TimePoint n
 
 CapacityUsage SessionManager::capacity_usage() const noexcept {
     CapacityUsage usage{{capacity(), size()}, {user_capacity(), identified_users()}};
+    usage.adc_sessions = size() - adcs_sessions_;
+    usage.adcs_sessions = adcs_sessions_;
     for (std::size_t rank = 0; rank < usage.by_rank.size(); ++rank) {
         const auto cap = limits_.max_users_by_rank[rank];
         usage.by_rank[rank] = {cap == 0 ? usage.global.maximum : std::min(cap, usage.global.maximum), users_by_rank_[rank]};
@@ -84,6 +86,7 @@ Registration SessionManager::add(SessionId id, Transport transport, TimePoint ac
     greatest_id_ = id.value();
     if (prepare) { prepare(*model); }
     sessions_.insert(staged.extract(entry));
+    if (transport == Transport::adcs) { ++adcs_sessions_; }
     ++statistics_.sessions.total;
     ++statistics_.sessions.accepted;
     increment(statistics_.created_sessions);
@@ -241,6 +244,7 @@ std::optional<RegistryError> SessionManager::remove(SessionId id, TimePoint now)
     erase_identity(id);
     --statistics_.sessions.total;
     --statistics_.sessions.closed;
+    if (found->second->transport() == Transport::adcs) { --adcs_sessions_; }
     sessions_.erase(found);
     sessions_near_limit_.observe(size(), capacity(), now);
     if (had_identity) { users_near_limit_.observe(identified_users(), user_capacity(), now); }

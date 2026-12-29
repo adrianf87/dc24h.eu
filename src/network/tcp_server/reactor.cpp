@@ -128,6 +128,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
     auto next_hublist_sample = Clock::time_point{};
     std::uint64_t published_presence{};
     std::optional<users::CapacityStatus> published_capacity;
+    security::PeerLimiter peer_limiter(options_.security, std::min(options_.max_connections, login.sessions().capacity()));
     auto publish_users = [&](bool wait_for_readers = false) noexcept {
         const auto value = login.sessions().statistics();
         peak_online_users_.store(value.peak_online);
@@ -155,7 +156,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         const auto chat = login.chat_statistics();
         for (std::size_t i = 0; i < chat_statistics_.size(); ++i) { chat_statistics_[i].store(chat.values[i]); }
         const auto revision = login.sessions().presence_revision();
-        const auto capacity = login.capacity_status(Clock::now());
+        const auto capacity = login.capacity_status(Clock::now(), peer_limiter, !options_.tls_listeners.empty());
         if (revision != published_presence || capacity != published_capacity) {
             std::optional<users::PresenceDirectory> directory;
             if (revision != published_presence) { login.sessions().export_presence(directory.emplace()); }
@@ -172,7 +173,6 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
             }
         }
     };
-    security::PeerLimiter peer_limiter(options_.security, std::min(options_.max_connections, login.sessions().capacity()));
     security::TokenBucket accept_budget(options_.security.accept_attempts);
     security::TokenBucket tls_start_budget(options_.security.tls_starts);
     security::TokenBucket parser_budget(options_.security.parser_work);
@@ -196,6 +196,17 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         accept_budget, tls_start_budget, parser_budget, tls_errors, tls_handshake_rejections,
         tls_unacknowledged_shutdowns, session_ids, resume_accepting, resource_pause, next_listener,
         drain_deadline};
+    const auto apply_live_policies = [&] {
+        // Account refresh must use the current profile when a cap or share limit changes too.
+        if (options_.current_hub_profile) {
+            auto profile = options_.current_hub_profile();
+            if (profile && profile != active_profile) {
+                login.update_hub_profile(*profile);
+                active_profile = std::move(profile);
+            }
+        }
+        reactor.update_access_policy();
+    };
 
     const auto abort_reactor = [&]() noexcept {
         reactor_exit.on_failure();
@@ -254,6 +265,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
                     modified.push(it->second.modified);
                 }
             } else {
+                apply_live_policies();
                 reactor.update_running_hub();
             }
         }
@@ -307,14 +319,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         // An API write can complete while epoll waits. Read the current profile
         // before handling the next client command or connection.
         if (!drain_deadline && !reactor.processing()) { continue; }
-        if (!drain_deadline) { reactor.update_access_policy(); }
-        if (!drain_deadline && options_.current_hub_profile) {
-            auto profile = options_.current_hub_profile();
-            if (profile && profile != active_profile) {
-                login.update_hub_profile(*profile);
-                active_profile = std::move(profile);
-            }
-        }
+        if (!drain_deadline) { apply_live_policies(); }
         if (!drain_deadline) { login.poll_command_bot(); }
         if (!drain_deadline && options_.current_hublist) {
             auto settings = options_.current_hublist();

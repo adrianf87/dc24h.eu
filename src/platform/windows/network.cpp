@@ -354,6 +354,9 @@ public:
             const auto iteration_started = Clock::now();
 #ifdef DC24H_WINDOWS_DATABASE
             if (hub.poll_hub_commands()) { break; }
+#endif
+            update_live_settings();
+#ifdef DC24H_WINDOWS_DATABASE
             apply_policy_updates(changes);
             hub.poll_moderation();
             live_kick.apply(hub, stop);
@@ -363,7 +366,6 @@ public:
                 active_preferences = std::move(preferences);
             }
 #endif
-            update_live_settings();
             hub.poll_command_bot();
             const auto tls = std::atomic_load(&context);
             if (accept_cooldown != Clock::time_point{} && Clock::now() >= accept_cooldown) {
@@ -528,14 +530,21 @@ private:
                 return;
             }
             const std::string peer_ip(ip);
-            const auto admission = limiter.admit(peer_ip, now, tls != nullptr, prefix);
+            const auto [admission, shared_limit] = limiter.admit_with_details(peer_ip, now, tls != nullptr, prefix);
             if (admission != Admission::accepted) {
+                using Gate = users::CapacityDenialTracker::Gate;
                 ++counts.security_rejected;
+                if (shared_limit) {
+                    hub.note_capacity_denial(admission == Admission::tls_handshake_limit ? Gate::tls_handshake : Gate::pending_login,
+                                             now);
+                }
                 if (admission == Admission::history_full) {
                     ++counts.transport.history_rejected;
                     reject("admission_history_full");
+                } else if (admission == Admission::tls_handshake_limit) {
+                    reject("tls_handshake_limit");
                 } else {
-                    reject(admission == Admission::tls_handshake_limit ? "tls_handshake_limit" : "admission_quota");
+                    reject("admission_quota");
                 }
                 return;
             }
@@ -1097,7 +1106,7 @@ private:
         view.share_limits = profile.share_limits;
         view.user_capacity = profile.user_capacity;
         view.user_limit_revision = profile.user_limit_revision;
-        view.user_capacity_status = hub.capacity_status(now);
+        view.user_capacity_status = hub.capacity_status(now, limiter, !settings.adcs_listeners.empty());
         view.hub_send_user_info = profile.send_user_info();
         sample_process(view, now);
 

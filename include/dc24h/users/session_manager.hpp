@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <variant>
 #include <vector>
 
@@ -21,6 +22,13 @@ enum class RegistryError {
 };
 using Registration = std::variant<const Session*, RegistryError>;
 using MutationResult = std::optional<std::variant<RegistryError, SessionError>>;
+
+struct AuthenticatedRoleChange {
+    SessionId session;
+    accounts::Role role;
+    TimePoint time{};
+    MutationResult error{};
+};
 
 inline constexpr std::size_t presence_capacity = 64;
 struct PresenceUser {
@@ -81,6 +89,9 @@ public:
         accounts::Role role = accounts::Role::registered) noexcept;
     // A verified, ready account can move to another public role in place.
     [[nodiscard]] MutationResult update_authenticated_role(SessionId id, accounts::Role role, TimePoint now) noexcept;
+    // Apply one account snapshot. Requests are in strictly increasing SessionId
+    // order. If planning cannot allocate, no role or reservation is changed.
+    void update_authenticated_roles(std::span<AuthenticatedRoleChange> changes);
     // Trusted moderation adapter only; authorization belongs to Admin Core.
     [[nodiscard]] MutationResult set_chat_mute(SessionId id,ChatMute state,TimePoint now) noexcept;
     [[nodiscard]] std::optional<AuthSession> authenticated(SessionId id) const noexcept;
@@ -129,6 +140,9 @@ public:
 private:
     [[nodiscard]] Session* mutable_find(SessionId id) noexcept;
     [[nodiscard]] bool rank_full(unsigned rank) const noexcept;
+    [[nodiscard]] static MutationResult validate_role_change(const Session* session, std::optional<unsigned> rank,
+        TimePoint now) noexcept;
+    void apply_role_change(Session& session, accounts::Role role, unsigned rank, TimePoint now) noexcept;
     void erase_identity(SessionId id) noexcept;
     void record_transition(Phase before, const Session& model) noexcept;
     struct NearLimitTime {
@@ -155,6 +169,7 @@ private:
     ClosingObserver closing_;
     std::uint64_t presence_revision_{};
     std::array<std::size_t, accounts::role_catalog.size()> users_by_rank_{};
+    std::size_t adcs_sessions_{};
     NearLimitTime sessions_near_limit_, users_near_limit_;
     std::uint64_t greatest_id_{};
     std::map<std::uint64_t, std::unique_ptr<Session>> sessions_;

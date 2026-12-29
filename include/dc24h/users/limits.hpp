@@ -34,6 +34,7 @@ struct CapacityUsage {
     };
     Slots sessions, global;
     std::array<Slots, accounts::role_catalog.size()> by_rank{};
+    std::size_t adc_sessions{}, adcs_sessions{};
     friend bool operator==(const CapacityUsage&, const CapacityUsage&) = default;
 };
 
@@ -42,7 +43,7 @@ struct CapacityDenials {
         std::uint64_t total{}, last_minute{};
         friend bool operator==(const Counter&, const Counter&) = default;
     };
-    Counter connections, sessions, global, role_changes, welcome_output;
+    Counter connections, sessions, global, role_changes, welcome_output, pending_logins, tls_handshakes;
     std::array<Counter, accounts::role_catalog.size()> by_rank{};
     friend bool operator==(const CapacityDenials&, const CapacityDenials&) = default;
 };
@@ -58,12 +59,19 @@ struct CapacityOutput {
     friend bool operator==(const CapacityOutput&, const CapacityOutput&) = default;
 };
 
+struct CapacityNegotiation {
+    CapacityUsage::Slots pending_logins;
+    std::optional<CapacityUsage::Slots> tls_handshakes;
+    friend bool operator==(const CapacityNegotiation&, const CapacityNegotiation&) = default;
+};
+
 struct CapacityStatus {
     CapacityUsage usage;
     CapacityDenials denials;
     CapacityPressure pressure;
     CapacityOutput output;
     std::uint64_t applied_revision{};
+    CapacityNegotiation negotiation;
     friend bool operator==(const CapacityStatus&, const CapacityStatus&) = default;
 };
 
@@ -71,12 +79,12 @@ struct CapacityStatus {
 class CapacityDenialTracker {
 public:
     using TimePoint = std::chrono::steady_clock::time_point;
-    enum class Gate { connection, session, global, role_change, welcome_output };
+    enum class Gate { connection, session, global, role_change, welcome_output, pending_login, tls_handshake };
     void record(Gate gate, TimePoint now) noexcept;
     void record_role(accounts::Role role, TimePoint now) noexcept;
     [[nodiscard]] CapacityDenials sample(TimePoint now) noexcept;
 private:
-    static constexpr std::size_t gate_count = static_cast<std::size_t>(Gate::welcome_output) + 1;
+    static constexpr std::size_t gate_count = static_cast<std::size_t>(Gate::tls_handshake) + 1;
     static constexpr std::size_t window_seconds = 60;
     using Counts = std::array<std::uint64_t, gate_count + accounts::role_catalog.size()>;
     using Second = std::chrono::time_point<std::chrono::steady_clock, std::chrono::seconds>;

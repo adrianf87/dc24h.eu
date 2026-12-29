@@ -102,6 +102,11 @@ test("the Windows monitoring panel offers the views backed by the status bridge"
       sessions: { maximum: 12, reserved: 6, available: 6 },
       global: { maximum: 8, reserved: 5, available: 3 },
       roles: Object.fromEntries(ROLE_KEYS.map(role => [role, { maximum: 8, reserved: role === "guest" ? 5 : 0, available: 3 }])),
+      transports: { adc: 4, adcs: 2 },
+      negotiation: {
+        pending_logins: { maximum: 5, reserved: 1, available: 4 },
+        tls_handshakes: { maximum: 4, reserved: 1, available: 3 },
+      },
     },
     configuration: { ...configuration, database: { ...configuration.database, transport: "tcp" },
       roles: { ...policy, operations }, moderation: MODERATION_RULES },
@@ -135,7 +140,11 @@ test("the Windows monitoring panel offers the views backed by the status bridge"
   await expect(page.getByTestId("dashboard-users").getByRole("article").filter({ hasText: "Reserved user slots" }))
     .toContainText("5 / 8");
   await expect(page.getByTestId("dashboard-users").getByRole("article").filter({ hasText: "Reserved session slots" }))
-    .toContainText("6 / 12");
+    .toContainText(/6 \/ 12.*ADC 4.*ADCS 2/);
+  await expect(page.getByTestId("dashboard-users").getByRole("article").filter({ hasText: "Pending logins" }))
+    .toContainText("1 / 5");
+  await expect(page.getByTestId("dashboard-users").getByRole("article").filter({ hasText: "TLS handshakes in progress" }))
+    .toContainText("1 / 4");
   await nav.getByRole("link", { name: "Configuration", exact: true }).click();
   await expect(page.getByTestId("startup-configuration")).toContainText("TCP connection");
   await expect(page.getByRole("heading", { name: "Maintenance configuration editor" })).toHaveCount(0);

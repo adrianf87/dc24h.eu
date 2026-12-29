@@ -73,6 +73,12 @@ export function Dashboard({
   const sample = snapshot?.monitoring;
   const capacity = snapshot?.user_capacity;
   const slotNumbers = new Intl.NumberFormat(locale);
+  const slots = (pool: { reserved: number; maximum: number }) =>
+    `${slotNumbers.format(pool.reserved)} / ${slotNumbers.format(pool.maximum)}`;
+  const free = (pool: { available: number }) => `${t.dashboardFreeSlots} ${slotNumbers.format(pool.available)}`;
+  const transports = capacity?.transports;
+  const pendingLogins = capacity?.negotiation?.pending_logins;
+  const tlsHandshakes = capacity?.negotiation?.tls_handshakes;
   const uptime = duration(board.uptime_seconds, locale);
   const details = (section: keyof typeof localDetailLinks) => {
     const href = detailLinks[section];
@@ -122,11 +128,15 @@ export function Dashboard({
           <Metric icon={Activity} label={t.dashboardLogins} value={number(board.users_logins)} hint={t.dashboardHintCounter} color="teal" />
           {capacity && <>
             <Metric icon={Users} label={t.dashboardUserSlots}
-              value={`${slotNumbers.format(capacity.global.reserved)} / ${slotNumbers.format(capacity.global.maximum)}`}
-              hint={`${t.dashboardFreeSlots} ${slotNumbers.format(capacity.global.available)}`} />
+              value={slots(capacity.global)} hint={free(capacity.global)} />
             <Metric icon={Cable} label={t.dashboardSessionSlots}
-              value={`${slotNumbers.format(capacity.sessions.reserved)} / ${slotNumbers.format(capacity.sessions.maximum)}`}
-              hint={`${t.dashboardFreeSlots} ${slotNumbers.format(capacity.sessions.available)}`} color="teal" />
+              value={slots(capacity.sessions)}
+              hint={transports ? `${free(capacity.sessions)} · ADC ${slotNumbers.format(transports.adc)} · ADCS ${slotNumbers.format(transports.adcs)}`
+                : free(capacity.sessions)} color="teal" />
+            {pendingLogins && <Metric icon={Activity} label={t.dashboardPendingLogins}
+              value={slots(pendingLogins)} hint={free(pendingLogins)} />}
+            {tlsHandshakes && <Metric icon={LockKeyhole} label={t.dashboardTlsHandshakesInProgress}
+              value={slots(tlsHandshakes)} hint={free(tlsHandshakes)} color="violet" />}
           </>}
         </div>
       </section>

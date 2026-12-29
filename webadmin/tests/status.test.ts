@@ -63,7 +63,8 @@ test("the public hub name is independent of the software identity", () => {
 test("local status preserves reservations above a newly lowered limit", () => {
   const zero = { total: "0", last_minute: "0" };
   const denials = { connections: zero, sessions: zero, global: { total: "18446744073709551615", last_minute: "42" },
-    role_changes: zero, roles: Object.fromEntries(ROLE_KEYS.map(role => [role, zero])) };
+    role_changes: zero, pending_logins: { total: "9", last_minute: "2" }, tls_handshakes: zero,
+    roles: Object.fromEntries(ROLE_KEYS.map(role => [role, zero])) };
   const capacity = {
     sessions: { maximum: 6, reserved: 3, available: 3 },
     global: { maximum: 2, reserved: 3, available: 0 },
@@ -71,6 +72,11 @@ test("local status preserves reservations above a newly lowered limit", () => {
       [role, { maximum: role === "guest" ? 1 : 2, reserved: role === "guest" ? 3 : 0, available: 0 }])),
     denials, applied_revision: "12",
     pressure: { threshold_percent: 90, sessions_seconds: "20", global_seconds: "14" },
+    transports: { adc: 2, adcs: 1 },
+    negotiation: {
+      pending_logins: { maximum: 3, reserved: 2, available: 1 },
+      tls_handshakes: { maximum: 2, reserved: 1, available: 1 },
+    },
   };
   const server = { ...snapshot.server, user_limit_overrides: { guest: 0, global: 5 }, user_limit_revision: "13" };
   const status = { ...snapshot, server, user_capacity: capacity };
@@ -86,6 +92,15 @@ test("local status preserves reservations above a newly lowered limit", () => {
   assert.throws(() => parseSnapshot({ ...status, user_capacity: {
     ...capacity, roles: { ...capacity.roles, owner: { maximum: 2, reserved: 0, available: 2 } },
   } }), /Invalid user slot availability/);
+  assert.throws(() => parseSnapshot({ ...status, user_capacity: {
+    ...capacity, transports: { adc: 3, adcs: 1 },
+  } }), /Invalid session transport counts/);
+  assert.throws(() => parseSnapshot({ ...status, user_capacity: {
+    ...capacity, negotiation: { pending_logins: { maximum: 4, reserved: 4, available: 0 } },
+  } }), /Invalid pending login capacity/);
+  assert.throws(() => parseSnapshot({ ...status, user_capacity: {
+    ...capacity, negotiation: { ...capacity.negotiation, tls_handshakes: { maximum: 2, reserved: 2, available: 0 } },
+  } }), /Invalid TLS handshake capacity/);
 });
 test("the user limit preview applies the startup ceiling, shared headroom and role reset", () => {
   const capacity = parseUserCapacityUsage({
