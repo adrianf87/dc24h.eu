@@ -31,13 +31,45 @@ $stage4Entries = [ordered]@{
     gateway = @{ directory = 'dc24h-stage4-webadmin'; files = @('stage4-runtime.json') }
     shared = @{ directory = 'dc24h-stage4-shared'; files = @('account.token') }
 }
+$remoteFiles = @('mfa.json', 'replay.jsonl', 'audit.jsonl', 'passkeys.json', 'rate-limits.json')
+$hubTokenRoles = [ordered]@{
+    gateway_token_file = 'dc24h-webadmin'
+    live_token_file = 'dc24h-stage4'
+    remote_token_file = 'dc24h-remote'
+}
 
-function Get-Tree([string]$Root, [string[]]$Trusted, [string]$GatewayToken, [string]$GatewaySid) {
+function Assert-RoleToken([string]$Path, [string[]]$Readers) {
+    $item = Get-PlainPath $Path
+    Assert-PrivateEntry $item ($vaultSids + $Readers)
+    if ($item.PSIsContainer -or $item.Length -notin 64..66 -or
+        [IO.File]::ReadAllText($item.FullName) -cnotmatch '^[0-9a-fA-F]{64}(?:\r?\n)?\z') {
+        throw 'Invalid private service token'
+    }
+    $acl = Get-Acl -LiteralPath $Path
+    if (!$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $vaultSids) {
+        throw 'Unexpected service token protection or owner'
+    }
+    $read = [int]([Security.AccessControl.FileSystemRights]'Read,Synchronize')
+    $required = [int]([Security.AccessControl.FileSystemRights]'ReadData,ReadPermissions')
+    $descriptor = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
+    foreach ($sid in $Readers) {
+        $mask = 0
+        foreach ($ace in $descriptor.DiscretionaryAcl) {
+            if ($ace.SecurityIdentifier.Value -ne $sid -or $ace.AceType -ne 'AccessAllowed') { continue }
+            if ($ace.AccessMask -band (-bnot $read)) { throw 'A service token reader has write access' }
+            $mask = $mask -bor $ace.AccessMask
+        }
+        if (($mask -band $required) -ne $required) { throw 'Missing service token reader' }
+    }
+}
+
+function Get-Tree([string]$Root, [string[]]$Trusted, [Collections.IDictionary]$RoleTokens, [string[]]$TraversalSids) {
     $entries = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
-    Assert-PrivateEntry (Get-PlainPath $Root) $Trusted -GatewayTraversalSid $GatewaySid
+    Assert-PrivateEntry (Get-PlainPath $Root) $Trusted -GatewayTraversalSid $TraversalSids
     foreach ($entry in Get-ChildItem -LiteralPath $Root -Recurse -Force) {
-        $allowed = if ($GatewayToken -and $entry.FullName -eq $GatewayToken) { $Trusted + $GatewaySid } else { $Trusted }
-        Assert-PrivateEntry (Get-PlainPath $entry.FullName) $allowed
+        $item = Get-PlainPath $entry.FullName
+        if ($RoleTokens -and $RoleTokens.Contains($entry.FullName)) { Assert-RoleToken $entry.FullName $RoleTokens[$entry.FullName] }
+        else { Assert-PrivateEntry $item $Trusted }
         if ($entry.PSIsContainer) { continue }
         $relative = [IO.Path]::GetRelativePath($Root, $entry.FullName).Replace('\', '/')
         $entries.Add($relative, $entry.FullName)
@@ -59,9 +91,12 @@ function Assert-ProtocolPaths([string]$Root, [string]$ProtocolFile) {
 function Get-HubSettings([string]$Root) {
     $config = Read-Metadata (Join-Path $Root 'dc24h.json')
     $operatorToken = Get-StateFile $Root $config['api_token_file']
-    if ($config.Contains('gateway_token_file')) {
-        $gatewayToken = Get-StateFile $Root $config['gateway_token_file']
-        if ($gatewayToken -eq $operatorToken) { throw 'Operator and local gateway tokens must use separate files' }
+    $tokens = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $null = $tokens.Add($operatorToken)
+    foreach ($key in $hubTokenRoles.Keys) {
+        if ($config.Contains($key) -and !$tokens.Add((Get-StateFile $Root $config[$key]))) {
+            throw 'Service tokens must use separate files'
+        }
     }
     foreach ($key in 'certificate', 'private_key') {
         if ($config.Contains($key)) { $null = Get-StateFile $Root $config[$key] }
@@ -81,6 +116,26 @@ function Get-HubSettings([string]$Root) {
     $password = Get-StateFile $Root $database['password_file']
     if ($database.Contains('account_key_file')) { $null = Get-StateFile $Root $database['account_key_file'] }
     return @{ name = $database['name']; port = $port; user = $database['user']; password = $password }
+}
+
+function Test-MaintenanceBackupFile([string]$Path) {
+    return $Path -cin 'certificate-sources.json', 'configuration.previous.json', 'public-proxy.json' -or
+        $Path -cmatch '^certificates/(hub|webadmin|public-webadmin)/(custom|acme/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}(?<!\.))/(certificate|key)\.pem$'
+}
+
+function Assert-RemoteRuntime($Runtime) {
+    if ($Runtime['limiterKey'] -cnotmatch '^[0-9a-f]{64}$' -or
+        ($Runtime.Contains('incidentJournal') -and $Runtime['incidentJournal'] -isnot [bool])) {
+        throw 'Invalid private Remote WebAdmin runtime settings'
+    }
+}
+
+function Assert-RecordedRolePath($Value, [string]$Folder, [string]$Name) {
+    if ($Value -isnot [string] -or $Value -notmatch '^[A-Za-z]:\\' -or
+        !$Value.EndsWith("\$Folder\$Name", [StringComparison]::OrdinalIgnoreCase) -or
+        $Value.Substring(2) -match '[:\x00-\x1f]' -or $Value -match '\\\.{1,2}\\') {
+        throw 'Unexpected recorded service token path'
+    }
 }
 
 function Invoke-Database($Connection, [string]$Executable, [string[]]$Arguments, [string]$SqlInput) {
@@ -170,7 +225,9 @@ function Assert-OfflineHub {
     if ($service.StartName -ne 'NT SERVICE\dc24h' -or $service.PathName -ne $command -or $service.ProcessId) {
         throw 'Expected the stopped, managed dc24h Windows service'
     }
-    foreach ($name in 'dc24h-stage4', 'dc24h-webadmin') {
+    $services = @('dc24h-stage4', 'dc24h-webadmin', 'dc24h-maintenance', 'dc24h-remote')
+    if (Test-Path -LiteralPath (Join-Path $env:ProgramData 'dc24h-maintenance\public-proxy.json')) { $services += 'dc24h-public-proxy' }
+    foreach ($name in $services) {
         $optional = Get-CimInstance Win32_Service -Filter "Name='$name'"
         if ($optional -and ($optional.State -ne 'Stopped' -or $optional.ProcessId)) {
             throw "Stop $name before creating the backup"
@@ -178,15 +235,24 @@ function Assert-OfflineHub {
     }
 }
 
-function Get-Stage4State($HubDatabase) {
+function Get-Stage4State($HubDatabase, $HubConfiguration) {
     $sources = [ordered]@{}
     $authority = Get-CimInstance Win32_Service -Filter "Name='dc24h-stage4'"
     $gateway = Get-CimInstance Win32_Service -Filter "Name='dc24h-webadmin'"
-    if (!$authority -and !$gateway) { return $sources }
+    $maintenanceService = Get-CimInstance Win32_Service -Filter "Name='dc24h-maintenance'"
+    $remoteService = Get-CimInstance Win32_Service -Filter "Name='dc24h-remote'"
+    if (!$authority -and !$gateway -and !$maintenanceService -and !$remoteService -and
+        !$HubConfiguration.Contains('live_token_file') -and !$HubConfiguration.Contains('remote_token_file')) { return $sources }
     if (!$authority -or !$gateway -or $authority.StartName -ne 'NT SERVICE\dc24h-stage4' -or
         $gateway.StartName -ne 'NT SERVICE\dc24h-webadmin') { throw 'Expected both managed Stage IV Windows services' }
     $authoritySid = [Security.Principal.NTAccount]::new($authority.StartName).Translate([Security.Principal.SecurityIdentifier]).Value
     $gatewaySid = [Security.Principal.NTAccount]::new($gateway.StartName).Translate([Security.Principal.SecurityIdentifier]).Value
+    $remoteSid = if ($remoteService) { Get-RoleSid 'dc24h-remote' }
+    $program = Join-Path $env:ProgramFiles 'dc24h'
+    $node = Join-Path $env:ProgramFiles 'nodejs\node.exe'
+    $shared = Join-Path $env:ProgramData 'dc24h-stage4-shared'
+    $authorityCommand = '"{0}\bin\dc24h-account-admin.exe" --config "{1}\dc24h-stage4\maintenance.ini" --stage4-serving --service --peer-sid {2}' -f $program, $env:ProgramData, $gatewaySid
+    $gatewayCommand = '"{0}\bin\dc24h-webadmin-service.exe" --service "{1}" "{2}\dc24h-stage4-webadmin\stage4-runtime.json"' -f $program, $node, $env:ProgramData
     $expected = @{
         authority = $vaultSids + $authoritySid
         gateway = $vaultSids + $gatewaySid
@@ -195,7 +261,7 @@ function Get-Stage4State($HubDatabase) {
     foreach ($role in $stage4Entries.Keys) {
         $folder = Join-Path $env:ProgramData $stage4Entries[$role].directory
         Assert-LocalPath $folder
-        Assert-PrivateEntry (Get-PlainPath $folder) $expected[$role]
+        Assert-PrivateEntry (Get-PlainPath $folder) $expected[$role] -GatewayTraversalSid $(if ($role -ceq 'shared') { $remoteSid })
         foreach ($name in $stage4Entries[$role].files) {
             $file = Get-PlainPath (Join-Path $folder $name)
             Assert-PrivateEntry $file $expected[$role]
@@ -206,6 +272,93 @@ function Get-Stage4State($HubDatabase) {
     $maintenance = Read-MaintenanceDatabase $sources['authority/maintenance.ini']
     $runtime = Read-Metadata $sources['gateway/stage4-runtime.json']
     Assert-Stage4Database $HubDatabase $maintenance $runtime
+    Assert-RoleToken $sources['shared/account.token'] @($authoritySid, $gatewaySid)
+    if ($runtime['accountTokenFile'] -ne $sources['shared/account.token'] -or $runtime['accountAuthoritySid'] -cne $authoritySid) {
+        throw 'The Stage IV runtime must use the managed account token'
+    }
+    if ($HubConfiguration.Contains('live_token_file')) {
+        $live = Get-StateFile $state $HubConfiguration['live_token_file']
+        if ($live -ne (Join-Path $state 'live.token') -or $runtime['liveHubControl'] -ne $true) {
+            throw 'Expected matching native live control settings'
+        }
+        $authorityCommand += ' --live-token "{0}"' -f $live
+    } elseif ($runtime['liveHubControl'] -eq $true) { throw 'The configured live control token is missing' }
+
+    $maintenanceToken = Join-Path $shared 'maintenance.token'
+    $maintenanceAuditToken = Join-Path $shared 'maintenance-audit.token'
+    $adcMaintenanceToken = Join-Path $shared 'adc-maintenance.token'
+    if ($maintenanceService -or $runtime['maintenanceTokenFile'] -or (Test-Path -LiteralPath $maintenanceToken)) {
+        $maintenanceCommand = '"{0}\bin\dc24h-maintenance.exe" --service' -f $program
+        if (!$maintenanceService -or $maintenanceService.StartName -ne 'LocalSystem' -or
+            $maintenanceService.PathName -ne $maintenanceCommand -or $runtime['maintenanceTokenFile'] -ne $maintenanceToken) {
+            throw 'Expected the matching managed maintenance service and token'
+        }
+        Assert-RoleToken $maintenanceToken @($gatewaySid)
+        $sources['shared/maintenance.token'] = $maintenanceToken
+        Assert-RoleToken $maintenanceAuditToken @($authoritySid)
+        $sources['shared/maintenance-audit.token'] = $maintenanceAuditToken
+        if ($runtime['liveHubControl'] -eq $true) {
+            Assert-RoleToken $adcMaintenanceToken @($authoritySid)
+            $sources['shared/adc-maintenance.token'] = $adcMaintenanceToken
+        } elseif (Test-Path -LiteralPath $adcMaintenanceToken) { throw 'Unexpected ADC maintenance token' }
+        $maintenanceRoot = Join-Path $env:ProgramData 'dc24h-maintenance'
+        if (Test-Path -LiteralPath $maintenanceRoot) {
+            Assert-LocalPath $maintenanceRoot
+            $localFiles = Get-Tree $maintenanceRoot $vaultSids
+            foreach ($key in $localFiles.Keys) {
+                if (!(Test-MaintenanceBackupFile $key)) { throw 'Unexpected maintenance file or pending configuration publication' }
+                $sources["maintenance/$key"] = $localFiles[$key]
+            }
+            if ($localFiles.ContainsKey('public-proxy.json')) {
+                $proxyModule = Join-Path $PSScriptRoot 'public-proxy-tls.psm1'
+                Import-Module -Name $proxyModule -Scope Local
+                $profile = Get-ManagedPublicProxy $runtime['origin']
+                if (!$profile) { throw 'Missing managed public TLS profile' }
+                $sources['public-proxy/certificate.pem'] = $profile.certificate
+                $sources['public-proxy/key.pem'] = $profile.key
+            }
+        }
+    } elseif ((Test-Path -LiteralPath $adcMaintenanceToken) -or (Test-Path -LiteralPath $maintenanceAuditToken)) {
+        throw 'The maintenance credential requires the managed maintenance service'
+    }
+
+    $remoteToken = Join-Path $shared 'remote-account.token'
+    if ($remoteService -or $HubConfiguration.Contains('remote_token_file') -or (Test-Path -LiteralPath $remoteToken)) {
+        $remote = Join-Path $env:ProgramData 'dc24h-remote'
+        $runtimePath = Join-Path $remote 'remote-runtime.json'
+        $remoteCommand = '"{0}\bin\dc24h-webadmin-service.exe" --remote-service "{1}" "{2}"' -f $program, $node, $runtimePath
+        if (!$remoteSid -or $remoteService.StartName -ne 'NT SERVICE\dc24h-remote' -or $remoteService.PathName -ne $remoteCommand -or
+            !$HubConfiguration.Contains('remote_token_file')) { throw 'Expected the matching managed Remote WebAdmin service' }
+        $observer = Get-StateFile $state $HubConfiguration['remote_token_file']
+        if ($observer -ne (Join-Path $state 'remote-observer.token')) { throw 'Expected the matching hub observer token' }
+        Assert-LocalPath $remote
+        Assert-PrivateEntry (Get-PlainPath $remote) ($vaultSids + $remoteSid)
+        $leasePath = Join-Path $remote '.remote.lock'
+        if (Test-Path -LiteralPath $leasePath) {
+            $item = Get-PlainPath $leasePath
+            Assert-PrivateEntry $item ($vaultSids + $remoteSid)
+            if ($item.PSIsContainer -or $item.Length) { throw 'Unexpected Remote WebAdmin lease' }
+        }
+        $script:remoteLease = [IO.File]::Open($leasePath, 'OpenOrCreate', 'ReadWrite', 'None')
+        Assert-RoleToken $remoteToken @($authoritySid, $remoteSid)
+        $remoteRuntime = Read-Metadata $runtimePath
+        if ($remoteRuntime['accountTokenFile'] -ne $remoteToken -or $remoteRuntime['hubTokenFile'] -ne $observer -or
+            $remoteRuntime['accountAuthoritySid'] -cne $authoritySid) { throw 'Remote WebAdmin token paths do not match' }
+        Assert-RemoteRuntime $remoteRuntime
+        $sources['shared/remote-account.token'] = $remoteToken
+        $names = @('remote-runtime.json') + $remoteFiles
+        if ($remoteRuntime['incidentJournal'] -eq $true) { $names += 'incidents.json' }
+        foreach ($name in $names) {
+            $entry = Get-PlainPath (Join-Path $remote $name)
+            Assert-PrivateEntry $entry ($vaultSids + $remoteSid)
+            if ($entry.PSIsContainer) { throw 'Expected an ordinary Remote WebAdmin state file' }
+            $sources["remote/$name"] = $entry.FullName
+        }
+        $authorityCommand += ' --remote-token "{0}"' -f $remoteToken
+    }
+    if ($authority.PathName -ne $authorityCommand -or $gateway.PathName -ne $gatewayCommand) {
+        throw 'Stage IV service commands do not match the saved state'
+    }
     return $sources
 }
 
@@ -219,6 +372,7 @@ function Assert-Archive([string]$Root) {
         throw 'Invalid backup inventory'
     }
     $sidecars = @{}
+    $hub = Read-Metadata $files['state/dc24h.json']
     if ($manifest['stage4'] -eq $true) {
         foreach ($role in $stage4Entries.Keys) {
             foreach ($name in $stage4Entries[$role].files) {
@@ -227,6 +381,59 @@ function Assert-Archive([string]$Root) {
                 $sidecars[$key] = $true
             }
         }
+        $runtime = Read-Metadata $files['stage4/gateway/stage4-runtime.json']
+        if ($runtime['maintenanceTokenFile']) {
+            $token = 'stage4/shared/maintenance.token'
+            Assert-RecordedRolePath $runtime['maintenanceTokenFile'] 'dc24h-stage4-shared' 'maintenance.token'
+            if (!$files.ContainsKey($token)) { throw 'Incomplete maintenance backup' }
+            $sidecars[$token] = $true
+            $auditToken = 'stage4/shared/maintenance-audit.token'
+            if (!$files.ContainsKey($auditToken)) { throw 'Incomplete maintenance audit backup' }
+            $sidecars[$auditToken] = $true
+            if ($runtime['liveHubControl'] -eq $true) {
+                $adcToken = 'stage4/shared/adc-maintenance.token'
+                if (!$files.ContainsKey($adcToken)) { throw 'Incomplete ADC maintenance backup' }
+                $sidecars[$adcToken] = $true
+            }
+            foreach ($key in $files.Keys) {
+                if ($key.StartsWith('stage4/maintenance/', [StringComparison]::Ordinal) -and
+                    (Test-MaintenanceBackupFile $key.Substring('stage4/maintenance/'.Length))) { $sidecars[$key] = $true }
+            }
+            if ($files.ContainsKey('stage4/maintenance/public-proxy.json')) {
+                $proxy = Read-Metadata $files['stage4/maintenance/public-proxy.json']
+                if ($proxy.Count -ne 2 -or $proxy['schema'] -ne 1 -or $proxy['profile'] -cne 'apache24') {
+                    throw 'Invalid public proxy backup profile'
+                }
+                foreach ($name in 'certificate.pem', 'key.pem') {
+                    $key = "stage4/public-proxy/$name"
+                    if (!$files.ContainsKey($key)) { throw 'Incomplete managed public TLS backup' }
+                    $sidecars[$key] = $true
+                }
+            }
+        }
+        if ($hub.Contains('live_token_file') -ne ($runtime['liveHubControl'] -eq $true)) {
+            throw 'The archived live control settings do not match'
+        }
+        if ($hub.Contains('remote_token_file')) {
+            $token = 'stage4/shared/remote-account.token'
+            $configuration = 'stage4/remote/remote-runtime.json'
+            if (!$files.ContainsKey($token) -or !$files.ContainsKey($configuration)) { throw 'Incomplete Remote WebAdmin backup' }
+            $sidecars[$token] = $true
+            $remoteRuntime = Read-Metadata $files[$configuration]
+            Assert-RemoteRuntime $remoteRuntime
+            Assert-RecordedRolePath $remoteRuntime['accountTokenFile'] 'dc24h-stage4-shared' 'remote-account.token'
+            Assert-RecordedRolePath $remoteRuntime['hubTokenFile'] 'dc24h' 'remote-observer.token'
+            if ($remoteRuntime['accountAuthoritySid'] -cne $runtime['accountAuthoritySid']) { throw 'Archived authority identities differ' }
+            $names = @('remote-runtime.json') + $remoteFiles
+            if ($remoteRuntime['incidentJournal'] -eq $true) { $names += 'incidents.json' }
+            foreach ($name in $names) {
+                $key = "stage4/remote/$name"
+                if (!$files.ContainsKey($key)) { throw 'Incomplete Remote WebAdmin state' }
+                $sidecars[$key] = $true
+            }
+        }
+    } elseif ($hub.Contains('live_token_file') -or $hub.Contains('remote_token_file')) {
+        throw 'Missing Stage IV files for the archived hub bridge'
     }
     foreach ($key in $files.Keys) {
         if ($key -cne 'database.sql' -and !$key.StartsWith('state/', [StringComparison]::Ordinal) -and !$sidecars.ContainsKey($key)) {
@@ -243,7 +450,6 @@ function Assert-Archive([string]$Root) {
     }
     if ($manifest['stage4'] -eq $true) {
         $maintenance = Read-MaintenanceDatabase $files['stage4/authority/maintenance.ini']
-        $runtime = Read-Metadata $files['stage4/gateway/stage4-runtime.json']
         Assert-Stage4Database $settings $maintenance $runtime
     }
     return $manifest
@@ -263,6 +469,7 @@ if ($Action -in 'Create', 'Restore' -and !$PSCmdlet.ShouldProcess($archive, $Act
 $lock = [Threading.Mutex]::new($false, 'Global\dc24h-install-v1')
 $owned = $false
 $stage = $null
+$script:remoteLease = $null
 try {
     try { $owned = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] {
         $owned = $true
@@ -281,19 +488,22 @@ try {
         }
         $serviceSid = [Security.Principal.NTAccount]::new('NT SERVICE\dc24h').Translate([Security.Principal.SecurityIdentifier]).Value
         $stateSids = $vaultSids + $serviceSid
-        $gatewaySid = Get-GatewaySid
-        Assert-PrivateEntry (Get-PlainPath $state) $stateSids -GatewayTraversalSid $gatewaySid
+        $traversals = @($hubTokenRoles.Values | ForEach-Object { Get-RoleSid $_ } | Where-Object { $_ })
+        Assert-PrivateEntry (Get-PlainPath $state) $stateSids -GatewayTraversalSid $traversals
         $configFile = Get-StateFile $state 'dc24h.json'
         Assert-PrivateEntry (Get-PlainPath $configFile) $stateSids
         $configuration = Read-Metadata $configFile
-        $gatewayToken = $null
-        if ($configuration.Contains('gateway_token_file')) {
-            $gatewayToken = Get-StateFile $state $configuration['gateway_token_file']
-            if (!$gatewaySid) { throw 'The configured gateway token requires the Windows WebAdmin account' }
+        $tokens = [ordered]@{}
+        foreach ($key in $hubTokenRoles.Keys) {
+            if (!$configuration.Contains($key)) { continue }
+            $peer = Get-RoleSid $hubTokenRoles[$key]
+            if (!$peer) { throw 'The configured private token requires its Windows service account' }
+            $path = Get-StateFile $state $configuration[$key]
+            $tokens.Add($path, @($serviceSid, $peer))
         }
-        $files = Get-Tree $state $stateSids $gatewayToken $gatewaySid
+        $files = Get-Tree $state $stateSids $tokens $traversals
         $settings = Get-HubSettings $state
-        $stage4State = Get-Stage4State $settings
+        $stage4State = Get-Stage4State $settings $configuration
         $stage = Join-Path $vault ('.staged-' + [guid]::NewGuid().ToString('N'))
         New-PrivateDirectory $stage
         $stateCopy = Join-Path $stage 'state'
@@ -366,6 +576,7 @@ SELECT (SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABA
     [IO.Directory]::Move($stage, $restored)
     Write-Output $restored
 } finally {
+    if ($script:remoteLease) { $script:remoteLease.Dispose() }
     if ($stage -and (Test-Path -LiteralPath $stage)) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Continue }
     if ($owned) { $lock.ReleaseMutex() }
     $lock.Dispose()

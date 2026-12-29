@@ -21,11 +21,15 @@ function Assert-LocalPath([string]$Path) {
 }
 
 function Get-GatewaySid {
-    try { return [Security.Principal.NTAccount]::new('NT SERVICE\dc24h-webadmin').Translate([Security.Principal.SecurityIdentifier]).Value }
+    return Get-RoleSid 'dc24h-webadmin'
+}
+
+function Get-RoleSid([string]$Name) {
+    try { return [Security.Principal.NTAccount]::new("NT SERVICE\$Name").Translate([Security.Principal.SecurityIdentifier]).Value }
     catch [Security.Principal.IdentityNotMappedException] { return '' }
 }
 
-function Assert-PrivateEntry($Item, [string[]]$Trusted, [string]$GatewayTraversalSid) {
+function Assert-PrivateEntry($Item, [string[]]$Trusted, [string[]]$GatewayTraversalSid) {
     $acl = Get-Acl -LiteralPath $Item.FullName
     if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $Trusted) {
         throw "Unexpected owner for $($Item.FullName)"
@@ -38,7 +42,7 @@ function Assert-PrivateEntry($Item, [string[]]$Trusted, [string]$GatewayTraversa
         if ($ace.AceType -eq [Security.AccessControl.AceType]::AccessDenied) { continue }
         $allowedTraversal = [int]([Security.AccessControl.FileSystemRights]'Traverse,ReadAttributes,Synchronize')
         if ($GatewayTraversalSid -and $Item.PSIsContainer -and $ace.AceType -eq [Security.AccessControl.AceType]::AccessAllowed -and
-            $ace.SecurityIdentifier.Value -eq $GatewayTraversalSid -and $ace.AceFlags -eq 'None' -and
+            $ace.SecurityIdentifier.Value -in $GatewayTraversalSid -and $ace.AceFlags -eq 'None' -and
             ($ace.AccessMask -band (-bnot $allowedTraversal)) -eq 0) { continue }
         if ($ace.AceType -ne [Security.AccessControl.AceType]::AccessAllowed -or
             $ace.SecurityIdentifier.Value -notin $Trusted) {
@@ -64,6 +68,55 @@ function New-PrivateDirectory([string]$Path, [string[]]$Readers = @()) {
     [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($Path), $acl)
     $trusted = @($adminSid, $systemSid, [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) + $Readers
     Assert-PrivateEntry (Get-PlainPath $Path) $trusted
+}
+
+function Set-RoleFileAcl([string]$Path, [string[]]$Readers = @()) {
+    $administrators = 'S-1-5-32-544'
+    $system = 'S-1-5-18'
+    $acl = [Security.AccessControl.FileSecurity]::new()
+    $acl.SetOwner([Security.Principal.SecurityIdentifier]::new($administrators))
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($sid in $administrators, $system) {
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+            [Security.Principal.SecurityIdentifier]::new($sid), 'FullControl', 'Allow'))
+    }
+    foreach ($sid in $Readers) {
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+            [Security.Principal.SecurityIdentifier]::new($sid), 'Read', 'Allow'))
+    }
+    Set-Acl -LiteralPath $Path -AclObject $acl
+    Assert-PrivateEntry (Get-PlainPath $Path) (@($administrators, $system) + $Readers)
+}
+
+function New-RoleToken([string]$Path, [string[]]$Readers) {
+    if (Test-Path -LiteralPath $Path) { throw 'Refusing to overwrite an existing role token' }
+    [IO.File]::WriteAllText($Path, [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)))
+    Set-RoleFileAcl $Path $Readers
+}
+
+function Set-PublicationAcl([string]$Path, [string]$AccessSddl) {
+    # Carry the effective file ACL across same-volume publication. The staged
+    # file lives under an administrator-only directory with different inheritance.
+    $descriptor = [Security.AccessControl.RawSecurityDescriptor]::new($AccessSddl)
+    if ($null -eq $descriptor.DiscretionaryAcl) { throw 'Expected a private file ACL' }
+    $protected = [Security.AccessControl.ControlFlags]::DiscretionaryAclProtected
+    $autoInherit = [Security.AccessControl.ControlFlags]'DiscretionaryAclAutoInheritRequired,DiscretionaryAclAutoInherited'
+    $descriptor.SetFlags(($descriptor.ControlFlags -bor $protected) -band (-bnot $autoInherit))
+    foreach ($ace in $descriptor.DiscretionaryAcl) {
+        $ace.AceFlags = $ace.AceFlags -band (-bnot [Security.AccessControl.AceFlags]::Inherited)
+    }
+    $access = [Security.AccessControl.AccessControlSections]::Access
+    $acl = [Security.AccessControl.FileSecurity]::new()
+    $acl.SetSecurityDescriptorSddlForm($descriptor.GetSddlForm($access), $access)
+    $acl.SetOwner([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
+    Set-Acl -LiteralPath $Path -AclObject $acl
+}
+
+function Grant-RoleTraversal([string]$Path, [string]$Sid) {
+    $acl = Get-Acl -LiteralPath $Path
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+        [Security.Principal.SecurityIdentifier]::new($Sid), 'Traverse,ReadAttributes', 'None', 'None', 'Allow'))
+    Set-Acl -LiteralPath $Path -AclObject $acl
 }
 
 function Read-Metadata([string]$Path) {
@@ -148,4 +201,5 @@ function Assert-Stage4Database($Hub, $Authority, $Gateway) {
 }
 
 Export-ModuleMember -Function Get-PlainPath, Assert-LocalPath, Assert-PrivateEntry, New-PrivateDirectory, Read-Metadata, Copy-Bytes,
-    Get-Hash, Get-StateFile, Get-GatewaySid, Read-MaintenanceDatabase, Assert-Stage4Database
+    Get-Hash, Get-StateFile, Get-GatewaySid, Get-RoleSid, Set-RoleFileAcl, New-RoleToken, Set-PublicationAcl, Grant-RoleTraversal,
+    Read-MaintenanceDatabase, Assert-Stage4Database

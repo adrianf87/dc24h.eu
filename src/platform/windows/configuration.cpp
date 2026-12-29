@@ -5,6 +5,7 @@
 #include "dc24h/platform/windows.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <nlohmann/json.hpp>
 #include <set>
@@ -44,7 +45,8 @@ Settings read_json(const std::string& filename) {
         return true;
     });
     keys(cfg, {"address", "adc_port", "adcs_port", "certificate", "private_key", "hub_name", "api_token_file",
-               "tls_timeout_seconds", "max_connections", "database", "protocol_file", "gateway_token_file"});
+               "tls_timeout_seconds", "max_connections", "database", "protocol_file", "gateway_token_file",
+               "live_token_file", "remote_token_file", "idle_timeout", "log_level", "language"});
     const auto path = [&](const json& object, const char* name) {
         return object.contains(name) ? utf8((directory / wide(object.at(name).get<std::string>())).native()) : std::string{};
     };
@@ -52,6 +54,8 @@ Settings read_json(const std::string& filename) {
     settings.private_key = path(cfg, "private_key");
     settings.api_token = path(cfg, "api_token_file");
     settings.gateway_token = path(cfg, "gateway_token_file");
+    settings.live_token = path(cfg, "live_token_file");
+    settings.remote_token = path(cfg, "remote_token_file");
     settings.maxmind_directory = directory / "maxminddb";
     settings.database.host = "127.0.0.1";
     settings.database.socket.clear();
@@ -67,16 +71,32 @@ Settings read_json(const std::string& filename) {
         database::validate(options);
         settings.account_key = path(db, "account_key_file");
     }
-    configuration::detail::reject_alias(settings.gateway_token,
-        {filename, settings.api_token, settings.certificate, settings.private_key, settings.account_key,
-         settings.database.password_file, path(cfg, "protocol_file")},
-        "Windows gateway token must have a separate path");
+    const auto protocol_path = path(cfg, "protocol_file");
+    constexpr auto token_error = "Windows service tokens require distinct paths";
+    for (const auto* token : {&settings.gateway_token, &settings.live_token, &settings.remote_token}) {
+        configuration::detail::reject_alias(*token, {filename, settings.api_token, settings.certificate,
+            settings.private_key, settings.account_key, settings.database.password_file, protocol_path}, token_error);
+    }
+    configuration::detail::reject_alias(settings.gateway_token, {settings.live_token, settings.remote_token}, token_error);
+    configuration::detail::reject_alias(settings.live_token, {settings.remote_token}, token_error);
+    if (!settings.live_token.empty() && (!settings.database.enabled || protocol_path.empty())) {
+        throw std::invalid_argument("Live Windows hub control requires MariaDB and protocol_file");
+    }
 
     if (cfg.contains("protocol_file")) {
-        for (const auto* key : {"address", "adc_port", "adcs_port", "max_connections", "hub_name", "tls_timeout_seconds"}) {
+        for (const auto* key : {"address", "adc_port", "adcs_port", "max_connections", "hub_name", "tls_timeout_seconds",
+                               "idle_timeout", "log_level", "language"}) {
             if (cfg.contains(key)) { throw std::invalid_argument("Specify protocol settings in protocol_file or JSON"); }
         }
-        auto policy = configuration::load_file(path(cfg, "protocol_file"));
+        auto policy = configuration::load_file(protocol_path);
+        const auto text_backup = policy.logging.file_path + logging::log_backup_suffix;
+        const auto json_backup = policy.logging.connection_json_path + logging::log_backup_suffix;
+        for (const auto* token : {&settings.gateway_token, &settings.live_token, &settings.remote_token}) {
+            configuration::detail::reject_alias(*token, {policy.hub_name_file, policy.hub_profile_file,
+                policy.hublist_file, policy.motd_file, policy.logging.file_path, policy.logging.connection_json_path,
+                policy.logging.file_path.empty() ? std::string_view{} : text_backup,
+                policy.logging.connection_json_path.empty() ? std::string_view{} : json_backup}, token_error);
+        }
         if (policy.api.enabled || !policy.api.token_file.empty() || !policy.api.socket_path.empty() ||
             policy.database.enabled || !policy.database.password_file.empty() ||
             policy.authentication.enabled || !policy.authentication.key_file.empty() ||
@@ -92,13 +112,18 @@ Settings read_json(const std::string& filename) {
         policy.network.tls_private_key = std::move(settings.private_key);
         auto configured = adapt_ini(std::move(policy));
         configured.gateway_token = std::move(settings.gateway_token);
+        configured.live_token = std::move(settings.live_token);
+        configured.remote_token = std::move(settings.remote_token);
         configured.maxmind_directory = std::move(settings.maxmind_directory);
         configured.logging.protected_paths.push_back(filename);
-        if (!configured.gateway_token.empty()) { configured.logging.protected_paths.push_back(configured.gateway_token); }
+        for (const auto* token : {&configured.gateway_token, &configured.live_token, &configured.remote_token}) {
+            if (!token->empty()) { configured.logging.protected_paths.push_back(*token); }
+        }
         return configured;
     }
 
     const auto address = cfg.value("address", std::string("127.0.0.1"));
+    settings.implicit_listener = !cfg.contains("address") && !cfg.contains("adc_port");
     in_addr ipv4{};
     in6_addr ipv6{};
     if (address.find('\0') != std::string::npos ||
@@ -113,6 +138,13 @@ Settings read_json(const std::string& filename) {
         bool(adcs_port) != !settings.private_key.empty() || (!settings.account_key.empty() && !adcs_port)) { invalid(); }
     settings.login.connections = number(cfg, "max_connections", 1024);
     if (!settings.login.connections) { invalid(); }
+    if (cfg.contains("idle_timeout")) {
+        const auto& idle = cfg.at("idle_timeout");
+        if (!idle.is_number_unsigned() || idle > 86400) { invalid(); }
+        settings.idle_timeout = std::chrono::seconds(idle.get<unsigned>());
+    }
+    if (cfg.contains("log_level")) { settings.logging.level = configuration::detail::level(cfg.at("log_level").get<std::string>()); }
+    if (cfg.contains("language")) { settings.logging.language = i18n::parse_language(cfg.at("language").get<std::string>()); }
     auto& name = settings.login.hub_profile.name;
     name = cfg.value("hub_name", name);
     if (!text::valid_hub_name(name)) { invalid(); }
@@ -129,6 +161,11 @@ Settings adapt_ini(configuration::Settings ini) {
     }
     Settings settings;
     settings.logging = configuration::logging_options(ini);
+    settings.protocol_configuration = std::make_shared<const configuration::Settings>(ini);
+    settings.editable_profile = std::make_shared<configuration::HubProfile>(ini,
+        ini.logging.language == i18n::Language::pl ? "pl" : "us");
+    settings.editable_hublist = std::make_shared<configuration::Hublist>(ini);
+    settings.implicit_listener = ini.implicit_plain_listener;
     auto& net = ini.network;
     settings.adc_listeners = std::move(net.listeners);
     settings.adcs_listeners = std::move(net.tls_listeners);
@@ -145,8 +182,7 @@ Settings adapt_ini(configuration::Settings ini) {
     auto& login = settings.login;
     login.connections = net.max_connections;
     login.users = net.users;
-    login.hub_profile = configuration::detail::load_initial_profile(ini,
-        ini.logging.language == i18n::Language::pl ? "pl" : "us");
+    login.hub_profile = *settings.editable_profile->get();
     login.anti_flood = net.chat.flood;
     login.chat = net.chat.policy;
     login.welcome_text = net.chat.welcome_enabled ? std::optional{std::move(net.chat.welcome_message)} : std::nullopt;
@@ -155,12 +191,90 @@ Settings adapt_ini(configuration::Settings ini) {
     login.transfers = std::move(net.transfers);
     login.authentication_limits = net.authentication_limits;
     login.roles = net.roles;
-    login.hublist = std::make_shared<const hublist::Settings>(std::move(ini.hublist));
+    login.hublist = settings.editable_hublist->get();
     return settings;
+}
+
+void apply_overrides(Settings& settings, const std::string& filename, std::vector<std::string>& arguments, bool environment) {
+    const auto* connection_log = environment ? _wgetenv(L"DC24H_CONNECTION_LOG") : nullptr;
+    const auto* tls_hostname = environment ? _wgetenv(L"DC24H_TLS_RELOAD_HOSTNAME") : nullptr;
+    if (tls_hostname && *tls_hostname) { settings.tls_reload_hostname = utf8(tls_hostname); }
+    if (arguments.size() <= 1 && !connection_log) { return; }
+
+    configuration::Settings policy;
+    if (settings.protocol_configuration) {
+        policy = *settings.protocol_configuration;
+    } else {
+        policy.source_file = filename;
+        policy.hub_profile = settings.login.hub_profile;
+        policy.network.listeners = settings.adc_listeners;
+        policy.network.tls_listeners = settings.adcs_listeners;
+        policy.network.tls_certificate = settings.certificate;
+        policy.network.tls_private_key = settings.private_key;
+        policy.network.security = settings.limits;
+        policy.network.max_connections = settings.login.connections;
+        policy.network.users = settings.login.users;
+        policy.network.idle_timeout = settings.idle_timeout;
+        policy.logging.level = settings.logging.level;
+        policy.logging.language = settings.logging.language;
+        policy.database = settings.database;
+        policy.api.enabled = !settings.api_token.empty();
+        policy.api.token_file = settings.api_token;
+        policy.authentication.enabled = !settings.account_key.empty();
+        policy.authentication.key_file = settings.account_key;
+        policy.implicit_plain_listener = settings.implicit_listener;
+    }
+
+    std::vector<char*> argv;
+    argv.reserve(arguments.size());
+    for (auto& argument : arguments) { argv.push_back(argument.data()); }
+    if (!argv.empty()) {
+        auto parsed = configuration::parse_arguments(static_cast<int>(argv.size()), argv.data(), std::move(policy));
+        if (parsed.check_only || parsed.check_database || parsed.migrate_database || parsed.database_status ||
+            parsed.show_configuration || parsed.show_help || parsed.show_version || !parsed.backup_database.empty() ||
+            !parsed.restore_database.empty()) {
+            throw std::invalid_argument("Provide only one Windows hub command");
+        }
+        policy = std::move(parsed.settings);
+    }
+    if (connection_log) { policy.logging.connection_json_path = *connection_log ? utf8(connection_log) : std::string{}; }
+    policy.network.tls_reload_hostname = settings.tls_reload_hostname;
+    configuration::validate(policy);
+    const auto text_backup = policy.logging.file_path + logging::log_backup_suffix;
+    const auto json_backup = policy.logging.connection_json_path + logging::log_backup_suffix;
+    const auto& text = policy.logging.file_path;
+    const auto& json_log = policy.logging.connection_json_path;
+    auto logs = configuration::logging_options(policy);
+    for (const auto protected_file : std::initializer_list<std::string_view>{filename, settings.gateway_token,
+                                            settings.live_token, settings.remote_token}) {
+        if (protected_file.empty()) { continue; }
+        configuration::detail::reject_alias(protected_file, {text, json_log,
+            text.empty() ? std::string_view{} : text_backup, json_log.empty() ? std::string_view{} : json_backup},
+            "Log destination conflicts with Windows hub configuration");
+        logs.protected_paths.emplace_back(protected_file);
+    }
+    settings.logging = std::move(logs);
+    settings.adc_listeners = policy.network.listeners;
+    settings.adcs_listeners = policy.network.tls_listeners;
+    settings.certificate = policy.network.tls_certificate;
+    settings.private_key = policy.network.tls_private_key;
+    settings.limits = policy.network.security;
+    settings.idle_timeout = policy.network.idle_timeout;
+    settings.login.connections = policy.network.max_connections;
+    settings.login.users = policy.network.users;
+    if (settings.protocol_configuration) {
+        settings.protocol_configuration = std::make_shared<const configuration::Settings>(policy);
+        settings.editable_profile = std::make_shared<configuration::HubProfile>(policy,
+            policy.logging.language == i18n::Language::pl ? "pl" : "us");
+        settings.login.hub_profile = *settings.editable_profile->get();
+    } else {
+        settings.login.hub_profile = configuration::detail::load_initial_profile(policy,
+            policy.logging.language == i18n::Language::pl ? "pl" : "us");
+    }
 }
 } // namespace
 
-Settings load_settings(const std::string& filename) {
+Settings load_settings(const std::string& filename, std::vector<std::string> arguments, bool environment) {
     Settings settings;
     if (!filename.empty()) {
         const auto extension = std::filesystem::path(wide(filename)).extension();
@@ -175,6 +289,7 @@ Settings load_settings(const std::string& filename) {
 #ifndef DC24H_WINDOWS_DATABASE
     if (settings.database.enabled) { throw std::runtime_error("This hub was built without MariaDB"); }
 #endif
+    apply_overrides(settings, filename, arguments, environment);
     settings.login.anti_flood = settings.login.anti_flood.value_or(chat::FloodLimits{});
     settings.login.command_bot = true;
     if (!settings.login.hub_profile.user_capacity) { settings.login.hub_profile.user_capacity.emplace(settings.login.users); }

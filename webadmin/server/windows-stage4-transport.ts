@@ -3,6 +3,8 @@ import { isJsonContentType } from "../src/lib/json-content-type.ts";
 import { parseSnapshot } from "../src/lib/status.ts";
 import { decodeJson, InvalidPrivateApiResponse } from "./private-api-json.ts";
 import { invokePrivateProgram } from "./private-native-program.ts";
+import { windowsMaintenanceRequest } from "./windows-stage4-maintenance.ts";
+import type { WindowsMaintenance } from "./windows-stage4-maintenance.ts";
 import { PublicUpstreamError } from "./public-backend.ts";
 import type { PublicBackendGrant, PublicBackendTransport } from "./public-backend.ts";
 
@@ -14,6 +16,11 @@ const virtualServiceSid = /^S-1-5-80-(?:\d{1,10}-){4}\d{1,10}$/;
 const accountMethods = new Map<string, "GET" | "POST">([
   ["/api/v1/status", "GET"], ["/api/v1/stage4/identity-summary", "GET"],
   ["/api/v1/admin/access", "POST"], ["/api/v1/stage4/admin", "POST"],
+]);
+const liveHubPaths = new Set([
+  "/api/v1/stage4/hub/name", "/api/v1/stage4/hub/profile", "/api/v1/stage4/hub/language",
+  "/api/v1/stage4/hub/share-limits", "/api/v1/stage4/hub/user-limits", "/api/v1/stage4/hub/kick",
+  "/api/v1/stage4/hublist", "/api/v1/stage4/hublist/status", "/api/v1/stage4/hublist/entry", "/api/v1/stage4/hublist/limit",
 ]);
 
 export function isWindowsServiceSid(value: unknown): value is string {
@@ -27,7 +34,8 @@ export function isWindowsNativePath(path: unknown): path is string {
 
 export function encodeWindowsStage4Request(path: string, method: "GET" | "POST", body: string,
   grant?: PublicBackendGrant): Buffer {
-  if (accountMethods.get(path) !== method || grant) throw new PublicUpstreamError(501, "not_implemented");
+  const allowedMethod = liveHubPaths.has(path) ? "POST" : accountMethods.get(path);
+  if (allowedMethod !== method || grant) throw new PublicUpstreamError(501, "not_implemented");
   if (method === "GET" ? body !== "" : !body || body.length > MAX_FORM_BYTES || /[^\x20-\x7e]/.test(body))
     throw new PublicUpstreamError(400, "bad_request");
   const headers = ["Host: localhost", "Accept: application/json", "Connection: close"];
@@ -66,10 +74,14 @@ export function parseWindowsStage4Response(wire: Buffer): unknown {
 
 export function windowsStage4Transport(config: {
   executable: string; tokenFile: string; authoritySid?: string;
+  maintenance?: WindowsMaintenance;
   hub?: { executable: string; tokenFile: string };
+  liveHubControl?: boolean;
 }): PublicBackendTransport {
   if (!isWindowsNativePath(config.executable) || win32.basename(config.executable).toLowerCase() !== "dc24h-account-admin.exe" ||
       !isWindowsNativePath(config.tokenFile) || (config.authoritySid !== undefined && !isWindowsServiceSid(config.authoritySid)) ||
+      (config.maintenance && (!isWindowsNativePath(config.maintenance.tokenFile) || !isWindowsNativePath(config.maintenance.executable) ||
+        win32.basename(config.maintenance.executable).toLowerCase() !== "dc24h-maintenance.exe")) ||
       (config.hub && (!isWindowsNativePath(config.hub.tokenFile) || !isWindowsNativePath(config.hub.executable) ||
         win32.basename(config.hub.executable).toLowerCase() !== "dc24h.exe")))
     throw Error("Invalid Windows Stage IV account bridge configuration");
@@ -77,7 +89,8 @@ export function windowsStage4Transport(config: {
   if (config.authoritySid) args.push("--authority-sid", config.authoritySid);
   const accountCall = async (path: string, method: "GET" | "POST", body: string, grant?: PublicBackendGrant) => {
     const wire = encodeWindowsStage4Request(path, method, body, grant);
-    const response = await invokePrivateProgram(config.executable, args, wire, 18_000, MAX_RESPONSE_HEADERS + MAX_RESPONSE_BODY);
+    const response = await invokePrivateProgram(config.executable, args, wire, liveHubPaths.has(path) ? 24_000 : 18_000,
+      MAX_RESPONSE_HEADERS + MAX_RESPONSE_BODY);
     try { return parseWindowsStage4Response(response); } finally { response.fill(0); }
   };
   const hubCall = async (hub: NonNullable<typeof config.hub>, operation: string) => {
@@ -89,10 +102,15 @@ export function windowsStage4Transport(config: {
   };
   let active = 0;
   return async (path, method, body = "", grant, sessionDigest) => {
-    if (typeof body !== "string") throw new PublicUpstreamError(501, "not_implemented");
     if (active >= 8) throw new PublicUpstreamError(429, "rate_limited");
     active++;
     try {
+      if (config.maintenance && !grant) {
+        const request = windowsMaintenanceRequest(config.maintenance, path, method, body, sessionDigest);
+        if (request) return await request;
+      }
+      if (typeof body !== "string" || (liveHubPaths.has(path) && !config.liveHubControl))
+        throw new PublicUpstreamError(501, "not_implemented");
       if (sessionDigest !== undefined) {
         if (!config.hub || path !== "/api/v1/stage4/hub/maxminddb" || method !== "GET" || body || grant ||
             !/^[0-9a-f]{64}$/.test(sessionDigest)) throw new PublicUpstreamError(501, "not_implemented");

@@ -32,7 +32,8 @@ bool gateway_directory_traversal(HANDLE file, const ACCESS_ALLOWED_ACE& ace, con
     BY_HANDLE_FILE_INFORMATION info{};
     return ace.Header.AceFlags == 0 && (ace.Mask & ~allowed) == 0 &&
         GetFileInformationByHandle(file, &info) && (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
-        sid == lookup_sid(L"NT SERVICE\\dc24h-webadmin");
+        (sid == lookup_sid(L"NT SERVICE\\dc24h-webadmin") || sid == lookup_sid(L"NT SERVICE\\dc24h-remote") ||
+         sid == lookup_sid(L"NT SERVICE\\dc24h-stage4"));
 }
 
 void check_access_acl(HANDLE file, bool read_only_service, const PipeTokenPrincipals* principals) {
@@ -171,9 +172,9 @@ std::string read_pipe_token_file(const std::string& path, const PipeTokenPrincip
 
 std::string read_gateway_runtime_file(const std::string& path) {
     auto file = open_local(wide(path), false, false);
-    auto gateway = lookup_sid(L"NT SERVICE\\dc24h-webadmin");
-    if (!gateway.empty() && current_sid() == gateway) {
-        const PipeTokenPrincipals principals{L"S-1-5-32-544", std::move(gateway)};
+    auto caller = current_sid();
+    if (caller == lookup_sid(L"NT SERVICE\\dc24h-webadmin") || caller == lookup_sid(L"NT SERVICE\\dc24h-remote")) {
+        const PipeTokenPrincipals principals{L"S-1-5-32-544", std::move(caller)};
         check_access_acl(file->get(), true, &principals);
     } else {
         check_private_service_file_acl(file->get());

@@ -8,13 +8,13 @@ Use the integrated installer and check startup with `systemctl status dc24h.eu.s
 
 The optional Stage IV services use Node.js 24 LTS from `%ProgramFiles%\nodejs` and the database-enabled Windows package. Use matching binaries and migrations for `dc24h`, the native account service `dc24h-stage4` and the gateway `dc24h-webadmin`.
 
-Stage IV provides email-code sign-in, verified registration, password change and recovery, session management, account administration, bans and audit. Configure the separate hub observer token to add live status, readiness, users and read access to GeoLite2 metadata. Private remote WebAdmin with passkeys or TOTP, host configuration writes, and browser-managed certificates and renewal still use the Linux deployment.
+Stage IV provides email-code sign-in, verified registration, password change and recovery, session management, account administration, bans and audit. Configure the separate hub observer token to add live status, readiness, users and read access to GeoLite2 metadata. The [private Windows Remote WebAdmin](REMOTE_GATEWAY.md) uses a separate loopback service for password plus TOTP or passkey sign-in.
 
 ### Prepare the database and first Owner
 
 During a maintenance window, stop the hub and Stage IV database writers. Apply the packaged native hub migrations to version 14 with `dc24h.exe --migrate --config <hub-configuration>`. The Windows Stage IV initializer verifies the native migration history, applies WebAdmin migrations 1–11 and provisions the two least-privilege local SQL users.
 
-Save UTF-8 JSON with `database`, `port`, and `admin`, `authority` and `gateway` objects in a private NTFS file. Each object has `user` and `password` fields. `admin` needs local MariaDB privileges to apply the migrations, create users and grant permissions. Use a distinct user and password for each role. Choose a lower-case gateway username ending in `_production`. Use service passwords of at least 20 characters. Restrict the input file to the elevated operator, SYSTEM and Administrators. Run the initializer in PowerShell 7.4 or newer, preserving the native pipe between the file reader and Node. [PowerShell native byte streams](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_pipelines#using-native-commands-in-the-pipeline)
+Save UTF-8 JSON with `database`, `port`, and `admin`, `authority` and `gateway` objects in a private NTFS file. Each object has `user` and `password` fields. `admin` needs local MariaDB privileges to apply the migrations, create users and grant permissions. Keep that SQL account in place because it owns the registration procedures as their `SQL SECURITY DEFINER`. Use a distinct user and password for each role. Choose a lower-case gateway username ending in `_production`. Use service passwords of at least 20 characters. Restrict the input file to the elevated operator, SYSTEM and Administrators. Run the initializer in PowerShell 7.4 or newer, preserving the native pipe between the file reader and Node. [PowerShell native byte streams](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_pipelines#using-native-commands-in-the-pipeline)
 
 ```powershell
 & "$env:ProgramFiles\dc24h\bin\dc24h-account-admin.exe" --read-gateway-config C:\Private\stage4-sql.json |
@@ -22,6 +22,8 @@ Save UTF-8 JSON with `database`, `port`, and `admin`, `authority` and `gateway` 
 ```
 
 Check for `native_schema: 14`, `webadmin_schema: 11` and `sql_grants: "PASS"` in the result. Use the `authority` credentials for the native account service and the `gateway` credentials for the gateway runtime JSON.
+
+For a separate least-privilege hub SQL account, include `hub` with `user` and `password` fields and point the installed hub configuration to that account. The initializer grants the hub access to the ADC identities, verified-email and session checks, moderation and audit tables within the selected schema. An existing account with broader permissions requires a different dedicated username.
 
 To create the first WebAdmin Owner, prepare a maintenance INI pointing to the same database with authentication and the API disabled. Use a SQL account authorized for the operation. Store the Owner password and the recipient mailbox in separate private files on NTFS, with access restricted to the elevated operator, SYSTEM and Administrators. The password needs at least 15 characters and at most 1024 UTF-8 bytes. The local Owner tool reads both values from the files. Use the existing Owner on subsequent deployments.
 
@@ -44,6 +46,8 @@ The new Owner completes activation at the first successful email-code sign-in. I
 ```text
 "C:\Program Files\dc24h\bin\dc24h-webadmin-service.exe" --service "C:\Program Files\nodejs\node.exe" "C:\ProgramData\dc24h-stage4-webadmin\stage4-runtime.json"
 ```
+
+For a deployment with a public HTTP origin, explicitly set `allowHttp` to `true` in the gateway JSON. The proxy connection to the gateway still requires mutual TLS. Use HTTPS for the public origin when it serves users outside a trusted network.
 
 ## Edit WebAdmin settings from the hub
 

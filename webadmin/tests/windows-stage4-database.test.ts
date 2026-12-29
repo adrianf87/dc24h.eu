@@ -15,11 +15,15 @@ const config = {
 test("Windows Stage IV database input selects distinct local SQL identities and a bounded database endpoint", () => {
   assert.deepEqual(windowsStage4DatabaseInput(config), { ...config, port: 3306 });
   assert.equal(windowsStage4DatabaseInput({ ...config, port: 3310 }).port, 3310);
+  const hub = { user: "dc24h_hub", password: "fixture-distinct-hub-credential" };
+  assert.deepEqual(windowsStage4DatabaseInput({ ...config, hub }).hub, hub);
   for (const value of [
     { ...config, host: "192.0.2.1" }, { ...config, port: "3306" }, { ...config, database: "mysql" },
     { ...config, database: "a`" }, { ...config, admin: { ...config.admin, user: "root@localhost" } },
     { ...config, authority: config.admin }, { ...config, authority: { ...config.authority, password: config.admin.password } },
     { ...config, gateway: { ...config.gateway, user: "interactive" } },
+    { ...config, hub: config.authority }, { ...config, hub: { ...hub, password: config.admin.password } },
+    { ...config, hub: null },
     { ...config, gateway: { ...config.gateway, password: "example123" } },
     { ...config, gateway: { ...config.gateway, password: config.gateway.password + "\u0000" } },
     [config], null,

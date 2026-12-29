@@ -5,7 +5,11 @@
 - Use shared INI hub policies on Windows and allow multiple IPv4 and IPv6 listeners in one instance. Run the command bot, durable ADC moderation and hublist registration with the shared C++ logic.
 - Add Windows Owner provisioning, deployment of renewed TLS certificates through authenticated hot reload, and offline backup and restore into a fresh recovery location.
 - Extend the local read-only Windows WebAdmin with the users directory, readiness, dashboard, search, transfers and startup policy. Use the same privacy-filtered C++ projections on Linux and Windows.
+- Enable optional local Windows WebAdmin administration over HTTPS with the shared account, moderation, audit and configuration workflows and native SCM controls.
 - Add Windows Stage IV account and moderation services using authenticated local named pipes and a separate read-only monitoring identity. The Stage IV HTTPS gateway supports email codes, password resets and the shared role and audit workflows.
+- Bring live kick, hub profile and hublist changes, host configuration and service control, TLS renewal and GeoLite2 management to Windows Stage IV.
+- Add the private Remote WebAdmin service for Windows with TOTP, WebAuthn, persistent session protections, passkey recovery and offline audit tools.
+- Add Windows console configuration inspection and native SQL backup and restore with the same archive format as Linux.
 - Use the shared text and JSON Lines logging formats on Windows with protected, rotating NTFS files. Add GeoLite2 installation, update and live location lookup for Windows.
 - Exercise a pinned Build 93 installation upgrade and ship Build 94 metadata for both installers. The migration levels remain 14 and 11.
 

@@ -1,8 +1,11 @@
 #requires -Version 7.4
-# Disposable GitHub-hosted server only. Never run service tests on a live installation.
+# Use a disposable Windows Server guest. StagedPackages accepts local packages for an offline run.
+[CmdletBinding()]
+param([string]$StagedPackages, [string]$MariaDbArchive, [switch]$QualifyRemoteWebAdmin, [switch]$QualifyStage4Maintenance,
+      [switch]$QualifyLocalWebAdmin)
 $ErrorActionPreference = 'Stop'
-if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$env:RUNNER_TEMP -or !$IsWindows) {
-    throw 'Windows integration requires an isolated hosted runner'
+if ((!$StagedPackages -and $env:RUNNER_ENVIRONMENT -ne 'github-hosted') -or !$env:RUNNER_TEMP -or !$IsWindows) {
+    throw 'Windows integration requires an empty, disposable server'
 }
 $runtime = Join-Path $env:MSYS_ROOT 'ucrt64/bin'
 $root = Join-Path $env:RUNNER_TEMP 'dc24h test'
@@ -11,14 +14,28 @@ $minimal = Join-Path $env:RUNNER_TEMP 'dc24h-no-db'
 $previous = Join-Path $env:RUNNER_TEMP 'dc24h-build93'
 $state = Join-Path $env:ProgramData 'dc24h'
 $program = Join-Path $env:ProgramFiles 'dc24h'
-if ((Get-Service dc24h -ErrorAction SilentlyContinue) -or (Test-Path $state) -or (Test-Path $program)) {
+if ((Get-Service dc24h,dc24h-stage4,dc24h-webadmin,dc24h-maintenance,dc24h-remote -ErrorAction SilentlyContinue) -or
+    (Test-Path $state) -or (Test-Path $program)) {
     throw 'Expected an empty server'
 }
+$eventSource = 'HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\dc24h-remote'
+if ($QualifyRemoteWebAdmin -and ((Test-Path -LiteralPath $eventSource) -or
+    (Get-NetFirewallRule -PolicyStore PersistentStore -Name 'dc24h-remote-loopback-egress-v1' -ErrorAction SilentlyContinue))) {
+    throw 'Expected no prior Remote WebAdmin firewall rule or event source on a disposable server'
+}
 New-Item -ItemType Directory -Path $root | Out-Null
-& ./packaging/windows/package.ps1 -Build build-win -Destination $full -Runtime $runtime
-& ./packaging/windows/package.ps1 -Build build-no-db -Destination $minimal -Runtime $runtime
-& ./windows-build93/packaging/windows/package.ps1 -Build build-win93 -Destination $previous -Runtime $runtime
+if ($StagedPackages) {
+    $full = Join-Path $StagedPackages 'db-on'
+    $minimal = Join-Path $StagedPackages 'db-off'
+    $previous = Join-Path $StagedPackages 'build93'
+} else {
+    & ./packaging/windows/package.ps1 -Build build-win -Destination $full -Runtime $runtime
+    & ./packaging/windows/package.ps1 -Build build-no-db -Destination $minimal -Runtime $runtime
+    & ./windows-build93/packaging/windows/package.ps1 -Build build-win93 -Destination $previous -Runtime $runtime
+}
 & "$full/install.ps1" -VerifyOnly
+& "$minimal/install.ps1" -VerifyOnly
+& "$previous/install.ps1" -VerifyOnly
 $installLock = [Threading.Mutex]::new($false, 'Global\dc24h-install-v1')
 if (!$installLock.WaitOne(0)) { throw 'Unexpected installer lock on empty runner' }
 try {
@@ -39,6 +56,8 @@ $hub = "$full/payload/bin/dc24h.exe"
 $noDbHub = "$minimal/payload/bin/dc24h.exe"
 $oldHub = "$previous/payload/bin/dc24h.exe"
 $oldVersion = '0.9.20-rc.2+build.93'
+$previousProfile = Get-Content -Raw -LiteralPath "$previous/payload/profile.json" | ConvertFrom-Json
+if ($previousProfile.version -cne $oldVersion) { throw 'Upgrade fixture requires the published Build 93 package' }
 $newVersion = (Get-Content -Raw -LiteralPath "$full/payload/profile.json" | ConvertFrom-Json).version
 if ($newVersion -eq $oldVersion) { throw 'Upgrade requires a distinct previous release' }
 Copy-Item -LiteralPath "$full/payload/dc24h.ini.example" -Destination "$root/example.ini"
@@ -49,12 +68,19 @@ if ($LASTEXITCODE) { throw 'Packaged Windows INI example refused' }
 # copies of an otherwise valid token so only the file checks can refuse them.
 $userSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 function Protect-Secret([string]$File) {
-    icacls.exe $File /inheritance:r /grant:r "*${userSid}:(F)" '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' | Out-Null
-    if ($LASTEXITCODE) { throw 'Cannot set private fixture ACL' }
+    $acl = Get-Acl -LiteralPath $File
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($rule in $acl.Access) { $acl.RemoveAccessRuleSpecific($rule) }
+    foreach ($sid in $userSid, 'S-1-5-18', 'S-1-5-32-544') {
+        $identity = [Security.Principal.SecurityIdentifier]::new($sid)
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity, 'FullControl', 'Allow'))
+    }
+    Set-Acl -LiteralPath $File -AclObject $acl
 }
 function New-TestSecret([string]$File) {
-    [IO.File]::WriteAllText($File, [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)))
+    [IO.File]::WriteAllText($File, '')
     Protect-Secret $File
+    [IO.File]::WriteAllText($File, [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)))
 }
 New-TestSecret "$root/api.token"
 New-TestSecret "$root/wrong.token"
@@ -95,6 +121,10 @@ address = adcs://hub.example.invalid:1512
 '@ | Set-Content -LiteralPath "$root/hublist.ini" -Encoding utf8NoBOM
 $checked = & $noDbHub --config "$root/hublist.ini" --check-config
 if ($LASTEXITCODE -or $checked -ne 'Configuration OK') { throw 'Windows rejected the Hublist registration settings' }
+$configuration = & $noDbHub --config "$root/hublist.ini" --listen 127.0.0.1:1511 --max-users 256 --show-configuration
+if ($LASTEXITCODE) { throw 'Windows rejected the shared configuration command or its overrides' }
+$configuration = $configuration | ConvertFrom-Json
+if ($configuration.mode -cne 'hub' -or $configuration.database.enabled) { throw 'Unexpected Windows configuration summary' }
 $settings = @{
     adc_port = 16117; adcs_port = 16118; certificate = 'server.pem'; private_key = 'server.key'
     api_token_file = 'api.token'; tls_timeout_seconds = 1
@@ -109,8 +139,11 @@ if ($LASTEXITCODE) { throw 'IPv6 Windows hub failed' }
 $settings.address = '127.0.0.1'
 
 $version = '11.4.14'
-$archive = "$root/mariadb.zip"
-Invoke-WebRequest -Uri "https://archive.mariadb.org/mariadb-$version/winx64-packages/mariadb-$version-winx64.zip" -OutFile $archive
+$archive = $MariaDbArchive
+if (!$archive) {
+    $archive = "$root/mariadb.zip"
+    Invoke-WebRequest -Uri "https://archive.mariadb.org/mariadb-$version/winx64-packages/mariadb-$version-winx64.zip" -OutFile $archive
+}
 if ((Get-FileHash $archive).Hash -ne '9d9b410eb7b65f6616f29d933d76ee90cf7af4ba179a2d437e0f09f5bf6650df') {
     throw 'Unexpected MariaDB archive'
 }
@@ -357,11 +390,87 @@ motd_file = ../motd.txt
         $refused = $false
         try { & $backupTool -Action Verify -Name qualification } catch { $refused = $_.Exception.Message -like '*modified backup file*' }
         if (!$refused) { throw 'Recovery accepted a modified archive' }
+
+        # Exercise the portable DC24HBK1 codec on the same isolated MariaDB instance.
+        Import-Module -Name "$program/maintenance/maintenance.psm1" -Scope Local
+        $native = "$program/bin/dc24h.exe"
+        $nativeDirectory = Join-Path $root 'native-backup'
+        $null = New-PrivateDirectory $nativeDirectory
+        $nativeArchive = Join-Path $nativeDirectory 'hub.bk'
+        $nativeResult = & $native --config "$state/dc24h.json" --backup-database $nativeArchive
+        if ($LASTEXITCODE -or $nativeResult -notmatch '^Database backup written bytes=[1-9][0-9]*$') {
+            throw 'Windows portable database backup failed'
+        }
+        $binary = [IO.File]::ReadAllBytes($nativeArchive)
+        if ($binary.Length -le 48 -or [Text.Encoding]::ASCII.GetString($binary, 0, 8) -cne 'DC24HBK1') {
+            throw 'Windows portable database backup has an unexpected format'
+        }
+        $originalHash = (Get-FileHash -LiteralPath $nativeArchive).Hash
+        & $native --config "$state/dc24h.json" --backup-database $nativeArchive *> $null
+        if (!$LASTEXITCODE -or (Get-FileHash -LiteralPath $nativeArchive).Hash -cne $originalHash) {
+            throw 'Windows portable backup overwrote an existing archive'
+        }
+        $connectionArguments = @('--no-defaults', '--host=127.0.0.1', "--port=$scratchPort", '--user=root')
+        & "$bin/mariadb.exe" @connectionArguments '--execute=CREATE DATABASE dc24h_native_recovery CHARACTER SET utf8mb4 COLLATE utf8mb4_bin'
+        if ($LASTEXITCODE) { throw 'Cannot prepare the portable recovery schema' }
+        $nativeConfig = Join-Path $nativeDirectory 'restore.json'
+        @{ database = @{ name = 'dc24h_native_recovery'; user = 'root'; port = $scratchPort; password_file = '../db.password' } } |
+            ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $nativeConfig -Encoding utf8NoBOM
+        & $native --config $nativeConfig --migrate | Out-Null
+        if ($LASTEXITCODE) { throw 'Cannot migrate the empty portable recovery schema' }
+
+        $invalidArchive = Join-Path $nativeDirectory 'modified.bk'
+        $binary[$binary.Length - 1] = $binary[-1] -bxor 1
+        [IO.File]::WriteAllBytes($invalidArchive, $binary)
+        Set-RoleFileAcl $invalidArchive
+        & $native --config $nativeConfig --restore-database $invalidArchive *> $null
+        if (!$LASTEXITCODE) { throw 'Windows portable restore accepted a modified archive' }
+        $broadArchive = Join-Path $nativeDirectory 'broad.bk'
+        Copy-Bytes $nativeArchive $broadArchive
+        Set-RoleFileAcl $broadArchive
+        icacls.exe $broadArchive /grant '*S-1-1-0:(R)' | Out-Null
+        if ($LASTEXITCODE) { throw 'Cannot create permissive Windows archive fixture' }
+        & $native --config $nativeConfig --restore-database $broadArchive *> $null
+        if (!$LASTEXITCODE) { throw 'Windows portable restore accepted an archive with a public ACL' }
+        $nativeRestored = & $native --config $nativeConfig --restore-database $nativeArchive
+        if ($LASTEXITCODE -or $nativeRestored -notmatch '^Database backup restored rows=[1-9][0-9]*$') {
+            throw 'Windows portable database restore failed'
+        }
+        $accountQuery = "--execute=SELECT name FROM dc24h_accounts WHERE name='upgrade-preservation'"
+        $nativeAccount = & "$bin/mariadb.exe" @connectionArguments --batch --skip-column-names dc24h_native_recovery $accountQuery
+        if ($LASTEXITCODE -or $nativeAccount -cne 'upgrade-preservation') { throw 'Portable restore omitted fixture data' }
+        & $native --config $nativeConfig --restore-database $nativeArchive *> $null
+        if (!$LASTEXITCODE) { throw 'Portable restore accepted a non-empty schema' }
     } finally { if (!$scratch.HasExited) { Stop-Process -Id $scratch.Id } }
 
     # Keep Stage IV SQL changes after the upgrade and backup checks.
     New-TestSecret "$root/stage4.token"
     New-TestSecret "$root/stage4-db.password"
+    New-TestSecret "$root/stage4-gateway.password"
+    New-TestSecret "$root/stage4-live.token"
+    $liveSettings = Join-Path $root 'stage4-live'
+    $null = New-Item -ItemType Directory -Path $liveSettings
+    Protect-Secret $liveSettings
+    Set-Content -LiteralPath "$liveSettings/profile.txt" -Encoding utf8NoBOM -Value @('name=Windows Stage IV', 'description=', 'topic=')
+    Set-Content -LiteralPath "$liveSettings/hublist.ini" -Encoding utf8NoBOM -Value @('[hublist]', 'enabled=off')
+    foreach ($filename in 'profile.txt', 'hublist.ini') { Protect-Secret "$liveSettings/$filename" }
+    $liveProtocol = @"
+[network]
+listen = 127.0.0.1:16123
+adcs_listen = 127.0.0.1:16124
+[hub]
+profile_file = stage4-live/profile.txt
+language_directory = $(Join-Path $program 'languages')
+[hublist]
+settings_file = stage4-live/hublist.ini
+"@
+    Set-Content -LiteralPath "$root/stage4-live.ini" -Encoding utf8NoBOM -Value $liveProtocol
+    $liveDatabase = $settings.database.Clone()
+    $liveDatabase.account_key_file = 'owner.adc-key'
+    @{
+        api_token_file = 'api.token'; live_token_file = 'stage4-live.token'
+        protocol_file = 'stage4-live.ini'; certificate = 'server.pem'; private_key = 'server.key'; database = $liveDatabase
+    } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$root/stage4-live.json" -Encoding utf8NoBOM
     $stage4Api = @'
 [api]
 enabled = on
@@ -375,14 +484,59 @@ token_file = stage4.token
     [IO.File]::WriteAllText("$root/stage4-runtime.json", "{`"fixture`":true}`r`n")
     Protect-Secret "$root/stage4-runtime.json"
     $accounts = Join-Path $program 'bin\dc24h-account-admin.exe'
+    $adcFixture = (Resolve-Path -LiteralPath 'build-win/adc_authentication_tests.exe').Path
+    $previousPath = $env:PATH
+    $priorDisposable = $env:DC24H_DISPOSABLE_WINDOWS_FIXTURE
+    $env:PATH = "$runtime;$env:PATH"
     Push-Location webadmin
-    try { node --import tsx tests/windows-stage4-hub.ts $accounts $root }
-    finally { Pop-Location }
+    try {
+        if ($StagedPackages) { $env:DC24H_DISPOSABLE_WINDOWS_FIXTURE = '1' }
+        node --import tsx tests/windows-stage4-hub.ts $accounts $root $adcFixture
+    } finally {
+        Pop-Location
+        $env:PATH = $previousPath
+        $env:DC24H_DISPOSABLE_WINDOWS_FIXTURE = $priorDisposable
+    }
     if ($LASTEXITCODE) { throw 'Windows Stage IV account integration failed' }
+    if ($QualifyLocalWebAdmin -or $QualifyRemoteWebAdmin) {
+        $roleMetadata = $provisioned | Select-Object -Last 1
+        if ($roleMetadata -notmatch '^owner_id=([1-9]\d*) owner_revision=1$') { throw 'Missing active Windows fixture Owner' }
+        $fixtureActor = $Matches[1]
+    }
+    if ($QualifyLocalWebAdmin) {
+        $priorDisposable = $env:DC24H_DISPOSABLE_WINDOWS_FIXTURE
+        try {
+            $env:DC24H_DISPOSABLE_WINDOWS_FIXTURE = '1'
+            & ./webadmin/tests/windows-local-qualification.ps1 -WebAdminSource ((Resolve-Path webadmin).Path) `
+                -FixtureDirectory "$root/local-qualification" -OpenSsl "$runtime/openssl.exe" -ActorId $fixtureActor `
+                -AccountPasswordFile "$root/owner.password" -MaintenanceIni "$root/maintenance.ini" `
+                -HubTokenFile "$state/status.token"
+        } finally { $env:DC24H_DISPOSABLE_WINDOWS_FIXTURE = $priorDisposable }
+    }
+    if ($QualifyStage4Maintenance) {
+        & "$PSScriptRoot/windows-maintenance-native.ps1" -Root $root -MariaDbBin $bin -RuntimeBin $runtime
+    }
+    if ($QualifyRemoteWebAdmin) {
+        $priorDisposable = $env:DC24H_DISPOSABLE_WINDOWS_FIXTURE
+        try {
+            $env:DC24H_DISPOSABLE_WINDOWS_FIXTURE = '1'
+            & ./webadmin/tests/windows-remote-qualification.ps1 -WebAdminSource ((Resolve-Path webadmin).Path) `
+                -FixtureDirectory "$root/remote-qualification" -OpenSsl "$runtime/openssl.exe" -ActorId $fixtureActor `
+                -AccountPasswordFile "$root/owner.password" -Stage4AdministratorPasswordFile "$root/db.password" `
+                -Stage4AuthorityPasswordFile "$root/stage4-db.password"
+        } finally { $env:DC24H_DISPOSABLE_WINDOWS_FIXTURE = $priorDisposable }
+    }
 } finally {
-    if (Get-Service dc24h -ErrorAction SilentlyContinue) {
-        Stop-Service dc24h -ErrorAction SilentlyContinue
-        sc.exe delete dc24h
+    foreach ($name in 'dc24h-remote', 'dc24h-webadmin', 'dc24h-maintenance', 'dc24h-stage4', 'dc24h') {
+        if (Get-Service -Name $name -ErrorAction SilentlyContinue) {
+            Stop-Service -Name $name -ErrorAction SilentlyContinue
+            sc.exe delete $name | Out-Null
+        }
+    }
+    if ($QualifyRemoteWebAdmin) {
+        Get-NetFirewallRule -PolicyStore PersistentStore -Name 'dc24h-remote-loopback-egress-v1' -ErrorAction SilentlyContinue |
+            Remove-NetFirewallRule
+        if (Test-Path -LiteralPath $eventSource) { Remove-Item -LiteralPath $eventSource }
     }
     if (!$db.HasExited) { Stop-Process -Id $db.Id }
     Remove-Item Env:MYSQL_PWD -ErrorAction SilentlyContinue

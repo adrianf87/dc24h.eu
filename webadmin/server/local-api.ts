@@ -15,6 +15,7 @@ import type { Plugin } from "vite";
 import { parseSnapshot, UnsupportedStatusContract } from "../src/lib/status.ts";
 import { MAX_USERS_RESPONSE_BYTES, parseHubUsers } from "../src/lib/users.ts";
 import { accountMiddleware } from "./account-api.ts";
+import type { AccountNativeCall } from "./account-api.ts";
 import { InvalidPrivateApiResponse, readPrivateApiJson } from "./private-api-json.ts";
 import { MAX_WINDOWS_STATUS_BYTES, MAX_WINDOWS_USERS_BYTES, parseWindowsStatus, parseWindowsUsers } from "./windows-status.ts";
 
@@ -136,10 +137,12 @@ function adminRoute(url: string) {
     url.startsWith("/admin-api/v1/bans") || url === "/admin-api/v1/audit";
 }
 
-export function middleware(source: Credentials | WindowsBridge | null, administration = false) {
+export function middleware(source: Credentials | WindowsBridge | null, administration = false,
+  options: { native?: AccountNativeCall; origin?: string } = {}) {
   const bridge = source && "executable" in source ? source : null;
   const config = source && "socket" in source ? source : null;
-  if (bridge && administration) throw configurationError();
+  if ((bridge && administration && !options.native) || (options.native && (!bridge || !administration || !options.origin)))
+    throw configurationError();
   let active = 0;
   let pinned: string | undefined;
   try {
@@ -154,7 +157,7 @@ export function middleware(source: Credentials | WindowsBridge | null, administr
       return false;
     }
   };
-  const accounts = accountMiddleware(config, socketIsCurrent);
+  const accounts = accountMiddleware(config, socketIsCurrent, options);
   return (req: IncomingMessage, res: ServerResponse, next: () => void) => {
     const path = req.url;
     if (!path?.startsWith("/admin-api")) {
@@ -165,7 +168,7 @@ export function middleware(source: Credentials | WindowsBridge | null, administr
     const host = req.headers.host ?? "";
     if (!loopback.includes(req.socket.remoteAddress ?? "") ||
         !/^(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/.test(host) ||
-        (req.headers.origin && req.headers.origin !== "http://" + host) ||
+        (req.headers.origin && req.headers.origin !== (options.origin ?? "http://" + host)) ||
         (req.headers["sec-fetch-site"] &&
           !["same-origin", "none"].includes(String(req.headers["sec-fetch-site"])))) {
       error(403, "forbidden");

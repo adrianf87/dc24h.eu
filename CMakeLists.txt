@@ -236,16 +236,16 @@ dc24h_generate_migrations("${CMAKE_CURRENT_SOURCE_DIR}/database/migrations"
 add_library(dc24h_database
     src/database/database.cpp
     src/database/migrations.cpp
+    src/database/backup.cpp
+    src/database/backup/decode.cpp
+    src/database/backup/encode.cpp
+    src/database/backup/file.cpp
+    src/database/backup/restore.cpp
+    src/database/backup/tables.cpp
 )
-if(NOT WIN32)
-    target_sources(dc24h_database PRIVATE
-        src/database/backup.cpp
-        src/database/backup/decode.cpp
-        src/database/backup/encode.cpp
-        src/database/backup/file.cpp
-        src/database/backup/restore.cpp
-        src/database/backup/tables.cpp
-    )
+if(WIN32)
+    target_sources(dc24h_database PRIVATE src/platform/windows/database_backup_file.cpp)
+    target_link_libraries(dc24h_database PRIVATE advapi32)
 endif()
 target_compile_features(dc24h_database PUBLIC cxx_std_20)
 set_target_properties(dc24h_database PROPERTIES CXX_EXTENSIONS OFF)
@@ -466,6 +466,7 @@ add_executable(dc24h src/main.cpp)
 target_sources(dc24h PRIVATE ${dc24h_main_sources})
 add_library(dc24h_account_api
     src/api/accounts.cpp
+    src/api/accounts/active_owner.cpp
     src/api/accounts/bans.cpp
     src/api/accounts/certificates.cpp
     src/api/accounts/configuration.cpp
@@ -474,8 +475,10 @@ add_library(dc24h_account_api
     src/api/accounts/hub_profile.cpp
     src/api/accounts/hublist.cpp
     src/api/accounts/kick.cpp
+    src/api/accounts/live_language.cpp
     src/api/accounts/maintenance.cpp
     src/api/accounts/management.cpp
+    src/api/accounts/private_access.cpp
     src/api/accounts/service.cpp
     src/api/accounts/session.cpp
     src/api/accounts/stage4_account.cpp

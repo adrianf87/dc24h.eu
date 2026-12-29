@@ -27,6 +27,36 @@ je na zatrzymanej bramie, z konta właściciela prywatnych plików. Po instalacj
 uruchom `/opt/dc24h/node24/bin/node /opt/dc24h/webadmin/dist/<narzędzie>.mjs`
 z opcjami opisanymi w procedurach. [Procedura TOTP](BETA_0.4_STAGE_I.md) · [Odzyskiwanie passkey](BETA_0.4_STAGE_II.md)
 
+## Natywny Windows Server, build 94
+
+Opcjonalna usługa `dc24h-remote` udostępnia prywatny panel tylko do odczytu pod `https://localhost:8443`. Użyj pakietu z obsługą bazy danych, Node.js 24 LTS w `%ProgramFiles%\nodejs` oraz [usługi kont etapu IV](STAGE_IV_DEDICATED_SERVICE.md). Brama ma własną tożsamość usługi i osobne uwierzytelnione kanały nazwane Windows do dowodu hasła w C++, sprawdzania uprawnień i odczytu zbiorczego stanu huba. Panel obsługuje logowanie hasłem i TOTP albo hasłem i WebAuthn, wraz z zarządzaniem urządzeniami.
+
+1. W oknie serwisowym zatrzymaj hub, usługę kont etapu IV i jej bramę publiczną. Przygotuj prywatny plik JSON w UTF-8 z obiektem `tls` i polami `certificate` oraz `key` w formacie PEM. Użyj ważnego, dedykowanego certyfikatu serwera z wpisem DNS SAN `localhost`. Zapewnij zaufanie do certyfikatu na każdym kliencie panelu. Na serwerze uruchom PowerShell z podwyższonymi uprawnieniami.
+
+   ```powershell
+   & "$env:ProgramFiles\dc24h\maintenance\install-remote.ps1" -RuntimeJson C:\Private\remote.json
+   ```
+
+2. Instalator rejestruje zatrzymaną usługę z ręcznym uruchamianiem, ustawia dla jej tożsamości regułę zapory Windows blokującą ruch wychodzący poza loopback i tworzy prywatny katalog `%ProgramData%\dc24h-remote`. Utwórz w nim plik `mfa.json` z polem `schema: 1` i obiektem `accounts`, który przypisuje uprawnionym kontom przez ich numeryczne identyfikatory osobne sekrety TOTP w Base32. Przechowuj konfigurację TOTP, dziennik użytych kodów, klucze passkey, limity prób i audyt w jednym prywatnym katalogu NTFS. Zachowaj uprawnienia dla `NT SERVICE\dc24h-remote`, SYSTEM i Administratorów. Poniższe polecenie wykonaj raz przy nowej instalacji.
+
+   ```powershell
+   $state = Join-Path $env:ProgramData 'dc24h-remote'
+   $node = Join-Path $env:ProgramFiles 'nodejs\node.exe'
+   $tools = Join-Path $env:ProgramFiles 'dc24h\webadmin'
+   & $node "$tools\remote-private-init.mjs" --directory $state --rp-id localhost --offline-ack --first-install-ack
+   ```
+
+3. Jeśli opcjonalne pole `incidentJournal` ma wartość `true`, przygotuj prywatny plik historii poleceniem `& $node "$tools\remote-incident-journal.mjs" --initialize "$state\incidents.json" --offline-ack`. Po zatwierdzeniu ustaw `activation` w `remote-runtime.json` na `OWNER_REMOTE_WEBADMIN_ACTIVATION_GO`. Uruchom `dc24h` i `dc24h-stage4` przed `dc24h-remote`. Otwórz `https://localhost:8443` i podaj identyfikator aktywnego konta Owner lub Administrator, hasło i zarejestrowany kod TOTP. W ciągu 60 sekund od zalogowania wybierz **Dodaj passkey** w sekcji **Passkeys / zaufane urządzenia**. Późniejsze logowanie z passkey nadal wymaga hasła konta.
+4. W zatwierdzonym prywatnym pilotażu zdalnym sprawdź klucz hosta SSH i uruchom lokalne przekierowanie OpenSSH na kliencie. Zachowaj adres i RP ID `localhost` w przeglądarce. Zweryfikuj certyfikat HTTPS również przez tunel.
+
+   ```powershell
+   ssh -N -L 127.0.0.1:8443:127.0.0.1:8443 operator@windows-server.example.org
+   ```
+
+Pakiet zawiera `remote-mfa-tool.mjs`, `remote-passkey-recovery.mjs` i `remote-audit-archive.mjs` w `%ProgramFiles%\dc24h\webadmin`. Zatrzymaj `dc24h-remote` przed ich uruchomieniem. Na Windows działająca brama i polecenia serwisowe korzystają z wyłącznej blokady katalogu. Audyt i zużyte kody pozostają zapisane po restarcie. W przypadku utraty jednego z plików działającego wdrożenia przywróć zgodną prywatną kopię. [Procedura TOTP](BETA_0.4_STAGE_I.md) · [Odzyskiwanie passkey](BETA_0.4_STAGE_II.md) · [Pilotaż SSH](REMOTE_PILOT.md)
+
+Obiekt Job usługi ogranicza łączną pamięć zatwierdzoną procesów potomnych do 512 MiB. W dzienniku Aplikacja źródło `dc24h-remote` zapisuje zdarzenia audytu, ostrzeżenia i ograniczoną diagnostykę awarii. Trwały łańcuch audytu pozostaje w prywatnym pliku.
+
 ## Historyczny zakres beta-0.2–beta-0.3.12
 
 **Wersja rozwojowa.** beta-0.2 dodaje, a beta-0.2.2–beta-0.3.12 uszczelniają **osobną** bramę WebAdmin:

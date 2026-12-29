@@ -2,14 +2,21 @@
 
 #include "internal.hpp"
 
+#include <memory>
+
 namespace dc24h::database::backup_detail {
 
 struct Destination {
+#ifdef _WIN32
+    struct Native;
+    std::unique_ptr<Native> native;
+#else
     int dir{-1};
     int file{-1};
     std::string leaf;
     bool created{false};
     bool commit{false};
+#endif
     bool hashing{true};
     EVP_MD_CTX* digest{nullptr};
     std::uint64_t written{0};
@@ -24,6 +31,11 @@ struct Destination {
     void emit_u32(std::uint32_t value);
     void emit_text(std::string_view value);
     void finish();
+    void publish();
+
+private:
+    void write(std::string_view bytes);
+    void flush();
 };
 
 } // namespace dc24h::database::backup_detail

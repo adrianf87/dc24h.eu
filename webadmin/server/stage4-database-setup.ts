@@ -4,7 +4,7 @@ import { join } from "node:path";
 import mariadb, { type Connection } from "mariadb";
 import { stage4Migrations } from "./stage4-store.ts";
 
-export const readOnlyTables = ["dc24h_schema_migrations"];
+const readOnlyTables = ["dc24h_schema_migrations"];
 const webTables = ["dc24h_challenges", "dc24h_registrations", "dc24h_attempts", "dc24h_sessions"];
 const renamedTables = [...webTables, "dc24h_emails", "dc24h_audit", "dc24h_recovery"];
 const inventoryTables = ["dc24h_installed_releases", "dc24h_schema_versions", "dc24h_installed_files"];
@@ -40,12 +40,12 @@ export const sqlAccountHost = (endpoint: DbEndpoint) =>
   endpoint.socketPath ? "localhost" : (endpoint.host === "127.0.0.1" || endpoint.host === "localhost" ? "127.0.0.1" : "%");
 
 type Grant = { target: string; privileges: string };
-export const table = (name: string, privileges: string): Grant => ({ target: name, privileges });
+const table = (name: string, privileges: string): Grant => ({ target: name, privileges });
 const routine = (name: string): Grant => ({ target: "PROCEDURE " + name, privileges: "EXECUTE" });
 export const accountSQL = (user: string, host = "localhost") => "'" + user + "'@'" + host + "'";
 export const escaped = (name: string) => "`" + name + "`";
 
-export async function account(db: Connection, database: string, user: string, password: string, grants: Grant[],
+async function account(db: Connection, database: string, user: string, password: string, grants: Grant[],
   endpoint: DbEndpoint, allowExistingDbGrants = false, updatePasswordIfExists = false) {
   const allowed = new Map(grants.map(({ target, privileges }) => {
     const isRoutine = target.startsWith("PROCEDURE ");
@@ -119,6 +119,14 @@ const authorityGrants = [
   table(sessionSettingsTable, "SELECT, UPDATE (`session_idle_seconds`)"),
 ];
 
+const hubGrants = [
+  ...[...readOnlyTables, "dc24h_accounts", "dc24h_account_identities", "dc24h_account_adc_credentials",
+    "dc24h_installed_releases", "dc24h_schema_versions", "dc24h_account_credentials", "dc24h_emails", "dc24h_sessions"]
+    .map(name => table(name, "SELECT")),
+  table("dc24h_bans", "SELECT, INSERT, UPDATE"), table("dc24h_audit_events", "SELECT, INSERT, UPDATE"),
+  table("dc24h_live_kick_audit", "SELECT, INSERT, UPDATE (`outcome`)"),
+];
+
 export function provisionStage4Gateway(db: Connection, database: string, user: string, password: string, endpoint: DbEndpoint) {
   return account(db, database, user, password, gatewayGrants, endpoint);
 }
@@ -128,6 +136,11 @@ export function provisionStage4Authority(db: Connection, database: string, user:
   // The native Windows authority also checks the WebAdmin ledger at startup.
   const grants = readWebadminLedger ? [...authorityGrants, table(webLedger, "SELECT")] : authorityGrants;
   return account(db, database, user, password, grants, endpoint);
+}
+
+export function provisionStage4Hub(db: Connection, database: string, user: string, password: string, endpoint: DbEndpoint,
+  allowExistingDbGrants = false, updatePasswordIfExists = false) {
+  return account(db, database, user, password, hubGrants, endpoint, allowExistingDbGrants, updatePasswordIfExists);
 }
 
 export async function migrateStage4Database(db: Connection, migrationRoot: string) {

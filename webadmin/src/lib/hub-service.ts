@@ -1,8 +1,8 @@
 export type ServiceOperation = "start" | "stop" | "restart";
 
 export type HubServiceStatus =
-  | {schema: 1; available: false; error: "systemd_unavailable" | "invalid_systemd_response"}
-  | {schema: 1; available: true; unit: "dc24h.service"; load_state: string; active_state: string; sub_state: string; result: string};
+  | {schema: 1; available: false; error: "systemd_unavailable" | "invalid_systemd_response" | "scm_unavailable" | "invalid_scm_response"}
+  | {schema: 1; available: true; unit: "dc24h.service" | "dc24h"; load_state: string; active_state: string; sub_state: string; result: string};
 
 export interface HubServiceResult {
   operation: ServiceOperation;
@@ -19,11 +19,12 @@ const state = (value: unknown): value is string => typeof value === "string" && 
 export function parseHubServiceStatus(value: unknown): HubServiceStatus {
   const data = record(value);
   if (data.schema !== 1) throw new Error("Invalid service response");
-  if (data.available === false && (data.error === "systemd_unavailable" || data.error === "invalid_systemd_response"))
+  if (data.available === false && (data.error === "systemd_unavailable" || data.error === "invalid_systemd_response" ||
+      data.error === "scm_unavailable" || data.error === "invalid_scm_response"))
     return {schema: 1, available: false, error: data.error};
-  if (data.available !== true || data.unit !== "dc24h.service" || !state(data.load_state) ||
+  if (data.available !== true || (data.unit !== "dc24h.service" && data.unit !== "dc24h") || !state(data.load_state) ||
       !state(data.active_state) || !state(data.sub_state) || !state(data.result)) throw new Error("Invalid service response");
-  return {schema: 1, available: true, unit: "dc24h.service", load_state: data.load_state,
+  return {schema: 1, available: true, unit: data.unit, load_state: data.load_state,
     active_state: data.active_state, sub_state: data.sub_state, result: data.result};
 }
 

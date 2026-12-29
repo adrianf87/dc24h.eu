@@ -12,7 +12,7 @@ The Build 59–64 acceptance checklist tracks installation, recovery and release
 
 - **Hub** — C++20, OpenSSL, and MariaDB for persistent account data.
 - **WebAdmin** — React and TypeScript with Vite tooling, backed by a loopback Node.js/TypeScript gateway and Apache2 HTTPS.
-- **Windows preview** — Windows Server 2022 and 2025 x64 with ADC/ADCS, multiple listeners, shared hub policy, MariaDB, account provisioning, SCM, backup and TLS renewal deployment, and local read-only WebAdmin. [Windows installation (EN)](doc/us/WINDOWS.md) · [PL](doc/pl/WINDOWS.md)
+- **Windows Server 2022 and 2025 x64** — native ADC/ADCS and SCM services, shared hub policies, MariaDB, Stage IV management, private Remote WebAdmin, GeoLite2, and offline backup and recovery. [Windows installation (EN)](doc/us/WINDOWS.md) · [PL](doc/pl/WINDOWS.md)
 - **Linux targets** — Debian 11, 12 and 13, and Ubuntu 22.04, 24.04, and 26.04 LTS.
 - **TLS operations** — Certbot and systemd for the approved Ubuntu deployment. [Operator guide (EN)](doc/us/TLS_AUTO_RENEWAL.md) · [PL](doc/pl/TLS_AUTO_RENEWAL.md)
 

@@ -92,13 +92,31 @@ bool valid_path(std::string_view path) {
     return false;
 }
 
+struct ArchiveSource {
+    int file;
+    std::array<char, block_size> bytes{};
+};
+
+la_ssize_t archive_block(archive* package, void* context, const void** content) noexcept {
+    auto& source = *static_cast<ArchiveSource*>(context);
+    try {
+        *content = source.bytes.data();
+        return static_cast<la_ssize_t>(files::read_block(source.file, source.bytes));
+    } catch (const std::exception&) {
+        archive_set_error(package, 0, "Cannot read the staged tar archive");
+        return -1;
+    }
+}
+
 void extract(int compressed, std::size_t length, const Edition& edition, const fs::path& destination) {
     const auto tar = files::spool(destination.parent_path());
     decompress(compressed, length, tar.get(), edition.limit);
     files::rewind(tar.get());
+    // CRT descriptors belong to the runtime which opened the staging file.
+    ArchiveSource source{tar.get()};
     const std::unique_ptr<archive, decltype(&archive_read_free)> package(archive_read_new(), archive_read_free);
     valid_archive(package && archive_read_support_format_tar(package.get()) == ARCHIVE_OK &&
-                  archive_read_open_fd(package.get(), tar.get(), block_size) == ARCHIVE_OK);
+                  archive_read_open(package.get(), &source, nullptr, archive_block, nullptr) == ARCHIVE_OK);
     bool found = false;
     std::size_t entries = 0;
     archive_entry* entry = nullptr;

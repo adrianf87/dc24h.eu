@@ -8,13 +8,13 @@ Użyj wspólnego instalatora i sprawdź start poleceniem `systemctl status dc24h
 
 Opcjonalne usługi etapu IV korzystają z Node.js 24 LTS w `%ProgramFiles%\nodejs` oraz pakietu Windows z obsługą bazy danych. Użyj zgodnych wersji huba `dc24h`, natywnej usługi kont `dc24h-stage4` i bramy `dc24h-webadmin`.
 
-Etap IV obsługuje logowanie z kodem e-mail, rejestrację z weryfikacją skrzynki, zmianę i odzyskiwanie hasła, sesje oraz administrację kontami, banami i audytem. Osobny token odczytu huba udostępnia jego stan, gotowość, listę użytkowników i metadane GeoLite2. Prywatny zdalny WebAdmin z passkey lub TOTP, zapis konfiguracji hosta oraz zarządzanie certyfikatami i odnowieniami z panelu nadal wymagają wdrożenia linuksowego.
+Etap IV obsługuje logowanie z kodem e-mail, rejestrację z weryfikacją skrzynki, zmianę i odzyskiwanie hasła, sesje oraz administrację kontami, banami i audytem. Osobny token odczytu huba udostępnia jego stan, gotowość, listę użytkowników i metadane GeoLite2. [Prywatny zdalny WebAdmin na Windows](REMOTE_GATEWAY.md) używa osobnej usługi dostępnej lokalnie do logowania hasłem i TOTP lub passkey.
 
 ### Przygotowanie bazy i pierwszego konta Owner
 
 W oknie serwisowym zatrzymaj hub i usługi etapu IV zapisujące do bazy. Poleceniem `dc24h.exe --migrate --config <konfiguracja-huba>` wykonaj migracje huba z pakietu do wersji 14. Inicjalizator etapu IV dla Windows weryfikuje historię tych migracji, wykonuje migracje WebAdmin 1–11 i nadaje minimalne uprawnienia dwóm lokalnym kontom SQL.
 
-Zapisz w prywatnym pliku NTFS dane JSON w UTF-8 z polami `database`, `port` i obiektami `admin`, `authority` oraz `gateway`. Każdy obiekt zawiera `user` oraz `password`. Konto `admin` potrzebuje lokalnych uprawnień MariaDB do wykonania migracji, tworzenia kont i nadawania uprawnień. Dla każdej roli użyj osobnego konta i hasła. Nazwa konta bramy składa się z małych liter i kończy na `_production`. Hasła usługowe wymagają co najmniej 20 znaków. Ogranicz dostęp do pliku do operatora z podwyższonymi uprawnieniami, SYSTEM i Administratorów. Uruchom inicjalizator w PowerShell 7.4 lub nowszym, używając potoku między natywnym czytnikiem pliku a Node. [Strumienie bajtów w PowerShell](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_pipelines#using-native-commands-in-the-pipeline)
+Zapisz w prywatnym pliku NTFS dane JSON w UTF-8 z polami `database`, `port` i obiektami `admin`, `authority` oraz `gateway`. Każdy obiekt zawiera `user` oraz `password`. Konto `admin` potrzebuje lokalnych uprawnień MariaDB do wykonania migracji, tworzenia kont i nadawania uprawnień. Zachowaj to konto w bazie, ponieważ procedury rejestracyjne wykonują się z jego uprawnieniami jako `SQL SECURITY DEFINER`. Dla każdej roli użyj osobnego konta i hasła. Nazwa konta bramy składa się z małych liter i kończy na `_production`. Hasła usługowe wymagają co najmniej 20 znaków. Ogranicz dostęp do pliku do operatora z podwyższonymi uprawnieniami, SYSTEM i Administratorów. Uruchom inicjalizator w PowerShell 7.4 lub nowszym, używając potoku między natywnym czytnikiem pliku a Node. [Strumienie bajtów w PowerShell](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_pipelines#using-native-commands-in-the-pipeline)
 
 ```powershell
 & "$env:ProgramFiles\dc24h\bin\dc24h-account-admin.exe" --read-gateway-config C:\Private\stage4-sql.json |
@@ -22,6 +22,8 @@ Zapisz w prywatnym pliku NTFS dane JSON w UTF-8 z polami `database`, `port` i ob
 ```
 
 W wyniku sprawdź pola `native_schema: 14`, `webadmin_schema: 11` i `sql_grants: "PASS"`. Użyj danych `authority` dla natywnej usługi kont, a danych `gateway` dla pliku JSON bramy.
+
+Aby użyć osobnego konta SQL huba z minimalnymi uprawnieniami, dodaj obiekt `hub` z polami `user` i `password` i wskaż to konto w konfiguracji zainstalowanego huba. Inicjalizator nadaje mu dostęp w wybranym schemacie do tożsamości ADC, weryfikacji adresów e-mail i sesji oraz tabel moderacji i audytu. Jeśli istniejące konto ma szersze uprawnienia, użyj innej dedykowanej nazwy.
 
 Aby utworzyć pierwsze konto Owner WebAdmin, przygotuj serwisowy plik INI wskazujący tę samą bazę, z wyłączonym uwierzytelnianiem huba i API. Użyj konta SQL uprawnionego do tej operacji. Hasło Ownera i adres jego skrzynki zapisz w osobnych plikach NTFS dostępnych wyłącznie dla operatora z podwyższonymi uprawnieniami, SYSTEM i Administratorów. Hasło wymaga co najmniej 15 znaków i może mieć najwyżej 1024 bajty UTF-8. Lokalne narzędzie odczyta obie wartości z plików. Przy ponownym wdrożeniu użyj istniejącego konta Owner.
 
@@ -44,6 +46,8 @@ Nowe konto Owner aktywuje się przy pierwszym udanym logowaniu z kodem e-mail. J
 ```text
 "C:\Program Files\dc24h\bin\dc24h-webadmin-service.exe" --service "C:\Program Files\nodejs\node.exe" "C:\ProgramData\dc24h-stage4-webadmin\stage4-runtime.json"
 ```
+
+Jeśli wdrożenie ma publiczny adres HTTP, jawnie ustaw `allowHttp` na `true` w pliku JSON bramy. Połączenie proxy z bramą nadal wymaga wzajemnego TLS. Dla użytkowników spoza zaufanej sieci używaj publicznego adresu HTTPS.
 
 ## Zmiana ustawień WebAdmin z huba
 

@@ -39,6 +39,13 @@ void LockedConfig::persist_backup(std::string_view bytes) const { persist(leaf_ 
 void LockedConfig::persist_undo(std::string_view bytes) const { persist(leaf_ + ".dc24h.undo", bytes, 0600); }
 void LockedConfig::persist_primary(std::string_view bytes, mode_t mode) const { persist(leaf_, bytes, mode & 0777); }
 
+void persist_live_file(const std::string& filename, std::string_view bytes) {
+    LockedConfig storage(filename);
+    const auto current = storage.primary();
+    storage.check_primary(current.state);
+    storage.persist_primary(bytes, current.state.st_mode);
+}
+
 FileBytes LockedConfig::load(const std::string& name, bool secret) const {
     OwnedFd file(::openat(directory_.fd, name.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
     if (file.fd < 0) { unsafe_file(); }

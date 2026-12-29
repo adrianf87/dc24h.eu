@@ -24,6 +24,7 @@ $operatorSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $adminSids = 'S-1-5-18', 'S-1-5-32-544', $operatorSid
 $serviceSid = [Security.Principal.NTAccount]::new('NT SERVICE\dc24h').Translate([Security.Principal.SecurityIdentifier]).Value
 $stateSids = $adminSids + $serviceSid
+$traversalSids = @((Get-GatewaySid), (Get-RoleSid 'dc24h-stage4'), (Get-RoleSid 'dc24h-remote')) | Where-Object { $_ }
 
 function Get-ManagedFile($Relative, [switch]$AllowMissing) {
     $file = Get-StateFile $state $Relative -AllowMissing:$AllowMissing
@@ -71,17 +72,9 @@ function Invoke-HubReload {
 function Publish-ManagedFile([string]$Source, [string]$Destination, [string]$AccessSddl) {
     $publication = Join-Path $pending ('publish-' + [guid]::NewGuid().ToString('N'))
     Copy-Bytes $Source $publication
-    $acl = Get-Acl -LiteralPath $publication
-    $acl.SetSecurityDescriptorSddlForm($AccessSddl, [Security.AccessControl.AccessControlSections]::Access)
-    $acl.SetAccessRuleProtection($true, $true)
-    $acl.SetOwner([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
-    Set-Acl -LiteralPath $publication -AclObject $acl
+    Set-PublicationAcl $publication $AccessSddl
     Assert-PrivateEntry (Get-PlainPath $publication) $stateSids
-    if (Test-Path -LiteralPath $Destination) {
-        [IO.File]::Replace($publication, $Destination, "$publication.previous", $false)
-    } else {
-        [IO.File]::Move($publication, $Destination)
-    }
+    [IO.File]::Move($publication, $Destination, $true)
 }
 
 function Complete-Deployment {
@@ -116,7 +109,7 @@ try {
     try { $owned = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $owned = $true }
     if (!$owned) { throw 'Another dc24h installer or maintenance process is running' }
     Assert-LocalPath $state
-    Assert-PrivateEntry (Get-PlainPath $state) $stateSids -GatewayTraversalSid (Get-GatewaySid)
+    Assert-PrivateEntry (Get-PlainPath $state) $stateSids -GatewayTraversalSid $traversalSids
     $service = Get-CimInstance Win32_Service -Filter "Name='dc24h'"
     $expectedCommand = '"{0}\bin\dc24h.exe" --service --config "{1}\dc24h.json"' -f $program, $state
     if ($null -eq $service -or $service.StartName -ne 'NT SERVICE\dc24h' -or $service.PathName -ne $expectedCommand) {
@@ -172,6 +165,21 @@ try {
         throw "ADCS deployment failed ($($failure.Exception.Message)). The previous certificate was restored."
     }
     Complete-Deployment
+    # Keep a bounded record of successful authenticated ADCS reloads.
+    $receipt = Join-Path $state 'tls-reload.json'
+    $receiptStaging = Join-Path $state ('.tls-receipt-' + [guid]::NewGuid().ToString('N') + '.json')
+    try {
+        [ordered]@{ schema = 1; certificate_sha256 = Get-Hash $certificate
+            reloaded_at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() } | ConvertTo-Json -Compress |
+            Set-Content -Encoding utf8NoBOM -LiteralPath $receiptStaging
+        Set-RoleFileAcl $receiptStaging
+        if (Test-Path -LiteralPath $receipt) {
+            $null = Get-ManagedFile 'tls-reload.json'
+            [IO.File]::Replace($receiptStaging, $receipt, [NullString]::Value, $false)
+        } else { [IO.File]::Move($receiptStaging, $receipt) }
+    } finally {
+        if (Test-Path -LiteralPath $receiptStaging) { Remove-Item -LiteralPath $receiptStaging -Force }
+    }
     Write-Output 'Installed and reloaded the renewed ADCS certificate'
 } finally {
     if ($stage -and (Test-Path -LiteralPath $stage)) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Continue }

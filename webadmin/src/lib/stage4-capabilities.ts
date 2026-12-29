@@ -2,6 +2,7 @@ export type Stage4Capabilities = {
   hubMonitor: boolean;
   hubControl: boolean;
   tlsControl: boolean;
+  windowsMaintenance?: boolean;
   geoip: "none" | "read" | "manage";
 };
 
@@ -15,5 +16,6 @@ export function readStage4Capabilities(value: unknown): Stage4Capabilities {
   return {
     hubMonitor: fields.hubMonitor === true, hubControl: fields.hubControl === true, tlsControl: fields.tlsControl === true,
     geoip: fields.geoip === "manage" || fields.geoip === "read" ? fields.geoip : "none",
+    ...(fields.windowsMaintenance === true ? { windowsMaintenance: true } : {}),
   };
 }

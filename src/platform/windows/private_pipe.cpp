@@ -6,6 +6,7 @@
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 #include <algorithm>
+#include <exception>
 #include <stdexcept>
 #include <utility>
 
@@ -26,6 +27,21 @@ std::wstring virtual_service_sid(std::wstring_view text) {
     const std::unique_ptr<void, decltype(&LocalFree)> label(formatted, LocalFree);
     if (text != formatted) { fail(); }
     return copy;
+}
+
+std::wstring lookup_service_sid(std::wstring_view name) {
+    if (!name.starts_with(L"NT SERVICE\\") || name.size() > 256 || name.find(L'\0') != name.npos) { fail(); }
+    const std::wstring account(name);
+    alignas(DWORD) BYTE sid[SECURITY_MAX_SID_SIZE]{};
+    wchar_t domain[256]{};
+    DWORD size = sizeof sid;
+    DWORD domain_length = std::size(domain);
+    SID_NAME_USE use{};
+    if (!LookupAccountNameW(nullptr, account.c_str(), sid, &size, domain, &domain_length, &use)) { fail(); }
+    wchar_t* text{};
+    if (!ConvertSidToStringSidW(sid, &text)) { fail(); }
+    const std::unique_ptr<void, decltype(&LocalFree)> guard(text, LocalFree);
+    return virtual_service_sid(text);
 }
 
 Token::Token(const std::string& path, const PipeTokenPrincipals* principals)
@@ -147,7 +163,7 @@ Handle open(const wchar_t* endpoint) {
     return pipe;
 }
 
-bool trusted_client(HANDLE pipe, const PipeTokenPrincipals& principals) {
+bool trusted_client(HANDLE pipe, const PipeTokenPrincipals& principals, bool peer_only) {
     if (!ImpersonateNamedPipeClient(pipe)) { return false; }
     HANDLE raw{};
     const auto opened = OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &raw);
@@ -155,6 +171,7 @@ bool trusted_client(HANDLE pipe, const PipeTokenPrincipals& principals) {
     Handle token(raw);
     if (!opened) { return false; }
     const auto sid = user_sid(raw);
+    if (peer_only) { return sid == (principals.gateway.empty() ? principals.authority : principals.gateway); }
     if (sid == principals.authority || sid == principals.gateway || sid == L"S-1-5-18") { return true; }
     BYTE admins[SECURITY_MAX_SID_SIZE]{};
     DWORD size = sizeof admins;

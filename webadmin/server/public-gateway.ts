@@ -297,7 +297,7 @@ export function publicGateway(deps: PublicGatewayDependencies) {
 const registrationRoutes = new Map([...routes,
   ["register/send", "POST"], ["register/verify", "POST"], ["password/change", "POST"],
   ["password/reset/send", "POST"], ["password/reset/confirm", "POST"],
-  ["identity-summary", "GET"], ["admin", "POST"], ["tls/renewal", "GET"], ["tls/renewal/check", "POST"],
+  ["identity-summary", "GET"], ["admin", "POST"], ["tls/renewal", "GET"], ["tls/renewal/check", "POST"], ["tls/renewal/run", "POST"],
   ["maxminddb", "GET"], ["maxminddb/automatic", "POST"]]);
 const hubReads = new Map<string, HubRead>([
   ["hub/health", "health"], ["hub/ready", "ready"],
@@ -560,8 +560,11 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
           if (upload) maxmindUpload = false;
         }
       }
-      if (endpoint === "tls/renewal" || endpoint === "tls/renewal/check") {
-        const mutation = endpoint === "tls/renewal" && method === "POST";
+      if (endpoint === "tls/renewal" || endpoint === "tls/renewal/check" || endpoint === "tls/renewal/run") {
+        const toggle = endpoint === "tls/renewal" && method === "POST";
+        const scheduledRun = endpoint === "tls/renewal/run";
+        const mutation = toggle || scheduledRun;
+        if (scheduledRun && !capabilities?.windowsMaintenance) return reply(res, 404, { error: "not_found" });
         if (!["owner", "administrator"].includes(active.identity.role) || (mutation && active.identity.role !== "owner"))
           return reply(res, 403, { error: "forbidden" });
         if (method === "POST" && !db.isCsrf("session", token, supplied))
@@ -570,10 +573,10 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
         let operation: TlsRenewalOperation = "status";
         if (method === "POST") {
           const data = await body(req).catch(() => null);
-          const fields = mutation ? ["enabled"] : [];
+          const fields = toggle ? ["enabled"] : [];
           if (!data || !exactFields(data, fields)) return reply(res, 400, { error: "bad_request" });
-          operation = "check";
-          if (mutation) {
+          operation = scheduledRun ? "run" : "check";
+          if (toggle) {
             if (typeof data.enabled !== "boolean") return reply(res, 400, { error: "bad_request" });
             operation = data.enabled ? "enable" : "disable";
           }
@@ -606,6 +609,11 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
         if (!staff && input?.operation !== "audit.list") return reply(res, 403, { error: "forbidden" });
         if (input?.operation.startsWith("hublist.") && input.operation !== "hublist.status" && active.identity.role !== "owner")
           return reply(res, 403, { error: "forbidden" });
+        if (input && (input.operation.startsWith("service.") || input.operation.startsWith("configuration."))) {
+          if (!capabilities?.windowsMaintenance) return reply(res, 400, { error: "bad_request" });
+          if (input.operation !== "service.status" && input.operation !== "configuration.read" && active.identity.role !== "owner")
+            return reply(res, 403, { error: "forbidden" });
+        }
         if (capabilities && ((hubRead && !capabilities.hubMonitor) ||
             (!capabilities.tlsControl && input?.operation.startsWith("certificates.")) ||
             (!capabilities.hubControl && input &&
@@ -627,8 +635,8 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
               return reply(res, 400, { error: "invalid_share_limits" });
             if (input?.operation === "hublist.limit.set" && error.status === 409 && error.code === "hublist_limit_in_use")
               return reply(res, 409, { error: "hublist_limit_in_use" });
-            if (input?.operation === "certificates.set" && error.status === 400 && error.code === "invalid_certificate")
-              return reply(res, 400, { error: "invalid_certificate" });
+            if (input?.operation === "certificates.set" && [400, 409].includes(error.status) && error.code === "invalid_certificate")
+              return reply(res, error.status, { error: "invalid_certificate" });
             if (input?.operation.startsWith("certificates.") && error.code === "certificates_unavailable")
               return reply(res, 503, { error: "certificates_unavailable" });
             if ([400, 403, 404, 409].includes(error.status)) return reply(res, error.status, { error: "operation_refused" });

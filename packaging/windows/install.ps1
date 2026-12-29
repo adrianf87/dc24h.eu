@@ -39,11 +39,17 @@ function Assert-Inventory([string]$Root, $Inventory, [switch]$CurrentRelease) {
         }
         if ($Inventory.files.Contains('bin/dc24h-owner.exe')) {
             foreach ($name in 'bin/dc24h-account-admin.exe', 'bin/dc24h-webadmin-service.exe',
+                'bin/dc24h-maintenance.exe', 'bin/dc24h-remote-files.node',
                 'webadmin/windows-stage4.mjs', 'webadmin/windows-stage4-database.mjs', 'webadmin/windows-stage4-third-party.txt',
+                'webadmin/windows-remote.mjs', 'webadmin/windows-remote-third-party.txt', 'webadmin/dist/.vite/manifest.json',
+                'webadmin/remote-private-init.mjs', 'webadmin/remote-mfa-tool.mjs', 'webadmin/remote-passkey-recovery.mjs',
+                'webadmin/remote-audit-archive.mjs', 'webadmin/remote-incident-journal.mjs',
                 'database/stage4/0001_tables.sql', 'database/stage4/0011_registration_terms.sql',
                 'webadmin/stage4/index.html', 'webadmin/stage4/panel-react.js', 'webadmin/stage4/panel.css',
                 'webadmin/stage4/panel.js', 'webadmin/stage4/zasady.html',
-                'maintenance/install-stage4.ps1', 'maintenance/stage4-runtime.example.json') {
+                'maintenance/install-stage4.ps1', 'maintenance/stage4-runtime.example.json',
+                'maintenance/install-remote.ps1', 'maintenance/stage4-host-maintenance.ps1',
+                'maintenance/public-proxy-tls.psm1', 'maintenance/deploy-public-certificate.ps1') {
                 if (!$Inventory.files.Contains($name)) { throw "Required Stage IV file missing $name" }
             }
         }
@@ -109,14 +115,16 @@ function Start-CheckedHub([string]$ExpectedVersion, [string]$Token) {
 }
 
 function Get-Stage4Services($Inventory) {
-    foreach ($entry in @{ name = 'dc24h-webadmin'; executable = 'dc24h-webadmin-service.exe' },
-        @{ name = 'dc24h-stage4'; executable = 'dc24h-account-admin.exe' }) {
+    foreach ($entry in @{ name = 'dc24h-remote'; executable = 'dc24h-webadmin-service.exe'; account = 'NT SERVICE\dc24h-remote' },
+        @{ name = 'dc24h-webadmin'; executable = 'dc24h-webadmin-service.exe'; account = 'NT SERVICE\dc24h-webadmin' },
+        @{ name = 'dc24h-maintenance'; executable = 'dc24h-maintenance.exe'; account = 'LocalSystem' },
+        @{ name = 'dc24h-stage4'; executable = 'dc24h-account-admin.exe'; account = 'NT SERVICE\dc24h-stage4' }) {
         $name = $entry.name
         $state = Get-CimInstance Win32_Service -Filter "Name='$name'"
         if (!$state) { continue }
         $prefix = '"{0}\bin\{1}" --' -f $program, $entry.executable
         if (!$state.PathName.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or
-            $state.StartName -ne "NT SERVICE\$name" -or !$Inventory.files.Contains("bin/$($entry.executable)")) {
+            $state.StartName -ne $entry.account -or !$Inventory.files.Contains("bin/$($entry.executable)")) {
             throw "Incompatible Stage IV service $name"
         }
         $status = (Get-Service -Name $name).Status
@@ -166,6 +174,9 @@ try {
         Assert-PlainPath $program
         if (Test-Path -LiteralPath "$data/.tls-deploy-pending") {
             throw 'Recover the interrupted ADCS deployment before upgrading'
+        }
+        if (Test-Path -LiteralPath (Join-Path $env:ProgramData 'dc24h-maintenance\.public-tls-pending')) {
+            throw 'Recover the interrupted public HTTPS deployment before upgrading'
         }
         Assert-PlainPath "$data/inventory.json"
         $previous = Get-Content -Raw -LiteralPath "$data/inventory.json" | ConvertFrom-Json -AsHashtable
@@ -238,7 +249,7 @@ try {
         $failure = $_
         try {
             if ($published) {
-                foreach ($name in 'dc24h-webadmin', 'dc24h-stage4') {
+                foreach ($name in 'dc24h-remote', 'dc24h-webadmin', 'dc24h-maintenance', 'dc24h-stage4') {
                     foreach ($item in $stage4Services) {
                         if ($item.Name -eq $name) { Stop-CheckedService $name }
                     }
@@ -249,7 +260,7 @@ try {
             }
             if ($moved) { [IO.Directory]::Move($backup, $program) }
             if ($wasRunning) { Start-CheckedHub $installed.version $token }
-            foreach ($name in 'dc24h-stage4', 'dc24h-webadmin') {
+            foreach ($name in 'dc24h-stage4', 'dc24h-maintenance', 'dc24h-webadmin', 'dc24h-remote') {
                 foreach ($item in $stage4Services) {
                     if ($item.Running -and $item.Name -eq $name) { Start-CheckedService $item.Name }
                 }

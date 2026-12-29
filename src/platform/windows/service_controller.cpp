@@ -1,50 +1,15 @@
 #include "dc24h/platform/windows.hpp"
 #include "dc24h/version.hpp"
+#include "scm_status.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <iostream>
-#include <optional>
-#include <type_traits>
 
 namespace {
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
-
-constexpr wchar_t service_name[] = L"dc24h";
-
-struct CloseService {
-    void operator()(SC_HANDLE handle) const noexcept { CloseServiceHandle(handle); }
-};
-using ServiceHandle = std::unique_ptr<std::remove_pointer_t<SC_HANDLE>, CloseService>;
-
-std::optional<SERVICE_STATUS_PROCESS> query(SC_HANDLE service) {
-    SERVICE_STATUS_PROCESS status{};
-    DWORD needed{};
-    if (!QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, reinterpret_cast<BYTE*>(&status), sizeof status, &needed)) {
-        return std::nullopt;
-    }
-    return status;
-}
-
-struct State {
-    std::string_view active;
-    std::string_view sub;
-};
-
-std::optional<State> describe(const SERVICE_STATUS_PROCESS& status) {
-    switch (status.dwCurrentState) {
-    case SERVICE_STOPPED:
-        return status.dwWin32ExitCode == NO_ERROR ? State{"inactive", "dead"} : State{"failed", "failed"};
-    case SERVICE_START_PENDING: return State{"activating", "start-pending"};
-    case SERVICE_STOP_PENDING: return State{"deactivating", "stop-pending"};
-    case SERVICE_RUNNING: return State{"active", "running"};
-    case SERVICE_CONTINUE_PENDING: return State{"activating", "continue-pending"};
-    case SERVICE_PAUSE_PENDING: return State{"pausing", "pause-pending"};
-    case SERVICE_PAUSED: return State{"paused", "paused"};
-    default: return std::nullopt;
-    }
-}
+using namespace dc24h::windows::scm;
 
 int refuse(std::string_view operation, std::string_view reason) {
     if (operation == "status") { std::cout << R"({"schema":1,"available":false,)"; }
@@ -56,10 +21,8 @@ int refuse(std::string_view operation, std::string_view reason) {
 int show(const SERVICE_STATUS_PROCESS& status) {
     const auto state = describe(status);
     if (!state) { return refuse("status", "invalid_scm_response"); }
-    const auto result = status.dwCurrentState == SERVICE_STOPPED && status.dwWin32ExitCode != NO_ERROR
-        ? "exit-code" : "success";
     std::cout << R"({"schema":1,"available":true,"unit":"dc24h","load_state":"loaded","active_state":")"
-              << state->active << R"(","sub_state":")" << state->sub << R"(","result":")" << result << "\"}\n";
+              << state->active << R"(","sub_state":")" << state->sub << R"(","result":")" << result(status) << "\"}\n";
     return 0;
 }
 
@@ -163,7 +126,7 @@ int main(int argc, char** argv) {
     }
     const ServiceHandle manager(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT));
     if (!manager) { return refuse(operation, "scm_unavailable"); }
-    const ServiceHandle service(OpenServiceW(manager.get(), service_name, access));
+    const ServiceHandle service(OpenServiceW(manager.get(), hub_service_name, access));
     if (!service) {
         switch (GetLastError()) {
         case ERROR_ACCESS_DENIED: return refuse(operation, "unauthorized");

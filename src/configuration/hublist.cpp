@@ -1,4 +1,4 @@
-#include "storage.hpp"
+#include "internal.hpp"
 
 namespace dc24h::configuration {
 using namespace detail;
@@ -25,10 +25,7 @@ void Hublist::edit(const std::function<void(hublist::Settings&)>& change) {
     if (*previous == settings) { return; }
     const auto bytes = hublist::ini(settings);
     auto updated = std::make_shared<const hublist::Settings>(std::move(settings));
-    LockedConfig storage(filename_);
-    const auto current = storage.primary();
-    storage.check_primary(current.state);
-    try { storage.persist_primary(bytes, current.state.st_mode); }
+    try { persist_live_file(filename_, bytes); }
     catch (const WriteOutcomeUnknown&) {
         std::atomic_store(&current_, std::move(updated));
         throw;
@@ -44,7 +41,7 @@ void reload_hub_files(const Settings& settings, HubProfile& profile, Hublist& hu
         throw ReloadRequiresRestart();
     }
     std::scoped_lock lock(profile.write_mutex_, hublist.write_mutex_);
-    const HubProfile proposed_profile(settings);
+    const HubProfile proposed_profile(settings, profile.default_language_);
     const Hublist proposed_hublist(settings);
     if (*profile.get() != *proposed_profile.get()) { std::atomic_store(&profile.current_, proposed_profile.get()); }
     if (*hublist.get() != *proposed_hublist.get()) { std::atomic_store(&hublist.current_, proposed_hublist.get()); }

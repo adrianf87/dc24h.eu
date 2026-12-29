@@ -1,10 +1,11 @@
 // Local durable audit foundation. A SHA-256 chain detects accidental record
 // modification/gaps but is NOT a keyed proof against a privileged attacker.
 import { createHash } from "node:crypto";
-import { constants, closeSync, fstatSync, fsyncSync, readFileSync, readSync, writeSync } from "node:fs";
+import { constants } from "node:fs";
 import { remoteAuditEvents, remoteAuditRecord } from "./remote-audit.ts";
 import type { RemoteEvent } from "./remote-gateway.ts";
-import { assertPrivateParent, lstatPrivateLeaf, openPrivateLeaf, syncPrivateParent } from "./remote-private-path.ts";
+import { assertPrivateParent, closeSync, fstatSync, fsyncSync, lstatPrivateLeaf, openPrivateLeaf, readFileSync,
+  readSync, syncPrivateParent, writeSync } from "./remote-private-fs.ts";
 
 const maxBytes = 8 * 1024 * 1024;
 const zeroHash = "0".repeat(64);

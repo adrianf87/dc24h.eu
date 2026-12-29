@@ -16,6 +16,13 @@ std::string stage4_admin(const Request& request, const database::Options& option
         fields.exact({"operation","session_digest"});
         return response(200, "{\"authorized\":true}");
     }
+#ifdef _WIN32
+    if (operation == "maintenance.status" || operation == "maintenance.write") {
+        fields.exact({"operation","session_digest"});
+        if (operation == "maintenance.write" && actor.role != Role::owner) { throw HttpError{403,"forbidden"}; }
+        return response(200, "{\"authorized\":true}");
+    }
+#endif
 #ifndef _WIN32
     if (operation == "maxminddb.install") {
         fields.exact({"operation","session_digest"});

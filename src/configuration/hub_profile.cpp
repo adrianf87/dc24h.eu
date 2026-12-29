@@ -1,13 +1,14 @@
-#include "storage.hpp"
+#include "internal.hpp"
 
 namespace dc24h::configuration {
 using namespace detail;
 
-HubProfile::HubProfile(const Settings& settings)
+HubProfile::HubProfile(const Settings& settings, std::string_view default_language)
     : filename_(settings.hub_profile_file.empty() ? settings.hub_name_file : settings.hub_profile_file),
       language_directory_(settings.hub_language_directory),
+      default_language_(default_language),
       full_profile_(!settings.hub_profile_file.empty()),
-      current_(std::make_shared<const hub::Profile>(load_initial_profile(settings))) {}
+      current_(std::make_shared<const hub::Profile>(load_initial_profile(settings, default_language_))) {}
 
 std::shared_ptr<const hub::Profile> HubProfile::get() const noexcept { return std::atomic_load(&current_); }
 
@@ -15,8 +16,8 @@ std::vector<std::string> HubProfile::language_codes() const {
     std::vector<std::string> codes{std::string(hub::default_language)};
     if (language_directory_.empty()) { return codes; }
     std::error_code error;
-    for (fs::directory_iterator item(language_directory_, error), end; !error && item != end; item.increment(error)) {
-        const auto code = item->path().filename().string();
+    for (fs::directory_iterator item(file_path(language_directory_), error), end; !error && item != end; item.increment(error)) {
+        const auto code = path_text_utf8(item->path().filename());
         if (code == hub::default_language || !hub::valid_language_code(code)) { continue; }
         try {
             (void)load_hub_language(language_directory_, code);
@@ -79,10 +80,7 @@ void HubProfile::edit(const std::function<void(hub::Profile&)>& change) {
             }
         }
     }
-    LockedConfig storage(filename_);
-    const auto current = storage.primary();
-    storage.check_primary(current.state);
-    try { storage.persist_primary(bytes, current.state.st_mode); }
+    try { persist_live_file(filename_, bytes); }
     catch (const WriteOutcomeUnknown&) {
         std::atomic_store(&current_, std::move(updated));
         throw;

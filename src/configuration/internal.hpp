@@ -100,6 +100,7 @@ bool unchanged(const struct stat& a, const struct stat& b) noexcept;
 std::string read_fd(int fd);
 #endif
 std::string read_file(const std::string& filename, bool allow_missing = false);
+void persist_live_file(const std::string& filename, std::string_view bytes);
 fs::path resolved_ini_path(const std::string& filename);
 std::string read_motd(const std::string& filename);
 

@@ -13,13 +13,20 @@
 namespace dc24h::windows {
 namespace {
 namespace fs = std::filesystem;
-constexpr wchar_t service_name[] = L"dc24h-webadmin";
-constexpr std::string_view ready_message = "stage4-ready\n";
+struct Profile {
+    const wchar_t* name;
+    const wchar_t* identity;
+    const wchar_t* script;
+    std::string_view ready;
+};
+constexpr Profile stage4{L"dc24h-webadmin", L"NT SERVICE\\dc24h-webadmin", L"windows-stage4.mjs", "stage4-ready\n"};
+constexpr Profile remote{L"dc24h-remote", L"NT SERVICE\\dc24h-remote", L"windows-remote.mjs", "remote-ready\n"};
+const Profile* selected = &stage4;
 SERVICE_STATUS_HANDLE service_status{};
 Handle stop_event;
 fs::path selected_node, runtime_file;
 
-[[noreturn]] void failure() { throw std::runtime_error("Windows Stage IV service setup or startup failed"); }
+[[noreturn]] void failure() { throw std::runtime_error("Windows WebAdmin service setup or startup failed"); }
 
 void report(DWORD state, DWORD result = NO_ERROR, DWORD progress = 0) {
     SERVICE_STATUS status{};
@@ -54,7 +61,7 @@ void require_service_identity() {
     std::array<wchar_t, 256> domain{};
     DWORD size = static_cast<DWORD>(storage.size()), length = static_cast<DWORD>(domain.size());
     SID_NAME_USE use{};
-    if (!LookupAccountNameW(nullptr, L"NT SERVICE\\dc24h-webadmin", storage.data(), &size, domain.data(), &length, &use)) {
+    if (!LookupAccountNameW(nullptr, selected->identity, storage.data(), &size, domain.data(), &length, &use)) {
         failure();
     }
     PWSTR value{};
@@ -82,7 +89,7 @@ Child launch() {
     const auto programs = program_files();
     const auto bin = programs / L"dc24h" / L"bin";
     const auto node = programs / L"nodejs" / L"node.exe";
-    const auto script = bin.parent_path() / L"webadmin" / L"windows-stage4.mjs";
+    const auto script = bin.parent_path() / L"webadmin" / selected->script;
     std::array<wchar_t, 32768> module{};
     const auto length = GetModuleFileNameW(nullptr, module.data(), static_cast<DWORD>(module.size()));
     if (!length || length >= module.size() || !matches(module.data(), bin / L"dc24h-webadmin-service.exe") ||
@@ -92,6 +99,7 @@ Child launch() {
     const auto node_file = open_local(node, false, false);
     const auto script_file = open_local(script, false, false);
     const auto account_file = open_local(bin / L"dc24h-account-admin.exe", false, false);
+    const auto remote_files = selected == &remote ? open_local(bin / L"dc24h-remote-files.node", false, false) : std::nullopt;
 
     SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
     Child child;
@@ -123,6 +131,11 @@ Child launch() {
     if (!child.job) { failure(); }
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (selected == &remote) {
+        limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_JOB_MEMORY | JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+        limits.BasicLimitInformation.ActiveProcessLimit = 32;
+        limits.JobMemoryLimit = 512ULL * 1024 * 1024;
+    }
     if (!SetInformationJobObject(child.job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits))) { failure(); }
 
     STARTUPINFOEXW startup{};
@@ -150,6 +163,7 @@ Child launch() {
 }
 
 bool wait_ready(const Child& child) {
+    const auto ready_message = selected->ready;
     std::string output;
     const auto start = GetTickCount64();
     DWORD progress = 1;
@@ -162,7 +176,7 @@ bool wait_ready(const Child& child) {
         DWORD available{};
         if (!PeekNamedPipe(child.output.get(), nullptr, 0, nullptr, &available, nullptr)) { return false; }
         if (available) {
-            std::array<char, ready_message.size()> buffer{};
+            std::array<char, 32> buffer{};
             DWORD count{};
             if (available > ready_message.size() - output.size() ||
                 !ReadFile(child.output.get(), buffer.data(), available, &count, nullptr)) { return false; }
@@ -184,7 +198,7 @@ DWORD WINAPI control(DWORD code, DWORD, void*, void*) {
 
 void WINAPI service_main(DWORD, wchar_t**) {
     stop_event.reset(CreateEventW(nullptr, TRUE, FALSE, nullptr));
-    service_status = RegisterServiceCtrlHandlerExW(service_name, control, nullptr);
+    service_status = RegisterServiceCtrlHandlerExW(selected->name, control, nullptr);
     if (!service_status) { return; }
     report(SERVICE_START_PENDING, NO_ERROR, 1);
     DWORD result = ERROR_EXCEPTION_IN_SERVICE;
@@ -213,9 +227,12 @@ void WINAPI service_main(DWORD, wchar_t**) {
 
 int wmain(int argc, wchar_t** argv) {
     using namespace dc24h::windows;
-    if (argc != 4 || std::wstring_view(argv[1]) != L"--service") { return 2; }
+    if (argc != 4) { return 2; }
+    const std::wstring_view mode(argv[1]);
+    if (mode == L"--remote-service") { selected = &remote; }
+    else if (mode != L"--service") { return 2; }
     selected_node = argv[2];
     runtime_file = argv[3];
-    SERVICE_TABLE_ENTRYW table[]{{const_cast<wchar_t*>(service_name), service_main}, {nullptr, nullptr}};
+    SERVICE_TABLE_ENTRYW table[]{{const_cast<wchar_t*>(selected->name), service_main}, {nullptr, nullptr}};
     return StartServiceCtrlDispatcherW(table) ? 0 : 1;
 }

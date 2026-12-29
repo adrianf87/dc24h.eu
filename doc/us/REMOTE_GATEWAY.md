@@ -27,6 +27,36 @@ stopped, the owner of the private files runs
 `/opt/dc24h/node24/bin/node /opt/dc24h/webadmin/dist/<tool>.mjs` with the
 options in the corresponding procedure. [TOTP maintenance](BETA_0.4_STAGE_I.md) · [Passkey recovery](BETA_0.4_STAGE_II.md)
 
+## Native Windows Server, Build 94
+
+The optional `dc24h-remote` service exposes the private read-only portal at `https://localhost:8443`. Run the database-enabled package with Node.js 24 LTS in `%ProgramFiles%\nodejs` and the [Stage IV account service](STAGE_IV_DEDICATED_SERVICE.md). The remote service uses its own Windows virtual identity and separate authenticated named pipes for C++ password proof, authorization and read-only live metrics. The browser uses the same password plus TOTP or password plus WebAuthn sign-in and device management.
+
+1. In a maintenance window, stop the hub, the Stage IV account service and its public gateway. Prepare private UTF-8 JSON with a `tls` object containing `certificate` and `key` as PEM strings. Use a valid dedicated server certificate with DNS SAN `localhost`, and establish certificate trust on any client that uses the portal. Run elevated PowerShell on the server.
+
+   ```powershell
+   & "$env:ProgramFiles\dc24h\maintenance\install-remote.ps1" -RuntimeJson C:\Private\remote.json
+   ```
+
+2. The installer provisions a stopped manual service, a Windows Firewall egress block for non-loopback destinations scoped to its service identity, and private state in `%ProgramData%\dc24h-remote`. Under that NTFS directory, create `mfa.json` with `schema: 1` and an `accounts` object mapping each eligible numeric account ID to its independent Base32 TOTP seed. Keep the enrollment, replay ledger, passkeys, attempt budgets and audit together in the private directory. Protect the NTFS permissions for `NT SERVICE\dc24h-remote`, SYSTEM and Administrators. Initialize the four empty catalogs once for a fresh installation.
+
+   ```powershell
+   $state = Join-Path $env:ProgramData 'dc24h-remote'
+   $node = Join-Path $env:ProgramFiles 'nodejs\node.exe'
+   $tools = Join-Path $env:ProgramFiles 'dc24h\webadmin'
+   & $node "$tools\remote-private-init.mjs" --directory $state --rp-id localhost --offline-ack --first-install-ack
+   ```
+
+3. If the optional `incidentJournal` field is `true`, prepare its private history file with `& $node "$tools\remote-incident-journal.mjs" --initialize "$state\incidents.json" --offline-ack`. In `remote-runtime.json`, set `activation` to `OWNER_REMOTE_WEBADMIN_ACTIVATION_GO` only after approval. Start `dc24h` and `dc24h-stage4` before `dc24h-remote`. Connect to `https://localhost:8443` and enter an active Owner or Administrator's account ID, password and enrolled TOTP code. In **Passkeys / trusted devices**, choose **Add passkey** within 60 seconds of sign-in. Subsequent **Sign in with passkey** requests still require the account password.
+4. For an approved remote pilot, verify the SSH host key and establish a local OpenSSH forward from the client. Keep the browser origin and RP ID `localhost` and verify the HTTPS certificate at the forwarded endpoint.
+
+   ```powershell
+   ssh -N -L 127.0.0.1:8443:127.0.0.1:8443 operator@windows-server.example.org
+   ```
+
+The packaged offline tools include `remote-mfa-tool.mjs`, `remote-passkey-recovery.mjs`, and `remote-audit-archive.mjs` under `%ProgramFiles%\dc24h\webadmin`. Stop `dc24h-remote` before using them. Windows holds an exclusive state-directory lease while the gateway runs or an offline command changes its catalogs. The audit and replay ledgers are retained across restarts. Restore a matching private backup if an established deployment loses a catalog. [TOTP maintenance](BETA_0.4_STAGE_I.md) · [Passkey recovery](BETA_0.4_STAGE_II.md) · [SSH pilot](REMOTE_PILOT.md)
+
+The service job limits its child processes to 512 MiB of committed memory in total. The Windows Application log source `dc24h-remote` mirrors fixed audit events, warnings and bounded outage diagnostics. The private audit file records the durable audit chain.
+
 ## Historical beta-0.2–beta-0.3.12 scope
 
 **Development-only.** The beta-0.2 gateway, hardened through beta-0.3.12, is an **independent** WebAdmin entry

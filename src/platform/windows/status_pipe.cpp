@@ -3,17 +3,28 @@
 #include "dc24h/api/server.hpp"
 
 #include <openssl/crypto.h>
-#include <sddl.h>
 
 namespace dc24h::windows {
 namespace {
 using namespace private_pipe;
 constexpr wchar_t endpoint[] = LR"(\\.\pipe\dc24h-status-v1)";
 constexpr wchar_t gateway_endpoint[] = LR"(\\.\pipe\dc24h-gateway-status-v1)";
+constexpr wchar_t remote_endpoint[] = LR"(\\.\pipe\dc24h-remote-status-v1)";
 constexpr DWORD max_status_body = 16 * 1024;
 constexpr DWORD max_users_body = 20 * 1024;
 constexpr DWORD max_maxmind_body = 4 * 1024;
 constexpr DWORD max_message = max_users_body + digest_size;
+
+enum class Scope { operator_, gateway, remote };
+
+const wchar_t* endpoint_for(Scope scope) {
+    switch (scope) {
+    case Scope::operator_: return endpoint;
+    case Scope::gateway: return gateway_endpoint;
+    case Scope::remote: return remote_endpoint;
+    }
+    fail();
+}
 
 std::string_view selector(ApiOperation route) {
     switch (route) {
@@ -44,32 +55,25 @@ std::size_t body_limit(ApiOperation route) {
     fail();
 }
 
-bool allowed(ApiOperation route, bool gateway) {
-    return gateway ? route != ApiOperation::reload_tls : route != ApiOperation::maxmind_status;
+bool allowed(ApiOperation route, Scope scope) {
+    switch (scope) {
+    case Scope::operator_: return route != ApiOperation::maxmind_status;
+    case Scope::gateway: return route != ApiOperation::reload_tls;
+    case Scope::remote: return route == ApiOperation::status || route == ApiOperation::ready;
+    }
+    return false;
 }
 
-std::string_view request_domain(ApiOperation route, bool gateway) {
-    if (gateway) { return "gateway-status-request-v1"; }
+std::string_view request_domain(ApiOperation route, Scope scope) {
+    if (scope == Scope::gateway) { return "gateway-status-request-v1"; }
+    if (scope == Scope::remote) { return "remote-status-request-v1"; }
     return route == ApiOperation::status ? "status-request-v1" : "api-request-v2";
 }
 
-std::string_view response_domain(ApiOperation route, bool gateway) {
-    if (gateway) { return "gateway-status-response-v1"; }
+std::string_view response_domain(ApiOperation route, Scope scope) {
+    if (scope == Scope::gateway) { return "gateway-status-response-v1"; }
+    if (scope == Scope::remote) { return "remote-status-response-v1"; }
     return route == ApiOperation::status ? "status-response-v1" : "api-response-v2";
-}
-
-std::wstring gateway_sid() {
-    alignas(DWORD) BYTE sid[SECURITY_MAX_SID_SIZE]{};
-    wchar_t domain[256]{};
-    DWORD length = sizeof sid, domain_length = std::size(domain);
-    SID_NAME_USE use{};
-    if (!LookupAccountNameW(nullptr, L"NT SERVICE\\dc24h-webadmin", sid, &length, domain, &domain_length, &use)) {
-        fail();
-    }
-    wchar_t* text{};
-    if (!ConvertSidToStringSidW(sid, &text)) { fail(); }
-    const std::unique_ptr<void, decltype(&LocalFree)> memory(text, LocalFree);
-    return virtual_service_sid(text);
 }
 
 std::string payload(Status& status, ApiOperation route) {
@@ -84,7 +88,7 @@ std::string payload(Status& status, ApiOperation route) {
             std::lock_guard lock(status.mutex);
             directory = status.users;
         }
-        auto body = api::users_json(directory);
+        auto body = api::users_json(directory, status.moderation_instance);
         body.pop_back(); // The shared HTTP serializer terminates the JSON with LF.
         return body;
     }
@@ -110,10 +114,10 @@ std::string payload(Status& status, ApiOperation route) {
     }
     fail();
 }
-std::jthread serve_api(const std::string& path, Status& status, PipeTokenPrincipals caller, bool gateway) {
-    auto pipe = create(gateway ? gateway_endpoint : endpoint, max_message, caller);
-    auto credential = std::make_unique<Token>(path, gateway ? &caller : nullptr);
-    return std::jthread([&status, path, gateway, caller = std::move(caller), pipe = std::move(pipe),
+std::jthread serve_api(const std::string& path, Status& status, PipeTokenPrincipals caller, Scope scope) {
+    auto pipe = create(endpoint_for(scope), max_message, caller);
+    auto credential = std::make_unique<Token>(path, scope == Scope::operator_ ? nullptr : &caller);
+    return std::jthread([&status, path, scope, caller = std::move(caller), pipe = std::move(pipe),
         token = std::move(credential)](std::stop_token stop) mutable {
         auto next_token_check = GetTickCount64() + token_reload_interval;
         while (!stop.stop_requested()) {
@@ -125,23 +129,23 @@ std::jthread serve_api(const std::string& path, Status& status, PipeTokenPrincip
                 const auto request = channel.read(2 * digest_size + 1);
                 if (request.size() < 2 * digest_size || !trusted_client(pipe.get(), caller)) { fail(); }
                 const auto route = read_route(std::string_view(request).substr(2 * digest_size));
-                if (!allowed(route, gateway)) { fail(); }
+                if (!allowed(route, scope)) { fail(); }
                 const auto now = GetTickCount64();
                 if (now >= next_token_check) {
                     next_token_check = now + token_reload_interval;
                     // Fail closed until a protected token file is available again.
                     token.reset();
-                    token = std::make_unique<Token>(path, gateway ? &caller : nullptr);
+                    token = std::make_unique<Token>(path, scope == Scope::operator_ ? nullptr : &caller);
                 }
                 if (!token) { fail(); }
                 // Preserve the original status request and bind each new route to both MACs.
                 auto session = challenge + request.substr(0, digest_size);
                 session += selector(route);
-                const auto proof = token->mac(request_domain(route, gateway), session);
+                const auto proof = token->mac(request_domain(route, scope), session);
                 if (CRYPTO_memcmp(proof.data(), request.data() + digest_size, digest_size) || stop.stop_requested()) { fail(); }
                 const auto body = payload(status, route);
                 if (body.empty() || body.size() > body_limit(route)) { fail(); }
-                channel.write(token->mac(response_domain(route, gateway), session, body) + body);
+                channel.write(token->mac(response_domain(route, scope), session, body) + body);
                 (void)channel.read(2); // bounded acknowledgement before DisconnectNamedPipe
             } catch (const std::exception&) {
                 // Refuse malformed requests without exposing details to the client.
@@ -151,24 +155,23 @@ std::jthread serve_api(const std::string& path, Status& status, PipeTokenPrincip
     });
 }
 
-std::string read_api(const std::string& path, ApiOperation route, const PipeTokenPrincipals* principals) {
-    const bool gateway = principals != nullptr;
-    if (!allowed(route, gateway)) { fail(); }
+std::string read_api(const std::string& path, ApiOperation route, Scope scope, const PipeTokenPrincipals* principals) {
+    if (!allowed(route, scope)) { fail(); }
     const Token token(path, principals);
-    const auto pipe = private_pipe::open(gateway ? gateway_endpoint : endpoint);
+    const auto pipe = private_pipe::open(endpoint_for(scope));
     Channel channel(pipe.get(), max_message);
     const auto challenge = channel.read(digest_size);
     if (challenge.size() != digest_size) { fail(); }
     const auto client = nonce();
     auto session = challenge + client;
     session += selector(route);
-    auto request = client + token.mac(request_domain(route, gateway), session);
+    auto request = client + token.mac(request_domain(route, scope), session);
     request += selector(route);
     channel.write(request);
     const auto response = channel.read(static_cast<DWORD>(digest_size + body_limit(route)));
     if (response.size() <= digest_size) { fail(); }
     const auto body = response.substr(digest_size);
-    const auto proof = token.mac(response_domain(route, gateway), session, body);
+    const auto proof = token.mac(response_domain(route, scope), session, body);
     if (CRYPTO_memcmp(proof.data(), response.data(), digest_size)) { fail(); }
     channel.write("ok");
     return body;
@@ -177,24 +180,37 @@ std::string read_api(const std::string& path, ApiOperation route, const PipeToke
 
 std::jthread start_api(const std::string& path, Status& status) {
     if (path.empty()) { return {}; }
-    return serve_api(path, status, {current_sid(), {}}, false);
+    return serve_api(path, status, {current_sid(), {}}, Scope::operator_);
 }
 
 std::jthread start_gateway_monitoring(const std::string& path, Status& status) {
     if (path.empty()) { return {}; }
     const auto authority = service_sid();
     if (authority.empty() || authority != current_sid()) { fail(); }
-    return serve_api(path, status, {authority, gateway_sid()}, true);
+    return serve_api(path, status, {authority, lookup_service_sid(L"NT SERVICE\\dc24h-webadmin")}, Scope::gateway);
+}
+
+std::jthread start_remote_monitoring(const std::string& path, Status& status) {
+    if (path.empty()) { return {}; }
+    const auto authority = service_sid();
+    if (authority.empty() || authority != current_sid()) { fail(); }
+    return serve_api(path, status, {authority, lookup_service_sid(L"NT SERVICE\\dc24h-remote")}, Scope::remote);
 }
 
 std::string call_api(const std::string& path, ApiOperation route) {
-    return read_api(path, route, nullptr);
+    return read_api(path, route, Scope::operator_, nullptr);
 }
 
 std::string call_gateway_api(const std::string& path, ApiOperation route) {
-    const PipeTokenPrincipals principals{service_sid(), gateway_sid()};
+    const PipeTokenPrincipals principals{service_sid(), lookup_service_sid(L"NT SERVICE\\dc24h-webadmin")};
     if (principals.authority.empty()) { fail(); }
-    return read_api(path, route, &principals);
+    return read_api(path, route, Scope::gateway, &principals);
+}
+
+std::string call_remote_api(const std::string& path, ApiOperation route) {
+    const PipeTokenPrincipals principals{service_sid(), lookup_service_sid(L"NT SERVICE\\dc24h-remote")};
+    if (principals.authority.empty()) { fail(); }
+    return read_api(path, route, Scope::remote, &principals);
 }
 
 std::string read_status(const std::string& path) {

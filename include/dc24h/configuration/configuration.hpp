@@ -63,7 +63,7 @@ struct CommandLine {
 [[nodiscard]] Settings load_file(const std::string& filename);
 [[nodiscard]] i18n::Language argument_language(int argc, char* const argv[]) noexcept;
 // Load --config first, then apply CLI overrides in argument order.
-[[nodiscard]] CommandLine parse_arguments(int argc, char* const argv[]);
+[[nodiscard]] CommandLine parse_arguments(int argc, char* const argv[], Settings initial = {});
 void validate(const Settings& settings);
 [[nodiscard]] logging::Options logging_options(const Settings& settings);
 // Re-read both profile and hublist and publish only after both validate.

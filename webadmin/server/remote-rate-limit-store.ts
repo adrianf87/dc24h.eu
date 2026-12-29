@@ -3,10 +3,11 @@
 // a raw actor ID, password, IP address, credential ID or recovery identity.
 import { createHmac, randomBytes } from "node:crypto";
 import { basename, dirname, join } from "node:path";
-import { closeSync, constants, fsyncSync, writeSync } from "node:fs";
+import { constants } from "node:fs";
 import { fingerprint, fingerprintPrivateFile, parsePrivateCatalog } from "./private-catalog-integrity.ts";
-import { assertPrivateParent, lstatPrivateLeaf, openPrivateLeaf, renamePrivateLeaf,
-  syncPrivateParent, unlinkPrivateLeaf } from "./remote-private-path.ts";
+import { assertPrivateParent, closeSync, fsyncSync, lstatPrivateLeaf, openPrivateLeaf, renamePrivateLeaf,
+  syncPrivateParent, unlinkPrivateLeaf, writeSync } from "./remote-private-fs.ts";
+import type { PrivateDescriptor } from "./remote-private-fs.ts";
 
 type Bucket = { key: string; count: number; starts: number };
 type State = { schema: 1; buckets: Bucket[] };
@@ -59,7 +60,7 @@ function persist(path: string, state: State) {
   const bytes = Buffer.from(JSON.stringify(state) + "\n");
   if (bytes.length > maxBytes) throw Error("Rate-limit catalog full");
   const tmp = join(dirname(path), "." + basename(path) + "." + randomBytes(12).toString("hex"));
-  let fd: number | undefined;
+  let fd: PrivateDescriptor | undefined;
   try {
     fd = openPrivateLeaf(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
     if (writeSync(fd, bytes) !== bytes.length) throw Error("Incomplete rate-limit write");

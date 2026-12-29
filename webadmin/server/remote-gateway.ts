@@ -18,6 +18,10 @@ export { isJsonContentType } from "../src/lib/json-content-type.ts";
 export type { RemoteEvent } from "./remote-audit.ts";
 
 type Credentials = { socket: string; token: string };
+type UpstreamPath = "/api/v1/admin/access" | "/api/v1/management" | "/api/v1/status";
+export type RemoteUpstreamGrant = Pick<Session, "grant" | "apiSession" | "apiCsrf">;
+export type RemoteTransport = (path: UpstreamPath, method: "GET" | "POST", body?: string,
+  session?: RemoteUpstreamGrant) => Promise<unknown>;
 export interface RemoteOptions {
   origin: string;
   now?: () => number;
@@ -95,8 +99,8 @@ const setCookie = (key: string, value: string, age: number): string =>
   key + "=" + value + "; Path=" + cookiePath + "; HttpOnly; Secure; SameSite=Strict; Max-Age=" + age;
 
 // Fixed upstream paths: a grant never becomes a general-purpose HTTP proxy.
-async function upstream(config: Credentials, path: "/api/v1/admin/access" | "/api/v1/management" | "/api/v1/status",
-  method: "GET" | "POST", body = "", session?: Session): Promise<unknown> {
+async function upstream(config: Credentials, path: UpstreamPath,
+  method: "GET" | "POST", body = "", session?: RemoteUpstreamGrant): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const headers: Record<string, string> = {
       Host: "localhost", Authorization: "Bearer " + config.token,
@@ -136,11 +140,13 @@ async function upstream(config: Credentials, path: "/api/v1/admin/access" | "/ap
   });
 }
 
-export function remoteGateway(config: Credentials | null, options: RemoteOptions) {
+export function remoteGateway(config: Credentials | RemoteTransport | null, options: RemoteOptions) {
   if (!/^https:\/\/[A-Za-z0-9.-]+(?::[1-9]\d{1,4})?$/.test(options.origin)) throw new Error("HTTPS origin required");
   const clock = options.now ?? Date.now;
   const audit = options.audit ?? (() => {});
-  const callUpstream = options.upstream ?? upstream;
+  const callUpstream: RemoteTransport = typeof config === "function" ? config : (path, method, body, session) =>
+    config ? (options.upstream ?? upstream)(config, path, method, body, session) :
+      Promise.reject(Object.assign(new Error("unavailable"), { status: 503 }));
   const sessions = new Map<string, Session>();
   const challenges = new Map<string, Challenge>();
   const passkeyLogins = new Map<string, PasskeyPending>();
@@ -294,7 +300,8 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
         if (existing) sessions.delete(id);
         return "revoked";
       }
-      const catalog = parseManagement(await callUpstream(config, "/api/v1/management", "GET", "", value));
+      const { grant, apiSession, apiCsrf } = value;
+      const catalog = parseManagement(await callUpstream("/api/v1/management", "GET", "", { grant, apiSession, apiCsrf }));
       if (!auditReady() || !rateLimiterReady()) return "unavailable";
       if (catalog.areas[0].allowed && catalog.areas[1].allowed) {
         // A concurrent request may have revoked this session while the API
@@ -343,7 +350,7 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
   const provePassword = async (actor: string, proof: string): Promise<Session> => {
     if (!config) throw Object.assign(new Error("unavailable"), { status: 503 });
     const form = "actor_id=" + encodeURIComponent(actor) + "&proof=" + encodeURIComponent(proof);
-    const issued = parseAccess(await callUpstream(config, "/api/v1/admin/access", "POST", form));
+    const issued = parseAccess(await callUpstream("/api/v1/admin/access", "POST", form));
     if (issued.actor.id !== actor || !["administrator", "owner"].includes(issued.actor.role))
       throw Error("identity_refused");
     const session: Session = {
@@ -726,7 +733,7 @@ export function remoteGateway(config: Credentials | null, options: RemoteOptions
     }
     try {
       if (!config) throw new Error("unavailable");
-      const data = parseRemoteSummary(await callUpstream(config, "/api/v1/status", "GET"));
+      const data = parseRemoteSummary(await callUpstream("/api/v1/status", "GET"));
       // The C++ sample may wait behind the final grant check. Account for
       // that wait with a monotonic clock before handing its age to browsers;
       // otherwise a delayed response can masquerade as a fresh observation.

@@ -21,12 +21,16 @@ const config = {
     proxyCa: "-----BEGIN CERTIFICATE-----\n", proxyFingerprint: "01:".repeat(31) + "01" },
 };
 
-test("Windows Stage IV requires explicit activation, a local production database and HTTPS", () => {
+test("Windows Stage IV requires explicit activation and a local production database", () => {
   assert.equal(windowsStage4Runtime(config).origin, config.origin);
+  assert.equal(windowsStage4Runtime({ ...config, origin: "http://hub.example.org", allowHttp: true }).allowHttp, true);
+  assert.equal(windowsStage4Runtime({ ...config, liveHubControl: true,
+    hubTokenFile: "C:\\ProgramData\\dc24h\\gateway.token" }).liveHubControl, true);
   for (const invalid of [
-    { activation: undefined }, { allowHttp: true }, { origin: "http://hub.example.org" }, { host: "db.example.org" },
+    { activation: undefined }, { allowHttp: "true" }, { origin: "http://hub.example.org" }, { host: "db.example.org" },
     { accountAuthoritySid: "S-1-5-18" }, { accountTokenFile: "C:\\ProgramData\\token:stream" },
     { hubTokenFile: "\\\\remote\\share\\token" }, { database: "mysql" }, { tls: { ...config.tls, proxyFingerprint: "" } },
+    { liveHubControl: true }, { liveHubControl: "true", hubTokenFile: "C:\\ProgramData\\dc24h\\gateway.token" },
   ]) assert.throws(() => windowsStage4Runtime({ ...config, ...invalid }));
 });
 

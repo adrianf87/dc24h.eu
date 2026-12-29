@@ -64,7 +64,7 @@ jobs:
       - name: Build React, Vite and service bundles
         working-directory: webadmin
         run: |
-          foreach ($script in 'build', 'build:windows', 'build:windows-stage4', 'build:public:ci', 'build:remote:ci', 'build:remote:tools', 'build:enrollment:ci', 'build:stage4-init') {
+          foreach ($script in 'build', 'build:windows', 'build:windows-stage4', 'build:public:ci', 'build:remote:ci', 'build:remote:tools', 'build:windows-remote', 'build:enrollment:ci', 'build:stage4-init') {
             npm run $script
             if ($LASTEXITCODE) { throw "Failed script $script" }
           }

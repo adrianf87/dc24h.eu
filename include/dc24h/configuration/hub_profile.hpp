@@ -16,7 +16,7 @@ class Hublist;
 // The API worker and the reactor share an immutable profile.
 class HubProfile final {
 public:
-    explicit HubProfile(const Settings& settings);
+    explicit HubProfile(const Settings& settings, std::string_view default_language = hub::default_language);
     [[nodiscard]] std::shared_ptr<const hub::Profile> get() const noexcept;
     [[nodiscard]] bool editable() const noexcept { return !filename_.empty(); }
     [[nodiscard]] bool profile_editable() const noexcept { return full_profile_; }
@@ -28,6 +28,7 @@ private:
     friend void reload_hub_files(const Settings&, HubProfile&, Hublist&);
     std::string filename_;
     std::string language_directory_;
+    std::string default_language_;
     bool full_profile_{};
     std::mutex write_mutex_;
     std::shared_ptr<const hub::Profile> current_;

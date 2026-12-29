@@ -40,7 +40,8 @@ export function HubService({t, snapshot, checked, refreshAfterServiceChange}: {
     if (!headers["X-DC24H-Admin-Grant"]) throw new Error("auth");
     const controller = new AbortController();
     pending.current = controller;
-    const timer = setTimeout(() => controller.abort(), operation ? 36000 : 7000);
+    // Let the adapter's bounded native or Unix request finish before the browser aborts it.
+    const timer = setTimeout(() => controller.abort(), operation ? 36_000 : 16_000);
     try {
       const response = await fetch(path + endpoint, {
         method: operation ? "POST" : "GET",
@@ -55,7 +56,7 @@ export function HubService({t, snapshot, checked, refreshAfterServiceChange}: {
         if (response.status === 401 || response.status === 403) throw new Error("auth");
         if (response.status === 429) throw new Error("busy");
         if (operation && error === "service_refused") throw new Error(response.status === 409 ? "conflict" : "refused");
-        if (operation && error === "service_unavailable") throw new Error("refused");
+        if (operation && (error === "service_unavailable" || error === "scm_unavailable")) throw new Error("refused");
         throw new Error("unknown");
       }
       return parse(await response.json());

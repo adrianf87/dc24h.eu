@@ -3,7 +3,7 @@ import { readFileSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import mariadb, { type Connection } from "mariadb";
-import { migrateStage4Database, provisionStage4Authority, provisionStage4Gateway } from "./stage4-database-setup.ts";
+import { migrateStage4Database, provisionStage4Authority, provisionStage4Gateway, provisionStage4Hub } from "./stage4-database-setup.ts";
 import { installerDatabase, stage4Identifier, stage4Migrations } from "./stage4-store.ts";
 
 const nativeSchemaVersion = 14;
@@ -12,7 +12,7 @@ const reservedUsers = ["root", "mysql", "mariadb", "admin"];
 
 type Credentials = { user: string; password: string };
 type ProvisioningInput = {
-  database: string; port: number; admin: Credentials; authority: Credentials; gateway: Credentials;
+  database: string; port: number; admin: Credentials; authority: Credentials; gateway: Credentials; hub?: Credentials;
 };
 
 function badInput(): never { throw Error("Invalid Stage IV database provisioning input"); }
@@ -33,16 +33,17 @@ function credentials(value: unknown, service: boolean): Credentials {
 }
 
 export function windowsStage4DatabaseInput(value: unknown): ProvisioningInput {
-  const { database, port = 3306, admin: rawAdmin, authority: rawAuthority, gateway: rawGateway, ...extras } = object(value);
+  const { database, port = 3306, admin: rawAdmin, authority: rawAuthority, gateway: rawGateway, hub: rawHub, ...extras } = object(value);
   if (Object.keys(extras).length || !installerDatabase(database) || typeof port !== "number" ||
       !Number.isInteger(port) || port < 1 || port > 65535) badInput();
   const admin = credentials(rawAdmin, false);
   const authority = credentials(rawAuthority, true);
   const gateway = credentials(rawGateway, true);
-  const identities = [admin, authority, gateway];
-  if (!gateway.user.endsWith("_production") || new Set(identities.map(({ user }) => user.toLowerCase())).size !== 3 ||
-      new Set(identities.map(({ password }) => password)).size !== 3) badInput();
-  return { database, port, admin, authority, gateway };
+  const hub = rawHub === undefined ? undefined : credentials(rawHub, true);
+  const identities = [admin, authority, gateway, ...(hub ? [hub] : [])];
+  if (!gateway.user.endsWith("_production") || new Set(identities.map(({ user }) => user.toLowerCase())).size !== identities.length ||
+      new Set(identities.map(({ password }) => password)).size !== identities.length) badInput();
+  return { database, port, admin, authority, gateway, ...(hub ? { hub } : {}) };
 }
 
 type Migration = { version: number; name: string; checksum: string };
@@ -109,6 +110,7 @@ export async function provisionWindowsStage4Database(input: ProvisioningInput, r
     phase = "least-privilege SQL grants";
     await provisionStage4Gateway(db, input.database, input.gateway.user, input.gateway.password, endpoint);
     await provisionStage4Authority(db, input.database, input.authority.user, input.authority.password, endpoint, true);
+    if (input.hub) { await provisionStage4Hub(db, input.database, input.hub.user, input.hub.password, endpoint); }
     return { database: input.database, native_schema: nativeSchemaVersion, webadmin_schema: stage4Migrations.length, sql_grants: "PASS" };
   } catch (error) {
     // Connector errors can include SQL or supplied credentials. Keep diagnostics fixed.

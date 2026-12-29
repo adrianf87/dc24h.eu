@@ -2,7 +2,7 @@
 
 Build 92 introduces an experimental Windows profile. The native hub shares C++20 ADC login, Tiger/192, accounts, chat, search, transfers, bans, quotas, SQL migrations and OpenSSL policy with Linux. Winsock and an IOCP loop own the Windows connections. TLS uses memory BIOs so a 64-bit socket never passes through an integer file descriptor. The Linux service keeps its epoll reactor.
 
-The Windows profile supports a console process, Service Control Manager services, local read-only WebAdmin, Stage IV account administration, offline backup and recovery, and deployment of renewed ADCS certificates. Stage IV adds email-based login, account and ban management, and audit history. The Remote WebAdmin gateway with TOTP and WebAuthn remains a Linux feature. Production approval requires qualification on both Windows Server images. [Stage IV service setup](STAGE_IV_DEDICATED_SERVICE.md)
+The Windows profile supports native hub and WebAdmin services, offline backup and recovery, and deployment of renewed ADCS certificates. Stage IV supports account and ban management, live moderation and configuration, and host maintenance. Private Remote WebAdmin supports TOTP and WebAuthn with NTFS-backed state. [Stage IV service setup](STAGE_IV_DEDICATED_SERVICE.md) · [Remote WebAdmin setup](REMOTE_GATEWAY.md)
 
 ## Build from one checkout
 
@@ -13,6 +13,7 @@ npm --prefix webadmin ci --no-audit --no-fund
 npm --prefix webadmin run build
 npm --prefix webadmin run build:windows
 npm --prefix webadmin run build:windows-stage4
+npm --prefix webadmin run build:windows-remote
 npm --prefix webadmin run build:stage4:ui
 ```
 
@@ -34,7 +35,7 @@ The default console listens on `127.0.0.1:1511` for ADC. Stop with Ctrl+C. A sep
 ./build-package/install.ps1 -VerifyOnly
 ```
 
-## Logs and GeoLite2
+## Logs
 
 Set `[logging]` options in the console INI or in the managed service's `protocol_file`. Create a dedicated log directory on local NTFS with access for SYSTEM, Administrators and the account running the hub. For the managed service, grant `NT SERVICE\dc24h` Modify rights on that directory and its log files. Relative paths resolve from the INI's directory.
 
@@ -49,15 +50,6 @@ chat = on
 
 Each log rotates at 16 MiB and retains one `.1` file. Apply the same retention and access controls to the rotated files, which can include connection metadata.
 
-Run the installed GeoLite2 tool from elevated PowerShell. Install all three archives together. The managed hub reads the resulting versioned set from `%ProgramData%\dc24h\maxminddb` and detects new generations during operation.
-
-```powershell
-& "$env:ProgramFiles\dc24h\bin\dc24h-maxmind.exe" status
-& "$env:ProgramFiles\dc24h\bin\dc24h-maxmind.exe" install C:\Geo\ASN.tar.gz C:\Geo\City.tar.gz C:\Geo\Country.tar.gz
-```
-
-For updates from a MaxMind account, use `configure ACCOUNT_ID LICENSE_FILE` with a protected license file. Run `check` from Windows Task Scheduler under an account that can maintain the data directory. Use `disable` to remove the saved update credentials.
-
 ## Install and update
 
 Use a trusted ZIP from the intended commit. The SHA-256 inventory detects changes within the package. Verify the source separately before running scripts as administrator. Extract to a new directory. In elevated PowerShell run `./install.ps1` from that directory. The script installs the `dc24h` service under `NT SERVICE\dc24h`, starts it and checks the reported version through the private pipe.
@@ -70,13 +62,37 @@ Back up data and private files before an update. Close the local panel, extract 
 
 The installer serializes installation, upgrades and backup operations. After an unexpected termination, inspect the service, program directories and inventory before retrying. Rebuild the ZIP and inventory for every corrected Build 94 revision, including the EXE, DLLs and `windows-local.mjs` adapter. Migration levels remain 14 for the hub and 11 for WebAdmin.
 
+## Local WebAdmin administration
+
+Use the database-enabled package, a hub database at native migration 14 and an active local hub account with the appropriate administrative role and its WebAdmin password. Local access operates without Stage IV email enrollment, SMTP or a public endpoint. The adapter uses the existing hub database, role permissions, short-lived browser grants and administrative audit history.
+
+In a private directory on local NTFS outside the WebAdmin directory, prepare a maintenance INI for the installed hub database. Configure `[database]` as in the [Windows INI example](../../packaging/windows/dc24h.ini.example) and use a dedicated SQL account with privileges for the necessary account, ban, audit and maintenance operations. Leave ADC authentication disabled in the maintenance INI. Generate `local.token` from 32 random bytes encoded as 64 hexadecimal characters. Create `local-webadmin.json` with the token's absolute `tokenFile` path and `tls.certificate` and `tls.key` as PEM strings. Use a chain trusted by the local browser with `DNS:localhost` in its subject alternative names and the matching private key. Restrict the INI, token, SQL password and runtime JSON to the operator, SYSTEM and Administrators.
+
+Start the native account authority and the adapter in separate elevated PowerShell windows under the same Windows account. Wait for the authority to report readiness before starting the adapter.
+
+```powershell
+& "$env:ProgramFiles\dc24h\bin\dc24h-account-admin.exe" --config C:\Private\local-maintenance.ini `
+  --local-serving --local-token C:\Private\local.token --enable-local-host
+```
+
+```powershell
+$env:DC24H_LOCAL_ADMIN_CONFIG = 'C:\Private\local-webadmin.json'
+& "$env:ProgramFiles\nodejs\node.exe" "$env:ProgramFiles\dc24h\webadmin\windows-local.mjs"
+```
+
+Open `https://localhost:5173/`. In **Admin Core**, enter the active account ID and WebAdmin password. The panel offers account and ban management, administrative history, the startup configuration editor and SCM actions for the installed `dc24h` service according to your role. The editor supports four startup settings in the JSON profile or its separate INI policy. Close both console processes at the end of the maintenance window.
+
+If the hub uses a custom status token, set `DC24H_API_TOKEN_FILE` as for the read-only adapter. Run one panel at a time because both modes use port 5173. For the private Remote WebAdmin with TOTP and WebAuthn, see [Remote WebAdmin](REMOTE_GATEWAY.md).
+
 ## Backup and recovery rehearsal
 
 The installed `maintenance/backup.ps1` copies the managed ProgramData files and optionally dumps the configured local MariaDB schema. It writes the resulting backup and its SHA-256 inventory to `%ProgramData%\dc24h-backups`, which is accessible to SYSTEM and Administrators. Keep a protected copy of the exact release ZIP and backup off the host. The backup contains private keys, credentials and account data.
 
-From elevated PowerShell, stop `dc24h`, the installed `dc24h-stage4` and `dc24h-webadmin` services if present, and other database writers. Keep the hub's referenced configuration files inside `%ProgramData%\dc24h` and use relative paths within `dc24h.json`. For a database-enabled hub, supply the absolute path to the trusted MariaDB client directory. The operation needs permission to read the entire schema, including views, routines, triggers and events. Set `-SqlUser` and `-SqlPasswordFile` together when the hub account lacks those permissions. For a database-free hub, omit the MariaDB options.
+From elevated PowerShell, stop `dc24h`, the installed `dc24h-stage4`, `dc24h-webadmin`, `dc24h-maintenance` and `dc24h-remote` services if present, and other database writers. Keep the hub's referenced configuration files inside `%ProgramData%\dc24h` and use relative paths within `dc24h.json`. For a database-enabled hub, supply the absolute path to the trusted MariaDB client directory. The operation needs permission to read the entire schema, including views, routines, triggers and events. Set `-SqlUser` and `-SqlPasswordFile` together when the hub account lacks those permissions. For a database-free hub, omit the MariaDB options.
 
-A managed Stage IV installation adds the authority INI and SQL password, the gateway runtime JSON, and the shared account token to the protected backup. Restore stages those private files in `.stage4-state` under the recovered directory. Use the role-specific installation ACLs when restoring the Stage IV services. Reverse-proxy configuration and credentials outside the managed directories require their own backup.
+A managed Stage IV installation adds the authority INI and SQL password, the gateway runtime JSON and the shared account token. The backup also includes provisioned live-control and maintenance credentials, staged PEM and configuration history under `dc24h-maintenance`, and the initialized Remote WebAdmin runtime, account token, catalogs and enabled incident journal. The restore stages the companion files under `.stage4-state` and keeps hub tokens with the hub configuration. Restore matching runtime files, databases, tokens and catalogs together, then reapply the service-specific NTFS ACLs and validate the absolute paths before starting services. Back up the reverse-proxy configuration and the win-acme client configuration and scheduled tasks through their own tools.
+
+When the managed Apache profile is enabled, stop `dc24h-public-proxy` for the backup. Its active certificate and key are recovered under `.stage4-state/public-proxy`.
 
 ```powershell
 $backup = Join-Path $env:ProgramFiles 'dc24h\maintenance\backup.ps1'
@@ -127,6 +143,29 @@ For recurring updates, supply the MaxMind account ID and an administrator-only f
 & $geoip check
 ```
 
+## Manage the Windows host from Stage IV
+
+Provision Stage IV with `install-stage4.ps1 -EnableMaintenance` and start `dc24h-maintenance` along with the Stage IV account and WebAdmin services. The maintenance service reads the current Stage IV session through the account authority. Administrators can review settings and service state. The Owner can start, stop and restart the hub, validate and save the connection cap, idle timeout, log level and language, restore the previous settings revision, deploy TLS certificate sources and manage GeoLite2. The JSON and managed INI profiles apply saved startup settings after a restart.
+
+The Audit view records the Owner's requests for hub service changes, startup configuration writes and restores, certificate changes and renewal task changes. An interrupted operation can retain a started record until the operator verifies its outcome. The audit credential is available to the account authority and maintenance service.
+
+The browser can upload the three matching GeoLite2 archives or configure recurring MaxMind downloads. The maintenance service checks for due updates and keeps the license file accessible to SYSTEM and Administrators. To use the browser scheduler, keep `dc24h-maintenance` running.
+
+In the certificate sources view, a custom Windows bundle uses `certificate.pem` and `key.pem` in the displayed staging directory's `custom` subdirectory. A selection such as `/windows-acme/example.org` reads the same filenames under `acme\example.org` for that target. Create those directories and files with access for SYSTEM and Administrators. Choose a replacement PEM with the same DNS and IP names. WebAdmin HTTPS manages the loopback mutual TLS certificate by default and manages the public leaf when the Apache profile below is active.
+
+When managing the loopback certificate, maintenance validates the replacement with the installed Node.js TLS runtime before writing the gateway configuration.
+
+To expose win-acme controls in Stage IV, provision the Task Scheduler task `\dc24h\ADCS renewal` as SYSTEM. Use a single action with `%ProgramFiles%\win-acme\wacs.exe` and the argument `--renew`, and configure the win-acme PEM deployment hook described above. Keep the scheduler's configuration and exports under private administrative ACLs. Administrators and the Owner can check readiness. The Owner can enable, disable or request a run of the task. Refresh the panel after the task finishes to see its result and the last confirmed ADCS reload.
+
+Provisioning both `-EnableMaintenance` and `-EnableHubControl` also enables the ADC Owner's certificate and renewal commands. The account service rechecks the enrolled ADC Owner and uses its dedicated maintenance token to submit those commands.
+
+### Managed public HTTPS with Apache
+
+1. Install Apache 2.4 at `%ProgramFiles%\Apache24` and register it with `httpd.exe -k install -n dc24h-public-proxy`. Set the service to run as `NT SERVICE\dc24h-public-proxy`. Give SYSTEM and Administrators control of the Apache installation and give the proxy account read and execute access. Direct its logs to a separate directory writable by that account. The installed SCM executable command uses the fixed `httpd.exe -k runservice` entry. [Apache on Windows](https://httpd.apache.org/docs/2.4/platform/windows.html)
+2. Configure the vhost for the same hostname and port as the Stage IV public `origin`, including a loopback listener on that port. In the vhost set `SSLCertificateFile` and `SSLCertificateKeyFile` to `certificate.pem` and `key.pem` under `%ProgramData%\dc24h-public-proxy`. Give the proxy account read and execute access to that directory and read access to both PEM files. Keep administrative control of the directory and files with SYSTEM and Administrators. Configure the upstream mutual TLS and Stage IV route rules separately. Test and start the vhost with the initial public certificate. [Windows Stage IV proxy configuration](STAGE_IV_DEDICATED_SERVICE.md)
+3. In the private `%ProgramData%\dc24h-maintenance` directory, save `public-proxy.json` with `{"schema":1,"profile":"apache24"}` and restrict it to SYSTEM and Administrators. The WebAdmin HTTPS view now selects the public source from `certificates\public-webadmin`. The maintainer checks the Apache configuration, reloads the service and verifies the fingerprint on the local TLS connection with the public hostname. It restores and verifies the former pair if activation fails.
+4. Configure the public Apache PEM renewal in win-acme to call `maintenance\deploy-public-certificate.ps1 -CertificatePem FILE -PrivateKeyPem FILE`. If a deployment was interrupted, invoke the same script with `-Recover`. The public proxy certificate and the gateway's loopback mutual TLS trust files have distinct lifecycles.
+
 ## Configuration
 
 Use `--config FILE` for the console. Copy the packaged `dc24h.ini.example` to a UTF-8 `dc24h.ini` for INI mode. Run `dc24h.exe --config dc24h.ini --check-config` before startup. The managed service starts with [dc24h.example.json](../../packaging/windows/dc24h.example.json). Relative paths resolve from the configuration directory. Run `Restart-Service dc24h` after changing service settings.
@@ -134,6 +173,8 @@ Use `--config FILE` for the console. Copy the packaged `dc24h.ini.example` to a 
 - To use INI protocol policy in the managed service, add `"protocol_file": "hub-policy.ini"` to the JSON. Move `address`, `adc_port`, `adcs_port`, `max_connections`, `hub_name` and `tls_timeout_seconds` to the corresponding INI sections. Repeat `listen` or `adcs_listen` for simultaneous IPv4 and IPv6. Keep the TLS paths, private API token and MariaDB credentials in JSON. Put the INI and its referenced files under `%ProgramData%\dc24h` to include them in the backup.
 - INI settings cover user and share limits, MOTD, chat, search, transfer and role policies and Hublist registration. The hub reads separate profile and Hublist files at startup. Restart the hub to apply edits to those files.
 - Use `dc24h-service-controller.exe status|start|stop|restart` to manage the installed service with the caller's SCM permissions. `dc24h-owner.exe` provisions the Owner and enrolls ADC credentials. Use a separate INI with `[database]` pointing to the local hub database and ADC authentication disabled. [Owner CLI](ADMIN_CORE.md)
+- The console accepts the shared listener, user-limit, timeout and logging overrides from `--help`. Use `--show-configuration` for the public startup policy and `--check-config` to check the configuration, profile and TLS files before starting the hub.
+- Use `dc24h.exe --config FILE --backup-database FILE` and `--restore-database FILE` for the shared native hub database format. Write to a private NTFS directory and restore into a prepared empty hub database. The managed `backup.ps1` workflow also saves the dependent Stage IV and Remote WebAdmin state.
 - Set `address` to an IPv4 or IPv6 literal. Set `adc_port` to zero for TLS only. For ADCS set a distinct positive `adcs_port`, `certificate` to a PEM server chain, and `private_key` to its protected PEM key. Keep at least one listener. The default TLS handshake timeout is 10 seconds.
 - Console mode can omit `api_token_file`. The installed profile needs the generated 64-hex-character token for its health check. Test it with `dc24h.exe --status PATH_TO_TOKEN`.
 - For local MariaDB add a `database` object with `name`, `user`, `port`, and `password_file`. Use a TLS-capable server such as the tested MariaDB 11.4.14. For a new empty hub database, stop the hub and run `dc24h.exe --config FILE --migrate` with migration privileges. Normal startup requires clean hub schema 14. WebAdmin migration 11 remains the Stage IV compatibility marker. Windows status does not need the Stage IV database.

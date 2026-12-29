@@ -21,15 +21,18 @@ async function main() {
   process.stdin.resume();
 
   const executable = win32.join(bin, "dc24h-account-admin.exe");
-  const privateData = await invokePrivateProgram(executable, ["--read-gateway-config", credentials],
-    Buffer.alloc(0), 4000, 65_536);
-  const settings = (() => {
+  const loadSettings = async () => {
+    const privateData = await invokePrivateProgram(executable, ["--read-gateway-config", credentials],
+      Buffer.alloc(0), 4000, 65_536);
     try { return windowsStage4Runtime(decodeJson(privateData)); }
     finally { privateData.fill(0); }
-  })();
+  };
+  const settings = await loadSettings();
   const backend = publicBackend(windowsStage4Transport({ executable, tokenFile: settings.accountTokenFile,
-    authoritySid: settings.accountAuthoritySid, hub: settings.hubTokenFile ? {
+    authoritySid: settings.accountAuthoritySid, liveHubControl: settings.liveHubControl, hub: settings.hubTokenFile ? {
       executable: win32.join(bin, "dc24h.exe"), tokenFile: settings.hubTokenFile,
+    } : undefined, maintenance: settings.maintenanceTokenFile ? {
+      executable: win32.join(bin, "dc24h-maintenance.exe"), tokenFile: settings.maintenanceTokenFile,
     } : undefined,
   }));
   const mailer = windowsStage4Mailer(settings.smtp, settings.mailFrom);
@@ -38,19 +41,40 @@ async function main() {
     await db.check();
     for (let attempt = 0; ; attempt++) {
       stop.signal.throwIfAborted();
-      if (await backend.health() && (!settings.hubTokenFile ||
-          await backend.hubRead("ready").then(() => true, () => false))) break;
+      const monitoring = !settings.hubTokenFile || await backend.hubRead("ready").then(() => true, () => false);
+      const moderation = !settings.liveHubControl || (monitoring && await backend.hubRead("users").then(value =>
+        value && typeof value === "object" && "moderation_instance" in value && typeof value.moderation_instance === "string", () => false));
+      if (monitoring && moderation && await backend.health()) break;
       if (attempt === 2) throw Error("Stage IV account or hub bridge unavailable");
       await sleep(500, undefined, { signal: stop.signal });
     }
     stop.signal.throwIfAborted();
     const hubMonitor = settings.hubTokenFile !== undefined;
+    const windowsMaintenance = settings.maintenanceTokenFile !== undefined;
     const app = windowsStage4Loopback(settings.tls,
-      databasePublicGateway({ db, backend, origin: settings.origin,
-        capabilities: { hubMonitor, hubControl: false, tlsControl: false, geoip: hubMonitor ? "read" : "none" },
+      databasePublicGateway({ db, backend, origin: settings.origin, allowHttp: settings.allowHttp,
+        capabilities: { hubMonitor, hubControl: settings.liveHubControl === true, tlsControl: windowsMaintenance,
+          windowsMaintenance, geoip: windowsMaintenance ? "manage" : hubMonitor ? "read" : "none" },
         ...mailer }));
     const cleanup = setInterval(() => { void db.clean().catch(() => {}); }, 60_000);
     cleanup.unref();
+    let activeCertificate = settings.tls.certificate;
+    let activeKey = settings.tls.key;
+    let reading = false;
+    const renewal = windowsMaintenance ? setInterval(() => {
+      if (reading || stop.signal.aborted) return;
+      reading = true;
+      void loadSettings().then(({ tls }) => {
+        if (stop.signal.aborted || (tls.certificate === activeCertificate && tls.key === activeKey)) return;
+        const { proxyCa, proxyFingerprint } = settings.tls;
+        if (tls.proxyCa !== proxyCa || tls.proxyFingerprint !== proxyFingerprint) return;
+        app.setSecureContext({ cert: tls.certificate, key: tls.key, ca: proxyCa, minVersion: "TLSv1.2" });
+        activeCertificate = tls.certificate;
+        activeKey = tls.key;
+      }).catch(() => { process.stderr.write("Stage IV TLS refresh refused\n"); })
+        .finally(() => { reading = false; });
+    }, 5000) : undefined;
+    renewal?.unref();
     try {
       await new Promise<void>((resolve, reject) => {
         stop.signal.addEventListener("abort", () => {
@@ -60,7 +84,7 @@ async function main() {
         app.once("error", reject);
         app.listen({ port: 4278, host: "127.0.0.1", exclusive: true }, () => process.stdout.write("stage4-ready\n"));
       });
-    } finally { clearInterval(cleanup); }
+    } finally { clearInterval(cleanup); clearInterval(renewal); }
   } finally { await db.close(); }
 }
 

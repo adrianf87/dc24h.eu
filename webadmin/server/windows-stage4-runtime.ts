@@ -1,6 +1,7 @@
 import { createServer } from "node:https";
 import type { RequestListener } from "node:http";
 import { TLSSocket } from "node:tls";
+import { MAXMINDDB_UPLOAD_TIMEOUT } from "../src/lib/maxminddb.ts";
 import { isSafeMailbox } from "./public-msmtp.ts";
 import { isWebAdminOrigin } from "./stage4-apache-site.ts";
 import { installerDatabase, stage4Identifier } from "./stage4-store.ts";
@@ -19,6 +20,8 @@ type WindowsRuntime = RuntimeConfiguration & {
   origin: string; mailFrom: string;
   accountTokenFile: string; accountAuthoritySid: string;
   hubTokenFile?: string;
+  maintenanceTokenFile?: string;
+  liveHubControl?: boolean;
   smtp: WindowsStage4Smtp;
   tls: ProxyTls;
 };
@@ -27,7 +30,8 @@ export function windowsStage4Runtime(value: unknown): WindowsRuntime {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("Missing private Stage IV configuration");
   const settings = value as WindowsRuntime & { activation?: unknown };
   if (settings.activation !== activation || settings.environment !== "production" ||
-      !isWebAdminOrigin(settings.origin) || (settings.allowHttp !== undefined && settings.allowHttp !== false) ||
+      !isWebAdminOrigin(settings.origin, settings.allowHttp === true) ||
+      (settings.allowHttp !== undefined && typeof settings.allowHttp !== "boolean") ||
       !installerDatabase(settings.database) || typeof settings.user !== "string" || !stage4Identifier.test(settings.user) ||
       (settings.externalDatabase !== true && !settings.user.endsWith("_production")) ||
       settings.host !== "127.0.0.1" || settings.socketPath !== undefined ||
@@ -36,6 +40,10 @@ export function windowsStage4Runtime(value: unknown): WindowsRuntime {
       typeof settings.key !== "string" || !/^[0-9a-f]{64}$/.test(settings.key) || !isSafeMailbox(settings.mailFrom) ||
       !isWindowsNativePath(settings.accountTokenFile) || !isWindowsServiceSid(settings.accountAuthoritySid) ||
       (settings.hubTokenFile !== undefined && !isWindowsNativePath(settings.hubTokenFile)) ||
+      (settings.maintenanceTokenFile !== undefined && (!isWindowsNativePath(settings.maintenanceTokenFile) ||
+        [settings.hubTokenFile, settings.accountTokenFile].some(path => path?.toLowerCase() === settings.maintenanceTokenFile!.toLowerCase()))) ||
+      (settings.liveHubControl !== undefined && (typeof settings.liveHubControl !== "boolean" ||
+        (settings.liveHubControl && !settings.hubTokenFile))) ||
       !settings.tls || !pem(settings.tls.certificate, certificate) || !pem(settings.tls.key, key) ||
       !pem(settings.tls.proxyCa, certificate) || !validFingerprint(settings.tls.proxyFingerprint))
     throw Error("Invalid private Windows Stage IV configuration");
@@ -57,7 +65,7 @@ export function windowsStage4Loopback(tls: ProxyTls, handle: RequestListener) {
     }
     handle(req, res);
   });
-  app.requestTimeout = 20_000;
+  app.requestTimeout = MAXMINDDB_UPLOAD_TIMEOUT + 5000;
   app.headersTimeout = 10_000;
   app.maxRequestsPerSocket = 50;
   app.maxConnections = 32;

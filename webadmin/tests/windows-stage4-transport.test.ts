@@ -50,6 +50,15 @@ test("Windows Stage IV transport rejects unsupported paths without launching a h
     tokenFile: "C:\\ProgramData\\dc24h-webadmin\\bridge.token" });
   await assert.rejects(transport("/api/v1/stage4/hub/maxminddb", "GET"),
     (error: unknown) => error instanceof PublicUpstreamError && error.status === 501);
+  const livePath = "/api/v1/stage4/hub/kick";
+  const form = "confirm=KICK&session_digest=" + "d".repeat(64);
+  await assert.rejects(transport(livePath, "POST", form),
+    (error: unknown) => error instanceof PublicUpstreamError && error.status === 501);
+  assert.match(encodeWindowsStage4Request(livePath, "POST", form).toString("ascii"), /^POST \/api\/v1\/stage4\/hub\/kick HTTP\/1\.1/);
+  for (const path of [livePath + "?retry=1", "/api/v1/hub/kick", "/api/v1/stage4/hub/restart"]) {
+    assert.throws(() => encodeWindowsStage4Request(path, "POST", form),
+      (error: unknown) => error instanceof PublicUpstreamError && error.status === 501);
+  }
   assert.throws(() => windowsStage4Transport({ executable: "C:\\Program Files\\dc24h\\bin\\cmd.exe",
     tokenFile: "C:\\ProgramData\\dc24h-webadmin\\bridge.token" }));
   assert.throws(() => windowsStage4Transport({ executable: "C:\\Program Files\\dc24h\\bin\\dc24h-account-admin.exe",

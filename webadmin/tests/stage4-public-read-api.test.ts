@@ -134,6 +134,46 @@ test("Stage IV refuses unsupported Windows host mutations before calling the bac
   } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
 });
 
+test("Windows Stage IV separates Staff TLS readiness from Owner renewal runs", async () => {
+  const identity = { ...user.identity, role: "administrator" };
+  const db = { session: async (token: string) => token === sessionToken ? { ...user, identity } : null,
+    isCsrf: (_scope: string, _token: string, supplied: string) => supplied === csrf,
+    allowed: async () => true, touch: async () => 1800,
+  } as unknown as Stage4Store;
+  const operations: string[] = [];
+  const backend = {
+    tlsRenewal: async (operation: string, digest: string) => {
+      assert.equal(digest, stage4SessionDigest(sessionToken));
+      operations.push(operation);
+      return { schema: 1 };
+    },
+  } as unknown as PublicBackend;
+  const server = createServer(databasePublicGateway({ db, backend, origin, sendCode: async () => false,
+    sendResetLink: async () => false, capabilities: { hubMonitor: true, hubControl: true, tlsControl: true,
+      windowsMaintenance: true, geoip: "manage" },
+  }));
+  try {
+    await once(server.listen(0, "127.0.0.1"), "listening");
+    const address = server.address();
+    assert(address && typeof address !== "string");
+    const send = (path: "check" | "run", supplied = csrf) => new Promise<number>((resolve, reject) => {
+      const req = request({ host: "127.0.0.1", port: address.port, path: "/stage4/v1/tls/renewal/" + path,
+        method: "POST", headers: { Host: host, Origin: origin, "X-DC24H-Stage4-IP": "192.0.2.10",
+          "Content-Type": "application/json", "Content-Length": 2, "X-DC24H-Stage4-Csrf": supplied,
+          Cookie: "__Host-dc24h_stage4_session=" + sessionToken },
+      }, response => { response.resume(); resolve(response.statusCode ?? 0); });
+      req.on("error", reject);
+      req.end("{}");
+    });
+    assert.equal(await send("check"), 200);
+    assert.equal(await send("run"), 403);
+    identity.role = "owner";
+    assert.equal(await send("run", ""), 403);
+    assert.equal(await send("run"), 200);
+    assert.deepEqual(operations, ["check", "run"]);
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+});
+
 test("Stage IV public read adapters enforce OTP session, role, method and revocation", async () => {
   let actor: typeof user | null = user;
   let revokeDuringRead = false;

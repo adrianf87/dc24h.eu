@@ -19,11 +19,11 @@ const identities = [
 ];
 const host = "127.0.0.1";
 
-// A TCP peer that never sent a TLS ClientHello can close with FIN or RST.
-// Always require an actual close and reject connection/setup errors.
-function pendingClose(socket: Socket) {
+// For an expected disconnect, Windows may use FIN or RST.
+// Always require an actual close and reject other socket errors.
+export function expectSocketClose(socket: Socket) {
   return new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => { reject(new Error("Pending connection did not close")); socket.destroy(); }, 6000);
+    const timer = setTimeout(() => { reject(new Error("Expected socket disconnect did not occur")); socket.destroy(); }, 6000);
     socket.once("error", err => {
       if ((err as NodeJS.ErrnoException).code !== "ECONNRESET") reject(err);
     });
@@ -31,7 +31,8 @@ function pendingClose(socket: Socket) {
   });
 }
 
-async function login(host: string, port: number, ca: Buffer | null, i: number) {
+export async function login(host: string, port: number, ca: Buffer | null, i: number,
+  credential?: { nickname: string; respond: (nonce: string) => string }) {
   const socket = ca ? secureConnect({ host, port, ca, servername: "localhost" }) : connect(port, host);
   socket.setTimeout(8000, () => socket.destroy());
   const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
@@ -49,7 +50,12 @@ async function login(host: string, port: number, ca: Buffer | null, i: number) {
   const sid = (await until("ISID ")).slice(5);
   assert.match(sid, /^[A-Z2-7]{4}$/);
   const active = host === "::1" ? "I6::1 SUTCP6" : "I4127.0.0.1 SUTCP4";
-  socket.write(`BINF ${sid} NIWinUser${i} ${identities[i]} ${active}\n`);
+  socket.write(`BINF ${sid} NI${credential?.nickname ?? `WinUser${i}`} ${identities[i]} ${active}\n`);
+  if (credential) {
+    const response = credential.respond((await until("IGPA ")).slice(5));
+    assert.match(response, /^[A-Z2-7]{39}$/);
+    socket.write(`HPAS ${response}\n`);
+  }
   await until("BINF " + sid);
   await until("IMSG Software:\\sdc24h.eu\\s" + WEBADMIN_VERSION);
   return { socket, sid, until };
@@ -162,7 +168,7 @@ export async function exercise(executable: string, directory: string) {
     const stalled = connect(config.adcs_port, listener);
     await once(stalled, "connect");
     const start = performance.now();
-    await pendingClose(stalled);
+    await expectSocketClose(stalled);
     assert(performance.now() - start >= 800, "Handshake was closed before its deadline");
     let count = 0;
     for (const tls of [false, true]) {
@@ -173,7 +179,8 @@ export async function exercise(executable: string, directory: string) {
         const second = await login(listener, port, ca, 1);
         try {
           await first.until("BINF " + second.sid);
-          first.socket.write(`BMSG ${first.sid} test${round}\n`);
+          const oversized = round === 0 ? `BMSG ${first.sid} ${"a".repeat(16_384)}\n` : "";
+          first.socket.write(oversized + `BMSG ${first.sid} test${round}\n`);
           await second.until(`BMSG ${first.sid} test${round}`);
           second.socket.write(`BMSG ${second.sid} reply${round}\n`);
           await first.until(`BMSG ${second.sid} reply${round}`);
@@ -234,7 +241,7 @@ export async function windowsIntegration(executable: string, directory: string) 
     const settings = JSON.parse(readFileSync(config, "utf8"));
     const pending = connect(settings.adcs_port, settings.address ?? host);
     await once(pending, "connect");
-    const closed = pendingClose(pending);
+    const closed = expectSocketClose(pending);
     await pause(100);
     child.stdin.end("stop\n");
     const [[code]] = await Promise.all([exit, closed]);

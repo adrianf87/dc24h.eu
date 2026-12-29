@@ -1,9 +1,12 @@
 #include "hub.hpp"
+#include "dc24h/adcs/tls.hpp"
+#include "dc24h/configuration/configuration.hpp"
 #include "dc24h/platform/inet.hpp"
 #include "dc24h/platform/windows.hpp"
 #include "dc24h/version.hpp"
 #ifdef DC24H_WINDOWS_DATABASE
 #include "dc24h/accounts/adc_authentication.hpp"
+#include "dc24h/audit/repository.hpp"
 #include "dc24h/bans/repository.hpp"
 #endif
 
@@ -16,8 +19,11 @@ std::stop_source shutdown_source;
 SERVICE_STATUS_HANDLE service{};
 std::mutex service_mutex;
 std::string config_file;
+std::string database_archive;
+std::vector<std::string> hub_arguments{"dc24h.exe"};
+bool foreground_fixture{};
 constexpr wchar_t service_name[] = L"dc24h";
-enum class Mode { run, check_config, migrate, database_status, check_database };
+enum class Mode { run, check_config, show_configuration, help, migrate, database_status, check_database, backup, restore };
 
 [[noreturn]] void invalid() { throw std::invalid_argument("Invalid Windows hub configuration"); }
 
@@ -43,37 +49,18 @@ void ready() {
     }
 }
 
-int execute(Mode mode) {
-    WSADATA data{};
-    if (WSAStartup(MAKEWORD(2, 2), &data)) { throw std::runtime_error("Winsock initialization failed"); }
-    struct Cleanup { ~Cleanup() { WSACleanup(); } } cleanup;
-    auto settings = load_settings(config_file);
+Settings read_settings(bool environment = true) {
+    auto settings = load_settings(config_file, hub_arguments, environment);
+    settings.live_same_user = foreground_fixture;
     settings.database.shutdown = shutdown_source.get_token();
-    if (mode == Mode::check_config) {
-        std::cout << "Configuration OK\n";
-        return 0;
-    }
+    return settings;
+}
+
+void prepare_runtime_settings(Settings& settings) {
 #ifdef DC24H_WINDOWS_DATABASE
     if (settings.database.enabled) {
-        if (mode != Mode::run) {
-            settings.database.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(settings.database.timeout);
-        }
         database::Connection db(settings.database);
-        if (mode == Mode::migrate) {
-            std::cout << "Applied migrations " << database::migrate(db) << std::endl;
-            return 0;
-        }
-        if (mode == Mode::check_database) {
-            db.ping();
-            std::cout << "Database connection OK\n";
-            return 0;
-        }
         const auto schema = database::inspect_migrations(db);
-        if (mode == Mode::database_status) {
-            std::cout << "Database schema version=" << schema.current_version << " latest=" << schema.latest_version
-                      << " pending=" << schema.pending << " dirty=" << (schema.dirty ? "yes" : "no") << '\n';
-            return schema.dirty ? 1 : 0;
-        }
         if (schema.dirty || schema.pending || schema.current_version != 14) {
             throw std::runtime_error("MariaDB requires a clean version 14 schema");
         }
@@ -85,20 +72,157 @@ int execute(Mode mode) {
             settings.login.moderation = std::make_shared<admin::LiveModeration>();
         }
     }
+#else
+    (void)settings;
 #endif
-    if (mode != Mode::run) { throw std::runtime_error("This command requires a configured database"); }
+}
+
+void finish_restart(const RestartAudit& record, bool succeeded) noexcept {
+#ifdef DC24H_WINDOWS_DATABASE
+    try {
+        auto options = record.database;
+        options.shutdown = {};
+        options.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(options.timeout);
+        database::Connection connection(options);
+        audit::Repository(connection).finish_service(record.event, record.actor, succeeded);
+    } catch (const std::exception&) {
+        logging::report_diagnostic("Hub restart audit outcome unavailable", true);
+    }
+#else
+    (void)record;
+    (void)succeeded;
+#endif
+}
+
+std::optional<RestartRequest> run_cycle(const Settings& settings, std::optional<RestartAudit>& activating,
+                                       std::optional<Settings>& fallback) {
     logging::Logger logger(settings.logging);
     logger.info("Starting dc24h.eu");
     logger.event_json(logging::JsonCategory::hub, "hub_starting", {{"version", version}});
-    try { run(settings, logger, shutdown_source.get_token(), ready); }
+    try {
+        auto restart = run(settings, logger, shutdown_source.get_token(), [&] {
+            if (activating) {
+                finish_restart(*activating, !shutdown_source.stop_requested());
+                activating.reset();
+                fallback.reset();
+            }
+            ready();
+        }, [] { return read_settings(); });
+        if (restart) {
+            logger.info("Restarting dc24h.eu");
+            logger.event_json(logging::JsonCategory::hub, "hub_restarting", {{"audit_id", restart->audit.event}});
+        } else {
+            logger.info("Core stopped");
+            logger.event_json(logging::JsonCategory::hub, "hub_stopped", {{"outcome", "completed"}});
+        }
+        return restart;
+    }
     catch (...) {
         logger.error("Hub failure");
         logger.event_json(logging::JsonCategory::hub, "hub_failed");
         throw;
     }
-    logger.info("Core stopped");
-    logger.event_json(logging::JsonCategory::hub, "hub_stopped", {{"outcome", "completed"}});
+}
+
+int run_hub(Settings settings) {
+    const auto stop = shutdown_source.get_token();
+    std::optional<Settings> fallback;
+    std::optional<RestartAudit> activating;
+    while (!stop.stop_requested()) {
+        try {
+            auto restart = run_cycle(settings, activating, fallback);
+            if (!restart) { break; }
+            fallback.emplace(std::move(settings));
+            if (const auto& live = restart->fallback_preferences) {
+                fallback->idle_timeout = live->idle_timeout;
+                fallback->login.chat = live->chat_policy;
+                fallback->login.welcome_text = live->welcome;
+                fallback->login.motd_text = live->motd;
+            }
+            settings = std::move(restart->settings);
+            activating.emplace(std::move(restart->audit));
+            if (settings.protocol_configuration && settings.editable_profile && settings.editable_hublist) {
+                configuration::reload_hub_files(*settings.protocol_configuration, *settings.editable_profile, *settings.editable_hublist);
+                settings.login.hub_profile = *settings.editable_profile->get();
+                settings.login.hublist = settings.editable_hublist->get();
+            }
+            prepare_runtime_settings(settings);
+        } catch (const std::exception&) {
+            if (!activating || !fallback) { throw; }
+            finish_restart(*activating, false);
+            activating.reset();
+            if (stop.stop_requested()) { break; }
+            logging::report_diagnostic("Hub restart failed. Restoring previous startup settings.", true);
+            settings = std::move(*fallback);
+            fallback.reset();
+        }
+    }
+    if (activating) { finish_restart(*activating, false); }
     return 0;
+}
+
+int execute(Mode mode) {
+    WSADATA data{};
+    if (WSAStartup(MAKEWORD(2, 2), &data)) { throw std::runtime_error("Winsock initialization failed"); }
+    struct Cleanup { ~Cleanup() { WSACleanup(); } } cleanup;
+    auto settings = read_settings(mode == Mode::run || mode == Mode::check_config);
+    if (mode == Mode::run) {
+        prepare_runtime_settings(settings);
+        return run_hub(std::move(settings));
+    }
+    if (mode == Mode::check_config) {
+#ifdef DC24H_WINDOWS_DATABASE
+        if (!settings.account_key.empty()) { (void)accounts::AdcSecretKey::load(settings.account_key); }
+#endif
+        if (!settings.adcs_listeners.empty()) {
+            (void)adcs::Context(settings.certificate, settings.private_key, settings.tls_reload_hostname,
+                shutdown_source.get_token());
+        }
+        std::cout << "Configuration OK\n";
+        return 0;
+    }
+    if (mode == Mode::show_configuration) {
+        std::cout << api::configuration_json(settings.configuration) << '\n';
+        return 0;
+    }
+    if (mode == Mode::help) {
+        std::cout << i18n::help(settings.logging.language);
+        std::cout << "\nWindows service: --config FILE --service\n"
+                     "Private monitoring: --status|--users|--ready|--reload-tls TOKEN_FILE\n";
+        return 0;
+    }
+#ifdef DC24H_WINDOWS_DATABASE
+    if (settings.database.enabled) {
+        settings.database.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(settings.database.timeout);
+        database::Connection db(settings.database);
+        if (mode == Mode::migrate) {
+            std::cout << "Applied migrations " << database::migrate(db) << std::endl;
+            return 0;
+        }
+        if (mode == Mode::check_database) {
+            db.ping();
+            std::cout << "Database connection OK\n";
+            return 0;
+        }
+        if (mode == Mode::backup) {
+            const auto report = database::backup(db, database_archive);
+            std::cout << i18n::translate("Database backup written bytes=", settings.logging.language)
+                      << report.bytes << '\n';
+            return 0;
+        }
+        if (mode == Mode::restore) {
+            const auto report = database::restore(db, database_archive);
+            std::cout << i18n::translate("Database backup restored rows=", settings.logging.language)
+                      << report.rows << '\n';
+            return 0;
+        }
+        const auto schema = database::inspect_migrations(db);
+        std::cout << "Database schema version=" << schema.current_version << " latest=" << schema.latest_version
+                  << " pending=" << schema.pending << " dirty=" << (schema.dirty ? "yes" : "no") << '\n';
+        return schema.dirty ? 1 : 0;
+    }
+#endif
+    throw std::runtime_error("This command requires a configured database");
 }
 
 DWORD WINAPI control(DWORD code, DWORD, void*, void*) {
@@ -128,7 +252,9 @@ BOOL WINAPI console(DWORD code) {
 }
 
 int entry(int argc, wchar_t** argv) {
-    if (argc == 4 && std::wstring_view(argv[1]) == L"--gateway-read") {
+    const std::wstring_view command = argc > 1 ? argv[1] : L"";
+    if (argc == 4 && (command == L"--gateway-read" || command == L"--remote-read")) {
+        const bool remote = command == L"--remote-read";
         const std::wstring_view route = argv[2];
         const std::pair<std::wstring_view, ApiOperation> operations[]{
             {L"status", ApiOperation::status}, {L"users", ApiOperation::users},
@@ -136,7 +262,9 @@ int entry(int argc, wchar_t** argv) {
         };
         for (const auto& [name, operation] : operations) {
             if (route == name) {
-                const auto response = call_gateway_api(utf8(argv[3]), operation);
+                if (remote && operation != ApiOperation::status && operation != ApiOperation::ready) { return 2; }
+                const auto token = utf8(argv[3]);
+                const auto response = remote ? call_remote_api(token, operation) : call_gateway_api(token, operation);
                 std::cout << response << '\n';
                 return response.starts_with("{\"error\":") ? 1 : 0;
             }
@@ -165,16 +293,18 @@ int entry(int argc, wchar_t** argv) {
         if (arg == L"--config" && config_file.empty() && ++i < argc) { config_file = utf8(argv[i]); }
         else if (arg == L"--service") { as_service = true; }
         else if (arg == L"--check-config" && mode == Mode::run) { mode = Mode::check_config; }
-        else if (arg == L"--migrate" && mode == Mode::run) { mode = Mode::migrate; }
+        else if ((arg == L"--migrate" || arg == L"--migrate-database") && mode == Mode::run) { mode = Mode::migrate; }
         else if (arg == L"--database-status" && mode == Mode::run) { mode = Mode::database_status; }
         else if (arg == L"--check-database" && mode == Mode::run) { mode = Mode::check_database; }
-        else if (arg == L"--stop-on-stdin") { stdin_stop = true; }
-        else {
-            std::cerr << "Usage: dc24h.exe [--config FILE] [--service|--stop-on-stdin|--check-config|--migrate|"
-                         "--database-status|--check-database] | [--status|--users|--ready|--reload-tls] TOKEN_FILE | "
-                         "--gateway-read status|users|ready|maxmind TOKEN_FILE | --version\n";
-            return 2;
+        else if (arg == L"--show-configuration" && mode == Mode::run) { mode = Mode::show_configuration; }
+        else if (arg == L"--help" && mode == Mode::run) { mode = Mode::help; }
+        else if ((arg == L"--backup-database" || arg == L"--restore-database") && mode == Mode::run &&
+                 i + 1 < argc && !std::wstring_view(argv[i + 1]).starts_with(L"--")) {
+            database_archive = utf8(argv[++i]);
+            mode = arg == L"--backup-database" ? Mode::backup : Mode::restore;
         }
+        else if (arg == L"--stop-on-stdin") { stdin_stop = true; }
+        else { hub_arguments.push_back(utf8(arg)); }
     }
     if (as_service) {
         if (config_file.empty() || mode != Mode::run || stdin_stop) { invalid(); }
@@ -184,6 +314,7 @@ int entry(int argc, wchar_t** argv) {
     if (!SetConsoleCtrlHandler(console, TRUE)) { throw std::runtime_error("Cannot install console stop handler"); }
     std::jthread watcher;
     if (stdin_stop) {
+        foreground_fixture = true;
         watcher = std::jthread([](std::stop_token stop) {
             DWORD available{};
             while (!stop.stop_requested()) {

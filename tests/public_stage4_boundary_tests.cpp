@@ -68,10 +68,10 @@ void private_authentication(SourceChecks& sources) {
         {"admin@dc24h.eu"});
     sources.check("webadmin/server/public-email-enroll-main.ts", {"STAGE4_EMAIL_ENROLLMENT_GO", "stdin.setRawMode(true)"},
                   {"console.log"});
-    sources.check("src/api/accounts.cpp",
+    sources.check("src/api/accounts/private_access.cpp",
         {"public_account_access_handler", R"(request.method == "POST" && request.target == "/api/v1/admin/access")",
          R"(request.method == "GET" && request.target == "/api/v1/management")",
-         R"code(return response(404, "{\"error\":\"not_found\"}"))code"});
+         R"code(return response(404, R"({"error":"not_found"})"))code"});
     const auto main = sources.check("src/main/hub.cpp", {"DC24H_STAGE4_PRIVATE_AUTH_ACK",
         "make_api(logger, settings, database_options, database_enabled, stage4_private_auth"});
     const auto api = sources.check("src/main/api.cpp", {"dc24h::api::public_account_access_handler(database_options)"});

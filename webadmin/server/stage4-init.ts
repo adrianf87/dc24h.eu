@@ -19,8 +19,8 @@ import {
 } from "./stage4-inventory.ts";
 import { withPinnedPrivateParent } from "./remote-private-path.ts";
 import {
-  account, accountSQL, dbConnectionOptions, escaped, migrateStage4Database, provisionStage4Authority, provisionStage4Gateway,
-  readOnlyTables, sqlAccountHost, table, type DbEndpoint,
+  accountSQL, dbConnectionOptions, escaped, migrateStage4Database, provisionStage4Authority, provisionStage4Gateway,
+  provisionStage4Hub, sqlAccountHost, type DbEndpoint,
 } from "./stage4-database-setup.ts";
 
 const install = "/opt/dc24h";
@@ -455,14 +455,8 @@ async function main() {
         await provisionStage4Gateway(db, name, config.MARIADB_APP_USERNAME, config.MARIADB_APP_PASSWORD, endpoint);
         await provisionStage4Authority(db, name, authUser, authPassword, endpoint);
         if (config.fromInstaller) {
-          await account(db, name, config.MARIADB_HUB_USERNAME, config.MARIADB_HUB_PASSWORD,
-            [...[...readOnlyTables, "dc24h_accounts", "dc24h_account_identities",
-              "dc24h_account_adc_credentials", "dc24h_installed_releases", "dc24h_schema_versions",
-              "dc24h_account_credentials", "dc24h_emails", "dc24h_sessions"]
-              .map(tableName => table(tableName, "SELECT")),
-              table("dc24h_bans", "SELECT, INSERT, UPDATE"), table("dc24h_audit_events", "SELECT, INSERT, UPDATE"),
-              table("dc24h_live_kick_audit", "SELECT, INSERT, UPDATE (`outcome`)")], endpoint, true,
-            config.MARIADB_HUB_UPDATE_PASSWORD === "true");
+          await provisionStage4Hub(db, name, config.MARIADB_HUB_USERNAME, config.MARIADB_HUB_PASSWORD,
+            endpoint, true, config.MARIADB_HUB_UPDATE_PASSWORD === "true");
         }
       }
       phase = "private runtime configuration";

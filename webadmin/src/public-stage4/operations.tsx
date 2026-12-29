@@ -10,6 +10,7 @@ import { HublistPanel } from "./operations/hublist.tsx";
 import { ChatPanel, HubMetricsPanel, HubPanel, OnlineUsersPanel } from "./operations/live.tsx";
 import { MaxMindPanel } from "./operations/maxmind.tsx";
 import { HubProfilePanel } from "./operations/profile.tsx";
+import { WindowsHubService, WindowsStartupSettings } from "./operations/windows-maintenance.tsx";
 import type { Stage4Capabilities } from "../lib/stage4-capabilities.ts";
 import { local, t } from "./operations/shared.tsx";
 
@@ -53,7 +54,8 @@ export function Operations({ csrf, role, overview, capabilities }:
   const content = useRef<HTMLDivElement>(null);
   const owner = role === "owner";
   const available = (view: View) => {
-    if (["hub", "users", "chat", "search", "transfers", "moderation", "configuration"].includes(view)) return capabilities.hubMonitor;
+    if (view === "hub" || view === "configuration") return capabilities.hubMonitor || capabilities.windowsMaintenance === true;
+    if (["users", "chat", "search", "transfers", "moderation"].includes(view)) return capabilities.hubMonitor;
     if (["profile", "hublist"].includes(view)) return capabilities.hubControl;
     if (["certificates", "renewal"].includes(view)) return capabilities.tlsControl;
     return view !== "maxminddb" || capabilities.geoip !== "none";
@@ -107,11 +109,13 @@ export function Operations({ csrf, role, overview, capabilities }:
       </header>
       <div className="api-panel">
         {section === "overview" && overview}
-        {section === "hub" && <HubPanel/>}
+        {section === "hub" && capabilities.hubMonitor && <HubPanel/>}
+        {section === "hub" && capabilities.windowsMaintenance && <WindowsHubService csrf={csrf} owner={owner}/>}
         {section === "users" && <OnlineUsersPanel csrf={csrf} role={role} canKick={capabilities.hubControl}/>}
         {section === "chat" && <ChatPanel/>}
         {(section === "search" || section === "transfers" ||
-          section === "moderation" || section === "configuration") && <HubMetricsPanel view={section}/>}
+          section === "moderation" || section === "configuration") && capabilities.hubMonitor && <HubMetricsPanel view={section}/>}
+        {section === "configuration" && capabilities.windowsMaintenance && <WindowsStartupSettings csrf={csrf} owner={owner}/>}
         {section === "accounts" && <AccountsPanel csrf={csrf} role={role}/>}
         {section === "bans" && <BansPanel csrf={csrf}/>}
         {section === "audit" && <AuditPanel csrf={csrf}/>}
@@ -120,7 +124,7 @@ export function Operations({ csrf, role, overview, capabilities }:
         {section === "hublist" && <HublistPanel csrf={csrf} owner={owner}/>}
         {section === "maxminddb" && <MaxMindPanel csrf={csrf} owner={owner && capabilities.geoip === "manage"}/>}
         {section === "certificates" && <CertificateSettings csrf={csrf} owner={owner}/>}
-        {section === "renewal" && <TlsPanel csrf={csrf} owner={owner}/>}
+        {section === "renewal" && <TlsPanel csrf={csrf} owner={owner} windows={capabilities.windowsMaintenance}/>}
       </div>
     </div>
   </div>;

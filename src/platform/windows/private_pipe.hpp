@@ -12,6 +12,7 @@ inline constexpr DWORD token_reload_interval = 1000;
 
 [[noreturn]] void fail();
 std::wstring virtual_service_sid(std::wstring_view text);
+std::wstring lookup_service_sid(std::wstring_view name);
 
 class Token final {
 public:
@@ -53,6 +54,6 @@ private:
 
 Handle create(const wchar_t* endpoint, DWORD maximum, const PipeTokenPrincipals& principals);
 Handle open(const wchar_t* endpoint);
-bool trusted_client(HANDLE pipe, const PipeTokenPrincipals& principals);
+bool trusted_client(HANDLE pipe, const PipeTokenPrincipals& principals, bool peer_only = false);
 
 } // namespace dc24h::windows::private_pipe

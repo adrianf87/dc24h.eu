@@ -2,7 +2,10 @@ import { parseAccount, parseAccounts, parseStaff } from "../src/lib/accounts.ts"
 import { parseAdmin } from "../src/lib/admin.ts";
 import { parseAudit } from "../src/lib/audit.ts";
 import { BAN_FILTERS, parseBanResult, parseBans } from "../src/lib/bans.ts";
-import { CERTIFICATE_TARGETS, isCertbotDirectory, parseCertificateSettings } from "../src/lib/certificates.ts";
+import { CERTIFICATE_TARGETS, isCertbotDirectory, isWindowsAcmeDirectory, parseCertificateSettings } from "../src/lib/certificates.ts";
+import { EDITABLE_SETTINGS, validSetting } from "../src/lib/configuration-editor.ts";
+import type { EditableSetting } from "../src/lib/configuration-editor.ts";
+import { parseHubServiceResult } from "../src/lib/hub-service.ts";
 import { isBotNickname, isHubName, isHubProfileField, parseHubName, parseHubProfile } from "../src/lib/hub-name.ts";
 import {
   HUBLIST_INTERVAL_MAX, isHublistAddress, isHublistEntryAddress, isHublistEntryNumber, isHublistMetadata,
@@ -12,6 +15,7 @@ import { parseManagement } from "../src/lib/management.ts";
 import { accountPassword } from "../src/lib/account-password.ts";
 import { ACCOUNT_ROLES } from "../src/lib/roles.ts";
 import { isLimitScope, isShareBytes, isUserLimitCount, parseShareLimitsResult, parseUserLimitsResult } from "../src/lib/user-limits.ts";
+import { maintenanceRevision, parseWindowsConfiguration, parseWindowsService } from "../src/lib/windows-maintenance.ts";
 import { maxStage4SessionIdleSeconds } from "./stage4-store.ts";
 
 type Validator = (value: string) => boolean;
@@ -90,7 +94,15 @@ const operations = {
   "certificates.status": { fields: {}, parse: parseCertificateSettings },
   "certificates.set": { writes: true, fields: { target: value => (CERTIFICATE_TARGETS as readonly string[]).includes(value),
     mode: value => value === "custom" || value === "letsencrypt",
-    directory: value => value === "" || isCertbotDirectory(value) }, parse: parseCertificateSettings },
+    directory: value => value === "" || isCertbotDirectory(value) || isWindowsAcmeDirectory(value) }, parse: parseCertificateSettings },
+  "service.status": { fields: {}, parse: parseWindowsService },
+  "service.start": { writes: true, fields: {}, parse: value => parseHubServiceResult(value, "start") },
+  "service.stop": { writes: true, fields: {}, parse: value => parseHubServiceResult(value, "stop") },
+  "service.restart": { writes: true, fields: {}, parse: value => parseHubServiceResult(value, "restart") },
+  "configuration.read": { fields: {}, parse: parseWindowsConfiguration },
+  "configuration.validate": { fields: { revision: maintenanceRevision }, parse: parseWindowsConfiguration },
+  "configuration.write": { writes: true, fields: { revision: maintenanceRevision }, parse: parseWindowsConfiguration },
+  "configuration.restore": { writes: true, fields: { revision: maintenanceRevision }, parse: parseWindowsConfiguration },
   "admin": { fields: {}, parse: parseAdmin },
   "accounts.list": { fields: cursor, parse: parseAccounts },
   "accounts.staff": { fields: cursor, parse: parseStaff },
@@ -118,7 +130,9 @@ const operations = {
 export type PublicAdminOperation = keyof typeof operations;
 export type PublicAdminInput<K extends PublicAdminOperation> =
   Record<keyof typeof operations[K]["fields"], string> &
-  (K extends "hub.profile.set" ? Partial<Record<keyof typeof botFields | keyof typeof sendUserInfoField, string>> : unknown);
+  (K extends "hub.profile.set" ? Partial<Record<keyof typeof botFields | keyof typeof sendUserInfoField, string>> : unknown) &
+  (K extends "configuration.validate" | "configuration.write" ? Partial<Record<EditableSetting, string>> : unknown) &
+  (K extends "configuration.write" | "configuration.restore" ? { confirm_idle_off?: "1" } : unknown);
 export type PublicAdminResult<K extends PublicAdminOperation> = ReturnType<typeof operations[K]["parse"]>;
 
 export function readAdminInput(input: Record<string, unknown>) {
@@ -128,8 +142,16 @@ export function readAdminInput(input: Record<string, unknown>) {
   const { fields, parse } = operations[name];
   const hasBot = name === "hub.profile.set" && (Object.hasOwn(values, "bot_nickname") || Object.hasOwn(values, "bot_description"));
   const hasSendUserInfo = name === "hub.profile.set" && Object.hasOwn(values, "send_user_info");
+  const changes = name === "configuration.validate" || name === "configuration.write"
+    ? EDITABLE_SETTINGS.filter(key => Object.hasOwn(values, key)) : [];
+  if ((name === "configuration.validate" || name === "configuration.write") && !changes.length) return null;
+  const idleConfirmation = (name === "configuration.write" || name === "configuration.restore") &&
+    Object.hasOwn(values, "confirm_idle_off");
+  if (name === "configuration.write" && values.network_idle_timeout === "0" && !idleConfirmation) return null;
   const entries = Object.entries<Validator>({
     ...fields, ...(hasBot ? botFields : {}), ...(hasSendUserInfo ? sendUserInfoField : {}),
+    ...Object.fromEntries(changes.map(key => [key, (value: string) => validSetting(key, value)])),
+    ...(idleConfirmation ? { confirm_idle_off: (value: string) => value === "1" } : {}),
   });
   if (Object.keys(values).length !== entries.length || !entries.every(([field, valid]) =>
     Object.hasOwn(values, field) && typeof values[field] === "string" && valid(values[field]))) return null;
