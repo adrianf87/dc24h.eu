@@ -1,6 +1,6 @@
 # Windows Server 2022 and 2025 x64
 
-Build 92 introduces an experimental Windows profile. The native hub shares C++20 ADC login, Tiger/192, accounts, chat, search, transfers, bans, quotas, SQL migrations and OpenSSL policy with Linux. Winsock and an IOCP loop own the Windows connections. TLS uses memory BIOs so a 64-bit socket never passes through an integer file descriptor. The Linux service keeps its epoll reactor.
+Build 94 targets Windows Server 2022 and 2025 x64. The native hub shares C++20 ADC login, Tiger/192, accounts, chat, search, transfers, bans, quotas, SQL migrations and OpenSSL policy with Linux. Windows uses Winsock and IOCP for connections and memory BIOs for TLS over 64-bit socket handles.
 
 The Windows profile supports native hub and WebAdmin services, offline backup and recovery, and deployment of renewed ADCS certificates. Stage IV supports account and ban management, live moderation and configuration, and host maintenance. Private Remote WebAdmin supports TOTP and WebAuthn with NTFS-backed state. [Stage IV service setup](STAGE_IV_DEDICATED_SERVICE.md) · [Remote WebAdmin setup](REMOTE_GATEWAY.md)
 
@@ -61,6 +61,23 @@ Use a trusted ZIP from the intended commit. The SHA-256 inventory detects change
 Back up data and private files before an update. Close the local panel, extract the new package and run its installer. Build 94 accepts an installed Build 92, 93 or 94 with matching migration levels. The installer verifies both inventories, waits for the service process to stop, swaps directories and checks the new hub through the configured token. After a successful check it restores the prior service state. A failed startup or status check restores the former directory and restarts a previously running service. Compatible updates leave SQL, secrets, ACLs and operator settings in place. Cross-platform upgrades and automatic schema changes are unsupported.
 
 The installer serializes installation, upgrades and backup operations. After an unexpected termination, inspect the service, program directories and inventory before retrying. Rebuild the ZIP and inventory for every corrected Build 94 revision, including the EXE, DLLs and `windows-local.mjs` adapter. Migration levels remain 14 for the hub and 11 for WebAdmin.
+
+Run `./install.ps1 -UpgradePlan` from the candidate package to inspect the installed and candidate versions, migration levels, service states and payload changes before the upgrade rehearsal.
+
+### First installation with MariaDB and Stage IV
+
+Use the MariaDB-enabled package, Node.js 24 at `%ProgramFiles%\nodejs\node.exe` and a running MariaDB instance on loopback. Copy [setup.example.json](../../packaging/windows/setup.example.json) into a private NTFS directory as `setup.json`. Keep the referenced files in that directory and restrict access to the installer account, SYSTEM and Administrators. Select a new database name and three unused SQL service users. The MariaDB administrator needs permission to create the schema, users and grants.
+
+- Use the [INI example](../../packaging/windows/dc24h.ini.example) for ADC and ADCS listeners and hub policies. Put the ADCS certificate chain and key in the PEM files named in `setup.json`. The installer writes database, authentication and TLS paths into the managed JSON.
+- Use the [Stage IV runtime example](../../packaging/windows/stage4-runtime.example.json) for the public origin, SMTP and the loopback proxy's mutual TLS. Set `activation` to `OWNER_WEBADMIN_PUBLIC_ACTIVATION_GO`. The installer generates SQL credentials, the runtime key and private service tokens.
+- Supply a mailbox and password for the WebAdmin Owner. Supply the ADC client's CID, nickname, account password and separate ADCS password for the Hub Owner. The installer reports the WebAdmin Owner account ID after activation.
+
+```powershell
+.\install.ps1 -Configuration C:\Private\setup.json -CheckConfiguration
+.\install.ps1 -Configuration C:\Private\setup.json
+```
+
+The first command validates the hub and Stage IV configuration files. The second applies both migration catalogs, provisions the Owners, and starts the hub, account, gateway and maintenance services. The Stage IV services use delayed automatic startup. When activation fails, the installer removes the services, schema and SQL users created by that attempt. Connect the public HTTPS front end to the Stage IV loopback gateway as described in [Stage IV dedicated service](STAGE_IV_DEDICATED_SERVICE.md).
 
 ## Local WebAdmin administration
 

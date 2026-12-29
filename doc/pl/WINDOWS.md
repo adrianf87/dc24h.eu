@@ -1,6 +1,6 @@
 # Windows Server 2022 i 2025 x64
 
-Build 92 wprowadza eksperymentalny profil Windows. Hub współdzieli z Linuksem kod C++20 odpowiedzialny za logowanie ADC, Tiger/192, konta, czat, wyszukiwanie, transfery, bany, limity, migracje SQL i zasady TLS. W Windows połączenia obsługują Winsock i IOCP. OpenSSL wymienia dane przez bufory BIO, dzięki czemu zachowujemy pełną szerokość 64-bitowego uchwytu gniazda. Linux nadal używa epoll.
+Build 94 obsługuje Windows Server 2022 i 2025 x64. Hub współdzieli z Linuksem kod C++20 odpowiedzialny za logowanie ADC, Tiger/192, konta, czat, wyszukiwanie, transfery, bany, limity, migracje SQL i zasady TLS. Windows używa Winsock i IOCP do obsługi połączeń oraz buforów BIO do wymiany danych TLS przez gniazda z 64-bitowymi uchwytami.
 
 Profil Windows obsługuje natywne usługi huba i WebAdmina, kopie zapasowe z odtworzeniem offline oraz wdrażanie odnowionych certyfikatów ADCS. Panel Stage IV obsługuje konta, bany, moderację, zmianę ustawień na żywo i obsługę hosta. Prywatny Remote WebAdmin obsługuje TOTP i WebAuthn oraz zapisuje stan na NTFS. [Konfiguracja usług Stage IV](STAGE_IV_DEDICATED_SERVICE.md) · [Konfiguracja Remote WebAdmin](REMOTE_GATEWAY.md)
 
@@ -61,6 +61,23 @@ Użyj zaufanego archiwum ZIP z wybranego commitu. Inwentarz SHA-256 wykrywa zmia
 Przed aktualizacją wykonaj kopię danych i plików prywatnych. Zamknij panel lokalny, rozpakuj nowy pakiet i uruchom jego instalator. Build 94 przyjmuje zainstalowany Build 92, 93 lub 94 z tymi samymi poziomami migracji. Instalator weryfikuje oba inwentarze, czeka na zakończenie procesu usługi, wymienia katalogi i sprawdza stan nowego huba przez skonfigurowany token. Po pomyślnej kontroli przywraca poprzedni stan usługi. Przy błędzie startu lub kontroli stanu przywraca poprzedni katalog i wznawia wcześniej działającą usługę. Zgodna aktualizacja zachowuje SQL, sekrety, ACL i konfigurację operatora. Aktualizacja między platformami i automatyczna zmiana schematu są poza zakresem tego profilu.
 
 Instalator synchronizuje instalację, aktualizację i kopie zapasowe. Po nieoczekiwanym przerwaniu procesu sprawdź stan usługi, katalogi programu i inwentarz, zanim wznowisz pracę. Każda poprawiona rewizja Build 94 wymaga od nowa wygenerowanego ZIP i inwentarza wraz z EXE, DLL i adapterem `windows-local.mjs`. Poziomy migracji pozostają 14 dla huba i 11 dla WebAdmina.
+
+Uruchom `./install.ps1 -UpgradePlan` z pakietu przeznaczonego do wdrożenia, aby przed próbą aktualizacji sprawdzić obie wersje, poziomy migracji, stan usług i zmiany w plikach.
+
+### Pierwsza instalacja z MariaDB i Stage IV
+
+Użyj pakietu z obsługą MariaDB, Node.js 24 w `%ProgramFiles%\nodejs\node.exe` oraz działającej instancji MariaDB w pętli zwrotnej. Skopiuj [setup.example.json](../../packaging/windows/setup.example.json) do prywatnego katalogu na NTFS jako `setup.json`. Umieść tam wskazane pliki i ogranicz dostęp do konta instalatora, SYSTEM i Administratorów. Wybierz nową nazwę bazy i trzy nieużywane konta SQL. Administrator MariaDB potrzebuje uprawnień do tworzenia schematu, kont i przydzielania uprawnień.
+
+- Skorzystaj z [przykładowego INI](../../packaging/windows/dc24h.ini.example), aby ustawić nasłuch ADC i ADCS oraz polityki huba. Zapisz łańcuch certyfikatów ADCS i klucz w plikach PEM wskazanych w `setup.json`. Instalator zapisze ścieżki bazy, uwierzytelniania i TLS w konfiguracji JSON usługi.
+- Skorzystaj z [przykładowej konfiguracji Stage IV](../../packaging/windows/stage4-runtime.example.json), aby ustawić publiczny adres, SMTP i wzajemne uwierzytelnianie TLS z lokalnym proxy. Ustaw `activation` na `OWNER_WEBADMIN_PUBLIC_ACTIVATION_GO`. Instalator wygeneruje hasła SQL, klucz konfiguracji i prywatne tokeny usług.
+- Podaj skrzynkę pocztową i hasło konta Owner WebAdmina. Dla konta Owner huba podaj CID klienta ADC, pseudonim, hasło konta i osobne hasło ADCS. Po uruchomieniu instalator poda identyfikator konta Owner WebAdmina.
+
+```powershell
+.\install.ps1 -Configuration C:\Private\setup.json -CheckConfiguration
+.\install.ps1 -Configuration C:\Private\setup.json
+```
+
+Pierwsze polecenie sprawdza konfigurację huba i Stage IV. Drugie wykonuje oba zestawy migracji, zakłada konta Owner oraz uruchamia hub, obsługę kont, bramę i usługę konserwacji. Usługi Stage IV korzystają z automatycznego startu z opóźnieniem. Przy błędzie uruchomienia instalator usuwa usługi, schemat i konta SQL utworzone w tej próbie. Połącz publiczny serwer HTTPS z lokalną bramą według [instrukcji Stage IV](STAGE_IV_DEDICATED_SERVICE.md).
 
 ## Administracja w lokalnym WebAdmin
 

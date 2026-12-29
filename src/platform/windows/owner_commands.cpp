@@ -94,7 +94,7 @@ void reload(const Settings& current, const Settings& candidate, configuration::H
 void verify_restart(const Settings& candidate, std::stop_token stop) {
     if (!candidate.account_key.empty()) { (void)accounts::AdcSecretKey::load(candidate.account_key); }
     if (!candidate.adcs_listeners.empty()) {
-        (void)adcs::Context(candidate.certificate, candidate.private_key, std::string_view{}, stop);
+        (void)adcs::Context(candidate.certificate, candidate.private_key, candidate.tls_reload_hostname, stop);
     }
     if (candidate.database.enabled) {
         auto options = candidate.database;

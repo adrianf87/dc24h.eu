@@ -286,6 +286,10 @@ bool Connection::feed(std::string_view encrypted) noexcept {
            BIO_write(input, encrypted.data(), static_cast<int>(encrypted.size())) == static_cast<int>(encrypted.size());
 }
 
+void Connection::end_input() noexcept {
+    BIO_set_mem_eof_return(SSL_get_rbio(ssl_), 0);
+}
+
 std::string Connection::drain() {
     auto* output = SSL_get_wbio(ssl_);
     const auto size = BIO_ctrl_pending(output);

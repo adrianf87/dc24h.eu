@@ -60,7 +60,8 @@ Copy-Item -LiteralPath "$PSScriptRoot/backup.ps1", "$PSScriptRoot/deploy-certifi
 if (Test-Path -LiteralPath "$payload/bin/dc24h-account-admin.exe") {
     Copy-Item -LiteralPath "$PSScriptRoot/install-stage4.ps1", "$PSScriptRoot/stage4-runtime.example.json",
         "$PSScriptRoot/install-remote.ps1", "$PSScriptRoot/stage4-host-maintenance.ps1",
-        "$PSScriptRoot/public-proxy-tls.psm1", "$PSScriptRoot/deploy-public-certificate.ps1" `
+        "$PSScriptRoot/public-proxy-tls.psm1", "$PSScriptRoot/deploy-public-certificate.ps1",
+        "$PSScriptRoot/bootstrap.psm1", "$PSScriptRoot/setup.example.json" `
         -Destination $maintenance.FullName
 }
 $files = [ordered]@{}

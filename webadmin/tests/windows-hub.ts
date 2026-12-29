@@ -246,10 +246,88 @@ export async function windowsIntegration(executable: string, directory: string) 
     child.stdin.end("stop\n");
     const [[code]] = await Promise.all([exit, closed]);
     assert.equal(code, 0);
-    if (!settings.address && !settings.database) await multipleListeners(executable, directory);
+    if (!settings.address && !settings.database) {
+      await multipleListeners(executable, directory);
+      await transportDiagnostics(executable, directory);
+    }
   } finally {
     clearTimeout(watchdog);
     if (child.exitCode === null) child.kill();
+  }
+}
+
+async function transportDiagnostics(executable: string, directory: string) {
+  const ini = join(directory, "transport.ini");
+  const eventsFile = join(directory, "transport-logs", "connections.jsonl");
+  writeFileSync(ini, `[network]
+listen = 127.0.0.1:16127
+adcs_listen = 127.0.0.1:16128
+[tls]
+certificate = server.pem
+private_key = server.key
+[security]
+tls_handshake_timeout = 1
+partial_frame_timeout = 1
+[logging]
+connection_json_file = transport-logs/connections.jsonl
+`);
+  const hub = spawn(executable, ["--config", ini, "--stop-on-stdin"], { stdio: ["pipe", "pipe", "inherit"] });
+  const exit = once(hub, "exit");
+  const watchdog = setTimeout(() => hub.kill(), 20000);
+  const clients: Socket[] = [];
+  try {
+    const lines = createInterface({ input: hub.stdout });
+    const [ready] = await Promise.race([once(lines, "line"), exit]);
+    assert.equal(ready, "dc24h.eu " + WEBADMIN_VERSION + " ready");
+    const stalled = connect(16128, host);
+    clients.push(stalled);
+    await expectSocketClose(stalled);
+
+    for (const secure of [false, true]) {
+      const socket = secure
+        ? secureConnect({ host, port: 16128, ca: readFileSync(join(directory, "server.pem")), servername: "localhost" })
+        : connect(16127, host);
+      clients.push(socket);
+      const closed = expectSocketClose(socket);
+      let output = "";
+      socket.setEncoding("utf8").on("data", data => { output += data; });
+      await once(socket, secure ? "secureConnect" : "connect");
+      socket.write("\nmalformed-test-frame\nHSUP ADBASE");
+      await closed;
+      assert.match(output, /(?:^|\n)ISTA 240 /);
+    }
+
+    hub.stdin.end("stop\n");
+    const [code] = await exit;
+    assert.equal(code, 0);
+    const raw = readFileSync(eventsFile, "utf8");
+    assert(!raw.includes("malformed-test-frame"));
+    const events = raw.trim().split("\n").map(line => JSON.parse(line));
+    const timeout = events.find(record => record.event === "handshake_timeout");
+    assert.equal(timeout?.tls_timeout_stage, "no_tls_bytes_read");
+    assert.equal(timeout?.transport, "ADCS");
+    for (const transport of ["ADC", "ADCS"]) {
+      const terminal = events.find(record => record.event === "partial_frame_timeout" && record.transport === transport);
+      assert.equal(terminal?.terminal_cause, "partial_frame_timeout");
+      assert.equal(terminal.adc_status, 240);
+      assert.ok(terminal.peer_port > 0);
+      assert.match(terminal.local_endpoint, /^127\.0\.0\.1:1612[78]$/);
+      assert.ok(terminal.received_bytes > 0 && terminal.sent_bytes > 0 && terminal.sent_frames > 0);
+      assert.equal(terminal.keepalives, 1);
+      assert.ok(terminal.invalid_frames >= 1);
+      if (transport === "ADCS") {
+        assert.ok(terminal.tls_version && terminal.tls_cipher);
+        assert.ok(terminal.tls_handshake_calls > 0);
+        assert.ok(terminal.transport_received_bytes > terminal.received_bytes);
+        assert.equal(terminal.tls_close_notify_sent, true);
+        assert.equal(terminal.tls_close_notify_received, true);
+      }
+    }
+    console.log("Windows terminal ADC output, reciprocal TLS shutdown and transport diagnostics passed");
+  } finally {
+    clearTimeout(watchdog);
+    for (const socket of clients) socket.destroy();
+    if (hub.exitCode === null) hub.kill();
   }
 }
 

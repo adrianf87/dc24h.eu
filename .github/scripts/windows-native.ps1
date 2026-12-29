@@ -82,6 +82,8 @@ function New-TestSecret([string]$File) {
     Protect-Secret $File
     [IO.File]::WriteAllText($File, [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)))
 }
+New-Item -ItemType Directory -Path "$root/transport-logs" | Out-Null
+Protect-Secret "$root/transport-logs"
 New-TestSecret "$root/api.token"
 New-TestSecret "$root/wrong.token"
 New-TestSecret "$root/db.password"
@@ -237,6 +239,14 @@ password_file = db.password
     $before = (Get-FileHash $stateFiles).Hash -join ','
     $acls = (Get-Acl -LiteralPath $stateFiles).Sddl -join ','
     $oldInventory = (Get-FileHash "$state/inventory.json").Hash
+    $runningProcess = (Get-CimInstance Win32_Service -Filter "Name='dc24h'").ProcessId
+    $plan = & "$full/install.ps1" -UpgradePlan | ConvertFrom-Json
+    if ($plan.installed_version -cne $oldVersion -or $plan.candidate_version -cne $newVersion -or
+        $plan.hub_status -cne 'Running' -or 'bin/dc24h.exe' -cnotin $plan.changed -or
+        $runningProcess -ne (Get-CimInstance Win32_Service -Filter "Name='dc24h'").ProcessId -or
+        $oldInventory -ne (Get-FileHash "$state/inventory.json").Hash) {
+        throw 'Upgrade plan did not describe the verified payload change without changing the installed service'
+    }
     $env:MYSQL_PWD = $password
     try {
         & "$bin/mariadb.exe" --no-defaults --host=127.0.0.1 --port=16119 --user=dc24h dc24h `

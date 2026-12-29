@@ -11,23 +11,43 @@ import { isWindowsNativePath, windowsStage4Transport } from "./windows-stage4-tr
 
 async function main() {
   const [mode, credentials, bin] = process.argv.slice(2);
-  if (process.platform !== "win32" || mode !== "--scm-child" || process.argv.length !== 5 ||
+  const checkingSetup = mode === "--check-setup";
+  if (process.platform !== "win32" || (mode !== "--scm-child" && !checkingSetup) || process.argv.length !== 5 ||
       !isWindowsNativePath(credentials) || !isWindowsNativePath(bin))
     throw Error("Start Stage IV through its Windows service");
 
   const stop = new AbortController();
-  process.stdin.once("end", () => stop.abort());
-  process.stdin.once("error", () => stop.abort());
-  process.stdin.resume();
+  if (!checkingSetup) {
+    process.stdin.once("end", () => stop.abort());
+    process.stdin.once("error", () => stop.abort());
+    process.stdin.resume();
+  }
 
   const executable = win32.join(bin, "dc24h-account-admin.exe");
   const loadSettings = async () => {
     const privateData = await invokePrivateProgram(executable, ["--read-gateway-config", credentials],
       Buffer.alloc(0), 4000, 65_536);
-    try { return windowsStage4Runtime(decodeJson(privateData)); }
+    try {
+      const input = decodeJson(privateData);
+      if (checkingSetup && input && typeof input === "object" && !Array.isArray(input)) {
+        // SCM registration supplies the final service SID and protected token paths.
+        return windowsStage4Runtime({ ...input,
+          accountTokenFile: win32.join(win32.dirname(credentials), "account.token"),
+          accountAuthoritySid: "S-1-5-80-0-0-0-0-0",
+          hubTokenFile: undefined, maintenanceTokenFile: undefined, liveHubControl: undefined,
+        });
+      }
+      return windowsStage4Runtime(input);
+    }
     finally { privateData.fill(0); }
   };
   const settings = await loadSettings();
+  const mailer = windowsStage4Mailer(settings.smtp, settings.mailFrom);
+  if (checkingSetup) {
+    windowsStage4Loopback(settings.tls, (_req, res) => res.end());
+    process.stdout.write("Stage IV configuration OK\n");
+    return;
+  }
   const backend = publicBackend(windowsStage4Transport({ executable, tokenFile: settings.accountTokenFile,
     authoritySid: settings.accountAuthoritySid, liveHubControl: settings.liveHubControl, hub: settings.hubTokenFile ? {
       executable: win32.join(bin, "dc24h.exe"), tokenFile: settings.hubTokenFile,
@@ -35,7 +55,6 @@ async function main() {
       executable: win32.join(bin, "dc24h-maintenance.exe"), tokenFile: settings.maintenanceTokenFile,
     } : undefined,
   }));
-  const mailer = windowsStage4Mailer(settings.smtp, settings.mailFrom);
   const db = openStage4Store(settings);
   try {
     await db.check();

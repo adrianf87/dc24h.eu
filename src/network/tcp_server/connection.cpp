@@ -1,4 +1,5 @@
 #include "reactor.hpp"
+#include "../connection_diagnostics.hpp"
 
 namespace dc24h::network {
 using namespace tcp_detail;
@@ -21,7 +22,7 @@ void TcpServer::Reactor::disconnect(Iterator iterator, Cause cause, std::optiona
         log_adc_input(server.logger_, "adc_invalid_frame", id, connection, remaining, adc::parse_error_name(*error));
         warn_once(Warning::invalid_frame, "ADC invalid frame rejected; payload omitted");
     }
-    const auto event = diagnostic.value_or(session_event(cause));
+    const auto event = diagnostic.value_or(connection_event(cause));
     log_peer(logging::connection_event_name(event), id, connection, cause);
     server.logger_.connection(event, id, static_cast<bool>(connection.tls));
     // DEL before close; event tokens are never reused even when the OS reuses an fd.

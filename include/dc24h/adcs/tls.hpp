@@ -44,6 +44,7 @@ public:
     // IOCP transports encrypted bytes. No SOCKET is passed through an int.
     explicit Connection(const Context& context);
     [[nodiscard]] bool feed(std::string_view encrypted) noexcept;
+    void end_input() noexcept;
     [[nodiscard]] std::string drain();
 #else
     // The fd must outlive this Connection. SSL_new retains the native context.
