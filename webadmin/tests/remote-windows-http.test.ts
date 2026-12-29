@@ -29,9 +29,8 @@ test("Windows Remote WebAdmin serves only its checksummed Vite dependency tree",
   const directory = mkdtempSync(join(tmpdir(), "dc24h-remote-tree-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   mkdirSync(join(directory, "assets"));
-  mkdirSync(join(directory, ".vite"));
   const entries = {
-    ".vite/manifest.json": JSON.stringify({ "remote.html": { isEntry: true, file: "assets/remote.js", imports: ["shared"] },
+    ".dc24h-vite.json": JSON.stringify({ "remote.html": { isEntry: true, file: "assets/remote.js", imports: ["shared"] },
       shared: { file: "assets/shared.js" }, "index.html": { isEntry: true, file: "assets/main.js" } }),
     "remote.html": "remote only", "index.html": "local only", "assets/remote.js": "remote script",
     "assets/shared.js": "common script", "assets/main.js": "local script",
@@ -71,6 +70,6 @@ test("Windows Remote WebAdmin requires trusted HTTPS, exact SNI and Host on the 
   assert.equal(await request("/", "127.0.0.1:8443", "localhost", certificate), 403);
   assert.equal(await request("/", "localhost:8443", "localhost", certificate), 200);
   assert.equal(await request("/remote/v1/challenge", "localhost:8443", "localhost", certificate), 204);
-  for (const path of ["/index.html", "/api/v1/status", "/.vite/manifest.json", "/remote.html?x=1"])
+  for (const path of ["/index.html", "/api/v1/status", "/.dc24h-vite.json", "/remote.html?x=1"])
     assert.equal(await request(path, "localhost:8443", "localhost", certificate), 404);
 });

@@ -106,7 +106,8 @@ Json verify_tree(const fs::path& directory, bool installed) {
         throw std::runtime_error("the manifest does not match the files in the WebAdmin tree");
     }
     for (const auto& [name, digest] : files.items()) {
-        if (std::ranges::find(entry_files, name) == entry_files.end() && !asset_name(name)) {
+        if (name != ".dc24h-vite.json" && std::ranges::find(entry_files, name) == entry_files.end() &&
+            !asset_name(name)) {
             throw std::runtime_error("unexpected path in WebAdmin manifest");
         }
         const auto file = directory / name;

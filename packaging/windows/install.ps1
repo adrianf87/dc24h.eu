@@ -41,7 +41,7 @@ function Assert-Inventory([string]$Root, $Inventory, [switch]$CurrentRelease) {
             foreach ($name in 'bin/dc24h-account-admin.exe', 'bin/dc24h-webadmin-service.exe',
                 'bin/dc24h-maintenance.exe', 'bin/dc24h-remote-files.node',
                 'webadmin/windows-stage4.mjs', 'webadmin/windows-stage4-database.mjs', 'webadmin/windows-stage4-third-party.txt',
-                'webadmin/windows-remote.mjs', 'webadmin/windows-remote-third-party.txt', 'webadmin/dist/.vite/manifest.json',
+                'webadmin/windows-remote.mjs', 'webadmin/windows-remote-third-party.txt', 'webadmin/dist/.dc24h-vite.json',
                 'webadmin/remote-private-init.mjs', 'webadmin/remote-mfa-tool.mjs', 'webadmin/remote-passkey-recovery.mjs',
                 'webadmin/remote-audit-archive.mjs', 'webadmin/remote-incident-journal.mjs',
                 'database/stage4/0001_tables.sql', 'database/stage4/0011_registration_terms.sql',

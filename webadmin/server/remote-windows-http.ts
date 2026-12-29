@@ -22,7 +22,7 @@ export function readRemoteWindowsAssets(root: string) {
     if (createHash("sha256").update(data).digest("hex") !== inventory.files[name]) throw Error("WebAdmin checksum mismatch");
     return data;
   };
-  const chunks = JSON.parse(load(".vite/manifest.json").toString("utf8")) as Record<string, Chunk>;
+  const chunks = JSON.parse(load(".dc24h-vite.json").toString("utf8")) as Record<string, Chunk>;
   const seen = new Set<string>();
   const assets = new Map<string, Buffer>();
   const add = (name: string) => {

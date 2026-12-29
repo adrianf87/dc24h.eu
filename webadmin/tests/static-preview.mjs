@@ -96,6 +96,7 @@ async function checkPreview(baseURL, isApache) {
       assert.equal((await page.request.get("/index.html")).status(), 403);
       assert.equal((await page.request.get("/remote.html")).status(), 403);
       assert.equal((await page.request.get("/.dc24h-retained-assets.json")).status(), 403);
+      assert.equal((await page.request.get("/.dc24h-vite.json")).status(), 403);
     }
     const https = new URL(baseURL).protocol === "https:";
     if (https) {

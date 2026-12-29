@@ -36,7 +36,9 @@ export default defineConfig({
   },
   preview: { host: "127.0.0.1", port: 4173, strictPort: true },
   build: {
-    sourcemap: false, target: "es2022", manifest: true,
+    sourcemap: false, target: "es2022",
+    // Keep the checksummed chunk inventory alongside the other build metadata.
+    manifest: ".dc24h-vite.json",
     rollupOptions: { input: {
       local: resolve(import.meta.dirname, "index.html"),
       preview: resolve(import.meta.dirname, "preview.html"),
