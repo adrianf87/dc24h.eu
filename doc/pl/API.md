@@ -253,7 +253,17 @@ Limit udziału zapisuje się formularzem z polami `scope`, `min_share` i `max_sh
 
 Limit liczby użytkowników zapisuje się formularzem z polami `scope` i `max_users`. Zakres to `global` lub klucz rangi. Pole `max_users` przyjmuje ciąg dziesiętny albo `default`, które usuwa wpis tego zakresu z profilu. Wartość `0` dla rangi zapisuje wyłączenie jej dodatkowego limitu. Panel wysyła `hub.users.set` z tokenem CSRF. Zapis wymaga `configuration.manage`.
 
+Opcjonalne pole `expected_override` przyjmuje poprzednią zapisaną wartość albo `default`, jeśli w danym zakresie nie było nadpisania. Odpowiedź 409 `stale` informuje o zmianie tego zakresu od odczytu. Odczyt i zapis udostępniają wartości z INI i opcji startowych w `configuration.defaults`. Pole `configuration.global_cli_ceiling` informuje, czy `--max-users` stanowi górny pułap. Te same dane są dostępne w statusie pod `server.user_limit_configuration`.
+
 W `limits` API zwraca wartości wybrane z konfiguracji i profilu z uwzględnieniem `--max-users`. `overrides` zawiera surowe wartości zapisane w profilu, a `editable` określa dostępność zapisu. Status udostępnia te ustawienia w `server.user_limits` i `server.user_limit_overrides`. W `user_capacity` status zwraca migawkę reaktora z polami `sessions`, `global` i `roles`. Każdy zakres ma całkowite `maximum`, `reserved` i `available`. Dostępność rangi uwzględnia wolne miejsca wspólne. Po obniżeniu limitu `reserved` może przejściowo przekraczać `maximum` i wtedy `available` wynosi `0`. [Limity](LIMITS.md)
+
+Odczyt i zapis limitów zwracają `revision` jako ciąg dziesiętny. Status udostępnia ostatnią utrwaloną wersję w `server.user_limit_revision` i wersję odczytaną przez reaktor w `user_capacity.applied_revision`. Obie wersje zaczynają się od zera przy uruchomieniu, a zmiana niezwiązana z limitami ich nie zwiększa.
+
+`user_capacity.denials` udostępnia liczniki `connections`, `sessions`, `global`, `role_changes`, `welcome_output` oraz `roles` z siedmioma kluczami rang. Każdy licznik ma `total` od uruchomienia i `last_minute` z bieżącej sekundy oraz 59 poprzednich. Obie wartości są ciągami dziesiętnymi. Gdy wyczerpią się jednocześnie limit wspólny i limit rangi, rośnie licznik `global`. Przy równych limitach połączeń i sesji rośnie licznik `connections`. `role_changes` liczy odrzucone przeniesienia do pełnej rangi, a `welcome_output` odmowy z powodu rozmiaru listy powitalnej.
+
+`user_capacity.pressure` zawiera próg `threshold_percent` równy 90 oraz łączny czas od uruchomienia z zajętością co najmniej na tym poziomie. `sessions_seconds` i `global_seconds` podają pełne sekundy jako ciągi dziesiętne. Każdy przedział czasu jest rozliczany względem obowiązującego w nim limitu.
+
+`user_capacity.output` podaje limit kolejki na sesję w `per_client_bytes`, wspólny budżet w `total_bytes` i aktualną liczbę bajtów w kolejkach w `queued_bytes`. Współdzielona ramka liczy się do kolejki każdego odbiorcy.
 
 Operacja `certificates.status` zwraca domenę, źródło i katalog certyfikatu osobno dla `hub` i `webadmin`. Owner zapisuje wybór przez `certificates.set` z polami `target`, `mode` i `directory`. W trybie `letsencrypt` podaj katalog Certbota. W trybie `custom` pozostaw pole `directory` puste, aby użyć plików z katalogu przygotowania danej usługi. Zmiana działa po restarcie lub przeładowaniu odpowiedniej usługi.
 

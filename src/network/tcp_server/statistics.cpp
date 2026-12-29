@@ -56,7 +56,7 @@ Statistics TcpServer::statistics() const noexcept {
         input_rate_closed_.load(), parser_work_closed_.load()};
     {
         std::lock_guard lock(user_snapshot_mu_);
-        result.user_capacity_usage = user_capacity_usage_;
+        result.user_capacity_status = user_capacity_status_;
     }
     return result;
 }

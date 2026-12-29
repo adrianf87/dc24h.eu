@@ -131,6 +131,24 @@ void LoginHub::reject(Peer& peer, std::string_view status, std::optional<std::st
     if (sid && enqueue(peer, make_quit(*sid, options), Completion::observe, OutputPolicy::required)) { peer.quit_queued = true; }
 }
 
+bool LoginHub::reject_user_capacity(Peer& peer, users::RegistryError error, accounts::Role role) {
+    const auto now = users::Clock::now();
+    std::string_view description;
+    switch (error) {
+    case users::RegistryError::user_capacity_reached:
+        note_capacity_denial(users::CapacityDenialTracker::Gate::global, now);
+        description = "Hub user limit reached";
+        break;
+    case users::RegistryError::role_capacity_reached:
+        capacity_denials_.record_role(role, now);
+        description = "Hub user limit for this role reached";
+        break;
+    default: return false;
+    }
+    reject(peer, "211", {}, description, users::CloseCause::protocol_rejected, now);
+    return true;
+}
+
 void LoginHub::reject_inf(Peer& peer, std::string_view status, std::string_view command, const InfFieldFailure& failure) {
     std::string parameter;
     if (status == "246") {

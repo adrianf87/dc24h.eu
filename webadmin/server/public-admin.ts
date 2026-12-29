@@ -234,6 +234,7 @@ export type PublicAdminInput<K extends PublicAdminOperation> =
   (K extends "kick.live" ? Partial<Record<keyof typeof kickDetails | "rule_reference", string>> : unknown) &
   (K extends "bans.create" | "bans.revoke" ? { operation_id?: string } : unknown) &
   (K extends "hub.profile.set" ? Partial<Record<keyof typeof botFields | keyof typeof sendUserInfoField, string>> : unknown) &
+  (K extends "hub.users.set" ? { expected_override?: string } : unknown) &
   (K extends "configuration.validate" | "configuration.write" ? Partial<Record<EditableSetting, string>> : unknown) &
   (K extends "configuration.write" | "configuration.restore" ? { confirm_idle_off?: "1" } : unknown);
 export type PublicAdminResult<K extends PublicAdminOperation> = ReturnType<typeof operations[K]["parse"]>;
@@ -245,6 +246,7 @@ export function readAdminInput(input: Record<string, unknown>) {
   const { fields, parse } = operations[name];
   const hasBot = name === "hub.profile.set" && (Object.hasOwn(values, "bot_nickname") || Object.hasOwn(values, "bot_description"));
   const hasSendUserInfo = name === "hub.profile.set" && Object.hasOwn(values, "send_user_info");
+  const expectedUserLimit = name === "hub.users.set" && Object.hasOwn(values, "expected_override");
   const changes = name === "configuration.validate" || name === "configuration.write"
     ? EDITABLE_SETTINGS.filter(key => Object.hasOwn(values, key)) : [];
   if ((name === "configuration.validate" || name === "configuration.write") && !changes.length) return null;
@@ -255,6 +257,7 @@ export function readAdminInput(input: Record<string, unknown>) {
   const trackedBan = (name === "bans.create" || name === "bans.revoke") && Object.hasOwn(values, "operation_id");
   const entries = Object.entries<Validator>({
     ...fields, ...(hasBot ? botFields : {}), ...(hasSendUserInfo ? sendUserInfoField : {}),
+    ...(expectedUserLimit ? { expected_override: value => value === "default" || isUserLimitCount(value) } : {}),
     ...(detailedKick ? kickDetails : {}), ...(trackedBan ? optionalOperation : {}),
     ...(detailedKick && Object.hasOwn(values,"rule_reference") ? { rule_reference: text(64,0) } : {}),
     ...Object.fromEntries(changes.map(key => [key, (value: string) => validSetting(key, value)])),
@@ -263,7 +266,8 @@ export function readAdminInput(input: Record<string, unknown>) {
   if (Object.keys(values).length !== entries.length || !entries.every(([field, valid]) =>
     Object.hasOwn(values, field) && typeof values[field] === "string" && valid(values[field]))) return null;
   const validated = values as Record<string, string>;
-  if (name === "hub.users.set" && validated.scope === "global" && Number(validated.max_users) === 0) return null;
+  if (name === "hub.users.set" && validated.scope === "global" &&
+      [validated.max_users, validated.expected_override].some(value => Number(value) === 0)) return null;
   if (name === "hublist.entry" && !hublistEntryValue[validated.field as keyof typeof hublistEntryValue](validated.value)) return null;
   return { operation: name, values: validated, parse, writes: "writes" in operations[name] };
 }

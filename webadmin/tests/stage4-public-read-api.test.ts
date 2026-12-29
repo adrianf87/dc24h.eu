@@ -366,6 +366,10 @@ test("the user limits API accepts role cap zero and supports restoring configure
   assert.equal(readAdminInput({ ...command, scope: "unknown" }), null);
   assert.equal(readAdminInput({ ...command, max_users: "65536" }), null);
   assert.equal(readAdminInput({ ...command, max_users: "defaults" }), null);
+  assert.equal(readAdminInput({ ...command, expected_override: "default" })?.values.expected_override, "default");
+  assert.equal(readAdminInput({ ...command, expected_override: "0" }), null);
+  assert.equal(readAdminInput({ ...command, scope: "guest", expected_override: "0" })?.values.expected_override, "0");
+  assert.equal(readAdminInput({ ...command, expected_override: "65536" }), null);
 });
 
 test("Stage IV requires explicit HTTP configuration and keeps the two cookie namespaces separate", async () => {

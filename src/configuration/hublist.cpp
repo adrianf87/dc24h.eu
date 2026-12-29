@@ -41,9 +41,13 @@ void reload_hub_files(const Settings& settings, HubProfile& profile, Hublist& hu
         throw ReloadRequiresRestart();
     }
     std::scoped_lock lock(profile.write_mutex_, hublist.write_mutex_);
-    const HubProfile proposed_profile(settings, profile.default_language_);
+    auto proposed_profile = load_initial_profile(settings, profile.default_language_);
     const Hublist proposed_hublist(settings);
-    if (*profile.get() != *proposed_profile.get()) { std::atomic_store(&profile.current_, proposed_profile.get()); }
+    const auto previous_profile = profile.get();
+    HubProfile::assign_user_limit_revision(proposed_profile, *previous_profile);
+    if (*previous_profile != proposed_profile) {
+        std::atomic_store(&profile.current_, std::make_shared<const hub::Profile>(std::move(proposed_profile)));
+    }
     if (*hublist.get() != *proposed_hublist.get()) { std::atomic_store(&hublist.current_, proposed_hublist.get()); }
 }
 

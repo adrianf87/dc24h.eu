@@ -254,7 +254,17 @@ The share limits endpoint accepts form fields `scope`, `min_share` and `max_shar
 
 The user limits endpoint accepts form fields `scope` and `max_users`. Use `global` or a role key as the scope. Send a decimal string or `default` to remove that scope's profile override. A role value of `0` saves a disabled additional cap. The panel sends `hub.users.set` with a CSRF token. Writes require `configuration.manage`.
 
+The optional `expected_override` field accepts the previous saved override or `default` if that scope had no override. HTTP 409 `stale` means the override changed since the read. Reads and writes include the INI and startup values in `configuration.defaults`. The `configuration.global_cli_ceiling` field shows whether `--max-users` sets an upper bound. Status includes these fields under `server.user_limit_configuration`.
+
 The API returns the selected values after applying `--max-users` in `limits`, the raw values saved in the profile in `overrides`, and the edit capability in `editable`. Status exposes the settings as `server.user_limits` and `server.user_limit_overrides`. The top-level `user_capacity` status field contains one reactor sample with `sessions`, `global`, and `roles`. Each scope reports integer `maximum`, `reserved`, and `available` values. Role availability includes the shared headroom. After lowering a limit, `reserved` can temporarily exceed `maximum`, with `available` equal to `0`. [Limits](LIMITS.md)
+
+Reads and writes return the profile's limit `revision` as a decimal string. Status reports the saved value in `server.user_limit_revision` and the version observed by the reactor in `user_capacity.applied_revision`. Both start at zero on startup. Writes to unrelated profile settings preserve the revision.
+
+`user_capacity.denials` provides `connections`, `sessions`, `global`, `role_changes`, `welcome_output`, and `roles` with the seven role keys. Each counter reports `total` since startup and `last_minute` for the current second and the previous 59 seconds. Both values are decimal strings. The `global` counter takes precedence when the shared user pool and the role pool are both full. The `connections` counter takes precedence when the connection and session ceilings are equal. `role_changes` counts refusals to move a session to a full role. `welcome_output` counts logins refused because the initial user list exceeded the output queue budget.
+
+`user_capacity.pressure` reports a `threshold_percent` of 90 and the cumulative time since startup with occupancy at or above that threshold. `sessions_seconds` and `global_seconds` report whole seconds as decimal strings. Each interval uses the limit that was active during that interval.
+
+`user_capacity.output` reports the per-session limit in `per_client_bytes`, the shared limit in `total_bytes`, and the current queued bytes in `queued_bytes`. A shared frame is charged to each recipient's queue.
 
 Operation `certificates.status` returns the domain, source and directory for the `hub` and `webadmin` listeners. The Owner can save a certificate source with `certificates.set`, and the fields `target`, `mode` and `directory`. Use mode `letsencrypt` with a Certbot directory or `custom` with an empty `directory` to use the listener's staged files. Changes take effect after the relevant service restart or reload.
 

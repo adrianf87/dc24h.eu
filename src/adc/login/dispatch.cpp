@@ -240,7 +240,8 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             const auto nickname = *metadata.field("NI");
             if (sessions_.users_full() &&
                 !(authentication_available_ && limits_.authentication && limits_.authentication->is_pinger(nickname))) {
-                reject(peer,"211",{},"Hub user limit reached"); return;
+                (void)reject_user_capacity(peer, users::RegistryError::user_capacity_reached);
+                return;
             }
             if (limits_.authentication) {
                 try {

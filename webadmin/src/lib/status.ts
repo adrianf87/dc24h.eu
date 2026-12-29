@@ -12,8 +12,8 @@ import type { SearchSnapshot } from "./search-status.ts";
 import { parseConfiguration } from "./configuration.ts";
 import type { StartupConfiguration } from "./configuration.ts";
 import { isHubName, isHubProfileField, isSendUserInfo, parseBotProfile } from "./hub-name.ts";
-import { parseShareLimits, parseUserCapacityUsage, parseUserLimitOverrides, parseUserLimits } from "./user-limits.ts";
-import type { ShareLimits, UserCapacityUsage, UserLimitOverrides, UserLimits } from "./user-limits.ts";
+import { parseShareLimits, parseUserCapacityUsage, parseUserLimitConfiguration, parseUserLimitOverrides, parseUserLimits } from "./user-limits.ts";
+import type { ShareLimits, UserCapacityUsage, UserLimitConfiguration, UserLimitOverrides, UserLimits } from "./user-limits.ts";
 const PRODUCT_ID = "dc24h";
 const STATUS_API_VERSION = "v1";
 export const WEBADMIN_VERSION = "0.9.20-rc.2+build.96";
@@ -35,6 +35,8 @@ export interface HubSnapshot {
     share_limits?: ShareLimits;
     user_limits?: UserLimits;
     user_limit_overrides?: UserLimitOverrides;
+    user_limit_configuration?: UserLimitConfiguration;
+    user_limit_revision?: string;
     core_running: boolean;
     uptime_seconds: StatusCounter;
   };
@@ -255,6 +257,7 @@ export function parseSnapshot(value: unknown): HubSnapshot {
       (typeof server.hub_profile_editable !== "boolean" || server.hub_name === undefined ||
         server.hub_description === undefined || server.hub_topic === undefined)) ||
     (server.hub_send_user_info !== undefined && !isSendUserInfo(server.hub_send_user_info)) ||
+    (server.user_limit_revision !== undefined && !isUint64Decimal(server.user_limit_revision)) ||
     typeof database.enabled !== "boolean"
   ) {
     throw new Error("Invalid API schema");
@@ -342,6 +345,9 @@ export function parseSnapshot(value: unknown): HubSnapshot {
       ...(server.share_limits === undefined ? {} : { share_limits: parseShareLimits(server.share_limits) }),
       ...(server.user_limits === undefined ? {} : { user_limits: parseUserLimits(server.user_limits) }),
       ...(server.user_limit_overrides === undefined ? {} : { user_limit_overrides: parseUserLimitOverrides(server.user_limit_overrides) }),
+      ...(server.user_limit_configuration === undefined ? {} :
+        { user_limit_configuration: parseUserLimitConfiguration(server.user_limit_configuration) }),
+      ...(server.user_limit_revision === undefined ? {} : { user_limit_revision: server.user_limit_revision }),
       core_running: server.core_running,
       uptime_seconds: uptime,
     },

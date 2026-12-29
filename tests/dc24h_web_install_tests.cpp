@@ -500,9 +500,13 @@ void manifests(const BrowserFixture& fixture) {
         dc24h::installer::require_upgrade_path(fixture.release, prior(version, build >= 53 ? 13 : 12, build >= 53 ? 11 : 7));
     }
     dc24h::installer::require_upgrade_path(fixture.release, prior(rc2 + "86", 14, 11));
-    dc24h::installer::require_upgrade_path(fixture.release, prior(fixture.version, 14, 11));
+    const auto native_level = fixture.release.at("hub_migration").get<int>();
+    const auto web_level = fixture.release.at("webadmin_migration").get<int>();
+    dc24h::installer::require_upgrade_path(fixture.release, prior(rc2 + std::to_string(number - 1), native_level, web_level));
+    dc24h::installer::require_upgrade_path(fixture.release, prior(fixture.version, native_level, web_level));
     for (const auto& invalid : {prior(rc2 + std::to_string(number + 1), 13, 11),
-                               prior("0.1.0", 1, 1), prior(fixture.version, 15, 11), prior(rc2 + "73", 13, 12)}) {
+                               prior("0.1.0", 1, 1), prior(fixture.version, native_level + 1, web_level),
+                               prior(fixture.version, native_level, web_level + 1)}) {
         rejects([&] { dc24h::installer::require_upgrade_path(fixture.release, invalid); }, "no upgrade path");
     }
 

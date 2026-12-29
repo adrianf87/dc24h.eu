@@ -47,7 +47,7 @@ void load_and_override() {
     Fixture fx;
     const auto path = fx.write(
         "[network]\nlisten = 127.0.0.1:411\nlisten = [::1]:0\n"
-        "adcs_listen = 127.0.0.1:1512\nmax_connections = 42\nidle_timeout = 6\n"
+        "adcs_listen = 127.0.0.1:1512\nmax_connections = 42\nidle_timeout = 6\noutput_per_client_bytes = 1048576\n"
         "[tls]\ncertificate = certs/chain.pem\nprivate_key = certs/secret.key\n"
         "[logging]\nlevel = error\nfile = logs/hub.log\nchat = on\n");
     const auto loaded = dc24h::configuration::load_file(path.string());
@@ -55,6 +55,7 @@ void load_and_override() {
     require(loaded.network.tls_listeners.size() == 1, "TLS listener missing");
     require(loaded.network.listeners[0].port == 411, "Listen port invalid");
     require(loaded.network.max_connections == 42, "Connection limit invalid");
+    require(loaded.network.output_per_client_bytes == 1048576, "Per-client output budget invalid");
     require(loaded.network.idle_timeout.count() == 6, "Timeout invalid");
     require(loaded.network.tls_certificate == (fx.dir / "certs/chain.pem").string(),
             "Relative certificate path not resolved against INI directory");
@@ -236,6 +237,10 @@ void user_limits() {
     settings.network.users={4,2};
     settings.network.users.max_users_by_rank.back()=65536;
     invalid([&] { dc24h::configuration::validate(settings); });
+    for (const auto* bytes : {"0", "127", "16777217"}) {
+        const auto bad = fx.write("[network]\noutput_per_client_bytes=" + std::string(bytes) + '\n');
+        invalid([&] { (void)parse({"dc24h", "--config", bad.string()}); });
+    }
 }
 
 void command_line_user_ceiling() {
@@ -250,19 +255,31 @@ void command_line_user_ceiling() {
     require(current->user_capacity->global.value() == 2 && current->user_capacity->global.saved == 5,
             "Saved profile exceeded the CLI ceiling");
     require(current->user_capacity->by_rank[0].value() == 3, "CLI global ceiling changed the saved role limit");
+    require(current->user_limit_revision == 0, "Startup user limit revision changed");
 
-    profile.edit([](dc24h::hub::Profile& next) { next.user_capacity->global.saved = 1; });
-    require(profile.get()->user_capacity->global.value() == 1, "A lower live limit did not take effect");
+    const auto first = profile.edit([](dc24h::hub::Profile& next) { next.user_capacity->global.saved = 1; });
+    require(first->user_capacity->global.value() == 1 && first->user_limit_revision == 1,
+        "A lower live limit did not advance the revision");
     invalid([&] { profile.edit([](dc24h::hub::Profile& next) { next.user_capacity->global.saved = 65536; }); });
     profile.edit([](dc24h::hub::Profile& next) { next.user_capacity->global.saved = 6; });
-    require(profile.get()->user_capacity->global.value() == 2, "A live edit exceeded the CLI ceiling");
+    require(profile.get()->user_capacity->global.value() == 2 && profile.get()->user_limit_revision == 2,
+        "The rejected edit advanced the revision or a live edit exceeded the CLI ceiling");
+    const auto unrelated = profile.edit([](dc24h::hub::Profile& next) { next.topic = "New topic"; });
+    require(unrelated->user_limit_revision == 2, "An unrelated profile write changed the user limit revision");
     dc24h::configuration::Hublist hublist(settings);
     dc24h::configuration::reload_hub_files(settings, profile, hublist);
-    require(profile.get()->user_capacity->global.value() == 2, "Reload lost the CLI ceiling");
+    require(profile.get()->user_capacity->global.value() == 2 && profile.get()->user_limit_revision == 2,
+        "Reload lost the CLI ceiling or changed the revision for identical limits");
+    fixture.write("name=Test Hub\ndescription=Direct Connect\ntopic=\nusers.max_users=6\n"
+                  "users.max_users_0=2\n", "profile.ini");
+    dc24h::configuration::reload_hub_files(settings, profile, hublist);
+    require(profile.get()->user_capacity->by_rank[0].value() == 2 && profile.get()->user_limit_revision == 3,
+        "Reload did not advance the revision for a changed role cap");
 
     const auto without_cli = parse({"dc24h", "--config", ini.string()}).settings;
     const dc24h::configuration::HubProfile reopened(without_cli);
-    require(reopened.get()->user_capacity->global.value() == 6, "CLI ceiling overwrote the saved profile limit");
+    require(reopened.get()->user_capacity->global.value() == 6 && reopened.get()->user_limit_revision == 0,
+        "Restart lost the saved limit or reused a runtime revision");
 }
 
 void logger_file() {

@@ -127,9 +127,7 @@ void LoginHub::complete_login(Peer& peer) {
         // Another client can take the last hub slot while PAS is pending.
         const auto role = info.authenticated_role();
         if (const auto full = sessions_.user_capacity_error(role)) {
-            const auto description = *full == users::RegistryError::role_capacity_reached ?
-                "Hub user limit for this role reached" : "Hub user limit reached";
-            reject(peer, user_login_status(*full), {}, description);
+            (void)reject_user_capacity(peer, *full, role);
             return;
         }
         const auto share = limits_.hub_profile.share_limits.effective(role);
@@ -146,6 +144,7 @@ void LoginHub::complete_login(Peer& peer) {
         auto greeting = include_summary ? default_greeting(nickname, limits_.hub_profile) : welcome_message_;
         const auto greeting_bytes = greeting ? greeting->wire().size() : 0;
         if (greeting_bytes > budget) {
+            note_capacity_denial(users::CapacityDenialTracker::Gate::welcome_output, users::Clock::now());
             force_close_for_output(peer, users::CloseCause::output_limit);
             return;
         }
@@ -155,9 +154,13 @@ void LoginHub::complete_login(Peer& peer) {
             return &*found->second->session.info();
         }, budget - greeting_bytes, limits_.hub_profile, !peer.hub_info_sent, bot_ ? std::optional(bot_->information()) : std::nullopt);
         if (const auto* error = std::get_if<UserListError>(&result)) {
-            const auto cause = *error == UserListError::output_limit ? users::CloseCause::output_limit
-                                                                   : users::CloseCause::internal_error;
-            check_model(sessions_.force_close(peer.lifecycle.id(), cause, users::Clock::now()));
+            const auto now = users::Clock::now();
+            if (*error == UserListError::output_limit) {
+                note_capacity_denial(users::CapacityDenialTracker::Gate::welcome_output, now);
+                check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::output_limit, now));
+            } else {
+                check_model(sessions_.force_close(peer.lifecycle.id(), users::CloseCause::internal_error, now));
+            }
             return;
         }
         auto& plan = std::get<InitialUserList>(result);
@@ -190,6 +193,8 @@ void LoginHub::complete_login(Peer& peer) {
         }
         if (error) {
             rollback();
+            if (const auto* failure = std::get_if<users::RegistryError>(&*error);
+                failure && reject_user_capacity(peer, *failure, role)) { return; }
             reject(peer, user_login_status(*error));
             return;
         }

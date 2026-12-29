@@ -81,7 +81,13 @@ bool LoginHub::update_authenticated_role(Peer& peer, accounts::Role role, users:
         frame = std::make_shared<const PreparedFrame>(PreparedFrame{std::move(delta), std::move(*wire)});
     }
 
-    if (sessions_.update_authenticated_role(peer.lifecycle.id(), role, now)) { return false; }
+    if (const auto error = sessions_.update_authenticated_role(peer.lifecycle.id(), role, now)) {
+        if (const auto* failure = std::get_if<users::RegistryError>(&*error);
+            failure && *failure == users::RegistryError::role_capacity_reached) {
+            note_capacity_denial(users::CapacityDenialTracker::Gate::role_change, now);
+        }
+        return false;
+    }
     // Search and transfer defaults are identical for all public account roles.
     // Keep this lifetime's permission overrides, rate limits and mute state.
     peer.authentication_role = role;

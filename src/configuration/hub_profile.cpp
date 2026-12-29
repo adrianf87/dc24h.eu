@@ -1,5 +1,7 @@
 #include "internal.hpp"
 
+#include <limits>
+
 namespace dc24h::configuration {
 using namespace detail;
 
@@ -11,6 +13,16 @@ HubProfile::HubProfile(const Settings& settings, std::string_view default_langua
       current_(std::make_shared<const hub::Profile>(load_initial_profile(settings, default_language_))) {}
 
 std::shared_ptr<const hub::Profile> HubProfile::get() const noexcept { return std::atomic_load(&current_); }
+
+void HubProfile::assign_user_limit_revision(hub::Profile& next, const hub::Profile& previous) {
+    next.user_limit_revision = previous.user_limit_revision;
+    if (next.user_capacity != previous.user_capacity) {
+        if (next.user_limit_revision == std::numeric_limits<std::uint64_t>::max()) {
+            throw std::overflow_error("User limit revision exhausted");
+        }
+        ++next.user_limit_revision;
+    }
+}
 
 std::vector<std::string> HubProfile::language_codes() const {
     std::vector<std::string> codes{std::string(hub::default_language)};
@@ -60,6 +72,7 @@ std::shared_ptr<const hub::Profile> HubProfile::edit(const std::function<void(hu
         profile.saved_language != previous->saved_language || profile.language_pack != previous->language_pack)) {
         throw std::invalid_argument("Only the hub name is editable");
     }
+    assign_user_limit_revision(profile, *previous);
     auto updated = std::make_shared<const hub::Profile>(std::move(profile));
     auto bytes = full_profile_ ? "name=" + updated->name + "\ndescription=" + updated->description +
         "\ntopic=" + updated->topic + "\nbot_nickname=" + updated->bot_nickname +

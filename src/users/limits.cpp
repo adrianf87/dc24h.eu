@@ -31,6 +31,63 @@ Limits Limits::bounded_by(std::size_t max_connections) const {
     return {sessions,std::min(max_users,sessions),max_users_by_rank};
 }
 
+void CapacityDenialTracker::advance(TimePoint now) noexcept {
+    const auto tick = std::chrono::floor<std::chrono::seconds>(now);
+    if (last_tick_ && tick <= *last_tick_) { return; }
+    if (last_tick_) {
+        const auto elapsed = (tick - *last_tick_).count();
+        if (elapsed >= static_cast<std::chrono::seconds::rep>(window_seconds)) {
+            buckets_ = {};
+            recent_ = {};
+            current_bucket_ = 0;
+        } else {
+            for (std::size_t offset = 0; offset < static_cast<std::size_t>(elapsed); ++offset) {
+                current_bucket_ = (current_bucket_ + 1) % window_seconds;
+                auto& expired = buckets_[current_bucket_];
+                for (std::size_t index = 0; index < recent_.size(); ++index) {
+                    recent_[index] -= expired[index];
+                }
+                expired = {};
+            }
+        }
+    }
+    last_tick_ = tick;
+}
+
+void CapacityDenialTracker::record(std::size_t index, TimePoint now) noexcept {
+    advance(now);
+    constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
+    if (total_[index] != maximum) { ++total_[index]; }
+    if (recent_[index] != maximum) {
+        ++buckets_[current_bucket_][index];
+        ++recent_[index];
+    }
+}
+
+void CapacityDenialTracker::record(Gate gate, TimePoint now) noexcept {
+    record(static_cast<std::size_t>(gate), now);
+}
+
+void CapacityDenialTracker::record_role(accounts::Role role, TimePoint now) noexcept {
+    if (const auto rank = security::role_rank(role)) { record(gate_count + *rank, now); }
+}
+
+CapacityDenials CapacityDenialTracker::sample(TimePoint now) noexcept {
+    advance(now);
+    const auto at = [&](std::size_t index) {
+        return CapacityDenials::Counter{total_[index], recent_[index]};
+    };
+    CapacityDenials result{
+        at(static_cast<std::size_t>(Gate::connection)), at(static_cast<std::size_t>(Gate::session)),
+        at(static_cast<std::size_t>(Gate::global)), at(static_cast<std::size_t>(Gate::role_change)),
+        at(static_cast<std::size_t>(Gate::welcome_output))
+    };
+    for (std::size_t rank = 0; rank < result.by_rank.size(); ++rank) {
+        result.by_rank[rank] = at(gate_count + rank);
+    }
+    return result;
+}
+
 UserCapacity::UserCapacity(const Limits& limits) noexcept : global{limits.max_users, {}} {
     for (std::size_t rank = 0; rank < by_rank.size(); ++rank) {
         by_rank[rank].configured = limits.max_users_by_rank[rank];

@@ -104,6 +104,8 @@ Settings parse_file_data(const fs::path& path, const std::string& data, bool hub
                 tls.add(settings, settings.network.tls_listeners, value);
             } else if (section == "network" && key == "max_connections") {
                 settings.network.max_connections = positive_number(value, 65535);
+            } else if (section == "network" && key == "output_per_client_bytes") {
+                settings.network.output_per_client_bytes = positive_number(value, adc::maximum_client_output_bytes);
             } else if (section == "network" && key == "idle_timeout") {
                 settings.network.idle_timeout = idle_timeout(value);
             } else if (section == "users" && key == "max_sessions") {

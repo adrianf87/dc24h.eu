@@ -5,6 +5,7 @@
 #include "dc24h/admin/kick.hpp"
 #include "dc24h/admin/live_moderation.hpp"
 #include "dc24h/admin/mute.hpp"
+#include "dc24h/adc/output_limits.hpp"
 
 #include "dc24h/security/limits.hpp"
 #include "dc24h/security/authentication_limits.hpp"
@@ -97,6 +98,7 @@ struct Options {
     std::function<std::shared_ptr<const LiveSettings>()> current_live_settings;
     std::shared_ptr<admin::LiveHubCommands> hub_commands;
     std::string maxmind_directory;
+    std::size_t output_per_client_bytes{adc::default_client_output_bytes};
 };
 
 struct Statistics {
@@ -134,7 +136,7 @@ struct Statistics {
     bool listeners_started{}, accepting{}, accept_cooldown{}, connection_capacity_available{};
     std::uint64_t accept_pauses{};
     security::TransportStatistics transport_security{};
-    std::optional<users::CapacityUsage> user_capacity_usage{};
+    std::optional<users::CapacityStatus> user_capacity_status{};
 };
 
 class TcpServer final {
@@ -233,7 +235,7 @@ private:
     std::array<std::atomic<std::uint64_t>, admin::mute_statistic_names.size()> mute_statistics_{};
     mutable std::mutex user_snapshot_mu_;
     users::PresenceDirectory presence_{};
-    std::optional<users::CapacityUsage> user_capacity_usage_{};
+    std::optional<users::CapacityStatus> user_capacity_status_{};
 };
 
 } // namespace dc24h::network

@@ -942,9 +942,10 @@ fs::path set_hublist(const Config& config) {
 }
 
 void user_limits(const Suite& suite) {
-    const Config config(suite.options, suite.database.config(), suite.key, true,
+    Config config(suite.options, suite.database.config(), suite.key, true,
                         "[users]\nmax_users=3\nmax_users_0=1\nmax_users_6=1\n");
     set_profile(config, "Limits Hub");
+    config.enable_api();
     Hub hub(suite.options, config);
     Peer guest(hub, config, false);
     guest.login("LimitGuest", 81);
@@ -1004,13 +1005,20 @@ void user_limits(const Suite& suite) {
     expect_equal(replacement.command("!webadmin get users.max_users"), "users.max_users=3");
     expect_equal(replacement.command("!webadmin set users.max_users_0  default"), R"(Saved\susers.max_users_0)");
     expect_equal(replacement.command("!webadmin get users.max_users_0"), "users.max_users_0=1");
+    const auto denials = config.api().at("user_capacity").at("denials");
+    expect_equal(denials.at("global").at("total"), "2");
+    expect_equal(denials.at("roles").at("guest").at("total"), "2");
+    expect_equal(denials.at("roles").at("owner").at("total"), "1");
+    expect_equal(denials.at("roles").at("administrator").at("total"), "0");
+    expect_equal(denials.at("role_changes").at("total"), "0");
     hub.stop();
 }
 
 void pinger(const Suite& suite) {
-    const Config config(suite.options, suite.database.config(), suite.key, true,
+    Config config(suite.options, suite.database.config(), suite.key, true,
                         "[hub]\nname=Pinger Hub\n[users]\nmax_users=1\nmin_share=1024\n"
                         "[hublist.identity]\naddress=adcs://hub.example.test:1512\nowner=Test Owner\n");
+    config.enable_api();
     Hub hub(suite.options, config, true);
     Peer member(hub, config);
     member.login("ListedGuest", 81, welcome, 1024);
@@ -1030,6 +1038,10 @@ void pinger(const Suite& suite) {
     }
     pinger_peer.terminal();
     includes(member.command("!hubinfo"), R"(Users:\s1\s/\s1)");
+    const auto denials = config.api().at("user_capacity").at("denials");
+    expect_equal(denials.at("global").at("total"), "1");
+    require(std::ranges::all_of(denials.at("roles"), [](const auto& role) { return role.at("total") == "0"; }),
+        "Pinger or a password refusal was counted as a role denial");
     hub.stop();
 }
 
@@ -2020,7 +2032,7 @@ void live_accounts(const Suite& suite) {
     constexpr unsigned seed = 193;
     constexpr auto new_account_password = "Updated account password 73!";
     constexpr auto new_adc_password = "Updated ADC password 74!";
-    Config config(suite.options, suite.database.config(), suite.key, true, {}, 8);
+    Config config(suite.options, suite.database.config(), suite.key, true, "[users]\nmax_users_4=1\n", 8);
     config.enable_api();
     Hub hub(suite.options, config, true);
 
@@ -2130,6 +2142,23 @@ void live_accounts(const Suite& suite) {
     (void)management.disable_account(*owner, owner_password, account, now());
     updated->terminal();
     expect_equal(witness.line(), "IQUI " + updated->sid);
+
+    Peer operator_peer(hub, config);
+    const auto operator_info = operator_peer.authenticate("OperatorADC", 15);
+    expect_equal(witness.line(), operator_info);
+    Peer moving(hub, config);
+    const auto moving_info = moving.authenticate("RegisteredADC", 7);
+    expect_equal(witness.line(), moving_info);
+    expect_equal(operator_peer.line(), moving_info);
+    const auto moving_account = AccountRepository(database).find_by_name(*AccountName::create("AuthAccountOne"));
+    require(moving_account.has_value());
+    (void)management.change_role(*owner, owner_password, *moving_account, Role::operator_, now());
+    moving.terminal();
+    expect_equal(witness.line(), "IQUI " + moving.sid);
+    expect_equal(operator_peer.line(), "IQUI " + moving.sid);
+    const auto denied = config.api().at("user_capacity").at("denials");
+    expect_equal(denied.at("role_changes").at("total"), "1");
+    expect_equal(denied.at("roles").at("operator").at("total"), "0");
 
     hub.stop();
     expect_equal(count(hub.log(), "ADCS listening on "), 1U);

@@ -79,7 +79,8 @@ struct Snapshot {
     std::uint64_t accept_pauses{};
     security::TransportStatistics transport_security{};
     std::optional<bool> database_reachable{};
-    std::optional<users::CapacityUsage> user_capacity_usage{};
+    std::optional<users::CapacityStatus> user_capacity_status{};
+    std::uint64_t user_limit_revision{};
 };
 // Fixed read-only summary of counters already stored on Snapshot. Decimal
 // strings keep the full uint64 range. No SQL, secrets, names or derived rates.
@@ -89,7 +90,8 @@ struct Snapshot {
 [[nodiscard]] std::string share_limits_json(const users::ShareLimits& limits);
 [[nodiscard]] std::string user_capacity_json(const users::UserCapacity& capacity);
 [[nodiscard]] std::string user_capacity_overrides_json(const users::UserCapacity& capacity);
-[[nodiscard]] std::string user_capacity_usage_json(const users::CapacityUsage& usage);
+[[nodiscard]] std::string user_capacity_configuration_json(const users::UserCapacity& capacity);
+[[nodiscard]] std::string user_capacity_status_json(const users::CapacityStatus& status);
 using StatusProvider = std::function<Snapshot()>;
 using FailureHandler = std::function<void()>;
 using AccountHandler = std::function<std::string(const Request&)>;

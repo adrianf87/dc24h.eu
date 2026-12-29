@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { parseSnapshot, parseRemoteSummary, duration, UnsupportedStatusContract } from "../src/lib/status.ts";
 import { parseRemoteSummaryResponse } from "../src/lib/remote-status.ts";
 import { ROLE_KEYS } from "../src/lib/roles.ts";
+import { parseUserCapacityUsage, parseUserLimits, previewUserLimit } from "../src/lib/user-limits.ts";
 import { snapshot } from "./fixtures.ts";
 test("accepts the C++ status contract and strips unrecognized fields", () => {
   assert.deepEqual(
@@ -60,22 +61,48 @@ test("the public hub name is independent of the software identity", () => {
   }
 });
 test("local status preserves reservations above a newly lowered limit", () => {
+  const zero = { total: "0", last_minute: "0" };
+  const denials = { connections: zero, sessions: zero, global: { total: "18446744073709551615", last_minute: "42" },
+    role_changes: zero, roles: Object.fromEntries(ROLE_KEYS.map(role => [role, zero])) };
   const capacity = {
     sessions: { maximum: 6, reserved: 3, available: 3 },
     global: { maximum: 2, reserved: 3, available: 0 },
     roles: Object.fromEntries(ROLE_KEYS.map(role =>
       [role, { maximum: role === "guest" ? 1 : 2, reserved: role === "guest" ? 3 : 0, available: 0 }])),
+    denials, applied_revision: "12",
+    pressure: { threshold_percent: 90, sessions_seconds: "20", global_seconds: "14" },
   };
-  const server = { ...snapshot.server, user_limit_overrides: { guest: 0, global: 5 } };
+  const server = { ...snapshot.server, user_limit_overrides: { guest: 0, global: 5 }, user_limit_revision: "13" };
   const status = { ...snapshot, server, user_capacity: capacity };
   const parsed = parseSnapshot(status);
   assert.deepEqual(parsed.user_capacity, capacity);
   assert.deepEqual(parsed.users, snapshot.users);
   assert.deepEqual(parsed.server.user_limit_overrides, { global: 5, guest: 0 });
+  assert.equal(parsed.server.user_limit_revision, "13");
   assert.deepEqual(parseRemoteSummary(status), parseRemoteSummary(snapshot));
+  assert.throws(() => parseSnapshot({ ...status, user_capacity: {
+    ...capacity, denials: { ...denials, global: { total: "41", last_minute: "42" } },
+  } }), /Invalid capacity denial counter/);
   assert.throws(() => parseSnapshot({ ...status, user_capacity: {
     ...capacity, roles: { ...capacity.roles, owner: { maximum: 2, reserved: 0, available: 2 } },
   } }), /Invalid user slot availability/);
+});
+test("the user limit preview applies the startup ceiling, shared headroom and role reset", () => {
+  const capacity = parseUserCapacityUsage({
+    sessions: { maximum: 100, reserved: 75, available: 25 },
+    global: { maximum: 70, reserved: 60, available: 10 },
+    roles: Object.fromEntries(ROLE_KEYS.map(role => [role, { maximum: 70, reserved: role === "guest" ? 60 : 0, available: 10 }])),
+  });
+  const defaults = parseUserLimits({ global: 70, ...Object.fromEntries(ROLE_KEYS.map(role => [role, 0])) });
+  const configuration = { defaults, global_cli_ceiling: true };
+  assert.deepEqual(previewUserLimit("global", 90, defaults, configuration, capacity),
+    { maximum: 70, available: 10, belowReservations: false, ceiling: "cli" });
+  assert.deepEqual(previewUserLimit("global", 120, defaults, { ...configuration, global_cli_ceiling: false }, capacity),
+    { maximum: 100, available: 40, belowReservations: false, ceiling: "sessions" });
+  assert.deepEqual(previewUserLimit("guest", 40, defaults, configuration, capacity),
+    { maximum: 40, available: 0, belowReservations: true, ceiling: false });
+  assert.deepEqual(previewUserLimit("guest", configuration.defaults.guest, defaults, configuration, capacity),
+    { maximum: 70, available: 10, belowReservations: false, ceiling: false });
 });
 test("local and remote WebAdmin reject the pre-rebrand hub at the same software version", () => {
   const { version, core_running, uptime_seconds } = snapshot.server;

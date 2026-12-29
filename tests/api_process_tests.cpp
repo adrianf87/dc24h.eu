@@ -412,12 +412,13 @@ void user_limits(const Programs& programs) {
     const auto slots = [](int maximum, int reserved, int available) {
         return Json{{"maximum", maximum}, {"reserved", reserved}, {"available", available}};
     };
-    const auto capacity = [&](int maximum, int reserved) {
+    const auto capacity = [&](int maximum, int reserved, std::string_view revision) {
         const auto deadline = std::chrono::steady_clock::now() + 3s;
         for (;;) {
             const auto status = fx.status();
             const auto sample = status.find("user_capacity");
-            if (sample != status.end() && sample->at("global") == slots(maximum, reserved, std::max(0, maximum - reserved))) {
+            if (sample != status.end() && sample->at("applied_revision") == revision &&
+                sample->at("global") == slots(maximum, reserved, std::max(0, maximum - reserved))) {
                 return *sample;
             }
             require(std::chrono::steady_clock::now() < deadline, "User capacity did not reflect the live reservations");
@@ -427,32 +428,52 @@ void user_limits(const Programs& programs) {
     const auto initial = fx.get(route);
     check(initial.at("limits"), 4, 1);
     require(initial.at("overrides") == Json::object());
-    require(capacity(4, 0).at("roles").at("guest") == slots(1, 0, 1));
+    require(initial.at("revision") == "0");
+    check(initial.at("configuration").at("defaults"), 4, 1);
+    require(initial.at("configuration").at("global_cli_ceiling") == false);
+    require(capacity(4, 0, "0").at("roles").at("guest") == slots(1, 0, 1));
     save("global", "5", 401, false);
     save("global", "default", 401, false);
     save("global", "0", 400);
     save("owner", "65536", 400);
     save("guest", "defaults", 400);
-    const auto saved = save("guest", "3");
+    const auto saved = fx.post(route, {{"scope", "guest"}, {"max_users", "3"}, {"expected_override", "default"}});
     check(saved.at("limits"), 4, 3);
     require(saved.at("overrides") == Json{{"guest", 3}});
+    require(saved.at("revision") == "1" && save("guest", "3").at("revision") == "1");
+    const auto conflicted = fx.post(route, {{"scope", "guest"}, {"max_users", "2"}, {"expected_override", "default"}}, 409);
+    require(conflicted.at("error") == "stale" && fx.get(route) == saved);
+    fx.post(route, {{"scope", "global"}, {"max_users", "3"}, {"expected_override", "0"}}, 400);
     const auto status = fx.status().at("server");
-    require(status.at("user_limits") == saved.at("limits") && status.at("user_limit_overrides") == saved.at("overrides"));
+    require(status.at("user_limits") == saved.at("limits") && status.at("user_limit_overrides") == saved.at("overrides") &&
+        status.at("user_limit_revision") == saved.at("revision"));
+    auto other_write = std::async(std::launch::async, [&] { return save("owner", "2"); });
+    const auto guest_write = save("guest", "2");
+    const auto owner_write = other_write.get();
+    require(guest_write.at("overrides").at("guest") == 2 && owner_write.at("overrides").at("owner") == 2);
+    const auto latest = fx.get(route);
+    require(latest.at("revision") == "3" && latest.at("overrides") == Json{{"guest", 2}, {"owner", 2}} &&
+        ((owner_write.at("revision") == "2" && guest_write.at("revision") == "3") ||
+         (owner_write.at("revision") == "3" && guest_write.at("revision") == "2")));
+    save("owner", "default");
+    require(save("guest", "3").at("revision") == "5");
     {
         auto first = fx.peer();
         auto second = fx.peer();
         first.login("QuotaOne", 44, {.hub_name = "Limits Hub"});
         second.login("QuotaTwo", 45, {.hub_name = "Limits Hub"});
-        const auto occupied = capacity(4, 2);
+        const auto occupied = capacity(4, 2, "5");
         require(occupied.at("sessions") == slots(5, 2, 3));
         require(occupied.at("roles").at("guest") == slots(3, 2, 1));
         require(occupied.at("roles").at("owner") == slots(4, 0, 2));
-        save("global", "1");
-        require(capacity(1, 2).at("roles").at("guest") == slots(1, 2, 0));
+        const auto lowered = save("global", "1");
+        require(lowered.at("revision") == "6");
+        require(capacity(1, 2, "6").at("roles").at("guest") == slots(1, 2, 0));
         const auto reset = save("global", "default");
         check(reset.at("limits"), 4, 3);
         require(reset.at("overrides") == Json{{"guest", 3}});
-        require(capacity(4, 2).at("roles").at("guest") == slots(3, 2, 1));
+        require(reset.at("revision") == "7");
+        require(capacity(4, 2, "7").at("roles").at("guest") == slots(3, 2, 1));
     }
     fx.stop();
 
@@ -461,13 +482,16 @@ void user_limits(const Programs& programs) {
     write_private_file(fx.ini, config);
     fx.start();
     check(fx.get(route).at("limits"), 6, 3);
-    require(capacity(5, 0).at("sessions") == slots(5, 0, 5));
+    require(capacity(5, 0, "0").at("sessions") == slots(5, 0, 5));
     save("global", "2");
     require(save("guest", "0").at("overrides") == Json{{"global", 2}, {"guest", 0}});
     fx.stop();
 
     fx.start({"--max-users", "3"});
-    check(fx.get(route).at("limits"), 2, 0);
+    const auto with_cli = fx.get(route);
+    check(with_cli.at("limits"), 2, 0);
+    check(with_cli.at("configuration").at("defaults"), 3, 1);
+    require(with_cli.at("configuration").at("global_cli_ceiling") == true);
     const auto lowered = save("global", "7");
     check(lowered.at("limits"), 3, 0);
     require(lowered.at("overrides") == Json{{"global", 7}, {"guest", 0}});

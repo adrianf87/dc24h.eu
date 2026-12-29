@@ -1,5 +1,6 @@
 import { TRANSFER_COUNTERS } from "../src/lib/transfer-status";
 import { MODERATION_RULES } from "../src/lib/moderation";
+import { ROLE_KEYS } from "../src/lib/roles";
 import { dashboardSnapshot, searchSnapshot, transferConfiguration } from "./fixtures";
 import { configuration } from "./configuration-fixture";
 import { rolePolicy } from "./roles-fixture";
@@ -97,6 +98,11 @@ test("the Windows monitoring panel offers the views backed by the status bridge"
   }));
   await page.route("**/admin-api/v1/status", route => route.fulfill({ json: {
     ...data, dashboard, search: searchSnapshot, transfers: { ...transferSnapshot, configuration: transferConfiguration }, kick, mute,
+    user_capacity: {
+      sessions: { maximum: 12, reserved: 6, available: 6 },
+      global: { maximum: 8, reserved: 5, available: 3 },
+      roles: Object.fromEntries(ROLE_KEYS.map(role => [role, { maximum: 8, reserved: role === "guest" ? 5 : 0, available: 3 }])),
+    },
     configuration: { ...configuration, database: { ...configuration.database, transport: "tcp" },
       roles: { ...policy, operations }, moderation: MODERATION_RULES },
   } }));
@@ -126,6 +132,10 @@ test("the Windows monitoring panel offers the views backed by the status bridge"
   await expect(page.getByTestId("mute-statistics").locator("dd").nth(1)).toHaveText("7");
   await nav.getByRole("link", { name: "Dashboard", exact: true }).click();
   await expect(page.getByTestId("dashboard-users").locator(".metric-value").first()).toHaveText("4");
+  await expect(page.getByTestId("dashboard-users").getByRole("article").filter({ hasText: "Reserved user slots" }))
+    .toContainText("5 / 8");
+  await expect(page.getByTestId("dashboard-users").getByRole("article").filter({ hasText: "Reserved session slots" }))
+    .toContainText("6 / 12");
   await nav.getByRole("link", { name: "Configuration", exact: true }).click();
   await expect(page.getByTestId("startup-configuration")).toContainText("TCP connection");
   await expect(page.getByRole("heading", { name: "Maintenance configuration editor" })).toHaveCount(0);

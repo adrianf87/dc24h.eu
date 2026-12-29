@@ -12,6 +12,7 @@ Każde przyjęte połączenie ma jedną sesję i może zająć najwyżej jedno m
 | `[users] max_sessions`, `--max-sessions N` | 65535 | 1..65535 | Wszystkie modele SessionManager aż do usunięcia |
 | `[users] max_users`, `--max-users N` | 65535 | 1..65535 | Publiczne rejestracje od identyfikacji do usunięcia |
 | `[users] max_users_0` do `max_users_6` | 0 | 0..65535 | Dodatkowy limit użytkowników danej rangi od identyfikacji do usunięcia |
+| `[network] output_per_client_bytes` | 262144 | 128..16777216 | Budżet kolejki wyjściowej sesji w bajtach, w tym początkowej listy użytkowników |
 
 Limit sesji to mniejsza z wartości `max_connections` i `max_sessions`. Limit użytkowników to mniejsza z wartości `max_users` i limitu sesji. Każdy z trzech limitów ogólnych wymaga dodatniej wartości. Domyślne efektywne limity sesji i użytkowników wynoszą 1024.
 
@@ -35,6 +36,10 @@ Konfiguracja stosuje kolejność wartości domyślne → INI → CLI. Zapisany p
 WebAdmin pokazuje zapisany limit i efektywną pojemność z ostatniego odczytu. Do zajętości wlicza rezerwacje od identyfikacji aż do usunięcia sesji, w tym oczekiwanie na powitanie i zamykanie. Dla każdej rangi liczba wolnych miejsc uwzględnia jej limit oraz wolne miejsca wspólne. Jeśli limit obniżono poniżej bieżącej zajętości, liczba wolnych miejsc wynosi zero, a zarezerwowane miejsca pozostają zajęte aż do ich zwykłego zwolnienia. Wolne miejsce użytkownika jest dostępne dla już negocjującej sesji, nawet gdy wszystkie miejsca sesji są zajęte. [Web API](API.md)
 
 W profilu konfigurowalnym przez WebAdmin opcja **Przywróć limit z konfiguracji** usuwa zapisane nadpisanie wybranego zakresu. To samo robi `!webadmin set users.max_users_0 default` dla rangi Guest. Hub wraca do wartości z pliku INI lub opcji startowej. Zapisanie zera dla rangi utrzymuje jawne wyłączenie jej dodatkowego limitu, również po kolejnych przeładowaniach. [Polecenia huba](HUB_COMMANDS.md)
+
+Podgląd w WebAdminie pokazuje efektywny pułap i wolne miejsca po zapisie przy ostatnio odczytanej zajętości. Panel sygnalizuje też oczekiwanie reaktora na wczytanie zapisanej wersji. Liczniki pokazują bramkę, która odrzuciła próbę, oraz czas z zajętością co najmniej 90% puli sesji i puli użytkowników.
+
+Gdy lista powitalna nie mieści się w kolejce wyjściowej, hub zamyka połączenie przed przyznaniem miejsca użytkownika. Przy dużych listach można ustawić większy `output_per_client_bytes` w sekcji `[network]` i uruchomić hub ponownie. Windows przyjmuje też to samo pole jako liczbę w samodzielnym profilu JSON. Wspólny budżet wyjściowy wszystkich sesji wynosi 16 MiB.
 
 ## Przyjęcie i zwolnienie
 

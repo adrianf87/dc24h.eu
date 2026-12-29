@@ -58,6 +58,8 @@ listen = 127.0.0.1:1511
 # adcs_listen = 127.0.0.1:1512
 # adcs_listen = [::1]:1512
 max_connections = 1024
+# Per-connection ADC/ADCS output queue in bytes, including the initial user list. Restart to apply.
+# output_per_client_bytes = 262144
 # Seconds since the last read, or write for logged-in clients. 0 disables idle expiry for logged-in clients.
 idle_timeout = 600
 

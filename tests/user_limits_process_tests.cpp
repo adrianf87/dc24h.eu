@@ -6,6 +6,8 @@ namespace {
 using namespace process_test;
 using Json = nlohmann::json;
 
+Json denials(std::string_view count) { return Json{{"total", count}, {"last_minute", count}}; }
+
 AdcHubOptions options(int connections, int sessions, int users) {
     return {.api = true, .log_connections = true, .network_settings = "max_connections=" + std::to_string(connections) + '\n',
         .extra_sections = "[users]\nmax_sessions=" + std::to_string(sessions) + "\nmax_users=" + std::to_string(users) +
@@ -55,8 +57,13 @@ void check_connection_ceiling(const char* binary, const char* openssl, int conne
     first.reset();
     replacement.reset();
     wait_active(hub, 0);
+    const bool connections_full = connections <= sessions;
+    const auto causes = hub.status().at("user_capacity").at("denials");
+    require(causes.at("connections") == denials(connections_full ? "2" : "0") &&
+        causes.at("sessions") == denials(connections_full ? "0" : "2") &&
+        causes.at("global") == denials("0"), "Transport admission was attributed to the wrong gate");
     const auto log = hub.stop();
-    require(count_text(log, connections < sessions ? "Network connection limit reached" : "User session limit reached") == 1,
+    require(count_text(log, connections_full ? "Network connection limit reached" : "User session limit reached") == 1,
             "Capacity warning was not limited");
     contains(log, "accepted=3 rejected=2");
 }
@@ -103,11 +110,45 @@ void check_user_ceiling(const char* binary, const char* openssl, bool encrypted)
     require(sids == std::set{watcher->sid, replacement->sid, replacement->bot_sid()} && replacement->sid != owner->sid,
             "Unexpected membership after reuse of an online user slot");
     expect_prefix(*watcher, "BINF " + replacement->sid + ' ');
+    const auto causes = hub.status().at("user_capacity").at("denials");
+    require(causes.at("global") == denials("3") && causes.at("roles").at("guest") == denials("0") &&
+        causes.at("sessions") == denials("0") && causes.at("connections") == denials("0"),
+        "Each rejected login should count once at the global gate");
     const auto log = hub.stop();
     require(count_text(log, "event=login_ready") == 3 && count_text(log, "event=login_rejected") == 3,
             "Unexpected user quota admission events");
     excludes(log, "OverCapacityPrivate");
     ConnectionEvents(log).expect_one_departure_per_connection(6);
+}
+
+void check_welcome_output_ceiling(const char* binary, const char* openssl) {
+    for (const int budget : {128, 2048}) {
+        auto configuration = options(8, 8, 6);
+        configuration.network_settings += "output_per_client_bytes=" + std::to_string(budget) + '\n';
+        AdcHub hub(binary, openssl, "dc24h-output-limit", std::move(configuration));
+        auto client = hub.connect(true);
+        if (budget == 128) {
+            client->handshake();
+            client->send(client->identity("WelcomeBudget", adc_identity(9)));
+            client->expect_eof();
+            wait_for([&] {
+                const auto capacity = hub.status().at("user_capacity");
+                return capacity.at("denials").at("welcome_output") == denials("1") &&
+                    capacity.at("sessions").at("reserved") == 0;
+            }, 3s, "The roster output denial was not published");
+            const auto capacity = hub.status().at("user_capacity");
+            require(capacity.at("denials").at("global") == denials("0") &&
+                capacity.at("global").at("reserved") == 0, "Roster output was counted as a user slot refusal");
+        } else {
+            client->login("WelcomeBudget", 9);
+            wait_active(hub, 1);
+        }
+        require(hub.status().at("user_capacity").at("output").at("per_client_bytes") == budget,
+            "The live welcome output budget did not match the startup configuration");
+        client.reset();
+        const auto log = hub.stop();
+        require(count_text(log, "event=output_limit") == (budget == 128 ? 1U : 0U), "Unexpected roster output event count");
+    }
 }
 } // namespace
 
@@ -115,8 +156,10 @@ int main(int argc, char** argv) {
     return chat_process_test::run(argc, argv, [](const auto* binary, const auto* openssl) {
         check_connection_ceiling(binary, openssl, 2, 4);
         check_connection_ceiling(binary, openssl, 4, 2);
+        check_connection_ceiling(binary, openssl, 2, 2);
         for (const bool encrypted : {false, true}) {
             check_user_ceiling(binary, openssl, encrypted);
         }
+        check_welcome_output_ceiling(binary, openssl);
     });
 }

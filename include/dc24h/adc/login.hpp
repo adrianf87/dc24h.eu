@@ -4,6 +4,7 @@
 #include "dc24h/admin/live_hub_commands.hpp"
 
 #include "dc24h/adc/inf.hpp"
+#include "dc24h/adc/output_limits.hpp"
 #include "dc24h/admin/kick.hpp"
 #include "dc24h/admin/live_moderation.hpp"
 #include "dc24h/admin/mute.hpp"
@@ -41,7 +42,7 @@ namespace dc24h::logging { class EventSink; }
 namespace dc24h::adc {
 struct LoginLimits {
     std::size_t connections{1024};
-    std::size_t output_per_client{256 * 1024};
+    std::size_t output_per_client{default_client_output_bytes};
     std::size_t output_total{16 * 1024 * 1024};
     users::Limits users{};
     // Transport policy: Network always supplies its validated chat limits.
@@ -117,6 +118,13 @@ public:
     [[nodiscard]] const users::Session& session_model(Id id) const;
     [[nodiscard]] std::optional<users::Snapshot> snapshot(Id id) const;
     [[nodiscard]] const users::SessionManager& sessions() const noexcept { return sessions_; }
+    void note_capacity_denial(users::CapacityDenialTracker::Gate gate, users::TimePoint now) noexcept {
+        capacity_denials_.record(gate, now);
+    }
+    [[nodiscard]] users::CapacityStatus capacity_status(users::TimePoint now) noexcept {
+        return {sessions_.capacity_usage(), capacity_denials_.sample(now), sessions_.capacity_pressure(now),
+            {limits_.output_per_client, limits_.output_total, queued_}, limits_.hub_profile.user_limit_revision};
+    }
     void expire_searches(users::TimePoint now) noexcept { (void)search_.expire_searches(now); }
     [[nodiscard]] search::Statistics search_statistics() const noexcept {
         auto value=search_statistics_;value.tracked_searches=search_.tracked_searches();return value;
@@ -246,6 +254,7 @@ private:
                 std::string_view description = {}, users::CloseCause cause = users::CloseCause::protocol_rejected,
                 users::TimePoint now = users::Clock::now(), std::optional<std::int64_t> reconnect_after = {},
                 std::string_view status_parameter = {});
+    bool reject_user_capacity(Peer& peer, users::RegistryError error, accounts::Role role = accounts::Role::guest);
     void reject_inf(Peer& peer, std::string_view status, std::string_view command, const InfFieldFailure& failure);
     bool admit_search(Peer& peer, const Message& message, search::Operation operation, users::TimePoint now, search::Attempt& attempt);
     void receive_result(Id id, const Message& message, users::TimePoint now, search::Attempt& attempt);
@@ -282,6 +291,7 @@ private:
     std::unique_ptr<CommandBot> bot_;
     TransportObserver transport_changed_;
     users::SessionManager sessions_; // Outlives the peers that borrow models.
+    users::CapacityDenialTracker capacity_denials_;
     admin::KickCore kick_core_;
     admin::MuteCore mute_core_;
     search::Core search_;

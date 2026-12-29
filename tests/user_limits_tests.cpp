@@ -157,6 +157,63 @@ void live_capacity_usage() {
     require(!sessions.identify(id(3), user("3"), {}) && sessions.capacity_usage().global == users::CapacityUsage::Slots{4, 3},
         "Increasing live capacity did not admit another user");
 }
+void capacity_denial_window() {
+    using namespace std::chrono_literals;
+    using Gate = users::CapacityDenialTracker::Gate;
+    using Counter = users::CapacityDenials::Counter;
+    const users::TimePoint start{};
+    users::CapacityDenialTracker tracker;
+    tracker.record(Gate::connection, start);
+    tracker.record(Gate::global, start + 900ms);
+    tracker.record(Gate::session, start + 1s);
+    tracker.record_role(accounts::Role::administrator, start + 1s);
+    tracker.record_role(accounts::Role::pinger, start + 1s);
+    tracker.record(Gate::role_change, start + 2s);
+    const auto full = tracker.sample(start + 59s);
+    require(full.connections == Counter{1, 1} && full.global == Counter{1, 1} &&
+        full.sessions == Counter{1, 1} && full.role_changes == Counter{1, 1} &&
+        full.by_rank[5] == Counter{1, 1} && full.by_rank.front() == Counter{},
+        "Denials did not accumulate by gate");
+    const auto expired = tracker.sample(start + 60s);
+    require(expired.connections == Counter{1, 0} && expired.global == Counter{1, 0} &&
+        expired.sessions == Counter{1, 1} && expired.by_rank[5] == Counter{1, 1},
+        "The first second did not expire independently");
+    tracker.record(Gate::connection, start + 60s);
+    require(tracker.sample(start + 61s).connections == Counter{2, 1}, "Reused bucket lost new denials");
+    const auto after_idle = tracker.sample(start + 200s);
+    require(after_idle.connections == Counter{2, 0} && after_idle.sessions == Counter{1, 0} &&
+        after_idle.by_rank[5] == Counter{1, 0}, "Idle window did not expire without clearing totals");
+}
+void capacity_pressure() {
+    using namespace std::chrono_literals;
+    const users::TimePoint start{};
+    const users::Limits limits{10, 10};
+    users::SessionManager sessions(limits);
+    for (std::uint64_t owner = 1; owner <= 8; ++owner) {
+        add(sessions, owner);
+        require(!sessions.identify(id(owner), user(std::to_string(owner)), start), "Cannot fill pressure fixture");
+    }
+    require(sessions.capacity_pressure(start + 1s) == users::CapacityPressure{}, "Below threshold accumulated time");
+    const auto ninth = sessions.add(id(9), users::Transport::adcs, start + 2s);
+    require(std::holds_alternative<const users::Session*>(ninth), "Missing ninth session");
+    users::UserCapacity reduced(limits);
+    reduced.global.saved = 8;
+    sessions.set_user_capacity(reduced, start + 3s);
+    require(sessions.capacity_pressure(start + 7s) == users::CapacityPressure{5, 4},
+        "Pending sessions and the reduced live cap were timed incorrectly");
+    require(!sessions.finish_close(id(9), users::CloseCause::peer_closed, start + 7s),
+        "Cannot finalize the pending fixture session");
+    require(sessions.capacity_pressure(start + 8s) == users::CapacityPressure{6, 5},
+        "Finalizing a reserved session ended its pressure interval");
+    require(!sessions.remove(id(9), start + 8s), "Cannot release the pending fixture session");
+    sessions.set_user_capacity(users::UserCapacity(limits), start + 10s);
+    require(sessions.capacity_pressure(start + 13s) == users::CapacityPressure{6, 7},
+        "Releasing reservations or raising the cap failed to stop the right pressure interval");
+    const auto replacement = sessions.add(id(10), users::Transport::adc, start + 13s);
+    require(std::holds_alternative<const users::Session*>(replacement) &&
+        sessions.capacity_pressure(start + 14s) == users::CapacityPressure{7, 7},
+        "A new period did not accumulate alongside the previous one");
+}
 void allocation_rollback() {
     bool failed=false,succeeded=false;
     for (long budget=0;budget<40 && !succeeded;++budget) {
@@ -218,7 +275,8 @@ void login_preflight() {
 }
 }
 int main() {
-    try { bounds();lifetime_capacity();rank_capacity();authenticated_slot_transfer();live_capacity_usage();allocation_rollback();login_preflight();
+    try { bounds();lifetime_capacity();rank_capacity();authenticated_slot_transfer();live_capacity_usage();
+        capacity_denial_window();capacity_pressure();allocation_rollback();login_preflight();
         std::cout<<"PASS: bounded session/user ceilings, lifetime accounting, transactional slots and pre-welcome rejection\n";
     } catch (const std::exception& error) { allocation_budget=-1;std::cerr<<"FAIL: "<<error.what()<<'\n';return 1; }
 }

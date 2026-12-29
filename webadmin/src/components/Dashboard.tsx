@@ -71,6 +71,8 @@ export function Dashboard({
   }
   const number = (value: string) => formatCounter(value, locale);
   const sample = snapshot?.monitoring;
+  const capacity = snapshot?.user_capacity;
+  const slotNumbers = new Intl.NumberFormat(locale);
   const uptime = duration(board.uptime_seconds, locale);
   const details = (section: keyof typeof localDetailLinks) => {
     const href = detailLinks[section];
@@ -118,6 +120,14 @@ export function Dashboard({
           <Metric icon={Users} label={t.dashboardOnline} value={number(board.users_online)} hint={t.dashboardHintCounter} />
           <Metric icon={Users} label={t.dashboardPeakUsers} value={number(board.users_peak)} hint={t.dashboardHintCounter} color="violet" />
           <Metric icon={Activity} label={t.dashboardLogins} value={number(board.users_logins)} hint={t.dashboardHintCounter} color="teal" />
+          {capacity && <>
+            <Metric icon={Users} label={t.dashboardUserSlots}
+              value={`${slotNumbers.format(capacity.global.reserved)} / ${slotNumbers.format(capacity.global.maximum)}`}
+              hint={`${t.dashboardFreeSlots} ${slotNumbers.format(capacity.global.available)}`} />
+            <Metric icon={Cable} label={t.dashboardSessionSlots}
+              value={`${slotNumbers.format(capacity.sessions.reserved)} / ${slotNumbers.format(capacity.sessions.maximum)}`}
+              hint={`${t.dashboardFreeSlots} ${slotNumbers.format(capacity.sessions.available)}`} color="teal" />
+          </>}
         </div>
       </section>
       <section aria-label={t.dashboardNetwork}>

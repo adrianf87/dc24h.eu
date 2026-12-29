@@ -104,6 +104,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
     login_limits.motd_text = active_settings->motd;
     login_limits.connections=options_.max_connections;
     login_limits.users=options_.users;
+    login_limits.output_per_client = options_.output_per_client_bytes;
     login_limits.authentication=std::move(options_.authentication);
     login_limits.authentication_limits=options_.authentication_limits;
     auto current_bans=std::atomic_load(&pending_bans_);
@@ -126,7 +127,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
     });
     auto next_hublist_sample = Clock::time_point{};
     std::uint64_t published_presence{};
-    std::optional<users::CapacityUsage> published_capacity;
+    std::optional<users::CapacityStatus> published_capacity;
     auto publish_users = [&](bool wait_for_readers = false) noexcept {
         const auto value = login.sessions().statistics();
         peak_online_users_.store(value.peak_online);
@@ -154,8 +155,8 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         const auto chat = login.chat_statistics();
         for (std::size_t i = 0; i < chat_statistics_.size(); ++i) { chat_statistics_[i].store(chat.values[i]); }
         const auto revision = login.sessions().presence_revision();
-        const auto capacity_usage = login.sessions().capacity_usage();
-        if (revision != published_presence || capacity_usage != published_capacity) {
+        const auto capacity = login.capacity_status(Clock::now());
+        if (revision != published_presence || capacity != published_capacity) {
             std::optional<users::PresenceDirectory> directory;
             if (revision != published_presence) { login.sessions().export_presence(directory.emplace()); }
             std::unique_lock lock(user_snapshot_mu_, std::defer_lock);
@@ -166,8 +167,8 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
                     presence_ = *directory;
                     published_presence = revision;
                 }
-                user_capacity_usage_ = capacity_usage;
-                published_capacity = capacity_usage;
+                user_capacity_status_ = capacity;
+                published_capacity = capacity;
             }
         }
     };

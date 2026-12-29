@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -34,6 +35,57 @@ struct CapacityUsage {
     Slots sessions, global;
     std::array<Slots, accounts::role_catalog.size()> by_rank{};
     friend bool operator==(const CapacityUsage&, const CapacityUsage&) = default;
+};
+
+struct CapacityDenials {
+    struct Counter {
+        std::uint64_t total{}, last_minute{};
+        friend bool operator==(const Counter&, const Counter&) = default;
+    };
+    Counter connections, sessions, global, role_changes, welcome_output;
+    std::array<Counter, accounts::role_catalog.size()> by_rank{};
+    friend bool operator==(const CapacityDenials&, const CapacityDenials&) = default;
+};
+
+struct CapacityPressure {
+    static constexpr std::size_t threshold_percent = 90;
+    std::uint64_t sessions_seconds{}, global_seconds{};
+    friend bool operator==(const CapacityPressure&, const CapacityPressure&) = default;
+};
+
+struct CapacityOutput {
+    std::size_t per_client_bytes{}, total_bytes{}, queued_bytes{};
+    friend bool operator==(const CapacityOutput&, const CapacityOutput&) = default;
+};
+
+struct CapacityStatus {
+    CapacityUsage usage;
+    CapacityDenials denials;
+    CapacityPressure pressure;
+    CapacityOutput output;
+    std::uint64_t applied_revision{};
+    friend bool operator==(const CapacityStatus&, const CapacityStatus&) = default;
+};
+
+// Used on the reactor thread. Keep one bounded window for all admission gates.
+class CapacityDenialTracker {
+public:
+    using TimePoint = std::chrono::steady_clock::time_point;
+    enum class Gate { connection, session, global, role_change, welcome_output };
+    void record(Gate gate, TimePoint now) noexcept;
+    void record_role(accounts::Role role, TimePoint now) noexcept;
+    [[nodiscard]] CapacityDenials sample(TimePoint now) noexcept;
+private:
+    static constexpr std::size_t gate_count = static_cast<std::size_t>(Gate::welcome_output) + 1;
+    static constexpr std::size_t window_seconds = 60;
+    using Counts = std::array<std::uint64_t, gate_count + accounts::role_catalog.size()>;
+    using Second = std::chrono::time_point<std::chrono::steady_clock, std::chrono::seconds>;
+    void record(std::size_t index, TimePoint now) noexcept;
+    void advance(TimePoint now) noexcept;
+    Counts total_{}, recent_{};
+    std::array<Counts, window_seconds> buckets_{};
+    std::optional<Second> last_tick_;
+    std::size_t current_bucket_{};
 };
 
 struct UserCapacityLimit {

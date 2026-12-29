@@ -32,12 +32,13 @@ SessionManager::SessionManager(Limits limits, ClosingObserver closing) : limits_
     closing_(std::move(closing)),
     users_(limits_.max_sessions), nicknames_(limits_.max_sessions) {}
 
-void SessionManager::set_user_capacity(const UserCapacity& capacity) {
+void SessionManager::set_user_capacity(const UserCapacity& capacity, TimePoint now) {
     if (!capacity.valid()) { throw std::invalid_argument("Invalid user limits"); }
     limits_.max_users = std::min(capacity.global.value(), limits_.max_sessions);
     for (std::size_t rank = 0; rank < capacity.by_rank.size(); ++rank) {
         limits_.max_users_by_rank[rank] = capacity.by_rank[rank].value();
     }
+    users_near_limit_.observe(identified_users(), user_capacity(), now);
 }
 
 CapacityUsage SessionManager::capacity_usage() const noexcept {
@@ -47,6 +48,26 @@ CapacityUsage SessionManager::capacity_usage() const noexcept {
         usage.by_rank[rank] = {cap == 0 ? usage.global.maximum : std::min(cap, usage.global.maximum), users_by_rank_[rank]};
     }
     return usage;
+}
+
+void SessionManager::NearLimitTime::observe(std::size_t reserved, std::size_t maximum, TimePoint now) noexcept {
+    const bool near_limit = 100 * reserved >= CapacityPressure::threshold_percent * maximum;
+    if (near_limit == since.has_value()) { return; }
+    if (near_limit) {
+        since = now;
+    } else {
+        elapsed += std::max(Clock::duration::zero(), now - *since);
+        since.reset();
+    }
+}
+
+std::uint64_t SessionManager::NearLimitTime::seconds(TimePoint now) const noexcept {
+    const auto current = elapsed + std::max(Clock::duration::zero(), now - since.value_or(now));
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(current).count());
+}
+
+CapacityPressure SessionManager::capacity_pressure(TimePoint now) const noexcept {
+    return {sessions_near_limit_.seconds(now), users_near_limit_.seconds(now)};
 }
 
 Registration SessionManager::add(SessionId id, Transport transport, TimePoint accepted,
@@ -66,6 +87,7 @@ Registration SessionManager::add(SessionId id, Transport transport, TimePoint ac
     ++statistics_.sessions.total;
     ++statistics_.sessions.accepted;
     increment(statistics_.created_sessions);
+    sessions_near_limit_.observe(size(), capacity(), accepted);
     return model;
 }
 Session* SessionManager::mutable_find(SessionId id) noexcept {
@@ -176,6 +198,7 @@ MutationResult SessionManager::identify(SessionId id, User user, TimePoint now, 
     }
     model->admission_rank_ = *rank;
     ++users_by_rank_[*rank];
+    users_near_limit_.observe(identified_users(), user_capacity(), now);
     return {};
 }
 MutationResult SessionManager::update_user(SessionId id, User user, TimePoint now) {
@@ -209,15 +232,18 @@ MutationResult SessionManager::rename(SessionId id, std::string_view nickname, T
     auto user=model->user()->with_nickname(std::move(*checked));
     return update_user(id,std::move(*user),now);
 }
-std::optional<RegistryError> SessionManager::remove(SessionId id) noexcept {
+std::optional<RegistryError> SessionManager::remove(SessionId id, TimePoint now) noexcept {
     const auto found = sessions_.find(id.value());
     if (found == sessions_.end()) { return RegistryError::missing; }
     if (found->second->phase() != Phase::closed) { return RegistryError::not_closed; }
-    if (found->second->user()) { --users_by_rank_[found->second->admission_rank_]; }
+    const bool had_identity = found->second->user().has_value();
+    if (had_identity) { --users_by_rank_[found->second->admission_rank_]; }
     erase_identity(id);
     --statistics_.sessions.total;
     --statistics_.sessions.closed;
     sessions_.erase(found);
+    sessions_near_limit_.observe(size(), capacity(), now);
+    if (had_identity) { users_near_limit_.observe(identified_users(), user_capacity(), now); }
     return {};
 }
 std::optional<Snapshot> SessionManager::snapshot(SessionId id) const {

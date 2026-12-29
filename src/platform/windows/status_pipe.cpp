@@ -1,6 +1,6 @@
 #include "hub.hpp"
 #include "private_pipe.hpp"
-#include "dc24h/api/server.hpp"
+#include "../../api/server/status.hpp"
 
 #include <openssl/crypto.h>
 
@@ -79,8 +79,21 @@ std::string_view response_domain(ApiOperation route, Scope scope) {
 std::string payload(Status& status, ApiOperation route) {
     switch (route) {
     case ApiOperation::status: {
-        std::lock_guard lock(status.mutex);
-        return status.json;
+        std::shared_ptr<const api::Snapshot> sampled;
+        {
+            std::lock_guard lock(status.mutex);
+            sampled = status.snapshot;
+        }
+        if (!sampled) { fail(); }
+        auto view = *sampled;
+        if (status.profile) {
+            const auto saved = status.profile->get();
+            view.user_capacity = saved->user_capacity;
+            view.user_limit_revision = saved->user_limit_revision;
+        }
+        auto body = api::server_detail::status_json(view);
+        body.pop_back(); // The named pipe response omits the HTTP serializer's LF.
+        return body;
     }
     case ApiOperation::users: {
         users::PresenceDirectory directory;

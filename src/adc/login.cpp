@@ -25,7 +25,7 @@ LoginHub::LoginHub(LoginLimits limits, logging::EventSink* logger, TransportObse
     transfers::validate_limits(limits.transfers.flood);
     if (limits.anti_flood) { chat::validate(*limits.anti_flood); }
     if (limits.connections == 0 || limits.connections > 65535 ||
-        limits.output_per_client < 128 || limits.output_per_client > 16 * 1024 * 1024 ||
+        !valid_client_output_bytes(limits.output_per_client) ||
         limits.output_total < limits.output_per_client || limits.output_total > 256 * 1024 * 1024) {
         throw std::invalid_argument("Invalid login/output limits");
     }

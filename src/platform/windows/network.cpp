@@ -1,6 +1,6 @@
 #include "hub.hpp"
 #include "deadlines.hpp"
-#include "../../api/server/status.hpp"
+#include "dc24h/api/server.hpp"
 #include "../../network/connection_diagnostics.hpp"
 #include "../../network/endpoint.hpp"
 #include "../../network/maxmind_location.hpp"
@@ -177,9 +177,10 @@ std::uint64_t time_ms(FILETIME time) noexcept {
 }
 
 adc::LoginLimits with_location(adc::LoginLimits login, network::MaxMindLocation& maxmind,
-    std::shared_ptr<admin::LiveHubCommands> owner_commands) {
+    std::shared_ptr<admin::LiveHubCommands> owner_commands, const hub::Profile& profile) {
     login.locate_user = [&maxmind](const std::string& address) { return maxmind.lookup(address); };
     login.hub_commands = std::move(owner_commands);
+    login.hub_profile = profile;
     return login;
 }
 
@@ -230,8 +231,8 @@ class Reactor {
     Clock::time_point accept_cooldown{};
     network::MaxMindLocation maxmind;
     std::shared_ptr<admin::LiveHubCommands> owner_commands;
-    adc::LoginHub hub;
     std::shared_ptr<const hub::Profile> active_profile;
+    adc::LoginHub hub;
     std::shared_ptr<const hublist::Settings> active_hublist;
     std::shared_ptr<const network::LiveSettings> active_preferences;
     std::chrono::seconds idle_timeout;
@@ -253,8 +254,8 @@ public:
     Reactor(const Settings& s, logging::Logger& sink, std::stop_token stop)
         : settings(s), limits(s.limits), logger(sink), maxmind(s.maxmind_directory),
           owner_commands(s.database.enabled && s.login.authentication ? std::make_shared<admin::LiveHubCommands>() : nullptr),
-          hub(with_location(s.login, maxmind, owner_commands), &sink),
           active_profile(s.editable_profile ? s.editable_profile->get() : std::make_shared<const hub::Profile>(s.login.hub_profile)),
+          hub(with_location(s.login, maxmind, owner_commands, *active_profile), &sink),
           active_hublist(s.editable_hublist ? s.editable_hublist->get() : s.login.hublist),
           idle_timeout(s.idle_timeout),
           limiter(limits, std::min(s.login.connections, hub.sessions().capacity())),
@@ -296,6 +297,7 @@ public:
 #endif
         stage4::maxmind::Databases geoip(settings.maxmind_directory);
         Status status;
+        status.profile = settings.editable_profile;
         if (!settings.gateway_token.empty()) {
             status.maxmind_status = [&] { return geoip.metadata_status().dump(); };
         }
@@ -510,7 +512,10 @@ private:
                 return;
             }
             if (peers.size() >= connection_limit) {
-                reject(connection_limit == settings.login.connections ? "connection_limit" : "session_limit");
+                const bool connections_full = connection_limit == settings.login.connections;
+                using Gate = users::CapacityDenialTracker::Gate;
+                hub.note_capacity_denial(connections_full ? Gate::connection : Gate::session, now);
+                reject(connections_full ? "connection_limit" : "session_limit");
                 return;
             }
             const auto banned = hub.admission_ip_banned(ip, tls != nullptr);
@@ -1091,12 +1096,12 @@ private:
         view.bot_description = profile.bot_description;
         view.share_limits = profile.share_limits;
         view.user_capacity = profile.user_capacity;
-        view.user_capacity_usage = hub.sessions().capacity_usage();
+        view.user_limit_revision = profile.user_limit_revision;
+        view.user_capacity_status = hub.capacity_status(now);
         view.hub_send_user_info = profile.send_user_info();
         sample_process(view, now);
 
-        auto json = api::server_detail::status_json(view);
-        if (json.ends_with('\n')) { json.pop_back(); }
+        auto snapshot = std::make_shared<const api::Snapshot>(std::move(view));
         const auto revision = hub.sessions().presence_revision();
         std::optional<users::PresenceDirectory> directory;
         if (revision != published_presence) { hub.sessions().export_presence(directory.emplace()); }
@@ -1105,11 +1110,11 @@ private:
             status.users = std::move(*directory);
             published_presence = revision;
         }
-        status.json = std::move(json);
+        status.snapshot = std::move(snapshot);
         status.hublist_statistics = hub.hublist_statistics(now);
         status.sampled_hublist = active_hublist;
-        status.ready = view.listeners_ready;
-        status.ban_degraded = view.ban_refresh.degraded;
+        status.ready = status.snapshot->listeners_ready;
+        status.ban_degraded = status.snapshot->ban_refresh.degraded;
     }
 };
 } // namespace

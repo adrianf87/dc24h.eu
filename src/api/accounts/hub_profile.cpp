@@ -22,6 +22,8 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
                 const auto& limits = current.user_capacity.value();
                 return response(200, "{\"limits\":" + user_capacity_json(limits) +
                     ",\"overrides\":" + user_capacity_overrides_json(limits) +
+                    ",\"configuration\":" + user_capacity_configuration_json(limits) +
+                    ",\"revision\":\"" + std::to_string(current.user_limit_revision) + "\"" +
                     ",\"editable\":" + (editable ? "true}" : "false}"));
             }
             return response(200, "{\"name\":" + json_string(current.name) +
@@ -78,6 +80,11 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
                     if (!send_user_info) { bad(); }
                 }
             }
+            std::optional<std::string> expected_override_text;
+            if (capacity) {
+                auto expected = fields.values.extract("expected_override");
+                if (!expected.empty()) { expected_override_text = std::move(expected.mapped()); }
+            }
             const bool update_bot = full && (fields.values.contains("bot_nickname") || fields.values.contains("bot_description"));
             if (web && share) { fields.exact({"session_digest","scope","min_share","max_share"}); }
             else if (share) { fields.exact({"scope","min_share","max_share"}); }
@@ -105,6 +112,7 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
                 return rank ? limits.by_rank[*rank] : limits.global;
             };
             std::optional<std::size_t> maximum_users;
+            std::optional<std::size_t> expected_override;
             users::ShareRange share_range;
             if (share) {
                 share_range = {users::parse_share_size(fields.get("min_share")), users::parse_share_size(fields.get("max_share"))};
@@ -112,6 +120,7 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
                 if (!proposed.share_limits.valid()) { throw std::invalid_argument("Invalid share limit range"); }
             } else if (capacity) {
                 maximum_users = capacity_key.parse_override(fields.get("max_users"));
+                if (expected_override_text) { expected_override = capacity_key.parse_override(*expected_override_text); }
             } else {
                 proposed.name = fields.get("name");
             }
@@ -127,7 +136,14 @@ AccountHandler hub_profile_handler(std::shared_ptr<configuration::HubProfile> pr
             const auto update = [&] {
                 return profile->edit([&](auto& current) {
                     if (share) { select_range(current.share_limits) = share_range; return; }
-                    if (capacity) { capacity_key.set(current.user_capacity.value(), maximum_users); return; }
+                    if (capacity) {
+                        auto& limits = current.user_capacity.value();
+                        if (expected_override_text && capacity_key.limit(limits).saved != expected_override) {
+                            throw configuration::StaleReview();
+                        }
+                        capacity_key.set(limits, maximum_users);
+                        return;
+                    }
                     current.name = std::move(proposed.name);
                     if (full) {
                         current.description = std::move(proposed.description);

@@ -21,11 +21,13 @@ void TcpServer::Reactor::admit_client(Fd& client, const sockaddr_storage& remote
         } catch (...) { /* Best effort. */ }
     };
     if (connections.size() >= server.options_.max_connections) {
+        login.note_capacity_denial(users::CapacityDenialTracker::Gate::connection, Clock::now());
         reject("connection_limit");
         warn_once(Warning::connection_limit, "Network connection limit reached; excess peer rejected");
         return;
     }
     if (login.sessions().sessions_full()) {
+        login.note_capacity_denial(users::CapacityDenialTracker::Gate::session, Clock::now());
         reject("session_limit");
         warn_once(Warning::session_limit, "User session limit reached; excess peer rejected");
         return;

@@ -150,7 +150,9 @@ std::string status_json(const Snapshot& value, const ApiCounters* api) {
             ",\"bot_description\":" + json_text(value.bot_description)) +
         (value.share_limits ? ",\"share_limits\":" + share_limits_json(*value.share_limits) : std::string{}) +
         (value.user_capacity ? ",\"user_limits\":" + user_capacity_json(*value.user_capacity) +
-            ",\"user_limit_overrides\":" + user_capacity_overrides_json(*value.user_capacity) : std::string{}) +
+            ",\"user_limit_overrides\":" + user_capacity_overrides_json(*value.user_capacity) +
+            ",\"user_limit_configuration\":" + user_capacity_configuration_json(*value.user_capacity) +
+            ",\"user_limit_revision\":\"" + std::to_string(value.user_limit_revision) + "\"" : std::string{}) +
         (value.hub_send_user_info ? std::string(",\"hub_send_user_info\":") + (*value.hub_send_user_info ? "1" : "0") : std::string{}) +
         ",\"core_running\":" + (value.core_running ? "true" : "false") +
         ",\"uptime_seconds\":" + std::to_string(value.uptime_seconds) + "},\"network\":{\"active_connections\":" +
@@ -173,7 +175,7 @@ std::string status_json(const Snapshot& value, const ApiCounters* api) {
         "},\"dashboard\":" + dashboard_json(value) +
         (value.configuration ? ",\"configuration\":" + configuration_json(*value.configuration) : "") +
         ",\"monitoring\":" + monitoring_json(value) +
-        (value.user_capacity_usage ? ",\"user_capacity\":" + user_capacity_usage_json(*value.user_capacity_usage) : std::string{}) +
+        (value.user_capacity_status ? ",\"user_capacity\":" + user_capacity_status_json(*value.user_capacity_status) : std::string{}) +
         (api ? ",\"api_security\":" + api_security_json(*api) : "") + "}\n";
 }
 

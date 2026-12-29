@@ -74,6 +74,9 @@ void validate(const Settings& settings) {
     security::validate(net.authentication_limits);
     security::validate(net.roles);
     users::validate(net.users);
+    if (!adc::valid_client_output_bytes(net.output_per_client_bytes)) {
+        throw std::invalid_argument("Invalid [network] output_per_client_bytes");
+    }
     chat::validate_settings(net.chat);
     for (const auto* value : {&settings.database.host, &settings.database.user, &net.tls_reload_hostname}) {
         if (!text::valid_configuration_text(*value, text::ConfigurationText::technical)) {

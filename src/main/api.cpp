@@ -47,7 +47,8 @@ std::unique_ptr<dc24h::api::Server> make_api(dc24h::logging::Logger& logger,
             profile->bot_nickname,profile->bot_description,profile->share_limits,profile->user_capacity,
             profile->send_user_info(), stats.listeners_started, stats.accept_cooldown,
             stats.connection_capacity_available, stats.accept_pauses, stats.transport_security,
-            database_enabled ? std::optional(database_reachable.load()) : std::nullopt, stats.user_capacity_usage};
+            database_enabled ? std::optional(database_reachable.load()) : std::nullopt, stats.user_capacity_status,
+            profile->user_limit_revision};
     }, dc24h::api::FailureHandler{},
     database_enabled && stage4_private_auth
         ? dc24h::api::public_account_access_handler(database_options)

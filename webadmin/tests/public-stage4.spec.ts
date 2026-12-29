@@ -974,30 +974,47 @@ test("WebAdmin saves global and per-role share limits", async ({ page }) => {
   expect(writes).toEqual(["global", "administrator"]);
 });
 
-test("WebAdmin shows capacity and restores the configured user limit for a role", async ({ page }) => {
+test("WebAdmin shows denials, tracks applied limits, and restores the configured role limit", async ({ page }) => {
   const csrf = "a".repeat(64);
   const limits = { global: 100, guest: 10, registered: 0, vip: 0, moderator: 0, operator: 0, administrator: 0, owner: 0 };
   const overrides = { global: 150 };
+  const configuration = { defaults: limits, global_cli_ceiling: true };
   const server = { ...snapshot.server, hub_name: "Polska", hub_description: "Direct Connect", hub_topic: "",
-    hub_name_editable: true, hub_profile_editable: true, user_limits: limits, user_limit_overrides: overrides };
-  const capacity = { sessions: { maximum: 80, reserved: 2, available: 78 }, global: { maximum: 80, reserved: 2, available: 78 },
-    roles: Object.fromEntries(Object.keys(limits).filter(scope => scope !== "global").map(scope => [scope,
-      scope === "guest" ? { maximum: 10, reserved: 2, available: 8 } : { maximum: 80, reserved: 0, available: 78 }])) };
+    hub_name_editable: true, hub_profile_editable: true, user_limits: limits, user_limit_overrides: overrides,
+    user_limit_configuration: configuration };
+  const capacity = { sessions: { maximum: 80, reserved: 2, available: 78 }, global: { maximum: 80, reserved: 2, available: 78 } };
+  const roleKeys = Object.keys(limits).filter(scope => scope !== "global");
+  const zero = { total: "0", last_minute: "0" };
+  const denials = { connections: zero, sessions: zero, global: { total: "9", last_minute: "2" }, role_changes: zero,
+    roles: Object.fromEntries(roleKeys.map(key => [key, key === "guest" ? { total: "5", last_minute: "3" } : zero])) };
+  let savedGuest = 10;
+  let appliedGuest = 10;
+  let revision = "0";
+  let appliedRevision = "0";
   const writes: string[] = [];
   await page.route("**/stage4/v1/**", async route => {
     const request = route.request();
     const endpoint = new URL(request.url()).pathname;
     if (endpoint.endsWith("/session"))
       return route.fulfill({ json: { schema: 1, authenticated: true, role: "owner", csrf } });
-    if (endpoint.endsWith("/hub/status"))
-      return route.fulfill({ json: { schema: 1, data: { ...snapshot, server, user_capacity: capacity } } });
+    if (endpoint.endsWith("/hub/status")) {
+      const current = { ...server, user_limits: { ...limits, guest: savedGuest }, user_limit_revision: revision,
+        user_limit_overrides: savedGuest === 10 ? overrides : { ...overrides, guest: savedGuest } };
+      const roles = Object.fromEntries(roleKeys.map(key => [key, key === "guest" ?
+        { maximum: appliedGuest, reserved: 2, available: appliedGuest - 2 } : { maximum: 80, reserved: 0, available: 78 }]));
+      return route.fulfill({ json: { schema: 1, data: { ...snapshot, server: current,
+        user_capacity: { ...capacity, roles, denials, applied_revision: appliedRevision } } } });
+    }
     if (endpoint.endsWith("/admin") && request.postDataJSON().operation === "hub.users.set") {
       expect(request.headers()["x-dc24h-stage4-csrf"]).toBe(csrf);
       const max_users = writes.length === 0 ? "20" : "default";
-      expect(request.postDataJSON()).toEqual({ operation: "hub.users.set", scope: "guest", max_users });
+      expect(request.postDataJSON()).toEqual({ operation: "hub.users.set", scope: "guest", max_users,
+        expected_override: writes.length === 0 ? "default" : "20" });
       writes.push(max_users);
-      return route.fulfill({ json: { schema: 1, data: max_users === "default" ? { limits, overrides, editable: true } :
-        { limits: { ...limits, guest: 20 }, overrides: { ...overrides, guest: 20 }, editable: true } } });
+      revision = String(writes.length);
+      savedGuest = max_users === "default" ? 10 : 20;
+      return route.fulfill({ json: { schema: 1, data: { limits: { ...limits, guest: savedGuest }, revision, configuration,
+        overrides: savedGuest === 10 ? overrides : { ...overrides, guest: savedGuest }, editable: true } } });
     }
     return route.fulfill({ status: 404, json: { error: "not_found" } });
   });
@@ -1007,23 +1024,42 @@ test("WebAdmin shows capacity and restores the configured user limit for a role"
   const scope = panel.getByLabel("Zakres");
   const maximum = panel.getByLabel("Maksymalna liczba użytkowników");
   const reset = panel.getByRole("button", { name: "Przywróć limit z konfiguracji" });
+  const pending = panel.getByText("Zapisany limit czeka na zastosowanie.");
   await expect(maximum).toHaveValue("150");
   await expect(panel.locator("dl").getByText("80", { exact: true })).toBeVisible();
+  await expect(panel.getByText("2 / 9", { exact: true })).toBeVisible();
   await expect(panel.getByText(/Opcja uruchomienia ogranicza to ustawienie do 100/)).toBeVisible();
+  await maximum.fill("200");
+  await expect(panel.getByText(/Efektywny limit po zapisie 80.*Pułap wynika z limitu sesji/)).toBeVisible();
   await scope.selectOption("guest");
   await expect(maximum).toHaveValue("10");
   await expect(panel.locator("dl").getByText("10", { exact: true })).toBeVisible();
+  await expect(panel.getByText("3 / 5", { exact: true })).toBeVisible();
   await expect(reset).toHaveCount(0);
+  await maximum.fill("1");
+  await expect(panel.getByText(/Efektywny limit po zapisie 1.*Wolne miejsca przy tej zajętości 0/)).toBeVisible();
+  await expect(panel.getByText(/Zajęte miejsca zwolnią się po zakończeniu sesji/)).toBeVisible();
   await maximum.fill("20");
   await panel.getByRole("button", { name: "Zapisz limity użytkowników" }).click();
   await expect(panel.getByRole("status")).toHaveText("Zapisano zmianę.");
+  await expect(pending).toBeVisible();
+  await expect(panel.locator("dl").getByText("10", { exact: true })).toBeVisible();
+  appliedGuest = savedGuest;
+  appliedRevision = revision;
+  await expect(pending).toHaveCount(0);
+  await expect(panel.locator("dl").getByText("20", { exact: true })).toBeVisible();
   await scope.selectOption("global");
   await expect(maximum).toHaveValue("150");
   await scope.selectOption("guest");
   await expect(maximum).toHaveValue("20");
+  await expect(panel.getByText(/Efektywny limit po przywróceniu konfiguracji 10/)).toBeVisible();
   await reset.click();
   await expect(maximum).toHaveValue("10");
   await expect(reset).toHaveCount(0);
+  await expect(pending).toBeVisible();
+  appliedGuest = savedGuest;
+  appliedRevision = revision;
+  await expect(pending).toHaveCount(0);
   expect(writes).toEqual(["20", "default"]);
 });
 

@@ -1,3 +1,4 @@
+import { counter, isUint64Decimal } from "./dashboard.ts";
 import { ROLE_KEYS } from "./roles.ts";
 import type { RoleKey } from "./roles.ts";
 
@@ -7,8 +8,23 @@ type ShareRange = { min_share: string; max_share: string };
 export type ShareLimits = Record<LimitScope, ShareRange>;
 export type UserLimits = Record<LimitScope, number>;
 export type UserLimitOverrides = Partial<UserLimits>;
+export type UserLimitConfiguration = { defaults: UserLimits; global_cli_ceiling: boolean };
 type CapacitySlots = { maximum: number; reserved: number; available: number };
-export type UserCapacityUsage = { sessions: CapacitySlots; global: CapacitySlots; roles: Record<RoleKey, CapacitySlots> };
+type DenialCounter = { total: string; last_minute: string };
+type CapacityDenials = {
+  connections: DenialCounter; sessions: DenialCounter; global: DenialCounter; role_changes: DenialCounter;
+  welcome_output?: DenialCounter;
+  roles: Record<RoleKey, DenialCounter>;
+};
+type CapacityPressure = { threshold_percent: number; sessions_seconds: string; global_seconds: string };
+type CapacityOutput = { per_client_bytes: number; total_bytes: number; queued_bytes: number };
+export type UserCapacityUsage = {
+  sessions: CapacitySlots; global: CapacitySlots; roles: Record<RoleKey, CapacitySlots>;
+  applied_revision?: string;
+  denials?: CapacityDenials;
+  pressure?: CapacityPressure;
+  output?: CapacityOutput;
+};
 
 const MAX_USERS = 65535;
 
@@ -62,6 +78,28 @@ export function parseUserLimitOverrides(value: unknown): UserLimitOverrides {
     [scope, userCount(data[scope], scope === "global" ? 1 : 0)]));
 }
 
+export function parseUserLimitConfiguration(value: unknown): UserLimitConfiguration {
+  const { defaults, global_cli_ceiling } = record(value);
+  if (typeof global_cli_ceiling !== "boolean") throw Error("Invalid user limit configuration");
+  return { defaults: parseUserLimits(defaults), global_cli_ceiling };
+}
+
+export function previewUserLimit(scope: LimitScope, requested: number, limits: UserLimits,
+                                 configuration: UserLimitConfiguration, capacity: UserCapacityUsage) {
+  const sessionLimit = capacity.sessions.maximum;
+  const global = scope === "global";
+  const selectedGlobal = global ? requested : limits.global;
+  const cliLimit = configuration.global_cli_ceiling ? configuration.defaults.global : MAX_USERS;
+  const globalMaximum = Math.min(selectedGlobal, cliLimit, sessionLimit);
+  const reserved = global ? capacity.global.reserved : capacity.roles[scope].reserved;
+  const maximum = global || requested === 0 ? globalMaximum : Math.min(requested, globalMaximum);
+  const available = Math.max(0, Math.min(maximum - reserved, globalMaximum - capacity.global.reserved));
+  const ceiling = global
+    ? globalMaximum < selectedGlobal && (sessionLimit <= cliLimit ? "sessions" : "cli")
+    : requested > globalMaximum && "global";
+  return { maximum, available, belowReservations: maximum < reserved, ceiling } as const;
+}
+
 function parseCapacitySlots(value: unknown, sharedAvailable = MAX_USERS): CapacitySlots {
   const data = record(value);
   const maximum = userCount(data.maximum, 1);
@@ -71,18 +109,67 @@ function parseCapacitySlots(value: unknown, sharedAvailable = MAX_USERS): Capaci
   return { maximum, reserved, available };
 }
 
+function parseDenialCounter(value: unknown): DenialCounter {
+  const { total, last_minute } = record(value);
+  if (!isUint64Decimal(total) || !isUint64Decimal(last_minute) || BigInt(last_minute) > BigInt(total))
+    throw Error("Invalid capacity denial counter");
+  return { total, last_minute };
+}
+
+function parseCapacityDenials(value: unknown): CapacityDenials {
+  const data = record(value);
+  const roles = record(data.roles);
+  return {
+    connections: parseDenialCounter(data.connections),
+    sessions: parseDenialCounter(data.sessions),
+    global: parseDenialCounter(data.global),
+    role_changes: parseDenialCounter(data.role_changes),
+    ...(data.welcome_output === undefined ? {} : { welcome_output: parseDenialCounter(data.welcome_output) }),
+    roles: Object.fromEntries(ROLE_KEYS.map(role => [role, parseDenialCounter(roles[role])])) as Record<RoleKey, DenialCounter>,
+  };
+}
+
+function parseCapacityOutput(value: unknown): CapacityOutput {
+  const data = record(value);
+  const per_client_bytes = counter(data.per_client_bytes);
+  const total_bytes = counter(data.total_bytes);
+  const queued_bytes = counter(data.queued_bytes);
+  if (!per_client_bytes || per_client_bytes > total_bytes || queued_bytes > total_bytes)
+    throw Error("Invalid output queue capacity");
+  return { per_client_bytes, total_bytes, queued_bytes };
+}
+
+function parseCapacityPressure(value: unknown): CapacityPressure {
+  const { threshold_percent, global_seconds, sessions_seconds } = record(value);
+  if (typeof threshold_percent !== "number" || !Number.isInteger(threshold_percent) ||
+      threshold_percent < 1 || threshold_percent > 100 || !isUint64Decimal(global_seconds) ||
+      !isUint64Decimal(sessions_seconds)) throw Error("Invalid capacity pressure");
+  return { threshold_percent, global_seconds, sessions_seconds };
+}
+
 export function parseUserCapacityUsage(value: unknown): UserCapacityUsage {
   const data = record(value);
   const sessions = parseCapacitySlots(data.sessions);
   const global = parseCapacitySlots(data.global);
   const roles = record(data.roles);
-  return { sessions, global, roles: Object.fromEntries(ROLE_KEYS.map(role =>
-    [role, parseCapacitySlots(roles[role], global.available)])) as Record<RoleKey, CapacitySlots> };
+  if (data.applied_revision !== undefined && !isUint64Decimal(data.applied_revision))
+    throw Error("Invalid applied user limit revision");
+  return {
+    sessions, global, roles: Object.fromEntries(ROLE_KEYS.map(role =>
+      [role, parseCapacitySlots(roles[role], global.available)])) as Record<RoleKey, CapacitySlots>,
+    ...(data.applied_revision === undefined ? {} : { applied_revision: data.applied_revision }),
+    ...(data.denials === undefined ? {} : { denials: parseCapacityDenials(data.denials) }),
+    ...(data.pressure === undefined ? {} : { pressure: parseCapacityPressure(data.pressure) }),
+    ...(data.output === undefined ? {} : { output: parseCapacityOutput(data.output) }),
+  };
 }
 
 export function parseUserLimitsResult(value: unknown) {
   const data = record(value);
-  if (typeof data.editable !== "boolean") throw Error("Invalid user limits response");
+  if (typeof data.editable !== "boolean" || (data.revision !== undefined && !isUint64Decimal(data.revision)))
+    throw Error("Invalid user limits response");
   return { limits: parseUserLimits(data.limits), editable: data.editable,
-    ...(data.overrides === undefined ? {} : { overrides: parseUserLimitOverrides(data.overrides) }) };
+    ...(data.overrides === undefined ? {} : { overrides: parseUserLimitOverrides(data.overrides) }),
+    ...(data.configuration === undefined ? {} : { configuration: parseUserLimitConfiguration(data.configuration) }),
+    ...(data.revision === undefined ? {} : { revision: data.revision }) };
 }

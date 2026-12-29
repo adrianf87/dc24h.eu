@@ -46,7 +46,7 @@ Settings read_json(const std::string& filename) {
     });
     keys(cfg, {"address", "adc_port", "adcs_port", "certificate", "private_key", "hub_name", "api_token_file",
                "tls_timeout_seconds", "max_connections", "database", "protocol_file", "gateway_token_file",
-               "live_token_file", "remote_token_file", "idle_timeout", "log_level", "language"});
+               "live_token_file", "remote_token_file", "idle_timeout", "output_per_client_bytes", "log_level", "language"});
     const auto path = [&](const json& object, const char* name) {
         return object.contains(name) ? utf8((directory / wide(object.at(name).get<std::string>())).native()) : std::string{};
     };
@@ -85,7 +85,7 @@ Settings read_json(const std::string& filename) {
 
     if (cfg.contains("protocol_file")) {
         for (const auto* key : {"address", "adc_port", "adcs_port", "max_connections", "hub_name", "tls_timeout_seconds",
-                               "idle_timeout", "log_level", "language"}) {
+                               "idle_timeout", "output_per_client_bytes", "log_level", "language"}) {
             if (cfg.contains(key)) { throw std::invalid_argument("Specify protocol settings in protocol_file or JSON"); }
         }
         auto policy = configuration::load_file(protocol_path);
@@ -138,6 +138,12 @@ Settings read_json(const std::string& filename) {
         bool(adcs_port) != !settings.private_key.empty() || (!settings.account_key.empty() && !adcs_port)) { invalid(); }
     settings.login.connections = number(cfg, "max_connections", 1024);
     if (!settings.login.connections) { invalid(); }
+    if (cfg.contains("output_per_client_bytes")) {
+        const auto& output = cfg.at("output_per_client_bytes");
+        if (!output.is_number_unsigned() || output > adc::maximum_client_output_bytes ||
+            !adc::valid_client_output_bytes(output.get<std::size_t>())) { invalid(); }
+        settings.login.output_per_client = output.get<std::size_t>();
+    }
     if (cfg.contains("idle_timeout")) {
         const auto& idle = cfg.at("idle_timeout");
         if (!idle.is_number_unsigned() || idle > 86400) { invalid(); }
@@ -181,6 +187,7 @@ Settings adapt_ini(configuration::Settings ini) {
 
     auto& login = settings.login;
     login.connections = net.max_connections;
+    login.output_per_client = net.output_per_client_bytes;
     login.users = net.users;
     login.hub_profile = *settings.editable_profile->get();
     login.anti_flood = net.chat.flood;
@@ -213,6 +220,7 @@ void apply_overrides(Settings& settings, const std::string& filename, std::vecto
         policy.network.tls_private_key = settings.private_key;
         policy.network.security = settings.limits;
         policy.network.max_connections = settings.login.connections;
+        policy.network.output_per_client_bytes = settings.login.output_per_client;
         policy.network.users = settings.login.users;
         policy.network.idle_timeout = settings.idle_timeout;
         policy.logging.level = settings.logging.level;
@@ -261,6 +269,7 @@ void apply_overrides(Settings& settings, const std::string& filename, std::vecto
     settings.limits = policy.network.security;
     settings.idle_timeout = policy.network.idle_timeout;
     settings.login.connections = policy.network.max_connections;
+    settings.login.output_per_client = policy.network.output_per_client_bytes;
     settings.login.users = policy.network.users;
     if (settings.protocol_configuration) {
         settings.protocol_configuration = std::make_shared<const configuration::Settings>(policy);
