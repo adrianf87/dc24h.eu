@@ -3,7 +3,7 @@
 #include "dc24h/text/public_text.hpp"
 
 #include <algorithm>
-#include <arpa/inet.h>
+#include "dc24h/platform/inet.hpp"
 #include <array>
 #include <utility>
 

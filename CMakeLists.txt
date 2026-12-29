@@ -1,8 +1,14 @@
 cmake_minimum_required(VERSION 3.22)
 project(dc24h VERSION 0.9.20 LANGUAGES CXX)
 
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    message(FATAL_ERROR "dc24h currently targets Linux (Debian / Ubuntu).")
+if(NOT WIN32 AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "Supported systems: Linux and Windows x64")
+endif()
+if(WIN32)
+    if(NOT MINGW OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+        message(FATAL_ERROR "Use MSYS2 UCRT64 GCC for the native hub or -S cmake/portable for MSVC tests")
+    endif()
+    add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
 endif()
 
 # Isolated hosted-CI hardening only. Never build a fuzz entry point into the
@@ -66,66 +72,13 @@ else()
 endif()
 
 # The VERSION tuple above is the package number; operators see the RC build identity.
-set(DC24H_VERSION "0.9.20-rc.2+build.91")
-set(DC24H_RELEASE_NAME "RC.2 Build 91")
+set(DC24H_VERSION "0.9.20-rc.2+build.92")
+set(DC24H_RELEASE_NAME "RC.2 Build 92")
 configure_file(cmake/version.hpp.in generated/dc24h/version.hpp @ONLY)
+include(cmake/Portable.cmake)
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
-find_package(CURL 7.68 REQUIRED)
 find_package(nlohmann_json 3.10 REQUIRED)
-
-add_library(dc24h_service_supervisor STATIC src/service/supervisor.cpp)
-target_include_directories(dc24h_service_supervisor PUBLIC src/service PRIVATE include)
-target_compile_features(dc24h_service_supervisor PUBLIC cxx_std_20)
-target_compile_options(dc24h_service_supervisor PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-target_link_libraries(dc24h_service_supervisor PRIVATE Threads::Threads)
-set_target_properties(dc24h_service_supervisor PROPERTIES CXX_EXTENSIONS OFF)
-add_executable(dc24h-service src/service/main.cpp)
-target_include_directories(dc24h-service PRIVATE include)
-target_compile_options(dc24h-service PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-target_link_libraries(dc24h-service PRIVATE dc24h_service_supervisor)
-set_target_properties(dc24h-service PROPERTIES CXX_EXTENSIONS OFF)
-add_subdirectory(src/upgrade)
-
-add_library(dc24h_stage2_preflight STATIC
-    src/operations/public_stage2_preflight.cpp
-    src/operations/command.cpp
-    src/operations/public_stage2_preflight/host_inventory.cpp
-)
-target_link_libraries(dc24h_stage2_preflight PUBLIC nlohmann_json::nlohmann_json)
-add_executable(dc24h-public-stage2-preflight src/operations/public_stage2_main.cpp)
-target_link_libraries(dc24h-public-stage2-preflight PRIVATE dc24h_stage2_preflight)
-add_library(dc24h_remote_pilot STATIC src/operations/remote_pilot_check.cpp)
-target_link_libraries(dc24h_remote_pilot PRIVATE CURL::libcurl)
-add_executable(dc24h-remote-pilot-check src/operations/remote_pilot_main.cpp)
-target_link_libraries(dc24h-remote-pilot-check PRIVATE dc24h_remote_pilot)
-foreach(target dc24h_stage2_preflight dc24h-public-stage2-preflight dc24h_remote_pilot dc24h-remote-pilot-check)
-    target_include_directories(${target} PRIVATE src/operations)
-    target_compile_features(${target} PRIVATE cxx_std_20)
-    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-    set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
-endforeach()
-
-add_library(dc24h_i18n src/i18n/messages.cpp)
-target_compile_features(dc24h_i18n PUBLIC cxx_std_20)
-set_target_properties(dc24h_i18n PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(dc24h_i18n PUBLIC include PRIVATE languages)
-
-add_library(dc24h_logging
-    src/logging/logger.cpp
-    src/logging/logger/events.cpp
-    src/logging/logger/format.cpp
-    src/logging/logger/json.cpp
-    src/logging/logger/queue.cpp
-    src/logging/logger/text.cpp
-    src/logging/logger/writer.cpp
-    src/logging/log_writer.cpp
-    src/logging/stderr_sink.cpp
-)
-target_compile_features(dc24h_logging PUBLIC cxx_std_20)
-set_target_properties(dc24h_logging PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(dc24h_logging PUBLIC include)
-target_link_libraries(dc24h_logging PUBLIC Threads::Threads dc24h_i18n)
 
 find_path(UTF8PROC_INCLUDE_DIR NAMES utf8proc.h REQUIRED)
 find_library(UTF8PROC_LIBRARY NAMES utf8proc REQUIRED)
@@ -133,7 +86,6 @@ add_library(UTF8Proc::UTF8Proc UNKNOWN IMPORTED)
 set_target_properties(UTF8Proc::UTF8Proc PROPERTIES
     IMPORTED_LOCATION "${UTF8PROC_LIBRARY}"
     INTERFACE_INCLUDE_DIRECTORIES "${UTF8PROC_INCLUDE_DIR}")
-target_link_libraries(dc24h_logging PRIVATE UTF8Proc::UTF8Proc)
 find_path(GCRYPT_INCLUDE_DIR NAMES gcrypt.h REQUIRED)
 find_library(GCRYPT_LIBRARY NAMES gcrypt REQUIRED)
 add_library(Gcrypt::Gcrypt UNKNOWN IMPORTED)
@@ -145,11 +97,6 @@ target_compile_features(dc24h_text PUBLIC cxx_std_20)
 set_target_properties(dc24h_text PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_text PUBLIC include)
 target_link_libraries(dc24h_text PRIVATE UTF8Proc::UTF8Proc)
-target_link_libraries(dc24h_logging PRIVATE dc24h_text)
-add_subdirectory(src/operations/installer)
-target_link_libraries(dc24h-service PRIVATE dc24h_install_support)
-add_dependencies(dc24h-service dc24h-install-support)
-
 # Detached persistent account metadata; deliberately independent of ADC/SQL.
 add_library(dc24h_accounts src/accounts/account.cpp)
 target_compile_features(dc24h_accounts PUBLIC cxx_std_20)
@@ -233,7 +180,7 @@ add_library(dc24h_adc src/adc/authentication.cpp src/adc/hublist.cpp src/adc/con
 target_compile_features(dc24h_adc PUBLIC cxx_std_20)
 set_target_properties(dc24h_adc PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_adc PUBLIC include)
-target_link_libraries(dc24h_adc PUBLIC dc24h_hublist dc24h_identity dc24h_ban_model dc24h_moderation dc24h_users dc24h_chat dc24h_search dc24h_transfers dc24h_security PRIVATE dc24h_text dc24h_logging Gcrypt::Gcrypt OpenSSL::Crypto)
+target_link_libraries(dc24h_adc PUBLIC dc24h_hublist dc24h_identity dc24h_ban_model dc24h_moderation dc24h_users dc24h_chat dc24h_search dc24h_transfers dc24h_security PRIVATE dc24h_text Gcrypt::Gcrypt OpenSSL::Crypto)
 if(DC24H_ENABLE_LIBFUZZER)
     add_executable(adc_parser_fuzzer tests/adc_parser_fuzzer.cpp)
     target_link_libraries(adc_parser_fuzzer PRIVATE dc24h_adc)
@@ -267,45 +214,20 @@ target_link_libraries(dc24h_adcs PUBLIC OpenSSL::SSL OpenSSL::Crypto)
 set_source_files_properties(src/adcs/tls.cpp PROPERTIES
     COMPILE_OPTIONS "-Wall;-Wextra;-Wpedantic;-Wconversion;-Wshadow")
 
-add_library(dc24h_security src/security/authentication_limits.cpp src/security/limits.cpp src/security/secret_file.cpp)
+add_library(dc24h_security src/security/authentication_limits.cpp)
+if(WIN32)
+    target_sources(dc24h_security PRIVATE src/platform/windows/private_file.cpp)
+    target_link_libraries(dc24h_security PRIVATE advapi32 ws2_32)
+    target_link_libraries(dc24h_adcs PRIVATE dc24h_security)
+    target_link_libraries(dc24h_users PRIVATE ws2_32)
+else()
+    target_sources(dc24h_security PRIVATE src/security/secret_file.cpp)
+    target_link_libraries(dc24h_adc PRIVATE dc24h_logging)
+endif()
 target_compile_features(dc24h_security PUBLIC cxx_std_20)
 set_target_properties(dc24h_security PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_security PUBLIC include)
-target_link_libraries(dc24h_security PRIVATE OpenSSL::Crypto)
-
-find_path(MAXMINDDB_INCLUDE_DIR NAMES maxminddb.h REQUIRED)
-find_library(MAXMINDDB_LIBRARY NAMES maxminddb REQUIRED)
-add_library(MaxMindDB::MaxMindDB UNKNOWN IMPORTED)
-set_target_properties(MaxMindDB::MaxMindDB PROPERTIES
-    IMPORTED_LOCATION "${MAXMINDDB_LIBRARY}"
-    INTERFACE_INCLUDE_DIRECTORIES "${MAXMINDDB_INCLUDE_DIR}")
-add_subdirectory(src/operations/stage4)
-add_subdirectory(src/operations/tls_renewal)
-add_dependencies(dc24h-service dc24h-stage4-webadmin-bridge)
-
-add_library(dc24h_network src/network/tcp_server.cpp
-    src/network/tcp_server/admission.cpp
-    src/network/tcp_server/connection.cpp
-    src/network/tcp_server/control.cpp
-    src/network/tcp_server/deadlines.cpp
-    src/network/tcp_server/diagnostics.cpp
-    src/network/tcp_server/events.cpp
-    src/network/tcp_server/input.cpp
-    src/network/tcp_server/listener.cpp
-    src/network/tcp_server/live_settings.cpp
-    src/network/tcp_server/output.cpp
-    src/network/tcp_server/reactor.cpp
-    src/network/tcp_server/shutdown.cpp
-    src/network/tcp_server/socket.cpp
-    src/network/tcp_server/statistics.cpp
-    src/network/tcp_server/tls.cpp
-    src/network/maxmind_location.cpp
-)
-target_compile_features(dc24h_network PUBLIC cxx_std_20)
-set_target_properties(dc24h_network PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(dc24h_network PUBLIC include)
-target_link_libraries(dc24h_network PUBLIC dc24h_logging dc24h_adc dc24h_adcs dc24h_security
-    PRIVATE MaxMindDB::MaxMindDB dc24h_text)
+target_link_libraries(dc24h_security PUBLIC dc24h_limits PRIVATE OpenSSL::Crypto)
 
 option(DC24H_ENABLE_DATABASE "Build native MariaDB support" ON)
 include(cmake/Migrations.cmake)
@@ -314,13 +236,17 @@ dc24h_generate_migrations("${CMAKE_CURRENT_SOURCE_DIR}/database/migrations"
 add_library(dc24h_database
     src/database/database.cpp
     src/database/migrations.cpp
-    src/database/backup.cpp
-    src/database/backup/decode.cpp
-    src/database/backup/encode.cpp
-    src/database/backup/file.cpp
-    src/database/backup/restore.cpp
-    src/database/backup/tables.cpp
 )
+if(NOT WIN32)
+    target_sources(dc24h_database PRIVATE
+        src/database/backup.cpp
+        src/database/backup/decode.cpp
+        src/database/backup/encode.cpp
+        src/database/backup/file.cpp
+        src/database/backup/restore.cpp
+        src/database/backup/tables.cpp
+    )
+endif()
 target_compile_features(dc24h_database PUBLIC cxx_std_20)
 set_target_properties(dc24h_database PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_database PUBLIC include PRIVATE src/database "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -399,6 +325,20 @@ set_target_properties(dc24h_account_management PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(dc24h_account_management PUBLIC include PRIVATE src/accounts)
 target_link_libraries(dc24h_account_management PUBLIC dc24h_account_authentication dc24h_roles PRIVATE OpenSSL::Crypto dc24h_audit)
 target_compile_options(dc24h_account_management PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+
+add_library(dc24h_bans src/bans/repository.cpp)
+target_compile_features(dc24h_bans PUBLIC cxx_std_20)
+set_target_properties(dc24h_bans PROPERTIES CXX_EXTENSIONS OFF)
+target_include_directories(dc24h_bans PUBLIC include PRIVATE src/accounts)
+target_link_libraries(dc24h_bans PUBLIC dc24h_ban_model dc24h_account_management PRIVATE OpenSSL::Crypto dc24h_audit)
+target_compile_options(dc24h_bans PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+
+# Select the OS runtime only after defining the shared protocol and SQL targets.
+if(WIN32)
+    include(cmake/Windows.cmake)
+    return()
+endif()
+include(cmake/Linux.cmake)
 
 add_library(dc24h_benchmark src/benchmark/workload.cpp)
 target_compile_features(dc24h_benchmark PUBLIC cxx_std_20)
@@ -497,12 +437,6 @@ set(dc24h_main_sources
 )
 add_executable(dc24h src/main.cpp)
 target_sources(dc24h PRIVATE ${dc24h_main_sources})
-add_library(dc24h_bans src/bans/repository.cpp)
-target_compile_features(dc24h_bans PUBLIC cxx_std_20)
-set_target_properties(dc24h_bans PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(dc24h_bans PUBLIC include PRIVATE src/accounts)
-target_link_libraries(dc24h_bans PUBLIC dc24h_ban_model dc24h_account_management PRIVATE OpenSSL::Crypto dc24h_audit)
-target_compile_options(dc24h_bans PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 add_library(dc24h_admin src/admin/core.cpp src/admin/access.cpp)
 target_compile_features(dc24h_admin PUBLIC cxx_std_20)
 set_target_properties(dc24h_admin PROPERTIES CXX_EXTENSIONS OFF)
@@ -1586,18 +1520,9 @@ if(BUILD_TESTING)
     add_test(NAME monitoring.unit COMMAND monitoring_tests)
     add_test(NAME logging.unit COMMAND logging_tests)
     set_tests_properties(logging.unit PROPERTIES TIMEOUT 45)
-    add_executable(negotiation_tests tests/negotiation_tests.cpp)
-    target_link_libraries(negotiation_tests PRIVATE dc24h_security)
-    target_compile_options(negotiation_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-    set_target_properties(negotiation_tests PROPERTIES CXX_EXTENSIONS OFF)
-    add_test(NAME security.negotiation COMMAND negotiation_tests)
+    dc24h_portable_tests()
     add_adc_tls_process_test(negotiation_process_tests security.negotiation.process 45)
     set_tests_properties(security.negotiation security.negotiation.process PROPERTIES TIMEOUT 45)
-    add_executable(security_tests tests/security_tests.cpp)
-    target_link_libraries(security_tests PRIVATE dc24h_security)
-    set_target_properties(security_tests PROPERTIES CXX_EXTENSIONS OFF)
-    target_compile_options(security_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-    add_test(NAME security.unit COMMAND security_tests)
 
     add_executable(security_process_tests tests/security_process_tests.cpp)
     target_link_libraries(security_process_tests PRIVATE adc_process_test_hub Threads::Threads)

@@ -6,7 +6,7 @@ using admin::HubCommand;
 using logging::JsonCategory;
 
 namespace login_detail {
-void log_frame(logging::Logger& logger, std::string_view event, std::uint64_t id, users::Transport transport,
+void log_frame(logging::EventSink& logger, std::string_view event, std::uint64_t id, users::Transport transport,
                const Message& message, std::size_t bytes, const FrameReport& report,
                std::string_view hub_command) noexcept {
     const char type = static_cast<char>(message.type);

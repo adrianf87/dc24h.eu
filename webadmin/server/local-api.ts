@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import {
   constants,
   openSync,
@@ -15,10 +16,16 @@ import { parseSnapshot, UnsupportedStatusContract } from "../src/lib/status.ts";
 import { MAX_USERS_RESPONSE_BYTES, parseHubUsers } from "../src/lib/users.ts";
 import { accountMiddleware } from "./account-api.ts";
 import { InvalidPrivateApiResponse, readPrivateApiJson } from "./private-api-json.ts";
+import { MAX_WINDOWS_STATUS_BYTES, parseWindowsStatus } from "./windows-status.ts";
 
 interface Credentials {
   socket: string;
   token: string;
+}
+
+interface WindowsBridge {
+  executable: string;
+  tokenFile: string;
 }
 
 const configurationError = () => new Error("Invalid local API adapter configuration");
@@ -56,9 +63,19 @@ function socketIdentity(socket: string) {
   return [parent.dev, parent.ino, endpoint.dev, endpoint.ino, endpoint.ctimeNs].join(":");
 }
 
-export function credentials(env: NodeJS.ProcessEnv, webRoot?: string): Credentials | null {
+export function credentials(env: NodeJS.ProcessEnv, webRoot?: string): Credentials | WindowsBridge | null {
   const socket = env.DC24H_API_SOCKET;
   const file = env.DC24H_API_TOKEN_FILE;
+  if (process.platform === "win32" && env.DC24H_API_BRIDGE) {
+    const executable = env.DC24H_API_BRIDGE;
+    if (socket || !file || !isAbsolute(file) || !isAbsolute(executable) ||
+        !/[\\/]dc24h\.exe$/i.test(executable)) throw configurationError();
+    if (webRoot) {
+      const location = relative(realpathSync(webRoot), realpathSync(file));
+      if (location !== ".." && !location.startsWith("..\\") && !isAbsolute(location)) throw configurationError();
+    }
+    return { executable, tokenFile: file };
+  }
   if (!socket && !file) return null;
   let fd: number | undefined;
   const buffer = Buffer.alloc(67);
@@ -119,7 +136,10 @@ function adminRoute(url: string) {
     url.startsWith("/admin-api/v1/bans") || url === "/admin-api/v1/audit";
 }
 
-export function middleware(config: Credentials | null, administration = false) {
+export function middleware(source: Credentials | WindowsBridge | null, administration = false) {
+  const bridge = source && "executable" in source ? source : null;
+  const config = source && "socket" in source ? source : null;
+  if (bridge && administration) throw configurationError();
   let active = 0;
   let pinned: string | undefined;
   try {
@@ -167,6 +187,29 @@ export function middleware(config: Credentials | null, administration = false) {
     if (req.headers["transfer-encoding"] ||
         (req.headers["content-length"] && req.headers["content-length"] !== "0")) {
       error(400, "bad_request");
+      return;
+    }
+    if (bridge) {
+      if (path === "/admin-api/v1/users") return error(404, "not_found");
+      if (active >= 8) return error(429, "api_busy");
+      // The C++ bridge owns NTFS checks and pipe authentication. The token
+      // itself never enters the Node process or a command line.
+      active++;
+      const child = execFile(bridge.executable, ["--status", bridge.tokenFile], {
+        timeout: 3500, windowsHide: true, encoding: "buffer", maxBuffer: MAX_WINDOWS_STATUS_BYTES,
+      }, (reason, stdout) => {
+        active--;
+        try {
+          if (reason) return error(502, "api_unavailable");
+          const snapshot = parseWindowsStatus(stdout);
+          reply(res, 200, path === "/admin-api/v1/status" ? snapshot : { status: "ok" });
+        } catch (reason) {
+          error(502, reason instanceof UnsupportedStatusContract ? "incompatible_api_version" : "invalid_api_response");
+        } finally {
+          stdout.fill(0);
+        }
+      });
+      res.once("close", () => { if (!res.writableEnded) child.kill(); });
       return;
     }
     if (!config) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dc24h/i18n/messages.hpp"
+#include "dc24h/logging/event_sink.hpp"
 #include "dc24h/chat/statistics.hpp"
 #include "dc24h/storage/file.hpp"
 
@@ -25,18 +26,9 @@
 namespace dc24h::logging {
 
 enum class Level { info, warning, error, off };
-enum class JsonCategory { hub, adc, admin, api };
 // The caller supplies localized text formed from trusted diagnostics.
 void report_diagnostic(std::string_view message, bool warning = false) noexcept;
 inline constexpr char log_backup_suffix[] = ".1";
-
-struct JsonField {
-    std::string_view name;
-    std::variant<std::string_view, std::uint64_t> value;
-
-    JsonField(std::string_view key, std::string_view text) noexcept : name(key), value(text) {}
-    JsonField(std::string_view key, std::uint64_t number) noexcept : name(key), value(number) {}
-};
 
 // Fixed internal lifecycle values only: no payloads, nicknames or peer addresses.
 enum class ConnectionEvent {
@@ -120,11 +112,11 @@ enum class RecordResult : unsigned char;
 // Bounded, asynchronous best-effort UTC logger. A new file is mode 0600.
 // An existing file must already be mode 0600, owned by this user, with one link.
 // The caller must keep the log directory trusted and join users before destruction.
-class Logger final {
+class Logger final : public EventSink {
 public:
     explicit Logger(Options options = {});
     explicit Logger(i18n::Language language);
-    ~Logger();
+    ~Logger() override;
     Logger(const Logger&) = delete;
     Logger& operator=(const Logger&) = delete;
 
@@ -146,8 +138,8 @@ public:
     // Fixed event/reason keys only; never protocol payloads or credentials.
     void connection_json(std::string_view event, const ConnectionDetails& details) noexcept;
     // Event and field names come from the program. Copy bounded metadata before returning.
-    void event_json(JsonCategory category, std::string_view event, std::initializer_list<JsonField> fields = {}) noexcept;
-    [[nodiscard]] bool connection_json_enabled() const noexcept { return json_available_.load(std::memory_order_relaxed); }
+    void event_json(JsonCategory category, std::string_view event, std::initializer_list<JsonField> fields = {}) noexcept override;
+    [[nodiscard]] bool connection_json_enabled() const noexcept override { return json_available_.load(std::memory_order_relaxed); }
     [[nodiscard]] bool connection_enabled() const noexcept {
         return connections_ && level_ == Level::info;
     }

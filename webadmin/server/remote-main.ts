@@ -20,7 +20,7 @@ if (!origin) throw new Error("DC24H_REMOTE_ORIGIN is required");
 const port = Number(process.env.DC24H_REMOTE_PORT ?? "4182");
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("Invalid local gateway port");
 const config = credentials(process.env);
-if (!config) throw new Error("Local C++ API credentials required");
+if (!config || !("token" in config)) throw new Error("Local C++ API credentials required");
 const mfaFile = process.env.DC24H_REMOTE_MFA_FILE;
 const replayFile = process.env.DC24H_REMOTE_MFA_REPLAY_FILE;
 if (!mfaFile || !replayFile) throw new Error("Private TOTP enrollment and replay files required");

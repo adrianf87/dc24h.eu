@@ -1,7 +1,7 @@
 #include "dc24h/users/connectivity.hpp"
 
 #include <algorithm>
-#include <arpa/inet.h>
+#include "dc24h/platform/inet.hpp"
 
 namespace dc24h::users {
 std::optional<AddressBytes> public_address(const std::string& text, AddressFamily family) noexcept {

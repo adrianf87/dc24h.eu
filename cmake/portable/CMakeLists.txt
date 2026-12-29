@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.22)
+project(dc24h_portable LANGUAGES CXX)
+enable_testing()
+include(../Portable.cmake)
+dc24h_portable_tests()

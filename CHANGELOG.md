@@ -1,5 +1,13 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 92
+
+- Add an experimental Windows Server 2022 and 2025 x64 hub with Winsock, IOCP, IPv4/IPv6, ADC and ADCS. Share the protocol, quotas, account and ban policies, MariaDB migrations and TLS certificate checks with Linux.
+- Add a console entry point, SCM service, authenticated local status pipe, read-only WebAdmin and a Windows ZIP installer with inventory checks and rollback for compatible revisions.
+- Build the WebAdmin service bundles and integration launcher without Unix shell expansion. Use forward slashes in asset manifest keys on both systems.
+- Exercise MSVC portable tests, UCRT64 native builds, the panel and service upgrade on both hosted Windows images. Keep the existing Linux test matrix.
+- Add the Build 92 Stage IV upgrade manifest with direct upgrades from Build 91, hub migration 14 and WebAdmin migration 11.
+
 ## dc24h.eu RC.2 Build 91
 
 - Run Debian 11 QEMU/KVM qualification automatically on pull requests and configured pushes. Manual Stage V runs can still omit Debian 11.

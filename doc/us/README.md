@@ -1,6 +1,8 @@
 # dc24h.eu documentation
 
-**Current code:** 0.9.20-rc.2+build.91 (dc24h.eu RC.2 Build 91; testing only). See the [installation guide](INSTALLATION.md), [rebranding migration and rollback guide](REBRAND_MIGRATION.md), and [historical Twilight records](DC24H_STAGE_V.md).
+[Windows Server 2022 and 2025 x64 — installation and upgrade](WINDOWS.md)
+
+**Current code:** 0.9.20-rc.2+build.92 (dc24h.eu RC.2 Build 92; testing only). See the [installation guide](INSTALLATION.md), [rebranding migration and rollback guide](REBRAND_MIGRATION.md), and [historical Twilight records](DC24H_STAGE_V.md).
 
 ## Current documentation
 

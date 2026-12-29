@@ -1,0 +1,4 @@
+# The migration catalog hashes the exact SQL bytes embedded in the binary.
+database/migrations/*.sql text eol=lf
+database/stage4/*.sql text eol=lf
+languages/*/*.tsv text eol=lf

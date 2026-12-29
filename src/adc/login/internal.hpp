@@ -9,7 +9,7 @@
 #include "dc24h/adc/presence_flood.hpp"
 #include "dc24h/adc/connection_errors.hpp"
 #include "dc24h/adc/msg.hpp"
-#include "dc24h/logging/logger.hpp"
+#include "dc24h/logging/event_sink.hpp"
 #include "dc24h/security/moderation.hpp"
 #include "dc24h/text/public_text.hpp"
 #include "dc24h/transfers/protocol.hpp"

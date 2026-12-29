@@ -5,9 +5,13 @@
 #include <openssl/pem.h>
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
+#ifdef _WIN32
+#include "dc24h/platform/windows.hpp"
+#else
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 #include <cerrno>
 #include <climits>
@@ -135,8 +139,11 @@ void require_trust(SSL_CTX* context, std::string_view hostname) {
     }
 }
 
-void load_pem(const std::string& name, std::stop_token shutdown, const char* error, auto load) {
+void load_pem(const std::string& name, std::stop_token shutdown, const char* error, [[maybe_unused]] bool private_key, auto load) {
     check_running(shutdown);
+#ifdef _WIN32
+    auto pem = windows::read_file(name, 1024 * 1024, private_key);
+#else
     // Managed certificates may be symlinks. Read only the opened regular
     // file, even if renewal replaces the path while loading the context.
     const int fd = ::open(name.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
@@ -149,10 +156,12 @@ void load_pem(const std::string& name, std::stop_token shutdown, const char* err
         throw std::runtime_error(error);
     }
     std::string pem(static_cast<std::size_t>(status.st_size), '\0');
+#endif
     struct Wipe {
         std::string& data;
         ~Wipe() { OPENSSL_cleanse(data.data(), data.size()); }
     } wipe{pem};
+#ifndef _WIN32
     std::size_t offset = 0;
     while (offset < pem.size()) {
         check_running(shutdown);
@@ -161,6 +170,7 @@ void load_pem(const std::string& name, std::stop_token shutdown, const char* err
         if (count <= 0) { throw std::runtime_error(error); }
         offset += static_cast<std::size_t>(count);
     }
+#endif
     check_running(shutdown);
     const std::unique_ptr<BIO, decltype(&BIO_free)> bio(
         BIO_new_mem_buf(pem.data(), static_cast<int>(pem.size())), BIO_free);
@@ -212,7 +222,7 @@ Context::Context(const std::string& certificate_chain, const std::string& privat
         const auto now = std::time(nullptr);
         if (now == std::time_t{-1}) { throw std::runtime_error("TLS certificate is not valid at startup"); }
         const auto no_password = SSL_CTX_get_default_passwd_cb(context_);
-        load_pem(certificate_chain, shutdown, "Cannot load TLS certificate chain", [this, shutdown, no_password, now](BIO* bio, const char* error) {
+        load_pem(certificate_chain, shutdown, "Cannot load TLS certificate chain", false, [this, shutdown, no_password, now](BIO* bio, const char* error) {
             std::unique_ptr<X509, decltype(&X509_free)> cert(
                 PEM_read_bio_X509_AUX(bio, nullptr, no_password, nullptr), X509_free);
             if (!cert) { throw std::runtime_error(error); }
@@ -235,7 +245,7 @@ Context::Context(const std::string& certificate_chain, const std::string& privat
                 if (SSL_CTX_add1_chain_cert(context_, cert.get()) != 1) { throw std::runtime_error(error); }
             }
         });
-        load_pem(private_key, shutdown, "Cannot load TLS private key", [this, no_password](BIO* bio, const char* error) {
+        load_pem(private_key, shutdown, "Cannot load TLS private key", true, [this, no_password](BIO* bio, const char* error) {
             const std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(
                 PEM_read_bio_PrivateKey(bio, nullptr, no_password, nullptr), EVP_PKEY_free);
             if (!key || SSL_CTX_use_PrivateKey(context_, key.get()) != 1) { throw std::runtime_error(error); }
@@ -254,6 +264,39 @@ Context::Context(const std::string& certificate_chain, const std::string& privat
 
 Context::~Context() { SSL_CTX_free(context_); }
 
+#ifdef _WIN32
+Connection::Connection(const Context& context) {
+    ssl_ = SSL_new(context.context_);
+    auto* input = BIO_new(BIO_s_mem());
+    auto* output = BIO_new(BIO_s_mem());
+    if (!ssl_ || !input || !output) {
+        BIO_free(input);
+        BIO_free(output);
+        SSL_free(ssl_);
+        throw std::runtime_error("Cannot initialize TLS buffers");
+    }
+    SSL_set_bio(ssl_, input, output);
+    SSL_set_accept_state(ssl_);
+}
+
+bool Connection::feed(std::string_view encrypted) noexcept {
+    auto* input = SSL_get_rbio(ssl_);
+    constexpr std::size_t maximum = 64 * 1024;
+    return encrypted.size() <= maximum && BIO_ctrl_pending(input) <= maximum - encrypted.size() &&
+           BIO_write(input, encrypted.data(), static_cast<int>(encrypted.size())) == static_cast<int>(encrypted.size());
+}
+
+std::string Connection::drain() {
+    auto* output = SSL_get_wbio(ssl_);
+    const auto size = BIO_ctrl_pending(output);
+    if (size > 2 * 1024 * 1024) { throw std::runtime_error("TLS output limit exceeded"); }
+    std::string result(size, 0);
+    if (size && BIO_read(output, result.data(), static_cast<int>(size)) != static_cast<int>(size)) {
+        throw std::runtime_error("Cannot read TLS output");
+    }
+    return result;
+}
+#else
 Connection::Connection(const Context& context, int fd) {
     ERR_clear_error();
     ssl_ = SSL_new(context.context_);
@@ -265,6 +308,8 @@ Connection::Connection(const Context& context, int fd) {
     }
     SSL_set_accept_state(ssl_);
 }
+
+#endif
 
 Connection::~Connection() { SSL_free(ssl_); }
 

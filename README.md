@@ -2,7 +2,7 @@
 
 dc24h.eu is a Direct Connect hub with IPv4 and IPv6 support for both ADC (`adc://`) and ADCS (`adcs://`, ADC over TLS).
 
-**Current code version: 0.9.20-rc.2+build.91 (dc24h.eu RC.2 Build 91).** The hub and installer report this release identifier.
+**Current code version: 0.9.20-rc.2+build.92 (dc24h.eu RC.2 Build 92).** The hub and installer report this release identifier.
 
 [Quick start](#install-dc24heu--quick-start) · [Local build](#build) · [WebAdmin](#webadmin) · [Docs (EN)](doc/us/README.md) · [Dokumentacja (PL)](doc/pl/README.md) · [Changelog](CHANGELOG.md)
 
@@ -12,14 +12,15 @@ The Build 59–64 acceptance checklist tracks installation, recovery and release
 
 - **Hub** — C++20, OpenSSL, and MariaDB for persistent account data.
 - **WebAdmin** — React and TypeScript with Vite tooling, backed by a loopback Node.js/TypeScript gateway and Apache2 HTTPS.
-- **Linux targets** — Debian 12 and 13, and Ubuntu 22.04, 24.04, and 26.04 LTS.
+- **Windows preview** — Windows Server 2022 and 2025 x64, native ADC/ADCS, MariaDB, SCM and local read-only status. [Windows installation (EN)](doc/us/WINDOWS.md) · [PL](doc/pl/WINDOWS.md)
+- **Linux targets** — Debian 11, 12 and 13, and Ubuntu 22.04, 24.04, and 26.04 LTS.
 - **TLS operations** — Certbot and systemd for the approved Ubuntu deployment. [Operator guide (EN)](doc/us/TLS_AUTO_RENEWAL.md) · [PL](doc/pl/TLS_AUTO_RENEWAL.md)
 
 [Issue #36](https://github.com/adrianf87/dc24h.eu/issues/36) tracks the dc24h.eu rename. The [systemd and WebAdmin migration guide](doc/us/REBRAND_MIGRATION.md) · [PL](doc/pl/REBRAND_MIGRATION.md) covers service-name collisions, coordinated upgrade, and rollback. The [Twilight rebrand issue](https://github.com/adrianf87/dc24h.eu-twilight/issues/1) and its [Stage V records](doc/us/DC24H_STAGE_V.md) document the earlier transition.
 
 [![dc24h.eu Check status on main](https://github.com/adrianf87/dc24h.eu/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/adrianf87/dc24h.eu/actions/workflows/build.yml)
 
-GitHub Actions runs the C++ and WebAdmin checks on hosted Ubuntu runners. Separate QEMU/KVM workflows qualify Debian 12 and 13. Check the run for the commit you plan to use. [GitHub Actions](https://github.com/adrianf87/dc24h.eu/actions) · [Ubuntu CI](https://github.com/adrianf87/dc24h.eu/actions/workflows/build.yml) · [Debian qualification](https://github.com/adrianf87/dc24h.eu/actions/workflows/debian-vm-stage5.yml) · [CI guide (EN)](doc/us/GITHUB_CI.md) · [PL](doc/pl/GITHUB_CI.md)
+GitHub Actions runs the C++ and WebAdmin checks on hosted Ubuntu runners. Separate QEMU/KVM workflows qualify Debian 11, 12 and 13. [Windows CI](https://github.com/adrianf87/dc24h.eu/actions/workflows/windows.yml) tests the two Windows Server images. Check the run for the commit you plan to use. [GitHub Actions](https://github.com/adrianf87/dc24h.eu/actions) · [Ubuntu CI](https://github.com/adrianf87/dc24h.eu/actions/workflows/build.yml) · [Debian qualification](https://github.com/adrianf87/dc24h.eu/actions/workflows/debian-vm-stage5.yml) · [CI guide (EN)](doc/us/GITHUB_CI.md) · [PL](doc/pl/GITHUB_CI.md)
 
 Build 89 adds a Debian 11 amd64 profile for native builds, installation and upgrading. Bullseye is available for manual Stage I–V KVM qualification. [Installer profile](doc/us/INSTALLATION.md#debian-11-amd64) · [CI coverage](doc/us/GITHUB_CI.md#debian-11-bullseye)
 

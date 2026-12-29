@@ -3,7 +3,7 @@
 #include "dc24h/text/public_text.hpp"
 #include "dc24h/users/connectivity.hpp"
 
-#include <arpa/inet.h>
+#include "dc24h/platform/inet.hpp"
 
 #include <algorithm>
 #include <bitset>
