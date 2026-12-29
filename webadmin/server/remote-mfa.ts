@@ -1,11 +1,11 @@
 // Local-only TOTP enrollment is deliberately out of band. Neither the seed
 // nor the replay ledger is ever returned by the browser gateway.
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { constants, closeSync, fstatSync, fsyncSync, readSync, writeSync } from "node:fs";
-import type { Stats } from "node:fs";
+import { constants } from "node:fs";
 import { dirname, basename, join } from "node:path";
-import { assertPrivateParent, lstatPrivateLeaf, openPrivateLeaf, renamePrivateLeaf,
-  syncPrivateParent, unlinkPrivateLeaf } from "./remote-private-path.ts";
+import { assertPrivateParent, closeSync, fstatSync, fsyncSync, lstatPrivateLeaf, openPrivateLeaf, readSync,
+  renamePrivateLeaf, syncPrivateParent, unlinkPrivateLeaf, writeSync } from "./remote-private-fs.ts";
+import type { PrivateDescriptor, PrivateFileStat } from "./remote-private-fs.ts";
 import { fingerprint, fingerprintPrivateFile, parsePrivateCatalog } from "./private-catalog-integrity.ts";
 
 type Secrets = Map<string, Buffer>;
@@ -18,7 +18,7 @@ const noncePattern = /^[0-9a-f]{32}$/;
 type ReplayEntry = { actor: string; step: number; nonce?: string };
 type ReplayPrefix = { size: number; digest: string };
 
-function visitReplayLedger(fd: number, visit: (entry: ReplayEntry) => void, prior?: ReplayPrefix): ReplayPrefix {
+function visitReplayLedger(fd: PrivateDescriptor, visit: (entry: ReplayEntry) => void, prior?: ReplayPrefix): ReplayPrefix {
   const size = fstatSync(fd).size;
   if (size > ledgerLimit) throw new Error("MFA replay ledger full");
   if (prior && size < prior.size) throw new Error("MFA replay history changed; restart required");
@@ -57,7 +57,7 @@ function visitReplayLedger(fd: number, visit: (entry: ReplayEntry) => void, prio
   } finally { bytes.fill(0); }
 }
 
-function checkPrivateFile(file: Stats): void {
+function checkPrivateFile(file: PrivateFileStat): void {
   if (!file.isFile() || file.uid !== process.geteuid?.() || file.nlink !== 1 || (file.mode & 0o077))
     throw new Error("Unsafe MFA file");
 }
@@ -69,7 +69,7 @@ function readEnrollment(path: string) {
   return { identity, ...parsePrivateCatalog(path, identity) };
 }
 
-function privateFile(path: string, flags: number, create = false): number {
+function privateFile(path: string, flags: number, create = false): PrivateDescriptor {
   const fd = openPrivateLeaf(path, flags, create ? 0o600 : undefined);
   try {
     checkPrivateFile(fstatSync(fd));
@@ -142,7 +142,7 @@ export function loadTotpVerifier(secretsPath: string, replayPath: string) {
     throw error;
   }
 
-  let ledgerFd: number;
+  let ledgerFd: PrivateDescriptor;
   // Never silently reset consumed TOTP steps after deletion, backup loss or
   // partial recovery. Absence is a hard startup failure.
   try { ledgerFd = privateFile(replayPath, constants.O_RDWR | constants.O_APPEND); }

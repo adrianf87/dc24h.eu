@@ -1,12 +1,12 @@
 #pragma once
 
+#include "dc24h/adc/user_location.hpp"
+
 #include <chrono>
 #include <filesystem>
 #include <maxminddb.h>
 #include <optional>
 #include <string>
-
-namespace dc24h::adc { struct UserLocation; }
 
 namespace dc24h::network {
 // Read the same atomically published GeoLite2 set that Stage IV WebAdmin manages.

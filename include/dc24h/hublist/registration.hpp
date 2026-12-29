@@ -7,8 +7,6 @@
 #include <memory>
 #include <thread>
 
-namespace dc24h::logging { class Logger; }
-
 namespace dc24h::hublist {
 struct RegistrationAttempt {
     std::string target;
@@ -27,8 +25,9 @@ public:
     using ReadSettings = std::function<std::shared_ptr<const Settings>()>;
     using ReadProfile = std::function<std::shared_ptr<const hub::Profile>()>;
     using ReadStatistics = std::function<std::optional<Statistics>(const std::shared_ptr<const Settings>&)>;
+    using ReportAttempt = std::function<void(std::size_t, std::string_view)>;
     Registrar(ReadSettings settings, ReadProfile profile, ReadStatistics statistics,
-        std::function<bool()> ready, logging::Logger* logger = nullptr);
+        std::function<bool()> ready, ReportAttempt report = {});
     void request_stop() noexcept { worker_.request_stop(); }
     [[nodiscard]] std::shared_ptr<const RegistrationStatus> status() const noexcept;
 private:

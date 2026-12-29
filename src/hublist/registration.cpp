@@ -1,15 +1,16 @@
 #include "dc24h/hublist/registration.hpp"
-#include "dc24h/logging/logger.hpp"
 #include "dc24h/adc/hublist.hpp"
 #include "dc24h/adc/serializer.hpp"
+#include "dc24h/platform/inet.hpp"
 
 #include <algorithm>
-#include <arpa/inet.h>
-#include <cerrno>
 #include <chrono>
 #include <curl/curl.h>
+#ifndef _WIN32
+#include <cerrno>
 #include <poll.h>
 #include <sys/socket.h>
+#endif
 #include <utility>
 
 namespace dc24h::hublist {
@@ -39,7 +40,12 @@ bool public_address(const curl_sockaddr& endpoint) noexcept {
 
 curl_socket_t open_public_socket(void*, curlsocktype purpose, curl_sockaddr* endpoint) noexcept {
     if (purpose != CURLSOCKTYPE_IPCXN || !public_address(*endpoint)) { return CURL_SOCKET_BAD; }
+#ifdef _WIN32
+    return WSASocketW(endpoint->family, endpoint->socktype, endpoint->protocol, nullptr, 0,
+        WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+#else
     return ::socket(endpoint->family, endpoint->socktype | SOCK_CLOEXEC, endpoint->protocol);
+#endif
 }
 
 bool wait_socket(CURL* curl, short events, Clock::time_point deadline, std::stop_token stop) noexcept {
@@ -47,11 +53,20 @@ bool wait_socket(CURL* curl, short events, Clock::time_point deadline, std::stop
     if (curl_easy_getinfo(curl, CURLINFO_ACTIVESOCKET, &socket) != CURLE_OK || socket == CURL_SOCKET_BAD) {
         return false;
     }
-    while (!stop.stop_requested() && Clock::now() < deadline) {
+    while (!stop.stop_requested()) {
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now());
+        if (remaining <= 0ms) { return false; }
+        const auto timeout = static_cast<int>(std::min(remaining, 100ms).count());
+#ifdef _WIN32
+        WSAPOLLFD poller{socket, events, 0};
+        const auto result = WSAPoll(&poller, 1, timeout);
+        if (result == SOCKET_ERROR && WSAGetLastError() != WSAEINTR) { return false; }
+#else
         pollfd poller{socket, events, 0};
-        const auto result = ::poll(&poller, 1, 100);
-        if (result > 0) { return (poller.revents & events) != 0; }
+        const auto result = ::poll(&poller, 1, timeout);
         if (result < 0 && errno != EINTR) { return false; }
+#endif
+        if (result > 0) { return (poller.revents & events) != 0; }
     }
     return false;
 }
@@ -131,6 +146,11 @@ std::string_view announce(const std::string& address, const Settings& settings, 
     curl_easy_setopt(curl.get(), CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);
     curl_easy_setopt(curl.get(), CURLOPT_SSL_VERIFYPEER, 1L);
     curl_easy_setopt(curl.get(), CURLOPT_SSL_VERIFYHOST, 2L);
+#ifdef _WIN32
+    if (curl_easy_setopt(curl.get(), CURLOPT_SSL_OPTIONS, static_cast<long>(CURLSSLOPT_NATIVE_CA)) != CURLE_OK) {
+        return "unavailable";
+    }
+#endif
     curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT_MS, 3000L);
     curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT_MS, 5000L);
     curl_easy_setopt(curl.get(), CURLOPT_OPENSOCKETFUNCTION, &open_public_socket);
@@ -173,9 +193,9 @@ std::string_view announce(const std::string& address, const Settings& settings, 
 }
 
 Registrar::Registrar(ReadSettings settings, ReadProfile profile, ReadStatistics statistics,
-    std::function<bool()> ready, logging::Logger* logger)
+    std::function<bool()> ready, ReportAttempt report)
     : worker_([this, settings = std::move(settings), profile = std::move(profile),
-                  statistics = std::move(statistics), ready = std::move(ready), logger](std::stop_token stop) {
+                  statistics = std::move(statistics), ready = std::move(ready), report = std::move(report)](std::stop_token stop) {
         std::shared_ptr<const Settings> active;
         auto due = Clock::time_point::max();
         while (!stop.stop_requested()) {
@@ -204,11 +224,7 @@ Registrar::Registrar(ReadSettings settings, ReadProfile profile, ReadStatistics 
                         if (stop.stop_requested() || settings() != active || !ready()) { break; }
                         const auto outcome = announce(target, *active, *identity, *snapshot, stop);
                         result->attempts.push_back({target, outcome});
-                        if (logger) {
-                            logger->event_json(logging::JsonCategory::hub, "hublist_registration", {
-                                {"attempt", result->attempts.size()}, {"outcome", outcome},
-                            });
-                        }
+                        if (report) { report(result->attempts.size(), outcome); }
                     }
                     std::shared_ptr<const RegistrationStatus> published = std::move(result);
                     std::atomic_store(&status_, std::move(published));

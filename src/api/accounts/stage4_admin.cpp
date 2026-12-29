@@ -12,9 +12,21 @@ std::string stage4_admin(const Request& request, const database::Options& option
     const auto now = stage4_now();
     const auto actor = stage4_actor(connection, fields.get("session_digest"), now,
         operation != "accounts.password" && operation != "audit.list");
-    if (operation == "maxminddb.status" || operation == "maxminddb.install") {
+    if (operation == "maxminddb.status") {
         fields.exact({"operation","session_digest"});
-        if (operation == "maxminddb.install" && actor.role != Role::owner) { throw HttpError{403,"forbidden"}; }
+        return response(200, "{\"authorized\":true}");
+    }
+#ifdef _WIN32
+    if (operation == "maintenance.status" || operation == "maintenance.write") {
+        fields.exact({"operation","session_digest"});
+        if (operation == "maintenance.write" && actor.role != Role::owner) { throw HttpError{403,"forbidden"}; }
+        return response(200, "{\"authorized\":true}");
+    }
+#endif
+#ifndef _WIN32
+    if (operation == "maxminddb.install") {
+        fields.exact({"operation","session_digest"});
+        if (actor.role != Role::owner) { throw HttpError{403,"forbidden"}; }
         return response(200, "{\"authorized\":true}");
     }
     if (operation == "certificates.status") {
@@ -22,6 +34,7 @@ std::string stage4_admin(const Request& request, const database::Options& option
         return response(200, certificate_control("status\n", false));
     }
     if (operation == "certificates.set") { return stage4_certificate_selection(fields, connection, actor); }
+#endif
     const auto require = [&](security::Permission permission) {
         if (!security::allows(actor.role, permission)) { throw HttpError{403,"forbidden"}; }
     };

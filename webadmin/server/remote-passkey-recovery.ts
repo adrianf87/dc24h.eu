@@ -1,9 +1,9 @@
 // Offline-only controlled revocation; this tool has no HTTP endpoint.
 // The two operator names are acknowledgments, not cryptographic approvals.
 // The operator must verify identity and authorization independently.
-import { pathToFileURL } from "node:url";
 import { openPasskeyStore } from "./remote-passkeys.ts";
 import { openRemoteAuditStore } from "./remote-audit-store.ts";
+import { isRemoteOperatorCommand, withWindowsRemoteFileLease } from "./remote-private-fs.ts";
 import { readPrivateJsonRequest } from "./remote-private-request.ts";
 
 function request(path: string): { actor: string; approvers: [string, string] } {
@@ -23,17 +23,19 @@ function main(args: string[]) {
       args[4] !== "--audit" || args[6] !== "--request" || args[8] !== "--offline-ack")
     throw Error("Usage: --catalog ABSOLUTE_PATH --rp-id FIXED_HOST --audit AUDIT_PATH --request PRIVATE_JSON --offline-ack");
   const record = request(args[7]!);
-  const store = openPasskeyStore(args[1]!, args[3]!);
-  const audit = openRemoteAuditStore(args[5]!);
-  try {
-    audit.append("passkey_recovery_intent", Date.now());
-    const count = store.revokeAll(record.actor, Date.now());
-    audit.append("passkey_recovered", Date.now());
-    process.stdout.write(`Offline credential recovery: ${count} keys revoked. Restart the local gateway.\n`);
-  } finally { audit.close(); }
+  withWindowsRemoteFileLease([args[1]!, args[5]!], () => {
+    const store = openPasskeyStore(args[1]!, args[3]!);
+    const audit = openRemoteAuditStore(args[5]!);
+    try {
+      audit.append("passkey_recovery_intent", Date.now());
+      const count = store.revokeAll(record.actor, Date.now());
+      audit.append("passkey_recovered", Date.now());
+      process.stdout.write(`Offline credential recovery: ${count} keys revoked. Restart the local gateway.\n`);
+    } finally { audit.close(); }
+  });
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+if (isRemoteOperatorCommand(import.meta.url, "remote-passkey-recovery")) {
   try { main(process.argv.slice(2)); }
   catch { process.stderr.write("Private offline passkey recovery refused; no browser override.\n"); process.exitCode = 1; }
 }

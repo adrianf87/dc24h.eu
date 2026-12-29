@@ -32,7 +32,9 @@ foreach ($file in Get-ChildItem -LiteralPath $dist -File -Recurse -Force) {
 if ($entries -ne $panel.files.Count) { throw 'Incomplete WebAdmin manifest' }
 # Resolve transitive imports from this UCRT64 prefix only. System DLLs stay on the host.
 $queue = [Collections.Generic.Queue[string]]::new()
-$queue.Enqueue("$payload/bin/dc24h.exe")
+foreach ($executable in (Get-ChildItem -LiteralPath "$payload/bin" -File | Where-Object Extension -in '.exe', '.node')) {
+    $queue.Enqueue($executable.FullName)
+}
 while ($queue.Count) {
     $binary = $queue.Dequeue()
     $imports = & $Objdump -p $binary
@@ -42,12 +44,26 @@ while ($queue.Count) {
         $name = $Matches[1]
         $source = Join-Path $Runtime $name
         $target = Join-Path "$payload/bin" $name
-        if ((Test-Path -LiteralPath $target) -or !(Test-Path -LiteralPath $source -PathType Leaf)) { continue }
+        if (Test-Path -LiteralPath $target) { continue }
+        if (!(Test-Path -LiteralPath $source -PathType Leaf)) {
+            if ($name -like 'lib*.dll' -or $name -ieq 'zlib1.dll') { throw "Missing UCRT64 runtime import $name" }
+            continue
+        }
         Copy-Item -LiteralPath $source -Destination $target
         $queue.Enqueue($target)
     }
 }
 Copy-Item -LiteralPath "$PSScriptRoot/install.ps1" -Destination $root
+$maintenance = New-Item -ItemType Directory -Path (Join-Path $payload 'maintenance')
+Copy-Item -LiteralPath "$PSScriptRoot/backup.ps1", "$PSScriptRoot/deploy-certificate.ps1", "$PSScriptRoot/maintenance.psm1" `
+    -Destination $maintenance.FullName
+if (Test-Path -LiteralPath "$payload/bin/dc24h-account-admin.exe") {
+    Copy-Item -LiteralPath "$PSScriptRoot/install-stage4.ps1", "$PSScriptRoot/stage4-runtime.example.json",
+        "$PSScriptRoot/install-remote.ps1", "$PSScriptRoot/stage4-host-maintenance.ps1",
+        "$PSScriptRoot/public-proxy-tls.psm1", "$PSScriptRoot/deploy-public-certificate.ps1",
+        "$PSScriptRoot/bootstrap.psm1", "$PSScriptRoot/setup.example.json" `
+        -Destination $maintenance.FullName
+}
 $files = [ordered]@{}
 foreach ($file in Get-ChildItem -LiteralPath $payload -Recurse -Force | Sort-Object FullName) {
     if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected reparse point $($file.FullName)" }

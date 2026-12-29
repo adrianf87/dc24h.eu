@@ -1,57 +1,36 @@
 #include "maxminddb.hpp"
 
 #include "maxmind_archive.hpp"
-#include "../private_files.hpp"
+#include "maxmind_files.hpp"
 
-#include <cerrno>
 #include <ctime>
 #include <regex>
 #include <set>
-#include <sys/stat.h>
-#include <unistd.h>
 
 namespace dc24h::stage4::maxmind {
 namespace {
 namespace fs = std::filesystem;
 using nlohmann::json;
-using operations::read_checked;
-using operations::replace_private_file;
-using operations::sync_directory;
+using files::private_directory;
+using files::replace_private_file;
+using files::sync_directory;
 
-const std::regex generation_name("set-[0-9a-f]{32}");
 const std::set<std::string_view> results{"updated", "up_to_date", "credentials_refused", "download_limited",
     "download_failed", "invalid_database", "storage_unavailable"};
 constexpr auto interval = 6 * 60 * 60;
 
 class Cancelled : public std::exception {};
 
-bool private_directory(const fs::path& path) {
-    struct stat status{};
-    if (::lstat(path.c_str(), &status) != 0) {
-        if (errno == ENOENT) {
-            return false;
-        }
-        throw std::system_error(errno, std::generic_category(), "Cannot inspect MaxMind directory");
-    }
-    if (!S_ISDIR(status.st_mode) || status.st_uid != ::geteuid() || (status.st_mode & 0077) != 0) {
-        throw std::runtime_error("Unsafe MaxMind directory");
-    }
-    return true;
-}
-
 fs::path selected(const fs::path& root) {
     if (!private_directory(root)) {
         return {};
     }
-    std::error_code error;
-    const auto name = fs::read_symlink(root / "current", error).native();
-    if (error == std::errc::no_such_file_or_directory) {
-        return {};
-    }
-    if (error || !std::regex_match(name, generation_name) || !private_directory(root / name)) {
+    const auto name = files::read_current(root);
+    if (!name) { return {}; }
+    if (!files::valid_generation_name(*name) || !private_directory(root / *name)) {
         throw std::runtime_error("Unsafe MaxMind generation");
     }
-    return root / name;
+    return root / *name;
 }
 
 bool valid_credentials(const std::string& account, const std::string& key) {
@@ -63,34 +42,15 @@ bool valid_time(const json& date) {
     return date.is_number_integer() && date > 0 && date <= maximum_epoch;
 }
 
-void remove_tree(const fs::path& path) {
-    std::error_code ignored;
-    fs::remove_all(path, ignored);
-}
-
-void discard(const fs::path& path) {
-    std::error_code ignored;
-    fs::remove(path, ignored);
-}
 } // namespace
 
 json read_json(const fs::path& path) {
-    try {
-        return json::parse(read_checked(path, 2048, ::geteuid(), 0077));
-    } catch (const std::system_error& error) {
-        if (error.code() != std::errc::no_such_file_or_directory) {
-            throw;
-        }
-        return nullptr;
-    }
+    const auto text = files::read_private_file(path, 2048);
+    return text ? json::parse(*text) : json(nullptr);
 }
 
 void Databases::create_root() {
-    if (::mkdir(root_.c_str(), 0700) == 0) {
-        sync_directory(root_.parent_path());
-    } else if (errno != EEXIST || !private_directory(root_)) {
-        throw std::runtime_error("Cannot create MaxMind directory");
-    }
+    if (files::create_directory(root_)) { sync_directory(root_.parent_path()); }
 }
 
 json Databases::settings() const {
@@ -113,7 +73,11 @@ json Databases::settings() const {
     return value;
 }
 
-json Databases::status() {
+json Databases::status() { return status(true); }
+
+json Databases::metadata_status() { return status(false); }
+
+json Databases::status(bool include_automatic) {
     std::lock_guard lock(catalog_);
     const auto current = selected(root_);
     json databases = json::array();
@@ -122,17 +86,18 @@ json Databases::status() {
             databases.push_back(metadata(current / (std::string(edition.name) + ".mmdb"), edition));
         }
     }
-    json automatic{{"state", "disabled"}, {"last_checked_at", nullptr}, {"next_check_at", nullptr}, {"result", nullptr}};
-    try {
-        if (const auto value = settings(); !value.is_null()) {
-            automatic["state"] = value.at("revision") == running_ ? "running" :
-                value.at("next_check_at") <= std::time(nullptr) ? "queued" : "enabled";
-            for (const auto* key : {"last_checked_at", "next_check_at", "result"}) {
-                automatic[key] = value.at(key);
+    json automatic{{"state", include_automatic ? "disabled" : "unavailable"},
+        {"last_checked_at", nullptr}, {"next_check_at", nullptr}, {"result", nullptr}};
+    if (include_automatic) {
+        try {
+            if (const auto value = settings(); !value.is_null()) {
+                automatic["state"] = value.at("revision") == running_ ? "running" :
+                    value.at("next_check_at") <= std::time(nullptr) ? "queued" : "enabled";
+                for (const auto* key : {"last_checked_at", "next_check_at", "result"}) {
+                    automatic[key] = value.at(key);
+                }
             }
-        }
-    } catch (const std::exception&) {
-        automatic["state"] = "unavailable";
+        } catch (const std::exception&) { automatic["state"] = "unavailable"; }
     }
     return {{"databases", std::move(databases)}, {"automatic", std::move(automatic)}};
 }
@@ -148,7 +113,7 @@ json Databases::configure(const Fields& fields) {
             valid_credentials(fields.at("account_id"), fields.at("license_key"))) {
             create_root();
             const json value{{"account_id", fields.at("account_id")}, {"license_key", fields.at("license_key")},
-                {"revision", operations::random_hex(16)}, {"next_check_at", std::time(nullptr)},
+                {"revision", files::random_hex(16)}, {"next_check_at", std::time(nullptr)},
                 {"last_checked_at", nullptr}, {"result", nullptr}};
             replace_private_file(root_ / "automatic.json", value.dump());
         } else if (action == "disable" && fields.size() == 1) {
@@ -178,30 +143,28 @@ bool Databases::publish(const Prepare& prepare, const Check& check_locked) {
     const auto current = selected(root_);
     for (const auto& entry : fs::directory_iterator(root_)) {
         if (entry.path() != current && fs::is_directory(entry.symlink_status()) &&
-            std::regex_match(entry.path().filename().native(), generation_name)) {
-            fs::remove_all(entry.path());
+            files::valid_generation_name(entry.path().filename().string())) {
+            // Windows can retain old memory maps until the hub's next lookup.
+            files::remove_generation(entry.path());
         }
     }
-    const auto generation = root_ / ("set-" + operations::random_hex(16));
-    if (::mkdir(generation.c_str(), 0700) != 0) {
+    const auto generation = root_ / ("set-" + files::random_hex(16));
+    if (!files::create_directory(generation)) {
         throw std::runtime_error("Cannot create staging directory");
     }
-    const auto pending = root_ / ".current";
     bool published = false;
     try {
         const auto [changed, wanted] = prepare(current, generation);
         if (!wanted) {
-            remove_tree(generation);
+            files::remove_generation(generation);
             return changed;
         }
         sync_directory(generation);
-        fs::remove(pending);
-        fs::create_symlink(generation.filename(), pending);
         std::lock_guard lock(catalog_);
         if (check_locked) {
             check_locked();
         }
-        fs::rename(pending, root_ / "current");
+        files::write_current(root_, generation);
         published = true;
         try {
             sync_directory(root_);
@@ -209,13 +172,12 @@ bool Databases::publish(const Prepare& prepare, const Check& check_locked) {
             throw Error(503, "outcome_unknown");
         }
         if (!current.empty()) {
-            remove_tree(current);
+            files::remove_generation(current);
         }
         return changed;
     } catch (...) {
-        discard(pending);
         if (!published) {
-            remove_tree(generation);
+            files::remove_generation(generation);
         }
         throw;
     }

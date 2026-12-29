@@ -1,5 +1,6 @@
 #include "dc24h/logging/logger.hpp"
 #include "dc24h/logging/stderr_sink.hpp"
+#include "dc24h/storage/file.hpp"
 #include <pwd.h>
 #include <fcntl.h>
 #include <sys/mman.h>

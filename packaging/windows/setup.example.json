@@ -1,0 +1,28 @@
+{
+  "mariadb_bin": "C:\\Program Files\\MariaDB 11.4\\bin",
+  "database": {
+    "name": "dc24h_production",
+    "port": 3306,
+    "admin_user": "root",
+    "admin_password_file": "db-admin.password",
+    "hub_user": "dc24h_hub",
+    "authority_user": "dc24h_authority",
+    "gateway_user": "dc24h_web_production"
+  },
+  "protocol_file": "hub.ini",
+  "certificate": "hub-certificate.pem",
+  "private_key": "hub-private-key.pem",
+  "webadmin_runtime": "stage4-runtime.json",
+  "webadmin_owner": {
+    "name": "WebAdminOwner",
+    "email_file": "webadmin-owner.email",
+    "password_file": "webadmin-owner.password"
+  },
+  "hub_owner": {
+    "name": "HubOwner",
+    "nickname": "HubOwner",
+    "cid": "REPLACE_WITH_THE_HUB_OWNER_ADC_CLIENT_CID",
+    "password_file": "hub-owner.password",
+    "adc_password_file": "hub-owner-adcs.password"
+  }
+}

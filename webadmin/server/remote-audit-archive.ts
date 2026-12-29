@@ -1,12 +1,12 @@
 // Offline, owner-acknowledged audit preservation rehearsal. This never rotates,
 // truncates or resets the live audit hash chain; archived bytes remain private.
 import { createHash, randomBytes } from "node:crypto";
-import { constants, closeSync, fstatSync, fsyncSync, readFileSync,
-  readSync, writeSync } from "node:fs";
+import { constants } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { openRemoteAuditStore } from "./remote-audit-store.ts";
-import { assertPrivateParent, lstatPrivateLeaf, openPrivateLeaf, publishPrivateLeafNoReplace,
-  syncPrivateParent, unlinkPrivateLeaf } from "./remote-private-path.ts";
+import { assertPrivateParent, closeSync, fstatSync, fsyncSync, isRemoteOperatorCommand, lstatPrivateLeaf, openPrivateLeaf,
+  publishPrivateLeafNoReplace, readFileSync, readSync, syncPrivateParent, unlinkPrivateLeaf,
+  withWindowsRemoteFileLease, writeSync } from "./remote-private-fs.ts";
 
 const ack = "OWNER_STOPPED_WRITER_ACK";
 const maxAuditBytes = 8 * 1024 * 1024;
@@ -136,12 +136,12 @@ export function archiveStoppedRemoteAudit(source: string, destination: string, o
 
 // Manual test-only/offline tool. No implicit archive, rotation or retention
 // deletion occurs during authentication or routine gateway startup.
-if (process.argv[1]?.endsWith("remote-audit-archive.ts")) {
+if (isRemoteOperatorCommand(import.meta.url, "remote-audit-archive")) {
   try {
     const args = process.argv.slice(2);
     if (args.length !== 5 || args[0] !== "--source" || args[2] !== "--archive" ||
         args[4] !== "--owner-stopped-writer-ack") throw Error();
-    archiveStoppedRemoteAudit(args[1]!, args[3]!, ack);
+    withWindowsRemoteFileLease([args[1]!], () => archiveStoppedRemoteAudit(args[1]!, args[3]!, ack));
     process.stdout.write("Private offline audit archive preserved; active audit remains unchanged.\n");
   } catch {
     process.stderr.write("Offline audit archival refused; no active audit reset performed.\n");

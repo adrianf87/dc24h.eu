@@ -144,6 +144,36 @@ test("the MaxMindDB panel saves a write-only license and follows the automatic u
     { action: "check" }, { action: "disable" }]);
 });
 
+test("Windows Stage IV shows hub and GeoLite2 reads without host mutation controls", async ({ page }) => {
+  const csrf = "a".repeat(64);
+  const capabilities = { hubMonitor: true, hubControl: false, tlsControl: false, geoip: "read" };
+  const requests: string[] = [];
+  await page.route("**/stage4/v1/**", async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.slice("/stage4/v1/".length);
+    requests.push(`${request.method()} ${path}`);
+    if (path === "session") return route.fulfill({ json: { schema: 1, authenticated: true, role: "owner", csrf, capabilities } });
+    if (path === "maxminddb") return route.fulfill({ json: { schema: 1, data: { databases: [] } } });
+    if (path === "hub/users") return route.fulfill({ json: { schema: 1, data: { truncated: false,
+      moderation_instance: "ab".repeat(16), users: [{ nickname: "Guest", role: "guest", transport: "adc", session: "cd".repeat(16) }],
+    } } });
+    return route.fulfill({ status: 404, json: { error: "not_found" } });
+  });
+  await page.goto("/public-stage4/index.html#certificates");
+  const nav = page.getByRole("navigation", { name: "Administracja" });
+  await expect(nav.getByRole("link", { name: "MaxMindDB" })).toBeVisible();
+  for (const selector of ["#profile", "#hublist", "#certificates", "#renewal"]) {
+    await expect(nav.locator(`a[href="${selector}"]`)).toHaveCount(0);
+  }
+  await nav.getByRole("link", { name: "MaxMindDB" }).click();
+  await expect(page.getByText("Hub nie ma zainstalowanych baz GeoLite2.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Zainstaluj bazy", exact: true })).toHaveCount(0);
+  await nav.locator('a[href="#users"]').click();
+  await expect(page.getByText("Guest", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Wyrzuć", exact: true })).toHaveCount(0);
+  expect(requests.some(method => method.startsWith("POST"))).toBe(false);
+});
+
 test("Stage IV recovers a forgotten password by login and opens the emailed link", async ({ page }) => {
   const csrf = "a".repeat(64), token = "b".repeat(64);
   const password = "New WebAdmin fixture password 52!";

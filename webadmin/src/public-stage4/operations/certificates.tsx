@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import type { PublicAdminInput, PublicAdminResult } from "../../../server/public-admin.ts";
-import { CERTIFICATE_TARGETS, isCertbotDirectory } from "../../lib/certificates.ts";
+import { CERTIFICATE_TARGETS, isCertbotDirectory, isWindowsAcmeDirectory, isWindowsCertificateDirectory } from "../../lib/certificates.ts";
 import type { CertificateMode, CertificateSelection, CertificateTarget } from "../../lib/certificates.ts";
 import { parseTlsRenewal } from "../../lib/tls-renewal.ts";
 import type { TlsRenewalError, TlsRenewalStatus } from "../../lib/tls-renewal.ts";
@@ -54,15 +54,17 @@ function CertificateForm({ target, certificate, busy, save }: {
   save: (data: PublicAdminInput<"certificates.set">) => void;
 }) {
   const [mode, setMode] = useState<CertificateMode>(certificate.mode);
+  const windows = isWindowsCertificateDirectory(certificate.staged_directory);
   const [directory, setDirectory] = useState(certificate.mode === "letsencrypt"
-    ? certificate.directory : "/etc/letsencrypt/live/" + certificate.domain);
+    ? certificate.directory : (windows ? "/windows-acme/" : "/etc/letsencrypt/live/") + certificate.domain);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
-    if (mode === "letsencrypt" && !isCertbotDirectory(directory)) {
+    if (mode === "letsencrypt" && !(windows ? isWindowsAcmeDirectory(directory) : isCertbotDirectory(directory))) {
       const input = form.elements.namedItem("directory") as HTMLInputElement;
-      input.setCustomValidity(local("Enter a directory in /etc/letsencrypt/live.",
-        "Wpisz katalog w /etc/letsencrypt/live."));
+      input.setCustomValidity(windows
+        ? local("Enter the lineage under /windows-acme.", "Podaj nazwę zestawu w /windows-acme.")
+        : local("Enter a directory in /etc/letsencrypt/live.", "Wpisz katalog w /etc/letsencrypt/live."));
       input.reportValidity();
       return;
     }
@@ -78,8 +80,9 @@ function CertificateForm({ target, certificate, busy, save }: {
     {mode === "letsencrypt" ? <label>{local("Let’s Encrypt directory", "Katalog Let’s Encrypt")}
       <input name="directory" required value={directory} maxLength={277}
         onChange={event => { event.currentTarget.setCustomValidity(""); setDirectory(event.currentTarget.value); }}/>
-    </label> : <p>{local("Place fullchain.pem and privkey.pem in", "Umieść fullchain.pem i privkey.pem w katalogu")}{" "}
-      <code>{certificate.staged_directory}</code></p>}
+    </label> : <p>{windows ? local("Place certificate.pem and key.pem in", "Umieść certificate.pem i key.pem w katalogu")
+      : local("Place fullchain.pem and privkey.pem in", "Umieść fullchain.pem i privkey.pem w katalogu")}{" "}
+      <code>{certificate.staged_directory + (windows ? "\\custom" : "")}</code></p>}
     <button type="submit">{local("Save certificate selection", "Zapisz wybór certyfikatu")}</button>
   </fieldset></form>;
 }
@@ -126,7 +129,7 @@ export function CertificateSettings({ csrf, owner }: { csrf: string; owner: bool
   </section>;
 }
 
-export function TlsPanel({ csrf, owner }: { csrf: string; owner: boolean }) {
+export function TlsPanel({ csrf, owner, windows = false }: { csrf: string; owner: boolean; windows?: boolean }) {
   const work = useOperation();
   const [status, setStatus] = useState<TlsRenewalStatus | null>(null);
   const [selection, setSelection] = useState<boolean | null>(null);
@@ -154,10 +157,16 @@ export function TlsPanel({ csrf, owner }: { csrf: string; owner: boolean }) {
         signal => request("tls/renewal/check", signal, {}), setStatus)}>
         {local("Check readiness", "Sprawdź gotowość")}
       </button>
+      {windows && owner && <button type="button" disabled={work.busy || !status?.ready || !status.enabled}
+        onClick={() => void work.run(signal => request("tls/renewal/run", signal, {}), setStatus)}>
+        {local("Run renewal task", "Uruchom zadanie odnawiania")}
+      </button>}
     </div>
     <Notice busy={work.busy} message={work.message}/>
     {[...errors].filter((error): error is TlsRenewalError => !!error).map(error =>
-      <p key={error} role="status">{tlsErrors[error]}</p>)}
+      <p key={error} role="status">{windows && error === "certbot_failed"
+        ? local("The Windows renewal task failed. Check win-acme logs.", "Zadanie odnawiania Windows nie powiodło się. Sprawdź logi win-acme.")
+        : tlsErrors[error]}</p>)}
     {status && <>
       <dl className="tls-details">
         <dt>{local("Domain", "Domena")}</dt><dd>{status.certificate?.hostname ?? "—"}</dd>
@@ -173,7 +182,8 @@ export function TlsPanel({ csrf, owner }: { csrf: string; owner: boolean }) {
         <dt>{local("Last successful renewal", "Ostatnie udane odnowienie")}</dt><dd>{tlsDate(status.last_renewal)}</dd>
         <dt>{local("Next scheduled check", "Następna planowana kontrola")}</dt><dd>{tlsDate(status.next_check)}</dd>
         <dt>{local("Last verification", "Ostatnia weryfikacja")}</dt><dd>{tlsDate(status.checked_at)}</dd>
-        <dt>Apache2</dt><dd>{applicationLabels[status.apache]}</dd>
+        {(!windows || status.public_https_managed) && <><dt>{windows ? local("Public HTTPS", "Publiczny HTTPS") : "Apache2"}</dt>
+          <dd>{applicationLabels[status.apache]}</dd></>}
         <dt>{local("ADCS hub", "Hub ADCS")}</dt><dd>{applicationLabels[status.hub]}</dd>
       </dl>
       {owner && <form onSubmit={change}><fieldset disabled={work.busy}>

@@ -6,10 +6,6 @@
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-
 #include <array>
 #include <charconv>
 #include <cerrno>
@@ -78,6 +74,7 @@ std::vector<Row> read_rows(Connection& connection, const Table& table, std::uint
 struct Destination;
 std::uint64_t write_tables(Destination& destination, Connection& connection);
 std::vector<std::vector<Row>> parse_body(std::string_view body);
+std::string read_backup_bytes(const std::string& path);
 std::string read_private_backup(const std::string& path);
 std::uint64_t insert_rows(Connection& connection, const std::vector<std::vector<Row>>& stored);
 

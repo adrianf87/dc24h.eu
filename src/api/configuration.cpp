@@ -2,10 +2,33 @@
 #include "dc24h/security/moderation.hpp"
 
 namespace dc24h::api {
+namespace {
+bool operation_available(security::Permission permission, const ConfigurationSnapshot& settings) {
+    using security::Permission;
+    if (!security::permission_implemented(permission)) { return false; }
+    switch (permission) {
+    case Permission::ban_users:
+    case Permission::manage_blocks:
+        return settings.ban_management;
+    case Permission::manage_accounts:
+    case Permission::manage_roles:
+    case Permission::read_audit:
+    case Permission::manage_configuration:
+    case Permission::manage_hub:
+    case Permission::change_own_password:
+        return settings.administrative_services;
+    default:
+        return true;
+    }
+}
+} // namespace
+
 std::string configuration_json(const ConfigurationSnapshot& s) {
     std::string json="{\"mode\":\"";
     json+=s.maintenance?"maintenance":"hub";
-    json+="\",\"restart_required\":true,\"database\":{\"transport\":\"unix\",";
+    json+="\",\"restart_required\":true,\"database\":{\"transport\":\"";
+    json+=s.database_transport==DatabaseTransport::tcp?"tcp":"unix";
+    json+="\",";
     auto boolean=[&](std::string_view name,bool value){json+='"';json+=name;json+=value?"\":true,":"\":false,";};
     auto number=[&](std::string_view name,std::uint64_t value){json+='"';json+=name;json+="\":";json+=std::to_string(value);json+=',';};
     boolean("enabled",s.database_enabled);number("timeout_seconds",s.timeout_seconds);
@@ -46,7 +69,7 @@ std::string configuration_json(const ConfigurationSnapshot& s) {
     for(auto p:security::permission_catalog) {
         if(!first){json+=',';}first=false;
         json+="{\"key\":\"";json+=security::permission_key(p);json+="\",\"implemented\":";
-        json+=security::permission_implemented(p)?"true}":"false}";
+        json+=operation_available(p,s)?"true}":"false}";
     }
     json+="]},\"moderation\":[";first=true;
     for(auto operation:security::moderation_catalog) {

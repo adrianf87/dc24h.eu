@@ -2,17 +2,11 @@
 
 namespace dc24h::api::webadmin_detail {
 
-bool host_setting(std::string_view key) {
-    return key == certificate_settings[0] || key == certificate_settings[1] || key == tls_renewal_setting ||
-        key == session_idle_setting;
-}
-
 namespace {
 struct Erase {
     std::string& value;
     ~Erase() { OPENSSL_cleanse(value.data(), value.size()); }
 };
-} // namespace
 
 // The peer is the local account service. It authenticates the hub PID and the
 // existing private API bearer, then uses its own restricted host controllers.
@@ -86,29 +80,16 @@ std::string request_host_settings(const Options& account_api, accounts::AccountI
     return {};
 }
 
-// The internal response contains a bounded JSON array of ASCII key=value strings.
-// The host service emits only fixed keys and validated certificate lineages.
-std::string host_values(std::string_view reply) {
-    constexpr std::string_view prefix = "{\"settings\":[";
-    if (!reply.starts_with(prefix) || !reply.ends_with("]}")) { return {}; }
-    reply.remove_prefix(prefix.size());
-    reply.remove_suffix(2);
-    std::string result;
-    while (!reply.empty()) {
-        if (!reply.starts_with('"')) { return {}; }
-        const auto end = reply.find('"', 1);
-        if (end == std::string_view::npos) { return {}; }
-        const auto line = reply.substr(1, end - 1);
-        const auto equal = line.find('=');
-        if (equal == std::string_view::npos || !host_setting(line.substr(0, equal)) ||
-            line.find_first_of("\\\r\n") != std::string_view::npos) { return {}; }
-        append_line(result, line);
-        reply.remove_prefix(end + 1);
-        if (reply.empty()) { break; }
-        if (!reply.starts_with(',') || reply.size() == 1) { return {}; }
-        reply.remove_prefix(1);
-    }
-    return result;
+} // namespace
+} // namespace dc24h::api::webadmin_detail
+
+namespace dc24h::api {
+
+std::string webadmin_reply(const admin::HubCommandJob& job, database::Connection& connection,
+    configuration::HubProfile& profile, configuration::Hublist& hublist, const Options& account_api, std::stop_token stop) {
+    return webadmin_reply(job, connection, profile, hublist, [&](auto actor, auto key, auto value) {
+        return webadmin_detail::request_host_settings(account_api, actor, key, value, stop);
+    });
 }
 
-} // namespace dc24h::api::webadmin_detail
+} // namespace dc24h::api

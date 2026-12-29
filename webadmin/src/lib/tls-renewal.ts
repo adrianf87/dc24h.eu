@@ -6,7 +6,7 @@ export const tlsRenewalErrors = [
   "rollback_failed", "rollback_pending", "audit_unavailable", "timer_change_failed",
 ] as const;
 export type TlsRenewalError = typeof tlsRenewalErrors[number];
-export type TlsRenewalOperation = "status" | "check" | "enable" | "disable";
+export type TlsRenewalOperation = "status" | "check" | "enable" | "disable" | "run";
 
 export function parseTlsRenewal(value: unknown) {
   const record = (input: unknown) => {
@@ -48,6 +48,7 @@ export function parseTlsRenewal(value: unknown) {
     next_check: date(data.next_check), checked_at: date(data.checked_at),
     last_attempt: date(data.last_attempt), last_renewal: date(data.last_renewal),
     apache: service(data.apache), hub: service(data.hub),
+    ...(data.public_https_managed === true ? { public_https_managed: true } : {}),
     readiness_error: error(data.readiness_error), renewal_error: error(data.renewal_error),
     request_error: error(data.request_error),
   };

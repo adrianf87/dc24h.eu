@@ -7,12 +7,17 @@
 #include "dc24h/database/database.hpp"
 #include "dc24h/security/secret_file.hpp"
 #include "dc24h/version.hpp"
+#ifdef _WIN32
+#include "dc24h/platform/inet.hpp"
+#include "dc24h/platform/windows.hpp"
+#endif
 #include <openssl/crypto.h>
 #include <charconv>
 #include <chrono>
 #include <iostream>
 #include <limits>
 #include <map>
+#include <vector>
 
 namespace {
 struct Secret {
@@ -31,8 +36,8 @@ std::uint64_t number(const std::string& text) {
 void metadata(std::string_view prefix, const dc24h::accounts::StoredAccount& account) {
     std::cout << prefix << "_id=" << account.account.id().value() << ' ' << prefix << "_revision=" << account.revision << '\n';
 }
-}
-int main(int argc,char* argv[]) {
+
+int owner_command(int argc, char* argv[]) {
     using namespace dc24h;
     auto language = i18n::Language::us;
     bool adc_enrollment = false;
@@ -46,8 +51,13 @@ int main(int argc,char* argv[]) {
                 "dc24h-owner --config maintenance.ini --hub-enroll-owner NAME --session-cid --share-webadmin-owner --adc-key-file FILE --password-file FILE --adc-password-file FILE\n"
                 "dc24h-owner --config maintenance.ini --hub-enroll-account NAME --adc-key-file FILE --password-file FILE --adc-password-file FILE\n"
                 "dc24h-owner --config maintenance.ini --hub-enroll-pinger NAME --adc-key-file FILE --password-file FILE --adc-password-file FILE\n"
-                "dc24h-owner --config maintenance.ini --transfer OWNER_ID --revision REV --to ADMIN_ID --to-revision REV --password-file FILE --target-password-file FILE --confirm-stopped\n"
-                "Passwords must be in private same-UID regular files (0600/0400), never command arguments.\n"; return 0;
+                "dc24h-owner --config maintenance.ini --transfer OWNER_ID --revision REV --to ADMIN_ID --to-revision REV --password-file FILE --target-password-file FILE --confirm-stopped\n";
+#ifdef _WIN32
+            std::cout << "Provide passwords through private NTFS files restricted to trusted local accounts.\n";
+#else
+            std::cout << "Passwords must be in private same-UID regular files (0600/0400), never command arguments.\n";
+#endif
+            return 0;
         }
         std::map<std::string,std::string> options; bool confirmed = false, shared_owner = false, session_cid = false;
         for (int i = 1; i < argc; ++i) {
@@ -97,8 +107,13 @@ int main(int argc,char* argv[]) {
         if (!adc_enrollment && (!confirmed || (email_file && !stage4) || options.size() != (bootstrap ? 3U : 7U) + email_file)) {
             throw std::runtime_error("Invalid options");
         }
+#ifdef _WIN32
+        const auto settings = configuration::load_file(options.at("--config"));
+        configuration::validate(settings);
+#else
         char* config_argv[]{argv[0],const_cast<char*>("--config"),options.at("--config").data()};
         const auto settings = configuration::parse_arguments(3,config_argv).settings;
+#endif
         language = settings.logging.language;
         if (!settings.database.enabled || settings.authentication.enabled) { throw std::runtime_error("Invalid maintenance configuration"); }
         if (regular || pinger) {
@@ -184,3 +199,33 @@ int main(int argc,char* argv[]) {
     std::cerr << i18n::translate(adc_enrollment ? "ADC enrollment refused" : "Ownership operation refused", language) << '\n';
     return 1;
 }
+} // namespace
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv) {
+    WSADATA data{};
+    if (WSAStartup(MAKEWORD(2, 2), &data)) {
+        std::cerr << "Winsock initialization failed\n";
+        return 1;
+    }
+    struct Winsock { ~Winsock() { WSACleanup(); } } winsock;
+    try {
+        std::vector<std::string> arguments;
+        arguments.reserve(static_cast<std::size_t>(argc));
+        for (int i = 0; i < argc; ++i) {
+            arguments.emplace_back(*argv[i] ? dc24h::windows::utf8(argv[i]) : std::string{});
+        }
+        std::vector<char*> pointers;
+        pointers.reserve(arguments.size());
+        for (auto& argument : arguments) { pointers.push_back(argument.data()); }
+        return owner_command(argc, pointers.data());
+    } catch (const std::exception&) {
+        std::cerr << "Invalid command argument\n";
+        return 1;
+    }
+}
+#else
+int main(int argc, char** argv) {
+    return owner_command(argc, argv);
+}
+#endif

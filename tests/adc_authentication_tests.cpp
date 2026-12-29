@@ -4,6 +4,7 @@
 #include <openssl/crypto.h>
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <new>
 #include <source_location>
@@ -247,8 +248,23 @@ void auth_sessions() {
     hub.disconnect(4,false);
 }
 }
-int main() {
+int main(int argc, char** argv) {
     try {
+        if (argc == 3 && std::string_view(argv[1]) == "--fixture-response") {
+            dc24h::adc::TigerDigest nonce{};
+            if (!dc24h::adc::decode_tiger_base32(argv[2], nonce)) { return 2; }
+            std::array<std::uint8_t, 1049> input{};
+            struct Erase { decltype(input)& bytes; ~Erase() { OPENSSL_cleanse(bytes.data(), bytes.size()); } } erase{input};
+            auto* password = reinterpret_cast<char*>(input.data());
+            if (!std::cin.getline(password, 1025) || !*password) { return 2; }
+            const auto length = std::strlen(password);
+            std::copy(nonce.begin(), nonce.end(), input.begin() + static_cast<std::ptrdiff_t>(length));
+            const auto digest = dc24h::adc::tiger192(std::span(input).first(length + nonce.size()));
+            if (!digest) { return 1; }
+            std::cout << dc24h::adc::tiger_base32(*digest) << '\n';
+            return 0;
+        }
+        if (argc != 1) { return 2; }
         codec(); login();
         duplicate_pending_login(7,"ISTA 224 ");
         duplicate_pending_login(8,"ISTA 222 ");

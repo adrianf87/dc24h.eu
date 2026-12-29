@@ -12,8 +12,8 @@ type DirectoryResult =
   | { check: number; state: "ready"; directory: HubUsersDirectory }
   | { check: number; state: "unavailable" | "expired" };
 
-export function HubUsers({ snapshot, t, enabled, completedChecks }: {
-  snapshot: HubSnapshot | null; t: Copy; enabled: boolean; completedChecks: number;
+export function HubUsers({ snapshot, t, enabled, completedChecks, canOpenBans }: {
+  snapshot: HubSnapshot | null; t: Copy; enabled: boolean; completedChecks: number; canOpenBans: boolean;
 }) {
   const [result, setResult] = useState<DirectoryResult>();
   const [actor, setActor] = useState<RoleKey>("moderator");
@@ -79,7 +79,7 @@ export function HubUsers({ snapshot, t, enabled, completedChecks }: {
         </select>
       </label>}
       {!roles && <p>{t.usersDecisionUnavailable}</p>}
-      <p>{t.usersSelfNote} {t.usersBanNote}</p>
+      <p>{t.usersSelfNote} {canOpenBans && t.usersBanNote}</p>
       <div className="accounts-table-wrap"><table>
         <caption>{t.usersTable}</caption>
         <thead><tr>
@@ -107,7 +107,7 @@ export function HubUsers({ snapshot, t, enabled, completedChecks }: {
       <p className="users-links">
         <a href="#kick">{t.usersOpenKick}</a>
         <a href="#mute">{t.usersOpenMute}</a>
-        <a href="#bans">{t.usersOpenBans}</a>
+        {canOpenBans && <a href="#bans">{t.usersOpenBans}</a>}
       </p>
     </>}
   </section>;

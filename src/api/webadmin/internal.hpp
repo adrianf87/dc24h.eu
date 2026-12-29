@@ -1,5 +1,6 @@
 #pragma once
 
+#include "audit.hpp"
 #include "dc24h/api/webadmin.hpp"
 #include "dc24h/admin/live_hub_commands.hpp"
 #include "dc24h/api/http.hpp"
@@ -12,10 +13,12 @@
 #include <chrono>
 #include <cstring>
 #include <optional>
+#ifndef _WIN32
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
+#endif
 
 namespace dc24h::api::webadmin_detail {
 
@@ -30,22 +33,6 @@ std::string webadmin_values(const configuration::HubProfile& profile, const conf
     std::string_view key);
 void edit_hub_settings(configuration::HubProfile& profile, configuration::Hublist& hublist,
     std::string_view key, std::string_view value);
-std::string request_host_settings(const Options& account_api, accounts::AccountId actor,
-    std::string_view key, std::optional<std::string_view> value, std::stop_token stop);
 std::string host_values(std::string_view reply);
-
-template<class Change>
-void write_hub_setting(database::Connection& connection, std::uint64_t actor, Change change) {
-    audit::Repository audit(connection);
-    const auto event = audit.begin_configuration("configuration.write", actor, bans::Directory::now());
-    try { change(); }
-    catch (const configuration::WriteOutcomeUnknown&) { throw; }
-    catch (...) {
-        audit.finish_configuration(event, actor, false);
-        throw;
-    }
-    try { audit.finish_configuration(event, actor, true); }
-    catch (...) { throw configuration::WriteOutcomeUnknown(); }
-}
 
 } // namespace dc24h::api::webadmin_detail

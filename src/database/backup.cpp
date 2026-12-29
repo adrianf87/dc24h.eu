@@ -15,7 +15,7 @@ BackupReport backup(Connection& connection, const std::string& path) {
     transaction.rollback();
     lock.release();
     const auto bytes = destination.written;
-    destination.commit = true;
+    destination.publish();
     return BackupReport{bytes, rows};
 }
 

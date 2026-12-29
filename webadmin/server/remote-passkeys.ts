@@ -3,12 +3,13 @@
 // This intentionally does not give the Node gateway SQL credentials or add a
 // second authority capable of minting password-free C++ admin grants.
 import { randomBytes } from "node:crypto";
-import { closeSync, constants, fsyncSync, writeSync } from "node:fs";
+import { constants } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { WebAuthnCredential } from "@simplewebauthn/server";
 import { fingerprint, fingerprintPrivateFile, parsePrivateCatalog } from "./private-catalog-integrity.ts";
-import { assertPrivateParent, lstatPrivateLeaf, openPrivateLeaf, renamePrivateLeaf,
-  syncPrivateParent, unlinkPrivateLeaf } from "./remote-private-path.ts";
+import { assertPrivateParent, closeSync, fsyncSync, lstatPrivateLeaf, openPrivateLeaf, renamePrivateLeaf,
+  syncPrivateParent, unlinkPrivateLeaf, writeSync } from "./remote-private-fs.ts";
+import type { PrivateDescriptor } from "./remote-private-fs.ts";
 
 export type PasskeyEntry = {
   id: string;
@@ -90,7 +91,7 @@ function persist(path: string, doc: Document): void {
   const bytes = Buffer.from(JSON.stringify(doc) + "\n", "utf8");
   if (bytes.length > maxBytes) throw Error("Passkey catalog full");
   const tmp = join(dirname(path), "." + basename(path) + "." + randomBytes(12).toString("hex"));
-  let fd: number | undefined;
+  let fd: PrivateDescriptor | undefined;
   try {
     fd = openPrivateLeaf(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
     if (writeSync(fd, bytes) !== bytes.length) throw Error("Incomplete passkey write");

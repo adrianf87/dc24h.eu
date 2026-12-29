@@ -1,4 +1,4 @@
-# WebAdmin — 0.9.20-rc.2+build.93
+# WebAdmin — 0.9.20-rc.2+build.94
 
 [Windows Server 2022 and 2025 x64 — installation and upgrade](WINDOWS.md)
 

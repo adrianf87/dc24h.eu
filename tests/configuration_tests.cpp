@@ -490,6 +490,17 @@ int main() {
             require(safe.connect_timeout_seconds==8&&safe.read_timeout_seconds==2&&safe.write_timeout_seconds==9,"Timeout inheritance differs");
             const auto text=dc24h::api::configuration_json(safe);
             require(text.find("Private")==std::string::npos&&text.find("private-")==std::string::npos,"Public settings leak paths/credentials");
+            auto tcp = safe;
+            tcp.database_transport = dc24h::api::DatabaseTransport::tcp;
+            tcp.administrative_services = false;
+            tcp.ban_management = false;
+            const auto limited = dc24h::api::configuration_json(tcp);
+            require(text.find(R"("transport":"unix")") != std::string::npos &&
+                limited.find(R"("transport":"tcp")") != std::string::npos, "Wrong database transport projection");
+            require(limited.find(R"("key":"users.kick","implemented":true)") != std::string::npos &&
+                limited.find(R"("key":"users.ban","implemented":false)") != std::string::npos &&
+                limited.find(R"("key":"accounts.manage","implemented":false)") != std::string::npos,
+                "Read-only hub advertises unavailable moderation or account services");
             std::string moderation="\"moderation\":[";
             bool first_rule=true;
             for(auto operation:dc24h::security::moderation_catalog){

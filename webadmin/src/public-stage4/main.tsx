@@ -6,6 +6,7 @@ import { t } from "./operations/shared.tsx";
 import { AccountOverview } from "./overview.tsx";
 import type { IdentitySummary } from "./overview.tsx";
 import { ACCOUNT_ROLES } from "../lib/roles.ts";
+import { defaultStage4Capabilities, readStage4Capabilities } from "../lib/stage4-capabilities.ts";
 
 type SessionRole = "owner" | "administrator" | "audit-reader" | "member" | "unknown";
 function sessionRole(value: unknown): SessionRole {
@@ -48,6 +49,7 @@ function ReadOnlyDashboard() {
   const [snapshot, setSnapshot] = useState<{ data: IdentitySummary; receivedAt: Date } | null>(null);
   const [error, setError] = useState("");
   const [csrf, setCsrf] = useState("");
+  const [capabilities, setCapabilities] = useState(defaultStage4Capabilities);
 
   useEffect(() => {
     const authenticated = (event: Event) => {
@@ -56,6 +58,7 @@ function ReadOnlyDashboard() {
       setRole(sessionRole(value));
       const token = detail && typeof detail === "object" && "csrf" in detail ? detail.csrf : undefined;
       setCsrf(typeof token === "string" && /^[0-9a-f]{64}$/.test(token) ? token : "");
+      setCapabilities(readStage4Capabilities(detail && typeof detail === "object" && "capabilities" in detail ? detail.capabilities : undefined));
       setVisible(true); setSequence(value => value + 1);
     };
     const loggedOut = () => { setVisible(false); setRole("unknown"); setSnapshot(null); setError(""); setCsrf(""); };
@@ -90,7 +93,7 @@ function ReadOnlyDashboard() {
     </section>}
   </div>;
   const overview = <AccountOverview snapshot={snapshot} error={error} onRefresh={() => setSequence(value => value + 1)}/>;
-  return csrf ? <Operations csrf={csrf} role={role} overview={overview}/> : null;
+  return csrf ? <Operations csrf={csrf} role={role} overview={overview} capabilities={capabilities}/> : null;
 }
 
 const element = document.querySelector("#stage4-react");

@@ -1,8 +1,14 @@
-# Aktualizacja offline — RC.2 Build 93
+# Aktualizacja offline — RC.2 Build 94
 
 [Windows Server 2022 i 2025 x64 — instalacja i aktualizacja](WINDOWS.md)
 
 **Stan: implementacja eksperymentalna, NO-GO do użycia produkcyjnego przed kwalifikacją.** Zobacz [audyt i warunki odbioru](SERVER_UPGRADE_AUDIT.md). Hub i WebAdmin mają odrębne numery wersji migracji.
+
+## Metadane i ścieżka aktualizacji do Build 94
+
+[Manifest Build 94](../../config/upgrades/0.9.20-rc.2+build.94.json) dopuszcza
+bezpośrednią aktualizację z Build 93. Pakiet instalacyjny korzysta z inwentarza
+Stage IV bieżącej rewizji i poziomów migracji 14 dla huba oraz 11 dla WebAdmina.
 
 ## Metadane i ścieżka aktualizacji do Build 93
 

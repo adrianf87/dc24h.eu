@@ -2,12 +2,11 @@
 // store, an audit replacement, or proof that the hub is currently healthy.
 // Persist only fixed aggregate event names and timestamps, never raw audit.
 import { createHash, randomBytes } from "node:crypto";
-import { constants, closeSync, fstatSync, fsyncSync,
-  readFileSync, writeSync } from "node:fs";
+import { constants } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import type { RedactedEvent, RedactedEventKind } from "./remote-observability.ts";
-import { assertPrivateParent, lstatPrivateLeaf, openPrivateLeaf, renamePrivateLeaf,
-  syncPrivateParent, unlinkPrivateLeaf } from "./remote-private-path.ts";
+import { assertPrivateParent, closeSync, fstatSync, fsyncSync, isRemoteOperatorCommand, lstatPrivateLeaf, openPrivateLeaf, readFileSync,
+  renamePrivateLeaf, syncPrivateParent, unlinkPrivateLeaf, withWindowsRemoteFileLease, writeSync } from "./remote-private-fs.ts";
 
 const kinds = new Set<RedactedEventKind>([
   "hub_started", "hub_stopped", "transport_refusals", "login_refusals", "rate_limit_refusals",
@@ -48,7 +47,7 @@ function decode(bytes: Buffer): Snapshot {
   return { schema: 1, events };
 }
 
-type FileIdentity = { dev: number; ino: number };
+type FileIdentity = { dev: number; ino: number | bigint };
 type JournalSnapshot = { value: Snapshot; fingerprint: string; identity: FileIdentity };
 
 function sameGeneration(a: JournalSnapshot, b: JournalSnapshot): boolean {
@@ -149,11 +148,11 @@ export function openIncidentJournal(path: string, now: () => number = Date.now) 
   return { append, read, unavailable: () => { healthy = false; } };
 }
 
-if (process.argv[1]?.endsWith("remote-incident-journal.ts")) {
+if (isRemoteOperatorCommand(import.meta.url, "remote-incident-journal")) {
   try {
     const args = process.argv.slice(2);
     if (args.length !== 3 || args[0] !== "--initialize" || args[2] !== "--offline-ack") throw Error();
-    initializeIncidentJournal(args[1]!);
+    withWindowsRemoteFileLease([args[1]!], () => initializeIncidentJournal(args[1]!));
     process.stdout.write("Optional private incident history initialized; not an authentication store.\n");
   } catch {
     process.stderr.write("Offline incident journal initialization refused.\n");

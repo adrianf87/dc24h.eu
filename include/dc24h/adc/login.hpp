@@ -15,6 +15,7 @@
 #include "dc24h/adc/user_list.hpp"
 #include "dc24h/adc/inf_updates.hpp"
 #include "dc24h/adc/user_disconnect.hpp"
+#include "dc24h/adc/user_location.hpp"
 #include "dc24h/users/session_manager.hpp"
 #include "dc24h/chat/core.hpp"
 #include "dc24h/adc/message_routing.hpp"
@@ -37,10 +38,6 @@
 namespace dc24h::logging { class EventSink; }
 
 namespace dc24h::adc {
-struct UserLocation {
-    std::string country, city;
-};
-
 struct LoginLimits {
     std::size_t connections{1024};
     std::size_t output_per_client{256 * 1024};

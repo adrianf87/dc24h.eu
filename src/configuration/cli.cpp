@@ -34,8 +34,9 @@ i18n::Language argument_language(int argc, char* const argv[]) noexcept {
     return language;
 }
 
-CommandLine parse_arguments(int argc, char* const argv[]) {
+CommandLine parse_arguments(int argc, char* const argv[], Settings initial) {
     CommandLine result;
+    result.settings = std::move(initial);
     std::string filename;
     bool has_config = false;
     bool operational = false;

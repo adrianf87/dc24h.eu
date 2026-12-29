@@ -1,4 +1,4 @@
-#include "internal.hpp"
+#include "json.hpp"
 
 namespace dc24h::api::server_detail {
 

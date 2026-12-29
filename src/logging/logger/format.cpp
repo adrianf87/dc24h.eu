@@ -41,7 +41,7 @@ std::string log_line(const char* severity, std::string_view message, i18n::Langu
     const auto now = std::time(nullptr);
     std::tm utc{};
     char timestamp[32] = "unknown-time";
-    if (::gmtime_r(&now, &utc) != nullptr) {
+    if (utc_time(now, utc)) {
         std::strftime(timestamp, sizeof(timestamp), "%Y-%m-%dT%H:%M:%SZ", &utc);
     }
     std::string line(timestamp);

@@ -1,15 +1,15 @@
 // Offline operator requests can contain MFA secrets. Read them only through a
 // pinned owner-private path, including every ancestor, and reject replaced
 // leaves instead of following a symlink in an intermediate directory.
-import { closeSync, constants, fstatSync, readFileSync } from "node:fs";
-import type { Stats } from "node:fs";
-import { lstatPrivateLeaf, openPrivateLeaf } from "./remote-private-path.ts";
+import { constants } from "node:fs";
+import { closeSync, fstatSync, lstatPrivateLeaf, openPrivateLeaf, readFileSync } from "./remote-private-fs.ts";
+import type { PrivateFileStat } from "./remote-private-fs.ts";
 
-const safe = (s: Stats, limit: number): boolean =>
+const safe = (s: PrivateFileStat, limit: number): boolean =>
   s.isFile() && s.uid === process.geteuid?.() && s.nlink === 1 &&
   !(s.mode & 0o077) && s.size >= 2 && s.size <= limit;
 
-const unchanged = (a: Stats, b: Stats): boolean =>
+const unchanged = (a: PrivateFileStat, b: PrivateFileStat): boolean =>
   a.dev === b.dev && a.ino === b.ino && a.size === b.size &&
   a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs &&
   a.mode === b.mode && a.uid === b.uid && a.nlink === b.nlink;

@@ -14,7 +14,7 @@ public:
         const auto seconds = std::chrono::system_clock::to_time_t(whole_seconds);
         std::tm utc{};
         char timestamp[32] = "unknown-time";
-        if (::gmtime_r(&seconds, &utc)) {
+        if (utc_time(seconds, utc)) {
             const auto length = std::strftime(timestamp, sizeof(timestamp), "%Y-%m-%dT%H:%M:%S", &utc);
             const auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(now - whole_seconds).count();
             if (length != 0) {
@@ -24,7 +24,11 @@ public:
         line_ = "{\"timestamp\":" + json_string(timestamp);
         text("category", category);
         text("event", event);
+#ifdef _WIN32
+        number("pid", GetCurrentProcessId());
+#else
         number("pid", ::getpid());
+#endif
         number("run_id", run_id);
     }
     void text(std::string_view key, std::string_view value) { append_key(key); append(json_string(value)); }

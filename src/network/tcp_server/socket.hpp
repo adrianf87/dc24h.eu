@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../endpoint.hpp"
+
 #include "dc24h/network/tcp_server.hpp"
 #include <sys/socket.h>
 #include <unistd.h>
@@ -27,7 +29,6 @@ private:
 };
 
 [[noreturn]] void system_failure(const char* operation);
-sockaddr_storage socket_address(const Endpoint& endpoint, socklen_t& size);
 std::string bound_address(int fd);
 int add_watch(int epoll_fd, int fd, std::uint64_t token, std::uint32_t flags) noexcept;
 void watch(int epoll_fd, int fd, std::uint64_t token, std::uint32_t flags);

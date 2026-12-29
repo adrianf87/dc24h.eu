@@ -3,11 +3,11 @@
 // an outside writer restores the previous mtime. This is an in-process
 // consistency guard, NOT an offline authenticity signature or a recovery MAC.
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, readSync } from "node:fs";
-import type { Stats } from "node:fs";
-import { lstatPrivateLeaf, openPrivateLeaf } from "./remote-private-path.ts";
+import { constants } from "node:fs";
+import { closeSync, fstatSync, lstatPrivateLeaf, openPrivateLeaf, readSync } from "./remote-private-fs.ts";
+import type { PrivateFileStat } from "./remote-private-fs.ts";
 
-const same = (a: Stats, b: Stats): boolean =>
+const same = (a: PrivateFileStat, b: PrivateFileStat): boolean =>
   a.isFile() && b.isFile() && a.dev === b.dev && a.ino === b.ino &&
   a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs &&
   a.uid === b.uid && a.gid === b.gid && a.mode === b.mode && a.nlink === b.nlink;
@@ -15,7 +15,7 @@ const same = (a: Stats, b: Stats): boolean =>
 export const fingerprint = (bytes: Buffer | string): string =>
   createHash("sha256").update(bytes).digest("hex");
 
-function inspectPrivateCatalog<T>(path: string, identity: Stats, inspect: (bytes: Buffer) => T): T {
+function inspectPrivateCatalog<T>(path: string, identity: PrivateFileStat, inspect: (bytes: Buffer) => T): T {
   const fd = openPrivateLeaf(path, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     const before = fstatSync(fd);
@@ -37,11 +37,11 @@ function inspectPrivateCatalog<T>(path: string, identity: Stats, inspect: (bytes
   } finally { closeSync(fd); }
 }
 
-export function fingerprintPrivateFile(path: string, identity: Stats): string {
+export function fingerprintPrivateFile(path: string, identity: PrivateFileStat): string {
   return inspectPrivateCatalog(path, identity, fingerprint);
 }
 
-export function parsePrivateCatalog(path: string, identity: Stats): { document: unknown; digest: string } {
+export function parsePrivateCatalog(path: string, identity: PrivateFileStat): { document: unknown; digest: string } {
   return inspectPrivateCatalog(path, identity, bytes => ({
     document: JSON.parse(bytes.toString("utf8")),
     digest: fingerprint(bytes),

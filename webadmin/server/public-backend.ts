@@ -1,5 +1,4 @@
-// Fixed-path bridge to the privileged C++ Unix-socket API. There is no
-// user-controlled forwarding, general-purpose proxy or browser service token.
+// Fixed-path operations backed by the privileged C++ Stage IV account API.
 import { request } from "node:http";
 import type { IncomingMessage } from "node:http";
 import { accountPassword } from "../src/lib/account-password.ts";
@@ -32,6 +31,9 @@ type APIPath = "/api/v1/admin/access" | "/api/v1/management" | "/api/v1/status" 
   "/api/v1/stage4/tls/renewal" | "/api/v1/stage4/hub/maxminddb" | "/api/v1/stage4/hub/maxminddb/automatic" |
   `/api/v1/stage4/hub/${HubRead}`;
 
+export type PublicBackendTransport = (path: APIPath, method: "GET" | "POST", body?: string | IncomingMessage,
+  grant?: PublicBackendGrant, sessionDigest?: string) => Promise<unknown>;
+
 export class PublicUpstreamError extends Error {
   constructor(readonly status: number, readonly code?: unknown) { super("upstream_denied"); }
 }
@@ -61,9 +63,8 @@ export function parseIdentitySummary(value: unknown): IdentitySummary {
     accounts: { total, active, owners, administrators, registered }, verified_emails };
 }
 
-export function publicBackend(config: PublicBackendCredentials) {
-  const call = (path: APIPath, method: "GET" | "POST", body: string | IncomingMessage = "",
-    grant?: PublicBackendGrant, sessionDigest?: string): Promise<unknown> =>
+function unixTransport(config: PublicBackendCredentials): PublicBackendTransport {
+  return (path, method, body = "", grant, sessionDigest) =>
     new Promise((resolve, reject) => {
       const upload = typeof body !== "string";
       const timeout = upload ? MAXMINDDB_UPLOAD_TIMEOUT : path === "/api/v1/stage4/tls/renewal" ? 22_000 : 4000;
@@ -103,7 +104,10 @@ export function publicBackend(config: PublicBackendCredentials) {
         body.pipe(upstream);
       } else upstream.end(body);
     });
+}
 
+export function publicBackend(config: PublicBackendCredentials | PublicBackendTransport) {
+  const call = typeof config === "function" ? config : unixTransport(config);
   const reauthorize = async (grant: PublicBackendGrant): Promise<boolean> => {
     try {
       const catalog = parseManagement(await call("/api/v1/management", "GET", "", grant));

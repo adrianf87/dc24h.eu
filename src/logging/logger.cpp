@@ -15,6 +15,22 @@ Logger::Logger(Options options)
     if (level_ != Level::info && level_ != Level::warning && level_ != Level::error && level_ != Level::off) {
         throw std::invalid_argument("Invalid log level");
     }
+#ifdef _WIN32
+    uses_stderr_ = options.file_path.empty();
+    if (level_ != Level::off) {
+        text_output_ = uses_stderr_ ? LogWriter::standard_error() :
+            std::make_unique<LogWriter>(options.file_path, options.protected_paths, false);
+        text_status_.state = text_output_ ? SinkState::healthy : SinkState::unavailable;
+    }
+    if (!options.connection_json_path.empty()) {
+        json_status_.state = SinkState::unavailable;
+        try {
+            json_output_ = std::make_unique<LogWriter>(options.connection_json_path, options.protected_paths, true);
+            json_status_.state = SinkState::healthy;
+            json_available_.store(true, std::memory_order_relaxed);
+        } catch (...) { report_sink_warning("Connection JSON sink unavailable at startup"); }
+    }
+#else
     const ProtectedLogFiles protected_files(std::move(options.protected_paths), options.configuration_identity);
     std::optional<StderrSink> stderr_sink;
     std::optional<LogFile> text;
@@ -45,6 +61,7 @@ Logger::Logger(Options options)
             json_available_.store(true, std::memory_order_relaxed);
         } catch (...) { report_sink_warning("Connection JSON sink unavailable at startup"); }
     }
+#endif
     if (text_status_.state == SinkState::unavailable && connection_json_enabled()) {
         enqueue_json("logging", "text_sink_unavailable", {}, nullptr, false);
     }

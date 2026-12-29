@@ -3,16 +3,19 @@
 #include <cerrno>
 #include <chrono>
 #include <ctime>
+#ifndef _WIN32
 #include <poll.h>
 #include <string_view>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 
 namespace dc24h::logging {
 
 using LogClock = std::chrono::steady_clock;
 enum class RecordResult : unsigned char { complete, unwritten, partial, shutdown, disconnected };
 
+#ifndef _WIN32
 // All supported Linux targets use CLOCK_MONOTONIC for steady_clock.
 inline LogClock::time_point io_now() noexcept {
     timespec time{};
@@ -51,5 +54,6 @@ inline RecordResult write_until(int fd, bool socket, std::string_view bytes,
     if (bytes.empty()) { return RecordResult::complete; }
     return started ? RecordResult::partial : RecordResult::unwritten;
 }
+#endif
 
 } // namespace dc24h::logging

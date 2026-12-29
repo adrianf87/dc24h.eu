@@ -26,8 +26,19 @@ void validate_endpoints(const std::vector<network::Endpoint>& list, std::unorder
 } // namespace
 
 void validate(const Settings& settings) {
-    database::validate(settings.database);
+#ifdef _WIN32
+    if (settings.database.enabled && (settings.database.host != "127.0.0.1" || !settings.database.socket.empty())) {
+        throw std::invalid_argument("Windows database settings require local TCP on 127.0.0.1");
+    }
+    if (settings.api.enabled && (settings.api.token_file.empty() || !settings.api.socket_path.empty() ||
+        settings.api.max_connections != api::Options{}.max_connections ||
+        settings.api.request_timeout != api::Options{}.request_timeout)) {
+        throw std::invalid_argument("Windows status uses a named pipe with a token file and default API limits");
+    }
+#else
     api::validate(settings.api);
+#endif
+    database::validate(settings.database);
     const auto& net = settings.network;
     if (!hub::valid_profile(settings.hub_profile)) { throw std::invalid_argument("Invalid hub profile"); }
     if (!settings.hub_name_file.empty() && !settings.hub_profile_file.empty()) {

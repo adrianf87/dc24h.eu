@@ -10,6 +10,7 @@ AccountHandler stage4_account_handler(database::Options options, security::RoleP
     accounts::detail::hash_password("stage4 dummy password proof", *dummy);
     auto engine = admin::Engine(options,admin::Origin::stage4_session,roles);
     return [options=std::move(options),dummy=std::move(dummy),engine=std::move(engine)](const Request& request) mutable {
+#ifndef _WIN32
         if (request.target == webadmin_host_path) {
             try { return webadmin_host(request, options); }
             catch (const HttpError& error) { return response(error.status, "{\"error\":" + json_string(error.key) + "}"); }
@@ -23,6 +24,7 @@ AccountHandler stage4_account_handler(database::Options options, security::RoleP
             catch (const HttpError& error) { return response(error.status,"{\"error\":"+json_string(error.key)+"}"); }
             catch (...) { return response(503, "{\"error\":\"tls_unavailable\"}"); }
         }
+#endif
         if (request.target == "/api/v1/stage4/admin") {
             bool written = false;
             try { return stage4_admin(request, options, engine, written); }

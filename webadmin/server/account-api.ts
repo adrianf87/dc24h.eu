@@ -14,10 +14,17 @@ const upstreamErrors = new Set([
   "outcome_unknown", "stale", "rate_limited", "unauthorized", "admin_grant_required", "csrf_required",
   "management_refused", "owner_required", "confirmation_required", "service_refused", "service_unavailable",
   "invalid_registration", "invalid_input", "invalid_configuration", "not_implemented", "account_unavailable",
-  "database_unavailable",
+  "database_unavailable", "scm_unavailable",
 ]);
 
-export function accountMiddleware(config: {socket:string; token:string}|null, socketIsCurrent: () => boolean) {
+export type AccountNativeCall = (request: {
+  path: string; method: "GET" | "POST"; body?: Buffer;
+  access?: { grant: string; session: string; csrf: string };
+  timeout: number; signal: AbortSignal;
+}) => Promise<{ status: number; data: unknown }>;
+
+export function accountMiddleware(config: {socket:string; token:string}|null, socketIsCurrent: () => boolean,
+  options: { native?: AccountNativeCall; origin?: string } = {}) {
   let active = 0;
   return (req:IncomingMessage, res:ServerResponse) => {
     const reply = (status:number, data:unknown) => {
@@ -45,24 +52,26 @@ export function accountMiddleware(config: {socket:string; token:string}|null, so
     if((presented!==undefined && !grant) || (presentedSession!==undefined && !session) ||
        (presentedCsrf!==undefined && !csrf)){reply(400,{error:"bad_request"});return;}
     if(req.headers["transfer-encoding"] || (read && req.headers["content-length"] && req.headers["content-length"] !== "0")) {reply(400,{error:"bad_request"});return;}
-    if(write && (req.headers.origin !== `http://${req.headers.host}` || req.headers["x-dc24h-admin"] !== "1" ||
+    if(write && (req.headers.origin !== (options.origin ?? `http://${req.headers.host}`) || req.headers["x-dc24h-admin"] !== "1" ||
         req.headers["content-type"] !== "application/x-www-form-urlencoded" || !/^[1-9]\d{0,3}$/.test(String(req.headers["content-length"])) || Number(req.headers["content-length"]) > 7000)) {
       reply(403,{error:"forbidden"});return;
     }
     if(!proofRoute && !grant){reply(401,{error:"admin_grant_required"});return;}
     if(!proofRoute && (!session || !csrf)){reply(403,{error:"csrf_required"});return;}
-    if(!config){reply(503,{error:"api_unconfigured"});return;}
+    if(!config && !options.native){reply(503,{error:"api_unconfigured"});return;}
     if(active >= 4){reply(429,{error:"api_busy"});return;}
-    if(!socketIsCurrent()){reply(503,{error:"api_unavailable"});return;}
+    if(config && !socketIsCurrent()){reply(503,{error:"api_unavailable"});return;}
     active++;
     const mutation=write && (hubWrite || path.startsWith("/admin-api/v1/accounts") ||
       path.startsWith("/admin-api/v1/bans") || path===configBase+"/write" || path===configBase+"/restore");
     let done=false, submitted=false;
     const chunks:Buffer[]=[]; let size=0;
-    const upstream=request({socketPath:config.socket, path:path.replace("/admin-api/","/api/"), method:req.method, agent:false,
+    const target = path.replace("/admin-api/", "/api/");
+    const upstream=config ? request({socketPath:config.socket, path:target, method:req.method, agent:false,
       headers:{Host:"localhost",Authorization:`Bearer ${config.token}`, Connection:"close",
         ...(!proofRoute?{"X-DC24H-Admin-Grant":grant,"X-DC24H-Session":session,"X-DC24H-Csrf":csrf}:{}),
-        ...(write?{"Content-Type":"application/x-www-form-urlencoded", "Content-Length":req.headers["content-length"]}: {})}});
+        ...(write?{"Content-Type":"application/x-www-form-urlencoded", "Content-Length":req.headers["content-length"]}: {})}}) : null;
+    const cancellation = options.native ? new AbortController() : null;
     const finish = () => {
       if (done) return false;
       done = true;
@@ -74,23 +83,16 @@ export function accountMiddleware(config: {socket:string; token:string}|null, so
     };
     const fail = (error = "api_unavailable") => {
       if (finish()) reply(503, { error: mutation && submitted ? "outcome_unknown" : error });
-      upstream.destroy();
+      upstream?.destroy();
+      cancellation?.abort();
     };
-    const timer = setTimeout(fail, hubWrite ? 35_000 : 15_000);
-    res.once("close", () => { finish(); upstream.destroy(); });
-    upstream.on("error", () => fail());
-    upstream.on("response", async response => {
-      if (done) { response.destroy(); return; }
-      let data: unknown;
-      try { data = await readPrivateApiJson(response, 16_384); }
-      catch (reason) {
-        fail(reason instanceof InvalidPrivateApiResponse ? "invalid_api_response" : "api_unavailable");
-        return;
-      }
+    const timeout = hubWrite ? 35_000 : 15_000;
+    const timer = setTimeout(fail, timeout);
+    res.once("close", () => { finish(); upstream?.destroy(); cancellation?.abort(); });
+    const complete = (status: number, data: unknown) => {
       if (done) return;
       const fields = data && typeof data === "object" ? data as Record<string, unknown> : {};
       try {
-        const status = response.statusCode ?? 503;
         if (status !== 200) {
           const browserStatus = [400, 401, 403, 404, 409, 422, 429, 501, 503].includes(status) ? status : 503;
           const code = fields.error;
@@ -114,8 +116,29 @@ export function accountMiddleware(config: {socket:string; token:string}|null, so
         finish();
         reply(200, safe);
       } catch { fail("invalid_api_response"); }
+    };
+    upstream?.on("error", () => fail());
+    upstream?.on("response", async response => {
+      if (done) { response.destroy(); return; }
+      try { complete(response.statusCode ?? 503, await readPrivateApiJson(response, 16_384)); }
+      catch (reason) { fail(reason instanceof InvalidPrivateApiResponse ? "invalid_api_response" : "api_unavailable"); }
     });
-    if(read){upstream.end();return;}
+    const submit = (body?: Buffer) => {
+      submitted = true;
+      const native = options.native;
+      if (native && cancellation) {
+        Promise.resolve().then(() => native({ path: target, method: write ? "POST" : "GET", body,
+          access: proofRoute ? undefined : { grant, session, csrf }, timeout, signal: cancellation.signal,
+        })).then(({ status, data }) => complete(status, data))
+          .catch(reason => fail(reason instanceof InvalidPrivateApiResponse ? "invalid_api_response" : "api_unavailable"))
+          .finally(() => body?.fill(0));
+      } else if (upstream && body) {
+        const scrub = () => { body.fill(0); };
+        upstream.once("close", scrub);
+        upstream.end(body, scrub);
+      } else upstream?.end();
+    };
+    if(read){submit();return;}
     req.on("data",(chunk:Buffer)=>{
       if(done){chunk.fill(0);return;}
       size+=chunk.length;
@@ -127,10 +150,7 @@ export function accountMiddleware(config: {socket:string; token:string}|null, so
     req.on("end",()=>{
       if(done)return;
       if(size!==Number(req.headers["content-length"])){fail();return;}
-      const body=Buffer.concat(chunks);submitted=true;
-      const scrubBody = () => { body.fill(0); };
-      upstream.once("close", scrubBody);
-      upstream.end(body, scrubBody);
+      submit(Buffer.concat(chunks));
     });
   };
 }

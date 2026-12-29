@@ -10,6 +10,8 @@ import { HublistPanel } from "./operations/hublist.tsx";
 import { ChatPanel, HubMetricsPanel, HubPanel, OnlineUsersPanel } from "./operations/live.tsx";
 import { MaxMindPanel } from "./operations/maxmind.tsx";
 import { HubProfilePanel } from "./operations/profile.tsx";
+import { WindowsHubService, WindowsStartupSettings } from "./operations/windows-maintenance.tsx";
+import type { Stage4Capabilities } from "../lib/stage4-capabilities.ts";
 import { local, t } from "./operations/shared.tsx";
 
 const views = {
@@ -46,15 +48,25 @@ const currentView = (): View => {
   return Object.hasOwn(views, hash) ? hash as View : "overview";
 };
 
-export function Operations({ csrf, role, overview }: { csrf: string; role: "owner" | "administrator"; overview: ReactNode }) {
-  const [section, setSection] = useState(currentView);
+export function Operations({ csrf, role, overview, capabilities }:
+  { csrf: string; role: "owner" | "administrator"; overview: ReactNode; capabilities: Stage4Capabilities }) {
+  const [requested, setRequested] = useState(currentView);
   const content = useRef<HTMLDivElement>(null);
-  const activeGroup = navigation.find(group => group.items.includes(section));
   const owner = role === "owner";
+  const available = (view: View) => {
+    if (view === "hub" || view === "configuration") return capabilities.hubMonitor || capabilities.windowsMaintenance === true;
+    if (["users", "chat", "search", "transfers", "moderation"].includes(view)) return capabilities.hubMonitor;
+    if (["profile", "hublist"].includes(view)) return capabilities.hubControl;
+    if (["certificates", "renewal"].includes(view)) return capabilities.tlsControl;
+    return view !== "maxminddb" || capabilities.geoip !== "none";
+  };
+  const groups = navigation.map(group => ({ ...group, items: group.items.filter(available) })).filter(group => group.items.length);
+  const section = available(requested) ? requested : "overview";
+  const activeGroup = groups.find(group => group.items.includes(section));
 
   useEffect(() => {
     function updateView() {
-      setSection(currentView());
+      setRequested(currentView());
       window.scrollTo(0, 0);
     }
     window.addEventListener("hashchange", updateView);
@@ -72,13 +84,13 @@ export function Operations({ csrf, role, overview }: { csrf: string; role: "owne
         <select id="workspace-view" value={section} onChange={event => {
           window.location.hash = event.currentTarget.value;
         }}>
-          {navigation.map(group => <optgroup key={group.label} label={group.label}>
+          {groups.map(group => <optgroup key={group.label} label={group.label}>
             {group.items.map(key => <option key={key} value={key}>{viewLabel(views[key])}</option>)}
           </optgroup>)}
         </select>
       </div>
       <nav className="workspace-nav" aria-label={local("Administration", "Administracja")}>
-        {navigation.map((group, index) => <section className="workspace-nav-group" key={group.label}
+        {groups.map((group, index) => <section className="workspace-nav-group" key={group.label}
           aria-labelledby={`workspace-nav-${index}`}>
           <h2 id={`workspace-nav-${index}`}>{group.label}</h2>
           <ul>{group.items.map(key => {
@@ -97,20 +109,22 @@ export function Operations({ csrf, role, overview }: { csrf: string; role: "owne
       </header>
       <div className="api-panel">
         {section === "overview" && overview}
-        {section === "hub" && <HubPanel/>}
-        {section === "users" && <OnlineUsersPanel csrf={csrf} role={role}/>}
+        {section === "hub" && capabilities.hubMonitor && <HubPanel/>}
+        {section === "hub" && capabilities.windowsMaintenance && <WindowsHubService csrf={csrf} owner={owner}/>}
+        {section === "users" && <OnlineUsersPanel csrf={csrf} role={role} canKick={capabilities.hubControl}/>}
         {section === "chat" && <ChatPanel/>}
         {(section === "search" || section === "transfers" ||
-          section === "moderation" || section === "configuration") && <HubMetricsPanel view={section}/>}
+          section === "moderation" || section === "configuration") && capabilities.hubMonitor && <HubMetricsPanel view={section}/>}
+        {section === "configuration" && capabilities.windowsMaintenance && <WindowsStartupSettings csrf={csrf} owner={owner}/>}
         {section === "accounts" && <AccountsPanel csrf={csrf} role={role}/>}
         {section === "bans" && <BansPanel csrf={csrf}/>}
         {section === "audit" && <AuditPanel csrf={csrf}/>}
         {section === "permissions" && <PermissionsPanel csrf={csrf}/>}
         {section === "profile" && <HubProfilePanel csrf={csrf}/>}
         {section === "hublist" && <HublistPanel csrf={csrf} owner={owner}/>}
-        {section === "maxminddb" && <MaxMindPanel csrf={csrf} owner={owner}/>}
+        {section === "maxminddb" && <MaxMindPanel csrf={csrf} owner={owner && capabilities.geoip === "manage"}/>}
         {section === "certificates" && <CertificateSettings csrf={csrf} owner={owner}/>}
-        {section === "renewal" && <TlsPanel csrf={csrf} owner={owner}/>}
+        {section === "renewal" && <TlsPanel csrf={csrf} owner={owner} windows={capabilities.windowsMaintenance}/>}
       </div>
     </div>
   </div>;

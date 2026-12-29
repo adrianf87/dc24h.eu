@@ -40,6 +40,7 @@ public:
         : root_(std::move(root)), download_(std::move(download)) {}
 
     nlohmann::json status();
+    nlohmann::json metadata_status();
     nlohmann::json configure(const Fields& fields);
     nlohmann::json install(const Read& read, std::size_t length, const Check& authorize);
     void run(std::stop_token stop);
@@ -47,6 +48,7 @@ public:
 
 private:
     using Prepare = std::function<std::pair<bool, bool>(const std::filesystem::path&, const std::filesystem::path&)>;
+    nlohmann::json status(bool include_automatic);
     void create_root();
     nlohmann::json settings() const;
     bool publish(const Prepare& prepare, const Check& check_locked = {});

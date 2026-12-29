@@ -4,9 +4,20 @@ namespace dc24h::api {
 using namespace accounts;
 using namespace accounts_detail;
 
-AccountHandler account_handler(database::Options options, std::shared_ptr<const configuration::Review> review, security::RolePolicy roles) {
+AccountHandler account_handler(database::Options options,
+#ifdef _WIN32
+    security::RolePolicy roles, LocalHostAdministration host) {
+#else
+    std::shared_ptr<const configuration::Review> review, security::RolePolicy roles) {
+#endif
     admin::AccessGate gate(options, roles);
-    return [engine=admin::Engine(options,admin::Origin::maintenance_api,roles),audit_options=std::move(options),gate=std::move(gate),review=std::move(review),roles,next=std::chrono::steady_clock::time_point{}](const Request& request) mutable {
+    return [engine=admin::Engine(options,admin::Origin::maintenance_api,roles),gate=std::move(gate),
+#ifdef _WIN32
+        host=std::move(host),
+#else
+        audit_options=std::move(options),review=std::move(review),
+#endif
+        roles,next=std::chrono::steady_clock::time_point{}](const Request& request) mutable {
         bool written=false;
         const auto admit_post = [&] {
             const auto now = std::chrono::steady_clock::now();
@@ -17,41 +28,17 @@ AccountHandler account_handler(database::Options options, std::shared_ptr<const 
             if(request.target=="/api/v1/admin/access") {
                 if(request.method!="POST"){throw HttpError{405,"method_not_allowed"};}
                 admit_post();
-                Fields fields;form(request.body,fields);
-                auto issued = [&] {
-                    if (fields.values.contains("account_name")) {
-                        fields.exact({"account_name", "proof"});
-                        auto name = AccountName::create(fields.get("account_name"));
-                        if (!name) { bad(); }
-                        return gate.issue(*name, fields.get("proof"));
-                    }
-                    fields.exact({"actor_id", "proof"});
-                    return gate.issue(number(fields.get("actor_id")), fields.get("proof"));
-                }();
-                const auto role=parse_role(issued.role);if(!role){throw HttpError{503,"account_unavailable"};}
-                std::string body=access_json(issued, *role, roles);
-                OPENSSL_cleanse(issued.grant.data(),issued.grant.size());issued.grant.clear();
-                OPENSSL_cleanse(issued.csrf.data(),issued.csrf.size());issued.csrf.clear();
-                OPENSSL_cleanse(issued.session.data(),issued.session.size());issued.session.clear();
-                auto http=response(200,body);OPENSSL_cleanse(body.data(),body.size());
-                return http;
+                return issue_access(request, gate, roles);
             }
-            if(request.admin_grant.empty()){throw HttpError{401,"admin_grant_required"};}
-            const auto checked = gate.authorize(request.admin_grant, request.method, request.target,
-                request.admin_session, request.admin_csrf);
-            if (const auto* refusal = std::get_if<admin::GrantRefusal>(&checked)) {
-                switch (*refusal) {
-                case admin::GrantRefusal::missing: throw HttpError{401,"admin_grant_required"};
-                case admin::GrantRefusal::forbidden: throw admin::Error(admin::ErrorKind::forbidden);
-                case admin::GrantRefusal::not_found: throw admin::Error(admin::ErrorKind::not_found);
-                case admin::GrantRefusal::unavailable: throw admin::Error(admin::ErrorKind::unavailable);
-                case admin::GrantRefusal::outcome_unknown: throw admin::Error(admin::ErrorKind::outcome_unknown);
-                case admin::GrantRefusal::csrf_required: throw HttpError{403,"csrf_required"};
-                case admin::GrantRefusal::rate_limited: throw HttpError{429,"rate_limited"};
-                }
-            }
-            const auto [actor, role] = std::get<admin::AuthorizedAccess>(checked);
+            const auto [actor, role] = authorize_access(request, gate);
             if (request.method == "POST") { admit_post(); }
+#ifdef _WIN32
+            if (request.target.starts_with("/api/v1/management/configuration") ||
+                request.target.starts_with("/api/v1/management/hub/")) {
+                if (!host) { throw HttpError{501,"not_implemented"}; }
+                return host(request, actor, role);
+            }
+#else
             if(request.target=="/api/v1/management/configuration" || request.target=="/api/v1/management/configuration/write" ||
                request.target=="/api/v1/management/configuration/restore") {
                 if (!review) { throw HttpError{501,"not_implemented"}; }
@@ -68,6 +55,7 @@ AccountHandler account_handler(database::Options options, std::shared_ptr<const 
                request.target=="/api/v1/management/hub/restart") {
                 return hub_action_request(request,audit_options,actor,written);
             }
+#endif
             if (request.target == "/api/v1/management") {
                 if (request.method != "GET") {
                     return response(405, "{\"error\":\"method_not_allowed\"}", request.method == "HEAD", "GET");
@@ -101,19 +89,6 @@ AccountHandler account_handler(database::Options options, std::shared_ptr<const 
         catch(const RepositoryError& e){return response(e.kind()==RepositoryErrorKind::duplicate||e.kind()==RepositoryErrorKind::stale?409:503,"{\"error\":\"account_unavailable\"}");}
         catch(const database::Error& e){return response(503,e.outcome_unknown()?"{\"error\":\"outcome_unknown\"}":"{\"error\":\"database_unavailable\"}");}
         catch(...){return response(503,written?"{\"error\":\"outcome_unknown\"}":"{\"error\":\"account_unavailable\"}");}
-    };
-}
-
-AccountHandler public_account_access_handler(database::Options options) {
-    auto private_auth = account_handler(std::move(options));
-    return [private_auth = std::move(private_auth)](const Request& request) mutable {
-        // Exact method/path allowlist, deliberately narrower than the
-        // maintenance API. Do not expose its write-capable dispatch here.
-        if ((request.method == "POST" && request.target == "/api/v1/admin/access") ||
-            (request.method == "GET" && request.target == "/api/v1/management")) {
-            return private_auth(request);
-        }
-        return response(404, "{\"error\":\"not_found\"}");
     };
 }
 

@@ -15,6 +15,7 @@ import type { RemoteRateLimitStore } from "./remote-rate-limit-store.ts";
 import type { RemoteEvent } from "./remote-gateway.ts";
 import { accountPassword } from "../src/lib/account-password.ts";
 import { MAXMINDDB_LENGTH_BYTES, MAXMINDDB_UPLOAD_BYTES, readMaxMindCommand } from "../src/lib/maxminddb.ts";
+import type { Stage4Capabilities } from "../src/lib/stage4-capabilities.ts";
 import type { TlsRenewalOperation } from "../src/lib/tls-renewal.ts";
 
 const prefix = "/stage4/v1/";
@@ -296,7 +297,7 @@ export function publicGateway(deps: PublicGatewayDependencies) {
 const registrationRoutes = new Map([...routes,
   ["register/send", "POST"], ["register/verify", "POST"], ["password/change", "POST"],
   ["password/reset/send", "POST"], ["password/reset/confirm", "POST"],
-  ["identity-summary", "GET"], ["admin", "POST"], ["tls/renewal", "GET"], ["tls/renewal/check", "POST"],
+  ["identity-summary", "GET"], ["admin", "POST"], ["tls/renewal", "GET"], ["tls/renewal/check", "POST"], ["tls/renewal/run", "POST"],
   ["maxminddb", "GET"], ["maxminddb/automatic", "POST"]]);
 const hubReads = new Map<string, HubRead>([
   ["hub/health", "health"], ["hub/ready", "ready"],
@@ -319,10 +320,11 @@ type DatabaseGateway = {
   now?: () => number;
   origin?: string;
   allowHttp?: boolean;
+  capabilities?: Stage4Capabilities;
 };
 
 export function databasePublicGateway({ db, backend, sendCode, sendResetLink, now = Date.now,
-  origin = PUBLIC_WEBADMIN_ORIGIN, allowHttp = false }: DatabaseGateway) {
+  origin = PUBLIC_WEBADMIN_ORIGIN, allowHttp = false, capabilities }: DatabaseGateway) {
   if (!isWebAdminOrigin(origin, allowHttp)) throw Error("Invalid WebAdmin origin for the selected transport");
   const secure = origin.startsWith("https://");
   const transport = secure ? {} : { transport: "http" };
@@ -370,6 +372,7 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
     ]);
   const sessionOutput = (session: { token: string; identity: { role: string } }, idleSeconds: number) => ({
     schema: 1, authenticated: true, role: session.identity.role, csrf: db.csrf("session", session.token), expires_in: idleSeconds,
+    ...(capabilities ? { capabilities } : {}),
   });
   const sessionExpired = (res: ServerResponse) => reply(res, 401, { error: "unauthorized" }, [clear(sessionCookie)]);
   const sessionRenewed = (res: ServerResponse, token: string, idleSeconds: number, data: object) =>
@@ -518,6 +521,8 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
         if (role !== "owner" && (writes || role !== "administrator"))
           return reply(res, 403, { error: "forbidden" });
         if (writes && !db.isCsrf("session", token, supplied)) return reply(res, 403, { error: "csrf_required" });
+        if (capabilities && (capabilities.geoip === "none" || (writes && capabilities.geoip !== "manage")))
+          return reply(res, 501, { error: "not_implemented" });
         const command = endpoint === "maxminddb/automatic" ? readMaxMindCommand(await body(req).catch(() => null)) : null;
         if (endpoint === "maxminddb/automatic" && !command)
           return reply(res, 400, { error: "invalid_maxminddb_settings" });
@@ -555,19 +560,23 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
           if (upload) maxmindUpload = false;
         }
       }
-      if (endpoint === "tls/renewal" || endpoint === "tls/renewal/check") {
-        const mutation = endpoint === "tls/renewal" && method === "POST";
+      if (endpoint === "tls/renewal" || endpoint === "tls/renewal/check" || endpoint === "tls/renewal/run") {
+        const toggle = endpoint === "tls/renewal" && method === "POST";
+        const scheduledRun = endpoint === "tls/renewal/run";
+        const mutation = toggle || scheduledRun;
+        if (scheduledRun && !capabilities?.windowsMaintenance) return reply(res, 404, { error: "not_found" });
         if (!["owner", "administrator"].includes(active.identity.role) || (mutation && active.identity.role !== "owner"))
           return reply(res, 403, { error: "forbidden" });
         if (method === "POST" && !db.isCsrf("session", token, supplied))
           return reply(res, 403, { error: "csrf_required" });
+        if (capabilities && !capabilities.tlsControl) return reply(res, 501, { error: "not_implemented" });
         let operation: TlsRenewalOperation = "status";
         if (method === "POST") {
           const data = await body(req).catch(() => null);
-          const fields = mutation ? ["enabled"] : [];
+          const fields = toggle ? ["enabled"] : [];
           if (!data || !exactFields(data, fields)) return reply(res, 400, { error: "bad_request" });
-          operation = "check";
-          if (mutation) {
+          operation = scheduledRun ? "run" : "check";
+          if (toggle) {
             if (typeof data.enabled !== "boolean") return reply(res, 400, { error: "bad_request" });
             operation = data.enabled ? "enable" : "disable";
           }
@@ -600,6 +609,16 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
         if (!staff && input?.operation !== "audit.list") return reply(res, 403, { error: "forbidden" });
         if (input?.operation.startsWith("hublist.") && input.operation !== "hublist.status" && active.identity.role !== "owner")
           return reply(res, 403, { error: "forbidden" });
+        if (input && (input.operation.startsWith("service.") || input.operation.startsWith("configuration."))) {
+          if (!capabilities?.windowsMaintenance) return reply(res, 400, { error: "bad_request" });
+          if (input.operation !== "service.status" && input.operation !== "configuration.read" && active.identity.role !== "owner")
+            return reply(res, 403, { error: "forbidden" });
+        }
+        if (capabilities && ((hubRead && !capabilities.hubMonitor) ||
+            (!capabilities.tlsControl && input?.operation.startsWith("certificates.")) ||
+            (!capabilities.hubControl && input &&
+              (input.operation.startsWith("hub.") || input.operation.startsWith("hublist.") || input.operation === "kick.live"))))
+          return reply(res, 501, { error: "not_implemented" });
         if (!await limited(endpoint, ip, admin ? 120 : 300, admin ? 20 : 30,
           [[endpoint + ":actor:" + active.identity.id, admin ? 20 : 30, minutes]])) return rateLimited();
         if (input?.operation === "session.idle.set" && await db.touch(token) === null) return sessionExpired(res);
@@ -616,8 +635,8 @@ export function databasePublicGateway({ db, backend, sendCode, sendResetLink, no
               return reply(res, 400, { error: "invalid_share_limits" });
             if (input?.operation === "hublist.limit.set" && error.status === 409 && error.code === "hublist_limit_in_use")
               return reply(res, 409, { error: "hublist_limit_in_use" });
-            if (input?.operation === "certificates.set" && error.status === 400 && error.code === "invalid_certificate")
-              return reply(res, 400, { error: "invalid_certificate" });
+            if (input?.operation === "certificates.set" && [400, 409].includes(error.status) && error.code === "invalid_certificate")
+              return reply(res, error.status, { error: "invalid_certificate" });
             if (input?.operation.startsWith("certificates.") && error.code === "certificates_unavailable")
               return reply(res, 503, { error: "certificates_unavailable" });
             if ([400, 403, 404, 409].includes(error.status)) return reply(res, error.status, { error: "operation_refused" });

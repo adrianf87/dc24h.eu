@@ -2,13 +2,14 @@
 // Usage: node --experimental-strip-types server/remote-mfa-tool.ts \
 //   --enrollment ABS --replay ABS --request ABS --offline-ack [--recovery]
 // Or: --replay ABS --compact-replay --offline-ack (stopped service only).
-import { pathToFileURL } from "node:url";
+import { isAbsolute } from "node:path";
 import { compactTotpReplay, initializeTotpReplay, replaceTotpSecret } from "./remote-mfa.ts";
+import { isRemoteOperatorCommand, withWindowsRemoteFileLease } from "./remote-private-fs.ts";
 import { readPrivateJsonRequest } from "./remote-private-request.ts";
 
 function argument(flag: string): string {
   const index = process.argv.indexOf(flag);
-  if (index < 0 || !process.argv[index + 1]?.startsWith("/")) throw new Error("Missing absolute " + flag);
+  if (index < 0 || !process.argv[index + 1] || !isAbsolute(process.argv[index + 1]!)) throw new Error("Missing absolute " + flag);
   return process.argv[index + 1]!;
 }
 
@@ -40,28 +41,30 @@ function main(): void {
     if (process.argv.includes("--compact-replay") || process.argv.includes("--recovery") ||
         process.argv.includes("--enrollment") || process.argv.includes("--request"))
       throw new Error("First-time replay initialization must run separately");
-    initializeTotpReplay(argument("--replay"));
+    const replay = argument("--replay");
+    withWindowsRemoteFileLease([replay], () => initializeTotpReplay(replay));
     process.stdout.write("Empty TOTP replay ledger initialized for first installation only.\n");
     return;
   }
   if (process.argv.includes("--compact-replay")) {
     if (process.argv.includes("--recovery") || process.argv.includes("--enrollment") ||
         process.argv.includes("--request")) throw new Error("Replay compaction must run separately");
-    compactTotpReplay(argument("--replay"), true);
+    const replay = argument("--replay");
+    withWindowsRemoteFileLease([replay], () => compactTotpReplay(replay, true));
     process.stdout.write("MFA replay ledger compacted; restart the local gateway.\n");
     return;
   }
   const enrollmentPath = argument("--enrollment"), replayPath = argument("--replay"), path = argument("--request");
   const recovery = process.argv.includes("--recovery");
   const row = parseTotpMaintenanceRequest(path, recovery);
-  replaceTotpSecret({ enrollmentPath, replayPath, actor: row.actor, newSeed: row.newSeed,
-    newCode: row.newCode, now: Date.now(), offlineAcknowledged: true,
-    recovery, ...(row.oldCode ? { oldCode: row.oldCode } : {}) });
+  withWindowsRemoteFileLease([enrollmentPath, replayPath], () => replaceTotpSecret({ enrollmentPath, replayPath,
+    actor: row.actor, newSeed: row.newSeed, newCode: row.newCode, now: Date.now(), offlineAcknowledged: true,
+    recovery, ...(row.oldCode ? { oldCode: row.oldCode } : {}) }));
   // Never print secrets or OTPs to stdout, a shell history or service journal.
   process.stdout.write("TOTP enrollment replaced; restart the local gateway and verify access.\n");
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+if (isRemoteOperatorCommand(import.meta.url, "remote-mfa-tool")) {
   try { main(); }
   catch { process.stderr.write("Offline MFA maintenance refused; inspect private files and operator procedure.\n"); process.exitCode = 1; }
 }

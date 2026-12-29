@@ -19,11 +19,13 @@
 #include <chrono>
 #include <limits>
 #include <map>
+#ifndef _WIN32
 #include <pwd.h>
-#include <stdexcept>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
+#endif
+#include <stdexcept>
 #include <cstring>
 
 namespace dc24h::api::accounts_detail {
@@ -54,6 +56,8 @@ void form(std::string_view body, Fields& fields, std::size_t maximum_fields = 7)
 std::string ban_write_response(const bans::Record& record);
 std::string serve_bans(const Request& request, admin::Engine& engine, std::uint64_t actor, bool& written);
 std::string access_json(const admin::IssuedAccess& issued, accounts::Role role, security::RolePolicy roles);
+std::string issue_access(const Request& request, admin::AccessGate& gate, security::RolePolicy roles);
+admin::AuthorizedAccess authorize_access(const Request& request, admin::AccessGate& gate);
 std::string administration(const admin::Engine& engine);
 std::string management_json(accounts::Role role);
 void management_contract(accounts::Role role, std::string_view body);

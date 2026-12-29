@@ -16,8 +16,12 @@ bool hublist_section(std::string_view section) noexcept {
 Settings parse_file_data(const fs::path& path, const std::string& data, bool hublist_only) {
     Settings settings;
     const auto directory = path.parent_path();
-    settings.source_file = path.string();
-    settings.hub_language_directory = (directory / "language").string();
+    settings.source_file = path_text_utf8(path);
+    settings.hub_language_directory = path_text_utf8(directory / "language");
+#ifdef _WIN32
+    settings.database.socket.clear();
+    settings.database.host = "127.0.0.1";
+#endif
     std::istringstream input(data);
     std::string section;
     std::unordered_set<std::string> singletons;
@@ -213,6 +217,8 @@ Settings parse_file_data(const fs::path& path, const std::string& data, bool hub
                 settings.logging.level = level(value);
             } else if (section == "logging" && key == "file") {
                 settings.logging.file_path = value == "stderr" ? "" : resolve_file_path(value, directory);
+            } else if (section == "logging" && key == "connection_json_file") {
+                settings.logging.connection_json_path = resolve_file_path(value, directory);
             } else if (section == "logging" && key == "chat") {
                 settings.logging.chat = connection_logging(value);
             } else if (section == "logging" && key == "connections") {
@@ -284,6 +290,19 @@ Settings parse_file_data(const fs::path& path, const std::string& data, bool hub
     return settings; // Cross-field validation follows CLI overrides.
 }
 
+std::string read_motd(const std::string& filename) {
+    const auto data = read_file(filename, true);
+    std::string message;
+    message.reserve(data.size());
+    for (std::size_t i = data.starts_with("\xEF\xBB\xBF") ? 3 : 0; i < data.size(); ++i) {
+        if (data[i] == '\r' && i + 1 < data.size() && data[i + 1] == '\n') { continue; }
+        message.push_back(data[i]);
+    }
+    chat::validate_welcome(message, false);
+    return message;
+}
+
+#ifndef _WIN32
 Settings load_ini(const std::string& filename, bool hublist_only) {
     file_path_text(filename);
     const fs::path supplied(filename);
@@ -316,5 +335,6 @@ Settings load_ini(const std::string& filename, bool hublist_only) {
     settings.source_identity = storage::identity(opened);
     return settings;
 }
+#endif
 
 } // namespace dc24h::configuration::detail

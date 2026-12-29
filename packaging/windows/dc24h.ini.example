@@ -1,0 +1,95 @@
+# dc24h.eu configuration for a native Windows Server console instance.
+# Save as dc24h.ini in UTF-8. File paths are relative to that INI directory.
+# Validate with dc24h.exe --config dc24h.ini --check-config.
+# The managed Windows service uses dc24h.json under ProgramData\dc24h.
+
+[hub]
+name = dc24h.eu
+description = Direct Connect hub
+topic =
+bot_nickname = dc24h.eu
+bot_description = Hub command bot
+send_user_info = 0
+
+[network]
+listen = 127.0.0.1:1511
+# listen = [::1]:1511
+# To enable ADCS, add a listener and configure both files in [tls].
+# adcs_listen = 127.0.0.1:1512
+# adcs_listen = [::1]:1512
+# For ADCS only, replace the ADC listeners with one listen = none.
+max_connections = 1024
+idle_timeout = 600
+
+[tls]
+# certificate = tls/server.pem
+# private_key = tls/server.key
+
+[users]
+max_sessions = 65535
+max_users = 65535
+# Role-specific examples. Zero removes the additional limit for that role.
+# max_users_0 = 50
+# min_share.registered = 1GiB
+
+[chat]
+public_enabled = on
+private_enabled = on
+actions_enabled = on
+welcome_enabled = on
+welcome_message = Welcome <user-login> to <hub-name>
+# motd_file = motd.txt
+
+[search]
+queries_enabled = on
+results_enabled = on
+guest_queries = on
+guest_results = on
+require_result_token = off
+
+[transfers]
+ctm_enabled = on
+rcm_enabled = on
+guest_initiate = on
+guest_receive = on
+allowed_protocols = any
+
+[security]
+tls_handshake_timeout = 10
+login_timeout = 30
+
+[logging]
+# Hub lifecycle messages on inherited stderr. Levels: info, warning, error, off.
+level = info
+# Optional sinks in a protected local NTFS directory.
+# file = logs/dc24h.log
+# connection_json_file = logs/connections.jsonl
+connections = off
+chat = off
+
+[database]
+# This profile connects to local MariaDB over TCP. Keep socket empty.
+enabled = off
+socket =
+host = 127.0.0.1
+port = 3306
+name = dc24h
+user = dc24h
+timeout = 5
+# password_file = database.password
+
+[authentication]
+# Account authentication requires MariaDB, a private ADC key and ADCS.
+enabled = off
+# key_file = adc.key
+max_accounts = 1024
+require_tls = on
+
+[api]
+# To use the authenticated named pipe, generate a private token and enable API.
+enabled = off
+# token_file = api.token
+
+[roles]
+vip_permissions = none
+# vip_permissions = users.kick,users.mute

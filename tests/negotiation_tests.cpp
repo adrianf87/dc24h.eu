@@ -90,28 +90,42 @@ void identity_windows() {
     deferred.release("4:A");deferred.release("4:B");
 }
 void windows_completion_deadlines() {
+    using dc24h::windows::Deadline;
     const Limits limits;
     const Clock::time_point start{};
     const auto forever = Clock::time_point::max();
     dc24h::windows::TransportDeadlines times{start, start, forever, forever, {}, {}, false, true, true};
-    require(times.permits(start + limits.tls_handshake_timeout - 1ms, limits), "Early TLS completion rejected");
-    require(!times.permits(start + limits.tls_handshake_timeout, limits), "Late TLS completion accepted");
+    require(times.expired(start + limits.tls_handshake_timeout - 1ms, limits) == Deadline::none, "Early TLS completion rejected");
+    require(times.expired(start + limits.tls_handshake_timeout, limits) == Deadline::handshake, "Late TLS completion accepted");
     times.handshake = false;
-    require(times.permits(start + limits.login_timeout - 1ms, limits), "Early login completion rejected");
-    require(!times.permits(start + limits.login_timeout, limits), "Late login completion accepted");
+    require(times.expired(start + limits.login_timeout - 1ms, limits) == Deadline::none, "Early login completion rejected");
+    require(times.expired(start + limits.login_timeout, limits) == Deadline::login, "Late login completion accepted");
+    times.output = start + limits.login_timeout;
+    require(times.expired(times.output, limits) == Deadline::output, "Stalled output scheduled terminal output");
+    times.partial = times.output;
+    require(times.expired(times.partial, limits) == Deadline::partial, "Partial frame timeout lost its terminal cause");
     times.closing = start + limits.login_timeout;
-    require(times.permits(*times.closing + limits.close_timeout - 1ms, limits), "Graceful terminal output discarded at login deadline");
-    require(!times.permits(*times.closing + limits.close_timeout, limits), "Terminal deadline restarted by late completion");
+    require(times.expired(*times.closing + limits.close_timeout - 1ms, limits) == Deadline::none, "Graceful terminal output discarded at login deadline");
+    require(times.expired(*times.closing + limits.close_timeout, limits) == Deadline::terminal, "Terminal deadline restarted by late completion");
     times.immediate = true;
-    require(!times.permits(*times.closing, limits), "Forced close retried pending output");
+    require(times.expired(*times.closing, limits) == Deadline::immediate, "Forced close retried pending output");
 
     times = {start, start, forever, forever, {}, start + 1s, false, false, false};
     const auto eof_deadline = *times.eof + limits.close_timeout;
-    require(times.permits(eof_deadline - 1ms, limits), "TCP half-close discarded pending output before grace expired");
+    require(times.expired(eof_deadline - 1ms, limits) == Deadline::none, "TCP half-close discarded pending output before grace expired");
     times.last = eof_deadline - 1ms;
     times.output = times.last + limits.output_timeout;
     times.closing = times.last;
-    require(!times.permits(eof_deadline, limits), "Output progress or protocol close extended the TCP half-close deadline");
+    require(times.expired(eof_deadline, limits) == Deadline::terminal, "Output progress or protocol close extended the TCP half-close deadline");
+
+    times = {start, start, forever, forever, {}, {}, false, false, false};
+    require(times.expired(start + 1s, limits, 2s) == Deadline::none, "Windows rejected a ready session before configured idle expiry");
+    require(times.expired(start + 2s, limits, 2s) == Deadline::idle, "Windows ignored configured idle expiry");
+    require(times.expired(start + 20min, limits, 0s) == Deadline::none, "Windows expired a ready session with idle expiry disabled");
+    times.negotiating = true;
+    auto extended = limits;
+    extended.login_timeout = 20min;
+    require(times.expired(start + 10min, extended, 0s) == Deadline::idle, "Windows disabled idle expiry during negotiation");
 }
 }
 int main() {

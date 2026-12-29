@@ -95,11 +95,6 @@ std::jthread start_account_refresh(dc24h::logging::Logger& logger, dc24h::networ
     const dc24h::database::Options& database_options,
     std::shared_ptr<const dc24h::accounts::AdcAuthenticationDirectory> initial, std::stop_token stopping);
 
-std::jthread start_moderation(dc24h::logging::Logger& logger,
-    const dc24h::configuration::Settings& settings, const dc24h::database::Options& database_options,
-    const std::shared_ptr<dc24h::admin::LiveModeration>& moderation,
-    const dc24h::security::RolePolicy& moderation_roles, const std::stop_token& stopping);
-
 std::jthread start_hub_commands(dc24h::logging::Logger& logger, dc24h::network::TcpServer& network,
     const dc24h::configuration::Settings& settings, dc24h::configuration::Settings& current,
     const dc24h::database::Options& database_options,

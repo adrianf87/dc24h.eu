@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const webadmin = join(root, "webadmin");
 const manifestName = ".dc24h-build.json";
+const viteManifestName = ".dc24h-vite.json";
 const digest = data => createHash("sha256").update(data).digest("hex");
 
 function run(command, args) {
@@ -33,6 +34,7 @@ function install(folder) {
   const backups = () => readdirSync(backupDirectory).filter(name => name.startsWith(".webadmin-"));
   run("cmake", args);
   assert.equal(existsSync(join(assets, "stale.css")), false);
+  assert.deepEqual(readFileSync(join(assets, viteManifestName)), readFileSync(join(webadmin, "dist", viteManifestName)));
   const initial = backups();
   assert.equal(initial.length, 1);
   assert.equal(readFileSync(join(backupDirectory, initial[0], "webadmin/local-note.txt"), "utf8"), "existing operator file");
@@ -100,6 +102,11 @@ function checkRejections(folder) {
 
   const prefix = join(folder, "rejected-prefix");
   const installArgs = ["--install", join(folder, "bad"), "--component", "WebAdmin", "--prefix", prefix];
+  const viteManifest = join(dist, viteManifestName);
+  const viteContents = readFileSync(viteManifest);
+  writeFileSync(viteManifest, "{}\n");
+  rejected(installArgs, "checksum does not match");
+  writeFileSync(viteManifest, viteContents);
   writeFileSync(asset, Buffer.concat([contents, Buffer.from("\n")]));
   rejected(installArgs, "checksum does not match");
   writeFileSync(asset, contents);
