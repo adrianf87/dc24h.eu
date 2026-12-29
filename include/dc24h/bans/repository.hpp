@@ -3,21 +3,24 @@
 #include "dc24h/accounts/repository.hpp"
 #include <span>
 namespace dc24h::bans {
+struct PolicyRecord {
+    Record ban;
+    std::uint64_t revision{};
+};
 class Repository final {
 public:
     static constexpr std::size_t page_size = 16;
     explicit Repository(database::Connection& connection) noexcept:connection_(connection){}
     void require_schema();
     [[nodiscard]] std::optional<Record> find(std::uint64_t id);
+    [[nodiscard]] std::optional<PolicyRecord> find_with_policy(std::uint64_t id);
     [[nodiscard]] std::vector<Record> list(std::uint64_t after=0,Filter filter=Filter::all,
         Timestamp now=Directory::now(),std::size_t limit=page_size);
     [[nodiscard]] std::shared_ptr<const Directory> load(Timestamp now);
-    // Ban mutations serialize under the catalog lock and append audit in the
-    // same transaction. The audit ID orders revisions of the whole policy.
-    [[nodiscard]] std::uint64_t policy_revision(std::optional<std::uint64_t> ban_id = {});
     [[nodiscard]] std::vector<Record> overlaps(const Record& record, Timestamp now);
     [[nodiscard]] std::optional<Duty> duty(std::uint64_t actor, bool lock = false);
 private:
+    [[nodiscard]] std::uint64_t policy_revision();
     database::Connection& connection_;
 };
 struct RequestKey { std::string_view operation_id, intent; };

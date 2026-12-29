@@ -1678,9 +1678,15 @@ void live_kick(const Suite& suite) {
         expect_equal(target.line(), "IQUI " + target.sid + " ID" + actor.sid + " TL0 MSPrivateKickReason");
         target.terminal();
         expect_equal(witness.line(), "IQUI " + target.sid);
-        expect_equal((std::set{actor.line(), actor.line(), actor.line()}),
-                     (std::set<std::string>{R"(ISTA 000 Kick\squeued;\sawaiting\saudit FCBMSG)",
-                                            R"(ISTA 000 User\skicked;\saudit\ssaved FCBMSG)", "IQUI " + target.sid}));
+        const std::set messages{actor.line(), actor.line(), actor.line()};
+        require(messages.size() == 3 && messages.contains(R"(ISTA 000 Kick\squeued;\sawaiting\saudit FCBMSG)") &&
+                messages.contains("IQUI " + target.sid), "Missing kick confirmation or roster update");
+        constexpr std::string_view receipt_prefix = R"(ISTA 000 User\skicked;\saudit\ssaved;\sID\s)";
+        const auto receipt = std::ranges::find_if(messages, [=](const auto& line) { return line.starts_with(receipt_prefix); });
+        require(receipt != messages.end(), "Missing durable kick receipt");
+        const auto kick_id = split(receipt->substr(receipt_prefix.size()), " ").front();
+        require(!kick_id.empty() && kick_id.find_first_not_of("0123456789") == kick_id.npos);
+        starts(actor.command("!modstatus kick " + kick_id), "Kick\\s" + kick_id + R"(\s|\sclosing\sstarted)");
         const auto status = config.api();
         expect_equal(status.at("kick").at("succeeded"), "1");
         expect_equal(status.at("kick").at("refused"), "1");

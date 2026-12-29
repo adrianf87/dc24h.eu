@@ -148,6 +148,8 @@ void integration(const database::Options& options){
     const Proposal replacement{Kind::account,user_id,"Shorter replacement",80};
     const auto corrected = service.change_authenticated(op,std::span(&replacement,1),created[0],51,{}).front();
     const auto observed = repository.load(51);
+    const auto saved = repository.find_with_policy(corrected.id);
+    require(saved && saved->ban==corrected && saved->revision==observed->policy_revision());
     require(observed->policy_revision()>policy->policy_revision() && !observed->contains(created[0].id,1,51) &&
         observed->contains(corrected.id,1,51) && corrected.expires_at==80 && repository.find(created[0].id)->revoked_at==51);
     (void)service.revoke_authenticated(op,corrected,52,Service::Session::webadmin);

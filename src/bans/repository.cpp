@@ -79,6 +79,19 @@ std::optional<Record> Repository::find(std::uint64_t id){
     const auto result=connection_.query("SELECT "+std::string(columns)+" FROM dc24h_bans WHERE id=?",params(id),{1,10,256,2048});
     return result.rows.empty()?std::nullopt:std::optional<Record>{decode(result.rows.at(0))};
 }
+std::optional<PolicyRecord> Repository::find_with_policy(std::uint64_t id) {
+    if (!id || id > std::uint64_t(std::numeric_limits<std::int64_t>::max())) { fail(ErrorKind::invalid_input); }
+    require_schema();
+    // Both values use one InnoDB read view, including when a revoke commits during the lookup.
+    auto result = connection_.query("SELECT " + std::string(columns) + ",(SELECT COALESCE(MAX(id),0) "
+        "FROM dc24h_audit_events WHERE target_kind='ban' AND target_id=?) FROM dc24h_bans WHERE id=?",
+        params(id,id), {1,11,256,2048});
+    if (result.rows.empty()) { return {}; }
+    auto& row = result.rows.front();
+    const auto revision = number(row.back(),true);
+    row.pop_back();
+    return PolicyRecord{decode(row), revision};
+}
 std::vector<Record> Repository::list(std::uint64_t after,Filter filter,Timestamp now,std::size_t limit){
     if(after>std::uint64_t(std::numeric_limits<std::int64_t>::max())||now<0||now>accounts::max_timestamp||
        filter_key(filter).empty()||limit==0||limit>page_size+1){fail(ErrorKind::invalid_input);}require_schema();
@@ -148,10 +161,9 @@ std::optional<Duty> Repository::duty(std::uint64_t actor, bool lock) {
         (lock ? " FOR UPDATE" : ""), params(actor), {1,7,32,256});
     return rows.rows.empty() ? std::nullopt : std::optional{decode_duty(rows.rows.front())};
 }
-std::uint64_t Repository::policy_revision(std::optional<std::uint64_t> ban_id) {
-    return number(ban_id ? connection_.scalar(
-        "SELECT COALESCE(MAX(id),0) FROM dc24h_audit_events WHERE target_kind='ban' AND target_id=?",
-        {std::to_string(*ban_id)}) : connection_.scalar(
+std::uint64_t Repository::policy_revision() {
+    // Ban mutations serialize under the catalog lock and append audit in the same transaction.
+    return number(connection_.scalar(
         "SELECT COALESCE(MAX(id),0) FROM dc24h_audit_events WHERE target_kind='ban'"), true);
 }
 std::vector<Record> Repository::overlaps(const Record& record, Timestamp now) {

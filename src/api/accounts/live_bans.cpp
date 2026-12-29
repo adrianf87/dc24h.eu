@@ -63,28 +63,26 @@ std::string policy_status(const Fields& fields, database::Connection& connection
     std::string_view instance, bool degraded) {
     fields.exact({"operation","session_digest","id"});
     const auto id = number(fields.get("id"));
-    bans::Repository repository(connection);
-    auto snapshot = connection.transaction(database::Snapshot::consistent);
-    const auto record = repository.find(id);
-    if (!record) { throw HttpError{404,"not_found"}; }
-    const auto written = repository.policy_revision(id);
-    snapshot.commit();
+    const auto saved = bans::Repository(connection).find_with_policy(id);
+    if (!saved) { throw HttpError{404,"not_found"}; }
+    const auto& record = saved->ban;
+    const auto written = saved->revision;
     adc::LoginHub::BanObservation observation;
     std::optional<bans::Timestamp> applied_before;
     if (!live([&](adc::LoginHub& hub) {
             observation = hub.ban_observation();
-            if (record->revoked_at && record->revision > 1) { applied_before = hub.previous_ban_observation(id,record->revision - 1); }
+            if (record.revoked_at && record.revision > 1) { applied_before = hub.previous_ban_observation(id,record.revision - 1); }
         }) || !observation.directory) {
         throw HttpError{503,"unavailable"};
     }
     const auto revision = observation.directory->policy_revision();
     const auto now = observation.observed_at;
-    const auto state = bans::state_at(*record, now);
-    const bool active = observation.directory->contains(id, record->revision, now);
-    const bool previous = record->revoked_at && observation.directory->contains(id, record->revision - 1, now);
+    const auto state = bans::state_at(record, now);
+    const bool active = observation.directory->contains(id, record.revision, now);
+    const bool previous = record.revoked_at && observation.directory->contains(id, record.revision - 1, now);
     const bool effective_at_end = state == bans::State::expired && revision >= written;
-    const auto applied = active || (((record->revoked_at && !previous) || effective_at_end) && revision >= written);
-    return response(200, "{\"ban\":" + ban_record_json(*record) + ",\"state\":" + json_string(bans::state_key(state)) +
+    const auto applied = active || (((record.revoked_at && !previous) || effective_at_end) && revision >= written);
+    return response(200, "{\"ban\":" + ban_record_json(record) + ",\"state\":" + json_string(bans::state_key(state)) +
         ",\"sql_revision\":" + json_string(std::to_string(written)) +
         ",\"hub_revision\":" + json_string(std::to_string(revision)) +
         ",\"observation\":" + json_string(std::to_string(observation.sequence)) +

@@ -34,15 +34,13 @@ void read_operation(database::Connection& connection, LiveJob& job, security::Ro
             "execution unconfirmed" : "refused";
         job.reply = "Kick " + std::to_string(row->id) + " | " + result + " | " + utc(row->occurred_at);
     } else {
-        bans::Repository repository(connection);
-        auto snapshot = connection.transaction(database::Snapshot::consistent);
-        const auto row = repository.find(job.target);
-        if (!row || row->created_by != job.actor_account) { return; }
-        job.policy_revision = repository.policy_revision(row->id);
-        snapshot.commit();
-        job.record_revision = row->revision;
-        job.reply = "Ban " + std::to_string(row->id) + " | SQL " + std::string(bans::state_key(bans::state_at(*row, now))) +
-            " | " + utc(row->revoked_at.value_or(row->created_at));
+        const auto saved = bans::Repository(connection).find_with_policy(job.target);
+        if (!saved || saved->ban.created_by != job.actor_account) { return; }
+        const auto& record = saved->ban;
+        job.policy_revision = saved->revision;
+        job.record_revision = record.revision;
+        job.reply = "Ban " + std::to_string(record.id) + " | SQL " + std::string(bans::state_key(bans::state_at(record, now))) +
+            " | " + utc(record.revoked_at.value_or(record.created_at));
     }
     job.succeeded = true;
 }
