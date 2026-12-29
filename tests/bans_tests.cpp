@@ -170,16 +170,17 @@ void integration(const database::Options& options){
     (void)service.revoke_authenticated(op,*repository.find(*approved.result),62,Service::Session::webadmin);
     plans.set_approval(owner,false);
 
-    db.execute_prepared("INSERT INTO dc24h_moderation_duties "
+    require(db.execute_prepared("INSERT INTO dc24h_moderation_duties "
         "(account_id,starts_at,ends_at,max_seconds,channels,scope) VALUES (?,60,70,900,'webadmin','account')",
-        {op.account.id().value()});
+        {op.account.id().value()}).affected_rows==1);
     const Proposal scheduled{Kind::account,user_id,"Expired duty fixture",90};
     const auto planned = plans.submit(op,"04a90914-9e97-4c51-a885-0a6fb8065812",scheduled,68,{},65);
     plans.activate_due(70);
     require(plans.list(0).front().id==planned.id && plans.list(0).front().state=="refused");
-    db.execute_prepared("DELETE FROM dc24h_moderation_duties WHERE account_id=?", {op.account.id().value()});
-    db.execute_prepared("INSERT INTO dc24h_moderation_mail_preferences(account_id,enabled) VALUES (?,1)",
-        {user.account.id().value()});
+    require(db.execute_prepared("DELETE FROM dc24h_moderation_duties WHERE account_id=?",
+        {op.account.id().value()}).affected_rows==1);
+    require(db.execute_prepared("INSERT INTO dc24h_moderation_mail_preferences(account_id,enabled) VALUES (?,1)",
+        {user.account.id().value()}).affected_rows==1);
     const auto notice = service.change_authenticated(op,std::span(&scheduled,1),{},71,{}).front();
     (void)service.revoke_authenticated(op,notice,72,Service::Session::webadmin);
     require(db.scalar("SELECT COUNT(*) FROM dc24h_moderation_mail WHERE ban_id=? AND state='pending'",
