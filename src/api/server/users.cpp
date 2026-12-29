@@ -89,6 +89,21 @@ std::string user_capacity_status_json(const users::CapacityStatus& status) {
     if (const auto& slots = negotiation.tls_handshakes) {
         json += ",\"tls_handshakes\":" + slots_json(*slots, slots->available());
     }
+    const auto& admission = status.admission;
+    json += "},\"admission\":{\"paused\":";
+    if (!admission.paused) { json += "null"; }
+    else {
+        switch (*admission.paused) {
+        case users::AdmissionPause::rate: json += "\"rate\""; break;
+        case users::AdmissionPause::descriptors: json += "\"descriptors\""; break;
+        case users::AdmissionPause::resources: json += "\"resources\""; break;
+        }
+    }
+    json += ",\"descriptor_pauses\":\"" + std::to_string(admission.descriptor_pauses) +
+        "\",\"resource_pauses\":\"" + std::to_string(admission.resource_pauses) + '"';
+    if (admission.descriptor_limit) {
+        json += ",\"descriptor_limit\":\"" + std::to_string(*admission.descriptor_limit) + '"';
+    }
     return json + "},\"pressure\":{\"threshold_percent\":" + std::to_string(users::CapacityPressure::threshold_percent) +
         ",\"sessions_seconds\":\"" + std::to_string(status.pressure.sessions_seconds) +
         "\",\"global_seconds\":\"" + std::to_string(status.pressure.global_seconds) +

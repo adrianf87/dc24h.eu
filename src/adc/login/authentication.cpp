@@ -93,6 +93,7 @@ void LoginHub::replace_authentication(std::shared_ptr<const AuthenticationSource
             // lifetime's permission overrides, rate limits and mute state.
             peer.authentication_role = update.role;
             peer.session.info_->authenticated_role_ = update.role;
+            peer.public_inf.reset();
         }
     }
     for (const auto& update : updates) {

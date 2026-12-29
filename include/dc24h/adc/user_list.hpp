@@ -6,6 +6,7 @@
 #include "dc24h/users/session_manager.hpp"
 
 #include <functional>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -13,25 +14,25 @@
 namespace dc24h::adc {
 enum class UserListError { invalid_state, invalid_identity, inconsistent_source, output_limit };
 
-// One prepared welcome frame. The wire is the encoding measured for the output
-// budget. Login queues that encoding and does not serialize the message again.
-using PreparedWelcomeFrame = PreparedFrame;
+// Welcome plans share immutable frames. Every queued copy counts toward the
+// recipient and hub output budgets.
+using SharedWelcomeFrame = std::shared_ptr<const PreparedFrame>;
 
 // Owned, preflighted welcome: hub INF, existing users by local SessionId, own
 // INF last. Only the output owner may mark that final frame as a completion.
 class InitialUserList final {
 public:
-    [[nodiscard]] const std::vector<PreparedWelcomeFrame>& frames() const noexcept { return frames_; }
+    [[nodiscard]] const std::vector<SharedWelcomeFrame>& frames() const noexcept { return frames_; }
     [[nodiscard]] std::size_t wire_bytes() const noexcept { return bytes_; }
     [[nodiscard]] std::size_t online_users() const noexcept { return online_users_; }
     [[nodiscard]] long double shared_bytes() const noexcept { return shared_bytes_; }
-    [[nodiscard]] std::vector<PreparedWelcomeFrame> release() && { return std::move(frames_); }
+    [[nodiscard]] std::vector<SharedWelcomeFrame> release() && { return std::move(frames_); }
 private:
     friend class UserList;
-    InitialUserList(std::vector<PreparedWelcomeFrame> frames, std::size_t bytes,
+    InitialUserList(std::vector<SharedWelcomeFrame> frames, std::size_t bytes,
         std::size_t online_users, long double shared_bytes)
         : frames_(std::move(frames)), bytes_(bytes), online_users_(online_users), shared_bytes_(shared_bytes) {}
-    std::vector<PreparedWelcomeFrame> frames_;
+    std::vector<SharedWelcomeFrame> frames_;
     std::size_t bytes_;
     std::size_t online_users_;
     long double shared_bytes_;
@@ -39,12 +40,15 @@ private:
 using UserListResult = std::variant<InitialUserList, UserListError>;
 [[nodiscard]] Message hub_information(const hub::Profile& profile);
 
-// Single owner/thread, read-only during prepare. The trusted lookup borrows
-// the matching peer's validated public ClientInfo and must not mutate state.
-// No persistent duplicate user store, clocks, sockets or output queue here.
+// The trusted owner may supply the cache for the given lifetime. It clears the
+// cached frame whenever the client's validated public information changes.
 class UserList final {
 public:
-    using InfoLookup = std::function<const ClientInfo*(users::SessionId)>;
+    struct MemberInfo {
+        const ClientInfo* info{};
+        SharedWelcomeFrame* cached_frame{};
+    };
+    using InfoLookup = std::function<MemberInfo(users::SessionId)>;
     explicit UserList(const users::SessionManager& sessions) noexcept : sessions_(sessions) {}
     UserList(const UserList&) = delete;
     UserList& operator=(const UserList&) = delete;

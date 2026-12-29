@@ -72,6 +72,17 @@ void CapacityDenialTracker::record_role(accounts::Role role, TimePoint now) noex
     if (const auto rank = security::role_rank(role)) { record(gate_count + *rank, now); }
 }
 
+void CapacityAdmission::pause(AdmissionPause reason) noexcept {
+    if (paused == reason) { return; }
+    paused = reason;
+    if (reason == AdmissionPause::descriptors && descriptor_pauses != std::numeric_limits<std::uint64_t>::max()) {
+        ++descriptor_pauses;
+    }
+    if (reason == AdmissionPause::resources && resource_pauses != std::numeric_limits<std::uint64_t>::max()) {
+        ++resource_pauses;
+    }
+}
+
 CapacityDenials CapacityDenialTracker::sample(TimePoint now) noexcept {
     advance(now);
     const auto at = [&](std::size_t index) {

@@ -29,7 +29,7 @@ struct TcpServer::Reactor {
     std::uint64_t& tls_unacknowledged_shutdowns;
     users::SessionIds& session_ids;
     tcp_detail::Clock::time_point& resume_accepting;
-    bool& resource_pause;
+    users::CapacityAdmission& admission_capacity;
     std::size_t& next_listener;
     std::optional<tcp_detail::Clock::time_point>& drain_deadline;
 
@@ -50,7 +50,7 @@ struct TcpServer::Reactor {
     void warn_once(Warning category, std::string_view message);
     void note_tls_error(Connection& connection, const adcs::IoResult& result);
     void remove_listener_watch(std::size_t index);
-    std::uint64_t pause_listeners(Clock::time_point until);
+    std::uint64_t pause_listeners(Clock::time_point until, users::AdmissionPause cause);
     void pause_accepting(std::string_view reason, int error);
     void rearm_listeners();
     void log_peer(std::string_view event, std::uint64_t id, const Connection& connection,

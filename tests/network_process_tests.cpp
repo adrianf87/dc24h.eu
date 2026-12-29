@@ -267,6 +267,7 @@ void pressure(const Arguments& args) {
         }
         wait_for([&] { return hub.log().find("TCP accept resource limit") != std::string::npos; },
                  5s, "Hub did not report descriptor pressure");
+        contains(hub.log(), "Open file descriptor limit [40]");
         require(hub.running(), "Hub exited under descriptor pressure");
         peers.clear();
         AdcPeer peer(hub.connect());

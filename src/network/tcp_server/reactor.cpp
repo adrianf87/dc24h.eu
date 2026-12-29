@@ -1,5 +1,7 @@
 #include "reactor.hpp"
 
+#include <sys/resource.h>
+
 namespace dc24h::network {
 using namespace tcp_detail;
 
@@ -128,6 +130,8 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
     auto next_hublist_sample = Clock::time_point{};
     std::uint64_t published_presence{};
     std::optional<users::CapacityStatus> published_capacity;
+    users::CapacityAdmission admission_capacity;
+    auto next_descriptor_sample = Clock::time_point{};
     security::PeerLimiter peer_limiter(options_.security, std::min(options_.max_connections, login.sessions().capacity()));
     auto publish_users = [&](bool wait_for_readers = false) noexcept {
         const auto value = login.sessions().statistics();
@@ -156,7 +160,17 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
         const auto chat = login.chat_statistics();
         for (std::size_t i = 0; i < chat_statistics_.size(); ++i) { chat_statistics_[i].store(chat.values[i]); }
         const auto revision = login.sessions().presence_revision();
-        const auto capacity = login.capacity_status(Clock::now(), peer_limiter, !options_.tls_listeners.empty());
+        const auto now = Clock::now();
+        if (now >= next_descriptor_sample) {
+            rlimit limit{};
+            if (::getrlimit(RLIMIT_NOFILE, &limit) == 0) {
+                admission_capacity.descriptor_limit = limit.rlim_cur == RLIM_INFINITY
+                    ? std::nullopt : std::optional{static_cast<std::uint64_t>(limit.rlim_cur)};
+            }
+            next_descriptor_sample = now + std::chrono::seconds(1);
+        }
+        auto capacity = login.capacity_status(now, peer_limiter, !options_.tls_listeners.empty());
+        capacity.admission = admission_capacity;
         if (revision != published_presence || capacity != published_capacity) {
             std::optional<users::PresenceDirectory> directory;
             if (revision != published_presence) { login.sessions().export_presence(directory.emplace()); }
@@ -187,14 +201,13 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
 
     std::array<epoll_event, epoll_batch + tls_batch> events{};
     Clock::time_point resume_accepting{};
-    bool resource_pause{};
     std::size_t next_listener{};
     std::optional<Clock::time_point> drain_deadline;
 
     Reactor reactor{*this, epoll, listeners, connections, secure_listeners, listener_count,
         active_settings, current_bans, modified, buffered, deadlines, login, peer_limiter,
         accept_budget, tls_start_budget, parser_budget, tls_errors, tls_handshake_rejections,
-        tls_unacknowledged_shutdowns, session_ids, resume_accepting, resource_pause, next_listener,
+        tls_unacknowledged_shutdowns, session_ids, resume_accepting, admission_capacity, next_listener,
         drain_deadline};
     const auto apply_live_policies = [&] {
         // Account refresh must use the current profile when a cap or share limit changes too.
@@ -211,6 +224,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
     const auto abort_reactor = [&]() noexcept {
         reactor_exit.on_failure();
         listeners.clear();
+        admission_capacity.paused.reset();
         try {
             while (!connections.empty()) { reactor.disconnect(connections.begin(), Cause::internal_error); }
         } catch (...) { /* Keep the original error if a cleanup invariant failed. */ }
@@ -230,6 +244,11 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
     // All listener and session/transport initialization is complete.
     if (!stop_.stop_requested()) {
         publish_users(true);
+        if (admission_capacity.descriptor_limit &&
+            *admission_capacity.descriptor_limit <= login.sessions().capacity() + listener_count + 2) {
+            logger_.warning("Open file descriptor limit [" + std::to_string(*admission_capacity.descriptor_limit) +
+                "] leaves insufficient space for " + std::to_string(login.sessions().capacity()) + " hub sessions");
+        }
         listener_state_.store(ListenerState::accepting);
         if (ready_callback) { ready_callback(); }
         for (std::size_t i = 0; i < addresses.size(); ++i) {
@@ -248,6 +267,7 @@ void TcpServer::run(const std::function<void()>& ready_callback, const std::func
             if (stop_.stop_requested() || restart_requested_) {
                 reactor_exit.begin();
                 listeners.clear();
+                admission_capacity.paused.reset();
                 std::shared_ptr<ModerationJob> moderation;
                 {
                     const std::lock_guard lock(moderation_mu_);

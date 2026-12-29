@@ -990,6 +990,7 @@ test("WebAdmin shows denials, tracks applied limits, and restores the configured
       pending_logins: { maximum: 16, reserved: 1, available: 15 },
       tls_handshakes: { maximum: 1, reserved: 1, available: 0 },
     },
+    admission: { paused: null as null | "descriptors", descriptor_limit: "4096", descriptor_pauses: "3", resource_pauses: "1" },
   };
   const roleKeys = Object.keys(limits).filter(scope => scope !== "global");
   const zero = { total: "0", last_minute: "0" };
@@ -1097,6 +1098,14 @@ test("WebAdmin shows denials, tracks applied limits, and restores the configured
   await refresh.click();
   await scope.selectOption("guest");
   await expect(panel.getByText("Pula wybranej rangi jest pełna.")).toBeVisible();
+  capacity.admission.paused = "descriptors";
+  await refresh.click();
+  await expect(panel.getByText("Brak wolnych deskryptorów plików wstrzymał przyjmowanie połączeń.")).toBeVisible();
+  await expect(panel.locator("dt", { hasText: "Przerwy z powodu deskryptorów" }).locator("+ dd")).toHaveText("3");
+  capacity.admission.paused = null;
+  capacity.admission.descriptor_limit = "80";
+  await refresh.click();
+  await expect(panel.getByText("Skonfigurowana pula sesji wymaga wyższego limitu deskryptorów.")).toBeVisible();
 });
 
 test("certificate settings save the selected Certbot directory for WebAdmin only", async ({ page }) => {

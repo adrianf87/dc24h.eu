@@ -5,7 +5,7 @@ import type { PublicAdminResult } from "../../../server/public-admin.ts";
 import {
   isBotNickname, isHubName, isHubProfileField, MAX_HUB_NAME_BYTES, MAX_HUB_PROFILE_FIELD_BYTES,
 } from "../../lib/hub-name.ts";
-import { isLimitScope, isShareBytes, isUserLimitCount, LIMIT_SCOPES, previewUserLimit } from "../../lib/user-limits.ts";
+import { admissionNotice, isLimitScope, isShareBytes, isUserLimitCount, LIMIT_SCOPES, previewUserLimit } from "../../lib/user-limits.ts";
 import type {
   LimitScope, ShareLimits, UserCapacityUsage, UserLimitConfiguration, UserLimitOverrides, UserLimits,
 } from "../../lib/user-limits.ts";
@@ -100,6 +100,8 @@ function UserLimitsPanel({ csrf, limits, overrides, configuration, capacity, wai
   const transports = capacity?.transports;
   const pending = negotiation?.pending_logins;
   const tls = negotiation?.tls_handshakes;
+  const admission = scope === "global" ? capacity?.admission : undefined;
+  const listenerNotice = scope === "global" && capacity ? admissionNotice(capacity, t) : undefined;
   let capacityNotice: string | undefined;
   if (scope === "global" && capacity?.sessions.available === 0) {
     capacityNotice = local("The full session pool blocks new connections, including Pinger.",
@@ -175,6 +177,14 @@ function UserLimitsPanel({ csrf, limits, overrides, configuration, capacity, wai
           <dt>{local("TLS handshakes", "Negocjacje TLS")}</dt>
           <dd>{formatter.format(tls.reserved)} / {formatter.format(tls.maximum)}</dd>
         </>}
+        {admission && <>
+          {admission.descriptor_limit !== undefined && <>
+            <dt>{t.capacityDescriptorLimit}</dt>
+            <dd>{formatter.format(BigInt(admission.descriptor_limit))}</dd>
+          </>}
+          <dt>{t.capacityDescriptorPauses}</dt><dd>{formatter.format(BigInt(admission.descriptor_pauses))}</dd>
+          <dt>{t.capacityResourcePauses}</dt><dd>{formatter.format(BigInt(admission.resource_pauses))}</dd>
+        </>}
         {scope === "global" && pressure && <>
           <dt>{local("Time at user occupancy ≥", "Czas przy zajętości puli użytkowników ≥")} {pressure.threshold_percent}%</dt>
           <dd>{duration(pressure.global_seconds, locale)}</dd>
@@ -186,6 +196,7 @@ function UserLimitsPanel({ csrf, limits, overrides, configuration, capacity, wai
           <dd>{formatter.format(output.per_client_bytes)} B</dd>
         </>}
       </dl>
+      {listenerNotice && <p className="api-note">{listenerNotice}</p>}
       {capacityNotice && <p className="api-note">{capacityNotice}</p>}
     </>}
     {denialRows && <>

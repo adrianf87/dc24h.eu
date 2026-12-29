@@ -107,6 +107,7 @@ test("the Windows monitoring panel offers the views backed by the status bridge"
         pending_logins: { maximum: 5, reserved: 1, available: 4 },
         tls_handshakes: { maximum: 4, reserved: 1, available: 3 },
       },
+      admission: { paused: "resources", descriptor_pauses: "0", resource_pauses: "3" },
     },
     configuration: { ...configuration, database: { ...configuration.database, transport: "tcp" },
       roles: { ...policy, operations }, moderation: MODERATION_RULES },
@@ -145,6 +146,11 @@ test("the Windows monitoring panel offers the views backed by the status bridge"
     .toContainText("1 / 5");
   await expect(page.getByTestId("dashboard-users").getByRole("article").filter({ hasText: "TLS handshakes in progress" }))
     .toContainText("1 / 4");
+  await expect(page.getByText("System resource exhaustion paused new connections.", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("dashboard-network").getByRole("article").filter({
+    hasText: "Pauses due to other system resources",
+  })).toContainText("3");
+  await expect(page.getByText("File descriptor limit", { exact: true })).toHaveCount(0);
   await nav.getByRole("link", { name: "Configuration", exact: true }).click();
   await expect(page.getByTestId("startup-configuration")).toContainText("TCP connection");
   await expect(page.getByRole("heading", { name: "Maintenance configuration editor" })).toHaveCount(0);

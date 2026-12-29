@@ -22,6 +22,8 @@ StandardError=journal
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=20
+# Allow socket headroom above the hub's maximum 65535 sessions.
+LimitNOFILE=131072:524288
 KillMode=mixed
 KillSignal=SIGTERM
 NoNewPrivileges=yes

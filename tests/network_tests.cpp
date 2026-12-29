@@ -288,6 +288,11 @@ void admission_recovery(dc24h::logging::Logger& logger, Fault fault, bool stop_d
                 "Cooldown reported as ready or changed bound/capacity state");
         require(paused.active == 1 && paused.accepted == 1 && paused.rejected == 1 &&
                 paused.sessions_created == 1 && paused.sessions_completed == 0, "Failed admission changed committed counters");
+        wait_for([&] {
+            const auto capacity = server.statistics().user_capacity_status;
+            return capacity && capacity->admission.paused == dc24h::users::AdmissionPause::resources &&
+                capacity->admission.resource_pauses == 1 && capacity->admission.descriptor_pauses == 0;
+        }, "Resource pause was not visible in session capacity");
         if (fault == Fault::watch) {
             wait_for([&] { return fixture.rollback_count >= 1; }, "Missing partial listener rollback");
             require(!server.listeners_ready() && fixture.listener_mask == 0, "Partial listener set published readiness");
@@ -302,6 +307,10 @@ void admission_recovery(dc24h::logging::Logger& logger, Fault fault, bool stop_d
         if (!stop_during_retry) {
             wait_for([&] { return server.listeners_ready(); }, "Listener set did not recover");
             require(fixture.listener_mask == 3 && server.statistics().accept_pauses == 1, "Invalid recovery state");
+            wait_for([&] {
+                const auto capacity = server.statistics().user_capacity_status;
+                return capacity && !capacity->admission.paused && capacity->admission.resource_pauses == 1;
+            }, "Accept recovery did not clear the cause or retained repeated retries");
             for (std::size_t i = 0; i < addresses.size(); ++i) {
                 {
                     const LoopbackClient recovered(addresses[i]);

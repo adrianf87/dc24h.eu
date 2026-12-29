@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { Metric } from "./Metric";
 import { duration } from "../lib/status";
+import { admissionNotice } from "../lib/user-limits";
 import type { HubSnapshot } from "../lib/status";
 import type { Copy } from "../languages/us";
 
@@ -79,6 +80,8 @@ export function Dashboard({
   const transports = capacity?.transports;
   const pendingLogins = capacity?.negotiation?.pending_logins;
   const tlsHandshakes = capacity?.negotiation?.tls_handshakes;
+  const admission = capacity?.admission;
+  const listenerNotice = capacity ? admissionNotice(capacity, t) : undefined;
   const uptime = duration(board.uptime_seconds, locale);
   const details = (section: keyof typeof localDetailLinks) => {
     const href = detailLinks[section];
@@ -145,6 +148,7 @@ export function Dashboard({
           <h2>{t.dashboardNetwork}</h2>
           {details("network")}
         </div>
+        {listenerNotice && <p className="section-note">{listenerNotice}</p>}
         <div className="metrics-grid" data-testid="dashboard-network">
           <Metric icon={Network} label={t.dashboardActive} value={number(board.connections_active)} hint={t.dashboardHintCounter} />
           <Metric icon={Network} label={t.dashboardPeakConnections} value={number(board.connections_peak)} hint={t.dashboardHintCounter} color="violet" />
@@ -157,6 +161,14 @@ export function Dashboard({
           <Metric icon={LockKeyhole} label={t.dashboardAdcs} value={number(board.adcs_handshakes)} hint={t.dashboardHintCounter} color="teal" />
           <Metric icon={Network} label={t.dashboardBytesIn} value={number(board.bytes_received)} hint={t.dashboardHintCounter} />
           <Metric icon={Network} label={t.dashboardBytesOut} value={number(board.bytes_sent)} hint={t.dashboardHintCounter} color="violet" />
+          {admission && <>
+            {admission.descriptor_limit !== undefined && <Metric icon={Server} label={t.capacityDescriptorLimit}
+              value={number(admission.descriptor_limit)} hint={t.dashboardHintState} />}
+            <Metric icon={Activity} label={t.capacityDescriptorPauses}
+              value={number(admission.descriptor_pauses)} hint={t.dashboardHintCounter} />
+            <Metric icon={Activity} label={t.capacityResourcePauses}
+              value={number(admission.resource_pauses)} hint={t.dashboardHintCounter} />
+          </>}
         </div>
       </section>
       <section aria-label={t.dashboardChat}>

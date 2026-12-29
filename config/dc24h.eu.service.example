@@ -30,6 +30,9 @@ Restart=on-failure
 RestartSec=3
 TimeoutStartSec=50
 TimeoutStopSec=20
+# Allow hub sockets alongside the listeners and private API.
+# The supervisor applies a separate descriptor limit to WebAdmin.
+LimitNOFILE=131072:524288
 KillMode=mixed
 NoNewPrivileges=true
 PrivateTmp=true

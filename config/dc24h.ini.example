@@ -57,6 +57,7 @@ listen = 127.0.0.1:1511
 # For TLS only, use a single listen = none.
 # adcs_listen = 127.0.0.1:1512
 # adcs_listen = [::1]:1512
+# When starting directly on Linux, allow extra file descriptors for the listeners and API.
 max_connections = 1024
 # Per-connection ADC/ADCS output queue in bytes, including the initial user list. Restart to apply.
 # output_per_client_bytes = 262144

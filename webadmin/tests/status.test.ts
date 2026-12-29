@@ -77,6 +77,7 @@ test("local status preserves reservations above a newly lowered limit", () => {
       pending_logins: { maximum: 3, reserved: 2, available: 1 },
       tls_handshakes: { maximum: 2, reserved: 1, available: 1 },
     },
+    admission: { paused: "descriptors", descriptor_limit: "4096", descriptor_pauses: "9", resource_pauses: "0" },
   };
   const server = { ...snapshot.server, user_limit_overrides: { guest: 0, global: 5 }, user_limit_revision: "13" };
   const status = { ...snapshot, server, user_capacity: capacity };
@@ -101,6 +102,13 @@ test("local status preserves reservations above a newly lowered limit", () => {
   assert.throws(() => parseSnapshot({ ...status, user_capacity: {
     ...capacity, negotiation: { ...capacity.negotiation, tls_handshakes: { maximum: 2, reserved: 2, available: 0 } },
   } }), /Invalid TLS handshake capacity/);
+  for (const admission of [
+    { ...capacity.admission, paused: "unexpected" },
+    { ...capacity.admission, descriptor_pauses: -1 },
+    { ...capacity.admission, descriptor_limit: "18446744073709551616" },
+  ]) {
+    assert.throws(() => parseSnapshot({ ...status, user_capacity: { ...capacity, admission } }), /Invalid listening capacity/);
+  }
 });
 test("the user limit preview applies the startup ceiling, shared headroom and role reset", () => {
   const capacity = parseUserCapacityUsage({

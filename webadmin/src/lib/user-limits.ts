@@ -1,6 +1,7 @@
 import { counter, isUint64Decimal } from "./dashboard.ts";
 import { ROLE_KEYS } from "./roles.ts";
 import type { RoleKey } from "./roles.ts";
+import type { Copy } from "../languages/us";
 
 export const LIMIT_SCOPES = ["global", ...ROLE_KEYS] as const;
 export type LimitScope = typeof LIMIT_SCOPES[number];
@@ -20,6 +21,12 @@ type CapacityPressure = { threshold_percent: number; sessions_seconds: string; g
 type CapacityOutput = { per_client_bytes: number; total_bytes: number; queued_bytes: number };
 type CapacityTransports = { adc: number; adcs: number };
 type CapacityNegotiation = { pending_logins: CapacitySlots; tls_handshakes?: CapacitySlots };
+type CapacityAdmission = {
+  paused: "rate" | "descriptors" | "resources" | null;
+  descriptor_pauses: string;
+  resource_pauses: string;
+  descriptor_limit?: string;
+};
 export type UserCapacityUsage = {
   sessions: CapacitySlots; global: CapacitySlots; roles: Record<RoleKey, CapacitySlots>;
   applied_revision?: string;
@@ -28,6 +35,7 @@ export type UserCapacityUsage = {
   output?: CapacityOutput;
   transports?: CapacityTransports;
   negotiation?: CapacityNegotiation;
+  admission?: CapacityAdmission;
 };
 
 const MAX_USERS = 65535;
@@ -174,6 +182,25 @@ function parseCapacityNegotiation(value: unknown, sessions: CapacitySlots, adcs?
   return { pending_logins: pendingLogins, tls_handshakes: tlsHandshakes };
 }
 
+function parseCapacityAdmission(value: unknown): CapacityAdmission {
+  const { paused, descriptor_pauses, resource_pauses, descriptor_limit } = record(value);
+  if ((paused !== null && paused !== "rate" && paused !== "descriptors" && paused !== "resources") ||
+      !isUint64Decimal(descriptor_pauses) || !isUint64Decimal(resource_pauses) ||
+      (descriptor_limit !== undefined && !isUint64Decimal(descriptor_limit)))
+    throw Error("Invalid listening capacity");
+  return { paused, descriptor_pauses, resource_pauses, ...(descriptor_limit === undefined ? {} : { descriptor_limit }) };
+}
+
+export function admissionNotice(capacity: UserCapacityUsage, copy: Copy): string | undefined {
+  const admission = capacity.admission;
+  if (admission?.paused === "rate") return copy.capacityRatePause;
+  if (admission?.paused === "descriptors") return copy.capacityDescriptorPause;
+  if (admission?.paused === "resources") return copy.capacityResourcePause;
+  if (admission?.descriptor_limit !== undefined && BigInt(admission.descriptor_limit) <= BigInt(capacity.sessions.maximum))
+    return copy.capacityDescriptorShortfall;
+  return undefined;
+}
+
 export function parseUserCapacityUsage(value: unknown): UserCapacityUsage {
   const data = record(value);
   const sessions = parseCapacitySlots(data.sessions);
@@ -191,6 +218,7 @@ export function parseUserCapacityUsage(value: unknown): UserCapacityUsage {
     ...(data.output === undefined ? {} : { output: parseCapacityOutput(data.output) }),
     ...(transports === undefined ? {} : { transports }),
     ...(data.negotiation === undefined ? {} : { negotiation: parseCapacityNegotiation(data.negotiation, sessions, transports?.adcs) }),
+    ...(data.admission === undefined ? {} : { admission: parseCapacityAdmission(data.admission) }),
   };
 }
 

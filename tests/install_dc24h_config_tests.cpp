@@ -224,6 +224,7 @@ void rendered_config(const fs::path& source) {
         }
         require(config.starts_with("[network]\n" + plain + secure + '\n'));
         require(config.find("certificate = /run/dc24h-stage3-api/adcs-chain.pem") != config.npos);
+        require(unit.find("\nLimitNOFILE=131072:524288\n") != unit.npos, "Rendered hub unit lacks descriptor headroom");
         require(unit.find(std::string("Environment=DC24H_HUB_BIND_LOW_PORT=") + (test.capability ? "yes\n" : "no\n")) != unit.npos);
         const auto capability = unit.find("CapabilityBoundingSet=");
         require(capability != unit.npos);

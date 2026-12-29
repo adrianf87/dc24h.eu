@@ -2183,6 +2183,22 @@ void live_accounts(const Suite& suite) {
     expect_equal(exchanged_capacity.at("roles").at("operator").at("reserved"), 1);
     expect_equal(exchanged_capacity.at("denials").at("role_changes").at("total"), "0");
 
+    Peer newcomer(hub, config, false);
+    const auto roster = newcomer.login("RoleRosterObserver", 194);
+    const auto expect_public_role = [&](const Peer& peer, std::string_view type, std::string_view description) {
+        const auto prefix = "BINF " + peer.sid + ' ';
+        const auto frame = std::ranges::find_if(roster, [&](const auto& line) { return line.starts_with(prefix); });
+        require(frame != roster.end(), "Missing user in the roster after the role exchange");
+        const auto fields = split(*frame, " ");
+        has_field(fields, type);
+        has_field(fields, description);
+    };
+    expect_public_role(operator_peer, "CT2", R"(DE🔒\sHello\sworld)");
+    expect_public_role(moving, "CT6", R"(DEHello\sworld)");
+    for (auto* peer : {&operator_peer, &moving, &witness}) { joined(*peer, newcomer); }
+    newcomer.close();
+    for (auto* peer : {&operator_peer, &moving, &witness}) { expect_equal(peer->line(), "IQUI " + newcomer.sid); }
+
     const auto former_operator = AccountRepository(database).find_by_name(*AccountName::create("RoleOperatorAccount"));
     require(former_operator.has_value());
     (void)management.change_role(*owner, owner_password, *former_operator, Role::operator_, now());

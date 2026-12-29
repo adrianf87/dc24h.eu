@@ -110,6 +110,7 @@ struct LoginHub::Peer {
     accounts::Role authentication_role{accounts::Role::registered};
     const users::Session& lifecycle;
     std::deque<OutputFrame> output;
+    SharedWelcomeFrame public_inf;
     std::optional<WelcomeNotices> welcome_notices;
     std::optional<KickPreview> kick_preview;
     std::optional<bans::Timestamp> warning_at;

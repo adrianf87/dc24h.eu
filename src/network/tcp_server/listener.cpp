@@ -9,16 +9,18 @@ void TcpServer::Reactor::remove_listener_watch(std::size_t index) {
     }
 }
 
-std::uint64_t TcpServer::Reactor::pause_listeners(Clock::time_point until) {
+std::uint64_t TcpServer::Reactor::pause_listeners(Clock::time_point until, users::AdmissionPause cause) {
     server.listener_state_.store(ListenerState::cooldown);
     for (std::size_t i = 0; i < listener_count; ++i) { remove_listener_watch(i); }
     resume_accepting = until;
+    admission_capacity.pause(cause);
     return server.accept_pauses_.fetch_add(1) + 1;
 }
 
 void TcpServer::Reactor::pause_accepting(std::string_view reason, int error) {
-    resource_pause = true;
-    const auto pauses = pause_listeners(Clock::now() + accept_retry_delay);
+    const auto cause = error == EMFILE || error == ENFILE
+        ? users::AdmissionPause::descriptors : users::AdmissionPause::resources;
+    const auto pauses = pause_listeners(Clock::now() + accept_retry_delay, cause);
     server.logger_.event_json(JsonCategory::hub, "listeners_paused", {
         {"reason", reason}, {"socket_error", static_cast<unsigned>(error)}, {"accept_pauses", pauses},
     });
@@ -34,15 +36,15 @@ void TcpServer::Reactor::rearm_listeners() {
             throw std::system_error(error, std::generic_category(), "rearm TCP listeners");
         }
         resume_accepting = Clock::now() + accept_retry_delay;
-        resource_pause = true;
+        admission_capacity.pause(users::AdmissionPause::resources);
         server.logger_.event_json(JsonCategory::hub, "listeners_rearm_failed", {{"socket_error", static_cast<unsigned>(error)}});
         return;
     }
     server.listener_state_.store(ListenerState::accepting);
-    if (resource_pause) {
-        resource_pause = false;
+    if (admission_capacity.paused && admission_capacity.paused != users::AdmissionPause::rate) {
         server.logger_.event_json(JsonCategory::hub, "listeners_resumed");
     }
+    admission_capacity.paused.reset();
 }
 
 
@@ -62,7 +64,7 @@ void TcpServer::Reactor::accept_ready(const ListenerEvents& listener_events) {
         for (int batch = 0; batch < 16 && accepts_remaining > 0 && processing(); ++batch) {
             const auto now = Clock::now();
             if (!accept_budget.admit(now)) {
-                pause_listeners(std::max(now + accept_throttle_delay, accept_budget.ready_at(now)));
+                pause_listeners(std::max(now + accept_throttle_delay, accept_budget.ready_at(now)), users::AdmissionPause::rate);
                 server.accept_rate_pauses_.fetch_add(1);
                 warn_once(Warning::accept_rate, "Network admission attempt rate reached; listeners temporarily paused");
                 break;

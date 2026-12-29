@@ -147,6 +147,7 @@ void LoginHub::receive_impl(Id id, const Message& message, chat::FloodClock::tim
             reject_inf(peer, inf_update_status(*error), offending, failure);
             return;
         }
+        peer.public_inf.reset();
         if (frame) {
             outcome = "user_updated";
             if (logger_ && logger_->connection_json_enabled()) {

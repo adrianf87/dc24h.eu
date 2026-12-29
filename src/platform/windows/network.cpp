@@ -229,6 +229,7 @@ class Reactor {
     std::vector<Listener> listeners;
     std::size_t next_listener{};
     Clock::time_point accept_cooldown{};
+    users::CapacityAdmission admission_capacity;
     network::MaxMindLocation maxmind;
     std::shared_ptr<admin::LiveHubCommands> owner_commands;
     std::shared_ptr<const hub::Profile> active_profile;
@@ -370,6 +371,7 @@ public:
             const auto tls = std::atomic_load(&context);
             if (accept_cooldown != Clock::time_point{} && Clock::now() >= accept_cooldown) {
                 accept_cooldown = {};
+                admission_capacity.paused.reset();
                 logger.event_json(logging::JsonCategory::hub, "listeners_resumed");
             }
             int remaining_accepts = 64;
@@ -455,6 +457,7 @@ private:
 
     void pause_accepting(std::string_view reason, int error) {
         accept_cooldown = Clock::now() + 1s;
+        admission_capacity.pause(error == WSAEMFILE ? users::AdmissionPause::descriptors : users::AdmissionPause::resources);
         logger.event_json(logging::JsonCategory::hub, "listeners_paused", {
             {"reason", reason}, {"socket_error", static_cast<unsigned>(error)}, {"accept_pauses", ++counts.accept_pauses},
         });
@@ -1107,6 +1110,11 @@ private:
         view.user_capacity = profile.user_capacity;
         view.user_limit_revision = profile.user_limit_revision;
         view.user_capacity_status = hub.capacity_status(now, limiter, !settings.adcs_listeners.empty());
+        view.user_capacity_status->admission = admission_capacity;
+        if (now >= accept_cooldown) {
+            view.user_capacity_status->admission.paused = accept_rate_paused
+                ? std::optional{users::AdmissionPause::rate} : std::nullopt;
+        }
         view.hub_send_user_info = profile.send_user_info();
         sample_process(view, now);
 

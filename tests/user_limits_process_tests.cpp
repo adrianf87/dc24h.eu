@@ -1,6 +1,7 @@
 #include "user_process_test_support.hpp"
 
 #include <set>
+#include <sys/resource.h>
 
 namespace {
 using namespace process_test;
@@ -134,6 +135,58 @@ void check_plain_listener(const char* binary, const char* openssl) {
         "Plain-only hub reported TLS negotiation slots");
 }
 
+void check_descriptor_pressure(const char* binary, const char* openssl) {
+    auto configuration = options(96, 80, 60);
+    configuration.adcs = false;
+    configuration.extra_sections = "[users]\nmax_sessions=80\nmax_users=60\n"
+        "[security]\nmax_connections_per_ip=96\nmax_pending_logins=80\nmax_pending_per_ip=80\n";
+    AdcHub hub(binary, openssl, "dc24h-descriptor-capacity", std::move(configuration));
+    rlimit original{};
+    require(::prlimit(hub.pid(), RLIMIT_NOFILE, nullptr, &original) == 0, "Cannot read the fixture descriptor limit");
+    const rlimit reduced{32, original.rlim_max};
+    require(::prlimit(hub.pid(), RLIMIT_NOFILE, &reduced, nullptr) == 0, "Cannot lower the fixture descriptor limit");
+    wait_for([&] {
+        return hub.status().at("user_capacity").at("admission").at("descriptor_limit") == "32";
+    }, 3s, "The published descriptor limit did not follow the process limit");
+
+    std::vector<Fd> waiting;
+    for (int attempt = 0; attempt < 36; ++attempt) { waiting.push_back(hub.connect_socket(false)); }
+    wait_for([&] { return hub.log().find("TCP accept resource limit") != std::string::npos; },
+        3s, "The fixture did not run out of descriptors");
+    // Let the private API accept its socket while the network listeners are still paused.
+    require(::prlimit(hub.pid(), RLIMIT_NOFILE, &original, nullptr) == 0, "Cannot restore the fixture descriptor limit");
+    wait_for([&] {
+        const auto capacity = hub.status().at("user_capacity");
+        const auto& admission = capacity.at("admission");
+        return admission.at("paused") == "descriptors" && admission.at("descriptor_pauses") == "1" &&
+            admission.at("resource_pauses") == "0" && capacity.at("sessions").at("available") > 0;
+    }, 900ms, "Descriptor exhaustion was not visible independently of free session slots");
+    waiting.clear();
+    auto recovered = hub.connect(false);
+    recovered->login("RecoveredCapacity", 8);
+    wait_for([&] {
+        const auto capacity = hub.status().at("user_capacity");
+        const auto& admission = capacity.at("admission");
+        return admission.at("paused").is_null() && admission.at("descriptor_pauses") == "1" &&
+            capacity.at("denials").at("sessions") == denials("0") && capacity.at("global").at("reserved") == 1;
+    }, 3s, "Recovery did not clear the pause or preserve its counter");
+}
+
+void check_accept_rate_pause(const char* binary, const char* openssl) {
+    auto configuration = options(8, 6, 4);
+    configuration.adcs = false;
+    configuration.extra_sections += "accept_attempts_per_second=1\naccept_attempt_burst=1\n";
+    AdcHub hub(binary, openssl, "dc24h-rate-capacity", std::move(configuration));
+    const auto first = hub.connect_socket(false);
+    const auto second = hub.connect_socket(false);
+    wait_for([&] {
+        const auto status = hub.status();
+        const auto& admission = status.at("user_capacity").at("admission");
+        return admission.at("paused") == "rate" && admission.at("descriptor_pauses") == "0" &&
+            admission.at("resource_pauses") == "0" && status.at("network").at("accept_cooldown") == true;
+    }, 3s, "Accept throttling was confused with resource exhaustion");
+}
+
 void check_user_ceiling(const char* binary, const char* openssl, bool encrypted) {
     AdcHub hub(binary, openssl, "dc24h-users-limit", options(8, 6, 2));
     check_effective_limits(hub, 8, 6, 2);
@@ -225,6 +278,8 @@ int main(int argc, char** argv) {
         check_connection_ceiling(binary, openssl, 2, 2);
         check_negotiation_ceilings(binary, openssl);
         check_plain_listener(binary, openssl);
+        check_descriptor_pressure(binary, openssl);
+        check_accept_rate_pause(binary, openssl);
         for (const bool encrypted : {false, true}) {
             check_user_ceiling(binary, openssl, encrypted);
         }

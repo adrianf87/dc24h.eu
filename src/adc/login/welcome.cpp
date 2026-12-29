@@ -148,10 +148,10 @@ void LoginHub::complete_login(Peer& peer) {
             force_close_for_output(peer, users::CloseCause::output_limit);
             return;
         }
-        auto result = user_list_.prepare(peer.lifecycle.id(), peer.session, [this](users::SessionId id) -> const ClientInfo* {
+        auto result = user_list_.prepare(peer.lifecycle.id(), peer.session, [this](users::SessionId id) -> UserList::MemberInfo {
             const auto found = peers_.find(id.value());
-            if (found == peers_.end() || !found->second->session.info()) { return nullptr; }
-            return &*found->second->session.info();
+            if (found == peers_.end() || !found->second->session.info()) { return {}; }
+            return {&*found->second->session.info(), &found->second->public_inf};
         }, budget - greeting_bytes, limits_.hub_profile, !peer.hub_info_sent, bot_ ? std::optional(bot_->information()) : std::nullopt);
         if (const auto* error = std::get_if<UserListError>(&result)) {
             const auto now = users::Clock::now();
@@ -173,7 +173,7 @@ void LoginHub::complete_login(Peer& peer) {
         notices.notices[4] = motd_message_;
         notices.notices[5] = topic_message_;
         auto frames = std::move(plan).release();
-        published = std::make_shared<const PreparedFrame>(std::move(frames.back()));
+        published = std::move(frames.back());
         frames.pop_back();
         // Stage the preflighted batch on the reactor thread. Charge and expose
         // it to the transport only after registration succeeds.
@@ -198,6 +198,7 @@ void LoginHub::complete_login(Peer& peer) {
             reject(peer, user_login_status(*error));
             return;
         }
+        peer.public_inf = published;
         peer.welcome_notices.emplace(std::move(notices));
         peer.queued += bytes;
         queued_ += bytes;

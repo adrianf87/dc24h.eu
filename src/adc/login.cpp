@@ -12,9 +12,10 @@ LoginHub::LoginHub(LoginLimits limits, logging::EventSink* logger, TransportObse
     transport_changed_(std::move(transport_changed)),
     sessions_(limits.users.bounded_by(limits.connections), [this](users::SessionId id) {
         // Later admissions omit closing users from their snapshots.
-        auto& cutoff = peers_.at(id.value())->departure_cutoff;
-        if (!cutoff) {
-            cutoff = last_publication_;
+        auto& peer = *peers_.at(id.value());
+        if (!peer.departure_cutoff) {
+            peer.departure_cutoff = last_publication_;
+            peer.public_inf.reset();
             (void)search_.forget_searches(id);
         }
         if (transport_changed_) { transport_changed_(id); }

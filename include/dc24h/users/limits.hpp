@@ -65,6 +65,16 @@ struct CapacityNegotiation {
     friend bool operator==(const CapacityNegotiation&, const CapacityNegotiation&) = default;
 };
 
+enum class AdmissionPause { rate, descriptors, resources };
+
+struct CapacityAdmission {
+    std::optional<AdmissionPause> paused;
+    std::uint64_t descriptor_pauses{}, resource_pauses{};
+    std::optional<std::uint64_t> descriptor_limit;
+    void pause(AdmissionPause reason) noexcept;
+    friend bool operator==(const CapacityAdmission&, const CapacityAdmission&) = default;
+};
+
 struct CapacityStatus {
     CapacityUsage usage;
     CapacityDenials denials;
@@ -72,6 +82,7 @@ struct CapacityStatus {
     CapacityOutput output;
     std::uint64_t applied_revision{};
     CapacityNegotiation negotiation;
+    CapacityAdmission admission{};
     friend bool operator==(const CapacityStatus&, const CapacityStatus&) = default;
 };
 
