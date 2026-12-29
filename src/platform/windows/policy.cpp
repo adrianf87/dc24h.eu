@@ -7,6 +7,8 @@
 namespace dc24h::windows {
 PolicyUpdates::PolicyUpdates(const Settings& settings) {
     if (!settings.database.enabled) { return; }
+    telemetry.enabled = true;
+    telemetry.last_success_at = bans::Directory::now();
     using Directory = accounts::AdcAuthenticationDirectory;
     worker = std::jthread([this, options = settings.database, previous = settings.login.bans,
         current = std::dynamic_pointer_cast<const Directory>(settings.login.authentication)]
@@ -20,10 +22,15 @@ PolicyUpdates::PolicyUpdates(const Settings& settings) {
             }
             try {
                 database::Connection db(options);
-                auto next = bans::Repository(db).load(bans::Directory::now());
-                if (!previous || *next != *previous) {
+                const auto now = bans::Directory::now();
+                auto next = bans::Repository(db).load(now);
+                const bool changed = !previous || *next != *previous;
+                {
                     std::lock_guard lock(mutex);
-                    bans = previous = std::move(next);
+                    ++telemetry.reads;
+                    telemetry.last_success_at = now;
+                    telemetry.degraded = false;
+                    if (changed) { bans = previous = std::move(next); }
                 }
                 if (current) {
                     auto updated = current->reload(db);
@@ -37,8 +44,10 @@ PolicyUpdates::PolicyUpdates(const Settings& settings) {
             } catch (const std::exception&) {
                 // Keep the last ban set and suspend authenticated access until
                 // the entire directory can be revalidated on a new connection.
+                std::lock_guard lock(mutex);
+                ++telemetry.failures;
+                telemetry.degraded = true;
                 if (current && !degraded) {
-                    std::lock_guard lock(mutex);
                     accounts.emplace();
                     degraded = true;
                 }
@@ -47,12 +56,19 @@ PolicyUpdates::PolicyUpdates(const Settings& settings) {
     });
 }
 
-void PolicyUpdates::apply(adc::LoginHub& hub) {
+bans::RefreshStatistics PolicyUpdates::apply(adc::LoginHub& hub) {
     std::unique_lock lock(mutex);
     auto next = std::move(bans);
     auto policy = std::exchange(accounts, std::nullopt);
     lock.unlock();
-    if (next) { hub.replace_bans(std::move(next)); }
+    if (next) {
+        const auto closed = hub.replace_bans(std::move(next));
+        std::lock_guard update(mutex);
+        ++telemetry.applied;
+        telemetry.sessions_closed += closed;
+    }
     if (policy) { hub.replace_authentication(std::move(*policy)); }
+    std::lock_guard read(mutex);
+    return telemetry;
 }
 } // namespace dc24h::windows

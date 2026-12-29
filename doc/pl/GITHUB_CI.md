@@ -4,7 +4,7 @@
 
 Testy ncdc z konfliktem interfejsów rezerwują porty na obu adresach loopback i zachowują drugi nasłuch do gotowości klienta. Wyłącznie kolizja EADDRINUSE przy przydziale wybiera nową parę w ograniczonej pętli; sam test nie jest ponawiany. `integration.ncdc_ports` sprawdza deterministyczne kolizje TCP/UDP i sprzątanie.
 
-Workflow `Check status` działa na runnerach GitHub-hosted `ubuntu-22.04`, `ubuntu-24.04` i `ubuntu-26.04`. Uruchamia się po pushu do `main` lub wskazanej gałęzi wydania, w tym `0.9.20-rc.2+build.93`, po otwarciu lub aktualizacji PR do `main` oraz ręcznie. Workflow ma uprawnienia tylko do odczytu i nie zachowuje poświadczeń po pobraniu kodu. [Definicja workflow](../../.github/workflows/build.yml)
+Workflow `Check status` działa na runnerach GitHub-hosted `ubuntu-22.04`, `ubuntu-24.04` i `ubuntu-26.04`. Uruchamia się po pushu do `main` lub wskazanej gałęzi wydania, w tym `0.9.20-rc.2+build.94`, po otwarciu lub aktualizacji PR do `main` oraz ręcznie. Workflow ma uprawnienia tylko do odczytu i nie zachowuje poświadczeń po pobraniu kodu. [Definicja workflow](../../.github/workflows/build.yml)
 
 Zadanie aplikacji kompiluje C++ Release, uruchamia pełny CTest wraz z testami systemd, buduje i testuje WebAdmin na Node.js 24 oraz uruchamia Chromium/Playwright na każdym obrazie Ubuntu. Osobno sprawdza zależności wykonawcze i uruchamia pełny audyt `npm audit --include=dev --include=prod --audit-level=high`. ASan i UBSan działają na wszystkich trzech obrazach i warunkują check `CI (C++ and WebAdmin)`. Osobne workflow obejmują CodeQL, TSAN i fuzzing, testy offline i loopback Etapu III oraz testy pamięci masowej i integracji Etapu IV. Publiczne testy Etapu III działają na Ubuntu 22.04 po ręcznym uruchomieniu przez właściciela. [Zależności](DEPENDENCIES.md) · [Linia beta](BETA.md)
 
@@ -19,7 +19,7 @@ Jedna grupa współbieżności na workflow i ref ma `cancel-in-progress: false`.
 Workflow `Windows Server` uruchamia dwie kontrole GitHub Actions dla rewizji PR
 do `main`. Każda weryfikuje obraz i SHA, buduje natywny hub i WebAdmin oraz
 sprawdza ADC, ADCS, lokalny status, MariaDB i wycofanie aktualizacji z przypiętego
-Build 92. [Workflow Windows](../../.github/workflows/windows.yml)
+Build 93. [Workflow Windows](../../.github/workflows/windows.yml)
 
 Po pomyślnym przebiegu obu kontroli na aktualnym commicie PR dodaj do aktywnego
 Rulesetu `main` osobne pozycje z GitHub Actions jako źródłem:

@@ -1,6 +1,10 @@
-#include "internal.hpp"
+#include "dc24h/admin/moderation_worker.hpp"
+#include "dc24h/accounts/repository.hpp"
+#include "dc24h/audit/repository.hpp"
+#include "dc24h/bans/repository.hpp"
+#include "dc24h/security/moderation.hpp"
 
-namespace dc24h::main_detail {
+namespace dc24h::admin {
 
 namespace {
 void read_ban_list_page(dc24h::database::Connection& connection, dc24h::admin::LiveJob& job, dc24h::bans::Timestamp now) {
@@ -26,13 +30,14 @@ void read_ban_list_page(dc24h::database::Connection& connection, dc24h::admin::L
 }
 } // namespace
 
-std::jthread start_moderation(dc24h::logging::Logger& logger,
-    const dc24h::configuration::Settings& settings, const dc24h::database::Options& database_options,
-    const std::shared_ptr<dc24h::admin::LiveModeration>& moderation,
-    const dc24h::security::RolePolicy& moderation_roles, const std::stop_token& stopping) {
-    return std::jthread([&logger, &settings, &database_options, &moderation, &moderation_roles, &stopping](std::stop_token stop){
+std::jthread start_moderation(database::Options options, std::shared_ptr<LiveModeration> moderation,
+    security::RolePolicy moderation_roles, std::function<void(std::string_view)> warning) {
+    return std::jthread([options = std::move(options), moderation = std::move(moderation),
+        moderation_roles = std::move(moderation_roles), warning = std::move(warning)](std::stop_token stop){
         using namespace dc24h;
         using admin::LiveState;using admin::LiveAction;
+        auto durable = options;
+        durable.shutdown = {};
         for(;;){
             bool work=false;
             for(const auto& job:moderation->snapshot()){
@@ -40,12 +45,12 @@ std::jthread start_moderation(dc24h::logging::Logger& logger,
                 const auto state=job->state.load();
                 const bool abandoned_kick = state == LiveState::prepared && stop.stop_requested();
                 const bool finish_kick = state == LiveState::finish || abandoned_kick;
-                if(!finish_kick&&(state!=LiveState::queued||stopping.stop_requested())){continue;}
+                if(!finish_kick&&(state!=LiveState::queued||stop.stop_requested()||options.shutdown.stop_requested())){continue;}
                 job->state.store(LiveState::working);
                 work=true;
                 try{
                     // Settle durable kick intents even after new work has been cancelled.
-                    database::Connection connection(finish_kick ? settings.database : database_options);
+                    database::Connection connection(finish_kick ? durable : options);
                     audit::Repository audit(connection);
                     if(finish_kick){
                         job->succeeded = !abandoned_kick && job->succeeded;
@@ -89,9 +94,9 @@ std::jthread start_moderation(dc24h::logging::Logger& logger,
                     if(error.kind()==bans::ErrorKind::forbidden||error.kind()==bans::ErrorKind::invalid_input||
                         error.kind()==bans::ErrorKind::stale||error.kind()==bans::ErrorKind::not_found){
                         job->succeeded=false;job->state.store(LiveState::complete);
-                    }else{logger.warning("Moderation storage unavailable");job->state.store(LiveState::failed);}
+                    }else{warning("Moderation storage unavailable");job->state.store(LiveState::failed);}
                 }catch(...){
-                    logger.warning("Moderation result not confirmed; inspect audit");
+                    warning("Moderation result not confirmed; inspect audit");
                     job->state.store(LiveState::failed);
                 }
             }
@@ -103,4 +108,4 @@ std::jthread start_moderation(dc24h::logging::Logger& logger,
     });
 }
 
-} // namespace dc24h::main_detail
+} // namespace dc24h::admin

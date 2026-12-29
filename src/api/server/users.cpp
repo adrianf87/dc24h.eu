@@ -1,6 +1,9 @@
-#include "internal.hpp"
+#include "json.hpp"
+#include "dc24h/api/server.hpp"
 #include "dc24h/security/roles.hpp"
 #include "dc24h/text/public_text.hpp"
+
+#include <algorithm>
 
 namespace dc24h::api {
 using namespace server_detail;

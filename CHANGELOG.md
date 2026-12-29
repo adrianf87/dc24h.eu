@@ -1,5 +1,12 @@
 # Changelog
 
+## dc24h.eu RC.2 Build 94
+
+- Use shared INI hub policies on Windows and allow multiple IPv4 and IPv6 listeners in one instance. Run the command bot, durable ADC moderation and hublist registration with the shared C++ logic.
+- Add Windows Owner provisioning, deployment of renewed TLS certificates through authenticated hot reload, and offline backup and restore into a fresh recovery location.
+- Extend the local read-only Windows WebAdmin with the users directory, readiness, dashboard, search, transfers and startup policy. Use the same privacy-filtered C++ projections on Linux and Windows.
+- Exercise a pinned Build 93 installation upgrade and ship Build 94 metadata for both installers. The migration levels remain 14 and 11.
+
 ## dc24h.eu RC.2 Build 93
 
 - Enforce IP bans for new Windows ADC and ADCS connections. Bound IOCP shutdown for half-closed connections and recheck time limits before processing late work.

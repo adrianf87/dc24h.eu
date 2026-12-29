@@ -1,17 +1,22 @@
 #include "hub.hpp"
 #include "deadlines.hpp"
+#include "diagnostics.hpp"
+#include "../../api/server/status.hpp"
+#include "../../network/endpoint.hpp"
 #ifdef DC24H_WINDOWS_DATABASE
 #include "policy.hpp"
+#include "dc24h/admin/moderation_worker.hpp"
 #endif
 #include "dc24h/platform/inet.hpp"
 #include "dc24h/platform/windows.hpp"
 #include "dc24h/adcs/tls.hpp"
-#include "dc24h/version.hpp"
+#include "dc24h/hublist/registration.hpp"
 
+#include <psapi.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <map>
-#include <nlohmann/json.hpp>
 #include <utility>
 
 namespace dc24h::windows {
@@ -31,30 +36,22 @@ struct Socket {
     }
 };
 
-Socket listen_on(const std::string& ip, unsigned short port) {
-    if (!port) { return Socket(INVALID_SOCKET); }
-    const auto family = ip.find(':') == ip.npos ? AF_INET : AF_INET6;
+Socket listen_on(const network::Endpoint& endpoint) {
+    network::tcp_detail::SocketLength length{};
+    const auto address = network::tcp_detail::socket_address(endpoint, length);
+    const auto family = address.ss_family;
     Socket socket(WSASocketW(family, SOCK_STREAM, IPPROTO_TCP, nullptr, 0,
                             WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT));
-    sockaddr_in ipv4{};
-    ipv4.sin_family = AF_INET;
-    ipv4.sin_port = htons(port);
-    sockaddr_in6 ipv6{};
-    ipv6.sin6_family = AF_INET6;
-    ipv6.sin6_port = htons(port);
-    const auto* local = family == AF_INET ? reinterpret_cast<const sockaddr*>(&ipv4) :
-                                           reinterpret_cast<const sockaddr*>(&ipv6);
-    const auto length = static_cast<int>(family == AF_INET ? sizeof ipv4 : sizeof ipv6);
-    void* address = family == AF_INET ? static_cast<void*>(&ipv4.sin_addr) : &ipv6.sin6_addr;
     const BOOL exclusive = TRUE;
     u_long nonblocking = 1;
-    if (socket.value == INVALID_SOCKET || inet_pton(family, ip.c_str(), address) != 1 ||
+    if (socket.value == INVALID_SOCKET ||
         (family == AF_INET6 && setsockopt(socket.value, IPPROTO_IPV6, IPV6_V6ONLY,
                                          reinterpret_cast<const char*>(&exclusive), sizeof exclusive)) ||
         setsockopt(socket.value, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
                    reinterpret_cast<const char*>(&exclusive), sizeof exclusive) ||
         ioctlsocket(socket.value, FIONBIO, &nonblocking) ||
-        bind(socket.value, local, length) || listen(socket.value, SOMAXCONN)) {
+        bind(socket.value, reinterpret_cast<const sockaddr*>(&address), length) ||
+        listen(socket.value, network::listen_backlog)) {
         throw std::runtime_error("Cannot start Windows listener");
     }
     return socket;
@@ -107,29 +104,52 @@ struct Peer {
 
 struct Totals {
     std::uint64_t accepted{}, rejected{}, closed{}, frames{}, handshakes{}, received{}, sent{}, security_closed{};
+    std::uint64_t accept_pauses{};
     std::size_t peak{};
 };
+
+struct Listener {
+    Socket socket;
+    bool secure;
+};
+
+std::uint64_t time_ms(FILETIME time) noexcept {
+    return ((std::uint64_t{time.dwHighDateTime} << 32) | time.dwLowDateTime) / 10'000;
+}
 
 class Reactor {
     const Settings& settings;
     const security::Limits& limits;
     Handle port{CreateIoCompletionPort(INVALID_HANDLE_VALUE, nullptr, 0, 1)};
-    std::optional<adcs::Context> context;
-    Socket plain, secure;
+    std::atomic<std::shared_ptr<const adcs::Context>> context;
+    std::vector<Listener> listeners;
+    std::size_t next_listener{};
+    Clock::time_point accept_cooldown{};
     adc::LoginHub hub;
     security::PeerLimiter limiter;
     security::TokenBucket attempts, starts, work;
     std::map<Id, Peer> peers;
     Id sequence{};
     Totals counts;
+    bans::RefreshStatistics ban_refresh;
+    bool draining{};
+    std::uint64_t published_presence{};
+    std::optional<std::pair<Clock::time_point, std::uint64_t>> previous_cpu;
     Clock::time_point started{Clock::now()};
 public:
     explicit Reactor(const Settings& s)
-        : settings(s), limits(s.limits), plain(listen_on(s.address, s.adc_port)), secure(listen_on(s.address, s.adcs_port)),
-          hub(s.login), limiter(limits, s.login.connections),
+        : settings(s), limits(s.limits), hub(s.login),
+          limiter(limits, std::min(s.login.connections, hub.sessions().capacity())),
           attempts(limits.accept_attempts), starts(limits.tls_starts), work(limits.parser_work) {
         if (!port) { throw std::runtime_error("Cannot create IOCP"); }
-        if (s.adcs_port) { context.emplace(s.certificate, s.private_key); }
+        if (s.adc_listeners.empty() && s.adcs_listeners.empty()) {
+            throw std::invalid_argument("Configure at least one ADC or ADCS listener");
+        }
+        if (!s.adcs_listeners.empty()) {
+            context.store(std::make_shared<const adcs::Context>(s.certificate, s.private_key));
+        }
+        for (const auto& endpoint : s.adc_listeners) { listeners.push_back({listen_on(endpoint), false}); }
+        for (const auto& endpoint : s.adcs_listeners) { listeners.push_back({listen_on(endpoint), true}); }
     }
 
     ~Reactor() {
@@ -144,29 +164,54 @@ public:
     void serve(std::stop_token stop, void (*ready)()) {
 #ifdef DC24H_WINDOWS_DATABASE
         PolicyUpdates changes(settings);
+        std::jthread moderation;
+        if (settings.login.moderation) {
+            moderation = admin::start_moderation(settings.database, settings.login.moderation, settings.login.roles,
+                [level = settings.log_level](std::string_view) noexcept {
+                    diagnostic(level, DiagnosticEvent::moderation_failure);
+                });
+        }
+        ban_refresh = changes.apply(hub);
 #endif
         Status status;
+        if (context.load()) {
+            status.reload_tls = [&] {
+                auto next = std::make_shared<const adcs::Context>(settings.certificate, settings.private_key,
+                    std::string_view{}, stop);
+                if (stop.stop_requested()) { return false; }
+                context.store(std::move(next));
+                return true;
+            };
+        }
         publish(status);
         auto api = start_api(settings.api_token, status);
+        std::unique_ptr<hublist::Registrar> registrar;
+        if (settings.login.hublist && settings.login.hublist->registers()) {
+            auto profile = std::make_shared<const hub::Profile>(settings.login.hub_profile);
+            registrar = std::make_unique<hublist::Registrar>([&] { return settings.login.hublist; },
+                [profile = std::move(profile)] { return profile; },
+                [&](const auto&) {
+                    std::lock_guard lock(status.mutex);
+                    return std::optional{status.hublist_statistics};
+                }, [&] { return !stop.stop_requested(); });
+        }
         ready();
+        diagnostic(settings.log_level, DiagnosticEvent::ready);
         auto next_status = started;
         while (!stop.stop_requested()) {
 #ifdef DC24H_WINDOWS_DATABASE
-            changes.apply(hub);
+            ban_refresh = changes.apply(hub);
+            hub.poll_moderation();
 #endif
-            accept_clients(plain.value, nullptr);
-            if (context) { accept_clients(secure.value, &*context); }
+            const auto tls = context.load();
+            for (std::size_t count = 0; count < listeners.size(); ++count) {
+                const auto& listener = listeners[(next_listener + count) % listeners.size()];
+                accept_clients(listener.socket.value, listener.secure ? tls.get() : nullptr);
+            }
+            next_listener = (next_listener + 1) % listeners.size();
             const auto now = Clock::now();
             hub.expire_searches(now);
-            for (auto it = peers.begin(); it != peers.end();) {
-                auto& [id, peer] = *it;
-                const auto peer_now = Clock::now();
-                if (peer.alive() && (!timely(id, peer, peer_now) || !advance(id, peer))) {
-                    disconnect(id, peer);
-                }
-                if (!peer.alive() && !peer.reading && !peer.writing) { it = peers.erase(it); }
-                else { ++it; }
-            }
+            advance_peers();
             if (now >= next_status) {
                 publish(status);
                 next_status = now + 100ms;
@@ -174,18 +219,51 @@ public:
             // Bound accept/deadline/SCM latency even when no read completes.
             for (int i = 0; i < 64 && complete(i ? 0 : 20); ++i) {}
         }
+        {
+            std::lock_guard lock(status.mutex);
+            status.ready = false;
+        }
+        draining = true;
+        for (auto& listener : listeners) { listener.socket.close(); }
+        const auto stopped = Clock::now();
+        for (auto& [id, peer] : peers) {
+            if (peer.alive()) { hub.close(id, adc::CloseReason::shutdown, stopped); }
+        }
+        const auto deadline = stopped + 2s;
+        while (!peers.empty() && Clock::now() < deadline) {
+            advance_peers();
+            if (!peers.empty()) {
+                for (int count = 0; count < 64 && complete(count ? 0 : 20); ++count) {}
+            }
+        }
     }
 
 private:
+    void advance_peers() {
+        for (auto it = peers.begin(); it != peers.end();) {
+            auto& [id, peer] = *it;
+            if (peer.alive() && (!timely(id, peer, Clock::now()) || !advance(id, peer))) {
+                disconnect(id, peer);
+            }
+            if (!peer.alive() && !peer.reading && !peer.writing) { it = peers.erase(it); }
+            else { ++it; }
+        }
+    }
+
     void accept_clients(SOCKET listener, const adcs::Context* tls) {
-        if (listener == INVALID_SOCKET) { return; }
+        if (listener == INVALID_SOCKET || Clock::now() < accept_cooldown) { return; }
         for (int i = 0; i < 16 && attempts.available(Clock::now()); ++i) {
             sockaddr_storage address{};
             int length = sizeof address;
             Socket client(accept(listener, reinterpret_cast<sockaddr*>(&address), &length));
             if (client.value == INVALID_SOCKET) {
                 const auto error = WSAGetLastError();
-                if (error == WSAEWOULDBLOCK || error == WSAEMFILE || error == WSAENOBUFS) { return; }
+                if (error == WSAEWOULDBLOCK) { return; }
+                if (error == WSAEMFILE || error == WSAENOBUFS) {
+                    accept_cooldown = Clock::now() + 1s;
+                    ++counts.accept_pauses;
+                    return;
+                }
                 if (error == WSAECONNRESET || error == WSAECONNABORTED) {
                     (void)attempts.admit(Clock::now());
                     continue;
@@ -201,7 +279,7 @@ private:
             const void* bytes = family == AF_INET ? static_cast<const void*>(&ipv4->sin_addr) : &ipv6->sin6_addr;
             const std::string_view prefix(static_cast<const char*>(bytes), family == AF_INET6 ? 8 : 0);
             const auto id = ++sequence;
-            if (peers.size() >= settings.login.connections || !inet_ntop(family, bytes, ip, sizeof ip) ||
+            if (peers.size() >= hub.sessions().capacity() || !inet_ntop(family, bytes, ip, sizeof ip) ||
                 hub.ip_banned(ip) || (tls && !starts.admit(now)) ||
                 !CreateIoCompletionPort(reinterpret_cast<HANDLE>(client.value), port.get(), id, 0) ||
                 limiter.admit(ip, now, tls != nullptr, prefix) != security::PeerLimiter::Admission::accepted) {
@@ -219,7 +297,7 @@ private:
         peer.socket.close();
         if (peer.handshake) { limiter.release_tls_handshake(peer.ip); }
         limiter.release(peer.ip, peer.negotiating);
-        hub.disconnect(id);
+        hub.disconnect(id, !draining);
         ++counts.closed;
     }
 
@@ -269,7 +347,8 @@ private:
     bool timely(Id id, Peer& peer, Clock::time_point now) {
         const auto& session = hub.session_model(id);
         return TransportDeadlines{peer.accepted, peer.last, peer.output_deadline, peer.partial.next(),
-            session.timeline().closing, peer.eof, session.immediate(), peer.handshake, peer.negotiating}.permits(now, limits);
+            session.timeline().closing, peer.eof, session.immediate(), peer.handshake, peer.negotiating}
+            .permits(now, limits, settings.idle_timeout);
     }
 
     bool decode(Id id, Peer& peer, std::string_view input, Clock::time_point read_at) {
@@ -374,27 +453,103 @@ private:
         return peer.eof || hub.closing(id) || peer.reading || peer.receive();
     }
 
-    void publish(Status& status) const {
-        using nlohmann::json;
+    void sample_process(api::Snapshot& snapshot, Clock::time_point now) {
+        const auto process = GetCurrentProcess();
+        FILETIME created{}, exited{}, kernel{}, user{};
+        PROCESS_MEMORY_COUNTERS memory{};
+        memory.cb = sizeof memory;
+        if (!GetProcessTimes(process, &created, &exited, &kernel, &user) ||
+            !K32GetProcessMemoryInfo(process, &memory, sizeof memory)) {
+            previous_cpu.reset();
+            return;
+        }
+        snapshot.process_available = true;
+        snapshot.rss_bytes = memory.WorkingSetSize;
+        snapshot.cpu_user_ms = time_ms(user);
+        snapshot.cpu_system_ms = time_ms(kernel);
+        const auto total = snapshot.cpu_user_ms + snapshot.cpu_system_ms;
+        if (previous_cpu && now > previous_cpu->first && total >= previous_cpu->second) {
+            snapshot.cpu_window_ms = static_cast<std::uint64_t>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(now - previous_cpu->first).count());
+            snapshot.cpu_delta_ms = total - previous_cpu->second;
+        }
+        previous_cpu = std::pair{now, total};
+    }
+
+    void publish(Status& status) {
+        const auto now = Clock::now();
         const auto users = hub.sessions().statistics();
-        const auto chat = hub.chat_statistics();
-        json messages;
-        for (std::size_t i = 0; i < chat.values.size(); ++i) { messages[chat::statistic_names[i]] = chat.values[i]; }
-        const json snapshot{
-            {"api_version", "v1"},
-            {"server", {{"product_id", "dc24h"}, {"name", "dc24h.eu"}, {"version", dc24h::version},
-                        {"hub_name", settings.login.hub_profile.name}, {"core_running", true},
-                        {"uptime_seconds", std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - started).count()}}},
-            {"network", {{"active_connections", counts.accepted - counts.closed}, {"accepted_connections", counts.accepted},
-                         {"rejected_connections", counts.rejected}, {"closed_connections", counts.closed},
-                         {"adc_frames", counts.frames}, {"adcs_handshakes", counts.handshakes},
-                         {"security_rejected", counts.rejected}, {"security_closed", counts.security_closed},
-                         {"received_bytes", counts.received}, {"sent_bytes", counts.sent}, {"peak_connections", counts.peak}}},
-            {"users", {{"online", users.online()}, {"peak_online", users.peak_online}, {"successful_logins", users.successful_logins}}},
-            {"chat", std::move(messages)}, {"database", {{"enabled", settings.database.enabled}}}
-        };
+        const auto& profile = settings.login.hub_profile;
+        api::Snapshot view;
+        view.core_running = true;
+        view.uptime_seconds = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(now - started).count());
+        view.active_connections = counts.accepted - counts.closed;
+        view.accepted_connections = counts.accepted;
+        view.closed_connections = counts.closed;
+        view.rejected_connections = counts.rejected;
+        view.security_rejected = counts.rejected;
+        view.security_closed = counts.security_closed;
+        view.adc_frames = counts.frames;
+        view.adcs_handshakes = counts.handshakes;
+        view.received_bytes = counts.received;
+        view.sent_bytes = counts.sent;
+        view.peak_connections = counts.peak;
+        view.listeners_started = !listeners.empty();
+        view.accept_cooldown = now < accept_cooldown;
+        view.accept_pauses = counts.accept_pauses;
+        view.connection_capacity_available = peers.size() < hub.sessions().capacity();
+        view.listeners_ready = view.listeners_started && view.connection_capacity_available && !view.accept_cooldown;
+        view.online_users = users.online();
+        view.peak_online_users = users.peak_online;
+        view.successful_logins = users.successful_logins;
+        view.sessions_accepted = users.sessions.accepted;
+        view.sessions_negotiating = users.sessions.negotiating;
+        view.sessions_identified = users.sessions.identified;
+        view.sessions_ready = users.sessions.ready;
+        view.sessions_closing = users.sessions.closing;
+        view.sessions_closed = users.sessions.closed;
+        view.sessions_created = users.created_sessions;
+        view.sessions_completed = users.completed_sessions;
+        view.login_samples = users.login_samples;
+        view.login_last_ms = users.login_last_ms;
+        view.login_max_ms = users.login_max_ms;
+        view.chat = hub.chat_statistics();
+        view.search = hub.search_statistics();
+        view.search_settings = settings.login.search;
+        view.transfers = hub.transfer_statistics();
+        view.transfer_settings = settings.login.transfers;
+        view.kick = hub.kick_statistics();
+        view.mute = hub.mute_statistics();
+        view.transport_security.tracked_ips = limiter.tracked_peers();
+        view.transport_security.tracked_ipv6_64 = limiter.tracked_ipv6_64();
+        view.transport_security.tracked_ipv6_48 = limiter.tracked_ipv6_48();
+        view.database_enabled = settings.database.enabled;
+        view.ban_refresh = ban_refresh;
+        if (ban_refresh.enabled) { view.database_reachable = !ban_refresh.degraded; }
+        view.configuration = settings.configuration;
+        view.hub_name = profile.name;
+        view.hub_description = profile.description;
+        view.hub_topic = profile.topic;
+        view.bot_nickname = profile.bot_nickname;
+        view.bot_description = profile.bot_description;
+        view.share_limits = profile.share_limits;
+        view.user_capacity = profile.user_capacity;
+        view.hub_send_user_info = profile.send_user_info();
+        sample_process(view, now);
+
+        auto json = api::server_detail::status_json(view);
+        if (json.ends_with('\n')) { json.pop_back(); }
+        const auto revision = hub.sessions().presence_revision();
+        std::optional<users::PresenceDirectory> directory;
+        if (revision != published_presence) { hub.sessions().export_presence(directory.emplace()); }
         std::lock_guard lock(status.mutex);
-        status.json = snapshot.dump();
+        if (directory) {
+            status.users = std::move(*directory);
+            published_presence = revision;
+        }
+        status.json = std::move(json);
+        status.hublist_statistics = hub.hublist_statistics(now);
+        status.ready = view.listeners_ready;
     }
 };
 } // namespace

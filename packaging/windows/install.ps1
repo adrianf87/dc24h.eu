@@ -12,7 +12,7 @@ function Assert-PlainPath([string]$Path) {
     }
 }
 
-function Assert-Inventory([string]$Root, $Inventory) {
+function Assert-Inventory([string]$Root, $Inventory, [switch]$CurrentRelease) {
     Assert-PlainPath $Root
     $seen = 0
     foreach ($item in Get-ChildItem -LiteralPath $Root -Recurse -Force) {
@@ -30,6 +30,12 @@ function Assert-Inventory([string]$Root, $Inventory) {
         'languages/us/messages.tsv', 'database/migrations/manifest.json', 'webadmin/dist/index.html',
         'webadmin/dist/.dc24h-build.json', 'webadmin/windows-local.mjs') {
         if (!$Inventory.files.Contains($name)) { throw "Required file missing $name" }
+    }
+    if ($CurrentRelease) {
+        foreach ($name in 'bin/dc24h-service-controller.exe', 'dc24h.ini.example', 'maintenance/backup.ps1', 'maintenance/deploy-certificate.ps1',
+            'maintenance/maintenance.psm1') {
+            if (!$Inventory.files.Contains($name)) { throw "Required file missing $name" }
+        }
     }
 }
 
@@ -89,7 +95,7 @@ function Start-CheckedHub([string]$ExpectedVersion, [string]$Token) {
 $source = Join-Path $PSScriptRoot 'payload'
 Assert-PlainPath "$PSScriptRoot/inventory.json"
 $inventory = Get-Content -Raw -LiteralPath "$PSScriptRoot/inventory.json" | ConvertFrom-Json -AsHashtable
-Assert-Inventory $source $inventory
+Assert-Inventory $source $inventory -CurrentRelease
 $profile = Get-Content -Raw -LiteralPath "$source/profile.json" | ConvertFrom-Json
 if ($profile.version -cne $inventory.version -or $profile.platform -cne 'windows-x64' -or
     $profile.schema -ne 1 -or $profile.hub_migration -ne 14 -or $profile.webadmin_migration -ne 11 -or
@@ -124,6 +130,9 @@ try {
         if ($service.PathName -ne $command -or $service.StartName -ne $profile.account) { throw 'Unmanaged service' }
         Assert-PlainPath $data
         Assert-PlainPath $program
+        if (Test-Path -LiteralPath "$data/.tls-deploy-pending") {
+            throw 'Recover the interrupted ADCS deployment before upgrading'
+        }
         Assert-PlainPath "$data/inventory.json"
         $previous = Get-Content -Raw -LiteralPath "$data/inventory.json" | ConvertFrom-Json -AsHashtable
         Assert-Inventory $program $previous
@@ -144,7 +153,7 @@ try {
     $temporary = $null
     try {
         Copy-Item -LiteralPath $source -Destination $stage -Recurse -Force
-        Assert-Inventory $stage $inventory
+        Assert-Inventory $stage $inventory -CurrentRelease
         $version = & "$stage/bin/dc24h.exe" --version
         if ($LASTEXITCODE -or $version -cne "dc24h.eu $($profile.version)") { throw 'Unexpected hub version' }
         if ($upgrade) {

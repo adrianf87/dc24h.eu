@@ -1,4 +1,5 @@
 #include "hub.hpp"
+#include "dc24h/api/server.hpp"
 #include "dc24h/platform/windows.hpp"
 #include "dc24h/security/secret_file.hpp"
 
@@ -6,14 +7,54 @@
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
+#include <utility>
 
 namespace dc24h::windows {
 namespace {
 constexpr wchar_t endpoint[] = LR"(\\.\pipe\dc24h-status-v1)";
 constexpr DWORD digest_size = 32;
-constexpr DWORD max_message = 16384 + digest_size;
+constexpr DWORD max_status_body = 16 * 1024;
+constexpr DWORD max_users_body = 20 * 1024;
+constexpr DWORD max_message = max_users_body + digest_size;
+constexpr DWORD operation_timeout = 1000;
+constexpr DWORD token_reload_interval = 1000;
 
-[[noreturn]] void fail() { throw std::runtime_error("Private status pipe unavailable"); }
+[[noreturn]] void fail() { throw std::runtime_error("Private API pipe unavailable"); }
+
+std::string_view selector(ApiOperation route) {
+    switch (route) {
+    case ApiOperation::status: return {};
+    case ApiOperation::users: return "U";
+    case ApiOperation::ready: return "R";
+    case ApiOperation::reload_tls: return "T";
+    }
+    fail();
+}
+
+ApiOperation read_route(std::string_view field) {
+    for (const auto route : {ApiOperation::status, ApiOperation::users, ApiOperation::ready, ApiOperation::reload_tls}) {
+        if (selector(route) == field) { return route; }
+    }
+    fail();
+}
+
+std::size_t body_limit(ApiOperation route) {
+    switch (route) {
+    case ApiOperation::status: return max_status_body;
+    case ApiOperation::users: return max_users_body;
+    case ApiOperation::ready:
+    case ApiOperation::reload_tls: return 64;
+    }
+    fail();
+}
+
+std::string request_domain(ApiOperation route) {
+    return route == ApiOperation::status ? "status-request-v1" : "api-request-v2";
+}
+
+std::string response_domain(ApiOperation route) {
+    return route == ApiOperation::status ? "status-response-v1" : "api-response-v2";
+}
 
 struct Token {
     std::string value;
@@ -43,40 +84,43 @@ std::string nonce() {
 
 class Channel {
     HANDLE pipe;
+    std::stop_token stop;
     Handle event{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
     OVERLAPPED operation{};
-    DWORD wait(BOOL done, const std::stop_token* stop = nullptr) {
+    DWORD wait(BOOL done, bool connecting = false) {
         if (!done) {
             const auto code = GetLastError();
-            if (stop && code == ERROR_PIPE_CONNECTED) { return 0; }
+            if (connecting && code == ERROR_PIPE_CONNECTED) { return 0; }
             if (code != ERROR_IO_PENDING) { fail(); }
-            do {
-                const auto result = WaitForSingleObject(event.get(), stop ? 50 : 1000);
+            const auto deadline = GetTickCount64() + operation_timeout;
+            for (;;) {
+                const auto result = WaitForSingleObject(event.get(), stop.stop_possible() ? 50 : operation_timeout);
                 if (result == WAIT_OBJECT_0) { break; }
-                if (!stop || stop->stop_requested() || result != WAIT_TIMEOUT) {
+                if (stop.stop_requested() || result != WAIT_TIMEOUT || (!connecting && GetTickCount64() >= deadline)) {
                     CancelIoEx(pipe, &operation);
                     DWORD ignored{};
                     GetOverlappedResult(pipe, &operation, &ignored, TRUE);
                     fail();
                 }
-            } while (true);
+            }
         }
         DWORD size{};
         if (!GetOverlappedResult(pipe, &operation, &size, FALSE)) { fail(); }
         return size;
     }
     OVERLAPPED* begin() {
+        if (stop.stop_requested() || !event) { fail(); }
         operation = {};
         operation.hEvent = event.get();
         if (!ResetEvent(event.get())) { fail(); }
         return &operation;
     }
 public:
-    explicit Channel(HANDLE handle) : pipe(handle) {}
-    void connect(const std::stop_token& stop) { wait(ConnectNamedPipe(pipe, begin()), &stop); }
-    std::string read() {
-        std::string data(max_message, 0);
-        const auto count = wait(ReadFile(pipe, data.data(), max_message, nullptr, begin()));
+    explicit Channel(HANDLE handle, std::stop_token token = {}) : pipe(handle), stop(std::move(token)) {}
+    void connect() { wait(ConnectNamedPipe(pipe, begin()), true); }
+    std::string read(DWORD maximum) {
+        std::string data(maximum, 0);
+        const auto count = wait(ReadFile(pipe, data.data(), maximum, nullptr, begin()));
         data.resize(count);
         return data;
     }
@@ -116,30 +160,70 @@ bool trusted_client(HANDLE pipe, const std::wstring& caller) {
     return CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, admins, &size) &&
            CheckTokenMembership(raw, admins, &member) && member;
 }
+
+std::string payload(Status& status, ApiOperation route) {
+    switch (route) {
+    case ApiOperation::status: {
+        std::lock_guard lock(status.mutex);
+        return status.json;
+    }
+    case ApiOperation::users: {
+        users::PresenceDirectory directory;
+        {
+            std::lock_guard lock(status.mutex);
+            directory = status.users;
+        }
+        auto body = api::users_json(directory);
+        body.pop_back(); // The shared HTTP serializer terminates the JSON with LF.
+        return body;
+    }
+    case ApiOperation::ready: {
+        std::lock_guard lock(status.mutex);
+        return status.ready ? R"({"status":"ready"})" : R"({"error":"not_ready"})";
+    }
+    case ApiOperation::reload_tls:
+        try {
+            if (status.reload_tls && status.reload_tls()) { return R"({"status":"reloaded"})"; }
+        } catch (const std::exception&) {
+            // Invalid replacement files keep the active TLS context.
+        }
+        return R"({"error":"tls_reload_refused"})";
+    }
+    fail();
+}
 } // namespace
 
 std::jthread start_api(const std::string& path, Status& status) {
     if (path.empty()) { return {}; }
     const auto caller = current_sid();
-    return std::jthread([&status, caller, pipe = create_pipe(caller), token = std::make_unique<Token>(path)](std::stop_token stop) {
+    return std::jthread([&status, path, caller, pipe = create_pipe(caller), token = std::make_unique<Token>(path)](std::stop_token stop) mutable {
+        auto next_token_check = GetTickCount64() + token_reload_interval;
         while (!stop.stop_requested()) {
             try {
-                Channel channel(pipe.get());
-                channel.connect(stop);
+                Channel channel(pipe.get(), stop);
+                channel.connect();
                 const auto challenge = nonce();
                 channel.write(challenge);
-                const auto request = channel.read();
-                if (request.size() != 2 * digest_size || !trusted_client(pipe.get(), caller)) { fail(); }
-                const auto session = challenge + request.substr(0, digest_size);
-                const auto proof = token->mac("status-request-v1" + session);
-                if (CRYPTO_memcmp(proof.data(), request.data() + digest_size, digest_size)) { fail(); }
-                std::string body;
-                {
-                    std::lock_guard lock(status.mutex);
-                    body = status.json;
+                const auto request = channel.read(2 * digest_size + 1);
+                if (request.size() < 2 * digest_size || !trusted_client(pipe.get(), caller)) { fail(); }
+                const auto route = read_route(std::string_view(request).substr(2 * digest_size));
+                const auto now = GetTickCount64();
+                if (now >= next_token_check) {
+                    next_token_check = now + token_reload_interval;
+                    // Fail closed until a protected token file is available again.
+                    token.reset();
+                    token = std::make_unique<Token>(path);
                 }
-                channel.write(token->mac("status-response-v1" + session + body) + body);
-                (void)channel.read(); // bounded acknowledgement before DisconnectNamedPipe
+                if (!token) { fail(); }
+                // Preserve the original status request and bind each new route to both MACs.
+                auto session = challenge + request.substr(0, digest_size);
+                session += selector(route);
+                const auto proof = token->mac(request_domain(route) + session);
+                if (CRYPTO_memcmp(proof.data(), request.data() + digest_size, digest_size) || stop.stop_requested()) { fail(); }
+                const auto body = payload(status, route);
+                if (body.empty() || body.size() > body_limit(route)) { fail(); }
+                channel.write(token->mac(response_domain(route) + session + body) + body);
+                (void)channel.read(2); // bounded acknowledgement before DisconnectNamedPipe
             } catch (const std::exception&) {
                 // Refuse malformed requests without exposing details to the client.
             }
@@ -148,7 +232,7 @@ std::jthread start_api(const std::string& path, Status& status) {
     });
 }
 
-std::string read_status(const std::string& path) {
+std::string call_api(const std::string& path, ApiOperation route) {
     const Token token(path);
     Handle pipe;
     const auto deadline = GetTickCount64() + 1000;
@@ -163,17 +247,24 @@ std::string read_status(const std::string& path) {
     DWORD mode = PIPE_READMODE_MESSAGE;
     if (pipe.get() == INVALID_HANDLE_VALUE || !SetNamedPipeHandleState(pipe.get(), &mode, nullptr, nullptr)) { fail(); }
     Channel channel(pipe.get());
-    const auto challenge = channel.read();
+    const auto challenge = channel.read(digest_size);
     if (challenge.size() != digest_size) { fail(); }
     const auto client = nonce();
-    const auto session = challenge + client;
-    channel.write(client + token.mac("status-request-v1" + session));
-    const auto response = channel.read();
+    auto session = challenge + client;
+    session += selector(route);
+    auto request = client + token.mac(request_domain(route) + session);
+    request += selector(route);
+    channel.write(request);
+    const auto response = channel.read(static_cast<DWORD>(digest_size + body_limit(route)));
     if (response.size() <= digest_size) { fail(); }
     const auto body = response.substr(digest_size);
-    const auto proof = token.mac("status-response-v1" + session + body);
+    const auto proof = token.mac(response_domain(route) + session + body);
     if (CRYPTO_memcmp(proof.data(), response.data(), digest_size)) { fail(); }
     channel.write("ok");
     return body;
+}
+
+std::string read_status(const std::string& path) {
+    return call_api(path, ApiOperation::status);
 }
 } // namespace dc24h::windows

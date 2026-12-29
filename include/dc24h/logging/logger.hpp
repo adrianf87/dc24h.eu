@@ -3,7 +3,7 @@
 #include "dc24h/i18n/messages.hpp"
 #include "dc24h/logging/event_sink.hpp"
 #include "dc24h/chat/statistics.hpp"
-#include "dc24h/storage/file.hpp"
+#include "dc24h/storage/identity.hpp"
 
 #include <array>
 #include <atomic>
@@ -16,7 +16,9 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#ifndef _WIN32
 #include <pthread.h>
+#endif
 #include <string>
 #include <string_view>
 #include <thread>
@@ -174,7 +176,11 @@ private:
         bool busy{};
 
     private:
+#ifdef _WIN32
+        std::condition_variable wake_;
+#else
         pthread_cond_t wake_{};
+#endif
     };
 
     void write(Level severity, std::string_view message) noexcept;

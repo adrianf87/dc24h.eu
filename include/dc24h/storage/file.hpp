@@ -1,5 +1,7 @@
 #pragma once
 
+#include "dc24h/storage/identity.hpp"
+
 #include <cerrno>
 #include <stdexcept>
 #include <string_view>
@@ -46,12 +48,6 @@ inline void write_new_file(const FileDescriptor& file, std::string_view bytes) {
         bytes.remove_prefix(static_cast<std::size_t>(count));
     }
 }
-
-struct FileIdentity {
-    dev_t device;
-    ino_t inode;
-    bool operator==(const FileIdentity&) const = default;
-};
 
 inline FileIdentity identity(const struct stat& status) noexcept {
     return {status.st_dev, status.st_ino};

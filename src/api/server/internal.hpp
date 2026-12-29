@@ -1,5 +1,7 @@
 #pragma once
 
+#include "json.hpp"
+#include "status.hpp"
 #include "dc24h/api/server.hpp"
 #include "dc24h/api/http.hpp"
 #include "dc24h/api/webadmin.hpp"
@@ -66,15 +68,7 @@ struct Peer {
     }
 };
 
-struct ApiCounters {
-    std::uint64_t rate_pauses{}, resource_pauses{}, uid_rejected{}, capacity_rejected{};
-    std::uint64_t pre_auth_evicted{}, pre_auth_timeouts{}, authentication_rejected{};
-    std::uint64_t worker_failures{}, worker_restarts{}, token_reloads{}, token_reload_failures{};
-};
-
 unsigned http_status(std::string_view reply) noexcept;
 std::string_view logged_method(std::string_view method) noexcept;
-std::string json_text(std::string_view text);
-std::string status_json(const Snapshot& value, const ApiCounters& api);
 
 } // namespace dc24h::api::server_detail

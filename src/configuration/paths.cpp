@@ -4,7 +4,12 @@ namespace dc24h::configuration::detail {
 
 void path_text(std::string_view value) {
     if (value.empty()) { throw std::invalid_argument("Empty configuration path"); }
-    if (value.size() >= PATH_MAX) { throw std::invalid_argument("Configuration path is too long"); }
+#ifdef _WIN32
+    constexpr std::size_t path_limit = 32767;
+#else
+    constexpr std::size_t path_limit = PATH_MAX;
+#endif
+    if (value.size() >= path_limit) { throw std::invalid_argument("Configuration path is too long"); }
     if (!text::valid_configuration_text(value, text::ConfigurationText::path)) {
         throw std::invalid_argument("Configuration path contains invalid UTF-8 or formatting characters");
     }
@@ -12,7 +17,7 @@ void path_text(std::string_view value) {
 
 void file_path_text(std::string_view value) {
     path_text(value);
-    const fs::path path(value);
+    const auto path = file_path(value);
     const auto leaf = path.filename();
     if (leaf.empty() || leaf == "." || leaf == "..") {
         throw std::invalid_argument("Configuration path must name a file");
@@ -21,15 +26,15 @@ void file_path_text(std::string_view value) {
         std::error_code error;
         const auto absolute = fs::absolute(path, error);
         if (error) { throw std::invalid_argument("Cannot resolve configured path"); }
-        path_text(absolute.string());
+        path_text(path_text_utf8(absolute));
     }
 }
 
 std::string resolve_path(std::string_view value, const fs::path& base) {
     path_text(value);
-    const fs::path path(value);
+    const auto path = file_path(value);
     // Do not lexically collapse symlink/.. before filesystem resolution.
-    auto result = (path.is_absolute() ? path : base / path).string();
+    auto result = path_text_utf8(path.is_absolute() ? path : base / path);
     path_text(result);
     return result;
 }
@@ -59,7 +64,7 @@ bool same_file(const fs::path& a, const fs::path& b) {
 void reject_aliases(std::string_view target, const auto& paths, const char* message) {
     if (target.empty()) { return; }
     for (const auto path : paths) {
-        if (!path.empty() && same_file(target, path)) { throw std::invalid_argument(message); }
+        if (!path.empty() && same_file(file_path(target), file_path(path))) { throw std::invalid_argument(message); }
     }
 }
 } // namespace
@@ -69,7 +74,7 @@ void reject_alias(std::string_view target, std::initializer_list<std::string_vie
 }
 
 std::string lock_name(const fs::path& path) {
-    return "." + path.filename().string() + ".dc24h.lock";
+    return "." + path_text_utf8(path.filename()) + ".dc24h.lock";
 }
 
 const std::string& hub_profile_path(const Settings& settings) {
@@ -93,8 +98,8 @@ std::vector<std::string> editor_paths(const Settings& settings) {
     }
     for (const auto* editable : {&settings.source_file, &hub_profile_path(settings), &settings.hublist_file}) {
         if (!editable->empty()) {
-            const fs::path file(*editable);
-            paths.push_back((file.parent_path() / lock_name(file)).string());
+            const auto file = file_path(*editable);
+            paths.push_back(path_text_utf8(file.parent_path() / file_path(lock_name(file))));
         }
     }
     return paths;

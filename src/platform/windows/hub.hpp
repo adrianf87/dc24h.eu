@@ -1,30 +1,45 @@
 #pragma once
 
 #include "dc24h/adc/login.hpp"
+#include "dc24h/api/configuration.hpp"
 #include "dc24h/database/database.hpp"
+#include "dc24h/logging/logger.hpp"
+#include "dc24h/network/tcp_server.hpp"
 #include "dc24h/security/limits.hpp"
 
+#include <functional>
 #include <mutex>
 #include <stop_token>
 #include <thread>
 
 namespace dc24h::windows {
 struct Settings {
-    std::string address{"127.0.0.1"};
-    unsigned short adc_port{1511}, adcs_port{};
+    std::vector<network::Endpoint> adc_listeners{{"127.0.0.1", 1511}}, adcs_listeners;
+    std::chrono::seconds idle_timeout{network::default_idle_timeout};
     std::string certificate, private_key, api_token, account_key;
     database::Options database;
     adc::LoginLimits login;
     security::Limits limits;
+    logging::Level log_level{logging::Level::info};
+    api::ConfigurationSnapshot configuration;
 };
 
 struct Status {
     std::mutex mutex;
     std::string json;
+    users::PresenceDirectory users;
+    hublist::Statistics hublist_statistics;
+    bool ready{};
+    // Set before start_api() so the pipe worker can use it without the snapshot lock.
+    std::function<bool()> reload_tls;
 };
 
+enum class ApiOperation { status, users, ready, reload_tls };
+
+Settings load_settings(const std::string& path);
 // There is one owner of the protocol state, including all ADC and TLS completions.
 void run(const Settings& settings, std::stop_token stop, void (*ready)());
 std::jthread start_api(const std::string& path, Status& status);
+std::string call_api(const std::string& path, ApiOperation route);
 std::string read_status(const std::string& path);
 } // namespace dc24h::windows

@@ -2,9 +2,9 @@ name: Windows Server
 
 on:
   pull_request:
-    branches: [main, '0.9.20-rc.2\+build.92', '0.9.20-rc.2\+build.93']
+    branches: [main, '0.9.20-rc.2\+build.92', '0.9.20-rc.2\+build.93', '0.9.20-rc.2\+build.94']
   push:
-    branches: [main, '0.9.20-rc.2\+build.92', '0.9.20-rc.2\+build.93']
+    branches: [main, '0.9.20-rc.2\+build.92', '0.9.20-rc.2\+build.93', '0.9.20-rc.2\+build.94']
   workflow_dispatch:
 
 permissions:
@@ -70,29 +70,31 @@ jobs:
           }
       - name: Check WebAdmin data contracts
         working-directory: webadmin
-        run: node --import tsx --test tests/status.test.ts tests/users.test.ts tests/transfer-status.test.ts tests/windows-status.test.ts
+        run: >-
+          node --import tsx --test tests/status.test.ts tests/users.test.ts tests/transfer-status.test.ts
+          tests/windows-status.test.ts tests/configuration.test.ts tests/roles.test.ts tests/moderation.test.ts
       - name: Install Chromium
         working-directory: webadmin
         run: npx playwright install chromium
       - name: Check the React panel in Chromium
         working-directory: webadmin
         run: npx playwright test panel.spec.ts
-      - name: Check out the published Build 92 upgrade source
+      - name: Check out the published Build 93 upgrade source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           repository: adrianf87/dc24h.eu
-          ref: fc8688eed1ac5b2205b1e6d09add1515814cf294
-          path: windows-build92
+          ref: 558082b7273a71b57769000c5eb0496dbcb00de4
+          path: windows-build93
           persist-credentials: false
-      - name: Build the Build 92 WebAdmin payload
-        working-directory: windows-build92/webadmin
+      - name: Build the Build 93 WebAdmin payload
+        working-directory: windows-build93/webadmin
         run: |
           npm ci --no-audit --no-fund
-          if ($LASTEXITCODE) { throw 'Build 92 WebAdmin dependency installation failed' }
+          if ($LASTEXITCODE) { throw 'Build 93 WebAdmin dependency installation failed' }
           npm run build
-          if ($LASTEXITCODE) { throw 'Build 92 WebAdmin build failed' }
+          if ($LASTEXITCODE) { throw 'Build 93 WebAdmin build failed' }
           npm run build:windows
-          if ($LASTEXITCODE) { throw 'Build 92 Windows WebAdmin adapter build failed' }
+          if ($LASTEXITCODE) { throw 'Build 93 Windows WebAdmin adapter build failed' }
       - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
         id: msys
         with:
@@ -119,14 +121,14 @@ jobs:
           cmake --build build-win --parallel 4
           ctest --test-dir build-win --output-on-failure --no-tests=error
           cmake -S . -B build-no-db -G Ninja -DCMAKE_BUILD_TYPE=Release -DDC24H_ENABLE_DATABASE=OFF
-          cmake --build build-no-db --parallel 4 --target dc24h
-      - name: Build the Build 92 hub for upgrade testing
+          cmake --build build-no-db --parallel 4 --target dc24h dc24h-service-controller
+      - name: Build the Build 93 hub for upgrade testing
         shell: msys2 {0}
         run: |
           set -euo pipefail
-          cmake -S windows-build92 -B build-win92 -G Ninja -DCMAKE_BUILD_TYPE=Release -DDC24H_ENABLE_DATABASE=ON -DBUILD_TESTING=OFF
-          cmake --build build-win92 --parallel 4 --target dc24h
-      - name: Check ADC, ADCS, private status, MariaDB and Build 92 upgrade with rollback
+          cmake -S windows-build93 -B build-win93 -G Ninja -DCMAKE_BUILD_TYPE=Release -DDC24H_ENABLE_DATABASE=ON -DBUILD_TESTING=OFF
+          cmake --build build-win93 --parallel 4 --target dc24h
+      - name: Check ADC, ADCS, private status, MariaDB and Build 93 upgrade with rollback
         env:
           MSYS_ROOT: ${{ steps.msys.outputs.msys2-location }}
         run: ./.github/scripts/windows-native.ps1

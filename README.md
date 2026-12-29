@@ -2,7 +2,7 @@
 
 dc24h.eu is a Direct Connect hub with IPv4 and IPv6 support for both ADC (`adc://`) and ADCS (`adcs://`, ADC over TLS).
 
-**Current code version: 0.9.20-rc.2+build.93 (dc24h.eu RC.2 Build 93).** The hub and installer report this release identifier.
+**Current code version: 0.9.20-rc.2+build.94 (dc24h.eu RC.2 Build 94).** The hub and installer report this release identifier.
 
 [Quick start](#install-dc24heu--quick-start) · [Local build](#build) · [WebAdmin](#webadmin) · [Docs (EN)](doc/us/README.md) · [Dokumentacja (PL)](doc/pl/README.md) · [Changelog](CHANGELOG.md)
 
@@ -12,7 +12,7 @@ The Build 59–64 acceptance checklist tracks installation, recovery and release
 
 - **Hub** — C++20, OpenSSL, and MariaDB for persistent account data.
 - **WebAdmin** — React and TypeScript with Vite tooling, backed by a loopback Node.js/TypeScript gateway and Apache2 HTTPS.
-- **Windows preview** — Windows Server 2022 and 2025 x64, native ADC/ADCS, MariaDB, SCM and local read-only status. [Windows installation (EN)](doc/us/WINDOWS.md) · [PL](doc/pl/WINDOWS.md)
+- **Windows preview** — Windows Server 2022 and 2025 x64 with ADC/ADCS, multiple listeners, shared hub policy, MariaDB, account provisioning, SCM, backup and TLS renewal deployment, and local read-only WebAdmin. [Windows installation (EN)](doc/us/WINDOWS.md) · [PL](doc/pl/WINDOWS.md)
 - **Linux targets** — Debian 11, 12 and 13, and Ubuntu 22.04, 24.04, and 26.04 LTS.
 - **TLS operations** — Certbot and systemd for the approved Ubuntu deployment. [Operator guide (EN)](doc/us/TLS_AUTO_RENEWAL.md) · [PL](doc/pl/TLS_AUTO_RENEWAL.md)
 

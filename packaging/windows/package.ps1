@@ -32,7 +32,9 @@ foreach ($file in Get-ChildItem -LiteralPath $dist -File -Recurse -Force) {
 if ($entries -ne $panel.files.Count) { throw 'Incomplete WebAdmin manifest' }
 # Resolve transitive imports from this UCRT64 prefix only. System DLLs stay on the host.
 $queue = [Collections.Generic.Queue[string]]::new()
-$queue.Enqueue("$payload/bin/dc24h.exe")
+foreach ($executable in Get-ChildItem -LiteralPath "$payload/bin" -File -Filter '*.exe') {
+    $queue.Enqueue($executable.FullName)
+}
 while ($queue.Count) {
     $binary = $queue.Dequeue()
     $imports = & $Objdump -p $binary
@@ -48,6 +50,9 @@ while ($queue.Count) {
     }
 }
 Copy-Item -LiteralPath "$PSScriptRoot/install.ps1" -Destination $root
+$maintenance = New-Item -ItemType Directory -Path (Join-Path $payload 'maintenance')
+Copy-Item -LiteralPath "$PSScriptRoot/backup.ps1", "$PSScriptRoot/deploy-certificate.ps1", "$PSScriptRoot/maintenance.psm1" `
+    -Destination $maintenance.FullName
 $files = [ordered]@{}
 foreach ($file in Get-ChildItem -LiteralPath $payload -Recurse -Force | Sort-Object FullName) {
     if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected reparse point $($file.FullName)" }

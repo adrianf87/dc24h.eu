@@ -43,18 +43,6 @@ fs::path resolved_ini_path(const std::string& filename) {
     return parent / path.filename();
 }
 
-std::string read_motd(const std::string& filename) {
-    const auto data = read_file(filename, true);
-    std::string message;
-    message.reserve(data.size());
-    for (std::size_t i = data.starts_with("\xEF\xBB\xBF") ? 3 : 0; i < data.size(); ++i) {
-        if (data[i] == '\r' && i + 1 < data.size() && data[i + 1] == '\n') { continue; }
-        message.push_back(data[i]);
-    }
-    chat::validate_welcome(message, false);
-    return message;
-}
-
 bool unchanged(const struct stat& a, const struct stat& b) noexcept {
     return a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_size == b.st_size &&
         a.st_mode == b.st_mode && a.st_uid == b.st_uid &&

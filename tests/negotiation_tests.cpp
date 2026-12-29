@@ -112,6 +112,15 @@ void windows_completion_deadlines() {
     times.output = times.last + limits.output_timeout;
     times.closing = times.last;
     require(!times.permits(eof_deadline, limits), "Output progress or protocol close extended the TCP half-close deadline");
+
+    times = {start, start, forever, forever, {}, {}, false, false, false};
+    require(times.permits(start + 1s, limits, 2s), "Windows rejected a ready session before configured idle expiry");
+    require(!times.permits(start + 2s, limits, 2s), "Windows ignored configured idle expiry");
+    require(times.permits(start + 20min, limits, 0s), "Windows expired a ready session with idle expiry disabled");
+    times.negotiating = true;
+    auto extended = limits;
+    extended.login_timeout = 20min;
+    require(!times.permits(start + 10min, extended, 0s), "Windows disabled idle expiry during negotiation");
 }
 }
 int main() {

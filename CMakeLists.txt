@@ -72,8 +72,8 @@ else()
 endif()
 
 # The VERSION tuple above is the package number; operators see the RC build identity.
-set(DC24H_VERSION "0.9.20-rc.2+build.93")
-set(DC24H_RELEASE_NAME "RC.2 Build 93")
+set(DC24H_VERSION "0.9.20-rc.2+build.94")
+set(DC24H_RELEASE_NAME "RC.2 Build 94")
 configure_file(cmake/version.hpp.in generated/dc24h/version.hpp @ONLY)
 include(cmake/Portable.cmake)
 find_package(Threads REQUIRED)
@@ -333,6 +333,26 @@ target_include_directories(dc24h_bans PUBLIC include PRIVATE src/accounts)
 target_link_libraries(dc24h_bans PUBLIC dc24h_ban_model dc24h_account_management PRIVATE OpenSSL::Crypto dc24h_audit)
 target_compile_options(dc24h_bans PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 
+add_library(dc24h_i18n src/i18n/messages.cpp)
+target_compile_features(dc24h_i18n PUBLIC cxx_std_20)
+set_target_properties(dc24h_i18n PROPERTIES CXX_EXTENSIONS OFF)
+target_include_directories(dc24h_i18n PUBLIC include PRIVATE languages)
+
+add_library(dc24h_admin src/admin/core.cpp src/admin/access.cpp src/admin/moderation_worker.cpp)
+target_compile_features(dc24h_admin PUBLIC cxx_std_20)
+set_target_properties(dc24h_admin PROPERTIES CXX_EXTENSIONS OFF)
+target_include_directories(dc24h_admin PUBLIC include)
+target_link_libraries(dc24h_admin PUBLIC dc24h_bans dc24h_audit PRIVATE OpenSSL::Crypto Threads::Threads)
+target_compile_options(dc24h_admin PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+
+set(dc24h_configuration_common_sources
+    src/configuration/configuration.cpp
+    src/configuration/ini.cpp
+    src/configuration/paths.cpp
+    src/configuration/profile_reader.cpp
+    src/configuration/values.cpp
+)
+
 # Select the OS runtime only after defining the shared protocol and SQL targets.
 if(WIN32)
     include(cmake/Windows.cmake)
@@ -372,6 +392,7 @@ add_library(dc24h_api
     src/api/server/dispatch.cpp
     src/api/server/json.cpp
     src/api/server/status.cpp
+    src/api/server/status_response.cpp
     src/api/server/token.cpp
     src/api/server/users.cpp
     src/api/server/worker.cpp
@@ -397,16 +418,13 @@ if(DC24H_ENABLE_LIBFUZZER)
 endif()
 
 add_library(dc24h_configuration
-    src/configuration/configuration.cpp
+    ${dc24h_configuration_common_sources}
     src/configuration/cli.cpp
     src/configuration/file_io.cpp
     src/configuration/hub_profile.cpp
     src/configuration/hublist.cpp
-    src/configuration/ini.cpp
-    src/configuration/paths.cpp
     src/configuration/review.cpp
     src/configuration/storage.cpp
-    src/configuration/values.cpp
 )
 target_compile_features(dc24h_configuration PUBLIC cxx_std_20)
 set_target_properties(dc24h_configuration PROPERTIES CXX_EXTENSIONS OFF)
@@ -432,17 +450,10 @@ set(dc24h_main_sources
     src/main/diagnostics.cpp
     src/main/hub.cpp
     src/main/hub_commands.cpp
-    src/main/moderation.cpp
     src/main/restart.cpp
 )
 add_executable(dc24h src/main.cpp)
 target_sources(dc24h PRIVATE ${dc24h_main_sources})
-add_library(dc24h_admin src/admin/core.cpp src/admin/access.cpp)
-target_compile_features(dc24h_admin PUBLIC cxx_std_20)
-set_target_properties(dc24h_admin PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(dc24h_admin PUBLIC include)
-target_link_libraries(dc24h_admin PUBLIC dc24h_bans dc24h_audit PRIVATE OpenSSL::Crypto)
-target_compile_options(dc24h_admin PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 add_library(dc24h_account_api
     src/api/accounts.cpp
     src/api/accounts/bans.cpp

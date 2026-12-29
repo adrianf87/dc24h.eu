@@ -32,10 +32,13 @@ function targetLabel(t: Copy, rule: ModerationRule): string {
 }
 
 export function ModerationRules({ snapshot, t }: { snapshot: HubSnapshot | null; t: Copy }) {
-  const rules = snapshot?.configuration?.moderation;
+  const configuration = snapshot?.configuration;
+  const operations = configuration?.roles?.operations;
+  const rules = configuration?.moderation?.filter(rule =>
+    !operations || operations.some(operation => operation.key === rule.permission && operation.implemented));
   return <section className="card roles-card" data-testid="moderation-rules">
     <div className="card-heading"><div><h2>{t.moderationTitle}</h2><p>{t.moderationNote}</p></div><span className="outline-label">{t.readOnly}</span></div>
-    {!rules ? <p role="status">{t.moderationUnavailable}</p> : <div className="roles-table"><table>
+    {!rules?.length ? <p role="status">{t.moderationUnavailable}</p> : <div className="roles-table"><table>
       <caption>{t.moderationTable}</caption>
       <thead><tr>
         <th>{t.moderationOperation}</th><th>{t.moderationPermission}</th><th>{t.moderationSubject}</th><th>{t.moderationTarget}</th>

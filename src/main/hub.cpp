@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "dc24h/admin/moderation_worker.hpp"
 
 namespace dc24h::main_detail {
 
@@ -176,7 +177,11 @@ int serve_hub(dc24h::configuration::Settings& current, std::optional<HubRestart>
             registrar = std::make_unique<dc24h::hublist::Registrar>([hublist] { return hublist->get(); },
                 [hub_profile] { return hub_profile->get(); },
                 [&](const auto& registration) { return network.hublist_statistics(registration); },
-                [&] { return network.listeners_ready(); }, &logger);
+                [&] { return network.listeners_ready(); }, [&](std::size_t attempt, std::string_view outcome) {
+                    logger.event_json(dc24h::logging::JsonCategory::hub, "hublist_registration", {
+                        {"attempt", attempt}, {"outcome", outcome},
+                    });
+                });
         }
         if (!tls_reload.hostname.empty()) { tls_reload.apply = [&network] { return network.reload_tls(); }; }
         // Keep the serving hub's historical read-only API by default.
@@ -205,7 +210,8 @@ int serve_hub(dc24h::configuration::Settings& current, std::optional<HubRestart>
         // A kick is only applied after its intent has committed. A crash or
         // lost acknowledgement leaves a started audit record for review.
         if(moderation && !stopping.stop_requested()){
-            moderation_thread = start_moderation(logger, settings, database_options, moderation, moderation_roles, stopping);
+            moderation_thread = dc24h::admin::start_moderation(database_options, moderation, moderation_roles,
+                [&](std::string_view message) noexcept { logger.warning(message); });
         }
         if ((hub_commands || starting) && !stopping.stop_requested()) {
             hub_commands_thread = start_hub_commands(logger, network, settings, current, database_options,

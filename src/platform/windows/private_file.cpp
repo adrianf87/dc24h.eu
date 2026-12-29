@@ -83,7 +83,7 @@ std::wstring service_sid() {
         ? sid_string(sid) : L"";
 }
 
-std::string read_file(const std::string& path, DWORD limit, bool restricted) {
+std::string read_file(const std::string& path, DWORD limit, bool restricted, bool allow_empty) {
     namespace fs = std::filesystem;
     const auto absolute = fs::absolute(wide(path)).lexically_normal();
     if (absolute.root_name().native().size() != 2 || GetDriveTypeW(absolute.root_path().c_str()) != DRIVE_FIXED ||
@@ -105,11 +105,12 @@ std::string read_file(const std::string& path, DWORD limit, bool restricted) {
             bool(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == leaf) { fail(); }
         directories.push_back(std::move(file));
     }
-    if (directories.empty() || info.nNumberOfLinks != 1 || info.nFileSizeHigh || !info.nFileSizeLow ||
+    if (directories.empty() || info.nNumberOfLinks != 1 || info.nFileSizeHigh || (!allow_empty && !info.nFileSizeLow) ||
         info.nFileSizeLow > limit) { fail(); }
     auto file = directories.back().get();
     if (restricted) { check_acl(file); }
     std::string result(info.nFileSizeLow, '\0');
+    if (result.empty()) { return result; }
     DWORD count{};
     if (!ReadFile(file, result.data(), info.nFileSizeLow, &count, nullptr) || count != info.nFileSizeLow) {
         OPENSSL_cleanse(result.data(), result.size());

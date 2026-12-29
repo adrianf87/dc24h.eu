@@ -16,7 +16,7 @@ import { parseSnapshot, UnsupportedStatusContract } from "../src/lib/status.ts";
 import { MAX_USERS_RESPONSE_BYTES, parseHubUsers } from "../src/lib/users.ts";
 import { accountMiddleware } from "./account-api.ts";
 import { InvalidPrivateApiResponse, readPrivateApiJson } from "./private-api-json.ts";
-import { MAX_WINDOWS_STATUS_BYTES, parseWindowsStatus } from "./windows-status.ts";
+import { MAX_WINDOWS_STATUS_BYTES, MAX_WINDOWS_USERS_BYTES, parseWindowsStatus, parseWindowsUsers } from "./windows-status.ts";
 
 interface Credentials {
   socket: string;
@@ -190,17 +190,19 @@ export function middleware(source: Credentials | WindowsBridge | null, administr
       return;
     }
     if (bridge) {
-      if (path === "/admin-api/v1/users") return error(404, "not_found");
       if (active >= 8) return error(429, "api_busy");
       // The C++ bridge owns NTFS checks and pipe authentication. The token
       // itself never enters the Node process or a command line.
+      const users = path === "/admin-api/v1/users";
       active++;
-      const child = execFile(bridge.executable, ["--status", bridge.tokenFile], {
-        timeout: 3500, windowsHide: true, encoding: "buffer", maxBuffer: MAX_WINDOWS_STATUS_BYTES,
+      const child = execFile(bridge.executable, [users ? "--users" : "--status", bridge.tokenFile], {
+        timeout: 3500, windowsHide: true, encoding: "buffer",
+        maxBuffer: users ? MAX_WINDOWS_USERS_BYTES : MAX_WINDOWS_STATUS_BYTES,
       }, (reason, stdout) => {
         active--;
         try {
           if (reason) return error(502, "api_unavailable");
+          if (users) return reply(res, 200, parseWindowsUsers(stdout));
           const snapshot = parseWindowsStatus(stdout);
           reply(res, 200, path === "/admin-api/v1/status" ? snapshot : { status: "ok" });
         } catch (reason) {

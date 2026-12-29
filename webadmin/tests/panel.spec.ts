@@ -1,5 +1,8 @@
 import { TRANSFER_COUNTERS } from "../src/lib/transfer-status";
-import { searchSnapshot } from "./fixtures";
+import { MODERATION_RULES } from "../src/lib/moderation";
+import { dashboardSnapshot, searchSnapshot, transferConfiguration } from "./fixtures";
+import { configuration } from "./configuration-fixture";
+import { rolePolicy } from "./roles-fixture";
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
@@ -9,7 +12,7 @@ const data = {
   server: {
     product_id: "dc24h",
     name: "dc24h.eu",
-    version: "0.9.20-rc.2+build.93",
+    version: "0.9.20-rc.2+build.94",
     core_running: true,
     uptime_seconds: 3661,
   },
@@ -87,14 +90,49 @@ test("the Windows monitoring panel offers the views backed by the status bridge"
     const html = await response.text();
     await route.fulfill({ response, body: html.replace('data-webadmin-mode="local-admin"', 'data-webadmin-mode="windows-read-only"') });
   });
-  await page.route("**/admin-api/v1/status", route => route.fulfill({ json: data }));
+  const { dashboard, kick, mute } = dashboardSnapshot;
+  const policy = rolePolicy();
+  const operations = policy.operations.map(operation => ({ ...operation,
+    implemented: ["hub.use", "users.kick", "users.mute"].some(key => key === operation.key),
+  }));
+  await page.route("**/admin-api/v1/status", route => route.fulfill({ json: {
+    ...data, dashboard, search: searchSnapshot, transfers: { ...transferSnapshot, configuration: transferConfiguration }, kick, mute,
+    configuration: { ...configuration, database: { ...configuration.database, transport: "tcp" },
+      roles: { ...policy, operations }, moderation: MODERATION_RULES },
+  } }));
   await page.route("**/admin-api/v1/health", route => route.fulfill({ json: { status: "ok" } }));
+  await page.route("**/admin-api/v1/users", route => route.fulfill({ json: {
+    schema: 1, truncated: false, users: [{
+      session: "3", sid: "ABCD", nickname: "WindowsGuest", transport: "adcs", role: "guest",
+      public_muted: false, private_muted: true,
+    }],
+  } }));
   await page.goto("/#users");
   await expect(page.getByText("API connected", { exact: true })).toBeVisible();
-  await expect(page.getByTestId("user-statistics").locator(".metric-value")).toHaveText(["4", "6", "23", "41"]);
+  await expect(page.getByTestId("hub-user-row")).toContainText("WindowsGuest");
+  await expect(page.getByRole("link", { name: "Open bans", exact: true })).toHaveCount(0);
   const nav = page.getByRole("navigation", { name: "WebAdmin navigation" });
-  await expect(nav.getByRole("link")).toHaveCount(6);
-  await expect(nav.getByRole("link", { name: "Users", exact: true })).toHaveCount(0);
+  await expect(nav.getByRole("link")).toHaveCount(14);
+  await expect(nav.getByRole("link", { name: "Users", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(nav.getByRole("link", { name: "Accounts", exact: true })).toHaveCount(0);
+  await nav.getByRole("link", { name: "Search", exact: true }).click();
+  await expect(page.getByTestId("search-query-statistics").locator(".metric-value").first()).toHaveText("1");
+  await nav.getByRole("link", { name: "Connections", exact: true }).click();
+  await expect(page.getByTestId("transfer-ctm").locator(".metric-value").first()).toHaveText("1");
+  await expect(page.getByRole("heading", { name: "Effective transfer configuration" })).toBeVisible();
+  await nav.getByRole("link", { name: "Kick", exact: true }).click();
+  await expect(page.getByTestId("kick-statistics").locator("dd")).toHaveCount(5);
+  await nav.getByRole("link", { name: "Mute", exact: true }).click();
+  await expect(page.getByTestId("mute-statistics").locator("dd").nth(1)).toHaveText("7");
+  await nav.getByRole("link", { name: "Dashboard", exact: true }).click();
+  await expect(page.getByTestId("dashboard-users").locator(".metric-value").first()).toHaveText("4");
+  await nav.getByRole("link", { name: "Configuration", exact: true }).click();
+  await expect(page.getByTestId("startup-configuration")).toContainText("TCP connection");
+  await expect(page.getByRole("heading", { name: "Maintenance configuration editor" })).toHaveCount(0);
+  await nav.getByRole("link", { name: "Roles", exact: true }).click();
+  await expect(page.getByTestId("role-policy").locator('[data-permission="accounts.manage"]')).toContainText("Reserved policy");
+  await nav.getByRole("link", { name: "Moderation", exact: true }).click();
+  await expect(page.getByTestId("moderation-rules").locator("tbody tr")).toHaveCount(3);
   await expect(page.getByRole("link", { name: "Documentation" }).first()).toHaveAttribute("href", /\/doc\/us\/WINDOWS\.md$/);
   await nav.getByRole("link", { name: "API status", exact: true }).click();
   await expect(page.getByText("API is responding", { exact: true })).toBeVisible();

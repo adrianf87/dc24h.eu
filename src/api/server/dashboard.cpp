@@ -1,7 +1,8 @@
-#include "internal.hpp"
+#include "dc24h/api/server.hpp"
+
+#include <array>
 
 namespace dc24h::api {
-using namespace server_detail;
 
 namespace {
 template <std::size_t N>

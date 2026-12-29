@@ -2,7 +2,7 @@
 
 Build 92 wprowadza eksperymentalny profil Windows. Hub współdzieli z Linuksem kod C++20 odpowiedzialny za logowanie ADC, Tiger/192, konta, czat, wyszukiwanie, transfery, bany, limity, migracje SQL i zasady TLS. W Windows połączenia obsługują Winsock i IOCP. OpenSSL wymienia dane przez bufory BIO, dzięki czemu zachowujemy pełną szerokość 64-bitowego uchwytu gniazda. Linux nadal używa epoll.
 
-Profil Windows obsługuje konsolę, usługę SCM oraz lokalny odczyt stanu i dostępności huba w WebAdminie. Administracja Stage IV, zdalny panel, automatyczne odnawianie certyfikatów, narzędzia kopii zapasowych Linuksa i dotychczasowy instalator pozostają dostępne na Linuksie. Każda platforma ma osobny inwentarz instalacyjny. Dopuszczenie produkcyjne wymaga kwalifikacji na obu obrazach Windows Server.
+Profil Windows obsługuje konsolę, usługę SCM, lokalny odczyt stanu huba w WebAdminie, kopię zapasową z próbą odtworzenia offline oraz wdrażanie odnowionych certyfikatów ADCS. Administracja Stage IV i zdalny panel pozostają dostępne na Linuksie. Każda platforma ma osobny inwentarz instalacyjny. Dopuszczenie produkcyjne wymaga kwalifikacji na obu obrazach Windows Server.
 
 ## Kompilacja jednej rewizji
 
@@ -17,7 +17,7 @@ npm --prefix webadmin run build:windows
 W aktualnej powłoce MSYS2 UCRT64 wykonaj poniższe polecenia. Każdy kompilator powinien mieć osobny katalog kompilacji. [Workflow Windows](../../.github/workflows/windows.yml) sprawdza dodatkowo dwa przenośne testy C++20 z `cmake/portable` przy użyciu MSVC.
 
 ```sh
-pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,libgcrypt,libutf8proc,openssl,libmariadbclient,nlohmann-json}
+pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,libgcrypt,libutf8proc,openssl,libmariadbclient,nlohmann-json,curl}
 cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-win --parallel 4
 ctest --test-dir build-win --output-on-failure --no-tests=error
@@ -38,16 +38,57 @@ Użyj zaufanego archiwum ZIP z wybranego commitu. Inwentarz SHA-256 wykrywa zmia
 
 - W `%ProgramFiles%\dc24h` znajdują się EXE, biblioteki DLL, WebAdmin, katalog SQL, tłumaczenia i [profil](../../packaging/windows/profile.json).
 - W `%ProgramData%\dc24h` znajdują się `dc24h.json`, `api.token` i inwentarz instalacji. Pliki prywatne muszą znajdować się na lokalnym dysku, bez dowiązań i punktów ponownej analizy. Dostęp powinny mieć wyłącznie SYSTEM, Administratorzy i usługa. Nowy plik z sekretem powinien dziedziczyć ACL z tego katalogu. Jako administrator ustaw właściciela przez `icacls.exe <plik> /setowner *S-1-5-32-544`.
-- Z uprawnionego konta uruchom `node "$env:ProgramFiles\dc24h\webadmin\windows-local.mjs"` i otwórz `http://127.0.0.1:5173/`. Po zmianie `api_token_file` w konfiguracji huba przed uruchomieniem panelu ustaw `DC24H_API_TOKEN_FILE` na bezwzględną ścieżkę do tego samego tokenu. Inni lokalni użytkownicy mogą odczytać dane tego adaptera HTTP. Używaj zaufanego hosta. Natywny most uwierzytelnia rozmówcę i sprawdza odpowiedź. Token pozostaje poza katalogiem WWW i przeglądarką.
+- Z uprawnionego konta uruchom `node "$env:ProgramFiles\dc24h\webadmin\windows-local.mjs"` i otwórz `http://127.0.0.1:5173/`, aby zobaczyć telemetrię i listę użytkowników. Po zmianie `api_token_file` w konfiguracji huba przed uruchomieniem panelu ustaw `DC24H_API_TOKEN_FILE` na bezwzględną ścieżkę do tego samego tokenu. Inni lokalni użytkownicy mogą odczytać dane tego adaptera HTTP. Używaj zaufanego hosta. Natywny most uwierzytelnia rozmówcę i sprawdza odpowiedź. Token pozostaje poza katalogiem WWW i przeglądarką.
 
-Przed aktualizacją wykonaj kopię danych i plików prywatnych. Zamknij panel lokalny, rozpakuj nowy pakiet i uruchom jego instalator. Build 93 przyjmuje zainstalowany Build 92 lub Build 93 z tymi samymi poziomami migracji. Instalator weryfikuje oba inwentarze, czeka na zakończenie procesu usługi, wymienia katalogi i sprawdza stan nowego huba przez skonfigurowany token. Po pomyślnej kontroli przywraca poprzedni stan usługi. Przy błędzie startu lub kontroli stanu przywraca poprzedni katalog i wznawia wcześniej działającą usługę. Zgodna aktualizacja zachowuje SQL, sekrety, ACL i konfigurację operatora. Aktualizacja między platformami i automatyczna zmiana schematu są poza zakresem tego profilu.
+Przed aktualizacją wykonaj kopię danych i plików prywatnych. Zamknij panel lokalny, rozpakuj nowy pakiet i uruchom jego instalator. Build 94 przyjmuje zainstalowany Build 92, 93 lub 94 z tymi samymi poziomami migracji. Instalator weryfikuje oba inwentarze, czeka na zakończenie procesu usługi, wymienia katalogi i sprawdza stan nowego huba przez skonfigurowany token. Po pomyślnej kontroli przywraca poprzedni stan usługi. Przy błędzie startu lub kontroli stanu przywraca poprzedni katalog i wznawia wcześniej działającą usługę. Zgodna aktualizacja zachowuje SQL, sekrety, ACL i konfigurację operatora. Aktualizacja między platformami i automatyczna zmiana schematu są poza zakresem tego profilu.
 
-Instalator blokuje równoległą instalację lub aktualizację `dc24h`. Po nieoczekiwanym przerwaniu procesu sprawdź stan usługi, katalogi programu i inwentarz, zanim wznowisz pracę. Każda poprawiona rewizja Build 93 wymaga od nowa wygenerowanego ZIP i inwentarza wraz z EXE, DLL i adapterem `windows-local.mjs`. Poziomy migracji pozostają 14 dla huba i 11 dla WebAdmina.
+Instalator synchronizuje instalację, aktualizację i kopie zapasowe. Po nieoczekiwanym przerwaniu procesu sprawdź stan usługi, katalogi programu i inwentarz, zanim wznowisz pracę. Każda poprawiona rewizja Build 94 wymaga od nowa wygenerowanego ZIP i inwentarza wraz z EXE, DLL i adapterem `windows-local.mjs`. Poziomy migracji pozostają 14 dla huba i 11 dla WebAdmina.
+
+## Kopia zapasowa i próba odtworzenia
+
+Zainstalowany `maintenance/backup.ps1` kopiuje zarządzane pliki ProgramData i opcjonalnie wykonuje zrzut lokalnej bazy MariaDB. Zapisuje kopię i inwentarz SHA-256 w `%ProgramData%\dc24h-backups` z dostępem dla SYSTEM i Administratorów. Przechowuj chronioną kopię archiwum wydania i danych poza serwerem. Kopia zawiera klucze prywatne, poświadczenia i dane kont.
+
+W PowerShellu z uprawnieniami administratora zatrzymaj usługę `dc24h` i innych klientów zapisujących do bazy. Referencje w `dc24h.json` powinny wskazywać ścieżki względne wewnątrz `%ProgramData%\dc24h`. Dla huba z bazą podaj ścieżkę bezwzględną do zaufanego katalogu klienta MariaDB. Konto musi odczytać cały schemat wraz z widokami, procedurami, wyzwalaczami i zdarzeniami. Jeśli konto huba nie ma tych uprawnień, ustaw razem `-SqlUser` i `-SqlPasswordFile`. Dla huba bez bazy pomiń opcje MariaDB.
+
+```powershell
+$backup = Join-Path $env:ProgramFiles 'dc24h\maintenance\backup.ps1'
+$mariaDbBin = 'C:\Program Files\MariaDB 11.4\bin'
+Stop-Service dc24h
+& $backup -Action Create -Name before-upgrade -MariaDbBin $mariaDbBin
+& $backup -Action Verify -Name before-upgrade
+```
+
+Do próby przygotuj odizolowaną lokalną instancję MariaDB na osobnym porcie. Utwórz pusty schemat z nazwą, zestawem znaków i porządkiem sortowania zapisanymi w kopii. Włącz dedykowane konto odtwarzania i wyłącz harmonogram zdarzeń bazy. Użyj konta z uprawnieniami do inspekcji całego schematu i importu.
+
+```powershell
+& $backup -Action Restore -Name before-upgrade -RestoreName rehearsed-state `
+  -RestorePort 3310 -MariaDbBin $mariaDbBin `
+  -SqlUser recovery -SqlPasswordFile 'C:\ProgramData\dc24h-backups\recovery.password'
+```
+
+Polecenie zapisuje odtworzone pliki w nowym chronionym katalogu i sprawdza historię migracji w odtworzonej bazie. W oknie serwisowym połącz odtworzone dane z zachowanym pakietem wydania i odtworzoną bazą. Przed uruchomieniem usługi sprawdź uprawnienia kont SQL i dostęp NTFS dla `NT SERVICE\dc24h`. Jeśli import SQL się nie powiedzie, sprawdź lub utwórz od nowa testową bazę przed kolejną próbą.
+
+## Wdrażanie odnowionych certyfikatów ADCS
+
+Uruchamiaj zainstalowany `maintenance/deploy-certificate.ps1` dla skonfigurowanego nasłuchu ADCS. Przechowuj bieżący certyfikat, klucz i token w chronionym katalogu ProgramData. Klient ACME może eksportować łańcuch PEM i odpowiadający mu klucz PEM bez hasła do osobnego katalogu z dostępem dla SYSTEM i Administratorów. Skrypt sprawdza okres ważności i tożsamości DNS/IP, wymienia parę plików i uwierzytelnia żądanie przeładowania. Nowe połączenia ADCS korzystają z odnowionego certyfikatu. Aktywne połączenia zachowują swój kontekst TLS.
+
+```powershell
+$deploy = Join-Path $env:ProgramFiles 'dc24h\maintenance\deploy-certificate.ps1'
+& $deploy -CertificatePem 'C:\ProgramData\dc24h-acme\hub-chain.pem' `
+  -PrivateKeyPem 'C:\ProgramData\dc24h-acme\hub-key.pem'
+```
+
+Aby zaplanować odnowienie w win-acme, wybierz magazyn plików PEM z chronionym katalogiem eksportu. Ustaw krok instalacyjny Script tak, aby uruchamiał zainstalowany `pwsh.exe` z PowerShell 7 z parametrami `-NoProfile -File`, ścieżką skryptu i obiema ścieżkami PEM z przykładu. Uruchamiaj zadanie z konta uprawnionego do obsługi huba i tych plików. [Magazyn PEM w win-acme](https://www.win-acme.com/reference/plugins/store/pemfiles) · [Wtyczka Script w win-acme](https://www.win-acme.com/reference/plugins/installation/script)
+
+Gdy hub odmówi przyjęcia nowej pary, skrypt przywróci poprzednie pliki i przeładuje działającą usługę. Po przerwaniu wdrożenia użyj `& $deploy -Recover`, aby przywrócić zachowaną parę. Jeśli odtworzenie zgłosi błąd, sprawdź katalog `.tls-deploy-pending` i stan usługi.
 
 ## Konfiguracja
 
-Dla konsoli użyj `--config PLIK`. Usługa korzysta początkowo z [dc24h.example.json](../../packaging/windows/dc24h.example.json). Ścieżki względne odnoszą się do katalogu pliku JSON. Po zmianach wykonaj `Restart-Service dc24h`.
+Dla konsoli użyj `--config PLIK`. W trybie INI skopiuj `dc24h.ini.example` do pliku `dc24h.ini` w UTF-8. Przed startem wykonaj `dc24h.exe --config dc24h.ini --check-config`. Zarządzana usługa korzysta początkowo z [dc24h.example.json](../../packaging/windows/dc24h.example.json). Ścieżki względne odnoszą się do katalogu konfiguracji. Po zmianie ustawień usługi wykonaj `Restart-Service dc24h`.
 
+- Aby używać INI w zarządzanej usłudze, dodaj w JSON `"protocol_file": "hub-policy.ini"`. Przenieś `address`, `adc_port`, `adcs_port`, `max_connections`, `hub_name` i `tls_timeout_seconds` do odpowiednich sekcji INI. Powtórz `listen` lub `adcs_listen`, aby obsłużyć jednocześnie IPv4 i IPv6. Pliki certyfikatu, klucza TLS, tokenu API i dane dostępowe do MariaDB nadal konfiguruj w JSON. Trzymaj INI i jego pliki pomocnicze w `%ProgramData%\dc24h`, aby objęła je kopia bezpieczeństwa.
+- INI obsługuje limity użytkowników i udziału, MOTD, politykę czatu, wyszukiwania, transferów i ról oraz ustawienia Hublist. Osobne pliki profilu i Hublist są odczytywane przy starcie. Zmiany wprowadzone w tych plikach wymagają restartu.
+- `dc24h-service-controller.exe status|start|stop|restart` zarządza zainstalowaną usługą zgodnie z uprawnieniami bieżącego konta w SCM. Do utworzenia Ownera i rejestracji poświadczeń ADC służy `dc24h-owner.exe`. Użyj osobnego pliku INI z sekcją `[database]` wskazującą lokalną bazę huba i wyłączonym uwierzytelnianiem ADC. [Polecenia Ownera](ADMIN_CORE.md)
 - W `address` podaj adres IPv4 albo IPv6. Ustaw `adc_port` na zero, jeśli dopuszczasz tylko TLS. Dla ADCS ustaw odrębny dodatni `adcs_port`, `certificate` ze ścieżką do łańcucha serwera PEM i `private_key` ze ścieżką do chronionego klucza PEM. Pozostaw co najmniej jeden port. Domyślny limit negocjacji TLS to 10 sekund.
 - W konsoli można pominąć `api_token_file`. Usługa wymaga wygenerowanego tokenu o długości 64 cyfr szesnastkowych do kontroli stanu. Sprawdź odczyt przez `dc24h.exe --status ŚCIEŻKA_DO_TOKENU`.
 - Aby włączyć lokalną MariaDB, dodaj obiekt `database` z polami `name`, `user`, `port` i `password_file`. Użyj serwera z TLS, np. sprawdzonej wersji MariaDB 11.4.14. Dla nowej pustej bazy zatrzymaj hub i wykonaj `dc24h.exe --config PLIK --migrate` z uprawnieniami do migracji. Zwykły start wymaga spójnego schematu huba 14. Migracja WebAdmina 11 pozostaje oznaczeniem zgodności Stage IV. Odczyt stanu w Windows działa bez bazy Stage IV.

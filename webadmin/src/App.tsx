@@ -106,7 +106,8 @@ const navigation = [
 type Page = typeof navigation[number]["items"][number]["page"];
 const pages = navigation.flatMap<Page>(group => group.items.map(item => item.page));
 const adminPages: readonly Page[] = ["accounts", "operators", "management", "hubService", "bans", "adminCore", "audit"];
-const windowsPages: readonly Page[] = ["overview", "connections", "chat", "api", "security", "database"];
+const windowsPages: readonly Page[] = ["overview", "dashboard", "users", "connections", "chat", "search", "configuration",
+  "roles", "moderation", "kick", "mute", "api", "security", "database"];
 const pageAllowed = (page: Page, mode: WebAdminMode) =>
   mode === "windows-read-only" ? windowsPages.includes(page) :
     pages.includes(page) && (mode === "local-admin" || !adminPages.includes(page));
@@ -410,7 +411,7 @@ export default function App({ mode }: { mode: WebAdminMode }) {
     mute: [t.muteTitle,t.muteSub],
     bans: [t.bansTitle,t.bansSub],
     audit: [t.auditTitle, t.auditSub],
-    configuration: [t.configurationTitle, t.configurationSub],
+    configuration: [t.configurationTitle, admin ? t.configurationSub : t.configurationReadOnlySub],
   };
   const exportSnapshot = () => {
     if (!snapshot || hub.checked === null) return;
@@ -629,7 +630,8 @@ export default function App({ mode }: { mode: WebAdminMode }) {
             />
           )}
           {page === "api" && <ApiHealth enabled={!staticPreview} t={t} version={snapshot?.api_version} />}
-          {page === "users" && <HubUsers enabled={!staticPreview} snapshot={snapshot} completedChecks={hub.completedChecks} t={t} />}
+          {page === "users" && <HubUsers enabled={!staticPreview} canOpenBans={pageAllowed("bans", mode)}
+            snapshot={snapshot} completedChecks={hub.completedChecks} t={t} />}
           {page === "management" && <Management t={t} />}
           {page === "hubService" && (adminActor()?.role === "owner"
             ? <HubService t={t} snapshot={snapshot} checked={hub.checked} refreshAfterServiceChange={hub.refreshAfterServiceChange} />
@@ -734,7 +736,7 @@ export default function App({ mode }: { mode: WebAdminMode }) {
                 value={number(snapshot?.network.sent_bytes)} hint={t.bytesHint} color="violet" />
             </div>
           )}
-          {page === "connections" && !windows && <>
+          {page === "connections" && <>
             <TransferMonitoring samples={hub.transferSamples} available={!!snapshot?.transfers} autoRefresh={autoRefresh} clear={hub.clearTransferSamples} t={t} locale={locale} />
             <TransferStatistics snapshot={snapshot} t={t} number={number} />
             <TransferConfiguration snapshot={snapshot} t={t} number={number} />
@@ -756,9 +758,9 @@ export default function App({ mode }: { mode: WebAdminMode }) {
           {page === "mute" && <MuteStatistics snapshot={snapshot} t={t} number={number} />}
           {page === "kick" && <KickStatistics snapshot={snapshot} t={t} />}
           {page === "adminCore" && <AdminCore t={t} />}
-          {page === "roles" && <Roles snapshot={snapshot} t={t} />}
+          {page === "roles" && <Roles snapshot={snapshot} t={t} windows={windows} />}
           {page === "moderation" && <ModerationRules snapshot={snapshot} t={t} />}
-          {page === "configuration" && <><StartupConfiguration snapshot={snapshot} t={t} number={number} />{admin && <ConfigurationEditor t={t} />}</>}
+          {page === "configuration" && <><StartupConfiguration snapshot={snapshot} t={t} number={number} showEditor={admin} />{admin && <ConfigurationEditor t={t} />}</>}
           {page === "accounts" && <Accounts key="accounts" t={t} />}
           {page === "operators" && <Accounts key="operators" t={t} staff />}
           {page === "database" && (

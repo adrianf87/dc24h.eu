@@ -32,11 +32,6 @@ foreach(target dc24h_stage2_preflight dc24h-public-stage2-preflight dc24h_remote
     set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
 endforeach()
 
-add_library(dc24h_i18n src/i18n/messages.cpp)
-target_compile_features(dc24h_i18n PUBLIC cxx_std_20)
-set_target_properties(dc24h_i18n PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(dc24h_i18n PUBLIC include PRIVATE languages)
-
 add_library(dc24h_logging
     src/logging/logger.cpp
     src/logging/logger/events.cpp
@@ -69,6 +64,7 @@ add_subdirectory(src/operations/tls_renewal)
 add_dependencies(dc24h-service dc24h-stage4-webadmin-bridge)
 
 add_library(dc24h_network src/network/tcp_server.cpp
+    src/network/endpoint.cpp
     src/network/tcp_server/admission.cpp
     src/network/tcp_server/connection.cpp
     src/network/tcp_server/control.cpp

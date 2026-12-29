@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseWindowsStatus, MAX_WINDOWS_STATUS_BYTES } from "../server/windows-status.ts";
+import { parseWindowsStatus, parseWindowsUsers, MAX_WINDOWS_STATUS_BYTES, MAX_WINDOWS_USERS_BYTES } from "../server/windows-status.ts";
 import { UnsupportedStatusContract } from "../src/lib/status.ts";
 import { snapshot } from "./fixtures.ts";
 
@@ -18,4 +18,18 @@ test("Windows status rejects malformed UTF-8 rather than substituting replacemen
   const [before, after] = body.split("UTF8_MARKER");
   assert.throws(() => parseWindowsStatus(Buffer.concat([Buffer.from(before), Buffer.from([0xff]), Buffer.from(after + "\n")])));
   assert.throws(() => parseWindowsStatus(Buffer.from(JSON.stringify({ ...snapshot, api_version: "v2" }) + "\n")), UnsupportedStatusContract);
+});
+
+test("Windows users applies its own wire limit and returns only the read-only directory fields", () => {
+  const user = { session: "12", sid: "ABCD", nickname: "Łukasz", transport: "adcs", role: "guest",
+    public_muted: false, private_muted: true };
+  const expected = { schema: 1, truncated: false, users: [user] };
+  const json = Buffer.from(JSON.stringify({ ...expected, moderation_instance: "a".repeat(32),
+    users: [{ ...user, ip: "192.0.2.5", account_id: 47 }] }));
+  const body = Buffer.concat([json, Buffer.alloc(MAX_WINDOWS_USERS_BYTES - 2 - json.length, " ")]);
+  assert.deepEqual(parseWindowsUsers(Buffer.concat([body, Buffer.from("\r\n")])), expected);
+  assert.ok(body.length > MAX_WINDOWS_STATUS_BYTES);
+  assert.throws(() => parseWindowsUsers(Buffer.concat([body, Buffer.from(" \r\n")])));
+  assert.throws(() => parseWindowsUsers(body));
+  assert.throws(() => parseWindowsUsers(Buffer.from(JSON.stringify({ ...expected, users: [user, user] }) + "\n")));
 });

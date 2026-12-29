@@ -3,7 +3,10 @@
 #include "dc24h/configuration/configuration.hpp"
 #include "dc24h/text/configuration_text.hpp"
 
-#include <arpa/inet.h>
+#include "dc24h/platform/inet.hpp"
+
+#ifndef _WIN32
+#include "dc24h/storage/file.hpp"
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -11,6 +14,7 @@
 #include <openssl/crypto.h>
 #include <openssl/hmac.h>
 #include <openssl/rand.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -32,6 +36,22 @@ namespace dc24h::configuration::detail {
 namespace fs = std::filesystem;
 inline constexpr std::size_t max_file_bytes = 65536;
 
+inline fs::path file_path(std::string_view value) {
+#ifdef _WIN32
+    return fs::path(std::u8string(value.begin(), value.end()));
+#else
+    return fs::path(value);
+#endif
+}
+
+inline std::string path_text_utf8(const fs::path& path) {
+#ifdef _WIN32
+    const auto value = path.u8string();
+    return {reinterpret_cast<const char*>(value.data()), value.size()};
+#else
+    return path.string();
+#endif
+}
 
 struct ListenerList {
     bool seen{false};
@@ -75,13 +95,17 @@ std::array<std::string_view, 13> configuration_paths(const Settings& settings);
 std::vector<std::string> editor_paths(const Settings& settings);
 void validate_file_destinations(const Settings& settings);
 
+#ifndef _WIN32
 bool unchanged(const struct stat& a, const struct stat& b) noexcept;
 std::string read_fd(int fd);
+#endif
 std::string read_file(const std::string& filename, bool allow_missing = false);
 fs::path resolved_ini_path(const std::string& filename);
 std::string read_motd(const std::string& filename);
 
 Settings parse_file_data(const fs::path& path, const std::string& data, bool hublist_only = false);
 Settings load_ini(const std::string& filename, bool hublist_only);
+std::shared_ptr<const hub::LanguagePack> load_hub_language(const std::string& directory, std::string_view code);
+hub::Profile load_initial_profile(const Settings& settings, std::string_view default_language = hub::default_language);
 
 } // namespace dc24h::configuration::detail
